@@ -204,6 +204,8 @@ from tldrack.permission_ledger import resolve_path as resolve_permissions_path
 from tldrack.state_arbiter import StateArbiter, refine_turn_end, settled_state
 from tldrack.launch_pick import pick_launch_profile
 from tldrack.launch_directories import LaunchDirectories
+from tldrack.finding_routes import FindingRoutes
+from tldrack.findings import FINDING_BODY_MAX_BYTES, FINDINGS_ACTION_ROUTE, FindingRefused, FindingStore
 from tldrack.features import (
     CODE_WATCH,
     LEDGER_INGEST,
@@ -2524,6 +2526,28 @@ def build_status_handler(
     decision_inbox = Inbox(rack_db) if rack_db is not None else None
     # Shared memory lives in the same file (shared_memory.py); the `shared_memory` switch gates its routes.
     memory_store = MemoryStore(rack_db) if rack_db is not None else None
+
+    def running_turn(session: str) -> object:
+        """The id of the entry that opened the turn `session` is in now, or None when the bridge cannot be sure: the
+        turn is over, or the last transcript read is not of the conversation its hooks name (a CLI whose transcript is
+        not read, Codex today, started where Claude ran)."""
+        if store.get(session).get("state") not in ("busy", "attention"):
+            return None
+        opening = transcripts.turn_opening(session) or {}
+        conversation = ((records.get(session) if records is not None else None) or {}).get("agent_session_id")
+        return opening.get("uuid") if conversation is not None and opening.get("sessionId") == conversation else None
+
+    # Findings (findings.py) are in it too, behind the same switch.
+    finding_routes = (
+        FindingRoutes(
+            FindingStore(rack_db),
+            role_of=lambda session: lead_service.role_of(session) if lead_service is not None else None,
+            turn_of=running_turn,
+            summaries=lambda: checklists.summaries() if checklists is not None else {},
+        )
+        if rack_db is not None
+        else None
+    )
     if decision_inbox is not None and decisions is not None:
         decision_inbox.on_resolved(decisions.record_inbox)
     if decision_inbox is not None and profiles is not None:
@@ -2654,6 +2678,9 @@ def build_status_handler(
             "/session-images/file": "_handle_session_image_file",
             # Shared memory (shared_memory.py): one key, or a page of a scope. Values are served here and nowhere else.
             "/memory": "_handle_get_memory",
+            # Findings (findings.py): a page or one with its history, and the four counts a folded section shows.
+            "/findings": "_handle_get_findings",
+            "/findings/counts": "_handle_finding_counts",
             # The script runner's recent runs, metadata only, behind its switch (rack_script/script_runs.py).
             "/script-runs": "_handle_script_runs",
             # May the calling pane run a script now: `tldrack run` asks before it prints or runs anything.
@@ -2714,6 +2741,9 @@ def build_status_handler(
             "/checklist/mine": "_handle_checklist_mine",
             # Shared memory's compare-and-set writes (shared_memory.py).
             "/memory": "_handle_post_memory",
+            # A session's finding, from its pane; the operator's promote, link and decisions, behind the secret.
+            "/findings": "_handle_post_finding",
+            "/findings/action": "_handle_finding_action",
             # An agent's word that its turn has nothing for the operator (quiet_turns.py `QUIET_ROUTE`; `tldrack turn
             # quiet`). Written out, like every path here: scripts/covered.py reads these tables as literals.
             "/turn/quiet": "_handle_turn_quiet",
@@ -2805,6 +2835,9 @@ def build_status_handler(
                 "/plan/page",
                 "/session-images",
                 "/memory",
+                "/findings",
+                "/findings/counts",
+                "/findings/action",
                 "/script-runs",
                 "/script-runs/trace",
                 "/script-runs/source",
@@ -2817,7 +2850,8 @@ def build_status_handler(
             # The core's preflight allows Content-Type only; an operator verb also carries the decision
             # secret (decision_secret.py), a non-safelisted header the browser preflights.
             path = urlsplit(self.path).path
-            if keyword == "Access-Control-Allow-Headers" and (path.startswith("/inbox/") or path in OPERATOR_LEAD_VERBS):
+            operators = path.startswith("/inbox/") or path in OPERATOR_LEAD_VERBS or path == FINDINGS_ACTION_ROUTE
+            if keyword == "Access-Control-Allow-Headers" and operators:
                 value = f"{value}, {SECRET_HEADER}"
             super().send_header(keyword, value)
 
@@ -4765,8 +4799,9 @@ def build_status_handler(
         # request, so switching it off stops the next one; off, nothing is read or stored. Values never leave on a
         # hook reply, the snapshot or a log line: nothing here echoes one.
 
-        def _memory_ready(self) -> MemoryStore | None:
-            """The store, or None once the refusal is sent: the switch is off, or the bridge has no rack database."""
+        def _memory_ready(self, **more: object) -> MemoryStore | None:
+            """The store, or None once the refusal is sent: the switch is off, or the bridge has no rack database.
+            `more` is what the switch's refusal also carries."""
             if not switches.on(SHARED_MEMORY):
                 self._send_json(
                     503,
@@ -4775,6 +4810,7 @@ def build_status_handler(
                         "error": "shared memory is off: switch on Shared memory on the rack's Settings page,"
                         f' or POST /features {{"set": {{"{SHARED_MEMORY}": true}}}}',
                         "feature": SHARED_MEMORY,
+                        **more,
                     },
                 )
                 return None
@@ -4854,6 +4890,76 @@ def build_status_handler(
                 self._send_json(200, {"ok": True, "record": record.wire()})
             except MemoryRefused as refused:
                 self._send_json(refused.status, refused.reply())
+
+        # ── Findings ────────────────────────────────────────────────────────────────────────────────────────────
+        # What each answers: finding_routes.py, over the store and the parsers of findings.py. Here are the guards that
+        # read the request: the Shared memory switch, asked on every one, the caller's pane, resolved as for a note
+        # (§ Shared memory), and for an action the decision secret, asked before the body is read. An action asks for no
+        # pane. Nothing here tells the snapshot or logs: a finding's text is served by `GET /findings`, an operator's
+        # own action and its 409, and by nothing else.
+
+        def _findings_ready(self) -> FindingRoutes | None:
+            """The routes' answers, or None once the refusal is sent: `_memory_ready`'s, with the wire's `off`."""
+            return finding_routes if self._memory_ready(code="off") is not None else None
+
+        def _answer_finding(self, answer: Callable[[], dict]) -> None:
+            try:
+                self._send_json(200, answer())
+            except (FindingRefused, MemoryRefused) as refused:  # MemoryRefused: the pane, from _memory_scope
+                self._send_json(refused.status, refused.reply())
+
+        def _read_findings(self, read: Callable[[str], dict]) -> None:
+            def answer() -> dict:
+                self._memory_scope("rack", write=False)  # a pane that names no live session is refused
+                return read(urlsplit(self.path).query)
+
+            self._answer_finding(answer)
+
+        def _handle_get_findings(self) -> None:
+            """GET /findings?[state=][&lineage=][&limit=][&before=] (a page, newest first; with a lineage,
+            that session's checklist progress) or ?id=[&before=] (one finding, its history, and its session's progress). An id that is not there is `finding: null`."""
+            routes = self._findings_ready()
+            if routes is not None:
+                self._read_findings(routes.read)
+
+        def _handle_finding_counts(self) -> None:
+            """GET /findings/counts[?lineage=]: how many are in each state, and nothing else."""
+            routes = self._findings_ready()
+            if routes is not None:
+                self._read_findings(routes.counts)
+
+        def _handle_post_finding(self) -> None:
+            """POST /findings: a session's submission, stamped with the session its pane (X-VC-Pane) names."""
+            if not self._origin_allowed():
+                return
+            routes = self._findings_ready()
+            body = self._read_json_object(FINDING_BODY_MAX_BYTES) if routes is not None else None
+            if routes is None or body is None:
+                return
+
+            def answer() -> dict:
+                _scope, author = self._memory_scope("rack", write=True)
+                if author is None:  # as in _handle_post_memory
+                    raise FindingRefused("no_writer", "a submission needs its author")
+                return routes.submit(author, body)
+
+            self._answer_finding(answer)
+
+        def _handle_finding_action(self) -> None:
+            """POST /findings/action: the operator's promote, link, defer, resolve, dismiss or reopen."""
+            if not self._origin_allowed():
+                return
+            routes = self._findings_ready()
+            if routes is None:
+                return
+            why = answer_refusal(self.headers, secret, self._allows_origin)
+            if why is not None:
+                refused = FindingRefused("not_operator", why)
+                self._send_json(refused.status, refused.reply())
+                return
+            body = self._read_json_object(FINDING_BODY_MAX_BYTES)
+            if body is not None:
+                self._answer_finding(lambda: routes.act(body))
 
         def _handle_turn_quiet(self) -> None:
             """POST /turn/quiet {}: the caller's pane declares its running turn quiet (quiet_turns.py owns which
@@ -5494,6 +5600,7 @@ def build_status_handler(
     StatusHandler.lead = lead_service
     StatusHandler.plans = plans
     StatusHandler.inbox = decision_inbox
+    StatusHandler.findings = finding_routes
     StatusHandler.decision_secret = secret
     # Read by tests/test_churn_leaks.py only: a churned agent must leave it the size it was.
     StatusHandler.judged_from = judged_from

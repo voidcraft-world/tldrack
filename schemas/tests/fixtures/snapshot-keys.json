@@ -137,7 +137,9 @@
       "/script-runs/access",
       "/script-runs/trace",
       "/script-runs/source",
-      "/ledger/trial-arms"
+      "/ledger/trial-arms",
+      "/findings",
+      "/findings/counts"
     ],
     "POST": [
       "/profile-availability",
@@ -227,7 +229,9 @@
       "/script-runs/start",
       "/script-runs/end",
       "/script-runs/trace",
-      "/turn/quiet"
+      "/turn/quiet",
+      "/findings",
+      "/findings/action"
     ]
   }
 }

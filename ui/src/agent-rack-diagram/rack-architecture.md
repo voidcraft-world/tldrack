@@ -213,7 +213,8 @@ flowchart TD
 Small JSON records the sessions share, off until the operator switches it on. A writer is its pane, never a
 name in the request, and every write names the revision it read, so a stale one is refused, not merged. Beside
 it, each session's own checklist: synced from its Markdown, ticked by it or a verified child, drawn as its row's
-progress.
+progress. And findings, behind the same switch: a session reports a bug from its pane, and only the operator's page
+decides about it.
 
 ```mermaid
 flowchart TD
@@ -236,6 +237,16 @@ flowchart TD
     plancli -->|"POST /checklist/tick"| checklists
     plancli -->|"POST /checklist/mine"| checklists
     checklists -->|"summaries in memory"| row
+    pane["An agent in its own pane<br/>what it saw, its impact, evidence, the next check"]
+    page["The operator's page<br/>promote · link · defer · resolve · dismiss · reopen"]
+    findingroute["/findings (bridge)<br/>author, source and run from the pane"]
+    findings["FindingStore (rack.sqlite)<br/>append-only: reports and decisions<br/>no memory key reaches it"]
+    switch -->|"off: 503"| findingroute
+    pane -->|"POST /findings"| findingroute
+    page -->|"POST /findings/action, with the decision secret"| findingroute
+    page -->|"GET /findings/counts · GET /findings"| findingroute
+    findingroute --> findings
+    checklists -->|"the source session's progress, by lineage"| findingroute
 ```
 
 ## Script runner
