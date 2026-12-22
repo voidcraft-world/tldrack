@@ -139,7 +139,11 @@
       "/script-runs/source",
       "/ledger/trial-arms",
       "/findings",
-      "/findings/counts"
+      "/findings/counts",
+      "/reviews",
+      "/reviews/capability",
+      "/reviews/offer",
+      "/reviews/status"
     ],
     "POST": [
       "/profile-availability",
@@ -231,7 +235,8 @@
       "/script-runs/trace",
       "/turn/quiet",
       "/findings",
-      "/findings/action"
+      "/findings/action",
+      "/reviews/action"
     ]
   }
 }

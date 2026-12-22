@@ -73,7 +73,8 @@ import { bridge_origin, set_bridge_origin } from '../config/bridge-origin.ts';
 import { MULTI_TERMINAL_FLAGS } from '../config/multi-terminal-flags.ts';
 import { ttyd_url } from '../engine/terminal/multi-terminal-layout.ts';
 import { is_service_row } from '../engine/terminal/service-sessions.ts';
-import { held_pane_arg } from '../engine/terminal/rack-view.ts';
+import { held_pane_arg, request_review, reviewable_lineage } from '../engine/terminal/rack-view.ts';
+import type { ReviewsCommand } from './review-client.ts';
 import {
     RENDER_OPTIONS_STORAGE_KEY,
     clamp_render_options,
@@ -209,6 +210,25 @@ watch(
         inspect_session.value = null;
     }
 );
+/** REVIEW on the focused session's band and in Inspect: owned by engine/terminal/rack-view.ts `request_review` — see the
+ *  note there. What it opens is in the list, so Inspect and a phone's terminal make way for it. */
+function show_reviews(): void {
+    inspect_session.value = null;
+    mobile_pane.value = 'list';
+}
+function on_review(session: string | null | undefined): void {
+    if (request_review(payload.value, session, rack_transport.send)) show_reviews();
+}
+function on_review_command(command: ReviewsCommand): void {
+    rack_transport.send('reviews', undefined, JSON.stringify(command));
+    if (command.do !== 'send') show_reviews();
+}
+const review_note = computed<string>(() => {
+    const capability = payload.value?.reviews?.capability;
+    return capability?.status === 'ready' && capability.capability.state === 'unavailable'
+        ? 'Cannot run here yet: why'
+        : 'Challenge its last turn';
+});
 /** The main window has nothing registered to service an action. Structurally
  *  impossible on the HTTP feed, where the bridge answers directly and the
  *  transport always stamps `attached: true`: such a rack is never frozen, it is
@@ -881,6 +901,17 @@ onBeforeUnmount(() => {
                                 <strong>Inspect</strong><span>{{ inspectable }}</span>
                                 <span>{{ payload?.diagnostics?.mode === 'capture' ? 'Incidents' : 'Why this state?' }} →</span>
                             </button>
+                            <button
+                                v-if="reviewable_lineage(payload, payload?.focused)"
+                                class="inspect-trigger"
+                                type="button"
+                                :disabled="frozen"
+                                :title="`Adversarial review of ${payload?.focused}: a second model tries to prove its finished turn wrong. Nothing starts yet`"
+                                @click="on_review(payload?.focused)"
+                            >
+                                <strong>Review</strong><span>{{ payload?.focused }}</span>
+                                <span>{{ review_note }} →</span>
+                            </button>
                         </template>
                         <template #settings="{ open }">
                             <label v-if="!narrow" class="rack-window__placement"
@@ -1065,6 +1096,11 @@ onBeforeUnmount(() => {
                 :initial="inspect_session"
                 :sessions="payload.sessions"
                 :ended="payload.diagnostics.ended"
+                :profiles="payload.profiles"
+                :reviews="payload.reviews"
+                :disabled="frozen"
+                @review="on_review"
+                @act_review="on_review_command"
                 @close="inspect_session = null"
             />
 

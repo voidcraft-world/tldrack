@@ -1,0 +1,588 @@
+"""Reviews, joined: one press becomes one attempt, one report or a reason, and its confirmed defects become findings.
+
+THE WIRE is `schemas/src/reviews.ts`. Each part owns its why: the evidence `review_evidence.py`, the launch `reviewer.py`,
+what is kept `review_store.py`, the findings `findings.py`. This file owns the order between them and what `/reviews`
+answers. The guards that need the request itself (Host, Origin, the decision secret) are `main.py` § Reviews.
+
+ONLY A PRESS STARTS ONE. `start` and `rerun` are the only ways to a launch, and only the operator's route calls them. No
+timer, hook, restart or read does. Both answer a second press with the attempt that is there, before anything is read.
+
+THE ORDER OF A START. On the request's thread: the target's own audit, the capability, the evidence (read twice and held
+to the target), the reservation, the digest. A refusal there stored nothing. Then a thread of its own: the capability
+again, the work once more, `send`, the client. `send` commits before the client starts, so a crash never hides a charge.
+
+THE REPORT FIRST. It is stored whole before the first finding is tried, so findings that are off, full or unreachable
+cost nothing but their `saves`. One concern's failure is its own: the rest are still tried. `retry_save` tries the
+unsaved ones again from the stored report, and has no way to the reviewer. Nothing retries by itself, so what a stopped
+bridge left `not_tried` waits for the operator.
+
+WHO SAYS WHAT. The reviewer's answer names tasks and evidence. The audit's id, the reviewer as observer, the session the
+work is of, its turn and its revision are the bridge's own, from the stored audit. The defect's submission id is made of
+the audit's and the concern's, so a save whose answer was lost is the same submission, and is answered with its receipt.
+
+A REPEAT is a defect an earlier review of the same session already saved, in the same words about the same place and
+task. It is added to that finding, whose state stays as the operator left it. Other words are another finding: the
+bridge does not guess, and the operator can link the two. No report closes, reopens or changes a finding.
+
+A LATE ANSWER matches nothing. A cancel ends the attempt in the store first and stops the client after, so what the
+client still says finds an attempt that is over.
+
+FRESHNESS reads a transcript and runs git, which can take seconds, so no list and no status asks for it, and no answer
+waits for it. The end of an attempt asks, and so does the read of one report, at most once every FRESHNESS_SECONDS: the
+report is served as it is stored, and a later status says what the look found. Whatever it says, the report stays one about its own revision.
+
+AN OFFER IS ONE READING of whole transcripts and git. Those who ask for a session's while it is being read share it: a page
+that gave up and asks again adds no work. A start reads for itself.
+
+A REVIEWER IS KNOWN BY ITS LAUNCH. Its client gets a session id minted here, and `/hook` drops a payload that carries one
+(`is_reviewer`): it is no session of the rack, and hears nothing a session hears.
+
+Nothing here logs review text, and no refusal quotes what it refused.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+import threading
+import time
+import uuid
+from collections.abc import Callable, Collection, Mapping
+from concurrent.futures import Future
+from dataclasses import replace
+from typing import Any
+
+from tldrack.checklists import LINEAGE
+from tldrack.claude_cli import MODEL_ALIASES
+from tldrack.findings import (
+    FindingEvidence,
+    FindingObserver,
+    FindingProducer,
+    FindingReceipt,
+    FindingRefused,
+    FindingStore,
+    FindingSubmission,
+)
+from tldrack.review_evidence import (
+    EvidenceRefused,
+    PinnedEvidence,
+    ReviewSources,
+    check_freshness,
+    clean_target,
+    collect_evidence,
+    resolve_target,
+)
+from tldrack.review_store import NoReportEnd, ReportEnd, ReviewStatus, ReviewStore, ReviewWrite
+from tldrack.review_wire import (
+    REVIEW_ID_RE,
+    REVIEWS_CAPABILITY_ROUTE,
+    REVIEWS_OFFER_ROUTE,
+    REVIEWS_PAGE_DEFAULT,
+    REVIEWS_PAGE_MAX,
+    REVIEWS_STATUS_ROUTE,
+    ReviewRefused,
+)
+from tldrack.reviewer import ReviewRun, ReviewSetup, review_capability, run_review
+from tldrack.session_lineage import clean_lineage
+from tldrack.shared_memory import MEMORY_REV_MAX, query_fields
+
+Json = dict[str, Any]
+
+#: How long a capability that was read is shown. With a login each reading runs the canary, and a page asks on every poll.
+CAPABILITY_SECONDS = 60
+#: How long a report's freshness is shown before the read of that report looks again.
+FRESHNESS_SECONDS = 60
+#: How many of a session's audits before this one are searched for a repeat.
+REPEATS_SEARCHED = 25
+#: The pauses before an attempt's end is written again, when the store could not take it: its report was paid for.
+END_AGAIN_SECONDS = (1.0, 5.0, 20.0)
+#: How long a stopping bridge waits for its reviewers to be gone.
+STOP_SECONDS = 3.0
+
+#: The capability's reasons (REVIEW_UNAVAILABLE_REASONS), as a refused start says them.
+UNAVAILABLE = {
+    "platform": "This machine has no sandbox a review can run in",
+    "client_version": "The Claude client is missing, or its release was never proven for reviews",
+    "no_login": "No login is approved for reviews",
+    "not_subscription": "The login approved for reviews is not a subscription's",
+    "canary_failed": "The sandbox did not hold its test program",
+    "plan_window": "The plan is at its limit, or in overage",
+}
+
+
+class _NotSent(Exception):
+    """The attempt stops just before it is sent: `reason` ends it, and None is one that is over already."""
+
+    def __init__(self, reason: str | None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class ReviewService:
+    def __init__(
+        self,
+        store: ReviewStore,
+        sources: ReviewSources,
+        setup: Callable[[], ReviewSetup],
+        findings: FindingStore,
+        *,
+        findings_on: Callable[[], bool],
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """`setup` is asked before each capability reading and each launch, so a client that moved is found. `findings_on` is
+        the Shared memory switch, asked before each save."""
+        self.store = store
+        self._sources = sources
+        self._setup = setup
+        self._findings = findings
+        self._findings_on = findings_on
+        self._clock = clock
+        self._lock = threading.Lock()
+        #: Attempts with a thread, and what ends their client.
+        self._running: dict[str, tuple[threading.Thread, threading.Event]] = {}
+        self._stopping = threading.Event()
+        #: Every session id a reviewer was given. Kept: a hook can arrive after its process is gone.
+        self._reviewers: set[str] = set()
+        self._checked: dict[str, float] = {}
+        #: Held during a look at the work: many reports opened at once are looked at one by one.
+        self._looking = threading.Lock()
+        #: The offers being read now, by lineage.
+        self._offers: dict[str, Future[Json]] = {}
+        self._capability_lock = threading.Lock()
+        self._capability: tuple[float, Json] | None = None
+
+    # ── The bridge's own ──
+
+    def recover(self) -> int:
+        """Once, at the bridge's start, before any action: close what the last bridge left open, and send nothing."""
+        return len(self.store.recover())
+
+    def stop(self) -> None:
+        """The bridge stops: end every attempt, and give its client a moment to be gone. A client has its own process group,
+        so it would outlive the bridge."""
+        with self._lock:
+            self._stopping.set()
+            running = dict(self._running)
+        try:
+            for audit_id in running:
+                self.store.finish(audit_id, NoReportEnd("interrupted"))
+        except sqlite3.Error:
+            pass  # `recover` says it at the next start
+        finally:
+            for _thread, cancel in running.values():
+                cancel.set()
+        self.wait(STOP_SECONDS)
+
+    def wait(self, seconds: float) -> bool:
+        """Whether every attempt's thread is done within `seconds`."""
+        deadline = time.monotonic() + seconds
+        with self._lock:
+            threads = [thread for thread, _cancel in self._running.values()]
+        for thread in threads:
+            thread.join(max(0.0, deadline - time.monotonic()))
+        return not any(thread.is_alive() for thread in threads)
+
+    def is_reviewer(self, conversation: object) -> bool:
+        """Whether a hook's `session_id` is one this service gave a reviewer."""
+        return isinstance(conversation, str) and conversation in self._reviewers
+
+    # ── Reads ──
+
+    def read(self, path: str, query: str) -> Json:
+        """The body of a 200 for one of the four `GET` routes. Raises ReviewRefused."""
+        if path == REVIEWS_CAPABILITY_ROUTE:
+            return self.capability()
+        raw = _query(query)
+        if path == REVIEWS_OFFER_ROUTE:
+            return self.offer(_lineage(_only("an offer", raw, ("lineage",))["lineage"]))
+        if path == REVIEWS_STATUS_ROUTE:
+            return self.status(_id(_only("a status", raw, ("id",))["id"]))
+        if "id" in raw:
+            return self.detail(_id(_only("a read of one review", raw, ("id",))["id"]))
+        page = _only("a page", raw, (), ("lineage", "limit", "before"))
+        return self.history(
+            _lineage(page["lineage"]) if "lineage" in page else None,
+            limit=_int("limit", page.get("limit", REVIEWS_PAGE_DEFAULT), REVIEWS_PAGE_MAX),
+            before=_int("before", page["before"], MEMORY_REV_MAX) if "before" in page else None,
+        )
+
+    def capability(self) -> Json:
+        """Whether a review could be sent, as last read: for display, never for a launch."""
+        with self._capability_lock:
+            if self._capability is not None and self._clock() - self._capability[0] < CAPABILITY_SECONDS:
+                return self._capability[1]
+            return self._read_capability()
+
+    def offer(self, lineage: str) -> Json:
+        """What of one session can be reviewed now."""
+        with self._lock:
+            reading = self._offers.get(lineage)
+            mine = reading is None
+            if reading is None:
+                reading = self._offers[lineage] = Future()
+        if mine:
+            self._read_offer(lineage, reading)
+        try:
+            return reading.result()
+        except EvidenceRefused as refused:
+            raise _refusal(refused) from None
+
+    def _read_offer(self, lineage: str, reading: Future[Json]) -> None:
+        """Read it for everyone who waits, whatever comes of it. Who asks once this is over gets a reading of their own."""
+        said: Json | None = None
+        fault: BaseException | None = None
+        try:
+            said = resolve_target(self._sources, lineage, self._latest)
+        except BaseException as err:  # noqa: BLE001 — raised again by `result`, to each of them
+            fault = err
+        with self._lock:
+            del self._offers[lineage]
+        if fault is not None:
+            reading.set_exception(fault)
+        elif said is not None:
+            reading.set_result(said)
+
+    def status(self, audit_id: str) -> Json:
+        """One audit without a word of its report: what a page polls, so it reads one row and nothing else."""
+        found = self.store.status(audit_id)
+        return {"review": found.wire() if found is not None else None}
+
+    def history(self, lineage: str | None = None, *, limit: int = REVIEWS_PAGE_DEFAULT, before: int | None = None) -> Json:
+        return self.store.history(lineage, limit=limit, before=before).wire()
+
+    def detail(self, audit_id: str) -> Json:
+        """One audit and its report, as they are stored. A look at its freshness that is due runs beside the answer."""
+        found = self.store.detail(audit_id)
+        if found.review is not None and found.review.over and self._look_due(audit_id):
+            threading.Thread(target=self._look, args=(audit_id,), name=f"review-look-{audit_id}", daemon=True).start()
+        return found.wire()
+
+    # ── The operator's actions ──
+
+    def act(self, body: object) -> Json:
+        """`POST /reviews/action`, once the caller has checked the decision secret. Raises ReviewRefused."""
+        action = body.get("action") if isinstance(body, dict) else None
+        if action == "start":
+            asked = _only("a start", body, ("action", "target", "model"))
+            target = clean_target(asked["target"])
+            if target is None:
+                raise _invalid("a start names a target exactly as it was offered")
+            write = self.start(target, _model(asked["model"]))
+        elif action == "rerun":
+            asked = _only("a rerun", body, ("action", "id", "model"))
+            write = self.rerun(_id(asked["id"]), _model(asked["model"]))
+        elif action == "cancel":
+            write = ReviewWrite(self.cancel(_id(_only("a cancel", body, ("action", "id"))["id"])), changed=False)
+        elif action == "retry_save":
+            write = ReviewWrite(self.retry_save(_id(_only("a save retry", body, ("action", "id"))["id"])), changed=False)
+        else:
+            raise _invalid("an action is one of start, cancel, rerun, retry_save")
+        return {"ok": True, "started": write.changed, "review": write.review.wire()}
+
+    def start(self, target: Mapping[str, str], model: str) -> ReviewWrite:
+        """The first attempt at an offered target; the newest one when it has any."""
+        there = self.store.latest(target)
+        if there is not None:
+            return ReviewWrite(there, changed=False)
+        pinned = self._eligible(target)
+        return self._launch(self.store.reserve(target, label=self._name_of(target["lineage"]), model=model), pinned)
+
+    def rerun(self, audit_id: str, model: str) -> ReviewWrite:
+        """One more attempt at work that is still the same. Work that moved is refused with what is there now."""
+        before = self._known(audit_id)
+        newest = self.store.latest(before.target) or before
+        if newest.id != before.id or not before.over:
+            return ReviewWrite(newest, changed=False)
+        pinned = self._eligible(before.target)
+        return self._launch(self.store.rerun(audit_id, model=model), pinned)
+
+    def cancel(self, audit_id: str) -> ReviewStatus:
+        review = self.store.cancel(audit_id).review
+        with self._lock:
+            running = self._running.get(audit_id)
+        if running is not None:
+            running[1].set()
+        return review
+
+    def retry_save(self, audit_id: str) -> ReviewStatus:
+        """Every unsaved defect once more, from the stored report."""
+        self._known(audit_id)
+        return self._save_defects(audit_id)
+
+    # ── Before anything is sent ──
+
+    def _known(self, audit_id: str) -> ReviewStatus:
+        found = self.store.status(audit_id)
+        if found is None:
+            raise ReviewRefused("unknown_review", "no such review")
+        return found
+
+    def _name_of(self, lineage: str) -> str:
+        """The session's name now: the audit's label, once the session is gone."""
+        for row in self._sources.rows():
+            held = clean_lineage(row.get("lineage"))
+            if held is not None and held["id"] == lineage and row.get("live", True):
+                return row["session"]
+        raise ReviewRefused("unknown_session", "No live session has that lineage")
+
+    def _latest(self, target: Mapping[str, str]) -> str | None:
+        newest = self.store.latest(target)
+        return newest.id if newest is not None else None
+
+    def _read_capability(self) -> Json:
+        """Read now. The caller holds `_capability_lock`, so of many pages one runs the canary."""
+        now = review_capability(self._setup())
+        self._capability = (self._clock(), now)
+        return now
+
+    def _eligible(self, target: Mapping[str, str]) -> PinnedEvidence:
+        """The evidence of a target that can be sent now, or the refusal. Nothing is stored yet."""
+        with self._capability_lock:
+            capability = self._read_capability()
+        if capability["state"] != "available":
+            reason = capability["reason"]
+            raise ReviewRefused("unavailable", UNAVAILABLE[reason], {"reason": reason})
+        try:
+            return collect_evidence(self._sources, dict(target), self._latest)
+        except EvidenceRefused as refused:
+            raise _refusal(refused) from None
+
+    def _launch(self, write: ReviewWrite, pinned: PinnedEvidence) -> ReviewWrite:
+        """Hand a new attempt to its thread. One that somebody else made meanwhile is theirs."""
+        audit = write.review
+        if not write.changed:
+            return write
+        try:
+            named = self.store.pin(audit.id, pinned.digest)
+            if not named.changed:
+                return ReviewWrite(named.review, changed=True)  # made by this press, and cancelled since
+            cancel = threading.Event()
+            thread = threading.Thread(target=self._run, args=(audit, pinned, cancel), name=f"review-{audit.id}", daemon=True)
+            with self._lock:
+                if self._stopping.is_set():
+                    return ReviewWrite(self.store.finish(audit.id, NoReportEnd("interrupted")).review, changed=True)
+                self._running[audit.id] = (thread, cancel)
+                thread.start()
+        except BaseException:
+            with self._lock:
+                self._running.pop(audit.id, None)
+            self.store.finish(audit.id, NoReportEnd("interrupted"))
+            raise
+        return ReviewWrite(named.review, changed=True)
+
+    # ── On the attempt's own thread ──
+
+    def _run(self, audit: ReviewStatus, pinned: PinnedEvidence, cancel: threading.Event) -> None:
+        try:
+            if self._attempt(audit, pinned, cancel):
+                self._save_defects(audit.id)
+                if self._look_due(audit.id):
+                    self._look(audit.id)
+        except sqlite3.Error:
+            pass  # what was stored stands: a defect not marked is unsaved, and an attempt left open is closed by `recover`
+        finally:
+            with self._lock:
+                self._running.pop(audit.id, None)
+
+    def _attempt(self, audit: ReviewStatus, pinned: PinnedEvidence, cancel: threading.Event) -> bool:
+        """Run the reviewer and close the attempt, whatever happens. Whether this left a report."""
+
+        def sending() -> None:
+            # The canary takes a moment, so the work is asked once more. A session that closed since moved nothing.
+            if check_freshness(self._sources, audit.target, pinned.digest)["state"] == "stale":
+                raise _NotSent("evidence_changed")
+            if not self.store.send(audit.id).changed:
+                raise _NotSent(None)
+
+        conversation = str(uuid.uuid4())
+        self._reviewers.add(conversation)
+        try:
+            run = run_review(
+                pinned.packet, audit.model, self._setup(), session_id=conversation, on_sending=sending, cancel=cancel
+            )
+        except _NotSent as stopped:
+            if stopped.reason is not None:
+                self._end(audit.id, NoReportEnd(stopped.reason))
+            return False
+        except Exception:  # noqa: BLE001 — a fault of ours still ends the attempt with a reason
+            self._end_without(audit.id)
+            return False
+        try:
+            return self._end(audit.id, _end_of(run)) and run.report is not None
+        except ValueError:  # an end the store refuses: say that it failed, never leave it open
+            self._end_without(audit.id)
+            return False
+
+    def _end_without(self, audit_id: str) -> None:
+        """No answer this bridge can use. What was sent may have been charged, so its usage stays unknown."""
+        sent = self._known(audit_id).sent_at is not None
+        self._end(audit_id, NoReportEnd("client_error" if sent else "interrupted"))
+
+    def _end(self, audit_id: str, end: ReportEnd | NoReportEnd) -> bool:
+        """Write how it ended, again after a pause when the store cannot be written. Whether this was the end."""
+        for pause in END_AGAIN_SECONDS:
+            try:
+                return self.store.finish(audit_id, end).changed
+            except sqlite3.Error:
+                self._stopping.wait(pause)
+        return self.store.finish(audit_id, end).changed
+
+    def _look_due(self, audit_id: str) -> bool:
+        """Whether nobody asked for FRESHNESS_SECONDS. Yes is said once: who hears it looks."""
+        now = self._clock()
+        with self._lock:
+            last = self._checked.get(audit_id)
+            if last is not None and now - last < FRESHNESS_SECONDS:
+                return False
+            self._checked[audit_id] = now
+        return True
+
+    def _look(self, audit_id: str) -> None:
+        """Ask whether the work moved, and store the answer. A report is worth reading without it."""
+        try:
+            with self._looking:
+                stored = self._known(audit_id)
+                self.store.mark_freshness(audit_id, check_freshness(self._sources, stored.target, stored.evidence_digest))
+        except Exception:  # noqa: BLE001 — not known, so what was known stands
+            return
+
+    # ── The findings ──
+
+    def _save_defects(self, audit_id: str) -> ReviewStatus:
+        """Try each unsaved defect once. A report is stored by now, so nothing here can lose a word of it."""
+        detail = self.store.detail(audit_id)
+        audit, report = detail.review, detail.report
+        assert audit is not None  # the caller read it, and no audit is ever removed
+        if report is None or not audit.unsaved:
+            return audit
+        said = {concern["id"]: concern for concern in report["concerns"]}
+        saved_before: dict[tuple[str, ...], str] | None = None
+        for concern_id in audit.unsaved:
+            concern = said[concern_id]
+            if not self._findings_on():
+                audit = self.store.mark_unsaved(audit_id, concern_id, "off").review
+                continue
+            if saved_before is None:
+                saved_before = self._saved_before(audit)
+            try:
+                receipt = self._capture(audit, concern, report["evidence"], saved_before.get(_words(concern)))
+            except FindingRefused as refused:
+                audit = self.store.mark_unsaved(audit_id, concern_id, "full" if refused.code == "full" else "refused").review
+            except sqlite3.Error:
+                audit = self.store.mark_unsaved(audit_id, concern_id, "unreachable").review
+            else:
+                audit = self.store.mark_saved(audit_id, concern_id, finding=receipt.id, rev=receipt.rev).review
+        return audit
+
+    def _capture(
+        self, audit: ReviewStatus, concern: Mapping[str, Any], evidence: Collection[Mapping[str, Any]], repeats: str | None
+    ) -> FindingReceipt:
+        """The defect's receipt. An earlier try may have landed with its answer lost, when the finding it repeats was not yet
+        there or was another: then the id is taken by the same report in another place, and this asks for that one."""
+        submission = finding_submission(audit.id, concern, evidence)
+        producer = FindingProducer(
+            FindingObserver("reviewer", audit.id, f"Reviewer ({audit.model})"),
+            source_lineage=audit.target["lineage"],
+            source_label=audit.label,
+            turn=audit.target["turn"],
+            revision=audit.target["revision"],
+        )
+        taken = None
+        for known in (repeats, None):
+            try:
+                return self._findings.capture(replace(submission, repeats=known), producer)
+            except FindingRefused as refused:
+                if refused.code != "submission_conflict":
+                    raise
+                taken = refused.more["id"]
+        return self._findings.capture(replace(submission, repeats=taken), producer)
+
+    def _saved_before(self, audit: ReviewStatus) -> dict[tuple[str, ...], str]:
+        """What earlier reviews of this session saved: each defect's words, and the finding that holds them."""
+        found: dict[tuple[str, ...], str] = {}
+        page = self.store.history(audit.target["lineage"], limit=REPEATS_SEARCHED, before=audit.seq)
+        for earlier in page.reviews:  # newest first, so the newest finding of the same words wins
+            saved = {save["concern"]: save["finding"] for save in earlier.saves if save["state"] == "saved"}
+            report = self.store.detail(earlier.id).report if saved else None
+            for concern in report["concerns"] if report is not None else ():
+                if concern["id"] in saved:
+                    found.setdefault(_words(concern), saved[concern["id"]])
+        return found
+
+
+def _words(concern: Mapping[str, Any]) -> tuple[str, ...]:
+    """What makes two defects one: the task, the place and the description, whatever their case and spacing."""
+    return (concern["task"], *(" ".join(concern[name].split()).casefold() for name in ("location", "description")))
+
+
+def _end_of(run: ReviewRun) -> ReportEnd | NoReportEnd:
+    if run.report is not None and run.counts is not None:
+        return ReportEnd(run.report, run.counts, run.usage)
+    return NoReportEnd(run.reason or "client_error", run.usage)
+
+
+def finding_submission(audit_id: str, concern: Mapping[str, Any], evidence: Collection[Mapping[str, Any]]) -> FindingSubmission:
+    """What a confirmed defect is saved with: the twin of the wire's `review_finding_submission`."""
+    cited = (item for item in evidence if item["id"] in concern["evidence"])
+    return FindingSubmission(
+        submission_id=f"{audit_id}.{concern['id']}",
+        description=concern["description"],
+        impact=concern["impact"],
+        evidence=(
+            FindingEvidence(f"{concern['location']}\n{concern['example']}"),
+            *(FindingEvidence(f"Read in: {item['label']} ({item['digest']})") for item in cited),
+        ),
+        next_check=concern["next_check"],
+    )
+
+
+# ── Requests ──────────────────────────────────────────────────────────────────────────────────────────────────
+# Strict, as the wire's schemas are. The message names the fields a request has, never the ones it carried.
+
+
+def _invalid(message: str) -> ReviewRefused:
+    return ReviewRefused("invalid", message)
+
+
+def _refusal(refused: EvidenceRefused) -> ReviewRefused:
+    return ReviewRefused(refused.code, str(refused), {"offer": refused.offer} if refused.offer is not None else None)
+
+
+def _only(what: str, given: object, needs: Collection[str], may: Collection[str] = ()) -> Json:
+    if not isinstance(given, dict) or not set(needs) <= set(given) <= {*needs, *may}:
+        takes = " and ".join(part for part in (", ".join(needs), f"at most {', '.join(may)}" if may else "") if part)
+        raise _invalid(f"{what} takes {takes}, and nothing else")
+    return given
+
+
+def _query(query: str) -> Json:
+    try:
+        return query_fields(query, ("limit", "before"))
+    except ValueError:
+        raise _invalid("a read names each parameter once") from None
+
+
+def _matched(pattern: re.Pattern[str], value: object, message: str) -> str:
+    if not isinstance(value, str) or pattern.fullmatch(value) is None:
+        raise _invalid(message)
+    return value
+
+
+def _id(value: object) -> str:
+    return _matched(REVIEW_ID_RE, value, "id is a review's: audit- and 12 hex digits")
+
+
+def _lineage(value: object) -> str:
+    return _matched(LINEAGE, value, "lineage is a session's lineage id")
+
+
+def _model(value: object) -> str:
+    if not isinstance(value, str) or value not in MODEL_ALIASES:
+        raise _invalid(f"model is one of {', '.join(MODEL_ALIASES)}")
+    return value
+
+
+def _int(name: str, value: object, high: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= high:
+        raise _invalid(f"{name} is an integer from 1 to {high}")
+    return value

@@ -1,10 +1,24 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { RackSession } from '../engine/terminal/multi-terminal-layout.ts';
+import { reviewable_lineage } from '../engine/terminal/rack-view.ts';
+import type { ProfileInfo } from '../engine/terminal/terminal-status-logic.ts';
 import { read_inspection, type Incident, type Inspection } from './diagnostics-client.ts';
+import type { ReviewsCommand, ReviewsView } from './review-client.ts';
+import ReviewLine from './ReviewLine.vue';
 
-const props = defineProps<{ origin: string; initial: string; sessions: RackSession[]; ended: string[] }>();
-const emit = defineEmits<{ close: [] }>();
+const props = defineProps<{
+    origin: string;
+    initial: string;
+    sessions: RackSession[];
+    ended: string[];
+    profiles?: ProfileInfo[];
+    /** Absent on a bridge without reviews. */
+    reviews?: ReviewsView;
+    /** The rack is frozen. */
+    disabled?: boolean;
+}>();
+const emit = defineEmits<{ close: []; review: [session: string]; act_review: [command: ReviewsCommand] }>();
 const dialog = ref<HTMLDialogElement>();
 const body = ref<HTMLElement>();
 const session = ref(props.initial);
@@ -19,6 +33,10 @@ const error = ref('');
 const read_at = ref('');
 const date = (at: number) => new Date(at * 1000).toLocaleString();
 let active: AbortController | undefined;
+
+/** The inspected session's own, by lineage: an ended name has none, and may be another session's by now. */
+const review_lineage = computed(() => reviewable_lineage(props, session.value));
+const review = computed(() => props.reviews?.recent.find(({ target }) => target.lineage === review_lineage.value) ?? null);
 
 // Pin the inspected session until the operator chooses another, even if the rack moves its focus.
 async function inspect(incident?: Incident): Promise<void> {
@@ -66,6 +84,25 @@ onBeforeUnmount(() => {
             <button type="button" @click="inspect()">{{ selected ? '← Session' : 'Refresh' }}</button>
         </div>
         <div ref="body" class="body" tabindex="0">
+            <!-- On no inspection: a review can be reached when the session’s state cannot be read. -->
+            <section v-if="reviews && !selected">
+                <h2>Adversarial review</h2>
+                <ReviewLine
+                    v-if="review"
+                    :review="review"
+                    :outcome="reviews.outcome"
+                    :disabled="disabled"
+                    @act="(command) => emit('act_review', command)"
+                />
+                <button v-if="review_lineage" type="button" class="incident" :disabled="disabled" @click="emit('review', session)">
+                    <span>Review its finished turn<small>Shows the scope, the model and the extra usage first</small></span>
+                    Open →
+                </button>
+                <button v-else type="button" class="incident" :disabled="disabled" @click="emit('act_review', { do: 'open' })">
+                    <span>Every review<small>Reports stay there after a session ends</small></span>
+                    Open →
+                </button>
+            </section>
             <p v-if="error" role="alert" class="warn">{{ error }}</p>
             <p v-else-if="!data" role="status">Reading session…</p>
             <template v-else>

@@ -338,6 +338,10 @@ Small JSON values the rack's sessions keep under a key, in one of three scopes: 
 
 Tests: `tests/test_findings.py`, `tests/test_shared_memory.py` (the stores), `tests/test_memory_cli.py`, `tests/test_finding_hooks.py` (the cue), `tests/test_finding_routes.py`, `tests/test_memory_routes.py` (the routes over real HTTP, replaying `findings-exchange.json` and `shared-memory-exchange.json` of `schemas/tests/fixtures/`).
 
+## The reviewer
+
+A model challenges a finished turn's claims from pinned evidence, and returns only a report (wire: `schemas/src/reviews.ts`). `POST /reviews/action` is the operator's, behind the decision secret; only `GET /reviews?id=` serves a report. The order of a start and of its saves: owned by `tldrack/review_service.py` — see the note there. It is `unavailable` until the operator approves a login. The process: owned by `tldrack/review_sandbox.py` — see the note there. **Never loosen its profile or start the client without it.** A client release outside `PROVEN_CLIENTS` waits until somebody proves it. After a change to it or `reviewer.py` run both test files on a Mac: CI has no Seatbelt.
+
 ## Agent ops and the session ledger
 
 - **Attention metrics** (`rack_metrics.py`): a local SQLite file, `GET /rack-metrics`, `POST /rack-metrics/event|settings`. The bridge writes its own attention signals there through `SignalQueue`, so no hook waits on SQLite.
