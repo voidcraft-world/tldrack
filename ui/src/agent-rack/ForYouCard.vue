@@ -22,7 +22,7 @@ type Item = z.infer<typeof task>;
 const data = shallowRef<z.infer<typeof listing>>();
 const error = ref('');
 const saving = ref(false);
-const folded = ref(false);
+const folded = ref(true);
 /** The tasks whose context is unfolded: what the agent said before it asked. */
 const unfolded = ref(new Set<number>());
 const disabled = computed(() => props.stale || !props.rack?.reachable || props.rack.frozen);
@@ -203,7 +203,8 @@ async function send_ticks(body: { id: number; done: boolean } | { ids: number[];
 
 <style scoped>
 .for-you {
-    font-size: clamp(13px, 9.4px + 1cqw, 17px);
+    --target: 24px;
+    font-size: clamp(13px, 9px + 1cqw, 14px);
     color: var(--rack-text);
     background: var(--rack-raised);
     border-left: 2px solid #ffd183;
@@ -214,7 +215,7 @@ button {
     border: 0;
     font: inherit;
     color: inherit;
-    min-height: 32px;
+    min-height: var(--target);
     outline-offset: -2px;
 }
 button:enabled,
@@ -229,9 +230,9 @@ summary:hover {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 4px 10px;
+    gap: 2px 8px;
     width: 100%;
-    padding: 7px 10px;
+    padding: 4px 8px;
     color: var(--rack-muted);
 }
 strong {
@@ -250,8 +251,12 @@ b,
 }
 .group,
 .done {
-    padding: 2px 10px 6px;
+    padding: 1px 4px;
     border-top: 1px solid #ffffff19;
+}
+.done summary {
+    padding-inline: 4px;
+    line-height: var(--target);
 }
 .session {
     font-family: monospace;
@@ -270,9 +275,10 @@ blockquote {
 }
 .item {
     display: grid;
-    grid-template-columns: 34px minmax(0, 1fr) auto;
+    grid-template-columns: var(--target) minmax(0, 1fr) auto;
+    column-gap: 4px;
     align-items: start;
-    line-height: 1.4;
+    line-height: 1.3;
 }
 .task {
     text-align: left;
@@ -282,20 +288,21 @@ blockquote {
     color: inherit;
 }
 .context {
-    min-width: 32px;
+    min-width: var(--target);
     color: var(--rack-muted);
 }
 [role='checkbox'] {
-    font-size: 1.45em;
+    padding: 0;
+    font-size: 1.35em;
     line-height: 1;
 }
 .task,
 .item > span {
-    padding-block: 6px;
+    padding-block: 3px;
 }
 blockquote,
 p {
-    margin: 4px 8px 8px;
+    margin: 2px 4px 4px;
     white-space: pre-wrap;
 }
 .item > blockquote {
@@ -304,5 +311,10 @@ p {
 blockquote {
     padding-left: 10px;
     border-left: 1px solid currentColor;
+}
+@media (pointer: coarse) {
+    .for-you {
+        --target: 36px;
+    }
 }
 </style>

@@ -251,6 +251,8 @@ test('a FOR YOU session link selects the requesting agent through the canvas', a
     const card = view.get('.canvas [aria-label="For you"]');
     const decisions = view.get('#' + LEAD_DECISIONS_SLOT_ID).element;
     expect(decisions.compareDocumentPosition(card.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(card.text()).not.toContain(item.text);
+    await card.get('.heading').trigger('click');
     expect(card.text()).toContain(item.text);
     expect(card.get('.session').text()).toContain('Login flow');
     expect(card.text()).not.toContain(item.session);

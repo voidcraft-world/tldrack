@@ -16,6 +16,9 @@ test('FOR YOU pools two sessions, opens a task where it was asked and keeps tick
     await finish_turn('build', 'Two things left.\n### FOR YOU\n- [ ] Pull main in the main checkout\n- [ ] Restart the dev server');
     await finish_turn('review', '### FOR YOU\n- [ ] Check the new login flow');
     await card.getByText('3 open').waitFor({ timeout: UI_TIMEOUT_MS });
+    const heading = card.getByRole('button', { name: /FOR YOU/ });
+    assert.equal(await heading.getAttribute('aria-expanded'), 'false');
+    await heading.click();
     await card.getByRole('button', { name: /What the agent said before: Pull main/ }).click();
     await card.getByRole('blockquote').waitFor();
     const grip = card.getByRole('separator', { name: 'Resize Task list' });
@@ -48,6 +51,9 @@ test('FOR YOU pools two sessions, opens a task where it was asked and keeps tick
     await card.getByRole('checkbox', { name: /Pull main/ }).click();
     await card.getByText('2 open').waitFor({ timeout: UI_TIMEOUT_MS });
     await page.reload();
+    await card.getByText('2 open').waitFor({ timeout: UI_TIMEOUT_MS });
+    assert.equal(await heading.getAttribute('aria-expanded'), 'false');
+    await heading.click();
     await eventually('completion kept after reload', async () => await card.getByText('1 completed today').isVisible());
     // Two tasks stay open, one per session; each session's own box is a checkbox too.
     assert.equal(await card.getByRole('checkbox', { name: /^Mark done:/ }).count(), 2);

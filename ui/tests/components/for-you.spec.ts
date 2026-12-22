@@ -14,10 +14,31 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+test('new requests update the counts without opening the list', async () => {
+    const next = { ...item, id: 2, text: 'Choose a release date' };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ items: [item], requested: 1 }))
+        .mockResolvedValueOnce(Response.json({ items: [item, next], requested: 2 })));
+    const view = mount(ForYouCard, { props });
+    await flushPromises();
+    const heading = view.get('.heading');
+    expect(heading.attributes('aria-expanded')).toBe('false');
+    expect(heading.text()).toContain('1 open');
+    expect(view.find('.list').exists()).toBe(false);
+    await view.setProps({ revision: 'next' });
+    await flushPromises();
+    expect(heading.text()).toContain('2 open');
+    expect(heading.text()).toContain('2 requested today');
+    expect(view.find('[role=separator]').exists()).toBe(false);
+    await heading.trigger('click');
+    expect(heading.attributes('aria-expanded')).toBe('true');
+    expect(view.text()).toContain(next.text);
+});
+
 test('the bottom grip resizes the checklist, survives folding and resets to content height', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ items: [item], requested: 1 })));
     const view = mount(ForYouCard, { props });
     await flushPromises();
+    await view.get('.heading').trigger('click');
     const grip = view.get('[role=separator]');
     const section = view.get<HTMLElement>('.canvas-section').element;
     vi.spyOn(section, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 200));
@@ -39,6 +60,7 @@ test('the pooled list follows identity, keeps order and refreshes only on a chan
     vi.stubGlobal('fetch', fetcher);
     const view = mount(ForYouCard, { props });
     await flushPromises();
+    await view.get('.heading').trigger('click');
     expect(view.text()).toContain('3 open');
     expect(view.text()).toContain('2 requested today');
     expect(view.findAll('.group')).toHaveLength(2);
@@ -72,6 +94,7 @@ test('a press on a task asks for its place in the live session that asked it', a
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ items, requested: 2 })));
     const view = mount(ForYouCard, { props: { ...props, origin: 'https://find.example' } });
     await flushPromises();
+    await view.get('.heading').trigger('click');
     // The session was renamed since it asked: the find follows the conversation, as the header does.
     await view.get('.task').trigger('click');
     expect(view.emitted('find')).toEqual([['renamed', 'Pull main']]);
@@ -95,6 +118,7 @@ test('a tick sends only its id behind the decision secret and moves it to comple
     vi.stubGlobal('fetch', fetcher);
     const view = mount(ForYouCard, { props });
     await flushPromises();
+    await view.get('.heading').trigger('click');
     await view.findAll('[role=checkbox]')[1]!.trigger('click');
     await flushPromises();
     expect(fetcher).toHaveBeenCalledWith(props.origin + '/inbox/tasks', expect.objectContaining({
@@ -114,6 +138,7 @@ test('a failed read offers retry and a failed write leaves the task visible', as
     await flushPromises();
     await view.get('[role=alert] button').trigger('click');
     await flushPromises();
+    await view.get('.heading').trigger('click');
     await view.findAll('[role=checkbox]')[1]!.trigger('click');
     await flushPromises();
     expect(view.get('[role=alert]').text()).toContain('Could not');
@@ -130,6 +155,7 @@ test("a session's box ticks every open task shown for it, and no other session's
     vi.stubGlobal('fetch', fetcher);
     const view = mount(ForYouCard, { props: { ...props, origin: 'https://third.example' } });
     await flushPromises();
+    await view.get('.heading').trigger('click');
     const box = view.get('[aria-label="Mark all 2 done: Release checks"]');
     await box.trigger('click');
     await flushPromises();
