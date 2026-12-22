@@ -16,7 +16,6 @@ import { MAX_RUN_STEPS } from '../src/lead.ts';
 import { NEXT_STEP_ACTIONS } from '../src/next-step.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
 import * as reviews from '../src/reviews.ts';
-import { REVIEW_LIST_USD_MAX, REVIEW_MODELS, REVIEW_TIMEOUT_SECONDS, REVIEW_TURNS_MAX } from '../src/reviews.ts';
 import * as memory from '../src/shared-memory.ts';
 
 /**
@@ -132,12 +131,12 @@ describe('the Python twins', () => {
 
   it('review limits: bridge/tldrack/claude_cli.py models, time and price, and headless.py turns', () => {
     const cli = python('bridge/tldrack/claude_cli.py');
-    assert.deepEqual(tuple(cli, 'MODEL_ALIASES'), [...REVIEW_MODELS]);
-    assert.equal(integer(cli, 'CALL_TIMEOUT_SECONDS'), REVIEW_TIMEOUT_SECONDS);
+    assert.deepEqual(tuple(cli, 'MODEL_ALIASES'), [...reviews.REVIEW_MODELS]);
+    assert.equal(integer(cli, 'CALL_TIMEOUT_SECONDS'), reviews.REVIEW_TIMEOUT_SECONDS);
     const price = /^MAX_TURN_BUDGET_USD\s*=\s*([\d.]+)$/m.exec(cli);
     assert.ok(price, 'MAX_TURN_BUDGET_USD is not a number literal any more: update this pin');
-    assert.equal(Number(price[1]), REVIEW_LIST_USD_MAX);
-    assert.ok(REVIEW_TURNS_MAX <= integer(python('bridge/tldrack/headless.py'), 'AGENT_MAX_TURNS'));
+    assert.equal(Number(price[1]), reviews.REVIEW_LIST_USD_MAX);
+    assert.ok(reviews.REVIEW_TURNS_MAX <= integer(python('bridge/tldrack/headless.py'), 'AGENT_MAX_TURNS'));
   });
 
   it('review evidence: bridge/tldrack/review_evidence.py bounds, patterns, scopes, kinds and reasons', () => {
@@ -179,5 +178,58 @@ describe('the Python twins', () => {
       { from: [...from!.matchAll(/"(\w+)"/g)].map((m) => m[1]!), to: to! },
     ]);
     assert.deepEqual(Object.fromEntries(transitions), FINDING_TRANSITIONS);
+  });
+
+  it('a review\'s answer and report: bridge/tldrack/reviewer.py bounds, names and fields', () => {
+    const reviewer = python('bridge/tldrack/reviewer.py');
+    const bounds = {
+      REVIEW_TURNS_MAX: reviews.REVIEW_TURNS_MAX,
+      REVIEW_PACKET_MAX_BYTES: reviews.REVIEW_PACKET_MAX_BYTES,
+      REVIEW_STDOUT_MAX_BYTES: reviews.REVIEW_STDOUT_MAX_BYTES,
+      REVIEW_STDERR_MAX_BYTES: reviews.REVIEW_STDERR_MAX_BYTES,
+      REVIEW_ANSWER_MAX_BYTES: reviews.REVIEW_ANSWER_MAX_BYTES,
+      REVIEW_REPORT_MAX_BYTES: reviews.REVIEW_REPORT_MAX_BYTES,
+      REVIEW_TASKS_MAX: reviews.REVIEW_TASKS_MAX,
+      REVIEW_CONCERNS_MAX: reviews.REVIEW_CONCERNS_MAX,
+      REVIEW_CITED_MAX: reviews.REVIEW_CITED_MAX,
+      REVIEW_TEXT_MAX_BYTES: reviews.REVIEW_TEXT_MAX_BYTES,
+      REVIEW_LOCATION_MAX_BYTES: reviews.REVIEW_LOCATION_MAX_BYTES,
+      REVIEW_CONCERN_MAX_BYTES: reviews.REVIEW_CONCERN_MAX_BYTES,
+      REVIEW_EXCERPT_MAX_BYTES: reviews.REVIEW_EXCERPT_MAX_BYTES,
+    };
+    for (const [name, value] of Object.entries(bounds)) assert.equal(integer(reviewer, name), value, name);
+    assert.deepEqual(tuple(reviewer, 'REVIEW_VERDICTS'), [...reviews.REVIEW_VERDICTS]);
+    assert.deepEqual(tuple(reviewer, 'REVIEW_CONCERN_KINDS'), [...reviews.REVIEW_CONCERN_KINDS]);
+    assert.equal(pattern(reviewer, 'REVIEW_MODEL_ID_RE'), reviews.REVIEW_MODEL_ID_RE.source);
+    const { coverage, concerns } = reviews.review_answer_schema.shape;
+    assert.deepEqual(tuple(reviewer, '_COVERAGE_FIELDS'), Object.keys(coverage.element.shape));
+    assert.deepEqual(tuple(reviewer, '_CONCERN_FIELDS'), Object.keys(concerns.element.shape));
+    const proven = tuple(reviewer, 'PROVEN_CLIENTS');
+    assert.ok(proven.length > 0 && proven.every((version) => reviews.REVIEW_CLIENT_VERSION_RE.test(version)));
+  });
+
+  it('stored reviews: bridge/tldrack/review_store.py bounds, patterns, states, reasons and refusals', () => {
+    const store = python('bridge/tldrack/review_store.py');
+    const bounds = {
+      REVIEW_REPORT_MAX_BYTES: reviews.REVIEW_REPORT_MAX_BYTES,
+      REVIEW_CONCERNS_MAX: reviews.REVIEW_CONCERNS_MAX,
+      REVIEW_EXCERPT_MAX_BYTES: reviews.REVIEW_EXCERPT_MAX_BYTES,
+      REVIEW_STORE_MAX: reviews.REVIEW_STORE_MAX,
+      REVIEW_STORE_MAX_BYTES: reviews.REVIEW_STORE_MAX_BYTES,
+      REVIEWS_PAGE_DEFAULT: reviews.REVIEWS_PAGE_DEFAULT,
+      REVIEWS_PAGE_MAX: reviews.REVIEWS_PAGE_MAX,
+    };
+    for (const [name, value] of Object.entries(bounds)) assert.equal(integer(store, name), value, name);
+    assert.equal(pattern(store, 'REVIEW_ID_RE'), reviews.REVIEW_ID_RE.source);
+    assert.equal(pattern(store, 'REVIEW_DIGEST_RE'), reviews.REVIEW_DIGEST_RE.source);
+    assert.deepEqual(tuple(store, 'REVIEW_STATES'), [...reviews.REVIEW_STATES]);
+    const reasons = /^REVIEW_INCOMPLETE_REASONS\b[^{]*\{([^}]*)\}/m.exec(store);
+    assert.ok(reasons, 'REVIEW_INCOMPLETE_REASONS is not a dict literal any more: update this pin');
+    assert.deepEqual(Object.fromEntries([...reasons[1]!.matchAll(/"(\w+)": "(\w+)"/g)].map((m) => [m[1]!, m[2]!])), { ...reviews.REVIEW_INCOMPLETE_REASONS });
+    const [, unsaved] = reviews.review_save_schema.options;
+    assert.deepEqual(tuple(store, 'REVIEW_UNSAVED_REASONS'), [...unsaved.shape.reason.options]);
+    const refusals = numbers(store, 'REVIEW_STORE_REFUSALS');
+    assert.deepEqual(Object.keys(refusals).sort(), ['full', 'unknown_review']);
+    for (const [code, status] of Object.entries(refusals)) assert.equal(status, reviews.REVIEW_REFUSALS[code as reviews.ReviewRefusal], code);
   });
 });
