@@ -10,7 +10,8 @@ from the default, which for nearly every part is what is OFF:
 A part that reaches off this machine or acts on it with no click is the other way round: off until
 the operator switches it on, and then listed under `"on"`. Those are `update_check` (a `git fetch`
 on a timer: a stranger's rack makes no network request they did not ask for) and `auto_update`
-(pull, build, restart). An EXPERIMENTAL part starts off the same way, so a stranger's rack runs
+(pull, build, restart), and `auto_pr` (an agent asked to push its branch and open a pull request; owned by
+`pr_ask.py`). An EXPERIMENTAL part starts off the same way, so a stranger's rack runs
 only what has proved itself: `shared_memory` (the `/memory` and `/findings` routes; `shared_memory.py` owns what
 it is), `incident_capture` (owned by `diagnostics.py`), `quiet_turns` (owned by `quiet_turns.py`) and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
 session also opts in at its launch). No code path defaults these on: the `default=False` row
@@ -135,6 +136,7 @@ UPDATE_CHECK, AUTO_UPDATE = "update_check", "auto_update"
 SHARED_MEMORY = "shared_memory"
 SCRIPT_RUNNER = "script_runner"
 QUIET_TURNS = "quiet_turns"
+AUTO_PR = "auto_pr"
 SESSION_INSPECTOR = "session_inspector"
 INCIDENT_CAPTURE = "incident_capture"
 
@@ -202,6 +204,18 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "The update check's `git fetch`, then a page build and a bridge restart of a few seconds each time main moves. "
         "Sessions keep running.",
         "You press UPDATE yourself, on the Settings page.",
+        default=False,
+    ),
+    Feature(
+        AUTO_PR,
+        BRIDGE,
+        "Agents open their pull requests",
+        "When a turn ends in a worktree whose branch holds work and has no open pull request, asks the agent once to "
+        "commit, push and open it, or to say why not. A Codex session hears the same rule beside its prompt. "
+        "A LEAD's workers are never asked: their run opens theirs.",
+        "One more reply per branch and conversation, and a `git status` as such a turn ends. The agent then pushes to "
+        "your remote with no click.",
+        "Work can sit on a branch with no pull request. The rack's NEEDS PR filter lists it, and the PR button opens one.",
         default=False,
     ),
     Feature(

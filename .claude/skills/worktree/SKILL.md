@@ -40,7 +40,10 @@ but excludes it from **PR** and **CLEAN**.
 - Report three lines: the branch, the path (`wt path <branch>`), and the tmux name `wt-<slug>`
   (`wt session <branch>`). If this session is inside a tmux pane the rack already lists, say the
   rack shows it on its island after the next hook event (the bridge reads `cwd` from the hooks).
-- Leaving: `ExitWorktree({ action: "keep" })` keeps the work for the rack's `PR` button. `"remove"`
+- Finishing: a worktree's work is done when its pull request is open. Once it is finished and checked, commit,
+  push and run `gh pr create` yourself, with a title and body that say what changed and how you checked it, and
+  close with the link. Do not wait to be asked. Leave it only if the user or the repository said to, and say so.
+- Leaving: `ExitWorktree({ action: "keep" })` keeps the tree, for the PR's review and the rack's CLEAN. `"remove"`
   runs the `WorktreeRemove` hook when it is installed, which deletes the worktree, and the branch
   only if merged. Claude Code cannot verify a hook-created worktree's state itself, so `remove`
   needs `discard_changes: true` even on a clean tree: check `git status` first, and never remove on

@@ -75,6 +75,7 @@ import {
     can_label,
     create_step_view,
     repo_for_directory,
+    worktree_button_kind,
     worktree_button_view,
     worktree_for_session,
 } from '../engine/terminal/rack-view.ts';
@@ -150,7 +151,9 @@ import { attention_rows, is_directory_heading } from './attention-rows.ts';
 import IslandMark from './IslandMark.vue';
 import { auto_branch } from './auto-branch.ts';
 import { fork_eligible, fork_offers, lead_launch_value, type ForkOffers } from './launch-fork.ts';
-import { chat_query, focus_snippet, highlight_terms, search_rack_rows, starred_rack_rows } from './rack-search.ts';
+import { chat_query, focus_snippet, highlight_terms, only_rack_rows, search_rack_rows, starred_rack_rows } from './rack-search.ts';
+import PrStageFilter from './PrStageFilter.vue';
+import { count_stages, row_stage, type PrStage } from '../engine/terminal/pr-stage.ts';
 import { star_filter_title, star_known, star_title, star_value, starred_count } from './star-client.ts';
 import { PAUSE_CHOICES, pause_button_title, pause_known, pause_value } from './pause-client.ts';
 import { PAUSED_COHORT_LABEL, paused_title } from '../engine/terminal/paused-sessions.ts';
@@ -234,8 +237,8 @@ watch(services_open, (value) => save_sidebar_choice(SERVICES_OPEN_KEY, value ? '
 const PAUSED_OPEN_KEY = 'tldrack:rack-paused-open';
 const paused_open = ref(read_sidebar_choice(PAUSED_OPEN_KEY) === '1');
 watch(paused_open, (value) => save_sidebar_choice(PAUSED_OPEN_KEY, value ? '1' : '0'));
-// Search and stars reveal folded bands, just as they reveal folded families.
-const filter_active = computed(() => !!session_search.value.trim() || starred_only.value);
+// Search, stars and a PR stage reveal folded bands, just as they reveal folded families.
+const filter_active = computed(() => !!session_search.value.trim() || starred_only.value || stage_only.value !== null);
 const services_expanded = computed(() => services_open.value || filter_active.value);
 const paused_expanded = computed(() => paused_open.value || filter_active.value);
 function directory_expanded(row: RackRow): boolean {
@@ -1758,6 +1761,24 @@ watch(starred_total, (total) => {
     if (!total) starred_only.value = false;
 });
 
+// ── PR stages ───────────────────────────────────────────────────────────
+//
+// Which sessions still need a PR, a fix, a merge or a clean-up: owned by `engine/terminal/pr-stage.ts` — see the note
+// there. Counted over every session, folded or not. Not remembered, for the star filter's reason; and it lets go when
+// the last session leaves the stage (the last PR merged), as that one does.
+const stage_only = ref<PrStage | null>(null);
+function stage_of(row: RackRow): PrStage | null {
+    const worktree = row.kind === 'session' && row.session ? worktree_by_session.value.get(row.session) : undefined;
+    return row_stage(row.island, worktree && worktree_button_kind(worktree));
+}
+const stage_counts = computed(() => count_stages(rows.value, stage_of));
+watch(
+    () => stage_only.value !== null && stage_counts.value[stage_only.value] === 0,
+    (gone) => {
+        if (gone) stage_only.value = null;
+    }
+);
+
 /** The row draws the star: a starred row always (so it can be cleared), else a live agent row. */
 function shows_star(row: RackRow): boolean {
     return star_known(row) && (row.starred || can_rename(row));
@@ -1805,11 +1826,9 @@ function save_fold_choices(next: Map<string, boolean>): void {
         /* The choice still lasts this page. */
     }
 }
-/** FIND and ★ open every family (rule 4), so nothing reads as folded while either narrows the list. */
+/** FIND, ★ and a PR stage open every family (rule 4), so nothing reads as folded while one narrows the list. */
 const folded = computed<Set<string>>(() =>
-    session_search.value.trim() || starred_only.value
-        ? new Set()
-        : folded_families(rows.value, payload.value?.task_groups, fold_choices.value)
+    filter_active.value ? new Set() : folded_families(rows.value, payload.value?.task_groups, fold_choices.value)
 );
 function is_folded(row: RackRow): boolean {
     return !!row.node_id && folded.value.has(row.node_id);
@@ -1857,11 +1876,12 @@ const shown_rows = computed<RackRow[]>(() => {
                   paused: !paused_open.value,
               }
     );
-    // ★ narrows first, so FIND then searches inside the starred sessions.
-    const base = starred_only.value ? starred_rack_rows(grouped) : grouped;
+    // ★ and the PR stage narrow first, so FIND then searches inside them.
+    const starred = starred_only.value ? starred_rack_rows(grouped) : grouped;
+    const base = stage_only.value ? only_rack_rows(starred, (row) => stage_of(row) === stage_only.value) : starred;
     const visible = session_search.value.trim()
         ? search_rack_rows(base, session_search.value, chat_matches.value)
-        : starred_only.value
+        : filter_active.value
           ? base
           : fold_rows(base, folded.value, asks_now);
     return held_order.value ? hold_row_order(held_order.value, visible) : visible;
@@ -2624,6 +2644,8 @@ onUnmounted(() => {
                     ><template v-else-if="chat_state === 'error'"> · chat ✗</template>
                 </span>
             </div>
+
+            <PrStageFilter v-if="session_view === 'list'" v-model="stage_only" :counts="stage_counts" />
 
             <slot name="inspector" />
 

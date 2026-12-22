@@ -19,6 +19,7 @@ import type { NextStep } from '@tldrack/schemas/next-step.ts';
 import type { SessionLead, SessionWorker } from '@tldrack/schemas/lead.ts';
 import { session_families, flatten_family, visible_families } from './session-families.ts';
 import { render_query, type TerminalRenderOptions } from './terminal-render-options.ts';
+import type { PrStage } from './pr-stage.ts';
 import {
     background_jobs_label,
     progress_label,
@@ -200,6 +201,10 @@ export interface SessionIsland {
     idle?: true;
     /** The branch's work is on the base (`rack-view.ts::work_landed`): its readout says LANDED, not a PR state. */
     landed?: true;
+    /** The next step this branch waits for (`pr-stage.ts::island_stage`). Absent: none, or not known. */
+    stage?: PrStage;
+    /** A `merge` stage GitHub would take now. */
+    ready?: true;
 }
 
 /** How urgent a context-left reading is. `normal` draws in the row's own colour. */

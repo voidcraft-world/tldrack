@@ -121,6 +121,20 @@ A row can carry one badge beside its mark:
 ✅, ☑️ and 📖 never carry ⚠️: one closing message is either done or open. 🙋 and 💀 never carry a badge. A ⚠️ you
 parked with ⏸ draws nothing until you next prompt that session.
 
+### From branch to main
+
+Under FIND, a chip counts the sessions at each step of their branch. Press one to list only those.
+
+| Chip | The session's worktree | Its row's button |
+|:---:|---|:---:|
+| `NEEDS PR` | holds commits or uncommitted changes, with no open pull request | `PR` |
+| `FIX PR` | has an open pull request that cannot merge: a conflict, a failed check, requested changes or a draft | `PR ✗` |
+| `MERGE` | has any other open pull request. `✓` is ready now | `PR ✓` `PR ↗` |
+| `CLEAN` | has landed: the worktree and its branch can go | `CLEAN` |
+
+This needs `gh`, and a repository the worktree plugin serves. Sessions on the main checkout have no step, and a LEAD's
+workers never count under `NEEDS PR`: their run opens theirs.
+
 ### Inspect a session
 
 Select an agent and press **Inspect** below the session search, or right-click a robot in **3D View**
@@ -181,6 +195,7 @@ Everything below is off until you turn it on. **Settings → FEATURES** has the 
 | | Adds | Turn on |
 |---|---|---|
 | **Ollama** | a local model suggests the next step for a finished session | Settings → FEATURES → Next step |
+| **Agents open their pull requests** | an agent whose turn ends with work and no pull request is asked once to open it, or to say why not | Settings → FEATURES |
 | **ntfy** | a push to your phone when an agent has waited on you a while | `tldrack notify --init` once, then its switch in Settings |
 | **An Android phone** | grade Laya's verdicts from the phone, over USB | [`android/README.md`](android/README.md) |
 

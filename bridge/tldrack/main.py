@@ -102,6 +102,7 @@ from tldrack.rack_script.trial import ARM_ON as RUNNER_ARM_ON
 from tldrack.rack_script.trial import RUNNER_PROMPT, SPAWN_RUNNER_OFF, RunnerSwitch, kind_refusal as runner_kind_refusal
 from tldrack.rack_script.trial_arms import TrialArmLog, resolve_arms_path
 from tldrack import plan_ask
+from tldrack import pr_ask
 from tldrack.lead import plan_link
 from tldrack.lead import stall as lead_stall
 from tldrack.pane_typist import capture_pane, draft_line
@@ -211,6 +212,7 @@ from tldrack.features import (
     CODE_WATCH,
     LEDGER_INGEST,
     PUBLIC_STATUS,
+    AUTO_PR,
     QUIET_TURNS,
     SCRIPT_RUNNER,
     SHARED_MEMORY,
@@ -1294,6 +1296,22 @@ def build_status_handler(
     # Which linked worktree holds a path, read off git's files behind a short cache (work_trees.py).
     tree_resolver = TreeResolver()
 
+    def pull_request_view(path: str) -> dict | None:
+        """What the worktree at `path` owes a pull request, from the mounted worktree plugin, asked in process."""
+        view = getattr(capability("worktree"), "pull_request_view", None)
+        try:
+            return view(path) if callable(view) else None
+        except Exception:  # noqa: BLE001 — a plugin bug is an agent not asked, never a hook without its state
+            return None
+
+    # Which agents have been asked to open their pull request (pr_ask.py).
+    pr_asks = pr_ask.PrAsks(pull_request_view)
+
+    def works_in(session: str, cwd: object) -> str | None:
+        """The linked worktree a session works in now, as its row says it (work_trees.py § WHAT WINS ON THE ROW)."""
+        tree = row_field(cwd, work_trees.get(session) if work_trees is not None else None, tree_resolver)
+        return tree["path"] if tree is not None else None
+
     def served_worktree_repos_now() -> tuple[str, ...] | None:
         """The mounted worktree plugin's repositories, asked in process (doctor.py `worktree_repos_check`)."""
         worktree = capability("worktree")
@@ -1391,6 +1409,7 @@ def build_status_handler(
             loops.forget(session)
         stuck.forget(session)
         finding_cues.forget(session)
+        pr_asks.forget(session)
         verdict_landed.pop(session, None)
 
     # cwd → repo name, cached for the life of the server. A session's repo is
@@ -3354,6 +3373,7 @@ def build_status_handler(
                 loops.rename(old, new)
             stuck.rename(old, new)
             finding_cues.rename(old, new)
+            pr_asks.rename(old, new)
             carry_on_rename(verdict_landed, old, new)
             carry_on_rename(judged_from, old, new)  # the turn the judge read (`judge_turn_end`)
             if auto_names is not None:
@@ -5183,6 +5203,26 @@ def build_status_handler(
             # state_arbiter.py's refine_turn_end owns why.
             reported = state
             state = refine_turn_end(state, event, lambda: background_now(session))
+            # A plain session whose answer to this hook reaches it, while the operator has the switch on (pr_ask.py).
+            conversation = typed(payload.get("session_id"), str, "")
+            may_ask_pr = (
+                event in ("Stop", "UserPromptSubmit")
+                and answerable
+                and pane_resolved
+                and not antigravity
+                and bool(conversation)
+                and not is_subagent_hook(payload)
+                and switches.on(AUTO_PR)
+                and (lead_service is None or lead_service.role_of(session) is None)
+            )
+            # Asked to open its pull request, the agent goes on: this Stop ended no turn, so the row stays busy.
+            pr_answer = None
+            if event == "Stop" and may_ask_pr and pr_ask.turn_ended(payload, state):
+                reason = pr_asks.at_stop(session, conversation, works_in(session, payload.get("cwd")))
+                if reason is not None:
+                    pr_answer = {"decision": "block", "reason": reason}
+                    state = reported = "busy"
+                    click.echo(f"  pr: asked {session} to open its pull request")
             # A Codex hook names its model in the payload and keeps its
             # transcript under CODEX_HOME — outside the allowlist, correctly,
             # since the tracker parses Claude's JSONL. Only for a path the
@@ -5199,6 +5239,8 @@ def build_status_handler(
             if work_trees is not None and event == "PreToolUse" and not is_subagent_hook(payload):
                 found = work_tree_evidence(payload.get("tool_name"), payload.get("tool_input"), payload.get("cwd"))
                 work_trees.observe(session, found)
+            if event == "PreToolUse" and not is_subagent_hook(payload):
+                pr_asks.note_tool(session, payload)
             # A rebind's evidence: which conversation THIS pane's relay named (lead/keys.py § WHEN IT CHANGES).
             # The pane-resolved path only: a `?session=` hook is anyone's word.
             if lead_service is not None and pane_resolved and pane is not None:
@@ -5247,11 +5289,11 @@ def build_status_handler(
                 work_trees.forget(session)
             # The mission and a LEAD's role ride back as this hook's answer (missions.py § DELIVERED BY THE HOOK).
             hook_contexts: list[str | None] = []
-            conversation = typed(payload.get("session_id"), str, "")
             if operator_tasks is not None and event in ("SessionStart", "SessionEnd"):
                 operator_tasks.forget_hint(session)
             if event in ("SessionStart", "SessionEnd"):  # a compaction starts one too, and drops what was said
                 finding_cues.forget(session)
+                pr_asks.forget(session)
             if event == "UserPromptSubmit":
                 if missions is not None:
                     hook_contexts.append(missions.context_for_prompt(session, answerable=answerable))
@@ -5281,6 +5323,9 @@ def build_status_handler(
                     else None
                 )
                 hook_contexts.append(finding_context)
+                # Codex's Stop cannot be answered, so it hears the rule here (pr_ask.py § THE MOMENT IS THE STOP).
+                if may_ask_pr and profiles is not None and profiles.profile_for_path(transcript_path, kind="codex") is not None:
+                    hook_contexts.append(pr_asks.at_prompt(session, conversation, works_in(session, payload.get("cwd"))))
                 # The script runner, named only to a session the access says yes to, on the one relay whose
                 # answer reaches the agent (rack_script/trial.py § What an opted-in session hears). The arm
                 # read here is the one logged for this conversation (rack_script/trial_arms.py).
@@ -5387,7 +5432,7 @@ def build_status_handler(
             notify_snapshot()
             # Documented hook-output fields ONLY when answering: Claude validates the
             # body against its schema, and a failure drops the whole answer.
-            self._send_json(200, lead_answer or hook_output or {"ok": True})
+            self._send_json(200, lead_answer or pr_answer or hook_output or {"ok": True})
 
         def _keyed_lead_guard(self, event: str, body: bytes) -> dict | None:
             """A relay hook with no pane, from a lead outside tmux: its guards, found by the conversation its live

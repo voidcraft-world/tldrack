@@ -58,6 +58,7 @@ import {
     shows_service_mark,
     type DevServiceRow,
 } from './service-sessions.ts';
+import { island_stage, merge_note, pr_needs_fix, type PrMerge } from './pr-stage.ts';
 import { office_resources, type OfficeResources } from './office-resources.ts';
 import { device_rows, vitals_flag, type DeviceFlag, type DeviceRow, type DevicesState, type VitalsState } from './device-readout.ts';
 import type { DevicesHistory } from './device-history.ts';
@@ -113,6 +114,8 @@ export interface WorktreeRow {
     pr_status: 'opening' | 'open' | 'error' | null;
     pr_url: string | null;
     pr_error: string | null;
+    /** What the open PR waits for (`pr-stage.ts`). Null or absent: unknown, or an older plugin. */
+    pr_merge?: PrMerge | null;
     /**
      * Create-job progress, while `POST /plugin/worktree/create` is still
      * building this branch. `error` is terminal and expires on the bridge.
@@ -174,9 +177,14 @@ export interface WorktreeIsland {
     /**
      * The branch's pull request, from the plugin's PR index and the PR button (`/state.worktree_trees[].pr`):
      * `none` when the index knows of none. ABSENT is unknown (an older plugin, or an index never fetched),
-     * never "no PR".
+     * never "no PR". `merge` is what an open one waits for (`pr-stage.ts`), left out while unknown.
      */
-    pr?: { readonly state: 'open' | 'merged' | 'closed' | 'none'; readonly number: number | null; readonly url: string | null };
+    pr?: {
+        readonly state: 'open' | 'merged' | 'closed' | 'none';
+        readonly number: number | null;
+        readonly url: string | null;
+        readonly merge?: PrMerge;
+    };
     /**
      * The branch's landing (`/state.worktree_trees[].landing`, the harbor's verdict): how its work reached the
      * base, and through which PR. Null or absent: not landed, or not told.
@@ -187,6 +195,8 @@ export interface WorktreeIsland {
      * (`/state.worktree_trees[].has_work`)? Null or absent: not known yet, or an older plugin.
      */
     has_work?: boolean | null;
+    /** Its uncommitted half alone (`/state.worktree_trees[].dirty`), under the same rule. */
+    dirty?: boolean | null;
     /**
      * Built from the session's own `work_tree` because the plugin lists no tree holding it (`island_for_session`):
      * a repository the plugin does not serve. Its title says there is no PR or CLEAN for it here.
@@ -273,7 +283,17 @@ export type WorktreeButtonKind = 'pr' | 'cleanup';
  *  draw the same button in the same words (the office's menu: `agent-office-link.ts`). */
 export type WorktreeButtonRow = Pick<
     WorktreeRow,
-    'branch' | 'dirty' | 'ahead' | 'pr_status' | 'pr_url' | 'pr_error' | 'landed' | 'landing' | 'cleanup_status' | 'cleanup_error'
+    | 'branch'
+    | 'dirty'
+    | 'ahead'
+    | 'pr_status'
+    | 'pr_url'
+    | 'pr_error'
+    | 'pr_merge'
+    | 'landed'
+    | 'landing'
+    | 'cleanup_status'
+    | 'cleanup_error'
 >;
 
 /**
@@ -314,8 +334,8 @@ export function worktree_button_kind(row: WorktreeButtonRow): WorktreeButtonKind
 export interface WorktreeButtonView {
     kind: WorktreeButtonKind;
     /** One glyph-width vocabulary per kind, so the column does not reflow as a
-     *  job moves through it: `PR` `PR?` `PR…` `PR ↗` `PR !`, `CLEAN` `CLEAN?`
-     *  `CLEAN…` `CLEAN !`. */
+     *  job moves through it: `PR` `PR?` `PR…` `PR !`, an open one's `PR ↗` (`PR ✓`
+     *  ready to merge, `PR ✗` it cannot), `CLEAN` `CLEAN?` `CLEAN…` `CLEAN !`. */
     label: string;
     title: string;
     /** What a press does: `arm` (the second press sends `kind`), `open` the PR on
@@ -369,7 +389,10 @@ export function worktree_button_view(row: WorktreeButtonRow, armed: WorktreeButt
     if (row.pr_status === 'opening') return view('PR…', 'Pushing and opening the pull request…', 'none');
     if (row.pr_status === 'open') {
         const behind = row.dirty ? ' · uncommitted changes are not in it yet' : '';
-        return view('PR ↗', `Open on GitHub: ${row.pr_url ?? ''}${behind}${refused}`, 'open', 'open', row.pr_url);
+        const stuck = pr_needs_fix(row.pr_merge);
+        const label = stuck ? 'PR ✗' : row.pr_merge === 'ready' ? 'PR ✓' : 'PR ↗';
+        const title = `Open on GitHub: ${row.pr_url ?? ''}${merge_note(row.pr_merge)}${behind}${refused}`;
+        return view(label, title, 'open', stuck ? 'error' : 'open', row.pr_url);
     }
     if (armed === kind) return view('PR?', 'Click again to commit, push and open the PR');
     if (row.pr_status === 'error') return view('PR !', `PR failed: ${row.pr_error ?? 'unknown error'}${refused}`, 'arm', 'error');
@@ -1020,7 +1043,7 @@ function island_folder(path: string, repo: string | null | undefined): string {
  * still draws, because the
  * glyph, not the text, is what says "not the main checkout".
  */
-export function session_island(island: WorktreeIsland, shown_name: string, repo?: string | null): SessionIsland {
+export function session_island(island: WorktreeIsland, shown_name: string, repo?: string | null, worker = false): SessionIsland {
     const text = island.branch || island_folder(island.path, repo);
     const said = name_segments(shown_name).includes(name_segments(text));
     const where = island.branch
@@ -1039,10 +1062,11 @@ export function session_island(island: WorktreeIsland, shown_name: string, repo?
           : pr === 'unknown' || !island.pr
             ? ''
             : pr === 'handled'
-              ? ` · PR${number} ${island.pr.state}`
+              ? ` · PR${number} ${island.pr.state}${island.pr.state === 'open' ? merge_note(island.pr.merge) : ''}`
               : island.pr.state === 'closed'
                 ? ` · PR${number} closed, none open`
                 : ' · no PR yet';
+    const stage = island_stage(island, landed !== null, worker);
     const unlisted = island.unlisted ? " · its repository is not in the worktree plugin's repos, so no PR or CLEAN here" : '';
     return {
         path: island.path,
@@ -1051,6 +1075,8 @@ export function session_island(island: WorktreeIsland, shown_name: string, repo?
         pr,
         ...(landed ? { landed: true as const } : {}),
         ...(idle ? { idle: true as const } : {}),
+        ...(stage ? { stage } : {}),
+        ...(stage === 'merge' && island.pr?.merge === 'ready' ? { ready: true as const } : {}),
         // A landed or idle island whose own PR reads none or closed sends only its colour: `island-status.ts` reads
         // an exact state ahead of the colour, and that state is not its story. Open or merged still says it.
         ...(island.pr && !((landed || idle) && (island.pr.state === 'none' || island.pr.state === 'closed'))
@@ -1069,7 +1095,7 @@ export function session_island(island: WorktreeIsland, shown_name: string, repo?
 export function with_island(session: RackSession, islands: readonly WorktreeIsland[] | undefined): RackSession {
     const island = island_for_session(session, islands);
     if (!island) return session;
-    return { ...session, island: session_island(island, session.auto_name || session.session, session.repo) };
+    return { ...session, island: session_island(island, session.auto_name || session.session, session.repo, !!session.worker) };
 }
 
 /** Assemble the full payload. Pure: same input, same output, no clock. */
