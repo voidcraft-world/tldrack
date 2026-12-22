@@ -15,6 +15,7 @@ import { DEFAULT_CARD_REPO, GITHUB_REPO } from '../src/laya-review.ts';
 import { MAX_RUN_STEPS } from '../src/lead.ts';
 import { NEXT_STEP_ACTIONS } from '../src/next-step.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
+import * as reviews from '../src/reviews.ts';
 import { REVIEW_LIST_USD_MAX, REVIEW_MODELS, REVIEW_TIMEOUT_SECONDS, REVIEW_TURNS_MAX } from '../src/reviews.ts';
 import * as memory from '../src/shared-memory.ts';
 
@@ -137,6 +138,25 @@ describe('the Python twins', () => {
     assert.ok(price, 'MAX_TURN_BUDGET_USD is not a number literal any more: update this pin');
     assert.equal(Number(price[1]), REVIEW_LIST_USD_MAX);
     assert.ok(REVIEW_TURNS_MAX <= integer(python('bridge/tldrack/headless.py'), 'AGENT_MAX_TURNS'));
+  });
+
+  it('review evidence: bridge/tldrack/review_evidence.py bounds, patterns, scopes, kinds and reasons', () => {
+    const evidence = python('bridge/tldrack/review_evidence.py');
+    const bounds = {
+      REVIEW_PACKET_MAX_BYTES: reviews.REVIEW_PACKET_MAX_BYTES,
+      REVIEW_TASKS_MAX: reviews.REVIEW_TASKS_MAX,
+      REVIEW_EVIDENCE_MAX: reviews.REVIEW_EVIDENCE_MAX,
+      REVIEW_OMISSIONS_MAX: reviews.REVIEW_OMISSIONS_MAX,
+      REVIEW_CHOICES_MAX: reviews.REVIEW_CHOICES_MAX,
+    };
+    for (const [name, value] of Object.entries(bounds)) assert.equal(integer(evidence, name), value, name);
+    assert.equal(pattern(evidence, 'REVIEW_DIGEST_RE'), reviews.REVIEW_DIGEST_RE.source);
+    assert.equal(pattern(evidence, 'REVIEW_EVIDENCE_ID_RE'), reviews.REVIEW_EVIDENCE_ID_RE.source);
+    assert.deepEqual(tuple(evidence, 'REVIEW_SCOPES'), [...reviews.REVIEW_SCOPES]);
+    assert.deepEqual(tuple(evidence, 'REVIEW_EVIDENCE_KINDS'), [...reviews.REVIEW_EVIDENCE_KINDS]);
+    assert.deepEqual(tuple(evidence, 'REVIEW_OMISSION_REASONS'), reviews.review_omission_schema.shape.reason.options);
+    for (const reason of tuple(evidence, 'REVIEW_NO_OFFER_REASONS')) assert.ok(reviews.review_offer_schema.safeParse({ state: 'none', reason }).success, reason);
+    assert.deepEqual(tuple(evidence, 'TARGET_FIELDS'), Object.keys(reviews.review_target_schema.shape));
   });
 
   it('findings: bridge/tldrack/findings.py routes, bounds, patterns, transitions and refusals', () => {
