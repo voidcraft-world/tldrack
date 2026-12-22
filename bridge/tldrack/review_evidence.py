@@ -119,6 +119,10 @@ TRANSCRIPT_MAX_BYTES = 32 * 1024 * 1024
 CLAIMS_MAX_BYTES = 8 * 1024 * 1024
 #: A file or one git answer larger than this is not evidence.
 FILE_MAX_BYTES = 2 * 1024 * 1024
+#: How far a file's time may be behind the transcripts' own. Linux takes it from a clock that moves once a kernel tick, at
+#: most 10 ms, so a write can carry a time from before an entry written ahead of it. Added to every file time that is
+#: compared with an entry's: the error is then to doubt a turn's work, never to miss another session's.
+FILE_CLOCK_LAG_SECONDS = 0.015
 GIT_TIMEOUT_SECONDS = 15
 REFLOG_ENTRIES = 400
 #: UTF-8 bytes of one item's text, by kind. Past it the middle is cut, or the start of a test's output.
@@ -919,7 +923,7 @@ def _other(others: _Others, path: str, root: str, since: float | None, began: fl
     here = json.dumps(root, ensure_ascii=False)[1:-1].encode("utf-8")
     needles = (here + b'"', here + b"/")
     try:
-        until = math.inf if since is not None else os.stat(path).st_mtime
+        until = math.inf if since is not None else os.stat(path).st_mtime + FILE_CLOCK_LAG_SECONDS
         if since is None and not _mentions(path, needles):
             return  # it never was in this checkout
         lines, clipped = _tail(path, CLAIMS_MAX_BYTES)
@@ -1359,11 +1363,11 @@ class _Work:
                 self.into.loose.leave_out(_kind(path), self._label(path), "unrelated" if self.others.shared else "missing")
 
     def _touched_at(self, path: str) -> float:
-        """When a path last changed; of a file that is gone, when the nearest directory above it did."""
+        """The latest a path can have changed; of a file that is gone, the nearest directory above it."""
         place = os.path.join(self.root, path)
         while True:
             try:
-                return os.lstat(place).st_ctime
+                return os.lstat(place).st_ctime + FILE_CLOCK_LAG_SECONDS
             except OSError:
                 parent = os.path.dirname(place)
                 if parent == place:

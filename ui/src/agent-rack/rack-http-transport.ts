@@ -242,7 +242,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     let memory: MemoryOwner | null = null;
     /** FINDINGS, beside it, the same way: owned by `findings-client.ts` — see the note there. */
     let findings: FindingsOwner | null = null;
-    /** REVIEWS, beside them, the same way, on no switch: owned by `review-client.ts` — see the note there. */
+    /** REVIEWS, beside them, the same way, on a switch of its own: owned by `review-client.ts` — see the note there. */
     let reviews: ReviewOwner | null = null;
     /** SCRIPT RUNS, loaded off the first paint the same way: owned by `script-runs-client.ts` — see the note there. */
     let script_runs: ScriptRunsOwner | null = null;

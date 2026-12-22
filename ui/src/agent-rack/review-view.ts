@@ -13,45 +13,20 @@ import {
     review_unsaved,
     type ReviewCapability,
     type ReviewConcernKind,
-    type ReviewIncompleteReason,
     type ReviewOffer,
     type ReviewOmission,
     type ReviewSave,
     type ReviewStatus,
     type ReviewTarget,
-    type ReviewUnavailableReason,
     type ReviewVerdict,
 } from '@tldrack/schemas/reviews.ts';
 
 import type { ReviewsCapability, ReviewsOutcome, ReviewsView } from './review-client.ts';
+import { plural } from './review-basics.ts';
+import { CLEAN_WORDS, INCOMPLETE_WORDS, UNAVAILABLE_WORDS, short_revision } from './review-words.ts';
 
 /** The live row of one lineage, as `findings-view.ts` `FindingsSource`. */
 export type ReviewSources = Readonly<Record<string, { session: string; label: string }>>;
-
-const UNAVAILABLE_WORDS: Readonly<Record<ReviewUnavailableReason, string>> = {
-    platform: 'this machine has no sandbox the bridge trusts to hold the reviewer in',
-    client_version: 'the Claude client is missing, or its version has not been proven safe for this',
-    no_login: 'no login has been approved for reviews yet',
-    not_subscription: 'the approved login would be billed outside its subscription',
-    canary_failed: 'the sandbox failed its safety check',
-    plan_window: 'the plan is close to its usage limit, or past it',
-};
-
-const INCOMPLETE_WORDS: Readonly<Record<ReviewIncompleteReason, string>> = {
-    ...UNAVAILABLE_WORDS,
-    evidence_missing: 'the turn could not be read any more',
-    evidence_changed: 'the work changed between the offer and the start',
-    evidence_too_large: 'the evidence is too large to send whole',
-    cancelled: 'you cancelled it',
-    interrupted: 'the bridge stopped while it ran',
-    timeout: 'the reviewer ran out of time',
-    limit_reached: 'the reviewer reached its turn or usage limit',
-    output_too_large: 'the reviewer wrote more than is accepted',
-    client_error: 'the Claude client failed',
-    no_answer: 'the reviewer returned no answer that can be read',
-    invalid_answer: 'the answer failed a check, and nothing of it was kept',
-    missing_proof: 'some claims could not be proven either way',
-};
 
 export const OFFER_NONE_WORDS: Readonly<Record<Extract<ReviewOffer, { state: 'none' }>['reason'], string>> = {
     busy: 'Its turn is not over. This changes by itself when it is.',
@@ -97,17 +72,10 @@ const SCOPE_WORDS: Readonly<Record<ReviewTarget['scope'], string>> = {
     reply: 'The final reply only',
 };
 
-const plural = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`;
-
 /** `1:05`. */
 function clock_text(seconds: number): string {
     const whole = Math.max(0, Math.floor(seconds));
     return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
-}
-
-/** The part of a revision a person compares: a commit's first 10, or a digest's. */
-function short_revision(revision: string): string {
-    return revision.startsWith('sha256:') ? `digest ${revision.slice(7, 17)}` : `commit ${revision.slice(0, 10)}`;
 }
 
 export function scope_text({ scope, revision }: ReviewTarget): string {
@@ -160,7 +128,7 @@ export function status_text(review: ReviewStatus, now_s: number): string {
     const defects = counts?.defects ? plural(counts.defects, 'confirmed defect') : '';
     switch (review_outcome(review)) {
         case 'clean':
-            return 'Clean: every claim held against its evidence';
+            return CLEAN_WORDS;
         case 'defects':
             return defects;
         default:

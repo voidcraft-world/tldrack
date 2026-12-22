@@ -13,7 +13,7 @@ const props = defineProps<{
     sessions: RackSession[];
     ended: string[];
     profiles?: ProfileInfo[];
-    /** Absent on a bridge without reviews. */
+    /** Absent on a bridge without reviews, or with them off. */
     reviews?: ReviewsView;
     /** The rack is frozen. */
     disabled?: boolean;

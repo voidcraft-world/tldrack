@@ -5,11 +5,12 @@
 (from the root of the checkout). `tldrack up` in that rack starts its bridge through this file too, and so does a
 restart of it. What is real: the routes and their guards, the evidence, the store, the findings, the launch in its own
 process with a deadline and a cancel, the answer's validation. What is not: the client is the script this file writes, its
-login is invented, and it runs with no sandbox and no canary, because it is not the program those hold. It starts no model
+login and its plan's use are invented, and it runs with no sandbox and no canary, because it is not the program those hold. It starts no model
 and opens no connection. **It proves the transport, never what a model would find.**
 
 WHY A NORMAL BRIDGE CANNOT DO THIS. The package holds no switch for it: no flag, no setting, no variable, no test client.
-`tldrack.main.bridge_review_setup` hands over no login, and only this file replaces it, in its own process. And this
+`tldrack.main.bridge_review_setup` hands over the operator's own login or none, and only this file replaces it, in its own
+process. The switch stays the rack's: a test sets `adversarial_review` on, as an operator does. And this
 file runs only inside the seal (`sealed_root`): the bridge directories in its environment are the ones of a rack that
 `scripts/dev_rack.py` recorded, on the ports of that record, which are never the live ones.
 
@@ -112,6 +113,7 @@ class NoSandbox:
 def double_setup(root: Path, plans: Any) -> Any:
     """The `ReviewSetup` of the double at `root`, its client written on the way."""
     from tldrack.reviewer import PROVEN_CLIENTS, ReviewLogin, ReviewSetup
+    from tldrack.usage import USAGE_WINDOWS
 
     here = root / FOLDER
     (here / "packets").mkdir(parents=True, exist_ok=True)
@@ -126,6 +128,7 @@ def double_setup(root: Path, plans: Any) -> Any:
         client=str(client),
         login=None if (here / "unavailable").exists() else ReviewLogin("review-double", INVENTED_TOKEN),
         plans=plans,
+        usage=lambda _account: {**{name: {"used_percentage": 1.0} for name in USAGE_WINDOWS}, "age_seconds": 0.0},
         isolation=NoSandbox(),
         canary=lambda _isolation: True,
     )
@@ -149,7 +152,7 @@ def main() -> None:
         return [python, str(Path(__file__).resolve()), *given]
 
     ensure.bridge_argv = bridge_argv
-    bridge.bridge_review_setup = lambda _profiles, plans: double_setup(root, plans)
+    bridge.bridge_review_setup = lambda _profiles, plans, _usage: double_setup(root, plans)
     bridge.main()
 
 

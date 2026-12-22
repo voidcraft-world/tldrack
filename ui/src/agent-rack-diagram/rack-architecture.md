@@ -254,7 +254,7 @@ flowchart TD
 
 The operator has one finished turn challenged by a model that can only return a report. Nothing else starts one. The
 report is stored before its defects are tried as findings, so with Shared memory off it is still whole, and the unsaved
-ones can be saved later without running the reviewer again. Until the operator approves a login, every start is refused.
+ones can be saved later without running the reviewer again. Reviews start off: until the operator switches them on and adds a login, every start is refused.
 
 ```mermaid
 flowchart TD
@@ -366,7 +366,7 @@ flowchart TD
     mirror -->|"GET /plans poll"| plans
     plans -->|"POST /plan/ask: a kind and one field"| draft
     plans -->|"POST /plan/ask new_session: armed, two presses"| fresh
-    plans -->|"POST /lead/launch: a plan's key, a model pair?, runner_trial?"| lead
+    plans -->|"POST /lead/launch: a plan's key, a model pair?, runner_trial?<br/>reviews? confirmed, with the decision secret"| lead
     mirror --> page --> card
     runs -->|"GET /lead/state: plan_key, plan_step"| card
     runs --> lead -->|"claims and ticks through the same lock"| file

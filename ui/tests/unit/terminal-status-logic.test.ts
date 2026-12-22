@@ -683,10 +683,10 @@ test('parse_profiles is TOTAL: malformed entries are dropped, never coerced', ()
 
 test('profile limits distinguish an explicit exemption from a missing meter', () => {
     const [known, unknown] = parse_profiles([
-        { id: 'a', kind: 'claude', subscription: 'max 20x', capacity: 0.5, five_hour_limit: false },
+        { id: 'a', kind: 'claude', subscription: 'ultra 10x weekly', capacity: 0.5, five_hour_limit: false },
         { id: 'b', kind: 'claude', subscription: 'invalid plan', capacity: -1, five_hour_limit: 'false' },
     ])!;
-    assert.equal(known.subscription, 'max 20x');
+    assert.equal(known.subscription, 'ultra 10x weekly');
     assert.equal(known.capacity, 0.5);
     assert.equal(known.five_hour_limit, false);
     assert.equal(unknown.subscription, undefined);

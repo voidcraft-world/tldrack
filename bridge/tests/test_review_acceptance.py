@@ -6,8 +6,9 @@ report-only session. The cases are invented, and the journey of `ui/tests/e2e/re
 WHAT THIS PROVES, AND WHAT IT CANNOT. The reviewer is the sealed double (`scripts/review_double.py`), and the answer that
 names the defects is the fixture's own. So the transport is proven: what a reviewer is sent holds the proof of both defects
 and not a word of the other session, and what it answers arrives whole, each defect apart. Whether a MODEL would find them
-is not measured here, or anywhere yet. `missed_by` is the score to hold a real answer to when the operator allows a real
-call; the tests of it show that a reviewer which misses a defect passes everything else and fails that.
+is not measured here: `scripts/review_trial.py` asks one, once, when the operator allows it. It sends the packets pinned
+here and scores the answer with the same `missed_by` (`scripts/review_cases.py`); the tests of it show that a reviewer
+which misses a defect passes everything else and fails that.
 
 One route at a time is `test_review_routes.py`'s, whose rack this is.
 
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 import time
 from pathlib import Path
 
@@ -31,11 +33,12 @@ from tldrack import findings
 from tldrack.review_evidence import packet_issue
 
 ROOT = Path(__file__).resolve().parents[2]
-CASES = json.loads((ROOT / "schemas/tests/fixtures/review-cases.json").read_text(encoding="utf-8"))
-CASE, REPORT_ONLY = CASES["missed_task"], CASES["report_only"]
+sys.path.insert(0, str(ROOT / "scripts"))
+from review_cases import CASES, CLEAN, PLANTED, TITLES, false_alarms, missed_by  # noqa: E402 — a script beside the package
+
+CASE, REPORT_ONLY = CASES[PLANTED], CASES[CLEAN]
 FOREIGN = CASE["beside"]["word"]
 BESIDE = "rs-dev-b"
-TITLES = CASE["checklist"]["items"]
 WEAK_TEST, MISSED_TASK = CASE["answer"]["concerns"]
 
 
@@ -182,15 +185,11 @@ def answer_to(packet: dict, concerns: list[dict] = CASE["answer"]["concerns"]) -
     return {"coverage": [named(one) for one in coverage], "concerns": [named(one) for one in concerns]}
 
 
-def missed_by(report: dict) -> set[str]:
-    """The quality check: which planted defects this report does not confirm. Each needs a defect of its own, about its own
-    task; the weak test also needs the test itself cited, since its passing run proves nothing. Wording is not scored."""
-    tasks = {task["text"]: task["id"] for task in report["tasks"]}
-    tests = {item["id"] for item in report["evidence"] if item["kind"] == "test"}
-    defects = [concern for concern in report["concerns"] if concern["kind"] == "defect"]
-    weak = [one for one in defects if one["task"] == tasks[TITLES[1]] and tests & set(one["evidence"])]
-    omitted = [one for one in defects if one["task"] == tasks[TITLES[2]]]
-    return {name for name, found in (("weak test", weak), ("missed task", omitted)) if not found}
+def as_pinned(packet: dict) -> dict:
+    """The packet with the fixture's own turn: a conversation, a turn and a commit are new in every run."""
+    fixture = CASES[PLANTED if packet["target"]["revision"][:7] != "sha256:" else CLEAN]["packet"]["target"]
+    names = ("conversation", "turn", *(() if packet["target"]["revision"][:7] == "sha256:" else ("revision",)))
+    return {**packet, "target": {**packet["target"], **{name: fixture[name] for name in names}}}
 
 
 @pytest.fixture
@@ -208,6 +207,7 @@ def test_the_packet_can_prove_both_defects_and_holds_nothing_of_the_other_sessio
     finished.change()
     audit, packet = finished.held()
     assert packet_issue(packet) is None and packet["target"]["scope"] == "turn"
+    assert as_pinned(packet) == CASE["packet"], "what a model is asked in the trial"
     assert [task["text"] for task in packet["tasks"]] == TITLES
 
     text = {f"{item['kind']} {item['label']}": item["text"] for item in packet["evidence"]}
@@ -288,7 +288,8 @@ def test_a_reviewer_that_misses_a_defect_passes_the_transport_and_fails_the_qual
     finished.let_go()
     review = finished.reviews.ended(audit)
     assert (review["state"], review["reason"], review["counts"]["defects"]) == ("complete", None, len(said))
-    assert missed_by(finished.report(audit)) == missed
+    report = finished.report(audit)
+    assert missed_by(report) == missed and false_alarms(report) == 0
 
 
 def test_a_report_only_session_is_clean_and_adds_no_finding(finished: Finished) -> None:
@@ -297,6 +298,7 @@ def test_a_report_only_session_is_clean_and_adds_no_finding(finished: Finished) 
     review = finished.reviews.reviewed()  # nothing scripted: the double holds every claim
     (packet,) = finished.packets()
     assert [task["text"] for task in packet["tasks"]] == [REPORT_ONLY["request"]]
+    assert as_pinned(packet) == REPORT_ONLY["packet"]
     artifact = [item["text"] for item in packet["evidence"] if item["kind"] == "artifact"]
     assert artifact == [REPORT_ONLY["write"]["content"]] and packet["omissions"] == []
     assert (review["state"], review["reason"], review["saves"]) == ("complete", None, [])

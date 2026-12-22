@@ -55,6 +55,14 @@ def test_pick_cut_ties_go_to_the_higher_cut():
     assert metrics.pick_cut([], 2.0) == {"at": None, "cost": None, "max_kappa_at": None}
 
 
+def test_pr_auc_is_average_precision_of_the_open_turns():
+    # by falling p: open 1/1, done, open 2/3 → (1 + 2/3) / 2
+    assert metrics.pr_auc([0.9, 0.8, 0.7, 0.1], [T, F, T, F]) == 0.8333
+    assert metrics.pr_auc([0.9, 0.8, 0.2, 0.1], [T, T, F, F]) == 1.0
+    assert metrics.pr_auc([0.5] * 4, [T, F, F, F]) == 0.25  # all tied: chance, the open share
+    assert metrics.pr_auc([0.5], [T]) is None and metrics.pr_auc([], []) is None
+
+
 def test_auc_ranks_without_a_cut():
     assert metrics.auc([0.9, 0.8, 0.2, 0.1], [T, T, F, F]) == 1.0
     assert metrics.auc([0.1, 0.2, 0.8, 0.9], [T, T, F, F]) == 0.0

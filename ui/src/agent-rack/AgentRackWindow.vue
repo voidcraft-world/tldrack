@@ -887,6 +887,7 @@ onBeforeUnmount(() => {
                         :lead_decisions_target="canvas_shown ? `#${LEAD_DECISIONS_SLOT_ID}` : null"
                         :plan_target="canvas_shown ? `#${PLAN_SLOT_ID}` : null"
                         @inspect="inspect_session = $event"
+                        @show_reviews="show_reviews"
                         @update:render_options="apply_render"
                     >
                         <template #inspector>

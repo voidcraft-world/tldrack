@@ -3,8 +3,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { after, before, describe, test } from 'node:test';
 
-// Markdown here is written by agents, so what it can carry into a `v-html`, a prose frame and the
-// mind map is an attack surface. The config's why: owned by `src/markdown/markdown-purify.ts`
+// Markdown here is written by agents, so what it can carry into a `v-html` and a prose frame is an
+// attack surface. The config's why: owned by `src/markdown/markdown-purify.ts`
 // (`MARKDOWN_PURIFY_CONFIG`).
 //
 // DOMPurify needs a real DOM and there is none under `node --test`, so the behaviour half runs the
@@ -35,11 +35,10 @@ describe('the one config', () => {
         assert.ok(Object.isFrozen(MARKDOWN_PURIFY_CONFIG), 'a caller must not be able to loosen it');
     });
 
-    test('the prose fragment and every mind-map node sanitize with it', () => {
+    test('the prose fragment sanitizes with it', () => {
         const render = src('markdown/markdown-doc-render.ts');
         has(render, 'DOMPurify.sanitize(body_html, MARKDOWN_PURIFY_CONFIG)', 'render_prose_fragment');
-        has(render, 'DOMPurify.sanitize(node.content, MARKDOWN_PURIFY_CONFIG)', 'sanitize_markmap_tree');
-        assert.equal(render.match(/DOMPurify\.sanitize\(/g)?.length, 2, 'a third sanitize call must use the same config');
+        assert.equal(render.match(/DOMPurify\.sanitize\(/g)?.length, 1, 'a second sanitize call must use the same config');
         // The diagram page's v-html is fed only by the pipeline.
         has(src('agent-rack-diagram/AgentRackDiagram.vue'), 'render_prose_fragment(', 'AgentRackDiagram');
     });
@@ -88,32 +87,6 @@ describe('the agent renderer (Laya review)', () => {
         // And the reverse: every file the note names is here and calls it.
         const named = [...header.matchAll(/- `([\w./-]+\.(?:ts|vue))`/g)].map((match) => match[1]).sort();
         assert.deepEqual(named, callers, 'the prose_html note names a file that does not call it');
-    });
-});
-
-describe('the mind map', () => {
-    const render = src('markdown/markdown-doc-render.ts');
-    const body_of = (name: string): string => {
-        const start = render.indexOf(`export function ${name}(`);
-        assert.notEqual(start, -1, `${name} not found`);
-        return render.slice(start, render.indexOf('\n}\n', start));
-    };
-
-    test('raw HTML is off at the parser', () => {
-        has(render, 'markmap_transformer.md.set({ html: false })', 'markmap transformer');
-    });
-
-    test('every node is sanitized BEFORE the template inlines the tree', () => {
-        const build = body_of('build_mindmap_doc');
-        const walk = build.indexOf('sanitize_markmap_tree(root)');
-        assert.notEqual(walk, -1, 'build_mindmap_doc does not walk the tree');
-        assert.ok(walk < build.indexOf('fillTemplate('), 'the tree is inlined before it is sanitized');
-        // fillTemplate escapes only a lowercase </script>; the walk closes the rest.
-        has(render, "replace(/<(\\/script|!--)/gi, '&lt;$1')", 'the script-block escape');
-    });
-
-    test('the follow-up is recorded at the mechanism', () => {
-        has(render, 'FOLLOW-UP: sandbox the mind-map frame', 'build_mindmap_doc');
     });
 });
 

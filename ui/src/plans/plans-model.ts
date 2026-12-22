@@ -10,10 +10,20 @@
  * Free of the DOM: it runs under bare `node --test`.
  */
 import type { LaunchDirectories } from '@tldrack/schemas/launch-directories.ts';
-import type { LeadRun, LeadState } from '@tldrack/schemas/lead.ts';
+import {
+    LEAD_REVIEWS_MAX,
+    LEAD_REVIEW_WAIT_SECONDS,
+    lead_review_choice_issue,
+    lead_review_model_schema,
+    type LeadReviewChoice,
+    type LeadRun,
+    type LeadState,
+} from '@tldrack/schemas/lead.ts';
 import { PLAN_ASK_ABOUT_MAX } from '@tldrack/schemas/plan.ts';
+import { REVIEW_LIST_USD_MAX } from '@tldrack/schemas/review-summary.ts';
 import { fork_offers } from '../agent-rack/launch-fork.ts';
 import type { LeadLaunchRequest } from '../agent-rack/lead-client.ts';
+import { plural, review_usd_max, usd } from '../agent-rack/review-basics.ts';
 import { format_model_name, type ProfileInfo } from '../engine/terminal/terminal-status-logic.ts';
 import { plan_card, type PlanAskRequest, type PlanCardModel, type PlansState, type SyncedPlan } from '../agent-rack/plan-client.ts';
 
@@ -43,6 +53,8 @@ export interface PlanTile {
     on_it: string[];
     /** The open COORDINATOR run following it, when there is one: START COORDINATOR then reads as running. */
     run: LeadRun | null;
+    /** The steps a new run's reviews can be chosen from. */
+    reviewable: ReviewableStep[];
 }
 
 /** `/work/app/docs/plans/load.html` → `load.html` in `docs/plans`. */
@@ -78,7 +90,9 @@ export function plan_tiles(
     const live = new Set(sessions.map((row) => row.session));
     const tiles = (plans?.plans ?? []).flatMap((plan): PlanTile[] => {
         const run = lead?.runs.find((candidate) => candidate.state === 'open' && candidate.plan_key === plan.key) ?? null;
-        const card = plan_card({ run, own_step: null, plan });
+        // An ended run's reports stay on its plan until another run is on it. The bridge sends the newest run first.
+        const reviewed = run ? null : lead?.runs.find((candidate) => candidate.plan_key === plan.key && candidate.reviews);
+        const card = plan_card({ run, own_step: null, plan, reviewed });
         if (!card || card.kind !== 'plan') return [];
         const led = run ? [run.lead_session, ...run.steps.filter((step) => step.worker_live).map((step) => step.worker_session)] : [];
         const following = plan.followers.flatMap((id) => {
@@ -96,6 +110,7 @@ export function plan_tiles(
                 pushed: ago(now - plan.synced_at),
                 on_it,
                 run,
+                reviewable: reviewable_steps(plan),
             },
         ];
     });
@@ -184,13 +199,123 @@ export function run_as_options(
     ];
 }
 
+// ── the reviews a run may use ────────────────────────────────────────────────
+//
+// REVIEWS ARE CHOSEN HERE, FOR ONE LAUNCH. Nothing is chosen when RUN AS opens, no earlier launch is remembered, and a plan
+// that asks for a review in its text gets none: "manual only" is what a launch without a choice means. Every review is a
+// call on the operator's own Claude login, so a launch with any is confirmed under the exact scope and the most it can use
+// (`review_scope`), and any change of what it says takes the confirmation back (`PlansPage.vue`). What the choice may
+// hold and the limits the operator approved: owned by `schemas/src/lead.ts` § REVIEWS A LEAD RUN MAY ASK FOR.
+
+export interface ReviewableStep {
+    id: string;
+    title: string;
+}
+
+/** The steps a new run can still deliver. A gate is the operator's own decision: it delivers nothing to review. */
+export function reviewable_steps({ plan }: Pick<SyncedPlan, 'plan'>): ReviewableStep[] {
+    return plan.steps
+        .filter((step) => step.state !== 'done' && step.state !== 'dropped' && step.gate !== 'operator')
+        .map(({ id, title }) => ({ id, title }));
+}
+
+/** What the operator has ticked so far. */
+export interface ReviewPicks {
+    steps: readonly string[];
+    final: boolean;
+    /** Reviews beyond one per target, for a chosen step's next commits. */
+    repeats: number;
+}
+
+export const NO_REVIEWS: ReviewPicks = Object.freeze({ steps: [], final: false, repeats: 0 });
+
+/** One review per ticked step, and the final one. */
+export function picked_targets({ steps, final }: ReviewPicks): number {
+    return steps.length + (final ? 1 : 0);
+}
+
+/** How many more reviews the run's limit leaves for new commits. Only a step gets new commits. */
+export function repeats_max(picks: ReviewPicks): number {
+    return picks.steps.length === 0 ? 0 : Math.max(0, LEAD_REVIEWS_MAX - picked_targets(picks));
+}
+
+/** What the ticks ask for, against the plan as it is mirrored now; null for manual only. */
+export function review_choice(picks: ReviewPicks, { synced_at, plan }: Pick<SyncedPlan, 'synced_at' | 'plan'>): LeadReviewChoice | null {
+    if (picked_targets(picks) === 0) return null;
+    const place = new Map(plan.steps.map((step, index) => [step.id, index]));
+    return {
+        plan_version: synced_at,
+        steps: [...picks.steps].sort((a, b) => (place.get(a) ?? Infinity) - (place.get(b) ?? Infinity)),
+        final: picks.final,
+        model: lead_review_model_schema.options[0],
+        calls_max: picked_targets(picks) + Math.min(picks.repeats, repeats_max(picks)),
+        list_usd_max: REVIEW_LIST_USD_MAX,
+        wait_seconds: LEAD_REVIEW_WAIT_SECONDS,
+    };
+}
+
+/** Why a launch cannot be confirmed with this choice, or null. */
+export function review_refusal(choice: LeadReviewChoice, plan: Pick<SyncedPlan, 'synced_at' | 'plan'>): string | null {
+    const issue = lead_review_choice_issue(choice, plan);
+    return issue === null ? null : `Not ready: ${issue}.`;
+}
+
+const minutes = (seconds: number): string => (seconds % 60 === 0 ? plural(seconds / 60, 'minute') : plural(seconds, 'second'));
+
+export interface ReviewScope {
+    /** The one line that says how many and how much. */
+    most: string;
+    /** Each review that may run. */
+    targets: string[];
+    /** What one review may use, whose usage it is, and what it cannot do. */
+    terms: string[];
+}
+
+/** Exactly which reviews a launch allows and the most they can use, said before it is confirmed. */
+export function review_scope(choice: LeadReviewChoice, { plan }: Pick<SyncedPlan, 'plan'>): ReviewScope {
+    const { steps, final, model, calls_max, list_usd_max, wait_seconds } = choice;
+    const title_of = new Map(plan.steps.map((step) => [step.id, step.title]));
+    const repeats = calls_max - steps.length - (final ? 1 : 0);
+    return {
+        most: `At most ${plural(calls_max, 'review')} and ${usd(review_usd_max(choice))} at list price, on top of the run’s own usage.`,
+        targets: [
+            ...steps.map((id) => `Step ${id} · ${title_of.get(id) ?? 'not in the plan'}: once, when its work is delivered`),
+            ...(repeats > 0 ? [`New commits on ${steps.length === 1 ? 'that step' : 'those steps'}: up to ${repeats} more`] : []),
+            ...(final ? ['The whole run: once, before it ends'] : []),
+        ],
+        terms: [
+            `Each review: model ${model}, a limit of ${usd(list_usd_max)} at list price, and the coordinator waits at most ${minutes(wait_seconds)} for it.`,
+            'Reviews use your own Claude login and count against its plan. With no login added, none runs and nothing is used.',
+            'A review past the plan’s limit is billed if extra usage is on in your Claude account: the rack refuses near the limit, and switching extra usage off there is the sure way.',
+            'A review only advises: it never blocks, permits or undoes a merge or a close.',
+        ],
+    };
+}
+
+/** `none, manual only`, or what is ticked: the picker's head. */
+export function picks_text(picks: ReviewPicks): string {
+    const parts = [picks.steps.length ? plural(picks.steps.length, 'step') : '', picks.final ? 'final review' : ''].filter(Boolean);
+    return parts.length ? parts.join(' + ') : 'none, manual only';
+}
+
 /**
  * The body for START COORDINATOR, or with `runner_trial` its COORDINATOR+RUNNER: a coordinator that starts on the plan `key`
  * names, on AUTO unless RUN AS named an account. A key, never a path; the opt-in is sent only when asked, so a plain press is in the trial's other arm, and
- * a model pair only when RUN AS named one.
+ * a model pair only when RUN AS named one. Reviews go only when the operator confirmed them for this launch.
  */
-export function lead_plan_request(key: string, runner_trial: boolean, choice?: Pick<RunAs, 'pair' | 'profile'>): LeadLaunchRequest {
-    return { profile: choice?.profile ?? 'auto', plan: key, ...(runner_trial ? { runner_trial: true as const } : {}), ...choice?.pair };
+export function lead_plan_request(
+    key: string,
+    runner_trial: boolean,
+    choice?: Pick<RunAs, 'pair' | 'profile'>,
+    reviews?: LeadReviewChoice | null
+): LeadLaunchRequest {
+    return {
+        profile: choice?.profile ?? 'auto',
+        plan: key,
+        ...(runner_trial ? { runner_trial: true as const } : {}),
+        ...choice?.pair,
+        ...(reviews ? { reviews } : {}),
+    };
 }
 
 export interface AskTarget {

@@ -23,7 +23,7 @@ and on-disk rows are strict.
 | `plan` | Plans, progress, plan requests and session checklists |
 | `script-runs` | Recent script runs, call traces and source replies |
 | `agent-history` | The session ledger's search, conversations and REVIEW thread join |
-| `lead` | LEAD runs, steps and the decision inbox |
+| `lead` | LEAD runs, steps, the reviews a run may use, and the decision inbox |
 | `next-step` | The suggested next step on a finished turn |
 | `resource-lease` | The lease on a machine's GPU memory, Claude login and CPU |
 | `closed-sessions` | Recent closes the rack can reopen |
@@ -33,6 +33,7 @@ and on-disk rows are strict.
 | `shared-memory` | Scoped, revisioned values the rack's sessions share (`/memory`), and how the browser pages them |
 | `findings` | Bugs kept until the operator decides (`/findings`): submissions, promoted notes, decisions, history and counts |
 | `reviews` | Reviews of a finished turn (`/reviews`): the pinned target and packet, the reviewer's strict answer, the report, its status, freshness and saves |
+| `review-summary` | The part of `reviews` a LEAD run's wire shares: ids, limits, counts and reasons. `reviews` exports it too |
 | `task-groups` | Worktree task groups |
 | `topic-labels` | The NAME card's verdicts on a session's auto name |
 

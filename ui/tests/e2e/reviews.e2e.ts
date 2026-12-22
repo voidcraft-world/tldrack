@@ -24,8 +24,10 @@ import { dirname, join } from 'node:path';
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 import type { Locator, Page } from 'playwright';
 import { review_answer_schema, review_packet_schema, type ReviewPacket, type ReviewReport, type ReviewStatus } from '@tldrack/schemas/reviews.ts';
+import { review_address } from '../../src/agent-rack/review-basics.ts';
+import { RACK_PAGE } from '../../src/config/pages.ts';
 import {
-    UI_TIMEOUT_MS, agent_session, capture_pane, close_session, current_rack, digests_of, eventually, git_in, open_phone, open_rack,
+    UI_TIMEOUT_MS, agent_session, capture_pane, close_session, current_rack, digests_of, eventually, git_in, open_phone, open_page, open_rack,
     read_findings, read_reviews, restart_bridge, review_double, run_in_pane, session_row, set_feature, snapshot, spawn_shell, start_rack,
     stop_rack, watch, type AgentSession,
 } from './harness.ts';
@@ -121,12 +123,24 @@ describe('a finished change is challenged', () => {
         if (!step.passed) broken ||= step.name;
     });
 
-    test('a bridge with no approved reviewer says why, and has nothing to start', async () => {
+    test('a new rack draws nothing of reviews and starts none, until the operator switches them on', async () => {
+        const asked = await open_rack();
+        const told = asked.waitForResponse((answer) => new URL(answer.url()).pathname === '/reviews/capability', { timeout: UI_TIMEOUT_MS });
+        await asked.reload();
+        await told;
+        await session_row(asked, SESSION).waitFor({ timeout: UI_TIMEOUT_MS });
+        assert.deepEqual([await asked.locator('.reviews').count(), await asked.locator('.row__btn--review').count()], [0, 0]);
+        await asked.close();
+        await assert.rejects(reviews(), /503/);
+        await set_feature('adversarial_review', true);
+    });
+
+    test('a bridge with no login for reviews says why, and has nothing to start', async () => {
         review_double.unavailable(true);
         const page = await open_rack();
         const section = page.locator('.reviews');
         await section.locator('.reviews__head', { hasText: 'cannot run' }).click({ timeout: UI_TIMEOUT_MS });
-        await section.getByRole('status').filter({ hasText: 'no login has been approved' }).waitFor({ timeout: UI_TIMEOUT_MS });
+        await section.getByRole('status').filter({ hasText: 'no login has been added' }).waitFor({ timeout: UI_TIMEOUT_MS });
         await shows(section, 'None yet.');
         assert.equal(await section.getByRole('button', { name: 'START REVIEW' }).count(), 0);
         assert.deepEqual(watch(page).problems(), []);
@@ -323,7 +337,7 @@ describe('a finished change is challenged', () => {
         await start.waitFor({ timeout: UI_TIMEOUT_MS });
         review_double.unavailable(true);
         await start.click({ timeout: UI_TIMEOUT_MS });
-        await shows(section, 'Not started: no login has been approved for reviews yet.');
+        await shows(section, 'Not started: no login has been added');
         assert.deepEqual([(await reviews()).length, review_double.packets().length], [4, 4]);
     });
 
@@ -339,7 +353,21 @@ describe('a finished change is challenged', () => {
         const newest = (await reviews()).find((one) => one.target.revision === commit && one.state === 'complete')!;
         const { report } = await read_reviews<{ report: ReviewReport }>({ id: newest.id });
         assert.deepEqual([report.target.revision, report.concerns.length], [commit, 2]);
+        // The address a plan's card links it by opens the same report, and leaves the address bar.
+        const linked = await open_page(review_address(RACK_PAGE, newest.id));
+        await shows(linked.locator('.reviews'), WEAK_TEST!.description);
+        assert.equal(new URL(linked.url()).hash, '');
+        await linked.close();
         assert.deepEqual(source_now(), source);
         assert.deepEqual(watch(desk).dialogs, []);
+    });
+
+    test('switched off again, the section goes and the reports stay on disk', async () => {
+        const held = await reviews();
+        await set_feature('adversarial_review', false);
+        await desk.locator('.reviews').waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
+        assert.equal(await desk.locator('.row__btn--review').count(), 0);
+        await set_feature('adversarial_review', true);
+        assert.deepEqual((await reviews()).map(({ id }) => id), held.map(({ id }) => id));
     });
 });

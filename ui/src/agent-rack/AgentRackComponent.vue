@@ -104,7 +104,7 @@ const props = defineProps<{
     lead_decisions_target?: string | null;
     plan_target?: string | null;
 }>();
-const emit = defineEmits<{ 'update:render_options': [TerminalRenderOptions]; inspect: [session: string] }>();
+const emit = defineEmits<{ 'update:render_options': [TerminalRenderOptions]; inspect: [session: string]; show_reviews: [] }>();
 
 const payload = ref<RackPayload | null>(null);
 import {
@@ -165,6 +165,7 @@ import NextStepCard from './NextStepCard.vue';
 import LeadDecisionsCard from './LeadDecisionsCard.vue';
 import PlanCard from './PlanCard.vue';
 import PlanPick from './PlanPick.vue';
+import { addressed_review } from './review-basics.ts';
 import { followed_plan, plan_card, type PlanCard as PlanCardView } from './plan-client.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import {
@@ -1325,6 +1326,18 @@ function show_finding(id: string): void {
 function send_review(command: ReviewsCommand): void {
     send('reviews', undefined, JSON.stringify(command));
 }
+/** The report this page's address names (`review-basics.ts` `review_address`): a PLAN card's link, here or from the PLANS
+ *  page. It waits until reviews can be read, and is taken off the address once asked for, so the same link works again. */
+function open_addressed_review(): void {
+    const id = addressed_review(window.location.hash);
+    if (id === null || !payload.value?.reviews || frozen.value) return;
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`);
+    send_review({ do: 'read', id });
+    emit('show_reviews');
+}
+watch(() => !!payload.value?.reviews && !frozen.value, open_addressed_review);
+onMounted(() => window.addEventListener('hashchange', open_addressed_review));
+onUnmounted(() => window.removeEventListener('hashchange', open_addressed_review));
 /** The rows REVIEW is drawn on: a turn still running has nothing finished to review. */
 const review_rows = computed<Set<string>>(
     () =>
@@ -3306,7 +3319,7 @@ onUnmounted(() => {
                          step is a thing to act on and has to be reachable everywhere; a plan is a
                          readout, and the session list is not where the operator wants it. -->
                         <Teleport v-if="row.focused && plan_view && plan_target" defer :to="plan_target">
-                            <PlanCard :card="plan_view" :origin="bridge_origin()" />
+                            <PlanCard :card="plan_view" :origin="bridge_origin()" :reviews_at="payload?.reviews ? '' : undefined" />
                         </Teleport>
                         <Teleport v-else-if="row.focused && plan_pick && plan_target" defer :to="plan_target">
                             <PlanPick />
@@ -3434,7 +3447,7 @@ onUnmounted(() => {
             @act="send_findings"
             @select="(session) => send('select', session)"
         />
-        <!-- On no switch; absent on a bridge without the routes: owned by `review-client.ts`. -->
+        <!-- Absent while reviews are off, and on a bridge without the routes: owned by `review-client.ts`. -->
         <ReviewPanel
             v-if="payload?.reviews"
             :reviews="payload.reviews"

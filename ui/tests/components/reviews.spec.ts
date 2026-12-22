@@ -80,14 +80,14 @@ test('a narrower part is never picked for the operator, and a pick does not carr
 
 test('a bridge that cannot run one says why in words, with no START anywhere', async () => {
     const view = panel(opened(asking(ready!), { capability: no_login! }));
-    expect(view.text()).toContain('Reviews cannot run here: no login has been approved for reviews yet.');
+    expect(view.text()).toContain('Reviews cannot run here: no login has been added.');
     expect(button(view, 'START REVIEW')).toBeUndefined();
     expect(view.find('select').exists()).toBe(false);
     await view.setProps({ reviews: opened(asking(busy!), { capability: no_login! }) });
     expect(view.text()).toContain('Its turn is not over.');
-    expect(view.text()).toContain('no login has been approved');
+    expect(view.text()).toContain('no login has been added');
     await view.setProps({ reviews: opened({}, { capability: no_login! }) });
-    expect(view.text()).toContain('no login has been approved');
+    expect(view.text()).toContain('no login has been added');
 });
 
 test('work that has a review shows it in place of START', async () => {
@@ -308,6 +308,30 @@ test('REVIEW on a finished row asks about that row, selects nothing and reaches 
     await deliver({ reviews: undefined });
     expect(view.find('.row__btn--review').exists()).toBe(false);
     expect(view.find('.reviews').exists()).toBe(false);
+});
+
+test('a report’s address opens it once reviews can be read, once, and the same link opens it again', async () => {
+    const { id } = clean!.review;
+    const read = ['reviews', undefined, JSON.stringify({ do: 'read', id })];
+    window.history.replaceState(null, '', `#review=${id}`);
+    const view = mount(AgentRackComponent, { props: { transport } });
+    await deliver({ reviews: undefined });
+    expect(sent()).toEqual([]);
+    expect(window.location.hash).toBe(`#review=${id}`);
+    await deliver();
+    await deliver();
+    expect(sent()).toEqual([read]);
+    expect(view.emitted('show_reviews')).toHaveLength(1);
+    expect(window.location.hash).toBe('');
+
+    window.history.replaceState(null, '', `#review=${id}`);
+    window.dispatchEvent(new Event('hashchange'));
+    expect(sent()).toEqual([read, read]);
+    window.history.replaceState(null, '', '#elsewhere');
+    window.dispatchEvent(new Event('hashchange'));
+    expect(sent()).toHaveLength(2);
+    expect(window.location.hash).toBe('#elsewhere');
+    window.history.replaceState(null, '', window.location.pathname);
 });
 
 test('a row shows its review while it is about that work, by lineage and never by name', async () => {

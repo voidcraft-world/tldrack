@@ -34,7 +34,7 @@ from tldrack.review_evidence import (
     resolve_target,
     scrub,
 )
-from tldrack.transcript import TranscriptTracker
+from tldrack.transcript import TranscriptTracker, entry_epoch
 
 A = "a0a0a0a0-0000-4000-8000-00000000000a"
 B = "b0b0b0b0-0000-4000-8000-00000000000b"
@@ -804,6 +804,33 @@ def test_an_ended_session_that_only_used_subagents_is_unseen_too(rack: Rack, tmp
     assert offer["state"] == ("narrow" if here else "ready"), "a session of another repository is nobody here"
     if here:
         rack.pin(choice(offer, "reply"))
+
+
+@pytest.mark.parametrize(("behind", "state"), [(0.004, "narrow"), (0.03, "ready")])
+def test_an_ended_session_is_here_until_its_last_write_by_a_coarse_file_clock(rack: Rack, behind: float, state: str) -> None:
+    a, b = rack.agent(), rack.agent("rs-dev-b", B)
+    a.ask("Change it")
+    b.ask("Do the other thing")
+    b.call("Agent", {"prompt": "Do it"})
+    a.shell_edit("src/rename.ts", "line 20\n", f"{FOREIGN}\n")
+    edited = json.loads(a.transcript.read_text(encoding="utf-8").splitlines()[-2])  # the call, not its result
+    b.say("It did it.")
+    b.row["live"] = False
+    a.say("Changed.")
+    # A Linux file clock moves once a tick: the last write, made after the edit, can carry a time from before it.
+    last = entry_epoch(edited["timestamp"]) - behind
+    os.utime(b.transcript, (last, last))
+    assert rack.offer()["state"] == state
+
+
+def test_a_change_just_after_the_prompt_is_in_the_turn_by_a_coarse_file_clock(rack: Rack) -> None:
+    a = rack.agent()
+    board = rack.repo / "src/board.ts"
+    board.write_text(BASE.replace("line 9\n", f"{FOREIGN}\n"), encoding="utf-8")
+    a.ask("Change line 20", at=board.stat().st_ctime + 0.004)
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    a.say("Changed.")
+    assert omitted(rack.pin()) == {("src/board.ts", "missing")}
 
 
 @pytest.mark.parametrize("live", [True, False])

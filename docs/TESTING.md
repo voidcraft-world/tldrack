@@ -220,8 +220,9 @@ a session on the default tmux server, where it would be a row on the operator's 
 
 A rack whose reviewer is a test double: `--tldrack "uv run --project bridge python scripts/review_double.py"`.
 What a test controls, and why no other bridge can do it: owned by `scripts/review_double.py`. A journey takes one
-with `start_rack({ reviewer: 'double' })`. A double proves the transport and never what a model finds: the invented
-cases and the score to hold a real answer to are `bridge/tests/test_review_acceptance.py`'s.
+with `start_rack({ reviewer: 'double' })` and switches `adversarial_review` on itself. A double proves the transport and
+never what a model finds. The invented cases and the score to hold a real answer to: `scripts/review_cases.py`. The one
+script that asks a real model, at most twice and only with `--send`: `scripts/review_trial.py`. No test runs it with a login.
 
 ## Local verification
 
