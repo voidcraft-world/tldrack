@@ -37,7 +37,7 @@
  */
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import type { Page } from 'playwright';
 
 import { MARKDOWN_PURIFY_CONFIG } from '../../src/markdown/markdown-purify.ts';
