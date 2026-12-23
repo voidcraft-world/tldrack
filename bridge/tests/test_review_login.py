@@ -188,3 +188,14 @@ def test_doctor_says_which_half_is_missing() -> None:
     assert "logout" in off("ready").detail and "logout" not in off("none").detail
     assert (on("none").level, on("its mode is 0644").level) == (doctor.WARN, doctor.WARN)
     assert "0644" in on("its mode is 0644").detail
+
+
+def test_doctor_says_what_lessons_lack_though_reviews_are_off() -> None:
+    lessons = doctor.lessons_check
+    assert [lessons(False, "ready").level, lessons(True, "ready").level, lessons(True, "none").level] == [
+        doctor.OFF,
+        doctor.OK,
+        doctor.WARN,
+    ]
+    assert "REFLECT" in lessons(True, "ready").detail
+    assert "logout" not in doctor.review_check(False, "ready", lessons_on=True).detail, "lessons use that login"

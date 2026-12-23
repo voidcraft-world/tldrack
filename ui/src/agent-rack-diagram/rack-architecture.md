@@ -275,6 +275,30 @@ flowchart TD
     findings -->|"a receipt, or why it is unsaved"| store
 ```
 
+## Lessons
+
+The operator has a model read one finished LEAD run and draft at most one lesson, then keeps or drops it. Nothing else
+starts one: the end of a run knows nothing of this, and the runs that wait are read from the store. Off until the operator
+switches it on, with a switch of its own beside the one of reviews.
+
+```mermaid
+flowchart TD
+    page["The operator's page<br/>reflect · keep · drop · renew · retire"]
+    route["/lessons (bridge)<br/>loopback, no-store, no session's door"]
+    service["LessonService<br/>one thread, one run at a time"]
+    evidence["The run's packet<br/>steps, questions, corrections, failing checks<br/>and the lessons the repository has"]
+    reflector["The reflector<br/>the sandboxed client of reviews<br/>its hooks are ignored"]
+    store["LessonStore (rack.sqlite)<br/>attempts, lessons and their history"]
+    runs["LEAD runs (rack.sqlite)<br/>and each run's folder"]
+    page -->|"POST /lessons/action, with the decision secret"| route
+    page -->|"GET /lessons · counts"| route
+    route --> service
+    runs -->|"read only"| evidence
+    service --> evidence -->|"the packet, on stdin"| reflector
+    reflector -->|"a strict answer, on stdout"| service
+    service -->|"a draft, none, or why it failed"| store
+```
+
 ## Script runner
 
 An experimental way for an agent to make several rack calls in one Node script and keep only what they add up

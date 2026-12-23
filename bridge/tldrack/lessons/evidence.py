@@ -23,7 +23,7 @@ THE CUTTING ORDER, one item at a time until the packet fits (`_cuts`):
   5. events, then what was seen of checks and pull requests, the oldest first;
   6. decisions, tells, answers and questions, the longest first: shortened, then left out.
 Each cut is an omission. The known lessons count toward the size and are never cut, because no omission could say so:
-the caller bounds them. The same run gives the same packet every time.
+the caller bounds them, with `known_that_fit`. The same run gives the same packet every time.
 """
 
 from __future__ import annotations
@@ -61,6 +61,9 @@ from tldrack.plan_doc import without_rules
 from tldrack.rack_db import BUSY_TIMEOUT, migrate
 from tldrack.review_evidence import CUT_MARK, _cut, one_line, scrub
 from tldrack.review_wire import digest_of
+
+#: What the known lessons may take of a packet: nothing here cuts them.
+KNOWN_MAX_BYTES = 64 * 1024
 
 #: Why a run has no packet.
 NO_PACKET_REASONS = ("no_run", "not_ended", "no_repository", "no_steps", "too_large")
@@ -106,6 +109,18 @@ def open_snapshot(path: Path) -> Iterator[sqlite3.Connection]:
             migrate(conn)
             conn.execute("PRAGMA query_only = ON")
             yield conn
+
+
+def known_that_fit(newest_first: Iterable[Known]) -> list[Known]:
+    """The newest of a repository's lessons, as many as may go in one packet, the oldest of them first."""
+    kept: list[Known] = []
+    room = KNOWN_MAX_BYTES
+    for known in newest_first:
+        room -= utf8_bytes(compact_json(known)) + 1
+        if room < 0:
+            break
+        kept.append(known)
+    return kept[::-1]
 
 
 def collect_run(conn: sqlite3.Connection, run_root: Path, run_id: str, known: Iterable[Known]) -> Packet:

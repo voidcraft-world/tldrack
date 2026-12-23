@@ -68,10 +68,10 @@ from review_trial import AlreadySent, _keep, operators_setup, plan_line  # noqa:
 from tldrack import paths  # noqa: E402
 from tldrack.findings import compact_json, utf8_bytes  # noqa: E402
 from tldrack.lessons import match, outcome, reflector, wire  # noqa: E402
-from tldrack.lessons.evidence import NoPacket, collect_run, open_snapshot, title_line  # noqa: E402
+from tldrack.lessons.evidence import NoPacket, collect_run, known_that_fit, open_snapshot, title_line  # noqa: E402
 from tldrack.rack_db import resolve_rack_db_path  # noqa: E402
 from tldrack.review_evidence import _cut, scrub  # noqa: E402
-from tldrack.reviewer import _call_setup  # noqa: E402
+from tldrack.reviewer import call_setup  # noqa: E402
 from tldrack.sandboxed_call import AnswerRefused, CallKind, CallLimits, CallSetup, proven_client, run_call  # noqa: E402
 
 Json = dict[str, Any]
@@ -83,8 +83,6 @@ NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 
 #: The later steps one lesson is checked on.
 CHECKED_MAX = 12
-#: What the lessons a run is told about may take of its packet: `collect_run` never cuts them.
-KNOWN_MAX_BYTES = 64 * 1024
 #: What a check says of a step.
 CAME_UP = ("yes", "no", "unclear")
 
@@ -471,15 +469,10 @@ def describe(work: Work, setup: CallSetup, waiting: int, say: Say) -> int:
 
 def known_to(run: Json, lessons: Sequence[Json]) -> tuple[list[wire.Known], int]:
     """The lessons this run's repository already has, the newest that fit, and how many did not."""
-    kept: list[wire.Known] = []
-    room = KNOWN_MAX_BYTES
     own = [lesson for lesson in lessons if lesson["repository"] == run["repository"] and lesson["run"] != run["run"]]
-    for one in reversed(own):
-        known = wire.Known(id=one["id"], cue=one["lesson"]["cue"], lesson=one["lesson"]["lesson"])
-        room -= utf8_bytes(compact_json(known)) + 1
-        if room < 0:
-            break
-        kept.insert(0, known)
+    kept = known_that_fit(
+        wire.Known(id=one["id"], cue=one["lesson"]["cue"], lesson=one["lesson"]["lesson"]) for one in reversed(own)
+    )
     return kept, len(own) - len(kept)
 
 
@@ -1074,7 +1067,7 @@ def main(argv: list[str] | None = None, setup: CallSetup | None = None, say: Say
                 return page(work, say)
             if args.command == "score":
                 return score(work, store, args, say)
-            setup = setup or _call_setup(operators_setup())
+            setup = setup or call_setup(operators_setup())
             return (draft if args.command == "draft" else check)(work, store, setup, args, say)
     except Refused as err:
         say(f"Refused: {err}.")
