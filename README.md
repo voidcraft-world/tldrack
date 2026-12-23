@@ -42,8 +42,8 @@ The live screenshot includes configured host controls. The script runner shown i
 ## Quickstart
 
 You need git, tmux, ttyd, Node 22.18+, uv, zsh (macOS has it), and a logged-in Claude Code or Codex CLI.
-macOS and Linux (Ubuntu 26.04) are tested: every pull request runs this section, as written, on both
-(`scripts/first_run.py`). Laya needs about 2 GB of disk and is optional.
+macOS and Linux (Ubuntu 26.04) are tested: this section runs as written (`scripts/first_run.py`), on Linux
+for every pull request and on both for every push to `main`. Laya needs about 2 GB of disk and is optional.
 
 ```bash
 brew install tmux ttyd node uv                   # macOS

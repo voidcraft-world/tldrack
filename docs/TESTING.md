@@ -34,7 +34,7 @@ Every kind below is built. The command is what to type at the root of a checkout
 | Types | `scripts/typecheck.py`; each Node project's `typecheck` script | `python3 scripts/typecheck.py`; `npm run typecheck` in `ui/` or `schemas/` | `ci.yml` `python` and `node` | gate | `tests/mypy-baseline.json`; zero for TypeScript |
 | The root's own tests | `tests/` (this layout's test among them) | `uvx --from pytest==9.2.0 pytest -q tests` | `ci.yml` `purity` | gate | none |
 | Android unit | `android/app/src/test` | `./gradlew testDebugUnitTest` in `android/` | `android.yml` | gate | none |
-| Install and first run | `scripts/first_run.py`, then `scripts/dev_rack.py` against what it installed | `python3 scripts/first_run.py`; `python3 scripts/dev_rack.py selftest` | `install.yml`, on macOS and Linux | gate | none |
+| Install and first run | `scripts/first_run.py`, then `scripts/dev_rack.py` against what it installed | `python3 scripts/first_run.py`; `python3 scripts/dev_rack.py selftest` | `install.yml`: Linux everywhere, macOS on `main` and by hand only (§ The layout, rule 11) | gate | none |
 | Workflow audit | `.github/zizmor.yml` | `uvx zizmor@1.33.1 --config .github/zizmor.yml .github/` | `zizmor.yml` | gate | none: zero findings |
 | Known vulnerabilities | `osv-scanner.toml` | osv-scanner 2.7.1: `osv-scanner scan source --config osv-scanner.toml --lockfile <file>`, once per tracked lockfile | `osv.yml`, and on its own schedule every Monday | gate | none: zero advisories outside the dated ignore file |
 | Code scan | `.github/codeql/config.yml` | none: GitHub's CodeQL action, in `codeql.yml` | `codeql.yml` | gate: a result at level `error`, or with a security severity of 7.0 and up, fails, GitHub's own bar (`codeql.yml` owns why) | GitHub's code-scanning alerts |
@@ -126,7 +126,15 @@ Every rule here is checked by `tests/test_workflows.py`, which reads the workflo
    2026-12-05 the lab's `python` job hung on `main` and held that run, and its red `ci-ok`, for all 6. A
    stanza that calls a kind file runs nothing itself, and GitHub refuses a limit there; the kind's jobs
    carry their own.
-11. **Who edits what.** A kind's own file is edited by the change that builds or changes that kind. `ci.yml`,
+11. **The macOS leg of `install.yml` never runs on a pull request.** It runs on a push to `main` and on a
+   manual run (`workflow_dispatch`); the Linux leg runs everywhere. GitHub's free macOS runners are scarce: a
+   job that waits about 15 minutes in their queue is cancelled before any step runs, and `ci-ok` rightly
+   counts a cancelled need as failed, so the queue blocked pull requests that had nothing wrong. No leg
+   that got a runner failed (the 40 `ci` runs up to 2026-12-22). The leg is left out of the matrix, not
+   excused: `ci-ok` keeps its rule, and the job has no `continue-on-error`. The cost is that a break
+   only macOS shows is found on `main`, after the merge. For a change that could cause one, run the leg on
+   the branch first: `gh workflow run install.yml --ref <branch>`.
+12. **Who edits what.** A kind's own file is edited by the change that builds or changes that kind. `ci.yml`,
    `release.yml`, this file and `tests/test_workflows.py` change only together, when the layout itself
    changes: a new kind is a new file, a new stanza, a new row above and a new name in that test.
 
