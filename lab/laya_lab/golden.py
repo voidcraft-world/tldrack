@@ -8,6 +8,8 @@ object the server asks, imported from its owner rather than copied.
     laya-lab golden agent-open-work --model english     # the base checkpoint
     laya-lab golden agent-open-work --all-checkpoints   # the base + every fine-tune on disk, one table
     laya-lab golden agent-open-work --registered        # the base + champion + every registered version (nightly)
+    laya-lab golden agent-open-work-matched             # the same question on closings as long as real ones
+    laya-lab golden agent-turn-signals                  # load the many-label suite and count it; asks no model
 
 Each name has two suites, scored together and reported apart: the checked-in public one (the
 headline) and the private one `promote.py` writes. Why they are named apart: owned by
@@ -33,7 +35,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from collections.abc import Callable, Iterable
@@ -53,7 +55,7 @@ from laya_lab.registry import (
     served_model,
     served_threshold,
 )
-from laya_bridge import files, lab_files, paths, review_log, rows
+from laya_bridge import files, lab_files, paths, review_log, rows, signals
 from laya_bridge.paths import EVALS_DIRNAME  # (re-exported)
 from tldrack import open_work
 
@@ -78,6 +80,8 @@ class Suite:
     build_state_at: Callable[[dict[str, Any], int], Any] | None = None
     #: The field of a case's `state` that holds its text: what a case is keyed and deduplicated by.
     text_field: str = "hand_off"
+    #: Scored by `golden` alone: no sweep, gate, promotion or bench reads it (`TURN_SUITES`).
+    golden_only: bool = False
 
     def text(self, case: dict[str, Any]) -> str:
         return case["state"][self.text_field]
@@ -116,9 +120,10 @@ SUITES: dict[str, Suite] = {
     ),
 }
 
+# The open-work question on closings as long as real ones (its file's header owns the pairs and the scenarios).
+SUITES["agent-open-work-matched"] = replace(SUITES["agent-open-work"], name="agent-open-work-matched", golden_only=True)
 
-#: The suites over a turn's CLOSING: the ones a fine-tune trains for and a sweep, gate or promotion reads. Every
-#: other suite (the intent question's) is scored by `golden` alone.
+
 def stored_states(base: Path, suite: Suite, keyed: Iterable[tuple[str | None, str]]) -> list[Any]:
     """Each stored `(key, text)` as the suite's state: a turn suite's from everything the store knows of the turn
     (`open_work_data.TurnSides.raw`), so a served version that reads the request is asked it; any other suite's from
@@ -129,12 +134,39 @@ def stored_states(base: Path, suite: Suite, keyed: Iterable[tuple[str | None, st
     return [suite.build_state(sides.raw(key, text)) for key, text in keyed]
 
 
-TURN_SUITES: tuple[str, ...] = tuple(name for name, suite in SUITES.items() if suite.text_field == "hand_off")
+#: The suites over a turn's CLOSING: the ones a fine-tune trains for and a sweep, gate or promotion reads. Every
+#: other suite (the intent question's, a `golden_only` one) is scored by `golden` alone.
+TURN_SUITES: tuple[str, ...] = tuple(
+    name for name, suite in SUITES.items() if suite.text_field == "hand_off" and not suite.golden_only
+)
+
+
+def _expected_fault(row: dict[str, Any]) -> str | None:
+    return None if isinstance(row.get("expected"), bool) else "expected must be true or false"
+
+
+def _labels_fault(row: dict[str, Any]) -> str | None:
+    labels = row.get("labels")
+    if not isinstance(labels, dict) or labels.keys() != signals.SIGNALS.keys():
+        return "labels must name every signal of laya_bridge/signals.py and nothing else"
+    if not all(isinstance(said, bool) for said in labels.values()):
+        return "every label must be true or false"
+    return None if lab_files.case_batch(row) else "a batch tag is required"
 
 
 def load_cases(path: Path, text_field: str = "hand_off") -> list[dict[str, Any]]:
     """A PUBLIC suite's rows, strictly: a malformed row in a checked-in suite stops the run.
     `#` lines are comments. Each row: id, state (its text under `text_field`), expected (bool), tags, why."""
+    return _load(path, text_field, _expected_fault)
+
+
+def load_signal_cases(path: Path) -> list[dict[str, Any]]:
+    """The suite whose cases carry SEVERAL labels, as strictly: `labels` (every signal, bool) stands where
+    `expected` does. Its shape: owned by laya_bridge/signals.py — see the note there."""
+    return _load(path, "hand_off", _labels_fault)
+
+
+def _load(path: Path, text_field: str, fault: Callable[[dict[str, Any]], str | None]) -> list[dict[str, Any]]:
     cases, seen = [], set()
     for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         line = line.strip()
@@ -144,8 +176,9 @@ def load_cases(path: Path, text_field: str = "hand_off") -> list[dict[str, Any]]
         where = f"{path.name}:{lineno}"
         if not isinstance(row.get("id"), str) or row["id"] in seen:
             raise ValueError(f"{where}: missing or duplicate id")
-        if not isinstance(row.get("expected"), bool):
-            raise ValueError(f"{where}: expected must be true or false")
+        wrong = fault(row)
+        if wrong is not None:
+            raise ValueError(f"{where}: {wrong}")
         if (
             not isinstance(row.get("state"), dict)
             or not isinstance(row["state"].get(text_field), str)
@@ -527,6 +560,18 @@ def run(
         )
     for _target, _report, out, _reused in written:
         print(f"  report → {out}")
+    return 0
+
+
+def show_signals() -> int:
+    """`golden agent-turn-signals`: load it strictly and count each signal's classes. No signal has a served question,
+    so no model is asked and no report is written."""
+    cases = load_signal_cases(signals.suite_path())
+    held = sum(map(lab_files.is_provisional, cases))
+    print(f"[laya-lab] {signals.SUITE} · {len(cases)} public cases · {held} provisional · {len(signals.SIGNALS)} labels each")
+    for signal in signals.SIGNALS:
+        yes = sum(case["labels"][signal] for case in cases)
+        print(f"  {signal:<28} yes {yes:>3}  no {len(cases) - yes:>3}")
     return 0
 
 
