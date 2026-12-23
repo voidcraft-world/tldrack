@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import vue from '@vitejs/plugin-vue';
 import { build } from 'vite';
 
-import { bench_results, study_source } from '../src/evals/results-plugin.ts';
+import { RESULTS_DIR, STUDIES_DIR, bench_results, study_source } from '../src/evals/results-plugin.ts';
 import {
     EXPORT_PAGE, FIGURES, SOURCE_META, THEMES, evals_source_hash, sha256_file,
 } from './evals-export-source.mjs';
@@ -39,7 +39,7 @@ async function build_page(with_study) {
         root: UI,
         base: './',
         logLevel: 'warn',
-        plugins: [vue(), bench_results()],
+        plugins: [vue(), bench_results(RESULTS_DIR, with_study ? STUDIES_DIR : null)],
         define: { 'import.meta.env.EVALS_BENCH_ONLY': JSON.stringify(!with_study) },
         resolve: { dedupe: ['zod'] },
         build: { write: false, target: 'es2023', modulePreload: false, cssCodeSplit: false, rollupOptions: { input: `${UI}evals.html`, output: { codeSplitting: false } } },

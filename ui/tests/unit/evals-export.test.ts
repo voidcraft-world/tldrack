@@ -77,8 +77,9 @@ test('a block left null yields no figure; the others always do', () => {
     assert.deepEqual(figures_for({ rack: { days: 7 } }), ['read-less', 'labels-buy', 'roc']);
 });
 
+const fixture = JSON.parse(readFileSync(new URL('bench/studies/fixture.json', REPO), 'utf8'));
+
 test('study exports follow their blocks in both themes and keep fixture PNGs out of publication', () => {
-    const fixture = JSON.parse(readFileSync(new URL('bench/studies/fixture.json', REPO), 'utf8'));
     const results = { rack: {} };
     assert.deepEqual(figures_for(results, fixture), ['read-less', 'labels-buy', 'roc']);
     const all = figures_for(results, { blocks: fixture.blocks });
@@ -89,18 +90,23 @@ test('study exports follow their blocks in both themes and keep fixture PNGs out
     assert.deepEqual(figure_files(only).slice(-2), ['gap.light.png', 'gap.dark.png']);
 });
 
-test('the published export never embeds the study fixture, even behind a hidden panel', () => {
+test('no protocol id from bench/studies/fixture.json reaches the public HTML or manifest', () => {
     assert.ok(page);
-    const selected = newest('bench/studies/');
+    const manifest = readFileSync(FIGURES_MANIFEST, 'utf8');
+    assert.ok(fixture.blocks.length > 0);
+    for (const { protocol } of fixture.blocks) {
+        assert.ok(!page.includes(protocol.id), 'a fixture protocol reached the inline script');
+        assert.ok(!manifest.includes(protocol.id), 'a fixture protocol reached the manifest');
+    }
+});
+
+test('only a measured study can add a study section to the published page', () => {
+    assert.ok(page);
     if (study_source() === 'measured') {
         assert.ok(page.includes('ev-study'), 'a measured study should be published');
         return;
     }
     const manifest = readFileSync(FIGURES_MANIFEST, 'utf8');
-    for (const { protocol } of selected?.blocks ?? []) {
-        assert.ok(!page.includes(protocol.id), 'a fixture protocol reached the inline script');
-        assert.ok(!manifest.includes(protocol.id), 'a fixture protocol reached the manifest');
-    }
     assert.ok(!page.includes('ev-study'), 'the public bundle still contains the study section');
     assert.ok(!page.includes('Missed work against checked turns'));
     assert.deepEqual(Object.keys(JSON.parse(manifest).figures).sort(), figure_files(figures_for(newest('bench/results/'))).sort());

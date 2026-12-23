@@ -16,7 +16,11 @@ where the corresponding blocks exist. Each figure opens on operator-graded turns
 available. Use **Comparison** on the page to switch sets or protocols. For missed work,
 ranked systems come first, then individual models and routes.
 
-When the selected study is a fixture, the public build excludes the entire study.
+While `bench/studies/fixture.json` is the only study, the public build receives no
+study file. The published HTML contains no study section or study data, and its
+manifest lists only benchmark figures. A dated file marked as a fixture gets the
+same treatment.
+
 The rack and the separate preview label every study panel as invented. Open
 `output/evals-fixture/index.html` at the repository root to inspect that preview.
 Its figures and manifest stay beside it in the ignored preview directory.

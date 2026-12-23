@@ -69,3 +69,11 @@ test('the public build rejects fixture studies by filename and by flag even afte
     writeFileSync(join(dir, '2026-12-02.json'), JSON.stringify({ blocks: [] }));
     assert.equal(study_source(dir), 'measured');
 });
+
+test('a benchmark-only export resolves the study to null without reading or watching a folder', () => {
+    const plugin = bench_results(RESULTS_DIR, null);
+    const resolve = plugin.resolveId as (id: string) => string;
+    const load = plugin.load as (this: { addWatchFile(path: string): void }, id: string) => string;
+    const code = load.call({ addWatchFile: () => assert.fail('unexpected study dependency') }, resolve(STUDY_MODULE));
+    assert.equal(code, 'export const file = null;\nexport const raw = null;\n');
+});

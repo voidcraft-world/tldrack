@@ -43,13 +43,13 @@ export function study_source(dir: string = STUDIES_DIR): 'none' | 'fixture' | 'm
 }
 
 /** The module's code: the picked file's name and its JSON, or two nulls when the folder holds none. */
-export function results_module_code(dir: string): string {
-    const picked = picked_file(dir);
-    if (picked === null) return 'export const file = null;\nexport const raw = null;\n';
+export function results_module_code(dir: string | null): string {
+    const picked = dir === null ? null : picked_file(dir);
+    if (dir === null || picked === null) return 'export const file = null;\nexport const raw = null;\n';
     return `export const file = ${JSON.stringify(base_name(picked))};\nexport { default as raw } from ${JSON.stringify(join(dir, picked))};\n`;
 }
 
-export function bench_results(dir: string = RESULTS_DIR, studies: string = STUDIES_DIR): Plugin {
+export function bench_results(dir: string = RESULTS_DIR, studies: string | null = STUDIES_DIR): Plugin {
     const sources = new Map([
         [RESULTS_MODULE, dir],
         [STUDY_MODULE, studies],
@@ -60,10 +60,11 @@ export function bench_results(dir: string = RESULTS_DIR, studies: string = STUDI
             return sources.has(id) ? `\0${id}` : null;
         },
         load(id) {
-            const folder = id.startsWith('\0') && sources.get(id.slice(1));
-            if (!folder) return null;
+            if (!id.startsWith('\0')) return null;
+            const folder = sources.get(id.slice(1));
+            if (folder === undefined) return null;
             // The dev server re-picks when a run lands in the folder.
-            this.addWatchFile(folder);
+            if (folder !== null) this.addWatchFile(folder);
             return results_module_code(folder);
         },
     };
