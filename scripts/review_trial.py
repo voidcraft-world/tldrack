@@ -49,7 +49,7 @@ MODEL = "opus"
 #: At list price, for one call. The operator approved this much, twice.
 LIST_USD = 0.40
 ORDER = (PLANTED, CLEAN)
-#: How a run can end once the reviewer has checked whose bill it was (`reviewer.py` `_Events.refusal`).
+#: How a run can end once the reviewer has checked whose bill it was (`sandboxed_call.py` `_Events.refusal`).
 BILL_WAS_READ = (None, "missing_proof", "limit_reached", "no_answer", "invalid_answer")
 
 Json = dict[str, Any]

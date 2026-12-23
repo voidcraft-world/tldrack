@@ -24,7 +24,8 @@ from pathlib import Path
 
 from tldrack import paths
 from tldrack.atomic_store import replace_file
-from tldrack.reviewer import SUBSCRIPTION_TOKEN_RE, ReviewLogin
+from tldrack.reviewer import ReviewLogin
+from tldrack.sandboxed_call import SUBSCRIPTION_TOKEN_RE
 
 LOGIN_FILE = "review-login.json"
 VERSION = 1

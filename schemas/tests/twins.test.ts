@@ -214,11 +214,11 @@ describe('the Python twins', () => {
     for (const [name, value] of Object.entries(bounds)) assert.equal(integer(reviewer, name), value, name);
     assert.deepEqual(tuple(reviewer, 'REVIEW_VERDICTS'), [...reviews.REVIEW_VERDICTS]);
     assert.deepEqual(tuple(reviewer, 'REVIEW_CONCERN_KINDS'), [...reviews.REVIEW_CONCERN_KINDS]);
-    assert.equal(pattern(reviewer, 'REVIEW_MODEL_ID_RE'), reviews.REVIEW_MODEL_ID_RE.source);
+    assert.equal(pattern(python('bridge/tldrack/claude_cli.py'), 'MODEL_ID_RE'), reviews.REVIEW_MODEL_ID_RE.source);
     const { coverage, concerns } = reviews.review_answer_schema.shape;
     assert.deepEqual(tuple(reviewer, '_COVERAGE_FIELDS'), Object.keys(coverage.element.shape));
     assert.deepEqual(tuple(reviewer, '_CONCERN_FIELDS'), Object.keys(concerns.element.shape));
-    const proven = tuple(reviewer, 'PROVEN_CLIENTS');
+    const proven = tuple(python('bridge/tldrack/sandboxed_call.py'), 'PROVEN_CLIENTS');
     assert.ok(proven.length > 0 && proven.every((version) => reviews.REVIEW_CLIENT_VERSION_RE.test(version)));
   });
 
