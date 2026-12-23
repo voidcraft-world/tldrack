@@ -9,6 +9,7 @@
   "schemas/src/launch-directories.ts": "56ba83ba07a51b434cf5a6d8bbe04fcf106064c37f80a00c1eadd024dd03b288",
   "schemas/src/laya-review.ts": "4ffc6026b11d7c7e38a491e0e2641a89bf688c3f67a10fde9601144d0bb6656a",
   "schemas/src/lead.ts": "1cb173b4ed2ff47cfcb536855ee6fb704ef86e62d99d457e0e8311050af0ca20",
+  "schemas/src/lessons.ts": "a42b608b86707ad7ba82f2901d232d8d48b7e69ecfb1a7463c393df45a629402",
   "schemas/src/missions.ts": "c048b1176205fa3daa9e337f6f893ad475e056f4b63d91ec3dbd2f13bfdcea27",
   "schemas/src/next-step.ts": "58b5fae60abe290c5a559ceba8cda876a512adc35cb3a50594546a23dea09b63",
   "schemas/src/plan.ts": "7414f657e5804da53e5f16db9424e316921959c5dae75a1012d0007b0b46e3e4",

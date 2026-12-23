@@ -24,6 +24,7 @@ and on-disk rows are strict.
 | `script-runs` | Recent script runs, call traces and source replies |
 | `agent-history` | The session ledger's search, conversations and REVIEW thread join |
 | `lead` | LEAD runs, steps, the reviews a run may use, and the decision inbox |
+| `lessons` | What a reflection on one finished LEAD run reads and answers: the packet, the verdicts and the drafted lesson. No route serves it yet |
 | `next-step` | The suggested next step on a finished turn |
 | `resource-lease` | The lease on a machine's GPU memory, Claude login and CPU |
 | `closed-sessions` | Recent closes the rack can reopen |
