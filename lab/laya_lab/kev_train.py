@@ -35,6 +35,18 @@ in-distribution and wants to be told so; it writes that into the checkpoint. A f
 (`GRID`: few rows, all of them right) found no temperature: the checkpoint then keeps its raw logits. The gpu slot is
 held throughout. Kev's bf16 autocast needs CUDA, so here only the frozen weights may be bf16 (`Recipe.weights_dtype`).
 
+WHAT BOUNDS ITS MEMORY. PyTorch compiles a graph for every new tensor shape on this GPU, keeps it until the process ends
+(`MPSGraphCache`: no limit, and torch 2.8 has no call that clears it), and `empty_cache` does not reach it. Kev runs a
+pass at the length of its longest row, so nearly every pass of real turns was a new shape and the process grew to the
+last step, while the tensors stayed flat. `TRAIN` therefore pads each pass to a multiple of `SHAPE_TOKENS`: a full fit
+meets some twenty shapes in place of three hundred. It also has Kev lay a pass out on the CPU, because the copies that
+do it are small graphs of their own, one for every true length. Kev masks its padding out of every layer, so the
+training is the same but for rounding.
+
+THE LIVE RACK COMES FIRST. While a live verdict is being answered the trainer stands still between two layers of a pass
+(`Turns` looks, `TRAIN` waits), at most `PAUSE_MAX_S` a verdict. A layer waits for the GPU to finish the one before it,
+or the queue would hold seconds of work that no pause can take back.
+
 WHEN IT STOPS. Under `MIN_FREE_GB` of disk or `MIN_FREE_MEMORY_GB` of memory, at the next look (`POLL_S`), and on any
 failure or an interrupt. The checkpoint and its record then go: a record without a checkpoint would claim its rows.
 
@@ -43,10 +55,12 @@ Exit 0 · 1 it did not finish · 3 refused · 75 the gpu slot is held.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import hashlib
 import json
 import math
+import os
 import re
 import shutil
 import statistics
@@ -61,7 +75,7 @@ from pathlib import Path
 from typing import Any
 
 from laya_lab import siblings  # noqa: F401  (puts laya_bridge and tldrack on sys.path)
-from laya_lab import bench, decision_voters, decisions, heldout, kev_server
+from laya_lab import bench, decision_voters, decisions, heldout, infer, kev_server
 from laya_lab import open_work_data as source
 from laya_lab.data import atomic_write_text, make_private_dirs, open_private, read_jsonl, split_rows, tighten, write_jsonl
 from laya_lab.golden import SUITES
@@ -95,6 +109,12 @@ MAX_STATE_TOKENS = 2048
 CHECKPOINT_GB = 1.0
 MIN_FREE_MEMORY_GB = 2.0
 POLL_S = 1.0
+#: Every pass is as long as a multiple of this (the module note). Kev's recurrent layers work in chunks of 64 themselves.
+SHAPE_TOKENS = 64
+#: Seconds between two looks for a live verdict, and the longest a trainer stands still for one: the bridge gives up on
+#: a verdict after as long.
+LOOK_S = 0.25
+PAUSE_MAX_S = 15.0
 STEP_TIMEOUT_S = 3600.0
 REPORT_FILE = "report.json"
 LOG_NAME = "kev-train.log"
@@ -112,7 +132,8 @@ class Recipe:
     accum: int
     weights_dtype: str
     checkpointing: int
-    #: Memory that must be available before it starts: over the peak of either arm's smoke test.
+    #: Memory that must be available before it starts: the peak once every shape a full fit can meet has been met, and
+    #: `MIN_FREE_MEMORY_GB` over it, or `short_of` would stop the fit hours in. lab/README.md has the measurements.
     memory_gb: float
     epochs: int = 2
     lr: float = 2e-5
@@ -123,8 +144,8 @@ class Recipe:
 
 
 RECIPES = {
-    "0.8b": Recipe(batch=8, accum=1, weights_dtype="fp32", checkpointing=1, memory_gb=10.0),
-    "4b": Recipe(batch=2, accum=4, weights_dtype="bf16", checkpointing=1, memory_gb=14.0),
+    "0.8b": Recipe(batch=8, accum=1, weights_dtype="fp32", checkpointing=1, memory_gb=12.0),
+    "4b": Recipe(batch=2, accum=4, weights_dtype="bf16", checkpointing=1, memory_gb=16.5),
 }
 
 
@@ -307,8 +328,9 @@ _THINGS = ("export", "billing", "search", "login", "report", "upload", "calendar
 
 
 def invented_rows(n: int, *, graded: bool, seed: int = 0) -> list[Row]:
-    """`n` invented turn ends in the form of `choose`'s rows, each as long as a state can be, so what they measure is
-    the most a step of real rows takes. `graded` ones ask all three questions."""
+    """`n` invented turn ends in the form of `choose`'s rows, each with as many characters as a state can have. Plain
+    prose, so some 270 tokens each, where the longest real turns have twice that: they do not measure the most a step
+    of real rows takes. `graded` ones ask all three questions."""
     out = []
     for i in range(n):
         grade = tuple(_ENDINGS)[i % len(_ENDINGS)]
@@ -332,17 +354,39 @@ for repo, _, revision in (spec.partition("@") for spec in sys.argv[1:]):
 """
 #: What a micro-batch's summed loss and its records are printed after.
 LOSS_MARK = "laya-lab-loss "
-#: `python -m kev.train`, which prints the loss of every micro-batch: Kev's own line is a mean over ten steps, and a
-#: short run ends before the second one.
+#: What `Turns` writes to the trainer's stdin.
+WAIT, GO = b"-", b"+"
+#: `python -m kev.train` with three changes. It prints the loss of every micro-batch: Kev's own line is a mean over ten
+#: steps, and a short run ends before the second one. It pads every pass to a multiple of its first argument, and it
+#: stands still between two layers while it is told to (the module note owns both). Its stdin also does `WATCH`'s work.
 TRAIN = f"""\
-{kev_server.WATCH}
+import os, sys, threading
+go = threading.Event()
+go.set()
+def watch():
+    while said := os.read(0, 1): go.clear() if said == {WAIT!r} else go.set()
+    os._exit(0)
+threading.Thread(target=watch, daemon=True).start()
+multiple = int(sys.argv.pop(1))
+import kev.shared_prefix as shared
 import kev.train as trainer
-inner = trainer.batch_loss
+inner, hidden, forward, step = trainer.batch_loss, shared.branch_hidden, shared._forward, shared._step
 def told(model, a, batch, *rest):
     loss, terms = inner(model, a, batch, *rest)
     print("{LOSS_MARK}" + repr(float(terms["ce"])), len(batch), flush=True)
     return loss, terms
-trainer.batch_loss = told
+def on_cpu(lm, splits, pad_id, device):
+    return hidden(lm, splits, pad_id, "cpu")
+def padded(base, s_ids, s_pos, s_real, b_ids, b_pos, b_real, owner):
+    left, right = (-s_ids.shape[1] % multiple, 0), (0, -b_ids.shape[1] % multiple)  # the sides Kev pads them on
+    states = [shared.F.pad(part, left) for part in (s_ids, s_pos, s_real)]
+    branches = [shared.F.pad(part, right) for part in (b_ids, b_pos, b_real)]
+    return forward(base, *[part.to("{DEVICE}") for part in (*states, *branches, owner)])
+def in_turn(*args):
+    shared.torch.mps.synchronize()
+    go.wait()
+    return step(*args)
+trainer.batch_loss, shared.branch_hidden, shared._forward, shared._step = told, on_cpu, padded, in_turn
 trainer.main()
 """
 MODULE = f"{kev_server.WATCH}\nrunpy.run_module(sys.argv.pop(1), run_name='__main__', alter_sys=True)\n"
@@ -379,6 +423,45 @@ def short_of(base: Path) -> str | None:
     return None
 
 
+class Turns:
+    """Tells a trainer to stand still while a live verdict is being answered, and counts what that took. The held slot
+    says when (`should_yield`). Only a verdict in flight counts: "slow" can last for minutes, and a fit has one night."""
+
+    def __init__(self, stdin: int) -> None:
+        self._stdin = stdin
+        self._asked: float | None = None  # since when a verdict has been in flight
+        self._paused: float | None = None  # since when the trainer stands still
+        self.pauses, self.seconds = 0, 0.0
+
+    def look(self) -> None:
+        held, now = infer.HELD.get("gpu"), time.monotonic()
+        reason = held.should_yield() if held is not None else None
+        if reason is None or reason[0] != infer.IN_FLIGHT:
+            self._asked = None
+        elif self._asked is None:
+            self._asked = now
+        wait = self._asked is not None and now - self._asked < PAUSE_MAX_S
+        if wait and self._paused is None:
+            self._paused, self.pauses = now, self.pauses + 1
+            self._tell(WAIT)
+        elif not wait and self._paused is not None:
+            self.seconds, self._paused = self.seconds + now - self._paused, None
+            self._tell(GO)
+
+    def _tell(self, word: bytes) -> None:
+        with contextlib.suppress(BrokenPipeError):  # it ended just now, and its exit code says how
+            os.write(self._stdin, word)
+
+
+@dataclass(frozen=True)
+class Ran:
+    """What one program took: the most memory it had, and how often and how long it stood still for the live rack."""
+
+    peak: int | None
+    pauses: int
+    paused_seconds: float
+
+
 @dataclass(frozen=True)
 class Machine:
     """Where Kev's programs run: the store, the pinned checkout, and the log each one writes over."""
@@ -391,10 +474,16 @@ class Machine:
         return self.base / kev_server.VOTERS_DIRNAME / LOG_NAME
 
     def run(
-        self, what: str, program: str, *args: str, offline: bool = True, timeout: float | None = STEP_TIMEOUT_S
-    ) -> int | None:
-        """One program to its end, and the most memory it had. KevError when it fails, takes longer than `timeout`, or
-        the machine runs short under it. Whatever ends this call ends the program."""
+        self,
+        what: str,
+        program: str,
+        *args: str,
+        offline: bool = True,
+        timeout: float | None = STEP_TIMEOUT_S,
+        in_turn: bool = False,
+    ) -> Ran:
+        """One program to its end. KevError when it fails, takes longer than `timeout`, or the machine runs short under
+        it. Whatever ends this call ends the program. `in_turn`: it is `TRAIN`, which knows what `Turns` tells it."""
         argv = [str(self.checkout / ".venv" / "bin" / "python"), "-c", program, *args]
         began, peak = time.monotonic(), None
         with open_private(self.log, "w") as out:
@@ -411,24 +500,27 @@ class Machine:
                 )
             except OSError as error:
                 raise KevError(f"{what} did not start ({type(error).__name__})") from None
+        assert proc.stdin is not None  # it was asked for above
+        turns, next_poll = Turns(proc.stdin.fileno()), began
         try:
             while proc.poll() is None:
-                peak = peak_memory(proc.pid) or peak
-                if (short := short_of(self.base)) is not None:
-                    raise KevError(f"{what} was stopped: {short}")
-                if timeout is not None and time.monotonic() - began > timeout:
-                    raise KevError(f"{what} took longer than {timeout:.0f} s")
-                try:
-                    proc.wait(POLL_S)
-                except subprocess.TimeoutExpired:
-                    continue
+                if in_turn:
+                    turns.look()
+                if (now := time.monotonic()) >= next_poll:
+                    next_poll = now + POLL_S
+                    peak = peak_memory(proc.pid) or peak
+                    if (short := short_of(self.base)) is not None:
+                        raise KevError(f"{what} was stopped: {short}")
+                    if timeout is not None and now - began > timeout:
+                        raise KevError(f"{what} took longer than {timeout:.0f} s")
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.wait(min(LOOK_S, POLL_S) if in_turn else POLL_S)
         finally:
             kev_server.end_group(proc)
-            if proc.stdin is not None:
-                proc.stdin.close()
+            proc.stdin.close()
         if proc.returncode != 0:
             raise KevError(f"{what} exited {proc.returncode}: {kev_server.last_words(self.log)}")
-        return peak
+        return Ran(peak, turns.pauses, turns.seconds)
 
 
 # ── one run ───────────────────────────────────────────────────────────────────
@@ -508,7 +600,8 @@ def fine_tune(machine: Machine, out: Path, chosen: Chosen, args: Sequence[str], 
     write_jsonl(work / rows.TRAIN_FILE, chosen.train)
     write_jsonl(work / "validation.jsonl", chosen.validation)
     began = time.monotonic()
-    peak = machine.run("kev.train", TRAIN, "--data", str(work / rows.TRAIN_FILE), "--out", str(out), *args, timeout=None)
+    data = ("--data", str(work / rows.TRAIN_FILE), "--out", str(out))
+    ran = machine.run("kev.train", TRAIN, str(SHAPE_TOKENS), *data, *args, timeout=None, in_turn=True)
     wall = time.monotonic() - began
     said = files.loads((out / "training_metrics.json").read_bytes())
     passes = read_passes(machine.log)
@@ -526,7 +619,9 @@ def fine_tune(machine: Machine, out: Path, chosen: Chosen, args: Sequence[str], 
         "seconds_per_step": round(statistics.median(seconds), 2),
         "step_seconds": seconds,
         "wall_seconds": round(wall, 1),
-        "peak_memory_gb": None if peak is None else round(peak / kev_server.GB, 2),
+        "peak_memory_gb": None if ran.peak is None else round(ran.peak / kev_server.GB, 2),
+        "pauses": ran.pauses,
+        "paused_seconds": round(ran.paused_seconds, 1),
         "loss": loss_curve(passes, len(chosen.train), step_records),
         "temperature": temperature,
         "temperature_fitted": was_fitted,
@@ -544,7 +639,8 @@ def told(name: str, measured: Mapping[str, Any]) -> str:
     peak = measured["peak_memory_gb"]
     return (
         f"[laya-lab] kev-train: {name} · {measured['steps']} steps · {measured['seconds_per_step']:.2f} s per step (median) · "
-        f"peak memory {'unknown' if peak is None else f'{peak:.1f} GB'} · loss {first:.3f} → {last:.3f} "
+        f"peak memory {'unknown' if peak is None else f'{peak:.1f} GB'} · "
+        f"paused {measured['pauses']}× for the live rack ({measured['paused_seconds']:.0f} s) · loss {first:.3f} → {last:.3f} "
         f"({'falls' if last < first else 'does not fall'}) · temperature {measured['temperature']:.2f}"
         + ("" if measured["temperature_fitted"] else " (raw logits: the validation rows bound none)")
     )

@@ -26,9 +26,10 @@ from test_study_draw import nobody, record
 
 CHECKOUT_ENV = "TLDRACK_KEV_CHECKOUT"
 
-#: `FAKE` says how it behaves: `ok`, `edge` (its rows bound no temperature), `crash`, `slow` (never ends) or `drops` (trains on fewer rows than it was given).
+#: `FAKE` says how it behaves: `ok`, `edge` (its rows bound no temperature), `crash`, `slow` (never ends), `layers` (runs a hundred layers first) or `drops` (trains on fewer rows than it was given).
 FAKE_TRAIN = """
 import argparse, collections, json, os, pathlib, sys, time
+from . import shared_prefix
 def load_records(path):
     records = [json.loads(line) for line in open(path, encoding="utf-8")]
     for record in records:
@@ -50,18 +51,52 @@ def main():
     pathlib.Path("env.json").write_text(json.dumps(dict(os.environ)))
     if mode == "crash": print("RuntimeError: invented crash", file=sys.stderr); sys.exit(7)
     if mode == "slow": time.sleep(60)
+    if mode == "layers":
+        for layer in range(100): shared_prefix._step(layer); time.sleep(0.02)
     if mode == "drops": records = records[1:]
     seen, steps = 0, []
     for _epoch in range(int(a.epochs)):
         for at in range(0, len(records), int(a.batch)):
             if int(a.max_steps) and len(steps) == int(a.max_steps): break
             n = len(records[at:at + int(a.batch)])
+            shared_prefix.run(7 + len(steps) * 9, 3)
             batch_loss(None, a, [1.0 / (1 + seen + i) for i in range(n)], "mps"); seen += n
             steps.append(0.5)
     (out / "head.pt").write_bytes(b"invented")
     (out / "adapter_config.json").write_text(json.dumps({"base_model_name_or_path": a.base}))
     metrics = {"requested_records": int(a.epochs) * len(records), "step_seconds": steps}
     (out / "training_metrics.json").write_text(json.dumps(metrics))
+"""
+#: Kev's shared prefix, as far as `TRAIN` changes it: states padded on the left, branches on the right, layers one by one.
+#: A tensor is a list of rows. `passes.json` keeps what `_forward` was given, `steps.json` when each layer ran.
+FAKE_PREFIX = """
+import json, pathlib, time, types
+class Rows(list):
+    device = "cpu"
+    @property
+    def shape(self): return (len(self), len(self[0]))
+    def to(self, device):
+        moved = Rows(self)
+        moved.device = device
+        return moved
+def pad(rows, sides):
+    assert rows.device == "cpu", "every true length would be a graph of its own"
+    return Rows([0] * sides[0] + row + [0] * sides[1] for row in rows)
+F = types.SimpleNamespace(pad=pad)
+torch = types.SimpleNamespace(mps=types.SimpleNamespace(synchronize=lambda: ran.append("sync")))
+ran, passes = [], []
+def _forward(base, s_ids, s_pos, s_real, b_ids, b_pos, b_real, owner):
+    assert {part.device for part in (s_ids, s_pos, s_real, b_ids, b_pos, b_real, owner)} == {"mps"}
+    passes.append([s_ids, s_pos, s_real, b_ids, b_pos, b_real, owner])
+    pathlib.Path("passes.json").write_text(json.dumps(passes))
+def _step(layer):
+    ran.append(time.monotonic())
+    pathlib.Path("steps.json").write_text(json.dumps(ran))
+def branch_hidden(lm, splits, pad_id, device):
+    part = lambda n: Rows([[1] * n]).to(device)
+    [(state, branch)] = splits
+    _forward(None, part(state), part(state), part(state), part(branch), part(branch), part(branch), Rows([0]).to(device))
+def run(state, branch): branch_hidden(None, [(state, branch)], 0, "mps")
 """
 FAKE_BENCHMARK = """
 import json, pathlib, sys
@@ -105,6 +140,7 @@ def fake(tmp_path, monkeypatch):
             (folder / part).mkdir(parents=True)
         (folder / "kev" / "__init__.py").touch()
         (folder / "kev" / "train.py").write_text(FAKE_TRAIN, encoding="utf-8")
+        (folder / "kev" / "shared_prefix.py").write_text(FAKE_PREFIX, encoding="utf-8")
         (folder / "kev" / "benchmark.py").write_text(FAKE_BENCHMARK, encoding="utf-8")
         (folder / "scripts" / "calibrate_checkpoint.py").write_text(FAKE_CALIBRATE, encoding="utf-8")
         (folder / "FAKE").write_text(mode, encoding="utf-8")
@@ -348,6 +384,74 @@ def test_a_failed_trainer_leaves_no_checkpoint_and_no_record(store, fake, capsys
     assert tune(store) == kev_server.FAILED
     assert why in capsys.readouterr().err
     assert voters(store) == [] and infer.GpuGuard.TAKEN == {}
+
+
+def test_every_pass_is_padded_to_a_few_lengths_on_the_side_kev_pads_it(store, fake):
+    folder = fake()
+    assert tune(store) == 0
+    passes = json.loads((folder / "passes.json").read_text())
+    assert len(passes) > 5
+    for at, (*states, b_ids, b_pos, b_real, owner) in enumerate(passes):
+        real = 7 + at * 9
+        for part in states:
+            [row] = part
+            assert len(row) % kev_train.SHAPE_TOKENS == 0 and len(row) - real < kev_train.SHAPE_TOKENS
+            assert row == [0] * (len(row) - real) + [1] * real
+        for part in (b_ids, b_pos, b_real):
+            assert part == [[1] * 3 + [0] * (kev_train.SHAPE_TOKENS - 3)]
+        assert owner == [0]
+
+
+class Slot:
+    """The held gpu slot, whose `should_yield` answers from `reasons` and then with the last of them."""
+
+    def __init__(self, *reasons):
+        self.reasons = list(reasons)
+
+    def should_yield(self):
+        return self.reasons.pop(0) if len(self.reasons) > 1 else self.reasons[0]
+
+
+def test_the_trainer_stands_still_between_layers_while_a_live_verdict_is_answered(store, fake, monkeypatch, capsys):
+    folder = fake("layers")
+    monkeypatch.setattr(kev_train, "LOOK_S", 0.02)
+    asked = []
+
+    def should_yield(_self):
+        ran = folder / "steps.json"
+        if ran.exists() and len(asked) < 25:  # half a second of looks, once its layers run
+            asked.append(1)
+            return infer.IN_FLIGHT, "a live verdict is in flight"
+        return None
+
+    monkeypatch.setattr(infer.GpuGuard, "should_yield", should_yield)
+    assert tune(store) == 0
+    ran = json.loads((folder / "steps.json").read_text())
+    assert ran[::2] == ["sync"] * 100, "the GPU has finished a layer before the next one may wait"
+    layers = ran[1::2]
+    longest = max(after - before for before, after in zip(layers, layers[1:], strict=False))
+    [out] = kev_train.tuned(store.base)
+    measured = json.loads((rows.record_folder(out) / "report.json").read_text())["measured"]
+    assert measured["pauses"] == 1 and measured["paused_seconds"] > 0.4 and longest > 0.4
+    assert "paused 1× for the live rack" in capsys.readouterr().out
+
+
+def test_a_pause_is_for_a_verdict_in_flight_and_never_longer_than_the_bridge_waits(monkeypatch):
+    now, (reader, writer) = [0.0], os.pipe()
+    monkeypatch.setattr(kev_train.time, "monotonic", lambda: now[0])
+    flight, slow = (infer.IN_FLIGHT, "invented"), ("slow", "invented")
+    monkeypatch.setattr(infer, "HELD", {"gpu": Slot(slow, flight, flight, flight, flight, None, flight, None)})
+    turns = kev_train.Turns(writer)
+    for now[0] in (0, 1, 5, 1 + kev_train.PAUSE_MAX_S, 30, 40, 50, 52):
+        turns.look()
+    assert (turns.pauses, turns.seconds) == (2, kev_train.PAUSE_MAX_S + 2)
+    assert os.read(reader, 9) == b"-+-+"
+    os.close(reader)
+    monkeypatch.setattr(infer, "HELD", {"gpu": Slot(flight)})
+    turns.look()  # the trainer has ended: no error of its own
+    os.close(writer)
+    monkeypatch.setattr(infer, "HELD", {})
+    kev_train.Turns(-1).look()
 
 
 @pytest.mark.parametrize("short", ["free_disk_gb", "available_memory_gb"])
