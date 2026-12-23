@@ -49,7 +49,7 @@ const FOLDED: Record<string, string> = { crew: 'worker' };
 const SAMPLE: Record<string, unknown> = {
     session: 'vc-7',
     state: 'busy',
-    lineage: { id: '0b1c2d3e-4f50-4a61-8b72-9c8d7e6f5a41', parent_id: '1c2d3e4f-5061-4b72-8c83-ad9e8f7a6b52', parent_name: 'vc-6' },
+    lineage: { purpose: 'plan', id: '0b1c2d3e-4f50-4a61-8b72-9c8d7e6f5a41', parent_id: '1c2d3e4f-5061-4b72-8c83-ad9e8f7a6b52', parent_name: 'vc-6' },
     auto_name: 'tidy-shelf',
     created_at: 1_764_300_000,
     work_tree: { path: '/fixture/shelf-tree', branch: 'shelf-step', main: '/fixture/shelf', by: 'cwd' },
@@ -97,6 +97,14 @@ const SAMPLE: Record<string, unknown> = {
 };
 
 describe('the /snapshot row contract, from the page', () => {
+    it('keeps the identity if a newer bridge sends an unknown purpose', () => {
+        const id = '0b1c2d3e-4f50-4a61-8b72-9c8d7e6f5a41';
+        const parse = (purpose: string) => parse_session_row({ session: 'vc-1', lineage: { id, purpose } })?.lineage;
+        for (const purpose of ['plan', 'skill', 'fix']) assert.deepEqual(parse(purpose), { id, purpose });
+        assert.equal(parse('unknown')?.id, id);
+        assert.equal(parse('unknown')?.purpose, undefined);
+    });
+
     it('reads the parser as it is: the scan finds the keys it must', () => {
         // Legacy (step 6.8): the parser still reads `crew`, the worker block's name before 0.1.0.
         for (const key of ['session', 'state', 'lead', 'worker', 'crew', 'stuck']) assert.ok(READ.includes(key), `scan lost ${key}`);

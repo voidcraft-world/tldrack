@@ -315,7 +315,7 @@ def test_a_tmux_failure_is_a_500(tmp_path):
 class VanishingProfiles(FakeProfiles):
     """Resolved at refusal time, gone by spawn time (profiles.json edited mid-request)."""
 
-    def spawn_argv(self, profile_id, session, cwd, extra_args=(), cli_bin=None) -> list[str]:
+    def spawn_argv(self, profile_id, session, cwd, extra_args=(), cli_bin=None, *, lineage) -> list[str]:
         raise KeyError(profile_id)
 
 

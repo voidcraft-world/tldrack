@@ -2544,7 +2544,13 @@ def build_status_handler(
             if name is None:
                 return 409, {"ok": False, "error": "no free session name is left", "text": text}
             status, body = spawn_session_now(
-                name, profile_id, text, lambda: profiles.prepare_lineage(None), "PLANS page", auto=True, cwd=cwd
+                name,
+                profile_id,
+                text,
+                lambda: {**profiles.prepare_lineage(None), "purpose": "plan"},
+                "PLANS page",
+                auto=True,
+                cwd=cwd,
             )
         if status >= 400:
             return status, {"ok": False, "error": f"no session started: {body.get('error') or 'spawn failed'}", "text": text}
@@ -2828,6 +2834,7 @@ def build_status_handler(
             "/plan/led": "_handle_plan_led",
             # The PLANS page's verbs (plans.py, plan_ask.py).
             "/plan/forget": "_handle_plan_forget",
+            "/plan/complete": "_handle_plan_complete",
             "/plan/ask": "_handle_plan_ask",
             # A session's own checklist (checklists.py; `tldrack plan sync <file.md>`, `plan tick`, `plan checklist`).
             "/checklist/sync": "_handle_checklist_sync",
@@ -4869,6 +4876,23 @@ def build_status_handler(
                 self._send_json(404, {"ok": False, "error": "no such plan on this bridge"})
                 return
             self._send_json(200, {"ok": True})
+
+        def _handle_plan_complete(self) -> None:
+            """POST /plan/complete {key, completed: bool}: the operator's mark on a plan, or its REOPEN. Its file
+            is not touched and no step is ticked (plans.py § marked complete)."""
+            mirror = self._plan_mirror() if self._origin_allowed() else None
+            payload = self._read_json_object() if mirror is not None else None
+            if mirror is None or payload is None:
+                return
+            completed = payload.get("completed")
+            if not isinstance(completed, bool):
+                self._send_json(400, {"ok": False, "error": "completed must be true or false"})
+                return
+            row = mirror.set_completed(payload.get("key"), completed)
+            if row is None:
+                self._send_json(404, {"ok": False, "error": "no such plan on this bridge"})
+                return
+            self._send_json(200, {"ok": True, "key": row["key"], "completed_at": row["completed_at"]})
 
         def _handle_plan_ask(self) -> None:
             """POST /plan/ask {kind: new|import, about?, path?, session | new_session: {cwd?}}: a NEW PLAN or

@@ -456,6 +456,15 @@ def _mode_registry(tmp_path, claude_help=CLAUDE_HELP, codex_help=CODEX_AUTO_HELP
     return registry, bins
 
 
+def test_the_registry_marks_only_agent_launches_with_fixer_names(tmp_path):
+    registry, _ = _mode_registry(tmp_path)
+    for session in ("deploy-fix", "deploy-fix-2", "wt-fix-err-abc"):
+        argv = registry.spawn_argv("codex", session, "/repo")
+        assert json.loads(argv[-1])["purpose"] == "fix"
+    for profile, session in (("a", "deploy-fixer"), ("shell", "deploy-fix"), ("codex", "vc-1")):
+        assert "purpose" not in json.loads(registry.spawn_argv(profile, session, "/repo")[-1])
+
+
 def test_the_registry_starts_claude_and_codex_in_auto_once_their_clis_offer_it(tmp_path):
     calls = []
     registry, bins = _mode_registry(tmp_path, calls=calls)

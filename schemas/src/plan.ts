@@ -105,12 +105,18 @@ export const synced_plan_schema = z.object({
     key: z.string().regex(PLAN_KEY),
     /** The plan file, in its repository's main checkout. */
     path: z.string().min(1).max(4096),
+    /** The directory it belongs to: its repository's main checkout, else the file's folder. Absent on an older bridge.
+     *  Owned by `bridge/tldrack/plans.py` — see the note there. */
+    directory: z.string().min(1).max(4096).optional(),
     /** Epoch seconds of the last push. */
     synced_at: z.number(),
     /** The lineage ids of the sessions following this plan outside a LEAD run. */
     followers: z.array(z.string().min(1).max(80)).max(64),
     /** Whether `GET /plan/page?plan=<key>` has the page to show. */
     has_page: z.boolean(),
+    /** Epoch seconds of the operator's MARK COMPLETE, whatever the steps say; null while unmarked. Absent on a bridge
+     *  that keeps no mark: no button is drawn. Owned by `bridge/tldrack/plans.py` — see the note there. */
+    completed_at: z.number().nullable().optional(),
     plan: plan_schema,
     /** Each step's wave and status by step id, and the counts: `done` out of `owed` (a dropped step is not owed). */
     view: z.object({

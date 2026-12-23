@@ -19,9 +19,11 @@ import {
     initial_directory,
     initial_target,
     lead_plan_request,
+    matching_directories,
     matching_plans,
     offers_lead_runner,
     place_of,
+    plan_directories,
     plan_tiles,
     run_as_options,
     session_label,
@@ -88,6 +90,15 @@ describe('the PLANS page', () => {
         assert.equal(tiles.finished[0]!.pushed, '9 d ago');
     });
 
+    test('a plan the operator marked complete is finished whatever its steps say, until it is reopened', () => {
+        const groups = (completed_at: number | null) => {
+            const tiles = plan_tiles({ plans: [synced(A, '/work/a.html', { completed_at }), { ...finished(B, '/work/b.html'), completed_at: null }] }, null, [], NOW);
+            return [tiles.running.map((tile) => tile.file), tiles.finished.map((tile) => tile.file)];
+        };
+        assert.deepEqual(groups(NOW), [[], ['a.html', 'b.html']]);
+        assert.deepEqual(groups(null), [['a.html'], ['b.html']]);
+    });
+
     test('matches part of a title or any path segment without changing the original order', () => {
         const first = synced(A, '/work/first/docs/plans/load.html');
         const second = synced(B, '/work/second/docs/plans/load.html');
@@ -99,6 +110,38 @@ describe('the PLANS page', () => {
         assert.deepEqual(matching_plans(running, ' '), running);
         assert.deepEqual(matching_plans(running, 'absent'), []);
         assert.equal(running.length, 2);
+    });
+
+    test('groups plans by the directory the bridge names, a worktree\'s plan with its repository\'s', () => {
+        const plans: PlansState = {
+            plans: [
+                synced(A, '/work/web/docs/plans/new.html', { directory: '/work/web' }),
+                finished('cccccccccccccccc', '/work/api/docs/plans/old.html'),
+                synced(B, '/trees/web/feat/docs/plans/side.html', { directory: '/work/web' }),
+                synced('dddddddddddddddd', '/work/zoo/docs/plans/zoo.html', { directory: '/work/zoo' }),
+            ],
+        };
+        plans.plans[1]!.directory = '/work/api';
+        const groups = plan_directories(plan_tiles(plans, null, [], NOW));
+        // What is running comes first, then the name; inside a group the newest push stays first.
+        assert.deepEqual(groups.map((group) => group.label), ['web', 'zoo', 'api']);
+        assert.deepEqual(groups[0]!.running.map((tile) => tile.file), ['new.html', 'side.html']);
+        assert.deepEqual([groups[2]!.running.length, groups[2]!.finished.length], [0, 1]);
+        // A search keeps only the groups that hold a match, and finds a worktree's plan by its directory.
+        const found = matching_directories(groups, '/work/web');
+        assert.deepEqual(found.map((group) => [group.label, group.running.length]), [['web', 2]]);
+        assert.deepEqual(matching_directories(groups, ''), groups);
+        assert.deepEqual(matching_directories(groups, 'absent'), []);
+    });
+
+    test('two directories of one name are told apart, and an older bridge groups by the file\'s folder', () => {
+        const of = (...directories: string[]): string[] =>
+            plan_directories(
+                plan_tiles({ plans: directories.map((directory, at) => synced(String(at).repeat(16), `${directory}/p.html`)) }, null, [], NOW)
+            ).map((group) => `${group.label} ${group.path}`);
+        assert.deepEqual(of('/a/web/app', '/a/api/app', '/a/tools'), ['api/app /a/api/app', 'tools /a/tools', 'web/app /a/web/app']);
+        assert.deepEqual(of('/app', '/x/app'), ['/app /app', 'x/app /x/app']);
+        assert.deepEqual(of(''), ['/ /']);
     });
 
     test('names who is on a plan: the run\'s lead and live workers, then whoever follows it', () => {

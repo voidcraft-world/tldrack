@@ -35,6 +35,7 @@ import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 #: `tmux new-session -d` returns once the pane is forked: a wedged-tmux backstop, not a budget.
 SPAWN_TIMEOUT_SECONDS = 15
@@ -215,6 +216,15 @@ def kill_session(name: str, run: Runner = subprocess.run) -> str | None:
     return None
 
 
+class LaunchProfiles(Protocol):
+    """The part of the bridge's profile registry used by a skill launch."""
+
+    def default_of_kind(self, kind: str) -> str | None: ...
+    def cli_found(self, profile_id: str) -> bool: ...
+    def prepare_lineage(self) -> dict: ...
+    def spawn_argv(self, profile_id: str, session: str, cwd: str, *, extra_args: list[str], lineage: dict) -> list[str]: ...
+
+
 class SkillRunner:
     """The effectful half of POST /run. `run` and `which` are injected so tests record every call.
 
@@ -225,7 +235,7 @@ class SkillRunner:
     def __init__(
         self,
         project: Path,
-        profiles: object,
+        profiles: LaunchProfiles | None,
         log: Callable[[str], None],
         runnable: Mapping[str, RunSpec],
         *,
@@ -265,11 +275,12 @@ class SkillRunner:
             tmux_ok=self._which("tmux") is not None,
             has_profiles=profiles is not None,
             profile_id=profile_id,
-            cli_found=profile_id is not None and profiles.cli_found(profile_id),
+            cli_found=profiles is not None and profile_id is not None and profiles.cli_found(profile_id),
             skill_file_exists=spec is not None and self._skill_found(spec.skill, profile_id),
         )
         if refusal is not None:
             return refusal
+        assert spec is not None and profiles is not None and profile_id is not None
 
         replaced = False
         with self._lock:
@@ -281,7 +292,13 @@ class SkillRunner:
                     return 500, {"code": "replace_failed", "error": failure}
                 replaced = True
             try:
-                argv = profiles.spawn_argv(profile_id, spec.session, str(self._project), extra_args=[spec.prompt])
+                argv = profiles.spawn_argv(
+                    profile_id,
+                    spec.session,
+                    str(self._project),
+                    extra_args=[spec.prompt],
+                    lineage={**profiles.prepare_lineage(), "purpose": "skill"},
+                )
             except KeyError:
                 return 503, {
                     "code": "no_claude_profile",

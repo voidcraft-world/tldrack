@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import shlex
 import threading
 import time
 from http.client import HTTPConnection
@@ -310,6 +311,20 @@ def test_forget_drops_the_plan_and_says_when_there_was_none(bridge):
     assert post(port, "/plan/forget", {"key": plan_key("/a/plan.html")}, {"Origin": "https://evil.example"})[0] == 403
 
 
+def test_complete_marks_and_reopens_a_plan_for_the_racks_own_page_only(bridge):
+    port, store, _drafted, _holds = bridge
+    key = store.put("/a/plan.html", base(), None)["key"]
+    status, answer = post(port, "/plan/complete", {"key": key, "completed": True})
+    assert (status, answer) == (200, {"ok": True, "key": key, "completed_at": store.get(key)["completed_at"]})
+    assert answer["completed_at"] is not None
+    assert post(port, "/plan/complete", {"key": key, "completed": False}, {"Origin": "https://evil.example"})[0] == 403
+    assert post(port, "/plan/complete", {"key": key})[0] == 400
+    assert post(port, "/plan/complete", {"key": key, "completed": "false"})[0] == 400
+    assert store.get(key)["completed_at"] == answer["completed_at"]
+    assert post(port, "/plan/complete", {"key": key, "completed": False}) == (200, {"ok": True, "key": key, "completed_at": None})
+    assert post(port, "/plan/complete", {"key": "0" * 16, "completed": True})[0] == 404
+
+
 def test_ask_drafts_the_request_the_bridge_wrote_into_the_named_session(bridge):
     port, _store, drafted, _holds = bridge
     status, answer = post(
@@ -371,14 +386,17 @@ def test_a_request_asks_for_a_new_session_or_names_one_never_both():
             plan_ask.new_session_of(payload)
 
 
-def test_a_new_session_starts_on_auto_in_the_default_directory_with_the_request_as_its_first_prompt(spawner, monkeypatch):
+@pytest.mark.parametrize(("kind", "fields"), [("new", {"about": "a faster first load"}), ("import", {"path": "docs/old.md"})])
+def test_a_new_session_starts_on_auto_in_the_default_directory_with_the_request_as_its_first_prompt(
+    spawner, monkeypatch, kind, fields
+):
     calls = _record_tmux(monkeypatch)
     # vc-1 is held (a tmux row), so the bridge mints the next generated name.
     monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: {"vc-1": {"title": None, "attached": False, "cwd": None}})
     monkeypatch.setattr(main_module, "list_tmux_clients", dict)
     monkeypatch.setattr(main_module, "draft_line", lambda *_args: pytest.fail("a new session is not drafted into"))
-    _with_body(spawner, {"kind": "new", "about": "a faster first load", "new_session": {}})._handle_plan_ask()
-    text = plan_ask.request_text("new", about="a faster first load")
+    _with_body(spawner, {"kind": kind, **fields, "new_session": {}})._handle_plan_ask()
+    text = plan_ask.request_text(kind, **fields)
     assert spawner.recorded.status == 201, spawner.recorded.body
     assert spawner.recorded.body == {
         "ok": True,
@@ -390,7 +408,8 @@ def test_a_new_session_starts_on_auto_in_the_default_directory_with_the_request_
     }
     (argv,) = calls
     assert argv[:7] == ["tmux", "new-session", "-d", "-s", "vc-2", "-c", str(spawner.tmp)]
-    assert text in argv[17] and "--permission-mode" not in argv[17]
+    assert shlex.quote(text) in argv[17] and "--permission-mode" not in argv[17]
+    assert json.loads(argv[-1])["purpose"] == "plan"
 
 
 def test_a_new_session_goes_only_to_a_saved_directory_and_says_why_with_the_line(spawner, monkeypatch):
