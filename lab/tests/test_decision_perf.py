@@ -97,6 +97,12 @@ class Planted:
     def gpu_busy(self):
         return self._next(self._busy)
 
+    def load(self):
+        return 0.25
+
+    def free_gb(self):
+        return 12.0
+
     def read_idle(self):
         pass
 
@@ -133,6 +139,7 @@ def test_percentiles():
 def test_a_request_is_timed_whole_and_the_warm_ones_are_not(server):
     slow = server(SLOW_S)
     found = perf.unloaded(perf.asking(slow.asks()), texts(5), Planted(), [])
+    assert (found["load_per_core"], found["free_gb"]) == (0.25, 12.0)
     assert found["n"] == 5 and len(slow.states) == 5 + perf.WARM
     assert found["p50_ms"] >= 1000 * SLOW_S and found["max_ms"] >= found["p99_ms"] >= found["p90_ms"] >= found["p50_ms"]
     again = perf.repeated(perf.asking(slow.asks()), texts(2))
@@ -322,7 +329,8 @@ def test_a_voter_and_a_question_set_are_the_runs_own(server):
 
 @pytest.fixture
 def study(server, lab, monkeypatch, tmp_path):
-    """`laya-lab study perf` on fake servers, with its units in real processes."""
+    """`laya-lab study perf` on fake servers, with its units in real processes. However busy the runner is, it is quiet here."""
+    monkeypatch.setattr(perf, "QUIET_LOAD", 1000.0)
     monkeypatch.setenv(perf.paths.DATA_ENV, str(lab.base.parent))
     fake = server()
     path = tmp_path / "finalists.json"
@@ -356,6 +364,56 @@ def test_the_command_measures_each_unit_writes_both_files_and_goes_on_where_it_s
     assert "not measured: incomplete answer set" in capsys.readouterr().out
     study.server.broken = False
     assert study.go(requests=5) == 0, "and tried again"
+
+
+def timed_at(load: float, **more) -> dict:
+    new = {**perf.spread([10.0]), "load_per_core": load, "free_gb": 9.0}
+    return {"voters": {"small": {"cold_start_ms": 5.0}}, "sets": {"alone": {"new": new}}, "systems": {}, "memory": {}, **more}
+
+
+def test_a_busy_latency_is_marked_kept_from_the_public_file_and_taken_again(study, monkeypatch, capsys):
+    monkeypatch.setattr(perf, "QUIET_LOAD", 0.5)
+    plan = {"voters": [study.server.entry("small")], "systems": [{"name": "one", "asks": [["small", "alone"]]}]}
+    plan["question_sets"] = {"alone": ["q"]}
+    key = json.dumps([[["small", "alone"]], 1.0])
+    answers = [timed_at(load, systems={key: {}}) for load in (1.5, 2.0)] + [
+        {"failed": "no room"},
+        timed_at(0.2, systems={key: {}}),
+    ]
+    monkeypatch.setattr(perf, "run_unit", lambda _unit, _device: answers.pop(0))
+
+    def now() -> tuple[float, dict]:
+        public = json.loads((study.folder / "perf.json").read_text())["voters"]["small"]["latency"]
+        return json.loads((study.folder / perf.REPORT_FILE).read_text())["systems"]["one"]["unloaded"]["load_per_core"], public
+
+    assert study.go(**plan) == 0 and now() == (1.5, {}) and "10.0 * | 10.0 * | 1.50, 9.0" in capsys.readouterr().out
+    assert study.go(**plan) == 0 and len(answers) == 3, "a busy result is a result, until it is asked for again"
+    assert study.go("--busy", **plan) == 0 and now()[0] == 1.5, "a busier one does not replace it"
+    assert study.go("--busy", **plan) == 0 and now()[0] == 1.5, "nor does a failure"
+    assert study.go("--busy", **plan) == 0 and now()[0] == 0.2 and set(now()[1]) == {"alone"}
+    assert study.go("--busy", **plan) == 0 and not answers, "a quiet one is done"
+
+
+def test_models_that_do_not_fit_together_are_not_loaded(monkeypatch):
+    small, large = ({"name": f"kev-{size}", "kind": "kev", "size": size} for size in ("0.8b", "4b"))
+    unit = perf.Unit([{"name": "laya", "kind": "laya", "model": "served"}, small, large], None, {})
+    assert perf.room_for(unit) == pytest.approx(6.0 + 13.0 + 1.6)
+    monkeypatch.setattr(perf.kev_server, "available_memory_gb", lambda: 14.0)
+    monkeypatch.setattr(perf, "opened", lambda *_args: pytest.fail("a model was loaded"))
+    with pytest.raises(perf.kev_server.KevRefused, match="needs 20.6 GB of memory and 14.0 is available: 6.6 GB short"):
+        perf.measure(unit, None, "auto", machine=Planted(), pressure=lambda: None, say=print)
+
+
+def test_the_gpu_is_given_back_between_voters(study, monkeypatch):
+    """Two starts and the voter itself are one turn, and the next voter waits its own."""
+    seen = []
+    laya = [{"name": name, "kind": "laya", "model": "english"} for name in ("first", "second")]
+    monkeypatch.setattr(infer, "HELD", {})
+    monkeypatch.setattr(perf, "GIVE_WAY_S", 0.0)
+    monkeypatch.setattr(perf, "run_unit", lambda unit, _device: seen.append(infer.HELD["gpu"].lock) or {"failed": "invented"})
+    systems = [{"name": "one", "asks": [["first", "alone"]]}]
+    assert study.go(voters=laya, systems=systems, starts=2) == perf.FAILED
+    assert len(seen) == 4 and seen[0] is seen[1] and seen[2] is seen[3] and seen[1] is not seen[2] and "gpu" not in infer.HELD
 
 
 def test_the_ledgers_texts_reach_no_model_and_no_file(study, ledger_rows, monkeypatch):

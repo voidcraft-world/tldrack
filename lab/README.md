@@ -416,7 +416,9 @@ uv run laya-lab study report --run bank1 --private --no-ranking     # a line per
   arrivals, memory, cold start, and machine time and energy for 1,000 and 100,000 decisions. A hosted model's price is what the
   spend ledger was billed. The arrivals are the busiest stretch of the decision ledger, times and lengths only, and they stop
   when the live rack's verdicts slow down past the GPU guard's line. `perf-report.json` in the run's folder has everything, and
-  a second run measures only what is missing or failed. `perf.json` beside it is the part `study export` reads. What each
+  a second run measures only what is missing or failed. Each latency carries the load and free memory it was taken at. One from
+  a busy Mac is marked and stays out of `perf.json`, and `--busy` measures it again. The GPU is given back between voters,
+  so another lab job gets its turn. `perf.json` beside it is the part `study export` reads. What each
   figure is, and the config's form: owned by `laya_lab/decision_perf.py`. Where memory and energy come from:
   `laya_lab/machine_usage.py` — see the notes there.
 

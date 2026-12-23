@@ -389,7 +389,9 @@ def add_study(commands: Any) -> None:
     )
     timed.add_argument("--run", required=True, help="the run whose folder gets perf.json and perf-report.json")
     timed.add_argument("--config", required=True, help="a file that names the voters, question sets and systems")
-    timed.add_argument("--again", action="store_true", help="measure everything anew (default: only what has no result yet)")
+    timed.add_argument(
+        "--busy", action="store_true", help="also measure again what was timed on a busy machine, and keep the quieter result"
+    )
     timed.add_argument("--device", default="auto", help=DEVICE_HELP)
     shadowed = verbs.add_parser("shadow", help="whether the nightly pack also asks the study's frozen finalists (off by default)")
     shadowed.add_argument("switch", choices=("on", "off"))

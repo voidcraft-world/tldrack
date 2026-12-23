@@ -1,7 +1,7 @@
 """`laya-lab study perf`: how fast each system of a decision study answers on this Mac, and what it takes to keep it here.
 
     laya-lab study perf --run board1 --config <file>.json     # measures what is missing, prints the table
-    laya-lab study perf --run board1 --config <file>.json --again
+    laya-lab study perf --run board1 --config <file>.json --busy    # and once more what was timed on a busy Mac
 
 THE CONFIG is a file at a path, because a finalist's cost depends on figures of the operator's:
 
@@ -30,6 +30,12 @@ WHAT IS MEASURED, each voter in a process of its own (`Unit`), so that the peak 
 THE TEXTS ARE INVENTED: the public suites' states, each picked for the length of a real one. Of the ledger this reads WHEN
 decisions came and HOW LONG their states were (`arrivals_of`), and nothing else of it is kept or sent. A gap longer than
 `GAP_CAP_S` is cut to it, which keeps every queue and skips the idle time, so a GPU that cooled down for a minute is not seen.
+
+A BUSY MAC. Beside every latency stand the load per core and the free memory it was taken at. One past `QUIET_LOAD` is marked in
+the table and left out of `perf.json`. `--busy` measures those again and keeps whichever was the quieter.
+
+TURNS. The gpu slot is taken for one voter, or one system of several, and given back for long enough that a job in line gets
+it. A unit starts only when there is memory for all of its models at once (`room_for`), and otherwise says how much is missing.
 
 COST is machine seconds and joules per decision, for 1,000 and 100,000 of them, and never a price made up for this Mac. A
 hosted model's price is what the spend ledger says its requests were billed.
@@ -78,6 +84,10 @@ IDLE_S = 1.0
 SAMPLE_S = 1.0
 #: More turns than this never wait at once: the pool only has to be larger than any queue.
 REPLAY_THREADS = 64
+#: Load per core up to which a latency counts as taken on a quiet Mac, this command's own work included.
+QUIET_LOAD = 0.5
+#: Long enough for a job that waits for the slot to look again (`infer.LOCK_POLL_S`).
+GIVE_WAY_S = 4 * infer.LOCK_POLL_S
 DECISIONS = (1_000, 100_000)
 FAILED = 1
 
@@ -224,6 +234,12 @@ class Machine:
     def gpu_busy(self) -> float | None:
         return machine_usage.gpu_busy()
 
+    def load(self) -> float | None:
+        return ledger.load_per_core()
+
+    def free_gb(self) -> float | None:
+        return kev_server.available_memory_gb()
+
     def read_idle(self, seconds: float = IDLE_S) -> None:
         before = self.gpu_joules()
         if before is None:
@@ -244,16 +260,22 @@ def metered(machine: Machine, pids: Sequence[int]) -> Iterator[dict[str, Any]]:
         if (share := machine.gpu_busy()) is not None:
             busy.append(share)
 
+    load, free = [machine.load()], [machine.free_gb()]
     before, gpu, began = machine.usage(pids), machine.gpu_joules(), time.perf_counter()
     with Every(SAMPLE_S, look):
         yield found
     after, gpu_after, wall = machine.usage(pids), machine.gpu_joules(), time.perf_counter() - began
+    loads = [one for one in (*load, machine.load()) if one is not None]
+    frees = [one for one in (*free, machine.free_gb()) if one is not None]
     cpu_j = gpu_j = None
     if before and after and before.cpu_j is not None and after.cpu_j is not None:
         cpu_j = after.cpu_j - before.cpu_j
     if gpu is not None and gpu_after is not None and machine.idle_w is not None:
         gpu_j = max(0.0, gpu_after - gpu - machine.idle_w * wall)
     found |= {
+        # The busier end of the two.
+        "load_per_core": max(loads, default=None),
+        "free_gb": round(min(frees), 1) if frees else None,
         "cpu_cores": round((after.cpu_s - before.cpu_s) / wall, 3) if before and after and wall else None,
         "gpu_busy": round(statistics.fmean(busy), 3) if busy else None,
         "joules": None if cpu_j is None or gpu_j is None else round(cpu_j + gpu_j, 3),
@@ -488,14 +510,24 @@ def memory_of(machine: Machine, pids: Sequence[int]) -> dict[str, Any]:
     return {} if used is None else {"resident_mb": round(used.memory_mb, 1), "peak_mb": round(used.peak_mb, 1)}
 
 
+def room_for(unit: Unit) -> float:
+    """The memory all of the unit's models need at once, in GB. Loading them one by one would find out too late."""
+    laya = sum(entry["kind"] == "laya" for entry in unit.voters)
+    kevs = [entry for entry in unit.voters if entry["kind"] == "kev"]
+    sizes = [kev_server.SIZES[entry["size"]] if "size" in entry else kev_server.SIZES["4b"] for entry in kevs]
+    return sum(size.memory_gb for size in sizes) + (infer.lease_seam.router_gb(laya) if laya else 0.0)
+
+
 def measure(unit: Unit, base: Path, device: str, *, machine: Machine, pressure: Pressure, say: Say) -> dict[str, Any]:
     """Everything of one unit. A voter that cannot start raises, and what was open is closed."""
+    if (needs := room_for(unit)) > 0:
+        kev_server.require_memory(" and ".join(entry["name"] for entry in unit.voters), needs)
     known = decisions.known_questions(DATASET)
     pool = public_texts()
     texts = texts_like(pool, unit.lengths)
     if unit.sets is not None or unit.systems:
         machine.read_idle()
-    found: dict[str, Any] = {"load_per_core": ledger.load_per_core(), "voters": {}, "sets": {}, "systems": {}}
+    found: dict[str, Any] = {"voters": {}, "sets": {}, "systems": {}}
     members: dict[str, Member] = {}
     first = next(iter(unit.sets.values())) if unit.sets else ["q"]
     try:
@@ -718,12 +750,16 @@ def public_part(config: Mapping[str, Any], units: Mapping[str, Mapping[str, Any]
         out[name] = {
             **{key: unit["memory"][key] for key in ("resident_mb", "peak_mb") if key in unit["memory"]},
             "cold_start_ms": cold_start(name, units),
-            "latency": {q: {key: timed["new"][key] for key in keys} for q, timed in unit["sets"].items()},
+            "latency": {q: {key: one["new"][key] for key in keys} for q, one in unit["sets"].items() if not is_busy(one["new"])},
         }
     return {"hardware": hardware, "voters": out}
 
 
 # ── the table ─────────────────────────────────────────────────────────────────
+
+
+def is_busy(timed: Mapping[str, Any]) -> bool:
+    return (timed.get("load_per_core") or 0) > QUIET_LOAD
 
 
 def _cell(value: Any, form: str = ",.0f") -> str:
@@ -733,7 +769,16 @@ def _cell(value: Any, form: str = ",.0f") -> str:
 def table_lines(systems: Mapping[str, Mapping[str, Any]], prices: Mapping[str, Mapping[str, Any]]) -> list[str]:
     boards = list(dict.fromkeys(board for one in systems.values() for board in one["win_rule"]))
     head = ["System", *(f"{board}: misses, checked" for board in boards)]
-    head += ["p50 ms", "p99 ms", "all at once p50, p99", "loaded p50, p99", "memory MB", "peak MB", "cold start s"]
+    head += [
+        "p50 ms",
+        "p99 ms",
+        "load a core, free GB",
+        "all at once p50, p99",
+        "loaded p50, p99",
+        "memory MB",
+        "peak MB",
+        "cold start s",
+    ]
     head += ["1,000: s, Wh", "100,000: h, kWh"]
     lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     notes = []
@@ -749,13 +794,17 @@ def table_lines(systems: Mapping[str, Mapping[str, Any]], prices: Mapping[str, M
         pairs = [f"{_cell(p.get('p50_ms'))}, {_cell(p.get('p99_ms'))}" if p else "–" for p in (at_once, loaded)]
         small, large = (cost[str(n)] for n in DECISIONS)
         cold = one["cold_start_ms"]
-        cells += [_cell(timed["p50_ms"], ",.1f"), _cell(timed["p99_ms"], ",.1f"), *pairs]
+        mark = " *" if is_busy(timed) else ""
+        cells += [f"{_cell(timed['p50_ms'], ',.1f')}{mark}", f"{_cell(timed['p99_ms'], ',.1f')}{mark}"]
+        cells += [f"{_cell(timed['load_per_core'], '.2f')}, {_cell(timed['free_gb'], ',.1f')}", *pairs]
         cells += [_cell(memory.get("resident_mb")), _cell(memory.get("peak_mb")), _cell(cold and cold / 1000, ",.1f")]
         cells.append(f"{small['machine_s']:,.0f}, {_cell(small['kwh'] and small['kwh'] * 1000, ',.2f')}")
         cells.append(f"{large['machine_s'] / 3600:,.1f}, {_cell(large['kwh'], ',.2f')}")
         lines.append("| " + " | ".join(cells) + " |")
         if loaded.get("stopped"):
             notes.append(f"{name}: the replay stopped after {loaded['n']} of {loaded['of']} turns: {loaded['stopped']}")
+    if any(is_busy(one.get("unloaded") or {}) for one in systems.values()):
+        notes.append(f"* taken on a busy Mac, past {QUIET_LOAD} of load a core: `--busy` measures it again")
     if prices:
         lines += ["", "Hosted, as billed per request (the spend ledger):"]
         lines += [
@@ -784,10 +833,45 @@ def read_report(path: Path) -> dict[str, Any]:
     return found
 
 
-def perf(config: Mapping[str, Any], folder: Path, base: Path, device: str, *, again: bool = False, say: Say = aloud) -> int:
-    """Measures every unit that has no result yet. 0 when all of them have one, else `FAILED`."""
+def load_of(found: Mapping[str, Any]) -> float | None:
+    """The busiest load any latency of the unit was taken at, one request at a time. None where none was."""
+    timed = [one["new"] for one in found.get("sets", {}).values()]
+    timed += [one["in_turn"] for one in found.get("systems", {}).values() if "in_turn" in one]
+    return max((one["load_per_core"] for one in timed if one.get("load_per_core") is not None), default=None)
+
+
+def is_better(new: Mapping[str, Any], old: Mapping[str, Any] | None) -> bool:
+    """Whether `new` takes the place of `old`: a failure never does, and of two results the quieter stays."""
+    if old is None or "failed" in old:
+        return True
+    return "failed" not in new and (load_of(new) or 0) <= (load_of(old) or 0)
+
+
+def voter_of_unit(name: str) -> str:
+    """A voter's starts and its own unit are one turn at the GPU."""
+    return name.partition(" · start ")[0]
+
+
+def take_turn(unit: Unit, device: str) -> None:
+    """The gpu slot, when the unit needs it and this process does not hold it yet. A configured lease cannot be handed to
+    another process: there each unit takes its own."""
+    kinds = {entry["kind"] for entry in unit.voters}
+    if infer.lease_module() is infer.lease_seam and ("kev" in kinds or ("laya" in kinds and device != "cpu")):
+        infer.hold_slot("gpu", "mps", infer.lease_module().router_gb(1))
+
+
+def give_way(more: bool) -> None:
+    """Gives the slot back, and leaves it alone for a moment when this process will ask for it again."""
+    held = "gpu" in infer.HELD
+    infer.release_slots()
+    if held and more:
+        time.sleep(GIVE_WAY_S)
+
+
+def perf(config: Mapping[str, Any], folder: Path, base: Path, device: str, *, busy: bool = False, say: Say = aloud) -> int:
+    """Measures every unit that has no result yet, and with `busy` those of a busy Mac. 0 when all have one, else `FAILED`."""
     path, hardware = folder / REPORT_FILE, decision_export.machine_label()
-    kept = {} if again else read_report(path)
+    kept = read_report(path)
     if kept and kept.get("hardware") != hardware:
         raise ValueError(f"{path.name} was measured on {kept.get('hardware')!r}, and this machine is {hardware!r}")
     n = config["arrivals"]
@@ -799,20 +883,24 @@ def perf(config: Mapping[str, Any], folder: Path, base: Path, device: str, *, ag
         kept["arrivals"][str(n)] = [list(arrival) for arrival in busiest(real, n)]
     todo = units_of(config, lengths_like(kept["lengths"], config["requests"]), kept["arrivals"][str(n)])
     done = {name: one for name, one in kept["units"].items() if name in todo and one.get("digest") == todo[name].digest}
-    missing = [name for name in todo if name not in done or "failed" in done[name]["found"]]
-    kinds = {entry["kind"] for name in missing for entry in todo[name].voters}
-    # Held once for all of them, because every figure should be of the same quiet machine. A configured lease cannot be
-    # handed to another process: there each unit takes its own.
-    if infer.lease_module() is infer.lease_seam and ("kev" in kinds or ("laya" in kinds and device != "cpu")):
-        infer.hold_slot("gpu", "mps", infer.lease_module().router_gb(1))
+    missing = [
+        name
+        for name in todo
+        if name not in done or "failed" in done[name]["found"] or (busy and (load_of(done[name]["found"]) or 0) > QUIET_LOAD)
+    ]
     units: dict[str, Any] = {}
     for name, unit in todo.items():
         if name in missing:
             say(f"[laya-lab] perf: {name}")
+            take_turn(unit, device)
             found = {"digest": unit.digest, "at": rows.utc_stamp(), "found": run_unit(unit, device)}
+            after = missing[missing.index(name) + 1 :]
+            if not after or voter_of_unit(after[0]) != voter_of_unit(name):
+                give_way(bool(after))
             if "failed" in found["found"]:
                 say(f"  not measured: {found['found']['failed']}")
-            done[name] = found
+            if is_better(found["found"], done[name]["found"] if name in done else None):
+                done[name] = found
         units = {name: one["found"] for name, one in done.items()}
         kept |= {"units": done, "systems": summary_of(config, units), "hosted": hosted_prices(base)}
         data.atomic_write_text(path, json.dumps(kept, indent=1, allow_nan=False) + "\n")
@@ -827,7 +915,7 @@ def command(args: argparse.Namespace) -> int:
     """`laya-lab study perf`. 0 every system measured · 1 refused, or a unit could not be measured · 75 the gpu slot is held."""
     try:
         folder = decisions.run_folder(args.run)
-        return perf(read_config(Path(args.config), folder), folder, paths.laya_dir(), args.device, again=args.again)
+        return perf(read_config(Path(args.config), folder), folder, paths.laya_dir(), args.device, busy=args.busy)
     except (ValueError, OSError, files.SourceError) as error:
         print(f"[laya-lab] study perf: {infer.why_line(error)}")
         return FAILED
