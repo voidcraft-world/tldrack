@@ -236,12 +236,16 @@ round of at most two calls, and `scripts/lesson_backtest.py`.
 ## The lesson backtest
 
 `scripts/lesson_backtest.py` drafts lessons from old LEAD runs and checks them against the runs that came after. Its commands,
-in order: `select`, `draft`, `check`, `page`, `score`. Each takes `--help`. What each one promises is owned by the script's
+in order: `select`, `draft`, `check`, `page`, `score`, `import`. Each takes `--help`. What each one promises is owned by the script's
 docstring. See the note there. `draft` and `check` send nothing without `--send`, and what they write is the text of real
 runs: it stays under `<state>/lesson-backtest/` and never enters a tree, a commit or a pull request.
 
 **Do not update the checkout between `select` and the last `check`.** After any change to `bridge/tldrack/lessons/` or to what
 the check asks, `draft` and `check` refuse to send under that `--name`. What was drafted stays, and `page` and `score` still run.
+
+**Only the operator runs `import --write`.** It is the one command of the script that writes to the rack's store: it puts there
+the lessons that were kept on the page. Its time is after the choices are exported and the bridge has started once on code that
+has the lessons' store. Without `--write` it changes nothing and says what it would import. An agent runs neither on a live store.
 
 `bridge/tests/test_lesson_backtest.py` runs all of it on an invented store with a scripted client. It is in the bridge's
 project because it needs the package and its test bench. The page's own script runs there under node, against
