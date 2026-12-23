@@ -1,6 +1,7 @@
 """Whether a step was corrected after its first `ready` (`tldrack/lessons/outcome.py`), from invented records."""
 
 import json
+from dataclasses import replace
 from itertools import count
 
 import pytest
@@ -15,7 +16,7 @@ MAIN = "S2 merged. Merge origin/main into your branch, run the affected tests an
 
 
 class Record:
-    """One step's record, a row at a time: each comes ten seconds after the one before."""
+    """One step's record, a row at a time: each comes a minute after the one before."""
 
     def __init__(self, **step):
         self.step = {"step_id": "S1", "kind": "change", "close_facts": None, "merged": None, **step}
@@ -23,7 +24,7 @@ class Record:
 
     def event(self, kind, step="S1", **detail):
         n = next(self._n)
-        self.events.append({"id": n, "at": n * 10.0, "kind": kind, "step_id": step, "detail": detail})
+        self.events.append({"id": n, "at": n * 60.0, "kind": kind, "step_id": step, "detail": detail})
         return n
 
     def ready(self, head):
@@ -32,7 +33,7 @@ class Record:
     def tell(self, text, step="S1", undelivered=None):
         n = next(self._n)
         lost = "missing" if text is None else None
-        self.tells.append(evidence.Tell(f"T-{n}", step, n * 10.0, text, lost, undelivered, None, None, False))
+        self.tells.append(evidence.Tell(f"T-{n}", step, n * 60.0, text, lost, undelivered, None, None, False))
         return f"T-{n}"
 
     def outcome(self):
@@ -141,6 +142,18 @@ def test_a_tell_before_the_first_ready_is_part_of_the_work(record):
     assert record.said() == (CLEAN, outcome.FIRST_STOOD)
 
 
+def test_a_change_asked_for_just_before_a_ready_is_answered_by_the_next(record):
+    record.ready("a")
+    tell = record.tell("Fix the title.")
+    second = record.ready("b")
+    record.events[-1]["at"] = record.tells[-1].at + outcome.CHANGE_TAKES_SECONDS - 1
+    assert record.outcome() == (UNKNOWN, outcome.NOTHING_RECORDED, (second,), ())
+    third = record.ready("c")
+    assert record.outcome() == (CORRECTED, outcome.LEAD_ASKED, (third,), (tell,))
+    record.tells.append(replace(record.tells[0], id="T-9", text=MAIN, at=record.events[-1]["at"] - 1))
+    assert record.said() == (UNKNOWN, outcome.NOTHING_RECORDED)  # `b` is still unexplained, and `c` only brought in main
+
+
 def test_the_same_head_twice_is_one_commit(record):
     record.ready("a")
     tell = record.tell("Fix the title.")
@@ -223,6 +236,10 @@ def test_a_report_saved_again_is_a_later_commit():
         ("Main moved: rebase, resolve the conflict in the changelog, then report ready again. Nothing else to do.", "main"),
         ("Your branch is behind. Update it from origin/main.", "main"),
         ("Merge main in. The route must also refuse a missing Origin.", "change"),
+        ("PR 12 conflicts with main: merge main in, keep both rows and fix anything the two break together.", "main"),
+        ("Three things before I merge: the name, the default, the log line. Then merge main in.", "change"),
+        ("Fix the default. Merge main in only if you need it.", "change"),
+        ("The red check is not yours. Nothing more is owed.", "nothing"),
         ("Update main.py: the exit code is wrong.", "change"),
         ("The lint check is red.", "change"),
         ("Looks good, thanks.", "nothing"),
@@ -259,7 +276,7 @@ def test_a_run_is_read_from_the_store(tmp_path):
         for at, kind, detail in (
             (5.0, "spawned", {"session": "wt-S1"}),
             (10.0, "ready", {"head": "a" * 12}),
-            (30.0, "ready", {"head": "b" * 12}),
+            (90.0, "ready", {"head": "b" * 12}),
         ):
             row = (RUN, at, kind, "S1", json.dumps(detail))
             conn.execute("INSERT INTO lead_events (run_id, at, kind, step_id, detail, wakes) VALUES (?,?,?,?,?,0)", row)

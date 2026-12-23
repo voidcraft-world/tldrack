@@ -16,8 +16,14 @@ A STEP is `corrected` when one of its later commits is, else `unknown` when one 
 never said `ready`, or that landed with a head it never reported, was finished where the record does not look, so it is
 `unknown` unless something in it was corrected. A tell that came after the last commit changed nothing.
 
-A TELL'S WORDS are read clause by clause (`asks_of`). A clause about bringing in main, or about how a worker finishes,
-asks for nothing new. One clause that asks for more makes the whole tell a correction.
+A CHANGE TAKES LONGER THAN A MOMENT. A tell reaches a worker as its turn ends, often just before a `ready` that was
+already on its way. A tell that asks for a change less than `CHANGE_TAKES_SECONDS` before a commit is answered by the
+next one, unless something nearer explains that one. Merging main can be that quick, so a tell that asks for main is
+not held back.
+
+A TELL'S WORDS (`asks_of`). Leads explain a merge at length: which side of a conflict to keep, what must still hold. So
+in a tell that asks for main, words like `keep` or `must` are guidance, and only a change named as one (`two fixes`,
+`add a test`, `should also`) makes it a correction. In any other tell each of those words does.
 """
 
 from __future__ import annotations
@@ -45,6 +51,10 @@ NEVER_READY, DELIVERED_BY_HAND, OTHER_HEAD = "never_ready", "delivered_by_hand",
 NOTHING_RECORDED, UNCLEAR_WORDS, TEXT_GONE = "nothing_recorded", "unclear_words", "text_gone"
 
 
+#: The least time between a tell that asks for a change and a commit that can be its answer.
+CHANGE_TAKES_SECONDS = 30.0
+
+
 class Outcome(NamedTuple):
     outcome: str
     reason: str
@@ -58,24 +68,41 @@ class Outcome(NamedTuple):
 
 ASKS_CHANGE, ASKS_MAIN, ASKS_NOTHING, ASKS_UNCLEAR = "change", "main", "nothing", "unclear"
 
-_CLAUSE = re.compile(r"[.!?;:](?:\s+|$)|\n+|,\s+|\s+[-–—]\s+|\s+\(|\)|\s+(?:and|then|but)\s+", re.IGNORECASE)
-_BASE = r"(?:origin/[\w./-]+|main|master|trunk|the base(?: branch)?)(?![\w/-]|\.\w)"
-_MAIN = re.compile(
-    rf"\b(?:merg(?:e|es|ed|ing)|rebas(?:e|ed|ing)|bring(?:ing)?|pull(?:ing)?|sync(?:ing)?|updat(?:e|ing)|catch(?:ing)? up|"
-    rf"tak(?:e|ing)|fetch)\b.{{0,60}}\b{_BASE}|\b{_BASE}.{{0,40}}\b(?:moved|advanced|into your branch|has changed)\b|"
-    r"\bconflict(?:s|ed|ing)?\b|\b(?:is|are|was|now|fell) behind\b|\bup to date\b|\bout of date\b|\brebase\b",
+_COUNT = r"(?:two|three|four|five|six|seven|eight|nine|[2-9])"
+#: A change asked for in words that conflict guidance does not use.
+_NAMED_CHANGE = re.compile(
+    rf"\b(?:one|{_COUNT})\s+(?:[a-z]+\s+){{0,2}}(?:fix(?:es)?|cleanups?|corrections?|defects?|findings?)\b|"
+    rf"\b{_COUNT}\s+(?:[a-z]+\s+)?(?:things|changes|commits)\b.{{0,20}}\b(?:before|first)\b|"
+    r"(?<!the )(?<!to )\bfix (?!any|what|it\b|(?:the |all |its )?(?:merge )?conflict)|\bfix(?:es)?:|\brevise\b|"
+    r"\badd (?:an? |the |more |regression |unit )*tests?\b|\bwith (?:its|a) test\b|\btests?, each\b|\beach (?:with a )?test\b|"
+    r"\b(?:must|should) also\b|\balso (?:add|change|drop|make|remove|rename)\b|\b(?:is|are) (?:wrong|broken|not handled)\b|"
+    r"(?-i:\bMUST:|\bREQUIRED\b|\bBUG\b)",
     re.IGNORECASE,
 )
+_BASE = r"(?:origin/[\w./-]+|main|master|trunk|the base(?: branch)?)(?![\w/-]|\.\w)"
+#: Bringing in main, asked for or explained. "If you need it" asks for nothing.
+_MAIN = re.compile(
+    rf"\b(?:merge|rebase|bring|pull|sync|update|take|catch up)\b[^.;:]{{0,60}}\b{_BASE}(?![^.;:]{{0,40}}\bif you need)|"
+    rf"\bconflict(?:s|ed|ing)?\b[^.;:]{{0,40}}\b{_BASE}|\b{_BASE}[^.;:]{{0,40}}\bconflicts?\b|\bis behind\b|"
+    rf"\b{_BASE} (?:has )?moved\b",
+    re.IGNORECASE,
+)
+_NOTHING_OWED = re.compile(
+    r"\bnothing (?:more|else|further)\b.{0,12}\b(?:owed|needed|to do|to fix)\b|\bdo nothing (?:more|else)\b|\bno action\b|"
+    r"\b(?:is|was|are|were) not your(?:s|\s+(?:code|files?|change))\b",
+    re.IGNORECASE,
+)
+_CLAUSE = re.compile(r"[.!?;:](?:\s+|$)|\n+|,\s+|\s+(?:and|then|but)\s+", re.IGNORECASE)
+#: How a worker finishes, and praise.
 _ROUTINE = re.compile(
     r"\blead ready\b|\bready again\b|\breport ready\b|\b(?:re-?)?run\b.{0,60}\b(?:tests?|suite|checks?|lint)\b|"
-    r"\b(?:no|nothing|not|n't|without)\b.{0,30}\b(?:else|other|further|more|needed|to do)\b|"
-    r"\b(?:looks good|lgtm|approved|well done|thank(?:s| you)|no action)\b|\bnever (?:git )?push\b|\bdo not (?:git )?push\b",
+    r"\b(?:looks good|lgtm|approved|accepted|well done|thank(?:s| you))\b|\b(?:do not|never) (?:git )?push\b",
     re.IGNORECASE,
 )
 _CHANGE = re.compile(
-    r"\b(?:fix|change|add|remove|drop|delete|rename|replace|revert|restore|move|use|make|write|cover|handle|guard|correct|"
-    r"tighten|shorten|rewrite|reword|split|extract|address|update|include|stop|avoid|instead|must|should|needs? to|has to|"
-    r"please|wrong|missing|bugs?|fail(?:s|ed|ing|ure)?|red|broken?|breaks|findings?|defects?|regress(?:es|ion|ions)?|"
+    r"\b(?:fix|change(?! nothing)|add|remove|drop|delete|rename|replace|revert|restore|move|use|make|write|cover|handle|guard|correct|"
+    r"tighten|shorten|rewrite|reword|split|extract|address|update|include|avoid|instead|must|should|needs? to|has to|"
+    r"please|wrong|missing|bugs?|fail(?:s|ed|ing|ure)?|(?:is|are|went) red|broken?|breaks|findings?|defects?|regress(?:es|ion|ions)?|"
     r"falls short|incorrect|not (?:covered|tested|handled))\b",
     re.IGNORECASE,
 )
@@ -83,19 +110,16 @@ _CHANGE = re.compile(
 
 def asks_of(text: str) -> str:
     """What a tell asks of its worker: a `change`, only `main`, `nothing`, or it is `unclear`."""
-    seen = {_clause_asks(clause) for clause in _CLAUSE.split(text) if re.search(r"\w", clause)}
-    for asks in (ASKS_CHANGE, ASKS_MAIN, ASKS_UNCLEAR):
-        if asks in seen:
-            return asks
-    return ASKS_NOTHING
-
-
-def _clause_asks(clause: str) -> str:
-    if _MAIN.search(clause):
+    if _NAMED_CHANGE.search(text):
+        return ASKS_CHANGE
+    if _MAIN.search(text):
         return ASKS_MAIN
-    if _ROUTINE.search(clause):
+    if _NOTHING_OWED.search(text):
         return ASKS_NOTHING
-    return ASKS_CHANGE if _CHANGE.search(clause) else ASKS_UNCLEAR
+    clauses = [clause for clause in _CLAUSE.split(text) if re.search(r"\w", clause) and not _ROUTINE.search(clause)]
+    if any(_CHANGE.search(clause) for clause in clauses):
+        return ASKS_CHANGE
+    return ASKS_UNCLEAR if clauses else ASKS_NOTHING
 
 
 # ── A step ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -127,7 +151,7 @@ def step_outcome(step: Mapping[str, Any], events: Iterable[Mapping[str, Any]], t
 def later_commits(step: Mapping[str, Any], events: Iterable[Mapping[str, Any]], tells: Iterable[Tell]) -> list[Outcome]:
     """Each new commit after the first `ready`, in order, by what it answers."""
     heads: set[str] = set()
-    arrived = [tell for tell in tells if tell.step == step["step_id"] and tell.undelivered is None]
+    arrived = [(_soonest(tell), tell) for tell in tells if tell.step == step["step_id"] and tell.undelivered is None]
     between: list[Mapping[str, Any]] = []
     since: float | None = None
     found = []
@@ -137,13 +161,21 @@ def later_commits(step: Mapping[str, Any], events: Iterable[Mapping[str, Any]], 
             between.append(event)
             continue
         if since is not None:
-            found.append(_answered(event, between, [tell for tell in arrived if since < tell.at <= event["at"]]))
+            told = [tell for soonest, tell in arrived if since < soonest <= event["at"]]
+            found.append(_answered(event, between, [t for t in told if t.at > since], [t for t in told if t.at <= since]))
         heads.add(head)
         between, since = [], event["at"]
     return found
 
 
-def _answered(ready: Mapping[str, Any], events: list[Mapping[str, Any]], tells: list[Tell]) -> Outcome:
+def _soonest(tell: Tell) -> float:
+    """When the first commit that can answer `tell` may come."""
+    quick = tell.text is None or asks_of(tell.text) != ASKS_CHANGE
+    return tell.at if quick else tell.at + CHANGE_TAKES_SECONDS
+
+
+def _answered(ready: Mapping[str, Any], events: list[Mapping[str, Any]], tells: list[Tell], held: list[Tell]) -> Outcome:
+    """`held`: the tells that asked for a change just before the commit before this one."""
     asked = {tell.id: asks_of(tell.text) if tell.text is not None else None for tell in tells}
 
     def of(*asks: str | None) -> list[Tell]:
@@ -167,6 +199,8 @@ def _answered(ready: Mapping[str, Any], events: list[Mapping[str, Any]], tells: 
         return outcome(UNKNOWN, TEXT_GONE, told=gone)
     if unclear := of(ASKS_UNCLEAR):
         return outcome(UNKNOWN, UNCLEAR_WORDS, told=unclear)
+    if held:
+        return outcome(CORRECTED, LEAD_ASKED, told=held)
     return outcome(UNKNOWN, NOTHING_RECORDED, told=tells)
 
 
