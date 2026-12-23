@@ -638,13 +638,21 @@ class _Turn:
     conversation: _Conversation
 
 
-def _open_regular(path: str, dir_fd: int | None = None) -> BinaryIO:
-    """A regular file to read, never through a link and never waiting on a pipe."""
-    handle = os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd), "rb")
-    if stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-        return handle
-    handle.close()
-    raise OSError("not a regular file")
+class _NotAFile(OSError):
+    """There is something of that name, and it is no regular file."""
+
+
+def _open_regular(path: str, dir_fd: int | None = None, *, follow: bool = False) -> BinaryIO:
+    """A regular file to read, never waiting on a pipe, and through a link only when told to. It is looked at before it is
+    wrapped: `os.fdopen` refuses a folder and leaves its descriptor open."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | (0 if follow else os.O_NOFOLLOW), dir_fd=dir_fd)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise _NotAFile("not a regular file")
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 def _mentions(path: str, needles: Sequence[bytes]) -> bool:
@@ -1887,7 +1895,7 @@ def _is_value(line: str) -> bool:
 
 #: What a line that holds a value looks like when there is no secret file to compare it with: in a program a setting in
 #: capitals or a quoted word, in prose also a key with one word after it, and one long word alone. In every other file it is
-#: whatever `_is_value` says, and one word with a digit.
+#: whatever `_is_value` says too, and one word with a digit.
 _PROGRAM_VALUE = r"(?:export\s+|set\s+)?[A-Z][A-Z0-9_]*\s*=\s*\S.{4,}|.*[:=(]\s*[\"'`][^\s\"'`]{12,}[\"'`].*"
 _PROGRAM_VALUE_RE = re.compile(_PROGRAM_VALUE)
 _PROSE_VALUE_RE = re.compile(
@@ -1900,9 +1908,9 @@ _PROSE_RE = re.compile(r"\.(?:md|mdx|markdown|rst|adoc)$", re.IGNORECASE)
 def _may_be_value(path: str, line: str) -> bool:
     if _PROGRAM_RE.search(path):
         return _PROGRAM_VALUE_RE.fullmatch(line) is not None
-    if _PROSE_RE.search(path):
-        return _PROSE_VALUE_RE.fullmatch(line) is not None
-    return _is_value(line) or _WORD_RE.fullmatch(line) is not None
+    if _PROSE_VALUE_RE.fullmatch(line) is not None:
+        return True
+    return not _PROSE_RE.search(path) and (_is_value(line) or _WORD_RE.fullmatch(line) is not None)
 
 
 #: Folders of other people's packages and of caches, which git ignores: no file in them is one the operator keeps secrets in.
@@ -1912,12 +1920,12 @@ _PACKAGE_FOLDERS = frozenset(
 )
 
 
-def _words_of(data: bytes) -> str:
-    """The text of a file that is only compared, whatever its encoding: half a text still finds its copy."""
-    encoding = "utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
-    if encoding != "utf-16" and b"\0" in data[:64]:  # the same, with no mark that says so
-        encoding = "utf-16-be" if data[:1] == b"\0" else "utf-16-le"
-    return data.decode(encoding, "replace").replace("\r\n", "\n")
+def _readings_of(data: bytes) -> list[str]:
+    """The text of a file that is only compared, in every encoding it can be in: half a text still finds its copy."""
+    encodings = ["utf-16"] if data[:2] in (b"\xff\xfe", b"\xfe\xff") else ["utf-8-sig"]
+    if b"\0" in data and encodings != ["utf-16"]:
+        encodings += ["utf-16-le", "utf-16-be"]  # or one of these, with no mark that says so
+    return [data.decode(encoding, "replace").replace("\r\n", "\n") for encoding in encodings]
 
 
 class _BranchWork(_Checkout):
@@ -1972,11 +1980,11 @@ class _BranchWork(_Checkout):
         room = SECRET_FILES_MAX - len(here) - len(blobs)
         self.unread |= len(within) > room
         for path in (*here, *within[: max(room, 0)])[:SECRET_FILES_MAX]:
-            texts.append((path, self._kept_here(path)))
+            texts += [(path, text) for text in _readings_of(self._kept_here(path))]
         for blob, path in list(blobs.items())[: max(SECRET_FILES_MAX - len(here), 0)]:
             data = self._git(self.root, "cat-file", "blob", blob)
             self.unread |= data is None
-            texts.append((path, _words_of(data or b"")))
+            texts += [(path, text) for text in _readings_of(data or b"")]
         found = []
         for path, text in dict.fromkeys(texts):
             lines = frozenset(line.strip() for line in text.split("\n") if len(line.strip()) >= 4)
@@ -1985,22 +1993,19 @@ class _BranchWork(_Checkout):
                 found.append((lines, values))
         return found
 
-    def _kept_here(self, path: str) -> str:
-        """The text of a file that keeps secrets, as it stands. A link is followed, as nothing read here is shown: a worktree's
+    def _kept_here(self, path: str) -> bytes:
+        """What is in a file that keeps secrets, as it stands. A link is followed, as nothing read here is shown: a worktree's
         `.env` is often one."""
         try:
-            handle = os.fdopen(os.open(os.path.join(self.root, path), os.O_RDONLY | os.O_NONBLOCK), "rb")
-            with handle:
-                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                    return ""  # nothing a file could be a copy of
+            with _open_regular(os.path.join(self.root, path), follow=True) as handle:
                 data = handle.read(FILE_MAX_BYTES + 1)
-        except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
-            return ""  # deleted, or a folder of that name
+        except (FileNotFoundError, NotADirectoryError, _NotAFile):
+            return b""  # deleted, or a folder or a pipe of that name: nothing a file could be a copy of
         except OSError:
             self.unread = True
-            return ""
+            return b""
         self.unread |= len(data) > FILE_MAX_BYTES
-        return _words_of(data)
+        return data
 
     def _ignored(self) -> tuple[list[str], list[str]]:
         """What git ignores here: the files it names, and those that keep secrets in the folders it names, nearest first.

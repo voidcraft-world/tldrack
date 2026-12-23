@@ -603,7 +603,18 @@ def test_a_file_that_keeps_secrets_never_goes_in(rack: Rack, route: str, committ
 
 @pytest.mark.parametrize(
     "where",
-    [".env", "private/deep/.env", "a link", "not ignored", "half a text", "utf-16", "utf-16-le", "utf-16-be", "utf-8-sig"],
+    [
+        ".env",
+        "private/deep/.env",
+        "a link",
+        "not ignored",
+        "half a text",
+        "utf-16",
+        "utf-16-le",
+        "utf-16-be",
+        "utf-8-sig",
+        "a stray NUL",
+    ],
 )
 def test_a_copy_of_a_secret_file_that_git_does_not_have_never_goes_in(rack: Rack, tmp_path, where: str) -> None:
     kept = f"WORD={SECRET}\nPLACE=a-long-invented-place\nPORT=1\n"
@@ -617,7 +628,9 @@ def test_a_copy_of_a_secret_file_that_git_does_not_have_never_goes_in(rack: Rack
         place.symlink_to(tmp_path / "kept-elsewhere")
     else:
         place.write_bytes(
-            b"\xff\n" + kept.encode() if where == "half a text" else kept.encode(where if where.startswith("utf") else "utf-8")
+            {"half a text": b"\xff\n", "a stray NUL": b"A\0B\n"}.get(where, b"") + kept.encode()
+            if not where.startswith("utf")
+            else kept.encode(where)
         )
     a.ask("Tidy it", at=ago(20))
     a.edit("src/rename.ts", "line 20\n", "line twenty\n")
@@ -702,7 +715,40 @@ def test_a_package_tree_git_ignores_holds_nothing_back(rack: Rack, monkeypatch) 
     assert "somewhere-invented" in json.dumps(found.packet) and "secret" not in {reason for _, reason in omitted(found)}
 
 
-@pytest.mark.parametrize("line", ["machine host login me password {}", "- {}", "export word={} # mine", "word: {} and more"])
+@pytest.mark.parametrize("now", ["a folder", "a pipe"])
+def test_what_took_a_secret_files_place_is_no_file_and_stays_closed(rack: Rack, now: str) -> None:
+    (rack.repo / ".env").write_text(f"WORD={SECRET}\n", encoding="utf-8")
+    git(rack.repo, "add", "-A")
+    git(rack.repo, "commit", "-q", "-m", "Keeps", at=ago(50))
+    a = on_branch(rack)
+    a.ask("Tidy it", at=ago(20))
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    (rack.repo / ".env").unlink()
+    (rack.repo / ".env").mkdir() if now == "a folder" else os.mkfifo(rack.repo / ".env")
+    a.write("settings.conf", "place = somewhere-invented\n")
+    a.say("Tidied.")
+    rack.offer()
+    held = len(os.listdir("/dev/fd"))
+    for _ in range(5):
+        offer = rack.offer()
+    assert len(os.listdir("/dev/fd")) <= held, "every descriptor is closed again"
+    assert {left["label"] for left in offer["branch"]["leaves_out"] if left["reason"] == "secret"} == {".env"}
+
+
+@pytest.mark.parametrize("path", ["folder", "pipe"])
+def test_only_a_regular_file_is_opened_and_nothing_else_stays_open(tmp_path, path: str) -> None:
+    (tmp_path / "folder").mkdir()
+    os.mkfifo(tmp_path / "pipe")
+    held = len(os.listdir("/dev/fd"))
+    for _ in range(5):
+        with pytest.raises(OSError, match="not a regular file"):
+            evidence._open_regular(str(tmp_path / path))
+    assert len(os.listdir("/dev/fd")) == held
+
+
+@pytest.mark.parametrize(
+    "line", ["machine host login me password {}", "- {}", "export word={} # mine", "word: {} and more", "word = plainly"]
+)
 def test_a_line_of_a_settings_file_that_may_be_a_value_is_held_back(rack: Rack, monkeypatch, line: str) -> None:
     monkeypatch.setattr(evidence._BranchWork, "_secret_blobs", lambda work: setattr(work, "unread", True) or {})
     a = on_branch(rack)
@@ -711,7 +757,8 @@ def test_a_line_of_a_settings_file_that_may_be_a_value_is_held_back(rack: Rack, 
     commit_all(a, at=ago(10))
     a.say("Tidied.")
     found = pinned(rack)
-    assert SECRET not in json.dumps(found.packet) and ("settings.conf", "secret") in omitted(found)
+    assert SECRET not in json.dumps(found.packet) and "plainly" not in json.dumps(found.packet)
+    assert ("settings.conf", "secret") in omitted(found)
 
 
 @pytest.mark.parametrize("silent", ["log", "diff-tree"])
