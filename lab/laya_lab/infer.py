@@ -14,8 +14,9 @@ THE GPU GUARD is what the gpu slot is when no lease is configured (`GpuGuard`): 
 machine, and it takes turns with the live rack. The lock is `flock` on `<laya store>/gpu.lock`, so the kernel frees it
 however its holder dies, and every worktree that shares the store shares the lock. A second job waits, naming the
 holder; a scheduled one gives up after `SCHEDULED_WAIT_S` and exits LEASE_REFUSED_EXIT. Between rows the holder pauses
-while the live rack is being answered or answered slowly (`latency.LivePressure` reads both). A fit has no rows, so
-`train` and `kev-train` hold the lock and never pause.
+while the live rack is being answered or answered slowly (`latency.LivePressure` reads both). A fit has no rows: `train`
+holds the lock and never pauses, and `kev-train` pauses between two layers, for a verdict in flight alone
+(`kev_train.Turns`).
 """
 
 from __future__ import annotations

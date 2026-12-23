@@ -498,22 +498,33 @@ the next run wants `--replace`. Nothing registers or serves it. It stops, and le
 8 GB or memory runs out. Exit 0 · 1 it did not finish · 3 refused · 75 the gpu slot is held. Owned by
 `laya_lab/kev_train.py` — see the note there.
 
-Measured 2026-12-22 with `--smoke` on an M3 Pro with 36 GB that was busy with other work: 20 steps of eight invented
-rows, each as long as a state can be. Invented rows are easy, so they show that it trains, not that it helps.
+A fit's memory is bounded by the number of lengths its passes have. PyTorch compiles a graph for every new tensor shape
+on this GPU and keeps it until the process ends, about 65 MB each here, so every pass is padded to a multiple of 64
+tokens: a full 4B fit meets 22 shapes in place of 305. While a live verdict is being answered the trainer stands still
+between two layers, for at most 15 seconds a verdict; the report counts the pauses and their seconds.
 
-| Size | Questions a row | Seconds a step (median) | Peak memory |
-|---|---|---|---|
-| 0.8b | 1 | 13.6 | 7.3 GB |
-| 0.8b | 3 | 16.1 | 8.1 GB |
-| 4b | 1 | 44.6 | 12.6 GB |
-| 4b | 3 | 52.3 | 12.5 GB |
+Measured 2026-12-23 on an M3 Pro with 36 GB that was busy with other work. "Every shape" is a short run that meets each
+shape a full fit can, up to the longest real turn, so its peak stands for a full fit's.
+
+| Size | Run | Steps | Seconds a step (median) | Peak memory |
+|---|---|---|---|---|
+| 0.8b | full fits before the padding (3) | 240 | 17.7 to 21.2 | 13.7 to 14.2 GB |
+| 0.8b | every shape | 20 | 19.3 | 9.7 GB |
+| 4b | every shape | 7 | 51.5 | 13.6 GB |
+| 4b | 100 real turns | 22 | 46.5 | 13.9 GB |
+| 4b | 170 real turns | 38 | 50.8 | 13.8 GB |
+
+A fit starts only with 12 GB (0.8b) or 16.5 GB (4b) available: its peak, and the 2 GB that must stay free under it.
+`--smoke` shows that a size trains here and roughly how fast. Its invented rows all have one length, about half of the
+longest real turn's, so its peak is lower than a fit's.
 
 ## The GPU guard, and the resource lease (optional)
 
 With nothing configured one lab GPU job runs at a time: a second one waits for `<data>/laya/gpu.lock`, naming who holds
 it (a scheduled one gives up after 10 minutes with exit 75). Between rows the job pauses while a live Laya verdict is
 in flight, or while the last three minutes of live verdicts run well past their usual time, and then carries on. A
-fine-tune has no rows, so `train` and `kev-train` take their turn but do not pause. Owned by `laya_lab/infer.py` (the lock) and
+fine-tune has no rows: `train` takes its turn but does not pause, and `kev-train` pauses between two layers of its model,
+only for a verdict in flight and for at most 15 seconds each. Owned by `laya_lab/infer.py` (the lock) and
 `laya_lab/latency.py` § Live pressure (what is read).
 
 There is no night window and no other queue. On a machine that runs other heavy jobs,
