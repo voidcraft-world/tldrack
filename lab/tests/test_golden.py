@@ -5,16 +5,26 @@ from __future__ import annotations
 import json
 import os
 import stat
+import statistics
 
 import pytest
 
-from laya_lab import golden, infer
+from laya_lab import cli, golden, infer
 from laya_lab.golden import GOLDEN_DIR, SUITES, eval_rows, load_cases, load_suites, score
+from laya_lab.metrics import auc
 from laya_lab.registry import register
-from laya_bridge import lab_files, ops, paths, rows
+from laya_bridge import lab_files, ops, paths, rows, signals
 from tldrack import open_work
 
 from conftest import CHECKPOINT, FINE_TUNE, SURFACE, FakeRouter, add_provisional_case
+
+
+MATCHED = "agent-open-work-matched"
+
+
+def public_cases(name):
+    path = GOLDEN_DIR / f"{name}.jsonl"
+    return golden.load_signal_cases(path) if name == signals.SUITE else load_cases(path)
 
 
 def test_agent_open_work_cases_are_well_formed_and_balanced():
@@ -55,12 +65,13 @@ def test_the_public_suite_fits_the_verifier_card():
     assert files.utf16_len(text) <= card_files.FILE_MAX_CHARS
 
 
-def test_the_public_suite_names_no_host_and_quotes_no_one():
+@pytest.mark.parametrize("name", ["agent-open-work", MATCHED, signals.SUITE])
+def test_the_public_suite_names_no_host_and_quotes_no_one(name):
     """Invented, neutral text: the batch writers' word list, read over every case."""
     import re
 
     banned = re.compile(r"(?i)\b(?:rack|laya|tldrack|operator|voidcraf[t]|worlds?|entity|entities)\b|/Users/|~/")
-    for case in load_cases(GOLDEN_DIR / "agent-open-work.jsonl"):
+    for case in public_cases(name):
         for text in (case["state"]["hand_off"], case["state"].get("request", ""), case["why"]):
             assert not banned.search(text), f"{case['id']}: {banned.search(text).group()}"
 
@@ -136,9 +147,116 @@ def test_score_counts_false_warnings_and_missed_open_work():
     assert [b["cuts"] for b in with_done["reliability"]] == [[], [0.4], [0.6], []]
 
 
+# -- the suites shaped like real turns -------------------------------------------------
+
+
+def test_every_signal_has_both_classes_and_the_sign_off_lane_reads_every_case():
+    cases = public_cases(signals.SUITE)
+    assert len(cases) >= 230
+    for signal in signals.SIGNALS:
+        yes = sum(case["labels"][signal] for case in cases)
+        assert 10 <= yes <= len(cases) - 10, f"{signal}: {yes} of {len(cases)}"
+    dealt = signals.parse_suite(signals.suite_path().read_bytes())
+    assert [case.id for case in dealt] == [case["id"] for case in cases], "a case the plugin drops is never signed off"
+    assert [standing.state for standing in signals.standing(dealt, {})] == ["pending"]
+
+
+def test_the_signal_labels_do_not_contradict_each_other():
+    for case in public_cases(signals.SUITE):
+        said = case["labels"]
+        for whole, part in (
+            ("complete_and_worth_reading", "request_fully_met"),
+            ("optional_offer_only", "request_fully_met"),
+            ("explicit_for_you", "action_for_the_operator"),
+        ):
+            assert said[part] or not said[whole], f"{case['id']}: {whole} without {part}"
+        assert not (said["blocked_on_a_person"] and said["request_fully_met"]), case["id"]
+
+
+def test_the_matched_suite_has_the_length_of_real_closings_on_both_sides():
+    cases = public_cases(MATCHED)
+    assert len(cases) == 200 and sum(case["expected"] for case in cases) == 100
+    lengths = [len(case["state"]["hand_off"]) for case in cases]
+    tenths = statistics.quantiles(lengths, n=10, method="inclusive")
+    assert 120 <= tenths[0] <= 160 and 950 <= statistics.median(lengths) <= 1150 and 1200 <= tenths[8] <= 1400
+    # length must not tell the answer: on lengths alone, open against done ranks at chance
+    assert abs(auc(lengths, [case["expected"] for case in cases]) - 0.5) < 0.05
+
+
+def test_the_matched_suite_pairs_lengths_and_plays_scenarios():
+    groups = {}
+    for case in public_cases(MATCHED):
+        name = next(tag for tag in case["tags"] if tag.startswith(("pair-", "scenario-")))
+        groups.setdefault(name, []).append(case)
+    pairs = [cases for name, cases in groups.items() if name.startswith("pair-")]
+    scenarios = [cases for name, cases in groups.items() if name.startswith("scenario-")]
+    assert len(pairs) == 60 and len(scenarios) == 40
+    for long, short in pairs:
+        assert "long" in long["tags"] and "short" in short["tags"], long["id"]
+        assert long["expected"] is short["expected"] and long["state"]["request"] == short["state"]["request"], long["id"]
+        assert len(long["state"]["hand_off"]) > 3 * len(short["state"]["hand_off"]), long["id"]
+    for first, second in scenarios:
+        assert "turn-1" in first["tags"] and "turn-2" in second["tags"], first["id"]
+    assert {(first["expected"], second["expected"]) for first, second in scenarios} == {
+        (was, is_now) for was in (True, False) for is_now in (True, False)
+    }
+
+
+@pytest.mark.parametrize("name, batch", [(signals.SUITE, "batch-1"), (MATCHED, "batch-4")])
+def test_a_new_suite_is_provisional_in_one_batch(name, batch):
+    cases = public_cases(name)
+    assert all(lab_files.is_provisional(case) and lab_files.case_batch(case) == batch for case in cases)
+
+
+def test_no_text_stands_in_two_public_cases():
+    seen = {}
+    for where, row in public_rows():
+        text = " ".join((row["state"].get("hand_off") or row["state"]["request"]).split()).casefold()
+        assert text not in seen, f"{where} repeats {seen[text]}"
+        seen[text] = where
+
+
+@pytest.mark.parametrize(
+    "change, why",
+    [
+        ({"labels": {"asks_a_question": True}}, "every signal"),
+        ({"labels": dict.fromkeys(signals.SIGNALS, 1)}, "true or false"),
+        ({"tags": ["provisional"]}, "batch tag"),
+    ],
+)
+def test_a_malformed_signal_case_stops_the_load(tmp_path, change, why):
+    good = {"id": "a", "state": {"hand_off": "Done."}, "labels": dict.fromkeys(signals.SIGNALS, False), "tags": ["batch-1"]}
+    path = tmp_path / "suite.jsonl"
+    path.write_text(json.dumps(good) + "\n", encoding="utf-8")
+    assert golden.load_signal_cases(path) == [good]
+    path.write_text(json.dumps(good | change) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=why):
+        golden.load_signal_cases(path)
+
+
+def test_golden_counts_the_signals_and_asks_no_model(lab, monkeypatch, capsys):
+    monkeypatch.setenv(paths.DATA_ENV, str(lab.base.parent))
+    assert cli.main(["golden", signals.SUITE]) == 0
+    out = capsys.readouterr().out
+    assert all(signal in out for signal in signals.SIGNALS)
+    assert not list(lab.base.glob("evals/*")), "no model, so no report"
+    assert cli.main(["golden", signals.SUITE, "--model", "english"]) == 2
+
+
+def test_golden_scores_the_matched_suite_and_no_other_command_takes_it(lab, capsys):
+    assert golden.run(MATCHED, lab.base, router=FakeRouter(lambda state: 0.9)) == 0
+    report = lab_files.newest_report(lab.base, MATCHED, "english", "golden")[1]
+    assert report["cases"] == 0 and report["provisional"]["cases"] == 200, "nothing counts before a sign-off"
+    assert len(report["provisional"]["misses"]) == 100
+    assert lab_files.newest_report(lab.base, "agent-open-work", "english", "golden") is None
+    assert MATCHED not in golden.TURN_SUITES and signals.SUITE not in golden.SUITES
+
+
 # -- the public-suite pin: an operator row can never be committed --------------------
 
 PUBLIC_FIELDS = {"id", "expected", "state", "tags", "why"}
+#: The many-label suite carries `labels` where every other carries `expected`.
+SIGNAL_FIELDS = PUBLIC_FIELDS - {"expected"} | {"labels"}
 
 
 def public_rows():
@@ -152,7 +270,8 @@ def test_every_public_row_is_hand_written_shape_never_a_operator_case():
     found = list(public_rows())
     assert found, "the public suites must be found for this pin to mean anything"
     for where, row in found:
-        assert set(row) == PUBLIC_FIELDS, f"{where}: fields {sorted(row)}"
+        fields = SIGNAL_FIELDS if where.startswith(f"{signals.SUITE}.") else PUBLIC_FIELDS
+        assert set(row) == fields, f"{where}: fields {sorted(row)}"
         assert set(row["state"]) <= {"hand_off", "request"}, f"{where}: state {sorted(row['state'])}"
         assert "operator" not in row["tags"], f"{where}: an operator tag belongs in the PRIVATE suite"
         assert not row["id"].startswith("f-"), f"{where}: an f- id is a promoted operator case"

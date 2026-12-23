@@ -37,6 +37,8 @@ from typing import Any
 
 from tldrack.profiles import resolve_cli
 from tldrack.rack_script import MIN_NODE_MAJOR, node_supported
+from tldrack.review_clients import clients_path
+from tldrack.review_prove import Installed
 
 OK, WARN, FAIL, OFF = "ok", "warn", "fail", "off"
 MARK = {OK: "✓", WARN: "!", FAIL: "✗", OFF: "·"}
@@ -154,6 +156,8 @@ class Facts:
     #: `login_state` reads it: `none`, `ready`, or why it is refused. None when it was not read.
     reviews_on: bool = False
     review_login: str | None = None
+    #: The Claude client reviews would start (`review_prove.py` `installed_client`). None when it was not asked or found.
+    review_client: Installed | None = None
 
 
 def served_worktree_repos(payload: object) -> tuple[str, ...] | None:
@@ -304,6 +308,8 @@ def optional_checks(facts: Facts) -> list[Check]:
         checks.append(repos)
     checks.append(script_runner_check(facts.script_runner_on, facts.node_version, facts.system))
     checks.append(review_check(facts.reviews_on, facts.review_login))
+    if facts.review_client is not None:
+        checks.append(review_client_check(facts.reviews_on, facts.review_client))
     return checks
 
 
@@ -319,6 +325,19 @@ def review_check(on: bool, login: str | None) -> Check:
     if there:
         return Check(name, WARN, f"on, but its login file is refused: {login}", "tldrack review logout, then login again")
     return Check(name, WARN, "on, with no login: nothing can be sent", "claude setup-token, then tldrack review login")
+
+
+def review_client_check(on: bool, client: Installed) -> Check:
+    """The Claude Code release reviews would start. A release nobody proved is refused, which matters once reviews are on."""
+    name = "review client"
+    if client.proven:
+        return Check(name, OK, f"Claude Code {client.version}, proven")
+    if not client.version:
+        return Check(name, WARN if on else OFF, "the installed Claude Code did not say its release inside the sandbox")
+    if client.refused is not None:
+        said = f"Claude Code {client.version}, not proven: {clients_path()} is refused: {client.refused}"
+        return Check(name, WARN if on else OFF, said, "remove that file, then tldrack review prove")
+    return Check(name, WARN if on else OFF, f"Claude Code {client.version}, not proven", "tldrack review prove")
 
 
 def script_runner_check(on: bool, version: str | None, system: str = sys.platform) -> Check:

@@ -27,7 +27,7 @@ export const REVIEW_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 /**
  * Why nothing can be sent. `off`: the operator has not switched reviews on; every route but the capability then refuses with
  * it, and a page draws nothing of reviews. `platform`: no sandbox this bridge trusts. `client_version`: the client is
- * missing or its release was never proven. `no_login`: the operator added none (`tldrack review login`). `login_refused`:
+ * missing or its release was never proven (`tldrack review prove`). `no_login`: the operator added none (`tldrack review login`). `login_refused`:
  * its file is not private or not whole. `not_subscription`: a call would be, or was, billed another way. `canary_failed`:
  * the sandbox let the test program through. `plan_unknown`: no reading, or none recent enough, says how full the plan is
  * (`review_plan.py`). `plan_window`: the plan is at its stop (`claude_cli.py` PLAN_STOP_UTILIZATION) or in overage.

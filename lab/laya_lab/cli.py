@@ -7,6 +7,7 @@
     laya-lab golden agent-open-work    # score the served model on its golden cases
     laya-lab settle agent-open-work --apply   # signed-off agent-written cases lose `provisional` (golden.py settle)
     laya-lab golden agent-turn-intent  # the intent question (📖) on its public suite, base model
+    laya-lab golden agent-turn-signals # the many-label suite, counted per signal; asks no model
     laya-lab intent-bench              # the intent question against the `?` rule; whether 📖 may go live (intent.py)
     laya-lab export-open-work          # turn ends from this machine's agent transcripts, and their requests (open_work_data.py)
     laya-lab question-challenger agent_open_work --version 3   # the served rows refitted at another question version (question.py)
@@ -61,6 +62,7 @@ from laya_lab import metrics
 from laya_lab.metrics import fmt_kappa, fmt_num
 from laya_lab.registry import AS_CHOICES, CHALLENGER, DATA_DIRNAME, base_dir, read_registry, unregister
 from laya_bridge.model_env import MODEL_ENV
+from laya_bridge.signals import SUITE as SIGNAL_SUITE
 
 DEVICE_HELP = "mps (Apple GPU), cpu, cuda or auto"
 #: A v1 models.json asks nothing of the operator: the next write migrates it (`registry.read_registry`).
@@ -96,7 +98,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commands.add_parser("models", help="list registered fine-tunes and swept cuts")
     golden = commands.add_parser("golden", help="score a surface's question on its golden cases (public + private)")
-    golden.add_argument("suite", choices=sorted(GOLDEN_SUITES))
+    golden.add_argument("suite", choices=sorted([*GOLDEN_SUITES, SIGNAL_SUITE]))
     golden.add_argument("--model", default="served", help="served (default), challenger, english, or a checkpoint folder name")
     targets = golden.add_mutually_exclusive_group()
     targets.add_argument("--all-checkpoints", action="store_true", help="the base and every fine-tune on disk, one report each")
@@ -604,8 +606,13 @@ def cmd_models(args: argparse.Namespace, base: Path) -> int:
 
 
 def cmd_golden(args: argparse.Namespace, base: Path) -> int:
-    from laya_lab.golden import run
+    from laya_lab.golden import run, show_signals
 
+    if args.suite == SIGNAL_SUITE:
+        if args.model != "served" or args.all_checkpoints or args.registered:
+            print(f"[laya-lab] {SIGNAL_SUITE} asks no model: run it without a target", file=sys.stderr)
+            return 2
+        return show_signals()
     return run(
         args.suite, base, model=args.model, all_checkpoints=args.all_checkpoints, registered=args.registered, device=args.device
     )

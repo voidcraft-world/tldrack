@@ -16,6 +16,8 @@ uv run laya-lab golden agent-open-work      # score the SERVED model on the gold
 uv run laya-lab golden agent-open-work --all-checkpoints   # the base + every fine-tune on disk, one table
 uv run laya-lab settle agent-open-work      # a signed-off batch loses `provisional` (dry run without --apply)
 uv run laya-lab golden agent-turn-intent    # the intent question on its public suite (base model)
+uv run laya-lab golden agent-open-work-matched   # the open-work question on closings as long as real ones
+uv run laya-lab golden agent-turn-signals   # the suite with 13 labels a case, counted per signal (asks no model)
 uv run laya-lab intent-bench                # the intent question against the `?` rule, on the suite and the
                                             # operator's READ / DONE grades: whether 📖 may go live (intent.py)
 uv run laya-lab unregister coordinator      # back to the base checkpoint (and the code's cut)
@@ -172,6 +174,14 @@ one, a pasted log). Agent-written, and the wording was chosen on them; there is 
 so the operator's own grades are what decide (§ The prompt's intent). Its cases carry `state.request`, not
 `state.hand_off` (`Suite.text_field`), and only `golden` and `settle` take it: every other command is a turn's
 (`golden.TURN_SUITES`).
+`agent-open-work-matched`: 200 invented closings, half of them open, as long as real ones (median near 1,050
+characters, where `agent-open-work` runs near 200). 60 pairs tell the same facts at two lengths, and 40 scenarios are
+two turns of one session. Only `golden` and `settle` take it (`Suite.golden_only`).
+`agent-turn-signals`: 237 invented turns, each labelled yes or no for all 13 signals of
+`plugins/laya/laya_bridge/signals.py` (`golden.load_signal_cases`). `golden` counts it and asks no model.
+The writer and a second model family labelled both suites, the second without ids, tags or labels. Every case they
+disagreed on was rewritten and asked again. The rules both used are in each file's header. Until the operator signs the
+batches off, every number on these two suites is provisional.
 
 **The batch sign-off.** A provisional case counts (in the headline, compare and the gate) only once signed off. The
 operator signs off a batch on a sample of 40, spread over its strata by a published rule, in the REVIEW deck's golden

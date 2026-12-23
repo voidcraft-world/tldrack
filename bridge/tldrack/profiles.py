@@ -1720,3 +1720,9 @@ def load_profiles(
         # The bare terminal `+ NEW` always made, kept reachable whatever the file says.
         profiles.append(Profile("shell", "SHELL", "shell", None, False))
     return ProfileRegistry(profiles, choose_default(profiles, requested, env, home), home=home, source=source, which=which)
+
+
+def claude_client(profiles: ProfileRegistry | None) -> str | None:
+    """The Claude CLI the rack's own calls start, as it is found now; None when there is none."""
+    profile_id = profiles.default_of_kind("claude") if profiles is not None else None
+    return profiles.cli_path(profile_id) if profiles is not None and profile_id else None

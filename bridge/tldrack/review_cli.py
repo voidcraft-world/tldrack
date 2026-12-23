@@ -1,8 +1,9 @@
-"""`tldrack review`: the operator's login for reviews (`review_login.py`), added, shown and removed.
+"""`tldrack review`: the operator's login for reviews (`review_login.py`), added, shown and removed, and the proof of a new
+Claude Code release (`review_prove.py`).
 
 The token is read from a hidden prompt or from stdin, never from an argument or a variable: a command line is in the
 shell's history and in the process list. Nothing here prints any of it, and nothing here starts a review or switches
-the feature on: that is the Settings page's switch, and REVIEW on the rack.
+the feature on: that is the Settings page's switch, and REVIEW on the rack. Only `prove` makes a call, after it asked.
 """
 
 from __future__ import annotations
@@ -11,10 +12,15 @@ import sys
 
 import click
 
+from tldrack.claude_cli import PlanLedger
 from tldrack.features import ADVERSARIAL_REVIEW, FeatureSwitches
-from tldrack.profiles import ProfileRegistry, load_profiles
+from tldrack.profiles import ProfileRegistry, claude_client, load_profiles
+from tldrack.review_clients import ClientsRefused, clients_path
 from tldrack.review_login import LoginRefused, check_token, login_path, read_login, remove_login, write_login
+from tldrack.review_prove import PROVE_LIMITS, Installed, installed_client, prove_client, why_not
 from tldrack.reviewer import ReviewLogin
+from tldrack.sandboxed_call import CallSetup, missing_part
+from tldrack.usage import UsageLimitsStore, resolve_usage_path
 
 #: Past any token, so a file piped in by mistake is not read whole.
 _STDIN_MAX = 4 * 1024
@@ -28,7 +34,7 @@ COST = (
 
 @click.group(name="review")
 def review() -> None:
-    """The login adversarial reviews run on."""
+    """The login adversarial reviews run on, and the Claude Code release they start."""
 
 
 @review.command(name="login", context_settings={"ignore_unknown_options": True})
@@ -70,6 +76,8 @@ def login(profile_id: str | None, extra: tuple[str, ...]) -> None:
 def status() -> None:
     """Whether reviews are on, and whether there is a login. Shows nothing of the token."""
     click.echo(f"Adversarial review: {'on' if FeatureSwitches().on(ADVERSARIAL_REVIEW) else 'off (Settings → Features)'}")
+    registry = load_profiles(log=lambda _message: None)
+    click.echo(f"Client: {_client_line(installed_client(claude_client(registry)))}")
     try:
         found = read_login()
     except LoginRefused as refused:
@@ -79,10 +87,54 @@ def status() -> None:
     if found is None:
         click.echo("Login: none. Run `claude setup-token`, then `tldrack review login`.")
         return
-    registry = load_profiles(log=lambda _message: None)
     gone = "" if registry.kind_of(found.account) == "claude" else " (no Claude profile has that id now)"
     click.echo(f"Login: the Claude profile {found.account}{gone}, in {login_path()}")
     click.echo(COST)
+
+
+@review.command(name="prove")
+@click.option("--yes", is_flag=True, help="Do not ask. Needed without a terminal.")
+def prove(yes: bool) -> None:
+    """Prove the installed Claude Code release, so reviews can use it. For the operator, never for an agent.
+
+    Checks the sandbox, then makes one real call with invented text on the review login. The release is recorded only when
+    every check held."""
+    if not yes and not _at_terminal():
+        raise click.ClickException("this makes a real call, so it asks first, and here is no terminal to ask in. --yes says yes")
+    setup = _call_setup()
+    missing = missing_part(setup)
+    if missing is not None:
+        raise click.ClickException(f"nothing was sent or recorded. What is missing is {why_not(missing)}")
+    found = installed_client(setup.client, setup.isolation, setup.ask_version)
+    if found is None or not found.version:
+        raise click.ClickException(f"nothing was sent or recorded. What failed is {why_not('client_version')}")
+    if found.proven:
+        click.echo(f"Claude Code {found.version} is proven already. Nothing was sent.")
+        return
+    if found.refused is not None:
+        raise click.ClickException(f"nothing was sent or recorded. {_refused_clients(found.refused)}")
+    click.echo(f"Installed: Claude Code {found.version}, not proven.")
+    click.echo(
+        f"To prove it, the rack makes one real call with invented text, at most {PROVE_LIMITS.list_usd:.2f} USD at list price, "
+        "on the review login. It counts against that login's plan."
+    )
+    if not yes:
+        click.confirm("Make the call?", abort=True)
+    try:
+        proof = prove_client(setup, found.version)
+    except ClientsRefused as refused:
+        raise click.ClickException(f"every check held, but nothing was recorded. {_refused_clients(str(refused))}") from None
+    except OSError as err:
+        raise click.ClickException(
+            f"every check held, but {clients_path()} could not be written ({type(err).__name__})"
+        ) from None
+    spent = "" if proof.list_usd is None else f", {proof.list_usd:.2f} USD at list price"
+    sent = f"One call was made{spent}." if proof.sent else "Nothing was sent."
+    if proof.failed is not None:
+        raise click.ClickException(
+            f"Claude Code {found.version} is not proven, and nothing was recorded. {sent} What failed is {proof.failed}"
+        )
+    click.echo(f"Claude Code {found.version} is proven, in {clients_path()}. {sent}")
 
 
 @review.command(name="logout")
@@ -96,6 +148,41 @@ def logout() -> None:
         click.echo("There was no login.")
         return
     click.echo(f"Removed {login_path()}. The token itself still works until it expires or you revoke it in your Claude account.")
+
+
+def _at_terminal() -> bool:
+    return sys.stdin.isatty()
+
+
+def _call_setup() -> CallSetup:
+    """What `prove` calls with: the operator's review login and client, and the plan's use as the bridge last wrote it."""
+    login, refused = None, False
+    try:
+        login = read_login()
+    except LoginRefused:
+        refused = True
+    return CallSetup(
+        client=claude_client(load_profiles(log=lambda _message: None)),
+        login=login,
+        login_refused=refused,
+        plans=PlanLedger(),
+        usage=UsageLimitsStore(resolve_usage_path()).highest,
+    )
+
+
+def _client_line(found: Installed | None) -> str:
+    if found is None:
+        return "Claude Code was not found"
+    if not found.version:
+        return "the installed Claude Code did not say its release inside the sandbox"
+    if found.proven:
+        return f"Claude Code {found.version}, proven"
+    how = _refused_clients(found.refused) if found.refused is not None else "Prove it with `tldrack review prove`."
+    return f"Claude Code {found.version}, not proven, so no review can run. {how}"
+
+
+def _refused_clients(why: str) -> str:
+    return f"{clients_path()} is refused: {why}. It was left as it is. Remove it, then run `tldrack review prove` again"
 
 
 def _account(registry: ProfileRegistry, asked: str | None) -> str:

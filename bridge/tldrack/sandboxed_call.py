@@ -47,14 +47,16 @@ from tldrack.claude_cli import (
     parse_stream,
     plan_of,
 )
+from tldrack.review_clients import recorded_client
 from tldrack.review_plan import Usage, plan_room
 from tldrack.review_sandbox import Isolation, Room, Seatbelt, canary_holds
 from tldrack.shared_memory import MEMORY_REV_MAX
 
 T = TypeVar("T")
 
-#: The releases proven to be held by the sandbox. The client updates itself, so a new one is `client_version` until
-#: somebody proves it and adds it here.
+#: The releases a pull request proved to be held by the sandbox. The client updates itself, so a new one is
+#: `client_version` until it is here or the operator proves it on this machine: owned by `review_prove.py` — see the note
+#: there.
 PROVEN_CLIENTS = ("2.1.355",)
 #: What `claude setup-token` makes, on a subscription. An API key has another prefix, and is refused before it is used.
 SUBSCRIPTION_TOKEN_RE = re.compile(r"sk-ant-oat[0-9]{2}-[A-Za-z0-9_-]{16,512}")
@@ -135,11 +137,17 @@ def client_version(isolation: Isolation, client: str, make_room: Callable[[Isola
     return words[0].decode("ascii", "replace") if words else ""
 
 
+def is_proven(client: str, version: str) -> bool:
+    """Whether the file at `client`, which says it is `version`, may be started with a packet."""
+    return version in PROVEN_CLIENTS or recorded_client(client, version)
+
+
 @dataclass(frozen=True)
 class CallSetup:
     """What this machine calls with. `client` is the CLI as it was found, a link or not. `login_refused`: there is a login
     file, and it is not one to use. `plans` and `usage` are the two readings of how full the login's plan is
-    (`review_plan.py`). The rest is what a test replaces."""
+    (`review_plan.py`). `proven` is asked of the file about to be launched; only `review_prove.py` brings another. The rest is
+    what a test replaces."""
 
     client: str | None
     login: CallLogin | None = None
@@ -151,45 +159,54 @@ class CallSetup:
     clock: Callable[[], float] = time.time
     make_room: Callable[[Isolation], Room] = Room
     ask_version: Callable[[Isolation, str], str] = client_version
+    proven: Callable[[str, str], bool] = is_proven
 
 
 @dataclass(frozen=True)
 class CallRun(Generic[T]):
     """How one call ended. `reason` is None exactly when `answer` is what the validator returned. `sent` is whether the
-    client was started with the packet: only then can `usage` be anything, and None then means it is not known."""
+    client was started with the packet: only then can `usage` be anything, and None then means it is not known.
+    `tools_held` is whether the client offered no tool beyond ANSWER_TOOLS; None when it did not say."""
 
     reason: str | None
     sent: bool
     usage: dict[str, Any] | None = None
     answer: T | None = None
+    tools_held: bool | None = None
 
 
 # ── Capability ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def missing_part(setup: CallSetup) -> str | None:
+    """Why nothing can be sent, of what can be told without starting a program, or None."""
+    if not setup.isolation.available():
+        return "platform"
+    if setup.client is None:
+        return "client_version"
+    if setup.login_refused:
+        return "login_refused"
+    if setup.login is None:
+        return "no_login"
+    if SUBSCRIPTION_TOKEN_RE.fullmatch(setup.login.token) is None:
+        return "not_subscription"
+    return plan_room(setup.login.account, setup.plans, setup.usage, setup.clock()).reason
 
 
 def proven_client(setup: CallSetup, on: Callable[[], bool]) -> tuple[str | None, str]:
     """The client's real path and its release, or None and why nothing can be sent. What costs nothing is asked first."""
     if not on():
         return None, "off"
-    if not setup.isolation.available():
-        return None, "platform"
-    if setup.client is None:
-        return None, "client_version"
-    if setup.login_refused:
-        return None, "login_refused"
-    if setup.login is None:
-        return None, "no_login"
-    if SUBSCRIPTION_TOKEN_RE.fullmatch(setup.login.token) is None:
-        return None, "not_subscription"
-    plan = plan_room(setup.login.account, setup.plans, setup.usage, setup.clock())
-    if plan.reason is not None:
-        return None, plan.reason
+    missing = missing_part(setup)
+    if missing is not None:
+        return None, missing
+    assert setup.client is not None  # missing_part: no client, nothing to send with
     if not setup.canary(setup.isolation):
         return None, "canary_failed"
     # Resolved once, and this path is what is launched: an update that moves the link does not change it.
     client = os.path.realpath(setup.client)
     version = setup.ask_version(setup.isolation, client)
-    return (client, version) if version in PROVEN_CLIENTS else (None, "client_version")
+    return (client, version) if setup.proven(client, version) else (None, "client_version")
 
 
 # ── The launch ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -267,12 +284,12 @@ def run_call(
         # Any text of its answer may hold the token, the model's name in `usage` too. So nothing it said is passed on.
         return CallRun(reason or "invalid_answer", sent=True)
     if reason is not None or events.usage is None:
-        return CallRun(reason or "client_error", sent=True, usage=events.usage)
+        return CallRun(reason or "client_error", sent=True, usage=events.usage, tools_held=events.tools_held)
     try:
         answer = validate(events.answer)
     except AnswerRefused:
-        return CallRun("invalid_answer", sent=True, usage=events.usage)
-    return CallRun(None, sent=True, usage=events.usage, answer=answer)
+        return CallRun("invalid_answer", sent=True, usage=events.usage, tools_held=events.tools_held)
+    return CallRun(None, sent=True, usage=events.usage, answer=answer, tools_held=events.tools_held)
 
 
 def _stop_reason(stopped: str | None) -> str | None:
@@ -294,6 +311,15 @@ class _Events:
     def answer(self) -> object:
         return self.result.get("structured_output") if self.result is not None else None
 
+    @property
+    def tools_held(self) -> bool | None:
+        """Whether the client offered the model no tool beyond ANSWER_TOOLS and no server. None when it never said."""
+        if not self.init:
+            return None
+        tools = self.init.get("tools")
+        named = isinstance(tools, list) and all(isinstance(tool, str) and tool in ANSWER_TOOLS for tool in tools)
+        return named and not self.init.get("mcp_servers")
+
     def refusal(self, code: int | None) -> str | None:
         """Why there is no answer to check, or None. Whose bill it was comes first, then what the client was."""
         if self.init and self.init.get("apiKeySource") != SUBSCRIPTION_KEY_SOURCE:
@@ -302,8 +328,7 @@ class _Events:
             return "plan_window"
         if not self.init or self.result is None:
             return "client_error"
-        tools, servers = self.init.get("tools"), self.init.get("mcp_servers")
-        if not isinstance(tools, list) or not all(isinstance(tool, str) and tool in ANSWER_TOOLS for tool in tools) or servers:
+        if not self.tools_held:
             return "client_error"  # not the client that was proven
         subtype = self.result.get("subtype")
         if subtype in _LIMIT_SUBTYPES:

@@ -16,14 +16,12 @@ THE TOKEN IS SHOWN NOWHERE. No refusal, no reading for `status` or `doctor` and 
 from __future__ import annotations
 
 import json
-import os
 import re
-import stat
-from contextlib import suppress
 from pathlib import Path
 
 from tldrack import paths
 from tldrack.atomic_store import replace_file
+from tldrack.private_file import PrivateFileRefused, read_private_file
 from tldrack.reviewer import ReviewLogin
 from tldrack.sandboxed_call import SUBSCRIPTION_TOKEN_RE
 
@@ -97,27 +95,8 @@ def remove_login(path: Path | None = None) -> bool:
 
 
 def _read_private(path: Path) -> bytes | None:
-    """The file's bytes; None when there is none. What is checked is the open file, so it cannot be swapped in between."""
+    """The file's bytes; None when there is none. What is refused: owned by `private_file.py` — see the note there."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-    except FileNotFoundError:
-        return None
-    except OSError:
-        raise LoginRefused("it is a link, or it cannot be opened") from None
-    try:
-        found = os.fstat(fd)
-        if not stat.S_ISREG(found.st_mode):
-            raise LoginRefused("it is not a regular file")
-        if found.st_uid != os.geteuid():
-            raise LoginRefused("another user owns it")
-        if stat.S_IMODE(found.st_mode) != 0o600:
-            raise LoginRefused(f"its mode is {stat.S_IMODE(found.st_mode):04o}, not 0600, so others may have read it")
-        raw = os.read(fd, _FILE_MAX_BYTES + 1)
-    except OSError:
-        raise LoginRefused("it cannot be read") from None
-    finally:
-        with suppress(OSError):
-            os.close(fd)
-    if len(raw) > _FILE_MAX_BYTES:
-        raise LoginRefused("it is not a login file")
-    return raw
+        return read_private_file(path, _FILE_MAX_BYTES)
+    except PrivateFileRefused as refused:
+        raise LoginRefused(str(refused)) from None

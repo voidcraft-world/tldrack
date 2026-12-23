@@ -110,7 +110,7 @@ STOP_SECONDS = 3.0
 UNAVAILABLE = {
     "off": "Adversarial review is off: switch it on in Settings, under Features",
     "platform": "This machine has no sandbox a review can run in",
-    "client_version": "The Claude client is missing, or its release was never proven for reviews",
+    "client_version": "The Claude client is missing, or its release was never proven for reviews: `tldrack review prove` proves it",
     "no_login": "There is no login for reviews: run `claude setup-token`, then `tldrack review login`",
     "login_refused": "The login file is not private or not whole: `tldrack review status` says why",
     "not_subscription": "The login for reviews is not a subscription's",

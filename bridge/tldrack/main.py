@@ -211,6 +211,7 @@ from tldrack.reviewer import ReviewSetup
 from tldrack.review_cli import review as review_group
 from tldrack.review_plan import Usage
 from tldrack.review_login import LoginRefused, login_state as review_login_state, read_login
+from tldrack.review_prove import installed_client
 from tldrack.session_records import RECORD_MAX_AGE_DAYS, SessionRecordStore, resolve_records_path
 from tldrack.service_names import reserved_error, reserved_prefix
 from tldrack.agents_cli import PublicStatus
@@ -252,6 +253,7 @@ from tldrack.profiles import (
     PROMPT_KINDS,
     RUNNER_KINDS,
     ProfileRegistry,
+    claude_client,
     claude_relay_transport,
     codex_reply_command,
     install_hooks,
@@ -5942,12 +5944,6 @@ def start_status_server(
     threading.Thread(target=server.serve_forever, daemon=True, name="status-server").start()
 
 
-def claude_client(profiles: ProfileRegistry | None) -> str | None:
-    """The Claude CLI the bridge's own calls start, as it is found now; None when there is none."""
-    profile_id = profiles.default_of_kind("claude") if profiles is not None else None
-    return profiles.cli_path(profile_id) if profiles is not None and profile_id else None
-
-
 def bridge_review_setup(profiles: ProfileRegistry | None, plans: PlanLedger, usage: Usage) -> ReviewSetup:
     """What a bridge reviews with (reviewer.py), read again at each asking. The login is the one the operator added with
     `tldrack review login`, and no flag, setting or variable is another: owned by `review_login.py` — see the note there. The
@@ -6983,9 +6979,11 @@ def doctor_facts(
     described = paths.describe()
     profiles: list[tuple[str, str, bool, bool | None]] = []
     notify_on, mode = False, next_step_mod.DEFAULT_MODE
+    claude_cli: str | None = None
     if "error" not in described:
         try:
             registry = load_profiles(log=lambda _message: None)
+            claude_cli = claude_client(registry)
             profiles = [
                 (
                     pid,
@@ -7000,11 +6998,13 @@ def doctor_facts(
         notify_on = NotifyConfigStore(resolve_notify_path()).get().topic is not None
         mode = next_step_mod.stored_mode(next_step_mod.resolve_state_path())
     source = plugin_sources.resolve_plugin_source(os.environ, plugins_config_path()) if "error" not in described else None
+    review_login = review_login_state() if "error" not in described else None
     switches: FeatureSwitches | None = features
     if switches is None and source is not None:
         # No bridge handed its store over: read the file, and offer the same plugins a start would.
         switches = FeatureSwitches(plugins=(path.name for path in source.dirs))
     tools = doctor_mod.find_tools()
+    reviews_on = switches is not None and switches.on(ADVERSARIAL_REVIEW)
     return doctor_mod.Facts(
         tools=tools,
         paths=described,
@@ -7023,8 +7023,10 @@ def doctor_facts(
         worktree_repos=worktree_repos,
         node_version=node_version(tools.get("node")),
         script_runner_on=switches is not None and switches.on(SCRIPT_RUNNER),
-        reviews_on=switches is not None and switches.on(ADVERSARIAL_REVIEW),
-        review_login=review_login_state() if "error" not in described else None,
+        reviews_on=reviews_on,
+        review_login=review_login,
+        # Asking the client starts it, so it is asked only where something may use it.
+        review_client=installed_client(claude_cli) if reviews_on or review_login not in (None, "none") else None,
     )
 
 
