@@ -1073,6 +1073,81 @@ class TestPullRequestView:
         assert plugin.pull_request_view(self.PATH) is None, "no gh to open one with"
 
 
+class TestPublishedUnderAnotherName:
+    """An agent repairs somebody else's PR from a branch of its own name (`branches.row_pr`)."""
+
+    BRANCH, THEIRS = "feat/cache-all-pages", "dependabot/npm/group"
+    PATH = Path(f"{MANAGED}/cache-all-pages")
+    URL = "https://github.com/o/r/pull/356"
+
+    @pytest.fixture(autouse=True)
+    def pushed_to_theirs(self, plugin, monkeypatch):
+        rows = branches_mod.parse_for_each_ref(FIXTURE, "main", ahead_behind=True)
+        self.ref = next(ref for ref in rows if ref["branch"] == self.BRANCH)
+        upstream = {"ref": f"origin/{self.THEIRS}", "remote": "origin", "branch": self.THEIRS, "kind": "other"}
+        self.ref["upstream"] = {**upstream, "ahead": 0, "behind": 0, "gone": False}
+        monkeypatch.setattr("worktree.branches.sweep_refs", lambda *_a, **_kw: (rows, {"ahead_behind": True}, None))
+        monkeypatch.setattr("worktree.pr.dirty_count", lambda _path: 0)
+        monkeypatch.setattr("worktree.plugin.shutil.which", lambda _name: "/usr/bin/gh")
+        self.jobs: list = []
+        plugin._start_background = lambda target, name: self.jobs.append(target) if name == "worktree-prs" else None
+
+    def _index(self, plugin, **fields):
+        pr = {"number": 356, "state": "open", "url": self.URL, "head_oid": self.ref["oid"], "base_ref": "main", **fields}
+        plugin._pr_index.replace({self.THEIRS: pr}, time.time())
+
+    def _tree(self, plugin) -> dict:
+        return {t["branch"]: t for t in plugin.handle_get("/state", {})[1]["worktree_trees"]}[self.BRANCH]
+
+    def test_an_open_pr_shows_and_the_turn_end_ask_owes_none(self, plugin):
+        self._index(plugin)
+        assert self._tree(plugin)["pr"] == {"number": 356, "state": "open", "url": self.URL, "merge": None}
+        view = plugin.pull_request_view(self.PATH)
+        assert (view["pr"], view["open"]) == (356, True)
+
+    def test_a_merged_one_landed_the_branch(self, plugin):
+        self._index(plugin, state="merged", merged_at="2099-01-01T00:00:00Z")
+        self.ref["upstream"]["gone"] = True  # GitHub deletes the head branch, and a prune drops the ref
+        tree = self._tree(plugin)
+        assert (tree["pr"]["state"], tree["landing"]) == ("merged", {"how": "pr", "pr": 356})
+        assert plugin.pull_request_view(self.PATH)["commits"] == 0
+
+    def test_a_commit_not_pushed_there_still_needs_a_pr(self, plugin):
+        self._index(plugin, head_oid="c" * 40)
+        self.ref["upstream"]["ahead"] = 1
+        tree = self._tree(plugin)
+        assert (tree["pr"], tree["has_work"]) == (None, True)
+
+    def test_its_pr_is_watched_under_the_name_github_has(self, plugin, monkeypatch):
+        self._index(plugin)
+        watched: list = []
+        monkeypatch.setattr(plugin, "_open_prs_moved", lambda numbers, waiting: watched.append((numbers, waiting)) or False)
+        monkeypatch.setattr(plugin, "_read_merge_words", lambda _numbers: None)
+        plugin.handle_get("/state", {})
+        self.jobs.pop()()
+        numbers, waiting = watched.pop()
+        assert numbers == {356}, "a merge on GitHub reaches the row"
+        assert not {self.BRANCH, self.THEIRS} & waiting, "and nobody waits for a second PR"
+
+
+class TestLandedWorkIsNotOwed:
+    def test_commits_the_local_base_has_not_pulled_are_no_work(self, plugin, monkeypatch):
+        # The operator merged on GitHub and has not pulled: a worktree cut from `origin/main` is "ahead" of local main
+        # by everybody else's commits, and holds nothing of its own.
+        def marked(rows):
+            for row in rows:
+                if row["branch"] == "feat/cache-all-pages":
+                    row["cut_from_remote_base"] = True
+
+        monkeypatch.setattr(plugin, "_mark_cut_from_remote_base", marked)
+        monkeypatch.setattr(plugin._dirty, "read", lambda paths: dict.fromkeys(paths, False))
+        body = plugin.handle_get("/state", {})[1]
+        tree = {t["branch"]: t for t in body["worktree_trees"]}["feat/cache-all-pages"]
+        row = next(r for r in body["worktrees"] if r["branch"] == "feat/cache-all-pages")
+        assert row["ahead"] > 0 and tree["landing"] == {"how": "ancestor", "pr": None}
+        assert tree["has_work"] is False
+
+
 class Recorder:
     """A `run_bounded` stand-in scripted per command prefix."""
 

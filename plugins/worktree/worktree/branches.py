@@ -69,6 +69,7 @@ from collections.abc import Callable, Iterable
 from worktree import create as create_mod
 from worktree.listing import PROBE_TIMEOUT_SECONDS
 from worktree.names import display_path, validate_existing_branch
+from worktree.pr import DEFAULT_REMOTE
 
 #: U+001F between fields — see the module header.
 FIELD_SEP = "\x1f"
@@ -860,6 +861,39 @@ def landed_or_unknown(row: dict | None, *, pr_known: bool) -> bool | None:
     return False
 
 
+def published_as(row: dict) -> str | None:
+    """The name this branch has on GitHub when that is not its own: the upstream it pushes to. None for a branch
+    pushed under its own name, never pushed, tracking the base, or on a remote the PR index does not list."""
+    upstream = row.get("upstream") or {}
+    if upstream.get("kind") != "other" or upstream.get("remote") != DEFAULT_REMOTE:
+        return None
+    return upstream.get("branch") or None
+
+
+def row_pr(row: dict, pr_for: Callable[[str], dict | None]) -> dict | None:
+    """A LOCAL branch's pull request in the index: the ONE lookup, for the island, the turn-end ask and `landed`.
+
+    The index is keyed by the name GitHub has. An agent that repairs somebody else's PR checks it out under a name
+    of its own and pushes to theirs (`fix/deps` onto `dependabot/…`), so by its own name that branch never had a PR:
+    the rack said NEEDS PR while the PR was open, and offered no CLEAN once it had merged.
+
+    The branch's own name wins. Its upstream's PR counts only while it carries EVERY commit here: the branch is not
+    ahead of that upstream, or its tip is the PR's head (all that is left to ask once a merge deleted the upstream).
+    An upstream alone proves nothing, because `git switch -c new origin/theirs` sets one too: the first commit on
+    `new` is in no PR, and must say so.
+    """
+    own = pr_for(row["branch"])
+    name = published_as(row)
+    if own is not None or name is None:
+        return own
+    pr = pr_for(name)
+    if pr is None:
+        return None
+    upstream = row["upstream"]
+    in_step = not upstream["gone"] and upstream["ahead"] == 0
+    return pr if in_step or (is_full_oid(row.get("oid")) and row["oid"] == pr.get("head_oid")) else None
+
+
 def join_landing(
     rows: list[dict], pr_for: Callable[[str], dict | None], contains: Contains | None = None, base: str | None = None
 ) -> list[dict]:
@@ -872,7 +906,7 @@ def join_landing(
     False — the refusing direction.
     """
     for row in rows:
-        row["pr"] = pr_for(row["branch"])
+        row["pr"] = row_pr(row, pr_for)
         row["landed"] = landed(row, contains, base)
     return rows
 
