@@ -156,9 +156,16 @@ export const reviewCardSchema = z.object({
   sonnet: reviewVerdictSchema.nullable(),
   laya: reviewLayaSchema.nullable(),
   // `request`: the request a written case was written with (`review_data.py` REQUEST_MAX): shown on its card, never
-  // scored. Absent when the case has none, and from an older bridge.
+  // scored. Absent when the case has none, and from an older bridge. `suite`: the sign-off suite the case is from
+  // (`lab_files.py` SIGNOFF_SUITES); absent on a case of the surface's own suite.
   golden: z
-    .object({ case_id: z.string().max(64), expected: z.boolean(), why: z.string().max(400), request: z.string().max(600).optional() })
+    .object({
+      case_id: z.string().max(64),
+      expected: z.boolean(),
+      why: z.string().max(400),
+      request: z.string().max(600).optional(),
+      suite: z.string().max(64).optional(),
+    })
     .nullable(),
   decision: z
     .object({ decision_id: z.string().regex(LAYA_DECISION_ID), at: iso, shown: z.boolean(), reaction: z.string().max(16).nullable() })

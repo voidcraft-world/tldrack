@@ -338,6 +338,8 @@ export function explain_card(card: ReviewCard, three_way = false): string[] {
         ? `${card.reference.open ? 'RUNNING and NEEDS YOU keep that label (both are OPEN); DONE and READ' : 'DONE and READ keep that label; RUNNING and NEEDS YOU (both OPEN)'} overrule it.`
         : 'That label is what AGREE keeps and FLIP reverses.';
     lines.push(`${source} labelled it ${verdict_word(card.surface, card.reference.open)}${said}. ${keeps}`);
+    const suite = suite_tag(card);
+    if (suite) lines.push(`${suite.text}: ${suite.title}.`);
     if (card.laya) {
         const { p, threshold } = card.laya;
         const flagged = p >= threshold;
@@ -372,6 +374,14 @@ export function challenger_note(card: ReviewCard): string | null {
 export function stratum_tag_text(card: ReviewCard): string {
     const label = stratum_label(card.stratum).label;
     return card.challenger ? `${label} ${card.challenger.p.toFixed(2)}` : label;
+}
+
+/** The tag of a case from a suite dealt for its sign-off alone: which suite, and what its label is judged from. */
+export function suite_tag(card: ReviewCard): { text: string; title: string } | null {
+    const suite = card.golden?.suite;
+    return suite
+        ? { text: suite, title: 'An invented suite you sign off by batch. Judge the label from the request and the closing together' }
+        : null;
 }
 
 /** Each answer button's caption: the label it records, and whether it moves κ. */

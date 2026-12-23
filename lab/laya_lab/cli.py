@@ -323,7 +323,8 @@ def add_study(commands: Any) -> None:
     """Two studies under one word, each verb with its owner: `draw` and `abandon` are the blind study of live turns
     (study_draw.py); `collect`, `report` and `status` put one set of questions to many voters (decisions.py), `export`
     writes what they found as a public file (decision_export.py), and `shadow` and `shadow-report` are its finalists on the
-    nightly live turns (decision_shadow.py)."""
+    nightly live turns (decision_shadow.py). `status` without a run counts the blind grades and the signed-off batches
+    (study_draw.py)."""
     from laya_lab.study_draw import DEFAULT_ID, DEFAULT_N
 
     verbs = commands.add_parser(
@@ -342,9 +343,13 @@ def add_study(commands: Any) -> None:
     give_up.add_argument("id", help="the draw's name; it is asked for once more before anything is written")
     collect = verbs.add_parser("collect", help="ask one voter every row it has not answered in this run")
     report = verbs.add_parser("report", help="score a run's answers offline: misses, checked turns, then the rest")
-    status = verbs.add_parser("status", help="how far each voter is, and what hosted requests have cost")
+    status = verbs.add_parser(
+        "status", help="the operator's blind grades and signed-off batches; with --run, how far each voter is and what it cost"
+    )
     for verb in (collect, report, status):
-        verb.add_argument("--run", required=True, help="the run's name, letters and digits; its folder keeps the study's config")
+        verb.add_argument(
+            "--run", required=verb is not status, help="the run's name, letters and digits; its folder keeps the study's config"
+        )
     for verb in (collect, report):
         verb.add_argument("--private", action="store_true", help="also the operator's sets; a hosted voter refuses them")
     collect.add_argument("--voter", required=True, help="a voter of the study's config")
@@ -875,11 +880,12 @@ def cmd_study(args: argparse.Namespace, base: Path | None) -> int:
         from laya_lab.decision_export import command as export
 
         return export(args)
-    if args.study_verb not in ("draw", "abandon", "shadow", "shadow-report"):
+    counts = args.study_verb == "status" and args.run is None
+    if args.study_verb not in ("draw", "abandon", "shadow", "shadow-report") and not counts:
         from laya_lab.decisions import command
 
         return command(args)
-    from laya_lab.study_draw import REFUSED, abandon, draw
+    from laya_lab.study_draw import REFUSED, abandon, draw, status
 
     shadows = args.study_verb in ("shadow", "shadow-report")
     if base is None or (shadows and not base.is_dir()):  # a read is given the store's path before there is one
@@ -889,6 +895,8 @@ def cmd_study(args: argparse.Namespace, base: Path | None) -> int:
         from laya_lab.decision_shadow import command as shadowed
 
         return shadowed(args, base)
+    if counts:
+        return status(base)
     if args.study_verb == "abandon":
         return abandon(base, args.id)
     return draw(base, n=args.n, draw_id=args.id, seed=args.seed, dry_run=args.dry_run)

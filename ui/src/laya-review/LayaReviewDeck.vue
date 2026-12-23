@@ -549,6 +549,7 @@ import {
     show_switcher,
     stratum_label,
     stratum_tag_text,
+    suite_tag,
     surface_from_search,
     surface_label,
     tail_title,
@@ -678,8 +679,10 @@ const card_tags = computed(() => {
     const c = card.value;
     if (!c) return [];
     const near = card_edge(c);
+    const suite = suite_tag(c);
     return [
         { text: stratum_tag_text(c), title: card_title(c), warn: false },
+        ...(suite ? [{ ...suite, warn: false }] : []),
         ...(c.wave ? [{ ...wave_tag(c.wave), warn: true }] : []),
         ...(near ? [{ ...near, warn: false }] : []),
         ...(trained_tag(c)

@@ -74,7 +74,7 @@ from typing import Any
 from laya_bridge import files, ledger
 from laya_bridge.envelope import Refusal
 from laya_bridge.files import is_p
-from laya_bridge.lab_files import BATCH_TAG
+from laya_bridge.lab_files import BATCH_TAG, SIGNOFF_SUITES, split_golden_key
 from laya_bridge.paths import DATA_DIRNAME, data_file
 from laya_bridge.review_surfaces import REVIEW_SURFACES
 
@@ -141,13 +141,23 @@ class DrawRecord:
 
 
 @dataclass
+class Answers:
+    """One golden suite's answers: `golden:<id>` → its live non-skip answer row, and the ids' keys it was skipped on."""
+
+    labels: dict[str, dict] = field(default_factory=dict)
+    skipped: set[str] = field(default_factory=set)
+
+
+@dataclass
 class OperatorFold:
     """`labels`: key → its live non-skip answer row; `skipped`: keys whose live answer is a skip;
+    `suites`: the same two for each sign-off suite, in neither of them (`lab_files.SIGNOFF_SUITES` owns why);
     `live`: answer_id → `answer` row, in log order; `undone`: answer_ids an undo removed; `retests`: answer_id → its live
     `retest` row, in log order (the module doc: RETEST)."""
 
     labels: dict[str, dict] = field(default_factory=dict)
     skipped: set[str] = field(default_factory=set)
+    suites: dict[str, Answers] = field(default_factory=dict)
     live: dict[str, dict] = field(default_factory=dict)
     undone: set[str] = field(default_factory=set)
     retests: dict[str, dict] = field(default_factory=dict)
@@ -167,7 +177,13 @@ class OperatorFold:
     rows: int = 0
 
     def answered(self, key: str) -> bool:
-        return key in self.labels or key in self.skipped
+        suite, own = split_golden_key(key)
+        held = self.of_suite(suite)
+        return own in held.labels or own in held.skipped
+
+    def of_suite(self, suite: str | None) -> Answers:
+        """The answers a golden suite's batch sign-off reads: a sign-off suite's own, else the surface's labels."""
+        return self.suites.get(suite, Answers()) if suite in SIGNOFF_SUITES else Answers(self.labels, self.skipped)
 
     def live_answer(self, key: str) -> dict | None:
         found = None
@@ -343,10 +359,12 @@ def fold(rows: Iterable[Mapping[str, Any]], bad_lines: int = 0) -> OperatorFold:
     for row in out.live.values():
         last[row["key"]] = row
     for key, row in last.items():
+        suite, own = split_golden_key(key)
+        held = out.of_suite(suite) if suite is None else out.suites.setdefault(suite, Answers())
         if row["answer"] == "skip":
-            out.skipped.add(key)
+            held.skipped.add(own)
         else:
-            out.labels[key] = row
+            held.labels[own] = row
     return out
 
 

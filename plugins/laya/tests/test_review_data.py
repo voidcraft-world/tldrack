@@ -391,7 +391,7 @@ def test_a_provisional_public_case_is_dealt_for_sign_off_until_the_operator_answ
     view = snap(tree)
     assert view.remaining["golden"] == []
     cases, _code = lab_files.read_golden_suite(path)
-    counted, held = lab_files.counted_cases(cases, lab_files.agreed_case_ids(view.fold.labels))
+    counted, held = lab_files.counted_cases(cases, lab_files.signed_off_ids(cases, view.fold.labels))
     assert [c["id"] for c in counted] == ["case-open", "case-done", "case-new"] and held == []
     assert lab_files.counted_cases(cases, frozenset())[1] == ["case-new"]
 
@@ -451,6 +451,99 @@ def test_a_skipped_sample_case_is_a_defect():
     labels = {f"golden:{sample[0]}": {"answer": "agree"}}
     standing = lab_files.batch_standing(cases, labels, {f"golden:{sample[1]}"})["batch-9"]
     assert standing["state"] == "rejected" and standing["defects"] == [sample[1]]
+
+
+MATCHED = "agent-open-work-matched"
+
+
+def two_suites(monkeypatch, own: list[dict], matched: list[dict]) -> None:
+    monkeypatch.setattr(lab_files, "BATCH_SAMPLE", 2)
+    for suite, cases in ((SUITE, own), (MATCHED, matched)):
+        (paths.PUBLIC_GOLDEN_DIR / f"{suite}.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cases))
+
+
+def sign(tree, suite: str, case_id: str, verdict: str = "agree") -> None:
+    operator(tree, lab_files.golden_key(suite, case_id), verdict, by="golden", stratum="golden")
+
+
+def test_a_sign_off_suite_deals_its_sample_after_the_surfaces_own(tree, public_golden, monkeypatch):
+    """`lab_files.SIGNOFF_SUITES`: the same ids, texts and batch tag in both suites, and still two sign-offs."""
+    cases = batch_cases(6)
+    for case in cases:
+        case["state"]["request"] = "Finish the export."
+    two_suites(monkeypatch, cases, cases)
+    sample = lab_files.batch_sample("batch-9", cases)
+    keys = {suite: [lab_files.golden_key(suite, case_id) for case_id in sample] for suite in (SUITE, MATCHED)}
+    view = snap(tree)
+    assert view.remaining["golden"] == [*keys[SUITE], *keys[MATCHED]], "the surface's own batch keeps its place"
+    card = review_data.card(view, keys[MATCHED][0])
+    assert (card["golden"]["suite"], card["golden"]["request"]) == (MATCHED, "Finish the export.") and card["laya"] is None
+    assert "suite" not in review_data.card(view, keys[SUITE][0])["golden"]
+
+    for case_id in sample:
+        sign(tree, SUITE, case_id)
+    operator(tree, rows.state_key(cases[0]["state"]["hand_off"]), "flip")  # the same text, answered as a turn
+    view = snap(tree)
+    assert view.remaining["golden"] == keys[MATCHED], "an answer on one suite is none on the other"
+    for case_id in sample:
+        sign(tree, MATCHED, case_id)
+    assert snap(tree).remaining["golden"] == [], "dealt once"
+    said = snap(tree).fold.of_suite(MATCHED)
+    assert lab_files.batch_standing(cases, said.labels, said.skipped)["batch-9"]["state"] == "accepted"
+
+
+@pytest.mark.parametrize("verdict", ["flip", "skip"])
+def test_a_defect_in_a_sign_off_suite_rejects_its_batch_alone(tree, public_golden, monkeypatch, verdict):
+    cases = batch_cases(6)
+    two_suites(monkeypatch, cases, cases)
+    first, second = lab_files.batch_sample("batch-9", cases)
+    sign(tree, MATCHED, first)
+    sign(tree, MATCHED, second, verdict)
+    left = snap(tree).remaining["golden"]
+    assert left[:2] == [f"golden:{first}", f"golden:{second}"], "the other suite still deals its sample alone"
+    assert left[2:] == [lab_files.golden_key(MATCHED, f"b-{i}") for i in range(6) if f"b-{i}" not in (first, second)]
+
+
+def test_a_sign_off_suites_answer_is_no_label(tree, public_golden, monkeypatch):
+    """No count, sweep, retest or class reads one, and UNDO still takes it back."""
+    cases = batch_cases(4)
+    two_suites(monkeypatch, [], cases)
+    before = snap(tree)
+    [case_id, other] = lab_files.batch_sample("batch-9", cases)
+    sign(tree, MATCHED, case_id)
+    sign(tree, MATCHED, other, "skip")
+    view = snap(tree)
+    assert not view.fold.labels and not view.fold.skipped and view.grades == before.grades
+    assert view.readiness == before.readiness
+    key = lab_files.golden_key(MATCHED, case_id)
+    assert view.fold.answered(key) and view.fold.answered(lab_files.golden_key(MATCHED, other))
+    assert not view.fold.answered(f"golden:{case_id}")
+    row = view.fold.live_answer(key)
+    tree.append_jsonl(
+        "data/agent-open-work-operator.jsonl",
+        review_log.undo_row(answer_id=row["answer_id"], at="2026-10-27T01:03:00Z", surface=SURFACE),
+    )
+    assert key in snap(tree).remaining["golden"]
+
+
+def test_an_id_with_capitals_is_dealt_and_counts(tree, public_golden, monkeypatch):
+    """An answer key holds none, so the key drops them; the case keeps its id."""
+    [case] = batch_cases(1)
+    two_suites(monkeypatch, [], [{**case, "id": "done-CLI-installer"}])
+    key = f"golden:{MATCHED}--done-cli-installer"
+    assert snap(tree).remaining["golden"] == [key]
+    assert review_data.card(snap(tree), key)["golden"]["case_id"] == "done-CLI-installer"
+    sign(tree, MATCHED, "done-CLI-installer")
+    view = snap(tree)
+    said = view.fold.of_suite(MATCHED)
+    cases, _code = lab_files.read_golden_suite(paths.PUBLIC_GOLDEN_DIR / f"{MATCHED}.jsonl")
+    assert view.remaining["golden"] == [] and lab_files.signed_off_ids(cases, said.labels) == {"done-CLI-installer"}
+
+
+def test_a_case_whose_id_reads_as_another_suites_is_never_dealt(tree, public_golden, monkeypatch):
+    [case] = batch_cases(1)
+    two_suites(monkeypatch, [{**case, "id": f"{MATCHED}--b-0"}], [])
+    assert snap(tree).remaining["golden"] == []
 
 
 def test_missing_too_large_and_refused_sources_are_empty_with_codes(tree, tmp_path, monkeypatch):

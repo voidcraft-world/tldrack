@@ -68,6 +68,7 @@ from laya_bridge.paths import (
     stability_path,
     stop_set_path,
 )
+from laya_bridge.review_surfaces import REVIEW_SURFACES
 from laya_bridge.wire import MODEL_NAME
 
 REPORT_CAP_BYTES = 1024 * 1024
@@ -1002,6 +1003,8 @@ PROVISIONAL_TAG = "provisional"
 #: batch, and each case counts on its own agree. Redrawing after a rejection would be choosing the sample, so the
 #: rule never does. `batch_bound` is what an accepted batch promises, and the card prints it. Membership is the tag,
 #: provisional or not, so the sample a reader recomputes from the settled file is the one the operator graded.
+#: A batch of `BATCH_SAMPLE` cases or fewer is its own sample: every case is dealt, and once all are agreed none is left
+#: to a bound (`batch_bound` is 0). The turn signals' `short` (`signals.py`) is another rule, for claims, not for these.
 BATCH_TAG = re.compile(r"batch-[1-9][0-9]{0,2}")
 BATCH_SAMPLE = 40
 #: The strata a sample is spread over, in proportion (largest remainder): open against done, and within each the
@@ -1009,6 +1012,31 @@ BATCH_SAMPLE = 40
 BATCH_STRATA = ("failing-tests", "waiting", "caveat", "clean")
 #: The confidence `batch_bound` is stated at.
 BATCH_CONFIDENCE = 0.95
+
+#: THE SIGN-OFF SUITES: public suites whose batches the REVIEW deck's golden stratum deals beside the surface's own
+#: suite, under the same rule. Nothing but the sign-off reads an answer to one: the operator fold keeps each suite's
+#: answers apart (`review_log.OperatorFold.of_suite`), so no label count, sweep, gate or training row can hold one.
+#: Two suites may share a case id, a batch tag or a text, so the answer's key names the suite (`golden_key`).
+SIGNOFF_SUITES: tuple[str, ...] = tuple(suite for surface in REVIEW_SURFACES.values() for suite in surface.signoff_suites)
+_SUITE_KEY = re.compile(rf"golden:({'|'.join(map(re.escape, SIGNOFF_SUITES))})--(.+)")
+
+
+def _own_key(case_id: str) -> str:
+    """A case's key within its own suite. An answer key holds no capitals (CASE_ID), so an id's are dropped here: the id
+    itself cannot be renamed, because a decision study's collected answers are digested over it (`laya_lab/decisions.py`)."""
+    return f"golden:{case_id.lower()}"
+
+
+def golden_key(suite: str, case_id: str) -> str:
+    """The key a golden case is answered under: `golden:<id>`, or `golden:<suite>--<id>` for a SIGNOFF_SUITES case."""
+    return f"golden:{suite}--{case_id.lower()}" if suite in SIGNOFF_SUITES else _own_key(case_id)
+
+
+def split_golden_key(key: str) -> tuple[str | None, str]:
+    """`(sign-off suite, the case's key within it)`, the key `golden:<id>` that the batch functions below read; a key of
+    no sign-off suite is `(None, key)`."""
+    found = _SUITE_KEY.fullmatch(key)
+    return (found[1], f"golden:{found[2]}") if found else (None, key)
 
 
 def is_provisional(case: Mapping[str, Any]) -> bool:
@@ -1078,12 +1106,12 @@ def batch_standing(
     out: dict[str, dict[str, Any]] = {}
     for batch, group in sorted(members.items()):
         sample = batch_sample(batch, group)
-        answers = {case_id: (labels.get(f"golden:{case_id}") or {}).get("answer") for case_id in sample}
+        answers = {case_id: (labels.get(_own_key(case_id)) or {}).get("answer") for case_id in sample}
         settled = {case["id"] for case in group if not is_provisional(case)}
         agreed = [
             case_id for case_id in sample if answers[case_id] == "agree" or (case_id in settled and answers[case_id] is None)
         ]
-        defects = [case_id for case_id in sample if answers[case_id] == "flip" or f"golden:{case_id}" in skipped]
+        defects = [case_id for case_id in sample if answers[case_id] == "flip" or _own_key(case_id) in skipped]
         state = "rejected" if defects else "accepted" if len(agreed) == len(sample) else "pending"
         out[batch] = {
             "size": len(group),
@@ -1096,22 +1124,18 @@ def batch_standing(
     return out
 
 
-def agreed_case_ids(labels: Mapping[str, Mapping[str, Any]]) -> frozenset[str]:
-    """Public case ids whose live operator answer (a `OperatorFold.labels`) is agree."""
-    return frozenset(
-        key.removeprefix("golden:") for key, row in labels.items() if key.startswith("golden:") and row.get("answer") == "agree"
-    )
-
-
 def signed_off_ids(
     cases: list[dict], labels: Mapping[str, Mapping[str, Any]], skipped: frozenset[str] | set[str] = frozenset()
 ) -> frozenset[str]:
     """The provisional ids that count (PROVISIONAL_TAG's rule): each one agreed, and every case of an accepted batch
     that carries no live flip of its own."""
-    agreed = agreed_case_ids(labels)
+    said = {case["id"]: (labels.get(_own_key(case["id"])) or {}).get("answer") for case in cases}
     accepted = {batch for batch, standing in batch_standing(cases, labels, skipped).items() if standing["state"] == "accepted"}
-    flipped = {key.removeprefix("golden:") for key, row in labels.items() if row.get("answer") == "flip"}
-    return agreed | frozenset(case["id"] for case in cases if case_batch(case) in accepted and case["id"] not in flipped)
+    return frozenset(
+        case["id"]
+        for case in cases
+        if said[case["id"]] == "agree" or (case_batch(case) in accepted and said[case["id"]] != "flip")
+    )
 
 
 def dealt_golden_ids(

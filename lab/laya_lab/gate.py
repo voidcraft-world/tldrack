@@ -635,7 +635,7 @@ def gather(
     ]
 
     public, private = load_suites(base, name)
-    counted, provisional = counted_public(base, suite.surface, public)
+    counted, provisional = counted_public(base, suite, public)
     golden_data = [(case["id"], suite.build_state(case["state"]), case["expected"]) for case in counted]
     contaminated, private_data, private_raws = [], [], []
     for case in private:

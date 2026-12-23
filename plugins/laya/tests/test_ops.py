@@ -112,10 +112,13 @@ def test_the_full_state(tree):
     assert golden["public"]["cases"] >= 10
     [review] = out["review"]
     # the flagged decision, and each public case the deck deals for the operator's sign-off (lab_files.BATCH_TAG: a
-    # batch's sample, not all of it)
-    public, _code = lab_files.read_golden_suite(paths.PUBLIC_GOLDEN_DIR / f"{SUITE}.jsonl")
-    dealt = lab_files.dealt_golden_ids(public, {})
-    assert dealt <= {case["id"] for case in public if lab_files.is_provisional(case)}
+    # batch's sample, not all of it), from its own suite and from each sign-off suite
+    dealt = []
+    for suite in (SUITE, *lab_files.SIGNOFF_SUITES):
+        public, _code = lab_files.read_golden_suite(paths.PUBLIC_GOLDEN_DIR / f"{suite}.jsonl")
+        found = lab_files.dealt_golden_ids(public, {})
+        assert found <= {case["id"] for case in public if lab_files.is_provisional(case)}
+        dealt += [lab_files.golden_key(suite, case_id) for case_id in found]
     assert review["surface"] == "agent_open_work" and review["to_review"] == 1 + len(dealt)
     assert out["lab"] == {"ok": True, "hint": None}
     assert len(out["jobs"]) == len(lab_jobs.LAB_VERBS) and all(job["cli"] for job in out["jobs"])
