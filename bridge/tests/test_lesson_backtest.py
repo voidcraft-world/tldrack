@@ -9,7 +9,9 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import replace
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -17,7 +19,9 @@ from test_lesson_evidence import T0, Store
 from test_lesson_reflector import CREDENTIAL, Reflector
 from test_reviewer import LIMITS, stream
 
+from tldrack import rack_db
 from tldrack.lessons import match, reflector, wire
+from tldrack.lessons.store import LessonStore
 from tldrack.sandboxed_call import PROVEN_CLIENTS, AnswerRefused
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
@@ -66,6 +70,17 @@ class World:
         for n, run in enumerate(LATER):
             self.run_of(run, CUT + n * 7 * DAY, "abcd")
         self.client()
+
+    def copied(self, tmp_path: Path) -> World:
+        """Its store and its folder again, in `tmp_path`. The client is the same one, so `launches` counts for both."""
+        own = copy.copy(self)
+        own.tmp_path, own.base, own.said = tmp_path, tmp_path / "out", []
+        shutil.copytree(self.store.path.parent, tmp_path / "rack")
+        shutil.copytree(self.base, own.base)
+        own.store = copy.copy(self.store)
+        own.store.path, own.store.runs = tmp_path / "rack" / self.store.path.name, tmp_path / "rack" / self.store.runs.name
+        own.store.db = rack_db.RackDb(own.store.path)
+        return own
 
     def run_of(self, run, ended_at, areas, *, friction=True, repo=HERE, state="ended", **step):
         self.store.run(run, created_at=ended_at - DAY, ended_at=ended_at, repo=repo, state=state)
@@ -148,9 +163,26 @@ class World:
         return json.loads(page.split('id="data">', 1)[1].split("</script>", 1)[0])
 
 
+def finished(world: World) -> World:
+    world.select(), world.draft(), world.check(), world("page")
+    return world
+
+
 @pytest.fixture
 def world(tmp_path: Path) -> World:
     return World(tmp_path)
+
+
+@pytest.fixture(scope="module")
+def one_sequence(tmp_path_factory: pytest.TempPathFactory) -> Callable[[], World]:
+    """The sequence, run once for this file. Made by the first test that asks, so inside that test's own directories."""
+    return cache(lambda: finished(World(tmp_path_factory.mktemp("sequence"))))
+
+
+@pytest.fixture
+def done(one_sequence: Callable[[], World], tmp_path: Path) -> World:
+    """A finished backtest, the test's own to change. The sequence starts ten clients, and a copy starts none."""
+    return one_sequence().copied(tmp_path)
 
 
 # ── From a selection to a score ──────────────────────────────────────────────
@@ -468,17 +500,12 @@ def test_what_is_asked_names_every_answer_and_no_step() -> None:
 # ── The page ─────────────────────────────────────────────────────────────────
 
 
-def finished(world: World) -> World:
-    world.select(), world.draft(), world.check(), world("page")
-    return world
-
-
-def test_no_text_of_a_run_can_leave_the_data(world: World) -> None:
-    page = (finished(world).folder / "page.html").read_text(encoding="utf-8")
+def test_no_text_of_a_run_can_leave_the_data(done: World) -> None:
+    page = (done.folder / "page.html").read_text(encoding="utf-8")
     assert "onerror" in page and "<img" not in page and page.count("</script>") == 2
     assert "__POLICY__" not in page and "default-src 'none'" in page and "unsafe" not in page
     assert "innerHTML" not in page and "http://" not in page and "https://" not in page
-    runs = {run["run"]: run for run in world.page_data()["runs"]}
+    runs = {run["run"]: run for run in done.page_data()["runs"]}
     assert (runs[NONE_RUN]["outcome"], runs[NONE_RUN]["said"]) == ("none", "It went as planned.")
     assert (runs[QUIET_RUN]["outcome"], runs[QUIET_RUN]["reason"]) == ("none", "no_friction")
     assert (runs[NO_REPO_RUN]["outcome"], runs[NO_REPO_RUN]["reason"]) == ("no_packet", "no_repository")
@@ -497,10 +524,10 @@ def drawn(world: World, *presses: list) -> dict:
     return json.loads(out.stdout)
 
 
-def test_the_page_tells_nothing_of_the_check_before_a_choice(world: World) -> None:
+def test_the_page_tells_nothing_of_the_check_before_a_choice(done: World) -> None:
     one = IDS["a"]
     kept, supported = [f"{one}-keep", True], [f"{one}-supported", True]
-    seen = drawn(finished(world), kept, supported, [one])["seen"]
+    seen = drawn(done, kept, supported, [one])["seen"]
     for before in seen[:3]:
         assert "It came up again in" not in before["text"] and "later steps of its repository" not in before["text"]
         assert not [run for run in LATER if run in before["text"]] and "said it again" not in before["text"]
@@ -511,21 +538,20 @@ def test_the_page_tells_nothing_of_the_check_before_a_choice(world: World) -> No
     assert "It went as planned." in after and "It was redone." in after and "src/a/**" in after
 
 
-def test_a_result_cannot_be_opened_before_the_choice_nor_the_choice_changed_after(world: World) -> None:
+def test_a_result_cannot_be_opened_before_the_choice_nor_the_choice_changed_after(done: World) -> None:
     one = IDS["a"]
-    finished(world)
     for presses in ([[one]], [[f"{one}-keep", True], [one]], [[f"{one}-keep", False], [one], [f"{one}-keep", True]]):
         with pytest.raises(AssertionError, match="cannot be opened yet|is fixed"):
-            drawn(world, *presses)
+            drawn(done, *presses)
 
 
-def test_the_pages_export_is_what_score_reads(world: World) -> None:
+def test_the_pages_export_is_what_score_reads(done: World) -> None:
     presses = [press for area in "abcd" for press in ([f"{IDS[area]}-keep", area != "d"], [f"{IDS[area]}-supported", True])][:-1]
-    exported = drawn(finished(world), *presses)["exported"]
-    path = world.tmp_path / "exported.json"
+    exported = drawn(done, *presses)["exported"]
+    path = done.tmp_path / "exported.json"
     path.write_text(json.dumps(exported))
-    assert world("score", "--choices", str(path)) == 1, "three are kept, and four are needed"
-    assert "Kept 3" in world.text and world.said[-1] == "FAIL"
+    assert done("score", "--choices", str(path)) == 1, "three are kept, and four are needed"
+    assert "Kept 3" in done.text and done.said[-1] == "FAIL"
 
 
 # ── The score ────────────────────────────────────────────────────────────────
@@ -569,8 +595,8 @@ def test_a_check_with_no_answer_is_no_sighting_and_is_counted_apart() -> None:
     assert (found["seen_again"], found["unanswered"], found["passed"]) == (0, 4, False)
 
 
-def test_choices_that_are_not_about_these_lessons_are_refused(world: World) -> None:
-    path = finished(world).choices()
+def test_choices_that_are_not_about_these_lessons_are_refused(done: World) -> None:
+    path = done.choices()
     right, names = json.loads(path.read_text()), IDS.values()
     for wrong in (
         {"format": "other"},
@@ -582,7 +608,7 @@ def test_choices_that_are_not_about_these_lessons_are_refused(world: World) -> N
         {"choices": {**{name: {"keep": False} for name in names}, "L-ffffffff": {"keep": True, "supported": True}}},
     ):
         path.write_text(json.dumps({**right, **wrong}))
-        assert world("score", "--choices", str(path)) == 2 and "Refused" in world.text, wrong
+        assert done("score", "--choices", str(path)) == 2 and "Refused" in done.text, wrong
 
 
 def test_how_many_steps_a_difference_needs() -> None:
@@ -612,11 +638,11 @@ def test_the_measures_count_what_is_unknown_apart(world: World) -> None:
     assert first["weeks"] == pytest.approx(first["steps"] / (10 / found["weeks_seen"]))
 
 
-def test_the_matching_rate_is_of_the_kept_lessons_once_there_are_choices(world: World) -> None:
+def test_the_matching_rate_is_of_the_kept_lessons_once_there_are_choices(done: World) -> None:
     drop = {"keep": False}
-    path = finished(world).choices(b=drop, c=drop, d=drop)
-    assert world("score", "--choices", str(path)) == 1
-    assert "Matching: 3 of 12 later steps (25%), by 1 lessons kept." in world.said
+    path = done.choices(b=drop, c=drop, d=drop)
+    assert done("score", "--choices", str(path)) == 1
+    assert "Matching: 3 of 12 later steps (25%), by 1 lessons kept." in done.said
 
 
 def test_a_later_step_is_one_of_the_lessons_repository() -> None:
@@ -626,3 +652,159 @@ def test_a_later_step_is_one_of_the_lessons_repository() -> None:
     one = {"id": IDS["a"], "repository": HERE, "at": 0, "scope": lesson("a")["scope"]}
     matched, of = backtest.fits(one, [step(HERE), step(THERE), step(HERE)])
     assert (len(matched), of) == (2, 2)
+
+
+# ── The import ───────────────────────────────────────────────────────────────
+
+LESSON_TABLES = ("lesson_switch", "lessons", "lesson_entries", "lesson_reflections", "lesson_assignments")
+UNSUPPORTED = {"keep": True, "supported": False}
+
+
+def stored(world: World) -> dict[str, list[tuple]]:
+    """Every row of the lessons' tables."""
+    with world.store.db.read() as conn:
+        return {table: [tuple(row) for row in conn.execute(f"SELECT * FROM {table}")] for table in LESSON_TABLES}
+
+
+def lessons_of(world: World) -> LessonStore:
+    return LessonStore(world.store.db, world.store.runs)
+
+
+def import_with(world: World, choices: Path, *args: str) -> int:
+    """One import. Whatever it says, it says nothing of a run or a lesson."""
+    ended = world("import", "--choices", str(choices), *args)
+    packets = [json.loads(path.read_text()) for path in (world.folder / "packets").glob("draft-*.json")]
+    texts = {item["text"] for packet in packets for item in packet["evidence"]} | {"A guess.", "It was redone.", HOSTILE}
+    texts |= {lesson(area)[name] for area in "abcd" for name in ("cue", "lesson", "why")}
+    assert texts and not [text for text in texts if text in world.text]
+    return ended
+
+
+def test_an_import_without_write_changes_nothing_and_says_what_it_would_do(done: World, monkeypatch) -> None:
+    choices = done.choices(c=UNSUPPORTED, d={"keep": False})
+    before, rows, launches = done.store.path.read_bytes(), stored(done), len(done.launches)
+    opened: list[str] = []
+    real = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda target, *a, **k: (opened.append(str(target)), real(target, *a, **k))[1])
+    assert import_with(done, choices) == 0
+    monkeypatch.undo()
+    assert [target for target in opened if str(done.store.path) in target and not target.endswith("?mode=ro")] == []
+    assert done.said == [
+        f"- {IDS['a']}: would be imported",
+        f"- {IDS['b']}: would be imported",
+        f"- {IDS['c']}: not imported, its evidence does not support it",
+        "Of 4 lessons: 2 would be imported, 0 there already, 0 refused, 0 without the packet that was sent, "
+        "1 kept with evidence that does not support them, 1 dropped.",
+        "Nothing was written. --write writes, and only the operator runs it.",
+    ]
+    assert (done.store.path.read_bytes(), stored(done), len(done.launches)) == (before, rows, launches)
+
+
+def test_an_import_stores_each_kept_lesson_as_the_operator_kept_it(done: World) -> None:
+    choices = done.choices(c=UNSUPPORTED, d={"keep": False})
+    launches = len(done.launches)
+    assert import_with(done, choices, "--write") == 0
+    assert "2 imported, 0 there already, 0 refused" in done.text and "Nothing was written" not in done.text
+    store = lessons_of(done)
+    assert [one["id"] for one in store.page({"limit": 25})["lessons"]] == [IDS["b"], IDS["a"]], "no dropped or unsupported one"
+    for run, area in list(DRAFTING.items())[:2]:
+        call, found = done.file(f"calls/draft-{run}.json"), store.detail({"id": IDS[area]})
+        head = found["lesson"]
+        assert (head["state"], head["rev"], head["run"], head["repository"]) == ("kept", 2, run, HERE)
+        assert {name: head[name] for name in lesson(area)} == lesson(area)
+        assert [(entry["kind"], entry.get("decision")) for entry in found["history"]] == [("decided", "keep"), ("drafted", None)]
+        assert found["source"]["attempt"] == 1 and found["source"]["tried"] == done.answers[run]["tried"]
+        assert [item["id"] for item in found["source"]["cited"]] == ["e1", "e2"]
+        with done.store.db.read() as conn:
+            attempts = [dict(row) for row in conn.execute("SELECT * FROM lesson_reflections WHERE run_id = ?", (run,))]
+        assert [(one["attempt"], one["state"], one["lesson"]) for one in attempts] == [(1, "lesson", IDS[area])]
+        sent, ended = int(call["sent_at"]), int(call["sent_at"] + call["seconds"])
+        assert (attempts[0]["started_at"], attempts[0]["sent_at"], attempts[0]["ended_at"]) == (sent, sent, ended)
+        assert attempts[0]["packet_digest"] == call["packet"]
+        assert json.loads(attempts[0]["usage"]) == call["result"]["usage"]
+    assert stored(done)["lesson_switch"] == [], "it does not say when lessons were first on"
+    assert len(done.launches) == launches
+
+
+def test_an_import_run_again_adds_nothing_and_undoes_no_decision(done: World) -> None:
+    choices = done.choices()
+    assert import_with(done, choices, "--write") == 0 and "Of 4 lessons: 4 imported" in done.text
+    lessons_of(done).decide({"action": "retire", "id": IDS["a"], "if_rev": 2})
+    before = stored(done)
+    for args in (["--write"], []):
+        assert import_with(done, choices, *args) == 0
+        assert "4 there already, 0 refused" in done.text and f"- {IDS['a']}: there already" in done.said
+        assert stored(done) == before
+    assert lessons_of(done).detail({"id": IDS["a"]})["lesson"]["state"] == "retired"
+
+
+def test_an_import_takes_choices_about_these_lessons_only(done: World) -> None:
+    choices = done.choices()
+    choices.write_text(json.dumps({**json.loads(choices.read_text()), "lessons": "sha256:0"}))
+    before = stored(done)
+    assert import_with(done, choices, "--write") == 2 and "about other lessons" in done.text
+    assert stored(done) == before
+
+
+@pytest.mark.parametrize("args", [[], ["--write"]], ids=["look", "write"])
+def test_an_import_never_migrates_a_store(done: World, args: list[str]) -> None:
+    choices = done.choices()
+    old = done.tmp_path / "old.sqlite"
+    version = rack_db.MIGRATIONS.index(rack_db._SCHEMA_V23)
+    conn = sqlite3.connect(old)
+    for rung in rack_db.MIGRATIONS[:version]:
+        conn.executescript(rung)
+    conn.execute(f"PRAGMA user_version = {version}")
+    conn.close()
+    before = old.read_bytes()
+    assert import_with(done, choices, *args, "--store", str(old)) == 2
+    assert "the bridge must have started once on the new code" in done.text
+    assert old.read_bytes() == before
+    done.store.change(f"PRAGMA user_version = {rack_db.SCHEMA_VERSION + 1}")
+    rows = stored(done)
+    assert import_with(done, choices, *args) == 2 and "update the checkout" in done.text
+    assert stored(done) == rows
+
+
+def test_a_lesson_whose_packet_was_changed_is_not_imported_and_is_counted(done: World) -> None:
+    choices = done.choices()
+    path = done.folder / "packets" / "draft-R0201-0002.json"
+    packet = json.loads(path.read_text())
+    packet["evidence"][0]["text"] = "Something else."
+    path.write_text(json.dumps(packet))
+    assert import_with(done, choices, "--write") == 1
+    assert f"- {IDS['b']}: not imported, its packet is not what was sent" in done.said
+    assert "3 imported, 0 there already, 0 refused, 1 without the packet that was sent" in done.text
+    assert {one["id"] for one in lessons_of(done).page({"limit": 25})["lessons"]} == {IDS[area] for area in "acd"}
+
+
+def test_a_refused_lesson_stops_no_other(done: World) -> None:
+    """One run ended after lessons were first on, and another was imported from another backtest's packet."""
+    choices = done.choices()
+    first_on = CUT - 17.5 * DAY  # between the ends of the second run and the third
+    LessonStore(done.store.db, done.store.runs, clock=lambda: first_on).note_on()
+    done.store.change("UPDATE lead_runs SET ended_at = ? WHERE id = 'R0201-0004'", first_on - DAY)
+    work = backtest.Work.open(done.folder)
+    other = backtest.kept_before(work, work.lessons()[3])
+    lessons_of(done).import_kept({**other, "packet_digest": backtest.digest("another packet")})
+    for args, said in (([], "would be imported"), (["--write"], "imported")):
+        assert import_with(done, choices, *args) == 1
+        assert done.said[:4] == [
+            f"- {IDS['a']}: {said}",
+            f"- {IDS['b']}: {said}",
+            f"- {IDS['c']}: refused (bad_transition)",
+            f"- {IDS['d']}: refused (another_attempt)",
+        ]
+        assert f"2 {said}, 0 there already, 2 refused" in done.text
+
+
+def test_a_lesson_whose_id_is_taken_gets_another(done: World) -> None:
+    choices = done.choices(b={"keep": False}, c={"keep": False}, d={"keep": False})
+    work = backtest.Work.open(done.folder)
+    LessonStore(done.store.db, done.store.runs, new_id=lambda: IDS["a"]).import_kept(
+        backtest.kept_before(work, work.lessons()[1])
+    )
+    assert import_with(done, choices, "--write") == 0
+    newest = lessons_of(done).page({"limit": 1})["lessons"][0]
+    assert newest["run"] == "R0201-0001" and newest["id"] != IDS["a"]
+    assert done.said[0] == f"- {IDS['a']}: imported ({newest['id']})"

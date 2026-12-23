@@ -7,6 +7,8 @@
     uv run --project bridge python scripts/lesson_backtest.py check --send
     uv run --project bridge python scripts/lesson_backtest.py page
     uv run --project bridge python scripts/lesson_backtest.py score [--choices FILE]
+    uv run --project bridge python scripts/lesson_backtest.py import --choices FILE            # what it would import
+    uv run --project bridge python scripts/lesson_backtest.py import --choices FILE --write    # the operator's alone
 
 NOBODY PICKS RUNS. `select` takes every ended run of at least N closed change steps: those that ended before the date draft,
 the others are the later runs. A bare date starts at midnight UTC. The list, the seed, the limits, the commit and a digest of
@@ -30,10 +32,19 @@ a third of the later steps is too generic, by code and with no call.
 THE PAGE HIDES WHETHER A LESSON CAME UP AGAIN until the operator chose, and opening it fixes the choice. The template is
 `scripts/lesson_backtest.html`. A run that gave no lesson is on the page too: it is a result.
 
-WHERE. `<state>/lesson-backtest/<name>/`, for this account only, and never inside a git tree: it holds the text of real runs.
-The rack's store is only read, through `evidence.open_snapshot`. What is printed is words of this file, run ids and numbers.
+WHAT IS IMPORTED. `import` stores the lessons the operator kept with evidence that supports them, each as it was drafted and
+under the id the page gave it (`LessonStore.import_kept`). It makes no call. `import --write` is the one command here that
+writes to the rack's store, and ONLY THE OPERATOR RUNS IT: once the choices are exported and the bridge has started on code
+that has the lessons' store. It never migrates a store, so it refuses one at any other schema than this checkout's. Without
+`--write` the same import is made on a private copy, so it says what `--write` would. Run again, it adds nothing and undoes
+no later decision.
 
-EXIT CODES. 0: done, or passed. 1: a call failed or stopped the command, or the score is a fail. 2: refused, or not scored.
+WHERE. `<state>/lesson-backtest/<name>/`, for this account only, and never inside a git tree: it holds the text of real runs.
+But for `import --write`, the rack's store is only read, through `evidence.open_snapshot`. What is printed is words of this
+file, lesson ids, run ids and numbers.
+
+EXIT CODES. 0: done, or passed. 1: a call failed or stopped the command, the score is a fail, or a lesson to import was refused
+or has no packet as it was sent. 2: refused, or not scored.
 """
 
 from __future__ import annotations
@@ -53,7 +64,7 @@ import time
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import cached_property
@@ -69,7 +80,8 @@ from tldrack import paths  # noqa: E402
 from tldrack.findings import compact_json, utf8_bytes  # noqa: E402
 from tldrack.lessons import match, outcome, reflector, wire  # noqa: E402
 from tldrack.lessons.evidence import NoPacket, collect_run, open_snapshot, title_line  # noqa: E402
-from tldrack.rack_db import resolve_rack_db_path  # noqa: E402
+from tldrack.lessons.store import KeptBefore, LessonRefused, LessonStore, _new_id  # noqa: E402
+from tldrack.rack_db import BUSY_TIMEOUT, SCHEMA_VERSION, RackDb, resolve_rack_db_path  # noqa: E402
 from tldrack.review_evidence import _cut, scrub  # noqa: E402
 from tldrack.reviewer import _call_setup  # noqa: E402
 from tldrack.sandboxed_call import AnswerRefused, CallKind, CallLimits, CallSetup, proven_client, run_call  # noqa: E402
@@ -1009,6 +1021,99 @@ def need_line(need: Json, found: Json) -> str:
     return f"{points}: {need['steps']} matching steps with a known outcome, {need['weeks']:.1f} weeks at the pace of these runs."
 
 
+# ── The import ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def hold_schema(store: Path) -> None:
+    """Refused, unless the store is at this checkout's schema: opening an older one to write would migrate it."""
+    with closing(sqlite3.connect(f"{store.resolve().as_uri()}?mode=ro", uri=True, timeout=BUSY_TIMEOUT)) as conn:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version < SCHEMA_VERSION:
+        raise Refused(
+            f"the store is at schema {version} and this needs {SCHEMA_VERSION}: the bridge must have started once on the new code"
+        )
+    if version > SCHEMA_VERSION:
+        raise Refused(f"the store is at schema {version}, newer than this checkout's {SCHEMA_VERSION}: update the checkout")
+
+
+def kept_before(work: Work, lesson: Json) -> KeptBefore | None:
+    """What the folder recorded of a draft, or None when its packet is not what was sent."""
+    call = work.call("draft", lesson["run"])
+    packet = work.packet("draft", lesson["run"], call) if call else {}
+    if not call or not packet:
+        return None
+    return KeptBefore(
+        run=lesson["run"],
+        repository=lesson["repository"],
+        started_at=int(call["sent_at"]),  # the record is made as it is sent
+        sent_at=int(call["sent_at"]),
+        ended_at=int(call["sent_at"] + call["seconds"]),
+        packet_digest=call["packet"],
+        usage=call["result"]["usage"],
+        answer=call["result"]["answer"],
+        evidence=packet["evidence"],
+    )
+
+
+def import_one(db: RackDb, run_root: Path, name: str, kept: KeptBefore) -> tuple[str, str]:
+    """How the import of one lesson ended, `imported`, `there` or `refused`, and the refusal code or the id it has."""
+    made: list[str] = []
+
+    def new_id() -> str:
+        made.append(_new_id() if made else name)
+        return made[-1]
+
+    try:
+        stored = LessonStore(db, run_root, new_id=new_id).import_kept(kept).lesson["id"]
+    except LessonRefused as err:
+        return "refused", err.code
+    except wire.LessonInvalid:
+        return "refused", "invalid"
+    except ValueError:  # the store's word for a run it has another attempt of, such as another backtest's
+        return "refused", "another_attempt"
+    return ("imported" if made else "there"), stored  # an id is asked for only when a lesson is drafted
+
+
+def import_lessons(work: Work, store: Path, args: argparse.Namespace, say: Say) -> int:
+    lessons = work.lessons()
+    choices = read_choices(args.choices, work, lessons)
+    hold_schema(store)
+    if args.write:
+        return import_into(RackDb(store), work, store, lessons, choices, args.write, say)
+    with open_snapshot(store) as conn:
+        copy = Path(conn.execute("PRAGMA database_list").fetchone()["file"])
+        return import_into(RackDb(copy), work, store, lessons, choices, args.write, say)
+
+
+def import_into(
+    db: RackDb, work: Work, store: Path, lessons: Sequence[Json], choices: Mapping[str, Json], write: bool, say: Say
+) -> int:
+    words = {"imported": "imported" if write else "would be imported", "there": "there already", "refused": "refused"}
+    ends: Counter[str] = Counter()
+    for lesson in lessons:
+        name, choice = lesson["id"], choices[lesson["id"]]
+        if not choice["keep"]:
+            ends["dropped"] += 1
+        elif not choice["supported"]:
+            ends["unsupported"] += 1
+            say(f"- {name}: not imported, its evidence does not support it")
+        elif (kept := kept_before(work, lesson)) is None:
+            ends["changed"] += 1
+            say(f"- {name}: not imported, its packet is not what was sent")
+        else:
+            ended, more = import_one(db, store.parent / "runs", name, kept)
+            ends[ended] += 1
+            say(f"- {name}: {words[ended]}{'' if more == name else f' ({more})'}")
+    say(
+        f"Of {len(lessons)} lessons: {ends['imported']} {words['imported']}, {ends['there']} there already, "
+        f"{ends['refused']} refused, {ends['changed']} without the packet that was sent, "
+        f"{ends['unsupported']} kept with evidence that does not support them, {ends['dropped']} dropped."
+    )
+    if not write:
+        say("Nothing was written. --write writes, and only the operator runs it.")
+    return int(ends["refused"] + ends["changed"] > 0)
+
+
 # ── The command line ──────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -1033,12 +1138,12 @@ def parser() -> argparse.ArgumentParser:
     whole = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     commands = whole.add_subparsers(dest="command", required=True)
 
-    def command(name: str, said: str, *, reads: bool = True) -> argparse.ArgumentParser:
+    def command(name: str, said: str, *, store: str | None = "only read") -> argparse.ArgumentParser:
         one = commands.add_parser(name, help=said, description=said)
         one.add_argument("--name", default="first", help="the backtest's own folder (default: first)")
         one.add_argument("--folder", type=Path, help="where the folders of backtests are (default: <state>/lesson-backtest)")
-        if reads:
-            one.add_argument("--store", type=Path, help="the rack's store, only read (default: this machine's)")
+        if store:
+            one.add_argument("--store", type=Path, help=f"the rack's store, {store} (default: this machine's)")
         return one
 
     choose = command("select", "write the list of runs; sends nothing")
@@ -1053,9 +1158,12 @@ def parser() -> argparse.ArgumentParser:
         sends = command(name, said)
         sends.add_argument("--send", action="store_true", help="make the calls, on the operator's plan")
         sends.add_argument("--most", type=_at_least(1), help="stop after this many calls now")
-    command("page", "write the page the operator chooses on", reads=False)
+    command("page", "write the page the operator chooses on", store=None)
     scoring = command("score", "hold the choices to the pass mark")
     scoring.add_argument("--choices", type=Path, help="the file the page exported")
+    importing = command("import", "put the kept lessons in the rack's store; no call", store="only read without --write")
+    importing.add_argument("--choices", type=Path, required=True, help="the file the page exported")
+    importing.add_argument("--write", action="store_true", help="write them: the operator's to run, never an agent's")
     return whole
 
 
@@ -1074,6 +1182,8 @@ def main(argv: list[str] | None = None, setup: CallSetup | None = None, say: Say
                 return page(work, say)
             if args.command == "score":
                 return score(work, store, args, say)
+            if args.command == "import":
+                return import_lessons(work, store, args, say)
             setup = setup or _call_setup(operators_setup())
             return (draft if args.command == "draft" else check)(work, store, setup, args, say)
     except Refused as err:
