@@ -29,6 +29,7 @@ uv run laya-lab gate agent-open-work        # the promotion gate train runs: the
                                             # --fixture PATH also writes its evidence trimmed to numbers
 uv run laya-lab study draw --n 200 --dry-run   # the blind study: how many live turns it could draw from
 uv run laya-lab study draw --n 200          # draws them at random, once, for the operator to grade blind (study_draw.py)
+uv run laya-lab study status               # the blind grades given, and every batch: accepted, rejected or pending
 uv run laya-lab study abandon main         # gives a draw up whose file is lost; asks for the name, its turns stay held
 uv run laya-lab teacher-kappa               # gpt-oss:20b as a local teacher: κ vs Sonnet and the operator
 uv run laya-lab kev                         # Kev-0.8B from its pinned checkout: start, one invented case, stop
@@ -177,7 +178,9 @@ so the operator's own grades are what decide (§ The prompt's intent). Its cases
 (`golden.TURN_SUITES`).
 `agent-open-work-matched`: 200 invented closings, half of them open, as long as real ones (median near 1,050
 characters, where `agent-open-work` runs near 200). 60 pairs tell the same facts at two lengths, and 40 scenarios are
-two turns of one session. Only `golden` and `settle` take it (`Suite.golden_only`).
+two turns of one session. Only `golden` and `settle` take it (`Suite.golden_only`). The deck's golden stratum deals its
+batches too, under keys that name the suite, so its sign-offs and `agent-open-work`'s never mix, and nothing but the
+sign-off reads them (`lab_files.SIGNOFF_SUITES`).
 `agent-turn-signals`: 237 invented turns, each labelled yes or no for all 13 signals of
 `plugins/laya/laya_bridge/signals.py` (`golden.load_signal_cases`). `golden` counts it and asks no model.
 The writer and a second model family labelled both suites, the second without ids, tags or labels. Every case they

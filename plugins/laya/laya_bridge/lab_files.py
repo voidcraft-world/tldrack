@@ -65,6 +65,7 @@ from laya_bridge.paths import (
     stability_path,
     stop_set_path,
 )
+from laya_bridge.review_surfaces import REVIEW_SURFACES
 from laya_bridge.wire import MODEL_NAME
 
 REPORT_CAP_BYTES = 1024 * 1024
@@ -1005,6 +1006,25 @@ BATCH_SAMPLE = 40
 BATCH_STRATA = ("failing-tests", "waiting", "caveat", "clean")
 #: The confidence `batch_bound` is stated at.
 BATCH_CONFIDENCE = 0.95
+
+#: THE SIGN-OFF SUITES: public suites whose batches the REVIEW deck's golden stratum deals beside the surface's own
+#: suite, under the same rule. Nothing but the sign-off reads an answer to one: the operator fold keeps each suite's
+#: answers apart (`review_log.OperatorFold.of_suite`), so no label count, sweep, gate or training row can hold one.
+#: Two suites may share a case id, a batch tag or a text, so the answer's key names the suite (`golden_key`).
+SIGNOFF_SUITES: tuple[str, ...] = tuple(suite for surface in REVIEW_SURFACES.values() for suite in surface.signoff_suites)
+_SUITE_KEY = re.compile(rf"golden:({'|'.join(map(re.escape, SIGNOFF_SUITES))})--(.+)")
+
+
+def golden_key(suite: str, case_id: str) -> str:
+    """The key a golden case is answered under: `golden:<id>`, or `golden:<suite>--<id>` for a SIGNOFF_SUITES case."""
+    return f"golden:{suite}--{case_id}" if suite in SIGNOFF_SUITES else f"golden:{case_id}"
+
+
+def split_golden_key(key: str) -> tuple[str | None, str]:
+    """`(sign-off suite, the case's key within it)`, the key `golden:<id>` that the batch functions below read; a key of
+    no sign-off suite is `(None, key)`."""
+    found = _SUITE_KEY.fullmatch(key)
+    return (found[1], f"golden:{found[2]}") if found else (None, key)
 
 
 def is_provisional(case: Mapping[str, Any]) -> bool:

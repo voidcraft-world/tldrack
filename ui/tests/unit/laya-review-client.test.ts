@@ -150,10 +150,11 @@ describe('reads', () => {
 
     it('a golden card keeps the request its case was written with, and an older bridge sends none', async () => {
         const golden = { case_id: 'case-a', expected: false, why: 'optional offer' };
-        reply = json(200, { ...QUEUE, cards: [{ ...CARD, golden: { ...golden, request: 'Explain the scheduler.' } }, { ...CARD, golden }] });
+        reply = json(200, { ...QUEUE, cards: [{ ...CARD, golden: { ...golden, request: 'Explain the scheduler.', suite: 'agent-open-work-matched' } }, { ...CARD, golden }] });
         const got = await load_review_queue('agent_open_work', 20);
         assert.ok(got.ok);
         assert.deepEqual(got.data.cards.map((c) => c.golden?.request), ['Explain the scheduler.', undefined]);
+        assert.deepEqual(got.data.cards.map((c) => c.golden?.suite), ['agent-open-work-matched', undefined]);
         reply = json(200, { ...QUEUE, cards: [{ ...CARD, golden: { ...golden, request: 'x'.repeat(601) } }] });
         assert.equal((await load_review_queue('agent_open_work', 20)).ok, false, 'past REQUEST_MAX is outside the contract');
     });

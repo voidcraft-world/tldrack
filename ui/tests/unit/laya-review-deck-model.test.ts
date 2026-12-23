@@ -57,6 +57,7 @@ import {
     stratum_from_search,
     stratum_label,
     stratum_tag_text,
+    suite_tag,
     surface_from_search,
     surface_label,
     tail_title,
@@ -745,6 +746,14 @@ describe('acquisition', () => {
         assert.equal(stratum_tag_text(plain), 'UNCERTAIN');
         assert.equal(challenger_note(plain), null);
         assert.equal(challenger_note(card(KEY_A, { stratum: 'flagged', challenger: null })), null);
+    });
+
+    it('names the suite of a case dealt for its sign-off alone', () => {
+        const golden = { case_id: 'case-a', expected: true, why: 'w', request: 'Finish the export.' };
+        const matched = card(KEY_A, { stratum: 'golden', golden: { ...golden, suite: 'agent-open-work-matched' } });
+        assert.equal(suite_tag(matched)?.text, 'agent-open-work-matched');
+        assert.ok(explain_card(matched).some((line) => line.startsWith('agent-open-work-matched: ')));
+        assert.equal(suite_tag(card(KEY_A, { stratum: 'golden', golden })), null, 'the surface’s own suite');
     });
 
     it('says which class is short, and nothing once neither is', () => {

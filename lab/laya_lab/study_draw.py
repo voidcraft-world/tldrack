@@ -1,4 +1,5 @@
-"""`laya-lab study draw` and `study abandon`: the blind study's one writer. What a draw is, and why: owned by
+"""`laya-lab study draw` and `study abandon`: the blind study's one writer, and `study status`, which counts what the
+operator has done of it and of the batch sign-offs. What a draw is, and why: owned by
 `laya_bridge/study.py` — see the note there.
 
 THE POOL is every live turn the ledger still holds with a verdict and a text, once each, less the ones a rule names. In
@@ -66,9 +67,10 @@ from pathlib import Path
 from typing import Any
 
 from laya_lab import siblings  # noqa: F401  (puts tldrack and laya_bridge on sys.path)
+from laya_lab import golden
 from laya_lab import open_work_data as source
 from laya_lab.data import make_private_dirs, open_private
-from laya_bridge import files, ledger, paths, review_data, review_log, rows, study, turns
+from laya_bridge import files, lab_files, ledger, paths, review_data, review_log, rows, signals, study, turns
 from laya_bridge.envelope import Refusal
 from tldrack import open_work
 
@@ -428,6 +430,42 @@ def abandon(base: Path, draw_id: str, *, ask: Callable[[str], str] | None = None
         say(f"[laya-lab] study abandon: refusing: {told(refusal)}")
         return REFUSED
     say(f"[laya-lab] study abandon: draw {draw_id} is given up")
+    return 0
+
+
+def status(base: Path, *, say: Callable[[str], None] = print) -> int:
+    """`study status` with no run: the blind grades given, then every batch the REVIEW deck signs off and where it stands
+    (`lab_files.BATCH_TAG` and `signals.py` own the rules). Counts only: never a key or a text."""
+    snap = review_data.snapshot(base, SURFACE)
+    if snap.operator_code not in (files.OK, files.MISSING):
+        say(f"[laya-lab] study status: the operator log is {snap.operator_code}, so nothing can be counted")
+        return REFUSED
+    blind = review_data.study_stats(snap)
+    if blind is None:
+        say("[laya-lab] blind study: none drawn")
+    else:
+        say(f"[laya-lab] blind study: {blind['graded']} of {blind['total']} graded · {blind['skipped']} skipped")
+        for fault in blind["faults"]:
+            say(f"  draw {fault['draw']} cannot be dealt: {fault['code']}")
+    states: list[str] = []
+    lines: list[str] = []
+    for name in (snap.spec.golden_suite, *snap.spec.signoff_suites):
+        suite, said = golden.SUITES[name], snap.fold.of_suite(name)
+        cases = snap.items.golden_public[name]
+        states += [held["state"] for held in lab_files.batch_standing(cases, said.labels, said.skipped).values()]
+        lines += [f"  {name}", *(f"  {line}" for line in golden.batch_lines(base, suite, cases))]
+    claims = review_data.signoff_standing(snap)
+    states += [batch.state for batch in claims]
+    lines.append(f"  {signals.SUITE}")
+    lines += [
+        f"    {batch.batch}: {batch.size} claims · sample {batch.agreed}/{len(batch.sample)} agreed · {batch.state.upper()}"
+        for batch in claims
+    ]
+    say(
+        f"[laya-lab] sign-offs: {states.count('accepted')} accepted, {states.count('rejected')} rejected, of {len(states)} batches"
+    )
+    for line in lines:
+        say(line)
     return 0
 
 
