@@ -1,26 +1,28 @@
-"""The `tldrack` CLI of a sealed dev rack whose reviewer is a test double, behind the bridge's real routes.
+"""The `tldrack` CLI of a sealed dev rack whose reviewer and reflector are a test double, behind the bridge's real routes.
 
     python3 scripts/dev_rack.py start --tldrack "uv run --project bridge python scripts/review_double.py"
 
 (from the root of the checkout). `tldrack up` in that rack starts its bridge through this file too, and so does a
-restart of it. What is real: the routes and their guards, the evidence, the store, the findings, the launch in its own
+restart of it. One client answers a review and a lesson's reflection: the bridge launches both the same way, with the same
+login (`main.py` `lesson_setup`), and the packet says which it is. What is real: the routes and their guards, the evidence, the store, the findings, the launch in its own
 process with a deadline and a cancel, the answer's validation. What is not: the client is the script this file writes, its
 login and its plan's use are invented, and it runs with no sandbox and no canary, because it is not the program those hold. It starts no model
 and opens no connection. **It proves the transport, never what a model would find.**
 
 WHY A NORMAL BRIDGE CANNOT DO THIS. The package holds no switch for it: no flag, no setting, no variable, no test client.
 `tldrack.main.bridge_review_setup` hands over the operator's own login or none, and only this file replaces it, in its own
-process. The switch stays the rack's: a test sets `adversarial_review` on, as an operator does. And this
+process. The switches stay the rack's: a test sets `adversarial_review` or `lead_lessons` on, as an operator does. And this
 file runs only inside the seal (`sealed_root`): the bridge directories in its environment are the ones of a rack that
 `scripts/dev_rack.py` recorded, on the ports of that record, which are never the live ones.
 
 WHAT A TEST CONTROLS, in `<root>/review-double/`:
 
-- `packets/<session id>.json` appears with exactly what the reviewer was sent, once per launch;
+- `packets/<session id>.json` appears with exactly what the client was sent, once per launch;
 - `hold`, while it exists, keeps the client waiting after that: time for a cancel, a close or a restart, or for the
   test to read the packet and write its answer with the packet's own ids;
-- `answer.json` is the answer (`review_answer_schema` of schemas/src/reviews.ts, or anything a test wants refused).
-  Absent, every claim is held by the first piece of evidence: a clean review;
+- `answer.json` is the answer (`review_answer_schema` of schemas/src/reviews.ts, `lesson_answer_schema` of
+  schemas/src/lessons.ts, or anything a test wants refused). Absent, a review is clean, every claim held by the first piece
+  of evidence, and a run teaches nothing (`none`);
 - `unavailable`, while it exists, takes the login away: the capability is `no_login`, as on a normal bridge.
 """
 
@@ -59,8 +61,13 @@ try:
         answer = json.load(file)
 except FileNotFoundError:
     read = [packet["evidence"][0]["id"]]
-    held = [dict(task=task["id"], verdict="held", checked="A test double looked", evidence=read) for task in packet["tasks"]]
-    answer = dict(coverage=held, concerns=[])
+    looked = "A test double looked"
+    if "tasks" in packet:
+        held = [dict(task=task["id"], verdict="held", checked=looked, evidence=read) for task in packet["tasks"]]
+        answer = dict(coverage=held, concerns=[])
+    else:
+        tried = [dict(what="What the run did", verdict="no_effect", why=looked, evidence=read)]
+        answer = dict(tried=tried, none=dict(reason=looked + " and found nothing new"))
 plan = dict(status="allowed", isUsingOverage=False, unifiedWindows=dict())
 usage = dict(input_tokens=1, cache_read_input_tokens=0, output_tokens=1)
 for event in (
