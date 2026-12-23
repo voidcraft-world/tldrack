@@ -200,6 +200,16 @@ both read the same gate.
   successful runs among the last 20 of `ci` to 2026-12-03. The ceiling is **10 minutes**, held per job by its `timeout-minutes`. The stanzas run side by side, so the gate takes as
   long as its slowest kind plus `ci-ok`. A kind whose job would break the ceiling becomes weekly: a report
   still holds `ci-ok` until it ends, so making it a report saves no time.
+- **A job's tests: 4 minutes.** The `Test` step of every `python` and `node` job runs under `--budget 240`
+  (`scripts/projects.py`): past it the job is red though every test passed, and the log names the job, its
+  seconds and its slowest tests. The bridge's suite grew test by test until, on 2026-12-23, a pull request's job
+  was cancelled at the ceiling: nothing had failed, a cancelled job keeps no log, and nobody had been told on the
+  way there. 240 seconds leaves the job's setup and a runner half as fast again inside the ceiling. The step also
+  carries `timeout-minutes: 7`, so a hang fails as that step, with its log, before the job is cancelled. Coverage
+  runs the same tests, so it has no budget of its own; its step ends at 6 minutes for the same reason.
+  **When it fails**, read the slowest tests first: a real sleep, a server stopped at its default poll, a sequence
+  rebuilt per test. Only a suite that is long because it is large takes a higher `test-shards` (the project's
+  `pyproject.toml`), which splits its test files over more jobs. Raising the number is neither.
 - **Property tests may add 5 seconds** to a suite the edit hook runs, at the fixed seed. A property that
   needs more examples to mean something runs them in the weekly random run.
 

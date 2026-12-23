@@ -81,6 +81,8 @@ test('folded, it draws counts and no text; the nudge changes its colour and says
     await view.setProps({ lessons: { ...folded, count: ready({ waiting: 4, oldest_waiting_at: now() - 9 * DAY - 60 }) } });
     expect(head.text()).toContain('4 runs waiting · oldest 9 days');
     expect(head.classes()).toContain('lessons__head--nudge');
+    await view.setProps({ lessons: { ...folded, count: ready({ waiting: 1, oldest_waiting_at: now() - 60, stopped: 1 }) } });
+    expect(head.text()).toContain('1 run waiting · 1 stopped at its cap');
     for (const count of [{ status: 'loading' }, { status: 'missing' }, { status: 'failed', error: '9' }] as LessonsCount[]) {
         await view.setProps({ lessons: { ...folded, count } });
         expect(head.text()).not.toMatch(/\d/);

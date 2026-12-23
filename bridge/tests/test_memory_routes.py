@@ -112,7 +112,7 @@ def build_rack(tmp_path: Path, monkeypatch, *, on: bool = True, db: RackDb | Non
     # A session's run is what the LEAD service's roles say (lead/service.py `role_of`); the test hands them over.
     monkeypatch.setattr(handler.lead, "role_of", lambda session: ROLES.get(session))
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=httpd.serve_forever, args=(0.02,), daemon=True).start()  # a short poll: `shutdown` waits one
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return Rack(httpd.server_address[1], MemoryStore(db), switches, handler), httpd
 
 
@@ -426,7 +426,7 @@ def bare(tmp_path):
         features=switches,
     )
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=httpd.serve_forever, args=(0.02,), daemon=True).start()  # a short poll: `shutdown` waits one
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield Rack(httpd.server_address[1], None, switches, handler)  # type: ignore[arg-type]
     httpd.shutdown()
     httpd.server_close()

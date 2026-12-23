@@ -28,6 +28,14 @@ failed one is tried again only by another press.
 A LATE ANSWER matches nothing: whoever stops an attempt ends it in the store too, and what the client still says finds an
 attempt that is over.
 
+THE OPERATOR IS TOLD OF A CAP ONCE. After REFLECT ALL they have walked away, and a reflection that stopped at its cap is theirs
+to press again or to call too low. `tell` (the notice of `notify.py` `send_event`) is called when the thread has no more work,
+so all that was pressed together is one notice with a count, and a run pressed again meanwhile counts by how it ended last. The
+thread gives up its place first: a notice that is slow, off or broken holds no run back and changes no end. One that did not
+arrive is not sent again, and no restart sends one: `counts` says `stopped` until the run is pressed again. A rack page on
+screen does not hold it back, as it holds back an agent's: a page that is open is not a page that is read. `cap_notice` is all
+it says: two numbers in fixed words, and no run's id (`notify.py` § WHAT MAY GO IN A MESSAGE).
+
 A REFLECTOR IS KNOWN BY ITS LAUNCH, as a reviewer is: owned by `review_service.py` — see the note there.
 
 Nothing here logs, and no refusal quotes what it refused.
@@ -46,7 +54,7 @@ from typing import Any, cast
 
 from tldrack.findings import compact_json
 from tldrack.lessons.evidence import NoPacket, collect_run, known_that_fit
-from tldrack.lessons.reflector import ReflectorSetup, reflect
+from tldrack.lessons.reflector import REFLECTOR_LIMITS, ReflectorSetup, reflect
 from tldrack.lessons.store import Answered, LessonRefused, LessonStore, Unanswered
 from tldrack.lessons.wire import (
     LESSON_NO_PACKET_REASONS,
@@ -64,6 +72,7 @@ from tldrack.lessons.wire import (
     RunsRead,
     check_action,
     read_request,
+    run_stopped,
 )
 from tldrack.review_wire import digest_of
 
@@ -77,6 +86,15 @@ OFF = (
     "LEAD lessons are off: switch on LEAD lessons on the rack's Settings page,"
     f' or POST /features {{"set": {{"{LESSONS_FEATURE}": true}}}}'
 )
+
+
+def cap_notice(stopped: int) -> tuple[str, str]:
+    """The title and the body for `stopped` runs, one or more."""
+    title = "1 reflection stopped at its cap" if stopped == 1 else f"{stopped} reflections stopped at their cap"
+    return (
+        title,
+        f"One may use at most {REFLECTOR_LIMITS.list_usd:.2f} USD at list price. Press REFLECT under LESSONS to try again.",
+    )
 
 
 @dataclass(frozen=True)
@@ -95,10 +113,18 @@ class _Over(Exception):
 
 
 class LessonService:
-    def __init__(self, store: LessonStore, setup: Callable[[], ReflectorSetup], *, on: Callable[[], bool]) -> None:
+    def __init__(
+        self,
+        store: LessonStore,
+        setup: Callable[[], ReflectorSetup],
+        *,
+        on: Callable[[], bool],
+        tell: Callable[[str, str], object],
+    ) -> None:
         """`setup` is asked before each launch, so a login or a client that changed is found. `on` is the switch of lessons,
-        whatever a setup says of it."""
+        whatever a setup says of it. `tell` sends the operator a title and a body, if they want notices."""
         self.store = store
+        self._tell = tell
         self._on = on
         self._setup: Callable[[], ReflectorSetup] = lambda: replace(setup(), on=on)
         self._lock = threading.Lock()
@@ -233,12 +259,14 @@ class LessonService:
         return self.store.settle(job.run, job.attempt, Unanswered(reason)).reflection
 
     def _work(self) -> None:
-        """Every attempt there is, one after another. It leaves under the lock, so no press is handed to a thread that left."""
+        """Every attempt there is, one after another. It leaves under the lock, so no press is handed to a thread that left, and
+        only then says which stopped at their cap."""
+        stopped: set[str] = set()
         while True:
             with self._lock:
                 if not self._jobs:
                     self._thread = None
-                    return
+                    break
                 job = self._jobs[0]
             try:
                 end = self._attempt(job)
@@ -246,10 +274,14 @@ class LessonService:
                 end = None
             except Exception:  # noqa: BLE001 — a fault of ours still ends the attempt, and the next one gets its turn
                 end = Unanswered("bridge_error")
-            if end is not None:
-                self._settle(job, end)
+            stopped.discard(job.run)
+            if end is not None and run_stopped(self._settle(job, end)):
+                stopped.add(job.run)
             with self._lock:
                 self._jobs.popleft()
+        if stopped:
+            with suppress(Exception):  # whatever becomes of a notice, every attempt has its end
+                self._tell(*cap_notice(len(stopped)))
 
     def _attempt(self, job: _Job) -> Answered | Unanswered:
         """Read one run, and say how that ended."""
@@ -288,23 +320,22 @@ class LessonService:
             conn.execute("BEGIN")  # one view of the run
             return collect_run(conn, self.store.run_root, job.run, known)
 
-    def _settle(self, job: _Job, end: Answered | Unanswered) -> None:
-        """Write how it ended. What the store refuses becomes `bridge_error`, with what was used when that can be kept."""
+    def _settle(self, job: _Job, end: Answered | Unanswered) -> Reflection | None:
+        """Write how it ended, and say what is stored. What the store refuses becomes `bridge_error`, with what was used when
+        that can be kept. None: it cannot be written."""
         for said in (end, Unanswered("bridge_error", end.usage), Unanswered("bridge_error")):
             try:
-                self._write(job, said)
+                return self._write(job, said)
             except sqlite3.OperationalError:
-                return  # it cannot be written now: `recover` ends it at the next start
+                return None  # it cannot be written now: `recover` ends it at the next start
             except Exception:  # noqa: BLE001 — refused whole, so the attempt still runs: the next one says less
                 continue
-            return
+        return None
 
-    def _write(self, job: _Job, end: Answered | Unanswered) -> None:
+    def _write(self, job: _Job, end: Answered | Unanswered) -> Reflection:
         for pause in END_AGAIN_SECONDS:
             try:
-                self.store.settle(job.run, job.attempt, end)
+                return self.store.settle(job.run, job.attempt, end).reflection
             except sqlite3.OperationalError:
                 self._stopping.wait(pause)
-            else:
-                return
-        self.store.settle(job.run, job.attempt, end)
+        return self.store.settle(job.run, job.attempt, end).reflection

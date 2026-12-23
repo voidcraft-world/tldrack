@@ -10,6 +10,9 @@ The tools are driven the way `scripts/typecheck.py` drives mypy, with their vers
 
 - Python: `coverage run -m pytest -q` in the project, the version below, then `coverage json`. Source is
   what `typecheck.py` points mypy at (`targets`); every other top-level entry of the project is omitted.
+  A project with shards (`scripts/projects.py`) runs them side by side in this one job and combines what they
+  measured: a file's count is of the whole suite, and no job may read another job's files (docs/TESTING.md
+  § The layout).
 - Node: the project's own `test` script, run with Node's built-in coverage written as lcov. Node's
   coverage reads `.ts` by line and never counts `.vue`; only the project's own files count, so a file
   of `schemas` run by the `ui` suite is never counted twice.
@@ -109,6 +112,32 @@ def warn_test_exit(project: str, code: int) -> None:
         print(f"covered: {project}: its tests exited {code}; the counts below are of that run", file=sys.stderr)
 
 
+def run_shards(project: Path, tool: Sequence[str], flags: Sequence[str], data: Path) -> None:
+    """The project's suite under `coverage run`, its shards side by side, and what each measured combined in `data`.
+    Each shard's output is printed whole when it ends, in the shards' order, so no two are mixed."""
+    whole = Project("python", project)
+    runs = []
+    for shard in whole.shards() or [None]:
+        part = data.with_name(f"{data.name}-{shard.index if shard else 0}")
+        # A file, not a pipe: nobody reads a later shard's pipe while an earlier one is awaited.
+        log = part.with_suffix(".log")
+        with log.open("wb") as out:
+            command = [*tool, "run", *flags, "-m", *whole.pytest_args(shard)]
+            env = _env({"COVERAGE_FILE": str(part)})
+            running = subprocess.Popen(command, cwd=project, env=env, stdout=out, stderr=subprocess.STDOUT)
+        runs.append((shard, part, log, running))
+    for shard, _, log, running in runs:
+        code = running.wait()
+        print(log.read_text(errors="replace"), file=sys.stderr, flush=True)
+        warn_test_exit(whole.rel(ROOT) + (f" {shard}" if shard else ""), code)
+    parts = [str(part) for _, part, _, _ in runs if part.is_file()]
+    if len(parts) != len(runs):
+        raise RuntimeError(f"{whole.rel(ROOT)}: {len(runs) - len(parts)} of {len(runs)} runs left no coverage data")
+    env = _env({"COVERAGE_FILE": str(data)})
+    if subprocess.run([*tool, "combine", "-q", *parts], cwd=project, env=env, stdout=sys.stderr, check=False).returncode:
+        raise RuntimeError(f"{whole.rel(ROOT)}: coverage could not combine its {len(parts)} runs")
+
+
 def python_report(project: Path) -> dict:
     """Run the project's suite under coverage and return `coverage json`'s report."""
     rel = project.relative_to(ROOT).as_posix()
@@ -118,14 +147,7 @@ def python_report(project: Path) -> dict:
         data, out = Path(scratch) / "data", Path(scratch) / "report.json"
         env = {"COVERAGE_FILE": str(data)}
         tool = ["uv", "run", "--quiet", "--with", COVERAGE, "coverage"]
-        tests = subprocess.run(
-            [*tool, "run", "--source=.", f"--omit={','.join(omit)}", "-m", "pytest", "-q"],
-            cwd=project,
-            env=_env(env),
-            stdout=sys.stderr,
-            check=False,
-        )
-        warn_test_exit(rel, tests.returncode)
+        run_shards(project, tool, ["--source=.", f"--omit={','.join(omit)}"], data)
         made = subprocess.run([*tool, "json", "-q", "-o", str(out)], cwd=project, env=_env(env), stdout=sys.stderr, check=False)
         if made.returncode != 0 or not out.is_file():
             raise RuntimeError(f"{rel}: coverage wrote no report")

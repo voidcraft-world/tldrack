@@ -322,6 +322,7 @@ class Counts(TypedDict):
     drafts: int
     paused: int
     expired: int
+    stopped: int
 
 
 # What a request says. An action is one of the first three.
@@ -528,6 +529,11 @@ def can_reflect(reflection: Reflection | None) -> bool:
 def run_waits(reflection: Reflection | None) -> bool:
     """Whether a run counts as waiting, given its newest attempt."""
     return can_reflect(reflection) and (reflection is None or reflection["reason"] not in LESSON_NO_PACKET_REASONS)
+
+
+def run_stopped(reflection: Reflection | None) -> bool:
+    """Whether a run's newest attempt stopped at its cap: owned by `lessons.ts` `lesson_run_stopped`, see the note there."""
+    return reflection is not None and reflection["reason"] == "limit_reached"
 
 
 def next_state(state: str, event: str) -> str | None:

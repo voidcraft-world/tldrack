@@ -83,6 +83,19 @@ describe('the head', () => {
         assert.equal(count_text(both, NOW), '1 draft to decide · 2 paused · 1 expired · 4 runs waiting · oldest 9 days');
     });
 
+    test('says which runs stopped at their cap, until none is left', () => {
+        assert.equal(count_text(ready({ waiting: 1, oldest_waiting_at: NOW - 60, stopped: 1 }), NOW), '1 run waiting · 1 stopped at its cap');
+        const many = ready({ waiting: 4, oldest_waiting_at: NOW - 9 * DAY, drafts: 1, stopped: 3 });
+        assert.equal(count_text(many, NOW), '1 draft to decide · 4 runs waiting · oldest 9 days · 3 stopped at their cap');
+        assert.equal(count_text(ready({ waiting: 1, oldest_waiting_at: NOW - 60, stopped: 0 }), NOW), '1 run waiting');
+        for (const [note, said] of [
+            ['It waits again, and is counted as stopped at its cap', true],
+            ['Pressed again, it is not counted as stopped any more', false],
+        ] as const) {
+            assert.equal(count_text(ready(reply<LessonCounts>(note)), NOW).includes('stopped at its cap'), said, note);
+        }
+    });
+
     test('only a ready count holds a digit', () => {
         for (const count of UNKNOWN_COUNTS) {
             assert.doesNotMatch(count_text(count, NOW), /\d/);

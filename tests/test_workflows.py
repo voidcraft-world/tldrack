@@ -484,6 +484,29 @@ def test_the_timeout_rule_reads_every_job_that_runs_today():
     assert not {(GATE, kind) for kind in KINDS} & read, "a kind's stanza in the gate runs nothing itself"
 
 
+def test_every_test_job_of_the_gate_holds_its_budget_under_its_own_limit_under_the_jobs():
+    """docs/TESTING.md § Budgets owns the numbers' why: the budget names a slow suite, the step's limit a hung one,
+    and both come before the job's, which cancels and keeps no log."""
+    text = (WORKFLOWS / GATE).read_text()
+    tests = {step.job: step for step in steps(text) if "name" in step.tree and step.tree["name"].value == "Test"}
+    assert sorted(tests) == ["node", "python"]
+    for job, step in tests.items():
+        budget = re.search(r"--budget (\d+)\b", " ".join(run_lines(step)))
+        assert budget, f"{GATE}: `{job}`'s tests run with no --budget: nothing says they are growing"
+        limit = int(step.tree["timeout-minutes"].value)
+        ceiling = int(workflow(GATE)["jobs"].children[job].children["timeout-minutes"].value)
+        assert int(budget.group(1)) < limit * 60 < ceiling * 60
+
+
+def test_the_python_job_runs_every_shard():
+    python = workflow(GATE)["jobs"].children["python"].children
+    include = python["strategy"].children["matrix"].children["include"].value
+    assert unwrapped(include) == "fromJSON(needs.projects.outputs.python_runs)"
+    (test,) = [step for step in steps((WORKFLOWS / GATE).read_text()) if step.job == "python" and "env" in step.tree]
+    assert unwrapped(test.tree["env"].children["SHARD"].value) == "matrix.shard"
+    assert '--shard "$SHARD"' in " ".join(run_lines(test)), "a job that drops its shard runs the whole suite"
+
+
 def test_no_job_gains_a_permission_but_codeql():
     tree = workflow(GATE)
     assert permissions(tree.get("permissions")) == {"contents": "read"}, f"{GATE}'s top level grants `contents: read`"

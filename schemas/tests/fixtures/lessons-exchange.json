@@ -20,7 +20,7 @@
       "at": 1760000100,
       "count": "",
       "status": 200,
-      "reply": {"waiting":0,"oldest_waiting_at":null,"drafts":0,"paused":0,"expired":0}
+      "reply": {"waiting":0,"oldest_waiting_at":null,"drafts":0,"paused":0,"expired":0,"stopped":0}
     },
     {
       "note": "A run ended before lessons were switched on: it is never there",
@@ -42,7 +42,7 @@
       "at": 1760001200,
       "count": "",
       "status": 200,
-      "reply": {"waiting":1,"oldest_waiting_at":1760001000,"drafts":0,"paused":0,"expired":0}
+      "reply": {"waiting":1,"oldest_waiting_at":1760001000,"drafts":0,"paused":0,"expired":0,"stopped":0}
     },
     {
       "note": "The runs that wait",
@@ -96,7 +96,7 @@
       "at": 1760001243,
       "count": "",
       "status": 200,
-      "reply": {"waiting":0,"oldest_waiting_at":null,"drafts":0,"paused":0,"expired":0}
+      "reply": {"waiting":0,"oldest_waiting_at":null,"drafts":0,"paused":0,"expired":0,"stopped":0}
     },
     {
       "note": "There is no login, so nothing was sent",
@@ -110,7 +110,7 @@
       "at": 1760001300,
       "count": "",
       "status": 200,
-      "reply": {"waiting":1,"oldest_waiting_at":1760001000,"drafts":0,"paused":0,"expired":0}
+      "reply": {"waiting":1,"oldest_waiting_at":1760001000,"drafts":0,"paused":0,"expired":0,"stopped":0}
     },
     {
       "note": "A page from before the failure presses again: it gets the run as it stands",
@@ -136,12 +136,26 @@
       "reply": {"run":"R0412-0a1b","attempt":2,"state":"failed","reason":"limit_reached","said":null,"lesson":null,"packet_digest":"sha256:7c20d86675c5303deb7b35a4c19eefe3e7e792f995f0ebc313bc759fc22f999c","started_at":1760001320,"sent_at":1760001322,"ended_at":1760001400,"usage":{"model":"claude-opus-5-6","input_tokens":90000,"output_tokens":21000,"turns":1,"duration_ms":76000,"list_usd":2.01,"plan":{"five_hour":0.2,"seven_day":0.1}}}
     },
     {
+      "note": "It waits again, and is counted as stopped at its cap",
+      "at": 1760001410,
+      "count": "",
+      "status": 200,
+      "reply": {"waiting":1,"oldest_waiting_at":1760001000,"drafts":0,"paused":0,"expired":0,"stopped":1}
+    },
+    {
       "note": "The third attempt",
       "at": 1760001500,
       "as": "operator",
       "act": {"action":"reflect","run":"R0412-0a1b","if_rev":2},
       "status": 200,
       "reply": {"ok":true,"run":{"run":"R0412-0a1b","title":"Servings on every recipe","friction":true,"repository":"recipe-box-0123abcd","ended_at":1760001000,"rev":3,"reflection":{"run":"R0412-0a1b","attempt":3,"state":"running","reason":null,"said":null,"lesson":null,"packet_digest":null,"started_at":1760001500,"sent_at":null,"ended_at":null,"usage":null}},"replayed":false}
+    },
+    {
+      "note": "Pressed again, it is not counted as stopped any more",
+      "at": 1760001510,
+      "count": "",
+      "status": 200,
+      "reply": {"waiting":0,"oldest_waiting_at":null,"drafts":0,"paused":0,"expired":0,"stopped":0}
     },
     {
       "note": "It drafts a lesson",
@@ -163,7 +177,7 @@
       "at": 1760001610,
       "count": "",
       "status": 200,
-      "reply": {"waiting":0,"oldest_waiting_at":null,"drafts":1,"paused":0,"expired":0}
+      "reply": {"waiting":0,"oldest_waiting_at":null,"drafts":1,"paused":0,"expired":0,"stopped":0}
     },
     {
       "note": "The draft, what its run tried, and each text it cites",
@@ -266,7 +280,7 @@
       "at": 1760086700,
       "count": "",
       "status": 200,
-      "reply": {"waiting":4,"oldest_waiting_at":1760086400,"drafts":0,"paused":0,"expired":0}
+      "reply": {"waiting":4,"oldest_waiting_at":1760086400,"drafts":0,"paused":0,"expired":0,"stopped":0}
     },
     {
       "note": "The newest two runs: of two that ended together, the later id",
@@ -361,7 +375,7 @@
       "at": 1760087110,
       "count": "",
       "status": 200,
-      "reply": {"waiting":0,"oldest_waiting_at":null,"drafts":0,"paused":0,"expired":0}
+      "reply": {"waiting":0,"oldest_waiting_at":null,"drafts":0,"paused":0,"expired":0,"stopped":0}
     },
     {
       "note": "It can be pressed again all the same",
@@ -483,7 +497,7 @@
       "at": 1760172960,
       "count": "",
       "status": 200,
-      "reply": {"waiting":1,"oldest_waiting_at":1760086600,"drafts":0,"paused":1,"expired":0}
+      "reply": {"waiting":1,"oldest_waiting_at":1760086600,"drafts":0,"paused":1,"expired":0,"stopped":0}
     },
     {
       "note": "The paused lessons, with the newest report",
@@ -593,7 +607,7 @@
       "at": 1765186000,
       "count": "",
       "status": 200,
-      "reply": {"waiting":1,"oldest_waiting_at":1760086600,"drafts":0,"paused":0,"expired":1}
+      "reply": {"waiting":1,"oldest_waiting_at":1760086600,"drafts":0,"paused":0,"expired":1,"stopped":0}
     },
     {
       "note": "Expired is not kept",
@@ -683,7 +697,7 @@
       "at": 1765272490,
       "count": "",
       "status": 200,
-      "reply": {"waiting":1,"oldest_waiting_at":1760086600,"drafts":0,"paused":0,"expired":0}
+      "reply": {"waiting":1,"oldest_waiting_at":1760086600,"drafts":0,"paused":0,"expired":0,"stopped":0}
     },
     {
       "note": "A lesson kept in the backtest is imported, from the run that ended before the switch: no call is made",
@@ -726,7 +740,7 @@
       "at": 1765272550,
       "count": "",
       "status": 200,
-      "reply": {"waiting":1,"oldest_waiting_at":1760086600,"drafts":0,"paused":0,"expired":0}
+      "reply": {"waiting":1,"oldest_waiting_at":1760086600,"drafts":0,"paused":0,"expired":0,"stopped":0}
     },
     {
       "note": "Switched off, an action is refused",
