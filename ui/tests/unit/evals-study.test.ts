@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { study_blocks, STUDY_MISS_LIMIT } from '@tldrack/schemas/study-results.ts';
 
-import { bar_chart, block_label, legend_columns, parse_study, study_charts, standings } from '../../src/evals/study-model.ts';
+import { type Mark, bar_chart, block_label, legend_columns, paint_order, parse_study, study_charts, standings } from '../../src/evals/study-model.ts';
 import { PLOT_BOTTOM, PLOT_TOP, study_geometry } from '../../src/evals/study-geometry.ts';
 
 const raw = JSON.parse(readFileSync(new URL('../../../bench/studies/fixture.json', import.meta.url), 'utf8'));
@@ -46,6 +46,22 @@ test('misses come first, one mark per scored system even on ties, standing comes
     const missing = study_charts(block);
     assert.equal(missing.plots[0].marks.length, rows.length - 1);
     assert.equal(missing.rows[0].cells[1][0], '—');
+});
+
+test('inside and proven points stay above tied misses without changing the readout order', () => {
+    const block = fixture().panels[0].blocks[0];
+    assert.ok(block.block === 'ensembles');
+    const first = block.systems[0];
+    for (const standing of ['inside', 'proven'] as const) {
+        const marks: Mark[] = study_charts({
+            ...block,
+            systems: [{ ...first, standing }, { ...first, name: 'other', standing: 'over' }],
+        }).plots[0].marks;
+        const painted = paint_order(marks);
+        assert.deepEqual(painted.map(({ m }) => m.color), [standings.over.color, standings[standing].color]);
+        assert.deepEqual(painted.map(({ i }) => i), [1, 0]);
+        assert.equal(marks[0].name, first.name);
+    }
 });
 
 test('the limit stays in view even if every system misses zero turns', () => {

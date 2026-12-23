@@ -6,13 +6,14 @@ import ChartTip from './ChartTip.vue';
 import { arrow_step, line_path } from './chart-geometry.ts';
 import { fmt_count } from './evals-model.ts';
 import { study_geometry, PLOT_BOTTOM as bottom, PLOT_TOP as top } from './study-geometry.ts';
-import type { Plot } from './study-model.ts';
+import { paint_order, type Plot } from './study-model.ts';
 import { use_width } from './use-width.ts';
 
 const props = defineProps<{ plot: Plot; focus: string }>();
 const box = ref<HTMLElement | null>(null);
 const width = use_width(box, 760);
 const g = computed(() => study_geometry(props.plot, width.value));
+const painted = computed(() => paint_order(props.plot.marks));
 const at = ref<number | null>(null);
 const tip = computed(() => (at.value === null ? null : props.plot.marks[at.value]));
 const selected = computed(() => tip.value?.name ?? props.focus);
@@ -64,7 +65,7 @@ function on_key(event: KeyboardEvent) {
                 :stroke="line[1].color"
                 :d="line_path(line.map((m) => [g.px(m), g.y(m.y)]))"
             />
-            <g v-for="(m, i) in plot.marks" :key="i" :transform="`translate(${g.px(m)} 0)`" @pointerenter="at = i">
+            <g v-for="{ m, i } in painted" :key="i" :transform="`translate(${g.px(m)} 0)`" @pointerenter="at = i">
                 <g v-if="m.interval && m.interval.lo !== null && m.interval.hi !== null" :stroke="m.color" stroke-width="2">
                     <line :y1="g.y(m.interval.lo)" :y2="g.y(m.interval.hi)" />
                     <path v-for="(y, end) in [m.interval.lo, m.interval.hi]" :key="end" :d="`M-6,${g.y(y)}h12`" />
@@ -77,8 +78,8 @@ function on_key(event: KeyboardEvent) {
                 pointer-events="none"
                 :transform="`translate(${g.px(m)} ${g.y(m.y)})`"
             >
-                <circle r="8" stroke="var(--ev-ink)" stroke-width="2" fill="var(--ev-surface)" />
-                <circle r="5" :fill="m.color" />
+                <circle r="8" stroke="var(--ev-ink)" stroke-width="2" :fill="plot.limit === 'x' ? 'none' : 'var(--ev-surface)'" />
+                <circle v-if="plot.limit !== 'x'" r="5" :fill="m.color" />
             </g>
         </svg>
         <ChartTip v-if="tip" :head="tip.name" :x="g.px(tip)" :y="Math.min(170, g.y(tip.y))" :box_width="width">

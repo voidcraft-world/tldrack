@@ -94,6 +94,7 @@ export interface Mark {
     tip: string[];
     interval?: StudyAuc;
     slot?: number;
+    inside?: boolean;
 }
 
 export interface Plot {
@@ -112,12 +113,18 @@ function score_tip(s: StudyScored) {
     return [`Missed ${share(s.misses)[0]}`, `Checked ${share(s.checked)[0]}`, standings[s.standing].label];
 }
 
+// SVG paints the last mark on top. Keep the original index for keyboard and pointer readouts.
+export function paint_order(marks: Mark[]) {
+    return marks.map((m, i) => ({ m, i })).sort((a, b) => Number(a.m.inside ?? false) - Number(b.m.inside ?? false));
+}
+
 function scatter(systems: (StudyScored & { name: string })[]) {
     const marks: Mark[] = [];
     const rows = systems.map((s) => {
         const color = standings[s.standing].color;
         if (s.misses.value !== null && s.checked.value !== null) {
-            marks.push({ name: s.name, color, x: s.misses.value, y: s.checked.value, tip: score_tip(s) });
+            const inside = s.standing === 'inside' || s.standing === 'proven';
+            marks.push({ name: s.name, color, x: s.misses.value, y: s.checked.value, tip: score_tip(s), inside });
         }
         return { name: s.name, color, cells: scores(s) };
     });

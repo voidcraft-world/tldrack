@@ -65,6 +65,9 @@ const shown = computed(() => (entries.value.length > 10 && !expanded.value ? ent
             {{ expanded ? 'Show fewer' : `Show all ${entries.length} systems` }}
         </button>
         <p v-if="block.block !== 'gap'" class="ev-note">
+            <span v-if="chart.plots[0].limit === 'x'"
+                >A red point left of the limit line means the system missed more NEEDS YOU turns than served Laya.</span
+            >
             Exact 95% intervals below each rate. The ring marks the selected system. Ties overlap. A missing rate has no point.
         </p>
     </template>
