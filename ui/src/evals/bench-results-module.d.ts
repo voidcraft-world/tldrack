@@ -5,3 +5,8 @@ declare module 'virtual:bench-results' {
     /** Its JSON, unread: the page parses it through its schema (`evals-model.ts` `parse_results`). */
     export const raw: unknown;
 }
+
+declare module 'virtual:bench-study' {
+    export const file: string | null;
+    export const raw: unknown;
+}

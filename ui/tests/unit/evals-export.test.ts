@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
 import {
-    EXPORT_PAGE, FIGURES_MANIFEST, REPO, SOURCE_META, evals_source_files, evals_source_hash, figure_files, figures_for,
+    EXPORT_PAGE, FIGURES, FIGURES_MANIFEST, REPO, SOURCE_META, evals_source_files, evals_source_hash, figure_files, figures_for,
     sha256_file,
 } from '../../scripts/evals-export-source.mjs';
 import { pick_results_file } from '../../src/evals/evals-model.ts';
@@ -15,12 +15,16 @@ import { pick_results_file } from '../../src/evals/evals-model.ts';
  */
 const page = existsSync(EXPORT_PAGE) ? readFileSync(EXPORT_PAGE, 'utf8') : null;
 
-/** The figures the page yields: those of the results file it shows (`pick_results_file`). */
-function expected_figures(): string[] {
-    const dir = new URL('bench/results/', REPO);
+function newest(folder: string) {
+    const dir = new URL(folder, REPO);
     const picked = pick_results_file(readdirSync(dir).filter((name) => name.endsWith('.json')));
-    assert.ok(picked !== null, 'bench/results/ holds no results file');
-    return figure_files(figures_for(JSON.parse(readFileSync(new URL(picked, dir), 'utf8'))));
+    return picked ? JSON.parse(readFileSync(new URL(picked, dir), 'utf8')) : null;
+}
+
+function expected_figures(): string[] {
+    const results = newest('bench/results/');
+    assert.ok(results, 'bench/results/ holds no results file');
+    return figure_files(figures_for(results, newest('bench/studies/')));
 }
 
 test('the static export is current with the page and the results it was built from', () => {
@@ -32,7 +36,8 @@ test('the static export is current with the page and the results it was built fr
 
 test('the stamp covers the page, the schema and every results file', () => {
     const files = evals_source_files();
-    for (const file of ['ui/evals.html', 'ui/src/evals/EvalsPage.vue', 'ui/src/evals/evals.css', 'schemas/src/bench-results.ts', 'bench/results/fixture.json']) {
+    for (const file of ['ui/evals.html', 'ui/src/evals/EvalsPage.vue', 'ui/src/evals/evals.css', 'schemas/src/bench-results.ts', 'bench/results/fixture.json',
+        'ui/src/evals/StudySection.vue', 'schemas/src/study-results.ts', 'bench/studies/fixture.json']) {
         assert.ok(files.includes(file), file);
     }
     assert.deepEqual(files, [...files].sort(), 'a fixed order, so the hash is the same on every machine');
@@ -69,4 +74,16 @@ test('a figure of a withheld block is not published', () => {
 test('a block left null yields no figure; the others always do', () => {
     assert.deepEqual(figures_for({ rack: null }), ['labels-buy', 'roc']);
     assert.deepEqual(figures_for({ rack: { days: 7 } }), ['read-less', 'labels-buy', 'roc']);
+});
+
+test('study exports follow their blocks in both themes and keep fixture PNGs out of publication', () => {
+    const fixture = JSON.parse(readFileSync(new URL('bench/studies/fixture.json', REPO), 'utf8'));
+    const results = { rack: {} };
+    assert.deepEqual(figures_for(results, fixture), ['read-less', 'labels-buy', 'roc']);
+    const all = figures_for(results, { blocks: fixture.blocks });
+    assert.deepEqual(all, FIGURES);
+    assert.deepEqual(all.slice(3), ['missed-work', 'gap', 'learning-curve', 'questions', 'resources']);
+    const only = figures_for(results, { blocks: [{ block: 'gap' }] });
+    assert.deepEqual(only, ['read-less', 'labels-buy', 'roc', 'gap']);
+    assert.deepEqual(figure_files(only).slice(-2), ['gap.light.png', 'gap.dark.png']);
 });

@@ -1,14 +1,24 @@
 # docs/evals
 
-The public copy of the EVALS page. Everything here is generated: do not edit it.
+The public copy of the EVALS page. The HTML, PNGs and manifest are generated together.
 
 | File | What it is |
 |---|---|
 | `index.html` | The page as one self-contained file. Open it from the file system, or serve it from GitHub Pages |
-| `figures/<figure>.<theme>.png` | The README's figures (`labels-buy`, `roc`, and `read-less` only when the results file carries the opt-in `rack` block), light and dark, 832 CSS pixels wide at 2× |
+| `figures/<figure>.<theme>.png` | README figures in light and dark, 832 CSS pixels wide at 2× |
 
-To rebuild, in `ui/`: `npm run export:evals`. The page and the script are `ui/src/evals/` and
-`ui/scripts/export-evals.mjs`; the numbers are the newest file in `bench/results/`.
+Run `npm run export:evals` in `ui/` to rebuild. The page picks the newest dated file in
+`bench/results/` and in `bench/studies/` independently. The benchmark supplies `labels-buy`
+and `roc`, plus `read-less` when the opt-in `rack` block is present.
+
+The study supplies `missed-work`, `gap`, `learning-curve`, `questions` and `resources` only
+where the corresponding blocks exist. Each figure opens on operator-graded turns when
+available. Use **Comparison** on the page to switch sets or protocols. For missed work,
+ranked systems come first, then individual models and routes.
+
+Without a dated study, the page labels the examples from `fixture.json` as invented.
+The exporter writes their PNGs to the ignored `output/evals-fixture/` folder at the
+repository root. Keep those previews out of publications.
 
 In a README, a figure follows the reader's theme:
 

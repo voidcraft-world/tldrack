@@ -69,7 +69,7 @@ const focus_label = computed(() => view.value?.file.voters.find((voter) => voter
         <h1 class="ev-title">Does a finished turn need you?</h1>
         <p class="ev-lede">
             Laya is the small local model that reads the end of every agent turn and decides whether to show the operator a ⚠️. This page is
-            how well it decides, measured under one protocol.
+            how well it decides. Each comparison names its protocol.
         </p>
 
         <section v-if="file === null" class="ev-refused">
@@ -224,5 +224,6 @@ const focus_label = computed(() => view.value?.file.voters.find((voter) => voter
                 </EvalsPanel>
             </div>
         </template>
+        <div id="ev-study" :data-offset="view ? 8 - view.shift : 0"></div>
     </main>
 </template>

@@ -11,12 +11,14 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { STUDY_FIGURES, figure_blocks } from '../src/evals/study-figures.ts';
+
 export const REPO = new URL('../../', import.meta.url);
 export const EXPORT_PAGE = new URL('docs/evals/index.html', REPO);
 /** The stamp's name in the export's `<head>`. */
 export const SOURCE_META = 'tldrack-evals-source';
 /** The README's figures, each in both themes: `docs/evals/figures/<figure>.<theme>.png`. */
-export const FIGURES = ['read-less', 'labels-buy', 'roc'];
+export const FIGURES = ['read-less', 'labels-buy', 'roc', ...Object.keys(STUDY_FIGURES)];
 export const THEMES = ['light', 'dark'];
 /**
  * A figure drawn from an optional block of the results file, by the block's key. The page draws
@@ -25,9 +27,12 @@ export const THEMES = ['light', 'dark'];
  */
 const FIGURE_BLOCK = { 'read-less': 'rack' };
 
-/** The figures one results file yields. */
-export function figures_for(results) {
-    return FIGURES.filter((figure) => !(figure in FIGURE_BLOCK) || results?.[FIGURE_BLOCK[figure]] != null);
+/** Only publish study figures from a measured file. */
+export function figures_for(results, study) {
+    return FIGURES.filter((figure) => {
+        if (figure in STUDY_FIGURES) return !study?.fixture && figure_blocks(study?.blocks ?? [], figure).length > 0;
+        return !(figure in FIGURE_BLOCK) || results?.[FIGURE_BLOCK[figure]] != null;
+    });
 }
 /**
  * The figures' own stamp: the source hash they were taken at, and each PNG's sha256. A figures
@@ -58,7 +63,9 @@ export function evals_source_files() {
         'ui/scripts/export-evals.mjs',
         'ui/scripts/evals-export-source.mjs',
         'schemas/src/bench-results.ts',
+        'schemas/src/study-results.ts',
         ...files_under('ui/src/evals/'),
+        ...files_under('bench/studies/').filter((file) => file.endsWith('.json')),
         ...files_under('bench/results/').filter((file) => file.endsWith('.json')),
     ].sort();
 }

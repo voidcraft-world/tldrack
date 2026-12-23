@@ -5,12 +5,12 @@
  *    it opens from the file system and from GitHub Pages alike. A page opened from a file
  *    cannot load a module from a second file, which is why the app's own multi-file build
  *    (`vite.config.ts`) is not what ships here.
- * 2. `docs/evals/figures/<figure>.<theme>.png`, the README's three figures in both themes,
+ * 2. `docs/evals/figures/<figure>.<theme>.png`, the README's figures in both themes,
  *    taken from that file as a browser draws it, and `figures/manifest.json`, which stamps them
  *    with the source hash and each PNG's sha256. `--no-figures` skips both, so the figures then
  *    read as stale until a figures run.
  *
- * Re-run it after any change to the page or to `bench/results/`: staleness is a test failure
+ * Re-run it after any change to the page or to `bench/results/` or `bench/studies/`: staleness is a test failure
  * (`evals-export-source.mjs` owns how it is detected).
  */
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -38,7 +38,7 @@ async function build_page() {
         logLevel: 'warn',
         plugins: [vue(), bench_results()],
         resolve: { dedupe: ['zod'] },
-        build: { write: false, target: 'es2023', modulePreload: false, cssCodeSplit: false, rollupOptions: { input: `${UI}evals.html` } },
+        build: { write: false, target: 'es2023', modulePreload: false, cssCodeSplit: false, rollupOptions: { input: `${UI}evals.html`, output: { codeSplitting: false } } },
     });
     const output = (Array.isArray(result) ? result : [result]).flatMap((part) => part.output);
     const chunks = output.filter((file) => file.type === 'chunk');
@@ -77,16 +77,22 @@ async function take_figures() {
             await page.goto(`${EXPORT_PAGE.href}?theme=${theme}`);
             // A results file the page refuses draws `.ev-refused` and no panels: say why, not a timeout.
             await page.waitForSelector('.ev-panels, .ev-refused');
+            await page.locator('#ev-study').scrollIntoViewIfNeeded();
+            await page.waitForSelector('#ev-study[data-v-app]', { state: 'attached' });
             const refused = await page.locator('.ev-refused').allInnerTexts();
             if (refused.length > 0) throw new Error(`the export refuses its results (${theme}):\n${refused.join('\n')}`);
             if (errors.length > 0) throw new Error(`the export logged errors (${theme}):\n${errors.join('\n')}`);
+            await page.addStyleTag({ content: '.ev-study .ev-filter, .ev-study .ev-copy { display: none }' });
             for (const figure of FIGURES) {
                 const panel = page.locator(`[data-figure="${figure}"]`);
                 // A panel the results file has no block for is not drawn (`FIGURE_BLOCK`); the test checks which.
                 if ((await panel.count()) === 0) continue;
-                const file = fileURLToPath(new URL(`figures/${figure}.${theme}.png`, EXPORT_PAGE));
+                const preview = (await page.locator(`#ev-study [data-figure="${figure}"] .ev-fixture`).count()) > 0;
+                const folder = preview ? new URL('../../output/evals-fixture/', EXPORT_PAGE) : dir;
+                const name = `${figure}.${theme}.png`;
+                const file = fileURLToPath(new URL(name, folder));
                 await panel.screenshot({ path: file });
-                taken.add(`${figure}.${theme}.png`);
+                if (!preview) taken.add(name);
                 console.log(`  ${file}`);
             }
             await page.close();

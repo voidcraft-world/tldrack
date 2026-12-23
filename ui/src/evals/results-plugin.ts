@@ -1,8 +1,8 @@
 /**
- * `virtual:bench-results`: the one results file a page shows, picked when the page is BUILT, with
- * its name. Which file: owned by results-pick.ts — see the note there.
+ * The latest benchmark (`virtual:bench-results`) and study (`virtual:bench-study`) are picked
+ * independently at build time. Only EVALS imports the study. Which file: owned by results-pick.ts — see the note there.
  *
- * Why at build time: the EVALS and TRAINING pages each draw one file, and a glob of the folder
+ * Why at build time: each series shows only one run, and a glob of the folder
  * bundled them all, every run kept since the first. Each bench run grew both pages by its whole file
  * (the 2026-12-06 run: 17.6 KB gzip each) for nothing either page draws. Picked here, a page carries
  * the file it shows and no other. The static export (`scripts/export-evals.mjs`) builds through the
@@ -18,7 +18,7 @@ import type { Plugin } from 'vite';
 import { base_name, pick_results_file } from './results-pick.ts';
 
 export const RESULTS_MODULE = 'virtual:bench-results';
-const RESOLVED = `\0${RESULTS_MODULE}`;
+export const STUDY_MODULE = 'virtual:bench-study';
 /** `bench/results/`, beside this package. */
 export const RESULTS_DIR = fileURLToPath(new URL('../../../bench/results/', import.meta.url));
 
@@ -35,17 +35,24 @@ export function results_module_code(dir: string): string {
     return `export const file = ${JSON.stringify(base_name(picked))};\nexport { default as raw } from ${JSON.stringify(join(dir, picked))};\n`;
 }
 
-export function bench_results(dir: string = RESULTS_DIR): Plugin {
+export const STUDIES_DIR = fileURLToPath(new URL('../../../bench/studies/', import.meta.url));
+
+export function bench_results(dir: string = RESULTS_DIR, studies: string = STUDIES_DIR): Plugin {
+    const sources = new Map([
+        [RESULTS_MODULE, dir],
+        [STUDY_MODULE, studies],
+    ]);
     return {
         name: 'tldrack-bench-results',
         resolveId(id) {
-            return id === RESULTS_MODULE ? RESOLVED : null;
+            return sources.has(id) ? `\0${id}` : null;
         },
         load(id) {
-            if (id !== RESOLVED) return null;
+            const folder = id.startsWith('\0') && sources.get(id.slice(1));
+            if (!folder) return null;
             // The dev server re-picks when a run lands in the folder.
-            this.addWatchFile(dir);
-            return results_module_code(dir);
+            this.addWatchFile(folder);
+            return results_module_code(folder);
         },
     };
 }

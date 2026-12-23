@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { RESULTS_DIR, RESULTS_MODULE, bench_results, results_module_code } from '../../src/evals/results-plugin.ts';
+import { RESULTS_DIR, RESULTS_MODULE, STUDIES_DIR, STUDY_MODULE, bench_results, results_module_code } from '../../src/evals/results-plugin.ts';
 
 /** A folder of results files, each `{}`: the plugin reads names only. */
 function folder(...names: string[]): string {
@@ -44,4 +44,18 @@ test('the plugin answers its own module only, and reads the repository folder by
     assert.equal(load.call(context, 'other'), null);
     assert.equal(watched.length, 1);
     assert.ok(RESULTS_DIR.replaceAll('\\', '/').endsWith('/bench/results/'));
+});
+
+test('the study module picks and watches its own folder independently of the benchmark', () => {
+    const studies = folder('fixture.json', '2026-11-26.json', '2026-12-03.json');
+    const plugin = bench_results(folder('2026-12-05.json'), studies);
+    const resolve = plugin.resolveId as (id: string) => string;
+    const load = plugin.load as (this: { addWatchFile(path: string): void }, id: string) => string;
+    const watched: string[] = [];
+    const code = load.call({ addWatchFile: (path) => void watched.push(path) }, resolve(STUDY_MODULE));
+    assert.equal(code, results_module_code(studies));
+    assert.match(code, /2026-12-03/);
+    assert.doesNotMatch(code, /fixture|2026-11-26|2026-12-05/);
+    assert.deepEqual(watched, [studies]);
+    assert.ok(STUDIES_DIR.replaceAll('\\', '/').endsWith('/bench/studies/'));
 });

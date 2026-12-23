@@ -1,7 +1,13 @@
 <script setup lang="ts">
-import type { ScoredVoter, LegendColumn } from './evals-model.ts';
+import type { LegendColumn } from './evals-model.ts';
 
-defineProps<{ entries: ScoredVoter[]; columns: LegendColumn[]; rest?: boolean }>();
+interface Entry {
+    voter: { name: string; label: string; served?: boolean };
+    color: string;
+    focus: boolean;
+}
+
+defineProps<{ entries: Entry[]; columns: LegendColumn[]; rest?: boolean }>();
 defineEmits<{ focus: [name: string] }>();
 </script>
 <template>
