@@ -31,8 +31,9 @@ THE TEXTS ARE INVENTED: the public suites' states, each picked for the length of
 decisions came and HOW LONG their states were (`arrivals_of`), and nothing else of it is kept or sent. A gap longer than
 `GAP_CAP_S` is cut to it, which keeps every queue and skips the idle time, so a GPU that cooled down for a minute is not seen.
 
-A BUSY MAC. Beside every latency stand the load per core and the free memory it was taken at. One past `QUIET_LOAD` is marked in
-the table and left out of `perf.json`. `--busy` measures those again and keeps whichever was the quieter.
+A BUSY MAC. Beside every latency and start stand the load per core and the free memory it was taken at. One past `QUIET_LOAD`,
+or with no load on record, is marked in the table and left out of `perf.json`. `--busy` measures those again and keeps, of a
+voter's or a system's two results, the one whose busiest moment was the quieter.
 
 TURNS. The gpu slot is taken for one voter, or one system of several, and given back for long enough that a job in line gets
 it. A unit starts only when there is memory for all of its models at once (`room_for`), and otherwise says how much is missing.
@@ -50,6 +51,7 @@ import argparse
 import contextlib
 import functools
 import json
+import math
 import os
 import random
 import statistics
@@ -249,6 +251,19 @@ class Machine:
         self.idle_w = None if after is None else (after - before) / seconds
 
 
+def around(machine: Machine) -> dict[str, float | None]:
+    """What else the machine had to do just now."""
+    free = machine.free_gb()
+    return {"load_per_core": machine.load(), "free_gb": None if free is None else round(free, 1)}
+
+
+def busier(before: Mapping[str, float | None], after: Mapping[str, float | None]) -> dict[str, float | None]:
+    """The busier end of a measurement: its higher load, its lower free memory."""
+    loads, frees = ([one[key] for one in (before, after)] for key in ("load_per_core", "free_gb"))
+    known = [load for load in loads if load is not None], [free for free in frees if free is not None]
+    return {"load_per_core": max(known[0], default=None), "free_gb": min(known[1], default=None)}
+
+
 @contextlib.contextmanager
 def metered(machine: Machine, pids: Sequence[int]) -> Iterator[dict[str, Any]]:
     """What the block used, in the dict it hands out, filled in at its end. `joules` is the CPU of `pids` and what the GPU
@@ -260,22 +275,18 @@ def metered(machine: Machine, pids: Sequence[int]) -> Iterator[dict[str, Any]]:
         if (share := machine.gpu_busy()) is not None:
             busy.append(share)
 
-    load, free = [machine.load()], [machine.free_gb()]
+    around_it = around(machine)
     before, gpu, began = machine.usage(pids), machine.gpu_joules(), time.perf_counter()
     with Every(SAMPLE_S, look):
         yield found
     after, gpu_after, wall = machine.usage(pids), machine.gpu_joules(), time.perf_counter() - began
-    loads = [one for one in (*load, machine.load()) if one is not None]
-    frees = [one for one in (*free, machine.free_gb()) if one is not None]
     cpu_j = gpu_j = None
     if before and after and before.cpu_j is not None and after.cpu_j is not None:
         cpu_j = after.cpu_j - before.cpu_j
     if gpu is not None and gpu_after is not None and machine.idle_w is not None:
         gpu_j = max(0.0, gpu_after - gpu - machine.idle_w * wall)
     found |= {
-        # The busier end of the two.
-        "load_per_core": max(loads, default=None),
-        "free_gb": round(min(frees), 1) if frees else None,
+        **busier(around_it, around(machine)),
         "cpu_cores": round((after.cpu_s - before.cpu_s) / wall, 3) if before and after and wall else None,
         "gpu_busy": round(statistics.fmean(busy), 3) if busy else None,
         "joules": None if cpu_j is None or gpu_j is None else round(cpu_j + gpu_j, 3),
@@ -486,11 +497,12 @@ class Unit(NamedTuple):
 
 
 def opened(
-    entry: Mapping[str, Any], base: Path, device: str, text: Text, asked: Mapping[str, Any]
+    entry: Mapping[str, Any], base: Path, device: str, text: Text, asked: Mapping[str, Any], machine: Machine
 ) -> tuple[Member, dict[str, Any]]:
     """The voter, and how long it took: `load_ms` to where it could answer, `cold_start_ms` to its first answer."""
     if entry["kind"] == "kev":  # its environment is built once, and never inside a start
         kev_server.ensure_checkout(base)
+    before = around(machine)
     began = time.perf_counter()
     voter = voters.voter_of(entry, device=device, base=base)
     try:
@@ -502,7 +514,12 @@ def opened(
     except BaseException:
         voter.close()
         raise
-    return member, {"identity": identity, "load_ms": round(load, 1), "cold_start_ms": round(cold, 1)}
+    return member, {
+        "identity": identity,
+        "load_ms": round(load, 1),
+        "cold_start_ms": round(cold, 1),
+        **busier(before, around(machine)),
+    }
 
 
 def memory_of(machine: Machine, pids: Sequence[int]) -> dict[str, Any]:
@@ -532,7 +549,7 @@ def measure(unit: Unit, base: Path, device: str, *, machine: Machine, pressure: 
     first = next(iter(unit.sets.values())) if unit.sets else ["q"]
     try:
         for entry in unit.voters:
-            member, started = opened(entry, base, device, pool[0], {name: known[name] for name in first})
+            member, started = opened(entry, base, device, pool[0], {name: known[name] for name in first}, machine)
             members[entry["name"]], found["voters"][entry["name"]] = member, started
             say(f"{entry['name']}: first answer after {started['cold_start_ms']:,.0f} ms")
         pids = [pid for member in members.values() for pid in member.voter.pids()]
@@ -718,25 +735,41 @@ def summary_of(config: Mapping[str, Any], units: Mapping[str, Mapping[str, Any]]
             continue
         found = unit["systems"][system.key]
         timed = unit["sets"][system.asks[0][1]]["new"] if single else found["in_turn"]
-        starts = [start for voter, _ in system.asks if (start := cold_start(voter, units)) is not None]
+        starts = [cold_start(voter, units) for voter, _ in system.asks]
         out[system.name] = {
             "win_rule": system.win_rule,
             "unloaded": timed,
             "at_once": found.get("at_once"),
             "loaded": found.get("loaded"),
             "memory": unit.get("memory", {}),
-            "cold_start_ms": round(sum(starts), 1) if len(starts) == len(system.asks) else None,
+            "cold_start": {
+                "ms": round(sum(start["ms"] for start in starts), 1),
+                "load_per_core": None if any(is_busy(start) for start in starts) else max(s["load_per_core"] for s in starts),
+            }
+            if all(starts)
+            else None,
             "per_second": round(1000 / timed["mean_ms"], 2) if timed["mean_ms"] else None,
             "cost": cost_of(timed),
         }
     return out
 
 
-def cold_start(voter: str, units: Mapping[str, Mapping[str, Any]]) -> float | None:
-    """The median of the voter's starts in a process of its own."""
-    alone = [unit for name, unit in units.items() if name == voter or name.startswith(f"{voter} · start ")]
-    found = [unit["voters"][voter]["cold_start_ms"] for unit in alone if "voters" in unit]
-    return round(statistics.median(found), 1) if found else None
+def is_busy(timed: Mapping[str, Any]) -> bool:
+    """Whether a figure was taken on a busy Mac. With no load on record nobody can say it was quiet."""
+    load = timed.get("load_per_core")
+    return load is None or load > QUIET_LOAD
+
+
+def cold_start(voter: str, units: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """The median of the voter's starts in a process of its own, of the quiet ones when there are any: `{ms, load_per_core}`,
+    `{}` without a start."""
+    alone = [unit for name, unit in units.items() if voter_of_unit(name) == voter and "voters" in unit]
+    starts = [unit["voters"][voter] for unit in alone]
+    quiet = [start for start in starts if not is_busy(start)]
+    if not starts:
+        return {}
+    ms = round(statistics.median(start["cold_start_ms"] for start in quiet or starts), 1)
+    return {"ms": ms, "load_per_core": max((start["load_per_core"] for start in quiet), default=None)}
 
 
 def public_part(config: Mapping[str, Any], units: Mapping[str, Mapping[str, Any]], hardware: str) -> dict[str, Any]:
@@ -747,9 +780,10 @@ def public_part(config: Mapping[str, Any], units: Mapping[str, Mapping[str, Any]
         if "sets" not in unit:
             continue
         keys = ("mean_ms", "p50_ms", "p90_ms", "p99_ms")
+        start = cold_start(name, units)
         out[name] = {
             **{key: unit["memory"][key] for key in ("resident_mb", "peak_mb") if key in unit["memory"]},
-            "cold_start_ms": cold_start(name, units),
+            **({"cold_start_ms": start["ms"]} if start and not is_busy(start) else {}),
             "latency": {q: {key: one["new"][key] for key in keys} for q, one in unit["sets"].items() if not is_busy(one["new"])},
         }
     return {"hardware": hardware, "voters": out}
@@ -758,8 +792,11 @@ def public_part(config: Mapping[str, Any], units: Mapping[str, Mapping[str, Any]
 # ── the table ─────────────────────────────────────────────────────────────────
 
 
-def is_busy(timed: Mapping[str, Any]) -> bool:
-    return (timed.get("load_per_core") or 0) > QUIET_LOAD
+def _marked(timed: Mapping[str, Any], *keys: str, form: str = ",.0f", per: float = 1) -> str:
+    """The figures of one measurement, with a mark when they are of a busy Mac. A dash without one."""
+    if not timed:
+        return "–"
+    return ", ".join(format(timed[key] / per, form) for key in keys) + (" *" if is_busy(timed) else "")
 
 
 def _cell(value: Any, form: str = ",.0f") -> str:
@@ -791,19 +828,21 @@ def table_lines(systems: Mapping[str, Mapping[str, Any]], prices: Mapping[str, M
             )
             continue
         timed, at_once, loaded, memory, cost = (one[key] or {} for key in ("unloaded", "at_once", "loaded", "memory", "cost"))
-        pairs = [f"{_cell(p.get('p50_ms'))}, {_cell(p.get('p99_ms'))}" if p else "–" for p in (at_once, loaded)]
+        pairs = [_marked(p if p.get("n") else {}, "p50_ms", "p99_ms") for p in (at_once, loaded)]
         small, large = (cost[str(n)] for n in DECISIONS)
-        cold = one["cold_start_ms"]
-        mark = " *" if is_busy(timed) else ""
-        cells += [f"{_cell(timed['p50_ms'], ',.1f')}{mark}", f"{_cell(timed['p99_ms'], ',.1f')}{mark}"]
+        cells += [_marked(timed, key, form=",.1f") for key in ("p50_ms", "p99_ms")]
         cells += [f"{_cell(timed['load_per_core'], '.2f')}, {_cell(timed['free_gb'], ',.1f')}", *pairs]
-        cells += [_cell(memory.get("resident_mb")), _cell(memory.get("peak_mb")), _cell(cold and cold / 1000, ",.1f")]
+        cells += [
+            _cell(memory.get("resident_mb")),
+            _cell(memory.get("peak_mb")),
+            _marked(one["cold_start"] or {}, "ms", form=",.1f", per=1000),
+        ]
         cells.append(f"{small['machine_s']:,.0f}, {_cell(small['kwh'] and small['kwh'] * 1000, ',.2f')}")
         cells.append(f"{large['machine_s'] / 3600:,.1f}, {_cell(large['kwh'], ',.2f')}")
         lines.append("| " + " | ".join(cells) + " |")
         if loaded.get("stopped"):
             notes.append(f"{name}: the replay stopped after {loaded['n']} of {loaded['of']} turns: {loaded['stopped']}")
-    if any(is_busy(one.get("unloaded") or {}) for one in systems.values()):
+    if any(line.count(" *") for line in lines):
         notes.append(f"* taken on a busy Mac, past {QUIET_LOAD} of load a core: `--busy` measures it again")
     if prices:
         lines += ["", "Hosted, as billed per request (the spend ledger):"]
@@ -833,18 +872,19 @@ def read_report(path: Path) -> dict[str, Any]:
     return found
 
 
-def load_of(found: Mapping[str, Any]) -> float | None:
-    """The busiest load any latency of the unit was taken at, one request at a time. None where none was."""
-    timed = [one["new"] for one in found.get("sets", {}).values()]
-    timed += [one["in_turn"] for one in found.get("systems", {}).values() if "in_turn" in one]
-    return max((one["load_per_core"] for one in timed if one.get("load_per_core") is not None), default=None)
+def load_of(found: Mapping[str, Any]) -> float:
+    """The busiest load anything in the unit was timed at, past every number when one has none on record."""
+    timed = [*found["voters"].values(), *(one["new"] for one in found.get("sets", {}).values())]
+    timed += [part for one in found.get("systems", {}).values() for part in one.values()]
+    loads = [one.get("load_per_core") for one in timed]
+    return max((math.inf if load is None else load for load in loads), default=0.0)
 
 
 def is_better(new: Mapping[str, Any], old: Mapping[str, Any] | None) -> bool:
     """Whether `new` takes the place of `old`: a failure never does, and of two results the quieter stays."""
     if old is None or "failed" in old:
         return True
-    return "failed" not in new and (load_of(new) or 0) <= (load_of(old) or 0)
+    return "failed" not in new and load_of(new) <= load_of(old)
 
 
 def voter_of_unit(name: str) -> str:
@@ -886,7 +926,7 @@ def perf(config: Mapping[str, Any], folder: Path, base: Path, device: str, *, bu
     missing = [
         name
         for name in todo
-        if name not in done or "failed" in done[name]["found"] or (busy and (load_of(done[name]["found"]) or 0) > QUIET_LOAD)
+        if name not in done or "failed" in done[name]["found"] or (busy and load_of(done[name]["found"]) > QUIET_LOAD)
     ]
     units: dict[str, Any] = {}
     for name, unit in todo.items():

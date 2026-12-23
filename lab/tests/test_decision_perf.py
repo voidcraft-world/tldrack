@@ -349,7 +349,7 @@ def test_the_command_measures_each_unit_writes_both_files_and_goes_on_where_it_s
     report = json.loads((study.folder / perf.REPORT_FILE).read_text())
     assert [name.split(" ")[0] for name in report["units"]] == ["small", "large", "system"]
     both = report["systems"]["both"]
-    assert both["unloaded"]["n"] == both["at_once"]["n"] == 4 and both["cold_start_ms"] > 0
+    assert both["unloaded"]["n"] == both["at_once"]["n"] == 4 and both["cold_start"]["ms"] > 0
     assert both["cost"]["100000"]["machine_s"] == pytest.approx(both["unloaded"]["mean_ms"] * 100, abs=0.1)
     assert both["memory"] == {} and both["unloaded"]["joules_each"] is None, "a server that cannot be read is not measured"
 
@@ -366,9 +366,10 @@ def test_the_command_measures_each_unit_writes_both_files_and_goes_on_where_it_s
     assert study.go(requests=5) == 0, "and tried again"
 
 
-def timed_at(load: float, **more) -> dict:
+def timed_at(load: float | None, **more) -> dict:
     new = {**perf.spread([10.0]), "load_per_core": load, "free_gb": 9.0}
-    return {"voters": {"small": {"cold_start_ms": 5.0}}, "sets": {"alone": {"new": new}}, "systems": {}, "memory": {}, **more}
+    start = {"cold_start_ms": 5000.0, "load_per_core": load, "free_gb": 9.0}
+    return {"voters": {"small": start}, "sets": {"alone": {"new": new}}, "systems": {}, "memory": {}, **more}
 
 
 def test_a_busy_latency_is_marked_kept_from_the_public_file_and_taken_again(study, monkeypatch, capsys):
@@ -392,6 +393,23 @@ def test_a_busy_latency_is_marked_kept_from_the_public_file_and_taken_again(stud
     assert study.go("--busy", **plan) == 0 and now()[0] == 1.5, "nor does a failure"
     assert study.go("--busy", **plan) == 0 and now()[0] == 0.2 and set(now()[1]) == {"alone"}
     assert study.go("--busy", **plan) == 0 and not answers, "a quiet one is done"
+
+
+def test_every_figure_has_its_own_mark_and_an_unknown_load_is_not_a_quiet_one(monkeypatch):
+    monkeypatch.setattr(perf, "QUIET_LOAD", 0.5)
+    config = {"systems": [perf.System("one", [["small", "alone"]], 1.0, {})]}
+    parts = {config["systems"][0].key: {"loaded": {**perf.spread([700.0]), "of": 1, "stopped": None, "load_per_core": 0.9}}}
+    quiet, unknown = timed_at(0.2, systems=parts), timed_at(None)
+    row = perf.table_lines(perf.summary_of(config, {"small": quiet, "small · start 1": unknown}), {})[2]
+    assert "| 10.0 | 10.0 | 0.20, 9.0 | – | 700, 700 * |" in row and "| 5.0 |" in row, (
+        "a quiet start is there, so it alone counts"
+    )
+    assert perf.load_of(quiet) == 0.9 and perf.load_of(unknown) == float("inf")
+    assert perf.is_better(quiet, unknown) and not perf.is_better(unknown, quiet)
+    only = perf.table_lines(perf.summary_of(config, {"small": {**unknown, "systems": parts}}), {})[2]
+    assert "| 10.0 * | 10.0 * | –, 9.0 |" in only and "| 5.0 * |" in only
+    voters = {"voters": [{"name": "small"}]}
+    assert "cold_start_ms" not in perf.public_part(voters, {"small": unknown}, "here")["voters"]["small"]
 
 
 def test_models_that_do_not_fit_together_are_not_loaded(monkeypatch):
