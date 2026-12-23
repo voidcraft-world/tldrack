@@ -246,10 +246,10 @@ describe('a target is one piece of finished work', () => {
     }
   });
 
-  it('takes a commit or a digest for a whole turn, and the kind its scope names otherwise', () => {
+  it('takes a commit or a digest for a branch or a whole turn, and the kind its scope names otherwise', () => {
     const digest = sha256('reply');
     const taken = reviews.REVIEW_SCOPES.map((scope) => [scope, accepts(review_target_schema, { ...target, scope }), accepts(review_target_schema, { ...target, scope, revision: digest })]);
-    assert.deepEqual(taken, [['turn', true, true], ['commit', true, false], ['artifact', false, true], ['reply', false, true]]);
+    assert.deepEqual(taken, [['branch', true, true], ['turn', true, true], ['commit', true, false], ['artifact', false, true], ['reply', false, true]]);
   });
 
   it('cannot be swapped under a status', () => {
@@ -389,20 +389,27 @@ describe('requests and replies', () => {
     assert.ok(2 * json_bytes(request) < reviews.REVIEW_BODY_MAX_BYTES);
   });
 
-  it('offers a whole turn or parts of that one turn, never both', () => {
+  it('offers a whole turn or parts of that one turn, never both, and the branch that holds it', () => {
     const { review_offer_schema } = reviews;
     for (const { note, reply } of fixture.offers) assert.deepEqual(review_offer_schema.parse(reply), reply, note);
     const parsed = fixture.offers.map(({ reply }) => review_offer_schema.parse(reply));
     const narrow = parsed.find((offer) => offer.state === 'narrow')!;
     const ready = parsed.find((offer) => offer.state === 'ready')!;
     const [first, second] = narrow.choices;
+    const branch = parsed.flatMap((offer) => (offer.state === 'ready' && offer.branch ? [offer.branch] : []))[0]!;
     const bad: Array<[string, unknown]> = [
       ['a narrower scope as the whole turn', { ...ready, target: first!.target }],
       ['the whole turn as a choice', { ...narrow, choices: [{ ...first!, target: ready.target }] }],
       ['a choice twice', { ...narrow, choices: [first, first] }],
       ['a choice of another turn', { ...narrow, choices: [first, { ...second!, target: { ...second!.target, turn: 'turn-a-9' } }] }],
       ['no choice', { ...narrow, choices: [] }],
+      ['a branch as a choice', { ...narrow, choices: [{ ...first!, target: branch.target }] }],
+      ['a turn as the branch', { ...ready, branch: { ...branch, target: ready.target } }],
+      ['a branch of another turn', { ...ready, branch: { ...branch, target: { ...branch.target, turn: 'turn-a-9' } } }],
+      ['a branch of another turn beside parts', { ...narrow, branch: { ...branch, target: { ...branch.target, turn: 'turn-a-9' } } }],
+      ['a branch that does not say what it leaves out', { ...ready, branch: { ...branch, leaves_out: undefined } }],
     ];
+    assert.ok(accepts(review_offer_schema, { ...narrow, branch }), 'a turn that is only offered in parts can stand beside its branch');
     for (const [why, offer] of bad) assert.equal(accepts(review_offer_schema, offer), false, why);
     const conflict = fixture.actions.find(({ reply }) => reply.code === 'needs_scope')!.reply;
     assert.equal(accepts(reviews.review_conflict_reply_schema, { ...conflict, offer: ready }), false, 'needs a scope, and offers the whole');

@@ -233,6 +233,16 @@ def test_the_instruction_asks_for_a_contradiction_and_for_what_a_test_asserts():
         assert asked in REVIEW_INSTRUCTION
 
 
+def test_the_instruction_takes_several_requests_as_their_last_word_left_them():
+    for said in (
+        "in the order they were sent",
+        "change, narrow or take back an earlier one",
+        "A question or a thanks asks for no change",
+        "no claim is `refuted` for it",
+    ):
+        assert said in REVIEW_INSTRUCTION, said
+
+
 def test_the_instruction_says_when_an_absence_is_evidence_and_when_it_is_none():
     for said in (
         "When `complete` and `whole_work` are both true",

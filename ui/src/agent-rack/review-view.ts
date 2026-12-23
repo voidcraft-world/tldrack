@@ -11,6 +11,7 @@
 import {
     review_outcome,
     review_unsaved,
+    type ReviewBranchOffer,
     type ReviewCapability,
     type ReviewConcernKind,
     type ReviewOffer,
@@ -53,7 +54,7 @@ export const OMISSION_WORDS: Readonly<Record<ReviewOmission['reason'], string>> 
     truncated: 'only part of it was sent',
     too_large: 'too large to send',
     secret: 'text that looked secret was removed',
-    unrelated: 'another session’s edit',
+    unrelated: 'not known to be this session’s',
     unreadable: 'could not be read',
 };
 
@@ -66,6 +67,7 @@ const UNSAVED_WORDS: Readonly<Record<Extract<ReviewSave, { state: 'unsaved' }>['
 };
 
 const SCOPE_WORDS: Readonly<Record<ReviewTarget['scope'], string>> = {
+    branch: 'The whole branch',
     turn: 'The whole finished turn',
     commit: 'One commit',
     artifact: 'One delivered file',
@@ -80,6 +82,11 @@ function clock_text(seconds: number): string {
 
 export function scope_text({ scope, revision }: ReviewTarget): string {
     return `${SCOPE_WORDS[scope]} · ${short_revision(revision)}`;
+}
+
+/** What there is of a branch to review, by its name. */
+export function branch_text({ name, base, commits, files }: Omit<ReviewBranchOffer, 'target'>): string {
+    return `${name}: ${commits ? plural(commits, 'commit') : 'no commit yet'} and ${plural(files, 'changed file')} since ${base}`;
 }
 
 /** Why nothing can be started, or null when something can. */
@@ -142,6 +149,7 @@ export function freshness_text({ freshness, target }: Pick<ReviewStatus, 'freshn
     if (freshness.state === 'unknown') return 'Whether the work has changed since is not known: its source cannot be read any more.';
     const { moved, now } = freshness;
     if (moved === 'turn') return 'Out of date: the session has finished another turn since. This report is about the older one.';
+    if (target.scope === 'branch' && now === null) return 'Out of date: the session’s checkout is not on that branch any more.';
     if (moved === 'evidence') return 'Out of date: what it was read from has changed since.';
     return `Out of date: it reviewed ${short_revision(target.revision)}, and ${now === null ? 'that is gone' : `the work is now at ${short_revision(now)}`}.`;
 }

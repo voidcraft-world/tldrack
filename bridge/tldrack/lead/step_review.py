@@ -47,12 +47,11 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from tldrack.lead import plan_link
-from tldrack.lead.merge import SHA_RE
 from tldrack.lead.reviews import LeadReviews, ReviewEvent, RunEvidence, step_target
 from tldrack.lead.runs import LeadRuns, plan_step_in
+from tldrack.review_branch import fork_of, whole_branch
 from tldrack.review_evidence import (
     EvidenceRefused,
-    GitRunner,
     ReviewSources,
     _live_row,
     _Part,
@@ -61,7 +60,6 @@ from tldrack.review_evidence import (
     one_line,
     pin_delivery,
     scrub,
-    whole_branch,
 )
 from tldrack.review_wire import digest_of
 from tldrack.transcript import normalize_transcript_path
@@ -280,22 +278,6 @@ def _saved_report(delivered: Delivered, digest: str) -> _Part:
     part = _Part(hides=True)
     part.add("artifact", "The report", data.decode("utf-8", "replace"), {"from": "run"}, digest)
     return part
-
-
-def fork_of(git: GitRunner, root: str, base: str, head: str, start: str | None) -> str | None:
-    """The commit a delivered branch left its base at, so that only the worker's own work is between the two: what it merged
-    in from the base is not. `start`, the commit the branch was cut from, is what is left when the base cannot say."""
-
-    def ask(*args: str) -> list[str]:
-        return (git(root, *args) or b"").decode("ascii", "replace").split()
-
-    fork = next(iter(ask("merge-base", base, head)), None)
-    if fork == head:  # it is on the base already: ask what the base was before the merge that brought it in
-        merges = ask("rev-list", "--ancestry-path", "--merges", "--topo-order", "--reverse", f"{head}..{base}")
-        fork = next(iter(ask("merge-base", f"{merges[0]}^1", head)), None) if merges else None
-    if fork is None or fork == head:
-        fork = start
-    return fork if fork != head and SHA_RE.fullmatch(fork or "") else None
 
 
 # ── What the LEAD hears ───────────────────────────────────────────────────────────────────────────────────────

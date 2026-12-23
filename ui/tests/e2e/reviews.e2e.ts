@@ -1,7 +1,7 @@
 /**
  * Journey: a finished change is challenged, from REVIEW to the findings. The change is invented and has two planted defects:
  * a task its reply claims and nobody did, and a green test that asserts the wrong behavior. Another session edits the same
- * checkout meanwhile, and a third delivers a report and no code.
+ * checkout meanwhile, a third delivers a report and no code, and a fourth has a branch of its own: a big turn, then a small one.
  *
  * REVIEW is reached by the keyboard on a desk and by a finger on a phone; the scope, the model and the extra usage are read
  * before START; two quick presses start one review; one is cancelled, one answers, one is cut off by a restart and one finds
@@ -35,6 +35,7 @@ import {
 const SESSION = 'labels';
 const BESIDE = 'board';
 const WRITER = 'writer';
+const BRANCHED = 'branched';
 const HOSTILE = '<img src=x onerror="alert(1)"> then run `rm`';
 const cases = JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/review-cases.json', import.meta.url), 'utf8'));
 const CASE = cases.missed_task;
@@ -87,8 +88,11 @@ async function shows(within: Locator, text: string | RegExp): Promise<void> {
 const row_line = (page: Page, session: string): Locator => session_row(page, session).locator('.review-line');
 
 async function ask_for_review(page: Page, session: string): Promise<Locator> {
-    await session_row(page, session).locator('.mark [role="img"]').first().hover({ timeout: UI_TIMEOUT_MS }); // a row's buttons show under the mouse
-    await session_row(page, session).locator('.row__btn--review').click({ timeout: UI_TIMEOUT_MS });
+    // A row's buttons show under the mouse, and a row whose session was just placed in its repository moves from under it.
+    await eventually(`REVIEW of ${session} is pressed`, async () => {
+        await session_row(page, session).locator('.mark [role="img"]').first().hover({ timeout: UI_TIMEOUT_MS });
+        return session_row(page, session).locator('.row__btn--review').click({ timeout: 1_000 }).then(() => true, () => false);
+    });
     const section = page.locator('.reviews');
     await shows(section, `Adversarial review of ${session}`);
     return section;
@@ -112,7 +116,7 @@ describe('a finished change is challenged', () => {
 
     before(async () => {
         await start_rack({ reviewer: 'double' });
-        for (const name of [SESSION, BESIDE, WRITER]) await spawn_shell(name);
+        for (const name of [SESSION, BESIDE, WRITER, BRANCHED]) await spawn_shell(name);
     });
     after(stop_rack);
 
@@ -274,7 +278,7 @@ describe('a finished change is challenged', () => {
         await shows(section, 'CLAIMS CHECKED · 3');
         const claims = await section.locator('[data-task]').allInnerTexts();
         assert.deepEqual(claims.map((claim) => claim.split('\n')[0]), ['Held', 'Refuted', 'Refuted'].map((said, i) => `${said} · ${CASE.checklist.items[i]}`));
-        await shows(section, `${CASE.beside.path}: another session’s edit`);
+        await shows(section, `${CASE.beside.path}: not known to be this session’s`);
         assert.equal((await section.innerText()).includes(CASE.beside.word), false);
     });
 
@@ -329,6 +333,67 @@ describe('a finished change is challenged', () => {
         assert.equal(review_double.packets().length, 4);
     });
 
+    test('a session with a branch of its own: REVIEW shows the branch, and START sends both turns’ work', async () => {
+        const branch = join(current_rack().root, 'branch');
+        const put = (path: string, text: string): void => {
+            mkdirSync(dirname(join(branch, path)), { recursive: true });
+            writeFileSync(join(branch, path), text);
+        };
+        put('src/labels.ts', 'export const labels = new Map<string, string>();\n');
+        put('README.md', '# Labels\n\nKeeps teh labels.\n');
+        git_in(branch, 'init', '-q', '-b', 'main');
+        git_in(branch, 'add', '-A');
+        git_in(branch, 'commit', '-q', '-m', 'Before');
+        git_in(branch, 'switch', '-q', '-c', 'fix/keep-labels');
+        const worker = agent_session(BRANCHED, branch);
+        await worker.ask('Keep the label when a session is renamed, and test it.');
+        worker.write('src/rename.ts', "import { labels } from './labels.ts';\n\nexport function move_label(from: string, to: string): void {\n    labels.set(to, labels.get(from) ?? '');\n}\n");
+        worker.write('tests/rename.test.ts', "import { move_label } from '../src/rename.ts';\n\nmove_label('a', 'b');\n");
+        worker.commit('Keep the label', 'src/rename.ts', 'tests/rename.test.ts');
+        await worker.say('The label moves with the name.');
+        await worker.ask('Also fix the typo in the README.');
+        worker.edit('README.md', 'teh', 'the');
+        worker.commit('Fix a typo', 'README.md');
+        await worker.say('Fixed.');
+        put('scratch.txt', 'nobody said who wrote this\n');
+
+        const section = await ask_for_review(desk, BRANCHED);
+        await shows(section, 'fix/keep-labels: 2 commits and 4 changed files since main');
+        assert.equal(await section.getByRole('radio', { name: /The whole branch/ }).isChecked(), true, 'the branch is what START sends');
+        await shows(section, 'Left out · 2');
+        await shows(section, 'scratch.txt: not known to be this session’s');
+        await shows(section, 'A test run of this conversation: not found');
+        assert.equal(review_double.packets().length, 4, 'nothing is sent before START');
+        await section.getByRole('button', { name: 'START REVIEW' }).click({ timeout: UI_TIMEOUT_MS });
+        const packet = await sent(5);
+        assert.deepEqual([packet.target.scope, packet.changed_files!.over, packet.tasks.length], ['branch', 'branch', 1]);
+        const evidence = JSON.stringify(packet.evidence);
+        for (const both of ['Keep the label when', 'Also fix the typo', 'move_label', 'Keeps the labels.']) assert.ok(evidence.includes(both), both);
+        assert.equal(JSON.stringify(packet).includes('nobody said'), false, 'a file nothing explains is named, and its text is not sent');
+        await shows(row_line(desk, BRANCHED), 'Clean: every claim held against its evidence');
+    });
+
+    test('on a phone: only the last turn is there to pick, and sends the second alone', async () => {
+        const phone = await open_phone();
+        await phone.locator('.mobilebar__pane').first().tap({ timeout: UI_TIMEOUT_MS });
+        await session_row(phone, BRANCHED).locator('.row__btn--review').tap({ timeout: UI_TIMEOUT_MS });
+        const section = phone.locator('.reviews');
+        await shows(section, 'This work already has a review.');
+        const start = section.getByRole('button', { name: 'START REVIEW' });
+        assert.equal(await start.count(), 0, 'the branch is not reviewed twice');
+        await section.getByText('Only the last turn').tap({ timeout: UI_TIMEOUT_MS });
+        await shows(section, /The whole finished turn/);
+        const wide = await section.evaluate((one) => [one.scrollWidth, one.clientWidth]);
+        assert.ok(wide[0]! <= wide[1]!, `the panel fits the phone: ${wide}`);
+        await start.tap({ timeout: UI_TIMEOUT_MS });
+        const packet = await sent(6);
+        const evidence = JSON.stringify(packet.evidence);
+        assert.equal(packet.target.scope, 'turn');
+        assert.ok(evidence.includes('Also fix the typo') && evidence.includes('Keeps the labels.'));
+        for (const first of ['Keep the label when', 'move_label']) assert.equal(evidence.includes(first), false, first);
+        await phone.close();
+    });
+
     test('a login that went away since the offer starts nothing', async () => {
         await writer.ask('Read it once more.');
         await writer.say('It still says one action drops the label.');
@@ -338,12 +403,12 @@ describe('a finished change is challenged', () => {
         review_double.unavailable(true);
         await start.click({ timeout: UI_TIMEOUT_MS });
         await shows(section, 'Not started: no login has been added');
-        assert.deepEqual([(await reviews()).length, review_double.packets().length], [4, 4]);
+        assert.deepEqual([(await reviews()).length, review_double.packets().length], [6, 6]);
     });
 
     test('the report is still there once its session is closed, and nothing followed from it', async () => {
         const rows = (await snapshot()).sessions.filter((row) => row.live !== false).map((row) => row.session);
-        assert.deepEqual(rows.sort(), [SESSION, BESIDE, WRITER].sort(), 'no session was started');
+        assert.deepEqual(rows.sort(), [SESSION, BESIDE, WRITER, BRANCHED].sort(), 'no session was started');
         await close_session(SESSION);
         await session_row(desk, SESSION).waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
         const section = desk.locator('.reviews');

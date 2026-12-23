@@ -1,4 +1,4 @@
-"""The reviewer: each claim of a finished turn, challenged once by a model that sees the pinned evidence and nothing
+"""The reviewer: each claim of a finished piece of work, challenged once by a model that sees the pinned evidence and nothing
 else, and can only return a report.
 
 THE WIRE is `schemas/src/reviews.ts`: the shapes, the bounds and the rules between a packet, an answer and a report. This
@@ -200,6 +200,10 @@ Tests need their own look. `test` is what a test asserts; `test_result` is what 
 what the assertions check. Ask whether the test would still pass if the claim were false. If it would, the result proves \
 nothing about the claim, and when the claim is that the behavior is tested, that is a defect. A result whose test you were \
 not given proves only that something ran.
+
+What was asked can be in several messages, given in the order they were sent. A later one can change, narrow or take back an \
+earlier one: judge the work by what they ask for together, as the last word on each point left it. A question or a thanks asks \
+for no change. When messages were left out, what they asked for is not known, and no claim is `refuted` for it.
 
 A file that was not changed needs its own look. The changed files are the ones that a `change`, a `test` or an `artifact` \
 names, in `evidence` or in `omissions`: in its label, or after `===` in its text. A `test` whose text has no `@@` line was \

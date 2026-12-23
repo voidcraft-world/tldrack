@@ -251,6 +251,61 @@ def reviews(tmp_path: Path, template: Path, monkeypatch) -> Iterator[Reviews]:  
         httpd.server_close()
 
 
+# ── A branch ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def on_a_branch(reviews: Reviews) -> tuple[Agent, dict]:
+    """Two finished turns on a branch of the session's own, and the offer they get."""
+    git(reviews.repo, "switch", "-q", "-c", "fix/label")
+    agent = reviews.turn("the big change", at=time.time() - 2)
+    agent = reviews.turn("the small fix", agent=agent)
+    return agent, reviews.offer()
+
+
+def test_a_branch_is_offered_beside_its_last_turn_and_one_press_reviews_what_was_picked(reviews: Reviews) -> None:
+    _, offer = on_a_branch(reviews)
+    branch = offer["branch"]
+    assert (offer["state"], branch["target"]["scope"], branch["name"]) == ("ready", "branch", "fix/label")
+    assert (branch["commits"], branch["files"]) == (2, 1)
+    assert reviews.launches == [] and reviews.rows(*AUDITS) == [], "an offer sends nothing and stores nothing"
+    whole = reviews.ended(reviews.start(branch["target"])["id"])
+    assert (whole["state"], whole["target"]) == ("complete", branch["target"]) and len(reviews.launches) == 1
+    again = reviews.offer()
+    assert (again["branch"]["latest"], again["latest"]) == (whole["id"], None), "the turn has no review of its own yet"
+    turn = reviews.ended(reviews.start(offer["target"])["id"])
+    assert turn["target"] == offer["target"] and len(reviews.launches) == 2
+
+
+def test_a_branch_that_moved_since_its_offer_is_offered_again_and_not_sent(reviews: Reviews) -> None:
+    _, offer = on_a_branch(reviews)
+    target = offer["branch"]["target"]
+    (reviews.repo / "src/rename.ts").write_text("edited since\n", encoding="utf-8")
+    status, reply = reviews.act(action="start", target=target, model="opus")
+    assert (status, reply["code"]) == (409, "stale_target")
+    assert reply["offer"]["branch"]["target"]["revision"] != target["revision"]
+    assert reviews.launches == [] and reviews.rows(*AUDITS) == []
+
+
+def test_a_branchs_report_is_read_once_its_session_and_its_checkout_are_gone(reviews: Reviews) -> None:
+    _, offer = on_a_branch(reviews)
+    audit = reviews.ended(reviews.start(offer["branch"]["target"])["id"])["id"]
+    held = reviews.ask("GET", f"/reviews?id={audit}")[1]["report"]
+    del reviews.live[NAME]
+    shutil.rmtree(reviews.repo)
+    reviews.open()
+    status, detail = reviews.ask("GET", f"/reviews?id={audit}")
+    assert (status, detail["report"], detail["review"]["target"]["scope"]) == (200, held, "branch") and held["coverage"]
+
+
+@pytest.mark.parametrize(("on", "reason"), [(False, "off"), (True, "no_login")])
+def test_with_the_switch_off_or_no_login_a_branch_is_not_sent(real: Reviews, on: bool, reason: str) -> None:
+    _, offer = on_a_branch(real)
+    switch(real, on)
+    status, reply = real.act(action="start", target=offer["branch"]["target"], model="opus")
+    assert (status, reply["code"], reply["reason"]) == (503, "unavailable", reason)
+    assert real.launches == [] and real.rows(*AUDITS) == []
+
+
 # ── One press ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 

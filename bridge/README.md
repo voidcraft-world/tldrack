@@ -125,6 +125,12 @@ Claude login: it counts against your plan, at most 2.00 USD at list price. Nothi
    It also names your Claude Code release and whether it is proven.
 3. Press **REVIEW** on a session and then **START REVIEW**, which shows the most it can use.
 
+REVIEW covers the session's whole branch: every file as a pull request would show it, committed or not, checked against
+everything you asked for in that conversation. It names the branch, its commits and files, and what is left out, before you
+start. Pick **Only the last turn** to review that alone. A session on `main` or another base branch, with no work of its own on
+its branch, or in a checkout it shares with another live session has only its last turn to review. Only the local git is read:
+nothing is fetched. Files that keep secrets are never sent, and text that looks like a secret is removed.
+
 A review past the plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near the
 limit, and switching extra usage off there is the sure way. The rack refuses at 98% of either window, and also when it
 does not know: it needs a reading of both windows from the last hour, or of the weekly one alone when the profile says

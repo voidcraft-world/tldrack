@@ -1,10 +1,10 @@
 /**
- * Reviews: the wire of `/reviews`, where the operator has one finished turn challenged by a reviewer that can only
+ * Reviews: the wire of `/reviews`, where the operator has a session's branch, or one finished turn, challenged by a reviewer that can only
  * return a report. This file owns the shapes, the bounds and the rules between them; the bridge owns the evidence, the
  * isolated launch and the store, and holds the same bounds (its Python twins are pinned in tests/twins.test.ts, and
  * `bridge/tests/test_review_routes.py` replays the requests). One set of invented audits defines the behavior for every reader and writer: tests/fixtures/reviews.json.
  *
- * - **What is reviewed** is a `target`: one lineage, one conversation, one finished turn, one scope, one commit or
+ * - **What is reviewed** is a `target`: one lineage, one conversation, its last finished turn, one scope, one commit or
  *   digest. The bridge offers it, the page sends it back unchanged, and the bridge refuses one that no longer matches
  *   (`stale_target`). It never changes afterwards: a report about older work stays a report about that work.
  * - **Packet, answer, report.** The bridge pins a *packet* (tasks, evidence, what was left out). The reviewer returns an
@@ -139,11 +139,12 @@ const distinct = (values: readonly unknown[]) => new Set(values).size === values
 // ── The target ────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * How much of the turn is reviewed. `turn`: all the bridge can tie to it. The rest are narrower, for when it cannot
- * tell the turn's edits from another session's: one `commit` the turn made, one `artifact` it delivered, or its final
- * `reply` alone. The revision says which one; a scope never carries a path.
+ * How much of the session's work is reviewed. `branch`: what a pull request of its branch would show, against all that
+ * was asked in the conversation; the turn is then the last one it holds. `turn`: all the bridge can tie to the last turn. The
+ * rest are narrower, for when it cannot tell the turn's edits from another session's: one `commit` the turn made, one
+ * `artifact` it delivered, or its final `reply` alone. The revision says which one; a scope never carries a path or a name.
  */
-export const REVIEW_SCOPES = ['turn', 'commit', 'artifact', 'reply'] as const;
+export const REVIEW_SCOPES = ['branch', 'turn', 'commit', 'artifact', 'reply'] as const;
 export type ReviewScope = (typeof REVIEW_SCOPES)[number];
 
 const target_fields = {
@@ -152,11 +153,12 @@ const target_fields = {
   conversation: stamp_schema,
   turn: stamp_schema,
   scope: z.enum(REVIEW_SCOPES),
-  /** The commit, or the digest of the reply, artifact or uncommitted changes. A review needs neither git nor a PR. */
+  /** The commit, or the digest of the reply, artifact or uncommitted changes (with the commit they stand on, for a branch). A review needs neither git nor a PR. */
   revision: revision_schema,
 };
 /** A scope named after a thing has that thing's kind of revision. */
-const names_its_scope = ({ scope, revision }: { scope: ReviewScope; revision: string }) => scope === 'turn' || (scope === 'commit') !== REVIEW_DIGEST_RE.test(revision);
+const names_its_scope = ({ scope, revision }: { scope: ReviewScope; revision: string }) =>
+  scope === 'branch' || scope === 'turn' || (scope === 'commit') !== REVIEW_DIGEST_RE.test(revision);
 const SCOPE_MESSAGE = { path: ['revision'], message: 'a commit scope names a commit; an artifact or a reply names a digest' };
 
 export const review_target_schema = z.object(target_fields).refine(names_its_scope, SCOPE_MESSAGE);
@@ -191,41 +193,6 @@ export const review_capability_schema = z.discriminatedUnion('state', [
 ]);
 export type ReviewCapability = z.infer<typeof review_capability_schema>;
 
-// ── The offer: GET /reviews/offer ─────────────────────────────────────────────────────────────────────────────
-
-/** `?lineage=`: a session by its lineage, never by its name. */
-export const review_offer_request_schema = z.strictObject({ lineage: lineage_schema });
-export type ReviewOfferRequest = z.infer<typeof review_offer_request_schema>;
-
-/**
- * What can be reviewed now. `ready`: the turn, whole. `narrow`: the whole turn cannot be, and the operator picks one of
- * these or none; a page never picks for them. `none`: `busy` (the turn is not over), `no_turn`, `no_transcript`, or
- * `ambiguous` (not even a narrower scope is certain). `latest` is the newest audit of that target, so a page shows the
- * report it has before it offers another.
- */
-export const review_offer_schema = z.discriminatedUnion('state', [
-  z
-    .object({ state: z.literal('ready'), target: review_target_schema, tasks: z.int().min(1).max(REVIEW_TASKS_MAX), latest: review_id_schema.nullable() })
-    .refine(({ target }) => target.scope === 'turn', { path: ['target', 'scope'], message: 'a narrower scope is a choice' }),
-  z
-    .object({
-      state: z.literal('narrow'),
-      why: z.enum(['shared_checkout', 'too_large']),
-      choices: z
-        .array(z.object({ target: review_target_schema, includes: line_schema, leaves_out: line_schema, latest: review_id_schema.nullable() }))
-        .min(1)
-        .max(REVIEW_CHOICES_MAX),
-    })
-    .refine(({ choices }) => choices.every(({ target }) => target.scope !== 'turn'), { path: ['choices'], message: 'every choice is narrower than the turn' })
-    .refine(({ choices }) => distinct(choices.map(({ target }) => `${target.scope} ${target.revision}`)), { path: ['choices'], message: 'a choice is there twice' })
-    .refine(({ choices }) => choices.every(({ target }) => review_same_target({ ...target, scope: 'turn', revision: '' }, { ...choices[0]!.target, scope: 'turn', revision: '' })), {
-      path: ['choices'],
-      message: 'the choices are parts of one turn',
-    }),
-  z.object({ state: z.literal('none'), reason: z.enum(['busy', 'no_turn', 'no_transcript', 'ambiguous']) }),
-]);
-export type ReviewOffer = z.infer<typeof review_offer_schema>;
-
 // ── The packet ────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** `test`: what a test asserts. `test_result`: what a run of it printed. A passing result proves only what the test asserts. */
@@ -254,8 +221,8 @@ export const review_omission_schema = z.object({
 });
 export type ReviewOmission = z.infer<typeof review_omission_schema>;
 
-/** What the list of changed files is of: the turn, one commit of it, all that a LEAD step delivered, or a whole LEAD run. */
-export const REVIEW_CHANGED_OVER = ['turn', 'commit', 'step', 'run'] as const;
+/** What the list of changed files is of: a session's branch, a turn, one commit of it, all that a LEAD step delivered, or a whole LEAD run. */
+export const REVIEW_CHANGED_OVER = ['branch', 'turn', 'commit', 'step', 'run'] as const;
 export type ReviewChangedOver = (typeof REVIEW_CHANGED_OVER)[number];
 
 /**
@@ -319,6 +286,69 @@ export type ReviewPacket = z.infer<typeof review_packet_schema>;
 export function review_evidence_digest_input(evidence: ReadonlyArray<{ digest: string }>): string {
   return evidence.map((item) => item.digest).join('\n');
 }
+
+// ── The offer: GET /reviews/offer ─────────────────────────────────────────────────────────────────────────────
+
+/** `?lineage=`: a session by its lineage, never by its name. */
+export const review_offer_request_schema = z.strictObject({ lineage: lineage_schema });
+export type ReviewOfferRequest = z.infer<typeof review_offer_request_schema>;
+
+/** Whether targets are of the same finished turn, whatever part of the work each is. */
+const of_one_turn = (targets: readonly ReviewTarget[]) =>
+  targets.every((target) => review_same_target({ ...target, scope: 'turn', revision: '' }, { ...targets[0]!, scope: 'turn', revision: '' }));
+
+/**
+ * The session's branch, beside what its last turn offers: there when its checkout is on a branch that is no base branch, has
+ * work of the session on it, and no other live session works there. A page picks it when it opens; only a press sends it.
+ */
+export const review_branch_offer_schema = z.object({
+  target: review_target_schema.refine(({ scope }) => scope === 'branch', { path: ['scope'], message: 'a branch is offered as one' }),
+  name: line_schema,
+  /** The branch it left. */
+  base: line_schema,
+  commits: z.int().min(0),
+  /** Files that differ, shown or left out. */
+  files: z.int().min(0),
+  tasks: z.int().min(1).max(REVIEW_TASKS_MAX),
+  /** What its packet would leave out, exactly: said before anything is sent. */
+  leaves_out: z.array(review_omission_schema).max(REVIEW_OMISSIONS_MAX),
+  latest: review_id_schema.nullable(),
+});
+export type ReviewBranchOffer = z.infer<typeof review_branch_offer_schema>;
+
+const with_branch = { /** Absent when there is none to review, and from a bridge before it. */ branch: review_branch_offer_schema.optional() };
+
+/**
+ * What can be reviewed now. `branch`, where it is there, is the whole of the session's work; the rest is about
+ * its last turn. `ready`: the turn, whole. `narrow`: the whole turn cannot be, and the operator picks one of
+ * these or none; a page never picks for them. `none`: `busy` (the turn is not over), `no_turn`, `no_transcript`, or
+ * `ambiguous` (not even a narrower scope is certain). `latest` is the newest audit of that target, so a page shows the
+ * report it has before it offers another.
+ */
+export const review_offer_schema = z.discriminatedUnion('state', [
+  z
+    .object({ state: z.literal('ready'), target: review_target_schema, tasks: z.int().min(1).max(REVIEW_TASKS_MAX), latest: review_id_schema.nullable(), ...with_branch })
+    .refine(({ target }) => target.scope === 'turn', { path: ['target', 'scope'], message: 'a narrower scope is a choice' })
+    .refine(({ target, branch }) => !branch || of_one_turn([target, branch.target]), { path: ['branch'], message: 'the branch holds that turn' }),
+  z
+    .object({
+      state: z.literal('narrow'),
+      why: z.enum(['shared_checkout', 'too_large']),
+      choices: z
+        .array(z.object({ target: review_target_schema, includes: line_schema, leaves_out: line_schema, latest: review_id_schema.nullable() }))
+        .min(1)
+        .max(REVIEW_CHOICES_MAX),
+      ...with_branch,
+    })
+    .refine(({ choices }) => choices.every(({ target }) => target.scope !== 'turn' && target.scope !== 'branch'), { path: ['choices'], message: 'every choice is narrower than the turn' })
+    .refine(({ choices }) => distinct(choices.map(({ target }) => `${target.scope} ${target.revision}`)), { path: ['choices'], message: 'a choice is there twice' })
+    .refine(({ choices, branch }) => of_one_turn([...choices, ...(branch ? [branch] : [])].map(({ target }) => target)), {
+      path: ['choices'],
+      message: 'the choices are parts of one turn',
+    }),
+  z.object({ state: z.literal('none'), reason: z.enum(['busy', 'no_turn', 'no_transcript', 'ambiguous']) }),
+]);
+export type ReviewOffer = z.infer<typeof review_offer_schema>;
 
 // ── The answer ────────────────────────────────────────────────────────────────────────────────────────────────
 

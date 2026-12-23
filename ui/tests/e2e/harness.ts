@@ -468,7 +468,7 @@ export function agent_session(session: string, cwd: string): AgentSession {
             const began = Date.now();
             git_in(cwd, 'add', '--', ...paths);
             git_in(cwd, 'commit', '-q', '-m', message);
-            ran(`git commit -m '${message}'`, `[main ${git_in(cwd, 'rev-parse', '--short', 'HEAD')}] ${message}`, began);
+            ran(`git commit -m '${message}'`, `[${git_in(cwd, 'branch', '--show-current')} ${git_in(cwd, 'rev-parse', '--short', 'HEAD')}] ${message}`, began);
             return git_in(cwd, 'rev-parse', 'HEAD');
         },
         async say(text) {

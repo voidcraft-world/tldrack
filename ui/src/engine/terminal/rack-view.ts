@@ -588,7 +588,7 @@ export interface RackPayload {
      */
     findings?: import('../../agent-rack/findings-client.ts').FindingsView;
     /**
-     * REVIEWS: finished turns challenged by a reviewer. Present once the bridge has the routes and the
+     * REVIEWS: sessions' branches and finished turns, challenged by a reviewer. Present once the bridge has the routes and the
      * operator has reviews on; absent grows no section and no REVIEW control. `panel: null` is the folded head: statuses,
      * and no report's text. The host owns it (`agent-rack/review-client.ts`; the `'reviews'` action).
      */

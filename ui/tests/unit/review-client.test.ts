@@ -46,7 +46,8 @@ const fixture = JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures
     actions: { note: string; request: ReviewAction; status: number; reply: { review?: ReviewStatus; offer?: ReviewOffer; error?: string } }[];
 };
 const [CAN, NO_LOGIN, OFF] = fixture.capability.map(({ reply }) => reply);
-const [READY, NARROW, BUSY] = fixture.offers.map(({ reply }) => reply) as [ReviewOffer & { state: 'ready' }, ReviewOffer & { state: 'narrow' }, ReviewOffer];
+type Ready = ReviewOffer & { state: 'ready' };
+const [READY, NARROW, BUSY, BRANCHED] = fixture.offers.map(({ reply }) => reply) as [Ready, ReviewOffer & { state: 'narrow' }, ReviewOffer, Ready];
 const { clean, running, reserved, unsaved, stale, source_gone, missing_proof, cancelled, evidence_missing } = fixture.audits;
 const A = READY.target.lineage;
 const B = 'b0b0b0b0-0000-4000-8000-00000000000b';
@@ -375,6 +376,27 @@ describe('the offer', () => {
         await r.act({ do: 'send', action: part });
         await r.answer('/decision-secret', SECRET);
         assert.deepEqual(r.posts(), [part]);
+    });
+
+    test('a branch is offered first and its last turn after it, and START sends the one that was picked', async () => {
+        const branch = BRANCHED.branch!;
+        for (const target of [branch.target, BRANCHED.target]) {
+            const r = await offered(BRANCHED);
+            assert.deepEqual(r.panel().source?.targets.map((one) => [one.target, one.tasks]), [[branch.target, branch.tasks], [BRANCHED.target, BRANCHED.tasks]]);
+            assert.deepEqual(r.posts(), [], 'an offer sends nothing');
+            await r.act({ do: 'send', action: { ...START, target } });
+            await r.answer('/decision-secret', SECRET);
+            assert.deepEqual(r.posts(), [{ ...START, target }]);
+        }
+    });
+
+    test('a branch that has a review is not started again, and its last turn can be', async () => {
+        const r = await offered({ ...BRANCHED, branch: { ...BRANCHED.branch!, latest: running!.review.id } }, []);
+        await r.act({ do: 'send', action: { ...START, target: BRANCHED.branch!.target } });
+        assert.deepEqual(r.posts(), []);
+        await r.act({ do: 'send', action: START });
+        await r.answer('/decision-secret', SECRET);
+        assert.deepEqual(r.posts(), [START]);
     });
 
     test('work that has a review shows it, wherever it was read from, and is not started again', async () => {

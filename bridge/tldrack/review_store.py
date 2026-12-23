@@ -1,4 +1,4 @@
-"""Reviews' store: every audit of a finished turn, with the report it ended in, kept after the session, its terminal and
+"""Reviews' store: every audit of a branch or a finished turn, with the report it ended in, kept after the session, its terminal and
 the bridge that ran it are gone.
 
 THE WIRE is `schemas/src/reviews.ts`: the shapes, the bounds and the rules between them. The constants below, and the shared

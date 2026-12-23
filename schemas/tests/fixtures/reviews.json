@@ -1002,7 +1002,49 @@
         ]
       }
     },
-    {"note": "The turn is not over", "reply": {"state": "none", "reason": "busy"}}
+    {"note": "The turn is not over", "reply": {"state": "none", "reason": "busy"}},
+    {
+      "note": "The session's branch, beside its last turn: what START sends unless the operator picks the turn",
+      "reply": {
+        "state": "ready",
+        "target": {
+          "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+          "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+          "turn": "turn-a-4",
+          "scope": "turn",
+          "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+        },
+        "tasks": 2,
+        "latest": null,
+        "branch": {
+          "target": {
+            "lineage": "a0a0a0a0-0000-4000-8000-00000000000a",
+            "conversation": "c1c1c1c1-0000-4000-8000-00000000000c",
+            "turn": "turn-a-4",
+            "scope": "branch",
+            "revision": "sha256:abababababababababababababababababababababababababababababababab"
+          },
+          "name": "fix/label",
+          "base": "main",
+          "commits": 3,
+          "files": 5,
+          "tasks": 1,
+          "leaves_out": [
+            {
+              "kind": "change",
+              "label": "src/big.ts",
+              "reason": "too_large"
+            },
+            {
+              "kind": "change",
+              "label": "scratch.ts",
+              "reason": "unrelated"
+            }
+          ],
+          "latest": null
+        }
+      }
+    }
   ],
   "actions": [
     {
