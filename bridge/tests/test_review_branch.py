@@ -79,18 +79,38 @@ def branch(rack: Rack) -> dict:
     return offer["branch"]
 
 
-def pinned(rack: Rack) -> evidence.PinnedEvidence:
-    """The branch as it is offered, pinned: `Rack.pin` holds every packet to the wire and to FOREIGN."""
+def offered_and_pinned(rack: Rack) -> tuple[dict, evidence.PinnedEvidence]:
+    """The branch as it is offered, and pinned: `Rack.pin` holds every packet to the wire and to FOREIGN. An offer and a pin are
+    some 90 runs of git: a test asks once for each state of its repository."""
     offered = branch(rack)
     found = rack.pin(offered["target"])
     assert found.packet["omissions"] == offered["leaves_out"], "what is left out is said before START, exactly"
     assert found.packet["changed_files"]["over"] == "branch"
-    return found
+    return offered, found
 
 
-def shown(rack: Rack) -> dict[str, str]:
-    found = pinned(rack)
+def pinned(rack: Rack) -> evidence.PinnedEvidence:
+    return offered_and_pinned(rack)[1]
+
+
+def read_once(rack: Rack) -> evidence.PinnedEvidence:
+    """The packet that START pins, with no offer and no second reading: a quarter of the git, for a test of what a packet says.
+    A test of what must never go in takes `pinned`, the real route. That the two are one packet is held where both are read."""
+    capture = evidence._capture_branch(rack.sources, evidence._read(rack.sources, A))
+    assert capture is not None
+    packet, provenance = evidence._branch_packet(capture)
+    assert packet_issue(packet) is None and FOREIGN not in json.dumps(packet)
+    return evidence.PinnedEvidence(packet, evidence_digest(packet["evidence"]), provenance, rack.sources.clock())
+
+
+def shown(found: evidence.PinnedEvidence) -> dict[str, str]:
     return texts(found, "change") | texts(found, "test")
+
+
+def put_back(rack: Rack, kept: os.PathLike[str]) -> None:
+    """The checkout as it was when it was copied to `kept`: the next case of a loop starts where the first one did."""
+    shutil.rmtree(rack.repo)
+    shutil.copytree(kept, rack.repo, symlinks=True)
 
 
 # ── What it covers ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -105,7 +125,9 @@ def test_the_whole_branch_is_offered_beside_the_last_turn(rack: Rack) -> None:
     assert facts == {"name": NAME, "base": "main", "commits": 1, "files": 3, "tasks": 1, "leaves_out": [], "latest": None}
     assert offered["target"] == {**offer["target"], "scope": "branch", "revision": offered["target"]["revision"]}
 
-    packet = pinned(rack).packet
+    found = rack.pin(offered["target"])
+    packet = found.packet
+    assert read_once(rack).packet == packet, "one reading says what START pins"
     assert packet["changed_files"] == WHOLE and packet["omissions"] == []
     assert [item["kind"] for item in packet["evidence"]] == ["request", "reply", "change", "change", "test", "test_result"]
     asked = packet["evidence"][0]
@@ -114,7 +136,7 @@ def test_the_whole_branch_is_offered_beside_the_last_turn(rack: Rack) -> None:
     assert first == "[message 1 of 2]\nRenaming a session must keep its label. Add a test for it."
     assert second == "[message 2 of 2]\nalso fix the typo"
     assert packet["tasks"] == [{"id": "request", "text": CLAIM, "source": "e1"}]
-    change = texts(pinned(rack), "change")
+    change = texts(found, "change")
     assert "-line 20\n+line twenty" in change["src/rename.ts"] and "-line 3\n+line three" in change["src/board.ts"]
 
     turn = rack.pin(offer["target"])
@@ -132,11 +154,12 @@ def test_a_file_has_one_difference_from_the_fork_to_as_it_is_now(rack: Rack) -> 
     a.edit("src/rename.ts", "line 2\n", "line two\n")
     a.write("notes.md", "# Notes\n")
     a.say("Renamed.")
-    found = shown(rack)
+    packet = pinned(rack)
+    found = shown(packet)
     assert "draft" not in found["src/rename.ts"]
     assert "-line 20\n+line final" in found["src/rename.ts"] and "-line 2\n+line two" in found["src/rename.ts"]
     assert "\n+# Notes" in found["notes.md"]
-    assert pinned(rack).packet["changed_files"] == WHOLE
+    assert packet.packet["changed_files"] == WHOLE
 
 
 def test_a_clean_branch_is_its_commit_and_a_dirty_one_a_digest(rack: Rack) -> None:
@@ -160,8 +183,9 @@ def test_what_it_merged_in_from_the_base_is_not_in_it(rack: Rack) -> None:
     git(rack.repo, "commit", "-q", "-m", "Theirs", at=ago(6))
     git(rack.repo, "switch", "-q", NAME, at=ago(5))
     git(rack.repo, "merge", "-q", "--no-edit", "main", at=ago(4))
-    assert set(shown(rack)) == {"src/rename.ts", "src/board.ts", "tests/rename.test.ts"}
-    assert branch(rack)["commits"] == 2 and branch(rack)["files"] == 3, "a merge of the base is no commit of its own"
+    offered, found = offered_and_pinned(rack)
+    assert set(shown(found)) == {"src/rename.ts", "src/board.ts", "tests/rename.test.ts"}
+    assert (offered["commits"], offered["files"]) == (2, 3), "a merge of the base is no commit of its own"
 
 
 # ── When it is offered ────────────────────────────────────────────────────────────────────────────────────────────
@@ -197,19 +221,19 @@ def another_live_session(rack: Rack, a: Agent) -> None:
     b.say("Yes.")
 
 
-@pytest.mark.parametrize(
-    "elsewhere",
-    [detached, on_the_base, on_a_base_called_master, on_the_remotes_own_base, no_base, another_live_session],
-)
-def test_without_a_branch_to_itself_the_offer_is_the_last_turn_as_before(rack: Rack, elsewhere) -> None:
+def test_without_a_branch_to_itself_the_offer_is_the_last_turn_as_before(rack: Rack, tmp_path) -> None:
     a = two_turns(rack)
     there = branch(rack)["target"]
-    elsewhere(rack, a)
-    offer = rack.offer()
-    assert offer["state"] in ("ready", "narrow") and "branch" not in offer
-    with pytest.raises(EvidenceRefused) as refusal:
-        rack.pin(there)
-    assert refusal.value.code == "stale_target" and "branch" not in refusal.value.offer
+    shutil.copytree(rack.repo, tmp_path / "kept", symlinks=True)
+    # The session beside it is last: it stays on the rack.
+    for elsewhere in (detached, on_the_base, on_a_base_called_master, on_the_remotes_own_base, no_base, another_live_session):
+        put_back(rack, tmp_path / "kept")
+        elsewhere(rack, a)
+        offer = rack.offer()
+        assert offer["state"] in ("ready", "narrow") and "branch" not in offer, elsewhere.__name__
+        with pytest.raises(EvidenceRefused) as refusal:
+            rack.pin(there)
+        assert refusal.value.code == "stale_target" and "branch" not in refusal.value.offer, elsewhere.__name__
 
 
 @pytest.mark.parametrize("why", ["no commit of its own", "only the base's own commits", "nobody here wrote it"])
@@ -243,8 +267,9 @@ def test_work_nobody_committed_yet_is_a_branch_too(rack: Rack) -> None:
     a.ask("Rename it")
     a.edit("src/rename.ts", "line 20\n", "line twenty\n")
     a.say("Done.")
-    assert (branch(rack)["commits"], branch(rack)["files"]) == (0, 1)
-    assert set(shown(rack)) == {"src/rename.ts"} and pinned(rack).packet["changed_files"] == WHOLE
+    offered, found = offered_and_pinned(rack)
+    assert (offered["commits"], offered["files"]) == (0, 1)
+    assert set(shown(found)) == {"src/rename.ts"} and found.packet["changed_files"] == WHOLE
 
 
 def test_a_base_called_master_a_remote_one_and_a_renamed_branch(rack: Rack) -> None:
@@ -253,12 +278,13 @@ def test_a_base_called_master_a_remote_one_and_a_renamed_branch(rack: Rack) -> N
     assert branch(rack)["base"] == "master"
     git(rack.repo, "update-ref", "refs/remotes/origin/trunk", "master")
     git(rack.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
-    assert branch(rack)["base"] == "trunk"
-    before = branch(rack)["target"]
+    before = branch(rack)
+    assert before["base"] == "trunk"
     git(rack.repo, "branch", "-q", "-m", "fix/another-name", at=ago(1))
-    assert branch(rack)["name"] == "fix/another-name"
-    assert branch(rack)["target"] == before, "another name is no change of the work"
-    assert pinned(rack).packet["changed_files"] == WHOLE
+    offered, found = offered_and_pinned(rack)
+    assert offered["name"] == "fix/another-name"
+    assert offered["target"] == before["target"], "another name is no change of the work"
+    assert found.packet["changed_files"] == WHOLE
 
 
 def test_a_worktree_is_a_checkout_of_its_own(rack: Rack) -> None:
@@ -272,24 +298,28 @@ def test_a_worktree_is_a_checkout_of_its_own(rack: Rack) -> None:
     a.edit("src/rename.ts", "line 20\n", "line twenty\n")
     commit_all(a)
     a.say("Done.")
-    assert set(shown(rack)) == {"src/rename.ts"} and pinned(rack).packet["changed_files"] == WHOLE
+    found = pinned(rack)
+    assert set(shown(found)) == {"src/rename.ts"} and found.packet["changed_files"] == WHOLE
 
 
-@pytest.mark.parametrize("how", ["merge", "squash", "fast-forward"])
-def test_a_branch_that_has_landed_is_reviewed_as_what_it_brought(rack: Rack, how: str) -> None:
+def test_a_branch_that_has_landed_is_reviewed_as_what_it_brought(rack: Rack, tmp_path) -> None:
     two_turns(rack, clean=True)
-    before = shown(rack)
-    target = branch(rack)["target"]
-    git(rack.repo, "switch", "-q", "main", at=ago(7))
-    if how == "squash":
-        git(rack.repo, "merge", "-q", "--squash", NAME, at=ago(6))
-        git(rack.repo, "commit", "-q", "-m", "Landed", at=ago(6))
-    else:
-        git(rack.repo, "merge", "-q", *(["--no-ff", "--no-edit"] if how == "merge" else ["--ff-only"]), NAME, at=ago(6))
-    git(rack.repo, "commit", "-q", "--allow-empty", "-m", "More", at=ago(5))
-    git(rack.repo, "switch", "-q", NAME, at=ago(4))
-    assert branch(rack)["target"] == target and shown(rack) == before
-    assert check_freshness(rack.sources, target)["state"] == "current", "landing it moved nothing of it"
+    offered, found = offered_and_pinned(rack)
+    target, before = offered["target"], shown(found)
+    shutil.copytree(rack.repo, tmp_path / "kept", symlinks=True)
+    for how in ("merge", "squash", "fast-forward"):
+        put_back(rack, tmp_path / "kept")
+        git(rack.repo, "switch", "-q", "main", at=ago(7))
+        if how == "squash":
+            git(rack.repo, "merge", "-q", "--squash", NAME, at=ago(6))
+            git(rack.repo, "commit", "-q", "-m", "Landed", at=ago(6))
+        else:
+            git(rack.repo, "merge", "-q", *(["--no-ff", "--no-edit"] if how == "merge" else ["--ff-only"]), NAME, at=ago(6))
+        git(rack.repo, "commit", "-q", "--allow-empty", "-m", "More", at=ago(5))
+        git(rack.repo, "switch", "-q", NAME, at=ago(4))
+        now, found = offered_and_pinned(rack)
+        assert now["target"] == target and shown(found) == before, how
+        assert check_freshness(rack.sources, target)["state"] == "current", f"{how}: landing it moved nothing of it"
 
 
 def test_a_branch_stacked_on_another_names_what_is_below_it(rack: Rack) -> None:
@@ -304,9 +334,10 @@ def test_a_branch_stacked_on_another_names_what_is_below_it(rack: Rack) -> None:
     a.edit("src/rename.ts", "line 20\n", "line twenty\n")
     commit_all(a)
     a.say("Done.")
-    assert set(shown(rack)) == {"src/rename.ts"}
     found = pinned(rack)
+    assert set(shown(found)) == {"src/rename.ts"}
     assert omitted(found) >= {("below.ts", "unrelated")} and found.packet["changed_files"] == LISTED
+    assert read_once(rack).packet == found.packet, "one reading says what START pins"
 
 
 # ── What the operator asked ───────────────────────────────────────────────────────────────────────────────────────
@@ -329,7 +360,7 @@ def test_every_message_is_evidence_under_who_said_it(rack: Rack) -> None:
     a.say("Noted.")
     a.ask("thanks, but make the light one the default")
     a.say("Changed.")
-    found = pinned(rack)
+    found = read_once(rack)
     asked_of = texts(found, "request")
     assert list(asked_of) == ["The operator's requests, message 1 to 6 of 6", "The lead's message, message 5 of 6"]
     said = asked_of["The operator's requests, message 1 to 6 of 6"]
@@ -342,7 +373,7 @@ def test_every_message_is_evidence_under_who_said_it(rack: Rack) -> None:
 def test_the_checklists_items_are_the_claims(rack: Rack) -> None:
     a = two_turns(rack)
     rack.checklists.sync(A, a.name, parse_markdown("# Rename\n- [x] Keep the label\n- [ ] Test it\n", "x"))
-    packet = pinned(rack).packet
+    packet = read_once(rack).packet
     assert [task["text"] for task in packet["tasks"]] == ["Keep the label", "Test it"]
     assert {task["source"] for task in packet["tasks"]} == {"e2"} and packet["evidence"][1]["kind"] == "tasks"
     assert "also fix the typo" in packet["evidence"][0]["text"]
@@ -353,7 +384,7 @@ def test_a_session_only_a_lead_spoke_to_is_not_said_to_be_the_operators(rack: Ra
     a.ask('<lead-message from="x"/> Rename it.')
     a.edit("src/rename.ts", "line 20\n", "line twenty\n")
     a.say("Done.")
-    packet = pinned(rack).packet
+    packet = read_once(rack).packet
     assert packet["evidence"][0]["label"] == "The lead's message" and "operator" not in packet["tasks"][0]["text"]
 
 
@@ -365,7 +396,7 @@ def test_messages_past_their_room_go_oldest_first_but_the_first_stays(rack: Rack
     for n in range(8):
         a.ask(f"Request number {n}: " + "a word or two " * 1400)
         a.say("Done.")
-    found = pinned(rack)
+    found = read_once(rack)
     said = "".join(texts(found, "request").values())
     assert "what this is for" in said and "Request number 7:" in said and "Request number 0:" not in said
     ((label, reason),) = omitted(found) - {("A test run of this conversation", "missing")}
@@ -387,7 +418,7 @@ def test_messages_that_cannot_be_read_are_said_to_be_missing(rack: Rack, monkeyp
         monkeypatch.setattr(evidence, "TRANSCRIPT_MAX_BYTES", 6000)
     a.edit("src/rename.ts", "line 20\n", "line twenty\n")
     a.say("Done.")
-    found = pinned(rack)
+    found = read_once(rack)
     word = {"cut": "the part of this conversation that was read"}.get(why, f"this conversation was {why}")
     assert (f"Messages from before {word}", "missing") in omitted(found)
     assert "being continued" not in json.dumps(found.packet), "a model wrote that, not the operator"
@@ -400,7 +431,7 @@ def test_a_summary_with_the_messages_still_above_it_hides_none(rack: Rack) -> No
     a.say("Continuing.")
     a.ask("One more look")
     a.say("Looked.")
-    found = pinned(rack)
+    found = read_once(rack)
     assert found.packet["omissions"] == [] and "3 of 3" in next(iter(texts(found, "request")))
 
 
@@ -491,39 +522,40 @@ def test_the_branch_is_never_the_whole_work_when_some_of_it_may_be_elsewhere(rac
     a.edit("src/rename.ts", "line 20\n", "line twenty\n")
     commit_all(a)
     a.say("Done.")
-    found = pinned(rack)
+    found = read_once(rack)
     assert "src/rename.ts" in texts(found, "change")
     assert found.packet["changed_files"]["whole_work"] is False
 
 
 def test_a_branch_whose_reflog_is_gone_is_never_the_whole_work(rack: Rack) -> None:
     two_turns(rack)
-    assert pinned(rack).packet["changed_files"] == WHOLE
+    assert read_once(rack).packet["changed_files"] == WHOLE
     shutil.rmtree(rack.repo / ".git/logs/refs")
-    assert pinned(rack).packet["changed_files"] == LISTED
+    assert read_once(rack).packet["changed_files"] == LISTED
 
 
 FORGED = f"\x1e{'a' * 40} 1 {'b' * 40}"
 
 
-@pytest.mark.parametrize("name", ["one\x1etwo", FORGED, FORGED[1:], "\nlead", "\n", ":100644 x", "tab\there"])
-def test_no_name_of_a_file_breaks_the_offer_or_says_who_made_a_commit(rack: Rack, name: str) -> None:
+def test_no_name_of_a_file_breaks_the_offer_or_says_who_made_a_commit(rack: Rack) -> None:
+    names = ["one\x1etwo", FORGED, FORGED[1:], "\nlead", "\n", ":100644 x", "tab\there"]
     a = on_branch(rack)
     a.ask("Rename it", at=ago(20))
-    (rack.repo / name).write_text("odd\n", encoding="utf-8")
-    (rack.repo / ".env").write_text(f"WORD={SECRET}\n", encoding="utf-8")
-    commit_all(a, at=ago(15))
+    for n, name in enumerate(names):  # a commit for each: what one name breaks, no other can hide
+        (rack.repo / name).write_text("odd\n", encoding="utf-8")
+        (rack.repo / ".env").write_text(f"WORD={SECRET}\nTURN={n}\n", encoding="utf-8")
+        commit_all(a, at=ago(19 - n))
     (rack.repo / ".env").unlink()
     a.edit("src/rename.ts", "line 20\n", "line twenty\n")
     a.write("settings.txt", f"# Settings\nWORD={SECRET}\n")
     commit_all(a, at=ago(10))
     a.say("Done.")
-    offer = rack.offer()
-    assert (offer["state"], offer["branch"]["commits"], offer["branch"]["files"]) == ("ready", 2, 3)
+    offered, one = offered_and_pinned(rack)
+    assert (offered["commits"], offered["files"]) == (len(names) + 1, len(names) + 2)
     found = branch_of(run_git, str(rack.repo))
     assert found is not None and found.commits is not None
-    assert [set(commit.files) for commit in found.commits] == [{".env", "settings.txt", "src/rename.ts"}, {name, ".env"}]
-    one = pinned(rack)
+    touched = [{".env", "settings.txt", "src/rename.ts"}, *({name, ".env"} for name in reversed(names))]
+    assert [set(commit.files) for commit in found.commits] == touched
     assert SECRET not in json.dumps(one.packet) and "+line twenty" in texts(one, "change")["src/rename.ts"]
     assert "unrelated" not in {reason for _, reason in omitted(one)}, "every commit is still the session's own"
 
@@ -571,77 +603,79 @@ SECRET = "hunter2-" + "invented"
 
 
 @pytest.mark.parametrize("committed", [True, False], ids=["committed", "uncommitted"])
-@pytest.mark.parametrize("route", ["edited", "deleted", "renamed", "copied", "renamed and edited", "below"])
-def test_a_file_that_keeps_secrets_never_goes_in(rack: Rack, route: str, committed: bool) -> None:
-    kept = f"WORD={SECRET}\nPLACE=a-long-invented-place\nPORT=1\n"
-    (rack.repo / ".env").write_text(kept, encoding="utf-8")
-    (rack.repo / "config").write_text("a line\n", encoding="utf-8")
+def test_a_file_that_keeps_secrets_never_goes_in(rack: Rack, committed: bool) -> None:
+    routes = ("edited", "deleted", "renamed", "copied", "renamed-and-edited", "below")
+    # A folder and a secret of its own for each route: what is known of one says nothing of another.
+    kept = {route: f"WORD={SECRET}-{route}\nPLACE=an-invented-place-{route}\nPORT=1\n" for route in routes}
+    for route in routes:
+        (rack.repo / route).mkdir()
+        if route != "below":
+            (rack.repo / route / ".env").write_text(kept[route], encoding="utf-8")
+    (rack.repo / "below/config").write_text("a line\n", encoding="utf-8")
     git(rack.repo, "add", "-A")
     git(rack.repo, "commit", "-q", "-m", "Keeps", at=ago(50))
     a = on_branch(rack)
     a.ask("Tidy it")
     a.edit("src/rename.ts", "line 20\n", "line twenty\n")
-    if route == "edited":
-        a.edit(".env", "PORT=1", "PORT=2")
-    elif route == "below":
-        (rack.repo / "config").unlink()
-        a.write("config/.env", kept)
-        a.write("config/plain.ts", "plain();\n")
-    else:
-        if route != "copied":
-            (rack.repo / ".env").unlink()
-        if route != "deleted":
-            a.write("settings.txt", kept if "edited" not in route else f"# Settings\nother=1\nWORD={SECRET}\n")
+    a.write("plain.conf", "place = nowhere-secret\n")
+    a.edit("edited/.env", "PORT=1", "PORT=2")
+    for route in ("deleted", "renamed", "renamed-and-edited"):
+        (rack.repo / route / ".env").unlink()
+    for route in ("renamed", "copied"):
+        a.write(f"{route}/settings.txt", kept[route])
+    a.write("renamed-and-edited/settings.txt", f"# Settings\nother=1\nWORD={SECRET}-renamed-and-edited\n")
+    (rack.repo / "below/config").unlink()
+    a.write("below/config/.env", kept["below"])
+    a.write("below/config/plain.ts", "plain();\n")
     if committed:
         commit_all(a)
     a.say("Tidied.")
     found = pinned(rack)
-    assert SECRET not in json.dumps(found.packet)
+    everything = json.dumps(found.packet)
+    assert SECRET not in everything and "an-invented-place" not in everything
     assert "src/rename.ts" in texts(found, "change")
-    where = {"edited": ".env", "deleted": ".env", "below": "config/.env"}.get(route, "settings.txt")
-    assert (where, "secret") in omitted(found)
+    assert "nowhere-secret" in everything, "each is held back for what it is: the rest of the settings go in"
+    held = {label for label, reason in omitted(found) if reason == "secret"}
+    copies = {f"{route}/settings.txt" for route in ("renamed", "copied", "renamed-and-edited")}
+    assert held >= {"edited/.env", "deleted/.env", "below/config/.env", *copies}
+    assert held <= {"edited/.env", "below/config/.env", "below/config", *copies, *(f"{route}/.env" for route in routes)}
 
 
-@pytest.mark.parametrize(
-    "where",
-    [
-        ".env",
-        "private/deep/.env",
-        "a link",
-        "not ignored",
-        "half a text",
-        "utf-16",
-        "utf-16-le",
-        "utf-16-be",
-        "utf-8-sig",
-        "a stray NUL",
-    ],
-)
-def test_a_copy_of_a_secret_file_that_git_does_not_have_never_goes_in(rack: Rack, tmp_path, where: str) -> None:
-    kept = f"WORD={SECRET}\nPLACE=a-long-invented-place\nPORT=1\n"
+def test_a_copy_of_a_secret_file_that_git_does_not_have_never_goes_in(rack: Rack, tmp_path) -> None:
     a = on_branch(rack)
-    if where != "not ignored":
-        (rack.repo / ".git/info/exclude").write_text(".env\nprivate/\n", encoding="utf-8")
-    place = rack.repo / (where if where.endswith(".env") else ".env")
-    place.parent.mkdir(parents=True, exist_ok=True)
-    if where == "a link":
-        (tmp_path / "kept-elsewhere").write_text(kept, encoding="utf-8")
-        place.symlink_to(tmp_path / "kept-elsewhere")
-    else:
-        place.write_bytes(
-            {"half a text": b"\xff\n", "a stray NUL": b"A\0B\n"}.get(where, b"") + kept.encode()
-            if not where.startswith("utf")
-            else kept.encode(where)
-        )
+    written = {
+        "ignored/.env": lambda text: text.encode(),
+        "private/deep/.env": lambda text: text.encode(),
+        "a-link/.env": lambda text: text.encode(),
+        "not-ignored/.env": lambda text: text.encode(),
+        "half-a-text/.env": lambda text: b"\xff\n" + text.encode(),
+        "utf-16/.env": lambda text: text.encode("utf-16"),
+        "utf-16-le/.env": lambda text: text.encode("utf-16-le"),
+        "utf-16-be/.env": lambda text: text.encode("utf-16-be"),
+        "utf-8-sig/.env": lambda text: text.encode("utf-8-sig"),
+        "a-stray-nul/.env": lambda text: b"A\0B\n" + text.encode(),
+    }
+    (rack.repo / ".git/info/exclude").write_text(".env\n!not-ignored/.env\nprivate/\n", encoding="utf-8")
     a.ask("Tidy it", at=ago(20))
     a.edit("src/rename.ts", "line 20\n", "line twenty\n")
-    a.write("settings.txt", f"# Settings\nWORD={SECRET}\n")
-    git(rack.repo, "add", "src", "settings.txt")
+    a.write("plain.conf", "place = nowhere-secret\n")
+    for n, (where, encoded) in enumerate(written.items()):  # a secret of its own for each: no other file gives it away
+        place = rack.repo / where
+        place.parent.mkdir(parents=True)
+        real = tmp_path / "kept-elsewhere" if where.startswith("a-link") else place
+        real.write_bytes(encoded(f"WORD={SECRET}-{n}-of-them\nPLACE=an-invented-place-{n}\nPORT=1\n"))
+        if real != place:
+            place.symlink_to(real)
+        a.write(f"copy{n}.txt", f"# Settings\nWORD={SECRET}-{n}-of-them\n")
+    git(rack.repo, "add", "src", "plain.conf", *(f"copy{n}.txt" for n in range(len(written))))
     a.commit(at=ago(10))
     a.say("Tidied.")
     found = pinned(rack)
-    assert SECRET not in json.dumps(found.packet) and "src/rename.ts" in texts(found, "change")
-    assert ("settings.txt", "secret") in omitted(found)
+    everything = json.dumps(found.packet)
+    assert SECRET not in everything and "src/rename.ts" in texts(found, "change")
+    assert "nowhere-secret" in everything, "each file was read and compared: nothing is held back for a doubt"
+    held = {label for label, reason in omitted(found) if reason == "secret"}
+    assert held == {"not-ignored/.env", *(f"copy{n}.txt" for n in range(len(written)))}, list(written)
 
 
 def test_a_secret_that_came_and_went_on_the_branch_is_still_known(rack: Rack) -> None:
@@ -730,8 +764,7 @@ def test_what_took_a_secret_files_place_is_no_file_and_stays_closed(rack: Rack, 
     a.say("Tidied.")
     rack.offer()
     held = len(os.listdir("/dev/fd"))
-    for _ in range(5):
-        offer = rack.offer()
+    offer = rack.offer()
     assert len(os.listdir("/dev/fd")) <= held, "every descriptor is closed again"
     left_out = {left["label"] for left in offer["branch"]["leaves_out"] if left["reason"] == "secret"}
     assert left_out == ({".env"} if now == "a folder" else {".env", "settings.conf"}), "what a pipe gave is not known"
@@ -795,28 +828,28 @@ def test_only_a_regular_file_is_opened_and_nothing_else_stays_open(tmp_path, mon
     assert len(os.listdir("/dev/fd")) == held
 
 
-@pytest.mark.parametrize(
-    "line", ["machine host login me password {}", "- {}", "export word={} # mine", "word: {} and more", "word = plainly"]
-)
-def test_a_line_of_a_settings_file_that_may_be_a_value_is_held_back(rack: Rack, monkeypatch, line: str) -> None:
+def test_a_line_of_a_settings_file_that_may_be_a_value_is_held_back(rack: Rack, monkeypatch) -> None:
     monkeypatch.setattr(evidence._BranchWork, "_secret_blobs", lambda work: setattr(work, "unread", True) or ({}, set()))
+    lines = ["machine host login me password {}", "- {}", "export word={} # mine", "word: {} and more", "word = plainly"]
     a = on_branch(rack)
     a.ask("Tidy it", at=ago(20))
-    a.write("settings.conf", line.format(SECRET) + "\n")
+    for n, line in enumerate(lines):
+        a.write(f"settings{n}.conf", line.format(SECRET) + "\n")
     commit_all(a, at=ago(10))
     a.say("Tidied.")
     found = pinned(rack)
     assert SECRET not in json.dumps(found.packet) and "plainly" not in json.dumps(found.packet)
-    assert ("settings.conf", "secret") in omitted(found)
+    assert omitted(found) >= {(f"settings{n}.conf", "secret") for n in range(len(lines))}, lines
 
 
-@pytest.mark.parametrize("silent", ["log", "diff-tree"])
-def test_with_no_list_of_its_commits_or_files_no_branch_is_offered(rack: Rack, silent: str) -> None:
+def test_with_no_list_of_its_commits_or_files_no_branch_is_offered(rack: Rack) -> None:
     two_turns(rack)
     assert "branch" in rack.offer()
-    real = rack.sources.git
-    rack.sources = replace(rack.sources, git=lambda root, *args: None if args[0] == silent else real(root, *args))
-    assert "branch" not in rack.offer()
+    sources = rack.sources
+    for silent in ("log", "diff-tree"):
+        mute = lambda root, *args, silent=silent: None if args[0] == silent else sources.git(root, *args)  # noqa: E731
+        rack.sources = replace(sources, git=mute)
+        assert "branch" not in rack.offer(), silent
 
 
 def test_a_secret_in_any_message_is_scrubbed(rack: Rack) -> None:
@@ -850,17 +883,18 @@ def test_an_uncommitted_file_the_record_does_not_explain_is_only_named(rack: Rac
     assert "+line nine" in change["src/board.ts"] and "+line three" in change["src/board.ts"]
 
 
-@pytest.mark.parametrize("committed", [True, False])
-def test_a_file_with_no_text_is_only_named(rack: Rack, committed: bool) -> None:
+def test_a_file_with_no_text_is_only_named(rack: Rack) -> None:
     a = two_turns(rack, clean=True)
     a.ask("Again")
-    a.write("icon.bin", "placeholder\n")
-    (rack.repo / "icon.bin").write_bytes(b"\x00\xff\xfe" * 40)
-    if committed:
-        commit_all(a)
+    for name in ("committed.bin", "uncommitted.bin"):
+        a.write(name, "placeholder\n")
+        (rack.repo / name).write_bytes(b"\x00\xff\xfe" * 40)
+        if name == "committed.bin":
+            commit_all(a)
     a.say("Done.")
     found = pinned(rack)
-    assert ("icon.bin", "unreadable") in omitted(found) and "src/board.ts" in texts(found, "change")
+    assert omitted(found) >= {("committed.bin", "unreadable"), ("uncommitted.bin", "unreadable")}
+    assert "src/board.ts" in texts(found, "change")
 
 
 def test_a_test_it_ran_and_did_not_change_is_shown_as_it_stands(rack: Rack) -> None:
@@ -875,8 +909,9 @@ def test_a_test_it_ran_and_did_not_change_is_shown_as_it_stands(rack: Rack) -> N
     a.call("Bash", {"command": "npx vitest run tests/old.test.ts"}, "1 passed", {"stdout": "1 passed"})
     commit_all(a, at=ago(10))
     a.say("Done.")
-    assert "assert.ok(rename);" in texts(pinned(rack), "test")["tests/old.test.ts"]
-    assert branch(rack)["files"] == 1, "it is evidence, and no changed file"
+    offered, found = offered_and_pinned(rack)
+    assert "assert.ok(rename);" in texts(found, "test")["tests/old.test.ts"]
+    assert offered["files"] == 1, "it is evidence, and no changed file"
 
 
 def ended(rack: Rack, b: Agent) -> None:
@@ -944,7 +979,7 @@ def test_an_amend_and_a_rebase_leave_a_commit_the_sessions(rack: Rack) -> None:
     git(rack.repo, "switch", "-q", NAME)
     git(rack.repo, "rebase", "-q", "main")
     a.say("Done.")
-    assert set(shown(rack)) == {"src/rename.ts", "made-by-a-script.ts"}
+    assert set(shown(read_once(rack))) == {"src/rename.ts", "made-by-a-script.ts"}
 
 
 # ── Too large for one packet ──────────────────────────────────────────────────────────────────────────────────────
@@ -958,11 +993,11 @@ def test_a_branch_too_large_leaves_its_largest_files_out_by_name(rack: Rack) -> 
         a.write(f"src/big{n}.ts", f"call({n});\n" * (4500 + n))
     commit_all(a)
     a.say("Written.")
-    offered = branch(rack)
+    offered, found = offered_and_pinned(rack)
     left = {one["label"] for one in offered["leaves_out"] if one["reason"] == "too_large"}
     assert left == {"src/big5.ts", "src/big6.ts", "src/big7.ts"} and offered["files"] == 9
-    assert set(shown(rack)) == {"src/rename.ts", *(f"src/big{n}.ts" for n in range(5))}
-    assert pinned(rack).packet["changed_files"] == WHOLE, "each is still named"
+    assert set(shown(found)) == {"src/rename.ts", *(f"src/big{n}.ts" for n in range(5))}
+    assert found.packet["changed_files"] == WHOLE, "each is still named"
 
 
 def test_a_branch_of_more_files_than_a_packet_has_places_for(rack: Rack) -> None:
@@ -973,9 +1008,9 @@ def test_a_branch_of_more_files_than_a_packet_has_places_for(rack: Rack) -> None
     a.edit("src/rename.ts", "line 20\n", "line twenty\n")
     commit_all(a)
     a.say("Done.")
-    found = pinned(rack)
+    offered, found = offered_and_pinned(rack)
     assert "src/rename.ts" in texts(found, "change"), "what this session's record shows has a place first"
-    assert branch(rack)["files"] == 81 and len(found.packet["evidence"]) <= 64
+    assert offered["files"] == 81 and len(found.packet["evidence"]) <= 64
 
 
 # ── Pinned, and stale ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -998,19 +1033,21 @@ def new_turn(rack: Rack, a: Agent) -> None:
     a.say("Done.")
 
 
-@pytest.mark.parametrize("moves", [new_commit, edit_by_hand, new_file_by_hand, new_turn])
-def test_what_moves_between_the_offer_and_start_is_a_refusal_with_a_new_offer(rack: Rack, moves) -> None:
+def test_what_moves_between_the_offer_and_start_is_a_refusal_with_a_new_offer(rack: Rack) -> None:
     a = two_turns(rack)
     found = pinned(rack)
-    target = found.packet["target"]
-    assert check_freshness(rack.sources, target, found.digest)["state"] == "current"
-    moves(rack, a)
-    with pytest.raises(EvidenceRefused) as refusal:
-        rack.pin(target)
-    assert (refusal.value.code, refusal.value.reason) == ("stale_target", "evidence_changed")
-    assert refusal.value.offer["branch"]["target"] == branch(rack)["target"] != target
-    now = check_freshness(rack.sources, target, found.digest)
-    assert (now["state"], now["moved"]) == ("stale", "turn" if moves is new_turn else "revision")
+    target, digest = found.packet["target"], found.digest
+    assert check_freshness(rack.sources, target, digest)["state"] == "current"
+    for moves in (new_commit, edit_by_hand, new_file_by_hand, new_turn):  # each moves what the one before left on offer
+        moves(rack, a)
+        with pytest.raises(EvidenceRefused) as refusal:
+            rack.pin(target)
+        assert (refusal.value.code, refusal.value.reason) == ("stale_target", "evidence_changed"), moves.__name__
+        now = check_freshness(rack.sources, target, digest)
+        assert (now["state"], now["moved"]) == ("stale", "turn" if moves is new_turn else "revision"), moves.__name__
+        again = branch(rack)["target"]
+        assert refusal.value.offer["branch"]["target"] == again != target, moves.__name__
+        target, digest = again, None
 
 
 def test_a_running_turn_is_a_refusal(rack: Rack) -> None:
