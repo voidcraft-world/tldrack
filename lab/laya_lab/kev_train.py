@@ -112,7 +112,7 @@ class Recipe:
     accum: int
     weights_dtype: str
     checkpointing: int
-    #: Memory that must be available before it starts.
+    #: Memory that must be available before it starts: over the peak of either arm's smoke test.
     memory_gb: float
     epochs: int = 2
     lr: float = 2e-5
@@ -123,7 +123,7 @@ class Recipe:
 
 
 RECIPES = {
-    "0.8b": Recipe(batch=8, accum=1, weights_dtype="fp32", checkpointing=1, memory_gb=8.0),
+    "0.8b": Recipe(batch=8, accum=1, weights_dtype="fp32", checkpointing=1, memory_gb=10.0),
     "4b": Recipe(batch=2, accum=4, weights_dtype="bf16", checkpointing=1, memory_gb=14.0),
 }
 

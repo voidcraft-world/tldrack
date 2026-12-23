@@ -425,6 +425,16 @@ the next run wants `--replace`. Nothing registers or serves it. It stops, and le
 8 GB or memory runs out. Exit 0 · 1 it did not finish · 3 refused · 75 the gpu slot is held. Owned by
 `laya_lab/kev_train.py` — see the note there.
 
+Measured 2026-12-22 with `--smoke` on an M3 Pro with 36 GB that was busy with other work: 20 steps of eight invented
+rows, each as long as a state can be. Invented rows are easy, so they show that it trains, not that it helps.
+
+| Size | Questions a row | Seconds a step (median) | Peak memory |
+|---|---|---|---|
+| 0.8b | 1 | 13.6 | 7.3 GB |
+| 0.8b | 3 | 16.1 | 8.1 GB |
+| 4b | 1 | 44.6 | 12.6 GB |
+| 4b | 3 | 52.3 | 12.5 GB |
+
 ## The GPU guard, and the resource lease (optional)
 
 With nothing configured one lab GPU job runs at a time: a second one waits for `<data>/laya/gpu.lock`, naming who holds
