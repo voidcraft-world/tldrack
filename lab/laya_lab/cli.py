@@ -34,6 +34,7 @@
     laya-lab study abandon main        # give up a draw whose file is lost: it asks for the name, its turns stay held
     laya-lab study collect --run trial2 --study roster --voter rules   # one voter's answers, resumable (decisions.py)
     laya-lab study report --run trial2 --private   # misses, checked turns, then the rest (decision_report.py)
+    laya-lab study export --run trial2             # the public sets' figures as bench/studies/<date>.json (decision_export.py)
     laya-lab claude-vote               # a Claude model's p per bench state, on the subscription (claude_voter.py)
     laya-lab kev                       # Kev-0.8B from its pinned checkout: start, one invented case, stop (kev_server.py)
     laya-lab kev-train --size 0.8b --arm same-rows   # Kev fine-tuned here on rows the label budget allows (kev_train.py)
@@ -318,8 +319,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def add_study(commands: Any) -> None:
     """Two studies under one word, each verb with its owner: `draw` and `abandon` are the blind study of live turns
-    (study_draw.py); `collect`, `report` and `status` put one set of questions to many voters (decisions.py). `status`
-    without a run counts the blind grades and the signed-off batches (study_draw.py)."""
+    (study_draw.py); `collect`, `report` and `status` put one set of questions to many voters (decisions.py), and `export`
+    writes what they found as a public file (decision_export.py). `status` without a run counts the blind grades and the
+    signed-off batches (study_draw.py)."""
     from laya_lab.study_draw import DEFAULT_ID, DEFAULT_N
 
     verbs = commands.add_parser(
@@ -360,6 +362,21 @@ def add_study(commands: Any) -> None:
     report.add_argument("--cut", type=float, help="another ⚠️ cut for the open-work sets")
     report.add_argument(
         "--json", action="store_true", help="the figures as JSON; with --private it holds row positions, so it stays private"
+    )
+    export = verbs.add_parser("export", help="write bench/studies/<date>.json: a run's figures in aggregate, no row and no text")
+    export.add_argument(
+        "--run", required=True, action="append", help="a run to export; give it again for another in the same file"
+    )
+    export.add_argument(
+        "--private", action="store_true", help="also the operator's sets, in aggregate; they decide what is committed"
+    )
+    export.add_argument(
+        "--blocks",
+        default="models,ensembles,questions,routing,gap,learning_curve,resources",
+        help="which blocks, comma-separated (default: every one the runs can fill)",
+    )
+    export.add_argument(
+        "--without-near", action="store_true", help="rank without the rows that share a conversation with a voter's training rows"
     )
 
 
@@ -588,7 +605,10 @@ def reads_only(args: argparse.Namespace) -> bool:
     return (
         (args.command == "retrain" and args.owed)
         or args.command in ("status", "verdict", "bench")
-        or (args.command == "study" and (args.study_verb in ("report", "status") or (args.study_verb == "draw" and args.dry_run)))
+        or (
+            args.command == "study"
+            and (args.study_verb in ("report", "status", "export") or (args.study_verb == "draw" and args.dry_run))
+        )
         or (args.command == "registry" and args.registry_verb == "show")
         or (args.command == "teacher-kappa" and (args.check or args.verdict_json))
     )
@@ -839,6 +859,10 @@ LEGACY_COMMANDS = {"fleet": "rack"}
 
 
 def cmd_study(args: argparse.Namespace, base: Path | None) -> int:
+    if args.study_verb == "export":
+        from laya_lab.decision_export import command as export
+
+        return export(args)
     counts = args.study_verb == "status" and args.run is None
     if args.study_verb not in ("draw", "abandon") and not counts:
         from laya_lab.decisions import command

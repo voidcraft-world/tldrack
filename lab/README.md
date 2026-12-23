@@ -319,6 +319,7 @@ uv run laya-lab study status --run study1
 uv run laya-lab study report --run study1 --private      # --cut for another ⚠️ cut, --json for the figures as JSON
 uv run laya-lab study report --run study1 --no-ranking              # the tables alone, in seconds
 uv run laya-lab study report --run study1 --private --without-near  # ranks without the rows near a voter's training
+uv run laya-lab study export --run study1                           # the public sets' figures → bench/studies/<date>.json
 
 uv run laya-lab study collect --run bank1 --study questions --voter kev-4b --private   # the question bank, in three modes
 uv run laya-lab study report --run bank1 --private --no-ranking     # a line per question
@@ -380,6 +381,12 @@ uv run laya-lab study report --run bank1 --private --no-ranking     # a line per
   conversation with its training rows. `--json` says which rows those are, by position, so with `--private` its output
   stays on this machine. A tuned voter with no record gets no private figure. An `endpoint` voter says so itself: `"record": "released"`, or the
   folder in the laya store that has the record.
+
+- **The public file.** `study export` writes a run's figures as `bench/studies/<date>.json`: aggregates in blocks (models,
+  ensembles, questions, routing, gap, learning curve, resources), each with its own protocol, turns and interval method.
+  `--blocks` picks some, `--run` again adds another run, and `--private` adds the operator's turns in aggregate, which only
+  they may decide to commit. No row, id or text gets in, and the merged set has no block, because its labels are not all the
+  operator's. Where each figure comes from and what is refused: owned by `laya_lab/decision_export.py` — see the note there.
 
 The file formats: owned by `laya_lab/decisions.py` — see the note there. The first study's command,
 `python -m laya_lab.decisions <voter> | report`, still works and its files are still read.

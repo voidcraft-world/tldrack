@@ -47,7 +47,7 @@ from typing import Any
 
 import numpy as np
 
-from laya_lab import decision_stats
+from laya_lab import decision_stats, metrics
 from laya_lab.decision_stats import Columns, Fit, Predict, Repeat, Rows, fit_stack
 from laya_lab.latency import spread
 
@@ -320,6 +320,8 @@ def score(
         figures["fits"] = fits
     asked = [asked_in(system, repeat, named) for repeat in found]
     figures |= cost_of(system.voters, asked, ms)
+    if system.first:
+        figures["first_stage"] = list(dict.fromkeys(map(voter_of, system.columns[: system.first])))
     held = [flag for repeat in found for flag in _flags(repeat, named, "withholds", False)]
     if any(held):
         figures["withheld"] = round(statistics.fmean(held), 4)
@@ -351,7 +353,19 @@ def figures_of(found: Sequence[Repeat], served: Rows | None) -> dict[str, Any]:
         "ungraded": ungraded,
         "proven": not ungraded and all(verdict["proven"] and verdict["needs_inside"] is True for verdict in verdicts),
         "compared": verdicts[0]["compared"] and {key: verdicts[0]["compared"][key] for key in ("rows", "needs")},
+        **ranks_of(found),
     }
+
+
+def ranks_of(found: Sequence[Repeat]) -> dict[str, Any]:
+    """What comes after the win rule, each as the mean over the deals: `auc` with its interval, `pr_auc`, `brier`, `ece`."""
+    rows = found[0].rows
+    deals = [repeat.rows.probabilities for repeat in found]
+    out: dict[str, Any] = {"auc": decision_stats.auc_interval(deals, rows.expected, rows.groups)}
+    for name, measure in (("pr_auc", metrics.pr_auc), ("brier", metrics.brier), ("ece", metrics.ece)):
+        each = [value for ps in deals if (value := measure(ps, rows.expected)) is not None]
+        out[name] = round(statistics.fmean(each), 4) if each else None
+    return out
 
 
 def _flags(repeat: Repeat, columns: Mapping[str, Sequence[float]], name: str, otherwise: bool) -> list[bool]:

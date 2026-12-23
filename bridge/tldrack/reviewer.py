@@ -32,7 +32,7 @@ from typing import Any
 
 from tldrack.claude_cli import CALL_TIMEOUT_SECONDS, MAX_TURN_BUDGET_USD, MODEL_ALIASES, PlanLedger
 from tldrack.findings import compact_json, utf8_bytes
-from tldrack.review_plan import Usage
+from tldrack.review_plan import FiveHourLimit, Usage, nothing_said
 from tldrack.review_sandbox import Isolation, Room, Seatbelt, canary_holds
 from tldrack.review_wire import (
     REVIEW_CONCERNS_MAX,
@@ -107,7 +107,8 @@ class ReviewLimits:
 class ReviewSetup:
     """What this bridge reviews with. `client` is the CLI as it was found, a link or not. `on` is the operator's switch,
     asked and never remembered. `login_refused`: there is a login file, and it is not one to use. `plans` and `usage` are
-    the two readings of how full the login's plan is (`review_plan.py`). The last three are what a test replaces."""
+    the two readings of how full the login's plan is, and `five_hour_limit` what its profile says of it (`review_plan.py`).
+    The last three are what a test replaces."""
 
     client: str | None
     on: Callable[[], bool] = lambda: False
@@ -115,6 +116,7 @@ class ReviewSetup:
     login_refused: bool = False
     plans: PlanLedger = field(default_factory=PlanLedger)
     usage: Usage = lambda _account: None
+    five_hour_limit: FiveHourLimit = nothing_said
     limits: ReviewLimits = field(default_factory=ReviewLimits)
     isolation: Isolation = field(default_factory=Seatbelt)
     canary: Callable[[Isolation], bool] = canary_holds
@@ -159,6 +161,7 @@ def _call_setup(setup: ReviewSetup) -> CallSetup:
         login_refused=setup.login_refused,
         plans=setup.plans,
         usage=setup.usage,
+        five_hour_limit=setup.five_hour_limit,
         isolation=setup.isolation,
         canary=setup.canary,
         clock=setup.clock,

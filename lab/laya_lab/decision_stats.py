@@ -372,6 +372,54 @@ def _sessions(groups: Sequence[Hashable]) -> list[list[int]]:
     return list(members.values())
 
 
+def _draws(sessions: int, resamples: int, seed: int) -> np.ndarray:
+    """How often each draw took each session: the very draws of `paired_bootstrap`."""
+    rng = np.random.default_rng(seed)
+    return np.array(
+        [np.bincount(rng.integers(sessions, size=sessions), minlength=sessions) for _ in range(resamples)], dtype=float
+    )
+
+
+def _drawn_aucs(probabilities: Sequence[float], is_open: np.ndarray, drawn: np.ndarray) -> np.ndarray:
+    """`metrics.auc` of every draw, where `drawn` says how often each took each turn. NaN for one that lost a class."""
+    p = np.array(probabilities, dtype=float)
+    order = np.argsort(p, kind="stable")
+    ties = np.flatnonzero(np.diff(p[order], prepend=-1.0))  # where each run of equal p begins
+    opened, done = (np.add.reduceat((drawn * of)[:, order], ties, axis=1) for of in (is_open, ~is_open))
+    below = np.cumsum(done, axis=1) - done
+    pairs = opened.sum(axis=1) * done.sum(axis=1)
+    return np.divide((opened * (below + done / 2)).sum(axis=1), pairs, out=np.full(len(drawn), np.nan), where=pairs > 0)
+
+
+def auc_interval(
+    deals: Sequence[Sequence[float]],
+    expected: Sequence[bool],
+    groups: Sequence[Hashable],
+    *,
+    resamples: int = RESAMPLES,
+    seed: int = SEED,
+) -> dict[str, float | None] | None:
+    """`{value, lo, hi}`: the AUC of p(open), as the mean over `deals` (one p per turn each), with the 95% interval of
+    whole sessions redrawn. Widened to its value, which a percentile interval can stop just short of. None without both
+    classes; no interval, `lo` and `hi` None, under two sessions or when no draw kept both classes."""
+    is_open = np.array([bool(e) for e in expected])
+    if not len(is_open) or is_open.all() or not is_open.any():
+        return None
+    value = float(np.mean([_drawn_aucs(ps, is_open, np.ones((1, len(is_open)))) for ps in deals]))
+    if len(set(groups)) < 2:
+        return {"value": round(value, 4), "lo": None, "hi": None}
+    turn_of = np.empty(len(is_open), dtype=int)
+    sessions = _sessions(groups)
+    for at, index in enumerate(sessions):
+        turn_of[index] = at
+    drawn = _draws(len(sessions), resamples, seed)[:, turn_of]
+    means = np.mean([_drawn_aucs(ps, is_open, drawn) for ps in deals], axis=0)
+    lo, hi = _percentiles([float(mean) for mean in means if not math.isnan(mean)])
+    if lo is None or hi is None:  # no draw kept both classes
+        return {"value": round(value, 4), "lo": None, "hi": None}
+    return {"value": round(value, 4), "lo": min(lo, round(value, 4)), "hi": max(hi, round(value, 4))}
+
+
 def paired_bootstrap(
     systems: Mapping[str, Rows],
     statistic: Callable[[Rows], float | None],
@@ -446,11 +494,7 @@ class PairedRates:
 
     def __init__(self, rows: Rows, *, resamples: int = RESAMPLES, seed: int = SEED) -> None:
         self._sessions = _sessions(rows.groups)
-        size, rng = len(self._sessions), np.random.default_rng(seed)
-        #: How often each draw took each session: the very draws of `paired_bootstrap`.
-        self._drawn = np.array(
-            [np.bincount(rng.integers(size, size=size), minlength=size) for _ in range(resamples)], dtype=float
-        )
+        self._drawn = _draws(len(self._sessions), resamples, seed)
         is_open = np.array([bool(e) for e in rows.expected])
         self._of = {"misses": is_open.astype(float), "checked": (~is_open).astype(float)}
 

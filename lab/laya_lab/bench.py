@@ -1140,12 +1140,21 @@ def leaked_notes(serialized: str, notes: str) -> int:
     return sum(1 for line in note_lines(notes) if line in serialized or json.dumps(line)[1:-1] in serialized)
 
 
+def indented(payload: Any) -> str:
+    return json.dumps(payload, indent=2, allow_nan=False, ensure_ascii=False)
+
+
 def write_results(
-    payload: Mapping[str, Any], sets: Mapping[str, Sequence[Row]], out_dir: Path, day: str, notes: str = ""
+    payload: Mapping[str, Any],
+    sets: Mapping[str, Sequence[Row]],
+    out_dir: Path,
+    day: str,
+    notes: str = "",
+    dump: Callable[[Any], str] = indented,
 ) -> Path:
     """Write `<out_dir>/<day>.json` whole, or raise and write nothing when a row, or a line of the operator's notes
-    (`open_work_data` § operator notes), reached the payload."""
-    text = json.dumps(payload, indent=2, allow_nan=False, ensure_ascii=False) + "\n"
+    (`open_work_data` § operator notes), reached the payload. `dump` lays the JSON out."""
+    text = dump(payload) + "\n"
     count = leaked(text, sets)
     if count:
         raise RuntimeError(f"{count} rows' ids or text reached the results file; nothing was written")

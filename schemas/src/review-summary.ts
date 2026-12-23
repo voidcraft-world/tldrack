@@ -30,7 +30,8 @@ export const REVIEW_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
  * missing or its release was never proven (`tldrack review prove`). `no_login`: the operator added none (`tldrack review login`). `login_refused`:
  * its file is not private or not whole. `not_subscription`: a call would be, or was, billed another way. `canary_failed`:
  * the sandbox let the test program through. `plan_unknown`: no reading, or none recent enough, says how full the plan is
- * (`review_plan.py`). `plan_window`: the plan is at its stop (`claude_cli.py` PLAN_STOP_UTILIZATION) or in overage.
+ * (`review_plan.py`, also for a plan with no five-hour window: `five_hour_limit: false` on the profile).
+ * `plan_window`: the plan is at its stop (`claude_cli.py` PLAN_STOP_UTILIZATION) or in overage.
  */
 export const REVIEW_UNAVAILABLE_REASONS = ['off', 'platform', 'client_version', 'no_login', 'login_refused', 'not_subscription', 'canary_failed', 'plan_unknown', 'plan_window'] as const;
 export type ReviewUnavailableReason = (typeof REVIEW_UNAVAILABLE_REASONS)[number];

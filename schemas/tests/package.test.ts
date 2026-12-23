@@ -29,6 +29,7 @@ const LEAVES = [
   'script-runs',
   'session-lineage',
   'shared-memory',
+  'study-results',
   'task-groups',
   'topic-labels',
 ];
