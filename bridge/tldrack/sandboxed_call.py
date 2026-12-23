@@ -3,8 +3,8 @@
 A CALLER BRINGS WHAT IS ASKED, THIS MODULE HOW. A caller gives its `CallKind` (the instruction and the answer's schema), the
 packet as bytes, a validator, its own switch and its limits. Everything that makes the call safe is here, once: the
 capability, the room, the budget, the login's token, the deadline, the cancel, the reading of the stream, the plan ledger
-and the checks on what came back. Its callers: `reviewer.py`. The process it runs in: owned by `review_sandbox.py` — see the
-note there.
+and the checks on what came back. Its callers: `reviewer.py` and `lessons/reflector.py`. The process it runs in: owned by
+`review_sandbox.py` — see the note there.
 
 ONE PATH, NO FALLBACK. `run_call` asks `proven_client` again before each launch: the switch, the platform, the login, its
 bill, the plan's room, the client's release and the canary. Any one missing ends the call with that reason and nothing sent.
