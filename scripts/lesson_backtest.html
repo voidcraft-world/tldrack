@@ -1,0 +1,252 @@
+<!doctype html>
+<!-- The page of scripts/lesson_backtest.py, which fills in the policy and the data: see the note there. Every text of a run is
+     set as text, never as HTML. Whether a lesson came up again is drawn only once there is a choice, and opening it fixes that
+     choice. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="__POLICY__">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson backtest</title>
+<style>
+:root { color-scheme: light dark; --line: light-dark(#d5d8dd, #3a3f47); --soft: light-dark(#5a616b, #a3abb6);
+    --card: light-dark(#ffffff, #1d2025); --page: light-dark(#f4f5f7, #141619); --ink: light-dark(#1b1e23, #e8eaed);
+    --mark: light-dark(#0b57a4, #8cc0f5); --warn: light-dark(#8a3b00, #f2b27a); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 60rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+h1 { font-size: 1.6rem; margin: 0 0 .5rem; }
+h2 { font-size: 1.25rem; margin: 2.5rem 0 .75rem; }
+h3 { font-size: 1.1rem; margin: 0 0 .5rem; }
+h4 { font-size: .95rem; margin: 1rem 0 .35rem; }
+p { margin: .35rem 0; }
+code, .id { font: .85em ui-monospace, monospace; }
+.soft { color: var(--soft); }
+.warn { color: var(--warn); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 1rem 1.1rem; margin: 0 0 1rem; }
+.lesson { font-size: 1.1rem; }
+.wide { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; min-width: 34rem; font-size: .92rem; }
+th, td { border-top: 1px solid var(--line); padding: .4rem .6rem .4rem 0; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+th { color: var(--soft); font-weight: 600; white-space: nowrap; }
+td:nth-child(2) { white-space: nowrap; }
+figure { margin: .5rem 0; border-left: 3px solid var(--line); padding-left: .75rem; }
+pre { margin: .25rem 0; max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: .85rem/1.45 ui-monospace, monospace; }
+summary { cursor: pointer; }
+fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 1rem 0 0; padding: .5rem .75rem .75rem; }
+label { display: inline-flex; gap: .4rem; align-items: center; margin-right: 1.25rem; min-height: 2rem; }
+button { font: inherit; padding: .4rem .9rem; border-radius: 6px; border: 1px solid var(--mark); background: transparent; color: var(--mark); cursor: pointer; }
+button:disabled { border-color: var(--line); color: var(--soft); cursor: default; }
+:focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
+.again { margin-top: 1rem; }
+textarea { width: 100%; height: 9rem; margin-top: .75rem; font: .8rem ui-monospace, monospace; background: var(--page); color: var(--ink); border: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<main id="page"></main>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+'use strict';
+const data = JSON.parse(document.getElementById('data').textContent);
+const store_key = `lesson-backtest:${data.selection}:${data.lessons}`;
+const lessons = data.runs.filter((run) => run.outcome === 'lesson');
+const state = read_state();
+
+const ENDS = {
+    lesson: 'a lesson', none: 'no lesson', same_as: 'a lesson it was given already says it', failed: 'the call failed',
+    lost: 'sent, and the answer was never kept', no_packet: 'its record could not be made into a packet', not_done: 'not drafted yet',
+};
+const REASONS = { no_friction: 'no question, correction or failing check, so no call was made' };
+const CHECKS = {
+    too_generic: 'Too generic: it fits over a third of the later steps. Nobody was asked about them.',
+    no_match: 'It fits no later step.',
+    no_record: 'It fits later steps, and none of them has a record to read.',
+    failed: 'The check failed, so nobody knows whether it came up again.',
+    lost: 'The check was sent and its answer was never kept, so nobody knows whether it came up again.',
+    not_done: 'Not checked yet.',
+};
+
+function read_state() {
+    const blank = Object.fromEntries(lessons.map((run) => [run.id, { keep: null, supported: null, opened: false }]));
+    try {
+        const kept = JSON.parse(localStorage.getItem(store_key)) || {};
+        for (const id of Object.keys(blank)) if (kept[id]) Object.assign(blank[id], kept[id]);
+    } catch { /* A page in a frame may have no storage. The choices then last as long as the page. */ }
+    return blank;
+}
+
+function save_state() {
+    try { localStorage.setItem(store_key, JSON.stringify(state)); } catch { /* as in read_state */ }
+}
+
+function el(tag, name, ...children) {
+    const node = document.createElement(tag);
+    if (name) node.className = name;
+    node.append(...children.filter((child) => child !== null && child !== undefined).map((child) => (typeof child === 'number' ? String(child) : child)));
+    return node;
+}
+
+function when(at) {
+    return at === null ? 'no time' : `${new Date(at * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+}
+
+function quotes(items) {
+    return items.map((item) => el('figure', '',
+        el('figcaption', 'soft', el('span', 'id', item.id), ` ${item.kind}${item.step ? ` of ${item.step}` : ''}, ${when(item.at)}`),
+        el('pre', '', item.text)));
+}
+
+function table(heads, rows) {
+    return el('div', 'wide', el('table', '',
+        el('thead', '', el('tr', '', ...heads.map((head) => el('th', '', head)))),
+        el('tbody', '', ...rows.map((row) => el('tr', '', ...row.map((cell) => el('td', '', cell)))))));
+}
+
+function folded(title, ...children) {
+    return el('details', '', el('summary', '', title), ...children);
+}
+
+function tried_rows(run) {
+    return table(['What was tried', 'Verdict', 'Why', 'Evidence'],
+        run.tried.map((row) => [row.what, row.verdict.replace('_', ' '), row.why, row.evidence.join(', ')]));
+}
+
+function chosen(id) {
+    const choice = state[id];
+    return choice.keep === false || (choice.keep === true && choice.supported !== null);
+}
+
+function options(id, field, title, names) {
+    const group = el('fieldset', '', el('legend', '', title));
+    for (const [value, words] of names) {
+        const input = document.createElement('input');
+        input.type = 'radio';
+        input.name = `${id}-${field}`;
+        input.checked = state[id][field] === value;
+        input.disabled = state[id].opened;
+        input.addEventListener('change', () => { state[id][field] = value; changed(id); });
+        group.append(el('label', '', input, words));
+    }
+    return group;
+}
+
+/** Redraws one lesson's choice and what depends on it. */
+function draw_choice(id) {
+    const place = choice_places[id];
+    const open = el('button', '', state[id].opened ? 'Your choice is fixed' : 'Fix my choice and show whether it came up again');
+    open.type = 'button';
+    open.disabled = state[id].opened || !chosen(id);
+    open.addEventListener('click', () => { state[id].opened = true; changed(id); });
+    place.replaceChildren(
+        options(id, 'keep', 'Would you keep this lesson?', [[true, 'Keep'], [false, 'Drop']]),
+        state[id].keep === true ? options(id, 'supported', 'Does all the evidence it cites support it?', [[true, 'Yes'], [false, 'No']]) : '',
+        el('div', 'again', open),
+        state[id].opened ? came_up(data.checks[id]) : '');
+}
+
+function changed(id) {
+    save_state();
+    const held = document.activeElement;
+    const [name, at] = held?.name ? [held.name, [...document.getElementsByName(held.name)].indexOf(held)] : [];
+    draw_choice(id);
+    if (name) document.getElementsByName(name)[at]?.focus();
+    draw_export();
+}
+
+function came_up(check) {
+    const said = CHECKS[check.outcome] || (check.runs.length
+        ? `It came up again in ${check.runs.length} later ${check.runs.length === 1 ? 'run' : 'runs'}: ${check.runs.join(', ')}.`
+        : 'It did not come up again in the steps that were checked.');
+    const count = (word) => check.steps.filter((step) => step.came_up === word).length;
+    return el('section', 'again',
+        el('h4', '', 'Did it come up again?'),
+        el('p', '', said, check.reason ? ` (${check.reason})` : ''),
+        check.of === undefined || check.of === null ? '' : el('p', 'soft',
+            `It fits ${check.matched} of the ${check.of} later steps of its repository.`,
+            check.unreadable ? ` ${check.unreadable} of those have no record to read.` : '',
+            check.steps.length ? ` ${check.steps.length} were checked: ${count('yes')} yes, ${count('no')} no, ${count('unclear')} unclear.` : ''),
+        check.same_as.length ? el('p', 'soft', `Later drafting runs that said it again: ${check.same_as.join(', ')}. They do not count.`) : '',
+        ...(check.steps || []).map((step) => folded(`${step.came_up}: ${step.run} ${step.step}, ${step.title}`,
+            el('p', '', step.why),
+            el('p', 'soft', 'It fits by ', [...step.paths.map(([glob, path]) => `${glob} (${path})`), ...step.terms].join(', '), '.'),
+            ...quotes(step.evidence))));
+}
+
+function lesson_card(run) {
+    const lesson = run.lesson;
+    const own = new Set(lesson.evidence);
+    choice_places[run.id] = el('div', '');
+    return el('article', 'card',
+        el('h3', '', `When ${lesson.cue}`),
+        el('p', 'lesson', lesson.lesson),
+        el('p', 'soft', el('span', 'id', run.id), ` from ${run.run}, which ended ${when(run.ended_at)} after ${run.steps} steps`),
+        el('p', '', `Confidence ${lesson.confidence}: ${lesson.why}`),
+        el('h4', '', 'Where it would be handed out'),
+        lesson.scope.paths.length ? el('p', '', 'Paths: ', el('code', '', lesson.scope.paths.join('  '))) : '',
+        lesson.scope.terms.length ? el('p', '', 'Terms: ', el('code', '', lesson.scope.terms.join(', '))) : '',
+        el('h4', '', 'The evidence it cites'),
+        ...quotes(run.evidence.filter((item) => own.has(item.id))),
+        el('h4', '', 'What the run tried'),
+        tried_rows(run),
+        run.evidence.some((item) => !own.has(item.id))
+            ? folded('The evidence those rows cite besides', ...quotes(run.evidence.filter((item) => !own.has(item.id)))) : '',
+        choice_places[run.id]);
+}
+
+function run_card(run) {
+    const why = run.reason ? `: ${REASONS[run.reason] || run.reason}${run.rule ? `, ${run.rule}` : ''}` : '';
+    return el('article', 'card',
+        el('h3', '', `${run.run}: ${ENDS[run.outcome]}${why}`),
+        el('p', 'soft', `Ended ${when(run.ended_at)} after ${run.steps} steps`),
+        run.said ? el('p', '', run.said) : '',
+        run.tried ? folded('What the run tried', tried_rows(run), ...quotes(run.evidence)) : '');
+}
+
+function exported() {
+    const choices = Object.fromEntries(lessons.map(({ id }) => [id,
+        { keep: state[id].keep, supported: state[id].keep ? state[id].supported : null, opened: state[id].opened }]));
+    return `${JSON.stringify({ format: data.format, selection: data.selection, lessons: data.lessons, choices }, null, 2)}\n`;
+}
+
+function draw_export() {
+    const done = lessons.filter((run) => chosen(run.id)).length;
+    const save = el('button', '', 'Save my choices');
+    save.type = 'button';
+    save.disabled = done < lessons.length;
+    save.addEventListener('click', () => {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([exported()], { type: 'application/json' }));
+        link.download = 'lesson-choices.json';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    });
+    const text = el('textarea', '');
+    text.readOnly = true;
+    text.value = exported();
+    text.setAttribute('aria-label', 'My choices as text');
+    export_place.replaceChildren(
+        el('p', '', `${done} of ${lessons.length} chosen.`),
+        save,
+        done < lessons.length ? '' : folded('Or copy them as text', text),
+        el('p', 'soft', 'Then hold them to the pass mark: ', el('code', '', 'lesson_backtest.py score --choices FILE')));
+}
+
+const choice_places = {};
+const export_place = el('div', 'card');
+const others = data.runs.filter((run) => run.outcome !== 'lesson');
+document.getElementById('page').append(
+    el('h1', '', 'Which of these lessons would you keep?'),
+    el('p', '', `Each was drafted from one finished run. ${data.runs.length} runs ended before ${when(data.before)}: ${lessons.length} gave a lesson and ${others.length} did not.`),
+    el('p', '', `Whether a lesson came up again in the ${data.later.runs} later runs is hidden until you choose, and looking fixes your choice.`),
+    el('p', 'soft', data.totals),
+    el('h2', '', 'Lessons'),
+    ...(lessons.length ? lessons.map(lesson_card) : [el('p', '', 'No run gave a lesson.')]),
+    el('h2', '', 'Your choices'),
+    export_place,
+    el('h2', '', 'Runs that gave no lesson'),
+    ...(others.length ? others.map(run_card) : [el('p', '', 'Every run gave one.')]));
+for (const run of lessons) draw_choice(run.id);
+draw_export();
+</script>
+</body>
+</html>

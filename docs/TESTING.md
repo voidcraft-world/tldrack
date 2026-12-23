@@ -229,8 +229,20 @@ a session on the default tmux server, where it would be a row on the operator's 
 A rack whose reviewer is a test double: `--tldrack "uv run --project bridge python scripts/review_double.py"`.
 What a test controls, and why no other bridge can do it: owned by `scripts/review_double.py`. A journey takes one
 with `start_rack({ reviewer: 'double' })` and switches `adversarial_review` on itself. A double proves the transport and
-never what a model finds. The invented cases and the score to hold a real answer to: `scripts/review_cases.py`. The one
-script that asks a real model, at most twice and only with `--send`: `scripts/review_trial.py`. No test runs it with a login.
+never what a model finds. The invented cases and the score to hold a real answer to: `scripts/review_cases.py`. Two
+scripts ask a real model, only with `--send`, and no test runs either with a login: `scripts/review_trial.py`, at most twice,
+and `scripts/lesson_backtest.py`.
+
+## The lesson backtest
+
+`scripts/lesson_backtest.py` drafts lessons from old LEAD runs and checks them against the runs that came after. Its commands,
+in order: `select`, `draft`, `check`, `page`, `score`. Each takes `--help`. What each one promises is owned by the script's
+docstring. See the note there. `draft` and `check` send nothing without `--send`, and what they write is the text of real
+runs: it stays under `<state>/lesson-backtest/` and never enters a tree, a commit or a pull request.
+
+`bridge/tests/test_lesson_backtest.py` runs all of it on an invented store with a scripted client. It is in the bridge's
+project because it needs the package and its test bench. The page's own script runs there under node, against
+`bridge/tests/fixtures/lesson_page_harness.cjs`.
 
 ## Local verification
 
