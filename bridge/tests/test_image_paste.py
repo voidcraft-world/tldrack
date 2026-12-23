@@ -126,6 +126,7 @@ setTimeout(()=>{
     if (config.storage) for (const fn of listeners.storage) fn(config.storage);
 }, 10);
 const on_page = (node) => { while (node.parent) node = node.parent; return node === document.body; };
+// The answer is the end: a timer the page left armed (SYNC's 4 seconds) must not hold node open.
 setTimeout(()=>process.stdout.write(JSON.stringify({claimed,stopped,drop_effect,uploads,pasted,typed,
     font_size:window.term?.options?.fontSize ?? null,
     saved:Object.fromEntries(prefs),
@@ -142,7 +143,7 @@ setTimeout(()=>process.stdout.write(JSON.stringify({claimed,stopped,drop_effect,
     stepper:(()=>{ const g = elements.find(e=>e.attrs['aria-label'] === 'Worker ceiling');
         return g && {display:g.style.display, title:g.title, text:g.children.map(c=>c.textContent),
             disabled:g.children.filter(c=>c.disabled).map(c=>c.attrs['aria-label'])}; })(),
-    rekey:elements.find(e=>e.textContent === 'REKEY')?.style.display ?? null})), 20);
+    rekey:elements.find(e=>e.textContent === 'REKEY')?.style.display ?? null}), ()=>process.exit(0)), 20);
 """
 
 
