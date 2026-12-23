@@ -25,6 +25,12 @@ graded it, or it was graded before this rule) can never be a clean row again. It
 operator correction and buy no sweep row. This is the one way a key changes half, and it only goes that way. A key held
 in the reserve is in no training record, so it never becomes spent.
 
+DRAWN FOR THE BLIND STUDY (`study.py`). A drawn key is RESERVE whatever its hash, whoever labelled it, and before
+anyone did: a turn measured blind must not have taught the model it measures. It is held harder than the rest of the
+reserve, which exists to be swept: no sweep reads a drawn key either (`review_data.clean_label_rows`), so a cut is
+never set on the turns that judge it. It leaves with its study, not before. "A drawn key" is any key of a drawn TURN,
+one it gets after the draw included (`turns.py` owns which texts are one turn).
+
 WHAT A SWEEP READS. Every clean row of either half: a label nothing trained on is held out, whichever half it is in.
 The TRAIN half's rows are clean only until the next retrain takes them; the reserve's stay. `review_data.sweep_readiness`
 counts both and says how many are the reserve, which is what a new checkpoint starts with. This is also why this rule
@@ -41,7 +47,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from laya_bridge import review_log, rows
+from laya_bridge import review_log, rows, study
 from laya_bridge.review_log import OperatorFold
 from laya_bridge.review_surfaces import REVIEW_SURFACES
 
@@ -59,14 +65,18 @@ def drawn(key: str) -> str:
 
 @dataclass(frozen=True)
 class Budget:
-    """One surface's budget at one moment: the keys the operator has a live label on (never a `golden:` key), and
-    the keys any checkpoint of its fine-tune trained on (`rows.trained_keys`)."""
+    """One surface's budget at one moment: the keys the operator has a live label on (never a `golden:` key), the keys
+    any checkpoint of its fine-tune trained on (`rows.trained_keys`), and the keys an open study holds (`study.held`)."""
 
     operator: frozenset[str]
     trained: frozenset[str]
+    study: frozenset[str] = frozenset()
 
     def half(self, key: str) -> str | None:
-        """RESERVE or TRAIN for an operator-labelled key; None for any other (only the operator's labels are budgeted)."""
+        """RESERVE for a drawn key, RESERVE or TRAIN for an operator-labelled one; None for any other (only what the
+        operator labels, or was dealt to label blind, is budgeted)."""
+        if key in self.study:
+            return RESERVE
         if key not in self.operator:
             return None
         return RESERVE if drawn(key) == RESERVE and key not in self.trained else TRAIN
@@ -79,7 +89,7 @@ class Budget:
 
     @property
     def reserve(self) -> frozenset[str]:
-        return frozenset(key for key in self.operator if self.is_reserve(key))
+        return frozenset(key for key in self.operator | self.study if self.is_reserve(key))
 
     def withhold(
         self, train_rows: Iterable[Mapping[str, Any]], held: frozenset[str] | None = None
@@ -107,9 +117,9 @@ def _state_key(state: object) -> str | None:
         return None
 
 
-def budget_of(operator_keys: Iterable[str], trained: Iterable[str]) -> Budget:
-    """Pure: the budget over these operator-labelled keys and this training record."""
-    return Budget(frozenset(key for key in operator_keys if not key.startswith("golden:")), frozenset(trained))
+def budget_of(operator_keys: Iterable[str], trained: Iterable[str], held: Iterable[str] = ()) -> Budget:
+    """Pure: the budget over these operator-labelled keys, this training record and an open study's `held` keys."""
+    return Budget(frozenset(key for key in operator_keys if not key.startswith("golden:")), frozenset(trained), frozenset(held))
 
 
 def read(base: Path, surface: str, fold: OperatorFold | None = None) -> Budget:
@@ -118,7 +128,7 @@ def read(base: Path, surface: str, fold: OperatorFold | None = None) -> Budget:
     (which would train on the whole reserve)."""
     current = fold if fold is not None else review_log.read_fold(base, surface)[1]
     trained, _without = rows.trained_keys(base, REVIEW_SURFACES[surface].fine_tune)
-    return budget_of(current.labels, trained)
+    return budget_of(current.labels, trained, study.read(base, surface).held)
 
 
 def counts(keys: Iterable[str], labels: Mapping[str, bool]) -> dict[str, int]:

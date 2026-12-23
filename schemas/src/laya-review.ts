@@ -15,6 +15,7 @@ export const REVIEW_KEY = /^(?:[0-9a-f]{16}|golden:[a-z0-9][a-z0-9-]{0,63})$/;
 export const REVIEW_ANSWER_ID = /^a_[0-9a-f]{16}$/;
 /** Every stratum, in the order a key is placed (`review_data.py` owns what each holds and why). */
 export const REVIEW_STRATA = [
+  'study',
   'sample',
   'live_sample',
   'challenger',
@@ -36,6 +37,10 @@ export const REVIEW_WAVE_ID = /^w_[0-9a-f]{16}$/;
 /** The most texts one wave card grades (`review_data.py` WAVE_MAX). */
 export const REVIEW_WAVE_MAX = 12;
 const textKey = z.string().regex(/^[0-9a-f]{16}$/);
+/** A golden case's id, without its `golden:` (`lab_files.py` CASE_ID). */
+const CASE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/** The sign-off's two answers (`signals.py` ANSWERS). */
+export const REVIEW_SIGNOFF_ANSWERS = ['agree', 'flip'] as const;
 /** The three marks a turn end can draw on the agent rack: ✅ done · 💬 reply (unsure) · ⚠️ open. Owner of the cuts:
  *  bridge/tldrack/open_work.py § Three bands. */
 export const REVIEW_BANDS = ['done', 'reply', 'open'] as const;
@@ -73,6 +78,11 @@ export const REVIEW_READ_SINCE = '2026-11-19T00:00:00Z';
 /** The four-way grade's classes, DONE, its READ half and the two OPEN halves, in the order a readout prints them
  *  (`review_data.py` GRADES, the twin; `grade_of` owns which row is which). */
 export const REVIEW_GRADES = ['done', 'read', 'running', 'you'] as const;
+/** The blind lane (`review_data.py` THE BLIND STUDY): `/review/queue?stratum=study` deals `studies` and `signoffs`. */
+export const REVIEW_STUDY_STRATUM = 'study' satisfies (typeof REVIEW_STRATA)[number];
+/** A draw's id (`study.py` DRAW_ID) and a turn signal's (`signals.py` SIGNALS). */
+export const REVIEW_DRAW_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+export const REVIEW_SIGNAL = /^[a-z][a-z0-9_]{0,63}$/;
 const NEEDS_SIDE = 'needs rides on its own side: read beside DONE, you and running beside OPEN';
 /** The most blind retests one queue page carries (`review_data.py` `retest_cards`: one per 10 cards of a 50-card page). */
 export const REVIEW_RETEST_PAGE_MAX = 5;
@@ -283,6 +293,47 @@ export const reviewStatsSchema = z.object({
   // Which side the operator took on the @challenger's graded disagreements (`review_data.py` `challenger_sides` owns
   // what counts): what PROMOTE CHALLENGER reads. Null without a @challenger; absent from an older bridge.
   challenger: z.object({ name: basename, graded: n, with_challenger: n, remaining: n }).nullable().optional(),
+  // The open blind study (`review_data.py` `study_stats`): how many turns it drew and how many are graded. Never how
+  // they were graded. Null with none open; absent from an older bridge. `faults`: the draws it cannot deal, by code
+  // (`study.py` owns them: IT FAILS CLOSED); a code this page does not know is still a fault.
+  study: z
+    .object({
+      total: n,
+      graded: n,
+      skipped: n,
+      remaining: n,
+      last_answer_id: z.string().regex(REVIEW_ANSWER_ID).nullable(),
+      faults: z
+        .array(z.object({ draw: z.string().regex(REVIEW_DRAW_ID), code: z.string().max(16) }))
+        .max(100)
+        .optional(),
+    })
+    .nullable()
+    .optional(),
+  // The turn signals' sign-off (`signals.py` owns the rule): the sampled claims and each batch's standing. `bound`: how
+  // many of an accepted batch's claims can still be wrong. Null without a suite; absent from an older bridge.
+  signoff: z
+    .object({
+      total: n,
+      answered: n,
+      remaining: n,
+      batches: z
+        .array(
+          z.object({
+            batch: z.string().max(16),
+            claims: n,
+            sample: n,
+            agreed: n,
+            flipped: n,
+            state: z.enum(['pending', 'accepted', 'rejected', 'short']), // short: too few texts to sample
+            bound: n.nullable(),
+          })
+        )
+        .max(999),
+      last_answer_id: z.string().regex(REVIEW_ANSWER_ID).nullable(),
+    })
+    .nullable()
+    .optional(),
   // The daily phone door: cards waiting that the phone's RECENT list can grade, and how many make a push worth one
   // (`review_data.py` DOOR_STRATA / DOOR_MIN; sent by plugins/phone-link). Absent from an older bridge.
   door: z.object({ waiting: n, min: n }).optional(),
@@ -311,6 +362,34 @@ export const reviewRetestCardSchema = z.object({
   needs: z.array(reviewNeedsSchema).max(REVIEW_NEEDS.length), // the halves this surface takes; [] = OPEN or DONE only
   read: reviewReadSchema.nullable().optional(), // what was read, never what was answered
 });
+/** A blind study card (`review_data.py` `study_card`): a turn drawn at random, as its draw file holds it. STRICT, alone
+ *  among the responses: any field more than these would be something the operator must not see before grading, so a
+ *  bridge that sends one gets no card drawn rather than a card drawn without it. Answer it through `/review/study`. */
+export const reviewStudyCardSchema = z.strictObject({
+  item_id: z.string().max(200), // `${surface}:study:${key}`
+  key: textKey,
+  surface: layaReviewSurfaceSchema,
+  draw: z.string().regex(REVIEW_DRAW_ID),
+  text: z.string().min(1).max(4_000), // the tail, as a card keeps it
+  text_chars: n,
+  truncated: z.boolean(),
+  at: iso, // when the turn ended, for the conversation round it
+  needs: z.array(reviewNeedsSchema).max(REVIEW_NEEDS.length),
+  read: reviewReadSchema.nullable(),
+});
+/** One proposed label of one invented case (`signals.py`): the text, the question, and what its writer said. Answer it
+ *  through `/review/signoff`. */
+export const reviewSignoffCardSchema = z.object({
+  item_id: z.string().max(200), // `${surface}:signoff:${case_id}:${signal}`
+  surface: layaReviewSurfaceSchema,
+  case_id: z.string().regex(CASE_ID),
+  batch: z.string().max(16),
+  signal: z.string().regex(REVIEW_SIGNAL),
+  question: z.string().min(1).max(200),
+  proposed: z.boolean(),
+  request: z.string().max(2_000).nullable(), // what the turn was asked, null when the case does not say
+  text: z.string().min(1).max(8_000), // whole, never cut: a claim is judged on all of it
+});
 export const reviewQueueSchema = z.object({
   ...envelope,
   surfaces: z.array(reviewStatsSchema).max(20),
@@ -318,6 +397,9 @@ export const reviewQueueSchema = z.object({
   cards: z.array(reviewCardSchema).max(50),
   // The blind retests this page deals, before its cards; empty on a narrowed deal, absent from an older bridge.
   retests: z.array(reviewRetestCardSchema).max(REVIEW_RETEST_PAGE_MAX).optional(),
+  // The blind lane's cards, on `stratum=study` only, whose `cards` is empty. Absent from an older bridge.
+  studies: z.array(reviewStudyCardSchema).max(50).optional(),
+  signoffs: z.array(reviewSignoffCardSchema).max(50).optional(),
   sources: z.record(z.string(), z.string().max(16)), // ok | missing | too_large | refused
   generated_at: iso,
 });
@@ -353,6 +435,18 @@ export const reviewRetestRequestSchema = z
     needs: reviewNeedsSchema.optional(), // on its own side of open (`needs_side_ok`)
   })
   .refine((body) => needs_side_ok(body.needs, body.open), { path: ['needs'], message: NEEDS_SIDE });
+/** A blind grade of a drawn turn: `open` null is a SKIP, and an OPEN says which OPEN (`review.py` `study`). */
+export const reviewStudyRequestSchema = z
+  .strictObject({ surface: layaReviewSurfaceSchema, key: textKey, open: z.boolean().nullable(), needs: reviewNeedsSchema.optional() })
+  .refine((body) => needs_side_ok(body.needs, body.open), { path: ['needs'], message: NEEDS_SIDE });
+/** AGREE or FLIP of one proposed label, named with the label the card showed (`review.py` `signoff`). */
+export const reviewSignoffRequestSchema = z.strictObject({
+  surface: layaReviewSurfaceSchema,
+  case_id: z.string().regex(CASE_ID),
+  signal: z.string().regex(REVIEW_SIGNAL),
+  proposed: z.boolean(),
+  answer: z.enum(REVIEW_SIGNOFF_ANSWERS),
+});
 /** The agent rack's grade of one live verdict, from the ⚠️'s own menu: ✗ NOT OPEN is `open: false`, ✓ STILL OPEN
  *  `open: true`. Never an HTTP body: tldrack sends it to the plugin in process (`review.py` `rack` owns what
  *  it records, `plugin.py` why it has no HTTP door). The answer comes back as `reviewResultSchema`. */
@@ -392,6 +486,26 @@ const retestRefSchema = z.object({
 /** retest: success → the new retest row's ref; a refusal (`retest_stale`, `already_retested`, `not_due`) records nothing. */
 export const reviewRetestResultSchema = z.object({ ...envelope, retest: retestRefSchema.nullable(), stats: reviewStatsSchema.nullable() });
 
+const studyRefSchema = z.object({
+  answer_id: z.string().regex(REVIEW_ANSWER_ID),
+  key: textKey,
+  draw: z.string().regex(REVIEW_DRAW_ID),
+  open: z.boolean().nullable(), // null: skipped
+  needs: reviewNeedsSchema.nullable(),
+});
+/** study: success → the new row's ref; already_answered → the live one; `not_drawn` → null. A refusal records nothing. */
+export const reviewStudyResultSchema = z.object({ ...envelope, study: studyRefSchema.nullable(), stats: reviewStatsSchema.nullable() });
+const signoffRefSchema = z.object({
+  answer_id: z.string().regex(REVIEW_ANSWER_ID),
+  case_id: z.string().regex(CASE_ID),
+  signal: z.string().regex(REVIEW_SIGNAL),
+  proposed: z.boolean(),
+  answer: z.enum(REVIEW_SIGNOFF_ANSWERS),
+});
+/** signoff: success → the new row's ref; already_answered → the live one, null when the suite itself carries the
+ *  sign-off; `not_sampled` / `claim_changed` → null. A refusal records nothing. */
+export const reviewSignoffResultSchema = z.object({ ...envelope, signoff: signoffRefSchema.nullable(), stats: reviewStatsSchema.nullable() });
+
 // ── the RECENT list ──────────────────────────────────────────────────────────
 
 /** One live verdict, newest first. `mark` is what the rack drew (the decision's own cuts); `band` is where p falls at
@@ -423,6 +537,15 @@ export const reviewRecentRowSchema = z.object({
   reference_open: z.boolean().nullable(),
   operator: answerRefSchema.nullable(), // the live answer on this text, if any
 });
+/** A live turn a blind study drew, which `rows` leaves out: when it ended and in which session, and never what the rack
+ *  drew for it (`review_data.py` `held_rows`). */
+export const reviewHeldRowSchema = z.object({
+  key: textKey,
+  at: iso,
+  subject: z.string().max(128).nullable(),
+  conversation: z.string().regex(LAYA_LEDGER_CONVERSATION).nullable(),
+  graded: z.boolean(), // the study's own blind grade
+});
 const bandTallySchema = z.object({ n, reviewed: n, right: n.nullable(), open: n });
 export const reviewRecentSummarySchema = z.object({
   n,
@@ -449,6 +572,8 @@ export const reviewRecentSchema = z.object({
   surface: layaReviewSurfaceSchema.nullable(),
   rows: z.array(reviewRecentRowSchema).max(REVIEW_RECENT_MAX),
   summary: reviewRecentSummarySchema.nullable(),
+  // The turns a blind study holds, newest first, on the first page only. Absent from an older bridge.
+  held: z.array(reviewHeldRowSchema).max(REVIEW_RECENT_MAX).optional(),
   stats: reviewStatsSchema.nullable(),
   sources: z.record(z.string(), z.string().max(16)),
   generated_at: iso,
@@ -465,6 +590,24 @@ const operatorRowHead = {
   by: z.literal('operator'),
   surface: layaReviewSurfaceSchema,
 };
+/** The refinement every row with both halves takes. */
+const needsSide = [
+  (row: { needs?: z.infer<typeof reviewNeedsSchema>; open?: boolean }) => needs_side_ok(row.needs, row.open),
+  { path: ['needs'] as PropertyKey[], message: NEEDS_SIDE },
+] as const;
+/** What a row that names a draw's turns holds. A large draw takes several, numbered from 1, `part` of `parts`. */
+const drawPart = {
+  draw: z.string().regex(REVIEW_DRAW_ID),
+  part: n.min(1),
+  parts: n.min(1),
+  keys: z.array(textKey).min(1).max(64), // `draw`: every key drawn; `abandon`: every key that stays held
+};
+const onePart = [
+  (row: { part: number; parts: number }) => row.part <= row.parts,
+  { path: ['part'] as PropertyKey[], message: 'part is one of parts' },
+] as const;
+/** What a blind row says, a retest's and a study's alike. `open` absent: the operator could not say, or skipped. */
+const blindGrade = { open: z.boolean().optional(), needs: reviewNeedsSchema.optional() }; // `needs_side_ok` holds the pair
 
 /** One line of `<data>/laya/data/<stem>-operator.jsonl`. Python mirror: laya_bridge/review_log.py. */
 export const operatorAnswerRowSchema = z.discriminatedUnion('op', [
@@ -495,7 +638,7 @@ export const operatorAnswerRowSchema = z.discriminatedUnion('op', [
       (row) => (row.answer === 'skip' ? row.open === undefined : row.open === (row.answer === 'agree' ? row.against.open : !row.against.open)),
       { path: ['open'], message: 'open is against.open on agree, its negation on flip, and absent on skip' }
     )
-    .refine((row) => needs_side_ok(row.needs, row.open), { path: ['needs'], message: NEEDS_SIDE }),
+    .refine(...needsSide),
   // A blind second look at a graded text: never a label, never counted (`review_log.py` owns why: RETEST).
   z
     .strictObject({
@@ -503,10 +646,43 @@ export const operatorAnswerRowSchema = z.discriminatedUnion('op', [
       op: z.literal('retest'),
       key: z.string().regex(REVIEW_KEY),
       of: z.string().regex(REVIEW_ANSWER_ID), // the answer it re-tests
-      open: z.boolean().optional(), // absent: the operator could not say
-      needs: reviewNeedsSchema.optional(), // on its own side of open (`needs_side_ok`)
+      ...blindGrade,
     })
-    .refine((row) => needs_side_ok(row.needs, row.open), { path: ['needs'], message: NEEDS_SIDE }),
+    .refine(...needsSide),
+  // A blind grade of a drawn turn, never a label (`review_log.py` owns why: STUDY).
+  z
+    .strictObject({
+      ...operatorRowHead,
+      op: z.literal('study'),
+      key: textKey,
+      draw: z.string().regex(REVIEW_DRAW_ID),
+      decision_id: z.string().regex(LAYA_DECISION_ID),
+      blind: z.literal(true),
+      ...blindGrade,
+    })
+    .refine(...needsSide),
+  // The sign-off of one proposed label of one invented case (`review_log.py`: SIGN-OFF).
+  z.strictObject({
+    ...operatorRowHead,
+    op: z.literal('signoff'),
+    key: z.string().regex(/^golden:[a-z0-9][a-z0-9-]{0,63}$/),
+    batch: z.string().regex(/^batch-[1-9][0-9]{0,2}$/), // a flip rejects it for good, undone or not
+    signal: z.string().regex(REVIEW_SIGNAL),
+    proposed: z.boolean(),
+    text_key: textKey, // the text it was signed on: a case rewritten since is unanswered again
+    answer: z.enum(REVIEW_SIGNOFF_ANSWERS),
+  }),
+  // The record of a draw, written by `laya-lab study draw` (`review_log.py` owns why it is here: DRAW).
+  z
+    .strictObject({
+      ...operatorRowHead,
+      ...drawPart,
+      op: z.literal('draw'),
+      digest: z.string().regex(/^[0-9a-f]{64}$/), // the draw file's SHA-256
+    })
+    .refine(...onePart),
+  // The rows that give a draw up, written by `laya-lab study abandon` (`review_log.py`: ABANDON).
+  z.strictObject({ ...operatorRowHead, ...drawPart, op: z.literal('abandon') }).refine(...onePart),
   // Great examples: owned by plugins/laya/laya_bridge/review_log.py — see the note there.
   z.strictObject({
     ...operatorRowHead,
@@ -881,6 +1057,13 @@ export type ReviewResult = z.infer<typeof reviewResultSchema>;
 export type ReviewRetestCard = z.infer<typeof reviewRetestCardSchema>;
 export type ReviewRetestRequest = z.infer<typeof reviewRetestRequestSchema>;
 export type ReviewRetestResult = z.infer<typeof reviewRetestResultSchema>;
+export type ReviewStudyCard = z.infer<typeof reviewStudyCardSchema>;
+export type ReviewSignoffCard = z.infer<typeof reviewSignoffCardSchema>;
+export type ReviewStudyRequest = z.infer<typeof reviewStudyRequestSchema>;
+export type ReviewSignoffRequest = z.infer<typeof reviewSignoffRequestSchema>;
+export type ReviewStudyResult = z.infer<typeof reviewStudyResultSchema>;
+export type ReviewSignoffResult = z.infer<typeof reviewSignoffResultSchema>;
+export type ReviewHeldRow = z.infer<typeof reviewHeldRowSchema>;
 export type OperatorAnswerRow = z.infer<typeof operatorAnswerRowSchema>;
 export type LayaLabRequest = z.infer<typeof layaLabRequestSchema>;
 export type LayaLabResult = z.infer<typeof layaLabResultSchema>;

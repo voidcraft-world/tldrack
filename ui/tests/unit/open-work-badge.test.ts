@@ -235,6 +235,13 @@ test('the attention fields reach the rack row', () => {
         open_work_graded: true })).open_work, { p: 0.8, graded: true });
 });
 
+test('a ⚠️ the blind study holds says so on its row', () => {
+    assert.equal(parse_session_row({ session: 'a', state: 'free', open_work: true, open_work_held: true })?.open_work_held, true);
+    assert.equal(parse_session_row({ session: 'a', state: 'free', open_work: true, open_work_held: 1 })?.open_work_held, false);
+    assert.deepEqual(to_rack_session(snapshot_row({ session: 'H', display: 'done', open_work: true, open_work_p: 0.8,
+        open_work_held: true })).open_work, { p: 0.8, held: true });
+});
+
 test('a mark the operator labelled on LAYA REVIEW says it is theirs, never Laya\'s p', () => {
     // bridge/tldrack/open_work.py § The operator's label: only a literal true counts.
     assert.equal(parse_session_row({ session: 'a', state: 'free', open_work_labelled: true })?.open_work_labelled, true);

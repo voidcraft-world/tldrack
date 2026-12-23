@@ -61,7 +61,7 @@ def test_clean_rows_drop_trained_golden_and_textless(lab, public_golden):
     lab.labels({keys[0]: True, keys[1]: True, keys[2]: True, "f" * 16: False})
     clean = heldout.labelled_rows(lab.base, SUITE, "model")
     assert [key for key, _o, _t in clean.rows] == [keys[1]]
-    assert clean.excluded == {"trained": 1, "golden": 1, "no_text": 1}
+    assert clean.excluded == {"trained": 1, "golden": 1, "no_text": 1, "study": 0}
     assert clean.reason is None
     in_sample = heldout.labelled_rows(lab.base, SUITE, "model", in_sample=True)
     assert sorted(key for key, _o, _t in in_sample.rows) == sorted([keys[0], keys[1]])

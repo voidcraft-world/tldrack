@@ -96,7 +96,7 @@ const ROW_KEYS = [
     'session', 'state', 'lineage', 'auto_name', 'created_at', 'age_seconds', 'message', 'title', 'attached', 'cwd',
     'repo', 'work_tree', 'live', 'activity', 'model', 'usage', 'context_left', 'icon', 'profile', 'tasks',
     'background_jobs', 'open_work', 'open_work_p', 'work_done', 'answer_to_read', 'answer_read', 'starred',
-    'children_running', 'open_work_seen', 'open_work_repeat', 'open_work_graded', 'open_work_labelled', 'stuck',
+    'children_running', 'open_work_seen', 'open_work_repeat', 'open_work_graded', 'open_work_held', 'open_work_labelled', 'stuck',
     'stop_failure', 'fresh', 'exited', 'exit_code', 'next_step', 'lead', 'worker', LEGACY_WORKER_KEY,
 ] as const;
 
@@ -196,7 +196,7 @@ function check_activity(value: unknown, where = 'activity'): void {
 /** The fields `parse_session_row` answers for. The rest of a row passes through by design (its docstring: "its
  *  consumers validate the fields they draw"), so this holds the parser to its own promise, field by field. */
 const OPTIONAL_BOOLEAN_OR_NULL = ['open_work', 'work_done', 'answer_to_read', 'answer_read'] as const;
-const OPTIONAL_BOOLEAN = ['starred', 'fresh', 'open_work_seen', 'open_work_repeat', 'open_work_graded', 'open_work_labelled'] as const;
+const OPTIONAL_BOOLEAN = ['starred', 'fresh', 'open_work_seen', 'open_work_repeat', 'open_work_graded', 'open_work_held', 'open_work_labelled'] as const;
 const SCHEMA_FIELDS: [keyof SessionStatus, z.ZodType][] = [
     ['lineage', session_lineage_schema],
     ['next_step', next_step_schema],

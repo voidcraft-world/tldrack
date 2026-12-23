@@ -354,3 +354,31 @@ def test_the_ledger_read_refuses_nothing_when_its_tables_are_older(tmp_path):
     conn.close()
     assert ledger_turns(tmp_path) == ({}, {}, False), "a ledger from before laya_links reads as none"
     assert rows.state_key("x") == text_key("x")
+
+
+def test_a_verdict_is_placed_on_the_message_it_judged_whichever_copy_of_the_file_holds_it(tmp_path):
+    """A resumed conversation is a second file with the first one's history: the same message, at the same time."""
+    from laya_lab.open_work_data import ledger_places
+
+    assert ledger_places(tmp_path) == {}, "no ledger"
+    conn = store.connect(tmp_path)
+    for file_id in (1, 2):
+        conn.execute(
+            "INSERT INTO files (id, path, source, role, first_seen) VALUES (?, ?, 'claude', 'transcript', 0)",
+            (file_id, f"{file_id}.jsonl"),
+        )
+        for seq, at in ((file_id, 50.0), (file_id + 5, 60.0 + file_id)):
+            conn.execute(
+                "INSERT INTO messages (file_id, seq, role, ts, text) VALUES (?, ?, 'agent', ?, 'Done.')", (file_id, seq, at)
+            )
+            conn.execute(
+                "INSERT INTO laya_links (decision_id, file_id, seq, thread, method) VALUES (?, ?, ?, 'first', 'id')",
+                (f"{file_id}-{at:g}", file_id, seq),
+            )
+    conn.execute("INSERT INTO laya_links (decision_id, method) VALUES ('unlinked', 'none')")
+    conn.commit()
+    conn.close()
+    found = ledger_places(tmp_path)
+    assert found["1-50"] == found["2-50"] and len({found["1-50"], found["1-61"], found["2-62"]}) == 3 and "unlinked" not in found
+    (tmp_path / store.DB_NAME).write_bytes(b"not a database" * 99)
+    assert ledger_places(tmp_path) == {}, "one that does not read"

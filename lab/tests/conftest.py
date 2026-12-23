@@ -20,7 +20,7 @@ from collections.abc import Callable
 import pytest
 
 from laya_lab import siblings  # noqa: F401
-from laya_lab import clock, lease
+from laya_lab import clock, latency, lease
 from laya_bridge import env_names, label_budget, lab_files, paths, review_log, rows
 from laya_bridge.ledger import Ledger
 from laya_bridge.wire import clean_request
@@ -49,6 +49,8 @@ def isolated_store(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.Tem
         monkeypatch.delenv(name, raising=False)
         monkeypatch.delenv(env_names.legacy_name(name) or name, raising=False)
     monkeypatch.setattr(clock, "ZONE", timezone.utc)
+    # Nor does one look at the machine's own laya-serve: a live verdict must not pause a test (latency.LivePressure).
+    monkeypatch.setattr(latency, "serve_pids", list)
 
 
 def store_env(data: Path) -> dict[str, str]:

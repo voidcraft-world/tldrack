@@ -149,6 +149,8 @@ const schemas = {
   recent: review.reviewRecentSchema, example: review.reviewExampleResultSchema,
   lab: review.layaLabResultSchema, restart: review.layaRestartResultSchema, landing: decide.layaLandingRowSchema,
   rack: review.reviewRackRequestSchema, retest_request: review.reviewRetestRequestSchema,
+  study: review.reviewStudyResultSchema, study_request: review.reviewStudyRequestSchema,
+  signoff: review.reviewSignoffResultSchema, signoff_request: review.reviewSignoffRequestSchema,
   retest: review.reviewRetestResultSchema, training: review.layaTrainingStateSchema,
 };
 const failures = [];
@@ -182,6 +184,7 @@ console.log(JSON.stringify({
     wave_max: review.REVIEW_WAVE_MAX, rack_stratum: review.REVIEW_RACK_STRATUM,
     grades: review.REVIEW_GRADES, needs: review.REVIEW_NEEDS, needs_open: review.REVIEW_NEEDS_OPEN,
     read_since: review.REVIEW_READ_SINCE, retest_page_max: review.REVIEW_RETEST_PAGE_MAX,
+    study: { stratum: review.REVIEW_STUDY_STRATUM, answers: review.REVIEW_SIGNOFF_ANSWERS, log: review.REVIEW_SIGNOFF_ANSWERS },
     live: { split: review.REVIEW_LANDING_SPLIT, free: review.REVIEW_FREE_CLASSES, audiences: review.REVIEW_AUDIENCES },
   },
 }));

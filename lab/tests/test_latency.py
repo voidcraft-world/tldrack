@@ -292,3 +292,64 @@ def test_the_real_meter_is_built_from_laya_s_own_sequence_builder():
     for anchor in ("def _load_tokenizer(tok_dir: str, cfg: Dict)", "def _to_internal(qdef: Dict)"):
         assert anchor in agent, anchor
     assert "def resolve_model_spec(" in (package / "router.py").read_text()
+
+
+# ── live pressure ─────────────────────────────────────────────────────────────
+
+
+def usual_then(desk: Desk, recent: list[float], *, cold: bool = False) -> latency.LivePressure:
+    """Sixty answers of 90 to 149 ms an hour ago, then `recent` in the last minute, read a minute later."""
+    for i in range(60):
+        desk.decide(f"usual {i}", 90 + i, after=i)
+    for i, ms in enumerate(recent):
+        desk.decide(f"recent {i}", ms, after=3600 + i, spawn=i if cold else None)
+    return latency.LivePressure(desk.lab.base, now=lambda: T0 + timedelta(seconds=3660))
+
+
+def test_slow_live_answers_ask_for_a_pause_until_they_leave_the_window(lab):
+    desk = Desk(lab)
+    pressure = usual_then(desk, [400, 500, 600])
+    code, why = pressure()
+    assert code == "slow" and "take 500 ms, past 2" in why
+    pressure._now = lambda: T0 + timedelta(seconds=3602 + latency.LIVE_WINDOW_S + 1)
+    assert pressure() is None, "no live answer for a while: nothing to step aside for"
+
+
+def test_a_slow_rack_that_recovers_lets_the_job_on(lab):
+    desk = Desk(lab)
+    pressure = usual_then(desk, [400, 500, 600])
+    assert pressure() is not None
+    for i in range(4):
+        desk.decide(f"recovered {i}", 100, after=3610 + i)
+    assert pressure() is None
+
+
+@pytest.mark.parametrize(
+    ("recent", "cold"),
+    [([120, 130, 140], False), ([900, 900], False), ([900, 900, 900], True)],
+    ids=["usual pace", "too few to say", "cold starts"],
+)
+def test_what_does_not_count_as_slow(lab, recent, cold):
+    assert usual_then(Desk(lab), recent, cold=cold)() is None
+
+
+def test_a_short_ledger_sets_no_line(lab):
+    desk = Desk(lab)
+    for i in range(latency.USUAL_MIN - 1):
+        desk.decide(f"row {i}", 900 if i > 40 else 10, after=i)
+    assert latency.LivePressure(lab.base, now=lambda: T0 + timedelta(seconds=60))() is None
+
+
+def test_an_open_connection_on_laya_serve_is_a_verdict_in_flight(lab, monkeypatch):
+    asked = []
+    monkeypatch.setattr(latency, "serve_pids", lambda: ["4242"])
+    monkeypatch.setattr(latency, "_probe", lambda argv: asked.append(argv) or ["4242"])
+    assert latency.LivePressure(lab.base)() == (infer.IN_FLIGHT, "a live verdict is in flight")
+    assert asked[0][0] == "lsof" and "4242" in asked[0]
+    monkeypatch.setattr(latency, "_probe", lambda _argv: [])
+    assert latency.LivePressure(lab.base)() is None
+
+
+def test_a_machine_without_the_probe_tools_reads_as_nothing_in_flight():
+    assert latency._probe(["an-invented-tool-that-is-not-installed"]) == []
+    assert latency.answering([]) is False

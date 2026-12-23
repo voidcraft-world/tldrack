@@ -22,7 +22,7 @@ from laya_lab.open_work_data import (
     turn_ends,
     turn_records,
 )
-from laya_bridge import review_data
+from laya_bridge import turns
 from tldrack import open_work
 from tldrack.transcript import closing_of
 
@@ -252,10 +252,10 @@ def test_export_stops_at_the_readers_cap_and_says_so(tmp_path, monkeypatch, caps
     ]  # equal length: either fits alone
     entries = (prompt("go"), say("m1", closings[0]), prompt("next"), say("m2", closings[1]))
     (projects / "s.jsonl").write_text("".join(json.dumps(e) + "\n" for e in entries))
-    monkeypatch.setattr(review_data, "UNLABELLED_CAP_BYTES", size([kept, row(closings[0])]))
+    monkeypatch.setattr(turns, "UNLABELLED_CAP_BYTES", size([kept, row(closings[0])]))
     added, total, seen = export(out, [tmp_path / "claude"], limit=10)
     assert (added, total, seen) == (1, 2, 2)
-    assert out.stat().st_size <= review_data.UNLABELLED_CAP_BYTES
+    assert out.stat().st_size <= turns.UNLABELLED_CAP_BYTES
     assert "1 new turn ends left out" in capsys.readouterr().out
 
 

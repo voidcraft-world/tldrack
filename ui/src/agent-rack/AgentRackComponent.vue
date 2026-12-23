@@ -1238,7 +1238,8 @@ function on_kill_click(row: RackRow): void {
 // an 11px badge never answers Laya: ⏸ NOT NOW parks the loop (seen, nothing posted — its repeats
 // draw nothing until you next prompt that session), ✗ NOT OPEN clears the ⚠️ and ✓ STILL OPEN
 // keeps it, and each of those two is the operator's GRADE of that verdict. After a ✓ the turn has
-// its grade, so the menu draws no second ✓. This menu is the rack's one grading control: no second pair, no hover strip.
+// its grade, so the menu draws no second ✓; a turn the blind study holds takes no grade here and draws HELD, which is
+// not a button: its mark is right beside it, and a way from there to the study would tie the two (`study.py`). This menu is the rack's one grading control: no second pair, no hover strip.
 // Owners: `tldrack/attention.py` § 3 (the loop) and `open_work.py` § The operator's grade.
 // Closes itself after `OPEN_WORK_MENU_MS`, on any rack update that retires the ⚠️, and on
 // unmount: an armed state must not outlive its button (`engine/terminal/arm-logic.ts`).
@@ -2835,17 +2836,28 @@ onUnmounted(() => {
                                     type="button"
                                     class="fui-btn rack__icon mark__answer"
                                     :title="
-                                        row.open_work?.graded
-                                            ? 'Not open — clears the ⚠️; the grade this turn already has stands (change it on RECENT)'
-                                            : 'Not open — Laya was wrong; clears the ⚠️ and grades it DONE'
+                                        row.open_work?.held
+                                            ? 'Not open — clears the ⚠️; no grade is recorded, this turn is held for the blind study'
+                                            : row.open_work?.graded
+                                              ? 'Not open — clears the ⚠️; the grade this turn already has stands (change it on RECENT)'
+                                              : 'Not open — Laya was wrong; clears the ⚠️ and grades it DONE'
                                     "
-                                    aria-label="Not open, Laya was wrong"
+                                    :aria-label="row.open_work?.held ? 'Not open, clear the mark' : 'Not open, Laya was wrong'"
                                     @click.stop="answer_open_work(row, 'dismiss_open_work')"
                                 >
                                     <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiClose" /></svg>
                                 </button>
+                                <!-- Held for the blind study (`open_work_held`): said, and nothing to press. -->
+                                <span
+                                    v-if="row.open_work?.held"
+                                    class="mark__held"
+                                    role="note"
+                                    title="Held for the blind study: it takes no grade here"
+                                    aria-label="Held for the blind study: it takes no grade here"
+                                    >HELD</span
+                                >
                                 <button
-                                    v-if="!row.open_work?.graded"
+                                    v-else-if="!row.open_work?.graded"
                                     type="button"
                                     class="fui-btn rack__icon mark__answer"
                                     title="Still open — Laya was right; keeps the ⚠️ and grades it OPEN"
@@ -4975,7 +4987,21 @@ span.mark__open-work {
     line-height: 1;
     font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
 }
-/* The ⚠️'s answers: opened by a press, beside the mark, over the name — never a column. */
+/* The raised strip a row's controls sit on when they lie over its name. */
+.mark__answers,
+.row__actions {
+    padding: 3px 5px;
+    border: 1px solid color-mix(in srgb, var(--rack-muted) 55%, transparent);
+    border-radius: 5px;
+    background: var(--rack-raised);
+    box-shadow: 0 2px 8px #0005;
+}
+/* The ⚠️'s answers: opened by a press, beside the mark, over the name — never a column. The mark's `translate` makes it a
+   stacking context, so the answers' own z-index cannot lift them over the name: the mark is lifted while they are open,
+   or the name takes every press meant for them. */
+.mark:has(> .mark__answers) {
+    z-index: 4; /* over `.row__actions` too, on a narrow rack */
+}
 .mark__answers {
     position: absolute;
     left: calc(100% + 2px);
@@ -4989,6 +5015,12 @@ span.mark__open-work {
     min-width: 28px;
     min-height: 28px;
     padding: 0;
+}
+.mark__held {
+    align-self: center;
+    padding: 0 6px;
+    font-size: 11px;
+    color: var(--rack-muted);
 }
 @media (hover: none) {
     .mark__answer {
@@ -5085,11 +5117,6 @@ span.mark__open-work {
     align-items: center;
     gap: 4px;
     max-width: 100%;
-    padding: 3px 5px;
-    border: 1px solid color-mix(in srgb, var(--rack-muted) 55%, transparent);
-    border-radius: 5px;
-    background: var(--rack-raised);
-    box-shadow: 0 2px 8px #0005;
     opacity: 0;
     pointer-events: none;
 }

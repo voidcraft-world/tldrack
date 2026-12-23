@@ -47,13 +47,13 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, NamedTuple
-from collections.abc import Iterable, Iterator, Mapping
+from typing import Any, NamedTuple, TypeVar
+from collections.abc import Callable, Iterable, Iterator, Mapping
 
 from laya_lab import siblings  # (puts tldrack and laya_bridge on sys.path)
 from laya_lab import clock
 from laya_lab.data import EVAL_PERCENT, jsonl_line, open_private, read_jsonl, state_bucket, write_jsonl
-from laya_bridge import files, label_budget, lab_files, paths, review_data, review_log, rows
+from laya_bridge import files, label_budget, lab_files, paths, review_data, review_log, rows, study, turns
 from laya_bridge.review_log import OperatorFold
 from laya_bridge.review_surfaces import REVIEW_SURFACES
 from tldrack import open_work
@@ -117,10 +117,50 @@ def operator_fold(base: Path, surface: str = SURFACE) -> OperatorFold:
     return fold
 
 
+#: What is wrong with a draw, in the words of the refusal (`laya_bridge/study.py`: IT FAILS CLOSED).
+STUDY_FAULTS = {
+    study.LOST: "is in the operator log and its file is gone",
+    study.CHANGED: "is not the file that was drawn",
+    study.UNRECORDED: "is a file the operator log has no record of",
+}
+
+
+def study_way_out(base: Path, draw_id: str, code: str, surface: str = SURFACE) -> str:
+    """What to do about a draw nobody can check. The two ways a file comes to have no record need opposite answers, and
+    only the person at the keyboard knows which it was."""
+    give_up = f"`laya-lab study abandon {draw_id}` gives it up and keeps its turns held"
+    if code != study.UNRECORDED:
+        return f"put the file back as it was drawn, or {give_up}"
+    log = review_log.operator_path(base, surface)
+    return (
+        f"if the draw was cut short while it was written, nobody graded it: delete {study.draw_path(base, draw_id)} and "
+        "draw again. If the operator log was moved aside, its record and its blind grades moved with it: bring them back "
+        f"with {review_log.CARRY_COMMAND} <the moved log> >> {log}. Or {give_up}"
+    )
+
+
+def require_study(base: Path, surface: str = SURFACE) -> study.Study:
+    """The open blind study's draws (`laya_bridge.study`), refusing one that is gone, changed or does not read: taken as
+    "nothing drawn", it would label, train on and sweep the very turns it was drawn to keep apart."""
+    found = study.read(base, surface)
+    if found.code not in (files.OK, files.MISSING):
+        said = [
+            f"draw {draw_id} {STUDY_FAULTS.get(code, f'is {code}')}: {study_way_out(base, draw_id, code, surface)}"
+            for draw_id, code in found.faults
+        ]
+        raise SystemExit(
+            f"[laya-lab] refusing: the blind study in {study.study_dir(base)} cannot be trusted: {'. '.join(said) or found.code}"
+        )
+    return found
+
+
 def require_sources(base: Path, surface: str = SURFACE) -> OperatorFold:
-    """`require_texts`, then `operator_fold`: what build, label, sweep and promote all read."""
+    """`require_texts`, `operator_fold` and `require_study`: what build, label, sweep and promote all read. The log
+    first, since a study's own record is in it."""
     require_texts(base, surface)
-    return operator_fold(base, surface)
+    fold = operator_fold(base, surface)
+    require_study(base, surface)
+    return fold
 
 
 #: A closing message shorter than this is "Done." — it carries no signal either way worth paying for.
@@ -519,7 +559,7 @@ def export(
     closings_out: Path | None = None,
 ) -> tuple[int, int, int]:
     """Merge up to `limit` NEW distinct turn ends, sampled across transcripts, into `out`, never past
-    the size the bridge's reader takes (`review_data.UNLABELLED_CAP_BYTES`): past it, the deck and
+    the size the bridge's reader takes (`turns.UNLABELLED_CAP_BYTES`): past it, the deck and
     `build()` could read none of it. `(added, total, seen)`.
 
     With `requests_out`, every turn walked also tells its request (`closings`), and `merge_requests` writes it for each
@@ -560,7 +600,7 @@ def export(
     picked = list(fresh.values())
     rng.shuffle(picked)
     kept = merge_unlabelled(read_jsonl(out) if out.exists() else [], [], 0)
-    cap = review_data.UNLABELLED_CAP_BYTES
+    cap = turns.UNLABELLED_CAP_BYTES
     total = write_jsonl(out, merge_unlabelled(kept, picked, limit, max_bytes=cap))
     added = total - len(kept)
     known = {row["key"] for row in kept}
@@ -757,22 +797,29 @@ LEDGER_TYPED = ("human", "command")
 _OPENER = "(SELECT o.text FROM messages o WHERE o.file_id = m.file_id AND o.turn_idx = m.turn_idx ORDER BY o.seq LIMIT 1)"
 #: Every linked verdict's closing: keyed by the state it judged, which is how the rack grades it.
 LEDGER_TURNS_SQL = (
-    f"SELECT l.state_key, m.text, t.origin, {_OPENER} AS opener FROM laya_links l "
+    f"SELECT l.state_key, m.file_id, m.text, t.origin, {_OPENER} AS opener FROM laya_links l "
     "JOIN messages m ON m.file_id = l.file_id AND m.seq = l.seq AND m.role = 'agent' "
     "LEFT JOIN turns t ON t.file_id = m.file_id AND t.idx = m.turn_idx "
     "WHERE l.method != 'none' AND l.state_key IS NOT NULL"
 )
+LEDGER_PLACES_SQL = (
+    "SELECT l.decision_id, COALESCE(l.thread, l.conversation, l.file_id), COALESCE(m.ts, m.seq) FROM laya_links l "
+    "JOIN messages m ON m.file_id = l.file_id AND m.seq = l.seq AND m.role = 'agent' WHERE l.method != 'none'"
+)
 #: Every agent message, linked or not: the texts the export took before the rack judged anything (most of a training
 #: record) are found by their tail's own key. Measured 2026-12-05: a quarter of the long rows linked none, half this.
 LEDGER_MESSAGES_SQL = (
-    f"SELECT m.text, t.origin, {_OPENER} AS opener FROM messages m "
+    f"SELECT m.file_id, m.text, t.origin, {_OPENER} AS opener FROM messages m "
     "LEFT JOIN turns t ON t.file_id = m.file_id AND t.idx = m.turn_idx WHERE m.role = 'agent'"
 )
+LEDGER_SESSIONS_SQL = "SELECT file_id, kind, session_id, parent_session_id FROM sessions"
+
+T = TypeVar("T")
 
 
-def _ledger_rows(root: Path | None) -> tuple[list[sqlite3.Row], list[sqlite3.Row]] | None:
-    """The rows of `LEDGER_TURNS_SQL` and `LEDGER_MESSAGES_SQL`, opened READ-ONLY (`store.connect(readonly=True)`: it
-    creates, migrates and writes nothing). None for no ledger, or one that will not read."""
+def _ledger_read(root: Path | None, read: Callable[[sqlite3.Connection], T]) -> T | None:
+    """What `read` finds in the ledger, opened READ-ONLY (`store.connect(readonly=True)`: it creates, migrates and writes
+    nothing). None for no ledger, or one that will not read."""
     from tldrack.ledger import store
 
     root = store.ledger_dir() if root is None else root
@@ -781,11 +828,37 @@ def _ledger_rows(root: Path | None) -> tuple[list[sqlite3.Row], list[sqlite3.Row
     try:
         conn = store.connect(root, readonly=True)
         try:
-            return conn.execute(LEDGER_TURNS_SQL).fetchall(), conn.execute(LEDGER_MESSAGES_SQL).fetchall()
+            return read(conn)
         finally:
             conn.close()
     except sqlite3.Error:
         return None
+
+
+def _ledger_rows(root: Path | None) -> tuple[list[sqlite3.Row], list[sqlite3.Row]] | None:
+    """The rows of `LEDGER_TURNS_SQL` and `LEDGER_MESSAGES_SQL` (`_ledger_read`)."""
+    return _ledger_read(
+        root, lambda conn: (conn.execute(LEDGER_TURNS_SQL).fetchall(), conn.execute(LEDGER_MESSAGES_SQL).fetchall())
+    )
+
+
+def ledger_places(root: Path | None = None) -> dict[str, tuple[Any, float]]:
+    """Which message each linked verdict judged, `{decision_id: (thread, when it was sent)}`: two verdicts on one place
+    judged one reply, whatever prompt each carries. By time and not by position, since a resumed conversation is a new
+    file with the same history in it (tldrack `ledger/laya_links.py`: THE THREAD). Empty for no ledger."""
+    from tldrack.ledger import store
+
+    root = store.ledger_dir() if root is None else root
+    if not (root / store.DB_NAME).is_file():
+        return {}
+    try:
+        conn = store.connect(root, readonly=True)
+        try:
+            return {row[0]: (row[1], row[2]) for row in conn.execute(LEDGER_PLACES_SQL)}
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return {}
 
 
 def _keyed_turns(
@@ -838,6 +911,45 @@ def ledger_wholes(wanted: Iterable[str], root: Path | None = None) -> dict[str, 
         for key in wanted.intersection(keys):
             if key not in out or (out[key][1] is None and request is not None):
                 out[key] = (row["text"], request)
+    return out
+
+
+def _conversations(conn: sqlite3.Connection) -> dict[int, str]:
+    """The conversation of each transcript file: its thread (`laya_links.thread_of`, the same for a session and every
+    file it was resumed into); a session another one spawned belongs to its parent's."""
+    from tldrack.ledger import laya_links
+
+    # A main file last: it is the one an id names when a session it spawned kept the same id.
+    sessions = sorted(conn.execute(LEDGER_SESSIONS_SQL).fetchall(), key=lambda row: row["kind"] == "main")
+    by_id = {row["session_id"]: row for row in sessions if row["session_id"]}
+    out = {}
+    for row in sessions:
+        top, seen = row, set()
+        while top["parent_session_id"] in by_id and top["file_id"] not in seen:
+            seen.add(top["file_id"])
+            top = by_id[top["parent_session_id"]]
+        thread = top["parent_session_id"] or laya_links.thread_of(conn, top["file_id"])
+        if thread:
+            out[row["file_id"]] = thread
+    return out
+
+
+def ledger_sessions(root: Path | None = None) -> dict[str, str]:
+    """`{key: conversation}` of every turn the ledger holds, keyed as `ledger_turns` keys a turn, and also by the state
+    key of a verdict whose closing the index cut. Turns of one conversation are not independent, so a study redraws and
+    folds whole conversations. The value is a session id: a caller hashes it before it leaves memory. ValueError for a
+    ledger that is not there or will not read: with none, every turn would pass for a conversation of its own."""
+    rows, named = _ledger_rows(root), _ledger_read(root, _conversations)
+    if rows is None or named is None:
+        raise ValueError("the session ledger cannot be read, so which turns share a conversation is unknown")
+    out: dict[str, str] = {}
+    for keys, row, *_turn in _keyed_turns(*rows):
+        if row["file_id"] in named:
+            for key in keys:
+                out.setdefault(key, named[row["file_id"]])
+    for row in rows[0]:
+        if row["file_id"] in named:
+            out.setdefault(row["state_key"], named[row["file_id"]])
     return out
 
 
@@ -986,7 +1098,8 @@ def label_todo(
 
     THE RESUME KEY is (text key, teacher model, question version). A key is done once the labels file's newest row
     for it came from this teacher under the question as it stands, or the operator answered it in REVIEW (the
-    operator's answer wins in `effective_labels`, so the teacher's would never be used). So a killed run pays for
+    operator's answer wins in `effective_labels`, so the teacher's would never be used), or the blind study drew its turn
+    (`drawn_exports`). So a killed run pays for
     nothing twice, and a new teacher or a bumped `open_work.QUESTION_VERSION` owes every key again. An edited operator
     notes file owes nothing: owned by § operator notes — see the note there.
 
@@ -1108,7 +1221,7 @@ def label(
     todo = label_todo(
         exported,
         label_stamps(base),
-        operator.labels.keys() | operator.skipped,
+        operator.labels.keys() | operator.skipped | drawn_exports(base, exported),
         teacher=model,
         question_version=open_work.QUESTION_VERSION,
     )
@@ -1295,7 +1408,7 @@ def label_local(base: Path, bar: TeacherBar, *, max_calls: int | None = None) ->
     exported = review_data.unlabelled_texts(base, REVIEW_SURFACES[SURFACE])[1]
     sonnet = {key for key, stamp in label_stamps(base).items() if stamp[1] == open_work.QUESTION_VERSION}
     answered = bench.read_answers(base, teacher, bar.rubric)
-    done = sonnet | operator.labels.keys() | operator.skipped | answered.keys()
+    done = sonnet | operator.labels.keys() | operator.skipped | answered.keys() | drawn_exports(base, exported)
     todo = [{"key": key, "hand_off": text} for key, text in reversed(list(exported.items())) if key not in done]
     print(f"[laya-lab] open-work: {teacher.model} · {len(exported) - len(todo)} labelled or answered, {len(todo)} to label")
     if todo:
@@ -1362,11 +1475,24 @@ def held_out(keys: Iterable[str], found: Mapping[str, str], sides: TurnSides | N
     return keys | {judged_key(found[key], sides.raw(key, found[key])) for key in keys if key in found}
 
 
+def drawn_exports(base: Path, exported: Mapping[str, str]) -> frozenset[str]:
+    """The exported texts whose turn the blind study drew (`turns.py`: which texts are one turn): what no model labels.
+    A label would never be used (`label_budget`), and it is an answer the study is there to do without."""
+    drawn = require_study(base)
+    return frozenset(key for key, text in exported.items() if drawn.holds(turns.said_text(key, text)))
+
+
 def reserve_held(base: Path, operator: OperatorFold, surface: str = SURFACE) -> tuple[label_budget.Budget, frozenset[str]]:
     """(the label budget now, `held_out` of its reserve): the ONE set `build` leaves out and the trainer's door
     (`train.withhold_reserve`) checks again, so the two never disagree about a fresh build."""
     budget = label_budget.read(base, surface, operator)
     return budget, held_out(budget.reserve, texts(base, surface), read_sides(base))
+
+
+def golden_texts(base: Path) -> list[tuple[str, str | None]]:
+    """(closing, request) of every golden case, public and private, from the case itself."""
+    public, _public_code, private, _private_code = review_data.golden_suites(base, SUITE)
+    return [(case["state"]["hand_off"], case["state"].get("request")) for case in (*public, *private)]
 
 
 def golden_held(base: Path) -> frozenset[str]:

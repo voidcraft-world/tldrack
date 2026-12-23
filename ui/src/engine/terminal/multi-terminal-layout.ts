@@ -42,6 +42,8 @@ export interface OpenWorkMark {
     children?: number;
     /** A ✓ STILL OPEN press left this turn graded: the ⚠️ stays, its menu drops the ✓. */
     graded?: true;
+    /** The blind study drew this turn: the menu offers no grade and says so (`open_work_held`). */
+    held?: true;
     /** The operator's label drew it, not Laya's p (`open_work_labelled`): its title says so. */
     labelled?: true;
 }

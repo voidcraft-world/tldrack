@@ -30,6 +30,17 @@ says nothing about Laya's window. `priced` then reads the overflow in accuracy: 
 (`data/<stem>-laya-p.jsonl`) against the held-out labels a sweep uses, for the states that overflow and the ones that
 fit. No overflow prices nothing.
 
+**Live pressure.** `LivePressure` is the same `ms` read for a job that shares the GPU with the live rack
+(`infer.GpuGuard` asks it between rows). It names one of two reasons to pause:
+
+- *in flight*: laya-serve is answering now. The bridge opens one loopback connection per request and closes it with the
+  answer, so an established connection on a laya-serve process IS a verdict in flight. Read with `pgrep` and `lsof`:
+  the bridge's own count never leaves its process. A machine without the two tools reads as nothing in flight.
+- *slow*: the median of the last `LIVE_WINDOW_S` of a surface's answers is past that surface's slow line, the larger of
+  `SLOW_FACTOR` times its usual median and its usual p90 (a surface's own ninth decile is not news). At least `LIVE_MIN`
+  answers speak and at least `USUAL_MIN` set the line; a cold start is in neither. A pause ends by itself: answers
+  come back at the usual pace, or the slow ones leave the window.
+
 Exit codes: 0 the report was written (read its verdict: `lab_files.run_verdict`) · 1 an error before it was.
 """
 
@@ -39,6 +50,7 @@ import bisect
 import calendar
 import json
 import secrets
+import subprocess
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -72,6 +84,17 @@ GAP_BUCKETS = (((10, "<10 s"), (60, "10-60 s"), (IDLE_STOP_SECONDS, "1-15 min"))
 COLD, WARM = "cold", "warm"
 CONFIG_FILE = "rl_agent_config.json"
 TOKENIZER_DIRNAME = "tokenizer"
+
+#: The live rack's recent answers, and how many of them it takes to call them slow (the module note).
+LIVE_WINDOW_S = 180
+LIVE_MIN = 3
+USUAL_MIN = 50
+SLOW_FACTOR = 2.0
+#: Seconds a slow line and a laya-serve pid are kept before they are read again.
+USUAL_TTL_S = 600.0
+PIDS_TTL_S = 5.0
+SERVE_PATTERN = r"/plugins/laya/runtime/\.venv/bin/laya-serve"
+PROBE_TIMEOUT_S = 2.0
 
 #: `meter(state)` → (the state's tokens, how many of them fall outside the window).
 Meter = Callable[[Any], tuple[int, int]]
@@ -207,6 +230,71 @@ def measure(timed: Sequence[Timed]) -> dict[str, Any]:
         },
         "by_gap": cut_by(timed, lambda row: bucket_of(row.gap_s, GAP_BUCKETS, inclusive=False), _labels(GAP_BUCKETS)),
     }
+
+
+# ── live pressure ─────────────────────────────────────────────────────────────
+
+
+def _probe(argv: list[str]) -> list[str]:
+    """The words a read-only system tool printed; none when it is missing, slow or found nothing."""
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=PROBE_TIMEOUT_S, check=False).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+
+def serve_pids() -> list[str]:
+    """Every laya-serve process on this machine, whichever checkout's bridge started it."""
+    return [pid for pid in _probe(["pgrep", "-f", SERVE_PATTERN]) if pid.isdigit()]
+
+
+def answering(pids: Sequence[str]) -> bool:
+    """Whether one of `pids` holds an established loopback connection: a request being answered."""
+    if not pids:
+        return False
+    return bool(_probe(["lsof", "-nP", "-a", "-p", ",".join(pids), "-iTCP@127.0.0.1", "-sTCP:ESTABLISHED", "-t"]))
+
+
+def _warm_ms(base: Path, surface: str, since: datetime) -> list[int]:
+    return sorted(
+        row["ms"]
+        for row in _decisions(base, surface, rows.utc_stamp(since))
+        if is_count(row.get("ms")) and row.get("cold") is not True
+    )
+
+
+def slow_lines(base: Path, now: datetime) -> dict[str, float]:
+    """`{surface: ms}` past which its recent median reads as slow, for each surface with `USUAL_MIN` answers."""
+    lines = {}
+    for surface in ledger.surfaces(base):
+        usual = _warm_ms(base, surface, now - timedelta(days=DEFAULT_DAYS))
+        if len(usual) >= USUAL_MIN:
+            lines[surface] = max(SLOW_FACTOR * agreement.percentile(usual, 0.5), agreement.percentile(usual, 0.9))
+    return lines
+
+
+class LivePressure:
+    """`()` → None, or `(code, reason)` while the live rack wants the GPU. The module note owns the two reasons."""
+
+    def __init__(self, base: Path, *, now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
+        self._base, self._now = base, now
+        self._pids: tuple[float, list[str]] | None = None
+        self._lines: tuple[float, dict[str, float]] | None = None
+
+    def __call__(self) -> tuple[str, str] | None:
+        at = time.monotonic()
+        if self._pids is None or at - self._pids[0] >= PIDS_TTL_S:
+            self._pids = at, serve_pids()
+        if answering(self._pids[1]):
+            return infer.IN_FLIGHT, "a live verdict is in flight"
+        now = self._now()
+        if self._lines is None or at - self._lines[0] >= USUAL_TTL_S:
+            self._lines = at, slow_lines(self._base, now)
+        for surface, line in self._lines[1].items():
+            recent = _warm_ms(self._base, surface, now - timedelta(seconds=LIVE_WINDOW_S))
+            if len(recent) >= LIVE_MIN and (median := agreement.percentile(recent, 0.5)) > line:
+                return "slow", f"live {surface} verdicts take {median:.0f} ms, past {line:.0f} ms"
+        return None
 
 
 # ── truncation ────────────────────────────────────────────────────────────────

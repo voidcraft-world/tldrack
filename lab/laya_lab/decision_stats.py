@@ -73,10 +73,13 @@ class Rows:
     groups: Sequence[Hashable]
     #: The ✅ cut each turn was drawn at (`p < cut` draws ✅). None until `at` or `nested_cv` sets it.
     cuts: Sequence[float] | None = None
+    #: Of served Laya's rows: the turns another system may be compared with it on, those it never trained on. None is
+    #: every turn. Only the NEEDS YOU comparison reads it.
+    shared: Sequence[bool] | None = None
 
     def __post_init__(self) -> None:
         n = len(self.probabilities)
-        columns = [self.expected, self.needs, self.groups] + ([] if self.cuts is None else [self.cuts])
+        columns = [self.expected, self.needs, self.groups] + [c for c in (self.cuts, self.shared) if c is not None]
         if any(len(column) != n for column in columns):
             raise ValueError(f"rows: columns of {n} and {[len(column) for column in columns]} turns")
         if not all(0 <= p <= 1 for p in self.probabilities):  # NaN fails too
@@ -99,6 +102,7 @@ class Rows:
             [self.needs[i] for i in index],
             [self.groups[i] for i in index],
             None if self.cuts is None else [self.cuts[i] for i in index],
+            None if self.shared is None else [self.shared[i] for i in index],
         )
 
     def checked(self) -> list[bool]:
@@ -112,6 +116,11 @@ def _require_same_turns(first: Rows, second: Rows) -> None:
     """ValueError unless both systems answered the very same turns: nothing paired means anything otherwise."""
     if any(list(getattr(first, name)) != list(getattr(second, name)) for name in ("expected", "needs", "groups")):
         raise ValueError(f"two systems on different turns ({len(first)} and {len(second)} rows)")
+
+
+def _compared(served: Rows) -> list[bool]:
+    """The NEEDS YOU turns a system and served Laya are compared on."""
+    return [need is True and both for need, both in zip(served.needs, served.shared or [True] * len(served))]
 
 
 # ── a count with its exact interval ───────────────────────────────────────────
@@ -169,8 +178,9 @@ def skip_verdict(rows: Rows, limit: float = MISS_LIMIT, served: Rows | None = No
     turns) and `checked` (of the turns with no work left), each a `share`.
 
     `served` is served Laya on the same turns, at its live cut. `needs_inside` says whether this system misses no more
-    NEEDS YOU turns than it did, None when no `served` was given: then `inside_limit` covers the first half of the limit
-    only. `unsplit_misses` are misses nobody marked RUNNING or NEEDS YOU, so `needs_misses` is a floor by that many.
+    NEEDS YOU turns than it did, None when no `served` was given, or its `shared` turns hold no NEEDS YOU one: then
+    `inside_limit` covers the first half of the limit only. `compared` says on what: the `rows` shared with served Laya,
+    how many of them are NEEDS YOU (`needs`), and this system's NEEDS YOU misses outside them. `unsplit_misses` are misses nobody marked RUNNING or NEEDS YOU, so `needs_misses` is a floor by that many.
     `proven` also asks the one-sided 95% `miss_upper` (per 100) to be at or under the limit. No open turn measures
     nothing, so it is neither.
     """
@@ -178,10 +188,14 @@ def skip_verdict(rows: Rows, limit: float = MISS_LIMIT, served: Rows | None = No
     missed = [c and bool(e) for c, e in zip(checked, rows.expected)]
     misses, opened = sum(missed), sum(bool(e) for e in rows.expected)
     needs_misses = sum(m and need is True for m, need in zip(missed, rows.needs))
-    needs_inside = None
+    needs_inside = compared = None
     if served is not None:
         _require_same_turns(rows, served)
-        needs_inside = needs_misses <= sum(c and need is True for c, need in zip(served.checked(), served.needs))
+        on = _compared(served)
+        mine, theirs = (sum(c and both for c, both in zip(system, on)) for system in (checked, served.checked()))
+        needs_inside = mine <= theirs if any(on) or served.shared is None else None
+        shared = len(rows) if served.shared is None else sum(served.shared)
+        compared = {"rows": shared, "needs": sum(on), "needs_misses_outside": needs_misses - mine}
     upper = upper_bound(misses, opened) if opened else None
     inside = opened > 0 and misses / opened <= limit and needs_inside is not False
     return {
@@ -192,6 +206,7 @@ def skip_verdict(rows: Rows, limit: float = MISS_LIMIT, served: Rows | None = No
         "miss_upper": None if upper is None else round(100 * upper, 2),
         "limit": round(100 * limit, 2),
         "needs_inside": needs_inside,
+        "compared": compared,
         "inside_limit": inside,
         "proven": inside and upper is not None and upper <= limit,
         "groups": len(set(rows.groups)),
@@ -229,8 +244,9 @@ def pick_check_cut(
     cut = _cut_allowing(opened, allowed)
     if served is not None:
         _require_same_turns(rows, served)
-        theirs = sum(c and need is True for c, need in zip(served.checked(), served.needs))
-        cut = min(cut, _cut_allowing(sorted(p for p, need in zip(rows.probabilities, rows.needs) if need is True), theirs))
+        on = _compared(served)
+        theirs = sum(c and both for c, both in zip(served.checked(), on))
+        cut = min(cut, _cut_allowing(sorted(p for p, both in zip(rows.probabilities, on) if both), theirs))
     return cut if ceiling is None else min(cut, ceiling)
 
 

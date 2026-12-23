@@ -70,6 +70,8 @@ POLICY_CALLS = [
     ("POST", "/review/example", {}),
     ("POST", "/review/answer", {}),
     ("POST", "/review/retest", {}),
+    ("POST", "/review/study", {}),
+    ("POST", "/review/signoff", {}),
     ("POST", "/review/undo", {}),
     ("POST", "/lab", {}),
     ("POST", "/restart", {}),
@@ -100,7 +102,9 @@ def test_a_foreign_origin_learns_the_allowed_list(plugin):
     assert status == 403 and "http://localhost:5173" in body["allowed_origins"]
 
 
-@pytest.mark.parametrize("subpath", ["/lab", "/review/answer", "/review/retest", "/review/undo"])
+@pytest.mark.parametrize(
+    "subpath", ["/lab", "/review/answer", "/review/retest", "/review/study", "/review/signoff", "/review/undo"]
+)
 @pytest.mark.parametrize("content_type", [None, "text/plain", "application/x-www-form-urlencoded", "application/jsonx"])
 def test_json_posts_need_a_json_media_type(plugin, subpath, content_type):
     headers = {k: v for k, v in DECK.items() if k != "content-type"}

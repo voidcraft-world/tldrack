@@ -56,6 +56,8 @@ class ReviewSurface:
     #: `bucket(key, 'review-retest')`, and how many days old a label must be first. 0 percent = never.
     retest_percent: int = 10
     retest_after_days: int = 7
+    #: Whether this surface's log keeps the turn signals' sign-off (`signals.py`).
+    signs_signals: bool = False
     #: Whole texts that are never this surface's question (patterns, matched whole after a strip): no card,
     #: no label, no training row. The ONE test is `admits`.
     rejects: tuple[str, ...] = ()
@@ -93,6 +95,7 @@ REVIEW_SURFACES: dict[str, ReviewSurface] = {
             ("rest", 1),
         ),
         needs=("you", "running", "read"),
+        signs_signals=True,
         rejects=CUT_OFF_NOTICES,
     ),
 }

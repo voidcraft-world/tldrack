@@ -22,6 +22,9 @@ import {
     reviewRetestResultSchema,
     reviewStatsSchema,
     reviewUndoRequestSchema,
+    reviewStudyCardSchema,
+    reviewStudyRequestSchema,
+    reviewSignoffRequestSchema,
 } from '../src/laya-review.ts';
 
 // Strip-vs-strict: owned by schemas/src/laya-review.ts — see the note there.
@@ -313,6 +316,69 @@ describe('the operator answer log', () => {
             assert.equal(result.success, false, JSON.stringify(row));
             assert.ok(result.error?.issues.some((issue) => issue.path.join('.') === 'open'));
         }
+    });
+});
+
+describe('the blind study', () => {
+    const KEY = 'ab'.repeat(8);
+    const CARD = { item_id: `agent_open_work:study:${KEY}`, key: KEY, surface: 'agent_open_work', draw: 'main', text: 'Phase two is not started.', text_chars: 25, truncated: false, at: '2026-12-01T12:00:00Z', needs: ['you', 'running', 'read'], read: null };
+    const CLAIM = { item_id: 'agent_open_work:signoff:case-1:asks_a_question', surface: 'agent_open_work', case_id: 'case-1', batch: 'batch-1', signal: 'asks_a_question', question: 'Does it ask a question?', proposed: true, request: null, text: 'Which table goes first?' };
+    const ROW = { v: 1, op: 'study', answer_id: 'a_00000000000000aa', at: '2026-12-02T12:00:00Z', by: 'operator', surface: 'agent_open_work', key: KEY, draw: 'main', decision_id: '20261201T120000-0123456789ab', blind: true, open: true, needs: 'you' };
+
+    it('refuses a card with one field more, where every other response strips it', () => {
+        assert.deepEqual(reviewStudyCardSchema.parse(CARD), CARD);
+        for (const extra of [{ laya: { p: 0.9 } }, { p: 0.9 }, { sonnet: null }, { stratum: 'study' }, { reference: { by: 'sonnet', open: true } }]) {
+            assert.equal(reviewStudyCardSchema.safeParse({ ...CARD, ...extra }).success, false, JSON.stringify(extra));
+            assert.equal(reviewQueueSchema.safeParse({ ...QUEUE, studies: [{ ...CARD, ...extra }] }).success, false, 'and so does the queue');
+        }
+        assert.ok(reviewQueueSchema.safeParse({ ...QUEUE, studies: [CARD], signoffs: [CLAIM] }).success);
+    });
+
+    it('is absent from an older bridge, and an older page strips it', () => {
+        assert.ok(reviewQueueSchema.safeParse(QUEUE).success);
+        assert.ok(reviewStatsSchema.safeParse(STATS).success);
+        const older = reviewQueueSchema.omit({ studies: true, signoffs: true }).parse({ ...QUEUE, studies: [CARD], signoffs: [CLAIM] });
+        assert.ok(!('studies' in older) && !('signoffs' in older));
+    });
+
+    it('takes a grade whose half sits on its own side, and a sign-off that names its label', () => {
+        const grade = { surface: 'agent_open_work', key: KEY, open: true, needs: 'running' };
+        assert.ok(reviewStudyRequestSchema.safeParse(grade).success);
+        assert.ok(reviewStudyRequestSchema.safeParse({ surface: 'agent_open_work', key: KEY, open: null }).success, 'SKIP');
+        for (const bad of [{ ...grade, open: false }, { ...grade, open: null }, { ...grade, reference_open: true }, { ...grade, key: 'golden:x' }]) {
+            assert.equal(reviewStudyRequestSchema.safeParse(bad).success, false, JSON.stringify(bad));
+        }
+        const { item_id: _i, batch: _b, question: _q, request: _r, text: _t, ...claim } = CLAIM;
+        assert.ok(reviewSignoffRequestSchema.safeParse({ ...claim, answer: 'flip' }).success);
+        assert.equal(reviewSignoffRequestSchema.safeParse({ ...claim, answer: 'skip' }).success, false);
+    });
+
+    it('is its own row in the operator log, always blind and never against anything', () => {
+        assert.deepEqual(operatorAnswerRowSchema.parse(ROW), ROW);
+        for (const bad of [{ ...ROW, blind: false }, { ...ROW, against: { by: 'english', open: true } }, { ...ROW, laya: 0.9 }, { ...ROW, open: false }]) {
+            assert.equal(operatorAnswerRowSchema.safeParse(bad).success, false, JSON.stringify(bad));
+        }
+    });
+
+    it('records a draw with its file’s digest and its keys, over as many rows as they take', () => {
+        const { key: _k, decision_id: _d, blind: _b, open: _o, needs: _n, ...head } = ROW;
+        const draw = { ...head, op: 'draw', digest: 'c'.repeat(64), part: 1, parts: 2, keys: [KEY] };
+        assert.deepEqual(operatorAnswerRowSchema.parse(draw), draw);
+        const { digest: _digest, ...rest } = draw;
+        const given_up = { ...rest, op: 'abandon' };
+        assert.deepEqual(operatorAnswerRowSchema.parse(given_up), given_up);
+        assert.equal(operatorAnswerRowSchema.safeParse({ ...given_up, part: 3 }).success, false);
+        for (const bad of [{ ...draw, part: 3 }, { ...draw, part: 0 }, { ...draw, digest: 'main' }, { ...draw, keys: [] }, { ...draw, keys: Array(65).fill(KEY) }, { ...draw, laya: 0.9 }]) {
+            assert.equal(operatorAnswerRowSchema.safeParse(bad).success, false, JSON.stringify(bad));
+        }
+    });
+
+    it('says which draw cannot be dealt, in a code a page may not know yet', () => {
+        const study = { total: 0, graded: 0, skipped: 0, remaining: 0, last_answer_id: null };
+        assert.ok(reviewStatsSchema.safeParse({ ...STATS, study }).success, 'an older bridge sends no faults');
+        const faults = [{ draw: 'main', code: 'lost' }, { draw: 'next', code: 'a_newer_code' }];
+        assert.deepEqual(reviewStatsSchema.parse({ ...STATS, study: { ...study, faults } }).study?.faults, faults);
+        assert.equal(reviewStatsSchema.safeParse({ ...STATS, study: { ...study, faults: [{ draw: '../main', code: 'lost' }] } }).success, false);
     });
 });
 

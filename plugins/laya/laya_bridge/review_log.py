@@ -18,6 +18,34 @@ The fold holds it in `retests` only: never in `labels`, `skipped` or `live`. One
 its answer, the intra-rater κ (`review_data.intra_rater`). It has its own `answer_id`, so UNDO takes it
 back like an answer.
 
+STUDY. A grade of a turn drawn at random and shown without any verdict (`study.py` owns the draw) is its own op too,
+for a stronger reason: every reader of an `answer` takes it as said AGAINST something (`against`), and this one was
+said against nothing. A `study` row names its draw and says so (`blind: true`); `open` and `needs` are the four-way
+grade, and no `open` is a SKIP. The fold holds it in `studies` only, so no κ, sweep, retrain, PROMOTE or count can
+read one by accident: a reader that wants the blind grades asks for them by name.
+
+SIGN-OFF. A `signoff` row is the operator's AGREE or FLIP of one proposed label of one invented case (`signals.py`
+owns the rule). It keeps the text's key, the label it was asked about and the batch it was dealt for, because the public
+file can change under it. The fold holds it in `signoffs` only, the newest last, so the one to UNDO after a reload is the
+last. Both have their own `answer_id`, so UNDO takes either back. What a FLIP did to its batch is not undone with it:
+`flipped` keeps the batch of every flip there ever was.
+
+DRAW. The record that a blind study was drawn (`study.py` owns why it is here): `draw` rows, written by
+`laya-lab study draw` beside the draw file, name the draw, that file's digest and every key it drew. The keys of a
+large draw take several rows (`part` of `parts`, `KEYS_PER_ROW` each), all in one append, and the draw counts from its
+LAST row on: a writer killed before it left no draw (`_draws`), and drawing again under the name is a first draw. The
+fold holds them in `draws`. No UNDO takes one back: a draw that could be undone could be drawn again until it looked
+right.
+
+ABANDON. `abandon` rows, written by `laya-lab study abandon` in the same parts, give a draw up: nothing is dealt from it
+and nothing waits for its file any more. They name every key the draw held at that moment, and those stay held for good,
+so giving up never brings a turn back. No UNDO either.
+
+A FULL LOG is moved aside by hand, and two things live on only in rows of this file: a study, and what the sign-off said
+of a batch. `CARRY_COMMAND` picks out the rows that must come along. The answers stay behind, or the new log would be as
+full as the old one, but they were given beside a verdict: a draw reads them where they are, in any older log inside
+`data/` (`older_logs`).
+
 GREAT EXAMPLES. An `example` row sets a text key's `great_example` flag for future synthetic
 training candidates. The last setting wins; it survives grading and label undo. It is curation,
 not a label or admission to a golden evaluation suite: no counts, splits or training eligibility
@@ -37,7 +65,7 @@ import re
 import secrets
 import threading
 import time
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,6 +74,7 @@ from typing import Any
 from laya_bridge import files, ledger
 from laya_bridge.envelope import Refusal
 from laya_bridge.files import is_p
+from laya_bridge.lab_files import BATCH_TAG
 from laya_bridge.paths import DATA_DIRNAME, data_file
 from laya_bridge.review_surfaces import REVIEW_SURFACES
 
@@ -57,6 +86,8 @@ LOG_MAX_ROWS = 20_000
 READ_CAP_BYTES = 2 * LOG_CAP_BYTES
 ROW_MAX_BYTES = 2048
 FLOCK_WAIT_S = 2.0
+#: How many drawn keys one `draw` row names: well inside `ROW_MAX_BYTES`.
+KEYS_PER_ROW = 64
 
 ANSWER_ID = re.compile(r"a_[0-9a-f]{16}")
 #: One press that graded a whole wave (`review_data.py` owns waves): every answer row it wrote carries the same id, so ONE
@@ -64,6 +95,14 @@ ANSWER_ID = re.compile(r"a_[0-9a-f]{16}")
 WAVE_ID = re.compile(r"w_[0-9a-f]{16}")
 REVIEW_KEY = re.compile(r"(?:[0-9a-f]{16}|golden:[a-z0-9][a-z0-9-]{0,63})")
 ANSWERS = ("agree", "flip", "skip")
+SIGNOFF_ANSWERS = ("agree", "flip")
+#: A text's own key, and the names a `study` and a `signoff` row carry (`study.py` and `signals.py` own what they mean).
+KEY = re.compile(r"[0-9a-f]{16}")
+DRAW_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+SIGNAL = re.compile(r"[a-z][a-z0-9_]{0,63}")
+DIGEST = re.compile(r"[0-9a-f]{64}")
+#: Picks the rows of the blind study and the sign-off, and the undos of them, out of a log that was moved aside (the module doc: A FULL LOG).
+CARRY_COMMAND = """grep -E '"op": "(abandon|draw|signoff|study|undo)"'"""
 #: The longest version name an answer row's `challenger` block carries (a checkpoint folder's basename).
 CHALLENGER_NAME_MAX = 120
 #: copy of schemas/src/laya-review.ts REVIEW_NEEDS and REVIEW_NEEDS_OPEN — pinned by tests/test_contract.py. Why each
@@ -90,10 +129,21 @@ def read_operator_log(path: Path) -> tuple[list[dict], int]:
     return rows, bad
 
 
+@dataclass(frozen=True)
+class DrawRecord:
+    """One draw as the log remembers it (the module doc: DRAW, ABANDON). `whole` is false when a row of it is missing.
+    `digest` is empty for a draw the log first heard of when it was abandoned."""
+
+    digest: str
+    keys: frozenset[str]
+    whole: bool
+    abandoned: bool = False
+
+
 @dataclass
 class OperatorFold:
     """`labels`: key → its live non-skip answer row; `skipped`: keys whose live answer is a skip;
-    `live`: answer_id → row, in log order; `undone`: answer_ids an undo removed; `retests`: answer_id → its live
+    `live`: answer_id → `answer` row, in log order; `undone`: answer_ids an undo removed; `retests`: answer_id → its live
     `retest` row, in log order (the module doc: RETEST)."""
 
     labels: dict[str, dict] = field(default_factory=dict)
@@ -102,6 +152,17 @@ class OperatorFold:
     undone: set[str] = field(default_factory=set)
     retests: dict[str, dict] = field(default_factory=dict)
     examples: dict[str, dict] = field(default_factory=dict)
+    #: key → its live `study` row, and (case id, signal) → its live `signoff` row, each in log order (the module doc:
+    #: STUDY, SIGN-OFF).
+    studies: dict[str, dict] = field(default_factory=dict)
+    signoffs: dict[tuple[str, str], dict] = field(default_factory=dict)
+    #: Every batch a signal's proposed label was FLIPPED in, the flip live or undone (the module doc: SIGN-OFF).
+    flipped: set[str] = field(default_factory=set)
+    #: draw id → what the log recorded of it (the module doc: DRAW).
+    draws: dict[str, DrawRecord] = field(default_factory=dict)
+    #: Every key whose card showed the operator a verdict, by the row it left, live or undone: an answer, a retest or
+    #: an example. An undone answer is no label, but nobody unsees the card.
+    seen: set[str] = field(default_factory=set)
     bad_lines: int = 0
     rows: int = 0
 
@@ -114,6 +175,12 @@ class OperatorFold:
             if row["key"] == key:
                 found = row
         return found
+
+    def apart(self, answer_id: str) -> dict | None:
+        """The live row of that id among the ops that are no label: a retest, a study grade or a sign-off."""
+        if answer_id in self.retests:
+            return self.retests[answer_id]
+        return next((row for row in (*self.studies.values(), *self.signoffs.values()) if row["answer_id"] == answer_id), None)
 
     def retest_of(self, answer_id: str) -> dict | None:
         """The live retest of that answer: the last one, should the log hold two."""
@@ -139,6 +206,8 @@ def _row_ok(row: Mapping[str, Any]) -> bool:
     op = row.get("op")
     if op == "undo":
         return True
+    if op in ("draw", "abandon"):
+        return _draw_ok(row)
     if not (isinstance(row.get("key"), str) and REVIEW_KEY.fullmatch(row["key"]) is not None and _row_needs_ok(row)):
         return False
     if op == "example":
@@ -152,6 +221,26 @@ def _row_ok(row: Mapping[str, Any]) -> bool:
             and ANSWER_ID.fullmatch(row["of"]) is not None
             and ("open" not in row or isinstance(row["open"], bool))
         )
+    if op == "study":
+        return (
+            KEY.fullmatch(row["key"]) is not None
+            and isinstance(row.get("draw"), str)
+            and DRAW_ID.fullmatch(row["draw"]) is not None
+            and row.get("blind") is True
+            and ("open" not in row or isinstance(row["open"], bool))
+        )
+    if op == "signoff":
+        return (
+            row["key"].startswith("golden:")
+            and isinstance(row.get("signal"), str)
+            and SIGNAL.fullmatch(row["signal"]) is not None
+            and isinstance(row.get("proposed"), bool)
+            and isinstance(row.get("text_key"), str)
+            and KEY.fullmatch(row["text_key"]) is not None
+            and isinstance(row.get("batch"), str)
+            and BATCH_TAG.fullmatch(row["batch"]) is not None
+            and row.get("answer") in SIGNOFF_ANSWERS
+        )
     against = row.get("against")
     return (
         op == "answer"
@@ -161,6 +250,21 @@ def _row_ok(row: Mapping[str, Any]) -> bool:
         and (row["answer"] == "skip" or isinstance(row.get("open"), bool))
         and ("wave_id" not in row or (isinstance(row["wave_id"], str) and WAVE_ID.fullmatch(row["wave_id"]) is not None))
         and ("challenger" not in row or _challenger_ok(row["challenger"]))
+    )
+
+
+def _draw_ok(row: Mapping[str, Any]) -> bool:
+    keys, part, parts = row.get("keys"), row.get("part"), row.get("parts")
+    return (
+        isinstance(row.get("draw"), str)
+        and DRAW_ID.fullmatch(row["draw"]) is not None
+        and (row["op"] == "abandon" or (isinstance(row.get("digest"), str) and DIGEST.fullmatch(row["digest"]) is not None))
+        and isinstance(keys, list)
+        and 0 < len(keys) <= KEYS_PER_ROW
+        and all(isinstance(key, str) and KEY.fullmatch(key) for key in keys)
+        and files.is_count(part)
+        and files.is_count(parts)
+        and 1 <= part <= parts
     )
 
 
@@ -187,9 +291,13 @@ def _challenger_ok(block: Any) -> bool:
 
 def fold(rows: Iterable[Mapping[str, Any]], bad_lines: int = 0) -> OperatorFold:
     """Pure. Per key, the LAST live answer decides; an undo of an unknown or already-undone id is ignored.
-    A `retest` row goes to `retests` and nowhere else (the module doc: RETEST)."""
+    A `retest`, `study` or `signoff` row goes to its own table and nowhere else (the module doc)."""
     out = OperatorFold(bad_lines=bad_lines)
-    example_ids: set[str] = set()
+    apart_ids: set[str] = set()  # an example's, a draw's, an abandon's: no table of rows an UNDO takes back
+    drawn: dict[tuple[str, str], dict[int, dict]] = {}
+    given_up: dict[str, list[dict]] = {}
+    graded: set[str] = set()  # the draws a blind grade was ever given in
+    tables: dict[str, dict[str, dict]] = {"answer": out.live, "retest": out.retests, "study": {}, "signoff": {}}
     for row in rows:
         out.rows += 1
         if not _row_ok(row):
@@ -197,20 +305,40 @@ def fold(rows: Iterable[Mapping[str, Any]], bad_lines: int = 0) -> OperatorFold:
             continue
         answer_id = row["answer_id"]
         if row["op"] != "undo":
-            if answer_id in out.live or answer_id in out.retests or answer_id in out.undone or answer_id in example_ids:
+            if answer_id in out.undone or answer_id in apart_ids or any(answer_id in table for table in tables.values()):
                 out.bad_lines += 1  # an id is written once; a repeat is not a second answer
                 continue
+            if row["op"] in ("answer", "retest", "example"):
+                out.seen.add(row["key"])
             if row["op"] == "example":
-                example_ids.add(answer_id)
+                apart_ids.add(answer_id)
                 out.examples[row["key"]] = dict(row)
+            elif row["op"] == "draw":
+                apart_ids.add(answer_id)
+                drawn.setdefault((row["draw"], row["digest"]), {})[row["part"]] = dict(row)
+            elif row["op"] == "abandon":
+                apart_ids.add(answer_id)
+                given_up.setdefault(row["draw"], []).append(dict(row))
             else:
-                (out.live if row["op"] == "answer" else out.retests)[answer_id] = dict(row)
-        elif answer_id in out.live:
-            del out.live[answer_id]
+                tables[row["op"]][answer_id] = dict(row)
+                if row["op"] == "study":
+                    graded.add(row["draw"])
+                elif row["op"] == "signoff" and row["answer"] == "flip":
+                    out.flipped.add(row["batch"])
+            continue
+        table = next((table for table in tables.values() if answer_id in table), None)
+        if table is not None:
+            del table[answer_id]
             out.undone.add(answer_id)
-        elif answer_id in out.retests:
-            del out.retests[answer_id]
-            out.undone.add(answer_id)
+    # Popped first: a dict keeps a key where it first stood, and the last of each is what a reload offers to UNDO.
+    for row in tables["study"].values():
+        out.studies.pop(row["key"], None)
+        out.studies[row["key"]] = row
+    for row in tables["signoff"].values():
+        claim = (row["key"].removeprefix("golden:"), row["signal"])
+        out.signoffs.pop(claim, None)
+        out.signoffs[claim] = row
+    out.draws = _draws(drawn, given_up, graded)
     last: dict[str, dict] = {}
     for row in out.live.values():
         last[row["key"]] = row
@@ -222,9 +350,82 @@ def fold(rows: Iterable[Mapping[str, Any]], bad_lines: int = 0) -> OperatorFold:
     return out
 
 
+def _ended(parts: Iterable[Mapping[str, Any]]) -> bool:
+    """Was the last row of these written? The first ones alone are what a writer that was cut short leaves."""
+    return any(row["part"] == row["parts"] for row in parts)
+
+
+def _draws(
+    drawn: Mapping[tuple[str, str], Mapping[int, Mapping[str, Any]]],
+    given_up: Mapping[str, Collection[Mapping[str, Any]]],
+    graded: Collection[str],
+) -> dict[str, DrawRecord]:
+    """The `draw` and `abandon` rows as one record per draw. Rows without the last are no draw, unless a blind grade
+    names it and no other rows of it end: then it was whole once. Two digests under one id are a draw nobody can check:
+    its keys are held from both and it is not whole, so no file matches it."""
+    found: dict[str, DrawRecord] = {}
+    ended = {draw_id for (draw_id, _digest), parts in drawn.items() if _ended(parts.values())}
+    for (draw_id, digest), parts in drawn.items():
+        if not _ended(parts.values()) and (draw_id in ended or draw_id not in graded):
+            continue
+        keys = frozenset(key for row in parts.values() for key in row["keys"])
+        whole = {row["parts"] for row in parts.values()} == {len(parts)}
+        held = found.get(draw_id)
+        found[draw_id] = DrawRecord(digest, keys, whole) if held is None else DrawRecord(held.digest, held.keys | keys, False)
+    for draw_id, rows in given_up.items():
+        if _ended(rows):
+            held = found.get(draw_id, DrawRecord("", frozenset(), False))
+            keys = held.keys.union(*(row["keys"] for row in rows))
+            found[draw_id] = DrawRecord(held.digest, keys, held.whole, abandoned=True)
+    return found
+
+
+_DRAW_RECORDS: dict[str, tuple[Any, tuple[str, dict[str, DrawRecord]]]] = {}
+
+
+def read_draws(base: Path, surface: str) -> tuple[str, dict[str, DrawRecord]]:
+    """(the log's source code, its draws), memoised on the file's stamp: the rack asks on every snapshot."""
+    path = operator_path(base, surface)
+    stamp = files.stamp_of(path)
+    held = _DRAW_RECORDS.get(str(path))
+    if held is not None and held[0] == stamp:
+        return held[1]
+    code, current = read_fold(base, surface)
+    _DRAW_RECORDS[str(path)] = (stamp, (code, current.draws))
+    return code, current.draws
+
+
 def read_fold(base: Path, surface: str) -> tuple[str, OperatorFold]:
     code, rows, bad = read_operator_source(operator_path(base, surface))
     return code, fold(rows, bad)
+
+
+#: How much of a file is read to tell whether it is an operator log: a few dozen rows.
+LOG_HEAD_BYTES = 64 * 1024
+
+
+def older_logs(base: Path, surface: str) -> list[tuple[Path, str, OperatorFold]]:
+    """Each operator log of `surface` that was moved aside inside `data/` (the module doc: A FULL LOG), its source code
+    and its fold. It is known by its rows, whatever its new name; one with the log's own name in front that shows no row
+    is here too, as `refused`, since it may be one that was packed."""
+    current, found = operator_path(base, surface), []
+    for path in sorted(current.parent.iterdir()) if files.is_real_dir(current.parent) else ():
+        if path.name.startswith(".") or path == current:
+            continue
+        if any(_row_ok(row) and row["surface"] == surface for row in _first_rows(path)):
+            code, rows, bad = read_operator_source(path)
+            found.append((path, code, fold(rows, bad)))
+        elif path.name.startswith(current.stem):
+            found.append((path, files.REFUSED, OperatorFold()))
+    return found
+
+
+def _first_rows(path: Path) -> list[dict]:
+    try:
+        with os.fdopen(files.open_regular(path, os.O_RDONLY), "rb") as handle:
+            return files.parse_jsonl(handle.read(LOG_HEAD_BYTES))[0]
+    except (OSError, files.SourceError):
+        return []
 
 
 def answer_ref(row: Mapping[str, Any]) -> dict:
@@ -324,6 +525,105 @@ def retest_ref(row: Mapping[str, Any]) -> dict:
     return {"answer_id": row["answer_id"], "key": row["key"], "of": row["of"], "open": row.get("open"), "needs": row.get("needs")}
 
 
+def study_row(
+    *,
+    answer_id: str,
+    at: str,
+    surface: str,
+    key: str,
+    draw: str,
+    decision_id: str,
+    said: bool | None,
+    needs: str | None = None,
+) -> dict:
+    """One `op: study` row (the module doc: STUDY). `said` None is a SKIP, written as no `open`."""
+    row: dict[str, Any] = {
+        "v": 1,
+        "op": "study",
+        "answer_id": answer_id,
+        "at": at,
+        "by": "operator",
+        "surface": surface,
+        "key": key,
+        "draw": draw,
+        "decision_id": decision_id,
+        "blind": True,
+    }
+    if said is not None:
+        row["open"] = said
+    if needs is not None:
+        row["needs"] = needs
+    return row
+
+
+def study_ref(row: Mapping[str, Any]) -> dict:
+    """`reviewStudyRefSchema`: the wire ref of one live study row. `open` is null on a SKIP."""
+    return {
+        "answer_id": row["answer_id"],
+        "key": row["key"],
+        "draw": row["draw"],
+        "open": row.get("open"),
+        "needs": row.get("needs"),
+    }
+
+
+def signoff_row(
+    *, answer_id: str, at: str, surface: str, case_id: str, batch: str, signal: str, proposed: bool, text_key: str, answer: str
+) -> dict:
+    """One `op: signoff` row (the module doc: SIGN-OFF)."""
+    return {
+        "v": 1,
+        "op": "signoff",
+        "answer_id": answer_id,
+        "at": at,
+        "by": "operator",
+        "surface": surface,
+        "key": f"golden:{case_id}",
+        "batch": batch,
+        "signal": signal,
+        "proposed": proposed,
+        "text_key": text_key,
+        "answer": answer,
+    }
+
+
+def signoff_ref(row: Mapping[str, Any]) -> dict:
+    """`reviewSignoffRefSchema`: the wire ref of one live sign-off."""
+    return {
+        "answer_id": row["answer_id"],
+        "case_id": row["key"].removeprefix("golden:"),
+        "signal": row["signal"],
+        "proposed": row["proposed"],
+        "answer": row["answer"],
+    }
+
+
+def draw_rows(*, at: str, surface: str, draw: str, digest: str, keys: Iterable[str]) -> list[dict]:
+    """The `op: draw` rows of one draw (the module doc: DRAW), for one `append_many`."""
+    return [{**row, "op": "draw", "digest": digest} for row in abandon_rows(at=at, surface=surface, draw=draw, keys=keys)]
+
+
+def abandon_rows(*, at: str, surface: str, draw: str, keys: Iterable[str]) -> list[dict]:
+    """The `op: abandon` rows that give one draw up (the module doc: ABANDON), for one `append_many`."""
+    named = sorted(set(keys))
+    chunks = [named[at_key : at_key + KEYS_PER_ROW] for at_key in range(0, len(named), KEYS_PER_ROW)]
+    return [
+        {
+            "v": 1,
+            "op": "abandon",
+            "answer_id": new_answer_id(),
+            "at": at,
+            "by": "operator",
+            "surface": surface,
+            "draw": draw,
+            "part": part,
+            "parts": len(chunks),
+            "keys": chunk,
+        }
+        for part, chunk in enumerate(chunks, 1)
+    ]
+
+
 def undo_row(*, answer_id: str, at: str, surface: str) -> dict:
     return {"v": 1, "op": "undo", "answer_id": answer_id, "at": at, "by": "operator", "surface": surface}
 
@@ -367,6 +667,20 @@ def writing(base: Path, surface: str) -> Iterator[None]:
             os.close(fd)
 
 
+def _torn(path: Path) -> bool:
+    """Does the log end inside a line? A writer killed there; the next row would join that line and be lost with it."""
+    try:
+        fd = files.open_regular(path, os.O_RDONLY)
+    except (OSError, files.SourceError):
+        return False
+    with os.fdopen(fd, "rb") as handle:
+        size = handle.seek(0, os.SEEK_END)
+        if not size:
+            return False
+        handle.seek(size - 1)
+        return handle.read(1) != b"\n"
+
+
 def append(base: Path, surface: str, row: Mapping[str, Any], current: OperatorFold) -> None:
     """Append one row (call inside `writing`): `append_many` of one."""
     append_many(base, surface, (row,), current)
@@ -388,9 +702,13 @@ def append_many(base: Path, surface: str, written: Sequence[Mapping[str, Any]], 
     stamp = files.stamp_of(path)
     size = stamp[2] if stamp is not None else 0
     if size + sum(map(len, lines)) > LOG_CAP_BYTES or current.rows + len(lines) > LOG_MAX_ROWS:
-        raise Refusal(413, "review_full", "The review log is full", f"move data/{path.name} aside once laya-lab has read it")
+        carry = (
+            f", then {CARRY_COMMAND} <moved> > data/{path.name}" if current.draws or current.signoffs or current.flipped else ""
+        )
+        way_out = f"once laya-lab has read data/{path.name}, rename it inside data/{carry}"  # whole under envelope.HINT_MAX
+        raise Refusal(413, "review_full", "The review log is full", way_out)
     try:
-        files.append_line(path, b"".join(lines), fsync=True)
+        files.append_line(path, (b"\n" if _torn(path) else b"") + b"".join(lines), fsync=True)
     except files.SourceError:
         raise Refusal(503, "source_refused", "The review log is a link or not a regular file") from None
     except OSError:

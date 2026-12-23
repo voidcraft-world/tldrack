@@ -86,6 +86,18 @@
             }}<template v-if="join_state === 'old_bridge' || join_state === 'unavailable'"> · grouped by rack name</template>
         </p>
 
+        <!-- The turns a blind study holds: that they are held, and nothing of what the rack drew for them. No way to the
+             study from here: the page is made of marks, and one of them may still be on the operator's mind. -->
+        <details v-if="!down && held.length" class="rl-held">
+            <summary>{{ held_line }}</summary>
+            <ul>
+                <li v-for="h in held" :key="h.key">
+                    <span :title="h.at">{{ age_text(h.at, now) }}</span><span v-if="h.subject"> · {{ h.subject }}</span> ·
+                    {{ h.graded ? 'graded blind' : 'to grade' }}
+                </li>
+            </ul>
+        </details>
+
         <LayaDownState v-if="down" :down="down" @retry="load" />
 
         <div v-else-if="loading && rows.length === 0" class="fui-techtext lr-loading" role="status">ASKING THE BRIDGE…</div>
@@ -353,7 +365,13 @@ import VerifierCard from './VerifierCard.vue';
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch, type Ref } from 'vue';
 import type { HistoryThreads, HistoryTurn } from '@tldrack/schemas/agent-history.ts';
-import { REVIEW_RECENT_DEFAULT, type ReviewBand, type ReviewRecentOrder, type ReviewRecentRow } from '@tldrack/schemas/laya-review.ts';
+import {
+    type ReviewHeldRow,
+    REVIEW_RECENT_DEFAULT,
+    type ReviewBand,
+    type ReviewRecentOrder,
+    type ReviewRecentRow,
+} from '@tldrack/schemas/laya-review.ts';
 import type { TopicLabelsView } from '@tldrack/schemas/topic-labels.ts';
 
 import PanelDownState from './PanelDownState.vue';
@@ -368,7 +386,7 @@ import LayaPrompt from './LayaPrompt.vue';
 import LayaThreadHeader from './LayaThreadHeader.vue';
 import LayaUndoButton from './LayaUndoButton.vue';
 import type { ReviewSession } from './open.ts';
-import { deck_down } from './review-deck-model.ts';
+import { STUDY_HELD, deck_down } from './review-deck-model.ts';
 import { load_topic_labels } from './topic-labels-client.ts';
 import { use_laya_view } from './view-state.ts';
 import {
@@ -471,6 +489,14 @@ const undo_stack = ref<{ answer_id: string; key: string }[]>([]);
 const now = ref(Date.now());
 /** How many verdicts this page was cut from; null from a bridge that predates EDGE. */
 const pool = ref<number | null>(null);
+/** The turns a blind study drew, which the rows leave out (`review_data.py` `held_rows`): the first page's, as the
+ *  bridge sends them. */
+const held = ref<ReviewHeldRow[]>([]);
+const held_line = computed(() => {
+    const n = held.value.length;
+    const left = held.value.filter((h) => !h.graded).length;
+    return `${STUDY_HELD}: ${n} turn${n === 1 ? '' : 's'} not listed here${left ? `, ${left} to grade` : ''}`;
+});
 /** Where the next older page starts: the last page's `summary.next`, a PLACE in the order rather than a count, so an
  *  answer from any client or a new verdict never moves it (`review_data.py` `recent_rows` owns why). Null once
  *  nothing follows, and from a bridge that predates it. */
@@ -680,6 +706,7 @@ async function load(): Promise<void> {
     }
     down.value = null;
     rows.value = got.data.rows;
+    held.value = got.data.held ?? [];
     pool.value = got.data.summary?.pool ?? null;
     next_cursor.value = got.data.summary?.next ?? null;
     older_ok.value = true;
@@ -1165,6 +1192,21 @@ onBeforeUnmount(() => {
     cursor: pointer;
     padding: 8px 0;
     color: var(--lr-ink-2);
+}
+.rl-held {
+    color: var(--lr-ink-2);
+    font-size: 0.9rem;
+}
+.rl-held summary {
+    cursor: pointer;
+    padding: 6px 4px;
+}
+.rl-held ul {
+    margin: 0 0 8px;
+    padding: 0 4px;
+    list-style: none;
+    max-height: 180px;
+    overflow: auto;
 }
 .rl-needs {
     color: var(--lr-amber);

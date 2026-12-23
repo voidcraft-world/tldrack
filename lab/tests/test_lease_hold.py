@@ -1,17 +1,19 @@
-"""The resource lease is optional (laya_lab/lease.py): with none configured the lab just runs, and with one configured
-a lab command holds its slot while its models load (infer.py `hold_slot`).
+"""The resource lease is optional (laya_lab/lease.py): with none configured only the GPU is guarded (infer.py
+`GpuGuard`: one job at a time, pausing for the live rack), and with one configured a lab command holds its slot while its models load (infer.py `hold_slot`).
 
 The lease module here is invented for the tests: an in-memory book with a capacity per slot. conftest unsets
 `lease.MODULE_ENV` before every test, so none of them takes the machine's own lease."""
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 from types import ModuleType
 
 import pytest
 
-from laya_lab import infer, lease, train
+from laya_lab import infer, latency, lease, siblings, train
 
 INVENTED_LEASE = """
 LEASE_SCHEDULED_ENV = "INVENTED_LEASE_SCHEDULED"
@@ -75,6 +77,7 @@ def run_minutes_left():
 def as_command(monkeypatch):
     monkeypatch.setattr("sys.argv", ["laya-lab", "golden", "agent-open-work"])
     monkeypatch.setattr(infer, "HELD", {})
+    monkeypatch.setattr(infer.GpuGuard, "TAKEN", {})
     monkeypatch.delitem(sys.modules, lease.CONFIGURED_NAME, raising=False)
 
 
@@ -101,20 +104,100 @@ class Router:
 # ── no lease: the default ─────────────────────────────────────────────────────
 
 
-def test_with_no_lease_configured_every_command_just_runs(monkeypatch):
+def test_with_no_lease_configured_only_the_gpu_is_held(monkeypatch):
     assert infer.lease_module() is lease, "the seam is its own no-lease answer"
     for take in (
-        lambda: infer.hold_device("mps", targets=2, models=["english", "a-checkpoint"]),
         lambda: infer.hold_device("cpu"),
-        lambda: infer.hold_device("mps", gb=train.TRAIN_GB),
         lambda: infer.hold_slot("subscription_claude", "claude", 1, ["sonnet"]),
     ):
         held = take()
         assert held.should_yield() is None and held.release() is False, "nothing is held, so nothing is released"
+    first = infer.hold_device("mps", targets=2, models=["english", "a-checkpoint"])
+    again = infer.hold_device("mps", gb=train.TRAIN_GB)
+    assert again.reentered and not again.release(), "a second take in one command neither waits nor frees the first"
+    assert infer.HELD["gpu"] is first and first.release() and not first.release()
     monkeypatch.setenv(lease.LEASE_SCHEDULED_ENV, "1")  # even a scheduled command has nothing to wait for
     monkeypatch.setattr(infer.time, "sleep", lambda _s: pytest.fail("a command waited with no lease"))
     infer.hold_device("mps")
     assert infer.predict_noul(Router(), "english", ["a", "b"], {"type": "noul"}) == [0.5, 0.5]
+
+
+OTHER_JOB = """
+import sys
+from laya_lab import infer
+sys.argv = ["laya-lab", "train"]
+infer.hold_device("mps")
+print("held", flush=True)
+sys.stdin.readline()
+"""
+
+
+@pytest.fixture
+def other_job():
+    """Another lab process that holds the GPU of this test's store until its stdin closes."""
+    env = {**os.environ, "PYTHONPATH": str(siblings.REPO / "lab")}
+    job = subprocess.Popen([sys.executable, "-c", OTHER_JOB], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+    assert job.stdin is not None and job.stdout is not None
+    assert job.stdout.readline() == "held\n"
+    yield job
+    job.kill()
+    job.communicate()
+
+
+def test_a_second_gpu_job_waits_for_the_first(other_job, monkeypatch, capsys):
+    waits = []
+
+    def let_go(seconds: float) -> None:
+        waits.append(seconds)
+        other_job.communicate("\n")  # the first job ends; the kernel frees its lock with it
+
+    monkeypatch.setattr(infer.time, "sleep", let_go)
+    held = infer.hold_device("mps")
+    assert waits == [infer.LOCK_POLL_S] and not held.reentered
+    assert f"waiting: gpu.lock is held by laya-lab train (pid {other_job.pid})" in capsys.readouterr().err
+    held.release()
+
+
+def test_a_killed_job_frees_the_gpu(other_job):
+    other_job.kill()
+    other_job.wait()
+    assert infer.hold_device("mps").release()
+
+
+def test_a_scheduled_job_gives_up_on_a_busy_gpu(other_job, monkeypatch, capsys):
+    monkeypatch.setenv(lease.LEASE_SCHEDULED_ENV, "1")
+    monkeypatch.setattr(infer, "SCHEDULED_WAIT_S", 0.0)
+    with pytest.raises(SystemExit) as stopped:
+        infer.hold_device("mps")
+    assert stopped.value.code == infer.LEASE_REFUSED_EXIT and infer.HELD == {}
+    assert "laya-lab train" in capsys.readouterr().err
+
+
+def test_a_job_pauses_between_rows_while_the_live_rack_wants_the_gpu(monkeypatch, capsys):
+    """Row 1 meets a verdict in flight, then a slow rack; both pass, and every row is answered. No scheduler asked."""
+    said = [(infer.IN_FLIGHT, "a live verdict is in flight"), ("slow", "live verdicts are slow"), ("slow", "still"), None]
+    monkeypatch.setattr(latency.LivePressure, "__call__", lambda _self: said.pop(0) if said else None)
+    held = infer.hold_device("mps")
+    router, slept = Router(), []
+    monkeypatch.setattr(infer.time, "sleep", lambda seconds: slept.append((router.asked, seconds)))
+    assert infer.predict_noul(router, "english", ["a", "b"], {"type": "noul"}) == [0.5, 0.5]
+    assert slept == [(0, infer.GpuGuard.poll_s)] * 3, "it paused before its first row and then ran on"
+    assert capsys.readouterr().err.count("paused:") == 1, "one line for the slow rack, none for a verdict in flight"
+    held.release()
+
+
+def test_the_live_rack_is_looked_at_on_a_clock_not_on_every_row(monkeypatch):
+    looks = []
+    monkeypatch.setattr(latency.LivePressure, "__call__", lambda _self: looks.append(1))
+    clock = [100.0]
+    monkeypatch.setattr(infer.time, "monotonic", lambda: clock[0])
+    held = infer.hold_device("mps")
+    infer.predict_noul(Router(), "english", ["a", "b", "c"], {"type": "noul"})
+    assert len(looks) == 1
+    clock[0] += infer.GpuGuard.poll_s
+    infer.yield_point()
+    assert len(looks) == 2
+    held.release()
 
 
 def test_with_no_lease_the_night_is_always_open_and_a_run_has_no_deadline():
@@ -139,6 +222,12 @@ def test_a_configured_lease_that_does_not_load_stops_the_command(tmp_path, monke
 
 
 # ── a configured lease ────────────────────────────────────────────────────────
+
+
+def test_a_configured_lease_replaces_the_guard(configured, monkeypatch):
+    monkeypatch.setattr(infer.GpuGuard, "take", lambda *_a, **_kw: pytest.fail("the guard took the gpu"))
+    infer.hold_device("mps")
+    assert [t["slot"] for t in configured.BOOK] == ["gpu"]
 
 
 def test_the_configured_module_is_loaded_once_and_is_the_lease_in_force(configured):

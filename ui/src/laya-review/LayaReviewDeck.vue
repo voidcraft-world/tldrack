@@ -56,7 +56,13 @@
                     <span class="fui-corner tl"></span><span class="fui-corner br"></span>{{ v.label }}
                 </button>
             </nav>
-            <LayaUndoButton v-if="stats && view === 'deck'" class="lr-undo--head" :disabled="!can_undo" :title="undo_title" @undo="undo" />
+            <LayaUndoButton
+                v-if="stats && view === 'deck' && !in_study"
+                class="lr-undo--head"
+                :disabled="!can_undo"
+                :title="undo_title"
+                @undo="undo"
+            />
             <p v-if="view === 'recent' || three_way" class="lr-question">
                 Is this turn done, done with an answer for you to read, still working, or waiting on you?
             </p>
@@ -76,7 +82,8 @@
         />
 
         <template v-else>
-            <section v-if="stats && kappas" class="lr-stats" aria-label="Progress">
+            <!-- Gone in the blind study: its figures are about Laya and Sonnet, and the lane counts for itself. -->
+            <section v-if="stats && kappas && !in_study" class="lr-stats" aria-label="Progress">
                 <div
                     class="fui-meter lr-meter"
                     role="img"
@@ -100,7 +107,7 @@
                 <span class="lr-fig lr-narrow" :title="kappas.sonnet.title">{{ compact_stats(stats) }}</span>
                 <LayaUndoButton class="lr-undo--strip" :disabled="!can_undo" :title="undo_title" @undo="undo" />
             </section>
-            <ul v-if="prefs.explain && stats" class="lr-explain" aria-label="What the figures mean">
+            <ul v-if="prefs.explain && stats && !in_study" class="lr-explain" aria-label="What the figures mean">
                 <li v-for="line in explain_stats(stats)" :key="line">{{ line }}</li>
             </ul>
 
@@ -119,7 +126,7 @@
                     @click="set_deal(o.deal)"
                 >
                     <span class="fui-corner tl"></span><span class="fui-corner br"></span> {{ o.label
-                    }}<span class="fui-count lr-count">{{ o.waiting }}</span>
+                    }}<span class="fui-count lr-count">{{ o.progress ?? o.waiting }}</span>
                 </button>
             </nav>
             <p v-if="prefs.explain && stats" class="lr-explain lr-explain--line">{{ explain_deal(stats, deal) }}</p>
@@ -149,58 +156,42 @@
                 <template v-if="sources_note" #how>{{ sources_note }}</template>
             </PanelDownState>
 
+            <LayaStudyLane
+                v-else-if="in_study"
+                :key="stats.surface"
+                v-model:conversation="show_conversation"
+                :stats="stats"
+                :explain="prefs.explain"
+                :refresh_token="refresh_token"
+                @stats="put_stats"
+                @busy="(busy) => (in_flight = busy)"
+            />
+
             <!-- A blind retest leads the hand (`review_data.py`: THE BLIND RETEST): the text and the answers, nothing a
                  first look showed. No reference, no score and no stratum reach this page for it. `retest` is set only
                  while one holds the screen (`screen`). -->
             <div v-else-if="retest" class="lr-play">
-                <article class="fui-panel lr-card" aria-label="Retest card">
-                    <span class="fui-corner tl"></span>
-                    <span class="fui-corner br"></span>
-                    <div class="lr-card__tags">
-                        <span class="fui-tag fui-tag--warn" :title="RETEST_NOTE">RETEST · BLIND</span>
-                        <span v-if="retest.truncated" class="fui-tag" :title="tail_title(retest)">TAIL</span>
-                    </div>
-                    <div v-if="!show_conversation" ref="text_el" class="lr-text" tabindex="0">
-                        <LayaReadText :text="retest.text" :read="retest.read ?? null" />
-                    </div>
-                    <FuiDisclosure v-model="show_conversation">Conversation · your ask, the turn, its closing</FuiDisclosure>
-                    <LayaConversation
-                        :key="retest.item_id"
-                        :text="retest.text"
-                        :read="retest.read ?? null"
-                        :at="retest.at"
-                        :open="show_conversation"
-                        :turn="null"
-                    />
-                </article>
+                <LayaBlindCard
+                    :key="retest.item_id"
+                    v-model:conversation="show_conversation"
+                    :card="retest"
+                    label="Retest card"
+                    tag="RETEST · BLIND"
+                    :note="RETEST_NOTE"
+                />
 
                 <div class="lr-side">
                     <section v-if="prefs.explain" class="fui-panel lr-verdicts" aria-label="What a retest is">
                         <p class="lr-explain lr-explain--line">{{ RETEST_NOTE }}</p>
                     </section>
                     <div class="lr-bar">
-                        <div
-                            class="lr-actions"
-                            :class="{ 'lr-actions--four': retest_bar.length > 3 }"
-                            role="group"
-                            aria-label="Answer again"
-                        >
-                            <button
-                                v-for="c in retest_bar"
-                                :key="c.id"
-                                type="button"
-                                class="board-btn lr-act"
-                                :disabled="in_flight"
-                                :title="c.title"
-                                @click="answer_retest(c)"
-                            >
-                                <span class="fui-corner tl"></span><span class="fui-corner br"></span>
-                                <span
-                                    >{{ c.label }}<kbd class="fui-key">{{ c.key }}</kbd></span
-                                >
-                                <span v-if="prefs.explain" class="lr-act__cap">{{ c.caption }}</span>
-                            </button>
-                        </div>
+                        <LayaChoiceBar
+                            :choices="retest_bar"
+                            label="Answer again"
+                            :disabled="in_flight"
+                            :explain="prefs.explain"
+                            @choose="answer_retest"
+                        />
                         <div class="lr-status" :class="{ 'lr-status--bad': status_line && !status_line.ok }" role="status">
                             {{ status_line?.text ?? '' }}
                         </div>
@@ -452,6 +443,9 @@
                         the two are compared as <strong>κ SELF</strong>, how far you agree with yourself.
                     </p>
                 </template>
+                <p v-if="view === 'deck' && (stats?.study || stats?.signoff)">
+                    <strong>BLIND STUDY</strong>: {{ STUDY_NOTE }} It measures Laya, so none of these turns is ever trained or tuned on.
+                </p>
                 <p>
                     Your corrections improve training and evaluation; a review answer does not resume an agent or complete its work. Reviews
                     load only through your local Laya bridge plugin.
@@ -466,7 +460,7 @@
  * The Laya REVIEW deck: `review.html`, a page of its own, and (`embedded`) a board a host application mounts inside
  * its own page.
  * One card at a time: agree with the reference label, flip it, or skip (DONE · RUNNING · NEEDS YOU on a three-way
- * surface); U takes the last answer back. A blind retest card leads the hand when one is due, and never takes the screen
+ * surface); U takes the last answer back. DEAL's BLIND STUDY is a lane of its own (`LayaStudyLane.vue`). A blind retest card leads the hand when one is due, and never takes the screen
  * from a card being read (`review-deck-model.ts` `screen_after`). Its RECENT view (`LayaRecentList.vue`,
  * `?view=recent`) is the other door: the newest live verdicts, graded DONE / OPEN in place. The rules (keys, merge, readouts) are
  * `review-deck-model.ts`; the wire is `decide/laya-review-client.ts`. The deck talks only to the operator's own
@@ -494,8 +488,11 @@ import { local_access_state, unlock_local_access } from '../engine/terminal/loca
 import LayaReadText from './LayaReadText.vue';
 import LayaDownState from './LayaDownState.vue';
 import LayaExampleButton from './LayaExampleButton.vue';
+import LayaBlindCard from './LayaBlindCard.vue';
+import LayaChoiceBar from './LayaChoiceBar.vue';
 import LayaConversation from './LayaConversation.vue';
 import LayaRecentList from './LayaRecentList.vue';
+import LayaStudyLane from './LayaStudyLane.vue';
 import LayaThreadHeader from './LayaThreadHeader.vue';
 import LayaUndoButton from './LayaUndoButton.vue';
 import {
@@ -518,9 +515,11 @@ import {
     PAGE,
     RETEST_NOTE,
     REVIEW_STRATA,
+    STUDY_NOTE,
     answer_caption,
     card_edge,
     card_title,
+    choice_key,
     compact_stats,
     deal_empty as deal_empty_state,
     deal_from_search,
@@ -543,7 +542,6 @@ import {
     needs_refill,
     reference_source,
     retest_choices,
-    retest_key,
     retest_request,
     screen_after,
     self_kappa,
@@ -622,6 +620,8 @@ const card = computed(() => cards.value[0] ?? null);
 /** The retest on screen, or null while a deck card (or nothing) is: a retest held behind that card is not it. */
 const retest = computed(() => (screen.value === 'retest' ? (retests.value[0] ?? null) : null));
 const retest_bar = computed(() => (retest.value ? retest_choices(retest.value) : []));
+/** The blind study is dealt: `LayaStudyLane.vue` holds the cards, the keys and the undo, and this deck only the counts. */
+const in_study = computed(() => deal.value === 'study');
 const three_way = computed(() => is_three_way(stats.value));
 const stratum = computed(() => stratum_label(card.value?.stratum ?? ''));
 const laya = computed(() => (card.value ? laya_readout(card.value) : null));
@@ -781,6 +781,9 @@ function on_go(event: MessageEvent): void {
     view.value = view_from_search(search);
     order.value = order_from_search(search);
     session.value = session_from_search(search);
+    // An address that names a deal is asking for it (`?stratum=study`); one that names none keeps the deck's.
+    const dealt = deal_from_search(search);
+    if (view.value === 'deck' && dealt !== null) set_deal(dealt);
     keep_address(surface.value, view.value);
 }
 
@@ -806,7 +809,7 @@ async function load(target: string | null): Promise<void> {
     const mine = ++loads;
     loading.value = true;
     const { stratum: dealt, band } = deal_query(deal.value);
-    const got = await load_review_queue(target, PAGE, dealt, band);
+    const got = await load_review_queue(target, in_study.value ? 0 : PAGE, dealt, band);
     if (mine !== loads) return;
     loading.value = false;
     if (!got.ok) {
@@ -833,6 +836,7 @@ function settle_screen(advance: boolean): void {
 
 /** `force`: a re-read the host asked for (`refresh_token`), whatever the hand holds; it never marks the queue dry. */
 function refill(force = false): Promise<void> {
+    if (in_study.value) return Promise.resolve(); // the lane reads its own, on the same `refresh_token`
     if (refilling) return refilling;
     if (!force && !needs_refill(cards.value.length, stats.value, dry, deal.value)) return Promise.resolve();
     refilling = read_more(force).finally(() => {
@@ -1047,9 +1051,9 @@ watch(
 // ── keys ────────────────────────────────────────────────────────────────────
 
 function on_key(event: KeyboardEvent): void {
-    if (view.value !== 'deck' || down.value !== null) return; // RECENT owns its own keys (`recent-model.ts` recent_key)
+    if (view.value !== 'deck' || down.value !== null || in_study.value) return; // the lane and RECENT own theirs
     if (retest.value) {
-        const choice = retest_key(event, retest_bar.value);
+        const choice = choice_key(event, retest_bar.value);
         if (choice === null) return;
         event.preventDefault();
         if (choice === 'undo') void undo();
@@ -1084,7 +1088,7 @@ watch(
 
 // A new card starts at its first line, not where the last one was scrolled to.
 watch(
-    () => retest.value?.item_id ?? card.value?.item_id,
+    () => card.value?.item_id,
     async () => {
         await nextTick();
         if (text_el.value) text_el.value.scrollTop = 0;
@@ -1217,13 +1221,6 @@ onBeforeUnmount(() => {
 .lr-narrow {
     display: none;
 }
-.lr-label {
-    color: var(--lr-ink-2);
-    font-size: 0.78rem;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-}
 .lr-val {
     color: var(--lr-ink);
     font-weight: 700;
@@ -1242,62 +1239,6 @@ onBeforeUnmount(() => {
     margin-left: 6px;
 }
 
-/* The play area. Narrow: card, its labels, then the answers, one column. Wide: see the container query below. */
-.lr-play {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    min-width: 0;
-}
-.lr-side {
-    display: contents;
-}
-.lr-card {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 16px 18px;
-    min-width: 0;
-}
-.lr-card__tags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-}
-/* The card draws the panel; its head sits inside the card's own padding. */
-.lr-card > .lr-card__head {
-    padding: 0;
-}
-.lr-text {
-    max-height: var(--lr-reading-max, 56vh);
-    overflow: auto;
-    overflow-wrap: anywhere;
-    color: var(--lr-ink);
-    font-size: 1rem;
-    line-height: 1.6;
-    padding: 12px 14px;
-    border-radius: 4px;
-    background: var(--lr-well);
-    border: 1px solid var(--lr-well-line);
-}
-.lr-text:focus-visible {
-    outline: 2px solid var(--fui-accent);
-    outline-offset: 1px;
-}
-/* The reader's closing keeps the card text's reading cap, so the answers stay in reach: the embedded board fits its
-   content, and an uncapped ledger message would push AGREE / FLIP below it and resize the panel on every card. */
-.lr-card :deep(.lc-msg--closing) {
-    max-height: var(--lr-reading-max, 56vh);
-    overflow-y: auto;
-}
-.lr-verdicts {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 14px 16px;
-    min-width: 0;
-}
 .lr-ref,
 .lr-laya {
     display: flex;
@@ -1345,60 +1286,7 @@ onBeforeUnmount(() => {
     max-width: 320px;
 }
 
-.lr-bar {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-.lr-actions {
-    display: flex;
-    gap: 10px;
-}
-.lr-act {
-    --lr-btn-h: 46px;
-    --lr-btn-pad: 10px 20px;
-    --lr-btn-fs: 0.9rem;
-    flex-direction: column;
-    justify-content: center;
-    gap: 4px;
-}
-/* EXPLAIN's caption under an answer: the label it records, in sentence case, not the button's caps. */
-.lr-act__cap {
-    color: var(--lr-ink-2);
-    font-size: 0.8rem;
-    font-weight: 400;
-    letter-spacing: 0;
-    text-transform: none;
-}
-
-/* Wide: the card takes the width and reads tall; its labels and the answers ride beside it, stacked, and stay in
-   view while the text scrolls. */
 @container (min-width: 1000px) {
-    .lr-play {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) 360px;
-        gap: 16px;
-        align-items: start;
-    }
-    .lr-side {
-        position: sticky;
-        top: 12px;
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-    }
-    .lr-text,
-    .lr-card :deep(.lc-msg--closing) {
-        max-height: var(--lr-reading-max, 70vh);
-    }
-    .lr-actions {
-        flex-direction: column;
-    }
-    .lr-act {
-        --lr-btn-pad: 10px 16px;
-        align-items: flex-start;
-        text-align: left;
-    }
     .lr-legend__body dl {
         display: grid;
         grid-template-columns: max-content minmax(0, 1fr);
@@ -1409,7 +1297,7 @@ onBeforeUnmount(() => {
     }
 }
 
-/* Phone width: one column, the action bar pinned under the thumb, UNDO up in the header, the strip folded to one readout. */
+/* Phone width: UNDO up in the header, the strip folded to one readout; the play area: owned by laya-review.css. */
 @container (max-width: 559px) {
     .lr-undo--head {
         display: inline-flex;
@@ -1420,33 +1308,6 @@ onBeforeUnmount(() => {
     }
     .lr-narrow {
         display: inline-flex;
-    }
-    .lr-text,
-    .lr-card :deep(.lc-msg--closing) {
-        max-height: var(--lr-reading-max-narrow, 46vh);
-    }
-    .lr-bar {
-        position: sticky;
-        bottom: 0;
-        padding: 8px 0 10px;
-        background: var(--lr-bg);
-    }
-    .lr-actions {
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 8px;
-    }
-    /* Four answers (the three-way grade and SKIP) are two rows of two: four across would cut NEEDS YOU on a phone. */
-    .lr-actions--four {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    /* Five answers on two columns: the odd one out (SKIP) takes the whole last row. */
-    .lr-actions--four > :last-child:nth-child(odd) {
-        grid-column: 1 / -1;
-    }
-    .lr-act {
-        --lr-btn-h: 48px;
-        --lr-btn-pad: 8px 6px;
     }
 }
 </style>

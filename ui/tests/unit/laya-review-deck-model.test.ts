@@ -39,8 +39,17 @@ import {
     rate_words,
     reference_source,
     retest_choices,
-    retest_key,
+    choice_key,
     retest_request,
+    batch_line,
+    signoff_choices,
+    signoff_request,
+    study_choices,
+    study_faults,
+    study_opening,
+    study_parts,
+    study_request,
+    study_undo_target,
     screen_after,
     self_kappa,
     short_key,
@@ -62,6 +71,7 @@ import {
     type DeckKeyEvent,
 } from '../../src/laya-review/review-deck-model.ts';
 import { laya_review_href, order_from_search } from '../../src/laya-review/open.ts';
+import { RECENT_VERDICTS } from '../../src/laya-review/recent-model.ts';
 
 // Fixtures parse through the contract, so a schema change that strands them fails here, not silently.
 // CI is what the bridge computes for an invented 24-pair table (9, 1, 2, 12): κ 0.746, lopsided, so the ± is its downside.
@@ -245,6 +255,117 @@ describe('DEAL', () => {
         assert.equal(laya_review_href(undefined, 'deck', { order: 'edge' }), '/review.html', 'the order is the RECENT view’s alone');
         assert.equal(order_from_search('?view=recent&order=edge'), 'edge');
         assert.equal(order_from_search('?order=oldest'), 'newest');
+    });
+
+    describe('the blind study', () => {
+        const study = { total: 200, graded: 35, skipped: 2, remaining: 163, last_answer_id: 'a_00000000000000aa' };
+        const signoff = {
+            total: 80, answered: 12, remaining: 68, last_answer_id: null,
+            batches: [
+                { batch: 'batch-1', claims: 780, sample: 40, agreed: 12, flipped: 0, state: 'pending' as const, bound: null },
+                { batch: 'batch-2', claims: 65, sample: 40, agreed: 40, flipped: 0, state: 'accepted' as const, bound: 4 },
+                { batch: 'batch-3', claims: 65, sample: 40, agreed: 3, flipped: 1, state: 'rejected' as const, bound: null },
+            ],
+        };
+        const OPEN: ReviewStats = { ...MIXED, study, signoff };
+
+        it('is one DEAL choice with its progress, right after ALL, and is in no other count', () => {
+            const options = deal_options(OPEN, null);
+            assert.deepEqual(options.map((o) => o.deal), [null, 'study', 'sample', 'unflagged']);
+            assert.deepEqual([options[1].label, options[1].progress], ['BLIND STUDY', '37 of 200']);
+            assert.equal(options[0].waiting, deal_waiting(MIXED, null), 'ALL does not count it');
+            assert.equal(deal_waiting(OPEN, 'study'), 163 + 68);
+            const finished = { ...OPEN, study: { ...study, graded: 198, remaining: 0 }, signoff: null };
+            assert.equal(deal_options(finished, null)[1].progress, '200 of 200', 'a finished study still says so');
+            assert.equal(deal_options({ ...OPEN, study: null }, null)[1].progress, '12 of 80', 'the sign-off alone is a lane too');
+        });
+
+        it('is not drawn from a bridge without one, and a bookmark on it still has a way out', () => {
+            for (const none of [MIXED, { ...MIXED, study: null, signoff: null }]) {
+                assert.ok(!deal_options(none, null).some((o) => o.deal === 'study'));
+                assert.deepEqual(deal_options(none, 'study').slice(0, 2).map((o) => o.deal), [null, 'study']);
+            }
+            assert.equal(stratum_from_search('?stratum=study'), 'study');
+            assert.equal(deal_empty(OPEN, 'study'), null, 'the lane says it is finished itself');
+        });
+
+        it('opens on what is left, and counts a SKIP as done', () => {
+            assert.deepEqual(study_parts(OPEN).map((p) => [p.part, p.text]), [['turns', '37 of 200'], ['signoff', '12 of 80']]);
+            assert.equal(study_opening(OPEN), 'turns');
+            assert.equal(study_opening({ ...OPEN, study: { ...study, graded: 198, remaining: 0 } }), 'signoff');
+            assert.equal(study_opening(MIXED), 'turns');
+        });
+
+        it('says which draw cannot be dealt, and never calls that a finished study', () => {
+            const none = { total: 0, graded: 0, skipped: 0, remaining: 0, last_answer_id: null };
+            const faults = [
+                { draw: 'main', code: 'changed' },
+                { draw: 'next', code: 'a_newer_code' },
+            ];
+            const broken: ReviewStats = { ...OPEN, study: { ...none, faults } };
+            assert.deepEqual(study_faults(broken), [
+                'Draw main: its file is not the one that was drawn',
+                'Draw next: its file cannot be read',
+            ]);
+            assert.equal(study_parts(broken)[0].text, 'cannot deal');
+            assert.equal(study_opening(broken), 'turns', 'before the sign-off, which has cards');
+            const partly = study_parts({ ...OPEN, study: { ...study, faults: [faults[0]] } })[0];
+            assert.deepEqual([partly.text, partly.title.startsWith('Draw main: ')], ['37 of 200', true]);
+            assert.deepEqual(study_faults(OPEN), []);
+        });
+
+        it('grades with the four-way answers and SKIP, and sends the OPEN half', () => {
+            const card = { surface: 'agent_open_work' as const, key: '00000000000000aa', needs: ['you', 'running', 'read'] as const };
+            const choices = study_choices({ needs: [...card.needs] });
+            assert.deepEqual(choices.map((c) => c.label), RECENT_VERDICTS.map((v) => v.label));
+            const bodies = Object.fromEntries(choices.map((c) => [c.id, study_request(card, c)]));
+            const at = { surface: card.surface, key: card.key };
+            assert.deepEqual(bodies.you, { ...at, open: true, needs: 'you' });
+            assert.deepEqual(bodies.running, { ...at, open: true, needs: 'running' });
+            assert.deepEqual(bodies.read, { ...at, open: false, needs: 'read' });
+            assert.deepEqual(bodies.done, { ...at, open: false });
+            assert.deepEqual(bodies.skip, { ...at, open: null });
+        });
+
+        it('signs a proposed label off by AGREE or FLIP, naming the label it showed', () => {
+            const card = {
+                item_id: 'x', surface: 'agent_open_work' as const, case_id: 'case-1', batch: 'batch-1', signal: 'asks_a_question',
+                question: 'Does it ask a question?', proposed: false, request: null, text: 'Which one?',
+            };
+            const choices = signoff_choices(card);
+            assert.deepEqual(choices.map((c) => [c.id, c.key]), [['agree', 'A'], ['flip', 'F']]);
+            assert.match(choices[1].title, /YES.*rejected/);
+            assert.deepEqual(signoff_request(card, choices[1]), {
+                surface: card.surface, case_id: 'case-1', signal: 'asks_a_question', proposed: false, answer: 'flip',
+            });
+            assert.equal(choice_key(key_event('KeyS'), choices), null, 'no SKIP');
+            assert.deepEqual(signoff.batches.map(batch_line), [
+                'batch-1: 12 of 40 agreed', 'batch-2: accepted, at most 4 of 65 labels wrong', 'batch-3: rejected, 1 of 4 flipped',
+            ]);
+        });
+
+        it('says why a batch whose flip was taken back, or that is too small, cannot be signed off', () => {
+            const none = { claims: 65, agreed: 0, flipped: 0, bound: null };
+            const batches = [
+                { ...none, batch: 'batch-4', sample: 40, state: 'rejected' as const },
+                { ...none, batch: 'batch-5', sample: 0, state: 'short' as const },
+            ];
+            assert.deepEqual(batches.map(batch_line), [
+                'batch-4: rejected by a flip that was taken back', 'batch-5: too few different texts to sign off',
+            ]);
+            const short = { ...signoff, total: 0, answered: 0, remaining: 0, batches: batches.slice(1) };
+            const [part] = study_parts({ ...OPEN, study: null, signoff: short });
+            assert.deepEqual([part.part, part.text, part.title], ['signoff', 'cannot deal', batch_line(batches[1])]);
+            assert.deepEqual(study_parts({ ...OPEN, study: null, signoff: { ...short, batches: [] } }), [], 'no batch, no part');
+        });
+
+        it('undoes this page’s last press, else the part’s last recorded one', () => {
+            const at = { surface: OPEN.surface };
+            assert.deepEqual(study_undo_target([], OPEN, 'turns'), { ...at, answer_id: study.last_answer_id });
+            assert.equal(study_undo_target([], OPEN, 'signoff'), null);
+            const entry = { answer_id: 'a_00000000000000bb', surface: OPEN.surface, item_id: 'x' };
+            assert.deepEqual(study_undo_target([entry], OPEN, 'turns'), { ...at, answer_id: entry.answer_id });
+        });
     });
 
     it('counts what each choice can still deal', () => {
@@ -751,11 +872,11 @@ describe('the blind retest on the deck', () => {
 
     it('reads the card’s own keys, and U', () => {
         const choices = retest_choices(BLIND);
-        assert.equal((retest_key(key_event('KeyN'), choices) as { id: string }).id, 'you');
-        assert.equal(retest_key(key_event('KeyU'), choices), 'undo');
-        assert.equal(retest_key(key_event('KeyA'), choices), null);
-        assert.equal(retest_key(key_event('KeyO'), choices), null, 'OPEN is a choice only where there are no halves');
-        assert.equal(retest_key(key_event('KeyD', { ctrlKey: true }), choices), null);
+        assert.equal((choice_key(key_event('KeyN'), choices) as { id: string }).id, 'you');
+        assert.equal(choice_key(key_event('KeyU'), choices), 'undo');
+        assert.equal(choice_key(key_event('KeyA'), choices), null);
+        assert.equal(choice_key(key_event('KeyO'), choices), null, 'OPEN is a choice only where there are no halves');
+        assert.equal(choice_key(key_event('KeyD', { ctrlKey: true }), choices), null);
     });
 
     it('merges into the hand like any card, and its id never meets a deck card’s', () => {

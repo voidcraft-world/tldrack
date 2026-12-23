@@ -41,6 +41,7 @@ UNPRIMED = {
     "open_work_seen": "needs a Laya verdict, and Laya is a plugin this sealed bridge does not mount",
     "open_work_repeat": "needs a Laya verdict",
     "open_work_graded": "needs a Laya verdict",
+    "open_work_held": "needs a Laya verdict the blind study drew",
     "open_work_labelled": "needs a Laya verdict",
     "lead": "needs a LEAD run, which needs a pane the bridge resolves through tmux",
     "worker": "needs a LEAD run",

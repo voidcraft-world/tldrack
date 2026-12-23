@@ -1,4 +1,4 @@
-"""The REVIEW deck's six routes and the agent rack's one (`rack`), as schemas/src/laya-review.ts states them.
+"""The REVIEW deck's eight routes and the agent rack's one (`rack`), as schemas/src/laya-review.ts states them.
 
 Stdlib only: owned by plugins/laya/README.md — see "Pure modules".
 
@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from laya_bridge import files, lab_files, ledger, review_data, review_log, rows
+from laya_bridge import files, lab_files, ledger, review_data, review_log, rows, signals
 from laya_bridge.envelope import Refusal, Response, error_response, ok_body, params_unavailable, refusal_response
 from laya_bridge.review_surfaces import REVIEW_SURFACES
 
@@ -36,6 +36,12 @@ RECENT_OFFSET_MAX = 100_000
 NO_RESULT: dict[str, None] = {"answer": None, "card": None, "stats": None}
 #: A `reviewRetestResultSchema` refusal, likewise.
 NO_RETEST: dict[str, None] = {"retest": None, "stats": None}
+#: A `reviewStudyResultSchema` and a `reviewSignoffResultSchema` refusal, likewise.
+NO_STUDY: dict[str, None] = {"study": None, "stats": None}
+NO_SIGNOFF: dict[str, None] = {"signoff": None, "stats": None}
+
+#: What an UNDO of a row that is no label says it took back.
+UNDONE = {"retest": "retest undone", "study": "study grade undone", "signoff": "sign-off undone"}
 
 #: Told what a press did to the operator's labels (`label_changes`): the agent rack repaints the row that drew the mark.
 LabelSink = Callable[[list[dict]], None]
@@ -138,6 +144,14 @@ def _body(body: Any, fields: tuple[str, ...], optional: tuple[str, ...] = ()) ->
     return body
 
 
+def _no_card(snap: review_data.Snapshot, key: str, tail: str = "") -> Refusal:
+    """Why `key` has no card with a verdict on it: an open study holds the turn (`review_data.py`: THE BLIND STUDY),
+    or no source has it. THE one wording, for every route that reads such a card."""
+    if key in snap.items.study.held:
+        return Refusal(409, "study_held", f"That turn is held for the blind study: it takes no grade here{tail}")
+    return Refusal(409, "unknown_item", f"No current source holds that item{tail}")
+
+
 # ── handlers ──────────────────────────────────────────────────────────────────
 
 
@@ -169,7 +183,9 @@ def queue(
 ) -> Response:
     """GET /review/queue: every surface's stats, and up to `limit` cards of one surface. The mix (no `stratum`, no
     `band`) also carries the blind retests that page deals (`review_data.retest_cards`); a narrowed deal is only its
-    lane, or its band (`review_data.py` THE BAND DEAL). One narrowing at a time: both is refused."""
+    lane, or its band (`review_data.py` THE BAND DEAL). One narrowing at a time: both is refused. `stratum=study` is
+    the blind lane: `cards` stays empty, and `studies` and `signoffs` carry what it deals. Every other deal leaves
+    those two empty, and `stats` says whether there is anything to ask for."""
     try:
         query = _check_query(query, ("surface", "limit", "stratum", "band"))
         raw_surface = _query_value(query, "surface")
@@ -197,6 +213,7 @@ def queue(
     snap = next(snap for name, snap, _stats in every if name == surface)
     cards = review_data.queue(snap, limit, stratum, band) if limit else []
     retests = review_data.retest_cards(snap, limit, now) if stratum is None and band is None else []
+    blind = stratum == review_data.STUDY_STRATUM
     head = next(entry_stats for name, _snap, entry_stats in every if name == surface)
     return 200, ok_body(
         f"{head['to_review']} to review",
@@ -204,6 +221,8 @@ def queue(
         surface=surface,
         cards=cards,
         retests=retests,
+        studies=review_data.study_cards(snap, limit) if blind else [],
+        signoffs=review_data.signoff_cards(snap, limit) if blind else [],
         sources=review_data.sources(snap),
         generated_at=rows.utc_stamp(now),
     )
@@ -216,7 +235,8 @@ def recent(
     `order=edge` the ones nearest a cut; `todo=1` leaves answered texts out before the page is cut.
     `subject` + `since` (epoch seconds) narrow it to one rack session, and `after` (the last page's
     `summary.next`) pages on through the same ordering, `offset` rows further when asked
-    (`review_data.recent_rows` owns why)."""
+    (`review_data.recent_rows` owns why). `held` names the turns a blind study took out of `rows`, on the first page
+    only: they have no place in an order made of p (`review_data.held_rows`)."""
     try:
         query = _check_query(query, ("surface", "limit", "order", "todo", "subject", "since", "offset", "after"))
         raw_surface = _query_value(query, "surface")
@@ -259,6 +279,7 @@ def recent(
         surface=surface,
         rows=found,
         summary=summary,
+        held=[] if after is not None or offset else review_data.held_rows(snap, limit, todo, subject=subject, since=since),
         stats=review_data.stats(snap, base, loaded=loaded, now=now),
         sources=review_data.sources(snap),
         generated_at=rows.utc_stamp(now),
@@ -276,9 +297,10 @@ def item(base: Path | None, query: Mapping[str, Any] | None, *, loaded: Mapping[
     if not params_ready(base):
         return unavailable()
     assert base is not None
-    found = review_data.card(review_data.snapshot(base, surface, loaded=loaded), key)
+    snap = review_data.snapshot(base, surface, loaded=loaded)
+    found = review_data.card(snap, key)
     if found is None:
-        return error_response(409, "unknown_item", "No current source holds that item", card=None)
+        return refusal_response(_no_card(snap, key), card=None)
     return 200, ok_body("ok", card=found)
 
 
@@ -302,7 +324,7 @@ def _writing_card(
         snap = review_data.snapshot(base, surface, loaded=loaded)
         found = review_data.card(snap, key)
         if found is None:
-            raise Refusal(409, "unknown_item", "No current source holds that item: nothing was recorded")
+            raise _no_card(snap, key, ": nothing was recorded")
         yield snap, found
 
 
@@ -459,6 +481,14 @@ def example(base: Path | None, body: Any, *, loaded: Mapping[str, str] | None = 
     return 200, ok_body("Great example saved" if marked else "Great example removed", key=key, great_example=marked)
 
 
+def _append(
+    base: Path, surface: str, row: dict, snap: review_data.Snapshot, loaded: Mapping[str, str] | None, now: datetime | None
+) -> dict:
+    """Write one row to the operator log and answer the stats it leaves. Call it holding `review_log.writing`."""
+    review_log.append(base, surface, row, snap.fold)
+    return review_data.stats(review_data.snapshot(base, surface, loaded=loaded), base, loaded=loaded, now=now)
+
+
 def retest(base: Path | None, body: Any, *, loaded: Mapping[str, str] | None = None, now: datetime | None = None) -> Response:
     """POST /review/retest {surface, key, of, open, needs?}: the operator's second, blind look at a text they graded
     (`review_data.py`: THE BLIND RETEST). `open` is true, false, or null for "cannot say"; `needs` rides on its own side of it.
@@ -506,13 +536,130 @@ def retest(base: Path | None, body: Any, *, loaded: Mapping[str, str] | None = N
                 said=said,
                 needs=needs,
             )
-            review_log.append(base, surface, written, snap.fold)
-            after = review_data.snapshot(base, surface, loaded=loaded)
+            stats = _append(base, surface, written, snap, loaded, now)
     except Refusal as refusal:
         return refusal_response(refusal, **NO_RETEST)
-    return 200, ok_body(
-        "recorded", retest=review_log.retest_ref(written), stats=review_data.stats(after, base, loaded=loaded, now=now)
-    )
+    return 200, ok_body("recorded", retest=review_log.retest_ref(written), stats=stats)
+
+
+def study(base: Path | None, body: Any, *, loaded: Mapping[str, str] | None = None, now: datetime | None = None) -> Response:
+    """POST /review/study {surface, key, open, needs?}: the operator's blind grade of one drawn turn (`study.py`).
+    `open` null is a SKIP. An OPEN must say which OPEN on a surface that splits it, because the study measures the
+    four-way grade and a half-said one could not be counted.
+
+    Written as a `study` row, never an answer (`review_log.py`: STUDY). 409 `not_drawn` for a key no open study drew,
+    409 `already_answered` for one graded already: a blind grade is a first look, and UNDO is the way back to it."""
+    try:
+        body = _body(body, ("surface", "key", "open"), optional=("needs",))
+        surface = _surface(body["surface"], "bad_body")
+        key = _key(body["key"], "bad_body")
+        said, needs = body["open"], body.get("needs")
+        if said is not None and not isinstance(said, bool):
+            raise bad_request("bad_body", "open must be true, false or null")
+        takes = REVIEW_SURFACES[surface].needs
+        if needs is not None and (needs not in takes or not review_log.needs_ok(needs, said)):
+            raise bad_request("bad_body", "needs rides on its own side of a grade, on a surface that takes it")
+        if said and needs is None and takes:
+            raise bad_request("bad_body", "an open grade must say which: you or running")
+    except Refusal as refusal:
+        return refusal_response(refusal, **NO_STUDY)
+    if not params_ready(base):
+        return unavailable()
+    assert base is not None
+    try:
+        with review_log.writing(base, surface):
+            snap = review_data.snapshot(base, surface, loaded=loaded)
+            turn = snap.items.study.turns.get(key)
+            if turn is None:
+                return error_response(409, "not_drawn", "No open study drew that turn: nothing was recorded", **NO_STUDY)
+            held = snap.fold.studies.get(key)
+            if held is not None:
+                return error_response(
+                    409,
+                    "already_answered",
+                    "That turn is already graded: undo it first",
+                    study=review_log.study_ref(held),
+                    stats=None,
+                )
+            written = review_log.study_row(
+                answer_id=review_log.new_answer_id(),
+                at=rows.utc_stamp(now),
+                surface=surface,
+                key=key,
+                draw=turn.draw,
+                decision_id=turn.decision_id,
+                said=said,
+                needs=needs,
+            )
+            stats = _append(base, surface, written, snap, loaded, now)
+    except Refusal as refusal:
+        return refusal_response(refusal, **NO_STUDY)
+    return 200, ok_body("recorded", study=review_log.study_ref(written), stats=stats)
+
+
+def signoff(base: Path | None, body: Any, *, loaded: Mapping[str, str] | None = None, now: datetime | None = None) -> Response:
+    """POST /review/signoff {surface, case_id, signal, proposed, answer}: AGREE or FLIP of one proposed signal label
+    (`signals.py`: THE SIGN-OFF). `proposed` is the label the card showed: 409 `claim_changed` when the suite now
+    says otherwise, 409 `not_sampled` for a claim outside its batch's sample, so a page cannot sign off a claim of
+    its own choosing, and 409 `already_answered`."""
+    try:
+        body = _body(body, ("surface", "case_id", "signal", "proposed", "answer"))
+        surface = _surface(body["surface"], "bad_body")
+        case_id, signal, proposed, said = body["case_id"], body["signal"], body["proposed"], body["answer"]
+        if not isinstance(case_id, str) or not lab_files.CASE_ID.fullmatch(case_id):
+            raise bad_request("bad_body", "case_id is not a case id")
+        if not isinstance(signal, str) or signal not in signals.SIGNALS:
+            raise bad_request("bad_body", "signal is not one the suite labels")
+        if not isinstance(proposed, bool):
+            raise bad_request("bad_body", "proposed must be true or false")
+        if said not in signals.ANSWERS:
+            raise bad_request("bad_body", f"answer must be one of {', '.join(signals.ANSWERS)}")
+    except Refusal as refusal:
+        return refusal_response(refusal, **NO_SIGNOFF)
+    if not params_ready(base):
+        return unavailable()
+    assert base is not None
+    try:
+        with review_log.writing(base, surface):
+            snap = review_data.snapshot(base, surface, loaded=loaded)
+            batches = review_data.signoff_standing(snap)
+            wanted = (case_id, signal)
+            claim = next((each for batch in batches for each in batch.sample if (each.case.id, each.signal) == wanted), None)
+            if claim is None:
+                return error_response(
+                    409, "not_sampled", "That label is not in its batch's sample: nothing was recorded", **NO_SIGNOFF
+                )
+            if claim.proposed is not proposed:
+                return error_response(
+                    409,
+                    "claim_changed",
+                    "The proposed label changed since the card was dealt: nothing was recorded",
+                    **NO_SIGNOFF,
+                )
+            if not any(claim in batch.waiting for batch in batches):
+                held = snap.fold.signoffs.get(wanted)
+                return error_response(
+                    409,
+                    "already_answered",
+                    "That label is already signed off: undo it first",
+                    signoff=review_log.signoff_ref(held) if held is not None else None,
+                    stats=None,
+                )
+            written = review_log.signoff_row(
+                answer_id=review_log.new_answer_id(),
+                at=rows.utc_stamp(now),
+                surface=surface,
+                case_id=case_id,
+                batch=claim.case.batch,
+                signal=signal,
+                proposed=proposed,
+                text_key=claim.case.text_key,
+                answer=said,
+            )
+            stats = _append(base, surface, written, snap, loaded, now)
+    except Refusal as refusal:
+        return refusal_response(refusal, **NO_SIGNOFF)
+    return 200, ok_body("recorded", signoff=review_log.signoff_ref(written), stats=stats)
 
 
 def rack(
@@ -534,7 +681,10 @@ def rack(
     A SKIP is not such an answer: it says the operator passed on the card, and this press is them answering after
     all. The skip is undone and the rack row written in one write (`review_log.append_many`), so the key keeps one
     live answer and the press is the label. Until 2026-11-09 a skipped text answered 409 like a graded one, and
-    the bridge told the rack "graded" while no OPEN or DONE row stood for precision, the sweeps or a retrain."""
+    the bridge told the rack "graded" while no OPEN or DONE row stood for precision, the sweeps or a retrain.
+
+    A turn an open study drew takes no grade here (409 `study_held`): the ⚠️ in front of the operator IS the verdict
+    the study keeps from them."""
     try:
         body = _body(body, ("decision_id", "open"))
         decision_id = body["decision_id"]
@@ -560,6 +710,8 @@ def rack(
             if verdict is None:
                 return unknown
             found = review_data.card(snap, verdict.key)
+            if verdict.key in snap.items.study.held:
+                raise _no_card(snap, verdict.key, ": nothing was recorded")
             if found is None:
                 return error_response(
                     409, "unknown_item", "The ledger kept no text for that verdict: nothing was recorded", **NO_RESULT
@@ -617,9 +769,9 @@ def undo(
     whichever row of the press was named. After a reload the deck names `stats.last_answer_id`, the press's LAST row,
     a rider, and that rider's own card would grade one turn alone.
 
-    A retest's id is undone the same way (`review_log.py`: RETEST): its text is due again, and `answer` and `card`
-    are null, because a retest is neither a live answer nor a deck card. The deck's next queue read deals it back;
-    a retest is no label, so `on_labels` hears only an answer's undo (`label_changes`)."""
+    A retest's id is undone the same way (`review_log.py`: RETEST), and so is a study grade's and a sign-off's: the
+    text is due again, and `answer` and `card` are null, because none of the three is a live answer or a deck card.
+    The next queue read deals it back; none is a label, so `on_labels` hears only an answer's undo (`label_changes`)."""
     try:
         body = _body(body, ("surface", "answer_id"), optional=("wave",))
         surface = _surface(body["surface"], "bad_body")
@@ -640,13 +792,18 @@ def undo(
             if answer_id in current.undone:
                 return error_response(409, "already_undone", "That answer is already undone", **NO_RESULT)
             row = current.live.get(answer_id)
-            if row is None and answer_id in current.retests:
+            apart = current.apart(answer_id) if row is None else None
+            if apart is not None:
                 review_log.append(
                     base, surface, review_log.undo_row(answer_id=answer_id, at=rows.utc_stamp(now), surface=surface), current
                 )
                 after = review_data.snapshot(base, surface, loaded=loaded)
+                stands = "; the batch stays rejected" if apart.get("answer") == "flip" else ""
                 return 200, ok_body(
-                    "retest undone", answer=None, card=None, stats=review_data.stats(after, base, loaded=loaded, now=now)
+                    UNDONE[apart["op"]] + stands,
+                    answer=None,
+                    card=None,
+                    stats=review_data.stats(after, base, loaded=loaded, now=now),
                 )
             if row is None:
                 return error_response(409, "unknown_answer", "No answer has that id", **NO_RESULT)

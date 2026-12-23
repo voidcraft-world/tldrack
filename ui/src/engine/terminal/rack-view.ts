@@ -788,6 +788,7 @@ export function to_rack_session(row: PortSnapshotRow, profiles?: readonly Profil
                       ...(row.open_work_seen === true ? { seen: true as const } : {}),
                       ...(row.children_running ? { children: row.children_running } : {}),
                       ...(row.open_work_graded === true ? { graded: true as const } : {}),
+                      ...(row.open_work_held === true ? { held: true as const } : {}),
                       ...(row.open_work_labelled === true ? { labelled: true as const } : {}),
                   },
               }

@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from laya_bridge import files, label_budget, lab_files, landing, paths, review_data, review_log, rows
+from laya_bridge import files, label_budget, lab_files, landing, paths, review_data, review_log, rows, turns
 from laya_bridge.ledger import Ledger
 from laya_bridge.review_surfaces import REVIEW_SURFACES
 from laya_bridge.wire import clean_request
@@ -69,10 +69,11 @@ def record(
     conversation=None,
     parts=None,
     closing_chars=None,
+    version=1,
 ):
     book = Ledger(lambda: tree.base, clock=clock or (lambda: NOW))
     payload = {"answers": {"q": {"noul": p}}}
-    tag = {"surface": SURFACE, "threshold": threshold, "question_version": 1}
+    tag = {"surface": SURFACE, "threshold": threshold, "question_version": version}
     if done_threshold is not None:
         tag["done_threshold"] = done_threshold
     if subject is not None:
@@ -459,7 +460,7 @@ def test_missing_too_large_and_refused_sources_are_empty_with_codes(tree, tmp_pa
     assert codes["unlabelled"] == codes["labels"] == codes["scores"] == codes["operator"] == "missing"
     assert codes["golden"] == "ok" and codes["golden_private"] == "missing"
     tree.unlabelled(["a text"])
-    monkeypatch.setattr(review_data, "UNLABELLED_CAP_BYTES", 3)
+    monkeypatch.setattr(turns, "UNLABELLED_CAP_BYTES", 3)
     outside = tmp_path / "labels.jsonl"
     outside.write_text("{}\n")
     tree.path("data/agent-open-work-labels.jsonl").symlink_to(outside)
@@ -721,7 +722,7 @@ def test_clean_rows_drop_trained_golden_and_textless_keys(tree, public_golden):
     labels = {keys[0]: True, keys[1]: True, golden_key: True, "golden:case-open": True, "f" * 16: False}
     clean = review_data.clean_label_rows(tree.base, SURFACE, labels)
     assert [key for key, _open, _text in clean.rows] == [keys[1]]
-    assert clean.excluded == {"trained": 1, "golden": 2, "no_text": 1} and clean.reason is None
+    assert clean.excluded == {"trained": 1, "golden": 2, "no_text": 1, "study": 0} and clean.reason is None
     # keys[1] carries an operator label (`labelled_tree`), so it is the reserve's exactly when its hash draws it there
     assert clean.reserve == ({keys[1]} if label_budget.drawn(keys[1]) == label_budget.RESERVE else set())
 

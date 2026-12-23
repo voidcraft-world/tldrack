@@ -270,6 +270,158 @@
 .lr-status--bad {
     color: var(--lr-bad);
 }
+/* ── The play area: a card, what it is judged against, and its answers ─────────
+   The deck's, a retest's and the blind study's (`LayaReviewDeck.vue`, `LayaBlindCard.vue`, `LayaChoiceBar.vue`,
+   `LayaStudyLane.vue`). */
+.nv-board.lr .lr-label {
+    color: var(--lr-ink-2);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+/* The play area. Narrow: card, its labels, then the answers, one column. Wide: see the container query below. */
+.nv-board.lr .lr-play {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+}
+.nv-board.lr .lr-side {
+    display: contents;
+}
+.nv-board.lr .lr-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px 18px;
+    min-width: 0;
+}
+.nv-board.lr .lr-card__tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+/* The card draws the panel; its head sits inside the card's own padding. */
+.nv-board.lr .lr-card > .lr-card__head {
+    padding: 0;
+}
+.nv-board.lr .lr-text {
+    max-height: var(--lr-reading-max, 56vh);
+    overflow: auto;
+    overflow-wrap: anywhere;
+    color: var(--lr-ink);
+    font-size: 1rem;
+    line-height: 1.6;
+    padding: 12px 14px;
+    border-radius: 4px;
+    background: var(--lr-well);
+    border: 1px solid var(--lr-well-line);
+}
+.nv-board.lr .lr-text:focus-visible {
+    outline: 2px solid var(--fui-accent);
+    outline-offset: 1px;
+}
+/* The reader's closing keeps the card text's reading cap, so the answers stay in reach: the embedded board fits its
+   content, and an uncapped ledger message would push AGREE / FLIP below it and resize the panel on every card. */
+.nv-board.lr .lr-card .lc-msg--closing {
+    max-height: var(--lr-reading-max, 56vh);
+    overflow-y: auto;
+}
+.nv-board.lr .lr-verdicts {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 14px 16px;
+    min-width: 0;
+}
+.nv-board.lr .lr-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.nv-board.lr .lr-actions {
+    display: flex;
+    gap: 10px;
+}
+.nv-board.lr .lr-act {
+    --lr-btn-h: 46px;
+    --lr-btn-pad: 10px 20px;
+    --lr-btn-fs: 0.9rem;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+}
+/* EXPLAIN's caption under an answer: the label it records, in sentence case, not the button's caps. */
+.nv-board.lr .lr-act__cap {
+    color: var(--lr-ink-2);
+    font-size: 0.8rem;
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+/* Wide: the card takes the width and reads tall; its labels and the answers ride beside it, stacked, and stay in
+   view while the text scrolls. */
+@container (min-width: 1000px) {
+    .nv-board.lr .lr-play {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 360px;
+        gap: 16px;
+        align-items: start;
+    }
+    .nv-board.lr .lr-side {
+        position: sticky;
+        top: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+    }
+    .nv-board.lr .lr-text,
+    .nv-board.lr .lr-card .lc-msg--closing {
+        max-height: var(--lr-reading-max, 70vh);
+    }
+    .nv-board.lr .lr-actions {
+        flex-direction: column;
+    }
+    .nv-board.lr .lr-act {
+        --lr-btn-pad: 10px 16px;
+        align-items: flex-start;
+        text-align: left;
+    }
+}
+/* Phone width: one column, the action bar pinned under the thumb. */
+@container (max-width: 559px) {
+    .nv-board.lr .lr-text,
+    .nv-board.lr .lr-card .lc-msg--closing {
+        max-height: var(--lr-reading-max-narrow, 46vh);
+    }
+    .nv-board.lr .lr-bar {
+        position: sticky;
+        bottom: 0;
+        padding: 8px 0 10px;
+        background: var(--lr-bg);
+    }
+    .nv-board.lr .lr-actions {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+    }
+    /* Four answers (the three-way grade and SKIP) are two rows of two: four across would cut NEEDS YOU on a phone. */
+    .nv-board.lr .lr-actions--four {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    /* Five answers on two columns: the odd one out (SKIP) takes the whole last row. */
+    .nv-board.lr .lr-actions--four > :last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+    }
+    .nv-board.lr .lr-act {
+        --lr-btn-h: 48px;
+        --lr-btn-pad: 8px 6px;
+    }
+}
+
 /* ── Threads: RECENT's bands, their turns, and the one grade group ─────────────
    A band is one conversation (`thread-model.ts`); colour is its identity and reaches only the left rule here and the
    badge in `LayaThreadHeader.vue`. The deck's card wears the same rule. */

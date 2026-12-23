@@ -70,6 +70,7 @@ from laya_lab.open_work_data import (
     read_operator_notes,
     require_notes,
     require_sources,
+    require_study,
     texts,
 )
 from laya_bridge import env_names, files, lab_files, paths, rows
@@ -304,15 +305,19 @@ class Selection:
 
 
 def select(base: Path) -> Selection:
-    """Every Sonnet-labelled key plus every operator-graded key, with a text, in a stable order."""
+    """Every Sonnet-labelled key plus every operator-graded key, with a text, in a stable order. Never a turn the blind
+    study drew: no model answers one while it is open (`laya_bridge/study.py`)."""
     fold = require_sources(base)
+    drawn = require_study(base).held
     sonnet = {
-        row["key"]: row["open"] for row in model_labels(base) if isinstance(row.get("open"), bool) and row.get("by") != "operator"
+        row["key"]: row["open"]
+        for row in model_labels(base)
+        if isinstance(row.get("open"), bool) and row.get("by") != "operator" and row["key"] not in drawn
     }
     operator = {
         key: row["open"]
         for key, row in fold.labels.items()
-        if not key.startswith("golden:") and isinstance(row.get("open"), bool)
+        if not key.startswith("golden:") and isinstance(row.get("open"), bool) and key not in drawn
     }
     found = texts(base, SURFACE)
     wanted = sorted(set(sonnet) | set(operator))

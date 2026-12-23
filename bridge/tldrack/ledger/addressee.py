@@ -107,6 +107,23 @@ class Addressees:
         return AGENT if isinstance(subject, str) and subject in self.workers else None
 
 
+def worker_sessions(db_path: Path) -> frozenset[str]:
+    """Every session a LEAD step ever ran as its worker, read-only: never creates or migrates the file. Empty when
+    there is no rack database yet. It is here and not in `lead/runs.py`, which needs the bridge's core: laya-lab reads
+    this module in a venv without it (lab/tests/test_bridge_imports.py)."""
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2)
+    except sqlite3.Error:
+        return frozenset()
+    try:
+        rows = conn.execute("SELECT DISTINCT worker_session FROM lead_steps WHERE worker_session IS NOT NULL").fetchall()
+    except sqlite3.Error:
+        return frozenset()
+    finally:
+        conn.close()
+    return frozenset(row[0] for row in rows if isinstance(row[0], str) and row[0])
+
+
 class AddresseeIndex:
     """`addressees` over one ledger, re-read only when the database or the worker list changed. Thread-safe;
     never raises: a ledger that is off, empty or busy answers None and the plugin filters nothing."""

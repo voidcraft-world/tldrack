@@ -25,6 +25,7 @@ from tldrack.open_work import (
     FINE_TUNE_MODEL,
     DONE_AT,
     FALSE_DONE_COST,
+    GRADE_HELD,
     GRADE_KEPT,
     GRADE_NONE,
     GRADE_OFF,
@@ -50,6 +51,7 @@ from tldrack.open_work import (
     state_sha,
     verdict_row_fields,
     watch_operator_labels,
+    study_held,
 )
 from tldrack.session_records import SessionRecordStore
 from tldrack.state_arbiter import HOLD_SECONDS
@@ -2057,8 +2059,34 @@ def test_grade_verdict_names_each_outcome():
         grade_verdict(lambda body: (409, {"code": "unknown_decision", "answer": {"open": True}}), flagged, is_open_now=False)
         == GRADE_OFF
     )
+    assert grade_verdict(lambda body: (409, {"code": "study_held"}), flagged, is_open_now=False) == GRADE_HELD
     assert len(laya.grades) == 1
     assert laya.grades == [(decision_id(1), False)]
+
+
+def test_a_turn_the_blind_study_holds_says_so_on_its_row_and_takes_no_grade(bridge, live):
+    """plugins/laya/laya_bridge/study.py: the plugin refuses a grade given beside a mark, so the menu offers none."""
+    warn(bridge)
+    assert "open_work_held" not in snapshot_row(bridge), "a plugin without the method holds nothing"
+    asked = []
+    bridge.laya.study_holds = lambda shas: asked.append(set(shas)) or frozenset(shas)
+    bridge.laya.rack_grade = lambda body, headers: (409, {"ok": False, "code": "study_held"})
+    assert snapshot_row(bridge)["open_work_held"] is True
+    assert asked == [{bridge.store.open_work_verdict("vc-1")["state_sha"]}]
+    assert bridge.post("/open-work/confirm", payload={"session": "vc-1"})["body"]["graded"] is False
+    body = bridge.post("/open-work/dismiss", payload={"session": "vc-1"})["body"]
+    assert (body["cleared"], body["graded"]) == (True, False), "✗ still takes the mark down"
+    assert "open_work_held" not in snapshot_row(bridge)
+
+
+def test_study_held_never_raises_and_believes_only_what_it_asked():
+    def boom(shas):
+        raise RuntimeError("a plugin bug")
+
+    assert study_held(None, ["a"]) == study_held(object(), ["a"]) == frozenset()
+    assert study_held(SimpleNamespace(study_holds=boom), ["a"]) == frozenset()
+    assert study_held(SimpleNamespace(study_holds=lambda shas: {"a", "z"}), ["a", "b", None]) == {"a"}
+    assert study_held(SimpleNamespace(study_holds=lambda shas: None), ["a"]) == frozenset()
 
 
 def test_a_grade_marks_only_the_verdict_it_answered():

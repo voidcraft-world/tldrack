@@ -177,6 +177,26 @@ def test_append_line_creates_0600_and_tightens_a_wider_file(tmp_path):
     assert [json.loads(line) for line in path.read_text().splitlines()] == [{"a": 1}, {"b": 2}]
 
 
+@pytest.mark.parametrize("other", [b"", b"{}\n"])
+def test_append_line_that_fails_part_way_takes_its_part_back_and_nobody_elses(tmp_path, monkeypatch, other):
+    path, real = tmp_path / "log.jsonl", os.write
+    path.write_bytes(b"{}\n")
+    calls = []
+
+    def full(fd, data):
+        calls.append(len(data))
+        if len(calls) > 1:
+            with path.open("ab") as handle:
+                handle.write(other)
+            raise OSError(28, "No space left on device")
+        return real(fd, data[:4])
+
+    monkeypatch.setattr(os, "write", full)
+    with pytest.raises(OSError, match="No space"):
+        files.append_line(path, b'{"b": 2}\n')
+    assert path.read_bytes() == (b'{}\n{"b"{}\n' if other else b"{}\n")
+
+
 def test_append_line_never_waits_on_a_fifo(tmp_path):
     fifo = tmp_path / "ledger.jsonl"
     os.mkfifo(fifo)

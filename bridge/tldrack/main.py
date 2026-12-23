@@ -69,7 +69,7 @@ from tldrack.claude_cli import ClaudeCliRuntime, PlanLedger
 from tldrack.events import EventBroker, format_sse_event, next_chunk
 from tldrack.history import TransitionLog, transition_entry
 from tldrack.activity_log import ActivityLog, push_row, transition_row
-from tldrack.ledger.addressee import AddresseeIndex
+from tldrack.ledger.addressee import AddresseeIndex, worker_sessions
 from tldrack.ledger.cli import ledger_group
 from tldrack.ledger.ingest import discover_roots, ledger_status
 from tldrack.ledger.rack_search import LiveTails, RowBinding, rack_search
@@ -157,6 +157,7 @@ from tldrack.open_work import (
     post_landing,
     rack_grader,
     status_version,
+    study_held,
     turn_facts,
     turn_request,
     typed_request,
@@ -197,7 +198,7 @@ from tldrack.lead.merge import run_gh
 from tldrack.lead.models import LeadModels
 from tldrack.lead.reviews import LeadReviews, ReviewCallbacks
 from tldrack.lead.step_review import StepReviews
-from tldrack.lead.runs import LeadRuns, worker_sessions
+from tldrack.lead.runs import LeadRuns
 from tldrack.lead.service import BODY_MAX as LEAD_BODY_MAX, LEAD_VERBS, Bridge as LeadBridge, LeadService
 from tldrack.lead.subscription import SubscriptionGate
 from tldrack.pane_typist import PaneTypist
@@ -951,6 +952,15 @@ class StatusStore:
             entry["open_work"] = {**verdict, "read": True}
             return True, bool(verdict_row_fields(verdict)["answer_to_read"])
 
+    def open_work_states(self) -> dict[str, str]:
+        """session → the hash of the state its verdict judged, for every row that carries one (open_work.py `study_held`)."""
+        with self._lock:
+            return {
+                session: sha
+                for session, entry in self._sessions.items()
+                if isinstance(sha := (entry.get("open_work") or {}).get("state_sha"), str)
+            }
+
     def graded_open_work(self) -> frozenset[str]:
         """The sessions whose ⚠️ the operator already answered, by ✓ or by a label given elsewhere (open_work.py
         § The operator's label): the snapshot's `open_work_graded`."""
@@ -1545,6 +1555,8 @@ def build_status_handler(
         capture_inputs: dict[str, tuple[int, float]] | None = {} if switches.on(INCIDENT_CAPTURE) else None
         classes = loops.last_class() if loops is not None else {}
         graded, labelled = store.graded_open_work(), store.labelled_open_work()
+        judged = store.open_work_states()
+        held = study_held(capability("laya"), judged.values())
         for row in sessions:
             if not row.get("live"):
                 continue
@@ -1552,6 +1564,9 @@ def build_status_handler(
             # Additive `open_work_graded: true`: a ✓ STILL OPEN, or a label, left this ⚠️'s turn graded.
             if row.get("open_work") is True and row["session"] in graded:
                 row["open_work_graded"] = True
+            # Additive `open_work_held: true`: the blind study drew this ⚠️'s turn, so its menu offers no grade.
+            if row.get("open_work") is True and judged.get(row["session"]) in held:
+                row["open_work_held"] = True
             # Additive `open_work_labelled: true`: the row's ⚠️ / ✅ / 📖 is the operator's label (open_work.py
             # § The operator's label), so its title reads as theirs, not as Laya's p.
             if row["session"] in labelled:
@@ -4459,7 +4474,8 @@ def build_status_handler(
             """POST /open-work/dismiss {"session": <name>} — ✗ NOT OPEN: clear Laya's ⚠️ on a row until
             its next turn end, and record the operator's answer to it as a label (open_work.py § The
             operator's grade). The row is cleared and repainted first; `graded` says whether a label
-            now stands. A caller the plugin refuses for a label still clears the mark, ungraded."""
+            now stands. A caller the plugin refuses for a label still clears the mark, ungraded, and so does a turn
+            the blind study holds (`study_held`)."""
             body = self._session_body()
             if body is None:
                 return
