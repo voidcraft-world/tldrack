@@ -23,9 +23,10 @@ merge can be that quick, and one that asks for `ready` again, because the lead h
 
 A TELL'S WORDS (`asks_of`). Many corrections also end in "then merge main in", and leads explain a merge at length:
 which side of a conflict to keep, what must still hold. So what decides is the reason. A tell about main says that main
-moved, or that the red check is not this step's; in such a tell words like `keep` or `must` are guidance, and only a
-change named as one (`two fixes`, `add a test`, `should also`) makes it a correction. In any other tell each of those
-words does. An empty commit for a new run of the checks changes nothing, so it counts as main.
+moved, that the red check is not this step's, or that a rebased branch goes back on its published history with the same
+tree. In such a tell words like `keep` or `must` are guidance, and only a change named as one (`two fixes`, `add a test`,
+`should also`) makes it a correction. In any other tell each of those words does. An empty commit for a new run of the
+checks changes nothing, so it counts as main.
 """
 
 from __future__ import annotations
@@ -76,29 +77,42 @@ _BRINGS_MAIN = re.compile(
     rf"\bconflict(?:s|ed|ing)?\b[^.;:]{{0,40}}\b{_BASE}|\bis behind\b|\brebase\b",
     re.IGNORECASE,
 )
-_NOT_YOURS = r"\bnot your(?:s|\s+(?:code|files?|change))\b"
-#: Why a branch needs main, and nothing else: it moved, or the red check there is not this step's.
+_NOT_YOURS = r"\b(?:not|neither is|none is|none of (?:it|them) is) your(?:s|\s+(?:code|files?|change|diff))\b"
+#: A branch put back on its published history, with nothing new in it.
+_SAME_TREE = r"\bdiff\b[^.;]{0,60}\bempty\b|\bsame (?:final )?tree\b|\bnothing more to change\b"
+#: Why a branch needs main, and nothing else: it moved, the red check there is not this step's, or a rebase was refused.
 _MAIN_MOVED = re.compile(
     rf"\bconflict(?:s|ed|ing)?\b[^.;:]{{0,40}}\b{_BASE}|\b{_BASE}[^.;:]{{0,40}}\bconflicts?\b|\bis behind\b|"
     rf"\b{_BASE} (?:has )?moved\b|\b(?:has|have|just|now|all|both) (?:just |now |all |both )?(?:merged|landed)\b|"
-    rf"\b(?:merged|landed) (?:a minute|ahead|first|just now|on main|since|while)\b|^\W*\w+ merged\b|{_NOT_YOURS}|\bno (?:new )?code\b",
+    rf"\b(?:merged|landed) (?:a minute|ahead|first|just now|on main|since|while)\b|^\W*\w+ merged\b|{_NOT_YOURS}|"
+    rf"\b(?:merged|landed) (?:in)?to {_BASE}|\bis on {_BASE}|\blands? first\b|{_SAME_TREE}|\bno (?:new )?code\b",
     re.IGNORECASE,
 )
 #: A commit that changes nothing, for a new run of the checks.
 _EMPTY_COMMIT = re.compile(r"\bempty commit\b|--allow-empty\b", re.IGNORECASE)
+#: What a tell says only to rule it out, taken away before the rest is read.
+_RULED_OUT = re.compile(
+    r"\bno need to (?:merge|rebase)\b[^.;]*|\b(?:merge|rebase)\b[^.;]{0,40}\bif (?:you )?need(?:ed)?\b[^.;]*|"
+    r"\b(?:no|never|not|not a|do not) rebas(?:e|ing)\b",
+    re.IGNORECASE,
+)
 _COUNT = r"(?:two|three|four|five|six|seven|eight|nine|[2-9])"
 #: A change asked for in words that guidance about a merge does not use.
 _NAMED_CHANGE = re.compile(
     rf"\b(?:one|{_COUNT})\s+(?:[a-z]+\s+){{0,2}}(?:fix(?:es)?|cleanups?|corrections?|defects?|findings?)\b|"
     rf"\b{_COUNT}\s+(?:[a-z]+\s+)?(?:things|changes|commits)\b.{{0,20}}\b(?:before|first)\b|\bfixes\b.{{0,20}}\bbefore\b|"
-    r"(?<!the )(?<!to )\bfix (?!any|what|it\b|(?:the |all |its )?(?:merge )?conflict)|\bfix(?:es)?:|\brevise\b|"
+    r"(?<!the )(?<!to )\bfix (?!any|what|it\b|(?:the |all |its )?(?:merge|conflict))|\bfix(?:es)?:|\brevise\b|"
     r"\badd (?:an? |one |the |more |regression |unit )*tests?\b|\bwith (?:its|a) test\b|\btests?, each\b|"
-    r"\beach (?:with a )?test\b|\btest per fix\b|\b(?:must|should) also\b|\balso (?:add|change|drop|make|remove|rename)\b|"
+    r"\beach (?:with a )?test\b|\btest per fix\b|\b(?:must|should) also\b|"
+    r"\balso (?:add|change|drop|make|remove|rename)\b(?! any)|\breview fixes\b|"
+    r"(?-i:[.!)] (?:Add|Build|Draw|Drop|Put(?! it| your)|Remove|Rename|Reuse)\b)|"
+    r", and (?:add|build|draw|drop|remove|rename) (?:an?|the)\b|"
     r"\b(?:is|are) (?:wrong|broken|not handled)\b|(?-i:\bMUST:|\bREQUIRED\b|\bBUG\b)",
     re.IGNORECASE,
 )
 _NOTHING_OWED = re.compile(
     r"\bnothing (?:more|else|further)\b.{0,12}\b(?:owed|needed|to do|to fix)\b|\bdo nothing (?:more|else)\b|\bno action\b|"
+    r"\bproceed as you (?:describe|propose|say)\b|"
     rf"{_NOT_YOURS}",
     re.IGNORECASE,
 )
@@ -123,6 +137,7 @@ _READY_AGAIN = re.compile(r"\bready again\b|\breport ready\b|\bthen\b.{0,20}\ble
 
 def asks_of(text: str) -> str:
     """What a tell asks of its worker: a `change`, only `main`, `nothing`, or it is `unclear`."""
+    text = _RULED_OUT.sub("", text)
     if _NAMED_CHANGE.search(text):
         return ASKS_CHANGE
     if _EMPTY_COMMIT.search(text) or (_BRINGS_MAIN.search(text) and _MAIN_MOVED.search(text)):
@@ -135,6 +150,8 @@ def asks_of(text: str) -> str:
         return ASKS_CHANGE
     if len(left) < len(clauses):
         return ASKS_MAIN
+    if clauses and _READY_AGAIN.search(text):  # nobody asks for `ready` again over nothing
+        return ASKS_CHANGE
     return ASKS_UNCLEAR if clauses else ASKS_NOTHING
 
 
