@@ -105,19 +105,20 @@ quota floors still take precedence over AUTO.
 | Session inspector | live explanations and execution chains are hidden | at once |
 | Incident capture | collection stops and retained incidents are cleared | at once |
 | Adversarial review | no REVIEW, and no review can start; one that is running is cancelled. Stored reports stay | at once |
+| LEAD lessons | no LESSONS section, and no reflection can start; one that is running is cancelled. Stored lessons stay | at once |
 | A plugin, by name | it is not mounted: its routes and its part of the page are gone | at the next start |
 | 3D office, office quality, motion | this browser stops drawing them | at once, per browser |
 
 The bridge stores changes to built-in and plugin switches in `features.json` in the config directory. They
-apply across devices. Update check, Auto-update, Shared memory, Incident capture, Script runner and
-Adversarial review start off. The [plugin list](../plugins/README.md) shows which plugins mount on a fresh checkout.
+apply across devices. Update check, Auto-update, Shared memory, Incident capture, Script runner,
+Adversarial review and LEAD lessons start off. The [plugin list](../plugins/README.md) shows which plugins mount on a fresh checkout.
 Each browser keeps its own display preferences. Rack metrics start on and store their recording
 preference in the [metrics database](#individual-path-overrides).
 
 ### Adversarial review and your Claude plan
 
-Off by default, and the one part that can use your Claude plan. Each review is one call to Anthropic on your own
-Claude login: it counts against your plan, at most 2.00 USD at list price. Nothing is sent until you have done all three:
+Off by default. This and [LEAD lessons](#lead-lessons) are the two parts that can use your Claude plan, each with its own
+switch. Each review is one call to Anthropic on your own Claude login: it counts against your plan, at most 2.00 USD at list price. Nothing is sent until you have done all three:
 
 1. Switch on **Adversarial review** in Settings → Features.
 2. Run `claude setup-token`, then `tldrack review login`, and paste the token when asked. `tldrack review status`
@@ -142,6 +143,22 @@ changed file with the same version number is refused until you prove it again. T
 An API key is refused, and no key or token in your environment is ever used: `ANTHROPIC_API_KEY` in your shell cannot be
 charged by a review. The token is kept in `review-login.json` in the config directory, in a file only your user can read.
 Any program you run as that user can read it too.
+
+### LEAD lessons
+
+Experimental, and off by default. A model reads the record of one finished LEAD run (its steps, questions, corrections and
+failing checks) and drafts at most one lesson. You keep it or drop it. No worker is given a lesson yet.
+
+Switch on **LEAD lessons** in Settings → Features. It uses the login, the proven Claude Code release and the plan limits
+of [reviews](#adversarial-review-and-your-claude-plan), so do step 2 there first; Adversarial review itself can stay off.
+Nothing is sent until you press **REFLECT** on a run:
+
+- One press is one call, at most 2.00 USD at list price. Presses are worked off one at a time.
+- A run with no question, correction or failing check is never sent: it says there is nothing to learn from.
+- A reflection that fails says why, and you can press again. A restart ends one that was running and sends nothing.
+- Runs that ended before you first switched this on are not offered.
+
+A reflection never holds up or changes how a run ends.
 
 ## What runs where
 

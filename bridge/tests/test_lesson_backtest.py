@@ -299,7 +299,7 @@ def test_each_run_hears_the_lessons_drafted_before_it(world: World) -> None:
 def test_the_known_lessons_are_bounded_and_the_newest_stay(monkeypatch) -> None:
     lessons = [{"id": f"L-0000000{n}", "run": f"r{n}", "repository": HERE, "lesson": lesson("a")} for n in range(5)]
     one = len(wire.compact_json({"id": "L-00000000", "cue": lesson("a")["cue"], "lesson": lesson("a")["lesson"]})) + 1
-    monkeypatch.setattr(backtest, "KNOWN_MAX_BYTES", 2 * one)
+    monkeypatch.setattr("tldrack.lessons.evidence.KNOWN_MAX_BYTES", 2 * one)
     kept, unheard = backtest.known_to({"run": "r9", "repository": HERE}, lessons)
     assert ([known["id"] for known in kept], unheard) == (["L-00000003", "L-00000004"], 3)
 

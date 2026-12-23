@@ -346,6 +346,13 @@ Tests: `tests/test_findings.py`, `tests/test_shared_memory.py` (the stores), `te
 
 A model challenges a finished turn's claims from pinned evidence, and returns only a report (wire: `schemas/src/reviews.ts`). `POST /reviews/action` is the operator's, behind the decision secret; only `GET /reviews?id=` serves a report. The order of a start and of its saves: owned by `tldrack/review_service.py` — see the note there. Off by default (`features.py` `adversarial_review`): off, the capability says `off` and every other `/reviews` route is a 503 with that reason. On, it is `unavailable` until the operator adds a login: `tldrack/review_login.py` owns it. No code path switches it on or reads a login from a variable. The launch: `tldrack/sandboxed_call.py`; the process: `tldrack/review_sandbox.py`. **Never loosen its profile or start the client without it.** A client release starts only from `PROVEN_CLIENTS` (a pull request adds one) or when the operator proved it on this machine: `tldrack review prove` makes one real call and records the release with its file's digest (`tldrack/review_prove.py`, `tldrack/review_clients.py`; no route). Like `review login` that command is the operator's: **an agent never runs it**, nor loosens the profile to make a release pass. After a change to these run their tests on a Mac: CI has no Seatbelt.
 
+## LEAD lessons
+
+A model reads one finished LEAD run and drafts at most one lesson, which the operator keeps or drops (wire: `schemas/src/lessons.ts`; package map: `tldrack/lessons/__init__.py`). Off by default (`features.py` `lead_lessons`), a switch apart from reviews though both use one login: off, every `/lessons` route is a 503. `GET /lessons` and `/lessons/counts` read; `POST /lessons/action` is the operator's, behind the decision secret.
+
+- **Only a press starts a call, and ending a run never touches this**: add nothing of it to `verb_end` or `LeadRuns.end`. Owned by `tldrack/lessons/service.py` — see the note there.
+- **Run text and lesson text stay on their routes**: never in a log line, the snapshot, an event or a hook reply.
+
 ## Agent ops and the session ledger
 
 - **Attention metrics** (`rack_metrics.py`): a local SQLite file, `GET /rack-metrics`, `POST /rack-metrics/event|settings`. The bridge writes its own attention signals there through `SignalQueue`, so no hook waits on SQLite.

@@ -14,7 +14,8 @@ on a timer: a stranger's rack makes no network request they did not ask for) and
 `pr_ask.py`). An EXPERIMENTAL part starts off the same way, so a stranger's rack runs
 only what has proved itself: `shared_memory` (the `/memory` and `/findings` routes; `shared_memory.py` owns what
 it is), `incident_capture` (owned by `diagnostics.py`), `quiet_turns` (owned by `quiet_turns.py`), `adversarial_review`
-(`/reviews`, the one part that can use the operator's Claude plan; owned by `review_service.py`) and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
+(`/reviews`; owned by `review_service.py`) and `lead_lessons` (`/lessons`; owned by `lessons/service.py`), the two parts that
+can use the operator's Claude plan, each with its own yes, and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
 session also opts in at its launch). No code path defaults these on: the `default=False` row
 is the only place their default is said. A build that predates `"on"` reads the file as if that key
 were absent.
@@ -141,6 +142,7 @@ AUTO_PR = "auto_pr"
 SESSION_INSPECTOR = "session_inspector"
 INCIDENT_CAPTURE = "incident_capture"
 ADVERSARIAL_REVIEW = "adversarial_review"
+LEAD_LESSONS = "lead_lessons"
 
 
 @dataclass(frozen=True)
@@ -292,6 +294,22 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "switching extra usage off there is the sure way.",
         "No REVIEW button and no REVIEWS section, and nothing can start one. A review that is running is cancelled. "
         "Reports already stored stay on disk for when it is back on.",
+        lite=True,
+        default=False,
+    ),
+    Feature(
+        LEAD_LESSONS,
+        BRIDGE,
+        "LEAD lessons",
+        "Experimental. REFLECT on a finished LEAD run has a model read its record and draft at most one lesson, which you keep "
+        "or drop. No worker is given a lesson yet.",
+        "Each reflection is one call to Anthropic on your own Claude login, the one reviews use: it counts against your plan, at "
+        "most 2.00 USD at list price. Nothing is sent until you add that login (`tldrack review login`) and press REFLECT, and "
+        "a run with no question, correction or failing check is never sent. A call past the plan's limit would be billed if "
+        "extra usage is on in your Claude account: the rack refuses near the limit, and switching extra usage off there is the "
+        "sure way.",
+        "No LESSONS section, and nothing can start a reflection. One that is running is cancelled. Lessons already stored stay "
+        "on disk for when it is back on. A run that ended before the first time this was on is never offered.",
         lite=True,
         default=False,
     ),

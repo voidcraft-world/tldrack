@@ -12,6 +12,7 @@ Who owns what here:
 - `reflector.py`: the one call to a model, what it is asked, and the check of what it answered.
 - `outcome.py`: whether a step was corrected after its first `ready`, and whether a run has anything to learn from.
 - `store.py`: the attempts, the lessons, their history and what each step was given, in rack.sqlite.
+- `service.py`: a press, from the attempt it stores to the end it gets, and what `/lessons` answers.
 - `match.py`: which lessons fit a step, by fixed rules, and what matched. It owns the glob dialect.
 
 A new module adds its line here.

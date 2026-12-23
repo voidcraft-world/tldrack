@@ -158,6 +158,8 @@ class Facts:
     review_login: str | None = None
     #: The Claude client reviews would start (`review_prove.py` `installed_client`). None when it was not asked or found.
     review_client: Installed | None = None
+    #: Whether LEAD lessons are on (`features.py` `lead_lessons`). They use the same login and client.
+    lessons_on: bool = False
 
 
 def served_worktree_repos(payload: object) -> tuple[str, ...] | None:
@@ -307,28 +309,39 @@ def optional_checks(facts: Facts) -> list[Check]:
     if (repos := worktree_repos_check(facts.snapshot, facts.worktree_repos)) is not None:
         checks.append(repos)
     checks.append(script_runner_check(facts.script_runner_on, facts.node_version, facts.system))
-    checks.append(review_check(facts.reviews_on, facts.review_login))
+    checks.append(review_check(facts.reviews_on, facts.review_login, lessons_on=facts.lessons_on))
+    checks.append(lessons_check(facts.lessons_on, facts.review_login))
     if facts.review_client is not None:
-        checks.append(review_client_check(facts.reviews_on, facts.review_client))
+        checks.append(review_client_check(facts.reviews_on or facts.lessons_on, facts.review_client))
     return checks
 
 
-def review_check(on: bool, login: str | None) -> Check:
+def review_check(on: bool, login: str | None, *, lessons_on: bool = False) -> Check:
     """Adversarial review (review_service.py): the switch, and whether there is a login. A review needs both, and neither
-    sends anything."""
-    name, there = "adversarial review", login not in (None, "none")
+    sends anything. The login is no leftover while lessons use it."""
     if not on:
-        kept = "; its login is still stored: `tldrack review logout` removes it" if there else ""
-        return Check(name, OFF, f"off  (experimental{kept})")
+        left = login not in (None, "none") and not lessons_on
+        kept = "; its login is still stored: `tldrack review logout` removes it" if left else ""
+        return Check("adversarial review", OFF, f"off  (experimental{kept})")
+    return _login_check("adversarial review", "REVIEW", login)
+
+
+def lessons_check(on: bool, login: str | None) -> Check:
+    """LEAD lessons (lessons/service.py): a switch of their own, and the login of reviews."""
+    return _login_check("LEAD lessons", "REFLECT", login) if on else Check("LEAD lessons", OFF, "off  (experimental)")
+
+
+def _login_check(name: str, press: str, login: str | None) -> Check:
     if login == "ready":
-        return Check(name, OK, "on, with a login: each REVIEW press is one call on your Claude plan")
-    if there:
+        return Check(name, OK, f"on, with a login: each {press} press is one call on your Claude plan")
+    if login not in (None, "none"):
         return Check(name, WARN, f"on, but its login file is refused: {login}", "tldrack review logout, then login again")
     return Check(name, WARN, "on, with no login: nothing can be sent", "claude setup-token, then tldrack review login")
 
 
 def review_client_check(on: bool, client: Installed) -> Check:
-    """The Claude Code release reviews would start. A release nobody proved is refused, which matters once reviews are on."""
+    """The Claude Code release a review or a reflection would start. A release nobody proved is refused, which matters once one
+    of the two is on."""
     name = "review client"
     if client.proven:
         return Check(name, OK, f"Claude Code {client.version}, proven")
