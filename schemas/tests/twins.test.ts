@@ -220,6 +220,7 @@ describe('the Python twins', () => {
     assert.deepEqual(tuple(reviewer, '_CONCERN_FIELDS'), Object.keys(concerns.element.shape));
     const proven = tuple(python('bridge/tldrack/sandboxed_call.py'), 'PROVEN_CLIENTS');
     assert.ok(proven.length > 0 && proven.every((version) => reviews.REVIEW_CLIENT_VERSION_RE.test(version)));
+    assert.equal(pattern(python('bridge/tldrack/review_clients.py'), 'CLIENT_VERSION_RE'), reviews.REVIEW_CLIENT_VERSION_RE.source);
   });
 
   it('stored reviews: bridge/tldrack/review_store.py bounds, states and reasons', () => {

@@ -7,7 +7,7 @@ import type { ReviewIncompleteReason, ReviewUnavailableReason } from '@tldrack/s
 export const UNAVAILABLE_WORDS: Readonly<Record<ReviewUnavailableReason, string>> = {
     off: 'Adversarial review is off in Settings',
     platform: 'this machine has no sandbox the bridge trusts to hold the reviewer in',
-    client_version: 'the Claude client is missing, or its version has not been proven safe for this',
+    client_version: 'the Claude client is missing, or its version has not been proven safe for this. Run `tldrack review prove`',
     no_login: 'no login has been added. Run `claude setup-token`, then `tldrack review login`',
     login_refused: 'the login file is not private or not whole: `tldrack review status` says why',
     not_subscription: 'the login for reviews would be billed outside its subscription',

@@ -122,6 +122,7 @@ Claude login: it counts against your plan, at most 2.00 USD at list price. Nothi
 1. Switch on **Adversarial review** in Settings → Features.
 2. Run `claude setup-token`, then `tldrack review login`, and paste the token when asked. `tldrack review status`
    shows what is stored, never the token. `tldrack review logout` removes it.
+   It also names your Claude Code release and whether it is proven.
 3. Press **REVIEW** on a session and then **START REVIEW**, which shows the most it can use.
 
 A review past the plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near the
@@ -129,6 +130,12 @@ limit, and switching extra usage off there is the sure way. The rack refuses at 
 does not know: it needs a reading of both windows from the last hour. A reading comes from the profile's sessions in the
 rack, and its hour starts when a percentage last rose. If a review says the plan's use is not known, use that Claude
 profile in the rack and try again.
+
+Reviews start only a Claude Code release that is proven to stay inside the sandbox. Claude Code updates itself, so after an
+update `tldrack review status` may say **not proven**. Then run `tldrack review prove`. It names the release and asks first,
+checks the sandbox, and makes one real call with invented text: at most 0.40 USD at list price, on the review login. When
+every check holds, it records the release and a digest of its file in `review-clients.json` in the config directory. A
+changed file with the same version number is refused until you prove it again. The command is yours to run, not an agent's.
 
 An API key is refused, and no key or token in your environment is ever used: `ANTHROPIC_API_KEY` in your shell cannot be
 charged by a review. The token is kept in `review-login.json` in the config directory, in a file only your user can read.
@@ -172,7 +179,7 @@ additive-only: keys are added, never changed. `GET /events` streams the same bod
 
 | Role | Default | Holds |
 |---|---|---|
-| config | `~/.config/tldrack` | what you write: `profiles.json`, `plugins.json`, `settings.json`, `notify.json`; and `review-login.json`, which only `tldrack review login` writes |
+| config | `~/.config/tldrack` | what you write: `profiles.json`, `plugins.json`, `settings.json`, `notify.json`; `review-login.json`, which only `tldrack review login` writes; and `review-clients.json`, which only `tldrack review prove` writes |
 | state | `~/.local/state/tldrack` | what the bridge writes and could lose: session stores, logs |
 | data | `~/.local/share/tldrack` | what is kept: the session ledger, decisions, the rack database and Laya data |
 
