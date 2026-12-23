@@ -299,6 +299,10 @@ class Voter(ABC):
         """What its answer takes from a row's raw state, which the row itself does not show. None for nothing."""
         return None
 
+    def pids(self) -> list[int]:
+        """The processes on this machine that answer, for whoever measures them. Empty when that is not known."""
+        return [os.getpid()]
+
     def close(self) -> None:  # noqa: B027  (most voters hold nothing to close)
         """Let go of the connection, when there is one."""
 
@@ -372,6 +376,9 @@ class Hosted(Voter):
         self.revision = revision
         return reply
 
+    def pids(self) -> list[int]:
+        return []
+
     def close(self) -> None:
         self.conn.close()
 
@@ -381,6 +388,9 @@ class Routed(Voter):
 
     stated: dict[str, str]
     router: infer.EndpointRouter
+
+    def pids(self) -> list[int]:
+        return []
 
     def identity(self, dataset: str, asked: Mapping[str, Any]) -> dict[str, str]:
         return dict(self.stated)
@@ -400,7 +410,7 @@ class Kev(Routed):
         self.held = contextlib.ExitStack()
         try:
             server = self.held.enter_context(kev_server.serve(base, str(folder) if folder else entry["size"]))
-            self.router = server.router()
+            self.server, self.router = server, server.router()
             card = self._card(server)
         except BaseException:
             self.close()
@@ -411,6 +421,9 @@ class Kev(Routed):
             "precision": stated(card.get("dtype")),
             "device": stated(card.get("device")),
         }
+
+    def pids(self) -> list[int]:
+        return [self.server.proc.pid]
 
     @staticmethod
     def _card(server: kev_server.KevServer) -> dict[str, Any]:

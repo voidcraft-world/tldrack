@@ -340,6 +340,7 @@ uv run laya-lab study report --run study1 --private      # --cut for another ⚠
 uv run laya-lab study report --run study1 --no-ranking              # the tables alone, in seconds
 uv run laya-lab study report --run study1 --private --without-near  # ranks without the rows near a voter's training
 uv run laya-lab study export --run study1                           # the public sets' figures → bench/studies/<date>.json
+uv run laya-lab study perf --run study1 --config finalists.json     # speed, memory and energy of its leading systems here
 
 uv run laya-lab study collect --run bank1 --study questions --voter kev-4b --private   # the question bank, in three modes
 uv run laya-lab study report --run bank1 --private --no-ranking     # a line per question
@@ -407,6 +408,17 @@ uv run laya-lab study report --run bank1 --private --no-ranking     # a line per
   `--blocks` picks some, `--run` again adds another run, and `--private` adds the operator's turns in aggregate, which only
   they may decide to commit. No row, id or text gets in, and the merged set has no block, because its labels are not all the
   operator's. Where each figure comes from and what is refused: owned by `laya_lab/decision_export.py` — see the note there.
+
+- **Speed, memory and cost.** `study perf` times the leading systems of a run on this Mac, on invented texts as long as real
+  ones. Its config names the voters, the question sets and the systems: who is asked what, in which order, and the share of
+  turns a cascade passes on. Each voter gets a process of its own, then each system of several has all its models in memory.
+  The table has the win-rule counts you copied into the config, latency one request at a time and under the rack's own
+  arrivals, memory, cold start, and machine time and energy for 1,000 and 100,000 decisions. A hosted model's price is what the
+  spend ledger was billed. The arrivals are the busiest stretch of the decision ledger, times and lengths only, and they stop
+  when the live rack's verdicts slow down past the GPU guard's line. `perf-report.json` in the run's folder has everything, and
+  a second run measures only what is missing or failed. `perf.json` beside it is the part `study export` reads. What each
+  figure is, and the config's form: owned by `laya_lab/decision_perf.py`. Where memory and energy come from:
+  `laya_lab/machine_usage.py` — see the notes there.
 
 - **The finalists in shadow.** A study ends with a few finalists, frozen in `evals/decisions/finalists-<id>.json`: voters,
   weights, temperature, ✅ cut and a fingerprint of all of it. `study shadow on` has the nightly pack ask each of them about
