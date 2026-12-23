@@ -323,6 +323,11 @@ class ChecklistStore:
         with self._db.read() as conn:
             return self._view(conn, owner)
 
+    def oldest_item(self, owner: str) -> float | None:
+        """When the item that has stood longest without a word was last synced or ticked; None with no checklist."""
+        with self._db.read() as conn:
+            return min((item["updated_at"] for item in self._items(conn, owner)), default=None)
+
     def _written(self, conn, owner: str) -> dict:
         """The view of a checklist this transaction just wrote, so it is there."""
         view = self._view(conn, owner)

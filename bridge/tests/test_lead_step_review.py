@@ -25,7 +25,7 @@ from tldrack.lead.final_review import FinalReview
 from tldrack.lead.merge import MERGE_BUDGET
 from tldrack.lead.review_choice import LEAD_REVIEW_WAIT_SECONDS
 from tldrack.lead.step_review import Landed, StepReviews, fork_of, review_line
-from tldrack.review_evidence import ReviewSources, check_freshness, evidence_digest, run_git
+from tldrack.review_evidence import ReviewSources, check_freshness, evidence_digest, run_git, whole_branch
 from tldrack.transcript import TranscriptTracker
 
 ASKED = {
@@ -714,6 +714,81 @@ def test_a_delivery_too_large_for_one_packet_leaves_its_largest_files_out_by_nam
     (packet,) = steps.packets
     shown, named = evidence(packet, "change"), {label for kind, label, _reason in left_out(packet) if kind == "change"}
     assert "app.py" in shown and named and set(shown) | named == {"app.py", *(f"big{n}.py" for n in range(8))}
+
+
+def reviewed_packet(steps, lead: str, run_id: str, head: str, worker: str) -> dict:
+    steps.ready(run_id, worker, head)
+    steps.settle()
+    return steps.packets[-1]
+
+
+STEP_WHOLE = {"over": "step", "complete": True, "whole_work": True}
+
+
+def test_a_steps_list_is_complete_over_the_step(delivered):
+    assert delivered[0].packets[0]["changed_files"] == STEP_WHOLE
+
+
+def test_a_file_a_step_leaves_out_by_name_hides_nothing(steps):
+    lead, run_id = steps.chosen()
+    worker = steps.spawned(lead, run_id)
+    steps.commit(run_id, ".env", "KEY=x\n")
+    packet = reviewed_packet(steps, lead, run_id, steps.commit(run_id), worker)
+    assert ("change", ".env", "secret") in left_out(packet) and packet["changed_files"] == STEP_WHOLE
+
+
+@pytest.mark.parametrize("why", ["a name with a secret", "too many files"])
+def test_a_steps_list_that_hides_a_name_is_not_complete(steps, why):
+    lead, run_id = steps.chosen()
+    worker = steps.spawned(lead, run_id)
+    names = [f"{TOKEN}.py"] if why == "a name with a secret" else [f"made{n:03}.bin" for n in range(150)]
+    for name in names:
+        (steps.tree(run_id) / name).write_bytes(b"\0")
+    packet = reviewed_packet(steps, lead, run_id, steps.commit(run_id), worker)
+    assert packet["changed_files"] == {"over": "step", "complete": False, "whole_work": False}
+    assert TOKEN not in json.dumps(packet)
+
+
+def test_a_report_steps_list_is_never_complete(steps):
+    lead, run_id = steps.chosen()
+    worker = steps.spawned(lead, run_id, kind="report")
+    ok(steps.service.handle("report", {"text": "# Found\n"}, worker))
+    steps.settle()
+    assert steps.packets[0]["changed_files"] == {"over": "step", "complete": False, "whole_work": False}
+
+
+@pytest.mark.parametrize("how", ["merge", "squash"])
+def test_a_branch_that_landed_in_part_before_is_not_the_whole_work(steps, how):
+    """The changelog went in with the branch's first pull request. The second one's diff lacks it and refutes nothing."""
+    lead, run_id = steps.chosen()
+    worker = steps.spawned(lead, run_id)
+    steps.commit(run_id, "CHANGELOG.md", "- The fix\n")
+    tree = steps.tree(run_id)
+    git(tree, "checkout", "-q", "main")
+    git(tree, "merge", "-q", *(["--no-ff", "--no-edit"] if how == "merge" else ["--squash"]), "work")
+    if how == "squash":
+        git(tree, "commit", "-q", "-m", "squashed")
+    git(tree, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(tree, "checkout", "-q", "work")
+    if how == "squash":
+        git(tree, "merge", "-q", "--no-edit", "main")
+    packet = reviewed_packet(steps, lead, run_id, steps.commit(run_id), worker)
+    assert list(evidence(packet, "change")) == ["app.py"]
+    assert packet["changed_files"] == {"over": "step", "complete": True, "whole_work": False}
+
+
+def test_a_branch_git_cannot_describe_is_not_known_to_be_whole():
+    assert whole_branch(lambda *_args: None, "main", "a" * 40, "b" * 40, ["app.py"]) is False
+
+
+def test_a_step_after_an_abandoned_try_is_not_the_whole_work(steps):
+    lead, run_id = steps.chosen()
+    given = {"id": "S9", "title": "the first try", "brief": "b", "plan_step": "1.2"}
+    ok(steps.service.handle("step", {"steps": [given]}, lead))
+    ok(steps.service.handle("abandon", {"step": "S9", "reason": "again"}, lead))
+    worker = steps.spawned(lead, run_id)
+    packet = reviewed_packet(steps, lead, run_id, steps.commit(run_id), worker)
+    assert packet["changed_files"] == {"over": "step", "complete": True, "whole_work": False}
 
 
 @pytest.mark.parametrize("how", ["merge", "squash", "fast-forward"])

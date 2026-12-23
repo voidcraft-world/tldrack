@@ -118,6 +118,30 @@ describe('the audits of the fixture', () => {
   });
 });
 
+describe('what the list of changed files is worth', () => {
+  const packet = packets.code!;
+  const report = audits.unsaved.report!;
+
+  it('is optional in a packet and a report, and kept in both', () => {
+    assert.ok(!('changed_files' in packet) && !('changed_files' in report), 'the fixture is from before the field');
+    for (const over of reviews.REVIEW_CHANGED_OVER) {
+      for (const [complete, whole_work] of [[false, false], [true, false], [true, true]] as const) {
+        const changed_files = { over, complete, whole_work };
+        assert.deepEqual(reviews.review_packet_schema.parse({ ...packet, changed_files }).changed_files, changed_files);
+        assert.deepEqual(review_report_schema.parse({ ...report, changed_files }).changed_files, changed_files);
+      }
+    }
+  });
+
+  it('is never of the whole work when it is not complete, nor half said', () => {
+    const wrong = [null, {}, { over: 'turn', complete: true }, { over: 'day', complete: true, whole_work: true },
+      { over: 'turn', complete: false, whole_work: true }, { over: 'turn', complete: 'yes', whole_work: false }];
+    for (const changed_files of wrong) {
+      assert.equal(accepts(reviews.review_packet_schema, { ...packet, changed_files }), false, JSON.stringify(changed_files));
+    }
+  });
+});
+
 describe('an answer says what the evidence shows, and nothing else', () => {
   it('refuses every invalid answer of the fixture', () => {
     for (const { why, base, at, value } of fixture.invalid_answers) {

@@ -41,6 +41,20 @@ NOTHING IS CUT SILENTLY. Every part has a cap, and a cut or a missing part is an
 that does not fit whole is offered in parts; a part that does not fit is `evidence_too_large`. The transcript's counts
 (`turn_trace`) are hints: they can add an omission, never evidence.
 
+WHAT WAS NOT CHANGED. A file nobody touched has no evidence, so the packet says what its list of changed files is worth, and
+the reviewer may read an absence only then. The list is every path that a `change`, `test` or `artifact` of the packet names,
+shown or left out. `changed_files` has three words of it, made by `pack` for every kind of review and never from what an agent
+says:
+  · `over`: a turn, a commit, a LEAD step's delivery or a LEAD run.
+  · `complete`: the list names every file changed in that span. Anything that may hide one makes it false (`_Part.hides`): an
+    omission that names no file, a name that was cut or had a secret in it, a folded list, git that did not answer, a HEAD
+    that moved by more than this turn's own commits, a subagent, a command with no recorded end, and outside git any tool
+    that is not known to write nothing. A shell command is no doubt by itself: what it changed in a checkout, git says.
+  · `whole_work`: nothing of the work can be from before the span. A turn is all of it only when it opened its conversation, on
+    a base branch, in a checkout with no older change and with no older checklist. A commit never is.
+Both are false when in doubt, and a packet with no such field is read as one that says false. The list is of the checkout: what
+git ignores and what is outside was never in it, and the instruction says so.
+
 READ ONLY. Nothing here writes a file, types in a pane, re-tails the tracker or takes a git lock. No refusal quotes what
 it refused, and nothing logs.
 """
@@ -107,6 +121,8 @@ REVIEW_EVIDENCE_ID_RE = re.compile(r"e[1-9][0-9]{0,2}")
 REVIEW_SCOPES = ("turn", "commit", "artifact", "reply")
 REVIEW_EVIDENCE_KINDS = ("request", "tasks", "reply", "change", "test", "test_result", "artifact")
 REVIEW_OMISSION_REASONS = ("missing", "truncated", "too_large", "secret", "unrelated", "unreadable")
+REVIEW_CHANGED_OVER = ("turn", "commit", "step", "run")
+REVIEW_CHANGED_FIELDS = ("over", "complete", "whole_work")
 REVIEW_NO_OFFER_REASONS = ("busy", "no_turn", "no_transcript", "ambiguous")
 
 LINE_MAX = 200
@@ -147,6 +163,22 @@ ARTIFACT_SUFFIXES = (".md", ".txt", ".html", ".htm", ".csv", ".tsv", ".json")
 TEST_PATH_RE = re.compile(
     r"(?:^|/)(?:test_[^/]+\.py|[^/]+_test\.(?:py|go)|[^/]+\.(?:test|spec)\.[cm]?[jt]sx?|[^/]+Tests?\.(?:java|kt|swift))$"
     r"|(?:^|/)(?:tests?|__tests__|spec)/(?:.+/)?[^/]+\.(?:py|[cm]?[jt]sx?|go|rs|rb|java|kt|swift|sh|bats)$"
+)
+
+#: Work these start is recorded somewhere else, and may be in another checkout or go on after the turn.
+_DELEGATING_TOOLS = frozenset({"Agent", "Task", "Workflow", "SendMessage", "Monitor", "EnterWorktree"})
+#: A second checkout, where a shell command can change what this one's git never sees.
+_NEW_CHECKOUT_RE = re.compile(r"\bgit\b[^\n;&|]*\bworktree\s+add\b")
+#: Tools that change no file. With no git to ask, any other one but an edit may have changed what nobody recorded.
+_QUIET_TOOLS = frozenset(
+    {"Read", "Glob", "Grep", "LS", "WebFetch", "WebSearch", "ToolSearch", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"}
+    | {"TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"}
+)
+#: The branches a piece of work starts from: a commit on none of them is work in progress. The local ones count only where
+#: there is no remote one: a commit nobody pushed may be this work's own beginning.
+_BASE_REFS = (
+    ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master"),
+    ("refs/heads/main", "refs/heads/master"),
 )
 
 Json = dict[str, Any]
@@ -534,6 +566,10 @@ class _Record:
     delegated: list[float] = field(default_factory=list)
     #: Background task → its place in `commands`, until its end is read.
     background: dict[str, int] = field(default_factory=dict)
+    #: Where a call may have changed a file that no record here names.
+    untraced: list[int] = field(default_factory=list)
+    #: Where a call ran that only git can say the changes of.
+    unlisted: list[int] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -551,6 +587,11 @@ class _Turn:
     later: bool
     #: The turn's start is past what was read: its request and its reply are known, its work is not.
     partial: bool
+    #: It opened its conversation: no turn, no `/clear` and no summary of older turns stands before it.
+    first: bool
+    #: A call of it may have changed a file that no record names; or that only git can name.
+    untraced: bool
+    unlisted: bool
 
 
 def _open_regular(path: str, dir_fd: int | None = None) -> BinaryIO:
@@ -623,6 +664,10 @@ def _record_of(entries: Sequence[Mapping[str, Any]]) -> _Record:
                 seen.add(block["id"])
                 if block.get("name") in ("Agent", "Task"):
                     record.delegated.append(when)
+                if block.get("name") in _DELEGATING_TOOLS:
+                    record.untraced.append(at)
+                elif block.get("name") not in EDIT_TOOLS | _QUIET_TOOLS:
+                    record.unlisted.append(at)
                 given = block.get("input")
                 calls[block["id"]] = (at, block.get("name"), given if isinstance(given, dict) else {}, when)
             elif block.get("type") == "tool_result" and isinstance(block.get("tool_use_id"), str):
@@ -632,6 +677,8 @@ def _record_of(entries: Sequence[Mapping[str, Any]]) -> _Record:
     for call_id, (at, name, given, began) in calls.items():
         if name == "Bash" and isinstance(given.get("command"), str):
             record.commands.append(_Command(_shell(given["command"]), at, call_id, began, began, None, lingers=math.inf))
+        elif name in EDIT_TOOLS:
+            record.untraced.append(at)
     record.commands.sort(key=lambda command: command.at)
     return record
 
@@ -692,6 +739,8 @@ def _fold_result(
     def edited(path: object, hunks: tuple[_Hunk, ...] | None, *, created: bool = False) -> None:
         if isinstance(path, str) and os.path.isabs(path) and "\0" not in path:
             record.edits.append(_Edit(path, at, call_id, began, ended, hunks, created, name == "Bash"))
+        else:
+            record.untraced.append(at)
 
     if name in EDIT_TOOLS:
         if errored:
@@ -718,6 +767,8 @@ def _fold_result(
     diff = said.get("bashEditDiff")
     if not isinstance(diff, dict):
         return
+    if diff.get("moreFiles"):
+        record.untraced.append(at)
     shown = set()
     files, changed = diff.get("files"), diff.get("changedFiles")
     for file in files if isinstance(files, list) else []:
@@ -758,6 +809,15 @@ def _read_turn(path: str, opening: Mapping[str, Any]) -> _Turn:
         conversation_edits=tuple(record.edits),
         later=end < len(entries),
         partial=at is None,
+        first=not clipped
+        and not opening.get("isCompactSummary")
+        and not any(_is_turn_start(entry) for entry in entries[: max(first, 0)]),
+        untraced=any(at > first for at in record.untraced)
+        or any(
+            command.lingers == math.inf or (command.at > first and _NEW_CHECKOUT_RE.search(command.command))
+            for command in record.commands
+        ),
+        unlisted=any(at > first for at in record.unlisted),
     )
 
 
@@ -920,6 +980,16 @@ class _Commit:
     files: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class _Move:
+    """One entry of HEAD's reflog: when, to which commit and how many parents that has, and what git called it."""
+
+    at: int
+    sha: str
+    parents: int
+    subject: str
+
+
 @dataclass
 class _Others:
     """What other sessions did in this checkout, as far as their own transcripts say: paths and times, never text."""
@@ -1007,6 +1077,10 @@ class _Item:
 Omission = tuple[str, str, str]  # kind, label, reason
 
 
+def path_label(path: str) -> str:
+    return one_line(scrub(path)) or "a file"
+
+
 @dataclass
 class _Part:
     """Items that belong together (one commit, the uncommitted edits), and what was left out of them."""
@@ -1015,6 +1089,9 @@ class _Part:
     omissions: list[Omission] = field(default_factory=list)
     #: More files than one packet has places for: none was read, and no scope with this part fits.
     crowded: bool = False
+    #: A file changed in what this part is of, and neither an item nor an omission may name it (module note § WHAT WAS NOT
+    #: CHANGED).
+    hides: bool = False
 
     @property
     def emptied(self) -> bool:
@@ -1023,6 +1100,12 @@ class _Part:
 
     def leave_out(self, kind: str, label: str, reason: str) -> None:
         self.omissions.append((kind, label, reason))
+
+    def name(self, path: str) -> str:
+        """The label of a changed file. When it is not the path itself, cut or with a secret out of it, it names no file."""
+        label = path_label(path)
+        self.hides |= label != path
+        return label
 
     def add(self, kind: str, label: str, text: str, source: Mapping[str, Any], raw: str = "", head: str = "") -> None:
         """Scrub, then cut, then keep: a secret is never half removed. `head` is the bridge's own line or two above the
@@ -1057,6 +1140,8 @@ class _Capture:
     ambiguous: bool = False
     #: Every file of the workspace the uncommitted parts were read from, with its digest.
     files: dict[str, str] = field(default_factory=dict)
+    #: Nothing of the work can be from before the turn.
+    whole: bool = False
 
     def revision(self) -> str:
         """The whole turn's: its last commit when that is all it changed, else a digest of what it left."""
@@ -1098,7 +1183,15 @@ def _capture(sources: ReviewSources, lineage: str, turn_id: str | None = None, s
     if not turn.partial:
         _Work(sources, rows, session, turn, capture, strict).collect()
         _hints(sources, session, turn, capture)
+        capture.whole &= turn.first and not _agreed_before(sources, session, turn)
+    capture.loose.hides |= turn.partial or turn.untraced or (turn.unlisted and not session.git) or session.root is None
     return capture
+
+
+def _agreed_before(sources: ReviewSources, session: _Session, turn: _Turn) -> bool:
+    """Whether the checklist holds an item from before the turn: another conversation of this session may have done it."""
+    since = sources.checklists.oldest_item(session.lineage) if sources.checklists is not None else None
+    return since is not None and since < turn.began
 
 
 #: Who a prompt is from when the rack typed it. Claude Code records one as typed by a person, and `turn_request` believes it.
@@ -1129,6 +1222,8 @@ def _hints(sources: ReviewSources, session: _Session, turn: _Turn, capture: _Cap
         return
     if trace["ran_tests"] and not turn.commands:
         capture.runs.leave_out("test_result", "A test run of this turn", "missing")
+        capture.loose.hides = True  # what else did this reading not see?
+    capture.loose.hides |= bool(trace.get("edited_files")) and not turn.edits
 
 
 def _spans(command: _Command, when: int) -> bool:
@@ -1189,6 +1284,10 @@ class _Work:
         #: Path → its two status letters. None: git could not say.
         self.dirty = self._status() if session.git else {}
         self.unclear_commit = False
+        #: Git did not list what it was asked for.
+        self.blind = False
+        #: The checkout held changes from before the turn.
+        self.older = False
         #: Whether a commit's files are held to what this conversation wrote (module note § NOTHING FOREIGN GOES IN).
         self.strict = (self.others.shared or bool(self.others.unseen)) if strict is None else strict
 
@@ -1198,6 +1297,7 @@ class _Work:
 
     def _paths(self, *args: str) -> list[str]:
         out = self._git(self.root, *args) if self.session.git else None
+        self.blind |= self.session.git and out is None
         return [os.fsdecode(path) for path in (out or b"").split(b"\0") if path]
 
     def _status(self) -> dict[str, str] | None:
@@ -1220,7 +1320,9 @@ class _Work:
         if outside:
             count = f"{len(outside)} files" if len(outside) > 1 else "A file"
             self.into.loose.leave_out("change", f"{count} outside this session's workspace", "unreadable")
-        commits = self._commits()
+            self.into.loose.hides = True
+        moves = self._moves()
+        commits = self._commits(moves)
         for commit in commits:
             part = self._commit_part(commit)
             self.into.commits.append((commit, part))
@@ -1240,23 +1342,57 @@ class _Work:
             self.into.loose.leave_out("change", "A commit this turn ran that its checkout does not show", "missing")
             self.into.ambiguous |= self.others.shared
         self._tests(commits)
+        if self.session.git:
+            submodules = os.path.lexists(os.path.join(self.root, ".gitmodules"))  # `_status` leaves them out
+            unseen = self.unclear_commit or self.blind or submodules or self._moved_otherwise(moves, commits)
+            self.into.loose.hides |= unseen
+            self.into.whole = not self.older and self._from_a_base(moves)
 
     # -- commits ---------------------------------------------------------------
 
-    def _commits(self) -> list[_Commit]:
+    def _moves(self) -> list[_Move]:
+        """Every move of HEAD its reflog keeps, oldest first."""
+        log = self._ask("log", "-g", f"-n{REFLOG_ENTRIES}", "--date=unix", "--format=%H%x1f%P%x1f%gd%x1f%gs", "HEAD", "--")
+        moves = []
+        for line in (log or "").split("\n"):
+            sha, parents, name, subject = (line.split("\x1f", 3) + [""] * 4)[:4]
+            when = re.search(r"@\{(\d+)", name)
+            if when:
+                moves.append(_Move(int(when.group(1)), sha, len(parents.split()), subject))
+        return moves[::-1]
+
+    def _moved_otherwise(self, moves: list[_Move], commits: list[_Commit]) -> bool:
+        """Whether HEAD moved during the turn by anything but the turn's own commits: a pull, a rebase, a reset, a commit of
+        somebody else's or of a script's. What that brought or took is in no part here. A new branch at the same commit is no
+        move, and an amended commit is in the one that took its place."""
+        ours, fine = {commit.sha for commit in commits}, False
+        for at in range(len(moves) - 1, -1, -1):
+            move = moves[at]
+            if move.at < math.floor(self.turn.began):
+                return False
+            stayed = move.subject.startswith("checkout:") and at > 0 and moves[at - 1].sha == move.sha
+            replaced = fine and moves[at + 1].subject.startswith("commit (amend)")
+            fine = move.sha in ours or stayed or replaced
+            if not fine:
+                return True
+        return True  # where HEAD was before the turn is not known
+
+    def _from_a_base(self, moves: list[_Move]) -> bool:
+        """Whether the turn started at a commit of a base branch: on any other, the work may be older than the turn."""
+        start = next((move.sha for move in reversed(moves) if move.at < math.floor(self.turn.began)), None)
+        if start is None:
+            return False
+        asked = ("for-each-ref", "--count=1", "--format=%(refname)")
+        base = next((refs for refs in _BASE_REFS if self._ask(*asked, *refs)), ())
+        return bool(base) and bool(self._ask(*asked, f"--contains={start}", *base))
+
+    def _commits(self, moves: list[_Move]) -> list[_Commit]:
         """The turn's commits, oldest first: HEAD's reflog entries made while one of its `git commit` calls ran."""
         ran = [command for command in self.turn.commands if COMMIT_COMMAND_RE.search(command.command)]
         if not ran or not self.session.git:
             self.unclear_commit = any(command.text is not None and not command.errored for command in ran)
             return []
-        log = self._ask("log", "-g", f"-n{REFLOG_ENTRIES}", "--date=unix", "--format=%H%x1f%P%x1f%gd%x1f%gs", "HEAD", "--")
-        entries = []
-        for line in (log or "").split("\n"):
-            sha, parents, name, subject = (line.split("\x1f", 3) + [""] * 4)[:4]
-            when = re.search(r"@\{(\d+)", name)
-            if when and subject.startswith("commit"):
-                entries.append((int(when.group(1)), sha, len(parents.split())))
-        entries.reverse()  # oldest first
+        entries = [(move.at, move.sha, move.parents) for move in moves if move.subject.startswith("commit")]
         found: list[_Commit] = []
         gone = False
         for number, command in enumerate(ran):
@@ -1294,7 +1430,7 @@ class _Work:
     def _commit_part(self, commit: _Commit) -> _Part:
         part = _Part(crowded=len(commit.files) > REVIEW_EVIDENCE_MAX)
         for path in () if part.crowded else commit.files:
-            kind, label = _kind(path), self._label(path)
+            kind, label = _kind(path), part.name(path)
             if keeps_secrets(path):
                 part.leave_out(kind, label, "secret")
                 continue
@@ -1333,8 +1469,8 @@ class _Work:
     def _loose(self, path: str, edits: list[_Edit], *, tracked: bool) -> None:
         """One file the turn edited and did not commit since: an artifact as it is, or the turn's change to it."""
         artifact = not tracked and path.lower().endswith(ARTIFACT_SUFFIXES)
-        kind, label = ("artifact" if artifact else _kind(path)), self._label(path)
         part = self.into.artifacts if artifact else self.into.loose
+        kind, label = ("artifact" if artifact else _kind(path)), part.name(path)
         if keeps_secrets(path) or any(keeps_secrets(edit.path) for edit in edits):
             part.leave_out(kind, label, "secret")
             return
@@ -1352,10 +1488,11 @@ class _Work:
         except _NotOurs:
             self._not_ours(part, kind, label, path, data, now, edits)
             return
+        beside = self._beside(path, before, now)
+        self.older |= beside
         if before == now:
             return  # undone within the turn
         foreign = path in self.others.wrote
-        beside = self._beside(path, before, now)
         if beside or foreign:
             part.leave_out(kind, label, "unrelated" if self.others.shared or foreign else "truncated")
         source = {"from": "file", "path": path, "digest": digest_of(data or b"")}
@@ -1414,16 +1551,20 @@ class _Work:
         """Every other change that landed in the checkout during the turn: another session's, or nobody's we can name."""
         if self.dirty is None:
             self.into.loose.leave_out("change", "The state of this session's checkout", "unreadable")
+            self.into.loose.hides = True
             self.into.ambiguous |= self.others.shared
             return
         for path in sorted(set(self.dirty) - explained):
+            self.into.loose.hides |= path.endswith("/")  # another repository: git names it and nothing in it
             if self._touched_at(path) < self.turn.began:
+                self.older = True
                 continue
+            label = self.into.loose.name(path)
             if path in self.others.wrote:
-                self.into.loose.leave_out(_kind(path), self._label(path), "unrelated")
+                self.into.loose.leave_out(_kind(path), label, "unrelated")
             else:
                 self.into.ambiguous |= self.others.shared
-                self.into.loose.leave_out(_kind(path), self._label(path), "unrelated" if self.others.shared else "missing")
+                self.into.loose.leave_out(_kind(path), label, "unrelated" if self.others.shared else "missing")
 
     def _touched_at(self, path: str) -> float:
         """The latest a path can have changed; of a file that is gone, the nearest directory above it."""
@@ -1460,21 +1601,18 @@ class _Work:
         named = [path for path in files if path in words or (below and path.endswith(below))]
         named = [path for path in named if path not in have]
         for path in named[NAMED_TESTS_MAX:]:
-            self.into.runs.leave_out("test", self._label(path), "too_large")
+            self.into.runs.leave_out("test", path_label(path), "too_large")
         for path in named[:NAMED_TESTS_MAX]:
             swept = self.strict and any(path in commit.files for commit in commits)
             if swept or path in self.others.wrote or path in (self.dirty or ()):
                 # Not what ran, or not ours to show: the committed text may hold what another session wrote.
-                self.into.runs.leave_out("test", self._label(path), "unrelated" if self.others.shared else "missing")
+                self.into.runs.leave_out("test", path_label(path), "unrelated" if self.others.shared else "missing")
                 continue
             text = _text_of(self._git(self.root, "cat-file", "blob", f"{at}:{path}"))
             if text is None or keeps_secrets(path):
-                self.into.runs.leave_out("test", self._label(path), "unreadable")
+                self.into.runs.leave_out("test", path_label(path), "unreadable")
             else:
-                self.into.runs.add("test", self._label(path), text, {"from": "commit", "commit": at, "path": path})
-
-    def _label(self, path: str) -> str:
-        return one_line(scrub(path)) or "a file"
+                self.into.runs.add("test", path_label(path), text, {"from": "commit", "commit": at, "path": path})
 
 
 def _kind(path: str) -> str:
@@ -1512,11 +1650,12 @@ def _parts(capture: _Capture, scope: str, revision: str) -> list[_Part]:
         artifacts = capture.artifacts
         first = [item for item in artifacts.items if item.raw == revision]
         rest = [item for item in artifacts.items if item.raw != revision]
-        return [asked, _Part(first + rest, artifacts.omissions)]
+        return [asked, _Part(first + rest, artifacts.omissions, hides=True)]
     if capture.commits or capture.loose.items or capture.loose.omissions:
         left.leave_out("change", "Every file change of this turn", "missing")
     if capture.artifacts.items or capture.artifacts.omissions:
         left.leave_out("artifact", "Every file this turn delivered", "missing")
+    left.hides = True
     return [asked, reply, left]
 
 
@@ -1526,12 +1665,17 @@ _ORDER = {kind: at for at, kind in enumerate(REVIEW_EVIDENCE_KINDS)}
 
 def _packet(capture: _Capture, scope: str, revision: str) -> tuple[Json, Json]:
     """One scope of the capture as the wire's packet, and where each item came from. `_TooLarge` when it does not fit."""
-    return pack(_target(capture.session, scope, revision), capture.tasks, _parts(capture, scope, revision))
+    over, whole = (
+        ("commit", False) if scope == "commit" else ("turn", scope == "turn" and capture.whole and not capture.ambiguous)
+    )
+    target = _target(capture.session, scope, revision)
+    return pack(target, capture.tasks, _parts(capture, scope, revision), over=over, whole=whole)
 
 
-def pack(target: Json, tasks: Iterable[tuple[str, str]], parts: Sequence[_Part]) -> tuple[Json, Json]:
+def pack(target: Json, tasks: Iterable[tuple[str, str]], parts: Sequence[_Part], *, over: str, whole: bool) -> tuple[Json, Json]:
     """Parts as the wire's packet about `target`, and where each item came from. `_TooLarge` when they do not fit. A LEAD
-    run brings its own parts: a step's (`pin_delivery`), and its final review's (lead/final_review.py)."""
+    run brings its own parts: a step's (`pin_delivery`), and its final review's (lead/final_review.py). `over` is what the
+    parts are the changed files of, and `whole` whether nothing of the work is from before that."""
     items = sorted((item for part in parts for item in part.items), key=lambda item: _ORDER[item.kind])
     if len(items) > REVIEW_EVIDENCE_MAX or any(part.crowded for part in parts):
         raise _TooLarge
@@ -1544,12 +1688,15 @@ def pack(target: Json, tasks: Iterable[tuple[str, str]], parts: Sequence[_Part])
     ids = {item["kind"]: item["id"] for item in reversed(evidence)}
     source = ids.get("tasks") or ids.get("request")
     omissions = list(dict.fromkeys(omission for part in parts for omission in part.omissions))
-    if len(omissions) > REVIEW_OMISSIONS_MAX:
-        over = len(omissions) - REVIEW_OMISSIONS_MAX + 1
-        omissions = [*omissions[: REVIEW_OMISSIONS_MAX - 1], ("change", f"{over} more things left out", "missing")]
+    folded = len(omissions) > REVIEW_OMISSIONS_MAX
+    if folded:
+        more = len(omissions) - REVIEW_OMISSIONS_MAX + 1
+        omissions = [*omissions[: REVIEW_OMISSIONS_MAX - 1], ("change", f"{more} more things left out", "missing")]
+    complete = not folded and not any(part.hides for part in parts)
     packet = {
         "target": target,
         "tasks": [{"id": task, "text": text, "source": source} for task, text in tasks],
+        "changed_files": {"over": over, "complete": complete, "whole_work": complete and whole},
         "omissions": [{"kind": kind, "label": label, "reason": reason} for kind, label, reason in omissions],
         "evidence": evidence,
     }
@@ -1673,6 +1820,8 @@ def collect_evidence(sources: ReviewSources, target: object, latest: Latest = _n
     if evidence_digest(again["evidence"]) != digest or again["tasks"] != packet["tasks"]:
         offer = resolve_target(sources, wanted["lineage"], latest)
         raise _refused("The work changed while it was read", "stale_target", "evidence_changed", offer)
+    for name in ("complete", "whole_work"):  # a doubt of either reading is one
+        packet["changed_files"][name] &= again["changed_files"][name]
     return PinnedEvidence(packet, digest, provenance, sources.clock())
 
 
@@ -1758,14 +1907,14 @@ def _revision_now(sources: ReviewSources, capture: _Capture, scope: str, revisio
 # the worker's turn to be over and one reading is enough. Which step, and when: owned by lead/step_review.py.
 
 
-def delivered_change(git: GitRunner, root: str, base: str, head: str) -> _Part:
-    """Every file that differs between two commits, in path order."""
+def delivered_change(git: GitRunner, root: str, base: str, head: str) -> tuple[_Part, list[str]]:
+    """Every file that differs between two commits, in path order, and their paths."""
     listed = git(root, "diff-tree", "-r", "--name-only", "--no-renames", "-z", base, head)
     if listed is None:
         raise EvidenceRefused("stale_target", "evidence_missing", "The delivered commit cannot be read")
-    part = _Part()
-    for number, path in enumerate(os.fsdecode(name) for name in listed.split(b"\0") if name):
-        kind, label = _kind(path), one_line(scrub(path)) or "a file"
+    part, paths = _Part(), [os.fsdecode(name) for name in listed.split(b"\0") if name]
+    for number, path in enumerate(paths):
+        kind, label = _kind(path), part.name(path)
         if number >= REVIEW_EVIDENCE_MAX:
             part.leave_out(kind, label, "too_large")
             continue
@@ -1775,7 +1924,23 @@ def delivered_change(git: GitRunner, root: str, base: str, head: str) -> _Part:
         else:
             source = {"from": "commit", "commit": head, "base": base, "path": path}
             part.add(kind, label, "".join(hunks).rstrip("\n"), source)
-    return part
+    return part, paths
+
+
+def whole_branch(ask: Callable[..., bytes | None], tip: str, fork: str, head: str, files: Iterable[str]) -> bool:
+    """Whether `files`, all that differs between `fork` and `head`, is all a branch ever delivered to the base at `tip`. A
+    branch that was merged once and went on leaves its base at a commit of its own, not on the base's first-parent line. One
+    that was squashed, took the base in again and went on has a commit that touched a file which no longer differs. In both,
+    what landed before is in no diff. A change the branch took back reads the same, and is a doubt too."""
+    line = ask("rev-list", "--first-parent", f"{fork}..{tip}")
+    touched = ask("log", "--no-merges", "--no-renames", "--format=", "--name-only", "-z", f"{fork}..{head}", "--")
+    if line is None or touched is None:
+        return False
+    after = line.decode("ascii", "replace").split()
+    left_at = ask("rev-parse", "--verify", f"{after[-1]}^1" if after else f"{tip}^{{commit}}")
+    if (left_at or b"").decode("ascii", "replace").strip() != fork:
+        return False
+    return {os.fsdecode(path) for path in touched.split(b"\0") if path} <= set(files)
 
 
 def conversation_runs(transcript: str | None) -> _Part:
@@ -1797,13 +1962,13 @@ def conversation_runs(transcript: str | None) -> _Part:
 
 
 def pin_delivery(
-    target: Json, tasks: Sequence[tuple[str, str]], parts: Sequence[_Part], spare: _Part, captured_at: float
+    target: Json, tasks: Sequence[tuple[str, str]], parts: Sequence[_Part], spare: _Part, captured_at: float, *, whole: bool
 ) -> PinnedEvidence:
-    """The packet of a delivery. When it does not fit, the largest items of `spare` (one of `parts`) are left out by name until
+    """The packet of a LEAD step's delivery. `whole`: owned by `pack`. When it does not fit, the largest items of `spare` (one of `parts`) are left out by name until
     it does: a task whose proof went is then unproven, never held."""
     while True:
         try:
-            packet, provenance = pack(target, tasks, parts)
+            packet, provenance = pack(target, tasks, parts, over="step", whole=whole)
             break
         except _TooLarge:
             if not spare.items:
@@ -1842,6 +2007,14 @@ def _is_line(value: object) -> bool:
     return isinstance(value, str) and value != "" and one_line(value) == value
 
 
+def _is_changed_files(value: object) -> bool:
+    """`review_changed_files_schema`. A packet from before the field has none."""
+    if not isinstance(value, dict) or set(value) != set(REVIEW_CHANGED_FIELDS) or value["over"] not in REVIEW_CHANGED_OVER:
+        return False
+    complete, whole = value["complete"], value["whole_work"]
+    return isinstance(complete, bool) and isinstance(whole, bool) and (complete or not whole)
+
+
 def packet_issue(packet: Mapping[str, Any]) -> str | None:
     """Why this is not a packet (`review_packet_schema`), or None. Asked of every packet before it is offered or pinned,
     so a gap in the capture is a refusal here and never a surprise at the launch. The message quotes nothing."""
@@ -1876,4 +2049,6 @@ def packet_issue(packet: Mapping[str, Any]) -> str | None:
             or not _is_line(left["label"])
         ):
             return "an omission is malformed"
+    if "changed_files" in packet and not _is_changed_files(packet["changed_files"]):
+        return "what the list of changed files is worth is malformed"
     return "the packet is too large" if utf8_bytes(compact_json(packet)) > REVIEW_PACKET_MAX_BYTES else None

@@ -182,6 +182,8 @@ describe('the Python twins', () => {
     assert.deepEqual(tuple(evidence, 'REVIEW_SCOPES'), [...reviews.REVIEW_SCOPES]);
     assert.deepEqual(tuple(evidence, 'REVIEW_EVIDENCE_KINDS'), [...reviews.REVIEW_EVIDENCE_KINDS]);
     assert.deepEqual(tuple(evidence, 'REVIEW_OMISSION_REASONS'), reviews.review_omission_schema.shape.reason.options);
+    assert.deepEqual(tuple(evidence, 'REVIEW_CHANGED_OVER'), [...reviews.REVIEW_CHANGED_OVER]);
+    assert.deepEqual(tuple(evidence, 'REVIEW_CHANGED_FIELDS'), Object.keys(reviews.review_changed_files_schema.shape));
     for (const reason of tuple(evidence, 'REVIEW_NO_OFFER_REASONS')) assert.ok(reviews.review_offer_schema.safeParse({ state: 'none', reason }).success, reason);
   });
 

@@ -261,7 +261,7 @@ flowchart TD
     page["The operator's page<br/>offer · start · cancel · rerun · retry save"]
     route["/reviews (bridge)<br/>loopback, no-store, no session's door"]
     service["ReviewService<br/>reserve → pin → send → report → findings"]
-    evidence["Pinned evidence<br/>transcript, commits, files, checklist<br/>read twice, digests checked again"]
+    evidence["Pinned evidence<br/>transcript, commits, files, checklist<br/>whether its list of changed files is complete<br/>read twice, digests checked again"]
     reviewer["The reviewer<br/>a sandboxed Claude client: no tools, no tmux<br/>its hooks are ignored"]
     store["ReviewStore (rack.sqlite)<br/>one attempt, one report or a reason"]
     findings["FindingStore (rack.sqlite)<br/>stable audit and concern ids"]

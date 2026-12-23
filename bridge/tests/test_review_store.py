@@ -459,6 +459,20 @@ def test_only_a_detail_reads_report_text(path, store):
         store.detail(audit)
 
 
+def test_a_report_with_the_worth_of_its_list_is_kept_and_an_older_one_reads_as_it_was(path, store):
+    said = {"over": "turn", "complete": True, "whole_work": False}
+    end, ids = ending("unsaved"), []
+    for turn, more in (("turn-old", {}), ("turn-new", {"changed_files": said})):
+        target = {**end.report["target"], "turn": turn}
+        audit = store.reserve(target, label="rs-dev-a", model="opus").review.id
+        store.pin(audit, "sha256:" + "e" * 64)
+        store.send(audit)
+        assert store.finish(audit, ReportEnd({**end.report, "target": target, **more}, end.counts, end.usage)).changed
+        ids.append(audit)
+    before, after = (ReviewStore(RackDb(path)).detail(audit).report for audit in ids)
+    assert "changed_files" not in before and after["changed_files"] == said
+
+
 def test_an_id_that_is_not_there_reads_as_none_and_refuses_a_write(store):
     assert store.status(MISSING) is None
     assert store.detail(MISSING).wire() == {"review": None, "report": None}

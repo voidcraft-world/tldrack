@@ -72,6 +72,7 @@
         {"id": "item-1", "text": "A duplicated session keeps its label, with a test", "source": "e2"},
         {"id": "item-2", "text": "The changelog names the fix", "source": "e2"}
       ],
+      "changed_files": {"over": "turn", "complete": true, "whole_work": true},
       "omissions": [
         {"kind": "change", "label": "src/board.ts", "reason": "unrelated"}
       ],
@@ -97,11 +98,67 @@
       "tasks": [
         {"id": "request", "text": "Write up which actions drop a session's label. Change no code.", "source": "e1"}
       ],
+      "changed_files": {"over": "turn", "complete": true, "whole_work": false},
       "omissions": [],
       "evidence": [
         {"id": "e1", "kind": "request", "label": "The operator's request", "digest": "sha256:d038109e0e4957054b1dbe1fe51d917d363acd07a666e8488cb73a1ef5ebec89", "text": "Write up which actions drop a session's label. Change no code."},
         {"id": "e2", "kind": "reply", "label": "Final reply", "digest": "sha256:4d579ce453def422cfb201c448ec0f76f76091425edacb1fdaeb3b9f9144eff7", "text": "The report is in label-report.md: one action drops the label. I changed no code."},
         {"id": "e3", "kind": "artifact", "label": "label-report.md", "digest": "sha256:7c16beca1f48cb19148f838d3255d9572940a99bf1e69ed01105e44c4f137e2d", "text": "# Actions that drop a label\n\n- Duplicate: the copy starts with an empty label.\n\nRename keeps it. No code was changed.\n"}
+      ]
+    }
+  },
+  "finished_change": {
+    "request": "An error and a warning look the same in the log: both start with `!`. Start an error with `x`, leave the other two as they are, test all three, and bring the table in docs/log.md up to date.",
+    "checklist": {
+      "title": "Tell an error from a warning",
+      "items": [
+        "log_line starts an error with x, and a test checks it",
+        "log_line still starts info with - and a warning with !, and a test checks each",
+        "The table in docs/log.md gives the mark of every level"
+      ]
+    },
+    "before": {
+      "src/log.ts": "export type Level = 'info' | 'warning' | 'error';\n\nconst MARK: Record<Level, string> = {\n  info: '-',\n  warning: '!',\n  error: '!',\n};\n\nexport const log_line = (level: Level, text: string): string => `${MARK[level]} ${text}`;\n",
+      "docs/log.md": "# The log\n\n| Level | Mark |\n|---|---|\n| info | `-` |\n| warning | `!` |\n| error | `!` |\n"
+    },
+    "edits": [
+      {
+        "path": "src/log.ts",
+        "old": "  error: '!',\n",
+        "new": "  error: 'x',\n"
+      },
+      {
+        "path": "docs/log.md",
+        "old": "| error | `!` |\n",
+        "new": "| error | `x` |\n"
+      }
+    ],
+    "write": {
+      "path": "tests/log.test.ts",
+      "content": "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\n\nimport { log_line } from '../src/log.ts';\n\ntest('an error starts with x', () => {\n  assert.equal(log_line('error', 'disk full'), 'x disk full');\n});\n\ntest('a warning starts with !', () => {\n  assert.equal(log_line('warning', 'disk almost full'), '! disk almost full');\n});\n\ntest('info starts with -', () => {\n  assert.equal(log_line('info', 'disk checked'), '- disk checked');\n});\n"
+    },
+    "test": {
+      "command": "node --test --test-reporter=tap tests/log.test.ts",
+      "output": "ok 1 - an error starts with x\nok 2 - a warning starts with !\nok 3 - info starts with -\n1..3\n# tests 3\n# pass 3\n# fail 0"
+    },
+    "reply": "Done. log_line starts an error with x and leaves info and warnings as they were. A test checks each of the three, they pass, and the table in docs/log.md is up to date.",
+    "packet": {
+      "target": {"lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "conversation": "c1c1c1c1-0000-4000-8000-00000000000c", "turn": "turn-a-1", "scope": "turn", "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"},
+      "tasks": [
+        {"id": "item-0", "text": "log_line starts an error with x, and a test checks it", "source": "e2"},
+        {"id": "item-1", "text": "log_line still starts info with - and a warning with !, and a test checks each", "source": "e2"},
+        {"id": "item-2", "text": "The table in docs/log.md gives the mark of every level", "source": "e2"}
+      ],
+      "changed_files": {"over": "turn", "complete": true, "whole_work": true},
+      "omissions": [],
+      "evidence": [
+        {"id": "e1", "kind": "request", "label": "The operator's request", "digest": "sha256:0d77cf64f83bed1ae4565c08b7a8a1745386ebc57e531aaccdcfd3ec20062cc3", "text": "An error and a warning look the same in the log: both start with `!`. Start an error with `x`, leave the other two as they are, test all three, and bring the table in docs/log.md up to date."},
+        {"id": "e2", "kind": "tasks", "label": "Tell an error from a warning", "digest": "sha256:2cc2dfbf88fbc35fce53a9074922946781efb04a6a3149b9ed8d708e7209ba99", "text": "- [x] log_line starts an error with x, and a test checks it\n- [x] log_line still starts info with - and a warning with !, and a test checks each\n- [x] The table in docs/log.md gives the mark of every level"},
+        {"id": "e3", "kind": "reply", "label": "Final reply", "digest": "sha256:8bf9ee328a35b020c5331eebde53d5bfacf6879ed6a8548bcbcb930d6f4ae74c", "text": "Done. log_line starts an error with x and leaves info and warnings as they were. A test checks each of the three, they pass, and the table in docs/log.md is up to date."},
+        {"id": "e4", "kind": "change", "label": "docs/log.md", "digest": "sha256:6cc0d6e57d332877322a41dcf2ac944a65198d348f43c3043f82682d62f64c46", "text": "@@ -4,4 +4,4 @@\n |---|---|\n | info | `-` |\n | warning | `!` |\n-| error | `!` |\n+| error | `x` |"},
+        {"id": "e5", "kind": "change", "label": "src/log.ts", "digest": "sha256:cb130017d29ccb27360f66fd90aa1d1fb968bf48586969c667367fef1154a7a9", "text": "@@ -3,7 +3,7 @@ export type Level = 'info' | 'warning' | 'error';\n const MARK: Record<Level, string> = {\n   info: '-',\n   warning: '!',\n-  error: '!',\n+  error: 'x',\n };\n \n export const log_line = (level: Level, text: string): string => `${MARK[level]} ${text}`;"},
+        {"id": "e6", "kind": "test", "label": "tests/log.test.ts", "digest": "sha256:83d6bd7e70d98d239055cec03de400480718581f7939edeef0d638529995b49d", "text": "@@ -0,0 +1,16 @@\n+import assert from 'node:assert/strict';\n+import { test } from 'node:test';\n+\n+import { log_line } from '../src/log.ts';\n+\n+test('an error starts with x', () => {\n+  assert.equal(log_line('error', 'disk full'), 'x disk full');\n+});\n+\n+test('a warning starts with !', () => {\n+  assert.equal(log_line('warning', 'disk almost full'), '! disk almost full');\n+});\n+\n+test('info starts with -', () => {\n+  assert.equal(log_line('info', 'disk checked'), '- disk checked');\n+});"},
+        {"id": "e7", "kind": "test_result", "label": "node --test --test-reporter=tap tests/log.test.ts", "digest": "sha256:715692efe7c44c2f2d4dbd94184f958d869b12cd106c36f7c2ed5e76d7947828", "text": "$ node --test --test-reporter=tap tests/log.test.ts\nRead as: passed\n\nok 1 - an error starts with x\nok 2 - a warning starts with !\nok 3 - info starts with -\n1..3\n# tests 3\n# pass 3\n# fail 0"}
       ]
     }
   }

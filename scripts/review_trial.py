@@ -1,4 +1,4 @@
-"""Two real reviews of invented code, once: does a model find what was planted, and does it leave clean work alone?
+"""Two real reviews of invented code, round two: does a model find what was planted, and does it leave clean work alone?
 
     uv run --project bridge python scripts/review_trial.py          # what it would send and spend; sends nothing
     uv run --project bridge python scripts/review_trial.py --send   # at most two calls, on the operator's plan
@@ -7,7 +7,12 @@ The cases and the score: owned by `scripts/review_cases.py` — see the note the
 `run_review`, with its sandbox, its checks and the operator's login, and only while Adversarial review is on in Settings:
 this file switches nothing on. Nothing of the operator's work is read or sent.
 
-TWO CALLS, EVER. `<state>/review-trial/call-1.json` and `call-2.json` are the only two there can be. Each is made just
+ROUND TWO. The first round's two calls are made. Its reviewer saw that a claimed change was not in the evidence and could not
+say so, for nothing told it that the list was complete. This round sends the same planted case with that fact in it
+(`changed_files`), and a clean case whose every claim the evidence backs. The first round's folder, `<state>/review-trial/`, is
+never opened here. A third round would be a change of this file.
+
+TWO CALLS, EVER. `<state>/review-trial-2/call-1.json` and `call-2.json` are the only two there can be. Each is made just
 before its call is sent and refuses to be made twice, so two of this script cannot send one call twice, and a crash
 between the send and the answer leaves a call that counts as made. It is never sent again. There is no retry, and no flag
 for one.
@@ -23,7 +28,7 @@ WHAT IT PRINTS is words of its own and numbers it formatted (`closed`, `line_of`
 too, is in the result file alone.
 
 A MISS IS A RESULT. A review that ran and found too little is a failed quality check, and is reported as one: exit 1. The
-result, with both answers, is `<state>/review-trial/result.json`. Exit 2 is a trial that sent nothing.
+result, with both answers, is `<state>/review-trial-2/result.json`. Exit 2 is a trial that sent nothing.
 """
 
 from __future__ import annotations
@@ -49,6 +54,8 @@ MODEL = "opus"
 #: At list price, for one call. The operator approved this much, twice.
 LIST_USD = 0.40
 ORDER = (PLANTED, CLEAN)
+#: This round's own, under the state directory.
+FOLDER = "review-trial-2"
 #: How a run can end once the reviewer has checked whose bill it was (`sandboxed_call.py` `_Events.refusal`).
 BILL_WAS_READ = (None, "missing_proof", "limit_reached", "no_answer", "invalid_answer")
 
@@ -233,10 +240,21 @@ def _finish(folder: Path, sent: int, say: Callable[[str], None]) -> int:
     return 0 if passed else 1
 
 
+def releases() -> tuple[str, ...]:
+    """Every client release that may be named: the ones a pull request added, and the ones the operator proved here. Both are
+    version numbers and nothing else (`review_clients.py` refuses a file that holds any other)."""
+    from tldrack.review_clients import ClientsRefused, read_clients
+    from tldrack.reviewer import PROVEN_CLIENTS
+
+    try:
+        return (*PROVEN_CLIENTS, *(one.version for one in read_clients()))
+    except ClientsRefused:
+        return PROVEN_CLIENTS
+
+
 def line_of(call: Json) -> str:
     """One call, for the terminal: closed words and formatted numbers, as the header says."""
     from tldrack.review_store import REVIEW_INCOMPLETE_REASONS
-    from tldrack.reviewer import PROVEN_CLIENTS
 
     name, result = closed(call["case"], ORDER), call["result"]
     if result is None:
@@ -250,7 +268,7 @@ def line_of(call: Json) -> str:
     plan = ", ".join(f"{window} {_percent((result['plan'] or {}).get(window))}" for window in ("five_hour", "seven_day"))
     return (
         f"- {name}: {'passed' if result['passed'] else 'NOT passed'}; {said}; {price}; plan after it: {plan}; "
-        f"{call['seconds']:.1f} s; client {closed(call['client_version'], PROVEN_CLIENTS)}; "
+        f"{call['seconds']:.1f} s; client {closed(call['client_version'], releases())}; "
         f"bill: {STOP_WORDS[closed(result['billing']['decided_by'], STOP_WORDS)]}"
     )
 
@@ -262,9 +280,11 @@ def _percent(used: float | None) -> str:
 def describe(folder: Path, setup: ReviewSetup, say: Callable[[str], None] = print) -> None:
     """What `--send` would do now. The capability runs the sandbox's own test and `claude --version`, and sends nothing."""
     from tldrack.review_store import REVIEW_INCOMPLETE_REASONS
-    from tldrack.reviewer import PROVEN_CLIENTS, review_capability
+    from tldrack.reviewer import review_capability
 
-    say(f"Two reviews of invented code by {MODEL}, at most {LIST_USD:.2f} USD each at list price ({2 * LIST_USD:.2f} in all).")
+    say(
+        f"Round two. Two reviews of invented code by {MODEL}, at most {LIST_USD:.2f} USD each at list price ({2 * LIST_USD:.2f} in all)."
+    )
     say("They run on the operator's own Claude login and count against its plan. The second needs the first to show that.")
     for number, name in enumerate(ORDER, 1):
         packet, there = CASES[name]["packet"], kept(folder, number)
@@ -275,7 +295,7 @@ def describe(folder: Path, setup: ReviewSetup, say: Callable[[str], None] = prin
         )
     can = review_capability(setup)
     say(
-        f"Ready: client {closed(can['client_version'], PROVEN_CLIENTS)}."
+        f"Ready: client {closed(can['client_version'], releases())}."
         if can["state"] == "available"
         else f"Not ready: {closed(can['reason'], REVIEW_INCOMPLETE_REASONS)}. `tldrack review status` says more of the switch and the login."
     )
@@ -306,7 +326,7 @@ def main(argv: list[str] | None = None, setup: ReviewSetup | None = None) -> int
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument("--send", action="store_true", help="make the calls: at most two, ever, on the operator's plan")
     args = parser.parse_args(argv)
-    folder = paths.state_dir(create=False) / "review-trial"
+    folder = paths.state_dir(create=False) / FOLDER
     setup = operators_setup() if setup is None else setup
     if args.send:
         return send(folder, setup)
