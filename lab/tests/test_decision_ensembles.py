@@ -416,3 +416,22 @@ def test_rows_that_cannot_be_ranked_say_why(one_deal):
     assert "sessions cannot fill" in few["skipped"]
     nobody = report.ranking(private(12), votes, [], None, {"kev-4b": None})
     assert "ranking skipped: no voter" in report.ranking_lines(nobody)[1] and nobody["off"]
+
+
+def test_the_ranking_says_what_its_verdicts_rest_on(one_deal):
+    partly = private(needs=("you", None))
+    votes = study_votes(partly, "laya-served")
+    votes["laya-served"]["q"][3] = 0.05  # an open turn nobody split, drawn ✅ at the live cut
+    swept = report.Cut(0.3, "", True, None, "operator")
+    text = report.ranking_lines(report.ranking(partly, votes, [], {"laya-served": swept}))
+    live = next(line for line in text if "(live)" in line)
+    assert "inside so far at its live cut, 1 miss ungraded" in live and "proven" not in live
+    assert any("live cut was chosen on these rows" in line for line in text)
+    assert report.change_text({"delta": None, "lo": None, "hi": None}) == "-"
+
+
+def test_a_voter_never_asked_the_served_question_joins_no_group():
+    systems = de.systems_for({"a": ["q"], "b": ["read"]}, [("a", "b")])
+    assert [system.name for system in systems] == ["a:q", "b:read"]
+    with pytest.raises(ValueError, match="open turn"):
+        de.fit_agreement([[0.1, 0.2]], [F, F])
