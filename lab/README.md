@@ -178,12 +178,15 @@ so the operator's own grades are what decide (§ The prompt's intent). Its cases
 (`golden.TURN_SUITES`).
 `agent-open-work-matched`: 200 invented closings, half of them open, as long as real ones (median near 1,050
 characters, where `agent-open-work` runs near 200). 60 pairs tell the same facts at two lengths, and 40 scenarios are
-two turns of one session. Only `golden` and `settle` take it (`Suite.golden_only`). The deck's golden stratum deals its
-batches too, under keys that name the suite, so its sign-offs and `agent-open-work`'s never mix, and nothing but the
-sign-off reads them (`lab_files.SIGNOFF_SUITES`).
+two turns of one session.
+`agent-open-work-long`: 24 invented closings past the tail, the verdict in each opening (§ Question v5 and v6, below).
+Only `golden` and `settle` take these two (`Suite.golden_only`); the bench also prints a line on the long one. The
+deck's golden stratum deals their batches too, under keys that name the suite, so no suite's sign-offs mix with
+another's, and nothing but the sign-off reads them (`lab_files.SIGNOFF_SUITES`). `batch-3`, the long one, has fewer
+cases than a sample, so all 24 are dealt.
 `agent-turn-signals`: 237 invented turns, each labelled yes or no for all 13 signals of
 `plugins/laya/laya_bridge/signals.py` (`golden.load_signal_cases`). `golden` counts it and asks no model.
-The writer and a second model family labelled both suites, the second without ids, tags or labels. Every case they
+The writer and a second model family labelled `agent-open-work-matched` and `agent-turn-signals`, the second without ids, tags or labels. Every case they
 disagreed on was rewritten and asked again. The rules both used are in each file's header. Until the operator signs the
 batches off, every number on these two suites is provisional.
 

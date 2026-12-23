@@ -99,7 +99,7 @@ REVIEW_SURFACES: dict[str, ReviewSurface] = {
         ),
         needs=("you", "running", "read"),
         signs_signals=True,
-        signoff_suites=("agent-open-work-matched",),
+        signoff_suites=("agent-open-work-matched", "agent-open-work-long"),
         rejects=CUT_OFF_NOTICES,
     ),
 }

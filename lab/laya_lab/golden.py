@@ -122,6 +122,9 @@ SUITES: dict[str, Suite] = {
 
 # The open-work question on closings as long as real ones (its file's header owns the pairs and the scenarios).
 SUITES["agent-open-work-matched"] = replace(SUITES["agent-open-work"], name="agent-open-work-matched", golden_only=True)
+# The same question on closings past the tail, the verdict in each opening (its file's header owns why). Here so that
+# `settle` can read its sign-off; the bench's terminal line (`bench.long_lines`) reads the file by itself.
+SUITES["agent-open-work-long"] = replace(SUITES["agent-open-work"], name="agent-open-work-long", golden_only=True)
 
 
 def stored_states(base: Path, suite: Suite, keyed: Iterable[tuple[str | None, str]]) -> list[Any]:

@@ -391,7 +391,7 @@ def test_a_provisional_public_case_is_dealt_for_sign_off_until_the_operator_answ
     view = snap(tree)
     assert view.remaining["golden"] == []
     cases, _code = lab_files.read_golden_suite(path)
-    counted, held = lab_files.counted_cases(cases, lab_files.agreed_case_ids(view.fold.labels))
+    counted, held = lab_files.counted_cases(cases, lab_files.signed_off_ids(cases, view.fold.labels))
     assert [c["id"] for c in counted] == ["case-open", "case-done", "case-new"] and held == []
     assert lab_files.counted_cases(cases, frozenset())[1] == ["case-new"]
 
@@ -524,6 +524,20 @@ def test_a_sign_off_suites_answer_is_no_label(tree, public_golden, monkeypatch):
         review_log.undo_row(answer_id=row["answer_id"], at="2026-10-27T01:03:00Z", surface=SURFACE),
     )
     assert key in snap(tree).remaining["golden"]
+
+
+def test_an_id_with_capitals_is_dealt_and_counts(tree, public_golden, monkeypatch):
+    """An answer key holds none, so the key drops them; the case keeps its id."""
+    [case] = batch_cases(1)
+    two_suites(monkeypatch, [], [{**case, "id": "done-CLI-installer"}])
+    key = f"golden:{MATCHED}--done-cli-installer"
+    assert snap(tree).remaining["golden"] == [key]
+    assert review_data.card(snap(tree), key)["golden"]["case_id"] == "done-CLI-installer"
+    sign(tree, MATCHED, "done-CLI-installer")
+    view = snap(tree)
+    said = view.fold.of_suite(MATCHED)
+    cases, _code = lab_files.read_golden_suite(paths.PUBLIC_GOLDEN_DIR / f"{MATCHED}.jsonl")
+    assert view.remaining["golden"] == [] and lab_files.signed_off_ids(cases, said.labels) == {"done-CLI-installer"}
 
 
 def test_a_case_whose_id_reads_as_another_suites_is_never_dealt(tree, public_golden, monkeypatch):

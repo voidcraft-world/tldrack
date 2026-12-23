@@ -113,12 +113,16 @@ def matched_sample() -> list[str]:
     return list(lab_files.batch_sample("batch-4", public_cases(MATCHED)))
 
 
+def matched_dealt(lab) -> list[str]:
+    dealt = review_data.snapshot(lab.base, SURFACE).remaining["golden"]
+    return [key for key in dealt if lab_files.split_golden_key(key)[0] == MATCHED]
+
+
 def test_the_deck_deals_batch_4_once_and_by_the_rule(lab):
     """The real suite: 40 of its 200, each under a key the log takes."""
     keys = [lab_files.golden_key(MATCHED, case_id) for case_id in matched_sample()]
     assert len(set(keys)) == 40
-    dealt = review_data.snapshot(lab.base, SURFACE).remaining["golden"]
-    assert sorted(dealt) == sorted(keys)
+    assert sorted(matched_dealt(lab)) == sorted(keys)
     assert all(review_log.REVIEW_KEY.fullmatch(lab_files.golden_key(MATCHED, case["id"])) for case in public_cases(MATCHED))
 
 
@@ -154,21 +158,22 @@ def test_one_flip_on_the_matched_suite_rejects_it_and_disputes_no_other(lab):
     assert len(counted) == 39 and len(held) == 161
     assert golden.operator_disputes(lab.base, SUITES[MATCHED]) == [first]
     assert golden.operator_disputes(lab.base, SUITES["agent-open-work"]) == []
-    assert len(review_data.snapshot(lab.base, SURFACE).remaining["golden"]) == 160, "the whole batch is dealt"
+    assert len(matched_dealt(lab)) == 160, "the whole batch is dealt"
 
 
 def test_study_status_counts_the_signed_off_batches_of_every_suite(lab, monkeypatch, capsys):
     monkeypatch.setenv(paths.DATA_ENV, str(lab.base.parent))
     assert cli.main(["study", "status"]) == 0
     out = capsys.readouterr().out
-    assert "blind study: none drawn" in out and "sign-offs: 1 accepted, 0 rejected, of 3 batches" in out
+    assert "blind study: none drawn" in out and "sign-offs: 1 accepted, 0 rejected, of 4 batches" in out
     assert "batch-4: 200 cases · sample 0/40 agreed · pending" in out
+    assert "batch-3: 24 cases · sample 0/24 agreed · pending" in out
     for case_id in matched_sample():
         lab.operator(lab_files.golden_key(MATCHED, case_id), "agree", True, by="golden", stratum="golden")
     assert cli.main(["study", "status"]) == 0
     out = capsys.readouterr().out
     assert (
-        "sign-offs: 2 accepted, 0 rejected, of 3 batches" in out and "batch-4: 200 cases · sample 40/40 agreed · ACCEPTED" in out
+        "sign-offs: 2 accepted, 0 rejected, of 4 batches" in out and "batch-4: 200 cases · sample 40/40 agreed · ACCEPTED" in out
     )
 
 
