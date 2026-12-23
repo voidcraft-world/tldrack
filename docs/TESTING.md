@@ -240,6 +240,9 @@ in order: `select`, `draft`, `check`, `page`, `score`. Each takes `--help`. What
 docstring. See the note there. `draft` and `check` send nothing without `--send`, and what they write is the text of real
 runs: it stays under `<state>/lesson-backtest/` and never enters a tree, a commit or a pull request.
 
+**Do not update the checkout between `select` and the last `check`.** After any change to `bridge/tldrack/lessons/` or to what
+the check asks, `draft` and `check` refuse to send under that `--name`. What was drafted stays, and `page` and `score` still run.
+
 `bridge/tests/test_lesson_backtest.py` runs all of it on an invented store with a scripted client. It is in the bridge's
 project because it needs the package and its test bench. The page's own script runs there under node, against
 `bridge/tests/fixtures/lesson_page_harness.cjs`.
