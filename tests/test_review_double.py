@@ -3,6 +3,7 @@ routes is `bridge/tests/test_review_routes.py`'s."""
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -65,6 +66,24 @@ def test_a_port_on_the_command_line_is_the_seals_too(seal):
     for argv in (["--port", "7681"], ["--status-port=7682"], ["up", "--port", "7781", "--port", "9000"], ["--port"]):
         with pytest.raises(dev_rack.RackError):
             review_double.refuse_other_ports(argv, env)
+
+
+@pytest.mark.parametrize(
+    ("packet", "outcome"),
+    [({"tasks": [{"id": "t1"}]}, {"coverage", "concerns"}), ({"run": "R0412-0a1b", "steps": []}, {"tried", "none"})],
+    ids=["a review", "a finished run"],
+)
+def test_with_no_answer_of_a_tests_own_it_answers_the_packet_it_got(tmp_path, packet, outcome):
+    (tmp_path / "packets").mkdir()
+    client = tmp_path / "claude"
+    client.write_text(review_double.CLIENT.format(python=sys.executable, version="1", here=str(tmp_path)), encoding="utf-8")
+    sent = {**packet, "evidence": [{"id": "e7"}]}
+    argv = [sys.executable, str(client), "--session-id", "one"]
+    ran = subprocess.run(argv, input=json.dumps(sent), capture_output=True, text=True, timeout=30)
+    answer = json.loads(ran.stdout.splitlines()[-1])["structured_output"]
+    assert set(answer) == outcome
+    assert [row["evidence"] for row in answer.get("coverage") or answer["tried"]] == [["e7"]]
+    assert json.loads((tmp_path / "packets" / "one.json").read_text(encoding="utf-8")) == sent
 
 
 def test_run_as_a_plain_cli_it_starts_nothing():

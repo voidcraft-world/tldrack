@@ -278,6 +278,11 @@ export async function read_reviews<T>(query: Record<string, string> = {}): Promi
     return bridge_json<T>(`/reviews?${new URLSearchParams(query)}`);
 }
 
+/** `GET /lessons`: a page of lessons or of runs, or one lesson with its source and history (`{ id }`), read past the page. */
+export async function read_lessons<T>(query: Record<string, string> = {}): Promise<T> {
+    return bridge_json<T>(`/lessons?${new URLSearchParams(query)}`);
+}
+
 /** A coordinator or its worker, on a shell: what it says to the bridge, from its own pane and with its own key. */
 export interface RunSession {
     session: string;
@@ -295,7 +300,7 @@ function run_session(session: string, key = ''): RunSession {
     const asked = ['list-panes', '-t', `=${session}:`, '-F', '#{pane_id}'];
     const pane = ran_ok(`the pane of ${session}`, spawnSync('tmux', asked, { encoding: 'utf8', timeout: 10_000, env: { ...env, TMUX_TMPDIR: join(current_rack().root, 'tmux') } })).trim();
     const headers = { 'Content-Type': 'application/json', 'X-VC-Pane': pane, ...(key ? { 'X-VC-Lead-Key': key } : {}) };
-    return { session, lead: (verb, body = {}) => bridge_json(`/lead/${verb}`, { method: 'POST', headers, body: JSON.stringify(body) }, [200, 201]) };
+    return { session, lead: (verb, body = {}) => bridge_json(`/lead/${verb}`, { method: 'POST', headers, body: JSON.stringify(body) }, [200, 201, 202]) };
 }
 
 /** A shell as a coordinator just launched, with the reviews its launch chose (`lead/review_choice.py`), if any. What is not
@@ -325,6 +330,16 @@ export async function spawned_worker(session: string, lead: RunSession, run_id: 
     // takes longer than that to say its first word.
     await new Promise((later) => setTimeout(later, 600));
     return { ...run_session(session), agent };
+}
+
+/** `worker`'s turn is over, and `lead` closes its step. */
+export async function close_step(lead: RunSession, worker: { agent: AgentSession }, step: string): Promise<void> {
+    await worker.agent.say('The report is saved.');
+    // The worktree plugin lists its trees again on its own time: a close cannot read one it does not list yet.
+    const close = (): Promise<unknown> => lead.lead('close', { step });
+    await eventually(`${lead.session}'s step is closed`, () => close().catch((error: Error) => {
+        if (!error.message.includes('git_error')) throw error;
+    }));
 }
 
 /** What one `tldrack` command in a pane did. */
@@ -478,13 +493,13 @@ export function agent_session(session: string, cwd: string): AgentSession {
     };
 }
 
-/** The reviewer of a rack started with one. What each file does: owned by `scripts/review_double.py`. */
+/** The reviewer of a rack started with one, which also reads finished runs for their lessons. What each file does: owned by `scripts/review_double.py`. */
 export const review_double = {
     /** Keep the next client waiting once it has its packet, or let it and the ones after it answer. */
     hold: (on: boolean): void => double_flag('hold', on),
     /** Take the login away, or give it back. The bridge shows a reading of it for a minute. */
     unavailable: (on: boolean): void => double_flag('unavailable', on),
-    /** What it answers from now on; null: that every claim holds. */
+    /** What it answers from now on; null: that every claim holds, or that a run teaches nothing. */
     answers(answer: object | null): void {
         const path = double_file('answer.json');
         rmSync(path, { force: true });

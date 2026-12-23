@@ -18,7 +18,7 @@ import { after, before, describe, test } from 'node:test';
 import type { Locator, Page } from 'playwright';
 import { PLANS_PAGE } from '../../src/config/pages.ts';
 import {
-    UI_TIMEOUT_MS, eventually, launched_lead, open_page, push_plan, restart_bridge, review_double, set_feature, spawned_worker, start_rack,
+    UI_TIMEOUT_MS, close_step, eventually, launched_lead, open_page, push_plan, restart_bridge, review_double, set_feature, spawned_worker, start_rack,
     stop_rack, watch, type RunSession,
 } from './harness.ts';
 
@@ -43,16 +43,6 @@ const report = (worker: RunSession): Promise<unknown> => worker.lead('report', {
 
 type Worker = Awaited<ReturnType<typeof spawned_worker>>;
 
-/** The worker's turn is over, and its step is closed. */
-async function closes(lead: RunSession, worker: Worker): Promise<void> {
-    await worker.agent.say('The report is saved.');
-    // The worktree plugin lists its trees again on its own time: a close cannot read one it does not list yet.
-    const close = (): Promise<unknown> => lead.lead('close', { step: 'S1' });
-    await eventually(`${lead.session}'s step is closed`, () => close().catch((error: Error) => {
-        if (!error.message.includes('git_error')) throw error;
-    }));
-}
-
 describe('a coordinator’s reviews', () => {
     let page: Page;
     let chosen: RunSession;
@@ -76,7 +66,7 @@ describe('a coordinator’s reviews', () => {
         const key = await push_plan('/work/app/plans/plain.html', PLAN);
         const { worker } = await run_on(plain, '/work/app/plans/plain.html');
         await report(worker);
-        await closes(plain, worker);
+        await close_step(plain, worker, 'S1');
         await shows(await reviews_on('plain.html'), /Manual only/);
         await plain.lead('end');
 
@@ -103,7 +93,7 @@ describe('a coordinator’s reviews', () => {
         const reviews = await reviews_on('chosen.html');
         await shows(reviews.locator(`[data-target="${STEP}"]`), 'Incomplete: the bridge stopped while it ran · cost not known');
         await shows(reviews, /1 of 2 used/);
-        await closes(chosen, worker);
+        await close_step(chosen, worker, 'S1');
         assert.equal(review_double.packets().length, 1, 'not asked for again');
     });
 
