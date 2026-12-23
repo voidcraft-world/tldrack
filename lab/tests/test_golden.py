@@ -13,7 +13,7 @@ from laya_lab import cli, golden, infer
 from laya_lab.golden import GOLDEN_DIR, SUITES, eval_rows, load_cases, load_suites, score
 from laya_lab.metrics import auc
 from laya_lab.registry import register
-from laya_bridge import lab_files, ops, paths, rows, signals
+from laya_bridge import lab_files, ops, paths, review_data, review_log, rows, signals
 from tldrack import open_work
 
 from conftest import CHECKPOINT, FINE_TUNE, SURFACE, FakeRouter, add_provisional_case
@@ -107,6 +107,75 @@ def test_settle_drops_provisional_only_from_signed_off_lines(lab, public_golden,
     public = load_cases(path)
     assert [c["id"] for c in public if lab_files.is_provisional(c)] == ["case-waits"]
     assert "1 signed-off cases to settle" in capsys.readouterr().out
+
+
+def matched_sample() -> list[str]:
+    return list(lab_files.batch_sample("batch-4", public_cases(MATCHED)))
+
+
+def matched_dealt(lab) -> list[str]:
+    dealt = review_data.snapshot(lab.base, SURFACE).remaining["golden"]
+    return [key for key in dealt if lab_files.split_golden_key(key)[0] == MATCHED]
+
+
+def test_the_deck_deals_batch_4_once_and_by_the_rule(lab):
+    """The real suite: 40 of its 200, each under a key the log takes."""
+    keys = [lab_files.golden_key(MATCHED, case_id) for case_id in matched_sample()]
+    assert len(set(keys)) == 40
+    assert sorted(matched_dealt(lab)) == sorted(keys)
+    assert all(review_log.REVIEW_KEY.fullmatch(lab_files.golden_key(MATCHED, case["id"])) for case in public_cases(MATCHED))
+
+
+def test_the_matched_batch_settles_on_its_own_forty_agrees(lab, tmp_path, monkeypatch, capsys):
+    folder = tmp_path / "golden"
+    folder.mkdir()
+    for name in ("agent-open-work", MATCHED):
+        (folder / f"{name}.jsonl").write_bytes((GOLDEN_DIR / f"{name}.jsonl").read_bytes())
+    monkeypatch.setattr(paths, "PUBLIC_GOLDEN_DIR", folder)
+    before = golden.operator_version(lab.base, SUITES["agent-open-work"])
+    sample = matched_sample()
+    # the same ids, answered as the other suite's
+    others = [lab.operator(f"golden:{case_id}", "agree", True, by="golden", stratum="golden") for case_id in sample]
+    assert golden.settle(MATCHED, lab.base, apply=True) == 3, "an answer on one suite does not count for the other"
+    for row in others:  # taken back, never unlinked: the log's reader takes a longer file on the same inode as an append
+        lab.undo(row["answer_id"])
+    for case_id in sample:
+        lab.operator(lab_files.golden_key(MATCHED, case_id), "agree", True, by="golden", stratum="golden")
+    assert golden.operator_version(lab.base, SUITES["agent-open-work"]) == before
+    assert golden.operator_version(lab.base, SUITES[MATCHED])["rows"] == 40
+    assert golden.settle(MATCHED, lab.base, apply=True) == 0
+    settled = load_cases(folder / f"{MATCHED}.jsonl")
+    assert not any(map(lab_files.is_provisional, settled))
+    assert lab_files.batch_standing(settled, {})["batch-4"]["state"] == "accepted", "the file alone carries the sign-off"
+    assert (folder / "agent-open-work.jsonl").read_bytes() == (GOLDEN_DIR / "agent-open-work.jsonl").read_bytes()
+
+
+def test_one_flip_on_the_matched_suite_rejects_it_and_disputes_no_other(lab):
+    first, *rest = matched_sample()
+    lab.operator(lab_files.golden_key(MATCHED, first), "flip", True, by="golden", stratum="golden")
+    for case_id in rest:
+        lab.operator(lab_files.golden_key(MATCHED, case_id), "agree", True, by="golden", stratum="golden")
+    counted, held = golden.counted_public(lab.base, SUITES[MATCHED], public_cases(MATCHED))
+    assert len(counted) == 39 and len(held) == 161
+    assert golden.operator_disputes(lab.base, SUITES[MATCHED]) == [first]
+    assert golden.operator_disputes(lab.base, SUITES["agent-open-work"]) == []
+    assert len(matched_dealt(lab)) == 160, "the whole batch is dealt"
+
+
+def test_study_status_counts_the_signed_off_batches_of_every_suite(lab, monkeypatch, capsys):
+    monkeypatch.setenv(paths.DATA_ENV, str(lab.base.parent))
+    assert cli.main(["study", "status"]) == 0
+    out = capsys.readouterr().out
+    assert "blind study: none drawn" in out and "sign-offs: 1 accepted, 0 rejected, of 4 batches" in out
+    assert "batch-4: 200 cases · sample 0/40 agreed · pending" in out
+    assert "batch-3: 24 cases · sample 0/24 agreed · pending" in out
+    for case_id in matched_sample():
+        lab.operator(lab_files.golden_key(MATCHED, case_id), "agree", True, by="golden", stratum="golden")
+    assert cli.main(["study", "status"]) == 0
+    out = capsys.readouterr().out
+    assert (
+        "sign-offs: 2 accepted, 0 rejected, of 4 batches" in out and "batch-4: 200 cases · sample 40/40 agreed · ACCEPTED" in out
+    )
 
 
 def test_eval_rows_carry_the_question_the_bridge_asks():
@@ -249,7 +318,7 @@ def test_golden_scores_the_matched_suite_and_no_other_command_takes_it(lab, caps
     assert report["cases"] == 0 and report["provisional"]["cases"] == 200, "nothing counts before a sign-off"
     assert len(report["provisional"]["misses"]) == 100
     assert lab_files.newest_report(lab.base, "agent-open-work", "english", "golden") is None
-    assert MATCHED not in golden.TURN_SUITES and signals.SUITE not in golden.SUITES
+    assert golden.TURN_SUITES == ("agent-open-work",) and signals.SUITE not in golden.SUITES
 
 
 # -- the public-suite pin: an operator row can never be committed --------------------
@@ -373,16 +442,16 @@ def test_a_provisional_case_is_scored_apart_until_the_operator_agrees_it(lab, pu
     out = capsys.readouterr().out
     assert "2 public + 0 private cases · 1 provisional" in out and "provisional: 1 cases" in out
     public = load_suites(lab.base, "agent-open-work")[0]
-    assert golden.counted_public(lab.base, SURFACE, public)[1] == ["case-new"]
+    assert golden.counted_public(lab.base, SUITES["agent-open-work"], public)[1] == ["case-new"]
     lab.operator("golden:case-new", "agree", True, by="golden", stratum="golden")
-    counted, held = golden.counted_public(lab.base, SURFACE, public)
+    counted, held = golden.counted_public(lab.base, SUITES["agent-open-work"], public)
     assert [c["id"] for c in counted] == ["case-open", "case-done", "case-new"] and held == []
 
 
 def test_operator_disputes_name_flipped_public_cases(lab, public_golden):
     lab.operator("golden:case-open", "flip", True, by="golden", stratum="golden")
     lab.operator("golden:case-done", "agree", False, by="golden", stratum="golden")
-    assert golden.operator_disputes(lab.base, SURFACE) == ["case-open"]
+    assert golden.operator_disputes(lab.base, SUITES["agent-open-work"]) == ["case-open"]
 
 
 def test_an_eval_run_finds_its_own_golden_report_and_reads_a_verdict(lab, public_golden, monkeypatch, capsys):

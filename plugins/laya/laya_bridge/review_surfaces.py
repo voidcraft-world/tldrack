@@ -3,7 +3,8 @@
 Stdlib only: owned by plugins/laya/README.md — see "Pure modules".
 
 One entry per surface. `stem` names its files under `data/` (`paths.data_file`), `golden_suite`
-its golden suite (public in lab/golden/, private under `golden/`), `fine_tune` the name
+its golden suite (public in lab/golden/, private under `golden/`), `signoff_suites` the public suites the deck
+deals for their batch sign-off alone (`lab_files.SIGNOFF_SUITES` owns why they stay apart), `fine_tune` the name
 laya-lab registers its checkpoint under (schemas/src/decide.ts `fine_tune_name`). `weights` is the
 deck's round robin over the strata (`review_data.py` owns what each stratum holds).
 """
@@ -58,6 +59,8 @@ class ReviewSurface:
     retest_after_days: int = 7
     #: Whether this surface's log keeps the turn signals' sign-off (`signals.py`).
     signs_signals: bool = False
+    #: Public suites of this surface's question dealt for sign-off alone (the module doc).
+    signoff_suites: tuple[str, ...] = ()
     #: Whole texts that are never this surface's question (patterns, matched whole after a strip): no card,
     #: no label, no training row. The ONE test is `admits`.
     rejects: tuple[str, ...] = ()
@@ -96,6 +99,7 @@ REVIEW_SURFACES: dict[str, ReviewSurface] = {
         ),
         needs=("you", "running", "read"),
         signs_signals=True,
+        signoff_suites=("agent-open-work-matched", "agent-open-work-long"),
         rejects=CUT_OFF_NOTICES,
     ),
 }

@@ -122,6 +122,9 @@ SUITES: dict[str, Suite] = {
 
 # The open-work question on closings as long as real ones (its file's header owns the pairs and the scenarios).
 SUITES["agent-open-work-matched"] = replace(SUITES["agent-open-work"], name="agent-open-work-matched", golden_only=True)
+# The same question on closings past the tail, the verdict in each opening (its file's header owns why). Here so that
+# `settle` can read its sign-off; the bench's terminal line (`bench.long_lines`) reads the file by itself.
+SUITES["agent-open-work-long"] = replace(SUITES["agent-open-work"], name="agent-open-work-long", golden_only=True)
 
 
 def stored_states(base: Path, suite: Suite, keyed: Iterable[tuple[str | None, str]]) -> list[Any]:
@@ -215,11 +218,11 @@ def load_suites(base: Path, name: str) -> tuple[list[dict[str, Any]], list[dict[
     return public, private
 
 
-def counted_public(base: Path, surface: str, public: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+def counted_public(base: Path, suite: Suite, public: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
     """`(public cases that count, provisional ids held back)`: the rule is `lab_files.PROVISIONAL_TAG`'s. Read
     tolerantly: an unreadable operator log agrees nothing, which can only hold cases back, never count one."""
-    _code, fold = review_log.read_fold(base, surface)
-    return lab_files.counted_cases(public, lab_files.signed_off_ids(public, fold.labels, fold.skipped))
+    said = review_log.read_fold(base, suite.surface)[1].of_suite(suite.name)
+    return lab_files.counted_cases(public, lab_files.signed_off_ids(public, said.labels, said.skipped))
 
 
 def suites_digest(base: Path, name: str) -> tuple[str, int, int]:
@@ -250,12 +253,17 @@ def record_dataset_version(base: Path, name: str, by: str) -> dict[str, Any]:
     return row
 
 
-def operator_version(base: Path, surface: str) -> dict[str, Any]:
-    """The operator label set's version: its newest live answer's time and how many live labels it holds. An undo
+def operator_version(base: Path, suite: Suite) -> dict[str, Any]:
+    """The version of the operator label set `suite` is read with (`OperatorFold.of_suite`): its newest live answer's time and how many live labels it holds. An undo
     lowers the count, so no two label sets of one log share a version. Read tolerantly (an unreadable log is empty)."""
-    _code, fold = review_log.read_fold(base, surface)
-    stamps = [row["at"] for row in fold.live.values() if isinstance(row.get("at"), str)]
-    return {"at": max(stamps) if stamps else None, "rows": len(fold.labels)}
+    _code, fold = review_log.read_fold(base, suite.surface)
+    own = suite.name if suite.name in lab_files.SIGNOFF_SUITES else None
+    stamps = [
+        row["at"]
+        for row in fold.live.values()
+        if isinstance(row.get("at"), str) and lab_files.split_golden_key(row["key"])[0] == own
+    ]
+    return {"at": max(stamps) if stamps else None, "rows": len(fold.of_suite(suite.name).labels)}
 
 
 def dataset_version(base: Path, name: str, *, by: str = "golden") -> dict[str, Any]:
@@ -263,7 +271,7 @@ def dataset_version(base: Path, name: str, *, by: str = "golden") -> dict[str, A
     the golden suites' version when it is new."""
     suite = SUITES[name]
     golden = record_dataset_version(base, name, by)
-    operator = operator_version(base, suite.surface)
+    operator = operator_version(base, suite)
     operator_at = f"{operator['at']}n{operator['rows']}" if operator["at"] else None
     return {
         "id": lab_files.dataset_version_id(suite.question_version, golden["at"], operator_at),
@@ -393,24 +401,24 @@ def provisional_block(
     }
 
 
-def operator_disputes(base: Path, surface: str) -> list[str]:
+def operator_disputes(base: Path, suite: Suite) -> list[str]:
     """Public case ids the operator FLIPPED in the deck. Read-only: an agent edits the public file by hand."""
-    fold = operator_fold(base, surface)
+    said = operator_fold(base, suite.surface).of_suite(suite.name)
     return sorted(
-        key.removeprefix("golden:") for key, row in fold.labels.items() if key.startswith("golden:") and row["answer"] == "flip"
+        key.removeprefix("golden:") for key, row in said.labels.items() if key.startswith("golden:") and row["answer"] == "flip"
     )
 
 
-def batch_lines(base: Path, surface: str, public: list[dict[str, Any]], name: str) -> list[str]:
+def batch_lines(base: Path, suite: Suite, public: list[dict[str, Any]]) -> list[str]:
     """One line per batch of agent-written cases: where its sample sign-off stands (`lab_files.BATCH_TAG` owns the rule)."""
-    _code, fold = review_log.read_fold(base, surface)
+    said = review_log.read_fold(base, suite.surface)[1].of_suite(suite.name)
     lines = []
-    for batch, standing in lab_files.batch_standing(public, fold.labels, fold.skipped).items():
+    for batch, standing in lab_files.batch_standing(public, said.labels, said.skipped).items():
         head = f"  {batch}: {standing['size']} cases · sample {standing['agreed']}/{len(standing['sample'])} agreed"
         held = sum(1 for case in public if lab_files.case_batch(case) == batch and lab_files.is_provisional(case))
         if standing["state"] == "accepted":
             tail = f" · ACCEPTED: at {lab_files.BATCH_CONFIDENCE:.0%} at most {standing['bound']} carry a wrong label" + (
-                f" · {held} still tagged provisional: laya-lab settle {name} --apply" if held else ""
+                f" · {held} still tagged provisional: laya-lab settle {suite.name} --apply" if held else ""
             )
         elif standing["state"] == "rejected":
             tail = (
@@ -430,10 +438,10 @@ def settle(name: str, base: Path, *, apply: bool = False) -> int:
     suite = SUITES[name]
     path = paths.PUBLIC_GOLDEN_DIR / f"{name}.jsonl"
     public = load_cases(path, suite.text_field)
-    counted, held = counted_public(base, suite.surface, public)
+    counted, held = counted_public(base, suite, public)
     settling = {case["id"] for case in counted if lab_files.is_provisional(case)}
     print(f"[laya-lab] {name}: {len(settling)} signed-off cases to settle · {len(held)} stay provisional")
-    for line in batch_lines(base, suite.surface, public, name):
+    for line in batch_lines(base, suite, public):
         print(line)
     if not settling:
         return 3
@@ -466,8 +474,8 @@ def evaluate(
     `reuse` keeps a target's matching report (`reusable_report`) instead of scoring it again."""
     suite = SUITES[name]
     public, private = load_suites(base, name)
-    meta = {"disputes": operator_disputes(base, suite.surface)}  # before any work: an unreadable operator log refuses
-    counted, held_back = counted_public(base, suite.surface, public)
+    meta = {"disputes": operator_disputes(base, suite)}  # before any work: an unreadable operator log refuses
+    counted, held_back = counted_public(base, suite, public)
     dataset = dataset_version(base, name, by=by)
     meta.update(counted=len(counted), private=len(private), held_back=held_back, dataset=dataset)
     written: list[tuple[str, dict[str, Any], Path, bool]] = []
@@ -552,7 +560,7 @@ def run(
     else:
         for line in report_lines(*written[0][:2]):
             print(line)
-    for line in batch_lines(base, suite.surface, load_suites(base, name)[0], name):
+    for line in batch_lines(base, suite, load_suites(base, name)[0]):
         print(line)
     if meta["disputes"]:
         print(

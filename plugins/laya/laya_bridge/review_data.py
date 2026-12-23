@@ -39,7 +39,9 @@ The deck: every reviewable key sits in exactly one stratum, taken in this order.
 - `golden`: misses in the newest golden report of the served model, then every public case still
   provisional (`lab_files.PROVISIONAL_TAG`: AGREE is its sign-off); a case whose text the operator
   already answered is left out. A case in a batch is dealt only while its batch sign-off asks for it, missed
-  or not: the sample, or the whole batch once rejected (`lab_files.BATCH_TAG`).
+  or not: the sample, or the whole batch once rejected (`lab_files.BATCH_TAG`). After them, the same sign-off of
+  each `lab_files.SIGNOFF_SUITES` suite: its provisional cases alone, with no score, and only an answer to the case
+  itself retires one, since its label is judged from the request and the closing together.
 - `flagged` / `unflagged`: Laya's own ledger verdicts on texts Sonnet never labelled, split on p ≥ the
   row's threshold; `unflagged` keeps `bucket(state_key, 'review-unflagged') < unflagged_percent`,
   per text, so membership never moves when a text is judged again.
@@ -653,9 +655,9 @@ class Items:
     decision_laya: dict[str, dict] = field(default_factory=dict)
     #: The surface's @challenger (its version name), or None: whose disagreements fill `challenger`.
     challenger: str | None = None
-    #: The public golden cases, and the provisional ones in a batch: which of those `snapshot` deals turns on the
-    #: operator's answers (`lab_files.dealt_golden_ids`), so the filter runs there, not here.
-    golden_public: tuple[dict, ...] = ()
+    #: Each suite's public golden cases, and the keys of the provisional ones in a batch: which of those `snapshot`
+    #: deals turns on the operator's answers (`lab_files.dealt_golden_ids`), so the filter runs there, not here.
+    golden_public: dict[str, list[dict]] = field(default_factory=dict)
     golden_batched: frozenset[str] = frozenset()
     #: Texts left out because their newest verdict judged a turn written for another agent (module docstring).
     agent_turns: int = 0
@@ -753,6 +755,9 @@ def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | No
     public, sources["golden"], private, sources["golden_private"] = golden_suites(base, spec.golden_suite)
     report = lab_files.newest_report(base, spec.golden_suite, served.name, "golden")
     sources["eval"] = files.OK if report else files.MISSING
+    signoff_cases: dict[str, list[dict]] = {}
+    for suite in spec.signoff_suites:
+        signoff_cases[suite], sources[suite] = lab_files.read_golden_suite(paths.PUBLIC_GOLDEN_DIR / f"{suite}.jsonl")
     landed: dict[str, dict] = {}
     if spec.name in landing.SURFACES:  # only the rack lands a verdict on a row
         landed = landing.landings_by_decision(base, spec.name)
@@ -867,15 +872,18 @@ def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | No
 
     facts = lab_files.golden_facts(report[1]) if report is not None else None
 
-    def add_golden(case: Mapping[str, Any], rank: int) -> None:
+    def add_golden(case: Mapping[str, Any], rank: int, suite: str = spec.golden_suite) -> None:
         case_id = case["id"]
-        key = f"golden:{case_id}"
-        if key in items or not lab_files.CASE_ID.fullmatch(case_id):
+        key = lab_files.golden_key(suite, case_id)
+        signs_off = suite in lab_files.SIGNOFF_SUITES
+        if key in items or not review_log.REVIEW_KEY.fullmatch(key):
+            return
+        if lab_files.split_golden_key(key)[0] != (suite if signs_off else None):  # an id that reads as another suite's
             return
         text = case["state"]["hand_off"]
         text_key = rows.state_key(text)
-        found = laya_for(text_key)
-        if found is None and facts is not None and case_id in facts["probabilities"]:
+        found = None if signs_off else laya_for(text_key)
+        if not signs_off and found is None and facts is not None and case_id in facts["probabilities"]:
             checkpoint = facts["checkpoint"]
             found = {
                 "p": facts["probabilities"][case_id],
@@ -888,6 +896,8 @@ def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | No
             }
         why = case.get("why") if isinstance(case.get("why"), str) else ""
         golden = {"case_id": case_id, "expected": case["expected"], "why": clip(why, WHY_MAX)}
+        if signs_off:
+            golden["suite"] = suite
         # a written case has no session: the request it was written with is all the context its card can show
         request = case["state"].get("request")
         if isinstance(request, str) and request.strip():
@@ -900,7 +910,7 @@ def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | No
             laya=found,
             held_out=held_out(text_key),
             golden=golden,
-            underlying=frozenset(_case_keys(case)),
+            underlying=frozenset() if signs_off else frozenset(_case_keys(case)),
             edge=edge_for(text_key, found),
             band=band_for(text_key, found),
         )
@@ -912,9 +922,13 @@ def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | No
             add_golden(cases[case_id], rank)
     # the operator's sign-off on an agent-written public case (`lab_files.PROVISIONAL_TAG`), missed or not; a batch
     # case is dealt only while the batch sign-off asks for it (`lab_files.BATCH_TAG`), so `snapshot` filters on the fold
-    for rank, case in enumerate((case for case in public if lab_files.is_provisional(case)), len(misses)):
-        add_golden(case, rank)
-    batched = frozenset(case["id"] for case in public if lab_files.is_provisional(case) and lab_files.case_batch(case))
+    golden_public = {spec.golden_suite: public, **signoff_cases}
+    provisional = [
+        (suite, case) for suite, cases_in in golden_public.items() for case in cases_in if lab_files.is_provisional(case)
+    ]
+    for rank, (suite, case) in enumerate(provisional, len(misses)):
+        add_golden(case, rank, suite)
+    batched = frozenset(lab_files.golden_key(suite, case["id"]) for suite, case in provisional if lab_files.case_batch(case))
 
     flagged_total = unflagged_total = 0
     flagged_near: set[str] = set()
@@ -1008,7 +1022,7 @@ def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | No
         decisions_of=decisions_of,
         decision_laya=decision_laya,
         challenger=challenger,
-        golden_public=tuple(public),
+        golden_public=golden_public,
         golden_batched=batched,
         agent_turns=len(agent_keys & all_texts.keys()),
         study=drawn,
@@ -1209,6 +1223,7 @@ def _source_stamps(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | 
         paths.shadow_path(base, spec.name),
         paths.PUBLIC_GOLDEN_DIR / f"{spec.golden_suite}.jsonl",
         paths.private_golden_path(base, spec.golden_suite),
+        *(paths.PUBLIC_GOLDEN_DIR / f"{suite}.jsonl" for suite in spec.signoff_suites),
     ]
     return (
         tuple(files.stamp_of(path) for path in watched),
@@ -1245,14 +1260,15 @@ def snapshot(base: Path, surface: str, *, loaded: Mapping[str, str] | None = Non
     )
     riders = _deal_waves(snap)
     answered_text = current.labels.keys() | current.skipped
-    dealt = (
-        lab_files.dealt_golden_ids(list(built.golden_public), current.labels, current.skipped)
-        if built.golden_batched
-        else frozenset()
-    )
+    dealt: set[str] = set()
+    for suite, cases in built.golden_public.items() if built.golden_batched else ():
+        said = current.of_suite(suite)
+        dealt.update(
+            lab_files.golden_key(suite, case_id) for case_id in lab_files.dealt_golden_ids(cases, said.labels, said.skipped)
+        )
     lanes: dict[str, list[Item]] = {stratum: [] for stratum in STRATA}
     for item in built.items.values():
-        held = item.golden is not None and item.golden["case_id"] in built.golden_batched and item.golden["case_id"] not in dealt
+        held = item.key in built.golden_batched and item.key not in dealt
         if not (held or current.answered(item.key) or item.underlying & answered_text or item.key in riders):
             lanes[item.stratum].append(item)
     for stratum, lane in lanes.items():  # each stratum orders by its own key shape

@@ -201,7 +201,7 @@ def golden_rows(base: Path, name: str, suite: Suite) -> list[tuple[str, Any, boo
     """`(id, state, expected)`: the public cases that count (`counted_public`), then the private ones the served
     fine-tune never trained on."""
     public, private = load_suites(base, name)
-    public, _provisional = counted_public(base, suite.surface, public)
+    public, _provisional = counted_public(base, suite, public)
     trained, _unrecorded = rows.trained_keys(base, suite.fine_tune)
     clean_private = [
         case for case in private if rows.state_key(case["state"]["hand_off"]) not in trained and case.get("key") not in trained
