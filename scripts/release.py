@@ -309,10 +309,10 @@ def check_cited_commits() -> Check:
             raise  # node is missing or the test broke another way: `safely` reports what it said
         return Check(
             FAIL,
-            f"bench/results/ cites a commit outside `main`'s history ({', '.join(files)}): {RELEASE_WORKFLOW} "
+            f"bench/ cites a commit outside `main`'s history ({', '.join(files)}): {RELEASE_WORKFLOW} "
             f"would refuse this tag after it is public. {CITED_COMMITS_TEST} owns the fix",
         )
-    return Check(OK, "every bench results file cites a commit in `main`'s history")
+    return Check(OK, "every bench results and study file cites a commit in `main`'s history")
 
 
 def preflight(version: str, head: str, released: list[str]) -> list[Check]:

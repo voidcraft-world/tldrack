@@ -8,7 +8,8 @@ import { REPO } from '../../scripts/evals-export-source.mjs';
 
 /**
  * Every results file names the commit it was measured at (`commit`, written by `laya-lab bench`), and
- * the EVALS page publishes it as "reproduce at this commit". A commit outside this repository's history
+ * the EVALS page publishes it as "reproduce at this commit". A study file (`laya-lab study export`) does
+ * the same. A commit outside this repository's history
  * is a reproduce line that leads nowhere.
  *
  * A RELEASE gate, not an edit-time test: the first public push publishes ONE commit built from the
@@ -20,19 +21,19 @@ import { REPO } from '../../scripts/evals-export-source.mjs';
  * needs the operator's own labels, so no test can do it.
  */
 const ROOT = fileURLToPath(REPO);
-const RESULTS = new URL('bench/results/', REPO);
+const FOLDERS = ['bench/results/', 'bench/studies/'].map((folder) => new URL(folder, REPO));
 const required = process.env.TLDRACK_REQUIRE_CITED_COMMITS === '1';
 const has_git = existsSync(new URL('.git', REPO));
 const skip_reason = !required ? 'a release gate: TLDRACK_REQUIRE_CITED_COMMITS=1 runs it'
     : !has_git ? 'no git history here (an installed package)' : false;
 
 function cited_commits(): Array<[string, string]> {
-    return readdirSync(RESULTS)
+    return FOLDERS.flatMap((folder) => readdirSync(folder)
         .filter((name) => name.endsWith('.json'))
         .flatMap((name) => {
-            const commit = JSON.parse(readFileSync(new URL(name, RESULTS), 'utf8')).commit;
+            const commit = JSON.parse(readFileSync(new URL(name, folder), 'utf8')).commit;
             return typeof commit === 'string' ? [[name, commit] as [string, string]] : [];
-        });
+        }));
 }
 
 test('every results file cites a commit in this history', { skip: skip_reason }, () => {
@@ -46,7 +47,7 @@ test('every results file cites a commit in this history', { skip: skip_reason },
             return true;
         }
     });
-    assert.deepEqual(missing, [], 'a results file cites a commit outside this history: re-run the bench at a public commit (`uv run --project lab laya-lab bench`) and re-export the EVALS page');
+    assert.deepEqual(missing, [], 'a results file cites a commit outside this history: re-run the bench (`uv run --project lab laya-lab bench`) or export the study again (`laya-lab study export`) at a public commit and re-export the EVALS page');
 });
 
 test('a cited commit is a full 40-character id', () => {

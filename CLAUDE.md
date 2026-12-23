@@ -19,6 +19,7 @@ before editing. Coordinate overlaps, rebase on `main`, run affected tests and op
 | `schemas/` | The zod contracts the rack reads. npm `@tldrack/schemas` |
 | `lab/` | Laya's training, golden set, gate, bench and verifier card |
 | `bench/results/` | Aggregate eval results (JSON). No row text, no row keys |
+| `bench/studies/` | Aggregate decision-study results, in blocks (`schemas/src/study-results.ts`). The same rule |
 | `android/` | The Laya review app, `world.voidcraft.tldrack` |
 | `.github/workflows/` | The gate `ci.yml`, one reusable file per test kind, and `release.yml`. `docs/TESTING.md` owns the layout |
 | `docs/` | README figures, `VERIFIER.md`, `REPRODUCE.md`, `MODEL_CARD.md`, `INSPIRATIONS.md`, `evals/` |

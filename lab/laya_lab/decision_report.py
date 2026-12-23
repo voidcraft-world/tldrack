@@ -330,6 +330,7 @@ def evaluate(
         at = metrics.at_cut(ps, expected, threshold)
         results[label] = {
             "auc": metrics.auc(ps, expected),
+            "auc_interval": decision_stats.auc_interval([ps], expected, win_rows(part.rows, ps, 0.0).groups),
             "pr_auc": metrics.pr_auc(ps, expected),
             "brier": metrics.brier(ps, expected),
             "ece": metrics.ece(ps, expected),
@@ -481,7 +482,7 @@ def ranking(
     ms: Mapping[str, Sequence[float]] | None = None,
     without_near: bool = False,
 ) -> dict[str, Any]:
-    """THE RANKING of the module note: `{n, positive, left_out, without_near, off, voters, needs_graded,
+    """THE RANKING of the module note: `{n, positive, conversations, left_out, without_near, off, voters, needs_graded,
     live_cut_chosen_here, first, ungraded, winner, adjusted, systems}`, or `{skipped}` with the reason. `off` holds the
     voters left out of it, each with why; `voters` what shaped each of the others."""
     known = seen or {}
@@ -514,6 +515,7 @@ def ranking(
     return {
         "n": len(part.kept),
         "positive": sum(y for _, _, y in part.rows),
+        "conversations": len(set(win_rows(part.rows, [0.0] * len(part.kept), 0.0).groups)),
         "left_out": len(rows) - len(part.kept),
         "without_near": without_near,
         "off": off,
