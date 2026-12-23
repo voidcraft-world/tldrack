@@ -30,11 +30,11 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import Any, NamedTuple, TypedDict
 
-from tldrack.lessons.wire import LESSON_PATH_RE, Scope
+from tldrack.lessons.wire import LESSON_ASSIGNED_MAX, LESSON_PATH_RE, Scope
 from tldrack.plan_doc import NOTES_LEAD
 
 #: How many lessons one step is given.
-PICKED_MAX = 2
+PICKED_MAX = LESSON_ASSIGNED_MAX
 #: Terms that make a match without a path. A lesson with fewer needs all it has.
 TERMS_NEEDED = 2
 #: What the braces of one glob may multiply to. More is a list, not a scope.
