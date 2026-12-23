@@ -286,8 +286,8 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         ADVERSARIAL_REVIEW,
         BRIDGE,
         "Adversarial review",
-        "Experimental. REVIEW on a session has a second model try to prove its finished turn wrong. It returns a report "
-        "and changes nothing.",
+        "Experimental. REVIEW on a session has a second model try to prove its work wrong: its whole branch, or its last "
+        "finished turn. It returns a report and changes nothing.",
         "Each review is one call to Anthropic on your own Claude login: it counts against your plan, at most 2.00 USD at "
         "list price. Nothing is sent until you add a login (`tldrack review login`) and press REVIEW. A review past the "
         "plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near the limit, and "

@@ -227,7 +227,7 @@ const review_note = computed<string>(() => {
     const capability = payload.value?.reviews?.capability;
     return capability?.status === 'ready' && capability.capability.state === 'unavailable'
         ? 'Cannot run here yet: why'
-        : 'Challenge its last turn';
+        : 'Challenge its branch, or its last turn';
 });
 /** The main window has nothing registered to service an action. Structurally
  *  impossible on the HTTP feed, where the bridge answers directly and the
@@ -907,7 +907,7 @@ onBeforeUnmount(() => {
                                 class="inspect-trigger"
                                 type="button"
                                 :disabled="frozen"
-                                :title="`Adversarial review of ${payload?.focused}: a second model tries to prove its finished turn wrong. Nothing starts yet`"
+                                :title="`Adversarial review of ${payload?.focused}: a second model tries to prove its branch, or its last turn, wrong. Nothing starts yet`"
                                 @click="on_review(payload?.focused)"
                             >
                                 <strong>Review</strong><span>{{ payload?.focused }}</span>

@@ -19,7 +19,7 @@ export const UNAVAILABLE_WORDS: Readonly<Record<ReviewUnavailableReason, string>
 
 export const INCOMPLETE_WORDS: Readonly<Record<ReviewIncompleteReason, string>> = {
     ...UNAVAILABLE_WORDS,
-    evidence_missing: 'the turn could not be read any more',
+    evidence_missing: 'the work could not be read any more',
     evidence_changed: 'the work changed between the offer and the start',
     evidence_too_large: 'the evidence is too large to send whole',
     cancelled: 'you cancelled it',

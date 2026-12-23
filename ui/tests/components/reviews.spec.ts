@@ -18,7 +18,7 @@ const fixture = JSON.parse(readFileSync('../schemas/tests/fixtures/reviews.json'
     offers: { reply: ReviewOffer }[];
 };
 const [can, no_login] = fixture.capability.map(({ reply }) => ({ status: 'ready', capability: reply }) as const);
-const [ready, narrow, busy] = fixture.offers.map(({ reply }) => reply);
+const [ready, narrow, busy, branched] = fixture.offers.map(({ reply }) => reply);
 const { clean, running, unsaved, partly_saved, stale, source_gone, missing_proof, cancelled } = fixture.audits;
 const lineage = running!.review.target.lineage;
 const sources = { [lineage]: { session: 's1', label: 'Rename board' } };
@@ -32,8 +32,10 @@ const opened = (panel: Partial<ReviewsPanel> = {}, more: Partial<ReviewsView> = 
 });
 function targets_of(offer: ReviewOffer, latest: string | null = null, review: ReviewStatus | null = null): OfferedTarget[] {
     if (offer.state === 'none') return [];
-    if (offer.state === 'ready') return [{ target: offer.target, tasks: offer.tasks, includes: null, leaves_out: null, latest, review }];
-    return offer.choices.map((choice) => ({ ...choice, tasks: null, latest, review }));
+    const whole = { includes: null, leaves_out: null, latest, review };
+    const branch = offer.branch ? [{ target: offer.branch.target, tasks: offer.branch.tasks, ...whole }] : [];
+    if (offer.state === 'ready') return [...branch, { target: offer.target, tasks: offer.tasks, ...whole }];
+    return [...branch, ...offer.choices.map((choice) => ({ ...choice, tasks: null, latest, review }))];
 }
 const asking = (offer: ReviewOffer | null, more: Partial<ReviewsSource> = {}): Partial<ReviewsPanel> => ({
     source: { lineage, asked: 1, status: 'ready', offer, targets: offer ? targets_of(offer) : [], ...more },
@@ -76,6 +78,61 @@ test('a narrower part is never picked for the operator, and a pick does not carr
     expect(view.emitted('act')).toEqual([[{ do: 'send', action: { action: 'start', target: part, model: 'opus' } }]]);
     await view.setProps({ reviews: opened(asking(narrow!, { asked: 2 })) });
     expect(button(view, 'START REVIEW')!.attributes('disabled')).toBeDefined();
+});
+
+test('a branch is picked when the panel opens, with what is sent and left out of it above START; the last turn is one press away', async () => {
+    const offer = branched as ReviewOffer & { state: 'ready' };
+    const branch = offer.branch!;
+    const view = panel(opened(asking(offer)));
+    const picks = () => view.findAll<HTMLInputElement>('input[name=review-over]').map((one) => one.element.checked);
+    expect(picks()).toEqual([true, false]);
+    expect(view.text()).toContain('fix/label: 3 commits and 5 changed files since main');
+    expect(view.get('.reviews__scope').text()).toContain('The whole branch');
+    expect(view.get('.reviews__scope').text()).toContain('1 claim to check');
+    const left = view.get('.reviews__left');
+    expect(left.text()).toContain('src/big.ts: too large');
+    expect(left.text()).toContain('scratch.ts: not known to be this session’s');
+    expect((left.element as HTMLDetailsElement).open).toBe(true);
+    const start = button(view, 'START REVIEW')!;
+    expect(left.element.compareDocumentPosition(start.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await start.trigger('click');
+    await view.findAll('input[name=review-over]')[1]!.setValue();
+    expect(view.get('.reviews__scope').text()).toContain('The whole finished turn');
+    expect(view.find('.reviews__left').exists()).toBe(false);
+    await start.trigger('click');
+    const sent = (target: object) => [{ do: 'send', action: { action: 'start', target, model: 'opus' } }];
+    expect(view.emitted('act')).toEqual([sent(branch.target), sent(offer.target)]);
+    await view.findAll('input[name=review-over]')[0]!.setValue();
+    expect(view.get('.reviews__scope').text()).toContain('The whole branch');
+    await view.findAll('input[name=review-over]')[1]!.setValue();
+    await view.setProps({ reviews: opened(asking(offer, { asked: 2 })) });
+    expect(picks()).toEqual([true, false]);
+    await view.setProps({ reviews: opened(asking({ ...offer, branch: { ...branch, commits: 0, files: 1, leaves_out: [] } }, { asked: 2 })) });
+    expect(view.text()).toContain('fix/label: no commit yet and 1 changed file since main');
+    expect(view.text()).toContain('Nothing is left out.');
+});
+
+test('a long list of what a branch leaves out is folded, with its count', () => {
+    const offer = branched as ReviewOffer & { state: 'ready' };
+    const leaves_out = Array.from({ length: 7 }, (_, i) => ({ kind: 'change' as const, label: `src/${i}.ts`, reason: 'too_large' as const }));
+    const left = panel(opened(asking({ ...offer, branch: { ...offer.branch!, leaves_out } }))).get('.reviews__left');
+    expect((left.element as HTMLDetailsElement).open).toBe(false);
+    expect(left.get('summary').text()).toBe('Left out · 7');
+});
+
+test('beside a branch, a last turn that is only offered in parts still waits for one to be chosen', async () => {
+    const parts = narrow as ReviewOffer & { state: 'narrow' };
+    const { target, ...branch } = (branched as ReviewOffer & { state: 'ready' }).branch!;
+    const offer: ReviewOffer = { ...parts, branch: { ...branch, target: { ...parts.choices[0]!.target, scope: 'branch', revision: target.revision } } };
+    const view = panel(opened(asking(offer)));
+    expect(view.text()).not.toContain('Another session works in the same checkout');
+    expect(button(view, 'START REVIEW')!.attributes('disabled')).toBeUndefined();
+    await view.findAll('input[name=review-over]')[1]!.setValue();
+    expect(view.text()).toContain('Another session works in the same checkout');
+    expect(button(view, 'START REVIEW')!.attributes('disabled')).toBeDefined();
+    await view.findAll('input[name=review-scope]')[1]!.setValue();
+    await button(view, 'START REVIEW')!.trigger('click');
+    expect(view.emitted('act')).toEqual([[{ do: 'send', action: { action: 'start', target: parts.choices[1]!.target, model: 'opus' } }]]);
 });
 
 test('a bridge that cannot run one says why in words, with no START anywhere', async () => {
@@ -141,7 +198,7 @@ test('a report shows its defects, its claims, its evidence and what it used, and
     }
     expect(view.findAll('[data-task]').map((one) => one.text().split(' ')[0])).toEqual(coverage.map(() => 'Refuted'));
     expect(view.findAll('.reviews__evidence')).toHaveLength(evidence.length);
-    expect(view.text()).toContain(`${omissions[0]!.label}: another session’s edit`);
+    expect(view.text()).toContain(`${omissions[0]!.label}: not known to be this session’s`);
     expect(view.text()).toContain('claude-opus-5-6 · 5,200 tokens in');
     expect(view.text()).toContain('attempt 3');
     expect(view.get('[data-concern=concern-1]').text()).toContain('Saved to FINDINGS as f-000000000001, beside an earlier report of it');
@@ -358,7 +415,7 @@ test('the focused session’s band and Inspect ask by the same lineage, whatever
     const diagnostics = { mode: 'explain', ended: ['gone'] } as unknown as RackPayload['diagnostics'];
     await deliver({ focused: 's1', diagnostics });
     const band = () => view.findAll('.inspect-trigger');
-    expect(band()[1]!.text()).toContain('Challenge its last turn');
+    expect(band()[1]!.text()).toContain('Challenge its branch, or its last turn');
     await band()[1]!.trigger('click');
     expect(sent()).toContainEqual(asked_for(lineage));
     await deliver({ focused: 's1', diagnostics, reviews: { ...folded, capability: no_login! } });

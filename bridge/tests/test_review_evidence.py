@@ -840,7 +840,7 @@ def test_a_scope_narrower_than_the_turn_says_so(rack: Rack) -> None:
     target = rack.offer()["target"]
     assert worth(rack.pin(target)) == WHOLE
     assert worth(rack.pin({**target, "scope": "commit", "revision": sha})) == ("commit", True, False)
-    offered = evidence._capture(rack.sources, A)
+    offered = evidence._capture(rack.sources, evidence._read(rack.sources, A))
     for scope in ("artifact", "reply"):
         packet, _provenance = evidence._packet(offered, scope, "sha256:" + "0" * 64)
         assert tuple(packet["changed_files"].values()) == NOT_SURE
@@ -1792,7 +1792,7 @@ def test_a_turn_too_large_for_one_review_is_offered_in_parts(rack: Rack) -> None
     offer = rack.offer()
     assert (offer["state"], offer["why"]) == ("narrow", "too_large")
     assert choice(offer, "commit")["revision"] == sha
-    whole = evidence._capture(rack.sources, A)
+    whole = evidence._capture(rack.sources, evidence._read(rack.sources, A))
     with pytest.raises(EvidenceRefused) as refusal:
         rack.pin({**choice(offer, "commit"), "scope": "turn", "revision": whole.revision()})
     assert (refusal.value.code, refusal.value.reason) == ("needs_scope", "evidence_too_large")

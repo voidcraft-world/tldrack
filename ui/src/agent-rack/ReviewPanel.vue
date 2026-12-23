@@ -7,8 +7,9 @@
  * EVERY VALUE IS TEXT. A report is whatever a model wrote about whatever a session wrote: interpolated, never bound as
  * HTML, never made an address, and a next check is words, never something to run.
  *
- * NOTHING IS PICKED FOR THE OPERATOR. When only parts of a turn can be reviewed, none is chosen until they choose one,
- * and START waits for it.
+ * WHAT IS PICKED FOR THE OPERATOR. The branch, where the session has one: it is all of the work, and what would be sent and
+ * left out of it stands above START. Their pick of the last turn instead holds until they press REVIEW again. When only
+ * parts of a turn can be reviewed, none is chosen until they choose one, and START waits for it.
  *
  * NOTHING HERE STARTS WORK. A report selects no row, types into no pane and ticks nothing.
  */
@@ -28,6 +29,7 @@ import {
     OFFER_NONE_WORDS,
     OMISSION_WORDS,
     VERDICT_WORDS,
+    branch_text,
     cannot_rerun,
     cannot_start,
     freshness_text,
@@ -78,9 +80,15 @@ const source_label = computed(() => {
 const target_key = ({ target }: OfferedTarget): string => [source.value?.asked, target.turn, target.scope, target.revision].join(' ');
 const picked = ref<string | null>(null);
 const offer = computed(() => source.value?.offer ?? null);
-/** What START would send: the whole turn, or the part the operator chose. Null until they do. */
+const branch = computed(() => (offer.value === null || offer.value.state === 'none' ? null : (offer.value.branch ?? null)));
+/** The press for which the operator chose the last turn, not the branch. */
+const turn_for = ref<number | null>(null);
+const of_turn = computed(() => branch.value === null || turn_for.value === source.value?.asked);
+const turn_targets = computed(() => (source.value?.targets ?? []).filter(({ target }) => target.scope !== 'branch'));
+/** What START would send: the branch, the whole turn, or the part of it the operator chose. Null until they do. */
 const chosen = computed<OfferedTarget | null>(() => {
-    const targets = source.value?.targets ?? [];
+    if (!of_turn.value) return source.value?.targets.find(({ target }) => target.scope === 'branch') ?? null;
+    const targets = turn_targets.value;
     return offer.value?.state === 'ready' ? (targets[0] ?? null) : (targets.find((one) => target_key(one) === picked.value) ?? null);
 });
 function start(model: ReviewModel): void {
@@ -139,7 +147,7 @@ function leave(id: string): void {
             class="reviews__head"
             :aria-expanded="panel !== null"
             :disabled="disabled"
-            :title="panel ? 'Hide reviews' : 'Show finished turns that a second model challenged, closed sessions included'"
+            :title="panel ? 'Hide reviews' : 'Show work that a second model challenged, closed sessions included'"
             @click="emit('act', { do: panel ? 'fold' : 'open' })"
         >
             <span>REVIEWS · {{ head_text(reviews) }}</span>
@@ -295,7 +303,7 @@ function leave(id: string): void {
                 <article v-if="source" class="reviews__offer">
                     <h3 class="reviews__title" tabindex="-1">Adversarial review of {{ source_label }}</h3>
                     <p class="reviews__note">
-                        A second model reads one finished turn and tries to prove its claims wrong. It returns a report: it changes no file
+                        A second model reads the session’s work and tries to prove its claims wrong. It returns a report: it changes no file
                         and types into no terminal.
                     </p>
                     <p v-if="source.status === 'loading'" class="reviews__note">reading what can be reviewed…</p>
@@ -306,12 +314,44 @@ function leave(id: string): void {
                         <p v-if="offer.state === 'none'" class="reviews__note reviews__note--warn" role="status">
                             {{ OFFER_NONE_WORDS[offer.reason] }}
                         </p>
-                        <p v-else-if="offer.state === 'ready'" class="reviews__scope" :title="offer.target.revision">
-                            SCOPE · {{ scope_text(offer.target) }} · {{ offer.tasks }} {{ offer.tasks === 1 ? 'claim' : 'claims' }} to check
+                        <fieldset v-if="branch" class="reviews__choices">
+                            <legend>What START sends:</legend>
+                            <label class="reviews__choice">
+                                <input type="radio" name="review-over" :checked="!of_turn" :disabled="locked" @change="turn_for = null" />
+                                <span :title="branch.target.revision">
+                                    The whole branch
+                                    <span class="reviews__note"
+                                        >{{ branch_text(branch) }}, checked against what you asked for in this conversation.</span
+                                    >
+                                </span>
+                            </label>
+                            <label class="reviews__choice">
+                                <input
+                                    type="radio"
+                                    name="review-over"
+                                    :checked="of_turn"
+                                    :disabled="locked"
+                                    @change="turn_for = source.asked"
+                                />
+                                <span>Only the last turn</span>
+                            </label>
+                        </fieldset>
+                        <p v-if="chosen && chosen.tasks !== null" class="reviews__scope" :title="chosen.target.revision">
+                            SCOPE · {{ scope_text(chosen.target) }} · {{ chosen.tasks }} {{ chosen.tasks === 1 ? 'claim' : 'claims' }} to
+                            check
                         </p>
-                        <fieldset v-else class="reviews__choices">
+                        <template v-if="branch && !of_turn">
+                            <p v-if="!branch.leaves_out.length" class="reviews__note">Nothing is left out.</p>
+                            <details v-else class="reviews__evidence reviews__left" :open="branch.leaves_out.length <= 6">
+                                <summary>Left out · {{ branch.leaves_out.length }}</summary>
+                                <p v-for="(item, i) in branch.leaves_out" :key="i" class="reviews__text reviews__note">
+                                    {{ item.label }}: {{ OMISSION_WORDS[item.reason] }}
+                                </p>
+                            </details>
+                        </template>
+                        <fieldset v-if="offer.state === 'narrow' && of_turn" class="reviews__choices">
                             <legend>{{ NARROW_WORDS[offer.why] }} Choose a part, or none:</legend>
-                            <label v-for="one in source.targets" :key="target_key(one)" class="reviews__choice">
+                            <label v-for="one in turn_targets" :key="target_key(one)" class="reviews__choice">
                                 <input v-model="picked" type="radio" name="review-scope" :value="target_key(one)" :disabled="locked" />
                                 <span :title="one.target.revision">
                                     {{ scope_text(one.target) }}

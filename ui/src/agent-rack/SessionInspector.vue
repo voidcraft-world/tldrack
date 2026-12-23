@@ -95,7 +95,7 @@ onBeforeUnmount(() => {
                     @act="(command) => emit('act_review', command)"
                 />
                 <button v-if="review_lineage" type="button" class="incident" :disabled="disabled" @click="emit('review', session)">
-                    <span>Review its finished turn<small>Shows the scope, the model and the extra usage first</small></span>
+                    <span>Review its branch or last turn<small>Shows the scope, the model and the extra usage first</small></span>
                     Open →
                 </button>
                 <button v-else type="button" class="incident" :disabled="disabled" @click="emit('act_review', { do: 'open' })">

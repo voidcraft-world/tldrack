@@ -1,4 +1,5 @@
-"""A finished turn, pinned: what can be reviewed of it, the packet a reviewer gets, and whether the work moved since.
+"""A session's branch, or its last finished turn, pinned: what can be reviewed, the packet a reviewer gets, and whether the
+work moved since.
 
 THE WIRE is `schemas/src/reviews.ts`: the target, the offer, the packet, its omissions, the freshness and every bound.
 The constants below are its Python twin, pinned by `schemas/tests/twins.test.ts` (what other review modules need too:
@@ -26,6 +27,18 @@ In a checkout another session shares, an uncertain file makes the whole turn unc
 operator picks a commit, an artifact or the reply. Alone in the checkout, the turn's own hunks go in and the omission
 says that they are not all of it. A file that changed during the turn and that no record explains is always named.
 
+THE BRANCH. The review a session gets by default is of all it did: what a pull request of its branch would show, against
+everything it was asked. It is offered beside the last turn when the checkout is on a branch that is no base branch, has work of
+this session since it left the base, and no other live session works there. In every other case the last turn is all there is.
+  · THE CHANGE is one difference per file, from where the branch left its base to the file as it is now (`review_branch.py`: the
+    fork, a branch that landed, who made a commit). An uncommitted file is shown as far as this conversation's own record
+    explains it; the rest of it, and any other, is named. A commit that this session is not known to have made (from before it,
+    from another checkout, picked or merged from one) adds only the lines the conversation's record has too.
+  · THE CLAIMS are the checklist's items, or one: that it does what the operator asked, as their later messages left it. Every
+    message they typed is evidence, numbered, also one typed during a turn, an answer to a question and the words of a refusal.
+    The rack's and a lead's have their own label; another agent's are only named, and so are messages that cannot be read.
+  · WHAT DOES NOT FIT is left out by name, the largest files first, and the offer says all of it before anything is sent.
+
 NOTHING FOREIGN GOES IN. Where another session wrote in the same file, only the changed lines are shown, with no context,
 and in a commit only the hunks this conversation wrote. In a shared checkout every file of a commit is held to that,
 claimed by somebody or not: a session whose transcript is not read claims nothing. Nor is a Bash command's diff proof while
@@ -35,7 +48,9 @@ the files, not of the command. The rest is an omission with a path and no text.
 WHAT IS READ. The session's own transcript (inside `transcript.py`'s fence), its checklist, git objects of its checkout,
 and files this turn wrote, inside that checkout, opened part by part with no link followed. No request names a path. A
 file that keeps secrets is never read into a packet, and text that looks like one is replaced before anything is cut,
-counted or digested: the reviewer's sandbox is not trusted to keep it.
+counted or digested: the reviewer's sandbox is not trusted to keep it. A file that has the lines of one, because it was renamed
+or copied, is left out of a branch too, also one that git ignores: those files are read to be compared, and nothing of them goes
+anywhere (`_BranchWork._secrets`). When one cannot be read, whatever may be a copy of it is held back.
 
 NOTHING IS CUT SILENTLY. Every part has a cap, and a cut or a missing part is an omission the reviewer is told of. A turn
 that does not fit whole is offered in parts; a part that does not fit is `evidence_too_large`. The transcript's counts
@@ -45,13 +60,16 @@ WHAT WAS NOT CHANGED. A file nobody touched has no evidence, so the packet says 
 the reviewer may read an absence only then. The list is every path that a `change`, `test` or `artifact` of the packet names,
 shown or left out. `changed_files` has three words of it, made by `pack` for every kind of review and never from what an agent
 says:
-  · `over`: a turn, a commit, a LEAD step's delivery or a LEAD run.
+  · `over`: a session's branch, a turn, a commit, a LEAD step's delivery or a LEAD run.
   · `complete`: the list names every file changed in that span. Anything that may hide one makes it false (`_Part.hides`): an
     omission that names no file, a name that was cut or had a secret in it, a folded list, git that did not answer, a HEAD
     that moved by more than this turn's own commits, a subagent, a command with no recorded end, and outside git any tool
     that is not known to write nothing. A shell command is no doubt by itself: what it changed in a checkout, git says.
   · `whole_work`: nothing of the work can be from before the span. A turn is all of it only when it opened its conversation, on
-    a base branch, in a checkout with no older change and with no older checklist. A commit never is.
+    a base branch, in a checkout with no older change and with no older checklist. A commit never is. A branch is only when
+    nothing that was asked can have been done anywhere else (`_BranchWork.whole`): all of it was asked after the branch was cut
+    from its base, in a conversation read from its beginning, every commit is that conversation's, it made none that the branch
+    does not have, and no part of the branch landed before.
 Both are false when in doubt, and a packet with no such field is read as one that says false. The list is of the checkout: what
 git ignores and what is outside was never in it, and the instruction says so.
 
@@ -71,19 +89,22 @@ import stat
 import subprocess
 import threading
 import time
-from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections import Counter, deque
+from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any, BinaryIO
 
 from tldrack.checklists import ITEM_ID, LINEAGE, WRITTEN_MARK, ChecklistStore
 from tldrack.checkouts import checkout_root
 from tldrack.findings import FINDING_REVISION_RE, FINDING_STAMP_RE, compact_json, utf8_bytes
+from tldrack.ledger import claude_fold
 from tldrack.ledger.claude_fold import block_text
 from tldrack.ledger.relay import rack_tag
 from tldrack.open_work import turn_request
 from tldrack.pane_typist import RACK_TAGS
 from tldrack.permission_ledger import REDACTED, REJECT_MARKER
+from tldrack.review_branch import BASE_REFS, Branch, GitRunner, Move, branch_of, made_in, reflog, whole_branch
 from tldrack.review_wire import (
     REVIEW_DIGEST_RE,
     REVIEW_PACKET_MAX_BYTES,
@@ -118,10 +139,10 @@ REVIEW_EVIDENCE_MAX = 64
 REVIEW_OMISSIONS_MAX = 64
 REVIEW_CHOICES_MAX = 8
 REVIEW_EVIDENCE_ID_RE = re.compile(r"e[1-9][0-9]{0,2}")
-REVIEW_SCOPES = ("turn", "commit", "artifact", "reply")
+REVIEW_SCOPES = ("branch", "turn", "commit", "artifact", "reply")
 REVIEW_EVIDENCE_KINDS = ("request", "tasks", "reply", "change", "test", "test_result", "artifact")
 REVIEW_OMISSION_REASONS = ("missing", "truncated", "too_large", "secret", "unrelated", "unreadable")
-REVIEW_CHANGED_OVER = ("turn", "commit", "step", "run")
+REVIEW_CHANGED_OVER = ("branch", "turn", "commit", "step", "run")
 REVIEW_CHANGED_FIELDS = ("over", "complete", "whole_work")
 REVIEW_NO_OFFER_REASONS = ("busy", "no_turn", "no_transcript", "ambiguous")
 
@@ -140,7 +161,6 @@ FILE_MAX_BYTES = 2 * 1024 * 1024
 #: compared with an entry's: the error is then to doubt a turn's work, never to miss another session's.
 FILE_CLOCK_LAG_SECONDS = 0.015
 GIT_TIMEOUT_SECONDS = 15
-REFLOG_ENTRIES = 400
 #: UTF-8 bytes of one item's text, by kind. Past it the middle is cut, or the start of a test's output.
 TEXT_MAX_BYTES: Mapping[str, int] = {
     "request": 32 * 1024,
@@ -155,6 +175,11 @@ TEXT_MAX_BYTES: Mapping[str, int] = {
 NAMED_TESTS_MAX = 4
 #: Test commands of a whole conversation: the newest this many are evidence.
 CONVERSATION_RUNS_MAX = 12
+#: UTF-8 bytes of all the messages of a session's branch: the first and the newest stay.
+MESSAGES_MAX_BYTES = 96 * 1024
+#: Files that keep secrets whose lines are looked for in what a branch would show.
+SECRET_FILES_MAX = 128
+IGNORED_LOOK_MAX = 20_000
 CONTEXT_LINES = 3
 CUT_MARK = "\n[… cut here …]\n"
 
@@ -174,13 +199,6 @@ _QUIET_TOOLS = frozenset(
     {"Read", "Glob", "Grep", "LS", "WebFetch", "WebSearch", "ToolSearch", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"}
     | {"TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"}
 )
-#: The branches a piece of work starts from: a commit on none of them is work in progress. The local ones count only where
-#: there is no remote one: a commit nobody pushed may be this work's own beginning.
-_BASE_REFS = (
-    ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master"),
-    ("refs/heads/main", "refs/heads/master"),
-)
-
 Json = dict[str, Any]
 
 
@@ -396,8 +414,6 @@ def _cut(text: str, most: int, *, tail_only: bool) -> tuple[str, bool]:
 
 # ── What the bridge hands in ──────────────────────────────────────────────────────────────────────────────────────
 
-GitRunner = Callable[..., "bytes | None"]
-
 
 def run_git(root: str, *args: str, limit: int = FILE_MAX_BYTES) -> bytes | None:
     """One read of git in `root`: its output, or None when it failed, timed out or printed more than `limit`. It takes no
@@ -573,6 +589,33 @@ class _Record:
 
 
 @dataclass(frozen=True)
+class _Message:
+    """One thing the session was told: who said it, when, and its text."""
+
+    who: str
+    at: float
+    text: str
+
+
+@dataclass(frozen=True)
+class _Conversation:
+    """The turn's whole conversation up to its end: what a branch is checked against."""
+
+    #: What the operator, the rack and a lead said, oldest first.
+    messages: tuple[_Message, ...]
+    commands: tuple[_Command, ...]
+    #: When its first entry was written.
+    began: float
+    #: Why older messages may be missing from it, in the omission's own words. None: it is there from its beginning.
+    earlier: str | None
+    clipped: bool
+    #: Another agent wrote to it. What it said is another session's text, so it is only named.
+    others: bool
+    #: As in `_Turn`, over all of it.
+    untraced: bool
+
+
+@dataclass(frozen=True)
 class _Turn:
     opening: Mapping[str, Any]
     began: float
@@ -592,15 +635,26 @@ class _Turn:
     #: A call of it may have changed a file that no record names; or that only git can name.
     untraced: bool
     unlisted: bool
+    conversation: _Conversation
 
 
-def _open_regular(path: str, dir_fd: int | None = None) -> BinaryIO:
-    """A regular file to read, never through a link and never waiting on a pipe."""
-    handle = os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd), "rb")
-    if stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-        return handle
-    handle.close()
-    raise OSError("not a regular file")
+def _hold_to_regular(mode: int) -> None:
+    if not stat.S_ISREG(mode):
+        raise (IsADirectoryError if stat.S_ISDIR(mode) else OSError)("not a regular file")
+
+
+def _open_regular(path: str, dir_fd: int | None = None, *, follow: bool = False) -> BinaryIO:
+    """A regular file to read, through a link only when told to. Nothing else is ever opened: to open a pipe, even without
+    waiting, wakes whoever waits to write to it, and to close it again breaks their pipe. It is looked at once more when open,
+    as it can have been replaced meanwhile, and before it is wrapped: `os.fdopen` refuses a folder and leaves it open."""
+    _hold_to_regular(os.stat(path, dir_fd=dir_fd, follow_symlinks=follow).st_mode)
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | (0 if follow else os.O_NOFOLLOW), dir_fd=dir_fd)
+    try:
+        _hold_to_regular(os.fstat(fd).st_mode)
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 def _mentions(path: str, needles: Sequence[bytes]) -> bool:
@@ -818,7 +872,90 @@ def _read_turn(path: str, opening: Mapping[str, Any]) -> _Turn:
             for command in record.commands
         ),
         unlisted=any(at > first for at in record.unlisted),
+        conversation=_conversation_of(entries[:end], record, opening, clipped=clipped),
     )
+
+
+#: Who a prompt is from when the rack typed it. Claude Code records one as typed by a person, and `turn_request` believes it.
+_RACK_LABELS = dict(zip(RACK_TAGS, ("The rack's message", "The lead's message"), strict=True))
+_OPERATOR = "The operator's request"
+_OTHER = "another agent"
+_CLEAR = "/clear"
+
+
+def _conversation_of(
+    entries: Sequence[Mapping[str, Any]], record: _Record, opening: Mapping[str, Any], *, clipped: bool
+) -> _Conversation:
+    messages: list[_Message] = []
+    earlier = "Messages from before the part of this conversation that was read" if clipped else None
+    others = False
+    for entry in entries:
+        if entry.get("isCompactSummary"):  # what a model wrote of the messages before it
+            earlier = earlier or (None if messages else "Messages from before this conversation was summarized")
+            continue
+        for who, text in _said_in(entry):
+            if who == _OPERATOR and text.split()[:1] == [_CLEAR]:
+                earlier = earlier or (None if messages else "Messages from before this conversation was cleared")
+            elif who == _OTHER:
+                others = True
+            else:
+                messages.append(_Message(who, entry_epoch(entry.get("timestamp")) or 0.0, text))
+    if clipped and all(entry.get("uuid") != opening.get("uuid") for entry in entries):
+        said = [_Message(who, entry_epoch(opening.get("timestamp")) or 0.0, text) for who, text in _said_in(opening)]
+        messages = [one for one in said if one.who != _OTHER] + messages
+    stamps = (entry_epoch(entry.get("timestamp")) for entry in entries)
+    untraced = bool(record.untraced) or any(
+        command.lingers == math.inf or _NEW_CHECKOUT_RE.search(command.command) for command in record.commands
+    )
+    began = next((stamp for stamp in stamps if stamp is not None), 0.0)
+    return _Conversation(tuple(messages), tuple(record.commands), began, earlier, clipped, others, untraced)
+
+
+def _said_in(entry: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """What somebody told the session in one entry: a prompt, one typed while it worked, an answer to a question of its, or the
+    words a call was refused with. A finished task, a hook and Claude Code itself tell it nothing."""
+    if entry.get("isSidechain"):
+        return []
+    queued = entry.get("attachment") if entry.get("type") == "attachment" else None
+    if isinstance(queued, dict) and queued.get("type") == "queued_command":
+        origin, text = queued.get("origin"), block_text(queued.get("prompt")).strip()
+        kind = origin.get("kind") if isinstance(origin, dict) else None
+        if kind == "task-notification" or queued.get("commandMode") == "task-notification":
+            return []
+        typed = turn_request({"message": {"content": text}}) if kind in (None, "human") else None
+        return _who_said(text, typed, "task" if text.startswith("<task-notification>") else "peer")
+    if _is_turn_start(dict(entry)):
+        message = entry.get("message")
+        text = block_text(message.get("content") if isinstance(message, dict) else None).strip()
+        return _who_said(text, turn_request(dict(entry)), claude_fold.origin_of(dict(entry), text, "main"))
+    return _answers_in(entry)
+
+
+def _who_said(text: str, typed: str | None, origin: str) -> list[tuple[str, str]]:
+    tag = rack_tag(text)
+    if tag is not None:
+        return [(_RACK_LABELS[tag], text)]
+    if typed is not None:
+        return [(_OPERATOR, typed)]
+    return [(_OTHER, "")] if text and origin not in ("human", "task", "system") else []
+
+
+def _answers_in(entry: Mapping[str, Any]) -> list[tuple[str, str]]:
+    message, said = entry.get("message"), entry.get("toolUseResult")
+    content = message.get("content") if isinstance(message, dict) else None
+    if entry.get("type") != "user" or not isinstance(content, list):
+        return []
+    answers = said.get("answers") if isinstance(said, dict) else None
+    if isinstance(answers, dict) and answers:
+        return [(_OPERATOR, "\n".join(f"Asked: {asked}\nAnswered: {answer}" for asked, answer in answers.items()))]
+    out = []
+    for block in content:
+        if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("is_error"):
+            text = _result_text(block)
+            words = claude_fold.feedback_of(dict(entry), text) if REJECT_MARKER in text else None
+            if words:
+                out.append((_OPERATOR, f"Refused a call of the agent, and said: {words}"))
+    return out
 
 
 def _final_reply(entries: Sequence[Mapping[str, Any]]) -> tuple[str, str, bool]:
@@ -980,16 +1117,6 @@ class _Commit:
     files: tuple[str, ...]
 
 
-@dataclass(frozen=True)
-class _Move:
-    """One entry of HEAD's reflog: when, to which commit and how many parents that has, and what git called it."""
-
-    at: int
-    sha: str
-    parents: int
-    subject: str
-
-
 @dataclass
 class _Others:
     """What other sessions did in this checkout, as far as their own transcripts say: paths and times, never text."""
@@ -998,34 +1125,61 @@ class _Others:
     shared: bool = False
     wrote: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
     commits: list[tuple[float, float]] = field(default_factory=list)
+    #: The same of sessions that have ended.
+    ended_commits: list[tuple[float, float]] = field(default_factory=list)
     #: Times in which a session of this checkout may have written what no record here shows: it has no transcript, the part
     #: is past what is read, its subagent was at work, or a command of its had not ended.
     unseen: list[tuple[float, float]] = field(default_factory=list)
 
 
-def _others(sources: ReviewSources, rows: Sequence[Mapping[str, Any]], session: _Session, turn: _Turn) -> _Others:
+def _beside(rows: Sequence[Mapping[str, Any]], session: _Session) -> dict[object, float]:
+    """The other live sessions of a session's checkout, and since when each is here: before it started it wrote nothing."""
+    beside: dict[object, float] = {}
+    for row in rows:
+        if row.get("live", True) and _lineage_of(row) != session.lineage and _workspace(row)[0] == session.root:
+            created = row.get("created_at")
+            beside[row.get("session")] = float(created) if isinstance(created, (int, float)) else 0.0
+    return beside
+
+
+@dataclass(frozen=True)
+class _Claims:
+    """What was read of another session's transcript."""
+
+    record: _Record
+    clipped: bool
+    first: float
+
+
+def _others(sources: ReviewSources, reading: _Reading, turn: _Turn, *, ever: bool) -> _Others:
+    """`ever`: also what a session did that was over before `turn` began."""
+    rows, session, read = reading.rows, reading.session, reading.claims
     others, began, root = _Others(), turn.began, session.root
     if root is None:
         return others
-    #: Session → since when it is here. A session that started later wrote nothing before.
-    beside: dict[object, float] = {}
-    for row in rows:
-        if row.get("live", True) and _lineage_of(row) != session.lineage and _workspace(row)[0] == root:
-            created = row.get("created_at")
-            beside[row.get("session")] = float(created) if isinstance(created, (int, float)) else 0.0
+    beside = _beside(rows, session)
     paths = sources.transcripts.paths()
     others.unseen += [(since, math.inf) for name, since in beside.items() if name not in paths]
     # A session that has ended is in no live row and may still have written here during the turn; before it, too, when the
     # turn committed what it found.
-    committed = any(COMMIT_COMMAND_RE.search(command.command) for command in turn.commands)
+    committed = ever or any(COMMIT_COMMAND_RE.search(command.command) for command in turn.commands)
     for name, path in paths.items():
         if name != session.name and path != session.transcript:
-            _other(others, path, root, beside.get(name), began, committed=committed)
+            _other(others, path, root, beside.get(name), began, read, committed=committed)
     others.shared |= bool(beside) or any(until > began for _, until in others.unseen)
     return others
 
 
-def _other(others: _Others, path: str, root: str, since: float | None, began: float, *, committed: bool) -> None:
+def _claims_in(path: str, marks: Sequence[bytes]) -> _Claims:
+    lines, clipped = _tail(path, CLAIMS_MAX_BYTES)
+    record = _record_of(parse_entries([line for line in lines if any(mark in line for mark in marks)]))
+    stamps = (entry_epoch(entry.get("timestamp")) for entry in map(json_object, lines if clipped else ()) if entry)
+    return _Claims(record, clipped, next((stamp for stamp in stamps if stamp is not None), math.inf))
+
+
+def _other(
+    others: _Others, path: str, root: str, since: float | None, began: float, read: dict[str, _Claims], *, committed: bool
+) -> None:
     """One other session's transcript, folded into `others`. `since`: when a live session of this checkout started."""
     here = json.dumps(root, ensure_ascii=False)[1:-1].encode("utf-8")
     needles = (here + b'"', here + b"/")
@@ -1033,7 +1187,9 @@ def _other(others: _Others, path: str, root: str, since: float | None, began: fl
         until = math.inf if since is not None else os.stat(path).st_mtime + FILE_CLOCK_LAG_SECONDS
         if since is None and not _mentions(path, needles):
             return  # it never was in this checkout
-        lines, clipped = _tail(path, CLAIMS_MAX_BYTES)
+        # A result names the file; the call it answers may hold only a relative command.
+        marks = (here, b'"tool_use"', b'"tool_result"', b"<task-notification>")
+        claims = read[path] = read.get(path) or _claims_in(path, marks)
     except FileNotFoundError:
         if since is not None:
             others.unseen.append((since, math.inf))
@@ -1041,23 +1197,20 @@ def _other(others: _Others, path: str, root: str, since: float | None, began: fl
     except OSError:
         others.unseen.append((since or 0.0, math.inf))
         return
-    # A result names the file; the call it answers may hold only a relative command.
-    marks = (here, b'"tool_use"', b'"tool_result"', b"<task-notification>")
-    record = _record_of(parse_entries([line for line in lines if any(mark in line for mark in marks)]))
+    record = claims.record
     others.unseen += [(c.began, c.lingers) for c in record.commands if c.lingers is not None]
     if until < began and not committed:
         return  # over before the turn: only a command it left running can matter
-    if clipped:
-        stamps = (entry_epoch(entry.get("timestamp")) for entry in map(json_object, lines) if entry)
-        others.unseen.append((0.0, min(until, next((stamp for stamp in stamps if stamp is not None), math.inf))))
+    if claims.clipped:
+        others.unseen.append((0.0, min(until, claims.first)))
     for edit in record.edits:
         rel = _inside(root, edit.path)
         if rel is not None:
             others.wrote.setdefault(rel, []).append((edit.began, edit.ended))
             others.shared |= edit.ended >= began
     others.unseen += [(start, until) for start in record.delegated]
-    if since is not None:
-        others.commits += [(c.began, c.ended) for c in record.commands if COMMIT_COMMAND_RE.search(c.command)]
+    made = [(c.began, c.ended) for c in record.commands if COMMIT_COMMAND_RE.search(c.command)]
+    (others.commits if since is not None else others.ended_commits).extend(made)
 
 
 # ── The capture ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1107,6 +1260,13 @@ class _Part:
         self.hides |= label != path
         return label
 
+    def leave_outside(self, files: int) -> None:
+        """Files that were changed outside the checkout: git never sees them, so no list of its files is complete."""
+        if files:
+            count = f"{files} files" if files > 1 else "A file"
+            self.leave_out("change", f"{count} outside this session's workspace", "unreadable")
+            self.hides = True
+
     def add(self, kind: str, label: str, text: str, source: Mapping[str, Any], raw: str = "", head: str = "") -> None:
         """Scrub, then cut, then keep: a secret is never half removed. `head` is the bridge's own line or two above the
         text and is never cut away. Blank text is no evidence."""
@@ -1155,8 +1315,20 @@ class _Capture:
         return digest_of("\n".join(lines))
 
 
-def _capture(sources: ReviewSources, lineage: str, turn_id: str | None = None, strict: bool | None = None) -> _Capture:
-    """One whole reading of a session's finished turn: the current one, or an older one by its id (`check_freshness`)."""
+@dataclass
+class _Reading:
+    """A finished turn as its transcript has it, before anything is asked of the checkout."""
+
+    rows: Sequence[Mapping[str, Any]]
+    session: _Session
+    turn: _Turn
+    reply: _Part
+    #: Other sessions' transcripts, by path (`_others`).
+    claims: dict[str, _Claims] = field(default_factory=dict)
+
+
+def _read(sources: ReviewSources, lineage: str, turn_id: str | None = None) -> _Reading:
+    """A session's finished turn: the current one, or an older one by its id (`check_freshness`)."""
     rows = list(sources.rows())
     session = _session_of(sources, _live_row(rows, lineage), lineage)
     opening = sources.transcripts.turn_opening(session.name) or {}
@@ -1172,30 +1344,32 @@ def _capture(sources: ReviewSources, lineage: str, turn_id: str | None = None, s
         if turn.partial:
             raise _NoTurn("no_transcript")
         session = replace(session, turn=turn_id)
-    asked, tasks = _request_and_tasks(sources, session, turn)
     reply = _Part()
     reply.add("reply", "Final reply", turn.reply, {"from": "transcript", "entry": turn.reply_entry}, digest_of(turn.reply))
     if turn.reply_cut:
         reply.leave_out("reply", "Final reply", "truncated")
     if not reply.items:
         raise _NoTurn("no_turn")
-    capture = _Capture(session, turn.later, turn.partial, asked, tasks, reply)
+    return _Reading(rows, session, turn, reply)
+
+
+def _capture(sources: ReviewSources, reading: _Reading, strict: bool | None = None) -> _Capture:
+    """The turn's own work, one whole reading of it."""
+    session, turn = reading.session, reading.turn
+    asked, tasks = _request_and_tasks(sources, session, turn)
+    capture = _Capture(session, turn.later, turn.partial, asked, tasks, reading.reply)
     if not turn.partial:
-        _Work(sources, rows, session, turn, capture, strict).collect()
+        _Work(sources, reading, turn, capture, strict).collect()
         _hints(sources, session, turn, capture)
-        capture.whole &= turn.first and not _agreed_before(sources, session, turn)
+        capture.whole &= turn.first and not _agreed_before(sources, session, turn.began)
     capture.loose.hides |= turn.partial or turn.untraced or (turn.unlisted and not session.git) or session.root is None
     return capture
 
 
-def _agreed_before(sources: ReviewSources, session: _Session, turn: _Turn) -> bool:
-    """Whether the checklist holds an item from before the turn: another conversation of this session may have done it."""
+def _agreed_before(sources: ReviewSources, session: _Session, began: float) -> bool:
+    """Whether the checklist holds an item from before `began`: another conversation of this session may have done it."""
     since = sources.checklists.oldest_item(session.lineage) if sources.checklists is not None else None
-    return since is not None and since < turn.began
-
-
-#: Who a prompt is from when the rack typed it. Claude Code records one as typed by a person, and `turn_request` believes it.
-_RACK_LABELS = dict(zip(RACK_TAGS, ("The rack's message", "The lead's message"), strict=True))
+    return since is not None and since < began
 
 
 def _request_and_tasks(sources: ReviewSources, session: _Session, turn: _Turn) -> tuple[_Part, list[tuple[str, str]]]:
@@ -1204,15 +1378,20 @@ def _request_and_tasks(sources: ReviewSources, session: _Session, turn: _Turn) -
     raw = block_text(message.get("content") if isinstance(message, dict) else None)
     tag = rack_tag(raw)
     typed = None if tag else turn_request(dict(turn.opening))
-    label = _RACK_LABELS[tag] if tag else "The message that opened the turn" if typed is None else "The operator's request"
+    label = _RACK_LABELS[tag] if tag else "The message that opened the turn" if typed is None else _OPERATOR
     part.add("request", label, typed or raw, {"from": "transcript", "entry": session.turn})
+    return part, _claims(sources, session, part) or [("request", one_line(scrub(typed or raw)))]
+
+
+def _claims(sources: ReviewSources, session: _Session, part: _Part) -> list[tuple[str, str]]:
+    """The checklist's items, with the list itself put in `part`; none without a checklist."""
     view = sources.checklists.get(session.lineage) if sources.checklists is not None else None
-    if view is not None and view["items"]:
-        text = "\n".join(f"- [{WRITTEN_MARK[item['state']]}] {item['text']}" for item in view["items"])
-        source = {"from": "checklist", "lineage": session.lineage, "updated_at": view["updated_at"]}
-        part.add("tasks", one_line(scrub(view["title"])) or "Checklist", text, source)
-        return part, [(item["id"], one_line(scrub(item["text"]))) for item in view["items"]]
-    return part, [("request", one_line(scrub(typed or raw)))]
+    if view is None or not view["items"]:
+        return []
+    text = "\n".join(f"- [{WRITTEN_MARK[item['state']]}] {item['text']}" for item in view["items"])
+    source = {"from": "checklist", "lineage": session.lineage, "updated_at": view["updated_at"]}
+    part.add("tasks", one_line(scrub(view["title"])) or "Checklist", text, source)
+    return [(item["id"], one_line(scrub(item["text"]))) for item in view["items"]]
 
 
 def _hints(sources: ReviewSources, session: _Session, turn: _Turn, capture: _Capture) -> None:
@@ -1264,32 +1443,24 @@ def _add_runs(part: _Part, runs: Mapping[str, list[_Command]], edits: Iterable[_
         part.add("test_result", label, last.text, source, head="\n".join(head) + "\n\n")
 
 
-class _Work:
-    """What one turn changed, tested and delivered (module note § WHOSE EDIT IS IT)."""
+class _Checkout:
+    """A session's checkout, read against what one turn of it did, or its whole conversation."""
 
     def __init__(
-        self,
-        sources: ReviewSources,
-        rows: Sequence[Mapping[str, Any]],
-        session: _Session,
-        turn: _Turn,
-        into: _Capture,
-        strict: bool | None = None,
+        self, sources: ReviewSources, reading: _Reading, turn: _Turn, strict: bool | None = None, *, ever: bool = False
     ) -> None:
-        self.session, self.turn, self.into = session, turn, into
-        self.root = session.root or ""
+        self.session, self.turn = reading.session, turn
+        self.root = self.session.root or ""
         self._git = sources.git
-        self.others = _others(sources, rows, session, turn)
+        self.others = _others(sources, reading, turn, ever=ever)
         self.head = self._ask("rev-parse", "--verify", "HEAD")
         #: Path → its two status letters. None: git could not say.
-        self.dirty = self._status() if session.git else {}
-        self.unclear_commit = False
+        self.dirty = self._status() if self.session.git else {}
         #: Git did not list what it was asked for.
         self.blind = False
-        #: The checkout held changes from before the turn.
-        self.older = False
         #: Whether a commit's files are held to what this conversation wrote (module note § NOTHING FOREIGN GOES IN).
         self.strict = (self.others.shared or bool(self.others.unseen)) if strict is None else strict
+        self._own: dict[str, tuple[set[str], set[str]]] | None = None
 
     def _ask(self, *args: str) -> str | None:
         out = self._git(self.root, *args) if self.session.git else None
@@ -1308,7 +1479,30 @@ class _Work:
             return None
         return {os.fsdecode(entry[3:]): entry[:2].decode("ascii", "replace") for entry in out.split(b"\0") if len(entry) > 3}
 
-    def collect(self) -> None:
+    def _moves(self) -> list[Move]:
+        """Every move of HEAD its reflog keeps, oldest first."""
+        return reflog(self._git, self.root, "HEAD") if self.session.git else []
+
+    def _mixed(self, path: str, edit: _Edit) -> bool:
+        """Claude Code compares the files around a Bash call: another session's write in that time is in there too, and
+        one that nobody recorded cannot be told from the command's own."""
+        times = (*self.others.wrote.get(path, ()), *self.others.unseen)
+        return edit.bash and any(a <= edit.ended and b >= edit.began for a, b in times)
+
+    def _touched_at(self, path: str) -> float:
+        """The latest a path can have changed; of a file that is gone, the nearest directory above it."""
+        place = os.path.join(self.root, path)
+        while True:
+            try:
+                return os.lstat(place).st_ctime + FILE_CLOCK_LAG_SECONDS
+            except OSError:
+                parent = os.path.dirname(place)
+                if parent == place:
+                    return math.inf
+                place = parent
+
+    def _edits(self) -> tuple[dict[str, list[_Edit]], int]:
+        """The turn's edits by their path in the checkout, and how many files it changed outside."""
         edits: dict[str, list[_Edit]] = {}
         outside = set()
         for edit in self.turn.edits:
@@ -1317,10 +1511,62 @@ class _Work:
                 outside.add(edit.path)
             else:
                 edits.setdefault(rel, []).append(edit)
-        if outside:
-            count = f"{len(outside)} files" if len(outside) > 1 else "A file"
-            self.into.loose.leave_out("change", f"{count} outside this session's workspace", "unreadable")
-            self.into.loose.hides = True
+        return edits, len(outside)
+
+    def _own_lines(self, path: str) -> tuple[set[str], set[str]]:
+        """Every line this conversation is known to have put in a file, and to have taken out of it."""
+        if self._own is None:
+            self._own = {}
+            for edit in self.turn.conversation_edits:
+                rel = _inside(self.session.root, edit.path)
+                if edit.hunks is None or rel is None or self._mixed(rel, edit):
+                    continue
+                added, removed = self._own.setdefault(rel, (set(), set()))
+                for own in edit.hunks:
+                    added |= {line[1:] for line in own.lines if line[:1] == "+"}
+                    removed |= {line[1:] for line in own.lines if line[:1] == "-"}
+        return self._own.get(path, (set(), set()))
+
+    def _wrote(self, path: str, hunk: str) -> bool:
+        """Whether this conversation wrote every changed line of a hunk in a file others wrote in too."""
+        return _is_of(hunk, *self._own_lines(path))
+
+    def _named_tests(self, commands: Iterable[str], at: str) -> list[str]:
+        """The tests that some commands named, as they are in one commit. A passing run proves what its tests assert, so they
+        are evidence even when nobody changed them. Read from the commit, never the disk: only a committed test is nobody's
+        work in progress."""
+        words = {word.split("::")[0].removeprefix("./") for command in commands for word in re.findall(r"[\w./:@+-]+", command)}
+        words = {word for word in words if TEST_PATH_RE.search(word) and ".." not in word}
+        if not words:
+            return []
+        files = self._paths("ls-tree", "-r", "-z", "--name-only", "--full-tree", at)
+        # As the command wrote it from the root, else from a directory below it.
+        below = tuple("/" + word for word in words - set(files))
+        return [path for path in files if path in words or (below and path.endswith(below))]
+
+    def _add_test(self, part: _Part, path: str, at: str) -> None:
+        text = _text_of(self._git(self.root, "cat-file", "blob", f"{at}:{path}"))
+        if text is None or keeps_secrets(path):
+            part.leave_out("test", path_label(path), "unreadable")
+        else:
+            part.add("test", path_label(path), text, {"from": "commit", "commit": at, "path": path})
+
+
+class _Work(_Checkout):
+    """What one turn changed, tested and delivered (module note § WHOSE EDIT IS IT)."""
+
+    def __init__(
+        self, sources: ReviewSources, reading: _Reading, turn: _Turn, into: _Capture, strict: bool | None = None
+    ) -> None:
+        super().__init__(sources, reading, turn, strict)
+        self.into = into
+        self.unclear_commit = False
+        #: The checkout held changes from before the turn.
+        self.older = False
+
+    def collect(self) -> None:
+        edits, outside = self._edits()
+        self.into.loose.leave_outside(outside)
         moves = self._moves()
         commits = self._commits(moves)
         for commit in commits:
@@ -1350,18 +1596,7 @@ class _Work:
 
     # -- commits ---------------------------------------------------------------
 
-    def _moves(self) -> list[_Move]:
-        """Every move of HEAD its reflog keeps, oldest first."""
-        log = self._ask("log", "-g", f"-n{REFLOG_ENTRIES}", "--date=unix", "--format=%H%x1f%P%x1f%gd%x1f%gs", "HEAD", "--")
-        moves = []
-        for line in (log or "").split("\n"):
-            sha, parents, name, subject = (line.split("\x1f", 3) + [""] * 4)[:4]
-            when = re.search(r"@\{(\d+)", name)
-            if when:
-                moves.append(_Move(int(when.group(1)), sha, len(parents.split()), subject))
-        return moves[::-1]
-
-    def _moved_otherwise(self, moves: list[_Move], commits: list[_Commit]) -> bool:
+    def _moved_otherwise(self, moves: list[Move], commits: list[_Commit]) -> bool:
         """Whether HEAD moved during the turn by anything but the turn's own commits: a pull, a rebase, a reset, a commit of
         somebody else's or of a script's. What that brought or took is in no part here. A new branch at the same commit is no
         move, and an amended commit is in the one that took its place."""
@@ -1377,16 +1612,16 @@ class _Work:
                 return True
         return True  # where HEAD was before the turn is not known
 
-    def _from_a_base(self, moves: list[_Move]) -> bool:
+    def _from_a_base(self, moves: list[Move]) -> bool:
         """Whether the turn started at a commit of a base branch: on any other, the work may be older than the turn."""
         start = next((move.sha for move in reversed(moves) if move.at < math.floor(self.turn.began)), None)
         if start is None:
             return False
         asked = ("for-each-ref", "--count=1", "--format=%(refname)")
-        base = next((refs for refs in _BASE_REFS if self._ask(*asked, *refs)), ())
+        base = next((refs for refs in BASE_REFS if self._ask(*asked, *refs)), ())
         return bool(base) and bool(self._ask(*asked, f"--contains={start}", *base))
 
-    def _commits(self, moves: list[_Move]) -> list[_Commit]:
+    def _commits(self, moves: list[Move]) -> list[_Commit]:
         """The turn's commits, oldest first: HEAD's reflog entries made while one of its `git commit` calls ran."""
         ran = [command for command in self.turn.commands if COMMIT_COMMAND_RE.search(command.command)]
         if not ran or not self.session.git:
@@ -1451,19 +1686,6 @@ class _Work:
             part.add(kind, label, "".join(hunks).rstrip("\n"), {"from": "commit", "commit": commit.sha, "path": path})
         return part
 
-    def _wrote(self, path: str, hunk: str) -> bool:
-        """Whether this conversation wrote every changed line of a commit's hunk in a file others wrote in too."""
-        added, removed = set(), set()
-        for edit in self.turn.conversation_edits:
-            if edit.hunks is not None and _inside(self.session.root, edit.path) == path and not self._mixed(path, edit):
-                for own in edit.hunks:
-                    added |= {line[1:] for line in own.lines if line[:1] == "+"}
-                    removed |= {line[1:] for line in own.lines if line[:1] == "-"}
-        lines = hunk.split("\n")[1:]
-        return all(line[1:] in added for line in lines if line[:1] == "+") and all(
-            line[1:] in removed for line in lines if line[:1] == "-"
-        )
-
     # -- what is not in a commit -------------------------------------------------
 
     def _loose(self, path: str, edits: list[_Edit], *, tracked: bool) -> None:
@@ -1515,12 +1737,6 @@ class _Work:
             now = _undone(now, edit)
         return now
 
-    def _mixed(self, path: str, edit: _Edit) -> bool:
-        """Claude Code compares the files around a Bash call: another session's write in that time is in there too, and
-        one that nobody recorded cannot be told from the command's own."""
-        times = (*self.others.wrote.get(path, ()), *self.others.unseen)
-        return edit.bash and any(a <= edit.ended and b >= edit.began for a, b in times)
-
     def _beside(self, path: str, before: str | None, now: str | None) -> bool:
         """Whether the file held uncommitted changes that are not this turn's: what is left once the turn's come off is
         not what is committed, and nor is the file."""
@@ -1566,39 +1782,15 @@ class _Work:
                 self.into.ambiguous |= self.others.shared
                 self.into.loose.leave_out(_kind(path), label, "unrelated" if self.others.shared else "missing")
 
-    def _touched_at(self, path: str) -> float:
-        """The latest a path can have changed; of a file that is gone, the nearest directory above it."""
-        place = os.path.join(self.root, path)
-        while True:
-            try:
-                return os.lstat(place).st_ctime + FILE_CLOCK_LAG_SECONDS
-            except OSError:
-                parent = os.path.dirname(place)
-                if parent == place:
-                    return math.inf
-                place = parent
-
     # -- tests -----------------------------------------------------------------
 
     def _tests(self, commits: list[_Commit]) -> None:
         """The last run of each test command with the output that answered it, and the tests those runs named."""
         runs = _test_runs(self.turn.commands)
         _add_runs(self.into.runs, runs, self.turn.edits, "turn")
-        self._named_tests([ran[-1].command for ran in runs.values()], commits)
-
-    def _named_tests(self, commands: list[str], commits: list[_Commit]) -> None:
-        """A passing run proves what its tests assert, so the tests it named are evidence even when the turn left them
-        alone. Read from the commit, never the disk: only a committed test is nobody's work in progress."""
-        words = {word.split("::")[0].removeprefix("./") for command in commands for word in re.findall(r"[\w./:@+-]+", command)}
-        words = {word for word in words if TEST_PATH_RE.search(word) and ".." not in word}
         at = commits[-1].sha if commits else self.head
-        if not words or at is None:
-            return
+        named = self._named_tests([ran[-1].command for ran in runs.values()], at) if at is not None else []
         have = {item.source.get("path") for part in (self.into.loose, *(p for _, p in self.into.commits)) for item in part.items}
-        files = self._paths("ls-tree", "-r", "-z", "--name-only", "--full-tree", at)
-        # As the command wrote it from the root, else from a directory below it.
-        below = tuple("/" + word for word in words - set(files))
-        named = [path for path in files if path in words or (below and path.endswith(below))]
         named = [path for path in named if path not in have]
         for path in named[NAMED_TESTS_MAX:]:
             self.into.runs.leave_out("test", path_label(path), "too_large")
@@ -1607,16 +1799,470 @@ class _Work:
             if swept or path in self.others.wrote or path in (self.dirty or ()):
                 # Not what ran, or not ours to show: the committed text may hold what another session wrote.
                 self.into.runs.leave_out("test", path_label(path), "unrelated" if self.others.shared else "missing")
-                continue
-            text = _text_of(self._git(self.root, "cat-file", "blob", f"{at}:{path}"))
-            if text is None or keeps_secrets(path):
-                self.into.runs.leave_out("test", path_label(path), "unreadable")
             else:
-                self.into.runs.add("test", path_label(path), text, {"from": "commit", "commit": at, "path": path})
+                self._add_test(self.into.runs, path, at or "")
+
+
+def _is_of(hunk: str, added: Container[str], removed: Container[str]) -> bool:
+    """Whether every changed line of a hunk is one of these."""
+    lines = hunk.split("\n")[1:]
+    return all(line[1:] in added for line in lines if line[:1] == "+") and all(
+        line[1:] in removed for line in lines if line[:1] == "-"
+    )
 
 
 def _kind(path: str) -> str:
     return "test" if TEST_PATH_RE.search(path) else "change"
+
+
+# ── A session's branch ────────────────────────────────────────────────────────────────────────────────────────────
+
+
+@dataclass
+class _BranchCapture:
+    """What a session's branch would show in a pull request, and what it was asked for (module note § THE BRANCH)."""
+
+    session: _Session
+    later: bool
+    branch: Branch
+    asked: _Part
+    tasks: list[tuple[str, str]]
+    reply: _Part
+    change: _Part
+    runs: _Part
+    #: How many files differ, shown or not.
+    files: int
+    revision: str
+    #: This session has work on it, committed or not.
+    worked: bool
+    whole: bool
+
+
+def _asked_of_branch(conversation: _Conversation) -> tuple[_Part, bool]:
+    """Everything the session was told, oldest first, and whether that is all of it and none of it cut. Each speaker has items
+    of its own, and every message its number, so the order between them is not lost."""
+    part, messages = _Part(), conversation.messages
+    texts = []
+    for message in messages:
+        text = _plain(message.text)
+        texts.append(scrub(text))  # each alone: what looks like the start of a key in one must not take the next
+        if texts[-1] != text:
+            part.leave_out("request", message.who, "secret")
+    sizes = [min(len(text.encode("utf-8")), TEXT_MAX_BYTES["request"]) for text in texts]
+    kept, room = {0}, MESSAGES_MAX_BYTES - sum(sizes[:1])
+    for number in range(len(texts) - 1, 0, -1):
+        room -= sizes[number]
+        if room < 0:
+            break
+        kept.add(number)
+    if conversation.earlier is not None:
+        part.leave_out("request", conversation.earlier, "missing")
+    if len(kept) < len(texts):
+        part.leave_out("request", f"{len(texts) - len(kept)} older messages, after the first", "too_large")
+    if conversation.others:
+        part.leave_out("request", "Messages from other agents", "unrelated")
+    told = len(part.omissions)
+    for who in sorted({message.who for message in messages}, key=lambda who: who != _OPERATOR):
+        held: list[int] = []
+        for number in [n for n in range(len(texts)) if n in kept and messages[n].who == who]:
+            if held and sum(sizes[n] + 32 for n in (*held, number)) > TEXT_MAX_BYTES["request"]:
+                _add_messages(part, who, held, texts)
+                held = []
+            held.append(number)
+        _add_messages(part, who, held, texts)
+    return part, conversation.earlier is None and len(kept) == len(texts) and len(part.omissions) == told
+
+
+def _add_messages(part: _Part, who: str, numbers: Sequence[int], texts: Sequence[str]) -> None:
+    of, source = f"of {len(texts)}", {"from": "transcript", "messages": [number + 1 for number in numbers]}
+    if len(texts) == 1:
+        part.add("request", who, texts[0], source)
+    elif len(numbers) == 1:
+        part.add("request", f"{who}, message {numbers[0] + 1} {of}", texts[numbers[0]], source)
+    elif numbers:
+        text = "\n\n".join(f"[message {number + 1} {of}]\n{texts[number]}" for number in numbers)
+        part.add("request", f"{who}s, message {numbers[0] + 1} to {numbers[-1] + 1} {of}", text, source)
+
+
+#: A file of this name that `keeps_secrets` names is a program: a line of it is no value.
+_PROGRAM_RE = re.compile(r"\.(?:py|[cm]?[jt]sx?|vue|go|rs|rb|java|kt|swift|php|cs|c|h|cpp|sh)$")
+_VALUE_RE = re.compile(r"[^:=]*[:=]\s*[\"']?(.*?)[\"',;]*$")
+
+
+def _is_value(line: str) -> bool:
+    """Whether a line of a file that keeps secrets says one, not only a key every file of its kind has."""
+    value = found.group(1) if (found := _VALUE_RE.match(line)) else ""
+    return len(value) >= 12 or (len(value) >= 6 and re.search(r"\d", value) is not None) or (not found and len(line) >= 24)
+
+
+#: What a line that holds a value looks like when there is no secret file to compare it with: in a program a setting in
+#: capitals or a quoted word, in prose also a key with one word after it, and one long word alone. In every other file it is
+#: whatever `_is_value` says too, and one word with a digit.
+_PROGRAM_VALUE = r"(?:export\s+|set\s+)?[A-Z][A-Z0-9_]*\s*=\s*\S.{4,}|.*[:=(]\s*[\"'`][^\s\"'`]{12,}[\"'`].*"
+_PROGRAM_VALUE_RE = re.compile(_PROGRAM_VALUE)
+_PROSE_VALUE_RE = re.compile(
+    _PROGRAM_VALUE + r"|(?:[-*]\s+)?[\"'`]?[\w.-]+[\"'`]?\s*[:=]\s*[\"'`]?[^\s\"'`]{6,}[\"'`,;]*|(?:[-*]\s+)?\S{24,}"
+)
+_WORD_RE = re.compile(r"(?:[-*]\s+)?(?=\S*\d)\S{12,}")
+_PROSE_RE = re.compile(r"\.(?:md|mdx|markdown|rst|adoc)$", re.IGNORECASE)
+
+
+def _may_be_value(path: str, line: str) -> bool:
+    if _PROGRAM_RE.search(path):
+        return _PROGRAM_VALUE_RE.fullmatch(line) is not None
+    if _PROSE_VALUE_RE.fullmatch(line) is not None:
+        return True
+    return not _PROSE_RE.search(path) and (_is_value(line) or _WORD_RE.fullmatch(line) is not None)
+
+
+#: Folders of other people's packages and of caches, which git ignores: no file in them is one the operator keeps secrets in.
+_PACKAGE_FOLDERS = frozenset(
+    {"node_modules", "site-packages", "__pycache__", ".git", ".tox", ".nox", ".mypy_cache", ".ruff_cache"}
+    | {".pytest_cache", ".gradle", ".next", ".nuxt", ".vite", ".turbo", "Pods", "DerivedData"}
+)
+
+
+def _readings_of(data: bytes) -> list[str]:
+    """The text of a file that is only compared, in every encoding it can be in: half a text still finds its copy."""
+    encodings = ["utf-16"] if data[:2] in (b"\xff\xfe", b"\xfe\xff") else ["utf-8-sig"]
+    if b"\0" in data and encodings != ["utf-16"]:
+        encodings += ["utf-16-le", "utf-16-be"]  # or one of these, with no mark that says so
+    return [data.decode(encoding, "replace").replace("\r\n", "\n") for encoding in encodings]
+
+
+class _BranchWork(_Checkout):
+    """Everything between where the branch left its base and the files as they are now, one difference per file."""
+
+    def __init__(self, sources: ReviewSources, reading: _Reading, branch: Branch, strict: bool | None = None) -> None:
+        said, turn = reading.turn.conversation, reading.turn
+        told = replace(turn, edits=turn.conversation_edits, commands=said.commands, began=said.began)
+        super().__init__(sources, reading, told, strict, ever=True)
+        self.branch, self.said, self.change, self.runs = branch, said, _Part(), _Part()
+        self.edits, outside = self._edits()
+        self.change.leave_outside(outside)
+        committed = _differing(self._git, self.root, branch.fork, branch.head)
+        self.listed = committed is not None
+        self.committed = frozenset(committed or ())
+        self.moves = self._moves()
+        row = _live_row(reading.rows, self.session.lineage).get("created_at")
+        self.since = math.floor(min(said.began, float(row)) if isinstance(row, (int, float)) else said.began)
+        self.ours = self._ours()
+        #: Files that a commit nobody here made has touched: another session's, or from before this one.
+        self.elsewhere = {path for commit in branch.commits or () if commit.sha not in self.ours for path in commit.files}
+        #: A file that keeps secrets could not be compared with: what may be a copy of it is held back.
+        self.unread = False
+        self.secrets = self._secrets()
+        #: Path → digest, of each uncommitted file that is shown.
+        self.digests: dict[str, str] = {}
+        #: Something uncommitted is not this conversation's, or is from before it.
+        self.mixed = False
+
+    def _ours(self) -> set[str]:
+        """The branch's commits that this session made: owned by review_branch.py § WHO MADE A COMMIT. Those of this checkout
+        since the session began, and those a `git commit` of this conversation made on the branch in another one."""
+        ran = [command for command in self.turn.commands if COMMIT_COMMAND_RE.search(command.command)]
+        theirs = [*self.others.commits, *self.others.ended_commits]
+        moves = [move for move in self.moves if move.at >= self.since]
+        moves += [move for move in self.branch.moves if any(_spans(command, move.at) for command in ran)]
+        shas, seconds = made_in(move for move in moves if not any(math.floor(a) <= move.at <= math.ceil(b) for a, b in theirs))
+        return {commit.sha for commit in self.branch.commits or () if commit.sha in shas or commit.authored in seconds}
+
+    def _secrets(self) -> list[tuple[frozenset[str], frozenset[str]]]:
+        """The lines of every file that keeps secrets and that this checkout, git or this conversation knows, to find them under
+        another name: a rename or a copy is a file like any other. For each: all its lines, and those that hold a value. They are
+        read to be compared, in here, and none is ever shown. One that cannot be read, or is past the bound, sets `unread`."""
+        texts: list[tuple[str, str]] = []
+        for edit in self.turn.conversation_edits:
+            if keeps_secrets(edit.path):
+                texts.append((edit.path, "\n".join(line[1:] for hunk in edit.hunks or () for line in hunk.lines)))
+                self.unread |= edit.hunks is None and not os.path.isfile(os.path.join(self.root, edit.path))
+        named, within = self._ignored()
+        blobs, tracked = self._secret_blobs()
+        here = [
+            path
+            for path in dict.fromkeys((*sorted(self.dirty or ()), *named, *self._beside_tracked(tracked)))
+            if keeps_secrets(path)
+        ]
+        room = SECRET_FILES_MAX - len(here) - len(blobs)
+        self.unread |= len(within) > room
+        for path in (*here, *within[: max(room, 0)])[:SECRET_FILES_MAX]:
+            texts += [(path, text) for text in _readings_of(self._kept_here(path))]
+        for blob, path in list(blobs.items())[: max(SECRET_FILES_MAX - len(here), 0)]:
+            data = self._git(self.root, "cat-file", "blob", blob)
+            self.unread |= data is None
+            texts += [(path, text) for text in _readings_of(data or b"")]
+        found = []
+        for path, text in dict.fromkeys(texts):
+            lines = frozenset(line.strip() for line in text.split("\n") if len(line.strip()) >= 4)
+            values = frozenset() if _PROGRAM_RE.search(path) else frozenset(line for line in lines if _is_value(line))
+            if lines:
+                found.append((lines, values))
+        return found
+
+    def _kept_here(self, path: str) -> bytes:
+        """What is in a file that keeps secrets, as it stands. A link is followed, as nothing read here is shown: a worktree's
+        `.env` is often one."""
+        try:
+            with _open_regular(os.path.join(self.root, path), follow=True) as handle:
+                data = handle.read(FILE_MAX_BYTES + 1)
+        except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+            return b""  # deleted, or a folder of that name: nothing a file could be a copy of
+        except OSError:  # a pipe too: a password manager can serve a `.env` through one
+            self.unread = True
+            return b""
+        self.unread |= len(data) > FILE_MAX_BYTES
+        return data
+
+    def _ignored(self) -> tuple[list[str], list[str]]:
+        """What git ignores here: the files it names, and those that keep secrets in the folders it names, nearest first.
+        Packages and caches are passed by. Past `IGNORED_LOOK_MAX` names the rest is unread."""
+        out = self._git(self.root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+        self.unread |= out is None
+        names = [os.fsdecode(name) for name in (out or b"").split(b"\0") if name]
+        found, looked, folders = [], 0, deque(name.rstrip("/") for name in names if name.endswith("/"))
+        folders = deque(folder for folder in folders if _PACKAGE_FOLDERS.isdisjoint(folder.split("/")))
+        while folders and looked < IGNORED_LOOK_MAX:
+            folder = folders.popleft()
+            try:
+                with os.scandir(os.path.join(self.root, folder)) as entries:
+                    for entry in itertools.islice(entries, IGNORED_LOOK_MAX - looked):
+                        looked += 1
+                        path = f"{folder}/{entry.name}"
+                        if entry.is_dir(follow_symlinks=False):
+                            folders.extend([path] if entry.name not in _PACKAGE_FOLDERS else [])
+                        elif keeps_secrets(path):
+                            found.append(path)
+            except FileNotFoundError:
+                continue  # gone since git named it
+            except OSError:
+                self.unread = True
+        self.unread |= bool(folders) or looked >= IGNORED_LOOK_MAX
+        return [name for name in names if not name.endswith("/")], found
+
+    def _beside_tracked(self, tracked: Iterable[str]) -> list[str]:
+        """What stands in the folders that hold a file of git's or a changed one, and above them. Git names no pipe."""
+        folders = {""}
+        for path in (*tracked, *(self.dirty or ())):
+            while (path := os.path.dirname(path)) not in folders:
+                folders.add(path)
+        found = []
+        for folder in sorted(folders):
+            try:
+                found += [os.path.join(folder, name) for name in sorted(os.listdir(os.path.join(self.root, folder)))]
+            except (FileNotFoundError, NotADirectoryError):
+                continue  # deleted, or a file has its place
+            except OSError:
+                self.unread = True
+        return found
+
+    def _secret_blobs(self) -> tuple[dict[str, str], set[str]]:
+        """Every version git has of a file that keeps secrets, on the branch and where it began: its id, and a path of it. And
+        every path git has there."""
+        blobs: dict[str, str] = {}
+        tracked: set[str] = set()
+        for tree in dict.fromkeys((self.branch.head, self.branch.fork)):
+            out = self._git(self.root, "ls-tree", "-r", "-z", "--full-tree", tree)
+            self.unread |= out is None
+            for entry in (out or b"").split(b"\0"):
+                said, _, name = entry.partition(b"\t")
+                tracked |= {path := os.fsdecode(name)} - {""}
+                if keeps_secrets(path) and b" blob " in said:
+                    blobs.setdefault(said.split()[-1].decode("ascii"), path)
+        touched = {path for commit in self.branch.commits or () for path in commit.files if keeps_secrets(path)}
+        if touched:  # a version that came and went between the two
+            shape = ("-m", "--full-history", "--raw", "--no-abbrev", "--no-renames", "--format=")
+            out = self._git(self.root, "log", "-z", *shape, f"{self.branch.fork}..{self.branch.head}", "--", *sorted(touched))
+            self.unread |= out is None
+            parts = iter((out or b"").split(b"\0"))
+            for part in parts:
+                if not part.lstrip(b"\n").startswith(b":"):
+                    continue
+                _, _, before, after, _ = part.decode("ascii", "replace").split()
+                path = os.fsdecode(next(parts, b""))
+                blobs |= {blob: path for blob in (before, after) if blob.strip("0") and blob not in blobs}
+        return blobs, tracked
+
+    def _keeps_a_secret(self, path: str, hunks: Sequence[str]) -> bool:
+        shown = {line[1:].strip() for hunk in hunks for line in hunk.split("\n") if not line.startswith("@@")}
+        if self.unread and any(_may_be_value(path, line) for line in shown):
+            return True  # it may be a copy of the one that could not be read
+        return any(shown & values or 2 * len(shown & lines) >= len(lines) for lines, values in self.secrets)
+
+    # -- the files ---------------------------------------------------------------
+
+    def collect(self) -> None:
+        names = self.committed | set(self.dirty or ())
+        # What this session has no part in comes last: it is the first to have no place left.
+        paths = sorted(names, key=lambda path: (path in self.elsewhere or path not in self.edits, path))
+        _each_change(self.change, paths, self._show)
+        self.change.omissions.sort(key=lambda left: left[2] == "unrelated")
+        commands = _add_conversation_runs(self.runs, self.turn.commands, self.turn.edits, clipped=self.said.clipped)
+        named = [path for path in self._named_tests(commands, self.branch.head) if path not in names]
+        for path in named[NAMED_TESTS_MAX:]:
+            self.runs.leave_out("test", path_label(path), "too_large")
+        for path in named[:NAMED_TESTS_MAX]:
+            self._add_test(self.runs, path, self.branch.head)
+        submodules = os.path.lexists(os.path.join(self.root, ".gitmodules"))  # `_status` leaves them out
+        self.change.hides |= self.blind or submodules or self.said.untraced or self._committed_elsewhere()
+
+    def _show(self, path: str, kind: str, label: str) -> None:
+        edits = self.edits.get(path, [])
+        if any(keeps_secrets(edit.path) for edit in edits):
+            self.change.leave_out(kind, label, "secret")
+        elif path in (self.dirty or ()):
+            self._uncommitted(path, kind, label, edits)
+        else:
+            self._committed(path, kind, label)
+
+    def _held(self, path: str) -> bool:
+        """Whether only what this conversation is known to have written may be shown of a file."""
+        return self.strict or path in self.others.wrote or path in self.elsewhere
+
+    def _committed(self, path: str, kind: str, label: str) -> None:
+        between, held = (self.branch.fork, self.branch.head), self._held(path)
+        hunks, unread = _hunks_between(self._git, self.root, between, path, 0 if held else CONTEXT_LINES)
+        if unread:
+            self.change.leave_out(kind, label, unread)
+            return
+        source = {"from": "commit", "commit": self.branch.head, "base": self.branch.fork, "path": path}
+        self._keep(kind, label, hunks, self._own_lines(path) if held else None, source)
+
+    def _uncommitted(self, path: str, kind: str, label: str, edits: list[_Edit]) -> None:
+        """One file that is not as its last commit has it. It is shown as it is now only as far as the conversation's own edits,
+        and commits that may be shown, explain it; the rest is named."""
+        self.change.hides |= path.endswith("/")  # another repository: git names it and nothing in it
+        if not edits:
+            self._unexplained(path, kind, label)
+            return
+        try:
+            data = _read_inside(self.root, path)
+            before, last = (self._text_at(at, path) for at in (self.branch.fork, self.branch.head))
+            now = _text_of(data)
+            if data is not None and now is None:
+                raise OSError("not text")
+        except OSError:
+            self.change.leave_out(kind, label, "unreadable")
+            self.digests[path] = "unread"
+            return
+        held, own = self._held(path), self._own_lines(path)
+        # Not there before and nobody else here: all of it is new, also what the record leaves out (`_Work._before`).
+        fresh = before is None and last is None and edits[0].created and not held
+        since = _hunks(line_diff(last or "", now or "", 0))
+        explained = [fresh or _is_of(hunk, own[0] | _BLANK, own[1] | _BLANK) for hunk in since]
+        if since and not any(explained):
+            self._unexplained(path, kind, label)
+            return
+        self.digests[path] = digest_of(data or b"")
+        source = {"from": "file", "path": path, "digest": self.digests[path], "base": self.branch.fork}
+        if all(explained) and not held:
+            self._keep(kind, label, _hunks(line_diff(before or "", now or "", CONTEXT_LINES)), None, source)
+            return
+        self.mixed |= not all(explained)
+        if not held:  # what is committed may be shown, whoever's record it is in
+            for hunk in _hunks(line_diff(before or "", last or "", 0)):
+                own = tuple(  # type: ignore[assignment]
+                    known | {line[1:] for line in hunk.split("\n")[1:] if line[:1] == mark}
+                    for known, mark in zip(own, "+-", strict=True)
+                )
+        self._keep(kind, label, _hunks(line_diff(before or "", now or "", 0)), own, source)
+
+    def _unexplained(self, path: str, kind: str, label: str) -> None:
+        self.mixed |= path in self.others.wrote or self._touched_at(path) < self.said.began
+        self.change.leave_out(kind, label, "unrelated")
+        if path in self.committed:  # what the branch has of it is no less evidence
+            self._committed(path, kind, label)
+
+    def _keep(self, kind: str, label: str, hunks: list[str], own: tuple[set[str], set[str]] | None, source: Json) -> None:
+        """Put hunks in the change. `own`: only those of these lines, and that there are others is said."""
+        if own is not None:
+            kept = [hunk for hunk in hunks if _is_of(hunk, own[0] | _BLANK, own[1] | _BLANK)]
+            if len(kept) < len(hunks):
+                self.change.leave_out(kind, label, "unrelated")
+            hunks = [re.sub(r"^(@@ [^@]* @@).*", r"\1", hunk) for hunk in kept]
+        if not hunks:
+            return
+        if self._keeps_a_secret(str(source["path"]), hunks):
+            self.change.leave_out(kind, label, "secret")
+            return
+        self.change.add(kind, label, "\n".join(hunk.rstrip("\n") for hunk in hunks), source)
+
+    def _text_at(self, commit: str, path: str) -> str | None:
+        """A file's text in a commit, None when there was no such file. OSError: there was, and it cannot be shown."""
+        if self._ask("cat-file", "-t", f"{commit}:{path}") != "blob":
+            return None
+        text = _text_of(self._git(self.root, "cat-file", "blob", f"{commit}:{path}"))
+        if text is None:
+            raise OSError("not text")
+        return text
+
+    # -- what the list is worth --------------------------------------------------
+
+    def _committed_elsewhere(self) -> bool:
+        """Whether a commit this conversation ran is in no reflog of this checkout and branch: there is another one."""
+        made = [move.at for move in (*self.moves, *self.branch.moves) if move.subject.startswith("commit")]
+        ran = [
+            one
+            for one in self.turn.commands
+            if COMMIT_COMMAND_RE.search(one.command) and one.text is not None and not one.errored
+        ]
+        return any(not any(_spans(command, at) for at in made) for command in ran)
+
+    def whole(self) -> bool:
+        """Whether nothing of what was asked can have been done anywhere but in the branch's own change (module note § WHAT WAS
+        NOT CHANGED)."""
+        branch, said, commits = self.branch, self.said, self.branch.commits
+        if commits is None or branch.cut_at is None or not branch.from_base or not said.messages or self.mixed:
+            return False
+        if said.earlier is not None or min(message.at for message in said.messages) < branch.cut_at + 1:
+            return False  # asked before there was this branch, or in words nobody can read any more
+        if any(commit.sha not in self.ours or commit.authored < math.floor(said.began) for commit in commits):
+            return False
+        there = {commit.sha for commit in commits}, {commit.authored for commit in commits}
+        made = [move for move in self.moves if move.made and move.at >= math.floor(said.began)]
+        if any(move.sha not in there[0] and move.at not in there[1] for move in made):
+            return False  # it made a commit that the branch does not have: on another branch, or landed and dropped since
+        ask = partial(self._git, self.root)
+        return whole_branch(ask, branch.base_ref, branch.fork, branch.head, self.committed)
+
+
+#: A line with nothing in it is nobody's.
+_BLANK = frozenset({"", " ", "\t"})
+
+
+def _hunks(diff: str) -> list[str]:
+    return [hunk for hunk in re.split(r"^(?=@@ )", diff, flags=re.MULTILINE) if hunk]
+
+
+def _capture_branch(sources: ReviewSources, reading: _Reading, strict: bool | None = None) -> _BranchCapture | None:
+    """The session's branch as it stands. None when its checkout is on no branch of its own."""
+    session, turn = reading.session, reading.turn
+    branch = branch_of(sources.git, session.root) if session.git and session.root is not None else None
+    if branch is None or branch.commits is None:
+        return None  # with no list of its commits, nobody can say whose they are
+    work = _BranchWork(sources, reading, branch, strict)
+    if work.dirty is None or not work.listed or work.head != branch.head:
+        return None  # git does not answer, or the branch moves as it is read
+    work.collect()
+    trace = None if turn.later else sources.transcripts.turn_trace(session.name)
+    work.change.hides |= trace is not None and bool(trace.get("edited_files")) and not turn.edits
+    asked, all_asked = _asked_of_branch(turn.conversation)
+    if not asked.items:
+        asked, _ = _request_and_tasks(sources, session, turn)
+        asked.items = asked.items[:1]
+    by_operator = any(message.who == _OPERATOR for message in turn.conversation.messages)
+    claim = "The branch does what the operator asked for in this session, as their later messages left it"
+    if not by_operator:
+        claim = "The branch does what it was asked for in this session, as the later messages left it"
+    tasks = _claims(sources, session, asked) or [("request", claim)]
+    names = [f"{work.digests.get(path, 'named')} {path}" for path in sorted(work.dirty)]
+    # Clean, it is its commit; else a digest of that and of every file that is not as the commit has it.
+    revision = digest_of("\n".join([branch.head, *names])) if work.dirty else branch.head
+    worked = bool(work.ours or work.digests)
+    whole = all_asked and work.whole() and not _agreed_before(sources, session, turn.conversation.began)
+    files = len(work.committed | set(work.dirty))
+    return _BranchCapture(
+        session, turn.later, branch, asked, tasks, reading.reply, work.change, work.runs, files, revision, worked, whole
+    )
 
 
 # ── Scopes and packets ────────────────────────────────────────────────────────────────────────────────────────────
@@ -1739,7 +2385,47 @@ def _whole(capture: _Capture) -> bool:
 Latest = Callable[[Json], "str | None"]
 
 
-def _offer(capture: _Capture, latest: Latest) -> Json:
+def _branch_packet(capture: _BranchCapture) -> tuple[Json, Json]:
+    """The branch as the wire's packet. Its largest files are left out by name until it fits (`pack_to_fit`)."""
+    change = replace(capture.change, items=list(capture.change.items), omissions=list(capture.change.omissions))
+    target = _target(capture.session, "branch", capture.revision)
+    parts = [capture.asked, capture.reply, change, capture.runs]
+    while change.items and sum(len(part.items) for part in parts) > REVIEW_EVIDENCE_MAX:
+        last = change.items.pop()  # the one this session's record says least of (`_BranchWork.collect`)
+        change.leave_out(last.kind, last.label, "too_large")
+    return pack_to_fit(target, capture.tasks, parts, change, over="branch", whole=capture.whole)
+
+
+def _branch_offer(capture: _BranchCapture | None, latest: Latest) -> Json | None:
+    if capture is None or not capture.worked:
+        return None
+    try:
+        packet, _ = _branch_packet(capture)
+    except _TooLarge:
+        return None
+    if packet_issue(packet) is not None:
+        return None
+    return {
+        "target": packet["target"],
+        "name": path_label(capture.branch.name),
+        "base": path_label(capture.branch.base),
+        "commits": sum(not commit.merge for commit in capture.branch.commits or ()),
+        "files": capture.files,
+        "tasks": len(packet["tasks"]),
+        "leaves_out": packet["omissions"],
+        "latest": latest(packet["target"]),
+    }
+
+
+def _offer(sources: ReviewSources, reading: _Reading, latest: Latest) -> Json:
+    """What can be reviewed: the turn, whole or in parts, and beside it the session's branch, where it has one to itself."""
+    offer = _turn_offer(_capture(sources, reading), latest)
+    alone = reading.session.git and not _beside(reading.rows, reading.session)
+    branch = _branch_offer(_capture_branch(sources, reading), latest) if alone and offer["state"] != "none" else None
+    return offer if branch is None else {**offer, "branch": branch}
+
+
+def _turn_offer(capture: _Capture, latest: Latest) -> Json:
     if _whole(capture):
         target = _target(capture.session, "turn", capture.revision())
         return {"state": "ready", "target": target, "tasks": len(capture.tasks), "latest": latest(target)}
@@ -1766,7 +2452,7 @@ def resolve_target(sources: ReviewSources, lineage: str, latest: Latest = _no_la
     if not isinstance(lineage, str) or not LINEAGE.fullmatch(lineage):
         raise EvidenceRefused("unknown_session", "evidence_missing", "That is not a lineage id")
     try:
-        return _offer(_capture(sources, lineage), latest)
+        return _offer(sources, _read(sources, lineage), latest)
     except _NoTurn as nothing:
         return {"state": "none", "reason": nothing.reason}
 
@@ -1778,12 +2464,19 @@ def _refused(message: str, code: str, reason: str, offer: Json) -> EvidenceRefus
 def _pin(sources: ReviewSources, target: Json, latest: Latest) -> tuple[Json, Json]:
     """One capture held to one target: its packet, or the refusal that says what is there instead."""
     try:
-        capture = _capture(sources, target["lineage"])
+        reading = _read(sources, target["lineage"])
+        if target["scope"] == "branch":
+            return _pin_branch(sources, reading, target, latest)
+        capture = _capture(sources, reading)
     except _NoTurn as nothing:
         offer = {"state": "none", "reason": nothing.reason}
         if nothing.reason == "busy":
             raise _refused("The turn is not over", "not_finished", "evidence_changed", offer) from None
         raise _refused("The turn cannot be read", "stale_target", "evidence_missing", offer) from None
+
+    def there_is() -> Json:
+        return _offer(sources, reading, latest)
+
     session, scope, revision = capture.session, target["scope"], target["revision"]
     same_turn = target == _target(session, scope, revision)
     if same_turn and scope == "turn" and (capture.ambiguous or capture.partial):
@@ -1792,20 +2485,31 @@ def _pin(sources: ReviewSources, target: Json, latest: Latest) -> tuple[Json, Js
             if capture.ambiguous
             else "The turn is too long to read whole"
         )
-        raise _refused(
-            message, "needs_scope", "evidence_changed" if capture.ambiguous else "evidence_too_large", _offer(capture, latest)
-        )
+        raise _refused(message, "needs_scope", "evidence_changed" if capture.ambiguous else "evidence_too_large", there_is())
     there = [(scope_, revision_) for scope_, revision_, _, _ in _narrower(capture)] + [("turn", capture.revision())]
     if not same_turn or (scope, revision) not in there:
-        raise _refused("The work has changed since it was offered", "stale_target", "evidence_changed", _offer(capture, latest))
+        raise _refused("The work has changed since it was offered", "stale_target", "evidence_changed", there_is())
     try:
         packet, provenance = _packet(capture, scope, revision)
     except _TooLarge:
         code = "needs_scope" if scope == "turn" else "stale_target"
-        raise _refused("The evidence does not fit one review", code, "evidence_too_large", _offer(capture, latest)) from None
+        raise _refused("The evidence does not fit one review", code, "evidence_too_large", there_is()) from None
     if packet_issue(packet) is not None:
-        raise _refused("The turn has nothing to check", "stale_target", "evidence_missing", _offer(capture, latest))
+        raise _refused("The turn has nothing to check", "stale_target", "evidence_missing", there_is())
     return packet, provenance
+
+
+def _pin_branch(sources: ReviewSources, reading: _Reading, target: Json, latest: Latest) -> tuple[Json, Json]:
+    capture = None if _beside(reading.rows, reading.session) else _capture_branch(sources, reading)
+    if capture is not None and capture.worked and target == _target(capture.session, "branch", capture.revision):
+        try:
+            packet, provenance = _branch_packet(capture)
+            if packet_issue(packet) is None:
+                return packet, provenance
+        except _TooLarge:
+            pass
+    message = "The branch has changed since it was offered"
+    raise _refused(message, "stale_target", "evidence_changed", _offer(sources, reading, latest))
 
 
 def collect_evidence(sources: ReviewSources, target: object, latest: Latest = _no_latest) -> PinnedEvidence:
@@ -1843,7 +2547,11 @@ def check_freshness(sources: ReviewSources, target: object, digest: str | None =
         session = _session_of(sources, _live_row(list(sources.rows()), wanted["lineage"]), wanted["lineage"])
         if session.conversation != wanted["conversation"]:
             return unknown  # its transcript is no longer the session's: nothing here can say
-        capture = _capture(sources, wanted["lineage"], wanted["turn"])
+        reading = _read(sources, wanted["lineage"], wanted["turn"])
+        if wanted["scope"] == "branch":
+            moved = _branch_moved(sources, reading, wanted, digest)
+            return stale(*moved) if moved else {"state": "current", "checked_at": checked_at}
+        capture = _capture(sources, reading)
     except (EvidenceRefused, _NoTurn):
         return unknown
     if wanted["scope"] == "artifact":
@@ -1856,12 +2564,35 @@ def check_freshness(sources: ReviewSources, target: object, digest: str | None =
             return stale("revision", now)
     if capture.later:
         return stale("turn", revision)
-    if digest is not None and not _same_evidence(sources, capture, wanted, digest):
+    if digest is not None and not _same_evidence(sources, reading, capture, wanted, digest):
         return stale("evidence", revision)
     return {"state": "current", "checked_at": checked_at}
 
 
-def _same_evidence(sources: ReviewSources, capture: _Capture, target: Json, digest: str) -> bool:
+def _branch_moved(sources: ReviewSources, reading: _Reading, target: Json, digest: str | None) -> tuple[str, str | None] | None:
+    """What moved of a reviewed branch and where it stands now, or None. `_NoTurn` when its checkout cannot say."""
+    root = reading.session.root
+    if not reading.session.git or root is None or sources.git(root, "rev-parse", "--verify", "HEAD") is None:
+        raise _NoTurn("no_transcript")
+    capture = _capture_branch(sources, reading)
+    if capture is None:
+        return "revision", None  # its checkout is on another branch now, or on none
+    if capture.revision != target["revision"]:
+        return "revision", capture.revision
+    if capture.later:
+        return "turn", capture.revision
+    # Fewer lines of it are shown while another session may have written here: as in `_same_evidence`, no change of the work.
+    for strict in (None, True, False) if digest is not None else ():
+        again = capture if strict is None else _capture_branch(sources, reading, strict)
+        try:
+            if again is not None and evidence_digest(_branch_packet(again)[0]["evidence"]) == digest:
+                return None
+        except _TooLarge:
+            continue
+    return ("evidence", capture.revision) if digest is not None else None
+
+
+def _same_evidence(sources: ReviewSources, reading: _Reading, capture: _Capture, target: Json, digest: str) -> bool:
     """Whether the target's packet still has this digest. A commit is shown in fewer lines while another session shares the
     checkout, so one that came or went since is tried both ways: it is not a change of the work."""
 
@@ -1875,10 +2606,7 @@ def _same_evidence(sources: ReviewSources, capture: _Capture, target: Json, dige
         return True
     if not capture.commits:
         return False
-    try:
-        return any(same(_capture(sources, target["lineage"], target["turn"], strict)) for strict in (True, False))
-    except (EvidenceRefused, _NoTurn):
-        return False
+    return any(same(_capture(sources, reading, strict)) for strict in (True, False))
 
 
 def _revision_now(sources: ReviewSources, capture: _Capture, scope: str, revision: str) -> str | None:
@@ -1907,40 +2635,41 @@ def _revision_now(sources: ReviewSources, capture: _Capture, scope: str, revisio
 # the worker's turn to be over and one reading is enough. Which step, and when: owned by lead/step_review.py.
 
 
-def delivered_change(git: GitRunner, root: str, base: str, head: str) -> tuple[_Part, list[str]]:
-    """Every file that differs between two commits, in path order, and their paths."""
+def _differing(git: GitRunner, root: str, base: str, head: str) -> list[str] | None:
+    """Every file that differs between two commits, in path order."""
     listed = git(root, "diff-tree", "-r", "--name-only", "--no-renames", "-z", base, head)
-    if listed is None:
-        raise EvidenceRefused("stale_target", "evidence_missing", "The delivered commit cannot be read")
-    part, paths = _Part(), [os.fsdecode(name) for name in listed.split(b"\0") if name]
+    return None if listed is None else [os.fsdecode(name) for name in listed.split(b"\0") if name]
+
+
+def _each_change(part: _Part, paths: Iterable[str], show: Callable[[str, str, str], None]) -> None:
+    """One difference per file: `show` puts a path's own in `part`, by its kind and label. A file that keeps secrets, and one
+    past what a packet has places for, is only named."""
     for number, path in enumerate(paths):
         kind, label = _kind(path), part.name(path)
         if number >= REVIEW_EVIDENCE_MAX:
             part.leave_out(kind, label, "too_large")
-            continue
-        hunks, unread = ([], "secret") if keeps_secrets(path) else _hunks_between(git, root, (base, head), path, CONTEXT_LINES)
+        elif keeps_secrets(path):
+            part.leave_out(kind, label, "secret")
+        else:
+            show(path, kind, label)
+
+
+def delivered_change(git: GitRunner, root: str, base: str, head: str) -> tuple[_Part, list[str]]:
+    """Every file that differs between two commits, in path order, and their paths."""
+    paths, part = _differing(git, root, base, head), _Part()
+    if paths is None:
+        raise EvidenceRefused("stale_target", "evidence_missing", "The delivered commit cannot be read")
+
+    def show(path: str, kind: str, label: str) -> None:
+        hunks, unread = _hunks_between(git, root, (base, head), path, CONTEXT_LINES)
         if unread:
             part.leave_out(kind, label, unread)
         else:
             source = {"from": "commit", "commit": head, "base": base, "path": path}
             part.add(kind, label, "".join(hunks).rstrip("\n"), source)
+
+    _each_change(part, paths, show)
     return part, paths
-
-
-def whole_branch(ask: Callable[..., bytes | None], tip: str, fork: str, head: str, files: Iterable[str]) -> bool:
-    """Whether `files`, all that differs between `fork` and `head`, is all a branch ever delivered to the base at `tip`. A
-    branch that was merged once and went on leaves its base at a commit of its own, not on the base's first-parent line. One
-    that was squashed, took the base in again and went on has a commit that touched a file which no longer differs. In both,
-    what landed before is in no diff. A change the branch took back reads the same, and is a doubt too."""
-    line = ask("rev-list", "--first-parent", f"{fork}..{tip}")
-    touched = ask("log", "--no-merges", "--no-renames", "--format=", "--name-only", "-z", f"{fork}..{head}", "--")
-    if line is None or touched is None:
-        return False
-    after = line.decode("ascii", "replace").split()
-    left_at = ask("rev-parse", "--verify", f"{after[-1]}^1" if after else f"{tip}^{{commit}}")
-    if (left_at or b"").decode("ascii", "replace").strip() != fork:
-        return False
-    return {os.fsdecode(path) for path in touched.split(b"\0") if path} <= set(files)
 
 
 def conversation_runs(transcript: str | None) -> _Part:
@@ -1951,31 +2680,48 @@ def conversation_runs(transcript: str | None) -> _Part:
     except OSError:
         lines, clipped = [], True
     record = _record_of(parse_entries(lines))
-    runs = _test_runs(record.commands)
+    _add_conversation_runs(part, record.commands, record.edits, clipped=clipped)
+    return part
+
+
+def _add_conversation_runs(part: _Part, commands: Iterable[_Command], edits: Iterable[_Edit], *, clipped: bool) -> list[str]:
+    """The newest test runs of a conversation, and their commands. `clipped`: it was not read from its beginning."""
+    runs = _test_runs(commands)
     newest = sorted(runs, key=lambda line: runs[line][-1].at)[-CONVERSATION_RUNS_MAX:]
-    _add_runs(part, {line: runs[line] for line in newest}, record.edits, "conversation")
+    _add_runs(part, {line: runs[line] for line in newest}, edits, "conversation")
     if clipped or len(runs) > len(newest):
         part.leave_out("test_result", "Older test runs of this conversation", "too_large")
     if not runs:
         part.leave_out("test_result", "A test run of this conversation", "missing")
-    return part
+    return [runs[line][-1].command for line in newest]
+
+
+def pack_to_fit(
+    target: Json, tasks: Sequence[tuple[str, str]], parts: Sequence[_Part], spare: _Part, *, over: str, whole: bool
+) -> tuple[Json, Json]:
+    """`pack`, with the largest items of `spare` (one of `parts`) left out by name until it fits: a task whose proof went is
+    then unproven, never held. `_TooLarge` when it does not fit without any of them."""
+    while True:
+        try:
+            if sum(len(item.text) for part in parts for item in part.items) > REVIEW_PACKET_MAX_BYTES:
+                raise _TooLarge  # its JSON is no shorter
+            return pack(target, tasks, parts, over=over, whole=whole)
+        except _TooLarge:
+            if not spare.items:
+                raise
+            largest = max(spare.items, key=lambda item: utf8_bytes(item.text))
+            spare.items.remove(largest)
+            spare.leave_out(largest.kind, largest.label, "too_large")
 
 
 def pin_delivery(
     target: Json, tasks: Sequence[tuple[str, str]], parts: Sequence[_Part], spare: _Part, captured_at: float, *, whole: bool
 ) -> PinnedEvidence:
-    """The packet of a LEAD step's delivery. `whole`: owned by `pack`. When it does not fit, the largest items of `spare` (one of `parts`) are left out by name until
-    it does: a task whose proof went is then unproven, never held."""
-    while True:
-        try:
-            packet, provenance = pack(target, tasks, parts, over="step", whole=whole)
-            break
-        except _TooLarge:
-            if not spare.items:
-                raise EvidenceRefused("stale_target", "evidence_too_large", "The delivery does not fit one review") from None
-            largest = max(spare.items, key=lambda item: utf8_bytes(item.text))
-            spare.items.remove(largest)
-            spare.leave_out(largest.kind, largest.label, "too_large")
+    """The packet of a LEAD step's delivery. `whole`: owned by `pack`. `spare`: owned by `pack_to_fit`."""
+    try:
+        packet, provenance = pack_to_fit(target, tasks, parts, spare, over="step", whole=whole)
+    except _TooLarge:
+        raise EvidenceRefused("stale_target", "evidence_too_large", "The delivery does not fit one review") from None
     if packet_issue(packet) is not None:
         raise EvidenceRefused("stale_target", "evidence_missing", "The delivery has nothing to check")
     return PinnedEvidence(packet, evidence_digest(packet["evidence"]), provenance, captured_at)
@@ -1998,7 +2744,7 @@ def clean_target(value: object) -> Json | None:
         return None
     if scope not in REVIEW_SCOPES or not FINDING_REVISION_RE.fullmatch(revision):
         return None
-    if scope != "turn" and (scope == "commit") == (REVIEW_DIGEST_RE.fullmatch(revision) is not None):
+    if scope not in ("branch", "turn") and (scope == "commit") == (REVIEW_DIGEST_RE.fullmatch(revision) is not None):
         return None
     return {name: value[name] for name in TARGET_FIELDS}
 

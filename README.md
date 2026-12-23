@@ -155,9 +155,10 @@ process count means the rack could not check.
   The bridge holds the latest 16 incidents across the rack in memory. Switching capture off or
   restarting the bridge clears them. The records exclude prompts, command lines and terminal text.
 
-**Adversarial review**, also off by default, has a second model challenge a finished turn. **LEAD lessons**, off by default
-too, has a model read a finished LEAD run and draft at most one lesson from it, which you keep or drop. They are the two
-parts that can use your Claude plan, and each has its own switch. A review or a reflection is one call on your own login, at
+**Adversarial review**, also off by default, has a second model challenge what a session did: its whole branch, as a pull
+request would show it, or its last finished turn. **LEAD lessons**, off by default too, has a model read a finished LEAD run
+and draft at most one lesson from it, which you keep or drop. They are the two parts that can use your Claude plan, and each
+has its own switch. A review or a reflection is one call on your own login, at
 most 2.00 USD at list price, and nothing is sent until you switch that part on, add a login and press REVIEW or REFLECT. A
 call past the plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near the limit, and
 switching extra usage off there is the sure way. [How reviews are set up](bridge/README.md#adversarial-review-and-your-claude-plan) ·

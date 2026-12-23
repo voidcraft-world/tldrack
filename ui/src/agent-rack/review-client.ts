@@ -1,5 +1,5 @@
 /**
- * ADVERSARIAL REVIEW: one finished turn, challenged by a reviewer that can only return a report. What a review is, the
+ * ADVERSARIAL REVIEW: a session's branch or its last finished turn, challenged by a reviewer that can only return a report. What a review is, the
  * bounds, the routes and the refusals: owned by `schemas/src/reviews.ts` — see the note there. This file decides when to
  * ask, what a late answer is worth, and how a press is sent.
  *
@@ -96,10 +96,11 @@ export type ReviewsCapability =
 
 /** One thing the operator can have reviewed: the whole turn, or a narrower part of it. */
 export interface OfferedTarget {
+    /** The branch, where there is one, stands first; the rest are of the last turn. */
     target: ReviewTarget;
     /** Claims to check. Null for a narrower part: the bridge does not say. */
     tasks: number | null;
-    /** What a narrower part holds and what it does not. Null for the whole turn. */
+    /** What a narrower part holds and what it does not. Null for the branch and the whole turn. */
     includes: string | null;
     leaves_out: string | null;
     /** The newest review of exactly this. Not null: it is shown, and START is not offered. */
@@ -571,8 +572,9 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
         const offer = panel?.source?.offer;
         if (!offer || offer.state === 'none') return [];
         const whole = { includes: null, leaves_out: null };
-        const targets = offer.state === 'ready' ? [{ ...offer, ...whole }] : offer.choices.map((choice) => ({ ...choice, tasks: null }));
-        return targets.map(({ target, tasks, includes, leaves_out, latest: named }) => {
+        const of_turn = offer.state === 'ready' ? [{ ...offer, ...whole }] : offer.choices.map((choice) => ({ ...choice, tasks: null }));
+        const of_branch = offer.branch ? [{ ...offer.branch, ...whole }] : [];
+        return [...of_branch, ...of_turn].map(({ target, tasks, includes, leaves_out, latest: named }) => {
             const known = [...held.values()].filter((review) => review_same_target(review.target, target));
             const newest = known.sort((a, b) => b.seq - a.seq)[0];
             const latest = newest?.id ?? (named !== null && gone.has(named) ? null : named);

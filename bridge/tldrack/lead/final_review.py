@@ -51,6 +51,7 @@ from tldrack.lead.close import merge_proof
 from tldrack.lead.plan_link import plan_step_of
 from tldrack.lead.reviews import FINAL, LeadReviews, ReviewEvent, RunEvidence
 from tldrack.lead.runs import SCOPE_REGISTERED, SCOPE_WAVE, LeadRuns, outside_steps, scope_refusal
+from tldrack.review_branch import whole_branch
 from tldrack.review_evidence import (
     CONTEXT_LINES,
     PATCH_GIT,
@@ -73,7 +74,6 @@ from tldrack.review_evidence import (
     packet_issue,
     run_git,
     scrub,
-    whole_branch,
 )
 from tldrack.review_store import ReviewStatus, ReviewStore
 from tldrack.review_wire import REVIEW_TASKS_MAX, digest_of

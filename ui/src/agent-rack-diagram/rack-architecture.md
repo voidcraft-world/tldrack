@@ -252,8 +252,9 @@ flowchart TD
 
 ## Reviews
 
-The operator has one finished turn challenged by a model that can only return a report. Nothing else starts one. The
-report is stored before its defects are tried as findings, so with Shared memory off it is still whole, and the unsaved
+The operator has a session's branch, or its last finished turn, challenged by a model that can only return a report. The
+branch is what a pull request of it would show, read from the local git alone, against everything the session was asked.
+Nothing else starts one. The report is stored before its defects are tried as findings, so with Shared memory off it is still whole, and the unsaved
 ones can be saved later without running the reviewer again. Reviews start off: until the operator switches them on and adds a login, every start is refused.
 
 ```mermaid
