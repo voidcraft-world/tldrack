@@ -292,6 +292,7 @@ def test_every_public_config_is_valid_and_names_nothing_of_this_machine():
         d.read_config(name)
     kinds = {entry["kind"] for entry in d.read_config("roster")["voters"]}
     assert kinds == {"rules", "floor", "laya", "kev", "hosted"}
+    assert ["laya-served", "kev-4b"] in d.read_config("roster")["groups"]
 
 
 @pytest.mark.parametrize(
@@ -317,6 +318,10 @@ def test_every_public_config_is_valid_and_names_nothing_of_this_machine():
         ({"question_sets": {"panel": ["q", "unknown"]}}, "known questions"),
         ({"datasets": ["secret"]}, "datasets"),
         ({"repeats": 0}, "repeats"),
+        ({"groups": [["kev-4b"]]}, "groups"),
+        ({"groups": [["kev-4b", "gone"]]}, "groups"),
+        ({"groups": [["kev-4b", "kev-4b"]]}, "groups"),
+        ({"groups": {"kev-4b": "rules"}}, "groups"),
     ],
 )
 def test_a_config_says_what_is_wrong_with_it(change, error):
@@ -569,7 +574,8 @@ def test_a_file_is_read_only_whole_and_only_with_probabilities(study):
     study.go()
     (job,) = d.jobs_of(study.setup, KEV, ["heldout"])
     read = lambda rows: report.read_answers(study.folder, job, rows)
-    columns, times, revision = read(study.rows)
+    columns, times, revision, ms = read(study.rows)
+    assert len(ms) == 6 and ms[0] != ms[0] and all(t >= 0 for t in ms[1:]), "the first request pays for a cold start"
     assert columns["q"] == [0.1, 0.2, 0.3, 0.4, 0.5, 0.6] and times["n"] == 5 and revision == KEV_RUN
     with pytest.raises(ValueError, match="mismatched inputs"):
         read(study.rows[::-1])
@@ -621,8 +627,11 @@ def test_question_sets_repeats_and_one_question_voters_in_one_study(monkeypatch,
     report.study_report(tmp_path, setup)
     text = capsys.readouterr().out
     assert "golden/panel · invented" in text and "golden/alone" in text and "other: asked again, p moved by up to 0.1" in text
-    scores = report.scored(tmp_path, setup, d.datasets())["golden/alone"]["scores"]
+    report.study_report(tmp_path, setup, ranked=False)
+    assert "win rule ·" not in capsys.readouterr().out
+    scores = report.scored(tmp_path, setup, d.datasets(), ranked=False)["golden/alone"]["scores"]
     assert set(scores) == {"rules", "other"} and scores["rules"]["auc"] == 1
+    assert "every system by the win rule" in text and " rules:q " in text and "ranking every system on golden/alone" not in text
     assert scores["rules"]["win_rule"]["misses"]["count"] == 0 and scores["other"]["win_rule"]["misses"]["count"] == 20
 
 

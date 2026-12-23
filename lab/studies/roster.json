@@ -16,6 +16,13 @@
     {"name": "hosted-1.16", "kind": "hosted", "model_env": "OPENROUTER_MODEL_1_16"},
     {"name": "hosted-kev-4b", "kind": "hosted", "model": "jaredpalmer/kev-4b"}
   ],
+  "groups": [
+    ["laya-served", "kev-0.8b"],
+    ["laya-served", "kev-4b"],
+    ["kev-0.8b", "kev-4b"],
+    ["laya-served", "kev-0.8b", "kev-4b"],
+    ["laya-served", "kev-4b", "hosted-1.16"]
+  ],
   "question_sets": {
     "panel": ["q", "approval", "failed", "promised", "asking", "read", "blocked"],
     "alone": ["q"]

@@ -406,6 +406,51 @@ def test_named_candidates_are_the_only_choice():
     assert all(found.rows.cuts[i] == found.picks[f].cut for i, f in enumerate(found.folds))
 
 
+def test_a_search_adds_and_drops_whole_units():
+    expected, needs, groups, rng = study()
+    columns = {"good": signal(expected, rng, 0.6), "also": signal(expected, rng, 0.5), "x": [rng.random() for _ in expected]}
+    columns["y"] = [rng.random() for _ in expected]
+    units = [("good", "also"), ("x", "y")]
+    for ablate in (False, True):
+        found = ds.nested_cv(columns, expected, needs, groups, units=units, ablate=ablate, repeats=1)[0]
+        assert {pick.columns for pick in found.picks} == {("good", "also")}, ablate
+        assert len(found.fitted) == ds.OUTER_FOLDS
+    alone = ds.nested_cv(columns, expected, needs, groups, ablate=True, repeats=1)[0]  # a unit is a column by default
+    assert all("good" in pick.columns and not {"x", "y"} <= set(pick.columns) for pick in alone.picks)
+    for wrong in ({"candidates": [["good"]], "ablate": True}, {"units": [[]]}, {"units": []}):
+        with pytest.raises(ValueError, match="nested_cv: "):
+            ds.nested_cv(columns, expected, needs, groups, **wrong)
+
+
+def test_paired_rates_are_the_paired_bootstrap_of_many_pairs():
+    expected, needs, groups, rng = study(turns=60, sessions=12)
+    mine, theirs = (rows(signal(expected, rng, s), expected, needs, groups, cut=0.4) for s in (0.3, 0.6))
+    rates = ds.PairedRates(mine, resamples=300)
+    found = rates([float(c) for c in mine.checked()], [float(c) for c in theirs.checked()])
+    for name, statistic in (("misses", ds.miss_rate), ("checked", ds.checked_rate)):
+        slow = ds.paired_bootstrap({"mine": mine, "theirs": theirs}, statistic, "theirs", resamples=300)["mine"]
+        assert found[name] == pytest.approx(
+            {"delta": slow["delta"], "lo": slow["delta_lo"], "hi": slow["delta_hi"], "draws": slow["draws"]}
+        )
+    assert rates([0.5] * 60, [0.0] * 60)["checked"]["delta"] == 0.5
+    assert ds.PairedRates(rows([0.1, 0.2], [F, F]), resamples=9)([1, 1], [0, 0])["misses"]["delta"] is None
+    with pytest.raises(ValueError, match="nothing to redraw"):
+        ds.PairedRates(rows([0.1, 0.2], [T, F], groups=[1, 1]))
+
+
+def test_mcnemar_over_deals_is_twice_the_median_p():
+    def deal(misses: int) -> ds.Repeat:
+        return ds.Repeat(marks(misses, 12, 0, 1), [], [])
+
+    served = [deal(0)]
+    single = {n: ds.mcnemar(deal(n).rows, served[0].rows)["p"] for n in (6, 8, 10)}
+    assert ds.mcnemar_deals([deal(8)], served) == single[8]
+    assert ds.mcnemar_deals([deal(6), deal(10), deal(8)], served) == pytest.approx(2 * single[8])
+    assert ds.mcnemar_deals([deal(1), deal(1)], [deal(1), deal(1)]) == 1
+    with pytest.raises(ValueError):
+        ds.mcnemar_deals([deal(1)] * 3, served * 2)
+
+
 def test_the_comparison_reads_only_the_turns_served_laya_may_be_scored_on():
     expected, needs = [T] * 20 + [F], [T] * 20 + [F]
     system = rows([0.1] + [0.9] * 19 + [0.1], expected, needs, cut=0.5)  # one NEEDS YOU miss, on the first turn

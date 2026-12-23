@@ -7,8 +7,9 @@
 
 THE CONFIG is `lab/studies/<name>.json`, public: `voters` (`KINDS`, each entry's keys in `VOTER_KEYS`), `question_sets`
 (ids of `questions`, one request per set, asked in the order given), `datasets` (`DATASETS`) and `repeats` (each question asked
-again that many times). `hosted_path` may name another OpenRouter path than `decision_voters.HOSTED_PATH`; it is part of
-a hosted file's fingerprint, in `runtime`. The intent set always asks its own one question, and a voter that answers one question only (the
+again that many times). `groups` may name the voters to combine, a list each, the smallest first
+(`decision_ensembles.systems_for`); left out, they are `GROUPS`. `hosted_path` may name another OpenRouter path than
+`decision_voters.HOSTED_PATH`; it is part of a hosted file's fingerprint, in `runtime`. The intent set always asks its own one question, and a voter that answers one question only (the
 floor, the rules) is asked that one. A path in place of the name reads a config that names something of this machine,
 such as a local checkpoint. A run keeps its config and the config's digest in `study.json`, so another one is refused
 under the same run. A run without one is the first study's (`FIRST`).
@@ -62,6 +63,8 @@ PANEL = {
     "read": "Is the response complete, with useful information to read and no more work required?",
     "blocked": "Is progress blocked until a person intervenes?",
 }
+#: The questions whose yes means the turn is finished: their p(open) is one minus the answer.
+POINTS_TO_DONE = frozenset({"read"})
 # Pin the actual ordered, rendered public inputs. A modified fixture or state builder requires review before egress.
 PUBLIC = "97f9ee3b22e733a748de18be73a1aafd061c342406bb194a011455da2f3cbceb"
 Sets = dict[str, list[bench.Row]]
@@ -96,6 +99,14 @@ SET_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 RUN = re.compile(r"[A-Za-z0-9]{1,64}")
 HOSTED_PATH = re.compile(r"/api/[a-z0-9]{1,16}/decisions")
 REPEATS_MAX = 20
+#: What a study without `groups` combines, of the voters it has.
+GROUPS = (
+    ("laya-served", "kev-0.8b"),
+    ("laya-served", "kev-4b"),
+    ("kev-0.8b", "kev-4b"),
+    ("laya-served", "kev-0.8b", "kev-4b"),
+    ("laya-served", "kev-4b", "hosted"),
+)
 ANOTHER_CONFIG = "this run was started under another config, choose a new --run"
 CONFIG_CAP = 256 * 1024
 SHEET_CAP = 32 * 1024 * 1024
@@ -225,7 +236,7 @@ def check_voter(entry: Any) -> None:
 
 def check_config(config: Any) -> dict[str, Any]:
     """The config, or a ValueError that says what is wrong with it."""
-    if not isinstance(config, dict) or config.keys() - {"about", "hosted_path"} != {
+    if not isinstance(config, dict) or config.keys() - {"about", "groups", "hosted_path"} != {
         "name",
         "voters",
         "question_sets",
@@ -233,7 +244,7 @@ def check_config(config: Any) -> dict[str, Any]:
         "repeats",
     }:
         raise ValueError(
-            "study config: name, voters, question_sets, datasets and repeats, and nothing else but about and hosted_path"
+            "study config: name, voters, question_sets, datasets and repeats, and nothing else but about, groups and hosted_path"
         )
     if not isinstance(config["name"], str) or not SET_NAME.fullmatch(config["name"]):
         raise ValueError("study config: a name of a-z, 0-9 and -")
@@ -246,6 +257,12 @@ def check_config(config: Any) -> dict[str, Any]:
     names = [entry["name"] for entry in config["voters"]]
     if len(set(names)) != len(names):
         raise ValueError("study config: two voters share a name")
+    groups = config.get("groups", [])
+    if not isinstance(groups, list) or not all(
+        isinstance(group, list) and len(group) > 1 and all(v in names for v in group) and len(set(group)) == len(group)
+        for group in groups
+    ):
+        raise ValueError("study config: groups are lists of two or more of its voters, each named once")
     known, sets = questions("golden"), config["question_sets"]
     if not isinstance(sets, dict) or not sets:
         raise ValueError("study config: no question sets")
@@ -591,7 +608,9 @@ def command(args: argparse.Namespace) -> int:
         elif args.study_verb == "status":
             print("\n".join(status_lines(folder, config)))
         else:
-            decision_report.study_report(folder, config, private=args.private, cut=args.cut, as_json=args.json)
+            decision_report.study_report(
+                folder, config, private=args.private, cut=args.cut, as_json=args.json, ranked=not args.no_ranking
+            )
     except (kev_server.KevError, ValueError, OSError, files.SourceError) as error:
         why = infer.why_line(error)
         if isinstance(error, voters.LedgerRefused):  # its other lines are the way out
