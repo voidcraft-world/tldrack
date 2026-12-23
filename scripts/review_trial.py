@@ -216,7 +216,8 @@ def plan_line(setup: ReviewSetup) -> str:
 
     if setup.login is None:
         return "Plan: not read, for there is no login."
-    return f"Plan: {plan_room(setup.login.account, setup.plans, setup.usage, setup.clock()).said}."
+    room = plan_room(setup.login.account, setup.plans, setup.usage, setup.clock(), setup.five_hour_limit)
+    return f"Plan: {room.said}."
 
 
 def _finish(folder: Path, sent: int, say: Callable[[str], None]) -> int:

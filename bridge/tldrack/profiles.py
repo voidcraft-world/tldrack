@@ -1726,3 +1726,10 @@ def claude_client(profiles: ProfileRegistry | None) -> str | None:
     """The Claude CLI the rack's own calls start, as it is found now; None when there is none."""
     profile_id = profiles.default_of_kind("claude") if profiles is not None else None
     return profiles.cli_path(profile_id) if profiles is not None and profile_id else None
+
+
+def claude_five_hour_limit(profiles: ProfileRegistry | None, account: str) -> bool | None:
+    """What the operator said of the plan of the Claude profile `account`; None when nothing, or there is no such profile
+    now. What it decides for a call: owned by `review_plan.py` — see the note there."""
+    profile = profiles.get(account) if profiles is not None else None
+    return profile.five_hour_limit if profile is not None and profile.kind == "claude" else None

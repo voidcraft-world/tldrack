@@ -254,6 +254,7 @@ from tldrack.profiles import (
     RUNNER_KINDS,
     ProfileRegistry,
     claude_client,
+    claude_five_hour_limit,
     claude_relay_transport,
     codex_reply_command,
     install_hooks,
@@ -5954,7 +5955,14 @@ def bridge_review_setup(profiles: ProfileRegistry | None, plans: PlanLedger, usa
         login = read_login()
     except LoginRefused:
         refused = True  # `tldrack review status` and `doctor` say why
-    return ReviewSetup(client=claude_client(profiles), login=login, login_refused=refused, plans=plans, usage=usage)
+    return ReviewSetup(
+        client=claude_client(profiles),
+        login=login,
+        login_refused=refused,
+        plans=plans,
+        usage=usage,
+        five_hour_limit=lambda account: claude_five_hour_limit(profiles, account),
+    )
 
 
 def open_reviews(reviews: ReviewService, of_runs: LeadReviews | None = None) -> None:
