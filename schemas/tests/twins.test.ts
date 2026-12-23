@@ -269,11 +269,15 @@ describe('the Python twins', () => {
     const wire = python('bridge/tldrack/lessons/wire.py');
     // The ids a run gives itself and its steps are the bridge's own patterns, read from where it makes them.
     const runs = python('bridge/tldrack/lead/runs.py');
-    const { LESSON_RUN_RE, LESSON_STEP_RE, ...own } = lessons;
+    const { LESSON_RUN_RE, LESSON_STEP_RE, LESSON_CALL_LIST_USD_MAX, ...own } = lessons;
     assert.equal(pattern(runs, 'RUN_ID_RE'), LESSON_RUN_RE.source);
     assert.equal(pattern(runs, 'STEP_ID_RE'), LESSON_STEP_RE.source);
     assert.deepEqual(tuple(runs, 'KINDS'), [...lead.LEAD_STEP_KINDS]);
     assert.deepEqual(tuple(runs, 'STATES'), [...lead.LEAD_STEP_STATES]);
+    // What one call may use is the reflector's own limit. The page multiplies it, so it is said to the operator as money.
+    const list_usd = /^REFLECTOR_LIMITS\s*=\s*CallLimits\([^)]*\blist_usd=([\d.]+)/m.exec(python('bridge/tldrack/lessons/reflector.py'));
+    assert.ok(list_usd, 'REFLECTOR_LIMITS names no list_usd any more: update this pin');
+    assert.equal(Number(list_usd[1]), LESSON_CALL_LIST_USD_MAX);
     // Every other constant the wire exports is pinned by its kind, so a new one fails here until its twin is written.
     for (const [name, value] of Object.entries(own).filter(([name]) => /^LESSONS?_[A-Z_]+$/.test(name))) {
       if (typeof value === 'number') assert.equal(integer(wire, name), value, name);

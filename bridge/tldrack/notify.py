@@ -65,7 +65,8 @@ genuinely different rules — not duplication to be collapsed later.
 
 Session names and counts, and for a LEAD's overdue wake (lead/stall.py `push_text`) also the run's
 id, how many minutes it has waited, and the reason in the BRIDGE's own fixed words (a typist hold
-such as "a draft is in the input box", or "no live session leads this run"). That is the whole
+such as "a draft is in the input box", or "no live session leads this run"). For reflections that
+stopped at their cap (lessons/service.py `cap_notice`): how many, and the cap. That is the whole
 list. A name is the one the rack shows: the row's
 `label` (its auto title, a few words) when it has one, else the tmux name, because `vc-3` on a
 phone names nothing. See `sinks/ntfy.py` for why

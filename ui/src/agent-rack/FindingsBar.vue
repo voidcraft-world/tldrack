@@ -15,7 +15,7 @@
  * selects a live row, and what to do next stays the operator's.
  */
 import './rack-panel-action.css';
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 
 import type { FindingDecision, FindingRecord, FindingState } from '@tldrack/schemas/findings.ts';
 
@@ -38,6 +38,7 @@ import {
     state_count,
     type FindingsSources,
 } from './findings-view.ts';
+import { use_section_focus } from './section-focus.ts';
 
 const props = defineProps<{
     findings: FindingsView;
@@ -90,26 +91,15 @@ const empty_text = computed(() => {
     return `${what}${list.value?.lineage === undefined ? '' : ' from this session'}.`;
 });
 
-// ── where the keyboard goes ──────────────────────────────────────────────────
-// A press here replaces what was pressed, so the focus is moved to what replaced it. A poll never moves it.
+// ── where the keyboard goes: owned by `section-focus.ts` ─────────────────────
 
 const root = ref<HTMLElement | null>(null);
-let focus_wanted: 'detail' | { row: string } | null = null;
-
-async function focus_on(selector: string, fallback = '.findings__head'): Promise<void> {
-    await nextTick();
-    const target = root.value?.querySelector<HTMLElement>(selector) ?? root.value?.querySelector<HTMLElement>(fallback);
-    target?.focus();
-}
-watch(
-    () => detail.value?.id,
-    () => {
-        const wanted = focus_wanted;
-        focus_wanted = null;
-        if (wanted === 'detail') void focus_on('.findings__title');
-        else if (wanted !== null) void focus_on(`[data-finding="${wanted.row}"]`);
-    }
-);
+const { focus_on, entering, leaving } = use_section_focus(root, {
+    reading: () => detail.value?.id,
+    head: '.findings__head',
+    title: '.findings__title',
+    row: (id) => `[data-finding="${id}"]`,
+});
 
 // ── reading ──────────────────────────────────────────────────────────────────
 
@@ -121,11 +111,11 @@ function open_lineage(lineage: string | undefined): void {
     emit('act', { do: 'open', lineage, state: lineage === undefined ? 'open' : undefined });
 }
 function read_finding(id: string): void {
-    focus_wanted = 'detail';
+    entering();
     emit('act', { do: 'read', id });
 }
 function leave_finding(id: string): void {
-    focus_wanted = { row: id };
+    leaving(id);
     emit('act', { do: 'unread' });
 }
 
@@ -329,7 +319,7 @@ watch(
                             <input
                                 v-if="writing.act === 'link'"
                                 v-model="writing.text"
-                                class="findings__input"
+                                class="findings__input rack-panel-input"
                                 autocomplete="off"
                                 spellcheck="false"
                                 :aria-invalid="writing.error !== ''"
@@ -337,7 +327,7 @@ watch(
                             <textarea
                                 v-else
                                 v-model="writing.text"
-                                class="findings__input"
+                                class="findings__input rack-panel-input"
                                 rows="3"
                                 :aria-invalid="writing.error !== ''"
                             ></textarea>
@@ -627,17 +617,6 @@ watch(
     flex-direction: column;
     gap: 4px;
 }
-.findings__input {
-    box-sizing: border-box;
-    width: 100%;
-    min-width: 0;
-    padding: 4px;
-    background: rgba(244, 247, 255, 0.05);
-    border: 1px solid rgba(244, 247, 255, 0.14);
-    color: inherit;
-    font: inherit;
-    resize: vertical;
-}
 .findings :focus-visible {
     outline: 1px solid var(--color-accent-green, #93ffd4);
     outline-offset: 1px;
@@ -652,10 +631,6 @@ watch(
     .findings__open,
     .findings__source {
         min-height: 40px;
-    }
-    /* Under 16px iOS zooms the page to the field. */
-    .findings__input {
-        font-size: 16px;
     }
 }
 </style>

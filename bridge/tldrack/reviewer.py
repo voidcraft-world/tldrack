@@ -141,7 +141,7 @@ class ReviewRun:
 
 def review_capability(setup: ReviewSetup) -> dict[str, Any]:
     """Whether a review could be sent now: the body of `GET /reviews/capability`. A reading, not a promise."""
-    client, found = proven_client(_call_setup(setup), setup.on)
+    client, found = proven_client(call_setup(setup), setup.on)
     if client is None:
         return {"state": "unavailable", "reason": found}
     limits = setup.limits
@@ -154,7 +154,8 @@ def review_capability(setup: ReviewSetup) -> dict[str, Any]:
     }
 
 
-def _call_setup(setup: ReviewSetup) -> CallSetup:
+def call_setup(setup: ReviewSetup) -> CallSetup:
+    """What a call of this machine runs with, whoever asks for it: a review's setup without its switch and its limits."""
     return CallSetup(
         client=setup.client,
         login=setup.login,
@@ -305,7 +306,7 @@ def run_review(
         build_review_prompt(packet).evidence,
         lambda answer: validate_report(packet, answer),
         model,
-        _call_setup(setup),
+        call_setup(setup),
         on=setup.on,
         limits=CallLimits(
             limits.seconds,

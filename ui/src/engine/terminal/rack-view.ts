@@ -588,6 +588,12 @@ export interface RackPayload {
      */
     findings?: import('../../agent-rack/findings-client.ts').FindingsView;
     /**
+     * LESSONS: finished LEAD runs to learn from, and what was learned. Present only while the bridge's `lead_lessons`
+     * switch is on; absent grows no section. `list: null` is the folded head, which holds counts and no lesson's text.
+     * The host owns it (`agent-rack/lessons-client.ts`; the `'lessons'` action).
+     */
+    lessons?: import('../../agent-rack/lessons-client.ts').LessonsView;
+    /**
      * REVIEWS: sessions' branches and finished turns, challenged by a reviewer. Present once the bridge has the routes and the
      * operator has reviews on; absent grows no section and no REVIEW control. `panel: null` is the folded head: statuses,
      * and no report's text. The host owns it (`agent-rack/review-client.ts`; the `'reviews'` action).
@@ -894,6 +900,7 @@ export interface RackViewInput extends Pick<
     | 'repo'
     | 'memory'
     | 'findings'
+    | 'lessons'
     | 'reviews'
     | 'script_runs'
     | 'for_you_rev'
@@ -1187,6 +1194,7 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
     if (input.repo !== undefined) payload.repo = input.repo;
     if (input.memory !== undefined) payload.memory = input.memory;
     if (input.findings !== undefined) payload.findings = input.findings;
+    if (input.lessons !== undefined) payload.lessons = input.lessons;
     if (input.reviews !== undefined) payload.reviews = input.reviews;
     if (input.script_runs !== undefined) payload.script_runs = input.script_runs;
     if (input.script_runner === true) payload.script_runner = true;

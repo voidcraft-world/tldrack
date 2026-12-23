@@ -6,6 +6,8 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+    LESSONS_PAGE_MAX,
+    LESSON_CALL_LIST_USD_MAX,
     LESSON_DRAFT_MAX,
     LESSON_FAILED_REASONS,
     LESSON_KEEP_SECONDS,
@@ -24,24 +26,31 @@ import { LESSONS_TABS, type LessonsCount, type LessonsOutcome } from '../../src/
 import {
     FAILED_WORDS,
     NUDGE_SECONDS,
+    SHOWN_TABS,
     STANDING_WORDS,
     TAB_WORDS,
     count_text,
     decisions_for,
+    empty_text,
     entry_text,
     form_reason,
     form_words,
     make_decision,
     make_keep,
+    make_preview,
     make_reflect,
     make_reflect_all,
     match_text,
     nudge,
+    opening_tab,
     outcome_for,
     outcome_text,
     press_text,
     preview_text,
+    reflect_all_text,
+    reflect_cost,
     run_reading,
+    scope_of,
     standing_text,
     tab_count,
 } from '../../src/agent-rack/lessons-view.ts';
@@ -74,6 +83,19 @@ describe('the head', () => {
         assert.equal(count_text(both, NOW), '1 draft to decide · 2 paused · 1 expired · 4 runs waiting · oldest 9 days');
     });
 
+    test('says which runs stopped at their cap, until none is left', () => {
+        assert.equal(count_text(ready({ waiting: 1, oldest_waiting_at: NOW - 60, stopped: 1 }), NOW), '1 run waiting · 1 stopped at its cap');
+        const many = ready({ waiting: 4, oldest_waiting_at: NOW - 9 * DAY, drafts: 1, stopped: 3 });
+        assert.equal(count_text(many, NOW), '1 draft to decide · 4 runs waiting · oldest 9 days · 3 stopped at their cap');
+        assert.equal(count_text(ready({ waiting: 1, oldest_waiting_at: NOW - 60, stopped: 0 }), NOW), '1 run waiting');
+        for (const [note, said] of [
+            ['It waits again, and is counted as stopped at its cap', true],
+            ['Pressed again, it is not counted as stopped any more', false],
+        ] as const) {
+            assert.equal(count_text(ready(reply<LessonCounts>(note)), NOW).includes('stopped at its cap'), said, note);
+        }
+    });
+
     test('only a ready count holds a digit', () => {
         for (const count of UNKNOWN_COUNTS) {
             assert.doesNotMatch(count_text(count, NOW), /\d/);
@@ -91,6 +113,19 @@ describe('the head', () => {
             assert.equal(new Set(said).size, names.length);
             assert.ok(said.every(Boolean));
         }
+    });
+});
+
+describe('the tabs', () => {
+    test('it opens on what waits for a decision first, then on the runs', () => {
+        assert.equal(opening_tab(ready({ drafts: 1, paused: 1, expired: 1 })), 'draft');
+        assert.equal(opening_tab(ready({ paused: 1, expired: 1 })), 'paused');
+        assert.equal(opening_tab(ready({ expired: 1 })), 'expired');
+        for (const count of [waiting(3, DAY), ready({}), ...UNKNOWN_COUNTS]) assert.equal(opening_tab(count), 'waiting');
+    });
+
+    test('every tab that is drawn says so when it is empty, in words of its own', () => {
+        assert.equal(new Set(SHOWN_TABS.map(empty_text)).size, SHOWN_TABS.length);
     });
 });
 
@@ -130,6 +165,22 @@ describe('a run', () => {
         const { runs } = reply<{ runs: LessonRun[] }>('The newest two runs');
         const read = reply<{ runs: LessonRun[] }>('The last run').runs;
         assert.deepEqual(make_reflect_all([...runs, ...read]), { runs: runs.map(({ run }) => ({ run, if_rev: 0 })), calls: 1 });
+    });
+});
+
+describe('what a press may use', () => {
+    test('one run is one call at the cap, and one with nothing on record is none', () => {
+        const cap = `$${LESSON_CALL_LIST_USD_MAX.toFixed(2)} at list price`;
+        assert.equal(reflect_cost({ friction: true }), `1 call, at most ${cap}`);
+        assert.match(reflect_cost({ friction: false }), /no call$/);
+    });
+
+    test('REFLECT ALL multiplies it, and never names more runs than one press takes', () => {
+        const runs = Array.from({ length: LESSONS_PAGE_MAX + 5 }, () => WAITING_RUN);
+        const all = make_reflect_all(runs);
+        assert.equal(all.runs.length, LESSONS_PAGE_MAX);
+        assert.match(reflect_all_text(all, true), /100 runs: 100 calls, at most \$200\.00 at list price\. Older runs are not among them\.$/);
+        assert.equal(reflect_all_text({ runs: all.runs.slice(0, 2), calls: 0 }, false), 'Press again to read 2 runs: no call.');
     });
 });
 
@@ -190,6 +241,14 @@ describe('deciding', () => {
         assert.match(error({ lesson: 'one\ntwo' }), /The lesson must be one line/);
         assert.match(error({ cue: 'one\u2028two' }), /The cue must be one line/);
         for (const bad of [{ paths: [], terms: [] }, { paths: ['/etc/**'], terms: [] }, { paths: [], terms: ['a', 'a'] }]) assert.match(error({ scope: bad }), /scope needs/);
+    });
+
+    test('a scope is tried as it was typed, and named, so its answer cannot be taken for another', () => {
+        const typed_scope = scope_of(' store/** \n\n', 'column\n view ');
+        assert.deepEqual(typed_scope, { paths: ['store/**'], terms: ['column', 'view'] });
+        assert.deepEqual(make_preview(typed_scope), { ok: true, command: { do: 'preview', scope: typed_scope } });
+        assert.equal(make_preview(scope_of('', '')).ok, false);
+        assert.equal(make_preview(scope_of('~/notes', '')).ok, false);
     });
 
     test('the other decisions take a reason or none', () => {

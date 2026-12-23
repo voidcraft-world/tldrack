@@ -201,13 +201,18 @@ from tldrack.lead.step_review import StepReviews
 from tldrack.lead.runs import LeadRuns
 from tldrack.lead.service import BODY_MAX as LEAD_BODY_MAX, LEAD_VERBS, Bridge as LeadBridge, LeadService
 from tldrack.lead.subscription import SubscriptionGate
+from tldrack.lessons.reflector import ReflectorSetup
+from tldrack.lessons.service import LessonService
+from tldrack.lessons.store import LessonRefused, LessonStore
+from tldrack.lessons.wire import LESSON_BODY_MAX_BYTES, LESSONS_ACTION_ROUTE
 from tldrack.pane_typist import PaneTypist
 from tldrack.rack_db import RackDb, resolve_rack_db_path
 from tldrack.review_evidence import ReviewSources
 from tldrack.review_service import ReviewService
 from tldrack.review_store import ReviewStore
 from tldrack.review_wire import REVIEW_BODY_MAX_BYTES, REVIEWS_ACTION_ROUTE, ReviewRefused
-from tldrack.reviewer import ReviewSetup
+from tldrack.reviewer import ReviewSetup, call_setup
+from tldrack.sandboxed_call import CallSetup
 from tldrack.review_cli import review as review_group
 from tldrack.review_plan import Usage
 from tldrack.review_login import LoginRefused, login_state as review_login_state, read_login
@@ -232,6 +237,7 @@ from tldrack.features import (
     SHARED_MEMORY,
     SESSION_INSPECTOR,
     ADVERSARIAL_REVIEW,
+    LEAD_LESSONS,
     INCIDENT_CAPTURE,
     FeatureSwitches,
     mountable,
@@ -1214,7 +1220,9 @@ def build_status_handler(
     script_runs: ScriptRuns | None = None,
     trial_arms: TrialArmLog | None = None,
     review_setup: Callable[[], ReviewSetup] | None = None,
+    lesson_setup: Callable[[], ReflectorSetup] | None = None,
 ) -> type[BridgeHandler]:
+    # `lesson_setup` (lessons/reflector.py) is what this bridge reflects on a run with; absent, as `review_setup`.
     # `review_setup` (reviewer.py) is what this bridge reviews with; absent, it has no client, so a test-built handler
     # answers `unavailable` and never starts one.
     # `trial_arms` (rack_script/trial_arms.py) logs which arm of the runner trial each conversation was in;
@@ -2637,6 +2645,18 @@ def build_status_handler(
         if rack_db is not None
         else None
     )
+    # Lessons from finished LEAD runs (lessons/service.py), in the same file, on a switch of their own. The LEAD service is not
+    # told of them: a run ends the same whatever becomes of this.
+    lesson_service = (
+        LessonService(
+            LessonStore(rack_db, rack_db.path.parent / "runs"),
+            lesson_setup if lesson_setup is not None else lambda: ReflectorSetup(CallSetup(client=None)),
+            on=lambda: switches.on(LEAD_LESSONS),
+            tell=lambda title, body: notifier.send_event(title, body, tags="warning"),
+        )
+        if rack_db is not None
+        else None
+    )
     if decision_inbox is not None and decisions is not None:
         decision_inbox.on_resolved(decisions.record_inbox)
     if decision_inbox is not None and profiles is not None:
@@ -2799,6 +2819,9 @@ def build_status_handler(
             "/reviews/capability": "_handle_get_reviews",
             "/reviews/offer": "_handle_get_reviews",
             "/reviews/status": "_handle_get_reviews",
+            # Lessons from finished LEAD runs (lessons/service.py): what is stored, and how many wait for the operator.
+            "/lessons": "_handle_get_lessons",
+            "/lessons/counts": "_handle_get_lessons",
             # The script runner's recent runs, metadata only, behind its switch (rack_script/script_runs.py).
             "/script-runs": "_handle_script_runs",
             # May the calling pane run a script now: `tldrack run` asks before it prints or runs anything.
@@ -2865,6 +2888,8 @@ def build_status_handler(
             "/findings/action": "_handle_finding_action",
             # The operator's start, cancel, rerun and save retry of a review, behind the secret.
             "/reviews/action": "_handle_review_action",
+            # The operator's reflect, keep, drop, renew and retire, behind the secret.
+            "/lessons/action": "_handle_lesson_action",
             # An agent's word that its turn has nothing for the operator (quiet_turns.py `QUIET_ROUTE`; `tldrack turn
             # quiet`). Written out, like every path here: scripts/covered.py reads these tables as literals.
             "/turn/quiet": "_handle_turn_quiet",
@@ -2964,6 +2989,9 @@ def build_status_handler(
                 "/reviews/offer",
                 "/reviews/status",
                 "/reviews/action",
+                "/lessons",
+                "/lessons/counts",
+                "/lessons/action",
                 "/script-runs",
                 "/script-runs/trace",
                 "/script-runs/source",
@@ -2981,6 +3009,7 @@ def build_status_handler(
                 "/lead/launch",  # when it names reviews (`_handle_lead_verb`)
                 FINDINGS_ACTION_ROUTE,
                 REVIEWS_ACTION_ROUTE,
+                LESSONS_ACTION_ROUTE,
             )
             if keyword == "Access-Control-Allow-Headers" and operators:
                 value = f"{value}, {SECRET_HEADER}"
@@ -3323,6 +3352,8 @@ def build_status_handler(
                 diagnostics.clear_if_off()
                 if review_service is not None and not switches.on(ADVERSARIAL_REVIEW):
                     review_service.switched_off()
+                if lesson_service is not None:
+                    lesson_service.switched()
             except ValueError as exc:
                 self._send_json(400, {"error": str(exc)})
                 return
@@ -5156,6 +5187,48 @@ def build_status_handler(
             if body is not None:
                 self._answer_review(partial(review_service.act, body))
 
+        # ── Lessons ─────────────────────────────────────────────────────────────────────────────────────────────
+        # What each answers, and the order of an attempt: lessons/service.py. The guards are a review's (§ Reviews), and the
+        # switch is asked before the secret, so every route answers `off` the same way.
+
+        def _lessons_ready(self) -> LessonService | None:
+            """The service, or None once the refusal is sent: this bridge has no rack database."""
+            return None if self._unavailable(lesson_service, "lesson store") else lesson_service
+
+        def _answer_lesson(self, answer: Callable[[], dict]) -> None:
+            try:
+                self._send_json(200, answer())
+            except LessonRefused as refused:
+                self._send_json(refused.status, refused.reply())
+            except sqlite3.Error:
+                # No `code`, as for a review: nobody knows whether it landed, so the page rereads.
+                self._send_json(500, {"ok": False, "error": "the lesson store cannot be used right now"})
+
+        def _handle_get_lessons(self) -> None:
+            """GET /lessons?[state=][&limit=][&before=] (a page, newest first), ?runs=waiting|all[&limit=][&before_run=] (finished
+            runs), ?id=[&before=] (one, with its history) or ?preview=[&scope=] (the past steps a scope fits) ·
+            /lessons/counts. An id that is not there is null."""
+            lessons = self._lessons_ready() if self._expensive_route_guard() else None
+            if lessons is not None:
+                asked = urlsplit(self.path)
+                self._answer_lesson(partial(lessons.read, asked.path, asked.query))
+
+        def _handle_lesson_action(self) -> None:
+            """POST /lessons/action {action: reflect|keep|drop|renew|retire, …}: the operator's, and no session's."""
+            lessons = self._lessons_ready() if self._origin_allowed() else None
+            if lessons is None:
+                return
+            refused = lessons.off()
+            why = answer_refusal(self.headers, secret, self._allows_origin)
+            if refused is None and why is not None:
+                refused = LessonRefused("not_operator", why)
+            if refused is not None:
+                self._send_json(refused.status, refused.reply())
+                return
+            body = self._read_json_object(LESSON_BODY_MAX_BYTES)
+            if body is not None:
+                self._answer_lesson(partial(lessons.act, body))
+
         def _handle_turn_quiet(self) -> None:
             """POST /turn/quiet {}: the caller's pane declares its running turn quiet (quiet_turns.py owns which
             turns may be, and what it changes). The session is the pane's (X-VC-Pane), never a name the body
@@ -5346,6 +5419,9 @@ def build_status_handler(
             if review_service is not None and review_service.is_reviewer(payload.get("session_id")):
                 # The bridge's own reviewer, whatever pane or name it claims: no session's state, and no answer.
                 self._send_json(200, {"ok": True, "ignored": "a review's own client"})
+                return
+            if lesson_service is not None and lesson_service.is_reflector(payload.get("session_id")):
+                self._send_json(200, {"ok": True, "ignored": "a reflection's own client"})
                 return
             if antigravity:
                 # camelCase → the fields below; the event names stay agy's own.
@@ -5843,6 +5919,7 @@ def build_status_handler(
     StatusHandler.inbox = decision_inbox
     StatusHandler.findings = finding_routes
     StatusHandler.reviews = review_service
+    StatusHandler.lessons = lesson_service
     StatusHandler.decision_secret = secret
     # Read by tests/test_churn_leaks.py only: a churned agent must leave it the size it was.
     StatusHandler.judged_from = judged_from
@@ -5921,6 +5998,8 @@ def start_status_server(
         features=switches,
         updater=updater,
         review_setup=lambda: bridge_review_setup(profiles, agent_plans, usage_limits.highest),
+        # The same client, login and plan. The switch and the limits are the lessons' own.
+        lesson_setup=lambda: ReflectorSetup(call_setup(bridge_review_setup(profiles, agent_plans, usage_limits.highest))),
     )
     # The listen queue that holds a burst of hooks: owned by tldrack/status_server.py — see the note there.
     server = StatusServer(("127.0.0.1", status_port), handler)
@@ -5929,6 +6008,8 @@ def start_status_server(
     if handler.reviews is not None:
         # After the bind: a second bridge that could not have this port must not end the first one's reviews.
         open_reviews(handler.reviews, handler.lead.reviews if handler.lead is not None else None)
+    if handler.lessons is not None:
+        open_lessons(handler.lessons)
     handler.arbiter.start()
     handler.public_status.start()
     if handler.lead is not None:
@@ -5978,6 +6059,20 @@ def open_reviews(reviews: ReviewService, of_runs: LeadReviews | None = None) -> 
         if interrupted:
             click.echo(f"  reviews:           {interrupted} interrupted by the last stop; none is sent again by itself")
     atexit.register(reviews.stop)
+
+
+def open_lessons(lessons: LessonService) -> None:
+    """A starting bridge's one look at its lessons, as `open_reviews`: end what the last bridge left running, note the switch
+    when it is on, and stop with this bridge. It sends nothing."""
+    try:
+        interrupted = lessons.recover()
+    except sqlite3.Error as err:
+        click.echo(f"  lessons:           could not be recovered ({type(err).__name__})", err=True)
+    else:
+        if interrupted:
+            click.echo(f"  lessons:           {interrupted} interrupted by the last stop; none is sent again by itself")
+    lessons.switched()
+    atexit.register(lessons.stop)
 
 
 def load_bridge_profiles() -> ProfileRegistry:
@@ -7013,6 +7108,7 @@ def doctor_facts(
         switches = FeatureSwitches(plugins=(path.name for path in source.dirs))
     tools = doctor_mod.find_tools()
     reviews_on = switches is not None and switches.on(ADVERSARIAL_REVIEW)
+    lessons_on = switches is not None and switches.on(LEAD_LESSONS)
     return doctor_mod.Facts(
         tools=tools,
         paths=described,
@@ -7032,9 +7128,10 @@ def doctor_facts(
         node_version=node_version(tools.get("node")),
         script_runner_on=switches is not None and switches.on(SCRIPT_RUNNER),
         reviews_on=reviews_on,
+        lessons_on=lessons_on,
         review_login=review_login,
         # Asking the client starts it, so it is asked only where something may use it.
-        review_client=installed_client(claude_cli) if reviews_on or review_login not in (None, "none") else None,
+        review_client=installed_client(claude_cli) if reviews_on or lessons_on or review_login not in (None, "none") else None,
     )
 
 

@@ -59,6 +59,7 @@ import {
     write_devices_open,
 } from './devices-client.ts';
 import type { FindingsOwner } from './findings-client.ts';
+import type { LessonsOwner } from './lessons-client.ts';
 import type { ReviewOwner } from './review-client.ts';
 import type { MemoryOwner } from './shared-memory-client.ts';
 import type { ScriptRunsOwner } from './script-runs-client.ts';
@@ -242,6 +243,8 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     let memory: MemoryOwner | null = null;
     /** FINDINGS, beside it, the same way: owned by `findings-client.ts` — see the note there. */
     let findings: FindingsOwner | null = null;
+    /** LESSONS, beside them, the same way, on a switch of its own: owned by `lessons-client.ts` — see the note there. */
+    let lessons: LessonsOwner | null = null;
     /** REVIEWS, beside them, the same way, on a switch of its own: owned by `review-client.ts` — see the note there. */
     let reviews: ReviewOwner | null = null;
     /** SCRIPT RUNS, loaded off the first paint the same way: owned by `script-runs-client.ts` — see the note there. */
@@ -356,6 +359,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             repo: ingestor.last_snapshot()?.plugins?.includes('worktree') === false ? undefined : repo_owner.slot(),
             memory: memory?.view(),
             findings: findings?.view(),
+            lessons: lessons?.view(),
             reviews: reviews?.view(),
             script_runs: script_runs?.view(),
             script_runner: script_runs?.on(),
@@ -659,6 +663,10 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
                 findings?.act(value);
                 return;
             }
+            if (action === 'lessons') {
+                lessons?.act(value);
+                return;
+            }
             if (action === 'reviews') {
                 reviews?.act(value);
                 return;
@@ -794,6 +802,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             devices_history.stop();
             memory?.dispose();
             findings?.dispose();
+            lessons?.dispose();
             reviews?.dispose();
             script_runs?.dispose();
             trial_arms?.dispose();
@@ -826,6 +835,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
         if (disposed) return;
         memory = module.create_memory_owner({ base_url: url, on_change: emit });
         findings = module.create_findings_owner({ base_url: url, on_change: emit });
+        lessons = module.create_lessons_owner({ base_url: url, on_change: emit });
         reviews = module.create_review_owner({ base_url: url, on_change: emit });
         script_runs = module.create_script_runs_owner({ base_url: url, on_change: emit });
         trial_arms = module.create_trial_arms_owner({

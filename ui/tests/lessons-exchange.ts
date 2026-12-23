@@ -1,6 +1,7 @@
 /** The schemas' own exchange (`schemas/tests/fixtures/lessons-exchange.json`), as the page's tests replay it. */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import type { LessonAction, LessonEntry, LessonRecord, LessonRun } from '@tldrack/schemas/lessons.ts';
 
@@ -15,7 +16,8 @@ export interface ExchangeStep {
 }
 
 export const { steps } = JSON.parse(
-    readFileSync(new URL('../../schemas/tests/fixtures/lessons-exchange.json', import.meta.url), 'utf8'),
+    // A path, not a URL: the component tests' DOM brings a URL class of its own, which `node:fs` refuses.
+    readFileSync(join(import.meta.dirname, '../../schemas/tests/fixtures/lessons-exchange.json'), 'utf8'),
 ) as { steps: ExchangeStep[] };
 
 /** The step whose note starts so. */

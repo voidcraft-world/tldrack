@@ -9,3 +9,22 @@
     letter-spacing: 0.08em;
     cursor: pointer;
 }
+
+/* A field the operator writes in, in the same sections. */
+.rack-panel-input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    padding: 4px;
+    background: rgba(244, 247, 255, 0.05);
+    border: 1px solid rgba(244, 247, 255, 0.14);
+    color: inherit;
+    font: inherit;
+    resize: vertical;
+}
+@media (pointer: coarse) {
+    /* Under 16px iOS zooms the page to the field. */
+    .rack-panel-input {
+        font-size: 16px;
+    }
+}

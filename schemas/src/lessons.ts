@@ -86,6 +86,8 @@ export const LESSON_STORE_MAX_BYTES = 32 * 1024 * 1024;
 export const LESSON_STORE_DECISION_BYTES = 2 * 1024 * 1024;
 /** A `POST` body, with room for a client that escapes every character. */
 export const LESSON_BODY_MAX_BYTES = 32 * 1024;
+/** The most one reflection may use, in USD at list price. The bridge stops the call there (`limit_reached`): owned by `bridge/tldrack/lessons/reflector.py`. */
+export const LESSON_CALL_LIST_USD_MAX = 2;
 export const LESSONS_PAGE_DEFAULT = 25;
 export const LESSONS_PAGE_MAX = 100;
 /** History entries in one detail reply; `before` reads further back. */
@@ -423,6 +425,11 @@ export function lesson_run_waits(run: Pick<LessonRun, 'reflection'>): boolean {
   return lesson_can_reflect(run) && !is_one_of(LESSON_NO_PACKET_REASONS, run.reflection?.reason ?? null);
 }
 
+/** Whether a run's newest attempt stopped at its cap. So it is said until the run is pressed again, which is what makes it seen. */
+export function lesson_run_stopped({ reflection }: Pick<LessonRun, 'reflection'>): boolean {
+  return reflection?.reason === 'limit_reached';
+}
+
 // ── A stored lesson ───────────────────────────────────────────────────────────────────────────────────────────
 
 /** Only a kept lesson is given to a step. */
@@ -671,7 +678,10 @@ export const lesson_counts_reply_schema = z
     drafts: total_schema,
     paused: total_schema,
     expired: total_schema,
+    /** Those of `waiting` that stopped at their cap (`lesson_run_stopped`). Absent from an older bridge: not known, so never zero. */
+    stopped: total_schema.optional(),
   })
+  .refine(({ waiting, stopped = 0 }) => stopped <= waiting, { path: ['stopped'], message: 'a run that stopped at its cap waits' })
   .refine(({ waiting, oldest_waiting_at }) => (waiting === 0) === (oldest_waiting_at === null), { path: ['oldest_waiting_at'], message: 'the oldest of those that wait' });
 export type LessonCounts = z.infer<typeof lesson_counts_reply_schema>;
 

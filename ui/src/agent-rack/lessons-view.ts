@@ -13,6 +13,8 @@
  * Pure, and imported only by the section's own component: `findings-view.ts` owns why. It runs under bare `node --test`.
  */
 import {
+    LESSONS_PAGE_MAX,
+    LESSON_CALL_LIST_USD_MAX,
     LESSON_DECISIONS,
     LESSON_DRAFT_MAX,
     lesson_can_reflect,
@@ -20,7 +22,9 @@ import {
     lesson_edited,
     lesson_keep_schema,
     lesson_next_state,
+    lesson_run_stopped,
     lesson_scope_is_broad,
+    lesson_scope_schema,
     lesson_standing,
     type LessonAction,
     type LessonArm,
@@ -41,8 +45,8 @@ import {
     type LessonWords,
 } from '@tldrack/schemas/lessons.ts';
 
-import type { LessonsCount, LessonsOutcome, LessonsPress, LessonsTab } from './lessons-client.ts';
-import { plural } from './review-basics.ts';
+import type { LessonsCommand, LessonsCount, LessonsOutcome, LessonsPress, LessonsTab } from './lessons-client.ts';
+import { plural, usd } from './review-basics.ts';
 import { usage_text } from './review-view.ts';
 import { INCOMPLETE_WORDS, UNAVAILABLE_WORDS } from './review-words.ts';
 
@@ -67,7 +71,10 @@ export function nudge(count: LessonsCount, now: number): string | null {
     return `${waiting_text(waiting)} · oldest ${days(waited) === 0 ? 'under a day' : plural(days(waited), 'day')}`;
 }
 
-/** The head's readout, folded or open: what waits for the operator. With the nudge on it is in here, in its words. */
+/**
+ * The head's readout, folded or open: what waits for the operator. With the nudge on it is in here, in its words. Runs that
+ * stopped at their cap are among those that wait, and are named until each is pressed again.
+ */
 export function count_text(count: LessonsCount, now: number): string {
     switch (count.status) {
         case 'loading':
@@ -77,12 +84,13 @@ export function count_text(count: LessonsCount, now: number): string {
         case 'failed':
             return 'count unavailable';
         case 'ready': {
-            const { waiting, drafts, paused, expired } = count.counts;
+            const { waiting, drafts, paused, expired, stopped = 0 } = count.counts;
             const parts = [
                 drafts > 0 ? `${plural(drafts, 'draft')} to decide` : '',
                 paused > 0 ? `${paused} paused` : '',
                 expired > 0 ? `${expired} expired` : '',
                 waiting > 0 ? (nudge(count, now) ?? waiting_text(waiting)) : '',
+                stopped > 0 ? `${stopped} stopped at ${stopped === 1 ? 'its' : 'their'} cap` : '',
             ].filter(Boolean);
             return parts.length > 0 ? parts.join(' · ') : 'nothing to decide';
         }
@@ -114,6 +122,25 @@ export function tab_count(count: LessonsCount, tab: LessonsTab): string {
     const number = numbers[tab];
     return number === undefined ? '' : ` · ${number}`;
 }
+
+/** The tabs drawn, in order. A dropped or a retired lesson waits for nobody, so it is read among all of them. */
+export const SHOWN_TABS = ['waiting', 'draft', 'kept', 'paused', 'expired', 'runs', 'lessons'] as const satisfies readonly LessonsTab[];
+
+/** Where the section opens: the first that holds something for the operator, in the order the head says them. */
+export function opening_tab(count: LessonsCount): LessonsTab {
+    if (count.status !== 'ready') return 'waiting';
+    const { drafts, paused, expired } = count.counts;
+    return drafts > 0 ? 'draft' : paused > 0 ? 'paused' : expired > 0 ? 'expired' : 'waiting';
+}
+
+const EMPTY_WORDS: Readonly<Partial<Record<LessonsTab, string>>> = {
+    waiting: 'No finished run waits to be read.',
+    runs: 'No LEAD run has ended since lessons were switched on.',
+    lessons: 'No lessons yet. REFLECT on a finished run drafts one, when it has something to teach.',
+    draft: 'No draft waits for a decision.',
+};
+export const empty_text = (tab: LessonsTab): string =>
+    EMPTY_WORDS[tab] ?? `No ${STANDING_WORDS[tab as LessonStanding].toLowerCase()} lessons.`;
 
 // ── a run ────────────────────────────────────────────────────────────────────
 
@@ -176,7 +203,7 @@ export function run_reading({ reflection }: Pick<LessonRun, 'reflection'>): RunR
             return { tone: 'read', text: NONE_WORDS[reason as LessonNoneReason], fix: null };
         case 'failed': {
             const { why, fix } = FAILED_WORDS[reason as LessonFailedReason];
-            return reason === 'limit_reached'
+            return lesson_run_stopped({ reflection })
                 ? { tone: 'stopped', text: `Stopped: ${why}. Used ${attempt_usage(reflection)}`, fix }
                 : { tone: 'failed', text: `Not read: ${why}`, fix };
         }
@@ -193,9 +220,22 @@ export function make_reflect({ run, rev }: Pick<LessonRun, 'run' | 'rev'>): Less
     return { action: 'reflect', run, if_rev: rev };
 }
 
-/** REFLECT ALL on these: the runs a press can start, and how many of them call a model. */
+const at_most = (calls: number): string => `at most ${usd(calls * LESSON_CALL_LIST_USD_MAX)} at list price`;
+
+/** What REFLECT on one run may use. */
+export function reflect_cost({ friction }: Pick<LessonRun, 'friction'>): string {
+    return friction ? `1 call, ${at_most(1)}` : 'No question, correction or failing check on record: no call';
+}
+
+/** What the second press of REFLECT ALL does, and the most it can use. `older`: runs that are not on this page yet. */
+export function reflect_all_text({ runs, calls }: ReturnType<typeof make_reflect_all>, older: boolean): string {
+    const cost = calls === 0 ? 'no call' : `${plural(calls, 'call')}, ${at_most(calls)}`;
+    return `Press again to read ${plural(runs.length, 'run')}: ${cost}.${older ? ' Older runs are not among them.' : ''}`;
+}
+
+/** REFLECT ALL on these: the runs a press can start, as many as one press takes, and how many of them call a model. */
 export function make_reflect_all(runs: readonly LessonRun[]): { runs: { run: string; if_rev: number }[]; calls: number } {
-    const ready = runs.filter(lesson_can_reflect);
+    const ready = runs.filter(lesson_can_reflect).slice(0, LESSONS_PAGE_MAX);
     return { runs: ready.map(({ run, rev }) => ({ run, if_rev: rev })), calls: ready.filter(({ friction }) => friction).length };
 }
 
@@ -236,6 +276,11 @@ export function entry_text(entry: LessonEntry): string {
     return `${STANDING_WORDS[entry.from]} → ${STANDING_WORDS[entry.to]}`;
 }
 
+/** Where a lesson applies, in a match's words: `store/** · says “column”`. */
+export function scope_text({ paths, terms }: LessonScope): string {
+    return [...paths, ...terms.map((term) => `says “${term}”`)].join(' · ');
+}
+
 /** Why a scope fits a step: `store/** fits store/schema.sql · says “column”`. */
 export function match_text({ paths, terms }: LessonMatch): string {
     return [...paths.map(({ glob, path }) => `${glob} fits ${path}`), ...terms.map((term) => `says “${term}”`)].join(' · ');
@@ -258,17 +303,30 @@ export function decisions_for(state: LessonState): LessonDecision[] {
 
 // ── deciding ─────────────────────────────────────────────────────────────────
 
-type Made = { ok: true; action: LessonAction } | { ok: false; error: string };
+type Refused = { ok: false; error: string };
+type Made = { ok: true; action: LessonAction } | Refused;
 
-const same = (scope: LessonScope, other: LessonScope): boolean =>
+export const same_scope = (scope: LessonScope, other: LessonScope): boolean =>
     JSON.stringify([scope.paths, scope.terms]) === JSON.stringify([other.paths, other.terms]);
 const said = (lines: readonly string[]): string[] => lines.map((line) => line.trim()).filter(Boolean);
 
+const SCOPE_ERROR = 'The scope needs a path or a term, each once. A path is a glob from the repository’s root, such as src/**.';
 const FIELD_ERRORS: Readonly<Record<string, string>> = {
     cue: 'The cue must be one line of plain text.',
     lesson: 'The lesson must be one line of plain text.',
-    scope: 'The scope needs a path or a term, each once. A path is a glob from the repository’s root, such as src/**.',
+    scope: SCOPE_ERROR,
 };
+
+/** A scope as the form's two fields hold it: one path or one term to a line. */
+export function scope_of(paths: string, terms: string): LessonScope {
+    return { paths: said(paths.split('\n')), terms: said(terms.split('\n')) };
+}
+
+/** Try a scope on past steps. It always names the scope, so its answer says what it is about after the lesson changes. */
+export function make_preview(scope: LessonScope): { ok: true; command: LessonsCommand } | Refused {
+    const parsed = lesson_scope_schema.safeParse(scope);
+    return parsed.success ? { ok: true, command: { do: 'preview', scope: parsed.data } } : { ok: false, error: SCOPE_ERROR };
+}
 
 /**
  * KEEP as the form has it, at the rev of `lesson`. Only what differs from `lesson` is sent, so a draft that needs no edit
@@ -282,7 +340,7 @@ export function make_keep(lesson: LessonRecord, form: LessonWords): Made {
     const edit = {
         ...(cue !== lesson.cue ? { cue } : {}),
         ...(text !== lesson.lesson ? { lesson: text } : {}),
-        ...(same(scope, lesson.scope) ? {} : { scope }),
+        ...(same_scope(scope, lesson.scope) ? {} : { scope }),
     };
     if (lesson_edited(lesson, edit) === null) {
         return { ok: false, error: `The cue and the lesson are at most ${LESSON_DRAFT_MAX} characters together.` };
@@ -338,7 +396,7 @@ export function outcome_text(outcome: LessonsOutcome): string {
             return 'Sending…';
         case 'done': {
             const { current, replayed } = outcome;
-            if (current.kind === 'run') return replayed ? 'It was being read already.' : 'Reading the run…';
+            if (current.kind === 'run') return replayed ? 'It was being read already.' : 'Started reading the run.';
             return outcome.sent.action === 'renew' ? 'Recorded: Renewed.' : `Recorded: ${STANDING_WORDS[current.lesson.state]}.`;
         }
         case 'conflict':

@@ -430,7 +430,8 @@ describe('reads', () => {
       assert.equal(accepts(lessons.lesson_counts_reply_schema, partial), false, 'a missing count is unknown, never zero');
     }
     const none = { waiting: 0, oldest_waiting_at: null, drafts: 0, paused: 0, expired: 0 };
-    for (const change of [{ waiting: 1 }, { oldest_waiting_at: 5 }]) assert.equal(accepts(lessons.lesson_counts_reply_schema, { ...none, ...change }), false);
+    for (const change of [{ waiting: 1 }, { oldest_waiting_at: 5 }, { stopped: 1 }]) assert.equal(accepts(lessons.lesson_counts_reply_schema, { ...none, ...change }), false);
+    assert.equal(accepts(lessons.lesson_counts_reply_schema, none), true, 'a bridge from before `stopped` says nothing about it');
   });
 
   it('refuse a page out of order, or a cursor that is not its last item', () => {

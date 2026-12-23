@@ -21,6 +21,7 @@
   "agent-rack/LaunchDirectorySettings.vue": 0,
   "agent-rack/LeadDecisionsCard.vue": 8,
   "agent-rack/LeadMerges.vue": 13,
+  "agent-rack/LessonsBar.vue": 1,
   "agent-rack/MissionBar.vue": 4,
   "agent-rack/NextStepCard.vue": 4,
   "agent-rack/PlanCard.vue": 32,
