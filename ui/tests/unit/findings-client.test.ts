@@ -5,7 +5,7 @@
  *
  * Wire shapes come from the schemas' own exchange (`schemas/tests/fixtures/findings-exchange.json`).
  */
-import { afterEach, describe, test } from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
@@ -26,11 +26,8 @@ import {
     type FindingsCommand,
     type FindingsDetail,
     type FindingsList,
-    type FindingsOwner,
-    type FindingsView,
 } from '../../src/agent-rack/findings-client.ts';
-import { MEMORY_SWITCH_POLL_MS } from '../../src/agent-rack/shared-memory-client.ts';
-import type { FetchImpl } from '../../src/agent-rack/worktree-client.ts';
+import { section_rack, settle, type Request } from '../section-rack.ts';
 
 // ── wire fixtures ───────────────────────────────────────────────────────────
 
@@ -78,131 +75,22 @@ const page = (items: FindingRecord[], next_before: number | null): FindingPageRe
 
 // ── a scripted bridge ───────────────────────────────────────────────────────
 
-interface Request {
-    path: string;
-    query: Record<string, string>;
-    init: RequestInit | undefined;
-    release: (response: Response | Promise<Response>) => void;
-}
-
-async function settle(): Promise<void> {
-    for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve));
-}
-
-const cleanups: Array<() => void> = [];
-afterEach(() => {
-    for (const cleanup of cleanups.splice(0)) cleanup();
-});
-
-let bridges = 0;
-
-/** The owner over a scripted bridge, its switch still unread. */
+/** The owner over a scripted bridge (`section-rack.ts`), its switch still unread. */
 function rack() {
-    const saved = { document: globalThis.document, window: globalThis.window };
-    let shown: (() => void) | null = null;
-    const page_state = {
-        hidden: false,
-        addEventListener: (_: string, listener: () => void) => {
-            shown = listener;
-        },
-        removeEventListener: () => {
-            shown = null;
-        },
-    };
-    Object.assign(globalThis, { document: page_state, window: { addEventListener: () => {}, removeEventListener: () => {} } });
-
-    // The decision secret is cached per bridge per document, so each test has a bridge of its own.
-    const bridge = `http://rack-${++bridges}.test:7682`;
-    const log: Request[] = [];
-    const waiting: Request[] = [];
-    const timers = new Map<number, { fn: () => void; ms: number }>();
-    const state = { changes: 0, timer: 0 };
-    const fetch_impl: FetchImpl = (input, init) =>
-        new Promise((release) => {
-            const url = new URL(String(input));
-            const request = { path: url.pathname, query: Object.fromEntries(url.searchParams), init, release };
-            log.push(request);
-            waiting.push(request);
-        });
-    const owner: FindingsOwner = create_findings_owner({
-        base_url: (path) => `${bridge}${path}`,
-        fetch_impl,
-        on_change: () => {
-            state.changes += 1;
-        },
-        set_interval: (fn, ms) => {
-            timers.set(++state.timer, { fn, ms });
-            return state.timer as unknown as ReturnType<typeof setInterval>;
-        },
-        clear_interval: (handle) => {
-            timers.delete(handle as unknown as number);
-        },
-    });
-    cleanups.push(() => {
-        owner.dispose();
-        Object.assign(globalThis, saved);
-    });
-
-    function take(path: string, match: Record<string, string> = {}): Request {
-        const at = waiting.findIndex((one) => one.path === path && Object.entries(match).every(([name, value]) => one.query[name] === value));
-        assert.notEqual(at, -1, `${path} ${JSON.stringify(match)} is waiting among ${waiting.map((one) => one.path).join(' ')}`);
-        return waiting.splice(at, 1)[0]!;
-    }
-    const json = (body: unknown, status: number) => new Response(JSON.stringify(body), { status });
-    async function answer(path: string, body: unknown, status = 200, match?: Record<string, string>): Promise<Request> {
-        const request = take(path, match);
-        request.release(json(body, status));
-        await settle();
-        return request;
-    }
-    async function fail(path: string): Promise<void> {
-        take(path).release(Promise.reject(new TypeError('Failed to fetch')));
-        await settle();
-    }
-    const switch_reply = (on: boolean) => ({ features: [{ key: 'shared_memory', on }], error: null });
+    const r = section_rack('shared_memory', create_findings_owner);
     return {
-        owner,
-        log,
-        waiting,
-        state,
-        answer,
-        fail,
-        page: page_state,
-        view: (): FindingsView => {
-            const view = owner.view();
-            assert.ok(view, 'the switch is on');
-            return view;
-        },
+        ...r,
+        act: (command: FindingsCommand) => r.act(command),
         list: (): FindingsList => {
-            const list = owner.view()?.list;
+            const list = r.owner.view()?.list;
             assert.ok(list, 'the section is open');
             return list;
         },
         detail: (): FindingsDetail => {
-            const detail = owner.view()?.list?.detail;
+            const detail = r.owner.view()?.list?.detail;
             assert.ok(detail, 'a finding is being read');
             return detail;
         },
-        act: async (command: FindingsCommand) => {
-            owner.act(JSON.stringify(command));
-            await settle();
-        },
-        /** One tick of the section's timer. */
-        poll: async () => {
-            for (const { fn, ms } of Array.from(timers.values())) if (ms !== MEMORY_SWITCH_POLL_MS) fn();
-            await settle();
-        },
-        paces: () => [...timers.values()].map(({ ms }) => ms).filter((ms) => ms !== MEMORY_SWITCH_POLL_MS),
-        turn: async (on: boolean) => {
-            if (!waiting.some((one) => one.path === '/features')) for (const { fn, ms } of Array.from(timers.values())) if (ms === MEMORY_SWITCH_POLL_MS) fn();
-            await answer('/features', switch_reply(on));
-        },
-        come_back: async () => {
-            page_state.hidden = false;
-            shown?.();
-            await settle();
-        },
-        paths: (from = 0) => log.slice(from).map((one) => one.path),
     };
 }
 type Rack = ReturnType<typeof rack>;

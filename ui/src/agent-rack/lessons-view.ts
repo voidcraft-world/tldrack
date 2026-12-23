@@ -1,0 +1,361 @@
+/**
+ * What the LESSONS section says and sends: its head, the nudge, the words of each state and each failure, and the
+ * actions a press makes. When the bridge is asked and what an outcome means: owned by `lessons-client.ts` — see the note
+ * there. What a decision applies to, and the bounds: owned by `schemas/src/lessons.ts`.
+ *
+ * A COUNT THAT IS NOT KNOWN IS NEVER DRAWN AS A NUMBER, and never nudges.
+ *
+ * EVERY FAILURE SAYS WHAT TO DO ABOUT IT. A reflection that reached its cap is not one of them: it says nothing about the
+ * run, so it reads as stopped, with what it used.
+ *
+ * `now` is this browser's clock in whole seconds. It only words a time; which lessons are expired is the bridge's answer.
+ *
+ * Pure, and imported only by the section's own component: `findings-view.ts` owns why. It runs under bare `node --test`.
+ */
+import {
+    LESSON_DECISIONS,
+    LESSON_DRAFT_MAX,
+    lesson_can_reflect,
+    lesson_decide_schema,
+    lesson_edited,
+    lesson_keep_schema,
+    lesson_next_state,
+    lesson_scope_is_broad,
+    lesson_standing,
+    type LessonAction,
+    type LessonArm,
+    type LessonConfidence,
+    type LessonDecision,
+    type LessonEntry,
+    type LessonFailedReason,
+    type LessonMatch,
+    type LessonNoneReason,
+    type LessonPreviewReply,
+    type LessonRecord,
+    type LessonReflection,
+    type LessonRun,
+    type LessonScope,
+    type LessonStanding,
+    type LessonState,
+    type LessonVerdict,
+    type LessonWords,
+} from '@tldrack/schemas/lessons.ts';
+
+import type { LessonsCount, LessonsOutcome, LessonsPress, LessonsTab } from './lessons-client.ts';
+import { plural } from './review-basics.ts';
+import { usage_text } from './review-view.ts';
+import { INCOMPLETE_WORDS, UNAVAILABLE_WORDS } from './review-words.ts';
+
+const DAY_SECONDS = 24 * 60 * 60;
+/** Finished runs that wait before the section asks for a press. */
+const NUDGE_RUNS = 3;
+/** Or how long the oldest one has waited: 7 days. */
+export const NUDGE_SECONDS = 7 * DAY_SECONDS;
+
+// ── the head ─────────────────────────────────────────────────────────────────
+
+const days = (seconds: number): number => Math.max(0, Math.floor(seconds / DAY_SECONDS));
+const waiting_text = (waiting: number): string => `${plural(waiting, 'run')} waiting`;
+
+/** Why to press REFLECT now, as `4 runs waiting · oldest 9 days`, or null while there is no need, or no count. */
+export function nudge(count: LessonsCount, now: number): string | null {
+    if (count.status !== 'ready') return null;
+    const { waiting, oldest_waiting_at } = count.counts;
+    if (oldest_waiting_at === null) return null;
+    const waited = now - oldest_waiting_at;
+    if (waiting < NUDGE_RUNS && waited < NUDGE_SECONDS) return null;
+    return `${waiting_text(waiting)} · oldest ${days(waited) === 0 ? 'under a day' : plural(days(waited), 'day')}`;
+}
+
+/** The head's readout, folded or open: what waits for the operator. With the nudge on it is in here, in its words. */
+export function count_text(count: LessonsCount, now: number): string {
+    switch (count.status) {
+        case 'loading':
+            return 'counting…';
+        case 'missing':
+            return 'not on this bridge';
+        case 'failed':
+            return 'count unavailable';
+        case 'ready': {
+            const { waiting, drafts, paused, expired } = count.counts;
+            const parts = [
+                drafts > 0 ? `${plural(drafts, 'draft')} to decide` : '',
+                paused > 0 ? `${paused} paused` : '',
+                expired > 0 ? `${expired} expired` : '',
+                waiting > 0 ? (nudge(count, now) ?? waiting_text(waiting)) : '',
+            ].filter(Boolean);
+            return parts.length > 0 ? parts.join(' · ') : 'nothing to decide';
+        }
+    }
+}
+
+export const STANDING_WORDS: Readonly<Record<LessonStanding, string>> = {
+    draft: 'Draft',
+    kept: 'Kept',
+    paused: 'Paused',
+    dropped: 'Dropped',
+    retired: 'Retired',
+    expired: 'Expired',
+};
+
+export const TAB_WORDS: Readonly<Record<LessonsTab, string>> = {
+    ...STANDING_WORDS,
+    waiting: 'Waiting runs',
+    runs: 'All runs',
+    lessons: 'All lessons',
+    draft: 'Drafts',
+};
+
+/** A tab's number, or nothing while it is not known or the bridge does not count it. */
+export function tab_count(count: LessonsCount, tab: LessonsTab): string {
+    if (count.status !== 'ready') return '';
+    const { waiting, drafts, paused, expired } = count.counts;
+    const numbers: Partial<Record<LessonsTab, number>> = { waiting, draft: drafts, paused, expired };
+    const number = numbers[tab];
+    return number === undefined ? '' : ` · ${number}`;
+}
+
+// ── a run ────────────────────────────────────────────────────────────────────
+
+const TRY_AGAIN = 'Press REFLECT to try again.';
+const THEN_AGAIN = 'Then press REFLECT again.';
+const SAME_AGAIN = 'Nothing to do: another try would give the same.';
+const FAULT = 'Press REFLECT again. If it stays so, this is a fault in the bridge: update tldrack and restart it.';
+
+/** Why an attempt failed, and what to do about it. A reflection runs as a review does, so it shares the words of its setup. */
+export const FAILED_WORDS: Readonly<Record<LessonFailedReason, { why: string; fix: string }>> = {
+    off: { why: 'lessons were switched off', fix: `Switch them on in Settings → FEATURES. ${THEN_AGAIN}` },
+    platform: { why: 'this machine has no sandbox the bridge trusts to hold the call in', fix: SAME_AGAIN },
+    client_version: { why: UNAVAILABLE_WORDS.client_version, fix: THEN_AGAIN },
+    no_login: { why: UNAVAILABLE_WORDS.no_login, fix: THEN_AGAIN },
+    login_refused: { why: UNAVAILABLE_WORDS.login_refused, fix: THEN_AGAIN },
+    not_subscription: {
+        why: UNAVAILABLE_WORDS.not_subscription,
+        fix: `Add a subscription’s login with \`tldrack review login\`. ${THEN_AGAIN}`,
+    },
+    canary_failed: { why: UNAVAILABLE_WORDS.canary_failed, fix: `Run \`tldrack review prove\` to see where. ${THEN_AGAIN}` },
+    plan_unknown: { why: UNAVAILABLE_WORDS.plan_unknown, fix: THEN_AGAIN },
+    plan_window: { why: UNAVAILABLE_WORDS.plan_window, fix: `Wait until the plan’s window resets. ${THEN_AGAIN}` },
+    no_steps: { why: 'the run has no steps to read', fix: SAME_AGAIN },
+    too_large: { why: 'the run is too large to send, even with its longest texts left out', fix: SAME_AGAIN },
+    invalid_packet: { why: 'the bridge made a summary of the run that it may not send', fix: FAULT },
+    cancelled: { why: 'it was cancelled, as when lessons are switched off', fix: TRY_AGAIN },
+    interrupted: { why: INCOMPLETE_WORDS.interrupted, fix: TRY_AGAIN },
+    timeout: { why: 'it ran out of time', fix: TRY_AGAIN },
+    limit_reached: { why: 'it reached its cap, which says nothing about the run', fix: TRY_AGAIN },
+    output_too_large: { why: 'the model wrote more than is accepted', fix: TRY_AGAIN },
+    client_error: { why: INCOMPLETE_WORDS.client_error, fix: TRY_AGAIN },
+    no_answer: { why: 'the model returned no answer that can be read', fix: TRY_AGAIN },
+    invalid_answer: { why: INCOMPLETE_WORDS.invalid_answer, fix: TRY_AGAIN },
+    bridge_error: { why: 'something broke in the bridge', fix: FAULT },
+};
+
+const NONE_WORDS: Readonly<Record<LessonNoneReason, string>> = {
+    no_friction: 'No lesson: no question, no correction and no failing check, so no model was called',
+    nothing_new: 'No lesson: nothing new',
+};
+
+/** How the newest attempt to read a run stands. `stopped` reached its cap; `fix` is what to do about it, if anything. */
+export interface RunReading {
+    tone: 'waiting' | 'running' | 'read' | 'stopped' | 'failed';
+    text: string;
+    fix: string | null;
+}
+
+export function run_reading({ reflection }: Pick<LessonRun, 'reflection'>): RunReading {
+    if (reflection === null) return { tone: 'waiting', text: 'Not read yet', fix: null };
+    const { state, reason, lesson } = reflection;
+    switch (state) {
+        case 'running':
+            return { tone: 'running', text: 'Reading the run…', fix: null };
+        case 'lesson':
+            return { tone: 'read', text: `Gave the lesson ${lesson}`, fix: null };
+        case 'same_as':
+            return { tone: 'read', text: `Showed the lesson ${lesson} again`, fix: null };
+        case 'none':
+            return { tone: 'read', text: NONE_WORDS[reason as LessonNoneReason], fix: null };
+        case 'failed': {
+            const { why, fix } = FAILED_WORDS[reason as LessonFailedReason];
+            return reason === 'limit_reached'
+                ? { tone: 'stopped', text: `Stopped: ${why}. Used ${attempt_usage(reflection)}`, fix }
+                : { tone: 'failed', text: `Not read: ${why}`, fix };
+        }
+    }
+}
+
+/** What an attempt used, in a review's words. */
+export function attempt_usage({ sent_at, ended_at, usage }: Pick<LessonReflection, 'sent_at' | 'ended_at' | 'usage'>): string {
+    return usage_text({ sent_at, ended_at, usage });
+}
+
+/** REFLECT on one run, at the rev the operator read. */
+export function make_reflect({ run, rev }: Pick<LessonRun, 'run' | 'rev'>): LessonAction {
+    return { action: 'reflect', run, if_rev: rev };
+}
+
+/** REFLECT ALL on these: the runs a press can start, and how many of them call a model. */
+export function make_reflect_all(runs: readonly LessonRun[]): { runs: { run: string; if_rev: number }[]; calls: number } {
+    const ready = runs.filter(lesson_can_reflect);
+    return { runs: ready.map(({ run, rev }) => ({ run, if_rev: rev })), calls: ready.filter(({ friction }) => friction).length };
+}
+
+// ── a lesson ─────────────────────────────────────────────────────────────────
+
+/** `Kept · 12 days left`. Only a kept lesson says its date: the rest reach no brief. */
+export function standing_text(lesson: Pick<LessonRecord, 'state' | 'expires_at'>, now: number): string {
+    const standing = lesson_standing(lesson, now);
+    if (standing !== 'kept' || lesson.expires_at === null) return STANDING_WORDS[standing];
+    const left = days(lesson.expires_at - now);
+    return `${STANDING_WORDS.kept} · ${left === 0 ? 'under a day' : plural(left, 'day')} left`;
+}
+
+export const VERDICT_WORDS: Readonly<Record<LessonVerdict, string>> = {
+    helped: 'Helped',
+    hurt: 'Hurt',
+    no_effect: 'No effect',
+    confounded: 'Cannot tell',
+};
+
+export const CONFIDENCE_WORDS: Readonly<Record<LessonConfidence, string>> = {
+    high: 'High confidence',
+    medium: 'Medium confidence',
+    low: 'Low confidence',
+};
+
+export const ARM_WORDS: Readonly<Record<LessonArm, string>> = {
+    given: 'Given to the step',
+    held_out: 'Held back, to compare',
+    no_match: 'No lesson fits',
+};
+
+/** What one history entry did. Its reason and words are drawn beside it. */
+export function entry_text(entry: LessonEntry): string {
+    if (entry.kind === 'drafted') return 'Drafted';
+    if (entry.kind === 'reported') return `Reported wrong by ${entry.run} ${entry.step}`;
+    if (entry.decision === 'renew') return 'Renewed';
+    return `${STANDING_WORDS[entry.from]} → ${STANDING_WORDS[entry.to]}`;
+}
+
+/** Why a scope fits a step: `store/** fits store/schema.sql · says “column”`. */
+export function match_text({ paths, terms }: LessonMatch): string {
+    return [...paths.map(({ glob, path }) => `${glob} fits ${path}`), ...terms.map((term) => `says “${term}”`)].join(' · ');
+}
+
+/** What a scope preview found, and `broad` when it fits so many steps that it says little about any. */
+export function preview_text(reply: Pick<LessonPreviewReply, 'steps' | 'matched'>): { text: string; broad: boolean } {
+    if (reply.steps === 0) return { text: 'There are no past steps to try it on', broad: false };
+    const broad = lesson_scope_is_broad(reply);
+    return {
+        text: `Fits ${reply.matched} of ${plural(reply.steps, 'past step')}${broad ? '. That is over a third: narrow it' : ''}`,
+        broad,
+    };
+}
+
+/** The decisions that apply to a lesson in `state`. */
+export function decisions_for(state: LessonState): LessonDecision[] {
+    return LESSON_DECISIONS.filter((decision) => lesson_next_state(state, decision) !== null);
+}
+
+// ── deciding ─────────────────────────────────────────────────────────────────
+
+type Made = { ok: true; action: LessonAction } | { ok: false; error: string };
+
+const same = (scope: LessonScope, other: LessonScope): boolean =>
+    JSON.stringify([scope.paths, scope.terms]) === JSON.stringify([other.paths, other.terms]);
+const said = (lines: readonly string[]): string[] => lines.map((line) => line.trim()).filter(Boolean);
+
+const FIELD_ERRORS: Readonly<Record<string, string>> = {
+    cue: 'The cue must be one line of plain text.',
+    lesson: 'The lesson must be one line of plain text.',
+    scope: 'The scope needs a path or a term, each once. A path is a glob from the repository’s root, such as src/**.',
+};
+
+/**
+ * KEEP as the form has it, at the rev of `lesson`. Only what differs from `lesson` is sent, so a draft that needs no edit
+ * is one press, and a form carried over a conflict does not undo an edit it never touched.
+ */
+export function make_keep(lesson: LessonRecord, form: LessonWords): Made {
+    const cue = form.cue.trim();
+    const text = form.lesson.trim();
+    const scope = { paths: said(form.scope.paths), terms: said(form.scope.terms) };
+    if (cue === '' || text === '') return { ok: false, error: 'Write a cue and a lesson.' };
+    const edit = {
+        ...(cue !== lesson.cue ? { cue } : {}),
+        ...(text !== lesson.lesson ? { lesson: text } : {}),
+        ...(same(scope, lesson.scope) ? {} : { scope }),
+    };
+    if (lesson_edited(lesson, edit) === null) {
+        return { ok: false, error: `The cue and the lesson are at most ${LESSON_DRAFT_MAX} characters together.` };
+    }
+    const parsed = lesson_keep_schema.safeParse({ action: 'keep', id: lesson.id, if_rev: lesson.rev, ...edit });
+    if (parsed.success) return { ok: true, action: parsed.data };
+    return { ok: false, error: FIELD_ERRORS[String(parsed.error.issues[0]?.path[0])] ?? 'That cannot be kept as written.' };
+}
+
+/** DROP, RENEW or RETIRE at the rev the operator read. The reason is theirs and optional; nothing fills it in. */
+export function make_decision(
+    { id, rev }: Pick<LessonRecord, 'id' | 'rev'>,
+    action: Exclude<LessonDecision, 'keep'>,
+    reason: string
+): Made {
+    const words = reason.trim();
+    const parsed = lesson_decide_schema.safeParse({ action, id, if_rev: rev, ...(words !== '' ? { reason: words } : {}) });
+    return parsed.success ? { ok: true, action: parsed.data } : { ok: false, error: 'That reason is too long, or is not plain text.' };
+}
+
+// ── what came of it ──────────────────────────────────────────────────────────
+
+/** The run or the lesson an action is about. */
+const target_of = (action: LessonAction): string => (action.action === 'reflect' ? action.run : action.id);
+
+/** The last press's outcome about one run or lesson; null when it was about something else. */
+export function outcome_for(press: LessonsPress | null, id: string): LessonsOutcome | null {
+    return press?.outcomes.find(({ sent }) => target_of(sent) === id) ?? null;
+}
+
+/** What the operator typed in an action that was not recorded, or may not have been. */
+function typed(outcome: LessonsOutcome | null, id: string): LessonAction | null {
+    return outcome === null || outcome.status === 'done' || target_of(outcome.sent) !== id ? null : outcome.sent;
+}
+
+/** What the KEEP form holds: the lesson as it stands, under whatever was typed and not recorded. */
+export function form_words({ id, cue, lesson, scope }: LessonRecord, outcome: LessonsOutcome | null): LessonWords {
+    const sent = typed(outcome, id);
+    const edit = sent?.action === 'keep' ? sent : null;
+    return { cue: edit?.cue ?? cue, lesson: edit?.lesson ?? lesson, scope: edit?.scope ?? scope };
+}
+
+/** The reason typed with a decision that was not recorded, or nothing. */
+export function form_reason({ id }: Pick<LessonRecord, 'id'>, outcome: LessonsOutcome | null): string {
+    const sent = typed(outcome, id);
+    return sent !== null && 'reason' in sent ? (sent.reason ?? '') : '';
+}
+
+/** One outcome in one line. */
+export function outcome_text(outcome: LessonsOutcome): string {
+    switch (outcome.status) {
+        case 'sending':
+            return 'Sending…';
+        case 'done': {
+            const { current, replayed } = outcome;
+            if (current.kind === 'run') return replayed ? 'It was being read already.' : 'Reading the run…';
+            return outcome.sent.action === 'renew' ? 'Recorded: Renewed.' : `Recorded: ${STANDING_WORDS[current.lesson.state]}.`;
+        }
+        case 'conflict':
+            return outcome.current.kind === 'run'
+                ? 'Not started: the run was read meanwhile. This is how it stands now.'
+                : 'Not recorded: the lesson changed meanwhile. This is how it stands now, and what you typed is kept.';
+        case 'refused':
+            return `Not recorded: ${outcome.error}`;
+        case 'unknown':
+            return `Not confirmed: ${outcome.error}`;
+    }
+}
+
+/** How a press on several runs went: `3 of 8 sent`. Null for a press on one thing. */
+export function press_text(press: LessonsPress, busy: boolean): string | null {
+    if (press.total === 1) return null;
+    const { total, outcomes } = press;
+    const over = !busy && outcomes.length < total;
+    return `${outcomes.length} of ${total} sent${over ? '. It stopped there: the rest still wait' : ''}`;
+}

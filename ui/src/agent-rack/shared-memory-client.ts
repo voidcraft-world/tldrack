@@ -53,7 +53,7 @@ import { watch_page_return } from './page-return.ts';
 import { poller_io, type BaseUrl, type FetchImpl, type PollerIoDeps } from './worktree-client.ts';
 
 /** The switch's key in `GET /features`. */
-const SHARED_MEMORY_FEATURE = 'shared_memory';
+export const SHARED_MEMORY_FEATURE = 'shared_memory';
 
 /** Where the operator's own findings live: OBSERVATIONS shows these, ALL every key. */
 const OBSERVATIONS_PREFIX = 'observations/';

@@ -1,0 +1,246 @@
+/**
+ * What the LESSONS section says and sends (`lessons-view.ts`): its head and the nudge, the words of each state and each
+ * failure, and what a form holds after a press that was not recorded. When the client asks is `lessons-client.test.ts`.
+ */
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+    LESSON_DRAFT_MAX,
+    LESSON_FAILED_REASONS,
+    LESSON_KEEP_SECONDS,
+    LESSON_STANDINGS,
+    LESSON_TEXT_MAX,
+    type LessonAction,
+    type LessonCounts,
+    type LessonFailedReason,
+    type LessonPreviewReply,
+    type LessonRecord,
+    type LessonReflection,
+    type LessonRun,
+} from '@tldrack/schemas/lessons.ts';
+
+import { LESSONS_TABS, type LessonsCount, type LessonsOutcome } from '../../src/agent-rack/lessons-client.ts';
+import {
+    FAILED_WORDS,
+    NUDGE_SECONDS,
+    STANDING_WORDS,
+    TAB_WORDS,
+    count_text,
+    decisions_for,
+    entry_text,
+    form_reason,
+    form_words,
+    make_decision,
+    make_keep,
+    make_reflect,
+    make_reflect_all,
+    match_text,
+    nudge,
+    outcome_for,
+    outcome_text,
+    press_text,
+    preview_text,
+    run_reading,
+    standing_text,
+    tab_count,
+} from '../../src/agent-rack/lessons-view.ts';
+import { DRAFT, HISTORY, KEPT, WAITING_RUN, reply, step } from '../lessons-exchange.ts';
+
+const NOW = 1_770_000_000;
+const DAY = 24 * 60 * 60;
+const NONE: LessonCounts = { waiting: 0, oldest_waiting_at: null, drafts: 0, paused: 0, expired: 0 };
+const ready = (counts: Partial<LessonCounts>): LessonsCount => ({ status: 'ready', counts: { ...NONE, ...counts } });
+const waiting = (runs: number, seconds: number): LessonsCount => ready({ waiting: runs, oldest_waiting_at: NOW - seconds });
+const UNKNOWN_COUNTS: LessonsCount[] = [{ status: 'loading' }, { status: 'missing' }, { status: 'failed', error: '0' }];
+
+describe('the head', () => {
+    test('the nudge is on from 3 runs that wait, or from 7 days for the oldest', () => {
+        assert.equal(nudge(waiting(2, DAY), NOW), null);
+        assert.equal(nudge(waiting(3, DAY), NOW), '3 runs waiting · oldest 1 day');
+        assert.equal(nudge(waiting(3, 60), NOW), '3 runs waiting · oldest under a day');
+        assert.equal(nudge(waiting(1, NUDGE_SECONDS - 1), NOW), null);
+        assert.equal(nudge(waiting(1, NUDGE_SECONDS), NOW), '1 run waiting · oldest 7 days');
+        assert.equal(nudge(waiting(4, 9 * DAY + 5), NOW), '4 runs waiting · oldest 9 days');
+        assert.equal(nudge(ready({ drafts: 9 }), NOW), null, 'none waits');
+        assert.equal(nudge(waiting(3, -60), NOW), '3 runs waiting · oldest under a day', 'a clock that runs behind the bridge');
+        for (const count of UNKNOWN_COUNTS) assert.equal(nudge(count, NOW), null);
+    });
+
+    test('says what waits for the operator, and the nudge in its place', () => {
+        assert.equal(count_text(ready({}), NOW), 'nothing to decide');
+        assert.equal(count_text(waiting(2, DAY), NOW), '2 runs waiting');
+        const both = ready({ waiting: 4, oldest_waiting_at: NOW - 9 * DAY, drafts: 1, paused: 2, expired: 1 });
+        assert.equal(count_text(both, NOW), '1 draft to decide · 2 paused · 1 expired · 4 runs waiting · oldest 9 days');
+    });
+
+    test('only a ready count holds a digit', () => {
+        for (const count of UNKNOWN_COUNTS) {
+            assert.doesNotMatch(count_text(count, NOW), /\d/);
+            for (const tab of LESSONS_TABS) assert.equal(tab_count(count, tab), '');
+        }
+        assert.equal(tab_count(ready({}), 'draft'), ' · 0');
+        assert.equal(tab_count(waiting(2, DAY), 'waiting'), ' · 2');
+        assert.equal(tab_count(ready({}), 'kept'), '', 'the bridge does not count these');
+    });
+
+    test('every standing and every tab has a word of its own', () => {
+        for (const [words, names] of [[STANDING_WORDS, LESSON_STANDINGS], [TAB_WORDS, LESSONS_TABS]] as const) {
+            const said = Object.values(words);
+            assert.equal(said.length, names.length);
+            assert.equal(new Set(said).size, names.length);
+            assert.ok(said.every(Boolean));
+        }
+    });
+});
+
+describe('a run', () => {
+    const reading = (note: string) => run_reading({ reflection: reply<LessonReflection>(note) });
+
+    test('is said by its newest attempt', () => {
+        assert.deepEqual(run_reading({ reflection: null }), { tone: 'waiting', text: 'Not read yet', fix: null });
+        assert.equal(run_reading(reply<{ run: LessonRun }>('The operator presses REFLECT: the first').run).tone, 'running');
+        assert.deepEqual(reading('It drafts a lesson'), { tone: 'read', text: 'Gave the lesson L-00000001', fix: null });
+        assert.equal(reading('It names the known lesson').text, 'Showed the lesson L-00000001 again');
+        assert.match(reading('The model says why').text, /nothing new/);
+        assert.match(reading('No call was made').text, /no model was called/);
+        assert.deepEqual([reading('There is no login').tone, reading('There is no login').fix], ['failed', 'Then press REFLECT again.']);
+    });
+
+    test('one that reached its cap reads as stopped, with what it used, not as a failure', () => {
+        const attempt = reply<LessonReflection>('It is stopped at its cap');
+        const { tone, text } = run_reading({ reflection: attempt });
+        assert.equal(tone, 'stopped');
+        assert.match(text, /^Stopped: it reached its cap, which says nothing about the run\. Used /);
+        assert.ok(text.includes(`$${attempt.usage!.list_usd!.toFixed(2)} at list price`), text);
+        assert.match(run_reading({ reflection: { ...attempt, usage: null } }).text, /Used unknown/);
+    });
+
+    test('every failure says why, and what to do about it', () => {
+        const reasons = Object.keys(LESSON_FAILED_REASONS) as LessonFailedReason[];
+        assert.deepEqual(Object.keys(FAILED_WORDS).sort(), [...reasons].sort());
+        assert.equal(new Set(reasons.map((reason) => FAILED_WORDS[reason].why)).size, reasons.length);
+        for (const reason of reasons) assert.match(FAILED_WORDS[reason].fix, /REFLECT|Nothing to do/, reason);
+        assert.match(FAILED_WORDS.client_version.why, /tldrack review prove/);
+        assert.match(FAILED_WORDS.no_login.why, /tldrack review login/);
+    });
+
+    test('REFLECT names the rev that was read; REFLECT ALL takes what can start and counts the calls', () => {
+        assert.deepEqual(make_reflect(WAITING_RUN), { action: 'reflect', run: WAITING_RUN.run, if_rev: 0 });
+        const { runs } = reply<{ runs: LessonRun[] }>('The newest two runs');
+        const read = reply<{ runs: LessonRun[] }>('The last run').runs;
+        assert.deepEqual(make_reflect_all([...runs, ...read]), { runs: runs.map(({ run }) => ({ run, if_rev: 0 })), calls: 1 });
+    });
+});
+
+describe('a lesson', () => {
+    test('a kept one says how long it has left, and the date makes it expired', () => {
+        const at = (left: number) => standing_text({ state: 'kept', expires_at: NOW + left }, NOW);
+        assert.equal(at(LESSON_KEEP_SECONDS), 'Kept · 60 days left');
+        assert.equal(at(DAY), 'Kept · 1 day left');
+        assert.equal(at(1), 'Kept · under a day left');
+        assert.equal(at(0), 'Expired');
+        assert.equal(standing_text(DRAFT, NOW), 'Draft');
+    });
+
+    test('a decision is offered where it applies', () => {
+        assert.deepEqual(decisions_for('draft'), ['keep', 'drop']);
+        assert.deepEqual(decisions_for('kept'), ['renew', 'retire']);
+        assert.deepEqual(decisions_for('paused'), ['keep', 'retire']);
+        assert.deepEqual([...decisions_for('dropped'), ...decisions_for('retired')], []);
+    });
+
+    test('its history, a match and a preview are said in words', () => {
+        const said = HISTORY.map(entry_text);
+        assert.equal(said.at(-1), 'Drafted');
+        assert.ok(said.includes('Draft → Kept'));
+        assert.ok(said.includes('Renewed'));
+        assert.ok(said.includes('Reported wrong by R0414-1a1a S1'));
+        const match = { paths: [{ glob: 'store/**', path: 'store/schema.sql' }], terms: ['column'] };
+        assert.equal(match_text(match), 'store/** fits store/schema.sql · says “column”');
+        assert.deepEqual(preview_text({ steps: 3, matched: 1 }), { text: 'Fits 1 of 3 past steps', broad: false });
+        const wide = preview_text(reply<LessonPreviewReply>('A wider scope'));
+        assert.deepEqual([wide.broad, wide.text], [true, 'Fits 3 of 4 past steps. That is over a third: narrow it']);
+        assert.equal(preview_text({ steps: 0, matched: 0 }).broad, false);
+    });
+});
+
+describe('deciding', () => {
+    const { cue, lesson, scope } = DRAFT;
+    const as_is = { cue, lesson, scope };
+
+    test('KEEP sends only what differs, so a draft that needs no edit is one press', () => {
+        const kept = { action: 'keep', id: DRAFT.id, if_rev: DRAFT.rev };
+        assert.deepEqual(make_keep(DRAFT, as_is), { ok: true, action: kept });
+        assert.deepEqual(make_keep(DRAFT, { ...as_is, cue: ` ${cue} `, lesson: 'Search first.' }), { ok: true, action: { ...kept, lesson: 'Search first.' } });
+        assert.deepEqual(make_keep(DRAFT, { ...as_is, scope: { paths: [' store/** ', ''], terms: [] } }), {
+            ok: true,
+            action: { ...kept, scope: { paths: ['store/**'], terms: [] } },
+        });
+    });
+
+    test('an edit that cannot be kept says which part and why', () => {
+        const error = (edit: Partial<typeof as_is>): string => {
+            const made = make_keep(DRAFT, { ...as_is, ...edit });
+            assert.equal(made.ok, false, JSON.stringify(edit));
+            return made.ok ? '' : made.error;
+        };
+        assert.match(error({ cue: '  ' }), /Write a cue/);
+        assert.match(error({ lesson: 'x'.repeat(LESSON_DRAFT_MAX - 1) }), /at most 400 characters together/);
+        assert.match(error({ lesson: 'one\ntwo' }), /The lesson must be one line/);
+        assert.match(error({ cue: 'one\u2028two' }), /The cue must be one line/);
+        for (const bad of [{ paths: [], terms: [] }, { paths: ['/etc/**'], terms: [] }, { paths: [], terms: ['a', 'a'] }]) assert.match(error({ scope: bad }), /scope needs/);
+    });
+
+    test('the other decisions take a reason or none', () => {
+        const head = { action: 'drop', id: DRAFT.id, if_rev: 1 };
+        assert.deepEqual(make_decision(DRAFT, 'drop', ' \n'), { ok: true, action: head });
+        assert.deepEqual(make_decision(DRAFT, 'drop', ' Too narrow. '), { ok: true, action: { ...head, reason: 'Too narrow.' } });
+        assert.equal(make_decision(DRAFT, 'drop', 'x'.repeat(LESSON_TEXT_MAX + 1)).ok, false);
+    });
+});
+
+describe('what came of it', () => {
+    const typed: LessonAction = { action: 'keep', id: DRAFT.id, if_rev: 1, cue: 'a step moves a column' };
+    const stale: LessonsOutcome = { sent: typed, status: 'conflict', error: 'it has changed', current: { kind: 'lesson', lesson: KEPT } };
+
+    test('after a stale rev the form shows the lesson as it stands, under what was typed', () => {
+        const form = form_words(KEPT, stale);
+        assert.deepEqual(form, { cue: 'a step moves a column', lesson: KEPT.lesson, scope: KEPT.scope });
+        assert.notEqual(KEPT.lesson, DRAFT.lesson);
+        // Pressed again, it is at the new rev and does not undo the edit made meanwhile.
+        const paused: LessonRecord = { ...KEPT, state: 'paused' };
+        assert.deepEqual(make_keep(paused, form), { ok: true, action: { ...typed, if_rev: KEPT.rev } });
+        assert.match(outcome_text(stale), /what you typed is kept/);
+    });
+
+    test('what was typed is kept until it is recorded, and only for its own lesson', () => {
+        const unknown: LessonsOutcome = { sent: typed, status: 'unknown', error: 'no answer' };
+        assert.equal(form_words(DRAFT, unknown).cue, 'a step moves a column');
+        assert.equal(form_words(DRAFT, null).cue, DRAFT.cue);
+        assert.equal(form_words({ ...DRAFT, id: 'L-0000eeee' }, unknown).cue, DRAFT.cue);
+        const done: LessonsOutcome = { sent: typed, status: 'done', current: { kind: 'lesson', lesson: KEPT }, replayed: false };
+        assert.equal(form_words(KEPT, done).cue, KEPT.cue);
+        const drop = step('DROP from a page').act!;
+        assert.equal(form_reason(DRAFT, { sent: drop, status: 'refused', error: 'no' }), 'Too narrow');
+        assert.equal(form_words(DRAFT, { sent: drop, status: 'refused', error: 'no' }).cue, DRAFT.cue);
+        assert.equal(form_reason(DRAFT, stale), '');
+    });
+
+    test('an outcome is said on its own run or lesson; unknown is never said as done', () => {
+        const run: LessonsOutcome = { sent: make_reflect(WAITING_RUN), status: 'done', current: { kind: 'run', run: WAITING_RUN }, replayed: true };
+        const press = { total: 3, outcomes: [run, stale] };
+        assert.equal(outcome_for(press, DRAFT.id), stale);
+        assert.equal(outcome_for(press, WAITING_RUN.run), run);
+        assert.equal(outcome_for(press, 'L-0000eeee'), null);
+        assert.equal(outcome_for(null, DRAFT.id), null);
+        assert.equal(outcome_text(run), 'It was being read already.');
+        assert.equal(outcome_text({ sent: typed, status: 'done', current: { kind: 'lesson', lesson: KEPT }, replayed: false }), 'Recorded: Kept.');
+        assert.match(outcome_text({ sent: typed, status: 'unknown', error: 'no answer' }), /^Not confirmed/);
+        assert.match(outcome_text({ sent: typed, status: 'refused', error: 'full' }), /^Not recorded: full/);
+        assert.match(outcome_text({ sent: make_reflect(WAITING_RUN), status: 'conflict', error: '', current: { kind: 'run', run: WAITING_RUN } }), /^Not started/);
+        assert.equal(press_text(press, true), '2 of 3 sent');
+        assert.match(press_text(press, false)!, /the rest still wait/);
+        assert.equal(press_text({ total: 1, outcomes: [run] }, false), null);
+    });
+});

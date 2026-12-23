@@ -10,21 +10,12 @@
  *   open     the counts, the page of findings (of one lineage or one state, if asked), that lineage's own counts, and
  *            the one finding being read with its history, every FINDINGS_OPEN_POLL_MS.
  *
- * A COUNT IS A NUMBER THE BRIDGE JUST GAVE, OR IT SAYS WHY THERE IS NONE. `FindingsCount` holds numbers only when it is
- * `ready`, so a caller cannot draw a missing count as zero. A failed read drops the last count: a stale "0 open" is the
- * same lie.
+ * What a count is when there is no number, which late answers are dropped, an older bridge, and how a press is sent: owned
+ * by `section-reads.ts` — see the notes there. Opening, folding, another filter, another finding, coming back to the page
+ * and a settled action each start a new generation. Folding, switching off and disposing also forget every finding held.
  *
- * A LATE ANSWER IS DROPPED, NEVER MERGED. Opening, folding, another filter, another finding, coming back to the page
- * and a settled action each start a new generation; a read is used only in the generation that asked it, and only
- * while the page is on screen. Folding, switching off and disposing also forget every finding held.
- *
- * AN OLDER BRIDGE answers 404. The section says so and stops asking until it is opened, folded or the page is come
- * back to.
- *
- * A DECISION IS SENT ONCE. One action is out at a time and a second press meanwhile does nothing. Only a 403, which
- * stored nothing, is sent again, once, with a fresh secret (`lead-client.ts` `with_decision_secret`). A conflict brings
- * back what stands now for the operator to decide again. No answer means nobody knows whether it landed (`unknown`),
- * so it is never repeated here. Every outcome rereads at once.
+ * One action is out at a time and a second press meanwhile does nothing. A conflict brings back what stands now for the
+ * operator to decide again. No answer is `unknown`. Every outcome rereads at once.
  *
  * Every text here is whatever some session wrote: draw it by interpolation, never as markup.
  *
@@ -60,25 +51,36 @@ import {
 import type { PlanProgress } from '@tldrack/schemas/plan.ts';
 import type { MemoryRecord } from '@tldrack/schemas/shared-memory.ts';
 
-import { decision_secret_cache, post_with_secret, with_decision_secret } from './lead-client.ts';
-import { watch_page_return } from './page-return.ts';
-import { NO_PAGES, fold_head, fold_tail, parse_command, read_checked, type Pages } from './paged-reads.ts';
-import { create_memory_switch } from './shared-memory-client.ts';
-import { poller_io, type BaseUrl, type FetchImpl, type PollerIoDeps } from './worktree-client.ts';
+import { NO_PAGES, fold_head, fold_tail, parse_command, type Pages } from './paged-reads.ts';
+import {
+    SECTION_COMMANDS,
+    count_of,
+    create_section_reads,
+    error_text,
+    has_older,
+    only,
+    read_failure,
+    settle_status,
+    type Read,
+    type SectionCount,
+} from './section-reads.ts';
+import { SHARED_MEMORY_FEATURE } from './shared-memory-client.ts';
+import {
+    create_switched_section,
+    type SectionBrowser,
+    type SectionBrowserDeps,
+    type SectionOwner,
+    type SectionOwnerDeps,
+} from './switched-section.ts';
 
 /** How often a folded, visible section rereads its count. */
 export const FINDINGS_FOLDED_POLL_MS = 15_000;
 /** How often an open, visible one rereads what it shows. */
 export const FINDINGS_OPEN_POLL_MS = 5_000;
 
-/** An error sentence, as drawn. */
-const ERROR_CHARS = 200;
-
 // ── what the section draws ───────────────────────────────────────────────────
 
-/** Numbers only when the bridge just gave them (file header). `missing`: a bridge from before the route. */
-export type FindingsCount =
-    { status: 'loading' } | { status: 'ready'; counts: FindingCounts } | { status: 'missing' } | { status: 'failed'; error: string };
+export type FindingsCount = SectionCount<FindingCounts>;
 
 /** The finding being read. `gone`: the store has no such id. `failed` keeps what was read before it. */
 export interface FindingsDetail {
@@ -148,54 +150,17 @@ const { lineage: lineage_filter, state: state_filter } = finding_page_request_sc
 const findings_command_schema = z.discriminatedUnion('do', [
     /** Open, or show another session or state. */
     z.strictObject({ do: z.literal('open'), lineage: lineage_filter, state: state_filter }),
-    z.strictObject({ do: z.literal('fold') }),
-    /** Older findings. */
-    z.strictObject({ do: z.literal('more') }),
     /** Read one finding and its history. */
     z.strictObject({ do: z.literal('read'), id: finding_id_schema }),
-    z.strictObject({ do: z.literal('unread') }),
-    /** Older history of the finding being read. */
-    z.strictObject({ do: z.literal('more_history') }),
     /** Promote, link or decide. */
     z.strictObject({ do: z.literal('send'), action: finding_action_schema }),
-    /** Put the last outcome away. */
-    z.strictObject({ do: z.literal('clear') }),
+    ...SECTION_COMMANDS,
 ]);
 export type FindingsCommand = z.infer<typeof findings_command_schema>;
 
 /** The rack action's JSON value, re-validated on every hop; null for anything else. */
 export function parse_findings_command(value: unknown): FindingsCommand | null {
     return parse_command(value, findings_command_schema);
-}
-
-// ── one read ─────────────────────────────────────────────────────────────────
-
-type Read<T> =
-    | { kind: 'ok'; reply: T }
-    /** 404: a bridge from before the route. */
-    | { kind: 'missing' }
-    /** The bridge says the switch is off, before this page has read that. */
-    | { kind: 'off'; error: string }
-    | { kind: 'failed'; error: string };
-
-/** A refusal in the bridge's words, or its status when it gave none. */
-function refusal(status: number, body: unknown): { code?: FindingRefusal; error: string } {
-    const parsed = finding_error_reply_schema.safeParse(body);
-    const said = parsed.success ? parsed.data.error.trim() : '';
-    return { code: parsed.data?.code, error: (said || `the bridge answered ${status}`).slice(0, ERROR_CHARS) };
-}
-
-/** Never throws. */
-async function read<T>(url: string, schema: z.ZodType<T>, fetch_impl: FetchImpl): Promise<Read<T>> {
-    const answer = await read_checked(url, schema, fetch_impl);
-    if (answer.kind !== 'refused') return answer;
-    const { code, error } = refusal(answer.status, answer.body);
-    return { kind: code === 'off' ? 'off' : 'failed', error };
-}
-
-function count_of(result: Read<FindingCounts>): FindingsCount {
-    if (result.kind === 'ok') return { status: 'ready', counts: result.reply };
-    return result.kind === 'missing' ? { status: 'missing' } : { status: 'failed', error: result.error };
 }
 
 // ── paging: owned by `paged-reads.ts` ────────────────────────────────────────
@@ -213,7 +178,7 @@ function outcome_head(action: FindingAction): Pick<FindingsOutcome, 'action' | '
 
 const UNKNOWN_ERROR = 'no answer: it may have been recorded, so read the finding again before deciding';
 
-/** What an answer to `action` means. Status 0 is no answer at all. */
+/** What an answer to `action` means. */
 function read_outcome(action: FindingAction, status: number, body: unknown): { outcome: FindingsOutcome; finding: FindingRecord | null } {
     const head = outcome_head(action);
     const is_target = (finding: FindingRecord): boolean => action.action === 'promote' || finding.id === action.id;
@@ -229,7 +194,7 @@ function read_outcome(action: FindingAction, status: number, body: unknown): { o
         const parsed = finding_conflict_reply_schema.safeParse(body);
         if (parsed.success) {
             const conflict = parsed.data;
-            const error = conflict.error.slice(0, ERROR_CHARS);
+            const error = error_text(conflict.error);
             if (conflict.code === 'stale_rev' && is_target(conflict.current)) {
                 return { outcome: { ...head, status: 'finding_conflict', error, current: conflict.current }, finding: conflict.current };
             }
@@ -238,25 +203,10 @@ function read_outcome(action: FindingAction, status: number, body: unknown): { o
             }
         }
     }
-    const { code, error } = refusal(status, body);
-    // A refusal stores nothing. A server error that is not one of the route's own says nothing either way.
-    if (status === 0 || (status >= 500 && code === undefined))
-        return { outcome: { ...head, status: 'unknown', error: UNKNOWN_ERROR }, finding: null };
-    return { outcome: { ...head, status: 'refused', ...(code !== undefined ? { code } : {}), error }, finding: null };
+    return { outcome: { ...head, ...read_failure(finding_error_reply_schema, status, body, UNKNOWN_ERROR) }, finding: null };
 }
 
 // ── the section ──────────────────────────────────────────────────────────────
-
-interface BrowserDeps extends PollerIoDeps {
-    base_url: BaseUrl;
-    on_change: () => void;
-    /** The switch is on. Read before every request. */
-    enabled: () => boolean;
-    /** The page is on screen. Read before every request, and before an answer is used. */
-    visible: () => boolean;
-    /** A read failed: the switch is worth rereading. */
-    on_failure: () => void;
-}
 
 interface HeldDetail {
     id: string;
@@ -278,130 +228,77 @@ interface HeldList {
     detail: HeldDetail | null;
 }
 
-interface Browser {
-    view: () => FindingsView;
-    act: (command: FindingsCommand) => void;
-    /** Ask now, dropping any answer still out: the switch came on, or the operator came back. */
-    refresh: () => void;
-    /** Fold, forget everything and stop asking: the switch went off. */
-    reset: () => void;
-    dispose: () => void;
-}
-
-function create_findings_browser(deps: BrowserDeps): Browser {
-    const { do_fetch, start_timer, stop_timer } = poller_io(deps);
+function create_findings_browser(deps: SectionBrowserDeps): SectionBrowser<FindingsView, FindingsCommand> {
+    const reads = create_section_reads({
+        ...deps,
+        refusals: finding_error_reply_schema,
+        pace: () => (list === null ? FINDINGS_FOLDED_POLL_MS : FINDINGS_OPEN_POLL_MS),
+        poll: () => void poll(),
+        signature,
+        forget,
+        forget_count: () => {
+            count = { status: 'loading' };
+        },
+    });
 
     let count: FindingsCount = { status: 'loading' };
     let list: HeldList | null = null;
     let outcome: FindingsOutcome | null = null;
     /** The action out now. It outlives a fold, so reopening cannot send a second one beside it. */
     let sending: FindingsOutcome | null = null;
-    /** Owned by the file header's A LATE ANSWER IS DROPPED. */
-    let generation = 0;
     /** Moves only when what was held is forgotten, so an action's outcome survives a new filter but not a fold. */
     let epoch = 0;
-    /** The generation whose read is out, so a poll or a second press does not stack another. */
-    let poll_out: number | null = null;
-    let more_out: number | null = null;
-    let history_out: number | null = null;
-    let timer: ReturnType<typeof setInterval> | null = null;
-    let disposed = false;
-
-    const may_ask = (): boolean => !disposed && deps.enabled() && deps.visible();
-    const is_current = (mine: number): boolean => mine === generation && may_ask();
-
-    function url(route: string, query: string): string {
-        return deps.base_url(query === '' ? route : `${route}?${query}`);
-    }
 
     const read_counts = (lineage?: string): Promise<Read<FindingCounts>> =>
-        read(url(FINDINGS_COUNTS_ROUTE, findings_query({ lineage })), finding_counts_reply_schema, do_fetch);
+        reads.read(FINDINGS_COUNTS_ROUTE, findings_query({ lineage }), finding_counts_reply_schema);
 
     /** A page that holds a finding the filter excludes is another question's answer. */
     async function read_page({ lineage, state }: HeldList, limit: number, before?: number): Promise<Read<FindingPageReply>> {
-        const result = await read(
-            url(FINDINGS_ROUTE, findings_query({ lineage, state, limit, before })),
-            finding_page_reply_schema,
-            do_fetch
-        );
-        if (result.kind !== 'ok') return result;
-        const asked = result.reply.findings.every(
-            (finding) => (lineage === undefined || finding.source.lineage === lineage) && (state === undefined || finding.state === state)
-        );
-        return asked ? result : { kind: 'failed', error: 'the bridge sent findings this page did not ask for' };
+        const result = await reads.read(FINDINGS_ROUTE, findings_query({ lineage, state, limit, before }), finding_page_reply_schema);
+        const asked = (finding: FindingRecord): boolean =>
+            (lineage === undefined || finding.source.lineage === lineage) && (state === undefined || finding.state === state);
+        return only(result, ({ findings }) => findings.every(asked), 'the bridge sent findings this page did not ask for');
     }
 
     async function read_detail(id: string, before?: number): Promise<Read<FindingDetailReply>> {
-        const result = await read(url(FINDINGS_ROUTE, findings_query({ id, before })), finding_detail_reply_schema, do_fetch);
-        if (result.kind !== 'ok' || result.reply.finding === null || result.reply.finding.id === id) return result;
-        return { kind: 'failed', error: 'the bridge sent another finding' };
-    }
-
-    function stop(): void {
-        if (timer !== null) stop_timer(timer);
-        timer = null;
-    }
-
-    /** A new generation, asked at once and then at the pace of what is shown. */
-    function restart(): void {
-        generation += 1;
-        stop();
-        if (disposed || !deps.enabled()) return;
-        timer = start_timer(() => void poll(), list === null ? FINDINGS_FOLDED_POLL_MS : FINDINGS_OPEN_POLL_MS);
-        void poll();
+        const result = await reads.read(FINDINGS_ROUTE, findings_query({ id, before }), finding_detail_reply_schema);
+        return only(result, ({ finding }) => finding === null || finding.id === id, 'the bridge sent another finding');
     }
 
     /** What the bridge said instead of an answer, for the whole section. True when there is nothing left to fold in. */
-    function settle_refusal(results: readonly (Read<unknown> | null)[]): boolean {
-        const off = results.find((result) => result?.kind === 'off');
-        const missing = results.some((result) => result?.kind === 'missing');
-        if (off === undefined && !missing) {
-            if (results.some((result) => result?.kind === 'failed')) deps.on_failure();
-            return false;
-        }
-        const error = off?.kind === 'off' ? off.error : undefined;
-        count = error === undefined ? { status: 'missing' } : { status: 'failed', error };
+    function settle_closed(results: readonly (Read<unknown> | null)[]): boolean {
+        const closed = reads.closed(results);
+        if (closed === null) return false;
+        count = closed;
         if (list !== null) {
             const { lineage, state } = list;
             list = {
                 lineage,
                 state,
-                status: error === undefined ? 'missing' : 'failed',
-                error,
-                ...(lineage !== undefined ? { lineage_count: count } : {}),
+                ...closed,
+                ...(lineage !== undefined ? { lineage_count: closed } : {}),
                 pages: NO_PAGES,
                 detail: null,
             };
         }
-        if (error === undefined) stop();
-        else deps.on_failure();
         return true;
     }
 
     function settle_page(held: HeldList, result: Read<FindingPageReply>, fold: typeof fold_head): void {
-        if (result.kind === 'ok') {
-            held.pages = fold(held.pages, { items: result.reply.findings, next_before: result.reply.next_before }, by_seq);
-            held.status = 'ready';
-            held.error = undefined;
-            held.progress = result.reply.progress;
-        } else if (result.kind === 'failed') {
-            held.status = 'failed';
-            held.error = result.error;
-        }
+        settle_status(held, result);
+        if (result.kind !== 'ok') return;
+        held.pages = fold(held.pages, { items: result.reply.findings, next_before: result.reply.next_before }, by_seq);
+        held.progress = result.reply.progress;
     }
 
     function settle_detail(held: HeldDetail, result: Read<FindingDetailReply>, fold: typeof fold_head): void {
-        if (result.kind === 'ok') {
-            const { finding, history, next_before } = result.reply;
-            held.finding = finding;
-            held.history = finding === null ? NO_PAGES : fold(held.history, { items: history, next_before }, by_rev);
-            held.status = finding === null ? 'gone' : 'ready';
-            held.error = undefined;
-            held.progress = result.reply.progress;
-        } else if (result.kind === 'failed') {
-            held.status = 'failed';
-            held.error = result.error;
-        }
+        settle_status(held, result);
+        if (result.kind !== 'ok') return;
+        const { finding, history, next_before } = result.reply;
+        held.finding = finding;
+        held.history = finding === null ? NO_PAGES : fold(held.history, { items: history, next_before }, by_rev);
+        held.progress = result.reply.progress;
+        if (finding === null) held.status = 'gone';
     }
 
     /** What a poll could change on screen: a rev names a finding's whole content, since its history only grows. */
@@ -428,59 +325,57 @@ function create_findings_browser(deps: BrowserDeps): Browser {
         ]);
     }
 
-    async function poll(): Promise<void> {
-        if (!may_ask() || poll_out === generation) return;
-        const mine = generation;
-        poll_out = mine;
+    function poll(): Promise<void> {
         const asked = list;
         const detail = asked?.detail ?? null;
         // As many as are held, so a decision made elsewhere shows in every row one page can carry. A row past that
         // stays as it was read; deciding on it is still safe, since the bridge refuses a rev that has moved.
         const limit = Math.min(Math.max(asked?.pages.items.length ?? 0, FINDINGS_PAGE_DEFAULT), FINDINGS_PAGE_MAX);
-        const [counts, page, lineage_counts, one] = await Promise.all([
-            read_counts(),
-            asked && read_page(asked, limit),
-            asked?.lineage === undefined ? null : read_counts(asked.lineage),
-            detail && read_detail(detail.id),
-        ]);
-        if (poll_out === mine) poll_out = null;
-        if (!is_current(mine)) return;
-        const before = signature();
-        if (!settle_refusal([counts, page, lineage_counts, one])) {
-            count = count_of(counts);
-            if (asked && page) settle_page(asked, page, fold_head);
-            if (asked && lineage_counts) asked.lineage_count = count_of(lineage_counts);
-            // `unread` may have put it away meanwhile.
-            if (detail && one && asked?.detail === detail) settle_detail(detail, one, fold_head);
-        }
-        if (signature() !== before) deps.on_change();
+        return reads.ask_quiet(
+            'poll',
+            () =>
+                Promise.all([
+                    read_counts(),
+                    asked && read_page(asked, limit),
+                    asked?.lineage === undefined ? null : read_counts(asked.lineage),
+                    detail && read_detail(detail.id),
+                ]),
+            ([counts, page, lineage_counts, one]) => {
+                if (settle_closed([counts, page, lineage_counts, one])) return;
+                count = count_of(counts);
+                if (asked && page) settle_page(asked, page, fold_head);
+                if (asked && lineage_counts) asked.lineage_count = count_of(lineage_counts);
+                // `unread` may have put it away meanwhile.
+                if (detail && one && asked?.detail === detail) settle_detail(detail, one, fold_head);
+            }
+        );
     }
 
-    const can_page = (held: HeldList): boolean => held.status === 'ready' && held.pages.next_before !== null;
-    const can_page_history = (held: HeldDetail): boolean => held.status === 'ready' && held.history.next_before !== null;
+    const can_page = (held: HeldList): boolean => has_older(held, held.pages);
+    const can_page_history = (held: HeldDetail): boolean => has_older(held, held.history);
 
     async function more(): Promise<void> {
         const asked = list;
-        if (!may_ask() || more_out === generation || asked === null || !can_page(asked)) return;
-        const mine = generation;
-        more_out = mine;
-        deps.on_change(); // MORE shows it is out
-        const result = await read_page(asked, FINDINGS_PAGE_DEFAULT, asked.pages.next_before ?? undefined);
-        if (more_out === mine) more_out = null;
-        if (is_current(mine) && !settle_refusal([result])) settle_page(asked, result, fold_tail);
-        if (!disposed) deps.on_change();
+        if (asked === null || !can_page(asked)) return;
+        await reads.ask_drawn(
+            'more',
+            () => read_page(asked, FINDINGS_PAGE_DEFAULT, asked.pages.next_before ?? undefined),
+            (result) => {
+                if (!settle_closed([result])) settle_page(asked, result, fold_tail);
+            }
+        );
     }
 
     async function more_history(): Promise<void> {
         const asked = list?.detail ?? null;
-        if (!may_ask() || history_out === generation || asked === null || !can_page_history(asked)) return;
-        const mine = generation;
-        history_out = mine;
-        deps.on_change();
-        const result = await read_detail(asked.id, asked.history.next_before ?? undefined);
-        if (history_out === mine) history_out = null;
-        if (is_current(mine) && list?.detail === asked && !settle_refusal([result])) settle_detail(asked, result, fold_tail);
-        if (!disposed) deps.on_change();
+        if (asked === null || !can_page_history(asked)) return;
+        await reads.ask_drawn(
+            'history',
+            () => read_detail(asked.id, asked.history.next_before ?? undefined),
+            (result) => {
+                if (list?.detail === asked && !settle_closed([result])) settle_detail(asked, result, fold_tail);
+            }
+        );
     }
 
     /** Draw a finding an action brought back, without waiting for the reread. */
@@ -495,33 +390,25 @@ function create_findings_browser(deps: BrowserDeps): Browser {
     }
 
     async function send(action: FindingAction): Promise<void> {
-        if (sending !== null || !may_ask()) return;
+        if (sending !== null || !reads.may_ask()) return;
         const mine = epoch;
         sending = { ...outcome_head(action), status: 'sending' };
         outcome = null;
         deps.on_change();
-        const sent = await with_decision_secret(
-            decision_secret_cache(deps.base_url, do_fetch),
-            async (secret) => {
-                // The secret was fetched first, and the rack may have gone away or been switched off meanwhile.
-                if (disposed || !deps.enabled()) return null;
-                return post_with_secret(deps.base_url(FINDINGS_ACTION_ROUTE), action, secret, do_fetch);
-            },
-            (result) => result?.status === 403
-        );
+        const posted = await reads.post(FINDINGS_ACTION_ROUTE, action);
         sending = null;
-        if (disposed) return;
-        if (mine === epoch) {
-            if (!sent.ok) {
-                outcome = { ...outcome_head(action), status: 'refused', error: sent.error };
-            } else if (sent.result !== null) {
-                const answer = read_outcome(action, sent.result.status, sent.result.body);
+        if (reads.is_disposed()) return;
+        if (mine === epoch && posted !== null) {
+            if ('unsent' in posted) {
+                outcome = { ...outcome_head(action), status: 'refused', error: posted.unsent };
+            } else {
+                const answer = read_outcome(action, posted.status, posted.body);
                 outcome = answer.outcome;
                 if (answer.finding !== null) show(answer.finding);
             }
         }
         // Whatever came back, a read asked before it may be older than it.
-        restart();
+        reads.restart();
         if (outcome?.status === 'refused' && outcome.code === 'off') deps.on_failure();
         deps.on_change();
     }
@@ -534,7 +421,7 @@ function create_findings_browser(deps: BrowserDeps): Browser {
     }
 
     function act(command: FindingsCommand): void {
-        if (disposed) return;
+        if (reads.is_disposed()) return;
         switch (command.do) {
             case 'open': {
                 const { lineage, state } = command;
@@ -547,13 +434,13 @@ function create_findings_browser(deps: BrowserDeps): Browser {
                     pages: NO_PAGES,
                     detail: null,
                 };
-                restart();
+                reads.restart();
                 break;
             }
             case 'fold':
                 if (list === null) return;
                 forget();
-                restart();
+                reads.restart();
                 break;
             case 'more':
                 void more();
@@ -562,7 +449,7 @@ function create_findings_browser(deps: BrowserDeps): Browser {
                 if (list === null || list.detail?.id === command.id) return;
                 const finding = list.pages.items.find(({ id }) => id === command.id) ?? null;
                 list.detail = { id: command.id, status: 'loading', finding, history: NO_PAGES };
-                restart();
+                reads.restart();
                 break;
             }
             case 'unread':
@@ -591,7 +478,7 @@ function create_findings_browser(deps: BrowserDeps): Browser {
             finding,
             history: history.items,
             more: status === 'ready' && history.next_before !== null,
-            more_loading: history_out === generation,
+            more_loading: reads.is_out('history'),
             ...(progress !== undefined ? { progress } : {}),
         };
     }
@@ -607,7 +494,7 @@ function create_findings_browser(deps: BrowserDeps): Browser {
             ...(progress !== undefined ? { progress } : {}),
             findings: pages.items,
             more: can_page(held),
-            more_loading: more_out === generation,
+            more_loading: reads.is_out('more'),
             detail: detail && detail_view(detail),
         };
     }
@@ -615,73 +502,19 @@ function create_findings_browser(deps: BrowserDeps): Browser {
     return {
         view: () => ({ count, list: list && list_view(list), outcome: sending ?? outcome }),
         act,
-        refresh: restart,
-        reset: () => {
-            forget();
-            count = { status: 'loading' };
-            restart(); // the switch is off, so this only stops the timer
-        },
-        dispose: () => {
-            disposed = true;
-            forget();
-            restart();
-        },
+        ...reads.controls,
     };
 }
 
 // ── the one thing the transport holds ────────────────────────────────────────
 
-export interface FindingsOwnerDeps extends PollerIoDeps {
-    base_url: BaseUrl;
-    on_change: () => void;
-    /** The page is on screen. Absent: the document says (`document.hidden`). */
-    visible?: () => boolean;
-}
+export type FindingsOwner = SectionOwner<FindingsView>;
 
-export interface FindingsOwner {
-    /** Undefined while the switch is not on, so no section is drawn. */
-    view: () => FindingsView | undefined;
-    /** A press, as `parse_findings_command` reads it; anything else, or a press while off, does nothing. */
-    act: (value: unknown) => void;
-    dispose: () => void;
-}
-
-/** The switch and the section together, started: `create_memory_owner`'s shape, with a folded section that counts. */
-export function create_findings_owner(deps: FindingsOwnerDeps): FindingsOwner {
-    const visible = deps.visible ?? (() => !document.hidden);
-    const on = (): boolean => findings_switch.state() === true;
-    const findings_switch = create_memory_switch({
-        ...deps,
-        on_change: () => {
-            if (on()) browser.refresh();
-            else browser.reset();
-            deps.on_change();
-        },
-        wanted: visible,
+/** The switch and the section together, started: owned by `switched-section.ts` — see the note there. */
+export function create_findings_owner(deps: SectionOwnerDeps): FindingsOwner {
+    return create_switched_section(deps, {
+        key: SHARED_MEMORY_FEATURE,
+        parse: parse_findings_command,
+        create_browser: create_findings_browser,
     });
-    const browser = create_findings_browser({
-        ...deps,
-        visible,
-        enabled: on,
-        on_failure: () => void findings_switch.tick(),
-    });
-    // Coming back reads at once: the other half of resting while hidden (`page-return.ts` owns why).
-    const stop_return = watch_page_return((how) => {
-        if (how !== 'visible') return;
-        void findings_switch.tick();
-        if (on()) browser.refresh();
-    });
-    findings_switch.start();
-    return {
-        view: () => (on() ? browser.view() : undefined),
-        act: (value) => {
-            const command = parse_findings_command(value);
-            if (command !== null && on()) browser.act(command);
-        },
-        dispose: () => {
-            stop_return();
-            findings_switch.stop();
-            browser.dispose();
-        },
-    };
 }
