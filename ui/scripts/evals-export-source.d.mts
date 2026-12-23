@@ -5,7 +5,7 @@ export const SOURCE_META: string;
 export const FIGURES: string[];
 export const THEMES: string[];
 export const FIGURES_MANIFEST: URL;
-export function figures_for(results: unknown): string[];
+export function figures_for(results: unknown, study?: unknown): string[];
 export function figure_files(figures?: readonly string[]): string[];
 export function sha256_file(url: URL): string;
 export function evals_source_files(): string[];
