@@ -182,16 +182,21 @@ def _landed_from(git: GitRunner, root: str, head: str, moves: Sequence[Move]) ->
 
 
 def _commits(git: GitRunner, root: str, fork: str, head: str) -> tuple[BranchCommit, ...] | None:
-    shape = ("--format=%x1e%H %at %P", "--name-only", "--cc", "--no-renames", "--no-ext-diff", "--no-textconv")
+    """Every commit after `fork`, the newest first. None when git does not say, or says something else than this reads.
+
+    A file's name can hold every byte but NUL, a whole line of this format too, and is never empty. So a commit begins at two
+    empty fields: after a merge git writes one of its own, before the files if it has any."""
+    shape = ("--format=%x00%x00%H %at %P", "--name-only", "--cc", "--no-renames", "--no-ext-diff", "--no-textconv")
     out = git(root, "log", "-z", *shape, f"{fork}..{head}", "--")
     if out is None:
         return None
     found = []
-    for part in out.split(b"\x1e")[1:]:
-        said, *files = part.split(b"\0")
-        sha, when, *parents = said.decode("ascii", "replace").split() or ("", "")
+    for part in (b"\0" + out).split(b"\0\0\0")[1:]:
+        said, _, names = part.removeprefix(b"\0").partition(b"\0")
+        sha, when, *parents = [*said.decode("ascii", "replace").split(), "", ""]
         if not SHA_RE.fullmatch(sha) or not when.isdigit():
             return None
-        paths = tuple(os.fsdecode(path.removeprefix(b"\n")) for path in files if path.strip(b"\n"))
-        found.append(BranchCommit(sha, int(when), len(parents) > 1, paths))
+        names = names[1:] if names[:1] in (b"\0", b"\n") else names  # git's own, before the first name
+        paths = tuple(os.fsdecode(name) for name in names.split(b"\0") if name)
+        found.append(BranchCommit(sha, int(when), len([one for one in parents if one]) > 1, paths))
     return tuple(found)

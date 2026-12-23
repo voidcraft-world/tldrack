@@ -1886,21 +1886,38 @@ def _is_value(line: str) -> bool:
 
 
 #: What a line that holds a value looks like when there is no secret file to compare it with: in a program a setting in
-#: capitals or a quoted word, elsewhere also any key with one word after it, and one long word alone. Prose is neither.
+#: capitals or a quoted word, in prose also a key with one word after it, and one long word alone. In every other file it is
+#: whatever `_is_value` says, and one word with a digit.
 _PROGRAM_VALUE = r"(?:export\s+|set\s+)?[A-Z][A-Z0-9_]*\s*=\s*\S.{4,}|.*[:=(]\s*[\"'`][^\s\"'`]{12,}[\"'`].*"
 _PROGRAM_VALUE_RE = re.compile(_PROGRAM_VALUE)
-_ANY_VALUE_RE = re.compile(_PROGRAM_VALUE + r"|[\"']?[\w.-]+[\"']?\s*[:=]\s*[\"']?[^\s\"']{6,}[\"',;]*|\S{24,}")
+_PROSE_VALUE_RE = re.compile(
+    _PROGRAM_VALUE + r"|(?:[-*]\s+)?[\"'`]?[\w.-]+[\"'`]?\s*[:=]\s*[\"'`]?[^\s\"'`]{6,}[\"'`,;]*|(?:[-*]\s+)?\S{24,}"
+)
+_WORD_RE = re.compile(r"(?:[-*]\s+)?(?=\S*\d)\S{12,}")
+_PROSE_RE = re.compile(r"\.(?:md|mdx|markdown|rst|adoc)$", re.IGNORECASE)
+
+
+def _may_be_value(path: str, line: str) -> bool:
+    if _PROGRAM_RE.search(path):
+        return _PROGRAM_VALUE_RE.fullmatch(line) is not None
+    if _PROSE_RE.search(path):
+        return _PROSE_VALUE_RE.fullmatch(line) is not None
+    return _is_value(line) or _WORD_RE.fullmatch(line) is not None
+
+
 #: Folders of other people's packages and of caches, which git ignores: no file in them is one the operator keeps secrets in.
 _PACKAGE_FOLDERS = frozenset(
-    {"node_modules", "site-packages", ".venv", "venv", "__pycache__", ".git", ".tox", ".nox", ".mypy_cache", ".ruff_cache"}
-    | {".pytest_cache", ".gradle", ".next", ".nuxt", ".vite", ".turbo", ".cache", "vendor", "Pods", "DerivedData"}
+    {"node_modules", "site-packages", "__pycache__", ".git", ".tox", ".nox", ".mypy_cache", ".ruff_cache"}
+    | {".pytest_cache", ".gradle", ".next", ".nuxt", ".vite", ".turbo", "Pods", "DerivedData"}
 )
 
 
 def _words_of(data: bytes) -> str:
     """The text of a file that is only compared, whatever its encoding: half a text still finds its copy."""
-    wide = data[:2] in (b"\xff\xfe", b"\xfe\xff")
-    return data.decode("utf-16" if wide else "utf-8", "replace").replace("\r\n", "\n")
+    encoding = "utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+    if encoding != "utf-16" and b"\0" in data[:64]:  # the same, with no mark that says so
+        encoding = "utf-16-be" if data[:1] == b"\0" else "utf-16-le"
+    return data.decode(encoding, "replace").replace("\r\n", "\n")
 
 
 class _BranchWork(_Checkout):
@@ -2037,8 +2054,7 @@ class _BranchWork(_Checkout):
 
     def _keeps_a_secret(self, path: str, hunks: Sequence[str]) -> bool:
         shown = {line[1:].strip() for hunk in hunks for line in hunk.split("\n") if not line.startswith("@@")}
-        value = _PROGRAM_VALUE_RE if _PROGRAM_RE.search(path) else _ANY_VALUE_RE
-        if self.unread and any(value.fullmatch(line) for line in shown):
+        if self.unread and any(_may_be_value(path, line) for line in shown):
             return True  # it may be a copy of the one that could not be read
         return any(shown & values or 2 * len(shown & lines) >= len(lines) for lines, values in self.secrets)
 

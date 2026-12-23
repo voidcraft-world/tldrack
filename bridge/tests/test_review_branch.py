@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 import time
 from dataclasses import replace
 
@@ -501,6 +502,67 @@ def test_a_branch_whose_reflog_is_gone_is_never_the_whole_work(rack: Rack) -> No
     assert pinned(rack).packet["changed_files"] == LISTED
 
 
+FORGED = f"\x1e{'a' * 40} 1 {'b' * 40}"
+
+
+@pytest.mark.parametrize("name", ["one\x1etwo", FORGED, FORGED[1:], "\nlead", "\n", ":100644 x", "tab\there"])
+def test_no_name_of_a_file_breaks_the_offer_or_says_who_made_a_commit(rack: Rack, name: str) -> None:
+    a = on_branch(rack)
+    a.ask("Rename it", at=ago(20))
+    (rack.repo / name).write_text("odd\n", encoding="utf-8")
+    (rack.repo / ".env").write_text(f"WORD={SECRET}\n", encoding="utf-8")
+    commit_all(a, at=ago(15))
+    (rack.repo / ".env").unlink()
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    a.write("settings.txt", f"# Settings\nWORD={SECRET}\n")
+    commit_all(a, at=ago(10))
+    a.say("Done.")
+    offer = rack.offer()
+    assert (offer["state"], offer["branch"]["commits"], offer["branch"]["files"]) == ("ready", 2, 3)
+    found = branch_of(run_git, str(rack.repo))
+    assert found is not None and found.commits is not None
+    assert [set(commit.files) for commit in found.commits] == [{".env", "settings.txt", "src/rename.ts"}, {name, ".env"}]
+    one = pinned(rack)
+    assert SECRET not in json.dumps(one.packet) and "+line twenty" in texts(one, "change")["src/rename.ts"]
+    assert "unrelated" not in {reason for _, reason in omitted(one)}, "every commit is still the session's own"
+
+
+def test_a_merges_files_are_read_whatever_their_names(rack: Rack) -> None:
+    a = on_branch(rack)
+    a.ask("Rename it", at=ago(20))
+    (rack.repo / "\nlead").write_text("ours\n", encoding="utf-8")
+    commit_all(a, at=ago(15))
+    git(rack.repo, "switch", "-q", "main")
+    (rack.repo / "\nlead").write_text("theirs\n", encoding="utf-8")
+    git(rack.repo, "add", "-A")
+    git(rack.repo, "commit", "-q", "-m", "Theirs", at=ago(14))
+    git(rack.repo, "switch", "-q", NAME)
+    with pytest.raises(subprocess.CalledProcessError):
+        git(rack.repo, "merge", "-q", "main")
+    (rack.repo / "\nlead").write_text("both\n", encoding="utf-8")
+    commit_all(a, at=ago(12))
+    (rack.repo / "after.ts").write_text("after();\n", encoding="utf-8")
+    git(rack.repo, "add", "-A")
+    git(rack.repo, "commit", "-q", "-m", "odd\x1fsubject\x1e", at=ago(10))
+    found = branch_of(run_git, str(rack.repo))
+    assert found is not None and found.moves[-1].subject == "commit: odd\x1fsubject\x1e"
+    assert [(commit.merge, commit.files) for commit in found.commits or ()] == [
+        (False, ("after.ts",)),
+        (True, ("\nlead",)),
+        (False, ("\nlead",)),
+    ]
+
+
+@pytest.mark.parametrize("said", [b"\0\0", b"\0\0word", b"\0\0" + b"a" * 40 + b" when"])
+def test_what_is_no_commit_leaves_the_last_turn(rack: Rack, said: bytes) -> None:
+    two_turns(rack)
+    real = rack.sources.git
+    odd = lambda root, *args: said if any("%at" in arg for arg in args) else real(root, *args)  # noqa: E731
+    rack.sources = replace(rack.sources, git=odd)
+    offer = rack.offer()
+    assert offer["state"] == "ready" and "branch" not in offer
+
+
 # ── What never goes in ────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -539,7 +601,10 @@ def test_a_file_that_keeps_secrets_never_goes_in(rack: Rack, route: str, committ
     assert (where, "secret") in omitted(found)
 
 
-@pytest.mark.parametrize("where", [".env", "private/deep/.env", "a link", "not ignored", "half a text", "utf-16"])
+@pytest.mark.parametrize(
+    "where",
+    [".env", "private/deep/.env", "a link", "not ignored", "half a text", "utf-16", "utf-16-le", "utf-16-be", "utf-8-sig"],
+)
 def test_a_copy_of_a_secret_file_that_git_does_not_have_never_goes_in(rack: Rack, tmp_path, where: str) -> None:
     kept = f"WORD={SECRET}\nPLACE=a-long-invented-place\nPORT=1\n"
     a = on_branch(rack)
@@ -551,7 +616,9 @@ def test_a_copy_of_a_secret_file_that_git_does_not_have_never_goes_in(rack: Rack
         (tmp_path / "kept-elsewhere").write_text(kept, encoding="utf-8")
         place.symlink_to(tmp_path / "kept-elsewhere")
     else:
-        place.write_bytes({"half a text": b"\xff\n" + kept.encode(), "utf-16": kept.encode("utf-16")}.get(where, kept.encode()))
+        place.write_bytes(
+            b"\xff\n" + kept.encode() if where == "half a text" else kept.encode(where if where.startswith("utf") else "utf-8")
+        )
     a.ask("Tidy it", at=ago(20))
     a.edit("src/rename.ts", "line 20\n", "line twenty\n")
     a.write("settings.txt", f"# Settings\nWORD={SECRET}\n")
@@ -633,6 +700,18 @@ def test_a_package_tree_git_ignores_holds_nothing_back(rack: Rack, monkeypatch) 
     a.say("Added.")
     found = pinned(rack)
     assert "somewhere-invented" in json.dumps(found.packet) and "secret" not in {reason for _, reason in omitted(found)}
+
+
+@pytest.mark.parametrize("line", ["machine host login me password {}", "- {}", "export word={} # mine", "word: {} and more"])
+def test_a_line_of_a_settings_file_that_may_be_a_value_is_held_back(rack: Rack, monkeypatch, line: str) -> None:
+    monkeypatch.setattr(evidence._BranchWork, "_secret_blobs", lambda work: setattr(work, "unread", True) or {})
+    a = on_branch(rack)
+    a.ask("Tidy it", at=ago(20))
+    a.write("settings.conf", line.format(SECRET) + "\n")
+    commit_all(a, at=ago(10))
+    a.say("Tidied.")
+    found = pinned(rack)
+    assert SECRET not in json.dumps(found.packet) and ("settings.conf", "secret") in omitted(found)
 
 
 @pytest.mark.parametrize("silent", ["log", "diff-tree"])
