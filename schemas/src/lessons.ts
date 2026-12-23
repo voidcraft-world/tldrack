@@ -23,6 +23,9 @@
  * - **A lesson's `rev`** is the number of entries in its history: 1 when drafted, one more per entry. An action names the
  *   rev it read (`if_rev`), and a stale one gets a 409 with the lesson as it stands. A run's `rev` is its attempts, 0
  *   before the first. A client never retries an action on its own.
+ * - **An imported lesson is like any other.** The ones the operator kept in the backtest come from runs that ended before
+ *   the switch. Such a lesson has its run's one attempt, its source, its draft and one KEEP, dated when it was imported.
+ *   Its run is still not there: on no page, not waiting, and a press on it is `unknown_run`.
  * - **Words belong to a rev.** An entry that sets them carries them, so the words at any rev are those of the newest entry
  *   up to it. An assignment names the rev it gave, and a later edit does not change what that step reads.
  * - **`expired` is never stored.** It is read from a kept lesson's date (`lesson_standing`).

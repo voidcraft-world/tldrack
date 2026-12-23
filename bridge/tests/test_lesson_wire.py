@@ -140,14 +140,20 @@ def test_an_edit_is_held_to_the_words_it_leaves():
 
 
 def test_each_decision_and_report_of_the_exchange_is_in_the_table_with_its_date():
-    entries = [entry for step in EXCHANGE["steps"] for entry in step.get("reply", {}).get("history", []) if entry["rev"] > 1]
-    assert {entry.get("decision", "wrong") for entry in entries} >= {"keep", "renew", "retire", "wrong"}
-    dates = {entry["rev"]: entry["expires_at"] for entry in entries if entry["kind"] == "decided"}
-    for entry in entries:
-        assert wire.next_state(entry["from"], entry.get("decision", "wrong")) == entry["to"]
-        if entry["kind"] == "decided":
-            before = next((dates[rev] for rev in sorted(dates, reverse=True) if rev < entry["rev"]), None)
-            assert wire.date_after(entry["from"], before, entry["decision"], entry["at"]) == entry["expires_at"]
+    seen = set()
+    for step in EXCHANGE["steps"]:
+        date = None
+        # A page of a history that starts later than the draft would not say the date it starts from.
+        for entry in reversed(step.get("reply", {}).get("history", [])):
+            if entry["kind"] == "drafted":
+                continue
+            event = entry.get("decision", "wrong")
+            seen.add(event)
+            assert wire.next_state(entry["from"], event) == entry["to"]
+            if event != "wrong":
+                date = wire.date_after(entry["from"], date, event, entry["at"])
+                assert date == entry["expires_at"]
+    assert seen == {"keep", "renew", "retire", "wrong"}
     assert wire.next_state("dropped", "keep") is None
 
 

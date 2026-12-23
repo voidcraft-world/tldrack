@@ -3,10 +3,12 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
+import { z } from 'zod';
+
 import * as lessons from '../src/lessons.ts';
 import * as reviews from '../src/reviews.ts';
 import { type MemoryValue, memory_value_bytes } from '../src/shared-memory.ts';
-import { type Answer, type Chosen, type Ended, NOT_OPERATOR, NO_WORKER, OFF, type Past, ReferenceLessons, type Settled, type Worker } from './reference-lessons.ts';
+import { type Answer, type Chosen, type Ended, type Imported, NOT_OPERATOR, NO_WORKER, OFF, type Past, ReferenceLessons, type Settled, type Worker } from './reference-lessons.ts';
 
 /** tests/fixtures/lesson-drafts.json: its `note` says how a case is read. `bridge/tests/test_lesson_wire.py` replays it too. */
 type Path = Array<string | number>;
@@ -116,6 +118,7 @@ interface Step extends Asked {
   count?: string;
   end?: Ended;
   settle?: Settled;
+  import?: Imported;
   assign?: Chosen;
   brief?: true;
   status?: number;
@@ -140,8 +143,11 @@ function reply_to<Reply>(note: string): Reply {
   return found[0]!.reply as Reply;
 }
 
+/** What an import stores: no request's reply, and no shape of its own. */
+const imported_schema = z.object({ reflection: lessons.lesson_reflection_schema, lesson: lessons.lesson_record_schema });
+
 /** The published schema a step's reply is read with. */
-function reply_schema({ status, act, wrong, count, read, settle, assign }: Step): { parse(value: unknown): unknown } {
+function reply_schema({ status, act, wrong, count, read, settle, assign, import: imported }: Step): { parse(value: unknown): unknown } {
   if (status === 409) return lessons.lesson_conflict_reply_schema;
   if (status !== 200) return lessons.lesson_error_reply_schema;
   if (act !== undefined) return (act as lessons.LessonAction).action === 'reflect' ? lessons.lesson_reflect_reply_schema : lessons.lesson_decide_reply_schema;
@@ -149,6 +155,7 @@ function reply_schema({ status, act, wrong, count, read, settle, assign }: Step)
   if (count !== undefined) return lessons.lesson_counts_reply_schema;
   if (settle !== undefined) return lessons.lesson_reflection_schema;
   if (assign !== undefined) return lessons.lesson_assignment_schema;
+  if (imported !== undefined) return imported_schema;
   if (read === undefined) return { parse: (value) => ({ lessons: (value as { lessons: unknown[] }).lessons.map((one) => lessons.lesson_known_schema.parse(one)) }) };
   const asked = new URLSearchParams(read);
   if (asked.has('id')) return lessons.lesson_detail_reply_schema;
@@ -156,11 +163,12 @@ function reply_schema({ status, act, wrong, count, read, settle, assign }: Step)
   return asked.has('runs') ? lessons.lesson_runs_reply_schema : lessons.lesson_page_reply_schema;
 }
 
-function run(store: ReferenceLessons, { as, off, at, act, wrong, count, read, settle, assign, brief }: Step): Answer {
+function run(store: ReferenceLessons, { as, off, at, act, wrong, count, read, settle, assign, brief, import: imported }: Step): Answer {
   const worker = exchange.workers[as ?? ''];
   if (off) return OFF;
   if (settle !== undefined) return store.settle(settle, at);
   if (assign !== undefined) return store.assign(assign, at);
+  if (imported !== undefined) return store.import(imported, at);
   if (act !== undefined) return as === 'operator' ? store.act(lessons.lesson_action_schema.parse(act), at) : NOT_OPERATOR;
   if (wrong !== undefined) return worker ? store.wrong(lessons.lesson_wrong_schema.parse(wrong), worker, at) : NO_WORKER;
   if (brief) return store.brief(worker!, at);
@@ -214,6 +222,21 @@ describe('the exchange: reflections, decisions, assignments, wrong reports, read
     assert.deepEqual(new Set([...states, ...listed]), new Set(lessons.LESSON_STATES));
     const taken = exchange.steps.filter(({ act, status }) => act !== undefined && status === 200).map(({ act }) => (act as lessons.LessonAction).action);
     assert.deepEqual(new Set(taken), new Set(['reflect', ...lessons.LESSON_DECISIONS]));
+  });
+
+  it('holds a lesson imported from a run of before the switch as it holds any other', () => {
+    const { reflection, lesson } = reply_to<z.infer<typeof imported_schema>>('A lesson kept in the backtest');
+    const detail = reply_to<lessons.LessonDetailReply>('The imported lesson');
+    assert.ok(reflection.ended_at! < exchange.switched_on);
+    assert.deepEqual([reflection.run, reflection.attempt, reflection.state, reflection.lesson], [lesson.run, 1, 'lesson', lesson.id]);
+    assert.deepEqual(detail.lesson, lesson);
+    assert.deepEqual(detail.history.map((entry) => (entry.kind === 'decided' ? entry.decision : entry.kind)), ['keep', 'drafted']);
+    assert.deepEqual(detail.history.map(({ at }) => at), [lesson.updated_at, reflection.ended_at]);
+    assert.equal(lesson.expires_at, lesson.updated_at + lessons.LESSON_KEEP_SECONDS);
+    // Its run is on no page, moves no count and cannot be pressed.
+    assert.deepEqual(reply_to('No run is older than the first'), { runs: [], next_before_run: null });
+    assert.deepEqual(reply_to('The import adds no run that waits'), reply_to('Only the run whose attempt was cut off waits'));
+    assert.equal(reply_to<lessons.LessonErrorReply>('A press on the run of an imported lesson').code, 'unknown_run');
   });
 
   it('refuses every invalid request of the fixture, and takes each one its steps send', () => {

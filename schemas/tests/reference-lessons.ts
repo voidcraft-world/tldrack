@@ -55,6 +55,12 @@ export interface Settled {
   evidence?: LessonEvidence[];
   reason?: 'no_friction' | LessonFailedReason;
 }
+/** A lesson the operator kept in the backtest, from a run that is not there: the attempt as it was recorded, with its answer. */
+export type Imported = Pick<LessonReflection, 'run' | 'started_at' | 'sent_at' | 'ended_at' | 'packet_digest' | 'usage'> & {
+  repository: string;
+  answer: LessonAnswer;
+  evidence: LessonEvidence[];
+};
 /** A step's first spawn, with the arm and the matches `assign.py` chose. */
 export type Chosen = Pick<LessonAssignment, 'run' | 'step' | 'title' | 'repository' | 'arm'> & { lessons: Array<{ id: string; match: LessonMatch }> };
 export type Worker = Pick<LessonAssignment, 'run' | 'step'>;
@@ -132,6 +138,14 @@ export class ReferenceLessons {
     return ok({ ...run.reflection });
   }
 
+  /** Drafted when the backtest ended its call, kept now. */
+  import({ repository, answer, evidence, ...attempt }: Imported, at: number): Answer {
+    const lesson = this.draft({ run: attempt.run, repository, rev: 1 }, answer, evidence, attempt.ended_at!);
+    const kept = this.act({ action: 'keep', id: lesson, if_rev: 1 }, at);
+    const reflection: LessonReflection = { ...attempt, attempt: 1, state: 'lesson', reason: null, said: null, lesson };
+    return ok({ reflection, lesson: kept.reply.lesson });
+  }
+
   assign({ lessons, ...step }: Chosen, at: number): Answer {
     const key = JSON.stringify([step.run, step.step]);
     const row = this.assignments.get(key) ?? { ...step, at, lessons: lessons.map(({ id, match }) => ({ id, rev: this.held.get(id)!.record.rev, match })), read_at: null };
@@ -206,7 +220,7 @@ export class ReferenceLessons {
     return ok({ ok: true, run: { ...run }, replayed: false });
   }
 
-  private draft(run: LessonRun, { tried, lesson: drafted }: LessonAnswer, evidence: LessonEvidence[], at: number): string {
+  private draft(run: Pick<LessonRun, 'run' | 'repository' | 'rev'>, { tried, lesson: drafted }: LessonAnswer, evidence: LessonEvidence[], at: number): string {
     const { evidence: cited, confidence, why } = drafted!;
     const seq = this.held.size + 1;
     const id = `L-${String(seq).padStart(8, '0')}`;

@@ -1,5 +1,5 @@
 {
-  "about": "One store from empty: runs that end, reflections, decisions, assignments, wrong reports, counts, pages and a preview. Replayed in order, every status and reply must match (a refusal's wording is the bridge's own). Owner: schemas/src/lessons.ts. A step is one request, or one thing the bridge does itself: act (POST /lessons/action), wrong (POST /lead/lesson), read (GET /lessons?), count (GET /lessons/counts), end (a run ends, no reply), settle (an attempt ends: `answer` to a packet with this `evidence`, or a `reason`; the reply is the stored reflection), assign (a step's first spawn, with the arm and the matches chosen for it; the reply is the stored assignment) and brief (what `lead brief` shows the worker `as` of lessons). `as` is who asks: the operator with the decision secret, a key of `workers`, or a stranger. `off`: the switch is off for this step alone. `at` is the clock, `switched_on` when lessons first were. Lesson ids are given as L-00000001 onward. `past` are the steps a preview looks at, newest first, as match.py reads their briefs. `invalid` holds requests every parser refuses. `others` are replies no step can lead to. `excerpts`: `unit` repeated `times` keeps `keeps` units of a cited text. Runs, repositories and text are invented.",
+  "about": "One store from empty: runs that end, reflections, decisions, an import, assignments, wrong reports, counts, pages and a preview. Replayed in order, every status and reply must match (a refusal's wording is the bridge's own). Owner: schemas/src/lessons.ts. A step is one request, or one thing the bridge does itself: act (POST /lessons/action), wrong (POST /lead/lesson), read (GET /lessons?), count (GET /lessons/counts), end (a run ends, no reply), settle (an attempt ends: `answer` to a packet with this `evidence`, or a `reason`; the reply is the stored reflection), import (a lesson the operator kept in the backtest, with the attempt that drafted it; the reply is the stored reflection and the stored lesson), assign (a step's first spawn, with the arm and the matches chosen for it; the reply is the stored assignment) and brief (what `lead brief` shows the worker `as` of lessons). `as` is who asks: the operator with the decision secret, a key of `workers`, or a stranger. `off`: the switch is off for this step alone. `at` is the clock, `switched_on` when lessons first were. Lesson ids are given as L-00000001 onward. `past` are the steps a preview looks at, newest first, as match.py reads their briefs. `invalid` holds requests every parser refuses. `others` are replies no step can lead to. `excerpts`: `unit` repeated `times` keeps `keeps` units of a cited text. Runs, repositories and text are invented.",
   "switched_on": 1760000000,
   "workers": {
     "worker-1": {"run":"R0414-1a1a","step":"S1"},
@@ -681,6 +681,49 @@
     {
       "note": "Only the run whose attempt was cut off waits",
       "at": 1765272490,
+      "count": "",
+      "status": 200,
+      "reply": {"waiting":1,"oldest_waiting_at":1760086600,"drafts":0,"paused":0,"expired":0}
+    },
+    {
+      "note": "A lesson kept in the backtest is imported, from the run that ended before the switch: no call is made",
+      "at": 1765272500,
+      "import": {"run":"R0411-0a0a","repository":"recipe-box-0123abcd","started_at":1759999700,"sent_at":1759999700,"ended_at":1759999740,"packet_digest":"sha256:afdbfae291e4d8ba25853e610ecb1901b7200f875c8dff550c4a8c2dc366a8aa","usage":{"model":"claude-opus-5-6","input_tokens":26000,"output_tokens":1200,"turns":1,"duration_ms":40000,"list_usd":0.23,"plan":{"five_hour":0.2,"seven_day":0.1}},"answer":{"tried":[{"what":"Sorted the names as plain text.","verdict":"hurt","why":"A name with an accent came last, and its test failed.","evidence":["e2"]},{"what":"Sorted them by their folded form.","verdict":"helped","why":"The same test passed after it.","evidence":["e3"]}],"lesson":{"cue":"a step sorts names that people typed","lesson":"Sort by the folded form, and test it with an accent.","evidence":["e2","e3"],"confidence":"medium","why":"One failure and its fix, seen in one run.","scope":{"paths":["store/*.py"],"terms":["sort","names"]}}},"evidence":[{"id":"e1","kind":"brief","step":"S1","at":1759999100,"text":"Sort the recipes by name.","digest":"sha256:b745057d9171b93885db2ba852053e44da9b49b36d15837311096209156b90eb"},{"id":"e2","kind":"ci","step":"S1","at":1759999160,"text":"failing: test_sorted, é comes after z","digest":"sha256:575a72a7c1670d9e37ef0f8e579c36c8ad5f00ed36a8d984b133ea1e8ea28779"},{"id":"e3","kind":"ci","step":"S1","at":1759999220,"text":"passing","digest":"sha256:57777d28b11a44a474e1c1dbc080e10f43587ad7b4745184474cf3c75c9e471f"}]},
+      "status": 200,
+      "reply": {"reflection":{"run":"R0411-0a0a","started_at":1759999700,"sent_at":1759999700,"ended_at":1759999740,"packet_digest":"sha256:afdbfae291e4d8ba25853e610ecb1901b7200f875c8dff550c4a8c2dc366a8aa","usage":{"model":"claude-opus-5-6","input_tokens":26000,"output_tokens":1200,"turns":1,"duration_ms":40000,"list_usd":0.23,"plan":{"five_hour":0.2,"seven_day":0.1}},"attempt":1,"state":"lesson","reason":null,"said":null,"lesson":"L-00000003"},"lesson":{"id":"L-00000003","seq":3,"rev":2,"repository":"recipe-box-0123abcd","run":"R0411-0a0a","at":1759999740,"updated_at":1765272500,"state":"kept","expires_at":1770456500,"cue":"a step sorts names that people typed","lesson":"Sort by the folded form, and test it with an accent.","scope":{"paths":["store/*.py"],"terms":["sort","names"]},"evidence":["e2","e3"],"confidence":"medium","why":"One failure and its fix, seen in one run.","again":0,"reports":0,"wrong":null}}
+    },
+    {
+      "note": "The imported lesson, with its source, its draft and its KEEP",
+      "at": 1765272510,
+      "read": "id=L-00000003",
+      "status": 200,
+      "reply": {"lesson":{"id":"L-00000003","seq":3,"rev":2,"repository":"recipe-box-0123abcd","run":"R0411-0a0a","at":1759999740,"updated_at":1765272500,"state":"kept","expires_at":1770456500,"cue":"a step sorts names that people typed","lesson":"Sort by the folded form, and test it with an accent.","scope":{"paths":["store/*.py"],"terms":["sort","names"]},"evidence":["e2","e3"],"confidence":"medium","why":"One failure and its fix, seen in one run.","again":0,"reports":0,"wrong":null},"source":{"attempt":1,"tried":[{"what":"Sorted the names as plain text.","verdict":"hurt","why":"A name with an accent came last, and its test failed.","evidence":["e2"]},{"what":"Sorted them by their folded form.","verdict":"helped","why":"The same test passed after it.","evidence":["e3"]}],"cited":[{"id":"e2","kind":"ci","step":"S1","at":1759999160,"text":"failing: test_sorted, é comes after z","cut":false},{"id":"e3","kind":"ci","step":"S1","at":1759999220,"text":"passing","cut":false}]},"history":[{"kind":"decided","decision":"keep","from":"draft","to":"kept","reason":null,"words":{"cue":"a step sorts names that people typed","lesson":"Sort by the folded form, and test it with an accent.","scope":{"paths":["store/*.py"],"terms":["sort","names"]}},"expires_at":1770456500,"rev":2,"at":1765272500},{"kind":"drafted","rev":1,"at":1759999740,"words":{"cue":"a step sorts names that people typed","lesson":"Sort by the folded form, and test it with an accent.","scope":{"paths":["store/*.py"],"terms":["sort","names"]}}}],"next_before":null,"assignments":[],"given":0,"held_out":0}
+    },
+    {
+      "note": "It is listed with the kept ones",
+      "at": 1765272520,
+      "read": "state=kept",
+      "status": 200,
+      "reply": {"lessons":[{"id":"L-00000003","seq":3,"rev":2,"repository":"recipe-box-0123abcd","run":"R0411-0a0a","at":1759999740,"updated_at":1765272500,"state":"kept","expires_at":1770456500,"cue":"a step sorts names that people typed","lesson":"Sort by the folded form, and test it with an accent.","scope":{"paths":["store/*.py"],"terms":["sort","names"]},"evidence":["e2","e3"],"confidence":"medium","why":"One failure and its fix, seen in one run.","again":0,"reports":0,"wrong":null}],"next_before":null,"unassigned":0}
+    },
+    {
+      "note": "A press on the run of an imported lesson: the run is still not there",
+      "at": 1765272530,
+      "as": "operator",
+      "act": {"action":"reflect","run":"R0411-0a0a","if_rev":1},
+      "status": 422,
+      "reply": {"ok":false,"code":"unknown_run","error":"no finished run that lessons can be read from"}
+    },
+    {
+      "note": "No run is older than the first that ended after the switch",
+      "at": 1765272540,
+      "read": "runs=all&before_run=R0412-0a1b",
+      "status": 200,
+      "reply": {"runs":[],"next_before_run":null}
+    },
+    {
+      "note": "The import adds no run that waits",
+      "at": 1765272550,
       "count": "",
       "status": 200,
       "reply": {"waiting":1,"oldest_waiting_at":1760086600,"drafts":0,"paused":0,"expired":0}
