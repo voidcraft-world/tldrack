@@ -190,6 +190,7 @@ import {
 } from './lead-client.ts';
 // Types only: owned by `shared-memory-client.ts` — see OFF THE FIRST PAINT there.
 import type { FindingsCommand } from './findings-client.ts';
+import type { LessonsCommand } from './lessons-client.ts';
 import type { ReviewsCommand } from './review-client.ts';
 import { encode_next_step_event } from './next-step-client.ts';
 import { card_press, is_next_step_control, next_step_chip, press_next_step, shown_key, type CardPress } from './next-step-view.ts';
@@ -203,6 +204,7 @@ const AgentSessionGraph = defineAsyncComponent(() => import('./AgentSessionGraph
 // Off the first paint, like its owner: owned by `shared-memory-client.ts` — see the note there.
 const SharedMemoryBar = defineAsyncComponent(() => import('./SharedMemoryBar.vue'));
 const FindingsBar = defineAsyncComponent(() => import('./FindingsBar.vue'));
+const LessonsBar = defineAsyncComponent(() => import('./LessonsBar.vue'));
 const ReviewPanel = defineAsyncComponent(() => import('./ReviewPanel.vue'));
 const ReviewLine = defineAsyncComponent(() => import('./ReviewLine.vue'));
 // The same for SCRIPT RUNS: owned by `script-runs-client.ts` — see the note there.
@@ -1323,6 +1325,9 @@ function send_findings(command: FindingsCommand): void {
 function show_finding(id: string): void {
     if (!payload.value?.findings?.list) send_findings({ do: 'open', state: 'open' });
     send_findings({ do: 'read', id });
+}
+function send_lessons(command: LessonsCommand): void {
+    send('lessons', undefined, JSON.stringify(command));
 }
 
 // ── ADVERSARIAL REVIEW ────────────────────────────────────────────────────────
@@ -3473,6 +3478,8 @@ onUnmounted(() => {
             @act="send_findings"
             @select="(session) => send('select', session)"
         />
+        <!-- Absent while the bridge's `lead_lessons` switch is not on: owned by `lessons-client.ts`. -->
+        <LessonsBar v-if="payload?.lessons" :lessons="payload.lessons" :disabled="frozen" @act="send_lessons" />
         <!-- Absent while reviews are off, and on a bridge without the routes: owned by `review-client.ts`. -->
         <ReviewPanel
             v-if="payload?.reviews"
@@ -4155,11 +4162,12 @@ onUnmounted(() => {
     opacity: 0.55;
 }
 /* The cohort header's look (`.row--cohort`), as a button: it opens and closes. MISSIONS,
-   MEMORY, FINDINGS, REVIEWS, TRIAL and SCRIPT RUNS wear it too, so the sections under the list read as one band. */
+   MEMORY, FINDINGS, LESSONS, REVIEWS, TRIAL and SCRIPT RUNS wear it too, so the sections under the list read as one band. */
 .rack__devices-head,
 .rack :deep(.missions__head),
 .rack :deep(.memory__head),
 .rack :deep(.findings__head),
+.rack :deep(.lessons__head),
 .rack :deep(.reviews__head),
 .rack :deep(.trial__head),
 .rack :deep(.script-runs__head) {
@@ -4177,7 +4185,7 @@ onUnmounted(() => {
     text-transform: uppercase;
     cursor: pointer;
 }
-/* ONE RULE PER BOUNDARY. The sections under the list (MEMORY, FINDINGS, REVIEWS, TRIAL, SCRIPT RUNS, DEVICES; each is
+/* ONE RULE PER BOUNDARY. The sections under the list (MEMORY, FINDINGS, LESSONS, REVIEWS, TRIAL, SCRIPT RUNS, DEVICES; each is
    absent while its switch is off, so any subset is drawn) are parted by the rule each draws on its
    own top edge, and by nothing else. A head draws its bottom rule only when something follows it
    in its section (an open section's rows, MISSIONS' missions): that rule parts the head from its
@@ -4188,6 +4196,7 @@ onUnmounted(() => {
 .rack__devices,
 .rack :deep(.memory),
 .rack :deep(.findings),
+.rack :deep(.lessons),
 .rack :deep(.reviews),
 .rack :deep(.trial),
 .rack :deep(.script-runs) {
@@ -4198,6 +4207,7 @@ onUnmounted(() => {
 .rack :deep(.missions__head:not(:last-child)),
 .rack :deep(.memory__head:not(:last-child)),
 .rack :deep(.findings__head:not(:last-child)),
+.rack :deep(.lessons__head:not(:last-child)),
 .rack :deep(.reviews__head:not(:last-child)),
 .rack :deep(.trial__head:not(:last-child)),
 .rack :deep(.script-runs__head:not(:last-child)) {
