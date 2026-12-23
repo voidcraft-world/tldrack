@@ -422,6 +422,12 @@ uv run laya-lab study report --run bank1 --private --no-ranking     # a line per
   figure is, and the config's form: owned by `laya_lab/decision_perf.py`. Where memory and energy come from:
   `laya_lab/machine_usage.py` — see the notes there.
 
+- **Kev in 4-bit was tried and dropped.** Kev-4B, quantized by MLX (group size 64), against its own bf16 on the two invented
+  suites, 200 cases each, with the limits written down first. It needs half the memory (4.7 GB instead of 10.8 GB in use) but
+  its answers move: by 0.04 to 0.08 on average where 0.02 was the limit, 8 to 59 of 200 land on the other side of 0.5 where 4
+  was, and at the rack's own ✅ cut it misses 9 and 11 of 100 open turns where bf16 misses 7 and 7. The AUC does not show it
+  (0.966 and 0.963, then 0.969 and 0.967). So there is no 4-bit loader here.
+
 - **The finalists in shadow.** A study ends with a few finalists, frozen in `evals/decisions/finalists-<id>.json`: voters,
   weights, temperature, ✅ cut and a fingerprint of all of it. `study shadow on` has the nightly pack ask each of them about
   the live turns since the freeze and write the answers to `shadow/decisions.jsonl` in the laya store. It is off by
