@@ -18,6 +18,7 @@ const LEAVES = [
   'launch-directories',
   'laya-review',
   'lead',
+  'lessons',
   'missions',
   'next-step',
   'plan',

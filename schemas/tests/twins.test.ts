@@ -13,6 +13,7 @@ import {
 import * as findings from '../src/findings.ts';
 import { DEFAULT_CARD_REPO, GITHUB_REPO } from '../src/laya-review.ts';
 import * as lead from '../src/lead.ts';
+import * as lessons from '../src/lessons.ts';
 import { NEXT_STEP_ACTIONS } from '../src/next-step.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
 import * as reviews from '../src/reviews.ts';
@@ -59,6 +60,13 @@ function numbers(source: string, name: string): Record<string, number> {
   const match = new RegExp(`^${name}(?::[^=\\n]+)?\\s*=\\s*(?:MappingProxyType\\(\\s*)?\\{([^}]*)\\}`, 'm').exec(source);
   assert.ok(match, `${name} is not a dict literal any more: update this pin`);
   return Object.fromEntries([...match[1]!.matchAll(/"(\w+)":\s*(\d+)/g)].map((m) => [m[1]!, Number(m[2])]));
+}
+
+/** `class Name(TypedDict):` → the names of its fields, in order. */
+function fields(source: string, name: string): string[] {
+  const match = new RegExp(`^class ${name}\\(TypedDict[^)]*\\):\\n((?:(?: {4}.*)?\\n)*)`, 'm').exec(source);
+  assert.ok(match, `${name} is not a TypedDict any more: update this pin`);
+  return [...match[1]!.matchAll(/^ {4}(\w+): /gm)].map((m) => m[1]!);
 }
 
 describe('the Python twins', () => {
@@ -245,5 +253,36 @@ describe('the Python twins', () => {
     assert.deepEqual(tuple(choice, 'CHOICE_FIELDS'), Object.keys(lead.lead_review_choice_schema.shape));
     const own = tuple(python('bridge/tldrack/lead/reviews.py'), 'LEAD_REVIEW_SKIP_REASONS');
     assert.deepEqual([...reviews.REVIEW_UNAVAILABLE_REASONS, ...own], [...lead.LEAD_REVIEW_SKIP_REASONS]);
+  });
+
+  it('lessons: bridge/tldrack/lessons/wire.py bounds, patterns, words and fields', () => {
+    const wire = python('bridge/tldrack/lessons/wire.py');
+    // The ids a run gives itself and its steps are the bridge's own patterns, read from where it makes them.
+    const runs = python('bridge/tldrack/lead/runs.py');
+    const { LESSON_RUN_RE, LESSON_STEP_RE, ...own } = lessons;
+    assert.equal(pattern(runs, 'RUN_ID_RE'), LESSON_RUN_RE.source);
+    assert.equal(pattern(runs, 'STEP_ID_RE'), LESSON_STEP_RE.source);
+    assert.deepEqual(tuple(runs, 'KINDS'), [...lead.LEAD_STEP_KINDS]);
+    assert.deepEqual(tuple(runs, 'STATES'), [...lead.LEAD_STEP_STATES]);
+    // Every other constant the wire exports is pinned by its kind, so a new one fails here until its twin is written.
+    for (const [name, value] of Object.entries(own).filter(([name]) => /^LESSON_[A-Z_]+$/.test(name))) {
+      if (typeof value === 'number') assert.equal(integer(wire, name), value, name);
+      else if (value instanceof RegExp) assert.equal(pattern(wire, name), value.source.replaceAll('\\/', '/'), name);
+      else if (Array.isArray(value)) assert.deepEqual(tuple(wire, name), [...value], name);
+      else assert.fail(`${name} has no pin: add one`);
+    }
+    const shapes = {
+      Step: lessons.lesson_step_schema,
+      Evidence: lessons.lesson_evidence_schema,
+      Omission: lessons.lesson_omission_schema,
+      Known: lessons.lesson_known_schema,
+      Packet: lessons.lesson_packet_schema,
+      Tried: lessons.lesson_tried_schema,
+      Scope: lessons.lesson_scope_schema,
+      Lesson: lessons.lesson_draft_schema,
+      NoLesson: lessons.lesson_answer_schema.shape.none.unwrap(),
+      Answer: lessons.lesson_answer_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });
 });
