@@ -9,6 +9,7 @@ Who owns what here:
   the shapes, the bounds and the why. It reads no file and no database, and it calls no model.
 - `evidence.py`: one finished run, read from the rack's store and the run's folder into a packet. It only reads.
 - `reflector.py`: the one call to a model, what it is asked, and the check of what it answered.
+- `outcome.py`: whether a step was corrected after its first `ready`, and whether a run has anything to learn from.
 - `match.py`: which lessons fit a step, by fixed rules, and what matched. It owns the glob dialect.
 
 A new module adds its line here.
