@@ -18,6 +18,9 @@ files it wrote. A step that fails costs that step only; the rest still run.
                (on rows it never trained on). The step records the label budget's reserve beside the counts
                (`laya_bridge.label_budget`): the rows a challenger trained under the budget still has to sweep on.
                APPLY stays the operator's armed press: nothing here moves a cut.
+7. `decision_shadow`  each frozen finalist of the decision study on the live states since it was frozen
+               (`decision_shadow.run`). Off by default, and then the pack's report has no such step. It runs last, with
+               the pack's models unloaded and its slot given back, because it starts servers of its own.
 
 Every report the steps write is keyed by (checkpoint digest, device, case) and stamped with the dataset version
 (`golden.dataset_version`); the pack's own report (`lab_files.nightly_report_name`) carries both, and its verdict is
@@ -45,7 +48,18 @@ from laya_bridge import lab_files, review_data, rows
 from laya_bridge.paths import EVALS_DIRNAME
 
 KIND = "nightly"
-STEPS = ("registry", "golden", "score", "compare", "shadow", "stability", "readiness", "challenger", "needs_you")
+STEPS = (
+    "registry",
+    "golden",
+    "score",
+    "compare",
+    "shadow",
+    "stability",
+    "readiness",
+    "challenger",
+    "needs_you",
+    "decision_shadow",
+)
 RAN, REUSED, SKIPPED, FAILED = "ran", "reused", "skipped", "failed"
 #: The operator's clean grades between two RE-SWEEP dry runs.
 READINESS_STEP = 10
@@ -236,6 +250,13 @@ def step_readiness(
 # ── the pack ──────────────────────────────────────────────────────────────────
 
 
+def let_go(router: Any) -> None:
+    """The pack's models out of memory and its slot given back (`infer.release_slots`), for a step with larger ones."""
+    if hasattr(router, "unload"):
+        router.unload()
+    infer.release_slots()
+
+
 def lease_targets(name: str, base: Path, targets: dict[str, Path | None], always: set[str], device: str) -> list[str]:
     """The router targets the pack will actually LOAD: the ones every step asks (`always`: the base, the champion,
     each challenger) and any other version whose golden report cannot be reused. The gpu claim is sized to these, so
@@ -288,17 +309,17 @@ def run(name: str, base: Path, *, device: str = "mps", router: Any = None) -> in
     from laya_lab import needs_you
 
     def step_needs_you():
-        if hasattr(router, "unload"):
-            router.unload()
-        # A same-process lease reentry keeps its original units. Release the unloaded pack claim
-        # before the choice trainer asks for TRAIN_GB, rather than under-account its larger fit.
-        for slot in ("gpu", "cpu"):
-            held = infer.HELD.pop(slot, None)
-            if held is not None:
-                held.release()
+        # Before the choice trainer asks for TRAIN_GB, rather than under-account its larger fit.
+        let_go(router)
         return needs_you.nightly(name, base, device=device)
 
     run_step(steps, "needs_you", step_needs_you)
+
+    from laya_lab import decision_shadow
+
+    if decision_shadow.setting(base)[0] is not None:
+        let_go(router)
+        run_step(steps, "decision_shadow", lambda: decision_shadow.nightly(name, base, device=device))
 
     dataset = (steps.get("golden") or {}).get("dataset_version") or golden.dataset_version(base, name, by="nightly")["id"]
     report = {
@@ -343,6 +364,8 @@ def report_lines(report: dict[str, Any]) -> list[str]:
             detail = " · ".join(f"{t} {b['accuracy']}{' (reused)' if b['reused'] else ''}" for t, b in step["targets"].items())
         elif step_name == "shadow" and step.get("challengers"):
             detail = " · ".join(f"{c} +{b['new']} ({b['rows']})" for c, b in step["challengers"].items())
+        elif step_name == "decision_shadow" and step.get("finalists"):
+            detail = " · ".join(f"{f} +{b['new']}{' failed' if b['why'] else ''}" for f, b in step["finalists"].items())
         elif step_name == "stability" and step.get("meter") and not step.get("why"):
             meter = step["meter"]
             detail = (

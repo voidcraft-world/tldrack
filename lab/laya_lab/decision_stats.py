@@ -23,6 +23,7 @@ repeated; repeats re-score the same turns, so they show spread and are never poo
 from __future__ import annotations
 
 import functools
+import itertools
 import math
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -154,6 +155,11 @@ def upper_bound(count: int, n: int, level: float = LEVEL) -> float:
             break
         lo, hi = (middle, hi) if _at_most(count, n, middle) > 1 - level else (lo, middle)
     return hi
+
+
+def turns_to_prove(limit: float = MISS_LIMIT) -> int:
+    """The fewest open turns on which any system can be `proven`: with no miss among them."""
+    return next(n for n in itertools.count(1) if upper_bound(0, n) <= limit)
 
 
 def exact_interval(count: int, n: int, level: float = LEVEL) -> tuple[float, float]:
@@ -572,10 +578,20 @@ Predict = Callable[[Columns], Sequence[float]]
 Fit = Callable[[Columns, Sequence[bool]], Predict]
 
 
+def stack_weights(columns: Columns, expected: Sequence[bool]) -> list[float]:
+    """The stack's regularised logistic over the columns' logits (`stack.py`): one weight a column, then the bias."""
+    return [float(w) for w in stack.fit_logistic(stack.features(columns), np.array([float(bool(e)) for e in expected]))]
+
+
+def stacked(weights: Sequence[float]) -> Predict:
+    """The stack those `stack_weights` make."""
+    held = np.array(weights, dtype=float)
+    return lambda new: [float(p) for p in stack.sigmoid(stack.features(new) @ held)]
+
+
 def fit_stack(columns: Columns, expected: Sequence[bool]) -> Predict:
-    """The default `Fit`: the stack's regularised logistic over the columns' logits (`stack.py`)."""
-    weights = stack.fit_logistic(stack.features(columns), np.array([float(bool(e)) for e in expected]))
-    return lambda new: [float(p) for p in stack.sigmoid(stack.features(new) @ weights)]
+    """The default `Fit`."""
+    return stacked(stack_weights(columns, expected))
 
 
 def group_folds(groups: Sequence[Hashable], expected: Sequence[bool], folds: int, seed: int | Sequence[int]) -> list[int]:

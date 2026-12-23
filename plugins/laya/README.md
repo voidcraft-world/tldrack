@@ -127,7 +127,8 @@ and laya-lab never forks them. Only `guard`, `runtime` and `plugin` import `void
 - **English checkpoint only** at start (`LAYA_MODELS=english`); stops itself after 15 idle minutes.
 - **Fine-tunes**: each surface's @champion in `<data>/laya/models.json` (written by laya-lab, `lab/`)
   is served by name — a caller pins one with `"model": "tldrack-paste"` (a legacy `voidcraft-` name, from before step 6.8, reads as the same model for one release: `served_name` in `paths.py`). A @challenger is never loaded:
-  laya-lab's nightly pack scores it in shadow (`shadow/<surface>.jsonl`, read through `lab_files.read_shadow`).
+  laya-lab's nightly pack scores it in shadow (`shadow/<surface>.jsonl`, read through `lab_files.read_shadow`). The decision study's finalists have a
+  file of their own there, `shadow/decisions.jsonl`, which nothing in this plugin opens.
 - **File modes**: at mount the plugin tightens the operator's files under `laya/` to 0600 and their
   folders to 0700 (`files.tighten_params`), and logs each path it changed.
 

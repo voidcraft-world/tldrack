@@ -126,6 +126,69 @@ def test_a_fine_tune_against_the_base_passes_every_golden_check_and_waits_for_th
     assert verdict["verdict"] == "REFUSE"
 
 
+# ── the miss limit, beside the checks ──
+
+
+def test_the_miss_limit_changes_no_verdict_on_any_fixture_pair():
+    pairs = [(a, b) for a in (BASE, CANDIDATE_REPORT, SERVED) for b in (BASE, CANDIDATE_REPORT, SERVED)]
+    for candidate, served in pairs:
+        verdict = gate.promotion_verdict(fixture_evidence(candidate, served))
+        limit = verdict["miss_limit"]
+        assert limit["state"] == gate.ADVISORY and set(limit["sets"]) == {"golden"}
+        assert verdict["checks"].keys() == set(gate.CHECKS), "a state in there acts"
+        assert "miss_limit" not in verdict["failed"] + verdict["unmeasured"] and "miss" not in verdict["why"]
+        assert limit["proposed"] == gate.UNMEASURED, "invented turns alone propose nothing"
+    # By hand: a miss is an open case under the ✅ cut.
+    evidence = fixture_evidence(CANDIDATE_REPORT, SERVED)
+    golden, cut = evidence["golden"], evidence["served"]["done_at"]
+    missed = sum(e and p < cut for p, e in zip(golden["served"], golden["expected"]))
+    found = gate.promotion_verdict(evidence)["miss_limit"]["sets"]["golden"]["served"]
+    assert found["misses"]["count"] == missed and found["inside_limit"] is None, "nobody graded NEEDS YOU there"
+
+
+def limit_evidence(mine: list[float], theirs: list[float], needs: list[bool | None], operator: bool = True) -> dict[str, Any]:
+    """60 open turns, then 40 finished ones, of a held-out set the operator graded, or not."""
+    expected = [True] * 60 + [False] * 40
+    block = gate.paired_block([str(i) for i in range(100)], expected, mine, theirs)
+    side = {"at": 0.7, "done_at": 0.5}
+    return {
+        "candidate": side,
+        "served": side,
+        "golden": None,
+        "heldout": {**block, "needs": needs, "operator": [operator] * 100},
+    }
+
+
+def test_what_the_proposed_rule_would_say():
+    you: list[bool | None] = [i < 10 for i in range(100)]
+
+    def drew(misses: list[int], checked: int) -> list[float]:
+        return [0.1 if i in misses or 60 <= i < 60 + checked else 0.9 for i in range(100)]
+
+    def says(mine: list[float], theirs: list[float], needs: list[bool | None] = you, **more: Any) -> tuple[str, str]:
+        found = gate.check_miss_limit(limit_evidence(mine, theirs, needs, **more))
+        return found["proposed"], found["why"]
+
+    served = drew([20], 10)
+    assert says(drew([], 20), served) == (gate.PASS, "inside the limit, proven")
+    assert says(drew([30], 20), served) == (gate.PASS, "inside the limit, not proven")
+    assert says(drew([20, 21, 22, 23], 40), served)[0] == gate.FAIL, "4 of 60 is over 5 per 100"
+    assert says(drew([0], 40), served) == (gate.FAIL, "more NEEDS YOU misses than the served model")
+    assert says(drew([], 5), served)[0] == gate.FAIL and "fewer skippable" in says(drew([], 5), served)[1]
+    assert says(drew([], 5), drew([20, 21, 22, 23], 40))[0] == gate.PASS, "a served model over the limit sets no bar"
+    unsplit = [None if i == 30 else flag for i, flag in enumerate(you)]
+    assert says(drew([30], 20), served, unsplit)[0] == gate.UNMEASURED
+    assert says(drew([], 20), served, [None] * 60 + [False] * 40)[0] == gate.UNMEASURED
+    assert says(drew([], 20), served, operator=False)[0] == gate.UNMEASURED, "another model's labels propose nothing"
+
+
+def test_the_miss_limit_is_printed_as_advisory():
+    verdict = gate.promotion_verdict(fixture_evidence(CANDIDATE_REPORT, SERVED))
+    lines = gate.miss_limit_lines(verdict["miss_limit"])
+    assert "decides nothing" in lines[0] and "could not say" in lines[0]
+    assert [line.split("misses")[0].strip() for line in lines[1:]] == ["invented turns, candidate", "invented turns, served"]
+
+
 def test_fixture_cuts_are_the_served_ones():
     evidence = fixture_evidence(CANDIDATE_REPORT, SERVED)
     assert evidence["candidate"]["at"] == evidence["served"]["at"] == open_work.OPEN_WORK_AT

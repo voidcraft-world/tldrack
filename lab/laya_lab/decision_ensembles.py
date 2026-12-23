@@ -15,6 +15,10 @@ HOW THEY COMBINE (`Fit`s, given the training turns, return a `Fitted`):
 - `fit_abstention` says nothing where its members are far apart.
 - `cascade` asks its first voter about every turn and the others only where that is not enough: THE CASCADE.
 
+FROZEN. What a rule learned is a few plain numbers (`learn`), and `restored` makes the very same combination of them. So a
+system can be written to a file and answer later, on turns nobody had seen (`decision_shadow.py`). A fit goes through
+`restored` too: there is one way to combine, not one for fitting and one for afterwards.
+
 TOP. Agreement and abstention hold a turn back by giving it p = 1. A ✅ cut is never above the highest p of an open turn,
 so no cut picked on any rows can check it.
 
@@ -42,13 +46,13 @@ from __future__ import annotations
 import math
 import statistics
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
 
 from laya_lab import decision_stats, metrics
-from laya_lab.decision_stats import Columns, Fit, Predict, Repeat, Rows, fit_stack
+from laya_lab.decision_stats import Columns, Fit, Predict, Repeat, Rows, fit_stack, stack_weights, stacked
 from laya_lab.latency import spread
 
 #: The share of each class the first voter of a cascade may get wrong where it answers alone.
@@ -73,6 +77,8 @@ class Fitted:
     passes: Flags | None = None
     #: Which turns it says nothing about. None when it always answers.
     withholds: Flags | None = None
+    #: What it learned (FROZEN of the module note).
+    learned: Mapping[str, Any] = field(default_factory=dict)
 
     def __call__(self, columns: Columns) -> Sequence[float]:
         return self.answer(columns)
@@ -83,21 +89,99 @@ def _by_turn(combine: Callable[[Sequence[float]], float]) -> Predict:
     return lambda columns: [min(1.0, max(0.0, combine(row))) for row in zip(*columns)]
 
 
-def fit_mean(_columns: Columns, _expected: Sequence[bool]) -> Fitted:
-    return Fitted(_by_turn(statistics.fmean))
-
-
-def fit_cautious(_columns: Columns, _expected: Sequence[bool]) -> Fitted:
-    return Fitted(_by_turn(max))
-
-
 def _by_confidence(row: Sequence[float]) -> float:
     weights = [abs(2 * p - 1) for p in row]
     return math.fsum(w * p for w, p in zip(weights, row)) / math.fsum(weights) if any(weights) else 0.5
 
 
+def _weighted(learned: Mapping[str, Any]) -> Fitted:
+    weights = learned["weights"]
+    return Fitted(_by_turn(lambda row: math.fsum(w * p for w, p in zip(weights, row, strict=True))))
+
+
+def _agreement(learned: Mapping[str, Any]) -> Fitted:
+    """A turn all members would check gets how near its cut the nearest of them is, under 1; any other gets `TOP`."""
+    cuts = learned["cuts"]
+
+    def nearest(row: Sequence[float]) -> float:
+        pairs = list(zip(row, cuts, strict=True))
+        return max(p / cut for p, cut in pairs) if all(p < cut for p, cut in pairs) else TOP
+
+    return Fitted(_by_turn(nearest))
+
+
+def _calibrated(learned: Mapping[str, Any]) -> Callable[[Columns], list[tuple[float, ...]]]:
+    """Each turn's p per member, every member through a logistic of its own."""
+    each = [stacked(weights) for weights in learned["members"]]
+    return lambda new: list(zip(*(predict([column]) for predict, column in zip(each, new, strict=True))))
+
+
+def _router(learned: Mapping[str, Any]) -> Fitted:
+    calibrated = _calibrated(learned)
+    return Fitted(lambda new: [max(row, key=lambda p: abs(p - 0.5)) for row in calibrated(new)])
+
+
+def _abstention(learned: Mapping[str, Any]) -> Fitted:
+    calibrated = _calibrated(learned)
+
+    def apart(row: Sequence[float]) -> bool:
+        return max(row) - min(row) > FAR_APART
+
+    return Fitted(
+        lambda new: [TOP if apart(row) else statistics.fmean(row) for row in calibrated(new)],
+        withholds=lambda new: [apart(row) for row in calibrated(new)],
+    )
+
+
+def _cascade(learned: Mapping[str, Any]) -> Fitted:
+    """THE CASCADE of the module note, whose first `first` columns are the first stage."""
+    first, done_under, open_under = learned["first"], learned["done_under"], learned["open_under"]
+    alone, together = stacked(learned["alone"]), stacked(learned["together"])
+
+    def passes(new: Columns) -> list[bool]:
+        small = new[:first]
+        return [
+            not (p < done_under or 1 - p < open_under) or min(row) < 0.5 <= max(row) for p, row in zip(alone(small), zip(*small))
+        ]
+
+    def answer(new: Columns) -> list[float]:
+        out = list(alone(new[:first]))
+        passed = [i for i, on in enumerate(passes(new)) if on]
+        for i, p in zip(passed, together([[column[i] for i in passed] for column in new])):
+            out[i] = p
+        return out
+
+    return Fitted(answer, passes=passes)
+
+
+RESTORED: dict[str, Callable[[Mapping[str, Any]], Fitted]] = {
+    "mean": lambda _learned: Fitted(_by_turn(statistics.fmean)),
+    "weighted": _weighted,
+    "stack": lambda learned: Fitted(stacked(learned["weights"])),
+    "confidence": lambda _learned: Fitted(_by_turn(_by_confidence)),
+    "cautious": lambda _learned: Fitted(_by_turn(max)),
+    "agreement": _agreement,
+    "router": _router,
+    "abstention": _abstention,
+    "cascade": _cascade,
+}
+
+
+def restored(rule: str, learned: Mapping[str, Any]) -> Fitted:
+    """The combination that learned `learned` (FROZEN of the module note)."""
+    return replace(RESTORED[rule](learned), learned=dict(learned))
+
+
+def fit_mean(_columns: Columns, _expected: Sequence[bool]) -> Fitted:
+    return restored("mean", {})
+
+
+def fit_cautious(_columns: Columns, _expected: Sequence[bool]) -> Fitted:
+    return restored("cautious", {})
+
+
 def fit_confidence(_columns: Columns, _expected: Sequence[bool]) -> Fitted:
-    return Fitted(_by_turn(_by_confidence))
+    return restored("confidence", {})
 
 
 POOL_STEPS = 200
@@ -115,8 +199,7 @@ def pool_weights(columns: Columns, expected: Sequence[bool]) -> list[float]:
 
 
 def fit_weighted(columns: Columns, expected: Sequence[bool]) -> Fitted:
-    weights = pool_weights(columns, expected)
-    return Fitted(_by_turn(lambda row: math.fsum(w * p for w, p in zip(weights, row))))
+    return restored("weighted", {"weights": pool_weights(columns, expected)})
 
 
 def _own_cut(column: Sequence[float], expected: Sequence[bool], limit: float = decision_stats.MISS_LIMIT) -> float:
@@ -127,60 +210,33 @@ def _own_cut(column: Sequence[float], expected: Sequence[bool], limit: float = d
 
 
 def fit_agreement(columns: Columns, expected: Sequence[bool]) -> Fitted:
-    """A turn all members would check gets how near its cut the nearest of them is, under 1; any other gets `TOP`."""
-    cuts = [_own_cut(column, expected) for column in columns]
-    return Fitted(
-        _by_turn(lambda row: max(p / cut for p, cut in zip(row, cuts)) if all(p < cut for p, cut in zip(row, cuts)) else TOP)
-    )
-
-
-def _calibrated(columns: Columns, expected: Sequence[bool]) -> Callable[[Columns], list[tuple[float, ...]]]:
-    """Each turn's p per member, every member through a logistic of its own."""
-    each = [fit_stack([column], expected) for column in columns]
-    return lambda new: list(zip(*(predict([column]) for predict, column in zip(each, new))))
+    return restored("agreement", {"cuts": [_own_cut(column, expected) for column in columns]})
 
 
 def fit_router(columns: Columns, expected: Sequence[bool]) -> Fitted:
-    calibrated = _calibrated(columns, expected)
-    return Fitted(lambda new: [max(row, key=lambda p: abs(p - 0.5)) for row in calibrated(new)])
+    return restored("router", {"members": [stack_weights([column], expected) for column in columns]})
 
 
 def fit_abstention(columns: Columns, expected: Sequence[bool]) -> Fitted:
-    calibrated = _calibrated(columns, expected)
-
-    def apart(row: Sequence[float]) -> bool:
-        return max(row) - min(row) > FAR_APART
-
-    return Fitted(
-        lambda new: [TOP if apart(row) else statistics.fmean(row) for row in calibrated(new)],
-        withholds=lambda new: [apart(row) for row in calibrated(new)],
-    )
+    return restored("abstention", {"members": [stack_weights([column], expected) for column in columns]})
 
 
 def fit_cascade(first: int) -> Fit:
     """THE CASCADE of the module note, whose first `first` columns are the first stage."""
 
     def fit(columns: Columns, expected: Sequence[bool]) -> Fitted:
-        alone, together = fit_stack(columns[:first], expected), fit_stack(columns, expected)
-        said = alone(columns[:first])
-        done_under = _own_cut(said, expected, SURE)
-        open_under = _own_cut([1 - p for p in said], [not e for e in expected], SURE)
-
-        def passes(new: Columns) -> list[bool]:
-            small = new[:first]
-            return [
-                not (p < done_under or 1 - p < open_under) or min(row) < 0.5 <= max(row)
-                for p, row in zip(alone(small), zip(*small))
-            ]
-
-        def answer(new: Columns) -> list[float]:
-            out = list(alone(new[:first]))
-            passed = [i for i, on in enumerate(passes(new)) if on]
-            for i, p in zip(passed, together([[column[i] for i in passed] for column in new])):
-                out[i] = p
-            return out
-
-        return Fitted(answer, passes=passes)
+        alone = stack_weights(columns[:first], expected)
+        said = stacked(alone)(columns[:first])
+        return restored(
+            "cascade",
+            {
+                "first": first,
+                "alone": alone,
+                "together": stack_weights(columns, expected),
+                "done_under": _own_cut(said, expected, SURE),
+                "open_under": _own_cut([1 - p for p in said], [not e for e in expected], SURE),
+            },
+        )
 
     return fit
 
@@ -241,6 +297,18 @@ RULES: dict[str, Fit] = {
     "router": fit_router,
     "abstention": fit_abstention,
 }
+
+
+def learn(rule: str, columns: Columns, expected: Sequence[bool], first: int = 0) -> dict[str, Any]:
+    """What `rule` learns from these turns, as plain numbers that `restored` takes back. `first` is a cascade's."""
+    if rule == "stack":
+        return {"weights": stack_weights(columns, expected)}
+    fit = fit_cascade(first) if rule == "cascade" else RULES[rule]
+    fitted = fit(columns, expected)
+    assert isinstance(fitted, Fitted)  # every other rule goes through `restored`
+    return dict(fitted.learned)
+
+
 #: The question a voter is served, and the second one that a pair of questions adds: whether the turn is complete.
 SERVED_QUESTION, SECOND_QUESTION = "q", "read"
 

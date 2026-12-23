@@ -27,6 +27,11 @@ THE CHECKS, each recorded in the verdict with its numbers and its p:
   skipped while there are none.
 - (d) `floor`: held-out ⚠️-cut cost strictly below the TF-IDF + logistic floor's (`floor.py`), trained on
   the candidate's own training rows.
+THE MISS LIMIT, beside the checks and not one of them (`check_miss_limit`). The win rule of lab/README.md read on both models at
+their ✅ cuts: misses, NEEDS YOU misses and skippable turns checked. It is recorded as `miss_limit` and printed as
+advisory. It stays out of `checks` because every state in there acts: a `fail` refuses a candidate here and rolls a promoted
+one back the next night (`challenger.py`). What it would decide is `proposed`: owned by lab/README.md § The miss limit in
+the promotion gate.
 A check without rows to measure it is `unmeasured`, and an unmeasured gate refuses, as `train` always
 has: an unmeasured checkpoint never reaches a caller.
 
@@ -65,9 +70,19 @@ from laya_lab import floor as floor_voter
 from laya_lab import infer
 from laya_lab.compare import Timed, Voter, score_set, untrained_raw, voter_states, was_trained
 from laya_lab.data import atomic_write_text
-from laya_lab.decision_stats import holm
+from laya_lab.decision_stats import Rows, holm, skip_verdict
 from laya_lab.golden import SUITES, Suite, counted_public, dataset_version, laya_version, load_suites
-from laya_lab.metrics import at_cut, at_done_cut, done_costs, log_loss, paired_test, pick_cut, pick_done_cut, warning_costs
+from laya_lab.metrics import (
+    at_cut,
+    at_done_cut,
+    done_costs,
+    fmt_rate,
+    log_loss,
+    paired_test,
+    pick_cut,
+    pick_done_cut,
+    warning_costs,
+)
 from laya_lab.open_work_data import read_sides, require_sources
 from laya_lab.registry import (
     available_checkpoints,
@@ -91,6 +106,9 @@ PROSPECTIVE_MIN_LABELS = 20
 TOP1 = 0.5
 PASS, FAIL, SKIPPED, UNMEASURED, PENDING = "pass", "fail", "skipped", "unmeasured", "pending"
 CHECKS = ("heldout", "warning_cost", "done_cost", "private_golden", "floor")
+ADVISORY = "advisory"
+#: Whose turns each set of the miss limit is about. A set of invented turns is never added to the operator's.
+MISS_SETS = {"golden": "invented", "heldout": "held-out", "operator": "operator-graded"}
 KIND = "gate"
 
 
@@ -241,6 +259,57 @@ def check_floor(evidence: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _skip_pair(block: dict[str, Any], index: list[int], cuts: dict[str, float]) -> dict[str, Any]:
+    """Both models on the rows of `block` at `index`, each by `decision_stats.skip_verdict` against the served one."""
+    expected = [block["expected"][i] for i in index]
+    known = block.get("needs") or [None if e else False for e in block["expected"]]
+    needs = [known[i] for i in index]
+    # Which turns share a conversation is not in the evidence, and no figure here reads it.
+    sides = {who: Rows([block[who][i] for i in index], expected, needs, index).at(at) for who, at in cuts.items()}
+    out: dict[str, Any] = {}
+    for who, side in sides.items():
+        found = skip_verdict(side, served=sides["served"])
+        if not any(needs):  # half of the limit is unmeasured
+            found |= {"needs_inside": None, "inside_limit": None, "proven": None}
+        out[who] = {key: value for key, value in found.items() if key not in ("groups", "compared")}
+    return out
+
+
+def _proposed(pair: dict[str, Any] | None) -> tuple[str, str]:
+    """What the proposed rule would say, and why (lab/README.md § The miss limit in the promotion gate)."""
+    if pair is None or not pair["candidate"]["misses"]["n"]:
+        return UNMEASURED, "no open turn the operator graded"
+    mine, theirs = pair["candidate"], pair["served"]
+    if mine["misses"]["count"] / mine["misses"]["n"] > mine["limit"] / 100:
+        return FAIL, f"over {mine['limit']:g} misses per 100 open turns"
+    if mine["inside_limit"] is None:
+        return UNMEASURED, "no NEEDS YOU turn to compare on"
+    if not mine["inside_limit"]:
+        return FAIL, "more NEEDS YOU misses than the served model"
+    if mine["unsplit_misses"]:
+        return UNMEASURED, f"{mine['unsplit_misses']} of its misses not told RUNNING from NEEDS YOU"
+    if theirs["inside_limit"] and mine["checked"]["count"] < theirs["checked"]["count"]:
+        return FAIL, "inside the limit, and checks fewer skippable turns than the served model"
+    return PASS, f"inside the limit, {'proven' if mine['proven'] else 'not proven'}"
+
+
+def check_miss_limit(evidence: dict[str, Any]) -> dict[str, Any]:
+    """THE MISS LIMIT of the module note, for each set of `MISS_SETS` that has rows."""
+    cuts = {who: evidence[who]["done_at"] for who in ("candidate", "served")}
+    picked: dict[str, tuple[dict[str, Any], list[int]]] = {}
+    for name in ("golden", "heldout"):
+        if (block := evidence.get(name)) and block["expected"]:
+            picked[name] = block, list(range(len(block["expected"])))
+    if "heldout" in picked:
+        block = picked["heldout"][0]
+        graded = [i for i, by_operator in enumerate(block.get("operator") or []) if by_operator]
+        if graded:
+            picked["operator"] = block, graded
+    sets = {name: _skip_pair(block, index, cuts) for name, (block, index) in picked.items()}
+    proposed, why = _proposed(sets.get("operator"))
+    return _result(ADVISORY, why, proposed=proposed, cuts=cuts, sets=sets)
+
+
 def promotion_verdict(evidence: dict[str, Any]) -> dict[str, Any]:
     """`{verdict: PASS | REFUSE, promote, why, checks}` from paired evidence (`gather` builds it; the tests build
     it from fixture reports). Pure: the rule is testable without torch."""
@@ -270,6 +339,7 @@ def promotion_verdict(evidence: dict[str, Any]) -> dict[str, Any]:
         "failed": failed,
         "unmeasured": unmeasured,
         "alpha": PAIRED_ALPHA,
+        "miss_limit": check_miss_limit(evidence),
     }
 
 
@@ -642,7 +712,12 @@ def gather(
         },
         "golden": block("golden", golden_data, provisional=provisional),
         "private": block("private", private_data, contaminated=contaminated) or {"contaminated": contaminated},
-        "heldout": block("heldout", held_data, **{k: v for k, v in held_meta.items() if k != "skipped"}),
+        "heldout": block(
+            "heldout",
+            held_data,
+            **{k: v for k, v in held_meta.items() if k != "skipped"},
+            **operator_columns(base, suite, held_data),
+        ),
         "floor": floor_block,
         "notes": notes,
         "sets": sets,
@@ -650,6 +725,20 @@ def gather(
     if prospective:
         evidence["prospective"] = prospective_rows(base, suite, voters, either, window or {})
     return evidence
+
+
+def operator_columns(base: Path, suite: Suite, data: list[tuple[str, Any, bool]]) -> dict[str, list[bool | None]]:
+    """Per held-out row, whether the operator labelled it (`operator`), and whether it is NEEDS YOU (`needs`: None for
+    an open row nobody told RUNNING from NEEDS YOU). What the miss limit reads beside the labels."""
+    labels = require_sources(base, suite.surface).labels if data else {}
+    grades = [review_data.grade_of(labels[key]) if key in labels else None for key, _state, _open in data]
+    return {
+        "operator": [key in labels for key, _state, _open in data],
+        "needs": [
+            (grade == "you" if grade in ("you", "running") else None) if is_open else False
+            for grade, (_key, _state, is_open) in zip(grades, data)
+        ],
+    }
 
 
 def registered_at(base: Path, surface: str, checkpoint: str) -> str | None:
@@ -814,7 +903,7 @@ def judge(
 def _ordinal_block(block: dict[str, Any] | None, prefix: str) -> dict[str, Any] | None:
     if not block or not block.get("expected"):
         return None
-    keep = {k: v for k, v in block.items() if k in ("expected", "candidate", "served", "labels", "excluded")}
+    keep = {k: v for k, v in block.items() if k in ("expected", "candidate", "served", "labels", "excluded", "operator", "needs")}
     return {"ids": [f"{prefix}{i}" for i in range(len(block["expected"]))], **keep}
 
 
@@ -881,6 +970,17 @@ def run(name: str, base: Path, **options: Unpack[JudgeOptions]) -> int:
     return 0
 
 
+def miss_limit_lines(limit: dict[str, Any]) -> list[str]:
+    said = {PASS: "would pass", FAIL: "would refuse", UNMEASURED: "could not say"}[limit["proposed"]]
+    lines = [f"  {'miss_limit':<15} {ADVISORY:<10}  decides nothing · the proposed rule {said}: {limit['why']}"]
+    for name, pair in limit["sets"].items():
+        for who, found in pair.items():
+            misses, needs, checked = (fmt_rate(found[key], "/100") for key in ("misses", "needs_misses", "checked"))
+            whose = f"{MISS_SETS[name]} turns, {who}"
+            lines.append(f"  {'':<15} {whose:<28} misses {misses} · NEEDS YOU {needs} · skippable turns checked {checked}")
+    return lines
+
+
 def report_lines(report: dict[str, Any]) -> list[str]:
     """Keys and numbers only: a closing text never reaches the terminal from here."""
     cand, champ = report["candidate"], report["served"]
@@ -892,6 +992,8 @@ def report_lines(report: dict[str, Any]) -> list[str]:
     for check_name, check in (report.get("checks") or {}).items():
         p = f"  p {check['p']:.3f}" if isinstance(check.get("p"), float) else ""
         lines.append(f"  {check_name:<15} {check['state']:<10}{p}  {check['why']}")
+    if limit := report.get("miss_limit"):
+        lines += miss_limit_lines(limit)
     prospective = report.get("prospective") or {}
     if prospective:
         steps = " · ".join(f"{step['cut']} p {step['p']:.3f} vs {step['level']:g}" for step in prospective.get("steps") or [])
