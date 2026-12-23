@@ -42,6 +42,10 @@ training row of a voter in it.
 
 Where NEEDS YOU was not measured the order rests on misses alone, and nobody wins. Nor does a system with a miss that
 nobody told RUNNING from NEEDS YOU, in any deal: it is `first` so far, with how many are `ungraded`.
+
+THE QUESTIONS (`question_figures`): under each table, every voter that was asked more than one has a line per question.
+What the line says: `question_bank.py` § WHAT A REPORT SAYS OF A QUESTION. The table and the ranking read the answers
+asked together; the other modes appear in these lines alone. A set labelled for signals has these lines and nothing else.
 """
 
 from __future__ import annotations
@@ -55,9 +59,20 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from laya_lab import bench, compare, decision_ensembles, decision_stats, decisions, infer, metrics, registry, stack
+from laya_lab import (
+    bench,
+    compare,
+    decision_ensembles,
+    decision_stats,
+    decisions,
+    infer,
+    metrics,
+    question_bank,
+    registry,
+    stack,
+)
 from laya_lab.latency import spread
-from laya_bridge import agreement, files, paths
+from laya_bridge import agreement, files, paths, signals
 from tldrack import open_work
 
 Columns = dict[str, list[float]]
@@ -154,7 +169,7 @@ def win_rows(rows: Sequence[bench.Row], ps: Sequence[float], cut: float) -> deci
     nobody split into RUNNING or NEEDS YOU says None."""
     turns = getattr(rows, "turns", None) or [decisions.Turn(None, None, None)] * len(rows)
     needs = [None if y and t.needs not in ("you", "running") else y and t.needs == "you" for (_, _, y), t in zip(rows, turns)]
-    groups = [t.session or i for i, t in enumerate(turns)]
+    groups = getattr(rows, "groups", None) or [t.session or i for i, t in enumerate(turns)]
     return decision_stats.Rows(ps, [y for _, _, y in rows], needs, groups).at(cut)
 
 
@@ -271,6 +286,11 @@ def rows_in(rows: Sequence[bench.Row], keys: frozenset[str]) -> frozenset[int]:
     return frozenset(out)
 
 
+def is_panel(columns: Columns) -> bool:
+    """Whether a voter was asked the first study's seven questions and no other: what `/six` and `/seven` are fitted on."""
+    return columns.keys() == {"q", *decisions.PANEL}
+
+
 def evaluate(
     rows: Sequence[bench.Row],
     name: str,
@@ -372,7 +392,7 @@ def evaluate(
 
     for voter, q in singles.items():
         columns = votes[voter]
-        if judge(voter, [voter], q) and name != "intent" and decisions.PANEL.keys() <= columns.keys():
+        if judge(voter, [voter], q) and name != "intent" and is_panel(columns):
             judge(voter + "/inverse-read", [voter], open_columns({voter: columns})[f"{voter}:read"], paired=True)
             # logit(0.5) is zero. The neutral column lets the same multi-voter solver refit q alone.
             fit(voter + "/refit", [voter], [columns["q"], [0.5] * len(rows)])
@@ -390,7 +410,7 @@ def evaluate(
         key = "+".join(group)
         judge(key + "/mean", group, [statistics.fmean(x) for x in zip(*(singles[v] for v in group))], paired=True)
         fit(key + "/stack", group, [singles[v] for v in group])
-        if name != "intent" and all(decisions.PANEL.keys() <= votes[v].keys() for v in group):
+        if name != "intent" and all(is_panel(votes[v]) for v in group):
             fit(key + "/panel", group, [ps for v in group for ps in votes[v].values()])
     return {
         "n": len(rows),
@@ -404,7 +424,7 @@ def evaluate(
 def open_columns(votes: Mapping[str, Columns]) -> Columns:
     """Every voter's every question as `<voter>:<question>`, each turned to point at open."""
     return {
-        f"{voter}:{question}": [1 - p for p in ps] if question in decisions.POINTS_TO_DONE else ps
+        f"{voter}:{question}": question_bank.p_open(question, ps)
         for voter, columns in votes.items()
         for question, ps in columns.items()
     }
@@ -516,6 +536,35 @@ def graded_in(part: Part) -> int:
     return sum(is_open and need is not None for (_, _, is_open), need in zip(part.rows, needs))
 
 
+def question_figures(
+    rows: Sequence[bench.Row], votes: Mapping[str, Columns], modes: Mapping[str, Mapping[str, Columns]], known: Known
+) -> dict[str, Any]:
+    """THE QUESTIONS of the module note, per voter: `{rows, questions}`, or `{skipped}` with the reason. `votes` holds the
+    answers asked together, `modes` each voter's answers in the other modes it finished."""
+    labels = getattr(rows, "labels", None)
+    out: dict[str, Any] = {}
+    for voter, columns in votes.items():
+        if len(columns) < 2:
+            continue
+        part = clean_part(rows, known, [voter])
+        if isinstance(part, str):
+            out[voter] = {"skipped": part}
+            continue
+        answers = {
+            mode: {name: part.take(ps) for name, ps in asked.items()}
+            for mode, asked in {question_bank.TOGETHER: columns, **modes.get(voter, {})}.items()
+        }
+        theirs = None if labels is None else [labels[i] for i in part.kept]
+        found = question_bank.figures(answers, [y for _, _, y in part.rows], theirs)
+        out[voter] = {"rows": len(part.kept), "questions": found}
+    return out
+
+
+def signals_scored(rows: Sequence[bench.Row]) -> dict[str, Any]:
+    """What `evaluate` returns, for a set with no open label: nothing is scored on it as a decision."""
+    return {"n": len(rows), "signals": len(signals.SIGNALS), "never_in": 0, "scores": {}}
+
+
 def scored(
     folder: Path,
     config: Mapping[str, Any],
@@ -526,13 +575,15 @@ def scored(
 ) -> dict[str, Any]:
     """`{set: its scores}` over every voter that answered it whole; the others are in its `unfinished`. A study with several
     question sets has one entry for each, as `<set>/<question set>`; a voter that answers one question is in all of them.
-    A later repeat is never scored: it says how far the served question's p moved (`repeat_shift`)."""
+    A later repeat and another mode are never scored as a decision. The mode is in the set's `questions`, and the repeat says how far the served question's p moved (`repeat_shift`)."""
     output: dict[str, Any] = {}
     cuts: dict[str, Cut] = {}
     for name, rows in sets.items():
+        decides = name not in ("intent", decisions.SIGNALS_SET)  # its rows are labelled open or done
         question_sets = [decisions.INTENT_SET] if name == "intent" else list(config["question_sets"])
         for chosen in question_sets:
             votes: dict[str, Columns] = {}
+            modes: dict[str, dict[str, Columns]] = {}
             times: dict[str, dict] = {}
             ms: dict[str, list[float]] = {}
             shifts: dict[str, float] = {}
@@ -545,19 +596,24 @@ def scored(
                 for job in decisions.jobs_of(config, entry, [name]):
                     if job.questions not in (chosen, decisions.ONE):
                         continue
+                    called = " ".join(
+                        [voter, *([] if job.together else [job.mode]), *([] if job.repeat == 1 else [f"r{job.repeat}"])]
+                    )
                     try:
                         found = read_answers(folder, job, rows)
                     except decisions.OtherInputs:
-                        other_inputs.append(voter if job.repeat == 1 else f"{voter} r{job.repeat}")
+                        other_inputs.append(called)
                         continue
                     if isinstance(found, int):
-                        unfinished[voter if job.repeat == 1 else f"{voter} r{job.repeat}"] = f"{found} of {len(rows)}"
+                        unfinished[called] = f"{found} of {len(rows)}"
                         continue
-                    if job.repeat == 1:
+                    if not job.together:
+                        modes.setdefault(voter, {})[job.mode] = found.columns
+                    elif job.repeat == 1:
                         # Raises when the run holds two of them (`decisions.py` § ONE REVISION).
                         revisions[voter] = decisions.held_revision(folder, config, entry, name) or found.revision
                         votes[voter], times[voter], ms[voter] = found.columns, found.times, found.ms
-                        if name != "intent" and voter not in cuts:
+                        if decides and voter not in cuts:
                             cuts[voter] = check_cut(entry, found.revision)
                         if name in decisions.PRIVATE_SETS:
                             record = decisions.voters.trained_on(entry, found.revision, paths.laya_dir())
@@ -567,13 +623,15 @@ def scored(
                         shifts[voter] = round(max(moved, shifts.get(voter, 0.0)), 4)
             key = name if len(question_sets) == 1 else f"{name}/{chosen}"
             output[key] = {
-                **evaluate(rows, name, votes, cut, cuts, seen),
+                **(signals_scored(rows) if name == decisions.SIGNALS_SET else evaluate(rows, name, votes, cut, cuts, seen)),
+                "provisional": getattr(rows, "provisional", 0),
+                "questions": question_figures(rows, votes, modes, seen),
                 "request_ms": times,
                 "revisions": revisions,
                 "unfinished": unfinished,
                 "other_inputs": other_inputs,
             }
-            if ranked and name != "intent" and votes:
+            if ranked and decides and votes:
                 print(f"[laya-lab] ranking every system on {key} …", file=sys.stderr, flush=True)
                 output[key]["ranking"] = ranking(rows, votes, config.get("groups", decisions.GROUPS), cuts, seen, ms, not near)
             if name in decisions.PRIVATE_SETS:
@@ -756,7 +814,12 @@ def table_lines(name: str, found: Mapping[str, Any]) -> list[str]:
     """One set as text: aggregates only."""
     dataset = name.partition("/")[0]
     whose = "operator-graded" if dataset == "heldout" else "operator- and Sonnet-labelled" if dataset == "merged" else "invented"
+    if provisional := found.get("provisional"):
+        whose += f" (labels provisional on {provisional})"
     what = "want an answer" if dataset == "intent" else "open"
+    if dataset == decisions.SIGNALS_SET:
+        head = f"{name} · {whose} turns · {found['n']}, each labelled for {found['signals']} signals and not for open work"
+        return ["", head, *tail_lines(found)]
     lines = ["", f"{name} · {whose} turns · {found['n']}, {found['positive']} {what} · ⚠️ cut {found['threshold']}"]
     win = dataset != "intent"
     widths = (29, 29, 10, 29, 10)
@@ -773,7 +836,12 @@ def table_lines(name: str, found: Mapping[str, Any]) -> list[str]:
         ranked = f"{(auc + ' ' + scores.get('folds', '')).rstrip():<17}{pr_auc:<8}"
         said += marks_text(scores)
         lines.append(f"  {system:<42}{drawn}{ranked}{scores['fp']:<7}{scores['fn']:<8}{said}".rstrip())
-    lines += [f"  {voter}: asked again, p moved by up to {moved}" for voter, moved in found.get("repeat_shift", {}).items()]
+    return [*lines, *tail_lines(found)]
+
+
+def tail_lines(found: Mapping[str, Any]) -> list[str]:
+    """What stands under every set's table: who moved, who is not in it, and the revisions."""
+    lines = [f"  {voter}: asked again, p moved by up to {moved}" for voter, moved in found.get("repeat_shift", {}).items()]
     if gone := found["never_in"]:
         lines.append(
             f"  {gone} labelled {'row is' if gone == 1 else 'rows are'} not in this set: a recorded Laya checkpoint trained on them"
@@ -817,5 +885,7 @@ def study_report(
         print(RANKING_HEAD)
     for name, found in scored(folder, config, sets, cut, ranked, near).items():
         print("\n".join(table_lines(name, found)))
+        for voter, asked in found["questions"].items():
+            print("\n".join(question_bank.lines(voter, asked)))
         if board := found.get("ranking"):
             print("\n".join(ranking_lines(board)))

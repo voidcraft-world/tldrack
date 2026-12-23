@@ -313,6 +313,9 @@ uv run laya-lab study status --run study1
 uv run laya-lab study report --run study1 --private      # --cut for another ⚠️ cut, --json for the figures as JSON
 uv run laya-lab study report --run study1 --no-ranking              # the tables alone, in seconds
 uv run laya-lab study report --run study1 --private --without-near  # ranks without the rows near a voter's training
+
+uv run laya-lab study collect --run bank1 --study questions --voter kev-4b --private   # the question bank, in three modes
+uv run laya-lab study report --run bank1 --private --no-ranking     # a line per question
 ```
 
 - **A study is a config**, `studies/<name>.json`: its voters, question sets, datasets and repeats. The run's folder
@@ -322,7 +325,9 @@ uv run laya-lab study report --run study1 --private --without-near  # ranks with
 - **Voters**: a Laya checkpoint by alias or folder name, Kev by size or local folder, a hosted model, any other
   loopback `/v1/systemone` server, the TF-IDF floor and the rack's own rules. The last two answer the open-work
   question alone.
-- **Datasets**: `golden`, `long` and `intent` are public. With `--private`, `heldout` has the operator's labels and
+- **Datasets**: `golden`, `long`, `intent`, `matched` (`agent-open-work-matched`) and `signals` (`agent-turn-signals`) are
+  public. The last two are provisional, and the report says so. `signals` has no open label, so no system is judged on
+  it: it says how well a question finds its own signal. With `--private`, `heldout` has the operator's labels and
   `merged` has Sonnet's with the operator's on top, both without any row the served checkpoint trained on. A private
   row carries its stratum, the operator's grade and a hash of the conversation it came from, in memory only.
 - **A killed collection resumes.** Each answer is written as it comes, and a second `collect` asks only the rest. The
@@ -353,6 +358,13 @@ uv run laya-lab study report --run study1 --private --without-near  # ranks with
   turns, so read "inside in 6 of 10 deals" as a near tie with the limit. A ranking shortlists; it proves nothing about the
   system it picked. How each one combines, what a cascade passes on and what a turn costs: owned by
   `laya_lab/decision_ensembles.py` — see the notes there.
+- **The question bank** (`laya_lab/question_bank.py`, `studies/questions.json`) asks after each of the 13 signals in two
+  or three wordings, beside the served question. The config's `modes` say how they reach the model: `together` in one
+  request, `alone` with one request each, `shuffled-<seed>` in an order drawn for each row. The report has a line per
+  question: how well it finds its signal or open work in each mode, how far another wording, another order and the other
+  questions beside it move its p, and its rank correlation with every other question. Asked `alone`, 35 questions are 35
+  requests a row, so no hosted voter is in that study. Ranking 35 questions takes about 5 minutes per voter and set,
+  nearly all of it the search that drops one question at a time; the lines need no ranking.
 - **`groups`** in the config names the voters to combine, a list each, the smallest first: a cascade asks that one first.
   Left out, they are Laya, Kev and the hosted voter as the first study had them.
 - **Private rows a voter has met.** Each voter is scored without the ones it trained on, from the record beside its

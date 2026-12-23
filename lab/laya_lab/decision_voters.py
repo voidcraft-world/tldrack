@@ -45,7 +45,7 @@ from laya_bridge import files, paths, rows
 from tldrack import open_work, transcript
 
 WORK = golden.SUITES["agent-open-work"]
-PUBLIC_SETS = ("golden", "long", "intent")
+PUBLIC_SETS = ("golden", "long", "intent", "matched", "signals")
 IDENTITY = ("revision", "runtime", "precision", "device")
 UNSTATED = "unstated"
 #: What a built-in Laya model answers as (`infer.checkpoint_digest`); a fine-tune is a digest of its weights.

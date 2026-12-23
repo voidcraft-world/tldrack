@@ -22,7 +22,13 @@ from conftest import CHECKPOINT
 def test_hosted_inputs_are_pinned_before_access(monkeypatch):
     monkeypatch.setattr(d.bench, "load_sets", lambda *a, **kw: pytest.fail("private store read"))
     public = d.datasets(False, True)
-    assert {k: len(v) for k, v in public.items()} == {"golden": 200, "intent": 60, "long": 24}
+    assert {k: len(v) for k, v in public.items()} == {
+        "golden": 200,
+        "intent": 60,
+        "long": 24,
+        "matched": 200,
+        "signals": 237,
+    }
     assert all(raw["hand_off"][:80] in row[1] for raw, row in zip(d.bench.long_rows(d.WORK).raws, public["long"]))
     assert set(d.questions("golden")) == {"q", "approval", "failed", "promised", "asking", "read", "blocked"}
     with pytest.raises(ValueError, match="public-only"):

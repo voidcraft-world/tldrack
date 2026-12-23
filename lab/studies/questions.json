@@ -1,0 +1,32 @@
+{
+  "name": "questions",
+  "about": "The question bank (laya_lab/question_bank.py): every signal in two or three wordings, asked together, one request each, and in an order drawn for each row. Local voters only: one request per question would pass the hosted budget.",
+  "voters": [
+    {"name": "laya-base", "kind": "laya", "model": "english"},
+    {"name": "laya-served", "kind": "laya", "model": "served"},
+    {"name": "kev-0.8b", "kind": "kev", "size": "0.8b"},
+    {"name": "kev-4b", "kind": "kev", "size": "4b"}
+  ],
+  "groups": [],
+  "question_sets": {
+    "bank": [
+      "q",
+      "approval", "approval.2", "approval.3",
+      "failed", "failed.2", "failed.3",
+      "promised", "promised.2", "promised.3",
+      "asking", "asking.2", "asking.3",
+      "read", "read.2", "read.3",
+      "blocked", "blocked.2", "blocked.3",
+      "action", "action.2", "action.3",
+      "running", "running.2",
+      "offer", "offer.2",
+      "fixed", "fixed.2",
+      "met", "met.2", "met.3",
+      "outside", "outside.2",
+      "for-you", "for-you.2"
+    ]
+  },
+  "modes": ["together", "alone", "shuffled-17"],
+  "datasets": ["golden", "matched", "signals", "heldout"],
+  "repeats": 1
+}
