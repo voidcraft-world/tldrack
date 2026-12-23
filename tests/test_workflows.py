@@ -400,6 +400,23 @@ def test_only_the_gate_starts_on_a_pull_request():
             assert "pull_request" not in on, f"{path.name}: a second workflow on pull_request is a check outside ci-ok"
 
 
+def test_the_macos_install_leg_stays_off_pull_requests_only():
+    """docs/TESTING.md § The layout owns why. The leg is left out of the matrix on a pull request and nothing
+    is excused: no `continue-on-error`, and no `if:` that could skip the linux leg with it."""
+    jobs = workflow("install.yml")["jobs"].children
+    assert list(jobs) == ["install"], f"install.yml's jobs are {list(jobs)}"
+    job = jobs["install"].children
+    matrix = job["strategy"].children["matrix"].children
+    assert list(matrix) == ["system"], f"the matrix has {list(matrix)}: an `include` would add a leg back"
+    assert unwrapped(matrix["system"].value) == (
+        "fromJSON(github.event_name == 'pull_request' && '[\"linux\"]' || '[\"linux\", \"macos\"]')"
+    ), "the legs are linux on a pull request, and linux and macos on everything else"
+    assert unwrapped(job["runs-on"].value) == "matrix.system == 'macos' && 'macos-latest' || 'ubuntu-latest'"
+    assert "if" not in job, "a skipped install counts as passed in ci-ok"
+    text = (WORKFLOWS / "install.yml").read_text()
+    assert "continue-on-error" not in text, "install.yml is a gate: a red leg must stay red"
+
+
 def test_ci_ok_needs_every_stanza_and_nothing_else():
     jobs = workflow(GATE)["jobs"].children
     assert "ci-ok" in jobs, f"{GATE} has no ci-ok: the one check to require is gone"

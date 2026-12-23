@@ -1,6 +1,8 @@
 # Install and first run: the README Quickstart on clean macOS and Linux runners.
 # One kind of test, called by ci.yml's `install` stanza: the layout, and this file's mode, are owned by
 # docs/TESTING.md — see the note there.
+# The linux leg runs everywhere. The macos leg runs on a push to `main` and on a manual run, never on a pull
+# request: why is owned by docs/TESTING.md — see the note there (§ The layout, the rule on the macOS leg).
 # Each leg installs tmux, ttyd, node and uv with the README's own package-manager line for its system, then
 # runs the rest of the Quickstart as written (scripts/first_run.py), then proves the sealed dev rack.
 # The install line: README.md § Quickstart owns both, and `python3 scripts/first_run.py --install-line
@@ -24,21 +26,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-latest
-            system: macos
-            # Where the package manager puts its tools, first on the PATH, so the run uses what the
-            # README's line installed and not the runner image's own copies.
-            bin: /opt/homebrew/bin
-          - os: ubuntu-latest
-            system: linux
-            bin: /usr/bin
-    runs-on: ${{ matrix.os }}
+        # In a called workflow `github.event_name` is the caller's event, so this reads ci.yml's.
+        system: ${{ fromJSON(github.event_name == 'pull_request' && '["linux"]' || '["linux", "macos"]') }}
+    runs-on: ${{ matrix.system == 'macos' && 'macos-latest' || 'ubuntu-latest' }}
     name: install (${{ matrix.system }})
     timeout-minutes: 10
     env:
       SYSTEM: ${{ matrix.system }}
-      TOOLS_BIN: ${{ matrix.bin }}
+      # Where the package manager puts its tools, first on the PATH, so the run uses what the README's line
+      # installed and not the runner image's own copies.
+      TOOLS_BIN: ${{ matrix.system == 'macos' && '/opt/homebrew/bin' || '/usr/bin' }}
       # Speed, not behaviour: no formula refresh and no cleanup pass on a runner that lives one job.
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
