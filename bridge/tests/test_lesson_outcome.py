@@ -156,7 +156,7 @@ def test_a_change_asked_for_just_before_a_ready_is_answered_by_the_next(record):
 
 def test_a_tell_that_asks_for_ready_again_is_answered_however_quick(record):
     record.ready("a")
-    tell = record.tell("Drop the pointer in the comment, then `tldrack lead ready`.")
+    tell = record.tell("Rename the button, then `tldrack lead ready`.")
     second = record.ready("b")
     record.events[-1]["at"] = record.tells[-1].at + 1
     assert record.outcome() == (CORRECTED, outcome.LEAD_ASKED, (second,), (tell,))
@@ -255,7 +255,7 @@ def test_a_report_saved_again_is_a_later_commit():
         ("PR 12 conflicts with main: merge main in, keep both rows and fix anything the two break together.", "main"),
         ("Three things before I merge: the name, the default, the log line. Then merge main in.", "change"),
         ("Fix the default. Merge main in only if you need it.", "change"),
-        ("Use the new door for the chips, then merge main in and report ready.", "change"),
+        ("Sort the rows by date, use the shared clock, then merge main in and report ready.", "change"),
         ("S3 merged ahead of yours: merge main in, its table must stay above yours.", "main"),
         ("The red check is not your code. Push one empty commit for a new run.", "main"),
         ("The red check is not yours. Nothing more is owed.", "nothing"),

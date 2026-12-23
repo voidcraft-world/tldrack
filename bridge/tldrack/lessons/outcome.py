@@ -21,7 +21,7 @@ already on its way. A tell that asks for a change less than `CHANGE_TAKES_SECOND
 next one, unless something nearer explains that one. Two kinds are not held back: one that asks for main, because a
 merge can be that quick, and one that asks for `ready` again, because the lead had read the one before.
 
-A TELL'S WORDS (`asks_of`). Most corrections also end in "then merge main in", and leads explain a merge at length:
+A TELL'S WORDS (`asks_of`). Many corrections also end in "then merge main in", and leads explain a merge at length:
 which side of a conflict to keep, what must still hold. So what decides is the reason. A tell about main says that main
 moved, or that the red check is not this step's; in such a tell words like `keep` or `must` are guidance, and only a
 change named as one (`two fixes`, `add a test`, `should also`) makes it a correction. In any other tell each of those
