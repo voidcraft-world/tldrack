@@ -18,6 +18,7 @@ and on-disk rows are strict.
 | `decide` | Typed decisions: questions, answers, the `/v1/systemone` reader, surface names, the rack's surfaces, the Laya ledger and landing rows |
 | `laya-review` | The Laya REVIEW deck, its RECENT list, OPS state and the operator's answer log |
 | `bench-results` | One eval results file, `bench/results/<date>.json`. Aggregates only |
+| `study-results` | One decision study's figures in blocks, `bench/studies/<date>.json`, each with its own protocol and turns. Aggregates only |
 | `agent-canvas` | Typed canvas documents, blocks and questions |
 | `launch-directories` | Saved project shortcuts and the default launch directory |
 | `plan` | Plans, progress, plan requests and session checklists |
@@ -45,14 +46,18 @@ A decision surface is the feature that asks. The package names the rack's own su
 `DECIDE_SURFACE_NAME`. A host that adds surfaces keeps its own registry of them: their labels, where each
 one runs and which provider answers it. That registry imports these types.
 
-## The fixture
+## The fixtures
 
 `bench/results/fixture.json` holds invented numbers for building the EVALS page before a real bench has run.
 `scripts/bench-fixture.ts` writes it from a seeded generator, and a test checks that the committed file
 matches the generator's output. To change the fixture, edit the generator, never the JSON.
 
+`bench/studies/fixture.json` is the same for study charts. The lab's own exporter writes it from two invented runs
+(`lab/tests/study_fixture.py`), so reading it here checks the Python writer against `studyResultsSchema`.
+
 ```bash
 npm test                        # node --test tests/*.test.ts
 npm run typecheck               # tsc, no emit
-node scripts/bench-fixture.ts   # rewrite the fixture
+node scripts/bench-fixture.ts   # rewrite bench/results/fixture.json
+(cd ../lab && uv run python tests/study_fixture.py)   # rewrite bench/studies/fixture.json
 ```

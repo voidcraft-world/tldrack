@@ -18,11 +18,11 @@ before editing. Coordinate overlaps, rebase on `main`, run affected tests and op
 | `ui/` | One Vite + Vue app: the rack, Laya review, the diagram, evals. npm `@tldrack/ui` |
 | `schemas/` | The zod contracts the rack reads. npm `@tldrack/schemas` |
 | `lab/` | Laya's training, golden set, gate, bench and verifier card |
-| `bench/results/` | Aggregate eval results (JSON). No row text, no row keys |
+| `bench/results/`, `bench/studies/` | Aggregate eval and study JSON. No row text or keys |
 | `android/` | The Laya review app, `world.voidcraft.tldrack` |
 | `.github/workflows/` | The gate `ci.yml`, one reusable file per test kind, and `release.yml`. `docs/TESTING.md` owns the layout |
 | `docs/` | README figures, `VERIFIER.md`, `REPRODUCE.md`, `MODEL_CARD.md`, `INSPIRATIONS.md`, `evals/` |
-| `scripts/` | `verify.py` for local checks, `projects.py` for project discovery, `dev_rack.py` for a sealed rack and `release.py` for releases. See [Testing](docs/TESTING.md) for the full map. |
+| `scripts/` | `verify.py` for local checks, `projects.py` for project discovery, `dev_rack.py` for a sealed rack and `release.py` for releases. See [Testing](docs/TESTING.md). |
 | `tests/` | The root's tests: `test_purity.py`, `test_vocabulary.py`, `test_workflows.py` (the CI layout), `test_affected_tests.py`, and the scripts' tests, `test_<script>.py` (`test_release.py` holds `pack.py` and `check_archive.py`); the baselines a ratchet holds, `*-baseline.json` |
 
 ## House rules

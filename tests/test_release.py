@@ -465,7 +465,7 @@ def test_a_final_tag_runs_the_release_jobs_gate_and_a_candidate_does_not(scratch
 
     assert release.main(["tag", "0.1.0", "--dry-run"]) == 0
     assert ("cited commits gate",) in calls
-    assert "✓ every bench results file cites a commit in `main`'s history" in capsys.readouterr().out
+    assert "✓ every bench results and study file cites a commit in `main`'s history" in capsys.readouterr().out
 
 
 def test_a_bench_result_that_cites_a_commit_outside_main_refuses_before_the_tag(scratch, capsys, monkeypatch):
@@ -482,7 +482,7 @@ def test_a_bench_result_that_cites_a_commit_outside_main_refuses_before_the_tag(
     assert release.main(["tag", "0.1.0", "--dry-run"]) == 1
 
     printed = capsys.readouterr().out
-    assert "✗ bench/results/ cites a commit outside `main`'s history (2026-01-02.json)" in printed
+    assert "✗ bench/ cites a commit outside `main`'s history (2026-01-02.json)" in printed
     assert "1 check would refuse this tag" in printed
     assert snapshot(work, origin) == before
 
