@@ -102,6 +102,9 @@ test('a branch is picked when the panel opens, with what is sent and left out of
     await start.trigger('click');
     const sent = (target: object) => [{ do: 'send', action: { action: 'start', target, model: 'opus' } }];
     expect(view.emitted('act')).toEqual([sent(branch.target), sent(offer.target)]);
+    await view.findAll('input[name=review-over]')[0]!.setValue();
+    expect(view.get('.reviews__scope').text()).toContain('The whole branch');
+    await view.findAll('input[name=review-over]')[1]!.setValue();
     await view.setProps({ reviews: opened(asking(offer, { asked: 2 })) });
     expect(picks()).toEqual([true, false]);
     await view.setProps({ reviews: opened(asking({ ...offer, branch: { ...branch, commits: 0, files: 1, leaves_out: [] } }, { asked: 2 })) });

@@ -179,7 +179,7 @@ CONVERSATION_RUNS_MAX = 12
 MESSAGES_MAX_BYTES = 96 * 1024
 #: Files that keep secrets whose lines are looked for in what a branch would show.
 SECRET_FILES_MAX = 128
-IGNORED_LOOK_MAX = 5000
+IGNORED_LOOK_MAX = 20_000
 CONTEXT_LINES = 3
 CUT_MARK = "\n[… cut here …]\n"
 
@@ -1885,6 +1885,24 @@ def _is_value(line: str) -> bool:
     return len(value) >= 12 or (len(value) >= 6 and re.search(r"\d", value) is not None) or (not found and len(line) >= 24)
 
 
+#: What a line that holds a value looks like when there is no secret file to compare it with: in a program a setting in
+#: capitals or a quoted word, elsewhere also any key with one word after it, and one long word alone. Prose is neither.
+_PROGRAM_VALUE = r"(?:export\s+|set\s+)?[A-Z][A-Z0-9_]*\s*=\s*\S.{4,}|.*[:=(]\s*[\"'`][^\s\"'`]{12,}[\"'`].*"
+_PROGRAM_VALUE_RE = re.compile(_PROGRAM_VALUE)
+_ANY_VALUE_RE = re.compile(_PROGRAM_VALUE + r"|[\"']?[\w.-]+[\"']?\s*[:=]\s*[\"']?[^\s\"']{6,}[\"',;]*|\S{24,}")
+#: Folders of other people's packages and of caches, which git ignores: no file in them is one the operator keeps secrets in.
+_PACKAGE_FOLDERS = frozenset(
+    {"node_modules", "site-packages", ".venv", "venv", "__pycache__", ".git", ".tox", ".nox", ".mypy_cache", ".ruff_cache"}
+    | {".pytest_cache", ".gradle", ".next", ".nuxt", ".vite", ".turbo", ".cache", "vendor", "Pods", "DerivedData"}
+)
+
+
+def _words_of(data: bytes) -> str:
+    """The text of a file that is only compared, whatever its encoding: half a text still finds its copy."""
+    wide = data[:2] in (b"\xff\xfe", b"\xfe\xff")
+    return data.decode("utf-16" if wide else "utf-8", "replace").replace("\r\n", "\n")
+
+
 class _BranchWork(_Checkout):
     """Everything between where the branch left its base and the files as they are now, one difference per file."""
 
@@ -1926,7 +1944,7 @@ class _BranchWork(_Checkout):
         """The lines of every file that keeps secrets and that this checkout, git or this conversation knows, to find them under
         another name: a rename or a copy is a file like any other. For each: all its lines, and those that hold a value. They are
         read to be compared, in here, and none is ever shown. One that cannot be read, or is past the bound, sets `unread`."""
-        texts: list[tuple[str, str | None]] = []
+        texts: list[tuple[str, str]] = []
         for edit in self.turn.conversation_edits:
             if keeps_secrets(edit.path):
                 texts.append((edit.path, "\n".join(line[1:] for hunk in edit.hunks or () for line in hunk.lines)))
@@ -1935,42 +1953,46 @@ class _BranchWork(_Checkout):
         here = [path for path in dict.fromkeys((*sorted(self.dirty or ()), *named)) if keeps_secrets(path)]
         blobs = self._secret_blobs()
         room = SECRET_FILES_MAX - len(here) - len(blobs)
-        self.unread |= room < 0
+        self.unread |= len(within) > room
         for path in (*here, *within[: max(room, 0)])[:SECRET_FILES_MAX]:
             texts.append((path, self._kept_here(path)))
         for blob, path in list(blobs.items())[: max(SECRET_FILES_MAX - len(here), 0)]:
             data = self._git(self.root, "cat-file", "blob", blob)
             self.unread |= data is None
-            texts.append((path, _text_of(data)))
+            texts.append((path, _words_of(data or b"")))
         found = []
         for path, text in dict.fromkeys(texts):
-            lines = frozenset(line.strip() for line in (text or "").split("\n") if len(line.strip()) >= 4)
+            lines = frozenset(line.strip() for line in text.split("\n") if len(line.strip()) >= 4)
             values = frozenset() if _PROGRAM_RE.search(path) else frozenset(line for line in lines if _is_value(line))
             if lines:
                 found.append((lines, values))
         return found
 
-    def _kept_here(self, path: str) -> str | None:
+    def _kept_here(self, path: str) -> str:
         """The text of a file that keeps secrets, as it stands. A link is followed, as nothing read here is shown: a worktree's
         `.env` is often one."""
-        place = os.path.join(self.root, path)
-        if not os.path.isfile(place):
-            return None  # deleted, or a folder of that name
         try:
-            with open(place, "rb") as handle:
+            handle = os.fdopen(os.open(os.path.join(self.root, path), os.O_RDONLY | os.O_NONBLOCK), "rb")
+            with handle:
+                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                    return ""  # nothing a file could be a copy of
                 data = handle.read(FILE_MAX_BYTES + 1)
+        except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+            return ""  # deleted, or a folder of that name
         except OSError:
-            data = None
-        self.unread |= data is None or len(data) > FILE_MAX_BYTES
-        return _text_of(data)
+            self.unread = True
+            return ""
+        self.unread |= len(data) > FILE_MAX_BYTES
+        return _words_of(data)
 
     def _ignored(self) -> tuple[list[str], list[str]]:
-        """What git ignores here: the files it names, and those that keep secrets in the folders it names, nearest first. An
-        ignored folder can hold a whole package tree, so only its first `IGNORED_LOOK_MAX` names are looked at."""
+        """What git ignores here: the files it names, and those that keep secrets in the folders it names, nearest first.
+        Packages and caches are passed by. Past `IGNORED_LOOK_MAX` names the rest is unread."""
         out = self._git(self.root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
         self.unread |= out is None
         names = [os.fsdecode(name) for name in (out or b"").split(b"\0") if name]
         found, looked, folders = [], 0, deque(name.rstrip("/") for name in names if name.endswith("/"))
+        folders = deque(folder for folder in folders if _PACKAGE_FOLDERS.isdisjoint(folder.split("/")))
         while folders and looked < IGNORED_LOOK_MAX:
             folder = folders.popleft()
             try:
@@ -1979,11 +2001,14 @@ class _BranchWork(_Checkout):
                         looked += 1
                         path = f"{folder}/{entry.name}"
                         if entry.is_dir(follow_symlinks=False):
-                            folders.append(path)
+                            folders.extend([path] if entry.name not in _PACKAGE_FOLDERS else [])
                         elif keeps_secrets(path):
                             found.append(path)
+            except FileNotFoundError:
+                continue  # gone since git named it
             except OSError:
-                continue
+                self.unread = True
+        self.unread |= bool(folders) or looked >= IGNORED_LOOK_MAX
         return [name for name in names if not name.endswith("/")], found
 
     def _secret_blobs(self) -> dict[str, str]:
@@ -2012,7 +2037,8 @@ class _BranchWork(_Checkout):
 
     def _keeps_a_secret(self, path: str, hunks: Sequence[str]) -> bool:
         shown = {line[1:].strip() for hunk in hunks for line in hunk.split("\n") if not line.startswith("@@")}
-        if self.unread and not _PROGRAM_RE.search(path) and any(_is_value(line) for line in shown):
+        value = _PROGRAM_VALUE_RE if _PROGRAM_RE.search(path) else _ANY_VALUE_RE
+        if self.unread and any(value.fullmatch(line) for line in shown):
             return True  # it may be a copy of the one that could not be read
         return any(shown & values or 2 * len(shown & lines) >= len(lines) for lines, values in self.secrets)
 

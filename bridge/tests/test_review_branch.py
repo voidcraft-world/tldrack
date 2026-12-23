@@ -539,7 +539,7 @@ def test_a_file_that_keeps_secrets_never_goes_in(rack: Rack, route: str, committ
     assert (where, "secret") in omitted(found)
 
 
-@pytest.mark.parametrize("where", [".env", "private/deep/.env", "a link", "not ignored"])
+@pytest.mark.parametrize("where", [".env", "private/deep/.env", "a link", "not ignored", "half a text", "utf-16"])
 def test_a_copy_of_a_secret_file_that_git_does_not_have_never_goes_in(rack: Rack, tmp_path, where: str) -> None:
     kept = f"WORD={SECRET}\nPLACE=a-long-invented-place\nPORT=1\n"
     a = on_branch(rack)
@@ -551,7 +551,7 @@ def test_a_copy_of_a_secret_file_that_git_does_not_have_never_goes_in(rack: Rack
         (tmp_path / "kept-elsewhere").write_text(kept, encoding="utf-8")
         place.symlink_to(tmp_path / "kept-elsewhere")
     else:
-        place.write_text(kept, encoding="utf-8")
+        place.write_bytes({"half a text": b"\xff\n" + kept.encode(), "utf-16": kept.encode("utf-16")}.get(where, kept.encode()))
     a.ask("Tidy it", at=ago(20))
     a.edit("src/rename.ts", "line 20\n", "line twenty\n")
     a.write("settings.txt", f"# Settings\nWORD={SECRET}\n")
@@ -576,8 +576,12 @@ def test_a_secret_that_came_and_went_on_the_branch_is_still_known(rack: Rack) ->
     assert SECRET not in json.dumps(found.packet) and ("settings.txt", "secret") in omitted(found)
 
 
-@pytest.mark.parametrize("why", ["too many", "git does not answer", "not readable"])
-def test_what_may_be_a_copy_is_held_back_when_a_secret_file_cannot_be_compared(rack: Rack, monkeypatch, why: str) -> None:
+@pytest.mark.parametrize(
+    "why", ["too many", "git does not answer", "not readable", "a folder too large", "a folder not readable"]
+)
+def test_what_may_be_a_copy_is_held_back_when_a_secret_file_cannot_be_compared(
+    rack: Rack, monkeypatch, request, why: str
+) -> None:
     (rack.repo / ".env").write_text(f"WORD={SECRET}\n", encoding="utf-8")
     git(rack.repo, "add", "-A")
     git(rack.repo, "commit", "-q", "-m", "Keeps", at=ago(50))
@@ -585,10 +589,22 @@ def test_what_may_be_a_copy_is_held_back_when_a_secret_file_cannot_be_compared(r
     a.ask("Tidy it", at=ago(20))
     a.edit("src/rename.ts", "line 20\n", "line twenty\n")
     a.write("settings.txt", f"# Settings\nWORD={SECRET}\n")
+    a.write("src/settings.ts", f"export const word = '{SECRET}';\n")
+    a.write("notes.md", "Renaming a session: it keeps the label it had before.\n")
     commit_all(a, at=ago(10))
     a.say("Tidied.")
     if why == "too many":
         monkeypatch.setattr(evidence, "SECRET_FILES_MAX", 0)
+    elif why.startswith("a folder"):
+        (rack.repo / ".git/info/exclude").write_text("private/\n", encoding="utf-8")
+        (rack.repo / "private/deep").mkdir(parents=True)
+        (rack.repo / "private/deep/.env").write_text("x" * 40, encoding="utf-8")
+        monkeypatch.setattr(evidence._BranchWork, "_secret_blobs", lambda work: {})
+        if why == "a folder too large":
+            monkeypatch.setattr(evidence, "IGNORED_LOOK_MAX", 1)
+        else:
+            (rack.repo / "private/deep").chmod(0)
+            request.addfinalizer(lambda: (rack.repo / "private/deep").chmod(0o700))
     elif why == "not readable":
         (rack.repo / ".git/info/exclude").write_text("*.key\n", encoding="utf-8")
         (rack.repo / "a.key").write_text("x" * 40, encoding="utf-8")
@@ -599,8 +615,24 @@ def test_what_may_be_a_copy_is_held_back_when_a_secret_file_cannot_be_compared(r
         silent = lambda root, *args: None if args[:2] == ("cat-file", "blob") and ":" not in args[2] else real(root, *args)  # noqa: E731
         rack.sources = replace(rack.sources, git=silent)
     found = pinned(rack)
-    assert SECRET not in json.dumps(found.packet) and "src/rename.ts" in texts(found, "change")
-    assert ("settings.txt", "secret") in omitted(found)
+    assert SECRET not in json.dumps(found.packet)
+    assert {"src/rename.ts", "notes.md"} <= set(texts(found, "change") | texts(found, "artifact")), "prose and code are no values"
+    assert {("settings.txt", "secret"), ("src/settings.ts", "secret")} <= set(omitted(found))
+
+
+def test_a_package_tree_git_ignores_holds_nothing_back(rack: Rack, monkeypatch) -> None:
+    (rack.repo / ".git/info/exclude").write_text("node_modules/\n", encoding="utf-8")
+    (rack.repo / "node_modules/kit").mkdir(parents=True)
+    for name in ("a.pem", "b.pem", "c.js"):
+        (rack.repo / "node_modules/kit" / name).write_text("x" * 40, encoding="utf-8")
+    monkeypatch.setattr(evidence, "IGNORED_LOOK_MAX", 2)
+    a = on_branch(rack)
+    a.ask("Add a setting", at=ago(20))
+    a.write("settings.txt", "place = somewhere-invented\n")
+    commit_all(a, at=ago(10))
+    a.say("Added.")
+    found = pinned(rack)
+    assert "somewhere-invented" in json.dumps(found.packet) and "secret" not in {reason for _, reason in omitted(found)}
 
 
 @pytest.mark.parametrize("silent", ["log", "diff-tree"])
