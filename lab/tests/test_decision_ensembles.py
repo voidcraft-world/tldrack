@@ -311,6 +311,8 @@ def test_every_system_is_ranked_beside_served_laya_and_its_own_best_member(panel
     best = min(("small:q", "large:q"), key=places.index)
     for name in ("small+large/mean", "small+large/cascade"):
         assert found[name]["vs_best"]["member"] == best and set(found[name]["vs_served"]) == {"misses", "checked"}
+        assert found[name]["vs_best"]["checked"]["p_holm"] is found[name]["vs_served"]["misses"]["p_holm"] is None
+        assert found[name]["vs_served"]["checked"]["p_holm"] >= found[name]["vs_served"]["checked"]["p"]
         assert found[name]["vs_served"]["checked"]["holm"] in (T, F) and found[name]["compared"]["rows"] == TURNS
     assert "vs_best" not in found["large:q"] and found["large:q"]["vs_served"]["checked"]["delta"] > 0
     # Not held to NEEDS YOU: still compared with served Laya, with only the first half of the limit read.
@@ -377,13 +379,13 @@ def test_the_report_ranks_every_system_on_the_same_rows(one_deal):
     assert "laya-served+kev-4b/cascade-2q" in systems and not any("old" in name for name in systems)
     # `read` points at done: turned round, it is the served question again.
     assert systems["kev-4b:read"]["misses"] == systems["kev-4b:q"]["misses"]
-    assert board["winner"] == next(iter(systems))
+    assert board["winner"] == board["first"] == next(iter(systems)) and board["ungraded"] == 0
     text = report.ranking_lines(board)
     lines = {line.split()[1]: line for line in text if line[2:7].strip().isdigit()}
     assert [line.split()[0] for line in lines.values()] == [str(place + 1) for place in range(len(systems))]
     assert "117 turns, 39 open" in text[1] and any("3 rows left out" in line for line in text)
     assert "best member" in lines["laya-served+kev-4b/mean"] and " 100% " in lines["laya-served+kev-4b/mean"]
-    assert "kept laya-served " in lines["laya-served+kev-4b/drop-model"] and " 200 " in lines["laya-served+kev-4b/mean"]
+    assert "kept laya-served " in lines["laya-served+kev-4b/drop-model"] and " 200      200 " in lines["laya-served+kev-4b/mean"]
     assert any("not ranked, new: training record missing" in line for line in text)
     assert any(f"first by the win rule: {board['winner']}" in line for line in text)
 
@@ -426,6 +428,7 @@ def test_the_ranking_says_what_its_verdicts_rest_on(one_deal):
     text = report.ranking_lines(report.ranking(partly, votes, [], {"laya-served": swept}))
     live = next(line for line in text if "(live)" in line)
     assert "inside so far at its live cut, 1 miss ungraded" in live and "proven" not in live
+    assert "Only the p of the checked turns against served Laya is adjusted" in report.RANKING_HEAD
     assert any("live cut was chosen on these rows" in line for line in text)
     assert report.change_text({"delta": None, "lo": None, "hi": None}) == "-"
 
@@ -435,3 +438,66 @@ def test_a_voter_never_asked_the_served_question_joins_no_group():
     assert [system.name for system in systems] == ["a:q", "b:read"]
     with pytest.raises(ValueError, match="open turn"):
         de.fit_agreement([[0.1, 0.2]], [F, F])
+
+
+def test_no_winner_while_a_miss_of_it_is_ungraded(one_deal):
+    # One open turn in four is split, so half of the limit is measured, and the leader hides turns nobody split.
+    rows = private(240, needs=("you", None, None, None))
+    votes = study_votes(rows, "laya-served", "kev-4b")
+    for i in (3, 6, 15):
+        votes["kev-4b"]["q"][i] = 0.01
+        votes["kev-4b"]["read"][i] = 0.99
+        votes["laya-served"]["q"][i] = 0.01
+        votes["laya-served"]["read"][i] = 0.99
+    board = report.ranking(rows, votes, [("laya-served", "kev-4b")])
+    first = board["first"]
+    assert first == next(iter(board["systems"])) and board["winner"] is None
+    assert board["ungraded"] == board["systems"][first]["ungraded"] > 0 and not board["systems"][first]["proven"]
+    text = "\n".join(report.ranking_lines(board))
+    assert f"first so far, {board['ungraded']} misses ungraded: {first}." in text and "first by the win rule" not in text
+
+
+def test_an_ungraded_miss_in_any_deal_counts():
+    expected, needs = [T] * 30 + [F] * 10, [T, None] + [F] * 28 + [F] * 10
+    served = ds.Rows([0.9] * 30 + [0.1] * 10, expected, needs, range(40), [0.5] * 40)
+    miss = replace(served, probabilities=[0.9, 0.1] + [0.9] * 28 + [0.1] * 10)
+    found = de.figures_of([ds.Repeat(rows, [], []) for rows in (served, served, served, miss)], served)
+    assert found["ungraded"] == 1 and found["misses"]["median"] == 0 and not found["proven"]
+
+
+def test_the_ranking_counts_rows_near_training_and_can_go_without_them(one_deal):
+    rows = private(240)
+    votes = study_votes(rows, "laya-served", "kev-4b")
+    seen = {
+        "laya-served": report.Seen(calibrated=None),
+        "kev-4b": report.Seen(frozenset([0]), frozenset(range(100, 140)), frozenset(range(1, 90))),
+    }
+    groups = [("laya-served", "kev-4b")]
+    board = report.ranking(rows, votes, groups, None, seen)
+    assert board["voters"]["kev-4b"] == {"left_out": 1, "calibrated_on": 40, "near_training": 89}
+    assert board["voters"]["laya-served"] == {"left_out": 0, "calibrated_on": None, "near_training": 0}
+    text = "\n".join(report.ranking_lines(board))
+    line = next(line for line in text.splitlines() if line.startswith("  kev-4b ·"))
+    assert "40 rows used to calibrate" in line and "at least 89 rows share a conversation" in line
+    assert "1 row left out" in line and "  laya-served · rows used to calibrate: unknown" in text
+    apart = report.ranking(rows, votes, groups, None, seen, without_near=True)
+    assert apart["n"] == 150 and apart["left_out"] == 90 and apart["voters"]["kev-4b"]["near_training"] == 0
+    assert "of a conversation trained on" in "\n".join(report.ranking_lines(apart))
+    more = {**seen, "kev-4b": report.Seen(frozenset([0]), frozenset(), frozenset(range(1, 130)))}
+    off = report.ranking(rows, votes, groups, None, more, without_near=True)["off"]
+    assert off == {"kev-4b": "it trained on, or shares a conversation with its training on, 130 of 240 rows"}
+
+
+def test_voters_that_empty_the_set_together_are_named(one_deal):
+    rows = private(240)
+    votes = study_votes(rows, "laya-served", "a", "b", "c")
+    trained = {"laya-served": range(100), "a": range(60, 130), "b": range(130, 210), "c": range(200, 215)}
+    seen = {voter: report.Seen(frozenset(index)) for voter, index in trained.items()}
+    board = report.ranking(rows, votes, [("laya-served", "c")], None, seen)
+    # Each leaves more than half alone; all of them leave 25. `b` frees the most, then `a`; served Laya is kept.
+    assert list(board["voters"]) == ["laya-served", "c"] and board["n"] == 125
+    assert board["off"] == {
+        "b": "together the voters left 25 of 240 rows; it trained on 80, and without it 95 are left",
+        "a": "together the voters left 95 of 240 rows; it trained on 70, and without it 125 are left",
+    }
+    assert "not ranked, b: together the voters left 25 of 240 rows" in "\n".join(report.ranking_lines(board))

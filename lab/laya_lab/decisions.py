@@ -609,7 +609,13 @@ def command(args: argparse.Namespace) -> int:
             print("\n".join(status_lines(folder, config)))
         else:
             decision_report.study_report(
-                folder, config, private=args.private, cut=args.cut, as_json=args.json, ranked=not args.no_ranking
+                folder,
+                config,
+                private=args.private,
+                cut=args.cut,
+                as_json=args.json,
+                ranked=not args.no_ranking,
+                near=not args.without_near,
             )
     except (kev_server.KevError, ValueError, OSError, files.SourceError) as error:
         why = infer.why_line(error)

@@ -34,8 +34,14 @@ THE RANKING (`ranking`) is where systems are compared: every one of `decision_en
 win rule, each with what a turn costs and beside served Laya and its own best member. It differs from the table above it
 in two ways. Every system in it answers the SAME rows, the ones no voter in it trained on, and every one has a ✅ cut
 picked on other conversations; only served Laya is there at its live cut. A voter that trained on more than half of the
-set, or has no training record, is left out of it, or the rest would be compared on what little it leaves. Where NEEDS YOU
-was not measured the order rests on misses alone, and nobody wins.
+set, or has no training record, is left out of it, or the rest would be compared on what little it leaves. The same is
+asked of the voters together: while they leave less than half of the set, the one that frees the most rows goes too,
+served Laya last. Each one gone is named, with its rows. The ranking also says, per voter, how many of its rows shaped it
+in another way (WHAT ELSE SHAPED A VOTER), and `without_near` ranks without every row that shares a conversation with a
+training row of a voter in it.
+
+Where NEEDS YOU was not measured the order rests on misses alone, and nobody wins. Nor does a system with a miss that
+nobody told RUNNING from NEEDS YOU, in any deal: it is `first` so far, with how many are `ungraded`.
 """
 
 from __future__ import annotations
@@ -192,15 +198,28 @@ class Part(NamedTuple):
 Known = Mapping[str, "Seen | None"]
 
 
-def clean_part(rows: Sequence[bench.Row], known: Known, members: Iterable[str]) -> Part | str:
-    """The rows clean for every member, or why there is no figure. `known` holds the rows that shaped each voter."""
+def clean_part(rows: Sequence[bench.Row], known: Known, members: Iterable[str], without_near: bool = False) -> Part | str:
+    """The rows clean for every member, or why there is no figure. `known` holds the rows that shaped each voter.
+    `without_near` also leaves out the ones that share a conversation with a training row."""
     gone: set[int] = set()
     for member in members:
         if (shaped := known.get(member, Seen())) is None:
             return "training record missing"
-        gone |= shaped.trained
+        gone |= shaped.trained | (shaped.near if without_near else frozenset())
     index = [i for i in range(len(rows)) if i not in gone]
     return Part(index, decisions.rows_at(rows, index)) if index else "it trained on every row"
+
+
+def marks_on(part: Part, known: Known, members: Iterable[str]) -> dict[str, int | None]:
+    """What else shaped the members, on the rows that score them (WHAT ELSE SHAPED A VOTER of the module note).
+    `calibrated_on` is None when a record does not say."""
+    shaped = [found for member in members if (found := known.get(member))]
+    fitted = [found.calibrated for found in shaped if found.calibrated is not None]
+    kept, near = frozenset(part.kept), frozenset[int]().union(*(found.near for found in shaped))
+    return {
+        "calibrated_on": len(kept & frozenset[int]().union(*fitted)) if len(fitted) == len(shaped) else None,
+        "near_training": len(kept & near),
+    }
 
 
 def served_rows(part: Part, answers: Sequence[float], live: float, known: Known) -> decision_stats.Rows | None:
@@ -285,19 +304,6 @@ def evaluate(
             return verdict | {"inside_limit": None, "proven": None}
         return verdict
 
-    def marks(members: Iterable[str], part: Part) -> dict[str, int | None]:
-        """What else shaped the members, on the rows that score them (WHAT ELSE SHAPED A VOTER of the module note)."""
-        shaped = [found for member in members if (found := known.get(member))]
-        fitted = [found.calibrated for found in shaped if found.calibrated is not None]
-        near = frozenset().union(*(found.near for found in shaped))
-        return {
-            "left_out": len(rows) - len(part.kept),
-            "calibrated_on": len(frozenset(part.kept).intersection(frozenset().union(*fitted)))
-            if len(fitted) == len(shaped)
-            else None,
-            "near_training": len(near.intersection(part.kept)),
-        }
-
     def score(label: str, members: Sequence[str], part: Part, ps: Sequence[float], reference: Columns | None = None) -> None:
         """`ps` and the columns of `reference` have one entry per row of `part`."""
         expected = [y for _, _, y in part.rows]
@@ -311,7 +317,8 @@ def evaluate(
             "fn": at["missed_open"],
             "accuracy": at["accuracy"],
             "cost": metrics.pick_cut([at], suite.false_warning_cost)["cost"],
-            **marks(members, part),
+            "left_out": len(rows) - len(part.kept),
+            **marks_on(part, known, members),
         }
         if reference:
             results[label]["paired"] = stack.verdict(ps, reference, expected)
@@ -403,6 +410,48 @@ def open_columns(votes: Mapping[str, Columns]) -> Columns:
     }
 
 
+#: Said in the text and in the JSON (`decision_ensembles`, HOW TWO SYSTEMS ARE COMPARED).
+ADJUSTED = (
+    "Only the p of the checked turns against served Laya is adjusted, by Holm over every system: vs_served.checked.p_holm. "
+    "Every other p and every interval is unadjusted."
+)
+
+
+def gone_for(known: Known, voter: str, without_near: bool) -> frozenset[int]:
+    """The rows this voter keeps out of a ranking."""
+    shaped = known.get(voter) or Seen()
+    return shaped.trained | shaped.near if without_near else shaped.trained
+
+
+def ranked_voters(
+    rows: Sequence[bench.Row], voters: Sequence[str], known: Known, without_near: bool = False
+) -> tuple[list[str], dict[str, str]]:
+    """The voters that leave at least half of the set, each alone and all together, and why each other one is not there."""
+    met = "trained on, or shares a conversation with its training on," if without_near else "trained on"
+    there, off = [], {}
+    for voter in voters:
+        gone = gone_for(known, voter, without_near)
+        if voter in known and known[voter] is None:
+            off[voter] = "training record missing"
+        elif 2 * len(gone) > len(rows):
+            off[voter] = f"it {met} {len(gone)} of {len(rows)} rows"
+        else:
+            there.append(voter)
+
+    def left_by(members: Iterable[str]) -> int:
+        return len(rows) - len(frozenset[int]().union(*(gone_for(known, voter, without_near) for voter in members)))
+
+    while 2 * (left := left_by(there)) < len(rows):
+        without = {voter: left_by(other for other in there if other != voter) for voter in there}
+        worst = max(there, key=lambda voter: (voter != SERVED, without[voter]))
+        there.remove(worst)
+        off[worst] = (
+            f"together the voters left {left} of {len(rows)} rows; it {met} {len(gone_for(known, worst, without_near))}, "
+            f"and without it {without[worst]} are left"
+        )
+    return there, off
+
+
 def ranking(
     rows: Sequence[bench.Row],
     votes: Mapping[str, Columns],
@@ -410,19 +459,14 @@ def ranking(
     check_cuts: Mapping[str, Cut] | None = None,
     seen: Known | None = None,
     ms: Mapping[str, Sequence[float]] | None = None,
+    without_near: bool = False,
 ) -> dict[str, Any]:
-    """THE RANKING of the module note: `{n, positive, left_out, off, needs_graded, live_cut_chosen_here, winner,
-    systems}`, or `{skipped}` with the reason. `off` holds the voters left out of it, each with why."""
-    known, off, there = seen or {}, {}, []
-    for voter in votes:
-        alone = clean_part(rows, known, [voter])
-        if isinstance(alone, str):
-            off[voter] = alone
-        elif 2 * len(alone.kept) < len(rows):
-            off[voter] = f"it trained on {len(rows) - len(alone.kept)} of {len(rows)} rows"
-        else:
-            there.append(voter)
-    part = clean_part(rows, known, there)
+    """THE RANKING of the module note: `{n, positive, left_out, without_near, off, voters, needs_graded,
+    live_cut_chosen_here, first, ungraded, winner, adjusted, systems}`, or `{skipped}` with the reason. `off` holds the
+    voters left out of it, each with why; `voters` what shaped each of the others."""
+    known = seen or {}
+    there, off = ranked_voters(rows, list(votes), known, without_near)
+    part = clean_part(rows, known, there, without_near)
     if not there or isinstance(part, str):
         return {"skipped": "no voter that may be scored here" if not there else part, "off": off}
     columns = {name: part.take(ps) for name, ps in open_columns({voter: votes[voter] for voter in there}).items()}
@@ -443,16 +487,25 @@ def ranking(
         )
     except ValueError as error:  # too few conversations, or a fold with one class
         return {"skipped": str(error), "off": off}
-    first = next(iter(ranked))
-    measured = graded and live and ranked[first]["compared"]["needs"]
+    top = next(iter(ranked))
+    measured = graded and live and ranked[top]["compared"]["needs"]
+    first = top if measured and decision_ensembles.is_inside(ranked[top]) else None
+    ungraded = ranked[first]["ungraded"] if first else None
     return {
         "n": len(part.kept),
         "positive": sum(y for _, _, y in part.rows),
         "left_out": len(rows) - len(part.kept),
+        "without_near": without_near,
         "off": off,
+        "voters": {
+            voter: {"left_out": len(gone_for(known, voter, without_near)), **marks_on(part, known, [voter])} for voter in there
+        },
         "needs_graded": graded,
         "live_cut_chosen_here": live is not None and chosen_here(cut, part.rows),
-        "winner": first if measured and decision_ensembles.is_inside(ranked[first]) else None,
+        "first": first,
+        "ungraded": ungraded,
+        "winner": None if ungraded else first,
+        "adjusted": ADJUSTED,
         "systems": ranked,
     }
 
@@ -464,7 +517,12 @@ def graded_in(part: Part) -> int:
 
 
 def scored(
-    folder: Path, config: Mapping[str, Any], sets: decisions.Sets, cut: float | None = None, ranked: bool = True
+    folder: Path,
+    config: Mapping[str, Any],
+    sets: decisions.Sets,
+    cut: float | None = None,
+    ranked: bool = True,
+    near: bool = True,
 ) -> dict[str, Any]:
     """`{set: its scores}` over every voter that answered it whole; the others are in its `unfinished`. A study with several
     question sets has one entry for each, as `<set>/<question set>`; a voter that answers one question is in all of them.
@@ -517,7 +575,7 @@ def scored(
             }
             if ranked and name != "intent" and votes:
                 print(f"[laya-lab] ranking every system on {key} …", file=sys.stderr, flush=True)
-                output[key]["ranking"] = ranking(rows, votes, config.get("groups", decisions.GROUPS), cuts, seen, ms)
+                output[key]["ranking"] = ranking(rows, votes, config.get("groups", decisions.GROUPS), cuts, seen, ms, not near)
             if name in decisions.PRIVATE_SETS:
                 output[key]["positions"] = {voter: positions(shaped) for voter, shaped in seen.items()}
             if shifts:
@@ -525,8 +583,15 @@ def scored(
     return output
 
 
-def report(folder: Path, config: Mapping[str, Any], sets: decisions.Sets, cut: float | None = None, ranked: bool = True) -> None:
-    print(json.dumps(scored(folder, config, sets, cut, ranked), indent=2, allow_nan=False))
+def report(
+    folder: Path,
+    config: Mapping[str, Any],
+    sets: decisions.Sets,
+    cut: float | None = None,
+    ranked: bool = True,
+    near: bool = True,
+) -> None:
+    print(json.dumps(scored(folder, config, sets, cut, ranked, near), indent=2, allow_nan=False))
 
 
 def share_text(found: Mapping[str, Any]) -> str:
@@ -610,6 +675,10 @@ def change_text(found: Mapping[str, Any]) -> str:
     return "{:+.1f} ({:+.1f} to {:+.1f})".format(*(100 * found[key] + 0.0 for key in ("delta", "lo", "hi")))
 
 
+def ungraded_text(misses: int) -> str:
+    return f"{misses} {'miss' if misses == 1 else 'misses'} ungraded"
+
+
 def ranked_standing(system: Mapping[str, Any], board: Mapping[str, Any]) -> str:
     deals = f"in {system['inside_limit']} of {system['repeats']} deals" if system["repeats"] > 1 else "at its live cut"
     if not decision_ensembles.is_inside(system):
@@ -620,8 +689,8 @@ def ranked_standing(system: Mapping[str, Any], board: Mapping[str, Any]) -> str:
         return f"inside on misses {deals}; served Laya is not here to compare"
     if not on["needs"]:
         return UNCOMPARED
-    if unsplit := system["unsplit_misses"]:
-        return f"inside so far {deals}, {unsplit:g} {'miss' if unsplit == 1 else 'misses'} ungraded"
+    if system["ungraded"]:
+        return f"inside so far {deals}, {ungraded_text(system['ungraded'])}"
     return f"inside {deals}, {'proven' if system['proven'] else 'not proven'}"
 
 
@@ -636,13 +705,24 @@ def ranking_lines(board: Mapping[str, Any]) -> list[str]:
         f"  every system by the win rule · {board['n']} turns, {board['positive']} open · {len(systems)} systems compared",
     ]
     if board["left_out"]:
-        lines.append(f"  {counted(board['left_out'], 'row')} left out, so that every system answers the same ones: trained on")
+        why = "trained on, or of a conversation trained on" if board["without_near"] else "trained on"
+        lines.append(f"  {counted(board['left_out'], 'row')} left out, so that every system answers the same ones: {why}")
+    lines += [f"  {voter}{said}" for voter, shaped in board["voters"].items() if (said := marks_text(shaped))]
     if not board["needs_graded"]:
         lines.append("  NEEDS YOU not measured: the order rests on misses alone, and there is no winner")
     if board["live_cut_chosen_here"]:
         lines.append("  served Laya's live cut was chosen on these rows, which flatters it")
-    names = ("misses", "NEEDS YOU misses", "skippable turns checked", "to large", "ms a turn", "vs served: misses", "checked")
-    widths = (28, 28, 30, 10, 11, 25, 27)
+    names = (
+        "misses",
+        "NEEDS YOU misses",
+        "skippable turns checked",
+        "to large",
+        "ms mean",
+        "ms p90",
+        "vs served: misses",
+        "checked, * Holm",
+    )
+    widths = (28, 28, 30, 10, 9, 9, 25, 27)
     lines.append(
         f"  {'':<5}{'system':<46}"
         + "".join(f"{text:<{width}}" for text, width in zip((*names, "vs best member: misses", "checked"), (*widths, 25, 25)))
@@ -652,7 +732,7 @@ def ranking_lines(board: Mapping[str, Any]) -> list[str]:
         served, best = found.get("vs_served"), found.get("vs_best")
         cells = [share_text(found[key]["share"]) for key in ("misses", "needs_misses", "checked")]
         cells += ["-" if found["to_large"] is None else f"{100 * found['to_large']:.0f}%"]
-        cells += [f"{found['ms']['p50']:.0f}" if found["ms"] else "-"]
+        cells += [f"{found['ms'][key]:.0f}" if found["ms"] else "-" for key in ("mean", "p90")]
         cells += [change_text(served[on]) if served else "-" for on in ("misses", "checked")]
         cells[-1] += " *" if served and served["checked"]["holm"] else ""
         cells += [change_text(best[on]) if best else "-" for on in ("misses", "checked")]
@@ -667,6 +747,8 @@ def ranking_lines(board: Mapping[str, Any]) -> list[str]:
         lines.append(f"  {place:<5}{name:<46}{drawn}{said}")
     if board["winner"]:
         lines.append(f"  first by the win rule: {board['winner']}. A shortlist, not a proof: it was chosen on these rows.")
+    elif board["first"]:
+        lines.append(f"  first so far, {ungraded_text(board['ungraded'])}: {board['first']}. No winner until they are graded.")
     return [*lines, *off]
 
 
@@ -704,9 +786,13 @@ def table_lines(name: str, found: Mapping[str, Any]) -> list[str]:
     return lines
 
 
-RANKING_HEAD = """The ranking under each table gives every system a ✅ cut picked on other conversations, over the same deals: the
-median count with its exact interval. `to large` is the share of turns that reached its largest voter, `ms a turn` the
-median of measured request times added up, and * a difference that holds after Holm over all of them."""
+RANKING_HEAD = (
+    """The ranking under each table gives every system a ✅ cut picked on other conversations, over the same deals: the
+median count with its exact interval. `to large` is the share of turns that reached its largest voter, and `ms` a turn's
+measured request times added up. Differences are per conversation. * marks one in checked turns against served Laya that
+holds after Holm over every system. """
+    + ADJUSTED
+)
 
 
 def study_report(
@@ -717,17 +803,19 @@ def study_report(
     cut: float | None = None,
     as_json: bool = False,
     ranked: bool = True,
+    near: bool = True,
 ) -> None:
+    """`near` False ranks without the rows near a voter's training (THE RANKING of the module note)."""
     sets = decisions.datasets(private, False, config["datasets"])
     if as_json:
-        report(folder, config, sets, cut, ranked)
+        report(folder, config, sets, cut, ranked, near)
         return
     print("Per 100 turns with exact 95% intervals. `false` and `missed` are ⚠️ at the ⚠️ cut.")
     print("A fitted stack's turns: the median, lowest and highest count over deals of whole conversations. Its AUC, PR AUC,")
     print("false and missed are from row folds, which can split a conversation.")
     if ranked:
         print(RANKING_HEAD)
-    for name, found in scored(folder, config, sets, cut, ranked).items():
+    for name, found in scored(folder, config, sets, cut, ranked, near).items():
         print("\n".join(table_lines(name, found)))
         if board := found.get("ranking"):
             print("\n".join(ranking_lines(board)))

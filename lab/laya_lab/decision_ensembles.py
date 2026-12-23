@@ -28,7 +28,13 @@ reads a later column of a turn it did not pass on, so the later voters need not 
 WHAT A TURN COSTS is added up from measured parts: each voter's own request time on that very turn, for the voters this
 system asked about it, one after the other as one GPU answers them. A request's time is the one collected, whatever part
 of its answer is used: a system that reads one question of seven is charged for the seven, so compare speeds inside one
-question set. The time to combine the answers is not in it.
+question set. The time to combine the answers is not in it. A cascade's turns come in two kinds, quick and slow, so its
+median says nothing of its cost: read the mean and the 90th percentile.
+
+HOW TWO SYSTEMS ARE COMPARED. The unit is the conversation, for the interval (`decision_stats.PairedRates`) and for the p
+(`decision_stats.sign_flip`) alike, on marks averaged over the deals. Over a whole ranking one family of tests is
+corrected for being many: the checked turns against served Laya, by Holm (`p_holm`, `holm`). Every other p and every
+interval stands as if it were the only one looked at (`p_holm` is None).
 """
 
 from __future__ import annotations
@@ -333,15 +339,17 @@ def marks_of(found: Sequence[Repeat]) -> list[float]:
 def figures_of(found: Sequence[Repeat], served: Rows | None) -> dict[str, Any]:
     """The win rule over the deals: for each count its median, range, and the exact interval of the median. A median
     between two counts is read against the system: up for a miss, down for a checked turn. `inside_limit` is how many deals
-    were, and `proven` asks it of every one."""
+    were. `ungraded` is the most misses any deal had that nobody told RUNNING from NEEDS YOU. `proven` asks every deal to be
+    proven on both halves of the limit, so an ungraded miss or no NEEDS YOU turn to compare on leaves it False."""
     summary = decision_stats.nested_summary(found, served=served)
     verdicts = [decision_stats.skip_verdict(repeat.rows, served=served) for repeat in found]
     out = {key: summary[key] for key in ("repeats", "inside_limit")}
     for name, against in (("misses", math.ceil), ("needs_misses", math.ceil), ("checked", math.floor)):
         out[name] = summary[name] | {"share": decision_stats.share(against(summary[name]["median"]), summary[name]["n"])}
+    ungraded = max(verdict["unsplit_misses"] for verdict in verdicts)
     return out | {
-        "unsplit_misses": statistics.median(verdict["unsplit_misses"] for verdict in verdicts),
-        "proven": all(verdict["proven"] for verdict in verdicts),
+        "ungraded": ungraded,
+        "proven": not ungraded and all(verdict["proven"] and verdict["needs_inside"] is True for verdict in verdicts),
         "compared": verdicts[0]["compared"] and {key: verdicts[0]["compared"][key] for key in ("rows", "needs")},
     }
 
@@ -413,10 +421,10 @@ def by_win_rule(name: str, figures: Mapping[str, Any]) -> tuple[Any, ...]:
 
 
 def compare(mine: Scored, other: Scored, rates: decision_stats.PairedRates) -> dict[str, Any]:
-    """`mine` against `other` on the same turns, misses then checked turns: the difference of the shares with its 95%
-    interval over redrawn sessions, and McNemar's p over the deals."""
-    found = rates(mine.marks, other.marks)
-    return {on: found[on] | {"p": decision_stats.mcnemar_deals(mine.found, other.found, on=on)} for on in found}
+    """`mine` against `other` on the same turns, misses then checked turns (HOW TWO SYSTEMS ARE COMPARED of the module
+    note). `p_holm` is None until somebody adjusts it."""
+    found = rates(mine.marks, other.marks, math.lcm(len(mine.found), len(other.found)))
+    return {on: figures | {"p_holm": None} for on, figures in found.items()}
 
 
 def rank(
@@ -431,7 +439,7 @@ def rank(
 ) -> dict[str, dict[str, Any]]:
     """Every system's figures, in the order of the win rule. `served` is served Laya's voter name and its answers at its
     live cut: it is ranked as `<name> (live)`, and every system carries `vs_served`, whose checked turns are Holm-adjusted
-    over all of them (`holm`: whether the difference holds). `hold` also holds each cut and verdict to its NEEDS YOU
+    over all of them (`p_holm`, and `holm`: whether the difference holds). `hold` also holds each cut and verdict to its NEEDS YOU
     misses; say False where nobody told NEEDS YOU from RUNNING. `vs_best` is the comparison with the system's own best
     member: the one of its columns that ranks first alone, chosen on these turns, so in that member's favour."""
     times = repeats or decision_stats.REPEATS
@@ -444,9 +452,9 @@ def rank(
         live = as_scored(served[1], served[0], limit_to, ms)
         for found in scored.values():
             found.figures["vs_served"] = compare(found, live, rates)
-        ps = [found.figures["vs_served"]["checked"]["p"] for found in scored.values()]
-        for found, (holds, _level) in zip(scored.values(), decision_stats.holm(ps, 1 - decision_stats.LEVEL)):
-            found.figures["vs_served"]["checked"]["holm"] = holds
+        against = [found.figures["vs_served"]["checked"] for found in scored.values()]
+        for checked, p in zip(against, decision_stats.holm_p([checked["p"] for checked in against])):
+            checked |= {"p_holm": p, "holm": p < 1 - decision_stats.LEVEL}
         scored[f"{served[0]} (live)"] = live
     order = sorted(scored, key=lambda name: by_win_rule(name, scored[name].figures))
     place = {name: at for at, name in enumerate(order)}

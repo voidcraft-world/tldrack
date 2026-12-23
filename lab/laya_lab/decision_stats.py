@@ -8,7 +8,8 @@ EXACT INTERVALS (`share`). Every count over a count is per 100 with its two-side
 limit is judged on a handful of misses, where an approximate interval can be too narrow, and this one never covers less
 than it says. `proven` reads the one-sided 95% upper bound (`upper_bound`), which zero misses reach at 59 open turns.
 Both treat turns as independent. Turns of one session are not quite, so a verdict carries its session count, and a
-comparison between systems comes from `paired_bootstrap`, which redraws whole sessions.
+comparison between systems comes from `paired_bootstrap`, which redraws whole sessions. A p that has to hold under Holm comes from `sign_flip`, whose unit is the session too: `mcnemar`
+counts turns, so it rejects far too often when the turns of a session agree.
 
 FLAGS READ THE UNROUNDED NUMBERS. A `share` rounds for print; `inside_limit` and `proven` never compare a rounded value.
 
@@ -415,10 +416,33 @@ def paired_bootstrap(
     return out
 
 
+def sign_flip(gaps: Sequence[int]) -> float:
+    """The exact two-sided p of a paired test whose unit is the conversation. `gaps` holds each one's difference between
+    two systems, in whole units. If neither system is better, a conversation's gap is as likely to point the other way,
+    whatever its turns share, so p is the chance that random signs give a total at least this far from zero. Every sign
+    pattern is counted, by adding one conversation at a time to the distribution of the total, so no p is too small to
+    resolve. A conversation without a gap says nothing. With k that differ, no p is under 2^(1 − k)."""
+    told = [abs(int(gap)) for gap in gaps if gap]
+    if not told:
+        return 1.0
+    unit = math.gcd(*told)
+    told, total = [gap // unit for gap in told], abs(sum(int(gap) for gap in gaps)) // unit
+    reach = sum(told)
+    chance = np.zeros(2 * reach + 1)  # of each total from −reach to reach
+    chance[reach] = 1.0
+    for gap in told:
+        moved = np.zeros_like(chance)
+        moved[gap:] += chance[: len(chance) - gap] / 2
+        moved[: len(chance) - gap] += chance[gap:] / 2
+        chance = moved
+    return min(1.0, float(chance[reach + total :].sum() + chance[: reach - total + 1].sum()))
+
+
 class PairedRates:
     """`paired_bootstrap` of `miss_rate` and `checked_rate`, for many pairs of systems on the same turns: one set of
     draws, kept. It reads marks, not rows: per turn 1 for a ✅ and 0 for none, or the share of `nested_cv`'s deals that
-    drew one. So a system scored over ten deals is one mark a turn, and its deals never count as more turns."""
+    drew one. So a system scored over ten deals is one mark a turn, and its deals never count as more turns. Each
+    difference carries the p of `sign_flip` over the sessions."""
 
     def __init__(self, rows: Rows, *, resamples: int = RESAMPLES, seed: int = SEED) -> None:
         self._sessions = _sessions(rows.groups)
@@ -433,24 +457,31 @@ class PairedRates:
     def _by_session(self, values: np.ndarray) -> np.ndarray:
         return np.array([values[index].sum() for index in self._sessions])
 
-    def __call__(self, mine: Sequence[float], theirs: Sequence[float]) -> dict[str, dict[str, Any]]:
-        """`{misses, checked}`, each `{delta, lo, hi, draws}`: my share minus theirs, None without a turn of that class."""
+    def __call__(self, mine: Sequence[float], theirs: Sequence[float], deals: int = 1) -> dict[str, dict[str, Any]]:
+        """`{misses, checked}`, each `{delta, lo, hi, draws, p}`: my share minus theirs, None without a turn of that class.
+        Every mark is a whole number of `deals`-ths, or it is a ValueError: `sign_flip` counts in them."""
         out = {}
+        apart = np.array(mine, dtype=float) - np.array(theirs, dtype=float)
+        whole = np.rint(apart * deals)
+        if not np.allclose(apart * deals, whole, atol=1e-6):
+            raise ValueError(f"paired rates: a mark is not a share of {deals} deals")
         for name, of in self._of.items():
-            gap = self._by_session((np.array(mine, dtype=float) - np.array(theirs, dtype=float)) * of)
+            gap = self._by_session(whole * of) / deals
             turns = self._by_session(of)
             under = self._drawn @ turns
             held = under > 0
             lo, hi = _percentiles((self._drawn @ gap)[held] / under[held])
             delta = round(float(gap.sum() / turns.sum()), 4) if turns.sum() else None
             out[name] = {"delta": delta, "lo": lo, "hi": hi, "draws": int(held.sum())}
+            out[name]["p"] = sign_flip([int(units) for units in self._by_session(whole * of)])
         return out
 
 
 def mcnemar(candidate: Rows, served: Rows, *, on: str = "misses") -> dict[str, Any]:
     """The exact McNemar test between two systems on the same turns: `more` asks whether the candidate has more
     `misses` (or, `on="checked"`, more skippable turns checked) than `served`, `fewer` the opposite, each a
-    `metrics.paired_test`; `p` is two-sided."""
+    `metrics.paired_test`; `p` is two-sided. It takes turns as independent, which turns of one session are not: use
+    `sign_flip` where a session has several."""
     if on not in ("misses", "checked"):
         raise ValueError(f"mcnemar: on {on!r}, not misses or checked")
     _require_same_turns(candidate, served)
@@ -459,15 +490,6 @@ def mcnemar(candidate: Rows, served: Rows, *, on: str = "misses") -> dict[str, A
     )
     more, fewer = paired_test(mine, theirs), paired_test(theirs, mine)
     return {"more": more, "fewer": fewer, "p": min(1.0, round(2 * min(more["p"], fewer["p"]), 6))}
-
-
-def mcnemar_deals(candidate: Sequence[Repeat], served: Sequence[Repeat], *, on: str = "misses") -> float:
-    """One two-sided p over `nested_cv`'s deals. Each deal is tested alone, against the same deal of `served` (or against
-    its only one), and the answer is twice the median p: the deals share their turns, so they cannot be added up, and
-    twice the median of dependent p-values is still a valid one (Meinshausen, Meier and Bühlmann 2009)."""
-    theirs = list(served) * len(candidate) if len(served) == 1 else served
-    ps = [mcnemar(mine.rows, other.rows, on=on)["p"] for mine, other in zip(candidate, theirs, strict=True)]
-    return ps[0] if len(ps) == 1 else min(1.0, round(2 * float(np.median(ps)), 6))
 
 
 def holm(ps: Sequence[float], alpha: float) -> list[tuple[bool, float]]:
@@ -480,6 +502,15 @@ def holm(ps: Sequence[float], alpha: float) -> list[tuple[bool, float]]:
         rejecting = rejecting and ps[index] < level
         held[index] = (rejecting, level)
     return held
+
+
+def holm_p(ps: Sequence[float]) -> list[float]:
+    """Holm's adjusted p per p, in input order: `holm` rejects at α exactly those under α."""
+    out, highest = [1.0] * len(ps), 0.0
+    for rank, index in enumerate(sorted(range(len(ps)), key=lambda i: ps[i])):
+        highest = max(highest, min(1.0, (len(ps) - rank) * ps[index]))
+        out[index] = highest
+    return out
 
 
 # ── nested cross-validation ───────────────────────────────────────────────────
