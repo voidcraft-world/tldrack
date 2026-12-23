@@ -603,6 +603,11 @@ def next_text(plan: Mapping, plan_path: str) -> str:
     return "\n".join(lines)
 
 
+#: Where a brief's rules begin and where they end: `brief_text` writes both, `without_rules` reads them back.
+RULES_HEADING = "## Rules for every step"
+WHEN_DONE = "When the done-when line holds: "
+
+
 def brief_text(plan: Mapping, step_id: str, plan_path: str, *, led: bool = False, rules: bool = True) -> str:
     """One step and the plan's rules: everything a session needs to run it cold, and nothing else of the plan.
     `led` is a LEAD worker's brief: its lead's verified close ticks the step, so it is told to report, not to
@@ -632,17 +637,26 @@ def brief_text(plan: Mapping, step_id: str, plan_path: str, *, led: bool = False
     if step.get("notes"):
         lines += ["", NOTES_LEAD + step["notes"]]
     if plan.get("rules") and rules:
-        lines += ["", "## Rules for every step", plan["rules"]]
+        lines += ["", RULES_HEADING, plan["rules"]]
     elif plan.get("rules"):
         lines += ["", f"The plan's rules for every step: tldrack plan brief {step['id']} --plan {plan_path}"]
     if led:
         lines += [
             "",
-            "When the done-when line holds: finish with `tldrack lead ready`. Your lead's close ticks the plan; do not tick it.",
+            f"{WHEN_DONE}finish with `tldrack lead ready`. Your lead's close ticks the plan; do not tick it.",
         ]
     else:
-        lines += ["", f'When the done-when line holds: tldrack plan done {step["id"]} "<the PR or branch>" --plan {plan_path}']
+        lines += ["", f'{WHEN_DONE}tldrack plan done {step["id"]} "<the PR or branch>" --plan {plan_path}']
     return "\n".join(lines)
+
+
+def without_rules(brief: str, instead: str) -> str:
+    """A stored `brief_text` with `instead` where the plan's rules were. One that holds no rules comes back as it is."""
+    before, heading, after = brief.rpartition(f"\n\n{RULES_HEADING}\n")
+    if not heading:
+        return brief
+    end = after.rfind(f"\n\n{WHEN_DONE}")
+    return before + instead + (after[end:] if end >= 0 else "")
 
 
 #: The section that keeps what the author asked the operator before writing a step, and what came back:
