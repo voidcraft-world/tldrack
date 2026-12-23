@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 from dataclasses import replace
 
@@ -679,7 +680,7 @@ def test_what_may_be_a_copy_is_held_back_when_a_secret_file_cannot_be_compared(
         (rack.repo / ".git/info/exclude").write_text("private/\n", encoding="utf-8")
         (rack.repo / "private/deep").mkdir(parents=True)
         (rack.repo / "private/deep/.env").write_text("x" * 40, encoding="utf-8")
-        monkeypatch.setattr(evidence._BranchWork, "_secret_blobs", lambda work: {})
+        monkeypatch.setattr(evidence._BranchWork, "_secret_blobs", lambda work: ({}, set()))
         if why == "a folder too large":
             monkeypatch.setattr(evidence, "IGNORED_LOOK_MAX", 1)
         else:
@@ -689,7 +690,7 @@ def test_what_may_be_a_copy_is_held_back_when_a_secret_file_cannot_be_compared(
         (rack.repo / ".git/info/exclude").write_text("*.key\n", encoding="utf-8")
         (rack.repo / "a.key").write_text("x" * 40, encoding="utf-8")
         (rack.repo / "a.key").chmod(0)
-        monkeypatch.setattr(evidence._BranchWork, "_secret_blobs", lambda work: {})
+        monkeypatch.setattr(evidence._BranchWork, "_secret_blobs", lambda work: ({}, set()))
     else:
         real = rack.sources.git
         silent = lambda root, *args: None if args[:2] == ("cat-file", "blob") and ":" not in args[2] else real(root, *args)  # noqa: E731
@@ -736,9 +737,12 @@ def test_what_took_a_secret_files_place_is_no_file_and_stays_closed(rack: Rack, 
     assert left_out == ({".env"} if now == "a folder" else {".env", "settings.conf"}), "what a pipe gave is not known"
 
 
-def test_a_pipe_git_never_names_still_holds_back_what_may_be_a_copy(rack: Rack) -> None:
+@pytest.mark.parametrize("folder", [".", "src", "src/fresh"])
+def test_a_pipe_git_never_names_still_holds_back_what_may_be_a_copy(rack: Rack, folder: str) -> None:
     a = on_branch(rack)
-    os.mkfifo(rack.repo / ".env")
+    if folder == "src/fresh":
+        a.write("src/fresh/one.ts", "one();\n")
+    os.mkfifo(rack.repo / folder / ".env")
     a.ask("Tidy it", at=ago(20))
     a.write("settings.conf", f"word = {SECRET}\n")
     commit_all(a, at=ago(10))
@@ -747,8 +751,41 @@ def test_a_pipe_git_never_names_still_holds_back_what_may_be_a_copy(rack: Rack) 
     assert SECRET not in json.dumps(found.packet) and ("settings.conf", "secret") in omitted(found)
 
 
+def test_an_offer_never_wakes_who_waits_to_write_to_a_pipe(rack: Rack, request) -> None:
+    two_turns(rack)
+    pipe = rack.repo / ".env"
+    os.mkfifo(pipe)
+    waits = threading.Event()
+
+    def serve() -> None:
+        waits.set()
+        os.close(os.open(pipe, os.O_WRONLY))  # as a password manager does: it goes on once somebody reads
+
+    writer = threading.Thread(target=serve, daemon=True)
+
+    def let_go() -> None:
+        reader = os.open(pipe, os.O_RDONLY | os.O_NONBLOCK)
+        writer.join(5)
+        os.close(reader)
+        assert not writer.is_alive()
+
+    writer.start()
+    request.addfinalizer(let_go)
+    assert waits.wait(5)
+    time.sleep(0.2)
+    found = pinned(rack)
+    assert check_freshness(rack.sources, found.packet["target"], found.digest)["state"] == "current"
+    writer.join(0.2)
+    assert writer.is_alive(), "it still waits: nothing opened the pipe"
+
+
+@pytest.mark.parametrize("swapped", [False, True], ids=["as it was", "replaced after the first look"])
 @pytest.mark.parametrize("path", ["folder", "pipe"])
-def test_only_a_regular_file_is_opened_and_nothing_else_stays_open(tmp_path, path: str) -> None:
+def test_only_a_regular_file_is_opened_and_nothing_else_stays_open(tmp_path, monkeypatch, path: str, swapped: bool) -> None:
+    if swapped:
+        (tmp_path / "file").write_text("a file", encoding="utf-8")
+        regular = os.stat(tmp_path / "file")
+        monkeypatch.setattr(evidence.os, "stat", lambda *_args, **_more: regular)
     (tmp_path / "folder").mkdir()
     os.mkfifo(tmp_path / "pipe")
     held = len(os.listdir("/dev/fd"))
@@ -762,7 +799,7 @@ def test_only_a_regular_file_is_opened_and_nothing_else_stays_open(tmp_path, pat
     "line", ["machine host login me password {}", "- {}", "export word={} # mine", "word: {} and more", "word = plainly"]
 )
 def test_a_line_of_a_settings_file_that_may_be_a_value_is_held_back(rack: Rack, monkeypatch, line: str) -> None:
-    monkeypatch.setattr(evidence._BranchWork, "_secret_blobs", lambda work: setattr(work, "unread", True) or {})
+    monkeypatch.setattr(evidence._BranchWork, "_secret_blobs", lambda work: setattr(work, "unread", True) or ({}, set()))
     a = on_branch(rack)
     a.ask("Tidy it", at=ago(20))
     a.write("settings.conf", line.format(SECRET) + "\n")

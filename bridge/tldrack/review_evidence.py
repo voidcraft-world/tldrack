@@ -638,14 +638,19 @@ class _Turn:
     conversation: _Conversation
 
 
+def _hold_to_regular(mode: int) -> None:
+    if not stat.S_ISREG(mode):
+        raise (IsADirectoryError if stat.S_ISDIR(mode) else OSError)("not a regular file")
+
+
 def _open_regular(path: str, dir_fd: int | None = None, *, follow: bool = False) -> BinaryIO:
-    """A regular file to read, never waiting on a pipe, and through a link only when told to. It is looked at before it is
-    wrapped: `os.fdopen` refuses a folder and leaves its descriptor open."""
+    """A regular file to read, through a link only when told to. Nothing else is ever opened: to open a pipe, even without
+    waiting, wakes whoever waits to write to it, and to close it again breaks their pipe. It is looked at once more when open,
+    as it can have been replaced meanwhile, and before it is wrapped: `os.fdopen` refuses a folder and leaves it open."""
+    _hold_to_regular(os.stat(path, dir_fd=dir_fd, follow_symlinks=follow).st_mode)
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | (0 if follow else os.O_NOFOLLOW), dir_fd=dir_fd)
     try:
-        mode = os.fstat(fd).st_mode
-        if not stat.S_ISREG(mode):
-            raise (IsADirectoryError if stat.S_ISDIR(mode) else OSError)("not a regular file")
+        _hold_to_regular(os.fstat(fd).st_mode)
         return os.fdopen(fd, "rb")
     except BaseException:
         os.close(fd)
@@ -1972,12 +1977,12 @@ class _BranchWork(_Checkout):
                 texts.append((edit.path, "\n".join(line[1:] for hunk in edit.hunks or () for line in hunk.lines)))
                 self.unread |= edit.hunks is None and not os.path.isfile(os.path.join(self.root, edit.path))
         named, within = self._ignored()
-        try:
-            top = sorted(os.listdir(self.root))  # git names no pipe
-        except OSError:
-            top, self.unread = [], True
-        here = [path for path in dict.fromkeys((*sorted(self.dirty or ()), *named, *top)) if keeps_secrets(path)]
-        blobs = self._secret_blobs()
+        blobs, tracked = self._secret_blobs()
+        here = [
+            path
+            for path in dict.fromkeys((*sorted(self.dirty or ()), *named, *self._beside_tracked(tracked)))
+            if keeps_secrets(path)
+        ]
         room = SECRET_FILES_MAX - len(here) - len(blobs)
         self.unread |= len(within) > room
         for path in (*here, *within[: max(room, 0)])[:SECRET_FILES_MAX]:
@@ -2034,15 +2039,34 @@ class _BranchWork(_Checkout):
         self.unread |= bool(folders) or looked >= IGNORED_LOOK_MAX
         return [name for name in names if not name.endswith("/")], found
 
-    def _secret_blobs(self) -> dict[str, str]:
-        """Every version git has of a file that keeps secrets, on the branch and where it began: its id, and a path of it."""
+    def _beside_tracked(self, tracked: Iterable[str]) -> list[str]:
+        """What stands in the folders that hold a file of git's or a changed one, and above them. Git names no pipe."""
+        folders = {""}
+        for path in (*tracked, *(self.dirty or ())):
+            while (path := os.path.dirname(path)) not in folders:
+                folders.add(path)
+        found = []
+        for folder in sorted(folders):
+            try:
+                found += [os.path.join(folder, name) for name in sorted(os.listdir(os.path.join(self.root, folder)))]
+            except (FileNotFoundError, NotADirectoryError):
+                continue  # deleted, or a file has its place
+            except OSError:
+                self.unread = True
+        return found
+
+    def _secret_blobs(self) -> tuple[dict[str, str], set[str]]:
+        """Every version git has of a file that keeps secrets, on the branch and where it began: its id, and a path of it. And
+        every path git has there."""
         blobs: dict[str, str] = {}
+        tracked: set[str] = set()
         for tree in dict.fromkeys((self.branch.head, self.branch.fork)):
             out = self._git(self.root, "ls-tree", "-r", "-z", "--full-tree", tree)
             self.unread |= out is None
             for entry in (out or b"").split(b"\0"):
                 said, _, name = entry.partition(b"\t")
-                if keeps_secrets(path := os.fsdecode(name)) and b" blob " in said:
+                tracked |= {path := os.fsdecode(name)} - {""}
+                if keeps_secrets(path) and b" blob " in said:
                     blobs.setdefault(said.split()[-1].decode("ascii"), path)
         touched = {path for commit in self.branch.commits or () for path in commit.files if keeps_secrets(path)}
         if touched:  # a version that came and went between the two
@@ -2056,7 +2080,7 @@ class _BranchWork(_Checkout):
                 _, _, before, after, _ = part.decode("ascii", "replace").split()
                 path = os.fsdecode(next(parts, b""))
                 blobs |= {blob: path for blob in (before, after) if blob.strip("0") and blob not in blobs}
-        return blobs
+        return blobs, tracked
 
     def _keeps_a_secret(self, path: str, hunks: Sequence[str]) -> bool:
         shown = {line[1:].strip() for hunk in hunks for line in hunk.split("\n") if not line.startswith("@@")}
