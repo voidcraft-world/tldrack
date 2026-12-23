@@ -22,6 +22,7 @@ import {
     lesson_edited,
     lesson_keep_schema,
     lesson_next_state,
+    lesson_run_stopped,
     lesson_scope_is_broad,
     lesson_scope_schema,
     lesson_standing,
@@ -70,7 +71,10 @@ export function nudge(count: LessonsCount, now: number): string | null {
     return `${waiting_text(waiting)} · oldest ${days(waited) === 0 ? 'under a day' : plural(days(waited), 'day')}`;
 }
 
-/** The head's readout, folded or open: what waits for the operator. With the nudge on it is in here, in its words. */
+/**
+ * The head's readout, folded or open: what waits for the operator. With the nudge on it is in here, in its words. Runs that
+ * stopped at their cap are among those that wait, and are named until each is pressed again.
+ */
 export function count_text(count: LessonsCount, now: number): string {
     switch (count.status) {
         case 'loading':
@@ -80,12 +84,13 @@ export function count_text(count: LessonsCount, now: number): string {
         case 'failed':
             return 'count unavailable';
         case 'ready': {
-            const { waiting, drafts, paused, expired } = count.counts;
+            const { waiting, drafts, paused, expired, stopped = 0 } = count.counts;
             const parts = [
                 drafts > 0 ? `${plural(drafts, 'draft')} to decide` : '',
                 paused > 0 ? `${paused} paused` : '',
                 expired > 0 ? `${expired} expired` : '',
                 waiting > 0 ? (nudge(count, now) ?? waiting_text(waiting)) : '',
+                stopped > 0 ? `${stopped} stopped at ${stopped === 1 ? 'its' : 'their'} cap` : '',
             ].filter(Boolean);
             return parts.length > 0 ? parts.join(' · ') : 'nothing to decide';
         }
@@ -198,7 +203,7 @@ export function run_reading({ reflection }: Pick<LessonRun, 'reflection'>): RunR
             return { tone: 'read', text: NONE_WORDS[reason as LessonNoneReason], fix: null };
         case 'failed': {
             const { why, fix } = FAILED_WORDS[reason as LessonFailedReason];
-            return reason === 'limit_reached'
+            return lesson_run_stopped({ reflection })
                 ? { tone: 'stopped', text: `Stopped: ${why}. Used ${attempt_usage(reflection)}`, fix }
                 : { tone: 'failed', text: `Not read: ${why}`, fix };
         }

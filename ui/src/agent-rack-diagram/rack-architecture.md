@@ -297,6 +297,7 @@ flowchart TD
     service --> evidence -->|"the packet, on stdin"| reflector
     reflector -->|"a strict answer, on stdout"| service
     service -->|"a draft, none, or why it failed"| store
+    service -->|"how many stopped at their cap, once the queue is empty"| notice["The operator's push notice<br/>only with notices on"]
 ```
 
 ## Script runner

@@ -87,6 +87,7 @@ from tldrack.lessons.wire import (
     date_after,
     edited,
     next_state,
+    run_stopped,
     run_waits,
     standing,
 )
@@ -681,7 +682,14 @@ class LessonStore:
                 (now,),
             ).fetchone()
         oldest = waiting[-1].ended_at if waiting else None
-        return Counts(waiting=len(waiting), oldest_waiting_at=oldest, drafts=drafts, paused=paused, expired=expired)
+        return Counts(
+            waiting=len(waiting),
+            oldest_waiting_at=oldest,
+            drafts=drafts,
+            paused=paused,
+            expired=expired,
+            stopped=sum(run_stopped(run.reflection) for run in waiting),
+        )
 
     # ── Inside the caller's transaction ──
 

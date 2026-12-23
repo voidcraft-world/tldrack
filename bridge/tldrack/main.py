@@ -2652,6 +2652,7 @@ def build_status_handler(
             LessonStore(rack_db, rack_db.path.parent / "runs"),
             lesson_setup if lesson_setup is not None else lambda: ReflectorSetup(CallSetup(client=None)),
             on=lambda: switches.on(LEAD_LESSONS),
+            tell=lambda title, body: notifier.send_event(title, body, tags="warning"),
         )
         if rack_db is not None
         else None

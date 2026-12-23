@@ -227,14 +227,17 @@ def test_a_press_gives_a_draft_that_the_operator_keeps(lessons: Lessons) -> None
     status, reply = lessons.act(action="drop", id=draft["id"], if_rev=1)
     assert (status, reply["code"], reply["lesson"]["state"]) == (409, "stale_rev", "kept")
     counts = lessons.ask("GET", "/lessons/counts")[1]
-    assert counts == {"waiting": 0, "oldest_waiting_at": None, "drafts": 0, "paused": 0, "expired": 0}
+    assert counts == {"waiting": 0, "oldest_waiting_at": None, "drafts": 0, "paused": 0, "expired": 0, "stopped": 0}
 
 
 def test_a_run_that_teaches_nothing_ends_as_none_in_the_models_words(lessons: Lessons) -> None:
+    phone = Phone(lessons)
     lessons.says(answer("none"))
     reflection = lessons.reflected()
     assert (reflection["state"], reflection["reason"], reflection["said"]) == ("none", "nothing_new", f"{MARK}: nothing new.")
     assert lessons.lessons() == []
+    settled_down(lessons)
+    assert phone.published == []
 
 
 def test_a_run_with_no_friction_ends_as_none_and_nothing_is_asked_of_a_login(lessons: Lessons) -> None:
@@ -368,6 +371,7 @@ def test_every_reason_of_the_wire_is_brought_about_here() -> None:
 
 @pytest.mark.parametrize("reason", FAILURES)
 def test_a_failure_is_stored_with_its_reason_and_can_be_pressed_again(lessons: Lessons, monkeypatch, reason: str) -> None:
+    phone = Phone(lessons)
     lessons.patch = monkeypatch  # type: ignore[attr-defined]
     with monkeypatch.context() as patched:
         lessons.patch = patched  # type: ignore[attr-defined]
@@ -380,6 +384,8 @@ def test_a_failure_is_stored_with_its_reason_and_can_be_pressed_again(lessons: L
         assert failed["usage"]["list_usd"] == 0.09, "what it used is said"
     waiting = lessons.ask("GET", "/lessons/counts")[1]["waiting"]
     assert waiting == (0 if reason in wire.LESSON_NO_PACKET_REASONS else 1)
+    settled_down(lessons)
+    assert len(phone.published) == (reason == "limit_reached"), "no other end is a notice"
 
     (lessons.bench.tmp_path / "hold").unlink(missing_ok=True)
     lessons.setup = lessons.bench.setup
@@ -431,6 +437,138 @@ def test_a_thread_that_cannot_start_ends_the_attempt_at_once(lessons: Lessons, m
     assert lessons.press()["run"]["reflection"]["reason"] == "bridge_error"
     monkeypatch.undo()
     assert lessons.reflected(if_rev=1)["state"] == "lesson"
+
+
+# ── The one notice, when a reflection stops at its cap ────────────────────────────────────────────────────────────────
+
+
+class Phone:
+    """The operator's push channel, with notices on. Nothing leaves this machine: `does` stands where the publish would be."""
+
+    name = "invented"
+
+    def __init__(self, lessons: Lessons, *, on: bool = True, does: Callable[[], bool] = lambda: True) -> None:
+        self.published: list[dict] = []
+        self.does = does
+        self.notifier = lessons.rack.handler.phone
+        self.notifier._config_store.set_topic("t" * 32)
+        self.notifier._config_store.set_enabled(on)
+        self.notifier._sink_factory = lambda _config: self
+
+    def publish(self, **notice) -> bool:
+        self.published.append(notice)
+        return self.does()
+
+
+def settled_down(lessons: Lessons) -> None:
+    """Every attempt is over, and the thread that would tell of it is gone too."""
+    assert lessons.service.wait(WAIT)
+    until(lambda: not [thread for thread in threading.enumerate() if thread.name == "lessons-reflect"])
+
+
+CAPPED = FAILURES["limit_reached"]
+
+
+def test_one_that_stops_at_its_cap_is_one_notice_with_the_cap_and_no_word_of_the_run(lessons: Lessons) -> None:
+    phone = Phone(lessons)
+    CAPPED(lessons)
+    assert lessons.reflected()["reason"] == "limit_reached"
+    settled_down(lessons)
+    (notice,) = phone.published
+    assert notice["title"] == "1 reflection stopped at its cap"
+    assert notice["body"] == "One may use at most 2.00 USD at list price. Press REFLECT under LESSONS to try again."
+    assert MARK not in str(notice) and RUN not in str(notice) and HERE not in str(notice)
+    counts = lessons.ask("GET", "/lessons/counts")[1]
+    assert (counts["waiting"], counts["stopped"]) == (1, 1)
+    lessons.says(answer())
+    assert lessons.reflected(if_rev=1)["state"] == "lesson"
+    settled_down(lessons)
+    assert lessons.ask("GET", "/lessons/counts")[1]["stopped"] == 0 and len(phone.published) == 1
+
+
+def test_three_of_one_reflect_all_are_one_notice_that_says_three(lessons: Lessons) -> None:
+    phone = Phone(lessons)
+    CAPPED(lessons)
+    lessons.ended(NEXT)
+    lessons.ended(LAST)
+    lessons.running(RUN)
+    lessons.press(NEXT)
+    lessons.press(LAST)
+    lessons.hold(False)
+    settled_down(lessons)
+    assert [notice["title"] for notice in phone.published] == ["3 reflections stopped at their cap"]
+    assert lessons.ask("GET", "/lessons/counts")[1]["stopped"] == 3
+
+
+def test_a_run_pressed_again_before_the_rest_are_read_counts_by_its_last_end(lessons: Lessons) -> None:
+    phone = Phone(lessons)
+    CAPPED(lessons)
+    lessons.ended(NEXT)
+    lessons.running(RUN)
+    lessons.press(NEXT)
+    real, held = lessons.setup, []
+
+    def setup() -> ReflectorSetup:
+        """As the second run's turn comes, the first is pressed again, and its next answer is a draft."""
+        if not held:
+            held.append(lessons.press(RUN, 1))
+        elif len(held) == 1:
+            held.append(lessons.says(answer()))
+        return real()
+
+    lessons.setup = setup
+    lessons.hold(False)
+    settled_down(lessons)
+    assert (lessons.run(RUN)["reflection"]["state"], lessons.run(NEXT)["reflection"]["reason"]) == ("lesson", "limit_reached")
+    assert [notice["title"] for notice in phone.published] == ["1 reflection stopped at its cap"]
+
+
+def explode() -> bool:
+    raise RuntimeError("the network is on fire")
+
+
+@pytest.mark.parametrize(
+    ("on", "does", "tries"),
+    [(False, lambda: True, 0), (True, lambda: False, 1), (True, explode, 1)],
+    ids=["off", "refused", "raises"],
+)
+def test_a_notice_that_does_not_go_out_changes_no_end_and_is_not_tried_again(
+    lessons: Lessons, on: bool, does, tries: int
+) -> None:
+    phone = Phone(lessons, on=on, does=does)
+    CAPPED(lessons)
+    assert lessons.reflected()["reason"] == "limit_reached"
+    settled_down(lessons)
+    lessons.says(answer())
+    lessons.ended(NEXT)
+    assert lessons.reflected(NEXT)["state"] == "lesson"
+    settled_down(lessons)
+    assert len(phone.published) == tries and lessons.run()["reflection"]["reason"] == "limit_reached"
+
+
+def test_a_notifier_that_raises_itself_changes_nothing_either(lessons: Lessons, monkeypatch) -> None:
+    monkeypatch.setattr(lessons.service, "_tell", lambda *_said: 1 / 0)
+    CAPPED(lessons)
+    assert lessons.reflected()["reason"] == "limit_reached"
+    lessons.says(answer())
+    assert lessons.reflected(if_rev=1)["state"] == "lesson"
+
+
+def test_a_notice_that_hangs_holds_no_run_back(lessons: Lessons) -> None:
+    let_go = threading.Event()
+    phone = Phone(lessons, does=lambda: let_go.wait(WAIT))
+    try:
+        CAPPED(lessons)
+        lessons.press()
+        until(lambda: phone.published)
+        assert lessons.run()["reflection"]["reason"] == "limit_reached", "its end was stored first"
+        lessons.says(answer())
+        lessons.ended(NEXT)
+        assert lessons.reflected(NEXT)["state"] == "lesson" and not let_go.is_set()
+    finally:
+        let_go.set()
+    settled_down(lessons)
+    assert len(phone.published) == 1
 
 
 # ── Who may ask, and what for ─────────────────────────────────────────────────────────────────────────────────────
