@@ -36,6 +36,7 @@
     laya-lab study report --run trial2 --private   # misses, checked turns, then the rest (decision_report.py)
     laya-lab claude-vote               # a Claude model's p per bench state, on the subscription (claude_voter.py)
     laya-lab kev                       # Kev-0.8B from its pinned checkout: start, one invented case, stop (kev_server.py)
+    laya-lab kev-train --size 0.8b --arm same-rows   # Kev fine-tuned here on rows the label budget allows (kev_train.py)
 
 AGENT RACK › LAYA's lab buttons start `sweep`, `review-open-work`, `promote`, `golden` and `compare`
 (`plugins/laya/laya_bridge/lab_jobs.py` owns how, and why `train` is never one); their names and exit
@@ -294,6 +295,7 @@ def build_parser() -> argparse.ArgumentParser:
     gate.add_argument("--device", default="mps", help=DEVICE_HELP)
     kev = commands.add_parser("kev", help="start Kev from its pinned checkout, ask it one invented case, stop it")
     kev.add_argument("target", nargs="?", default="0.8b", help="0.8b (default), 4b, or a local checkpoint folder")
+    add_kev_train(commands)
     drop = commands.add_parser("unregister", help="stop serving a surface's fine-tune (and its swept cut)")
     drop.add_argument("surface", choices=SURFACES)
     verdict = commands.add_parser(
@@ -520,6 +522,41 @@ def cmd_kev(args: argparse.Namespace, base: Path) -> int:
     from laya_lab import kev_server
 
     return kev_server.run(base, args.target)
+
+
+def add_kev_train(commands: Any) -> None:
+    """Kev's fine-tune (kev_train.py owns the rows, the record and what it refuses)."""
+    tune = commands.add_parser(
+        "kev-train", help="fine-tune Kev on this Mac from its released checkpoint; never served or registered"
+    )
+    tune.add_argument("--size", choices=("0.8b", "4b"), required=True)
+    tune.add_argument(
+        "--arm",
+        choices=("same-rows", "operator-only"),
+        default="same-rows",
+        help="same-rows (default): what Laya trains on; operator-only: the turns the operator labelled",
+    )
+    tune.add_argument("--rows", type=int, help="how many turns, those that fit the temperature included (default: all that may)")
+    tune.add_argument("--seed", type=int, default=0, help="which turns, and in which order (default 0)")
+    tune.add_argument("--replace", action="store_true", help="take the store's earlier tuned Kev away once this one is finished")
+    how = tune.add_mutually_exclusive_group()
+    how.add_argument("--dry-run", action="store_true", help="count the rows; write and train nothing")
+    how.add_argument("--smoke", action="store_true", help="20 steps on invented rows: seconds per step, peak memory, loss")
+
+
+def cmd_kev_train(args: argparse.Namespace, base: Path) -> int:
+    from laya_lab import kev_train
+
+    return kev_train.run(
+        base,
+        args.size,
+        args.arm,
+        wanted=args.rows,
+        seed=args.seed,
+        dry_run=args.dry_run,
+        replace=args.replace,
+        smoke_test=args.smoke,
+    )
 
 
 def cmd_intent_bench(args: argparse.Namespace, base: Path) -> int:
@@ -837,6 +874,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace, Any], int]] = {
     "intent-bench": cmd_intent_bench,
     "study": cmd_study,
     "kev": cmd_kev,
+    "kev-train": cmd_kev_train,
 }
 
 

@@ -15,7 +15,7 @@ machine, and it takes turns with the live rack. The lock is `flock` on `<laya st
 however its holder dies, and every worktree that shares the store shares the lock. A second job waits, naming the
 holder; a scheduled one gives up after `SCHEDULED_WAIT_S` and exits LEASE_REFUSED_EXIT. Between rows the holder pauses
 while the live rack is being answered or answered slowly (`latency.LivePressure` reads both). A fit has no rows, so
-`train` holds the lock and never pauses.
+`train` and `kev-train` hold the lock and never pause.
 """
 
 from __future__ import annotations

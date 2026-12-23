@@ -97,14 +97,20 @@ ENV_KEPT = (
     "https_proxy",
 )
 
-#: Runs `kev.serve` as its own `python -m` would, with two changes: a thread ends the process when stdin closes, and
-#: uvicorn serves on the inherited socket (the first argument) where kev.serve asks it to bind a host and port.
-BOOTSTRAP = """\
-import os, runpy, socket, sys, threading
+#: The first lines of every program of Kev's this lab starts: a thread ends the process when stdin closes, which is when
+#: the process that started it is gone.
+WATCH = """\
+import os, runpy, sys, threading
 def watch():
     while os.read(0, 1): pass
     os._exit(0)
 threading.Thread(target=watch, daemon=True).start()
+"""
+#: Runs `kev.serve` as its own `python -m` would, but for `WATCH` and one change: uvicorn serves on the inherited socket
+#: (the first argument) where kev.serve asks it to bind a host and port.
+BOOTSTRAP = f"""\
+{WATCH}
+import socket
 bound = socket.socket(fileno=int(sys.argv.pop(1)))
 import uvicorn
 uvicorn.run = lambda app, **_: uvicorn.Server(uvicorn.Config(app)).run(sockets=[bound])
@@ -267,15 +273,12 @@ def require_disk(base: Path, target: Target) -> None:
             )
 
 
-def require_memory(target: Target) -> None:
+def require_memory(name: str, need: float) -> None:
     free = available_memory_gb()
     if free is None:
         raise KevRefused("this machine's available memory cannot be read")
-    if free < target.size.memory_gb:
-        raise KevRefused(
-            f"{target.name} needs {target.size.memory_gb:.1f} GB of memory and {free:.1f} is available: "
-            f"{target.size.memory_gb - free:.1f} GB short"
-        )
+    if free < need:
+        raise KevRefused(f"{name} needs {need:.1f} GB of memory and {free:.1f} is available: {need - free:.1f} GB short")
 
 
 # ── the checkout ──────────────────────────────────────────────────────────────
@@ -351,6 +354,47 @@ def ensure_checkout(base: Path, say: Callable[[str], None] = print) -> Path:
     return folder
 
 
+# ── a program of Kev's ────────────────────────────────────────────────────────
+
+
+def child_env(offline: bool) -> dict[str, str]:
+    """What a program of Kev's runs with: `ENV_KEPT` names only, and with `offline` no Hub."""
+    env = {**kept_env(), **MODEL_ENV, "PYTHONUNBUFFERED": "1", "HF_HUB_DISABLE_TELEMETRY": "1"}
+    return {**env, "HF_HUB_OFFLINE": "1"} if offline else env
+
+
+def last_words(log: Path) -> str:
+    """The last line of a program's log, as one line that is safe to print."""
+    try:
+        said = [line for line in log.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
+    except OSError:
+        said = []
+    return infer.why_line(ValueError(said[-1])) if said else "it said nothing"
+
+
+def end_group(proc: subprocess.Popen[bytes]) -> None:
+    """Ends the process group `proc` leads and reaps it. One that already ended is left alone."""
+    for sign in (signal.SIGTERM, signal.SIGKILL):
+        if proc.poll() is not None:
+            return
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, sign)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(STOP_TIMEOUT_S)
+
+
+@contextlib.contextmanager
+def gpu_slot(gb: float, name: str) -> Iterator[None]:
+    """The gpu slot for the length of the block. A command that already held it keeps it."""
+    held = infer.hold_device("auto", gb=gb, models=[name])
+    try:
+        yield
+    finally:
+        if not held.reentered:
+            infer.HELD.pop("gpu", None)
+            held.release()
+
+
 # ── the server ────────────────────────────────────────────────────────────────
 
 
@@ -367,13 +411,6 @@ class KevServer:
 
     def router(self) -> infer.EndpointRouter:
         return infer.EndpointRouter(self.url)
-
-    def last_words(self) -> str:
-        try:
-            said = [line for line in self.log.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
-        except OSError:
-            said = []
-        return infer.why_line(ValueError(said[-1])) if said else "it said nothing"
 
     def named_runs(self) -> list[str] | None:
         """The runs `/v1/models` names; None while nothing answers there."""
@@ -393,26 +430,20 @@ class KevServer:
         deadline = time.monotonic() + timeout
         while True:
             if (code := self.proc.poll()) is not None:
-                raise KevError(f"{self.name} ended with {code} before it was ready: {self.last_words()}")
+                raise KevError(f"{self.name} ended with {code} before it was ready: {last_words(self.log)}")
             named = self.named_runs()
             if named is not None:
                 if self.run in named:
                     return
                 raise KevError(f"the server names {', '.join(sorted(set(named))) or 'no run'}, not {self.run}")
             if time.monotonic() >= deadline:
-                raise KevError(f"{self.name} was not ready after {timeout:.0f} s: {self.last_words()}")
+                raise KevError(f"{self.name} was not ready after {timeout:.0f} s: {last_words(self.log)}")
             time.sleep(READY_POLL_S)
 
     def stop(self) -> None:
         """Ends the server's process group and reaps it. A server that already ended is left alone."""
         try:
-            for sign in (signal.SIGTERM, signal.SIGKILL):
-                if self.proc.poll() is not None:
-                    return
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(self.proc.pid, sign)
-                with contextlib.suppress(subprocess.TimeoutExpired):
-                    self.proc.wait(STOP_TIMEOUT_S)
+            end_group(self.proc)
         finally:
             self.bound.close()
             if self.proc.stdin is not None:
@@ -422,9 +453,6 @@ class KevServer:
 def start(base: Path, checkout: Path, target: Target) -> KevServer:
     """kev.serve for `target`, not yet ready, on a loopback port this process has bound for it."""
     log = base / VOTERS_DIRNAME / LOG_NAME
-    env = {**kept_env(), **MODEL_ENV, "PYTHONUNBUFFERED": "1", "HF_HUB_DISABLE_TELEMETRY": "1"}
-    if weights_cached(target):
-        env["HF_HUB_OFFLINE"] = "1"
     bound = socket.socket()
     bound.bind((LOOPBACK, 0))  # not listening: until the server does, a connection is refused, not left hanging
     port = bound.getsockname()[1]
@@ -435,7 +463,7 @@ def start(base: Path, checkout: Path, target: Target) -> KevServer:
             proc = subprocess.Popen(
                 argv,
                 cwd=checkout,
-                env=env,
+                env=child_env(offline=weights_cached(target)),
                 stdin=subprocess.PIPE,
                 stdout=out,
                 stderr=out,
@@ -454,10 +482,9 @@ def serve(base: Path, which: str, say: Callable[[str], None] = print) -> Iterato
     target = resolve_target(which)
     require_disk(base, target)
     checkout = ensure_checkout(base, say)
-    held = infer.hold_device("auto", gb=target.size.memory_gb, models=[target.name])
-    try:
+    with gpu_slot(target.size.memory_gb, target.name):
         require_disk(base, target)  # again: the checkout took some, and the wait for the slot may have been long
-        require_memory(target)
+        require_memory(target.name, target.size.memory_gb)
         timeout = START_TIMEOUT_S if weights_cached(target) else DOWNLOAD_TIMEOUT_S
         server = start(base, checkout, target)
         try:
@@ -465,10 +492,6 @@ def serve(base: Path, which: str, say: Callable[[str], None] = print) -> Iterato
             yield server
         finally:
             server.stop()
-    finally:
-        if not held.reentered:
-            infer.HELD.pop("gpu", None)
-            held.release()
 
 
 def run(base: Path, which: str) -> int:
