@@ -304,7 +304,7 @@ def test_what_a_stopped_bridge_left_running_ends_as_interrupted_and_can_be_press
     ]
     assert unsent["sent_at"] is None and (sent["sent_at"], sent["packet_digest"], sent["usage"]) == (T0 + 100, DIGEST, None)
     assert again.recover() == ()
-    assert again.counts()["waiting"] == 3
+    assert again.counts()["waiting"] == 3 and again.counts()["stopped"] == 0
     assert press(again, if_rev=1).run["reflection"]["attempt"] == 2
 
 
@@ -698,7 +698,7 @@ def test_a_rack_db_from_before_the_store_is_migrated_in_place_and_reopens(tmp_pa
     conn.close()
 
     store = rack.store()
-    assert store.counts() == {"waiting": 0, "oldest_waiting_at": None, "drafts": 0, "paused": 0, "expired": 0}
+    assert store.counts() == {"waiting": 0, "oldest_waiting_at": None, "drafts": 0, "paused": 0, "expired": 0, "stopped": 0}
     store.note_on()
     assert store.runs({"runs": "all", "limit": 25})["runs"] == [], "no run from before waits"
     kept = store.import_kept(kept_before())

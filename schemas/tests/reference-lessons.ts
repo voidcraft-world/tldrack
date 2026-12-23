@@ -35,6 +35,7 @@ import {
   lesson_excerpt,
   lesson_expires_at,
   lesson_next_state,
+  lesson_run_stopped,
   lesson_run_waits,
   lesson_standing,
 } from '../src/lessons.ts';
@@ -184,7 +185,7 @@ export class ReferenceLessons {
     const waiting = [...this.runs.values()].filter(lesson_run_waits).sort(newest_run_first);
     const standing = (name: string) => [...this.held.values()].filter(({ record }) => lesson_standing(record, now) === name).length;
     const oldest_waiting_at = waiting.at(-1)?.ended_at ?? null;
-    return ok({ waiting: waiting.length, oldest_waiting_at, drafts: standing('draft'), paused: standing('paused'), expired: standing('expired') } satisfies LessonCounts);
+    return ok({ waiting: waiting.length, oldest_waiting_at, drafts: standing('draft'), paused: standing('paused'), expired: standing('expired'), stopped: waiting.filter(lesson_run_stopped).length } satisfies LessonCounts);
   }
 
   read(request: LessonReadRequest, now: number): Answer {

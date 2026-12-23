@@ -156,6 +156,9 @@ Nothing is sent until you press **REFLECT** on a run:
 - One press is one call, at most 2.00 USD at list price. Presses are worked off one at a time.
 - A run with no question, correction or failing check is never sent: it says there is nothing to learn from.
 - A reflection that fails says why, and you can press again. A restart ends one that was running and sends nothing.
+- One that stops at that cap is named on the folded LESSONS head until you press its run again. With
+  phone notices on (`tldrack notify --init`) you also get one notice for all that were pressed together: how many stopped, and
+  the cap.
 - Runs that ended before you first switched this on are not offered.
 
 A reflection never holds up or changes how a run ends.

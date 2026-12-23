@@ -168,6 +168,7 @@ def test_a_run_waits_until_it_was_read_unless_it_has_no_packet():
     ended = [step["reply"] for step in EXCHANGE["steps"] if "settle" in step]
     waits = {(end["state"], end["reason"]) for end in ended if wire.run_waits(end)}
     assert waits == {("failed", "no_login"), ("failed", "limit_reached"), ("failed", "interrupted")}
+    assert {end["reason"] for end in ended if wire.run_stopped(end)} == {"limit_reached"} and not wire.run_stopped(None)
     again = {(end["state"], end["reason"]) for end in ended if wire.can_reflect(end)}
     assert again == waits | {("failed", "no_steps")}
 

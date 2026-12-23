@@ -425,6 +425,11 @@ export function lesson_run_waits(run: Pick<LessonRun, 'reflection'>): boolean {
   return lesson_can_reflect(run) && !is_one_of(LESSON_NO_PACKET_REASONS, run.reflection?.reason ?? null);
 }
 
+/** Whether a run's newest attempt stopped at its cap. So it is said until the run is pressed again, which is what makes it seen. */
+export function lesson_run_stopped({ reflection }: Pick<LessonRun, 'reflection'>): boolean {
+  return reflection?.reason === 'limit_reached';
+}
+
 // ── A stored lesson ───────────────────────────────────────────────────────────────────────────────────────────
 
 /** Only a kept lesson is given to a step. */
@@ -673,7 +678,10 @@ export const lesson_counts_reply_schema = z
     drafts: total_schema,
     paused: total_schema,
     expired: total_schema,
+    /** Those of `waiting` that stopped at their cap (`lesson_run_stopped`). Absent from an older bridge: not known, so never zero. */
+    stopped: total_schema.optional(),
   })
+  .refine(({ waiting, stopped = 0 }) => stopped <= waiting, { path: ['stopped'], message: 'a run that stopped at its cap waits' })
   .refine(({ waiting, oldest_waiting_at }) => (waiting === 0) === (oldest_waiting_at === null), { path: ['oldest_waiting_at'], message: 'the oldest of those that wait' });
 export type LessonCounts = z.infer<typeof lesson_counts_reply_schema>;
 
