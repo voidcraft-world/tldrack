@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { RESULTS_DIR, RESULTS_MODULE, STUDIES_DIR, STUDY_MODULE, bench_results, results_module_code } from '../../src/evals/results-plugin.ts';
+import { RESULTS_DIR, RESULTS_MODULE, STUDIES_DIR, STUDY_MODULE, bench_results, results_module_code, study_source } from '../../src/evals/results-plugin.ts';
 
 /** A folder of results files, each `{}`: the plugin reads names only. */
 function folder(...names: string[]): string {
@@ -58,4 +58,14 @@ test('the study module picks and watches its own folder independently of the ben
     assert.doesNotMatch(code, /fixture|2026-11-26|2026-12-05/);
     assert.deepEqual(watched, [studies]);
     assert.ok(STUDIES_DIR.replaceAll('\\', '/').endsWith('/bench/studies/'));
+});
+
+test('the public build rejects fixture studies by filename and by flag even after renaming', () => {
+    assert.equal(study_source(folder()), 'none');
+    const dir = folder('fixture.json');
+    assert.equal(study_source(dir), 'fixture');
+    writeFileSync(join(dir, '2026-12-01.json'), JSON.stringify({ fixture: true }));
+    assert.equal(study_source(dir), 'fixture');
+    writeFileSync(join(dir, '2026-12-02.json'), JSON.stringify({ blocks: [] }));
+    assert.equal(study_source(dir), 'measured');
 });

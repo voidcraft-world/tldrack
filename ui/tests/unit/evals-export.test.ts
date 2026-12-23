@@ -6,6 +6,7 @@ import {
     EXPORT_PAGE, FIGURES, FIGURES_MANIFEST, REPO, SOURCE_META, evals_source_files, evals_source_hash, figure_files, figures_for,
     sha256_file,
 } from '../../scripts/evals-export-source.mjs';
+import { study_source } from '../../src/evals/results-plugin.ts';
 import { pick_results_file } from '../../src/evals/evals-model.ts';
 
 /**
@@ -86,4 +87,21 @@ test('study exports follow their blocks in both themes and keep fixture PNGs out
     const only = figures_for(results, { blocks: [{ block: 'gap' }] });
     assert.deepEqual(only, ['read-less', 'labels-buy', 'roc', 'gap']);
     assert.deepEqual(figure_files(only).slice(-2), ['gap.light.png', 'gap.dark.png']);
+});
+
+test('the published export never embeds the study fixture, even behind a hidden panel', () => {
+    assert.ok(page);
+    const selected = newest('bench/studies/');
+    if (study_source() === 'measured') {
+        assert.ok(page.includes('ev-study'), 'a measured study should be published');
+        return;
+    }
+    const manifest = readFileSync(FIGURES_MANIFEST, 'utf8');
+    for (const { protocol } of selected?.blocks ?? []) {
+        assert.ok(!page.includes(protocol.id), 'a fixture protocol reached the inline script');
+        assert.ok(!manifest.includes(protocol.id), 'a fixture protocol reached the manifest');
+    }
+    assert.ok(!page.includes('ev-study'), 'the public bundle still contains the study section');
+    assert.ok(!page.includes('Missed work against checked turns'));
+    assert.deepEqual(Object.keys(JSON.parse(manifest).figures).sort(), figure_files(figures_for(newest('bench/results/'))).sort());
 });

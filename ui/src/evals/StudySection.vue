@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import './study.css';
 import { computed, ref } from 'vue';
 import { file, raw } from 'virtual:bench-study';
 

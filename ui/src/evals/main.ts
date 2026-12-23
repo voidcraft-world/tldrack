@@ -15,22 +15,28 @@ createApp(EvalsPage, load_results()).mount('#app');
 
 // Keep the optional study and its schema off the first screen. The single-file export
 // inlines this import and the figure writer scrolls to the study before taking pictures.
-const study = document.getElementById('ev-study');
-if (!study) throw new Error('Missing study container');
-async function show_study(study: HTMLElement) {
-    const { default: StudySection } = await import('./StudySection.vue');
-    createApp(StudySection, { offset: Number(study.dataset.offset) }).mount(study);
-}
-if ('IntersectionObserver' in window) {
-    const observer = new IntersectionObserver(
-        ([entry]) => {
-            if (!entry.isIntersecting) return;
-            observer.disconnect();
-            void show_study(study);
-        },
-        { rootMargin: '800px' }
-    );
-    observer.observe(study);
-} else {
-    void show_study(study);
+if (!import.meta.env.EVALS_BENCH_ONLY) {
+    const study = document.createElement('div');
+    study.id = 'ev-study';
+    const page = document.querySelector('main.ev-page');
+    if (!page) throw new Error('Missing EVALS page');
+    const offset = page.querySelectorAll('[data-figure]').length;
+    page.append(study);
+    const show_study = async () => {
+        const { default: StudySection } = await import('./StudySection.vue');
+        createApp(StudySection, { offset }).mount(study);
+    };
+    if ('IntersectionObserver' in window) {
+        const observer = new IntersectionObserver(
+            ([entry]) => {
+                if (!entry.isIntersecting) return;
+                observer.disconnect();
+                void show_study();
+            },
+            { rootMargin: '800px' }
+        );
+        observer.observe(study);
+    } else {
+        void show_study();
+    }
 }

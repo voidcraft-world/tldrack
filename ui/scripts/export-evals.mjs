@@ -10,6 +10,9 @@
  *    with the source hash and each PNG's sha256. `--no-figures` skips both, so the figures then
  *    read as stale until a figures run.
  *
+ * Exclude the study import at build time for a fixture. Hiding its panels would still embed
+ * invented numbers in the published HTML. A second, local build exercises the fixture instead.
+ *
  * Re-run it after any change to the page or to `bench/results/` or `bench/studies/`: staleness is a test failure
  * (`evals-export-source.mjs` owns how it is detected).
  */
@@ -18,9 +21,9 @@ import { fileURLToPath } from 'node:url';
 import vue from '@vitejs/plugin-vue';
 import { build } from 'vite';
 
-import { bench_results } from '../src/evals/results-plugin.ts';
+import { bench_results, study_source } from '../src/evals/results-plugin.ts';
 import {
-    EXPORT_PAGE, FIGURES, FIGURES_MANIFEST, SOURCE_META, THEMES, evals_source_hash, sha256_file,
+    EXPORT_PAGE, FIGURES, SOURCE_META, THEMES, evals_source_hash, sha256_file,
 } from './evals-export-source.mjs';
 
 const UI = fileURLToPath(new URL('../', import.meta.url));
@@ -30,13 +33,14 @@ const FIGURE_VIEWPORT = { width: 880, height: 1200 };
 /** A script or style body, safe to sit inside its own tag in an HTML file. */
 const inline_safe = (text) => text.replaceAll('</script', '<\\/script').replaceAll('</style', '<\\/style').replaceAll('<!--', '<\\!--');
 
-async function build_page() {
+async function build_page(with_study) {
     const result = await build({
         configFile: false,
         root: UI,
         base: './',
         logLevel: 'warn',
         plugins: [vue(), bench_results()],
+        define: { 'import.meta.env.EVALS_BENCH_ONLY': JSON.stringify(!with_study) },
         resolve: { dedupe: ['zod'] },
         build: { write: false, target: 'es2023', modulePreload: false, cssCodeSplit: false, rollupOptions: { input: `${UI}evals.html`, output: { codeSplitting: false } } },
     });
@@ -61,10 +65,11 @@ async function build_page() {
     return html;
 }
 
-async function take_figures() {
+async function take_figures(target, with_study) {
     const { chromium } = await import('playwright');
     // Start from none, so a figure the results no longer draw does not linger beside the new ones.
-    const dir = new URL('figures/', EXPORT_PAGE);
+    const dir = new URL('figures/', target);
+    const manifest = new URL('manifest.json', dir);
     for (const old of readdirSync(dir).filter((name) => name.endsWith('.png'))) rmSync(new URL(old, dir));
     const taken = new Set();
     const browser = await chromium.launch();
@@ -74,11 +79,13 @@ async function take_figures() {
             const errors = [];
             page.on('pageerror', (error) => errors.push(String(error)));
             page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
-            await page.goto(`${EXPORT_PAGE.href}?theme=${theme}`);
+            await page.goto(`${target.href}?theme=${theme}`);
             // A results file the page refuses draws `.ev-refused` and no panels: say why, not a timeout.
             await page.waitForSelector('.ev-panels, .ev-refused');
-            await page.locator('#ev-study').scrollIntoViewIfNeeded();
-            await page.waitForSelector('#ev-study[data-v-app]', { state: 'attached' });
+            if (with_study) {
+                await page.locator('#ev-study').scrollIntoViewIfNeeded();
+                await page.waitForSelector('#ev-study[data-v-app]', { state: 'attached' });
+            }
             const refused = await page.locator('.ev-refused').allInnerTexts();
             if (refused.length > 0) throw new Error(`the export refuses its results (${theme}):\n${refused.join('\n')}`);
             if (errors.length > 0) throw new Error(`the export logged errors (${theme}):\n${errors.join('\n')}`);
@@ -87,12 +94,10 @@ async function take_figures() {
                 const panel = page.locator(`[data-figure="${figure}"]`);
                 // A panel the results file has no block for is not drawn (`FIGURE_BLOCK`); the test checks which.
                 if ((await panel.count()) === 0) continue;
-                const preview = (await page.locator(`#ev-study [data-figure="${figure}"] .ev-fixture`).count()) > 0;
-                const folder = preview ? new URL('../../output/evals-fixture/', EXPORT_PAGE) : dir;
                 const name = `${figure}.${theme}.png`;
-                const file = fileURLToPath(new URL(name, folder));
+                const file = fileURLToPath(new URL(name, dir));
                 await panel.screenshot({ path: file });
-                if (!preview) taken.add(name);
+                taken.add(name);
                 console.log(`  ${file}`);
             }
             await page.close();
@@ -100,13 +105,19 @@ async function take_figures() {
     } finally {
         await browser.close();
     }
-    const figures = Object.fromEntries([...taken].sort().map((file) => [file, sha256_file(new URL(file, FIGURES_MANIFEST))]));
-    writeFileSync(FIGURES_MANIFEST, `${JSON.stringify({ source: evals_source_hash(), figures }, null, 2)}\n`);
-    console.log(`  ${fileURLToPath(FIGURES_MANIFEST)}`);
+    const figures = Object.fromEntries([...taken].sort().map((file) => [file, sha256_file(new URL(file, manifest))]));
+    writeFileSync(manifest, `${JSON.stringify({ source: evals_source_hash(), figures }, null, 2)}\n`);
+    console.log(`  ${fileURLToPath(manifest)}`);
 }
 
-const html = await build_page();
-mkdirSync(new URL('figures/', EXPORT_PAGE), { recursive: true });
-writeFileSync(EXPORT_PAGE, html);
-console.log(`${fileURLToPath(EXPORT_PAGE)}  ${(html.length / 1024).toFixed(0)} kB`);
-if (!process.argv.includes('--no-figures')) await take_figures();
+async function export_page(target, with_study) {
+    const html = await build_page(with_study);
+    mkdirSync(new URL('figures/', target), { recursive: true });
+    writeFileSync(target, html);
+    console.log(`${fileURLToPath(target)}  ${(html.length / 1024).toFixed(0)} kB`);
+    if (!process.argv.includes('--no-figures')) await take_figures(target, with_study);
+}
+
+const study = study_source();
+await export_page(EXPORT_PAGE, study === 'measured');
+if (study === 'fixture') await export_page(new URL('../../output/evals-fixture/index.html', EXPORT_PAGE), true);

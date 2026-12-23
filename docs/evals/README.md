@@ -16,9 +16,10 @@ where the corresponding blocks exist. Each figure opens on operator-graded turns
 available. Use **Comparison** on the page to switch sets or protocols. For missed work,
 ranked systems come first, then individual models and routes.
 
-Without a dated study, the page labels the examples from `fixture.json` as invented.
-The exporter writes their PNGs to the ignored `output/evals-fixture/` folder at the
-repository root. Keep those previews out of publications.
+When the selected study is a fixture, the public build excludes the entire study.
+The rack and the separate preview label every study panel as invented. Open
+`output/evals-fixture/index.html` at the repository root to inspect that preview.
+Its figures and manifest stay beside it in the ignored preview directory.
 
 In a README, a figure follows the reader's theme:
 
