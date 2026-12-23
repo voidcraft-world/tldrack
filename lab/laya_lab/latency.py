@@ -178,7 +178,7 @@ def bucket_of(value: float | None, spec: tuple[tuple[tuple[float, str], ...], st
     return over
 
 
-def spread(values: Sequence[int]) -> dict[str, Any]:
+def spread(values: Sequence[float]) -> dict[str, Any]:
     """`{n, p50, p90}` of some `ms` values (None for both when there are none)."""
     ordered = sorted(values)
     if not ordered:

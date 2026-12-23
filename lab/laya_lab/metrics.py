@@ -182,11 +182,6 @@ def _sigmoid(x: float) -> float:
     return 1 / (1 + math.exp(-x)) if x >= 0 else math.exp(x) / (1 + math.exp(x))
 
 
-def _log_sigmoid(x: float) -> float:
-    """log σ(x) without overflow at either end."""
-    return -math.log1p(math.exp(-x)) if x >= 0 else x - math.log1p(math.exp(x))
-
-
 def scale(probabilities: Sequence[float], temperature: float) -> list[float]:
     """Each p through one temperature: σ(logit(p) / T). T > 1 softens, T < 1 sharpens, T = 1 is the identity."""
     return [_sigmoid(_logit(p) / temperature) for p in probabilities]
@@ -200,14 +195,17 @@ def fit_temperature(probabilities: Sequence[float], expected: Sequence[bool]) ->
     if not any(e for _z, e in pairs) or all(e for _z, e in pairs) or all(abs(z) < 1e-9 for z, _e in pairs):
         return None
 
+    # −log σ(β·margin), which cannot overflow: |margin| is at most logit(1 − _EPS), and β at most 1 / the lowest T.
+    margins = [z if e else -z for z, e in pairs]
+
     def loss(beta: float) -> float:
-        return -sum(_log_sigmoid(beta * z) if e else _log_sigmoid(-beta * z) for z, e in pairs)
+        return sum(math.log1p(math.exp(-beta * margin)) for margin in margins)
 
     lo, hi = 1 / TEMPERATURE_BOUNDS[1], 1 / TEMPERATURE_BOUNDS[0]
     ratio = (math.sqrt(5) - 1) / 2
     a, b = hi - ratio * (hi - lo), lo + ratio * (hi - lo)
     fa, fb = loss(a), loss(b)
-    for _ in range(100):
+    for _ in range(60):  # the bracket is then under 1e-11, far inside the rounding below
         if fa <= fb:
             hi, b, fb = b, a, fa
             a = hi - ratio * (hi - lo)

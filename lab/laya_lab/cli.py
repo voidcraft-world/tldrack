@@ -343,6 +343,13 @@ def add_study(commands: Any) -> None:
     collect.add_argument("--voter", required=True, help="a voter of the study's config")
     collect.add_argument("--study", help="lab/studies/<name>.json, or a path to a config (default: the run's own, else first)")
     collect.add_argument("--device", default="auto", help=DEVICE_HELP)
+    which = report.add_mutually_exclusive_group()
+    which.add_argument(
+        "--no-ranking", action="store_true", help="the tables alone, in seconds: ranking takes minutes on a large set"
+    )
+    which.add_argument(
+        "--without-near", action="store_true", help="rank without the rows that share a conversation with a voter's training rows"
+    )
     report.add_argument("--cut", type=float, help="another ⚠️ cut for the open-work sets")
     report.add_argument(
         "--json", action="store_true", help="the figures as JSON; with --private it holds row positions, so it stays private"

@@ -9,7 +9,7 @@ Honest by construction:
 - **Out of fold on the very set it is measured on.** Each row's fold comes from a stable hash of its id, and a row is
   scored only by a stack fitted on the OTHER folds, so no row is ever scored by a stack that saw its label.
 - **Deterministic.** The folds are a hash, the features are the voters' logits (clipped), and the solver is damped
-  Newton with a fixed iteration count and a backtracking rule that compares exact objective values. Same rows, same
+  Newton with a fixed stopping rule and a backtracking rule that compares exact objective values. Same rows, same
   numbers, on every machine numpy runs on.
 - **The house rule decides the verdict** (`bench.paired_auc_delta`): the stack wins only when its paired ΔAUC against
   the best single voter has an interval that sits above zero. A positive point estimate inside a straddling interval
@@ -22,7 +22,6 @@ in-sample, and the report's `best_in_sample` column already says what one would 
 from __future__ import annotations
 
 import hashlib
-import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
@@ -37,6 +36,8 @@ EPS = 1e-4
 #: Inverse regularisation strength, in scikit-learn's convention, as the floor's.
 C = 1.0
 NEWTON_STEPS = 50
+#: Newton stops once a full step could lower the objective by no more than about this: past it lies only float noise.
+CONVERGED = 1e-15
 HALVINGS = 30
 
 
@@ -44,17 +45,13 @@ def fold_of(row_id: str) -> int:
     return int(hashlib.sha256(f"stack-fold:{row_id}".encode()).hexdigest()[:8], 16) % FOLDS
 
 
-def logit(p: float) -> float:
-    clipped = min(max(float(p), EPS), 1 - EPS)
-    return math.log(clipped / (1 - clipped))
-
-
 def features(columns: Sequence[Sequence[float]]) -> np.ndarray:
     """Rows × (voters + 1): each voter's logit, then a constant 1 for the bias."""
     n = len(columns[0]) if columns else 0
     matrix = np.ones((n, len(columns) + 1), dtype=np.float64)
     for column, ps in enumerate(columns):
-        matrix[:, column] = [logit(p) for p in ps]
+        clipped = np.clip(np.asarray(ps, dtype=np.float64), EPS, 1 - EPS)
+        matrix[:, column] = np.log(clipped / (1 - clipped))
     return matrix
 
 
@@ -80,6 +77,8 @@ def fit_logistic(matrix: np.ndarray, labels: np.ndarray) -> np.ndarray:
         curvature = p * (1 - p)
         hessian = (matrix.T * curvature) @ matrix / n + np.diag(penalty * mask + 1e-12)
         direction = np.linalg.solve(hessian, gradient)
+        if float(gradient @ direction) <= CONVERGED:
+            break
         step = 1.0
         for _halving in range(HALVINGS):
             trial = weights - step * direction

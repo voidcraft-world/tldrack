@@ -151,8 +151,9 @@ A **skippable turn** has no work left.
 - **Nothing is scored on the rows that shaped it.** Columns, weights, temperature and ✅ cut come from other sessions
   (`nested_cv`) or from development rows (`pick_check_cut`). A `coverage_curve` picks its cuts on the rows it draws, so
   it compares systems and is never quoted as a result.
-- **Two systems are compared on the same turns**: `paired_bootstrap` redraws whole sessions, `mcnemar` counts the turns
-  only one of them missed, and `holm` corrects when several are tried.
+- **Two systems are compared on the same turns**: `paired_bootstrap` redraws whole sessions and `sign_flip` tests whole
+  sessions, and `holm` corrects when several are tried. `mcnemar` counts the turns only one of them missed as if they were
+  independent, so it is for turns of different sessions.
 
 It decides no live cut. The rack's ⚠️ and ✅ cuts and the promotion gate still follow the cost rule, which charges a false
 ⚠️ more than a missed one: owned by `bridge/tldrack/open_work.py` `FALSE_WARNING_COST` — see the note there.
@@ -309,6 +310,8 @@ OPENROUTER_MODEL_1_16="${MODEL_ID}" uv run laya-lab study collect --run study1 -
 
 uv run laya-lab study status --run study1
 uv run laya-lab study report --run study1 --private      # --cut for another ⚠️ cut, --json for the figures as JSON
+uv run laya-lab study report --run study1 --no-ranking              # the tables alone, in seconds
+uv run laya-lab study report --run study1 --private --without-near  # ranks without the rows near a voter's training
 ```
 
 - **A study is a config**, `studies/<name>.json`: its voters, question sets, datasets and repeats. The run's folder
@@ -334,6 +337,23 @@ uv run laya-lab study report --run study1 --private      # --cut for another ⚠
   ⚠️ counts. A Laya checkpoint's ✅ is drawn at its own live cut and every other system's at the code's. A row whose cut
   was swept on these turns says so. There is no verdict where NEEDS YOU was never graded. A voter that has not
   finished is listed with how far it is, and one that answered other rows than today's is listed to collect again.
+- **The ranking** under each table puts every system in the order of the win rule: each question of each voter alone, a
+  voter's questions together, and for each group of voters a mean, a weighted mean, a stack, a confidence vote, the most
+  cautious vote, agreement, a router, abstention, cascades, forward question selection and both ablations (drop a model,
+  drop a question). All of them answer the same rows over the same ten deals of whole conversations, each with a ✅ cut
+  picked on other conversations. Served Laya is also there as it runs, at its live cut (`laya-served (live)`).
+  Each line has the median count with its exact interval, the share of turns that reached the system's largest voter, the
+  mean and 90th percentile ms a turn, and the paired difference from served Laya and from the system's own best member.
+  Its unit is the conversation: the interval redraws whole ones and the p flips the sign of whole ones. `*` marks a
+  difference in checked turns from served Laya that holds after Holm over all of them. Nothing else is adjusted.
+  A system with a miss nobody told RUNNING from NEEDS YOU is "first so far", never the winner. A voter is left out and
+  named when it alone, or with the others, would leave under half of the set. The lines above the ranking count each
+  voter's rows that calibrated it or share a conversation with its training; `--without-near` ranks without the latter. A cut picked at the limit lands on either side of it on new
+  turns, so read "inside in 6 of 10 deals" as a near tie with the limit. A ranking shortlists; it proves nothing about the
+  system it picked. How each one combines, what a cascade passes on and what a turn costs: owned by
+  `laya_lab/decision_ensembles.py` — see the notes there.
+- **`groups`** in the config names the voters to combine, a list each, the smallest first: a cascade asks that one first.
+  Left out, they are Laya, Kev and the hosted voter as the first study had them.
 - **Private rows a voter has met.** Each voter is scored without the ones it trained on, from the record beside its
   folder (`<folder>.data/train.jsonl`). Only the NEEDS YOU comparison with served Laya uses fewer, the rows neither
   trained on, and its line says how many; with no NEEDS YOU turn among them there is no verdict. The line also counts the

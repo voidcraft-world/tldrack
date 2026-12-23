@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import random
 
 from dataclasses import replace
@@ -404,6 +405,82 @@ def test_named_candidates_are_the_only_choice():
     found = ds.nested_cv(columns, expected, needs, groups, candidates=[["noise"], ["good"]], repeats=1)[0]
     assert {pick.columns for pick in found.picks} == {("good",)}
     assert all(found.rows.cuts[i] == found.picks[f].cut for i, f in enumerate(found.folds))
+
+
+def test_a_search_adds_and_drops_whole_units():
+    expected, needs, groups, rng = study()
+    columns = {"good": signal(expected, rng, 0.6), "also": signal(expected, rng, 0.5), "x": [rng.random() for _ in expected]}
+    columns["y"] = [rng.random() for _ in expected]
+    units = [("good", "also"), ("x", "y")]
+    for ablate in (False, True):
+        found = ds.nested_cv(columns, expected, needs, groups, units=units, ablate=ablate, repeats=1)[0]
+        assert {pick.columns for pick in found.picks} == {("good", "also")}, ablate
+        assert len(found.fitted) == ds.OUTER_FOLDS
+    alone = ds.nested_cv(columns, expected, needs, groups, ablate=True, repeats=1)[0]  # a unit is a column by default
+    assert all("good" in pick.columns and not {"x", "y"} <= set(pick.columns) for pick in alone.picks)
+    for wrong in ({"candidates": [["good"]], "ablate": True}, {"units": [[]]}, {"units": []}):
+        with pytest.raises(ValueError, match="nested_cv: "):
+            ds.nested_cv(columns, expected, needs, groups, **wrong)
+
+
+def test_paired_rates_are_the_paired_bootstrap_of_many_pairs():
+    expected, needs, groups, rng = study(turns=60, sessions=12)
+    mine, theirs = (rows(signal(expected, rng, s), expected, needs, groups, cut=0.4) for s in (0.3, 0.6))
+    rates = ds.PairedRates(mine, resamples=300)
+    found = rates([float(c) for c in mine.checked()], [float(c) for c in theirs.checked()])
+    for name, statistic in (("misses", ds.miss_rate), ("checked", ds.checked_rate)):
+        slow = ds.paired_bootstrap({"mine": mine, "theirs": theirs}, statistic, "theirs", resamples=300)["mine"]
+        figures = {key: value for key, value in found[name].items() if key != "p"}
+        assert figures == pytest.approx(
+            {"delta": slow["delta"], "lo": slow["delta_lo"], "hi": slow["delta_hi"], "draws": slow["draws"]}
+        )
+    assert rates([0.5] * 60, [0.0] * 60, deals=2)["checked"]["delta"] == 0.5
+    # Ten deals of the same marks are the same evidence as one.
+    once, tenfold = ([float(c) for c in system.checked()] for system in (mine, theirs))
+    assert rates(once, tenfold, deals=10) == found
+    with pytest.raises(ValueError, match="share of 3 deals"):
+        rates([0.5] * 60, [0.0] * 60, deals=3)
+    assert ds.PairedRates(rows([0.1, 0.2], [F, F]), resamples=9)([1, 1], [0, 0])["misses"]["delta"] is None
+    with pytest.raises(ValueError, match="nothing to redraw"):
+        ds.PairedRates(rows([0.1, 0.2], [T, F], groups=[1, 1]))
+
+
+def test_the_sign_flip_by_hand_and_against_every_pattern():
+    assert ds.sign_flip([]) == ds.sign_flip([0, 0]) == 1
+    assert ds.sign_flip([3]) == 1, "one conversation proves nothing"
+    assert ds.sign_flip([1] * 6) == ds.sign_flip([-4] * 6 + [0] * 9) == 2 / 2**6
+    assert ds.sign_flip([1] * 20) == 2 / 2**20, "far under any level Holm asks for"
+    rng = random.Random(5)
+    for _ in range(20):
+        gaps = [rng.randint(-6, 6) for _ in range(9)]
+        flips = [sum(sign * gap for sign, gap in zip(signs, gaps)) for signs in itertools.product((1, -1), repeat=9)]
+        assert ds.sign_flip(gaps) == pytest.approx(sum(abs(total) >= abs(sum(gaps)) for total in flips) / 2**9)
+
+
+def test_equal_systems_on_turns_that_agree_within_a_conversation_are_seldom_told_apart():
+    """The same true rate for both, 40 conversations of 5 turns whose disagreements go together: a test at 0.05 may be
+    wrong once in 20. By turns McNemar is wrong far more often."""
+    rng = random.Random(1)
+    groups = [i // 5 for i in range(200)]
+    rates = ds.PairedRates(rows([0.0] * 200, [F] * 200, groups=groups), resamples=1)
+    by_turn = by_conversation = 0
+    for _ in range(400):
+        shared = [rng.random() for _ in range(40)]
+        drawn = [shared[group] if rng.random() < 0.9 else rng.random() for group in groups]
+        # Under 0.25 only the first system draws ✅, up to 0.5 only the second, past 0.75 both.
+        mine, theirs = ([u < 0.25 or u > 0.75 for u in drawn], [0.25 <= u < 0.5 or u > 0.75 for u in drawn])
+        pair = [rows([0.1 if c else 0.9 for c in marks], [F] * 200, groups=groups, cut=0.5) for marks in (mine, theirs)]
+        by_turn += ds.mcnemar(pair[0], pair[1], on="checked")["p"] < 0.05
+        by_conversation += rates(mine, theirs)["checked"]["p"] < 0.05
+    assert by_conversation / 400 <= 0.075 and by_turn / 400 >= 0.2
+
+
+def test_holm_s_adjusted_p_is_under_alpha_where_holm_rejects():
+    assert ds.holm_p([0.01, 0.04, 0.03]) == pytest.approx([0.03, 0.06, 0.06]) and ds.holm_p([]) == []
+    rng = random.Random(2)
+    for _ in range(50):
+        ps = [rng.random() ** 4 for _ in range(12)]
+        assert [p < 0.05 for p in ds.holm_p(ps)] == [rejected for rejected, _level in ds.holm(ps, 0.05)]
 
 
 def test_the_comparison_reads_only_the_turns_served_laya_may_be_scored_on():

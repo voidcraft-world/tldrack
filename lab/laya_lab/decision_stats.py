@@ -8,7 +8,8 @@ EXACT INTERVALS (`share`). Every count over a count is per 100 with its two-side
 limit is judged on a handful of misses, where an approximate interval can be too narrow, and this one never covers less
 than it says. `proven` reads the one-sided 95% upper bound (`upper_bound`), which zero misses reach at 59 open turns.
 Both treat turns as independent. Turns of one session are not quite, so a verdict carries its session count, and a
-comparison between systems comes from `paired_bootstrap`, which redraws whole sessions.
+comparison between systems comes from `paired_bootstrap`, which redraws whole sessions. A p that has to hold under Holm comes from `sign_flip`, whose unit is the session too: `mcnemar`
+counts turns, so it rejects far too often when the turns of a session agree.
 
 FLAGS READ THE UNROUNDED NUMBERS. A `share` rounds for print; `inside_limit` and `proven` never compare a rounded value.
 
@@ -24,7 +25,7 @@ from __future__ import annotations
 import functools
 import math
 from collections.abc import Callable, Hashable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -353,6 +354,24 @@ def checked_rate(rows: Rows) -> float | None:
     return sum(said) / len(said) if said else None
 
 
+def _percentiles(values: Sequence[float]) -> tuple[float | None, float | None]:
+    """The 95% percentile interval of a statistic's draws."""
+    if not len(values):
+        return None, None
+    ordered, tail = sorted(values), (1 - LEVEL) / 2
+    return round(agreement.percentile(ordered, tail), 4), round(agreement.percentile(ordered, 1 - tail), 4)
+
+
+def _sessions(groups: Sequence[Hashable]) -> list[list[int]]:
+    """The turns of each session. Under two sessions is a ValueError: there is nothing to redraw."""
+    members: dict[Hashable, list[int]] = {}
+    for i, group in enumerate(groups):
+        members.setdefault(group, []).append(i)
+    if len(members) < 2:
+        raise ValueError(f"paired_bootstrap: {len(members)} session(s), nothing to redraw")
+    return list(members.values())
+
+
 def paired_bootstrap(
     systems: Mapping[str, Rows],
     statistic: Callable[[Rows], float | None],
@@ -369,12 +388,7 @@ def paired_bootstrap(
     base = systems[baseline]
     for rows in systems.values():
         _require_same_turns(base, rows)
-    members: dict[Hashable, list[int]] = {}
-    for i, group in enumerate(base.groups):
-        members.setdefault(group, []).append(i)
-    if len(members) < 2:
-        raise ValueError(f"paired_bootstrap: {len(members)} session(s), nothing to redraw")
-    sessions = list(members.values())
+    sessions = _sessions(base.groups)
     rng = np.random.default_rng(seed)
     drawn: dict[str, list[float]] = {name: [] for name in systems}
     for _ in range(resamples):
@@ -384,18 +398,12 @@ def paired_bootstrap(
             for name, value in found.items():
                 drawn[name].append(float(value))  # type: ignore[arg-type]
 
-    def interval(values: Sequence[float]) -> tuple[float | None, float | None]:
-        if not values:
-            return None, None
-        ordered, tail = sorted(values), (1 - LEVEL) / 2
-        return round(agreement.percentile(ordered, tail), 4), round(agreement.percentile(ordered, 1 - tail), 4)
-
     whole = {name: statistic(rows) for name, rows in systems.items()}
     out = {}
     for name, value in whole.items():
         against = whole[baseline]
-        lo, hi = interval(drawn[name])
-        delta_lo, delta_hi = interval([a - b for a, b in zip(drawn[name], drawn[baseline])])
+        lo, hi = _percentiles(drawn[name])
+        delta_lo, delta_hi = _percentiles([a - b for a, b in zip(drawn[name], drawn[baseline])])
         out[name] = {
             "value": None if value is None else round(value, 4),
             "lo": lo,
@@ -408,10 +416,72 @@ def paired_bootstrap(
     return out
 
 
+def sign_flip(gaps: Sequence[int]) -> float:
+    """The exact two-sided p of a paired test whose unit is the conversation. `gaps` holds each one's difference between
+    two systems, in whole units. If neither system is better, a conversation's gap is as likely to point the other way,
+    whatever its turns share, so p is the chance that random signs give a total at least this far from zero. Every sign
+    pattern is counted, by adding one conversation at a time to the distribution of the total, so no p is too small to
+    resolve. A conversation without a gap says nothing. With k that differ, no p is under 2^(1 − k)."""
+    told = [abs(int(gap)) for gap in gaps if gap]
+    if not told:
+        return 1.0
+    unit = math.gcd(*told)
+    told, total = [gap // unit for gap in told], abs(sum(int(gap) for gap in gaps)) // unit
+    reach = sum(told)
+    chance = np.zeros(2 * reach + 1)  # of each total from −reach to reach
+    chance[reach] = 1.0
+    for gap in told:
+        moved = np.zeros_like(chance)
+        moved[gap:] += chance[: len(chance) - gap] / 2
+        moved[: len(chance) - gap] += chance[gap:] / 2
+        chance = moved
+    return min(1.0, float(chance[reach + total :].sum() + chance[: reach - total + 1].sum()))
+
+
+class PairedRates:
+    """`paired_bootstrap` of `miss_rate` and `checked_rate`, for many pairs of systems on the same turns: one set of
+    draws, kept. It reads marks, not rows: per turn 1 for a ✅ and 0 for none, or the share of `nested_cv`'s deals that
+    drew one. So a system scored over ten deals is one mark a turn, and its deals never count as more turns. Each
+    difference carries the p of `sign_flip` over the sessions."""
+
+    def __init__(self, rows: Rows, *, resamples: int = RESAMPLES, seed: int = SEED) -> None:
+        self._sessions = _sessions(rows.groups)
+        size, rng = len(self._sessions), np.random.default_rng(seed)
+        #: How often each draw took each session: the very draws of `paired_bootstrap`.
+        self._drawn = np.array(
+            [np.bincount(rng.integers(size, size=size), minlength=size) for _ in range(resamples)], dtype=float
+        )
+        is_open = np.array([bool(e) for e in rows.expected])
+        self._of = {"misses": is_open.astype(float), "checked": (~is_open).astype(float)}
+
+    def _by_session(self, values: np.ndarray) -> np.ndarray:
+        return np.array([values[index].sum() for index in self._sessions])
+
+    def __call__(self, mine: Sequence[float], theirs: Sequence[float], deals: int = 1) -> dict[str, dict[str, Any]]:
+        """`{misses, checked}`, each `{delta, lo, hi, draws, p}`: my share minus theirs, None without a turn of that class.
+        Every mark is a whole number of `deals`-ths, or it is a ValueError: `sign_flip` counts in them."""
+        out = {}
+        apart = np.array(mine, dtype=float) - np.array(theirs, dtype=float)
+        whole = np.rint(apart * deals)
+        if not np.allclose(apart * deals, whole, atol=1e-6):
+            raise ValueError(f"paired rates: a mark is not a share of {deals} deals")
+        for name, of in self._of.items():
+            gap = self._by_session(whole * of) / deals
+            turns = self._by_session(of)
+            under = self._drawn @ turns
+            held = under > 0
+            lo, hi = _percentiles((self._drawn @ gap)[held] / under[held])
+            delta = round(float(gap.sum() / turns.sum()), 4) if turns.sum() else None
+            out[name] = {"delta": delta, "lo": lo, "hi": hi, "draws": int(held.sum())}
+            out[name]["p"] = sign_flip([int(units) for units in self._by_session(whole * of)])
+        return out
+
+
 def mcnemar(candidate: Rows, served: Rows, *, on: str = "misses") -> dict[str, Any]:
     """The exact McNemar test between two systems on the same turns: `more` asks whether the candidate has more
     `misses` (or, `on="checked"`, more skippable turns checked) than `served`, `fewer` the opposite, each a
-    `metrics.paired_test`; `p` is two-sided."""
+    `metrics.paired_test`; `p` is two-sided. It takes turns as independent, which turns of one session are not: use
+    `sign_flip` where a session has several."""
     if on not in ("misses", "checked"):
         raise ValueError(f"mcnemar: on {on!r}, not misses or checked")
     _require_same_turns(candidate, served)
@@ -432,6 +502,15 @@ def holm(ps: Sequence[float], alpha: float) -> list[tuple[bool, float]]:
         rejecting = rejecting and ps[index] < level
         held[index] = (rejecting, level)
     return held
+
+
+def holm_p(ps: Sequence[float]) -> list[float]:
+    """Holm's adjusted p per p, in input order: `holm` rejects at α exactly those under α."""
+    out, highest = [1.0] * len(ps), 0.0
+    for rank, index in enumerate(sorted(range(len(ps)), key=lambda i: ps[i])):
+        highest = max(highest, min(1.0, (len(ps) - rank) * ps[index]))
+        out[index] = highest
+    return out
 
 
 # ── nested cross-validation ───────────────────────────────────────────────────
@@ -496,6 +575,9 @@ class Repeat:
     folds: list[int]
     #: Per outer fold.
     picks: list[Pick]
+    #: Per outer fold, the system that scored it, before its temperature. A `Fit` may return more than a plain function
+    #: (a cascade says which turns it passed on), and this is where to ask it.
+    fitted: list[Predict] = field(default_factory=list, compare=False, repr=False)
 
 
 def _take(columns: Mapping[str, Sequence[float]], names: Sequence[str], index: Sequence[int]) -> Columns:
@@ -525,6 +607,8 @@ def nested_cv(
     groups: Sequence[Hashable],
     *,
     candidates: Sequence[Sequence[str]] | None = None,
+    units: Sequence[Sequence[str]] | None = None,
+    ablate: bool = False,
     fit: Fit = fit_stack,
     limit: float = MISS_LIMIT,
     served: Rows | None = None,
@@ -536,21 +620,28 @@ def nested_cv(
     """A fitted system scored on turns it never saw, `repeats` times over (module note: NESTED).
 
     `columns` holds each voter's or question's p per turn. `candidates` are the column sets to choose between, one for no
-    choice; None grows a set one column at a time (forward selection). Sets are compared on the inner folds by the win
-    rule: more skippable turns checked at the limit, then the lower log loss (`_forward` asks more of a further column).
+    choice; None searches for one: forward selection grows it from nothing, or with `ablate` it is what is left after
+    dropping from all of them (`_forward`, `_ablate`). A search adds or drops a unit at a time: one of `units` (a
+    question put to every model, a model with all its questions), by default a column. Sets are compared on the inner
+    folds by the win rule: more skippable turns checked at the limit, then the lower log loss.
     `served`, served Laya on the same turns at
     its live cut, holds each picked cut to its NEEDS YOU misses too.
 
     ValueError when the sessions cannot fill the folds or a fold leaves one class to fit on."""
     if not columns or (candidates is not None and (not candidates or not all(candidates))):
         raise ValueError("nested_cv: no columns to fit on")
+    if candidates is not None and (units is not None or ablate):
+        raise ValueError("nested_cv: named candidates leave nothing to search for")
+    searched = [tuple(unit) for unit in (units if units is not None else [[name] for name in columns])]
+    if not searched or not all(searched):
+        raise ValueError("nested_cv: an empty unit")
     for column in columns.values():  # each column is a p per turn, held to what `Rows` holds one to
         Rows(column, expected, needs, groups)
     rows = Rows([0.0] * len(expected), expected, needs, groups)
     if served is not None:
         _require_same_turns(rows, served)
 
-    def one_fold(train: list[int], test: list[int], inner_seed: Sequence[int]) -> tuple[Pick, Sequence[float]]:
+    def one_fold(train: list[int], test: list[int], inner_seed: Sequence[int]) -> tuple[Pick, Predict, Sequence[float]]:
         inner_folds = group_folds([groups[i] for i in train], [expected[i] for i in train], inner, inner_seed)
         theirs = None if served is None else served.take(train)
 
@@ -565,44 +656,68 @@ def nested_cv(
             judged = [(tuple(names), judge(names)) for names in candidates]
             chosen, (_checked, _loss, answered) = min(judged, key=lambda pair: (-pair[1][0], pair[1][1]))
         else:
-            chosen, answered = _forward(list(columns), judge)
+            chosen, answered = (_ablate if ablate else _forward)(searched, judge)
         temperature = fit_temperature(answered.probabilities, answered.expected) or 1.0
         cut = pick_check_cut(replace(answered, probabilities=scale(answered.probabilities, temperature)), limit, theirs)
         assert cut is not None
         predict = fit(_take(columns, chosen, train), [bool(expected[i]) for i in train])
-        return Pick(chosen, temperature, cut), scale(list(predict(_take(columns, chosen, test))), temperature)
+        return Pick(chosen, temperature, cut), predict, scale(list(predict(_take(columns, chosen, test))), temperature)
 
     out = []
     for repeat in range(repeats):
         folds = group_folds(groups, expected, outer, (seed, repeat))
         probabilities, cuts = [0.0] * len(rows), [0.0] * len(rows)
-        picks = []
+        picks, fitted = [], []
         for fold in range(outer):
             test = [i for i, f in enumerate(folds) if f == fold]
-            pick, answers = one_fold([i for i, f in enumerate(folds) if f != fold], test, (seed, repeat, fold))
+            pick, predict, answers = one_fold([i for i, f in enumerate(folds) if f != fold], test, (seed, repeat, fold))
             picks.append(pick)
+            fitted.append(predict)
             for i, p in zip(test, answers):
                 probabilities[i], cuts[i] = p, pick.cut
-        out.append(Repeat(replace(rows, probabilities=probabilities, cuts=cuts), folds, picks))
+        out.append(Repeat(replace(rows, probabilities=probabilities, cuts=cuts), folds, picks, fitted))
     return out
 
 
-def _forward(names: Sequence[str], judge: Callable[[Sequence[str]], tuple[int, float, Rows]]) -> tuple[tuple[str, ...], Rows]:
-    """Forward selection: the best single column, then the best further one while some column lowers the log loss by
-    `MIN_GAIN` and checks no fewer turns."""
+Judge = Callable[[Sequence[str]], tuple[int, float, Rows]]
+Units = Sequence[tuple[str, ...]]
 
-    def best_of(
-        trials: list[tuple[str, ...]], held: tuple[int, float] | None
-    ) -> tuple[tuple[str, ...], tuple[int, float, Rows]] | None:
-        judged = [(trial, judge(trial)) for trial in trials]
-        allowed = [pair for pair in judged if held is None or (pair[1][0] >= held[0] and pair[1][1] <= held[1] - MIN_GAIN)]
+
+def _columns_of(units: Units) -> tuple[str, ...]:
+    return tuple(name for unit in units for name in unit)
+
+
+def _earns(more: tuple[int, float, Rows], less: tuple[int, float, Rows]) -> bool:
+    """Whether the further unit of `more` earns its place: a log loss lower by `MIN_GAIN`, and no fewer turns checked."""
+    return more[0] >= less[0] and more[1] <= less[1] - MIN_GAIN
+
+
+def _forward(units: Units, judge: Judge) -> tuple[tuple[str, ...], Rows]:
+    """Forward selection: the best unit alone, then the best further one while one `_earns` its place."""
+
+    def best_of(trials: list[list[tuple[str, ...]]], held: tuple[int, float, Rows] | None) -> Any:
+        judged = [(trial, judge(_columns_of(trial))) for trial in trials]
+        allowed = [pair for pair in judged if held is None or _earns(pair[1], held)]
         return min(allowed, key=lambda pair: (-pair[1][0], pair[1][1]), default=None)
 
-    best = best_of([(name,) for name in names], None)
-    assert best is not None  # nested_cv refuses an empty `columns`
-    while (grown := best_of([(*best[0], name) for name in names if name not in best[0]], best[1][:2])) is not None:
+    best = best_of([[unit] for unit in units], None)  # nested_cv refuses no units
+    while (grown := best_of([[*best[0], unit] for unit in units if unit not in best[0]], best[1])) is not None:
         best = grown
-    return best[0], best[1][2]
+    return _columns_of(best[0]), best[1][2]
+
+
+def _ablate(units: Units, judge: Judge) -> tuple[tuple[str, ...], Rows]:
+    """Ablation: from every unit, drops one at a time while some unit does not `_earns` its place beside the others,
+    the one whose loss is felt least first. The bar is `_forward`'s, so a unit stays only where it would be added."""
+    kept, held = list(units), judge(_columns_of(units))
+    while len(kept) > 1:
+        without = [[other for other in kept if other != unit] for unit in kept]
+        judged = [(rest, judge(_columns_of(rest))) for rest in without]
+        idle = [pair for pair in judged if not _earns(held, pair[1])]
+        if not idle:
+            break
+        kept, held = min(idle, key=lambda pair: (-pair[1][0], pair[1][1]))
+    return _columns_of(kept), held[2]
 
 
 def nested_summary(found: Sequence[Repeat], limit: float = MISS_LIMIT, served: Rows | None = None) -> dict[str, Any]:

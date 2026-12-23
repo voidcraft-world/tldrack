@@ -132,3 +132,17 @@ def test_a_stack_or_mean_endpoint_name_is_refused():
     for spec in ("stack=http://127.0.0.1:1", "mean=http://127.0.0.1:1", "floor=http://127.0.0.1:1"):
         with pytest.raises(compare.Refused):
             compare.parse_spec(spec)
+
+
+def test_a_newton_step_that_overshoots_is_halved_until_it_lowers_the_loss(monkeypatch):
+    # Columns far past a clipped logit, so that a full step from zero lands on the far side.
+    far = [[5, -12], [0, -1], [-461, -281], [99, -355], [-194, 493], [1, -1], [1, -1], [488, -176]]
+    matrix, labels = np.array([[*row, 1.0] for row in far]), np.array([0.0, 0, 0, 0, 1, 1, 0, 0])
+    tried = []
+    original = stack._objective
+    monkeypatch.setattr(stack, "_objective", lambda *a: tried.append(original(*a)) or tried[-1])
+    weights = stack.fit_logistic(matrix, labels)
+    assert any(later > best for later, best in zip(tried[1:], np.minimum.accumulate(tried))), "a step overshot"
+    penalty, mask = 1 / (stack.C * len(far)), np.array([1.0, 1.0, 0.0])
+    gradient = matrix.T @ (stack.sigmoid(matrix @ weights) - labels) / len(far) + penalty * mask * weights
+    assert np.abs(gradient).max() < 1e-5, "and the fit still ends at the lowest loss"
