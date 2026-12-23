@@ -438,9 +438,9 @@ def read_sheet(path: Path) -> Sheet:
     lines = [files.loads(line) for line in raw[:end].splitlines()]
     if not lines:
         return Sheet(None, [], [], 0)
-    if not all(isinstance(line, dict) for line in lines):
-        raise ValueError(f"{path.name}: not a study file")
-    header = {"mode": question_bank.TOGETHER, **lines[0]}  # a file from before there were modes says none
+    objects = all(isinstance(line, dict) for line in lines)
+    # A file from before there were modes says none.
+    header = {"mode": question_bank.TOGETHER, **lines[0]} if objects else {}
     answers: list[tuple[Any, Any]] = []
     if any(key not in header for key in (*SAME, "commit")):
         raise ValueError(f"{path.name}: not a study file")
