@@ -119,6 +119,48 @@ def test_parse_lcov_counts_a_line_once_and_only_the_projects_own_source(tmp_path
     assert parse_lcov(lcov, project) == {"web/src/clock.ts": Tally(3, 1), "web/src/idle.ts": Tally(1, 1)}
 
 
+#: Stands in for `coverage`: `run` leaves the names of the files it was given as its data, `combine` joins them.
+FAKE_COVERAGE = """
+import os, pathlib, sys
+data = pathlib.Path(os.environ["COVERAGE_FILE"])
+if sys.argv[1] == "run":
+    files = [a for a in sys.argv if a.endswith(".py")]
+    if "tests/test_dies.py" in files:
+        sys.exit(3)
+    data.write_text(" ".join(files) or "whole")
+else:
+    data.write_text(" ".join(pathlib.Path(a).read_text() for a in sys.argv[3:]))
+"""
+
+
+def shard_project(tmp_path: Path, monkeypatch, manifest: str) -> tuple[Path, list[str]]:
+    monkeypatch.setattr(covered, "ROOT", tmp_path)
+    (tmp_path / "big" / "tests").mkdir(parents=True)
+    (tmp_path / "big" / "pyproject.toml").write_text(manifest)
+    for number in range(12):
+        (tmp_path / "big" / "tests" / f"test_{number}.py").write_text("")
+    return tmp_path / "big", [sys.executable, "-c", FAKE_COVERAGE]
+
+
+def test_a_sharded_suite_is_measured_whole_in_one_job(tmp_path: Path, monkeypatch):
+    project, tool = shard_project(tmp_path, monkeypatch, "[tool.tldrack]\ntest-shards = 3\n")
+    covered.run_shards(project, tool, [], tmp_path / "data")
+    assert sorted((tmp_path / "data").read_text().split()) == sorted(f"tests/test_{n}.py" for n in range(12))
+
+
+def test_an_unsharded_suite_is_one_run(tmp_path: Path, monkeypatch):
+    project, tool = shard_project(tmp_path, monkeypatch, "")
+    covered.run_shards(project, tool, [], tmp_path / "data")
+    assert (tmp_path / "data").read_text() == "whole"
+
+
+def test_a_shard_that_measured_nothing_is_an_error_never_a_smaller_count(tmp_path: Path, monkeypatch):
+    project, tool = shard_project(tmp_path, monkeypatch, "[tool.tldrack]\ntest-shards = 3\n")
+    (project / "tests" / "test_dies.py").write_text("")
+    with pytest.raises(RuntimeError, match="1 of 3 runs left no coverage data"):
+        covered.run_shards(project, tool, [], tmp_path / "data")
+
+
 def test_node_command_widens_the_projects_own_test_script(tmp_path: Path):
     (tmp_path / "package.json").write_text('{"scripts": {"test": "node --import ./tests/setup.mjs --test tests/*.test.ts"}}')
     command = covered.node_command(tmp_path, tmp_path / "out.info")
