@@ -2,24 +2,18 @@
 else, and can only return a report.
 
 THE WIRE is `schemas/src/reviews.ts`: the shapes, the bounds and the rules between a packet, an answer and a report. This
-module owns the capability, the instruction, the launch, the checks on the answer, and a report's counts and usage. The
-packet comes from the evidence module, which also takes secrets out of it; the attempt is kept by the store. The process
-it runs in: owned by `review_sandbox.py` — see the note there.
-
-ONE PATH, NO FALLBACK. `run_review` asks `review_capability` again before each launch: the switch, the platform, the
-login, its bill, the plan's room, the client's release and the canary. Any one missing ends the attempt with that reason
-and nothing sent. `claude_cli.run_agent` is not used, because it starts the client with the operator's full access and takes plain
-text where a structured answer was asked for. Its models, limits and plan readings are.
+module owns the instruction, the check of a packet before it goes, the checks on the answer, and a report's counts. The
+packet comes from the evidence module, which also takes secrets out of it; the attempt is kept by the store. The launch, its
+capability and what it refuses of the client: owned by `sandboxed_call.py` — see the note there.
 
 OFF, AND NO LOGIN, UNTIL THE OPERATOR SAYS OTHERWISE, TWICE. `ReviewSetup.on` is the operator's switch
-(`features.py` `adversarial_review`), off in a setup that names none. It is asked with the rest of the capability and once
-more just before the client starts, so no caller goes round it. The sandbox closes the Keychain, so a review also needs a
-`ReviewLogin` of its own. Nothing in this module reads, finds or stores one. The file it comes from, which any program
-running as the same user can read, and why no variable is ever a login: owned by `review_login.py` — see the note there.
+(`features.py` `adversarial_review`), off in a setup that names none. The launch asks it twice, so no caller goes round it.
+The sandbox closes the Keychain, so a review also needs a `ReviewLogin` of its own. Nothing in this module reads, finds or
+stores one. The file it comes from, which any program running as the same user can read, and why no variable is ever a login:
+owned by `review_login.py` — see the note there.
 
-THE EVIDENCE IS DATA. The instruction is fixed and holds no word of the packet. The packet goes in on stdin as one JSON
-object, so no text in it can end its own string. Whatever a text in it asks for, the reviewer has no tool to do it with,
-and an answer from a session that offered or called one is refused whole.
+THE EVIDENCE IS DATA. The instruction is fixed and holds no word of the packet, which goes in on stdin as one JSON object, so
+no text in it can end its own string.
 
 AN ANSWER IS CHECKED, NEVER REPAIRED. `validate_report` holds it to the packet: one verdict for each task, only evidence
 that was supplied, verdicts that agree with the concerns, no field the wire does not name.
@@ -30,28 +24,15 @@ message, not the answer that was refused. Nothing here logs.
 
 from __future__ import annotations
 
-import json
-import os
-import re
 import threading
 import time
-import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from tldrack import headless
-from tldrack.claude_cli import (
-    CALL_TIMEOUT_SECONDS,
-    MAX_TURN_BUDGET_USD,
-    MODEL_ALIASES,
-    SUBSCRIPTION_KEY_SOURCE,
-    PlanLedger,
-    parse_stream,
-    plan_of,
-)
+from tldrack.claude_cli import CALL_TIMEOUT_SECONDS, MAX_TURN_BUDGET_USD, MODEL_ALIASES, PlanLedger
 from tldrack.findings import compact_json, utf8_bytes
-from tldrack.review_plan import Usage, plan_room
+from tldrack.review_plan import Usage
 from tldrack.review_sandbox import Isolation, Room, Seatbelt, canary_holds
 from tldrack.review_wire import (
     REVIEW_CONCERNS_MAX,
@@ -61,7 +42,17 @@ from tldrack.review_wire import (
     REVIEW_TASKS_MAX,
     digest_of,
 )
-from tldrack.shared_memory import MEMORY_REV_MAX
+from tldrack.sandboxed_call import PROVEN_CLIENTS as PROVEN_CLIENTS
+from tldrack.sandboxed_call import (
+    AnswerRefused,
+    CallKind,
+    CallLimits,
+    CallLogin,
+    CallSetup,
+    client_version,
+    proven_client,
+    run_call,
+)
 
 # ── The twin of schemas/src/reviews.ts, as far as this module holds it ────────────────────────────────────────────
 # Bounds, patterns and names: owned by schemas/src/reviews.ts — see the notes there.
@@ -78,45 +69,21 @@ REVIEW_CONCERN_MAX_BYTES = 10 * 1024
 REVIEW_VERDICTS = ("held", "refuted", "unproven")
 REVIEW_CONCERN_KINDS = ("defect", "missing_proof", "improvement")
 
-REVIEW_MODEL_ID_RE = re.compile(r"claude-[a-z0-9][a-z0-9.-]{1,62}")
-
 # ── This module's own ─────────────────────────────────────────────────────────────────────────────────────────────
 
-#: The releases proven to be held by the sandbox. The client updates itself, so a new one is `client_version` until
-#: somebody proves it and adds it here.
-PROVEN_CLIENTS = ("2.1.355",)
 DEFAULT_REVIEW_MODEL = "opus"
-#: What `claude setup-token` makes, on a subscription. An API key has another prefix, and is refused before it is used.
-SUBSCRIPTION_TOKEN_RE = re.compile(r"sk-ant-oat[0-9]{2}-[A-Za-z0-9_-]{16,512}")
-#: What the client lists under `--tools ""` with a schema: the way an answer comes back, and a name that does nothing.
-ANSWER_TOOLS = frozenset({"StructuredOutput", "DeferredToolPlaceholder"})
 #: Evidence a reader of the report may want to see. The request, the tasks and the reply are the session's own words:
 #: the report names them and keeps their digests.
 EXCERPT_KINDS = frozenset({"change", "test", "test_result", "artifact"})
 
-_VERSION_SECONDS = 10
-_VERSION_OUTPUT_MAX = 4 * 1024
-_CLIENT_ENV = {
-    "MAX_THINKING_TOKENS": "0",
-    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-    "CLAUDE_CODE_MAX_RETRIES": "2",
-}
-_LIMIT_SUBTYPES = ("error_max_turns", "error_max_budget_usd")
-_NO_ANSWER_SUBTYPES = ("error_max_structured_output_retries",)
-_WINDOWS = ("five_hour", "seven_day")
 _BLANK = " \t\r\n"
 
 
 # ── What the caller supplies ──────────────────────────────────────────────────────────────────────────────────────
 
 
-@dataclass(frozen=True)
-class ReviewLogin:
-    """The login the operator added for reviews. `account` names its plan in the ledger: the launch profile it belongs
-    to, so a review and that profile's other calls stop at the same window."""
-
-    account: str
-    token: str = field(repr=False)
+#: The login the operator added for reviews.
+ReviewLogin = CallLogin
 
 
 @dataclass(frozen=True)
@@ -172,7 +139,7 @@ class ReviewRun:
 
 def review_capability(setup: ReviewSetup) -> dict[str, Any]:
     """Whether a review could be sent now: the body of `GET /reviews/capability`. A reading, not a promise."""
-    client, found = _proven_client(setup)
+    client, found = proven_client(_call_setup(setup), setup.on)
     if client is None:
         return {"state": "unavailable", "reason": found}
     limits = setup.limits
@@ -185,42 +152,23 @@ def review_capability(setup: ReviewSetup) -> dict[str, Any]:
     }
 
 
-def _proven_client(setup: ReviewSetup) -> tuple[str | None, str]:
-    """The client's real path and its release, or None and why nothing can be sent. What costs nothing is asked first."""
-    if not setup.on():
-        return None, "off"
-    if not setup.isolation.available():
-        return None, "platform"
-    if setup.client is None:
-        return None, "client_version"
-    if setup.login_refused:
-        return None, "login_refused"
-    if setup.login is None:
-        return None, "no_login"
-    if SUBSCRIPTION_TOKEN_RE.fullmatch(setup.login.token) is None:
-        return None, "not_subscription"
-    plan = plan_room(setup.login.account, setup.plans, setup.usage, setup.clock())
-    if plan.reason is not None:
-        return None, plan.reason
-    if not setup.canary(setup.isolation):
-        return None, "canary_failed"
-    # Resolved once, and this path is what is launched: an update that moves the link does not change it.
-    client = os.path.realpath(setup.client)
-    version = _client_version(setup.isolation, client)
-    return (client, version) if version in PROVEN_CLIENTS else (None, "client_version")
+def _call_setup(setup: ReviewSetup) -> CallSetup:
+    return CallSetup(
+        client=setup.client,
+        login=setup.login,
+        login_refused=setup.login_refused,
+        plans=setup.plans,
+        usage=setup.usage,
+        isolation=setup.isolation,
+        canary=setup.canary,
+        clock=setup.clock,
+        make_room=Room,
+        ask_version=_client_version,
+    )
 
 
 def _client_version(isolation: Isolation, client: str) -> str:
-    """What the client says it is, asked inside the sandbox and without the login. Empty when it does not say."""
-    try:
-        with Room(isolation) as room:
-            said = room.run(
-                client, ["--version"], seconds=_VERSION_SECONDS, stdout_max=_VERSION_OUTPUT_MAX, stderr_max=_VERSION_OUTPUT_MAX
-            )
-    except OSError:
-        return ""
-    words = said.stdout.split() if said.stopped is None and said.code == 0 else []
-    return words[0].decode("ascii", "replace") if words else ""
+    return client_version(isolation, client, Room)
 
 
 # ── The instruction ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -290,6 +238,9 @@ ANSWER_SCHEMA = _strict(
 )
 
 
+REVIEW_CALL = CallKind(REVIEW_INSTRUCTION, ANSWER_SCHEMA)
+
+
 @dataclass(frozen=True)
 class ReviewPrompt:
     """`system` is the same for every review. `evidence` is the packet, for stdin."""
@@ -320,79 +271,33 @@ def run_review(
     `session_id` is a UUID the caller minted, so a hook that carries it can be told from a session's. `on_sending` is
     called once, just before the client is started with the evidence: what it raises is the caller's own, and then nothing
     is sent. Set `cancel` from another thread to end the attempt; the client is gone when this returns."""
-    if model not in MODEL_ALIASES:
-        raise ValueError("a review's model is one of the client's aliases")
-    if str(uuid.UUID(session_id)) != session_id:
-        raise ValueError("a review's session id is a UUID")
-    cancel = cancel or threading.Event()
     fault = _packet_fault(packet)
     if fault is not None:
-        return _incomplete(fault)
-    if cancel.is_set():
-        return _incomplete("cancelled")
-    client, found = _proven_client(setup)
-    if client is None:
-        return _incomplete(found)
-    login = setup.login
-    assert login is not None  # _proven_client: no login, no client
-    prompt = build_review_prompt(packet)
+        return ReviewRun("incomplete", fault, False)
     limits = setup.limits
-    args = headless.build_argv(
-        client,
-        system_prompt=prompt.system,
-        model=model,
-        budget_usd=limits.list_usd,
-        json_schema=ANSWER_SCHEMA,
-        stream=True,
-        max_turns=limits.turns,
-    )[1:]
-    try:
-        room = Room(setup.isolation)
-    except OSError:
-        return _incomplete("platform")
-    with room:
-        if cancel.is_set():
-            return _incomplete("cancelled")
-        if not setup.on():
-            return _incomplete("off")  # switched off since: the canary takes a moment
-        on_sending()
-        ended = room.run(
-            client,
-            [*args, "--session-id", session_id],
-            stdin=prompt.evidence,
-            env={**_CLIENT_ENV, "CLAUDE_CODE_OAUTH_TOKEN": login.token},
-            seconds=limits.seconds,
-            stdout_max=REVIEW_STDOUT_MAX_BYTES,
-            stderr_max=REVIEW_STDERR_MAX_BYTES,
-            cancel=cancel,
-        )
-    try:
-        events = _read_events(ended.stdout)
-    except (ValueError, RecursionError, OverflowError):
-        # Not UTF-8, or nested or sized to break the reader. A stop the bridge made cuts a line short, and says more.
-        return _incomplete(_stop_reason(ended.stopped) or "client_error", sent=True)
-    setup.plans.set(login.account, events.plan)
-    reason = _stop_reason(ended.stopped) or events.refusal(ended.code)
-    if login.token.encode() in ended.stdout:
-        # Any text of its answer may hold the token, the model's name in `usage` too. So nothing it said is passed on.
-        return _incomplete(reason or "invalid_answer", sent=True)
-    if reason is not None or events.usage is None:
-        return _incomplete(reason or "client_error", sent=True, usage=events.usage)
-    try:
-        report = validate_report(packet, events.answer)
-    except AnswerRefused:
-        return _incomplete("invalid_answer", sent=True, usage=events.usage)
-    counts = review_counts(report)
+    ended = run_call(
+        REVIEW_CALL,
+        build_review_prompt(packet).evidence,
+        lambda answer: validate_report(packet, answer),
+        model,
+        _call_setup(setup),
+        on=setup.on,
+        limits=CallLimits(
+            limits.seconds,
+            limits.turns,
+            limits.list_usd,
+            stdout_bytes=REVIEW_STDOUT_MAX_BYTES,
+            stderr_bytes=REVIEW_STDERR_MAX_BYTES,
+        ),
+        session_id=session_id,
+        on_sending=on_sending,
+        cancel=cancel,
+    )
+    if ended.answer is None:
+        return ReviewRun("incomplete", ended.reason, ended.sent, ended.usage)
+    counts = review_counts(ended.answer)
     state, short = review_report_end(counts)
-    return ReviewRun(state, short, True, events.usage, report, counts)
-
-
-def _incomplete(reason: str, *, sent: bool = False, usage: dict[str, Any] | None = None) -> ReviewRun:
-    return ReviewRun("incomplete", reason, sent, usage)
-
-
-def _stop_reason(stopped: str | None) -> str | None:
-    return "client_error" if stopped == "not_started" else stopped
+    return ReviewRun(state, short, True, ended.usage, ended.answer, counts)
 
 
 def _packet_fault(packet: Mapping[str, Any]) -> str | None:
@@ -414,124 +319,7 @@ def _packet_fault(packet: Mapping[str, Any]) -> str | None:
     return "evidence_changed" if moved else None
 
 
-# ── What came back ────────────────────────────────────────────────────────────────────────────────────────────────
-
-
-@dataclass(frozen=True)
-class _Events:
-    init: Mapping[str, Any]
-    result: Mapping[str, Any] | None
-    plan: dict[str, Any] | None
-    usage: dict[str, Any] | None
-    called: frozenset[str]
-
-    @property
-    def answer(self) -> object:
-        return self.result.get("structured_output") if self.result is not None else None
-
-    def refusal(self, code: int | None) -> str | None:
-        """Why there is no answer to check, or None. Whose bill it was comes first, then what the client was."""
-        if self.init and self.init.get("apiKeySource") != SUBSCRIPTION_KEY_SOURCE:
-            return "not_subscription"
-        if self.plan is not None and self.plan["overage"]:
-            return "plan_window"
-        if not self.init or self.result is None:
-            return "client_error"
-        tools, servers = self.init.get("tools"), self.init.get("mcp_servers")
-        if not isinstance(tools, list) or not all(isinstance(tool, str) and tool in ANSWER_TOOLS for tool in tools) or servers:
-            return "client_error"  # not the client that was proven
-        subtype = self.result.get("subtype")
-        if subtype in _LIMIT_SUBTYPES:
-            return "limit_reached"
-        if subtype in _NO_ANSWER_SUBTYPES:
-            return "no_answer"
-        if code != 0 or self.result.get("is_error") is not False:
-            return "plan_window" if self.plan is not None and self.plan["status"] == "rejected" else "client_error"
-        if not self.called <= ANSWER_TOOLS:
-            return "invalid_answer"  # refused by the client, but its author was doing something else than a review
-        return "no_answer" if self.answer is None else None
-
-
-def _read_events(stdout: bytes) -> _Events:
-    """The client's `stream-json`. Raises ValueError, RecursionError or OverflowError on output made to break a reader."""
-    text = stdout.decode("utf-8")
-    parsed = parse_stream(text)
-    init, result = parsed["init"] or {}, parsed["result"]
-    plan = _finite(plan_of(parsed["rate_limit"]))
-    return _Events(init, result, plan, _usage(init, result, plan), _called_tools(text))
-
-
-def _called_tools(text: str) -> frozenset[str]:
-    """Every tool the model asked for, whether or not the client had it. A call with no name counts as an empty one."""
-    names = set()
-    for line in text.split("\n"):  # as parse_stream does
-        if '"tool_use"' not in line:
-            continue
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        message = event.get("message") if isinstance(event, dict) else None
-        content = message.get("content") if isinstance(message, dict) else None
-        for block in content if isinstance(content, list) else ():
-            if isinstance(block, dict) and block.get("type") == "tool_use":
-                name = block.get("name")
-                names.add(name if isinstance(name, str) else "")
-    return frozenset(names)
-
-
-def _usage(init: Mapping[str, Any], result: Mapping[str, Any] | None, plan: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """What the call says it used, or None when it does not say enough to be shown."""
-    if result is None:
-        return None
-    # A model id can end in the client's own note of a longer context, in brackets.
-    model = re.sub(r"\[[^\]]*\]$", "", str(init.get("model")))
-    used = result.get("usage")
-    if REVIEW_MODEL_ID_RE.fullmatch(model) is None or not isinstance(used, dict):
-        return None
-    cost = result.get("total_cost_usd")
-    windows = {name: plan[name]["utilization"] for name in _WINDOWS} if plan is not None else None
-    # The structured answer is counted as a turn of its own: owned by claude_cli.py `read_answer`.
-    turns = _whole(result.get("num_turns")) - int(result.get("structured_output") is not None)
-    return {
-        "model": model,
-        "input_tokens": min(
-            MEMORY_REV_MAX,
-            sum(_whole(used.get(name)) for name in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")),
-        ),
-        "output_tokens": _whole(used.get("output_tokens")),
-        "turns": max(1, turns),
-        "duration_ms": _whole(result.get("duration_ms")),
-        "list_usd": _measure(cost),
-        "plan": windows,
-    }
-
-
-def _finite(plan: dict[str, Any] | None) -> dict[str, Any] | None:
-    """The plan reading with only numbers a later `plan_block` can compare: the ledger keeps it for the next launch."""
-    if plan is not None:
-        for name in _WINDOWS:
-            plan[name]["utilization"] = _measure(plan[name]["utilization"])
-    return plan
-
-
-def _whole(value: object) -> int:
-    return min(MEMORY_REV_MAX, max(0, int(value))) if isinstance(value, (int, float)) else 0
-
-
-def _measure(value: object) -> float | None:
-    """A finite number from 0 up, or None: not reported, which is never zero."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    return number if 0 <= number < float("inf") else None
-
-
 # ── The answer, and the report ────────────────────────────────────────────────────────────────────────────────────
-
-
-class AnswerRefused(ValueError):
-    """The answer is not one to this packet. The message names a rule or a task's id, and never quotes the answer."""
 
 
 _COVERAGE_FIELDS = ("task", "verdict", "checked", "evidence")
