@@ -176,6 +176,15 @@ def test_without_the_whole_capability_nothing_is_sent(sorter, reason, changed):
     assert sorter.sent == 0
 
 
+def test_a_plan_said_to_have_no_five_hour_window_goes_on_the_weekly_one(sorter):
+    week = {"usage": lambda _account: {"seven_day": {"used_percentage": 5.0}, "age_seconds": 60.0}}
+    assert refused(sorter.run(**week)) == ("plan_unknown", False)
+    asked = []
+    run = sorter.run(**week, five_hour_limit=lambda account: asked.append(account))
+    assert refused(run) == ("plan_unknown", False) and asked == ["one"], "asked of the login's profile, which says nothing"
+    assert sorter.run(**week, five_hour_limit=lambda _account: False).answer == ("kitchen", "none")
+
+
 def test_a_client_nobody_proved_is_not_started(sorter):
     sorter.does("out('never')", version="9.9.9")
     assert refused(sorter.run()) == ("client_version", False)

@@ -467,6 +467,12 @@ def test_a_setup_that_names_no_reading_of_the_plan_sends_nothing(bench):
     assert review_capability(unsaid) == {"state": "unavailable", "reason": "plan_unknown"}
 
 
+def test_a_review_goes_on_the_weekly_window_of_a_plan_said_to_have_no_other(bench):
+    bench.usage = {"seven_day": {"used_percentage": 5.0}, "age_seconds": 60.0}
+    assert bench.run().reason == "plan_unknown"
+    assert bench.run(five_hour_limit=lambda _account: False).state == "complete"
+
+
 def test_a_setup_that_names_no_switch_is_off(bench):
     setup = bench.setup()
     unsaid = ReviewSetup(setup.client, login=setup.login, isolation=setup.isolation, canary=setup.canary)

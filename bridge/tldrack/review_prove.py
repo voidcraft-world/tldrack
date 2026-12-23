@@ -62,7 +62,8 @@ _WHY = {
     "no_login": "the login: there is none. Run `claude setup-token`, then `tldrack review login`",
     "not_subscription": "the payer: it is not a subscription",
     "plan_window": "the plan: it is at its limit, or the call was past it",
-    "plan_unknown": "the plan: its use is not known. Use that Claude profile in the rack, then try again",
+    "plan_unknown": "the plan: its use is not known. Use that Claude profile in the rack, then try again. If its plan has no "
+    'five-hour window, say so with `"five_hour_limit": false` on the profile in profiles.json',
     "invalid_answer": "the answer: it was wrong, or the model asked for a tool",
     "no_answer": "the answer: there was none",
     "limit_reached": "the answer: the call used all it may use first",

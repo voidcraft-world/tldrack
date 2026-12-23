@@ -14,7 +14,7 @@ import click
 
 from tldrack.claude_cli import PlanLedger
 from tldrack.features import ADVERSARIAL_REVIEW, FeatureSwitches
-from tldrack.profiles import ProfileRegistry, claude_client, load_profiles
+from tldrack.profiles import ProfileRegistry, claude_client, claude_five_hour_limit, load_profiles
 from tldrack.review_clients import ClientsRefused, clients_path
 from tldrack.review_login import LoginRefused, check_token, login_path, read_login, remove_login, write_login
 from tldrack.review_prove import PROVE_LIMITS, Installed, installed_client, prove_client, why_not
@@ -161,12 +161,14 @@ def _call_setup() -> CallSetup:
         login = read_login()
     except LoginRefused:
         refused = True
+    profiles = load_profiles(log=lambda _message: None)
     return CallSetup(
-        client=claude_client(load_profiles(log=lambda _message: None)),
+        client=claude_client(profiles),
         login=login,
         login_refused=refused,
         plans=PlanLedger(),
         usage=UsageLimitsStore(resolve_usage_path()).highest,
+        five_hour_limit=lambda account: claude_five_hour_limit(profiles, account),
     )
 
 

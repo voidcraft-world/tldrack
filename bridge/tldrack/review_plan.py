@@ -2,7 +2,12 @@
 
 WHY IT IS STRICTER THAN `claude_cli.plan_block`. That one lets a call through when nothing was read yet, and its ledger is
 empty after every start of a bridge. With extra usage on in the operator's Claude account, a call past the plan's limit is
-billed per token, and its own answer says so only afterwards. So a review needs a reading first, of both windows.
+billed per token, and its own answer says so only afterwards. So a review needs a reading first, of every window the plan has.
+
+WHICH WINDOWS. Both of USAGE_WINDOWS, unless the operator said on the login's profile that its plan has no five-hour one
+(`five_hour_limit: false` in profiles.json): then the weekly one alone. Only that statement decides. A reading without the
+window is no sign of a plan without it: a window that has reset, or that the client did not report, is missing the same way.
+And a five-hour reading that is there overrides the statement, as it does for AUTO (`launch_pick.py`).
 
 TWO READINGS, EITHER CAN REFUSE. The ledger holds what the last headless call on the profile was told. The rack's usage
 store holds what the profile's sessions report (`usage.py` `highest`). A window at PLAN_STOP_UTILIZATION in either is
@@ -26,6 +31,9 @@ from tldrack.usage import USAGE_WINDOWS
 #: How old a reading may be and still say there is room. A fifth of the shorter window: long enough that an operator at
 #: work on the account always has one, short enough that what was used elsewhere since is a small part of the plan.
 PLAN_READING_MAX_AGE_SECONDS = 60 * 60
+
+#: What the operator said of one profile's plan: False is "no five-hour window", None is nothing said.
+FiveHourLimit = Callable[[str], bool | None]
 
 #: One profile's `{window: {used_percentage, resets_at}, age_seconds}`, or None: `UsageLimitsStore.highest`.
 Usage = Callable[[str], Mapping[str, Any] | None]
@@ -51,7 +59,13 @@ class _Reading:
         return f"{shown} from {self.source}, {self.age / 60:.0f} min old"
 
 
-def plan_room(account: str, plans: PlanLedger, usage: Usage, now: float) -> PlanRoom:
+def nothing_said(_account: str) -> bool | None:
+    return None
+
+
+def plan_room(
+    account: str, plans: PlanLedger, usage: Usage, now: float, five_hour_limit: FiveHourLimit = nothing_said
+) -> PlanRoom:
     blocked = plan_block(plans.get(account), now)
     if blocked is not None:
         return PlanRoom("plan_window", f"{blocked}, from the last call on it")
@@ -61,12 +75,16 @@ def plan_room(account: str, plans: PlanLedger, usage: Usage, now: float) -> Plan
         if full:
             return PlanRoom("plan_window", reading.said(full))
     fresh = [reading for reading in readings if 0 <= reading.age <= PLAN_READING_MAX_AGE_SECONDS]
-    known = [reading for reading in fresh if all(name in reading.used for name in USAGE_WINDOWS)]
+    needed: tuple[str, ...] = USAGE_WINDOWS
+    if not any("five_hour" in reading.used for reading in readings) and five_hour_limit(account) is False:
+        needed = ("seven_day",)
+    known = [reading for reading in fresh if all(name in reading.used for name in needed)]
     if known:
-        return PlanRoom(None, min(known, key=lambda reading: reading.age).said(USAGE_WINDOWS))
+        return PlanRoom(None, min(known, key=lambda reading: reading.age).said(needed))
     old = "; ".join(reading.said(tuple(reading.used)) for reading in readings if reading.used)
+    wanted = "both windows" if needed == USAGE_WINDOWS else "seven_day"
     return PlanRoom(
-        "plan_unknown", f"no reading of both windows from the last {PLAN_READING_MAX_AGE_SECONDS // 60} min ({old or 'none'})"
+        "plan_unknown", f"no reading of {wanted} from the last {PLAN_READING_MAX_AGE_SECONDS // 60} min ({old or 'none'})"
     )
 
 
