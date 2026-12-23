@@ -638,17 +638,14 @@ class _Turn:
     conversation: _Conversation
 
 
-class _NotAFile(OSError):
-    """There is something of that name, and it is no regular file."""
-
-
 def _open_regular(path: str, dir_fd: int | None = None, *, follow: bool = False) -> BinaryIO:
     """A regular file to read, never waiting on a pipe, and through a link only when told to. It is looked at before it is
     wrapped: `os.fdopen` refuses a folder and leaves its descriptor open."""
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | (0 if follow else os.O_NOFOLLOW), dir_fd=dir_fd)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise _NotAFile("not a regular file")
+        mode = os.fstat(fd).st_mode
+        if not stat.S_ISREG(mode):
+            raise (IsADirectoryError if stat.S_ISDIR(mode) else OSError)("not a regular file")
         return os.fdopen(fd, "rb")
     except BaseException:
         os.close(fd)
@@ -1975,7 +1972,11 @@ class _BranchWork(_Checkout):
                 texts.append((edit.path, "\n".join(line[1:] for hunk in edit.hunks or () for line in hunk.lines)))
                 self.unread |= edit.hunks is None and not os.path.isfile(os.path.join(self.root, edit.path))
         named, within = self._ignored()
-        here = [path for path in dict.fromkeys((*sorted(self.dirty or ()), *named)) if keeps_secrets(path)]
+        try:
+            top = sorted(os.listdir(self.root))  # git names no pipe
+        except OSError:
+            top, self.unread = [], True
+        here = [path for path in dict.fromkeys((*sorted(self.dirty or ()), *named, *top)) if keeps_secrets(path)]
         blobs = self._secret_blobs()
         room = SECRET_FILES_MAX - len(here) - len(blobs)
         self.unread |= len(within) > room
@@ -1999,9 +2000,9 @@ class _BranchWork(_Checkout):
         try:
             with _open_regular(os.path.join(self.root, path), follow=True) as handle:
                 data = handle.read(FILE_MAX_BYTES + 1)
-        except (FileNotFoundError, NotADirectoryError, _NotAFile):
-            return b""  # deleted, or a folder or a pipe of that name: nothing a file could be a copy of
-        except OSError:
+        except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+            return b""  # deleted, or a folder of that name: nothing a file could be a copy of
+        except OSError:  # a pipe too: a password manager can serve a `.env` through one
             self.unread = True
             return b""
         self.unread |= len(data) > FILE_MAX_BYTES

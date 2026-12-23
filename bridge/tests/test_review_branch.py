@@ -732,7 +732,19 @@ def test_what_took_a_secret_files_place_is_no_file_and_stays_closed(rack: Rack, 
     for _ in range(5):
         offer = rack.offer()
     assert len(os.listdir("/dev/fd")) <= held, "every descriptor is closed again"
-    assert {left["label"] for left in offer["branch"]["leaves_out"] if left["reason"] == "secret"} == {".env"}
+    left_out = {left["label"] for left in offer["branch"]["leaves_out"] if left["reason"] == "secret"}
+    assert left_out == ({".env"} if now == "a folder" else {".env", "settings.conf"}), "what a pipe gave is not known"
+
+
+def test_a_pipe_git_never_names_still_holds_back_what_may_be_a_copy(rack: Rack) -> None:
+    a = on_branch(rack)
+    os.mkfifo(rack.repo / ".env")
+    a.ask("Tidy it", at=ago(20))
+    a.write("settings.conf", f"word = {SECRET}\n")
+    commit_all(a, at=ago(10))
+    a.say("Tidied.")
+    found = pinned(rack)
+    assert SECRET not in json.dumps(found.packet) and ("settings.conf", "secret") in omitted(found)
 
 
 @pytest.mark.parametrize("path", ["folder", "pipe"])
