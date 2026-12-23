@@ -1,5 +1,5 @@
 /**
- * What the sections that read a bounded page at a time share (`findings-client.ts`, `review-client.ts`): one press
+ * What the sections that read a bounded page at a time share (`findings-client.ts`, `review-client.ts`, `lessons-client.ts`): one press
  * parsed, one checked read, and how a page folds into those already held. When to ask, and which answers are too late to use, stay each
  * section's own.
  *
@@ -52,19 +52,22 @@ export async function read_checked<T>(
         : { kind: 'failed', error: 'the bridge sent an answer this page cannot read' };
 }
 
-/** Items newest first and the cursor for older ones (null: none). `place` is the number the cursor is in. */
-export interface Pages<T> {
+/** What a page is ordered by, highest first: a number, or text that sorts the same way. */
+type Place = number | string;
+
+/** Items newest first and the cursor for older ones (null: none), which is the `place` of the last item read. */
+export interface Pages<T, At extends Place = number> {
     readonly items: readonly T[];
-    readonly next_before: number | null;
+    readonly next_before: At | null;
 }
 
-export const NO_PAGES: Pages<never> = { items: [], next_before: null };
+export const NO_PAGES: Pages<never, never> = { items: [], next_before: null };
 
 /**
  * A reread from the newest. It replaces what it covers and keeps the older items already loaded, unless it stops
  * above everything held: then items between the two were never read, and MORE starts again from its cursor.
  */
-export function fold_head<T>(held: Pages<T>, reply: Pages<T>, place: (item: T) => number): Pages<T> {
+export function fold_head<T, At extends Place>(held: Pages<T, At>, reply: Pages<T, At>, place: (item: T) => At): Pages<T, At> {
     const cut = reply.next_before;
     const [newest] = held.items;
     if (cut === null || newest === undefined || place(newest) < cut) return reply;
@@ -73,12 +76,12 @@ export function fold_head<T>(held: Pages<T>, reply: Pages<T>, place: (item: T) =
 }
 
 /** The page MORE asked for. A reread may have landed first, so only what lies past the cursor held now is new. */
-export function fold_tail<T>(held: Pages<T>, reply: Pages<T>, place: (item: T) => number): Pages<T> {
+export function fold_tail<T, At extends Place>(held: Pages<T, At>, reply: Pages<T, At>, place: (item: T) => At): Pages<T, At> {
     const cursor = held.next_before;
     if (cursor === null) return held;
     const next = reply.next_before;
     return {
         items: [...held.items, ...reply.items.filter((item) => place(item) < cursor)],
-        next_before: next === null ? null : Math.min(next, cursor),
+        next_before: next !== null && cursor < next ? cursor : next,
     };
 }
