@@ -1,0 +1,19 @@
+{
+  "name": "gap",
+  "about": "Why Kev-4B ranks invented turns far better than graded ones. Each voter answers the served question alone and inside the panel, so the first study's figures can be repeated.",
+  "voters": [
+    {"name": "rules", "kind": "rules"},
+    {"name": "tfidf-floor", "kind": "floor"},
+    {"name": "laya-base", "kind": "laya", "model": "english"},
+    {"name": "laya-served", "kind": "laya", "model": "served"},
+    {"name": "laya-previous", "kind": "laya", "model": "previous"},
+    {"name": "kev-0.8b", "kind": "kev", "size": "0.8b"},
+    {"name": "kev-4b", "kind": "kev", "size": "4b"}
+  ],
+  "question_sets": {
+    "alone": ["q"],
+    "panel": ["q", "approval", "failed", "promised", "asking", "read", "blocked"]
+  },
+  "datasets": ["golden", "long", "heldout", "merged"],
+  "repeats": 1
+}

@@ -471,6 +471,11 @@ class Laya(Voter):
     def predict(self, dataset: str, state: Any, asked: Mapping[str, Any], raw: Any = None) -> dict:
         return self.router.predict(state, asked, model=self._asks(dataset))
 
+    def close(self) -> None:
+        """Frees its weights: the next voter of one command may be a larger model."""
+        if hasattr(self.router, "unload"):
+            self.router.unload()
+
 
 def floor_rows(texts: Sequence[str], labels: Sequence[bool]) -> str:
     """The identity of the rows the floor was fitted on."""

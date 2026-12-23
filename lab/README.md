@@ -31,6 +31,8 @@ uv run laya-lab study draw --n 200 --dry-run   # the blind study: how many live 
 uv run laya-lab study draw --n 200          # draws them at random, once, for the operator to grade blind (study_draw.py)
 uv run laya-lab study status               # the blind grades given, and every batch: accepted, rejected or pending
 uv run laya-lab study abandon main         # gives a draw up whose file is lost; asks for the name, its turns stay held
+uv run laya-lab study shadow on             # the nightly pack also asks the study's frozen finalists; off by default
+uv run laya-lab study shadow-report         # each finalist against served Laya on the live turns graded since (decision_shadow.py)
 uv run laya-lab teacher-kappa               # gpt-oss:20b as a local teacher: κ vs Sonnet and the operator
 uv run laya-lab kev                         # Kev-0.8B from its pinned checkout: start, one invented case, stop
 uv run laya-lab kev-train --size 0.8b --arm same-rows --dry-run   # Kev fine-tuned on this Mac: count its rows first
@@ -81,7 +83,8 @@ gpu-slot take when the machine has a lease) runs them together: golden on the ba
 unchanged one reused, by checkpoint digest, device and dataset version), an incremental SCORE, compare with each
 challenger and the TF-IDF floor, the challenger shadow pass on the day's live verdicts, the stability pass, and
 readiness with a RE-SWEEP dry run at 40/10 and every 10 grades after. While it runs, a lab press waits behind it.
-Owned by `laya_lab/nightly.py` — see the note there.
+Owned by `laya_lab/nightly.py` — see the note there. With `study shadow on` it ends by asking the decision study's
+finalists too: § Hosted models, Kev and Laya on the same decisions, "The finalists in shadow".
 
 **What the operator feels.** `laya-lab status` prints three numbers, each from the operator's grades of live verdicts
 in the uniform `live_sample` stratum only, each with its n and a 95% interval, and a bare count under 20 rows:
@@ -159,6 +162,23 @@ A **skippable turn** has no work left.
 
 It decides no live cut. The rack's ⚠️ and ✅ cuts and the promotion gate still follow the cost rule, which charges a false
 ⚠️ more than a missed one: owned by `bridge/tldrack/open_work.py` `FALSE_WARNING_COST` — see the note there.
+
+### The miss limit in the promotion gate
+
+`gate` prints this rule's figures for the candidate and the served model, each at its own ✅ cut, and keeps them in its
+report as `miss_limit`. They are **advisory**: PROMOTE or REFUSE comes from the checks alone, as before. Invented turns,
+held-out turns and the held-out turns the operator graded each have their own line, never added up.
+
+**The proposed promotion rule. The operator has not adopted it.** On the held-out turns the operator graded, a candidate:
+
+1. is refused over 5 misses per 100 open turns, or with more NEEDS YOU misses than the served model;
+2. is refused when both are inside the limit and it puts ✅ on fewer skippable turns than the served model;
+3. is otherwise passed on this point, and the line says "proven" or "not proven".
+
+Without an open turn the operator graded, without a NEEDS YOU turn, or with a miss nobody told RUNNING from NEEDS YOU, it
+says "could not say". Adopting it means a sixth check in `CHECKS` (`laya_lab/gate.py`, and its twin in
+`plugins/laya/laya_bridge/challenger.py`), and a choice about "could not say": as a check it would refuse. It would also
+act after a promotion, because the nightly pack rolls back a champion that fails a check.
 
 ## Golden suites (`golden/`, `laya_lab/golden.py`)
 
@@ -387,6 +407,14 @@ uv run laya-lab study report --run bank1 --private --no-ranking     # a line per
   `--blocks` picks some, `--run` again adds another run, and `--private` adds the operator's turns in aggregate, which only
   they may decide to commit. No row, id or text gets in, and the merged set has no block, because its labels are not all the
   operator's. Where each figure comes from and what is refused: owned by `laya_lab/decision_export.py` — see the note there.
+
+- **The finalists in shadow.** A study ends with a few finalists, frozen in `evals/decisions/finalists-<id>.json`: voters,
+  weights, temperature, ✅ cut and a fingerprint of all of it. `study shadow on` has the nightly pack ask each of them about
+  the live turns since the freeze and write the answers to `shadow/decisions.jsonl` in the laya store. It is off by
+  default, and `laya-lab status` shows it. The answers reach no live request, no card and no notification. A finalist
+  that fails costs its own rows, and the next night asks again. `study shadow-report` compares each with served Laya on the
+  same turns by the win rule, and until enough are graded it says "not enough grades" and how many more it needs. The
+  drawn turns of the blind study are in neither. Owned by `laya_lab/decision_shadow.py` — see the note there.
 
 The file formats: owned by `laya_lab/decisions.py` — see the note there. The first study's command,
 `python -m laya_lab.decisions <voter> | report`, still works and its files are still read.

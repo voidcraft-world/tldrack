@@ -36,6 +36,7 @@ Exit codes: 0 scored (or nothing to score) · 1 an error (models.json or the sha
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -144,17 +145,24 @@ def _order(row: dict[str, Any]) -> tuple[str, str, str]:
     return row["at"], row["decision_id"], row["challenger"]
 
 
-def _write_shadow(base: Path, surface: str, rows_out: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Rewrite `shadow/<surface>.jsonl` whole: oldest first, the newest rows that fit in SHADOW_WRITE_BYTES. Returns
-    the rows written."""
-    ordered = sorted(rows_out, key=_order)
+def write_newest(
+    path: Path, rows_out: list[dict[str, Any]], budget: int, order: Callable[[dict[str, Any]], tuple[str, ...]]
+) -> list[dict[str, Any]]:
+    """Rewrite a shadow file whole: in `order`, oldest first, the newest rows that fit in `budget` bytes. Returns the
+    rows written."""
+    ordered = sorted(rows_out, key=order)
     lines = [jsonl_line(row) for row in ordered]
     total, start = 0, len(lines)
-    while start > 0 and total + len(lines[start - 1].encode("utf-8")) <= SHADOW_WRITE_BYTES:
+    while start > 0 and total + len(lines[start - 1].encode("utf-8")) <= budget:
         start -= 1
         total += len(lines[start].encode("utf-8"))
-    atomic_write_text(paths.shadow_path(base, surface), "".join(lines[start:]))
+    atomic_write_text(path, "".join(lines[start:]))
     return ordered[start:]
+
+
+def _write_shadow(base: Path, surface: str, rows_out: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`shadow/<surface>.jsonl`, under SHADOW_WRITE_BYTES."""
+    return write_newest(paths.shadow_path(base, surface), rows_out, SHADOW_WRITE_BYTES, _order)
 
 
 def drop_versions(base: Path, surface: str, names: set[str]) -> dict[str, int]:

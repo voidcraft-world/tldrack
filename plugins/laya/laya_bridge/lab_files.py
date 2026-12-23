@@ -22,6 +22,9 @@ writers and reads it back with `ops.ops_state` / `review_data`).
   the swept cut of that checkpoint) and `.tags` (`gate_tags`, the verdict that registered it).
 - `evals/nightly-<suite>-<stamp>.json`: the nightly pack's report (laya-lab `nightly.py`), one step per eval it ran.
 - `shadow/<surface>.jsonl`: each @challenger's p beside the served p on the ledger's live states (`shadow_row`).
+- `shadow/decisions.jsonl`: each frozen finalist's p(open) on the same live states (`decision_shadow_row`, laya-lab
+  `decision_shadow.py`). Apart from the challenger's file on purpose: no reader of this plugin opens it, so it reaches no
+  card, no notification and no promotion.
 - `golden/versions.jsonl`: the dataset versions every report is stamped with (`dataset_row`, `dataset_version_id`).
 - `evals/latency-<suite>-<stamp>.json`: the ledger's `ms` by state length, Mac load and cold start, and the token
   overflow of the states Laya is asked (laya-lab `latency.py`), read as OPS's LATENCY line (`latency_view`).
@@ -96,6 +99,7 @@ _REPORTS = files.StampedCache()
 _SCORES = files.StampedCache()
 _SUITES = files.StampedCache()
 _SHADOW = files.StampedCache()
+_DECISION_SHADOW = files.StampedCache()
 _DATASETS = files.StampedCache()
 _STABILITY = files.StampedCache()
 _STOP_SETS = files.StampedCache()
@@ -1380,6 +1384,97 @@ def read_shadow(base: Path, surface: str) -> tuple[list[dict], str]:
     """(valid rows in file order, source code: ok | missing | too_large | refused). P2-11's `challenger` stratum and
     OPS's shadow line read it."""
     code, found = _SHADOW.get(shadow_path(base, surface), SHADOW_CAP_BYTES, _parse_shadow)
+    return (found if code == files.OK else []), code
+
+
+# ── the finalists' shadow file ────────────────────────────────────────────────
+
+DECISION_SHADOW_VERSION = 1
+#: Seven finalists answer each live turn, and the grades that judge them arrive weeks later.
+DECISION_SHADOW_CAP_BYTES = 64 * 1024 * 1024
+#: Its place beside the surfaces' files (`paths.shadow_path`). No surface may take this name.
+DECISION_SHADOW_STEM = "decisions"
+#: A finalist's name is a system's (laya-lab `decision_ensembles.py`): `laya-served+kev-4b/cascade`, `kev-4b:read`.
+FINALIST_NAME = re.compile(r"[a-z0-9][a-z0-9_.:+/-]{0,119}")
+FINGERPRINT = re.compile(r"[0-9a-f]{16}")
+
+
+def decision_shadow_path(base: Path) -> Path:
+    return shadow_path(base, DECISION_SHADOW_STEM)
+
+
+def decision_shadow_row(
+    *,
+    decision_id: str,
+    key: str,
+    at: str,
+    question_version: int,
+    served_model: str,
+    served_checkpoint: str | None,
+    served_p: float,
+    served_done_threshold: float | None,
+    finalist: str,
+    fingerprint: str,
+    p: float,
+    cut: float,
+    scored_at: str,
+) -> dict:
+    """One line of `shadow/decisions.jsonl`: what a finalist says of one live decision, beside what was served. `p` is
+    not rounded: `p < cut` is its ✅, and served Laya's is `served_p < served_done_threshold` (None: it had no ✅ cut).
+    Keyed by (decision_id, fingerprint). Keys, names and numbers only; the text stays in the ledger."""
+    return {
+        "v": DECISION_SHADOW_VERSION,
+        "decision_id": decision_id,
+        "key": key,
+        "at": at,
+        "question_version": question_version,
+        "served_model": served_model,
+        "served_checkpoint": served_checkpoint,
+        "served_p": served_p,
+        "served_done_threshold": served_done_threshold,
+        "finalist": finalist,
+        "fingerprint": fingerprint,
+        "p": p,
+        "cut": cut,
+        "scored_at": scored_at,
+    }
+
+
+def decision_shadow_key(row: Mapping[str, Any]) -> tuple[str, str]:
+    return row["decision_id"], row["fingerprint"]
+
+
+def _matches(value: object, shape: re.Pattern[str]) -> bool:
+    return isinstance(value, str) and shape.fullmatch(value) is not None
+
+
+def _decision_shadow_ok(row: dict) -> bool:
+    return (
+        row.get("v") == DECISION_SHADOW_VERSION
+        and _matches(row.get("decision_id"), DECISION_ID)
+        and _matches(row.get("key"), KEY)
+        and is_iso(row.get("at"))
+        and is_count(row.get("question_version"))
+        and _matches(row.get("served_model"), MODEL_NAME)
+        and (row.get("served_checkpoint") is None or is_basename(row.get("served_checkpoint")))
+        and is_p(row.get("served_p"))
+        and (row.get("served_done_threshold") is None or is_p(row.get("served_done_threshold")))
+        and _matches(row.get("finalist"), FINALIST_NAME)
+        and _matches(row.get("fingerprint"), FINGERPRINT)
+        and is_p(row.get("p"))
+        and is_p(row.get("cut"))
+        and is_iso(row.get("scored_at"))
+    )
+
+
+def _parse_decision_shadow(data: bytes) -> list[dict]:
+    parsed, _bad = files.parse_jsonl(data)
+    return [row for row in parsed if _decision_shadow_ok(row)]
+
+
+def read_decision_shadow(base: Path) -> tuple[list[dict], str]:
+    """(valid rows in file order, source code: ok | missing | too_large | refused). laya-lab reads it; no view does."""
+    code, found = _DECISION_SHADOW.get(decision_shadow_path(base), DECISION_SHADOW_CAP_BYTES, _parse_decision_shadow)
     return (found if code == files.OK else []), code
 
 

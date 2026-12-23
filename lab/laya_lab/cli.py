@@ -35,6 +35,8 @@
     laya-lab study collect --run trial2 --study roster --voter rules   # one voter's answers, resumable (decisions.py)
     laya-lab study report --run trial2 --private   # misses, checked turns, then the rest (decision_report.py)
     laya-lab study export --run trial2             # the public sets' figures as bench/studies/<date>.json (decision_export.py)
+    laya-lab study shadow on           # the nightly pack also asks the study's frozen finalists (decision_shadow.py)
+    laya-lab study shadow-report       # each finalist against served Laya on the live turns graded since
     laya-lab claude-vote               # a Claude model's p per bench state, on the subscription (claude_voter.py)
     laya-lab kev                       # Kev-0.8B from its pinned checkout: start, one invented case, stop (kev_server.py)
     laya-lab kev-train --size 0.8b --arm same-rows   # Kev fine-tuned here on rows the label budget allows (kev_train.py)
@@ -319,9 +321,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def add_study(commands: Any) -> None:
     """Two studies under one word, each verb with its owner: `draw` and `abandon` are the blind study of live turns
-    (study_draw.py); `collect`, `report` and `status` put one set of questions to many voters (decisions.py), and `export`
-    writes what they found as a public file (decision_export.py). `status` without a run counts the blind grades and the
-    signed-off batches (study_draw.py)."""
+    (study_draw.py); `collect`, `report` and `status` put one set of questions to many voters (decisions.py), `export`
+    writes what they found as a public file (decision_export.py), and `shadow` and `shadow-report` are its finalists on the
+    nightly live turns (decision_shadow.py). `status` without a run counts the blind grades and the signed-off batches
+    (study_draw.py)."""
     from laya_lab.study_draw import DEFAULT_ID, DEFAULT_N
 
     verbs = commands.add_parser(
@@ -378,6 +381,14 @@ def add_study(commands: Any) -> None:
     export.add_argument(
         "--without-near", action="store_true", help="rank without the rows that share a conversation with a voter's training rows"
     )
+    shadowed = verbs.add_parser("shadow", help="whether the nightly pack also asks the study's frozen finalists (off by default)")
+    shadowed.add_argument("switch", choices=("on", "off"))
+    judged = verbs.add_parser(
+        "shadow-report", help="each finalist against served Laya on the shadowed turns graded since, by the win rule"
+    )
+    judged.add_argument("--json", action="store_true", help="the figures as JSON: counts and rates, no row")
+    for verb in (shadowed, judged):
+        verb.add_argument("--id", help="which finalists-<id>.json (default: the one that is on, else main)")
 
 
 def add_nightly_pack(commands: Any) -> None:
@@ -607,7 +618,9 @@ def reads_only(args: argparse.Namespace) -> bool:
         or args.command in ("status", "verdict", "bench")
         or (
             args.command == "study"
-            and (args.study_verb in ("report", "status", "export") or (args.study_verb == "draw" and args.dry_run))
+            and (
+                args.study_verb in ("report", "status", "export", "shadow-report") or (args.study_verb == "draw" and args.dry_run)
+            )
         )
         or (args.command == "registry" and args.registry_verb == "show")
         or (args.command == "teacher-kappa" and (args.check or args.verdict_json))
@@ -627,6 +640,10 @@ def cmd_status(args: argparse.Namespace, base: Path | None) -> int:
     for line in felt_status(base, [row["surface"] for row in state["review"]]):
         print(line)
     print(notes_status_line(base))
+    if base is not None:
+        from laya_lab.decision_shadow import status_line
+
+        print(status_line(base))
     return 0
 
 
@@ -864,15 +881,20 @@ def cmd_study(args: argparse.Namespace, base: Path | None) -> int:
 
         return export(args)
     counts = args.study_verb == "status" and args.run is None
-    if args.study_verb not in ("draw", "abandon") and not counts:
+    if args.study_verb not in ("draw", "abandon", "shadow", "shadow-report") and not counts:
         from laya_lab.decisions import command
 
         return command(args)
     from laya_lab.study_draw import REFUSED, abandon, draw, status
 
-    if base is None:
+    shadows = args.study_verb in ("shadow", "shadow-report")
+    if base is None or (shadows and not base.is_dir()):  # a read is given the store's path before there is one
         print("[laya-lab] study: no laya store on this machine yet")
         return REFUSED
+    if shadows:
+        from laya_lab.decision_shadow import command as shadowed
+
+        return shadowed(args, base)
     if counts:
         return status(base)
     if args.study_verb == "abandon":

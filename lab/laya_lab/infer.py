@@ -196,6 +196,15 @@ def hold_slot(slot: str, kind: str, units: float, models: Sequence[str] = ()) ->
     return held
 
 
+def release_slots() -> None:
+    """Gives back the gpu and cpu slots this command holds, once its models are unloaded. A second take in one process
+    keeps the first one's units, so a command whose next model is larger releases first, then asks for what it needs."""
+    for slot in ("gpu", "cpu"):
+        held = HELD.pop(slot, None)
+        if held is not None:
+            held.release()
+
+
 def yield_point(sleep: Callable[[float], None] | None = None) -> None:
     """Between units of a command's work: wait while live work (a rack verdict, the next-step chip) or load wants the
     machine back (the held slot's `should_yield`), then carry on. Never aborts. A configured lease asks only a SCHEDULED
