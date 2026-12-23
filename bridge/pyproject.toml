@@ -24,6 +24,11 @@ dev = [
     "hypothesis>=6.142,<7",
 ]
 
+[tool.tldrack]
+# CI runs this suite as three jobs side by side, each a share of the test files: owned by scripts/projects.py — see the
+# note there.
+test-shards = 3
+
 [tool.uv]
 default-groups = "all"
 

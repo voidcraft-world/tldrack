@@ -367,7 +367,7 @@ def bridge(tmp_path, monkeypatch):
         control=ShutdownControl("status-only"),
     )
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield httpd.server_address[1], store, tmux, handler.WAIT_SLOTS
     httpd.shutdown()
     httpd.server_close()

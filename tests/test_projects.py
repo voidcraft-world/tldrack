@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import projects
-from projects import Project, find_projects, projects_of
+from projects import ROOT, Project, Shard, find_projects, projects_of, python_runs
 
 
 def make_tree(root: Path) -> None:
@@ -101,3 +101,114 @@ def test_the_laya_projects_are_tested_at_one_floor():
     """lab trains what plugins/laya/runtime serves: one range, and CI proves its floor (projects.py's note)."""
     lab, runtime = (Project("python", projects.ROOT / d) for d in ("lab", "plugins/laya/runtime"))
     assert lab.python_floor() == runtime.python_floor() == "3.11"
+
+
+SHARDED = "[project]\nname = 'x'\n[tool.tldrack]\ntest-shards = 3\n"
+
+
+def sharded(root: Path, files: int = 30) -> Project:
+    (root / "big" / "tests").mkdir(parents=True)
+    (root / "big" / "pyproject.toml").write_text(SHARDED)
+    for number in range(files):
+        (root / "big" / "tests" / f"test_{number}.py").write_text("")
+    return Project("python", root / "big")
+
+
+def shares(project: Project) -> list[list[str]]:
+    """Each shard's files, read from the command it runs."""
+    return [project.test_command(shard)[4:] for shard in project.shards()]
+
+
+def test_every_test_file_of_every_sharded_project_is_in_exactly_one_shard():
+    split = [project for project in find_projects() if project.shards()]
+    assert [project.rel() for project in split] == ["bridge"]
+    for project in split:
+        held = [name for share in shares(project) for name in share]
+        on_disk = [path.relative_to(project.path).as_posix() for path in (project.path / "tests").rglob("test_*.py")]
+        assert sorted(held) == sorted(on_disk), "a file in no shard never runs; one in two runs twice"
+
+
+def test_a_new_test_file_joins_one_shard_and_moves_no_other(tmp_path):
+    project = sharded(tmp_path)
+    before = shares(project)
+    (project.path / "tests" / "test_new.py").write_text("")
+    after = shares(project)
+    assert [sorted(set(now) - set(was)) for was, now in zip(before, after, strict=True)].count(["tests/test_new.py"]) == 1
+    assert [[name for name in now if name != "tests/test_new.py"] for now in after] == before
+
+
+def test_a_shard_with_no_file_is_refused_because_pytest_would_run_them_all(tmp_path):
+    project = sharded(tmp_path, files=1)
+    empty = [shard for shard in project.shards() if not shard.holds("tests/test_0.py")]
+    assert len(empty) == 2
+    with pytest.raises(ValueError, match="holds no test file"):
+        project.test_command(empty[0])
+
+
+@pytest.mark.parametrize("text", ["0/3", "4/3", "3", "a/b", "1/0", "-1/3"])
+def test_a_shard_that_is_none_of_them_is_refused(text):
+    with pytest.raises(ValueError, match="shard"):
+        Shard.parse(text)
+
+
+@pytest.mark.parametrize("count", ["0", "'3'", "true", "2.5"])
+def test_a_shard_count_that_is_no_count_is_refused(tmp_path, count):
+    project = sharded(tmp_path)
+    project.manifest.write_text(SHARDED.replace("= 3", f"= {count}"))
+    with pytest.raises(ValueError, match="test-shards"):
+        project.shards()
+
+
+def test_ci_runs_one_job_per_shard_and_one_per_whole_project(tmp_path):
+    make_tree(tmp_path)
+    (tmp_path / "bridge" / "test_x.py").write_text("")
+    sharded(tmp_path)
+    runs = python_runs(find_projects(tmp_path), tmp_path)
+    assert [(run["name"], run["project"], run["shard"], run["first"]) for run in runs] == [
+        ("big 1/3", "big", "1/3", "yes"),
+        ("big 2/3", "big", "2/3", ""),
+        ("big 3/3", "big", "3/3", ""),
+        ("bridge", "bridge", "", "yes"),
+    ]
+
+
+def timed(monkeypatch, *, seconds: float, code: int = 0) -> list[list[str]]:
+    """Every test run takes `seconds` and ends with `code`; the commands that were run."""
+    ran: list[list[str]] = []
+    now = [0.0]
+
+    def run(command, **_):
+        ran.append(command)
+        now[0] += seconds
+        return projects.subprocess.CompletedProcess(command, code)
+
+    monkeypatch.setattr(projects.subprocess, "run", run)
+    monkeypatch.setattr(projects.time, "monotonic", lambda: now[0])
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    return ran
+
+
+def test_a_run_over_its_budget_fails_by_name_with_its_seconds(tmp_path, monkeypatch, capsys):
+    project = sharded(tmp_path)
+    given = ["--run", str(project.path), "--shard", "2/3", "--budget", "240"]
+    ran = timed(monkeypatch, seconds=241)
+    assert projects.main(given) == 1, "every test passed, and the job is still red"
+    assert "big 2/3: its tests took 241 s, over the budget of 240 s" in capsys.readouterr().err
+    assert ran[0][-1] == f"--durations={projects.SLOWEST}", "the log says which tests are slow"
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert projects.main(given) == 1
+    assert "::error title=Test budget::big 2/3: its tests took 241 s" in capsys.readouterr().out
+
+
+def test_a_run_inside_its_budget_keeps_the_tests_own_answer(tmp_path, monkeypatch, capsys):
+    project = sharded(tmp_path)
+    timed(monkeypatch, seconds=240)
+    assert projects.main(["--run", str(project.path), "--budget", "240"]) == 0
+    assert "big: its tests took 240 s of a budget of 240 s" in capsys.readouterr().out
+    timed(monkeypatch, seconds=300, code=2)
+    assert projects.main(["--run", str(project.path), "--budget", "240"]) == 2, "a failed test is not hidden by the time"
+    assert projects.main(["--run", str(project.path)]) == 2, "no budget, no judgement: the edit hook's run"
+
+
+def test_the_whole_suite_is_what_runs_without_a_shard():
+    assert Project("python", ROOT / "bridge").test_command() == ["uv", "run", "pytest", "-q"]
