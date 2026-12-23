@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import Any, NamedTuple, TypedDict
 
-from tldrack.lessons.wire import LESSON_ASSIGNED_MAX, LESSON_PATH_RE, Scope
+from tldrack.lessons.wire import LESSON_ASSIGNED_MAX, LESSON_PATH_MAX, LESSON_PATH_RE, Matched, MatchedPath, Scope
 from tldrack.plan_doc import NOTES_LEAD
 
 #: How many lessons one step is given.
@@ -119,6 +119,12 @@ def pick(lessons: Iterable[ScopedLesson], facts: StepFacts, most: int = PICKED_M
     then the id."""
     fits = [Picked(lesson, match) for lesson in lessons if (match := matches(lesson, facts))]
     return sorted(fits, key=_rank)[:most]
+
+
+def matched(match: Match) -> Matched:
+    """A match as the wire says it: a longer path of the step is cut to its start."""
+    paths = [MatchedPath(glob=glob, path=path[:LESSON_PATH_MAX]) for glob, path in match.paths]
+    return Matched(paths=paths, terms=list(match.terms))
 
 
 def breadth(lesson: ScopedLesson, steps: Sequence[StepFacts]) -> float:

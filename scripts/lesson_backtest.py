@@ -68,7 +68,7 @@ from review_trial import AlreadySent, _keep, operators_setup, plan_line  # noqa:
 from tldrack import paths  # noqa: E402
 from tldrack.findings import compact_json, utf8_bytes  # noqa: E402
 from tldrack.lessons import match, outcome, reflector, wire  # noqa: E402
-from tldrack.lessons.evidence import NoPacket, _title, collect_run, open_snapshot  # noqa: E402
+from tldrack.lessons.evidence import NoPacket, collect_run, open_snapshot, title_line  # noqa: E402
 from tldrack.rack_db import resolve_rack_db_path  # noqa: E402
 from tldrack.review_evidence import _cut, scrub  # noqa: E402
 from tldrack.reviewer import _call_setup  # noqa: E402
@@ -540,7 +540,13 @@ def later_steps(conn: sqlite3.Connection, runs: Sequence[Json]) -> list[Json]:
             facts = match.step_facts(dict(row), run["repository"])
             closed_at = run["ended_at"] if row["closed_at"] is None else row["closed_at"]
             found.append(
-                {"run": run["run"], "step": row["step_id"], "title": _title(row), "closed_at": closed_at, "facts": facts}
+                {
+                    "run": run["run"],
+                    "step": row["step_id"],
+                    "title": title_line(row["title"], row["step_id"]),
+                    "closed_at": closed_at,
+                    "facts": facts,
+                }
             )
     return found
 

@@ -1,4 +1,4 @@
-"""rack.sqlite — the decision inbox, the LEAD runs, shared memory, findings and reviews, in one file.
+"""rack.sqlite — the decision inbox, the LEAD runs, shared memory, findings, reviews and lessons, in one file.
 
 ONE FILE ON PURPOSE. Answering a decision and reopening the steps built on its assumption must
 commit together (inbox.py `answer`): two files would leave a window where the operator's answer is
@@ -511,6 +511,130 @@ CREATE TRIGGER lead_reviews_target_fixed BEFORE UPDATE OF seq, run_id, target, r
 BEGIN SELECT RAISE(ABORT, 'a review of a run stays what it was reserved for'); END;
 """
 
+#: Lessons: what reading one finished run gave, the lesson it drafted, every decision and report about that lesson, and
+#: which steps were given it. Owned by lessons/store.py — see the note there. No table refers to a `lead_*` one, so
+#: nothing here can hold back a write of a run. `lesson_switch` is one row: when lessons were first on, and how many
+#: steps started with no assignment because storing it failed. The unique indexes promise that a run is read by one attempt
+#: at a time, is not read again once it was, and drafts one lesson, and that a step's report of the same words is one
+#: report. The triggers hold the rest whatever the code above them does: nothing is removed, no entry is edited, an attempt
+#: that is over stays as it ended, and what a step was given never changes.
+_SCHEMA_V23 = """
+CREATE TABLE lesson_switch (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    first_on REAL NOT NULL,
+    unassigned INTEGER NOT NULL DEFAULT 0 CHECK (unassigned >= 0)
+);
+CREATE TABLE lessons (
+    seq INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    repository TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('draft', 'kept', 'paused', 'dropped', 'retired')),
+    rev INTEGER NOT NULL CHECK (rev > 0),
+    expires_at INTEGER,
+    words TEXT NOT NULL,
+    again INTEGER NOT NULL DEFAULT 0 CHECK (again >= 0),
+    reports INTEGER NOT NULL DEFAULT 0 CHECK (reports >= 0),
+    wrong TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    made TEXT NOT NULL,
+    bytes INTEGER NOT NULL CHECK (bytes > 0),
+    CHECK ((state = 'draft') = (rev = 1)),
+    CHECK ((state IN ('draft', 'dropped')) = (expires_at IS NULL)),
+    CHECK ((reports > 0) = (wrong IS NOT NULL)),
+    CHECK (state <> 'paused' OR reports > 0)
+);
+CREATE UNIQUE INDEX lessons_run ON lessons(run_id);
+CREATE INDEX lessons_state ON lessons(state, expires_at);
+CREATE INDEX lessons_repository ON lessons(repository, seq);
+CREATE INDEX lessons_bytes ON lessons(bytes);
+CREATE TABLE lesson_entries (
+    lesson INTEGER NOT NULL REFERENCES lessons(seq),
+    rev INTEGER NOT NULL CHECK (rev > 0),
+    at INTEGER NOT NULL,
+    run_id TEXT,
+    step_id TEXT,
+    digest TEXT,
+    entry TEXT NOT NULL,
+    bytes INTEGER NOT NULL CHECK (bytes > 0),
+    PRIMARY KEY (lesson, rev)
+);
+CREATE UNIQUE INDEX lesson_entries_report ON lesson_entries(lesson, run_id, step_id, digest);
+CREATE INDEX lesson_entries_bytes ON lesson_entries(bytes);
+CREATE TABLE lesson_reflections (
+    seq INTEGER PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    attempt INTEGER NOT NULL CHECK (attempt > 0),
+    state TEXT NOT NULL CHECK (state IN ('running', 'lesson', 'same_as', 'none', 'failed')),
+    reason TEXT,
+    said TEXT,
+    lesson TEXT REFERENCES lessons(id),
+    packet_digest TEXT,
+    started_at INTEGER NOT NULL,
+    sent_at INTEGER,
+    ended_at INTEGER,
+    usage TEXT,
+    bytes INTEGER NOT NULL CHECK (bytes > 0),
+    CHECK ((state = 'running') = (ended_at IS NULL)),
+    CHECK ((state IN ('lesson', 'same_as')) = (lesson IS NOT NULL)),
+    CHECK ((state IN ('none', 'failed')) = (reason IS NOT NULL)),
+    CHECK ((reason IS 'nothing_new') = (said IS NOT NULL)),
+    CHECK (sent_at IS NULL OR packet_digest IS NOT NULL),
+    CHECK (usage IS NULL OR sent_at IS NOT NULL),
+    CHECK (usage IS NOT NULL OR NOT (lesson IS NOT NULL OR said IS NOT NULL))
+);
+CREATE UNIQUE INDEX lesson_reflections_attempt ON lesson_reflections(run_id, attempt);
+CREATE UNIQUE INDEX lesson_reflections_running ON lesson_reflections(run_id) WHERE state = 'running';
+CREATE UNIQUE INDEX lesson_reflections_read ON lesson_reflections(run_id) WHERE state IN ('lesson', 'same_as', 'none');
+CREATE INDEX lesson_reflections_bytes ON lesson_reflections(bytes);
+CREATE TABLE lesson_assignments (
+    seq INTEGER PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    step_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    repository TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    arm TEXT NOT NULL CHECK (arm IN ('given', 'held_out', 'no_match')),
+    lessons TEXT NOT NULL,
+    read_at INTEGER,
+    bytes INTEGER NOT NULL CHECK (bytes > 0),
+    CHECK ((arm = 'no_match') = (lessons = '[]')),
+    CHECK (read_at IS NULL OR arm = 'given')
+);
+CREATE UNIQUE INDEX lesson_assignments_step ON lesson_assignments(run_id, step_id);
+CREATE INDEX lesson_assignments_repository ON lesson_assignments(repository, seq);
+CREATE INDEX lesson_assignments_bytes ON lesson_assignments(bytes);
+CREATE TRIGGER lesson_switch_never_removed BEFORE DELETE ON lesson_switch
+BEGIN SELECT RAISE(ABORT, 'when lessons were first on is never removed'); END;
+CREATE TRIGGER lesson_switch_on_once BEFORE UPDATE OF id, first_on ON lesson_switch
+BEGIN SELECT RAISE(ABORT, 'when lessons were first on never changes'); END;
+CREATE TRIGGER lessons_never_removed BEFORE DELETE ON lessons
+BEGIN SELECT RAISE(ABORT, 'a lesson is never removed'); END;
+CREATE TRIGGER lessons_made_once BEFORE UPDATE OF seq, id, repository, run_id, created_at, made, bytes ON lessons
+BEGIN SELECT RAISE(ABORT, 'what a lesson was made with never changes'); END;
+CREATE TRIGGER lesson_entries_never_removed BEFORE DELETE ON lesson_entries
+BEGIN SELECT RAISE(ABORT, 'a history entry is never removed'); END;
+CREATE TRIGGER lesson_entries_never_edited BEFORE UPDATE ON lesson_entries
+BEGIN SELECT RAISE(ABORT, 'a history entry is never edited'); END;
+CREATE TRIGGER lesson_reflections_never_removed BEFORE DELETE ON lesson_reflections
+BEGIN SELECT RAISE(ABORT, 'an attempt is never removed'); END;
+CREATE TRIGGER lesson_reflections_asked_once BEFORE UPDATE OF seq, run_id, attempt, started_at ON lesson_reflections
+BEGIN SELECT RAISE(ABORT, 'what an attempt was asked never changes'); END;
+CREATE TRIGGER lesson_reflections_sent_once BEFORE UPDATE OF packet_digest, sent_at ON lesson_reflections
+WHEN OLD.sent_at IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'an attempt is sent once'); END;
+CREATE TRIGGER lesson_reflections_end_once BEFORE UPDATE ON lesson_reflections WHEN OLD.state <> 'running'
+BEGIN SELECT RAISE(ABORT, 'an attempt that is over never changes'); END;
+CREATE TRIGGER lesson_assignments_never_removed BEFORE DELETE ON lesson_assignments
+BEGIN SELECT RAISE(ABORT, 'an assignment is never removed'); END;
+CREATE TRIGGER lesson_assignments_made_once
+BEFORE UPDATE OF seq, run_id, step_id, title, repository, at, arm, lessons, bytes ON lesson_assignments
+BEGIN SELECT RAISE(ABORT, 'what a step was given never changes'); END;
+CREATE TRIGGER lesson_assignments_read_once BEFORE UPDATE OF read_at ON lesson_assignments WHEN OLD.read_at IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'when a brief first showed them never changes'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -534,6 +658,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V20,
     _SCHEMA_V21,
     _SCHEMA_V22,
+    _SCHEMA_V23,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

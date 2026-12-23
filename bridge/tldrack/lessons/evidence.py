@@ -147,9 +147,10 @@ def _clean(text: str) -> tuple[str, bool]:
     return scrubbed, scrubbed != plain
 
 
-def _title(step: sqlite3.Row) -> str:
-    flat = re.sub(r"[\x80-\x9f]", " ", _clean(step["title"])[0])  # `one_line` keeps these, and the wire refuses them
-    return one_line(flat, LESSON_TITLE_MAX) or step["step_id"]
+def title_line(title: str, otherwise: str) -> str:
+    """A run's or a step's title as the wire takes one, or `otherwise`, its id, when nothing is left of it."""
+    flat = re.sub(r"[\x80-\x9f]", " ", _clean(title)[0])  # `one_line` keeps these, and the wire refuses them
+    return one_line(flat, LESSON_TITLE_MAX) or otherwise
 
 
 def _kept_text(path: Path, sha256: str) -> tuple[str | None, str | None]:
@@ -313,7 +314,10 @@ class _Reader:
         events = _rows(self.conn, "SELECT * FROM lead_events WHERE run_id = ? ORDER BY id", run_id)
         if not rows:
             raise NoPacket("no_steps")
-        self.steps = [Step(id=row["step_id"], title=_title(row), kind=row["kind"], state=row["state"]) for row in rows]
+        self.steps = [
+            Step(id=row["step_id"], title=title_line(row["title"], row["step_id"]), kind=row["kind"], state=row["state"])
+            for row in rows
+        ]
         self._briefs(rows, events)
         self._questions(tells_of(self.conn, self.folder.parent, run_id), events)
         self._decisions()
