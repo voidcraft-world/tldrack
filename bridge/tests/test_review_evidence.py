@@ -269,6 +269,12 @@ def test_a_target_the_wire_refuses_is_refused_here(rack: Rack) -> None:
         lambda p: p["omissions"][0].update(reason="boring"),
         lambda p: p["evidence"][0].update(label="two\nlines"),
         lambda p: p["target"].update(scope="reply"),
+        lambda p: p.update(changed_files=None),
+        lambda p: p.update(changed_files={"over": "turn", "complete": True}),
+        lambda p: p.update(changed_files={"over": "day", "complete": True, "whole_work": True}),
+        lambda p: p.update(changed_files={"over": "turn", "complete": 1, "whole_work": False}),
+        lambda p: p.update(changed_files={"over": "turn", "complete": False, "whole_work": True}),
+        lambda p: p.update(changed_files={"over": "turn", "complete": True, "whole_work": True, "why": "it said so"}),
     ],
 )
 def test_a_packet_the_wire_refuses_is_never_ours(change) -> None:
@@ -632,6 +638,324 @@ def test_an_answer_alone_can_be_reviewed(rack: Rack) -> None:
     pinned = rack.pin()
     assert [item["kind"] for item in pinned.packet["evidence"]] == ["request", "reply"]
     assert pinned.packet["target"]["revision"] == pinned.packet["evidence"][1]["digest"]
+
+
+# ── What was not changed ──────────────────────────────────────────────────────────────────────────────────────────
+
+
+#: `changed_files` as (over, complete, whole_work).
+WHOLE, TURN_ONLY, NOT_SURE = ("turn", True, True), ("turn", True, False), ("turn", False, False)
+
+
+def worth(pinned: evidence.PinnedEvidence) -> tuple[str, bool, bool]:
+    said = pinned.packet["changed_files"]
+    return said["over"], said["complete"], said["whole_work"]
+
+
+def turned(rack: Rack, during=lambda _a: None, **more) -> tuple[str, bool, bool]:
+    """What the list is worth after a first turn that changed one file and did `during` beside it."""
+    a = rack.agent(**more)
+    a.ask("Change it")
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    during(a)
+    a.say("Done.")
+    return worth(rack.pin())
+
+
+def test_a_first_turn_from_a_base_branch_is_the_whole_work(rack: Rack) -> None:
+    assert turned(rack) == WHOLE
+
+
+def test_a_committed_turn_and_an_amended_one_are_the_whole_work(rack: Rack) -> None:
+    def during(a: Agent) -> None:
+        git(rack.repo, "switch", "-q", "-c", "fix/label")  # a new branch at the same commit moves nothing
+        a.commit("-a")
+        a.edit("src/rename.ts", "line 21\n", "line twenty-one\n")
+        a.commit("-a", "--amend")
+        a.call("Bash", {"command": "npx vitest run"}, "1 passed", {"stdout": "1 passed"})
+
+    assert turned(rack, during) == WHOLE
+
+
+def test_an_omission_that_names_its_file_hides_nothing(rack: Rack) -> None:
+    def during(a: Agent) -> None:
+        a.write(".env", "API_TOKEN=x\n")
+        (rack.repo / "logo.bin").write_bytes(b"\0\1" * 40)
+        (rack.repo / "made.ts").write_text("made();\n", encoding="utf-8")
+
+    assert turned(rack, during) == WHOLE
+    assert omitted(rack.pin()) == {(".env", "secret"), ("logo.bin", "missing"), ("made.ts", "missing")}
+
+
+def outside(a: Agent) -> None:
+    a.call("Write", {}, result={"type": "create", "filePath": str(a.rack.repo.parent / "away.ts"), "content": "a"})
+
+
+def many(a: Agent) -> None:
+    for n in range(80):
+        (a.rack.repo / f"made{n:02}.ts").write_text("x", encoding="utf-8")
+
+
+def a_secret_name(a: Agent) -> None:
+    (a.rack.repo / f"{TOKEN}.ts").write_text("x", encoding="utf-8")
+
+
+def a_long_name(a: Agent) -> None:
+    folder = a.rack.repo / ("d" * 120)
+    folder.mkdir()
+    (folder / ("f" * 120)).write_text("x", encoding="utf-8")
+
+
+def thrown_away(a: Agent) -> None:
+    a.commit("-a")
+    git(a.rack.repo, "reset", "-q", "--hard", "HEAD~1")
+
+
+def pulled(a: Agent) -> None:
+    git(a.rack.repo, "stash", "-q")
+    git(a.rack.repo, "commit", "-q", "--allow-empty", "-m", "Somebody else's")
+    git(a.rack.repo, "stash", "pop", "-q")
+
+
+def merged(a: Agent) -> None:
+    git(a.rack.repo, "commit", "-q", "-a", "-m", "Mine", at=time.time() - 900)
+    git(a.rack.repo, "switch", "-q", "-c", "other", "HEAD~1")
+    git(a.rack.repo, "commit", "-q", "--allow-empty", "-m", "Theirs", at=time.time() - 1800)
+    git(a.rack.repo, "switch", "-q", "main")
+    git(a.rack.repo, "merge", "-q", "--no-ff", "--no-commit", "other")
+    a.commit()
+
+
+def a_submodule(a: Agent) -> None:
+    (a.rack.repo / ".gitmodules").write_text("", encoding="utf-8")
+
+
+def a_repository_inside(a: Agent) -> None:
+    git(a.rack.repo, "init", "-q", "vendored")
+    (a.rack.repo / "vendored/x").write_text("x", encoding="utf-8")
+
+
+def more_files_than_said(a: Agent) -> None:
+    diff = {"files": [], "changedFiles": [], "moreFiles": 3}
+    a.call("Bash", {"command": "make all"}, "", {"stdout": "", "bashEditDiff": diff})
+
+
+def no_reflog(a: Agent) -> None:
+    shutil.rmtree(a.rack.repo / ".git/logs")
+
+
+def an_edit_with_no_result(a: Agent) -> None:
+    given = {"type": "tool_use", "id": "left-open", "name": "Edit", "input": {"file_path": str(a.rack.repo / "src/board.ts")}}
+    a._entry("assistant", [given], message={"id": "m-left-open"})
+
+
+@pytest.mark.parametrize(
+    "during",
+    [
+        outside,
+        many,
+        a_secret_name,
+        a_long_name,
+        thrown_away,
+        pulled,
+        merged,
+        a_submodule,
+        a_repository_inside,
+        more_files_than_said,
+        an_edit_with_no_result,
+        no_reflog,
+        pytest.param(lambda a: a.start("npm run watch"), id="a command with no result"),
+        pytest.param(lambda a: a.start("npm run watch", "task-1"), id="a command still running"),
+        pytest.param(lambda a: a.call("Agent", {"prompt": "Do it"}), id="a subagent"),
+        pytest.param(lambda a: a.call("SendMessage", {"to": "x"}), id="another agent"),
+        pytest.param(lambda a: a.call("Bash", {"command": "git worktree add ../b"}), id="another checkout"),
+        pytest.param(lambda a: a.call("Write", {}, result={"type": "create", "filePath": "b.ts", "content": ""}), id="no path"),
+    ],
+)
+def test_a_list_that_may_miss_a_file_is_not_complete(rack: Rack, during) -> None:
+    assert turned(rack, during) == NOT_SURE
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [("status",), ("log", "-g"), ("diff-tree",)],
+    ids=" ".join,
+)
+def test_git_that_does_not_answer_makes_no_list_complete(rack: Rack, refused: tuple[str, ...]) -> None:
+    def silent(root: str, *args: str, limit: int = evidence.FILE_MAX_BYTES) -> bytes | None:
+        return None if args[: len(refused)] == refused else evidence.run_git(root, *args, limit=limit)
+
+    rack.sources = replace(rack.sources, git=silent)
+    a = rack.agent()
+    a.ask("Change it")
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    a.commit("-a")
+    a.say("Done.")
+    offer = rack.offer()
+    if offer["state"] == "ready":
+        assert worth(rack.pin()) == NOT_SURE
+    else:
+        assert offer["state"] in ("narrow", "none"), "or it is not offered as a whole turn"
+
+
+@pytest.mark.parametrize("count", ["ran_tests", "edited_files"])
+def test_what_the_tracker_saw_and_this_reading_did_not_is_a_doubt(
+    rack: Rack, monkeypatch: pytest.MonkeyPatch, count: str
+) -> None:
+    a = rack.agent()
+    a.ask("Look at it")
+    a.say("Looked.")
+    assert worth(rack.pin()) == WHOLE
+    seen = rack.tracker.turn_trace(a.name)
+    monkeypatch.setattr(rack.tracker, "turn_trace", lambda _name: {**seen, count: 1})
+    assert worth(rack.pin()) == NOT_SURE
+
+
+@pytest.mark.parametrize(
+    ("tool", "expected"),
+    [("Read", ("turn", True)), ("WebSearch", ("turn", True)), ("Bash", ("turn", False)), ("mcp__files__save", ("turn", False))],
+)
+def test_with_no_git_only_tools_that_write_nothing_leave_the_list_complete(
+    rack: Rack, tmp_path: Path, tool: str, expected: tuple[str, bool]
+) -> None:
+    desk = tmp_path.resolve() / "desk"
+    desk.mkdir()
+    a = rack.agent(cwd=desk)
+    a.ask("Compare them. Change no code.")
+    a.call(tool, {"command": "ls"} if tool == "Bash" else {})
+    a.write("report.md", "A is better.\n")
+    a.say("A.")
+    over, complete, whole = worth(rack.pin())
+    assert (over, complete) == expected and not whole, "no git says what was there before"
+
+
+def test_a_scope_narrower_than_the_turn_says_so(rack: Rack) -> None:
+    a = rack.agent()
+    a.ask("Change it, and write a report")
+    a.write("reports/label.md", "Kept.\n")
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    git(rack.repo, "add", "-A")
+    sha = a.commit()
+    a.say("Done.")
+    target = rack.offer()["target"]
+    assert worth(rack.pin(target)) == WHOLE
+    assert worth(rack.pin({**target, "scope": "commit", "revision": sha})) == ("commit", True, False)
+    offered = evidence._capture(rack.sources, A)
+    for scope in ("artifact", "reply"):
+        packet, _provenance = evidence._packet(offered, scope, "sha256:" + "0" * 64)
+        assert tuple(packet["changed_files"].values()) == NOT_SURE
+
+
+def test_two_sessions_that_come_apart_leave_the_list_complete(rack: Rack) -> None:
+    b = rack.agent("rs-dev-b", B)
+    b.ask("Mine")
+
+    def during(_a: Agent) -> None:
+        b.edit("src/board.ts", "line 3\n", f"{FOREIGN}\n")
+        b.say("Done.")
+
+    assert turned(rack, during) == WHOLE
+    assert omitted(rack.pin()) == {("src/board.ts", "unrelated")}
+
+
+def earlier_turn(rack: Rack) -> None:
+    rack.agents["rs-dev-a"].ask("First")
+    rack.agents["rs-dev-a"].say("Yes.")
+
+
+def cleared(rack: Rack) -> None:
+    rack.agents["rs-dev-a"].ask("<command-name>/clear</command-name>")
+
+
+def older_checklist(rack: Rack) -> None:
+    rack.checklists.sync(A, "rs-dev-a", parse_markdown("# Work\n- [x] The changelog names the fix\n", "x"))
+
+
+def older_dirt(rack: Rack) -> None:
+    (rack.repo / "CHANGELOG.md").write_text("- The fix\n", encoding="utf-8")
+
+
+def older_dirt_in_the_same_file(rack: Rack) -> None:
+    text = (rack.repo / "src/rename.ts").read_text(encoding="utf-8")
+    (rack.repo / "src/rename.ts").write_text(text.replace("line 2\n", "line two\n"), encoding="utf-8")
+
+
+def older_commit(rack: Rack) -> None:
+    git(rack.repo, "switch", "-q", "-c", "fix/label")
+    older_dirt(rack)
+    git(rack.repo, "add", "-A")
+    git(rack.repo, "commit", "-q", "-m", "Name the fix", at=time.time() - 60)
+
+
+def unpushed_commit(rack: Rack) -> None:
+    git(rack.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    older_dirt(rack)
+    git(rack.repo, "add", "-A")
+    git(rack.repo, "commit", "-q", "-m", "Name the fix", at=time.time() - 60)
+
+
+@pytest.mark.parametrize(
+    "before",
+    [earlier_turn, cleared, older_checklist, older_dirt, older_dirt_in_the_same_file, older_commit, unpushed_commit],
+)
+def test_a_turn_with_earlier_work_is_complete_for_the_turn_only(rack: Rack, before) -> None:
+    """The trap: the changelog named the fix before this turn began. The turn's list lacks it and refutes nothing."""
+    a = rack.agent()
+    before(rack)
+    time.sleep(0.02)
+    a.ask("Change it")
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    a.say("Done.")
+    pinned = rack.pin()
+    assert worth(pinned) == TURN_ONLY
+    assert "CHANGELOG.md" not in json.dumps(pinned.packet), "and it is not told of a file it cannot see"
+
+
+def test_a_checklist_and_a_pushed_base_from_this_turn_are_no_earlier_work(rack: Rack) -> None:
+    git(rack.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    assert turned(rack, lambda _a: older_checklist(rack)) == WHOLE
+
+
+def test_a_summary_of_an_older_conversation_is_not_a_beginning(rack: Rack) -> None:
+    a = rack.agent()
+    a.ask("This session is being continued from a previous conversation.", isCompactSummary=True)
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    a.say("Done.")
+    assert worth(rack.pin()) == TURN_ONLY
+
+
+def test_a_transcript_that_was_cut_before_the_turn_may_hold_an_earlier_one(rack: Rack, monkeypatch: pytest.MonkeyPatch) -> None:
+    a = rack.agent()
+    a.say("x" * 20_000)
+    a.ask("Change it")
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    a.say("Done.")
+    monkeypatch.setattr(evidence, "TRANSCRIPT_MAX_BYTES", 12_000)
+    assert worth(rack.pin()) == TURN_ONLY
+
+
+def test_a_doubt_of_either_reading_is_kept(rack: Rack, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert turned(rack) == WHOLE
+    target, real, readings = rack.offer()["target"], evidence._packet, []
+
+    def second_doubts(*given):
+        packet, provenance = real(*given)
+        readings.append(packet)
+        if len(readings) == 2:
+            packet["changed_files"].update(complete=False, whole_work=False)
+        return packet, provenance
+
+    monkeypatch.setattr(evidence, "_packet", second_doubts)
+    assert worth(rack.pin(target)) == NOT_SURE and len(readings) == 2
+
+
+def test_the_list_never_moves_a_reviews_digest(rack: Rack) -> None:
+    """So a review stored before the field is as fresh as it was."""
+    turned(rack)
+    pinned = rack.pin()
+    older = {name: value for name, value in pinned.packet.items() if name != "changed_files"}
+    assert packet_issue(older) is None and evidence_digest(older["evidence"]) == pinned.digest
+    assert check_freshness(rack.sources, older["target"], pinned.digest)["state"] == "current"
 
 
 # ── Two sessions, one checkout ────────────────────────────────────────────────────────────────────────────────────

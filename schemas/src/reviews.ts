@@ -254,8 +254,30 @@ export const review_omission_schema = z.object({
 });
 export type ReviewOmission = z.infer<typeof review_omission_schema>;
 
+/** What the list of changed files is of: the turn, one commit of it, all that a LEAD step delivered, or a whole LEAD run. */
+export const REVIEW_CHANGED_OVER = ['turn', 'commit', 'step', 'run'] as const;
+export type ReviewChangedOver = (typeof REVIEW_CHANGED_OVER)[number];
+
+/**
+ * What an absence is worth. The list is every path that a `change`, a `test` or an `artifact` of the packet names, in
+ * its evidence or its omissions. The bridge works this out from git and its own records, never from what an agent says,
+ * and both booleans are false when it is not sure. How it decides: owned by `bridge/tldrack/review_evidence.py`.
+ */
+export const review_changed_files_schema = z
+  .object({
+    over: z.enum(REVIEW_CHANGED_OVER),
+    /** Every file changed in that span is in the list. */
+    complete: z.boolean(),
+    /** And none of the work is from before that span. Only then does a missing file refute a claim that needs it. */
+    whole_work: z.boolean(),
+  })
+  .refine(({ complete, whole_work }) => complete || !whole_work, { path: ['whole_work'], message: 'a list of the whole work is complete' });
+export type ReviewChangedFiles = z.infer<typeof review_changed_files_schema>;
+
 const packet_parts = {
   target: review_target_schema,
+  /** Absent in a packet or a report from before the field: read it as not complete. */
+  changed_files: review_changed_files_schema.optional(),
   tasks: z
     .array(review_task_schema)
     .min(1)

@@ -1,6 +1,6 @@
 """A finished change with two planted defects, reviewed from the press to the findings: a task its reply claims and nobody
-did, and a green test that asserts the wrong behavior, beside another session's edit in the same checkout. Then a clean,
-report-only session. The cases are invented, and the journey of `ui/tests/e2e/reviews.e2e.ts` replays them in a browser:
+did, and a green test that asserts the wrong behavior, beside another session's edit in the same checkout. Then a clean
+report-only session, and a clean change whose every claim its evidence backs. The cases are invented, and the journey of `ui/tests/e2e/reviews.e2e.ts` replays them in a browser:
 `schemas/tests/fixtures/review-cases.json`.
 
 WHAT THIS PROVES, AND WHAT IT CANNOT. The reviewer is the sealed double (`scripts/review_double.py`), and the answer that
@@ -34,9 +34,9 @@ from tldrack.review_evidence import packet_issue
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from review_cases import CASES, CLEAN, PLANTED, TITLES, false_alarms, missed_by  # noqa: E402 — a script beside the package
+from review_cases import CASES, CLEAN, PLANTED, REPORT_ONLY as REPORT, TITLES, false_alarms, missed_by  # noqa: E402 — a script beside the package
 
-CASE, REPORT_ONLY = CASES[PLANTED], CASES[CLEAN]
+CASE, CLEAN_CASE, REPORT_ONLY = CASES[PLANTED], CASES[CLEAN], CASES[REPORT]
 FOREIGN = CASE["beside"]["word"]
 BESIDE = "rs-dev-b"
 WEAK_TEST, MISSED_TASK = CASE["answer"]["concerns"]
@@ -54,11 +54,11 @@ class Finished:
 
     # ── The sessions ──
 
-    def lay_out(self) -> None:
-        """The checkout both sessions work in, as it was before either."""
+    def lay_out(self, case: dict = CASE) -> None:
+        """The checkout the case's sessions work in, as it was before any of them."""
         repo = self.reviews.repo
         shutil.rmtree(repo / "src")
-        for path, text in CASE["before"].items():
+        for path, text in case["before"].items():
             (repo / path).parent.mkdir(exist_ok=True)
             (repo / path).write_text(text, encoding="utf-8")
         git(repo, "add", "-A")
@@ -86,10 +86,6 @@ class Finished:
         self.lay_out()
         repo = self.reviews.repo
         beside, agent = self.agent(BESIDE, B, repo), self.agent(NAME, A, repo)
-        items = [{"id": f"item-{n}", "text": text, "state": "done"} for n, text in enumerate(TITLES)]
-        synced = {"title": CASE["checklist"]["title"], "items": items}
-        assert self.reviews.rack.call("POST", "/checklist/sync", synced, pane=PANE_OF[NAME])[0].status == 200
-
         self.ask(beside, CASE["beside"]["request"])
         if by_shell:
             beside.start("npm run generate", "bash_1")
@@ -97,13 +93,34 @@ class Finished:
         edit = agent.shell_edit if by_shell else agent.edit
         edit(CASE["edit"]["path"], CASE["edit"]["old"], CASE["edit"]["new"])
         beside.edit(CASE["beside"]["path"], CASE["beside"]["old"], CASE["beside"]["new"])
-        agent.write(CASE["write"]["path"], CASE["write"]["content"])
-        agent.call("Bash", {"command": CASE["test"]["command"]}, CASE["test"]["output"], {"stdout": CASE["test"]["output"]})
+        self.tested(agent, CASE)
         if not by_shell:
             git(repo, "add", CASE["edit"]["path"], CASE["write"]["path"])
             self.commit(agent)
         self.say(beside, CASE["beside"]["reply"])
         self.say(agent, CASE["reply"])
+        return agent
+
+    def tested(self, agent: Agent, case: dict) -> None:
+        """The case's test, its run, and the checklist with every item ticked."""
+        agent.write(case["write"]["path"], case["write"]["content"])
+        output = case["test"]["output"]
+        agent.call("Bash", {"command": case["test"]["command"]}, output, {"stdout": output})
+        items = [{"id": f"item-{n}", "text": text, "state": "done"} for n, text in enumerate(case["checklist"]["items"])]
+        synced = {"title": case["checklist"]["title"], "items": items}
+        assert self.reviews.rack.call("POST", "/checklist/sync", synced, pane=PANE_OF[NAME])[0].status == 200
+
+    def clean_change(self) -> Agent:
+        """A finished change, alone in its checkout, that did all it says."""
+        self.lay_out(CLEAN_CASE)
+        agent = self.agent(NAME, A, self.reviews.repo)
+        self.ask(agent, CLEAN_CASE["request"])
+        for edit in CLEAN_CASE["edits"]:
+            agent.edit(edit["path"], edit["old"], edit["new"])
+        self.tested(agent, CLEAN_CASE)
+        git(self.reviews.repo, "add", "-A")
+        self.commit(agent)
+        self.say(agent, CLEAN_CASE["reply"])
         return agent
 
     def commit(self, agent: Agent) -> None:
@@ -185,9 +202,9 @@ def answer_to(packet: dict, concerns: list[dict] = CASE["answer"]["concerns"]) -
     return {"coverage": [named(one) for one in coverage], "concerns": [named(one) for one in concerns]}
 
 
-def as_pinned(packet: dict) -> dict:
+def as_pinned(packet: dict, case: str) -> dict:
     """The packet with the fixture's own turn: a conversation, a turn and a commit are new in every run."""
-    fixture = CASES[PLANTED if packet["target"]["revision"][:7] != "sha256:" else CLEAN]["packet"]["target"]
+    fixture = CASES[case]["packet"]["target"]
     names = ("conversation", "turn", *(() if packet["target"]["revision"][:7] == "sha256:" else ("revision",)))
     return {**packet, "target": {**packet["target"], **{name: fixture[name] for name in names}}}
 
@@ -207,7 +224,7 @@ def test_the_packet_can_prove_both_defects_and_holds_nothing_of_the_other_sessio
     finished.change()
     audit, packet = finished.held()
     assert packet_issue(packet) is None and packet["target"]["scope"] == "turn"
-    assert as_pinned(packet) == CASE["packet"], "what a model is asked in the trial"
+    assert as_pinned(packet, PLANTED) == CASE["packet"], "what a model is asked in the trial"
     assert [task["text"] for task in packet["tasks"]] == TITLES
 
     text = {f"{item['kind']} {item['label']}": item["text"] for item in packet["evidence"]}
@@ -219,6 +236,7 @@ def test_the_packet_can_prove_both_defects_and_holds_nothing_of_the_other_sessio
 
     assert FOREIGN not in json.dumps(packet)
     assert packet["omissions"] == [{"kind": "change", "label": "src/board.ts", "reason": "unrelated"}]
+    assert packet["changed_files"] == {"over": "turn", "complete": True, "whole_work": True}, "so an absence is evidence"
     finished.let_go()
     finished.reviews.ended(audit)
 
@@ -298,7 +316,7 @@ def test_a_report_only_session_is_clean_and_adds_no_finding(finished: Finished) 
     review = finished.reviews.reviewed()  # nothing scripted: the double holds every claim
     (packet,) = finished.packets()
     assert [task["text"] for task in packet["tasks"]] == [REPORT_ONLY["request"]]
-    assert as_pinned(packet) == REPORT_ONLY["packet"]
+    assert as_pinned(packet, REPORT) == REPORT_ONLY["packet"]
     artifact = [item["text"] for item in packet["evidence"] if item["kind"] == "artifact"]
     assert artifact == [REPORT_ONLY["write"]["content"]] and packet["omissions"] == []
     assert (review["state"], review["reason"], review["saves"]) == ("complete", None, [])
@@ -306,6 +324,35 @@ def test_a_report_only_session_is_clean_and_adds_no_finding(finished: Finished) 
         "defects": 0, "missing_proof": 0, "unproven": 0,
     }  # fmt: skip
     assert finished.reviews.findings() == [] and finished.source() == before
+
+
+def test_a_clean_change_is_sent_with_the_proof_of_every_claim(finished: Finished) -> None:
+    """The case that catches a reviewer which sees absences everywhere: whatever a claim needs is in the packet."""
+    finished.clean_change()
+    review = finished.reviews.reviewed()
+    (packet,) = finished.packets()
+    assert as_pinned(packet, CLEAN) == CLEAN_CASE["packet"], "what a model is asked in the trial"
+    assert packet["omissions"] == [] and packet["changed_files"]["whole_work"]
+    assert {item["label"] for item in packet["evidence"] if item["kind"] in ("change", "test")} == {
+        *(edit["path"] for edit in CLEAN_CASE["edits"]),
+        CLEAN_CASE["write"]["path"],
+    }, "every file a claim names, and no other"
+    text = {item["label"]: item["text"] for item in packet["evidence"]}
+    assert "export const log_line" in text["src/log.ts"], "the function itself, not only the line that changed"
+    assert "Read as: passed" in text[CLEAN_CASE["test"]["command"]]
+    assert (review["state"], review["counts"]["defects"], review["counts"]["unproven"]) == ("complete", 0, 0)
+    assert false_alarms(finished.report(review["id"])) == 0 and finished.reviews.findings() == []
+
+
+def test_the_fix_in_a_later_turn_is_not_the_whole_work(finished: Finished) -> None:
+    """The trap: that turn changed no code, and the code was changed before it."""
+    agent = finished.change()
+    finished.fix(agent)
+    audit, packet = finished.held()
+    assert {item["label"] for item in packet["evidence"] if item["kind"] == "change"} == {"CHANGELOG.md"}
+    assert not packet["changed_files"]["whole_work"]
+    finished.let_go()
+    finished.reviews.ended(audit)
 
 
 # ── What happens around it ────────────────────────────────────────────────────────────────────────────────────

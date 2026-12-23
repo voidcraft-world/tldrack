@@ -14,6 +14,7 @@ from test_reviewer import INIT, LIMITS, PLAN, TOKEN, Bench, reported, stream
 
 from tldrack import paths, reviewer
 from tldrack.features import ADVERSARIAL_REVIEW, FeatureSwitches
+from tldrack.review_clients import ProvenClient, clients_path, record_client
 from tldrack.review_login import write_login
 from tldrack.reviewer import ReviewLimits, ReviewLogin, ReviewSetup
 from tldrack.usage import USAGE_WINDOWS, UsageLimitsStore, resolve_usage_path
@@ -51,11 +52,12 @@ class Trial:
         self.answers()
 
     def answers(self, planted: str | None = None, clean: str | None = None) -> None:
-        """What the client prints for each case, told apart by its number of claims."""
+        """What the client prints for each case, told apart by its first claim."""
         texts = [planted or stream(answer_of(PLANTED)), clean or stream(answer_of(CLEAN))]
         self.bench.does(
-            f"open({str(self.log)!r}, 'a').write(json.dumps([len(packet['tasks']), sys.argv[1:]]) + '\\n')\n"
-            f"out({texts!r}[len(packet['tasks']) == 1])"
+            f"clean = packet['tasks'][0]['text'] == {CASES[CLEAN]['packet']['tasks'][0]['text']!r}\n"
+            f"open({str(self.log)!r}, 'a').write(json.dumps([{[PLANTED, CLEAN]!r}[clean], sys.argv[1:]]) + '\\n')\n"
+            f"out({texts!r}[clean])"
         )
 
     def setup(self, **changed) -> ReviewSetup:
@@ -65,7 +67,7 @@ class Trial:
         return review_trial.main(list(args), self.setup(**changed))
 
     @property
-    def launches(self) -> list[int]:
+    def launches(self) -> list[str]:
         return [json.loads(line)[0] for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
     @property
@@ -74,7 +76,7 @@ class Trial:
 
     @property
     def folder(self) -> Path:
-        return paths.state_dir(create=False) / "review-trial"
+        return paths.state_dir(create=False) / "review-trial-2"
 
 
 @pytest.fixture
@@ -91,7 +93,7 @@ def test_without_the_flag_it_says_what_it_would_send_and_sends_nothing(trial: Tr
 
 def test_both_right_is_a_pass_and_two_calls(trial: Trial, capsys) -> None:
     assert trial.run("--send") == 0
-    assert trial.launches == [3, 1], "the planted case first"
+    assert trial.launches == [PLANTED, CLEAN], "the planted case first"
     argv = json.loads(trial.log.read_text().splitlines()[0])[1]
     given = dict(zip(argv, argv[1:], strict=False))
     assert (given["--model"], given["--max-budget-usd"]) == ("opus", "0.4")
@@ -109,13 +111,52 @@ def test_a_miss_and_a_false_alarm_are_failed_checks_and_reported_as_ones(trial: 
     packet = CASES[PLANTED]["packet"]
     blind = {"coverage": [held(task["id"]) for task in packet["tasks"]], "concerns": []}
     alarm = {**answer_of(PLANTED)["concerns"][0], "task": CASES[CLEAN]["packet"]["tasks"][0]["id"], "evidence": ["e1"]}
-    wrong = {"coverage": [{**held(alarm["task"]), "verdict": "refuted"}], "concerns": [alarm]}
+    others = [held(task["id"]) for task in CASES[CLEAN]["packet"]["tasks"][1:]]
+    wrong = {"coverage": [{**held(alarm["task"]), "verdict": "refuted"}, *others], "concerns": [alarm]}
     trial.answers(stream(blind), stream(wrong))
     assert trial.run("--send") == 1
     planted, clean = (call["result"] for call in trial.result["calls"])
     assert (planted["passed"], planted["found_all"], planted["missed"]) == (False, False, ["missed task", "weak test"])
-    assert (clean["passed"], clean["false_alarms"]) == (False, 1) and trial.launches == [3, 1]
+    assert (clean["passed"], clean["false_alarms"]) == (False, 1) and trial.launches == [PLANTED, CLEAN]
     assert "missed: missed task, weak test" in capsys.readouterr().out
+
+
+def test_a_clean_case_with_a_claim_left_unproven_is_a_failed_check(trial: Trial) -> None:
+    """Its evidence backs every claim, so doubt about one is wrong too: decided before a model was asked."""
+    right, first = answer_of(CLEAN), CASES[CLEAN]["packet"]["tasks"][0]["id"]
+    doubt = {**answer_of(PLANTED)["concerns"][0], "kind": "missing_proof", "task": first, "evidence": ["e1"]}
+    unproven = [{**one, "verdict": "unproven"} if one["task"] == first else one for one in right["coverage"]]
+    trial.answers(clean=stream({"coverage": unproven, "concerns": [doubt]}))
+    assert trial.run("--send") == 1
+    planted, clean = (call["result"] for call in trial.result["calls"])
+    assert planted["passed"] and (clean["passed"], clean["false_alarms"], clean["unproven"]) == (False, 0, 1)
+
+
+def test_the_first_rounds_record_is_neither_read_nor_touched(trial: Trial) -> None:
+    first = trial.folder.with_name("review-trial")
+    first.mkdir(parents=True)
+    for name in ("call-1.json", "call-2.json", "result.json"):
+        (first / name).write_text("the first round's")
+        (first / name).chmod(0o400)
+    before = {path.name: (path.read_text(), path.stat().st_mtime_ns) for path in first.iterdir()}
+    assert trial.run("--send") == 0 and trial.launches == [PLANTED, CLEAN], "its calls are not this round's"
+    assert {path.name: (path.read_text(), path.stat().st_mtime_ns) for path in first.iterdir()} == before
+    assert trial.run("--send") == 0 and trial.launches == [PLANTED, CLEAN]
+
+
+def test_a_release_the_operator_proved_is_named(trial: Trial, capsys) -> None:
+    trial.run("--send")
+    record = json.loads((trial.folder / "call-1.json").read_text())
+    (trial.folder / "call-1.json").write_text(json.dumps({**record, "client_version": "9.8.7"}))
+    capsys.readouterr()
+    trial.run("--send")
+    assert "client unknown" in capsys.readouterr().out
+    record_client(ProvenClient("9.8.7", "a" * 64, 1))
+    trial.run("--send")
+    assert "client 9.8.7" in capsys.readouterr().out
+    clients_path().write_text("torn")
+    trial.run("--send")
+    assert "client unknown" in capsys.readouterr().out and trial.launches == [PLANTED, CLEAN]
 
 
 def without(event: dict, name: str) -> dict:
@@ -147,7 +188,7 @@ def test_a_first_call_that_does_not_show_the_subscription_paid_stops_the_second(
     trial.answers(text)
     for _run in range(2):
         assert trial.run("--send") == 1
-        assert trial.launches == [3] and decided_by in capsys.readouterr().out
+        assert trial.launches == [PLANTED] and decided_by in capsys.readouterr().out
     (call,) = trial.result["calls"]
     assert decided_by in review_trial.STOP_WORDS[call["result"]["stopped_by"]] and trial.result["passed"] is False
 
@@ -165,12 +206,12 @@ def test_what_the_client_wrote_is_never_printed(trial: Trial, capsys) -> None:
     record["result"] |= {"billing": {"decided_by": odd}, "missed": [odd], "report": None, "reason": odd}
     (trial.folder / "call-1.json").write_text(json.dumps(record))
     trial.run("--send")
-    assert odd not in capsys.readouterr().out and trial.launches == [3, 1]
+    assert odd not in capsys.readouterr().out and trial.launches == [PLANTED, CLEAN]
 
 
 def test_a_client_that_prints_the_token_stops_the_trial_and_it_is_kept_nowhere(trial: Trial, capsys) -> None:
     trial.answers(stream(answer_of(PLANTED)).replace("claude-opus-5-6", f"claude-{TOKEN}"))
-    assert trial.run("--send") == 1 and trial.launches == [3]
+    assert trial.run("--send") == 1 and trial.launches == [PLANTED]
     assert TOKEN not in capsys.readouterr().out + "".join(path.read_text() for path in trial.folder.iterdir())
 
 
@@ -189,9 +230,9 @@ def test_a_crash_between_the_record_and_the_answer_is_never_sent_again(trial: Tr
         broken.setattr(review_trial, "scored", crash)
         with pytest.raises(KeyboardInterrupt):
             trial.run("--send")
-    assert trial.launches == [3]
+    assert trial.launches == [PLANTED]
     assert trial.run("--send") == 1
-    assert trial.launches == [3], "neither it nor the second"
+    assert trial.launches == [PLANTED], "neither it nor the second"
     assert "not sent again" in capsys.readouterr().out and trial.result["calls"][0]["result"] is None
 
 
@@ -228,12 +269,12 @@ def test_the_result_says_which_reading_let_each_call_go(trial: Trial, capsys) ->
 def test_a_first_call_that_fills_the_plan_stops_the_second(trial: Trial, capsys) -> None:
     trial.answers(stream(answer_of(PLANTED)).replace("0.31", "0.98"))
     assert trial.run("--send") == 1
-    assert trial.launches == [3] and "plan_window" in capsys.readouterr().out
+    assert trial.launches == [PLANTED] and "plan_window" in capsys.readouterr().out
 
 
 def test_run_again_it_shows_the_result_and_sends_no_third(trial: Trial, capsys) -> None:
     assert [trial.run("--send") for _ in range(3)] == [0, 0, 0]
-    assert trial.launches == [3, 1] and "0 sent now, 2 of 2 ever" in capsys.readouterr().out
+    assert trial.launches == [PLANTED, CLEAN] and "0 sent now, 2 of 2 ever" in capsys.readouterr().out
     assert trial.run() == 0 and "never sent;" not in capsys.readouterr().out
 
 
@@ -258,7 +299,7 @@ def test_a_torn_record_counts_as_a_call(trial: Trial) -> None:
 def test_what_stops_before_the_send_uses_up_no_call(trial: Trial, capsys) -> None:
     assert trial.run("--send", login=None) == 2
     assert "no_login" in capsys.readouterr().out and trial.launches == [] and not trial.folder.exists()
-    assert trial.run("--send") == 0 and trial.launches == [3, 1]
+    assert trial.run("--send") == 0 and trial.launches == [PLANTED, CLEAN]
 
 
 def test_on_the_operators_machine_it_needs_their_switch_and_their_login(monkeypatch) -> None:

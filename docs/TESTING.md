@@ -230,8 +230,8 @@ A rack whose reviewer is a test double: `--tldrack "uv run --project bridge pyth
 What a test controls, and why no other bridge can do it: owned by `scripts/review_double.py`. A journey takes one
 with `start_rack({ reviewer: 'double' })` and switches `adversarial_review` on itself. A double proves the transport and
 never what a model finds. The invented cases and the score to hold a real answer to: `scripts/review_cases.py`. Two
-scripts ask a real model, only with `--send`, and no test runs either with a login: `scripts/review_trial.py`, at most twice,
-and `scripts/lesson_backtest.py`.
+scripts ask a real model, only with `--send`, and no test runs either with a login: `scripts/review_trial.py`, now at its second
+round of at most two calls, and `scripts/lesson_backtest.py`.
 
 ## The lesson backtest
 

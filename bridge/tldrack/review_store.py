@@ -95,6 +95,8 @@ REVIEW_UNSAVED_REASONS = ("not_tried", "off", "full", "unreachable", "refused")
 #: The wire's cap on the longest of them.
 _TARGET_PART_MAX = 128
 _REPORT_FIELDS = {"target", "tasks", "omissions", "evidence", "coverage", "concerns"}
+#: A report of a packet from before the field has none.
+_LATER_REPORT_FIELDS = {"changed_files"}
 _EVIDENCE_FIELDS = {"id", "kind", "label", "digest", "excerpt"}
 _ACTIVE = ("reserved", "running")
 
@@ -130,7 +132,7 @@ class ReportEnd:
     usage: Mapping[str, Any] | None
 
     def __post_init__(self) -> None:
-        _need(set(self.report) == _REPORT_FIELDS, "a report has the wire's fields and no others")
+        _need(set(self.report) - _LATER_REPORT_FIELDS == _REPORT_FIELDS, "a report has the wire's fields and no others")
         for item in self.report["evidence"]:
             _need(
                 set(item) == _EVIDENCE_FIELDS, "a report's evidence is a label, a digest and an excerpt, never the packet's text"

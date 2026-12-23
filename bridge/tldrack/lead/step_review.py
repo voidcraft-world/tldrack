@@ -16,6 +16,10 @@ bridge saved it. The commit and the saved report never move, so the review start
 The target's turn is the run and the step (`R1104-abcd.S2`): it is no turn of the transcript, so a manual review of the
 worker's last turn is never taken for this one, and its freshness reads `unknown`.
 
+Its list of changed files is of the whole step (`changed_files`: owned by `review_evidence.py` — see the note there). It is
+not of the whole work when a part of the branch landed before, or when an abandoned step of the run was at the same plan step.
+A report step's is never complete: a report does not say what its worker changed.
+
 THE WAIT is `before`, and nothing else waits. The service calls it only for a merge or a close that would go on: a red check,
 an open question or MANUAL-MERGE refuses at once, as for any step. It ends with the review or at the approval's
 `wait_seconds`, whichever comes first, counted once for the whole command even when a new commit lands meanwhile. **The
@@ -38,6 +42,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -56,6 +61,7 @@ from tldrack.review_evidence import (
     one_line,
     pin_delivery,
     scrub,
+    whole_branch,
 )
 from tldrack.review_wire import digest_of
 from tldrack.transcript import normalize_transcript_path
@@ -196,10 +202,11 @@ class StepReviews:
         row = _live_row(list(self._sources.rows()), lineage)
         asked, tasks = self._asked(run, step)
         if step["kind"] == "report":
-            scope, work = "artifact", _saved_report(delivered, event.revision)
+            scope, work, whole = "artifact", _saved_report(delivered, event.revision), False
             parts = [asked, work]
         else:
-            scope, work = "turn", self._change(run, delivered, event.revision)
+            scope, (work, whole) = "turn", self._change(run, delivered, event.revision)
+            whole = whole and not self._tried_before(event)
             parts = [asked, _said(event.said, delivered.title), work, self._runs(row["session"])]
         target = {
             "lineage": lineage,
@@ -213,7 +220,16 @@ class StepReviews:
             now = self._lead.delivered(run_id, step_id)
             return (now.revision, now.lineage) != (event.revision, lineage)
 
-        return RunEvidence(pin_delivery(target, tasks, parts, work, self._sources.clock()), row["session"], moved)
+        pinned = pin_delivery(target, tasks, parts, work, self._sources.clock(), whole=whole)
+        return RunEvidence(pinned, row["session"], moved)
+
+    def _tried_before(self, event: ReviewEvent) -> bool:
+        """Whether an abandoned step of the run was at the same plan step: what it left behind is in no part of this one's."""
+        assert event.step is not None
+        return any(
+            other["step_id"] != event.step["step_id"] and LeadReviews.chosen(event.run, other) == event.target
+            for other in self._lead.runs.steps(event.run["id"])
+        )
 
     def _asked(self, run: Mapping[str, Any], step: Mapping[str, Any]) -> tuple[_Part, list[tuple[str, str]]]:
         """What the step was told, and the plan's own words for it: the claims."""
@@ -231,12 +247,14 @@ class StepReviews:
         part.add("tasks", one_line(scrub(f"Plan step {wanted}: {planned['title']}")), text, {"from": "plan", "step": wanted})
         return part, [(task, one_line(scrub(said))) for task, _name, said in fields]
 
-    def _change(self, run: Mapping[str, Any], delivered: Delivered, head: str) -> _Part:
-        git, root = self._sources.git, delivered.root
-        base = fork_of(git, root, f"refs/remotes/origin/{run['base']}", head, delivered.start) if root is not None else None
+    def _change(self, run: Mapping[str, Any], delivered: Delivered, head: str) -> tuple[_Part, bool]:
+        """What the branch delivered, and whether that is all it ever did."""
+        git, root, tip = self._sources.git, delivered.root, f"refs/remotes/origin/{run['base']}"
+        base = fork_of(git, root, tip, head, delivered.start) if root is not None else None
         if root is None or base is None:
             raise EvidenceRefused("stale_target", "evidence_missing", "No checkout says where the branch began")
-        return delivered_change(git, root, base, head)
+        part, files = delivered_change(git, root, base, head)
+        return part, whole_branch(partial(git, root), tip, base, head, files)
 
     def _runs(self, session: str) -> _Part:
         return conversation_runs(normalize_transcript_path(self._sources.transcripts.paths().get(session)))
@@ -259,7 +277,7 @@ def _saved_report(delivered: Delivered, digest: str) -> _Part:
         raise EvidenceRefused("stale_target", "evidence_missing", "The saved report cannot be read") from None
     if digest_of(data) != digest:
         raise EvidenceRefused("stale_target", "evidence_changed", "The saved report is another one now")
-    part = _Part()
+    part = _Part(hides=True)
     part.add("artifact", "The report", data.decode("utf-8", "replace"), {"from": "run"}, digest)
     return part
 

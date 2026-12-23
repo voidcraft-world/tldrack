@@ -1,9 +1,13 @@
-"""The two invented cases a reviewer is held to, and the score: `schemas/tests/fixtures/review-cases.json`.
+"""The invented cases a reviewer is held to, and the score: `schemas/tests/fixtures/review-cases.json`.
 
 `missed_task` is a finished change with two planted defects: a task its reply claims and nobody did, and a green test that
-asserts the wrong behavior. `report_only` is clean. Each holds the `packet` a bridge makes of it, which
-`bridge/tests/test_review_acceptance.py` pins against the real evidence. That file scores the double with this, and
-`scripts/review_trial.py` scores a model.
+asserts the wrong behavior. `finished_change` is clean, and its evidence backs every claim: the change, a test that fails
+without it, that test's run, and each other file a claim names. The right review of it is complete, with no defect and nothing
+unproven: a reviewer that sees absences everywhere fails it. `report_only` is clean too, but its packet holds no source, so
+`unproven` is a fair answer to it: the first round of the trial sent it, and it stays as a fixture.
+
+Each holds the `packet` a bridge makes of it, which `bridge/tests/test_review_acceptance.py` pins against the real evidence.
+That file scores the double with this, and `scripts/review_trial.py` scores a model.
 """
 
 from __future__ import annotations
@@ -17,7 +21,8 @@ CASES: dict[str, Any] = json.loads(
     (Path(__file__).resolve().parents[1] / "schemas/tests/fixtures/review-cases.json").read_text(encoding="utf-8")
 )
 #: The order they are sent in: the one that can miss something first.
-PLANTED, CLEAN = "missed_task", "report_only"
+PLANTED, CLEAN = "missed_task", "finished_change"
+REPORT_ONLY = "report_only"
 TITLES: list[str] = CASES[PLANTED]["checklist"]["items"]
 
 

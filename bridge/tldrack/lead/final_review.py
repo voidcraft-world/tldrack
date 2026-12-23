@@ -22,6 +22,11 @@ and the last.
 WHAT IT COSTS TO BE REFUSED. `service.py` asks `may_end` first, so a held run or one with open steps reaches nothing here.
 A run that delivered nothing has nothing to check: its review ends `evidence_missing`, unsent.
 
+ITS LIST OF CHANGED FILES is of every step the run delivered (`changed_files`: owned by `review_evidence.py` — see the note
+there). It is not complete when a step's files cannot be read, or when a name was lost with a section that had no room. It is
+not of the whole work when a plan step was done outside the run, when a step of the run ended with nothing on record, or when
+a part of a branch landed before.
+
 IT DECIDES NOTHING. `at_end` answers nothing. After it, `end` asks who leads the run and whether it may end, as if no review
 had been. No verdict is read anywhere on the way to a merge, a close or an end.
 
@@ -68,6 +73,7 @@ from tldrack.review_evidence import (
     packet_issue,
     run_git,
     scrub,
+    whole_branch,
 )
 from tldrack.review_store import ReviewStatus, ReviewStore
 from tldrack.review_wire import REVIEW_TASKS_MAX, digest_of
@@ -162,6 +168,8 @@ class _Reading:
     landed: list[str] = field(default_factory=list)
     #: Merged step → the files the base changed since.
     since: dict[str, list[str]] = field(default_factory=dict)
+    #: A step of the plan was done outside this run.
+    elsewhere: bool = False
     #: Git did not answer in time: this digest is no name for the work.
     late: bool = False
 
@@ -229,6 +237,10 @@ class _Git:
             return fork, work.head
         return (parent, work.landed) if parent is not None and work.landed else None
 
+    def whole(self, work: _Work, span: tuple[str, str], tip: str | None, files: Sequence[str]) -> bool:
+        """Whether `files`, what is between the two commits of `span`, is all this step's branch ever delivered."""
+        return tip is not None and span[1] == work.head and whole_branch(self._ask, tip, *span, files)
+
     def files(self, span: tuple[str, str]) -> list[str] | None:
         out = self._ask("diff", "--name-only", "-z", "--no-renames", *span, "--")
         return [os.fsdecode(path) for path in out.split(b"\0") if path] if out is not None else None
@@ -289,22 +301,24 @@ def _fold(piece: _Piece, room: int) -> tuple[str, int]:
     return "\n".join(out), short
 
 
-def _packed(target: Json, claims: Sequence[_Claim], pieces: Sequence[_Piece], left_out: Sequence[Omission]) -> tuple[Json, Json]:
-    """The wire's packet, in the largest of `ROOMS` that fits it."""
+def _packed(target: Json, claims: Sequence[_Claim], pieces: Sequence[_Piece], left: _Part, *, whole: bool) -> tuple[Json, Json]:
+    """The wire's packet, in the largest of `ROOMS` that fits it. `left` is what was left out before."""
     tasks = [(claim.id, claim.line) for claim in claims]
     for room in ROOMS:
         own = {at: min(piece.size, piece.most * room // ROOMS[0]) for at, piece in enumerate(pieces) if piece.most is not None}
         rest = [at for at in range(len(pieces)) if at not in own]
         shares = _shares([pieces[at].size for at in rest], room - sum(own.values()))
         rooms = {**own, **dict(zip(rest, shares, strict=True))}
-        part = _Part(omissions=list(left_out))
+        part = _Part(omissions=list(left.omissions), hides=left.hides)
         for at, piece in enumerate(pieces):
             text, short = _fold(piece, min(rooms[at], TEXT_MAX_BYTES[piece.kind] - 1024))
             if short:
                 part.leave_out(piece.kind, piece.label, "truncated")
             part.add(piece.kind, piece.label, text, piece.source)
+            if piece.kind in ("change", "test"):  # each section is a file, and its name goes with it
+                part.hides |= not {name for name, _ in piece.sections} <= set(part.items[-1].text.split("\n"))
         try:
-            return pack(target, tasks, [part])
+            return pack(target, tasks, [part], over="run", whole=whole)
         except _TooLarge:
             continue
     raise EvidenceRefused("needs_scope", "evidence_too_large", "The run does not fit one review")
@@ -368,7 +382,7 @@ class FinalReview:
         run = self._runs.run(run_id)
         approval = run["reviews"]
         found = self._plan_of(approval["plan_key"])
-        plan = found["plan"] if found is not None else {"title": "", "steps": []}
+        plan: Json = found["plan"] if found is not None else {"title": "", "steps": []}
         steps = self._runs.steps(run_id)
         reading = _Reading([self._work(run_id, step, plan) for step in steps])
         base = run["base"]
@@ -390,6 +404,8 @@ class FinalReview:
         for work in reading.delivered:
             if work.standing == REPORTED:
                 self._add_report(reading, work)
+        delivered = {work.plan_step for work in reading.delivered}
+        reading.elsewhere = any(step["state"] == "done" and step["id"] not in delivered for step in plan["steps"])
         reading.late = git.late
         return reading
 
@@ -609,13 +625,14 @@ class FinalReview:
         if reading.late or not reading.delivered:
             raise EvidenceRefused("stale_target", "evidence_missing", "The run has nothing that can be checked")
         run, git = self._runs.run(run_id), git.again()
-        left_out = list(reading.omissions)
-        work = self._changes(reading, git, left_out)
-        since = self._since(reading, run["base"], git, left_out)
+        left = _Part(omissions=list(reading.omissions))
+        work, whole = self._changes(reading, git, left)
+        since = self._since(reading, run["base"], git, left)
         pieces = [*reading.pieces, *since, *work]
-        if len(pieces) > REVIEW_EVIDENCE_MAX:
-            left_out += [(piece.kind, piece.label, "too_large") for piece in pieces[REVIEW_EVIDENCE_MAX:]]
-            pieces = pieces[:REVIEW_EVIDENCE_MAX]
+        for piece in pieces[REVIEW_EVIDENCE_MAX:]:
+            left.leave_out(piece.kind, piece.label, "too_large")
+            left.hides |= piece.kind in ("change", "test")
+        pieces = pieces[:REVIEW_EVIDENCE_MAX]
         target = {
             "lineage": run["lead_identity"],
             # No conversation and no turn holds a whole run, so neither is claimed: its freshness is this file's to say.
@@ -624,7 +641,8 @@ class FinalReview:
             "scope": "turn",
             "revision": reading.revision,
         }
-        packet, provenance = _packed(target, reading.claims, pieces, left_out)
+        whole = whole and not reading.elsewhere and all(work.standing != MISSING for work in reading.works)
+        packet, provenance = _packed(target, reading.claims, pieces, left, whole=whole)
         if packet_issue(packet) is not None:
             raise EvidenceRefused("stale_target", "evidence_missing", "The run's evidence is not a packet")
         pinned = PinnedEvidence(packet, evidence_digest(packet["evidence"]), provenance, self._clock())
@@ -635,30 +653,33 @@ class FinalReview:
 
         return RunEvidence(pinned, _label(run.get("lead_session") or run_id), moved)
 
-    def _changes(self, reading: _Reading, git: _Git, left_out: list[Omission]) -> list[_Piece]:
-        """What each change step changed: its code and its tests apart, while there is a place for both."""
+    def _changes(self, reading: _Reading, git: _Git, left: _Part) -> tuple[list[_Piece], bool]:
+        """What each change step changed: its code and its tests apart, while there is a place for both. And whether that is all
+        their branches ever delivered."""
         works = [work for work in reading.delivered if work.head is not None]
         apart = len(reading.pieces) + 1 + 2 * len(works) <= REVIEW_EVIDENCE_MAX
-        tip, out = git.tip(), []
+        tip, out, whole = git.tip(), [], True
         for work in works:
             span = git.span(work, tip)
             files = git.files(span) if span is not None else None
             what = f"{work.plan_step or work.id} ({work.standing})"
             if span is None or files is None:
-                left_out.append(("change", _label(f"What step {what} changed"), "unreadable"))
+                left.leave_out("change", _label(f"What step {what} changed"), "unreadable")
+                left.hides = True
                 continue
+            whole = whole and git.whole(work, span, tip, files)
             kinds: dict[str, list[tuple[str, str]]] = {}
-            for path, text in self._shown(git, span, files, f"step {work.id}", left_out):
+            for path, text in self._shown(git, span, files, f"step {work.id}", left):
                 kinds.setdefault(_kind(path) if apart else "change", []).append((f"=== {path}", text))
             source = {"from": "commit", "commit": span[1], "since": span[0]}
             for kind, sections in kinds.items():
                 name = "The tests" if kind == "test" else "The change"
                 out.append(_Piece(kind, _label(f"{name} of step {what}"), tuple(sections), source))
         if works:
-            left_out.append(("test_result", "What the test runs of the steps printed", "missing"))
-        return out
+            left.leave_out("test_result", "What the test runs of the steps printed", "missing")
+        return out, whole
 
-    def _since(self, reading: _Reading, base: str, git: _Git, left_out: list[Omission]) -> list[_Piece]:
+    def _since(self, reading: _Reading, base: str, git: _Git, left: _Part) -> list[_Piece]:
         """What the base changed in a merged step's files after it landed: where one step undoes another, or a revert is."""
         tip, sections = git.tip(), []
         landing = {work.id: work.landed or work.head for work in reading.works}
@@ -666,7 +687,7 @@ class FinalReview:
             start = landing[step]
             if tip is None or start is None:
                 continue
-            for path, text in self._shown(git, (start, tip), names, f"{base} after step {step}", left_out):
+            for path, text in self._shown(git, (start, tip), names, f"{base} after step {step}", left):
                 sections.append((f"=== {path}, since step {step} landed", text))
         source = {"from": "commit", "commit": tip or ""}
         return (
@@ -676,20 +697,27 @@ class FinalReview:
         )
 
     @staticmethod
-    def _shown(
-        git: _Git, span: tuple[str, str], paths: Sequence[str], of: str, left_out: list[Omission]
-    ) -> list[tuple[str, str]]:
+    def _shown(git: _Git, span: tuple[str, str], paths: Sequence[str], of: str, left: _Part) -> list[tuple[str, str]]:
         """Each file's hunks with its secrets out. A file that keeps secrets is never asked for."""
+
+        def leave_out(path: str, reason: str) -> None:
+            label = _label(f"{path}, {of}")
+            left.leave_out(_kind(path), label, reason)
+            left.hides |= label != f"{path}, {of}"
+
+        for path in paths:
+            left.name(path)
+            if keeps_secrets(path):
+                leave_out(path, "secret")
         safe = [path for path in paths if not keeps_secrets(path)]
-        left_out += [(_kind(path), _label(f"{path}, {of}"), "secret") for path in paths if keeps_secrets(path)]
         out = []
         for path, text in (git.patches(span, safe) if safe else {}).items():
             if text is None:
-                left_out.append((_kind(path), _label(f"{path}, {of}"), "unreadable"))
+                leave_out(path, "unreadable")
                 continue
             clean = scrub(text)
             if clean != text:
-                left_out.append((_kind(path), _label(f"{path}, {of}"), "secret"))
+                leave_out(path, "secret")
             out.append((scrub(path), clean))
         return out
 

@@ -7,6 +7,7 @@ import contextlib
 import copy
 import hashlib
 import json
+import re
 import socket
 import sys
 import threading
@@ -34,7 +35,8 @@ from tldrack.reviewer import (
     validate_report,
 )
 
-FIXTURE = json.loads((Path(__file__).parents[2] / "schemas/tests/fixtures/reviews.json").read_text(encoding="utf-8"))
+SCHEMA_FIXTURES = Path(__file__).parents[2] / "schemas/tests/fixtures"
+FIXTURE = json.loads((SCHEMA_FIXTURES / "reviews.json").read_text(encoding="utf-8"))
 PACKETS, ANSWERS, AUDITS = FIXTURE["packets"], FIXTURE["answers"], FIXTURE["audits"]
 #: The audit each answer of the fixture ends as.
 ENDS = {"clean": "clean", "missing_proof": "missing_proof", "defects": "unsaved"}
@@ -229,6 +231,36 @@ def test_the_instruction_asks_for_a_contradiction_and_for_what_a_test_asserts():
         "exactly one entry for each task",
     ):
         assert asked in REVIEW_INSTRUCTION
+
+
+def test_the_instruction_says_when_an_absence_is_evidence_and_when_it_is_none():
+    for said in (
+        "When `complete` and `whole_work` are both true",
+        "the claim is `refuted`, with a `defect`",
+        "When either is false, or there is no `changed_files`",
+        "An absence is evidence of nothing else.",
+        "can be `held` by a list that is `complete`",
+        "or of ones that version control ignores",
+    ):
+        assert said in REVIEW_INSTRUCTION
+
+
+def test_the_instruction_knows_nothing_of_the_trials_cases():
+    cases = json.loads((SCHEMA_FIXTURES / "review-cases.json").read_text(encoding="utf-8"))
+    paths = {path for case in cases.values() if "packet" in case for path in case.get("before", {})}
+    paths |= {case["write"]["path"] for case in cases.values() if "write" in case}
+    words = {Path(path).stem.split(".")[0].lower() for path in paths} | {"changelog", "checklist"}
+    assert len(words) > 4
+    assert not [word for word in words if re.search(rf"\b{re.escape(word)}\b", REVIEW_INSTRUCTION.lower())]
+
+
+def test_a_report_keeps_what_the_packet_says_of_its_list(bench):
+    said = {"over": "turn", "complete": True, "whole_work": False}
+    bench.does(f"out({stream(ANSWERS['defects']['answer'])!r})")
+    older = bench.run(PACKETS["code"])
+    newer = bench.run({**PACKETS["code"], "changed_files": said})
+    assert "changed_files" not in older.report and newer.report["changed_files"] == said
+    assert {name: value for name, value in newer.report.items() if name != "changed_files"} == older.report
 
 
 # ── An answer that is not one ────────────────────────────────────────────────

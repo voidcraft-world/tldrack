@@ -26,9 +26,10 @@ from tldrack.lead.final_review import FinalReview, _fold, _Piece, _shares
 from tldrack.lead.review_choice import LEAD_REVIEW_WAIT_SECONDS
 from tldrack.lead.reviews import ReviewCallbacks, step_target
 from tldrack.plan_doc import mark_done
-from tldrack.review_evidence import packet_issue
+from tldrack.review_evidence import _Part, packet_issue
 from tldrack.review_store import ReportEnd
 
+FINAL_TARGET = {"lineage": "a" * 8, "conversation": "c", "turn": "t", "scope": "turn", "revision": "sha256:" + "0" * 64}
 ONLY_FINAL = {"steps": [], "final": True, "calls_max": 1, "wait_seconds": 30}
 WORKERS = {name: f"0{n}0{n}0{n}0{n}-0000-4000-8000-00000000000{n}" for n, name in enumerate(("S1", "S2", "S3", "S4"), 1)}
 USAGE = {
@@ -385,6 +386,70 @@ def test_a_large_run_fits_and_says_what_was_cut(world):
     changes = [item for item in packet["evidence"] if item["kind"] == "change"]
     assert len(changes) == 40 and all(item["text"].count("=== ") == 2 for item in changes), "every file of every step is there"
     assert "The change of step S9 (delivered, not merged) (truncated)" in world.left_out()
+
+
+def one_step(world, files: dict, *, elsewhere: bool = False) -> dict:
+    """What the list of a run with one merged step is worth. The invented plan has a step done before the run."""
+    if not elsewhere:
+        world.plan["plan"]["steps"] = [step for step in world.plan["plan"]["steps"] if step["state"] != "done"]
+    lead, run_id = world.run(**ONLY_FINAL)
+    world.step(lead, "S1", "1.2")
+    head = world.commit("b1", files)
+    world.merged(run_id, "S1", head, world.land(head))
+    ok(world.end(lead))
+    return world.packet["changed_files"]
+
+
+RUN_WHOLE = {"over": "run", "complete": True, "whole_work": True}
+RUN_PART = {"over": "run", "complete": True, "whole_work": False}
+RUN_NOT_SURE = {"over": "run", "complete": False, "whole_work": False}
+
+
+def test_a_runs_list_is_complete_over_the_run(world):
+    assert one_step(world, {"app.py": "1\n", "tests/test_app.py": "assert 1\n", ".env": "K=x\n"}) == RUN_WHOLE
+    assert ".env, step S1 (secret)" in world.left_out(), "named, so not hidden"
+
+
+def test_a_run_with_work_done_elsewhere_is_not_the_whole_work(world):
+    assert one_step(world, {"app.py": "1\n"}, elsewhere=True) == RUN_PART
+
+
+def test_a_run_with_a_step_that_was_given_up_is_not_the_whole_work(world):
+    world.plan["plan"]["steps"] = [step for step in world.plan["plan"]["steps"] if step["state"] != "done"]
+    lead, _run_id = world.mixed()
+    ok(world.end(lead))
+    assert world.packet["changed_files"] == RUN_PART
+
+
+def test_a_run_that_hides_a_name_is_not_complete(world):
+    assert one_step(world, {"app.py": "1\n", f"{TOKEN}.py": "1\n"}) == RUN_NOT_SURE
+    assert TOKEN not in json.dumps(world.packet)
+
+
+def test_a_run_whose_step_cannot_be_read_is_not_complete(world):
+    world.plan["plan"]["steps"] = [step for step in world.plan["plan"]["steps"] if step["state"] != "done"]
+    lead, run_id = world.run(**ONLY_FINAL)
+    for step, plan_step in (("S1", "1.2"), ("S2", "1.3")):
+        world.step(lead, step, plan_step)
+    head = world.commit("b1", {"app.py": "1\n"})
+    world.merged(run_id, "S1", head, world.land(head))
+    world.merged(run_id, "S2", "d" * 40, None)
+    ok(world.end(lead))
+    assert any(left.startswith("What step 1.3") for left in world.left_out())
+    assert world.packet["changed_files"] == RUN_NOT_SURE
+
+
+def test_a_change_past_the_most_items_is_not_hidden_silently(world, monkeypatch):
+    monkeypatch.setattr(final_review, "REVIEW_EVIDENCE_MAX", 3)
+    assert one_step(world, {"app.py": "1\n"}) == RUN_NOT_SURE
+    assert "The change of step 1.2 (merged) (too_large)" in world.left_out()
+
+
+def test_a_section_with_no_room_takes_its_name_with_it(world):
+    piece = _Piece("change", "The change", tuple((f"=== made{n:04}.py", "x" * 400) for n in range(4000)), {})
+    packet, _provenance = final_review._packed(FINAL_TARGET, [], [piece], _Part(), whole=True)
+    assert "=== made3999.py" not in packet["evidence"][0]["text"]
+    assert packet["changed_files"] == RUN_NOT_SURE
 
 
 # ── What other reviews and findings say ──────────────────────────────────────
