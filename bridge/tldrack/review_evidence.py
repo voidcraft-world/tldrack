@@ -49,7 +49,8 @@ WHAT IS READ. The session's own transcript (inside `transcript.py`'s fence), its
 and files this turn wrote, inside that checkout, opened part by part with no link followed. No request names a path. A
 file that keeps secrets is never read into a packet, and text that looks like one is replaced before anything is cut,
 counted or digested: the reviewer's sandbox is not trusted to keep it. A file that has the lines of one, because it was renamed
-or copied, is left out of a branch too (`_BranchWork._secrets`).
+or copied, is left out of a branch too, also one that git ignores: those files are read to be compared, and nothing of them goes
+anywhere (`_BranchWork._secrets`). When one cannot be read, whatever may be a copy of it is held back.
 
 NOTHING IS CUT SILENTLY. Every part has a cap, and a cut or a missing part is an omission the reviewer is told of. A turn
 that does not fit whole is offered in parts; a part that does not fit is `evidence_too_large`. The transcript's counts
@@ -88,7 +89,7 @@ import stat
 import subprocess
 import threading
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -177,7 +178,8 @@ CONVERSATION_RUNS_MAX = 12
 #: UTF-8 bytes of all the messages of a session's branch: the first and the newest stay.
 MESSAGES_MAX_BYTES = 96 * 1024
 #: Files that keep secrets whose lines are looked for in what a branch would show.
-SECRET_FILES_MAX = 64
+SECRET_FILES_MAX = 128
+IGNORED_LOOK_MAX = 5000
 CONTEXT_LINES = 3
 CUT_MARK = "\n[… cut here …]\n"
 
@@ -1894,7 +1896,7 @@ class _BranchWork(_Checkout):
         self.edits, outside = self._edits()
         self.change.leave_outside(outside)
         committed = _differing(self._git, self.root, branch.fork, branch.head)
-        self.blind |= committed is None or branch.commits is None
+        self.listed = committed is not None
         self.committed = frozenset(committed or ())
         self.moves = self._moves()
         row = _live_row(reading.rows, self.session.lineage).get("created_at")
@@ -1902,6 +1904,8 @@ class _BranchWork(_Checkout):
         self.ours = self._ours()
         #: Files that a commit nobody here made has touched: another session's, or from before this one.
         self.elsewhere = {path for commit in branch.commits or () if commit.sha not in self.ours for path in commit.files}
+        #: A file that keeps secrets could not be compared with: what may be a copy of it is held back.
+        self.unread = False
         self.secrets = self._secrets()
         #: Path → digest, of each uncommitted file that is shown.
         self.digests: dict[str, str] = {}
@@ -1919,30 +1923,97 @@ class _BranchWork(_Checkout):
         return {commit.sha for commit in self.branch.commits or () if commit.sha in shas or commit.authored in seconds}
 
     def _secrets(self) -> list[tuple[frozenset[str], frozenset[str]]]:
-        """The lines of every file that keeps secrets and that git or this conversation knows, to find them under another name:
-        a rename or a copy is a file like any other. For each: all its lines, and those that hold a value. None is ever shown."""
-        texts: list[tuple[str, str]] = []
-        for path, edits in ((edit.path, edit.hunks) for edit in self.turn.conversation_edits if keeps_secrets(edit.path)):
-            texts.append((path, "\n".join(line[1:] for hunk in edits or () for line in hunk.lines)))
-        places = [(sha, path) for path in (*self.committed, *(self.dirty or ())) for sha in (self.branch.fork, self.branch.head)]
-        places += [
-            (f"{commit.sha}{at}", path) for commit in self.branch.commits or () for path in commit.files for at in ("", "^")
-        ]
-        tree = self._git(self.root, "ls-tree", "-r", "-z", "--name-only", "--full-tree", self.branch.head) or b""
-        places += [(self.branch.head, os.fsdecode(path)) for path in tree.split(b"\0") if path]
-        wanted = [(at, path) for at, path in dict.fromkeys(places) if keeps_secrets(path)]
-        for at, path in wanted[:SECRET_FILES_MAX]:
-            texts.append((path, _text_of(self._git(self.root, "cat-file", "blob", f"{at}:{path}")) or ""))
+        """The lines of every file that keeps secrets and that this checkout, git or this conversation knows, to find them under
+        another name: a rename or a copy is a file like any other. For each: all its lines, and those that hold a value. They are
+        read to be compared, in here, and none is ever shown. One that cannot be read, or is past the bound, sets `unread`."""
+        texts: list[tuple[str, str | None]] = []
+        for edit in self.turn.conversation_edits:
+            if keeps_secrets(edit.path):
+                texts.append((edit.path, "\n".join(line[1:] for hunk in edit.hunks or () for line in hunk.lines)))
+                self.unread |= edit.hunks is None and not os.path.isfile(os.path.join(self.root, edit.path))
+        named, within = self._ignored()
+        here = [path for path in dict.fromkeys((*sorted(self.dirty or ()), *named)) if keeps_secrets(path)]
+        blobs = self._secret_blobs()
+        room = SECRET_FILES_MAX - len(here) - len(blobs)
+        self.unread |= room < 0
+        for path in (*here, *within[: max(room, 0)])[:SECRET_FILES_MAX]:
+            texts.append((path, self._kept_here(path)))
+        for blob, path in list(blobs.items())[: max(SECRET_FILES_MAX - len(here), 0)]:
+            data = self._git(self.root, "cat-file", "blob", blob)
+            self.unread |= data is None
+            texts.append((path, _text_of(data)))
         found = []
         for path, text in dict.fromkeys(texts):
-            lines = frozenset(line.strip() for line in text.split("\n") if len(line.strip()) >= 4)
+            lines = frozenset(line.strip() for line in (text or "").split("\n") if len(line.strip()) >= 4)
             values = frozenset() if _PROGRAM_RE.search(path) else frozenset(line for line in lines if _is_value(line))
             if lines:
                 found.append((lines, values))
         return found
 
-    def _keeps_a_secret(self, hunks: Sequence[str]) -> bool:
+    def _kept_here(self, path: str) -> str | None:
+        """The text of a file that keeps secrets, as it stands. A link is followed, as nothing read here is shown: a worktree's
+        `.env` is often one."""
+        place = os.path.join(self.root, path)
+        if not os.path.isfile(place):
+            return None  # deleted, or a folder of that name
+        try:
+            with open(place, "rb") as handle:
+                data = handle.read(FILE_MAX_BYTES + 1)
+        except OSError:
+            data = None
+        self.unread |= data is None or len(data) > FILE_MAX_BYTES
+        return _text_of(data)
+
+    def _ignored(self) -> tuple[list[str], list[str]]:
+        """What git ignores here: the files it names, and those that keep secrets in the folders it names, nearest first. An
+        ignored folder can hold a whole package tree, so only its first `IGNORED_LOOK_MAX` names are looked at."""
+        out = self._git(self.root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+        self.unread |= out is None
+        names = [os.fsdecode(name) for name in (out or b"").split(b"\0") if name]
+        found, looked, folders = [], 0, deque(name.rstrip("/") for name in names if name.endswith("/"))
+        while folders and looked < IGNORED_LOOK_MAX:
+            folder = folders.popleft()
+            try:
+                with os.scandir(os.path.join(self.root, folder)) as entries:
+                    for entry in itertools.islice(entries, IGNORED_LOOK_MAX - looked):
+                        looked += 1
+                        path = f"{folder}/{entry.name}"
+                        if entry.is_dir(follow_symlinks=False):
+                            folders.append(path)
+                        elif keeps_secrets(path):
+                            found.append(path)
+            except OSError:
+                continue
+        return [name for name in names if not name.endswith("/")], found
+
+    def _secret_blobs(self) -> dict[str, str]:
+        """Every version git has of a file that keeps secrets, on the branch and where it began: its id, and a path of it."""
+        blobs: dict[str, str] = {}
+        for tree in dict.fromkeys((self.branch.head, self.branch.fork)):
+            out = self._git(self.root, "ls-tree", "-r", "-z", "--full-tree", tree)
+            self.unread |= out is None
+            for entry in (out or b"").split(b"\0"):
+                said, _, name = entry.partition(b"\t")
+                if keeps_secrets(path := os.fsdecode(name)) and b" blob " in said:
+                    blobs.setdefault(said.split()[-1].decode("ascii"), path)
+        touched = {path for commit in self.branch.commits or () for path in commit.files if keeps_secrets(path)}
+        if touched:  # a version that came and went between the two
+            shape = ("-m", "--full-history", "--raw", "--no-abbrev", "--no-renames", "--format=")
+            out = self._git(self.root, "log", "-z", *shape, f"{self.branch.fork}..{self.branch.head}", "--", *sorted(touched))
+            self.unread |= out is None
+            parts = iter((out or b"").split(b"\0"))
+            for part in parts:
+                if not part.lstrip(b"\n").startswith(b":"):
+                    continue
+                _, _, before, after, _ = part.decode("ascii", "replace").split()
+                path = os.fsdecode(next(parts, b""))
+                blobs |= {blob: path for blob in (before, after) if blob.strip("0") and blob not in blobs}
+        return blobs
+
+    def _keeps_a_secret(self, path: str, hunks: Sequence[str]) -> bool:
         shown = {line[1:].strip() for hunk in hunks for line in hunk.split("\n") if not line.startswith("@@")}
+        if self.unread and not _PROGRAM_RE.search(path) and any(_is_value(line) for line in shown):
+            return True  # it may be a copy of the one that could not be read
         return any(shown & values or 2 * len(shown & lines) >= len(lines) for lines, values in self.secrets)
 
     # -- the files ---------------------------------------------------------------
@@ -2038,7 +2109,7 @@ class _BranchWork(_Checkout):
             hunks = [re.sub(r"^(@@ [^@]* @@).*", r"\1", hunk) for hunk in kept]
         if not hunks:
             return
-        if self._keeps_a_secret(hunks):
+        if self._keeps_a_secret(str(source["path"]), hunks):
             self.change.leave_out(kind, label, "secret")
             return
         self.change.add(kind, label, "\n".join(hunk.rstrip("\n") for hunk in hunks), source)
@@ -2094,10 +2165,10 @@ def _capture_branch(sources: ReviewSources, reading: _Reading, strict: bool | No
     """The session's branch as it stands. None when its checkout is on no branch of its own."""
     session, turn = reading.session, reading.turn
     branch = branch_of(sources.git, session.root) if session.git and session.root is not None else None
-    if branch is None:
-        return None
+    if branch is None or branch.commits is None:
+        return None  # with no list of its commits, nobody can say whose they are
     work = _BranchWork(sources, reading, branch, strict)
-    if work.dirty is None or work.head != branch.head:
+    if work.dirty is None or not work.listed or work.head != branch.head:
         return None  # git does not answer, or the branch moves as it is read
     work.collect()
     trace = None if turn.later else sources.transcripts.turn_trace(session.name)

@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import time
+from dataclasses import replace
 
 import pytest
 from test_review_evidence import (  # noqa: F401 — `rack` and `template` are fixtures
@@ -536,6 +537,79 @@ def test_a_file_that_keeps_secrets_never_goes_in(rack: Rack, route: str, committ
     assert "src/rename.ts" in texts(found, "change")
     where = {"edited": ".env", "deleted": ".env", "below": "config/.env"}.get(route, "settings.txt")
     assert (where, "secret") in omitted(found)
+
+
+@pytest.mark.parametrize("where", [".env", "private/deep/.env", "a link", "not ignored"])
+def test_a_copy_of_a_secret_file_that_git_does_not_have_never_goes_in(rack: Rack, tmp_path, where: str) -> None:
+    kept = f"WORD={SECRET}\nPLACE=a-long-invented-place\nPORT=1\n"
+    a = on_branch(rack)
+    if where != "not ignored":
+        (rack.repo / ".git/info/exclude").write_text(".env\nprivate/\n", encoding="utf-8")
+    place = rack.repo / (where if where.endswith(".env") else ".env")
+    place.parent.mkdir(parents=True, exist_ok=True)
+    if where == "a link":
+        (tmp_path / "kept-elsewhere").write_text(kept, encoding="utf-8")
+        place.symlink_to(tmp_path / "kept-elsewhere")
+    else:
+        place.write_text(kept, encoding="utf-8")
+    a.ask("Tidy it", at=ago(20))
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    a.write("settings.txt", f"# Settings\nWORD={SECRET}\n")
+    git(rack.repo, "add", "src", "settings.txt")
+    a.commit(at=ago(10))
+    a.say("Tidied.")
+    found = pinned(rack)
+    assert SECRET not in json.dumps(found.packet) and "src/rename.ts" in texts(found, "change")
+    assert ("settings.txt", "secret") in omitted(found)
+
+
+def test_a_secret_that_came_and_went_on_the_branch_is_still_known(rack: Rack) -> None:
+    a = on_branch(rack)
+    a.ask("Tidy it", at=ago(20))
+    (rack.repo / ".env").write_text(f"WORD={SECRET}\n", encoding="utf-8")
+    commit_all(a, at=ago(15))
+    (rack.repo / ".env").unlink()
+    a.write("settings.txt", f"# Settings\nWORD={SECRET}\n")
+    commit_all(a, at=ago(10))
+    a.say("Tidied.")
+    found = pinned(rack)
+    assert SECRET not in json.dumps(found.packet) and ("settings.txt", "secret") in omitted(found)
+
+
+@pytest.mark.parametrize("why", ["too many", "git does not answer", "not readable"])
+def test_what_may_be_a_copy_is_held_back_when_a_secret_file_cannot_be_compared(rack: Rack, monkeypatch, why: str) -> None:
+    (rack.repo / ".env").write_text(f"WORD={SECRET}\n", encoding="utf-8")
+    git(rack.repo, "add", "-A")
+    git(rack.repo, "commit", "-q", "-m", "Keeps", at=ago(50))
+    a = on_branch(rack)
+    a.ask("Tidy it", at=ago(20))
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    a.write("settings.txt", f"# Settings\nWORD={SECRET}\n")
+    commit_all(a, at=ago(10))
+    a.say("Tidied.")
+    if why == "too many":
+        monkeypatch.setattr(evidence, "SECRET_FILES_MAX", 0)
+    elif why == "not readable":
+        (rack.repo / ".git/info/exclude").write_text("*.key\n", encoding="utf-8")
+        (rack.repo / "a.key").write_text("x" * 40, encoding="utf-8")
+        (rack.repo / "a.key").chmod(0)
+        monkeypatch.setattr(evidence._BranchWork, "_secret_blobs", lambda work: {})
+    else:
+        real = rack.sources.git
+        silent = lambda root, *args: None if args[:2] == ("cat-file", "blob") and ":" not in args[2] else real(root, *args)  # noqa: E731
+        rack.sources = replace(rack.sources, git=silent)
+    found = pinned(rack)
+    assert SECRET not in json.dumps(found.packet) and "src/rename.ts" in texts(found, "change")
+    assert ("settings.txt", "secret") in omitted(found)
+
+
+@pytest.mark.parametrize("silent", ["log", "diff-tree"])
+def test_with_no_list_of_its_commits_or_files_no_branch_is_offered(rack: Rack, silent: str) -> None:
+    two_turns(rack)
+    assert "branch" in rack.offer()
+    real = rack.sources.git
+    rack.sources = replace(rack.sources, git=lambda root, *args: None if args[0] == silent else real(root, *args))
+    assert "branch" not in rack.offer()
 
 
 def test_a_secret_in_any_message_is_scrubbed(rack: Rack) -> None:
