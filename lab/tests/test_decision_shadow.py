@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from laya_lab import cli, decision_ensembles, decision_shadow, decision_stats, decision_voters, infer, nightly
-from laya_bridge import lab_files, review_log, rows, study
+from laya_bridge import lab_files, paths, review_log, rows, study
 
 from conftest import CHECKPOINT, SUITE, SURFACE, decide, synthetic
 
@@ -464,3 +464,10 @@ def test_the_report_command_reads_and_refuses_in_words(lab, monkeypatch, capsys)
     assert cli.main(["study", "shadow-report", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["finalists"]["small"]["needed"] == {"open": 59, "NEEDS YOU": 1, "finished": 1}
     assert everything(lab.base) == before
+
+
+def test_the_report_on_a_machine_with_no_store_says_so_and_makes_none(capsys):
+    store = paths.laya_dir()
+    assert not store.exists(), "the test's own empty data folder"
+    assert cli.main(["study", "shadow-report"]) == decision_shadow.REFUSED
+    assert "study: no laya store on this machine yet" in capsys.readouterr().out and not store.exists()

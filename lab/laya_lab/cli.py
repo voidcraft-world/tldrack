@@ -875,20 +875,20 @@ def cmd_study(args: argparse.Namespace, base: Path | None) -> int:
         from laya_lab.decision_export import command as export
 
         return export(args)
-    if args.study_verb in ("shadow", "shadow-report"):
-        from laya_lab.decision_shadow import command as shadowed
-
-        assert base is not None
-        return shadowed(args, base)
-    if args.study_verb not in ("draw", "abandon"):
+    if args.study_verb not in ("draw", "abandon", "shadow", "shadow-report"):
         from laya_lab.decisions import command
 
         return command(args)
     from laya_lab.study_draw import REFUSED, abandon, draw
 
-    if base is None:
+    shadows = args.study_verb in ("shadow", "shadow-report")
+    if base is None or (shadows and not base.is_dir()):  # a read is given the store's path before there is one
         print("[laya-lab] study: no laya store on this machine yet")
         return REFUSED
+    if shadows:
+        from laya_lab.decision_shadow import command as shadowed
+
+        return shadowed(args, base)
     if args.study_verb == "abandon":
         return abandon(base, args.id)
     return draw(base, n=args.n, draw_id=args.id, seed=args.seed, dry_run=args.dry_run)
