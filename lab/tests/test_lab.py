@@ -232,6 +232,7 @@ def test_every_command_tightens_the_store_first(tmp_path, monkeypatch, capsys):
         "teacher-kappa": [],
         "intent-bench": [],
         "kev": [],
+        "kev-train": ["--size", "0.8b", "--arm", "same-rows"],
         "rack": [],
         "study": ["status", "--run", "trial"],
         "question-challenger": ["agent_open_work", "--version", "3"],
