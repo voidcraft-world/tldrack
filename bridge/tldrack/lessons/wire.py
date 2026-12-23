@@ -1,22 +1,27 @@
-"""The packet of one run, the reflector's answer to it and the lesson in that answer: their shapes, checked.
+"""The packet of one run, the reflector's answer to it, and what is stored, asked and answered of the lessons in those
+answers: their shapes, and the checks of what comes from outside.
 
-THE WIRE is `schemas/src/lessons.ts`, which owns every shape, bound and rule: see the notes there. This is its Python
-twin. `schemas/tests/twins.test.ts` pins the constants and the fields, and both languages replay
-`schemas/tests/fixtures/lesson-drafts.json`, down to the place each refusal names.
+THE WIRE is `schemas/src/lessons.ts`, which owns every shape, bound, state change and rule: see the notes there. This is
+its Python twin. `schemas/tests/twins.test.ts` pins the constants and the fields, and both languages replay
+`schemas/tests/fixtures/lesson-drafts.json`, down to the place each refusal names. What is stored and asked is
+`schemas/tests/fixtures/lessons-exchange.json`: this file is held to its requests, a store to all of it.
 
-Each `check_…` takes any JSON value and gives it back typed, unchanged, or raises `LessonInvalid`.
+Each `check_…` takes any JSON value and gives it back typed, unchanged, or raises `LessonInvalid`. `read_request` does the
+same for a query string. The functions under THE RULES read no clock: the caller brings `now`.
 """
 
 from __future__ import annotations
 
+import json
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from types import MappingProxyType
 from typing import Any, TypedDict, cast
 
 from tldrack.findings import compact_json, utf8_bytes
 from tldrack.lead.runs import KINDS, RUN_ID_RE, STATES, STEP_ID_RE
 from tldrack.review_wire import REVIEW_DIGEST_RE, digest_of
-from tldrack.shared_memory import MEMORY_REV_MAX
+from tldrack.shared_memory import MEMORY_REV_MAX, query_fields
 
 LESSON_PACKET_MAX_BYTES = 256 * 1024
 LESSON_TITLE_MAX = 200
@@ -29,6 +34,28 @@ LESSON_PATH_MAX = 200
 LESSON_TERMS_MAX = 8
 LESSON_TERM_MAX = 60
 
+LESSON_KEEP_SECONDS = 60 * 24 * 60 * 60
+LESSON_ASSIGNED_MAX = 2
+LESSON_EXCERPT_MAX = 1000
+LESSON_HISTORY_MAX = 500
+LESSON_WRONG_MAX = 100
+LESSON_STORE_MAX = 2000
+LESSON_STORE_MAX_BYTES = 32 * 1024 * 1024
+LESSON_STORE_DECISION_BYTES = 2 * 1024 * 1024
+LESSON_BODY_MAX_BYTES = 32 * 1024
+LESSONS_PAGE_DEFAULT = 25
+LESSONS_PAGE_MAX = 100
+LESSON_HISTORY_PAGE = 50
+LESSON_ASSIGNMENTS_SHOWN = 50
+LESSON_PREVIEW_STEPS = 500
+LESSON_PREVIEW_SHOWN = 20
+
+LESSONS_ROUTE = "/lessons"
+LESSONS_COUNTS_ROUTE = "/lessons/counts"
+LESSONS_ACTION_ROUTE = "/lessons/action"
+LESSON_WRONG_ROUTE = "/lead/lesson"
+LESSONS_FEATURE = "lead_lessons"
+
 LESSON_REPOSITORY_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{8}")
 LESSON_ID_RE = re.compile(r"L-[0-9a-f]{8}")
 LESSON_EVIDENCE_ID_RE = re.compile(r"e[1-9][0-9]{0,3}")
@@ -40,6 +67,73 @@ LESSON_OMISSION_REASONS = ("missing", "truncated", "too_large", "secret", "unrea
 LESSON_VERDICTS = ("helped", "hurt", "no_effect", "confounded")
 LESSON_CONFIDENCES = ("high", "medium", "low")
 LESSON_OUTCOMES = ("lesson", "same_as", "none")
+
+LESSON_REFLECTION_STATES = ("running", "lesson", "same_as", "none", "failed")
+LESSON_REFLECTION_CHANGES: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "new": ("running",),
+        "running": ("lesson", "same_as", "none", "failed"),
+        "lesson": (),
+        "same_as": (),
+        "none": (),
+        "failed": ("running",),
+    }
+)
+LESSON_NONE_REASONS = ("no_friction", "nothing_new")
+LESSON_FAILED_REASONS: Mapping[str, str] = MappingProxyType(
+    {
+        "off": "before",
+        "platform": "before",
+        "client_version": "before",
+        "no_login": "before",
+        "login_refused": "before",
+        "not_subscription": "either",
+        "canary_failed": "before",
+        "plan_unknown": "before",
+        "plan_window": "either",
+        "no_steps": "before",
+        "too_large": "before",
+        "invalid_packet": "before",
+        "cancelled": "either",
+        "interrupted": "either",
+        "timeout": "after",
+        "limit_reached": "after",
+        "output_too_large": "after",
+        "client_error": "after",
+        "no_answer": "after",
+        "invalid_answer": "after",
+        "bridge_error": "either",
+    }
+)
+LESSON_NO_PACKET_REASONS = ("no_steps", "too_large")
+
+LESSON_STATES = ("draft", "kept", "paused", "dropped", "retired")
+LESSON_STANDINGS = ("draft", "kept", "paused", "dropped", "retired", "expired")
+LESSON_DECISIONS = ("keep", "drop", "renew", "retire")
+LESSON_TRANSITIONS: Mapping[str, Mapping[str, str]] = MappingProxyType(
+    {
+        "keep": {"draft": "kept", "paused": "kept"},
+        "drop": {"draft": "dropped"},
+        "renew": {"kept": "kept"},
+        "retire": {"kept": "retired", "paused": "retired"},
+        "wrong": {"kept": "paused", "paused": "paused", "retired": "retired"},
+    }
+)
+LESSON_ARMS = ("given", "held_out", "no_match")
+LESSON_REFUSALS: Mapping[str, int] = MappingProxyType(
+    {
+        "invalid": 400,
+        "not_operator": 403,
+        "no_worker": 403,
+        "stale_rev": 409,
+        "unknown_run": 422,
+        "unknown_lesson": 422,
+        "not_assigned": 422,
+        "bad_transition": 422,
+        "off": 503,
+        "full": 507,
+    }
+)
 
 #: What the wire calls blank.
 _BLANK = " \t\r\n"
@@ -119,6 +213,173 @@ class Answer(TypedDict, total=False):
     none: NoLesson
 
 
+# What is stored. An entry of a history has no class here: two of its fields are named `from` and `to`.
+
+
+class Words(TypedDict):
+    cue: str
+    lesson: str
+    scope: Scope
+
+
+class Reflection(TypedDict):
+    run: str
+    attempt: int
+    state: str
+    reason: str | None
+    said: str | None
+    lesson: str | None
+    packet_digest: str | None
+    started_at: int
+    sent_at: int | None
+    ended_at: int | None
+    usage: dict[str, Any] | None
+
+
+class Run(TypedDict):
+    run: str
+    title: str
+    repository: str
+    ended_at: int
+    friction: bool
+    rev: int
+    reflection: Reflection | None
+
+
+class WrongReport(TypedDict):
+    run: str
+    step: str
+    reason: str
+    at: int
+
+
+class Stored(TypedDict):
+    id: str
+    seq: int
+    rev: int
+    repository: str
+    run: str
+    at: int
+    updated_at: int
+    state: str
+    expires_at: int | None
+    cue: str
+    lesson: str
+    scope: Scope
+    evidence: list[str]
+    confidence: str
+    why: str
+    again: int
+    reports: int
+    wrong: WrongReport | None
+
+
+class Cited(TypedDict):
+    id: str
+    kind: str
+    step: str | None
+    at: int
+    text: str
+    cut: bool
+
+
+class Source(TypedDict):
+    attempt: int
+    tried: list[Tried]
+    cited: list[Cited]
+
+
+class MatchedPath(TypedDict):
+    glob: str
+    path: str
+
+
+class Matched(TypedDict):
+    paths: list[MatchedPath]
+    terms: list[str]
+
+
+class AssignedLesson(TypedDict):
+    id: str
+    rev: int
+    match: Matched
+
+
+class Assignment(TypedDict):
+    run: str
+    step: str
+    title: str
+    repository: str
+    at: int
+    arm: str
+    lessons: list[AssignedLesson]
+    read_at: int | None
+
+
+class Counts(TypedDict):
+    waiting: int
+    oldest_waiting_at: int | None
+    drafts: int
+    paused: int
+    expired: int
+
+
+# What a request says. An action is one of the first three.
+
+
+class ReflectAction(TypedDict):
+    action: str
+    run: str
+    if_rev: int
+
+
+class KeepAction(TypedDict, total=False):
+    """`action`, `id` and `if_rev`, and what was edited."""
+
+    action: str
+    id: str
+    if_rev: int
+    cue: str
+    lesson: str
+    scope: Scope
+
+
+class DecideAction(TypedDict, total=False):
+    """`action`, `id` and `if_rev`, with or without a reason."""
+
+    action: str
+    id: str
+    if_rev: int
+    reason: str
+
+
+class Wrong(TypedDict):
+    lesson: str
+    reason: str
+
+
+class PageRead(TypedDict, total=False):
+    state: str
+    limit: int
+    before: int
+
+
+class RunsRead(TypedDict, total=False):
+    runs: str
+    limit: int
+    before_run: str
+
+
+class DetailRead(TypedDict, total=False):
+    id: str
+    before: int
+
+
+class PreviewRead(TypedDict, total=False):
+    preview: str
+    scope: Scope
+
+
 class LessonInvalid(ValueError):
     """Not what the wire takes. `at` is the place, such as `answer.lesson.cue`. The message adds the rule, and never
     quotes the value: it is a run's text, or a model's."""
@@ -184,6 +445,133 @@ def check_lesson(value: object, at: str = "lesson") -> Lesson:
     return cast(Lesson, lesson)
 
 
+def check_action(value: object) -> ReflectAction | KeepAction | DecideAction:
+    """What the operator's page asks for. Whether its run or lesson is there, and at that rev, is the store's to ask."""
+    said = value.get("action") if isinstance(value, dict) else None
+    if said == "reflect":
+        action = _fields("action", value, ReflectAction)
+        _match("action.run", action["run"], RUN_ID_RE)
+        _whole("action.if_rev", action["if_rev"], 0, MEMORY_REV_MAX)
+        return cast(ReflectAction, action)
+    if said == "keep":
+        action = _fields("action", value, KeepAction, optional=("cue", "lesson", "scope"))
+        for name in ("cue", "lesson"):
+            if name in action:
+                _line(f"action.{name}", action[name], LESSON_DRAFT_MAX)
+        _fit("action", action.get("cue", ""), action.get("lesson", ""))
+        if "scope" in action:
+            _scope("action.scope", action["scope"])
+    else:
+        action = _fields("action", value, DecideAction, optional=("reason",))
+        _one_of("action.action", said, LESSON_DECISIONS)
+        if "reason" in action:
+            _text("action.reason", action["reason"], LESSON_TEXT_MAX)
+    _match("action.id", action["id"], LESSON_ID_RE)
+    _whole("action.if_rev", action["if_rev"], 1, LESSON_HISTORY_MAX)
+    return cast("KeepAction | DecideAction", action)
+
+
+def check_wrong(value: object) -> Wrong:
+    """A worker's report that a lesson is wrong. Its run and step are its pane's, never the request's."""
+    said = _fields("wrong", value, Wrong)
+    _match("wrong.lesson", said["lesson"], LESSON_ID_RE)
+    _text("wrong.reason", said["reason"], LESSON_TEXT_MAX)
+    return cast(Wrong, said)
+
+
+def read_request(query: str) -> PageRead | RunsRead | DetailRead | PreviewRead:
+    """A `GET /lessons` from its query string (no `?`): one of the four reads, with its default limit."""
+    try:
+        raw: dict[str, Any] = query_fields(query, ("limit", "before"))
+    except ValueError:
+        raise LessonInvalid("read", "names each parameter once") from None
+    if "id" in raw:
+        read = _fields("read", raw, DetailRead, optional=("before",))
+        _match("read.id", read["id"], LESSON_ID_RE)
+        if "before" in read:
+            _whole("read.before", read["before"], 1, LESSON_HISTORY_MAX)
+        return cast(DetailRead, read)
+    if "preview" in raw:
+        read = _fields("read", raw, PreviewRead, optional=("scope",))
+        _match("read.preview", read["preview"], LESSON_ID_RE)
+        if "scope" in read:
+            try:
+                read["scope"] = json.loads(read["scope"])
+            except (ValueError, RecursionError):
+                raise LessonInvalid("read.scope", "is a scope written as JSON") from None
+            _scope("read.scope", read["scope"])
+        return cast(PreviewRead, read)
+    raw.setdefault("limit", LESSONS_PAGE_DEFAULT)
+    if "runs" in raw:
+        read = _fields("read", raw, RunsRead, optional=("before_run",))
+        _one_of("read.runs", read["runs"], ("waiting", "all"))
+        if "before_run" in read:
+            _match("read.before_run", read["before_run"], RUN_ID_RE)
+    else:
+        read = _fields("read", raw, PageRead, optional=("state", "before"))
+        if "state" in read:
+            _one_of("read.state", read["state"], LESSON_STANDINGS)
+        if "before" in read:
+            _whole("read.before", read["before"], 1, MEMORY_REV_MAX)
+    _whole("read.limit", read["limit"], 1, LESSONS_PAGE_MAX)
+    return cast("PageRead | RunsRead", read)
+
+
+# ── The rules ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def can_reflect(reflection: Reflection | None) -> bool:
+    """Whether a press starts an attempt, given the run's newest one."""
+    return "running" in LESSON_REFLECTION_CHANGES["new" if reflection is None else reflection["state"]]
+
+
+def run_waits(reflection: Reflection | None) -> bool:
+    """Whether a run counts as waiting, given its newest attempt."""
+    return can_reflect(reflection) and (reflection is None or reflection["reason"] not in LESSON_NO_PACKET_REASONS)
+
+
+def next_state(state: str, event: str) -> str | None:
+    """The state a decision, or `wrong`, leaves a lesson in. None when it does not apply to `state`."""
+    return LESSON_TRANSITIONS[event].get(state)
+
+
+def standing(state: str, expires_at: int | None, now: int) -> str:
+    """`state`, or `expired` for a kept lesson from the second of its date on."""
+    return "expired" if state == "kept" and expires_at is not None and expires_at <= now else state
+
+
+def date_after(state: str, expires_at: int | None, decision: str, now: int) -> int | None:
+    """A lesson's date after a decision about it in `state`: KEEP dates a draft, RENEW counts from now, else it stays."""
+    return now + LESSON_KEEP_SECONDS if decision == "renew" or (decision == "keep" and state == "draft") else expires_at
+
+
+def edited(words: Words, action: KeepAction) -> Words:
+    """What a lesson says after a KEEP. `LessonInvalid` when what was edited does not fit with what was left."""
+    after = Words(
+        cue=action.get("cue", words["cue"]),
+        lesson=action.get("lesson", words["lesson"]),
+        scope=action.get("scope", words["scope"]),
+    )
+    _fit("action", after["cue"], after["lesson"])
+    return after
+
+
+def cited(item: Evidence) -> Cited:
+    """A piece of evidence as it stays with the lesson that cites it: the start of its text."""
+    text = item["text"].lstrip(_BLANK)
+    return Cited(
+        id=item["id"],
+        kind=item["kind"],
+        step=item["step"],
+        at=item["at"],
+        text=text[:LESSON_EXCERPT_MAX],
+        cut=len(text) > LESSON_EXCERPT_MAX,
+    )
+
+
+# ── Parts ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
 def _step(at: str, value: object) -> Step:
     step = _fields(at, value, Step)
     _match(f"{at}.id", step["id"], STEP_ID_RE)
@@ -198,9 +586,7 @@ def _evidence(at: str, value: object) -> Evidence:
     _match(f"{at}.id", item["id"], LESSON_EVIDENCE_ID_RE)
     _one_of(f"{at}.kind", item["kind"], LESSON_EVIDENCE_KINDS)
     _of_step(f"{at}.step", item["step"])
-    when = item["at"]
-    if not isinstance(when, int) or isinstance(when, bool) or not 0 <= when <= MEMORY_REV_MAX:
-        raise LessonInvalid(f"{at}.at", "is whole seconds since the epoch")
+    _whole(f"{at}.at", item["at"], 0, MEMORY_REV_MAX)
     _text(f"{at}.text", item["text"], LESSON_PACKET_MAX_BYTES)
     _match(f"{at}.digest", item["digest"], REVIEW_DIGEST_RE)
     if digest_of(item["text"]) != item["digest"]:
@@ -248,7 +634,11 @@ def _words(at: str, entry: dict[str, Any]) -> None:
     """The cue and the lesson: two lines that fit one entry of a brief."""
     _line(f"{at}.cue", entry["cue"], LESSON_DRAFT_MAX)
     _line(f"{at}.lesson", entry["lesson"], LESSON_DRAFT_MAX)
-    if len(entry["cue"]) + len(entry["lesson"]) > LESSON_DRAFT_MAX:
+    _fit(at, entry["cue"], entry["lesson"])
+
+
+def _fit(at: str, cue: str, lesson: str) -> None:
+    if len(cue) + len(lesson) > LESSON_DRAFT_MAX:
         raise LessonInvalid(at, f"has a cue and a lesson of at most {LESSON_DRAFT_MAX} characters together")
 
 
@@ -300,6 +690,11 @@ def _distinct(at: str, values: Iterable[str]) -> None:
 def _match(at: str, value: object, shape: re.Pattern[str]) -> None:
     if not isinstance(value, str) or not shape.fullmatch(value):
         raise LessonInvalid(at, "is malformed")
+
+
+def _whole(at: str, value: object, low: int, high: int) -> None:
+    if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+        raise LessonInvalid(at, f"is a whole number from {low} to {high}")
 
 
 def _one_of(at: str, value: object, allowed: tuple[str, ...]) -> None:

@@ -5,8 +5,9 @@ code alone picks who reads it.
 
 Who owns what here:
 
-- `wire.py`: the packet, the answer and the lesson, checked. The Python twin of `schemas/src/lessons.ts`, which owns
-  the shapes, the bounds and the why. It reads no file and no database, and it calls no model.
+- `wire.py`: the packet, the answer, the lesson and every request, checked, with the rules between a lesson's states. The
+  Python twin of `schemas/src/lessons.ts`, which owns the shapes, the bounds and the why. It reads no file and no
+  database, and it calls no model.
 - `evidence.py`: one finished run, read from the rack's store and the run's folder into a packet. It only reads.
 - `reflector.py`: the one call to a model, what it is asked, and the check of what it answered.
 - `outcome.py`: whether a step was corrected after its first `ready`, and whether a run has anything to learn from.

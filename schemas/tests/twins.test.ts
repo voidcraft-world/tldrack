@@ -62,6 +62,13 @@ function numbers(source: string, name: string): Record<string, number> {
   return Object.fromEntries([...match[1]!.matchAll(/"(\w+)":\s*(\d+)/g)].map((m) => [m[1]!, Number(m[2])]));
 }
 
+/** `NAME = MappingProxyType({…})` of strings, tuples and dicts → the same as an object, a tuple as a list. */
+function table(source: string, name: string): unknown {
+  const match = new RegExp(`^${name}(?::[^=\\n]+)?\\s*=\\s*MappingProxyType\\(\\s*(\\{[\\s\\S]*?\\})\\s*\\)`, 'm').exec(source);
+  assert.ok(match, `${name} is not a MappingProxyType literal any more: update this pin`);
+  return JSON.parse(match[1]!.replaceAll('(', '[').replaceAll(')', ']').replace(/,(\s*[\]}])/g, '$1'));
+}
+
 /** `class Name(TypedDict):` → the names of its fields, in order. */
 function fields(source: string, name: string): string[] {
   const match = new RegExp(`^class ${name}\\(TypedDict[^)]*\\):\\n((?:(?: {4}.*)?\\n)*)`, 'm').exec(source);
@@ -266,12 +273,17 @@ describe('the Python twins', () => {
     assert.deepEqual(tuple(runs, 'KINDS'), [...lead.LEAD_STEP_KINDS]);
     assert.deepEqual(tuple(runs, 'STATES'), [...lead.LEAD_STEP_STATES]);
     // Every other constant the wire exports is pinned by its kind, so a new one fails here until its twin is written.
-    for (const [name, value] of Object.entries(own).filter(([name]) => /^LESSON_[A-Z_]+$/.test(name))) {
+    for (const [name, value] of Object.entries(own).filter(([name]) => /^LESSONS?_[A-Z_]+$/.test(name))) {
       if (typeof value === 'number') assert.equal(integer(wire, name), value, name);
+      else if (typeof value === 'string') assert.equal(string(wire, name), value, name);
       else if (value instanceof RegExp) assert.equal(pattern(wire, name), value.source.replaceAll('\\/', '/'), name);
       else if (Array.isArray(value)) assert.deepEqual(tuple(wire, name), [...value], name);
-      else assert.fail(`${name} has no pin: add one`);
+      else if (name === 'LESSON_REFUSALS') assert.deepEqual(numbers(wire, name), value, name);
+      else assert.deepEqual(table(wire, name), value, name);
     }
+    // A run the reflector never sees fails for the reason `evidence.py` gives, or is no run to press on at all.
+    const no_packet = tuple(python('bridge/tldrack/lessons/evidence.py'), 'NO_PACKET_REASONS');
+    assert.deepEqual(no_packet.filter((reason) => !['no_run', 'not_ended', 'no_repository'].includes(reason)), [...lessons.LESSON_NO_PACKET_REASONS]);
     const shapes = {
       Step: lessons.lesson_step_schema,
       Evidence: lessons.lesson_evidence_schema,
@@ -283,6 +295,26 @@ describe('the Python twins', () => {
       Lesson: lessons.lesson_draft_schema,
       NoLesson: lessons.lesson_answer_schema.shape.none.unwrap(),
       Answer: lessons.lesson_answer_schema,
+      Words: lessons.lesson_words_schema,
+      Reflection: lessons.lesson_reflection_schema,
+      Run: lessons.lesson_run_schema,
+      WrongReport: lessons.lesson_record_schema.shape.wrong.unwrap(),
+      Stored: lessons.lesson_record_schema,
+      Cited: lessons.lesson_cited_schema,
+      Source: lessons.lesson_source_schema,
+      MatchedPath: lessons.lesson_match_schema.shape.paths.element,
+      Matched: lessons.lesson_match_schema,
+      AssignedLesson: lessons.lesson_assignment_schema.shape.lessons.element,
+      Assignment: lessons.lesson_assignment_schema,
+      Counts: lessons.lesson_counts_reply_schema,
+      ReflectAction: lessons.lesson_reflect_schema,
+      KeepAction: lessons.lesson_keep_schema,
+      DecideAction: lessons.lesson_decide_schema,
+      Wrong: lessons.lesson_wrong_schema,
+      PageRead: lessons.lesson_page_request_schema,
+      RunsRead: lessons.lesson_runs_request_schema,
+      DetailRead: lessons.lesson_detail_request_schema,
+      PreviewRead: lessons.lesson_preview_request_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
   });
