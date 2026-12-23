@@ -134,10 +134,11 @@ def test_the_matched_batch_settles_on_its_own_forty_agrees(lab, tmp_path, monkey
     monkeypatch.setattr(paths, "PUBLIC_GOLDEN_DIR", folder)
     before = golden.operator_version(lab.base, SUITES["agent-open-work"])
     sample = matched_sample()
-    for case_id in sample:  # the same ids, answered as the other suite's
-        lab.operator(f"golden:{case_id}", "agree", True, by="golden", stratum="golden")
+    # the same ids, answered as the other suite's
+    others = [lab.operator(f"golden:{case_id}", "agree", True, by="golden", stratum="golden") for case_id in sample]
     assert golden.settle(MATCHED, lab.base, apply=True) == 3, "an answer on one suite does not count for the other"
-    lab.path("data/agent-open-work-operator.jsonl").unlink()
+    for row in others:  # taken back, never unlinked: the log's reader takes a longer file on the same inode as an append
+        lab.undo(row["answer_id"])
     for case_id in sample:
         lab.operator(lab_files.golden_key(MATCHED, case_id), "agree", True, by="golden", stratum="golden")
     assert golden.operator_version(lab.base, SUITES["agent-open-work"]) == before
