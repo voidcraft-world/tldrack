@@ -148,7 +148,8 @@
       "/reviews/status",
       "/lessons",
       "/lessons/counts",
-      "/lessons/comparison"
+      "/lessons/comparison",
+      "/playbooks"
     ],
     "POST": [
       "/profile-availability",
@@ -244,7 +245,8 @@
       "/findings/action",
       "/reviews/action",
       "/lessons/action",
-      "/lead/lesson"
+      "/lead/lesson",
+      "/playbooks/action"
     ]
   }
 }

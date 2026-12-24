@@ -114,7 +114,9 @@ from tldrack.plans import MAX_PLAN_BODY_BYTES, PAGE_POLICY, PlanStore
 from tldrack.playbooks.engine import LiveSession, PlaybookEngine
 from tldrack.playbooks.engine import Rack as PlaybookRack
 from tldrack.playbooks.engine import Start as PlaybookStart
+from tldrack.playbooks.routes import PlaybookRoutes
 from tldrack.playbooks.store import PlaybookStore
+from tldrack.playbooks.wire import PLAYBOOK_POST_MAX_BYTES, PLAYBOOKS_ACTION_ROUTE
 from tldrack.lead.cli import lead as lead_group
 from tldrack.missions import (
     MissionError,
@@ -2741,6 +2743,7 @@ def build_status_handler(
                 log=lambda message: click.echo(message, err=True),
             ),
         )
+    playbook_routes = PlaybookRoutes(playbook_engine, launch_directories.view) if playbook_engine is not None else None
 
     if decision_inbox is not None and decisions is not None:
         decision_inbox.on_resolved(decisions.record_inbox)
@@ -2914,6 +2917,8 @@ def build_status_handler(
             "/lessons": "_handle_get_lessons",
             "/lessons/counts": "_handle_get_lessons",
             "/lessons/comparison": "_handle_get_lessons",
+            # Playbooks (playbooks/routes.py): the list with every open run, one playbook, or one run.
+            "/playbooks": "_handle_get_playbooks",
             # The script runner's recent runs, metadata only, behind its switch (rack_script/script_runs.py).
             "/script-runs": "_handle_script_runs",
             # May the calling pane run a script now: `tldrack run` asks before it prints or runs anything.
@@ -2982,6 +2987,8 @@ def build_status_handler(
             "/reviews/action": "_handle_review_action",
             # The operator's reflect, keep, drop, renew and retire, behind the secret.
             "/lessons/action": "_handle_lesson_action",
+            # The operator's save, archive, RUN and STOP of a playbook, behind the secret.
+            "/playbooks/action": "_handle_playbook_action",
             # An agent's word that its turn has nothing for the operator (quiet_turns.py `QUIET_ROUTE`; `tldrack turn
             # quiet`). Written out, like every path here: scripts/covered.py reads these tables as literals.
             "/turn/quiet": "_handle_turn_quiet",
@@ -3086,6 +3093,8 @@ def build_status_handler(
                 "/lessons/comparison",
                 "/lessons/action",
                 LESSON_WRONG_ROUTE,
+                "/playbooks",
+                "/playbooks/action",
                 "/script-runs",
                 "/script-runs/trace",
                 "/script-runs/source",
@@ -3104,6 +3113,7 @@ def build_status_handler(
                 FINDINGS_ACTION_ROUTE,
                 REVIEWS_ACTION_ROUTE,
                 LESSONS_ACTION_ROUTE,
+                PLAYBOOKS_ACTION_ROUTE,
             )
             if keyword == "Access-Control-Allow-Headers" and operators:
                 value = f"{value}, {SECRET_HEADER}"
@@ -5319,6 +5329,32 @@ def build_status_handler(
             body = self._read_json_object(LESSON_BODY_MAX_BYTES)
             if body is not None:
                 self._answer_lesson(partial(lessons.act, body))
+
+        # ── Playbooks ───────────────────────────────────────────────────────────────────────────────────────────
+        # What each answers: playbooks/routes.py. The guards are a lesson's (§ Lessons), in the same order.
+
+        def _handle_get_playbooks(self) -> None:
+            """GET /playbooks?[show=archived] (the list, every open run and the saved launch directories), ?id=[&before=] (one
+            playbook and its versions), ?id=&rev= (one version), ?run= (one run) or ?runs=[&limit=][&before=] (its past runs)."""
+            if (
+                not self._expensive_route_guard()
+                or self._unavailable(playbook_routes, "playbook store")
+                or playbook_routes is None
+            ):
+                return
+            self._send_json(*playbook_routes.read(urlsplit(self.path).query))
+
+        def _handle_playbook_action(self) -> None:
+            """POST /playbooks/action {action: save|archive|run|stop, …}: the operator's, and no session's."""
+            if not self._origin_allowed() or self._unavailable(playbook_routes, "playbook store") or playbook_routes is None:
+                return
+            refused = playbook_routes.refusal(answer_refusal(self.headers, secret, self._allows_origin))
+            if refused is not None:
+                self._send_json(refused.status, refused.reply())
+                return
+            body = self._read_json_object(PLAYBOOK_POST_MAX_BYTES)
+            if body is not None:
+                self._send_json(*playbook_routes.act(body))
 
         def _handle_turn_quiet(self) -> None:
             """POST /turn/quiet {}: the caller's pane declares its running turn quiet (quiet_turns.py owns which
