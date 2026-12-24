@@ -86,6 +86,7 @@ from tldrack.work_trees import SessionWorkTreeStore, TreeResolver, resolve_work_
 from tldrack.work_trees import evidence as work_tree_evidence
 from tldrack.models import MODEL_TOKEN_RE, SessionModelStore, current_readings, resolve_models_path
 from tldrack.memory_cli import FINDING_CUE, memory as memory_group
+from tldrack.playbook_cli import playbook as playbook_group
 from tldrack.turn_cli import turn as turn_group
 from tldrack.mission_cli import mission as mission_group
 from tldrack.plan_cli import plan as plan_group
@@ -114,7 +115,9 @@ from tldrack.plans import MAX_PLAN_BODY_BYTES, PAGE_POLICY, PlanStore
 from tldrack.playbooks.engine import LiveSession, PlaybookEngine
 from tldrack.playbooks.engine import Rack as PlaybookRack
 from tldrack.playbooks.engine import Start as PlaybookStart
+from tldrack.playbooks.step_routes import answer_verb as answer_step_verb
 from tldrack.playbooks.store import PlaybookStore
+from tldrack.playbooks.wire import PLAYBOOK_POST_MAX_BYTES
 from tldrack.lead.cli import lead as lead_group
 from tldrack.missions import (
     MissionError,
@@ -2983,6 +2986,8 @@ def build_status_handler(
             # An agent's word that its turn has nothing for the operator (quiet_turns.py `QUIET_ROUTE`; `tldrack turn
             # quiet`). Written out, like every path here: scripts/covered.py reads these tables as literals.
             "/turn/quiet": "_handle_turn_quiet",
+            # A playbook step's agent, known by its pane (playbooks/step_routes.py; `tldrack playbook`).
+            "/playbook/step": "_handle_playbook_step",
             # The LEAD launch (lead/service.py): one handler, the verb is the path's last segment.
             **{f"/lead/{verb}": "_handle_lead_verb" for verb in LEAD_VERBS},
             # The operator's decision verbs, behind the per-launch secret (decision_secret.py).
@@ -5351,6 +5356,16 @@ def build_status_handler(
             click.echo(f"  quiet: {session}: declared")
             self._send_json(200, {"ok": True, "session": session, "quiet": quiet_turns.DECLARED})
 
+        def _handle_playbook_step(self) -> None:
+            """POST /playbook/step {verb}: what a step's agent asks or says. Which step is its pane's to tell
+            (X-VC-Pane). Every answer: playbooks/step_routes.py."""
+            if not self._origin_allowed() or self._unavailable(playbook_engine, "playbook store") or playbook_engine is None:
+                return
+            body = self._read_json_object(PLAYBOOK_POST_MAX_BYTES)
+            if body is not None:
+                caller = self._pane_caller()
+                self._send_json(*answer_step_verb(playbook_engine, body, caller[1] if caller is not None else None))
+
         def _handle_inbox_verb(self) -> None:
             """POST /inbox/answer|defer|dismiss|tasks — the operator's, from a browser page holding the secret."""
             if not self._origin_allowed() or self._unavailable(decision_inbox, "decision inbox"):
@@ -7408,6 +7423,7 @@ main.add_command(replay_command)
 main.add_command(mission_group)
 main.add_command(memory_group)
 main.add_command(turn_group)
+main.add_command(playbook_group)
 main.add_command(review_group)
 main.add_command(plan_group)
 main.add_command(repo_group)

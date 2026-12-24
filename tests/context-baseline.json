@@ -1,6 +1,7 @@
 {
   "cli.brief-lessons": 322,
   "cli.plan-guide": 8272,
+  "cli.playbook-brief": 1177,
   "cli.run-api": 5656,
   "deny.lead-ask": 176,
   "deny.lead-edit": 124,
@@ -24,6 +25,7 @@
   "prompt.lead-resume": 230,
   "prompt.plan-import": 452,
   "prompt.plan-new": 555,
+  "prompt.playbook-step": 130,
   "prompt.worker-change": 541,
   "prompt.worker-report": 507,
   "skill.agent-canvas.body": 12628,

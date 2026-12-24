@@ -250,6 +250,26 @@ flowchart TD
     checklists -->|"the source session's progress, by lineage"| findingroute
 ```
 
+## Playbooks
+
+Procedures the operator repeats, off until they switch them on. Only their RUN starts a playbook run, and only the engine
+starts its steps. A step's agent reads its job and says that it is done from its own pane, and names no step.
+
+```mermaid
+flowchart TD
+    engine["PlaybookEngine<br/>one session per step, when its turn has come<br/>three at once in a run, one per directory"]
+    store["PlaybookStore (rack.sqlite)<br/>playbooks, versions, runs, steps"]
+    agent["A step's session<br/>first prompt: run tldrack playbook brief"]
+    cli["tldrack playbook<br/>brief · done"]
+    route["/playbook/step (bridge)<br/>X-VC-Pane → session → lineage → its one step"]
+    engine -->|"claims a ready step, then starts it"| store
+    engine -->|"AUTO's account, the step's directory"| agent
+    agent --> cli
+    cli -->|"POST the verb, and no step"| route
+    route --> store
+    route -->|"a settled step wakes it"| engine
+```
+
 ## Reviews
 
 The operator has a session's branch, or its last finished turn, challenged by a model that can only return a report. The

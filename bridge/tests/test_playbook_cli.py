@@ -1,0 +1,229 @@
+"""`tldrack playbook` against a real `POST /playbook/step`: the session that the engine started reads its job and ends its step,
+known by its pane alone, and everybody else gets a sentence.
+
+The rack is `test_memory_routes.build_rack`'s, with a stand-in tmux that the engine starts its sessions in. The words of a
+brief are `test_playbook_brief.py`'s, and what a verb does to a step is `test_playbook_store.py`'s.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import sqlite3
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+from tldrack import main as main_module
+from tldrack import playbook_cli
+from tldrack.features import PLAYBOOKS
+from tldrack.mission_cli import BridgeRefused, BridgeUnreachable
+from tldrack.playbook_cli import playbook
+from tldrack.playbooks.engine import FIRST_PROMPT
+from tldrack.playbooks.step_routes import NO_QUESTIONS, NO_STORE, NO_TMUX, OFF
+
+from test_memory_routes import EVIL, PANE_OF, Rack, build_rack
+from test_playbook_store import agent, body_of, directories, saved, states
+
+NO_STEP = "this session holds no step of a playbook run"
+
+
+class Steps:
+    """A rack whose playbook sessions are in tmux by name, each in the pane of that name (`test_memory_routes.PANES`)."""
+
+    def __init__(self, rack: Rack, root: Path) -> None:
+        self.rack, self.root, self.engine = rack, root, rack.handler.playbooks
+        self.store = self.engine.store
+        self.live: dict[str, dict] = {}
+        self.names = iter(("rs-dev-a", "rs-dev-b", "rs-dev-c"))
+        self.woken: list[str] = []
+
+    def started(self, start) -> tuple[int, dict]:
+        """In place of the bridge's spawn: the stamped session is in tmux from here on."""
+        self.live[next(self.names)] = {"title": None, "attached": False, "cwd": start.directory, "lineage": dict(start.lineage)}
+        return 201, {"ok": True}
+
+    def run(self, *steps: dict, **asked) -> str:
+        body = body_of(*steps)
+        playbook_id = saved(self.store, body)
+        run = self.store.start_run({"action": "run", "id": playbook_id, "if_rev": 1, **asked}, directories(body)).run["id"]
+        self.engine.advance()
+        return run
+
+    def says(self, session: str | None, *args: str):
+        env = {"TLDRACK_STATUS_PORT": str(self.rack.port), "TMUX_PANE": PANE_OF[session] if session else None}
+        return CliRunner().invoke(playbook, list(args), env=env)
+
+    def post(self, body: object, session: str | None = "rs-dev-a", **more) -> tuple[int, dict]:
+        response, text = self.rack.call("POST", "/playbook/step", body, pane=PANE_OF.get(session or ""), **more)
+        return response.status, json.loads(text)
+
+
+@pytest.fixture
+def steps(tmp_path, monkeypatch) -> Iterator[Steps]:
+    rack, httpd = build_rack(tmp_path, monkeypatch)
+    rack.switches.save({"set": {PLAYBOOKS: True}})
+    made = Steps(rack, tmp_path)
+    parts = made.engine.rack
+    monkeypatch.setattr(main_module, "read_tmux_sessions", lambda: copy.deepcopy(made.live))
+    for name, stand_in in {
+        "spawn": made.started,
+        "pick": lambda _kinds: "a",
+        "resolve": lambda directory: directory,
+        "changed": lambda: made.woken.append("pages"),
+    }.items():
+        object.__setattr__(parts, name, stand_in)
+    monkeypatch.setattr(made.engine, "wake", lambda: made.woken.append("engine"))
+    yield made
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def in_directory(steps: Steps, name: str, *after: str, **more) -> dict:
+    made = steps.root.resolve() / f"dir-{name}"
+    made.mkdir(exist_ok=True)
+    return agent(name, str(made), *after, **more)
+
+
+# ── A step, from its first command to its last ────────────────────────────────────────────────────────────────────
+
+
+def test_a_started_session_reads_its_job_and_ends_it_and_the_next_one_hears_what_it_said(steps):
+    first = in_directory(steps, "soups", instruction="Sort the soups.", skills=["tidy"])
+    run = steps.run(first, in_directory(steps, "notes", "soups"), note="Leave the lids.")
+    read = steps.says("rs-dev-a", "brief")
+    assert read.exit_code == 0 and read.stderr == ""
+    assert "> Sort the soups." in read.stdout and "> /tidy" in read.stdout and "> Leave the lids." in read.stdout
+    ended = steps.says("rs-dev-a", "done", " Nine soups are sorted. ")
+    assert (ended.exit_code, ended.stdout) == (0, "done: Nine soups are sorted.\n")
+    assert states(steps.store, run) == {"soups": "done", "notes": "ready"}
+    steps.engine.advance()
+    assert "> - Step soups (done): Nine soups are sorted." in steps.says("rs-dev-b", "brief").stdout
+
+
+def test_the_first_prompt_names_a_command_that_is_there():
+    assert main_module.main.commands["playbook"] is playbook and set(playbook.commands) == {"brief", "done"}
+    result = CliRunner().invoke(main_module.main, ["playbook", "--help"], catch_exceptions=False)
+    assert "No command here starts one" in " ".join(result.stdout.split())
+    assert "`tldrack playbook brief`" in FIRST_PROMPT
+
+
+def test_a_second_done_keeps_the_first_result_and_wakes_nobody(steps):
+    run = steps.run(in_directory(steps, "soups"))
+    steps.says("rs-dev-a", "done", "Sorted.")
+    assert steps.woken[-2:] == ["pages", "engine"]
+    before, woken = steps.store.run(run), list(steps.woken)
+    again = steps.says("rs-dev-a", "done", "Sorted twice.")
+    assert (again.exit_code, again.stdout) == (0, "done already, and this line was not stored: Sorted.\n")
+    assert steps.store.run(run) == before and steps.woken == woken
+
+
+def test_a_result_can_begin_with_a_dash(steps):
+    steps.run(in_directory(steps, "soups"))
+    assert steps.says("rs-dev-a", "done", "-3 soups since May").stdout == "done: -3 soups since May\n"
+
+
+def test_done_names_the_sub_steps_that_are_open(steps):
+    steps.run(in_directory(steps, "soups"))
+    assert steps.post({"verb": "sub", "text": "Sort the lids"})[0] == 200
+    assert steps.says("rs-dev-a", "done", "Sorted.").stdout == "done: Sorted.\nleft open: 1. Sort the lids\n"
+
+
+def test_each_session_has_its_own_step_and_two_have_one_each(steps):
+    steps.run(in_directory(steps, "soups"), in_directory(steps, "lids"))
+    briefs = [steps.post({"verb": "brief"}, session)[1]["step"] for session in ("rs-dev-a", "rs-dev-b")]
+    assert briefs == ["soups", "lids"]
+
+
+# ── Whoever is not a step's agent ─────────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("session", [None, "rs-dev-d"], ids=["no pane", "a session with no step"])
+@pytest.mark.parametrize("args", [("brief",), ("done", "Sorted.")], ids=["brief", "done"])
+def test_a_pane_with_no_step_gets_a_sentence(steps, session, args):
+    run = steps.run(in_directory(steps, "soups"))
+    said = steps.says(session, *args)
+    assert (said.exit_code, said.stdout, said.stderr) == (1, "", f"Error: {NO_STEP}\n")
+    assert states(steps.store, run) == {"soups": "running"}
+
+
+def test_a_lineage_with_another_purpose_holds_no_step(steps):
+    steps.run(in_directory(steps, "soups"))
+    steps.live["rs-dev-a"]["lineage"]["purpose"] = "plan"
+    status, reply = steps.post({"verb": "brief"})
+    assert (status, reply) == (403, {"ok": False, "code": "no_step", "error": NO_STEP})
+
+
+@pytest.mark.parametrize("claim", ["step", "run", "session", "lineage"])
+def test_a_request_cannot_say_which_step_it_is_for(steps, claim):
+    run = steps.run(in_directory(steps, "soups"))
+    status, reply = steps.post({"verb": "done", "text": "Sorted.", claim: "soups"})
+    assert (status, reply["code"]) == (400, "invalid")
+    assert states(steps.store, run) == {"soups": "running"}
+
+
+def test_another_site_cannot_end_a_step(steps):
+    run = steps.run(in_directory(steps, "soups"))
+    assert steps.post({"verb": "done", "text": "Sorted."}, headers=EVIL)[0] == 403
+    assert states(steps.store, run) == {"soups": "running"}
+
+
+# ── What cannot be answered ───────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_with_the_switch_off_the_step_stays_as_it_is(steps):
+    run = steps.run(in_directory(steps, "soups"))
+    steps.rack.switches.save({"set": {PLAYBOOKS: False}})
+    status, reply = steps.post({"verb": "done", "text": "Sorted."})
+    assert (status, reply) == (503, {"ok": False, "code": "off", "error": OFF, "feature": PLAYBOOKS})
+    said = steps.says("rs-dev-a", "done", "Sorted.")
+    assert (said.exit_code, said.stderr) == (1, f"Error: {OFF}\n")
+    assert states(steps.store, run) == {"soups": "running"}
+
+
+def test_a_question_is_refused_while_no_page_can_show_it(steps):
+    steps.run(in_directory(steps, "soups"))
+    assert steps.post({"verb": "ask", "text": "May I?"}) == (400, {"ok": False, "code": "invalid", "error": NO_QUESTIONS})
+
+
+def test_tmux_that_cannot_be_read_is_not_a_session_with_no_step(steps, monkeypatch):
+    steps.run(in_directory(steps, "soups"))
+    monkeypatch.setattr(main_module, "read_tmux_sessions", lambda: None)
+    assert steps.post({"verb": "brief"}) == (503, {"ok": False, "error": NO_TMUX})
+
+
+def test_a_store_that_fails_is_not_confirmed_and_says_what_is_safe(steps, monkeypatch):
+    steps.run(in_directory(steps, "soups"))
+
+    def broken(*_asked):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(type(steps.store), "verb", broken)
+    said = steps.says("rs-dev-a", "done", "Sorted.")
+    assert said.exit_code == 1 and said.stderr == f"Error: not confirmed: {NO_STORE}. {playbook_cli.AGAIN}\n"
+
+
+@pytest.mark.parametrize(
+    ("error", "confirmed"),
+    [
+        (BridgeUnreachable("bridge not reachable: timed out"), False),
+        (BridgeRefused("bridge answered 500", 500, {}), False),
+        (BridgeRefused("the playbook run is over", 422, {"code": "run_over"}), True),
+    ],
+)
+def test_only_a_lost_answer_asks_for_the_same_command_again(monkeypatch, error, confirmed):
+    def fails(*_args, **_kwargs):
+        raise error
+
+    monkeypatch.setattr(playbook_cli, "call", fails)
+    said = CliRunner().invoke(playbook, ["done", "Sorted."])
+    assert said.exit_code == 1 and (playbook_cli.AGAIN not in said.stderr) is confirmed
+
+
+@pytest.mark.parametrize("text", ["", "  ", "one\ntwo", "x" * 501])
+def test_a_result_that_is_not_one_line_is_never_sent(monkeypatch, text):
+    monkeypatch.setattr(playbook_cli, "call", lambda *_a, **_k: pytest.fail("nothing is sent"))
+    said = CliRunner().invoke(playbook, ["done", text])
+    assert said.exit_code == 2 and "one line of 1 to 500 characters" in said.stderr
