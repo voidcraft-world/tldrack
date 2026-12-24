@@ -75,6 +75,8 @@ const INSTALL_LINE = `cd ui && npx playwright install chromium   (or set ${BROWS
 const SHELL_PROFILE_ID = 'shell';
 /** How long a journey waits for the page to show something before it calls it missing. */
 export const UI_TIMEOUT_MS = 15_000;
+/** What the start of a playbook step's session and its first turn may take on a busy runner. */
+const STEP_START_MS = 45_000;
 
 /** A rack `start_rack` started, as dev_rack.py recorded it in `<root>/rack.json`. */
 export interface Rack {
@@ -758,6 +760,51 @@ export async function build_playbook(board: Page, title: string, steps: readonly
         for (const other of step.after ?? []) await details.getByRole('checkbox', { name: other }).check();
     }
     await board.locator('.saved', { hasText: 'Saved' }).waitFor({ timeout: UI_TIMEOUT_MS });
+}
+
+/** What a journey does with the PLAYBOOKS page `board`, and what it waits for there. */
+export interface BoardHands {
+    /** The card of the step with this title. */
+    step: (title: string) => Locator;
+    /** Press the one button of exactly this name. */
+    press: (name: string) => Promise<void>;
+    /** Its card says `text`. A session's start and first turn may take a busy runner a while. */
+    shows: (title: string, text: string) => Promise<void>;
+    /** Its state, not its text: a step that stopped `did not say that it is done`. */
+    is_done: (title: string) => Promise<void>;
+    /** The run on the board says `text` of itself. */
+    run_is: (text: string) => Promise<void>;
+}
+
+export function board_hands(board: Page): BoardHands {
+    const step = (title: string): Locator => board.locator('.step', { hasText: title });
+    return {
+        step,
+        press: (name) => board.getByRole('button', { name, exact: true }).click({ timeout: UI_TIMEOUT_MS }),
+        shows: (title, text) => step(title).filter({ hasText: text }).waitFor({ timeout: STEP_START_MS }),
+        is_done: (title) => step(title).locator('.state.done').waitFor({ timeout: STEP_START_MS }),
+        run_is: (text) => board.locator('.run', { hasText: text }).waitFor({ timeout: UI_TIMEOUT_MS }),
+    };
+}
+
+/** The sessions of playbook steps that are there, by name. */
+export async function step_sessions(): Promise<{ session: string; cwd: unknown }[]> {
+    return (await snapshot()).sessions
+        .filter(({ live, lineage }) => live !== false && (lineage as { purpose?: unknown } | null)?.purpose === 'playbook')
+        .map(({ session, cwd }) => ({ session, cwd }));
+}
+
+/** The session that the engine started in `directory`, once it did; `known` are the ones from before. */
+export async function step_session_in(directory: string, known: readonly string[] = []): Promise<string> {
+    const found = async (): Promise<string | undefined> =>
+        (await step_sessions()).find(({ session, cwd }) => cwd === directory && !known.includes(session))?.session;
+    return eventually(`a session is in ${directory}`, found, { timeout_ms: STEP_START_MS });
+}
+
+/** `tldrack playbook <args>` from a step's own pane, which must be taken. */
+export async function step_says(session: string, ...args: string[]): Promise<void> {
+    const said = await run_in_pane(session, ['playbook', ...args]);
+    if (said.status !== 0) throw new Error(`tldrack playbook ${args[0]} in ${session} exited ${said.status}: ${said.stderr}`);
 }
 
 // -- polling --------------------------------------------------------------------------------------

@@ -22,20 +22,18 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import type { Locator, Page } from 'playwright';
+import type { Page } from 'playwright';
 import { PLAYBOOKS_PAGE } from '../../src/config/pages.ts';
 import {
-    UI_TIMEOUT_MS, arg_session, briefed_sessions, build_playbook, close_session, eventually, open_page, open_rack, restart_bridge, review_double,
-    run_in_pane, save_directories, select_row, session_lineage, set_feature, snapshot, spawn_shell, start_rack, stop_rack, terminal_arg, watch,
-    worker_brief,
+    type BoardHands, UI_TIMEOUT_MS, arg_session, board_hands, briefed_sessions, build_playbook, close_session, eventually, open_page, open_rack,
+    restart_bridge, review_double, run_in_pane, save_directories, select_row, session_lineage, set_feature, spawn_shell, start_rack,
+    step_says, step_session_in, step_sessions, stop_rack, terminal_arg, watch, worker_brief,
 } from './harness.ts';
 
 const FERN = 'Water the fern';
 const MOSS = 'Mist the moss';
 const DIARY = 'Write the diary';
 const NOTE = 'The can is outside.';
-/** What a session's start and first turn may take on a busy runner. */
-const START_MS = 45_000;
 
 /** What a page may meet once the journey restarts the bridge or takes the switch away: a read while nothing listens, a read
  *  before the page has seen the switch, and one press with the secret of the bridge before (`section-reads.ts` sends it again). */
@@ -46,26 +44,7 @@ const STALE_SECRET = /status of 403 .*\/playbooks\/action\)$|POST \S*\/playbooks
 describe('a playbook of two directories and a step after both', { timeout: 240_000 }, () => {
     let rack: Page;
     let board: Page;
-    const step = (title: string): Locator => board.locator('.step', { hasText: title });
-    const press = (name: string): Promise<void> => board.getByRole('button', { name, exact: true }).click({ timeout: UI_TIMEOUT_MS });
-    const shows = (title: string, text: string): Promise<void> => step(title).filter({ hasText: text }).waitFor({ timeout: START_MS });
-    /** Its state, not its text: a step that stopped `did not say that it is done`. */
-    const is_done = (title: string): Promise<void> => step(title).locator('.state.done').waitFor({ timeout: START_MS });
-    const run_is = (text: string): Promise<void> => board.locator('.run', { hasText: text }).waitFor({ timeout: UI_TIMEOUT_MS });
-    /** The sessions of playbook steps that are there, by name. */
-    const step_sessions = async (): Promise<{ session: string; cwd: unknown }[]> =>
-        (await snapshot()).sessions
-            .filter(({ live, lineage }) => live !== false && (lineage as { purpose?: unknown } | null)?.purpose === 'playbook')
-            .map(({ session, cwd }) => ({ session, cwd }));
-    /** The session that the engine started in `directory`, once it did. */
-    const session_in = async (directory: string): Promise<string> =>
-        eventually(`a session is in ${directory}`, async () => (await step_sessions()).find(({ cwd }) => cwd === directory)?.session, {
-            timeout_ms: START_MS,
-        });
-    const says = async (session: string, verb: 'ask' | 'done', line: string): Promise<void> => {
-        const said = await run_in_pane(session, ['playbook', verb, line]);
-        assert.equal(said.status, 0, said.stderr);
-    };
+    let { step, press, shows, is_done, run_is } = {} as BoardHands;
     /** Flip the feature, and come back to both open pages: each reads its switch again then. */
     const switch_to = async (on: boolean): Promise<void> => {
         await set_feature('playbooks', on);
@@ -87,6 +66,7 @@ describe('a playbook of two directories and a step after both', { timeout: 240_0
         rack = await open_rack();
         await select_row(rack, 'bystander');
         board = await open_page(PLAYBOOKS_PAGE);
+        ({ step, press, shows, is_done, run_is } = board_hands(board));
     });
     after(stop_rack);
 
@@ -113,7 +93,7 @@ describe('a playbook of two directories and a step after both', { timeout: 240_0
         await press('START THE RUN');
 
         await Promise.all([shows(FERN, 'running'), shows(MOSS, 'running'), shows(DIARY, 'waiting')]);
-        first_run.push(await session_in(fern), await session_in(moss));
+        first_run.push(await step_session_in(fern), await step_session_in(moss));
         review_double.hold(false);
         const [of_fern, of_moss] = await Promise.all(first_run.map(worker_brief));
         for (const [brief, own, other] of [[of_fern!, 'Give it a cup.', 'Mist it twice.'], [of_moss!, 'Mist it twice.', 'Give it a cup.']] as const) {
@@ -126,7 +106,7 @@ describe('a playbook of two directories and a step after both', { timeout: 240_0
 
     test('a question is on the board, and a press opens the session that asks', async () => {
         const [asking] = first_run as [string];
-        await says(asking, 'ask', 'Rain water or tap water?');
+        await step_says(asking, 'ask', 'Rain water or tap water?');
         await shows(FERN, 'Rain water or tap water?');
         await board.locator('.book', { hasText: 'needs you' }).waitFor({ timeout: UI_TIMEOUT_MS });
         assert.equal(await step(MOSS).filter({ hasText: 'Rain water' }).count(), 0);
@@ -150,7 +130,7 @@ describe('a playbook of two directories and a step after both', { timeout: 240_0
 
     test('a restart of the bridge starts nothing twice, and the third step gets both results', async () => {
         const [first, second] = first_run as [string, string];
-        await says(first, 'done', 'One cup of rain water');
+        await step_says(first, 'done', 'One cup of rain water');
         await is_done(FERN);
         for (const page of [board, rack]) assert.deepEqual(watch(page).problems(), []);
 
@@ -158,14 +138,14 @@ describe('a playbook of two directories and a step after both', { timeout: 240_0
         await restart_bridge();
         assert.deepEqual(await Promise.all(first_run.map(session_lineage)), lineages);
         review_double.hold(true);
-        await says(second, 'done', 'Misted twice');
+        await step_says(second, 'done', 'Misted twice');
         await Promise.all([is_done(MOSS), shows(DIARY, 'running')]); // on the page that was open all along
-        const third = await session_in(diary);
+        const third = await step_session_in(diary);
         review_double.hold(false);
         first_run.push(third);
         const { said } = await worker_brief(third);
         for (const line of [NOTE, `${FERN} (done): One cup of rain water`, `${MOSS} (done): Misted twice`]) assert.ok(said.includes(line), said);
-        await says(third, 'done', 'Both are well');
+        await step_says(third, 'done', 'Both are well');
         await is_done(DIARY);
         await run_is('done');
         assert.deepEqual((await step_sessions()).map(({ session }) => session).sort(), [...first_run].sort());
@@ -183,7 +163,7 @@ describe('a playbook of two directories and a step after both', { timeout: 240_0
         const lineage = await session_lineage(quiet);
         await close_session(quiet);
         await shows(FERN, 'did not say that it is done'); // it ran, and its first turn is over
-        again = await session_in(fern);
+        again = await step_session_in(fern);
         assert.notEqual(await session_lineage(again), lineage); // the name may well be the old one's
     });
 

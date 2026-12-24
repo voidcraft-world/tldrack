@@ -5,7 +5,8 @@ import type { Page } from 'playwright';
 import { PLAYBOOKS_PAGE, REVIEW_PAGE, SETTINGS_PAGE } from '../../src/config/pages.ts';
 import { report_table } from '../report-table.ts';
 import {
-    UI_TIMEOUT_MS, build_playbook, open_page, open_rack, save_directories, select_row, set_feature, spawn_shell, start_rack, stop_rack,
+    UI_TIMEOUT_MS, board_hands, build_playbook, open_page, open_rack, save_directories, select_row, set_feature, spawn_shell, start_rack,
+    step_says, step_session_in, stop_rack,
 } from './harness.ts';
 
 async function scan(screen: string, page: Page) {
@@ -28,7 +29,7 @@ describe('accessibility on the sealed rack', () => {
         await stop_rack();
     });
 
-    test('all six screens can be inspected, violations are advisory', async () => {
+    test('all eight screens can be inspected, violations are advisory', async () => {
         const rack = await open_rack();
         const timeout = UI_TIMEOUT_MS;
         await rack.getByText('No tmux sessions').waitFor({ timeout });
@@ -54,6 +55,8 @@ describe('accessibility on the sealed rack', () => {
         const [fern, moss] = (await save_directories('fern', 'moss')) as [string, string];
         await set_feature('playbooks', true);
         const board = await open_page(PLAYBOOKS_PAGE);
+        await board.getByRole('button', { name: 'Update dependencies' }).waitFor({ timeout });
+        results.push(await scan('Playbook starters', board));
         await build_playbook(board, 'Morning round', [
             { directory: fern, title: 'Water the fern', instruction: 'Give it a cup.' },
             { directory: moss, title: 'Mist the moss', instruction: 'Mist it twice.', after: ['Water the fern'] },
@@ -64,6 +67,15 @@ describe('accessibility on the sealed rack', () => {
         await board.getByRole('button', { name: 'START THE RUN' }).click({ timeout });
         await board.locator('.step .question').waitFor({ timeout: 45_000 }); // its first turn is over: one step waits for a person
         results.push(await scan('Playbook run', board));
+        const { step, press, run_is } = board_hands(board);
+        await step('Mist the moss').click({ timeout });
+        await press('SKIP');
+        const agent = await step_session_in(fern);
+        await step_says(agent, 'caveat', 'The can leaks');
+        await step_says(agent, 'done', 'One cup');
+        await run_is('done');
+        await board.getByRole('button', { name: 'KEEP', exact: true }).waitFor({ timeout });
+        results.push(await scan('Playbook learned', board));
 
         mkdirSync('output', { recursive: true });
         writeFileSync('output/accessibility.json', JSON.stringify(results, null, 2) + '\n');
