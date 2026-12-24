@@ -15,7 +15,7 @@
  *               first looks whether the bridge made it after all (`find_made`): else one lost answer makes two playbooks.
  *   refused     it says why, and is sent again with the next change, or with RETRY.
  *   stale rev   the playbook was also changed somewhere else. Nothing is saved until the operator keeps one of the two. The
- *               other version, when it is kept, comes with an Undo back to theirs.
+ *               other version, when it is kept, comes with an Undo back to what was here.
  *
  * RUN APPROVES WHAT IS ON SCREEN. The last change is saved first, and the run names that rev, so the bridge refuses it when
  * the playbook has moved on. Nothing can be edited while it is on its way, and the desk never sends a RUN again by itself.

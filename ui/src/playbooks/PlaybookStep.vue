@@ -27,11 +27,10 @@ const session = computed(() => props.progress?.session?.name);
         <span class="tags">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="step.kind === 'you' ? mdiAccountOutline : mdiRobotOutline" /></svg>
             {{ step.kind }}
-            <span v-if="state" class="state" :class="state">{{ state }}</span>
+            <span v-if="state" class="state" :class="state">{{ state }} {{ going }}</span>
         </span>
         <strong>{{ step.title }}</strong>
         <span v-if="step.kind === 'agent'" class="path">{{ step.directory }}</span>
-        <span v-if="going" class="path">{{ going }}</span>
         <span v-if="needs" class="question">{{ needs }}</span>
         <span v-for="sub in progress?.sub_steps" :key="sub.n" :class="sub.state">
             {{ sub.state === 'done' ? '✓' : '›' }} {{ sub.text }}
@@ -112,5 +111,12 @@ strong {
 .step .state.you,
 .question {
     color: var(--warn);
+}
+/* A long question must not reach under the step below it. The details have all of it. */
+.question {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
 }
 </style>

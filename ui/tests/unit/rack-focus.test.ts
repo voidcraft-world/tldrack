@@ -1,11 +1,12 @@
 /**
- * One session shown on the rack from another page (`src/agent-rack/rack-focus.ts`), held on both sides: the page that asks, and
- * the transport the rack page really runs (`rack-http-transport.ts`).
+ * One session shown on the rack from another page (`src/agent-rack/rack-focus.ts`), held on both sides: the page that asks
+ * (`rack-focus-ask.ts`), and the transport the rack page really runs (`rack-http-transport.ts`).
  */
 import assert from 'node:assert/strict';
 import { afterEach, describe, test } from 'node:test';
 
-import { addressed_session, answer_focus, session_address, show_on_rack, type RackFocusDeps } from '../../src/agent-rack/rack-focus.ts';
+import { show_on_rack, type RackFocusDeps } from '../../src/agent-rack/rack-focus-ask.ts';
+import { addressed_session, answer_focus, session_address } from '../../src/agent-rack/rack-focus.ts';
 import { create_http_transport } from '../../src/agent-rack/rack-http-transport.ts';
 import type { RackPayload } from '../../src/agent-rack/rack-transport.ts';
 

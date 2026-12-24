@@ -466,7 +466,8 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
         on_command: (command) =>
             void follow_focus(command, {
                 bridge: config.bridge_origin,
-                live: () => (disposed ? [] : live_sessions(ingestor.last_snapshot()?.sessions ?? []).filter((session) => session !== spawning)),
+                live: () =>
+                    disposed ? [] : live_sessions(ingestor.last_snapshot()?.sessions ?? []).filter((session) => session !== spawning),
                 reread: () => ingestor.tick(),
                 select: (session) => transport.send('select', session),
             }),

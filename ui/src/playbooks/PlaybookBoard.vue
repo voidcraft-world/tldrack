@@ -4,13 +4,13 @@
  * read, how an edit is saved, and how RUN and STOP are sent: owned by `playbooks-client.ts` — see the note there.
  *
  * A run is drawn on the board it was started from, and nothing can be edited while it is there. A press on one of its steps
- * opens that step's session on the rack: owned by `agent-rack/rack-focus.ts` — see the note there.
+ * opens that step's session on the rack: owned by `agent-rack/rack-focus-ask.ts` — see the note there.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { VueFlow, useVueFlow, MarkerType, type NodeDragEvent } from '@vue-flow/core';
 import '@vue-flow/core/dist/style.css';
 import { PLAYBOOK_NEEDS_OPERATOR, PLAYBOOK_TITLE_MAX, type PlaybookPosition } from '@tldrack/schemas/playbooks';
-import { show_on_rack } from '../agent-rack/rack-focus.ts';
+import { show_on_rack } from '../agent-rack/rack-focus-ask.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { local_event_source } from '../engine/terminal/local-network-gate.ts';
 import PlaybookList from './PlaybookList.vue';

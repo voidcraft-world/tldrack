@@ -1,16 +1,15 @@
 /**
  * Journey: the operator builds a playbook of two directories, presses RUN, and watches both steps move without a reload.
- * The board saves it by itself, a press on a running step goes to its session on the rack page that is open, and STOP ends a
- * second run in two presses.
+ * The board saves it by itself and shows what a step's agent asks. A press on a running step goes to its session on the rack
+ * page that is open, and STOP ends a second run in two presses.
  *
  * THE AGENTS ARE DOUBLES (`scripts/review_double.py`): the bridge's own engine starts a `claude` or a `codex` in each step's
  * directory, and what answers in the pane is the double's: its first turn reads the brief and ends there, so the journey says
  * `done` for it. Every route, the store, the engine and the `tldrack playbook` command are the bridge's own.
  * What the page does when an answer is refused, lost or late: `ui/tests/unit/playbooks-client.test.ts`.
  *
- * Planted breaks: `events: () => null` in `PlaybookBoard.vue` leaves this green, since the poll carries it; that and
- * `POLL_MS = 600_000` in `playbooks-client.ts` fail it at "without a reload". Without `on_command` in `rack-http-transport.ts`
- * it fails at "goes to its session", and so it does without `pointer-events` in `PlaybookStep.vue`: no component test sees that.
+ * Planted break: without `pointer-events` in `PlaybookStep.vue` a press on a running step goes through to the board, and this
+ * fails at that press. No component test sees that.
  */
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
@@ -86,6 +85,9 @@ describe('a playbook of two directories', { timeout: 240_000 }, () => {
         const first = await session_in(fern);
         const brief = await run_in_pane(first, ['playbook', 'brief']);
         assert.match(brief.stdout, /Give it a cup\.[\s\S]*The can is outside\./);
+        assert.equal((await run_in_pane(first, ['playbook', 'ask', 'Rain water or tap water?'])).status, 0);
+        await shows(FERN, 'Rain water or tap water?');
+        await board.locator('.book', { hasText: 'needs you' }).waitFor({ timeout: UI_TIMEOUT_MS });
         assert.equal((await run_in_pane(first, ['playbook', 'done', 'One cup'])).status, 0);
         await shows(FERN, 'done');
 
