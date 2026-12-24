@@ -9,6 +9,9 @@
 # red in every mode (the step `Every journey ran`).
 # In report mode a failed journey uploads nothing: the judge's continue-on-error leaves `failure()` false, and
 # the upload (docs/TESTING.md § The layout rule 7) runs only under it. Joining the gate turns it on.
+# Three jobs side by side, each a share of the journeys on a runner of its own. What a share is, and why one that did not
+# run whole is red: owned by scripts/ci_journeys.py — see the note there. How long a share may take: owned by
+# docs/TESTING.md § Budgets.
 # The tools: tmux, ttyd, zsh and uv by the part of the Linux line install.yml runs that installs them
 # (`scripts/first_run.py --install-line linux --tools …`, never a copy of it), through the apt guard
 # (`scripts/ci_apt.py` owns why); node from setup-node, at the gate's version. A subset, because the whole
@@ -17,7 +20,7 @@
 # installed on ubuntu-26.04 and spent its apt time on fonts and upgrades, so the browser step runs no apt.
 # Planted break: invert one assertion in one journey (in ui/tests/e2e/new-session.e2e.ts, `assert.equal(arg,
 # `attach:${session}`)` to `assert.notEqual`): the job stays green, and the run summary reads
-# `1 of 5 journeys failed`, naming `+ NEW makes a session`. Each journey's own break is in its header.
+# `1 of N journeys failed` in the one job that holds it, naming `+ NEW makes a session`. Each journey's own break is in its header.
 name: journeys
 
 on:
@@ -29,12 +32,17 @@ permissions:
 
 jobs:
   journeys:
+    name: journeys (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every K/N of one N. One more share is one more job: tests/test_ci_journeys.py holds the list whole.
+        shard: [1/3, 2/3, 3/3]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
+      SHARD: ${{ matrix.shard }}
       DEBIAN_FRONTEND: noninteractive
-      # The log's reporter, then the judge's: a run appends its junit file's path.
-      REPORTERS: --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination
     steps:
       - name: Where the runs write and the judge reads
         # Outside the checkout: nothing there is a source file. Set here, not in the job's `env`: the
@@ -83,24 +91,23 @@ jobs:
         # "Host system is missing dependencies", never as a slow mirror.
         run: npx playwright install chromium
       - name: The journeys
-        working-directory: ui
         # Never fails here: the judge below reads what this run wrote. `timeout` turns a hang into a
-        # failure the judge can count, inside the job's own ceiling. The reporters ride in NODE_OPTIONS:
-        # npm puts arguments after the script's file glob, where `node --test` reads them as more files.
-        # 360 s: before `lead-review` the journeys took 218 to 285 s in eight runs on `main` (December 2026). With the
-        # slowest setup of those runs (65 s), the 120 s below and the end (7 s) it is 552 of the job's 600; 420 is not.
+        # failure the judge can count, inside the job's own ceiling; a share that is only slow fails its budget first.
+        # 360 s: with the slowest setup measured (65 s), the 120 s below and the end (7 s) it is 552 of the job's 600.
         run: |
           mkdir -p "$RESULTS"
           set +e
-          NODE_OPTIONS="$REPORTERS=$RESULTS/journeys.xml" timeout 360 npm run test:e2e
+          timeout 360 python3 scripts/ci_journeys.py run --shard "$SHARD"
           echo "$?" > "$RESULTS/journeys.exit"
       - name: markdown-sanitize.test.ts, its browser half
         working-directory: ui
         # It skips its browser tests where it cannot launch one, so a run that skips proves nothing:
-        # here a skip is a failure, counted by the judge.
+        # here a skip is a failure, counted by the judge. Every job runs it: it takes a second, and the judge has one rule.
         run: |
           set +e
-          NODE_OPTIONS="$REPORTERS=$RESULTS/sanitize.xml" timeout 120 node --import ./tests/register.mjs --test tests/unit/markdown-sanitize.test.ts
+          timeout 120 node --import ./tests/register.mjs --test \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=junit --test-reporter-destination="$RESULTS/sanitize.xml" tests/unit/markdown-sanitize.test.ts
           echo "$?" > "$RESULTS/sanitize.exit"
       - name: The judge
         id: judge
@@ -109,11 +116,15 @@ jobs:
         # Report mode: this one line keeps the job green while a journey fails. Joining the gate is
         # deleting it (the header says when).
         continue-on-error: true
-        run: python3 scripts/ci_journeys.py verdict
+        run: python3 scripts/ci_journeys.py verdict --shard "$SHARD"
       - name: Every journey ran
         id: ran
         if: always()
-        run: python3 scripts/ci_journeys.py ran
+        run: python3 scripts/ci_journeys.py ran --shard "$SHARD"
+      - name: The journeys' budget
+        # Red in every mode, with what each journey took: the number and its why: owned by docs/TESTING.md § Budgets.
+        if: always()
+        run: python3 scripts/ci_journeys.py budget --shard "$SHARD" --seconds 240
       - name: The evidence
         if: always() && (steps.judge.outcome == 'failure' || steps.ran.outcome == 'failure')
         # Into the job log, and each bridge log's tail into the run summary. A failed journey keeps its
@@ -129,7 +140,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: journeys-evidence
+          name: journeys-evidence-${{ strategy.job-index }}
           path: ui/output/e2e/
           retention-days: 7
           if-no-files-found: ignore

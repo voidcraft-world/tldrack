@@ -176,8 +176,8 @@ describe('a finished change is challenged', () => {
         const line = (CASE.before[CASE.beside.path] as string).trimEnd();
         beside.edit(CASE.beside.path, line, line.replace(CASE.beside.old, CASE.beside.new));
         agent.write(CASE.write.path, CASE.write.content);
-        // The wrong test is run for real: it is green. It takes nothing of the runner this file is under: CI's reporters ride
-        // in NODE_OPTIONS (`.github/workflows/journeys.yml`), and with the command's own they stop it before it starts.
+        // The wrong test is run for real: it is green. It takes nothing of the runner this file is under: reporters in a
+        // caller's NODE_OPTIONS, with the command's own, stop it before it starts.
         const { NODE_TEST_CONTEXT: _context, NODE_OPTIONS: _options, ...env } = process.env;
         const [node, ...args] = (CASE.test.command as string).split(' ');
         assert.equal(node, 'node');

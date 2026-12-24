@@ -259,9 +259,21 @@ def python_runs(projects: list[Project], root: Path = ROOT) -> list[dict[str, st
     return runs
 
 
+def over_budget(label: str, took: float, budget: float) -> bool:
+    """Whether `label`'s tests took longer than `budget` seconds, said either way: by name and with the number.
+    docs/TESTING.md § Budgets owns why."""
+    print(f"{label}: its tests took {took:.0f} s of a budget of {budget:.0f} s", flush=True)
+    if took <= budget:
+        return False
+    said = f"{label}: its tests took {took:.0f} s, over the budget of {budget:.0f} s (docs/TESTING.md § Budgets)"
+    if os.environ.get("GITHUB_ACTIONS"):
+        print(f"::error title=Test budget::{said}", flush=True)
+    print(said, file=sys.stderr)
+    return True
+
+
 def run_tests(project: Project, shard: Shard | None, budget: float | None) -> int:
-    """The project's tests, or one shard's. Past `budget` seconds the run fails, by name and with the number, even
-    when every test passed: docs/TESTING.md § Budgets owns why."""
+    """The project's tests, or one shard's. Past `budget` seconds the run fails, even when every test passed."""
     label = project.path.name + (f" {shard}" if shard else "")
     command = project.test_command(shard, slowest=SLOWEST if budget and project.kind == "python" else 0)
     began = time.monotonic()
@@ -269,14 +281,7 @@ def run_tests(project: Project, shard: Shard | None, budget: float | None) -> in
     took = time.monotonic() - began
     if budget is None:
         return code
-    print(f"{label}: its tests took {took:.0f} s of a budget of {budget:.0f} s", flush=True)
-    if took <= budget:
-        return code
-    said = f"{label}: its tests took {took:.0f} s, over the budget of {budget:.0f} s (docs/TESTING.md § Budgets)"
-    if os.environ.get("GITHUB_ACTIONS"):
-        print(f"::error title=Test budget::{said}", flush=True)
-    print(said, file=sys.stderr)
-    return code or 1
+    return (code or 1) if over_budget(label, took, budget) else code
 
 
 def main(argv: list[str] | None = None) -> int:
