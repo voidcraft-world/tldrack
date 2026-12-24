@@ -2646,9 +2646,9 @@ def build_status_handler(
         if rack_db is not None
         else None
     )
-    # Lessons from finished LEAD runs (lessons/service.py), in the same file, on a switch of their own. The LEAD service is not
-    # told of them: a run ends the same whatever becomes of this, and what a step is given is stored beside its first spawn
-    # with no word to its lead (lessons/assign.py).
+    # Lessons from finished LEAD runs (lessons/service.py), in the same file, on a switch of their own. The LEAD service is
+    # given one thing of them, what a worker's own brief shows: a run ends the same whatever becomes of this, and what a step
+    # is given is stored beside its first spawn with no word to its lead (lessons/assign.py).
     lesson_service = (
         LessonService(
             LessonStore(rack_db, rack_db.path.parent / "runs"),
@@ -2724,6 +2724,7 @@ def build_status_handler(
                 on_change=notify_snapshot,
                 log=lambda message: click.echo(message, err=True),
                 plan_for_path=plans.plan_for_path if plans is not None else (lambda path: None),
+                lessons_for=step_lessons.shown if step_lessons is not None else (lambda run, step: []),
             ),
             keys=LeadKeys(lead_runs.db, lead_key_dir()),
             reviews=LeadReviews(

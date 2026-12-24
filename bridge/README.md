@@ -105,7 +105,7 @@ quota floors still take precedence over AUTO.
 | Session inspector | live explanations and execution chains are hidden | at once |
 | Incident capture | collection stops and retained incidents are cleared | at once |
 | Adversarial review | no REVIEW, and no review can start; one that is running is cancelled. Stored reports stay | at once |
-| LEAD lessons | no LESSONS section, and no reflection can start; one that is running is cancelled. Stored lessons stay | at once |
+| LEAD lessons | no LESSONS section, no lesson in a worker's brief, and no reflection can start; one that is running is cancelled. Stored lessons stay | at once |
 | A plugin, by name | it is not mounted: its routes and its part of the page are gone | at the next start |
 | 3D office, office quality, motion | this browser stops drawing them | at once, per browser |
 
@@ -153,7 +153,12 @@ Any program you run as that user can read it too.
 ### LEAD lessons
 
 Experimental, and off by default. A model reads the record of one finished LEAD run (its steps, questions, corrections and
-failing checks) and drafts at most one lesson. You keep it or drop it. No worker is given a lesson yet.
+failing checks) and drafts at most one lesson. You keep it or drop it.
+
+A change step that starts later in the same repository is given the kept lessons that fit it, at most two. Its worker reads
+them in `tldrack lead brief`, as hypotheses to check: the brief, your decisions and the repository's rules come first. One of
+every three steps that a lesson fits goes without, so that the two groups can be compared. The lead is told nothing of either.
+A lesson you retire leaves every brief at once. One that is paused or expired stays only with the steps that already have it.
 
 Switch on **LEAD lessons** in Settings → Features. It uses the login, the proven Claude Code release and the plan limits
 of [reviews](#adversarial-review-and-your-claude-plan), so do step 2 there first; Adversarial review itself can stay off.

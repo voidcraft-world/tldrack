@@ -1,4 +1,5 @@
-"""What a change step is given, chosen once: inside the transaction that claims its first spawn, so before its worker exists.
+"""What a change step is given, and what its brief shows of it. It is chosen once: inside the transaction that claims the
+step's first spawn, so before its worker exists.
 
 THE ARM. A step that no lesson fits is `no_match`, stored so that the share of steps with a match is known. Of every three
 steps that one does fit, in one repository, one is `held_out`: it stores the lessons it would have had, and its brief says
@@ -14,10 +15,15 @@ A FAULT HERE COSTS THE ROW, NEVER THE WORKER. Owned by `lead/runs.py` `FirstSpaw
 instead, and the LESSONS section shows how many. Choosing holds the write lock of the whole rack, so it has CHOOSE_SECONDS,
 looked at between two lessons: past that it is a fault like any other.
 
+THE BRIEF READS WHAT WAS STORED. `shown` never matches again: it is the stored lessons, in the words of the rev the step was
+given, but for those retired since. The switch is asked again, so off is off for a worker that already runs. A fault gives the
+brief without them (`lead/service.py` `_lessons_for`).
+
 THE LEAD MUST NOT LEARN OF IT. A lead that knew a step's arm could write its brief or its tells to suit, and the two arms would
 differ by more than the lessons. So nothing of this is in `lead status`, an event, a wake, a tell, `/lead/state` or a reply
-to a lead's verb. What stays open: `lead peek` shows a worker's screen, where its brief may be, and a lead's shell can read
-`/lessons` and rack.sqlite as any program of the operator can. Neither is hidden, and neither is pointed out to it.
+to a lead's verb. Only `lead brief` has them, which answers the worker's own pane. What stays open: `lead peek` shows a
+worker's screen, where its brief may be, and a lead's shell can read `/lessons` and rack.sqlite as any program of the operator
+can. Neither is hidden, and neither is pointed out to it.
 """
 
 from __future__ import annotations
@@ -30,7 +36,7 @@ from typing import Any
 
 from tldrack.lessons import match
 from tldrack.lessons.store import Chosen, ChosenLesson, LessonStore
-from tldrack.lessons.wire import LESSON_REPOSITORY_RE
+from tldrack.lessons.wire import LESSON_REPOSITORY_RE, Known
 
 #: Of this many matching steps of one repository, one is held out.
 HELD_OUT_OF = 3
@@ -39,7 +45,7 @@ CHOOSE_SECONDS = 1.0
 
 
 class StepLessons:
-    """The `FirstSpawn` of lessons (`lead/runs.py`)."""
+    """The `FirstSpawn` of lessons (`lead/runs.py`), and what `lead brief` shows of them."""
 
     def __init__(
         self,
@@ -49,7 +55,7 @@ class StepLessons:
         chance: Callable[[], float] = random.random,
         elapsed: Callable[[], float] = time.monotonic,
     ) -> None:
-        """`on` is the operator's switch, asked at every spawn. `chance` draws from 0 up to 1, 1 left out."""
+        """`on` is the operator's switch, asked at every spawn and every brief. `chance` draws from 0 up to 1, 1 left out."""
         self._store = store
         self._on = on
         self._chance = chance
@@ -75,6 +81,10 @@ class StepLessons:
 
     def missed(self, conn: sqlite3.Connection) -> None:
         self._store.note_unassigned(conn)
+
+    def shown(self, run_id: str, step_id: str) -> list[Known]:
+        """The lessons a step's brief shows now. The first time there are any, the store notes that they were read."""
+        return self._store.brief(run_id, step_id) if self._on() else []
 
     def _arm(self, conn: sqlite3.Connection, repository: str) -> str:
         """The one place of the three that is held out is as likely to be each of those still open."""
