@@ -352,6 +352,31 @@ test('a press on a step opens its session on the rack, and one with no session o
     await vi.waitFor(() => expect(page.get('.ground [role=status]').text()).toContain('blocked'), { timeout: 2000 });
 });
 
+test('the rack sends the page to a run: at its address, and again while it is open', async () => {
+    window.history.replaceState(null, '', '/playbooks.html');
+    const { page } = await board_page([UPDATE, SYNC], () => {
+        // SYNC is listed first, so UPDATE is there because of the address.
+        const run = bridge.start(bridge.playbooks.find(({ body }) => body.title === UPDATE.title)!.id);
+        bridge.move(run, 'fern', { state: 'running' });
+        bridge.start(bridge.playbooks.find(({ body }) => body.title === SYNC.title)!.id);
+        window.history.replaceState(null, '', `/playbooks.html#run=${run.id}`);
+    });
+    const on_board = () => page.get('.bar strong').text();
+    await vi.waitFor(() => expect(on_board()).toBe(UPDATE.title));
+    expect(location.hash).toBe('');
+    window.location.hash = `#run=${bridge.runs[0].id}`;
+    await vi.waitFor(() => expect(on_board()).toBe(SYNC.title));
+    expect(location.hash).toBe('');
+    window.location.hash = '#run=RUN-0000dead';
+    await vi.waitFor(() => expect(page.get('.ground [role=status]').text()).toBe('That playbook run is not on this bridge.'));
+    expect(on_board()).toBe(SYNC.title);
+    window.location.hash = '#elsewhere';
+    await flushPromises();
+    expect(location.hash).toBe('#elsewhere');
+    page.unmount();
+    window.history.replaceState(null, '', '/');
+});
+
 test('another playbook starts at its first step, and an empty one cannot run', async () => {
     const { page, button } = await board_page();
     await page.findAll('.book').find((book) => book.text().includes(SYNC.title))!.trigger('click');

@@ -404,6 +404,74 @@ test('the skills of a directory are read when asked, also while a save ends, and
     assert.equal(d.bridge.log.length, asked);
 });
 
+describe('a run the page is sent to', () => {
+    async function two_runs() {
+        const d = await desk_on([SYNC, UPDATE]);
+        const id = d.desk.view().books.find(({ title }) => title === SYNC.title)!.id!;
+        const old = d.bridge.start(id);
+        for (const step of ['fern', 'cedar']) {
+            d.bridge.move(old, step, { state: 'running' });
+            d.bridge.move(old, step, { state: 'done' });
+        }
+        return { ...d, id, old };
+    }
+
+    test('it is shown on the board of its playbook, and goes on moving', async () => {
+        const d = await two_runs();
+        const run = d.bridge.start(d.id);
+        assert.equal(d.shown().title, UPDATE.title);
+        assert.equal(await d.desk.show_run(run.id), null);
+        await settle();
+        assert.deepEqual([d.shown().id, d.shown().run!.id, d.shown().state], [d.id, run.id, 'running']);
+        d.bridge.move(run, 'fern', { state: 'running', needs: 'asks', line: 'Which branch?' });
+        await d.poll();
+        assert.equal(d.shown().run!.steps[0]!.line, 'Which branch?');
+        assert.equal(d.shown().state, 'needs you');
+    });
+
+    test('one that is over stays, beside a newer one that is open, until it is put away', async () => {
+        const d = await two_runs();
+        const newer = d.bridge.start(d.id);
+        await d.desk.show_run(d.old.id);
+        await d.poll();
+        await d.poll();
+        assert.deepEqual([d.shown().run!.id, d.shown().run!.state], [d.old.id, 'done']);
+        d.desk.leave_run(d.shown().key);
+        await settle();
+        assert.equal(d.shown().run!.id, newer.id);
+    });
+
+    test('one of an archived playbook is shown with its own title, and nothing of it is left once it is put away', async () => {
+        const d = await two_runs();
+        d.bridge.playbooks.splice(d.bridge.playbooks.findIndex(({ id }) => id === d.id), 1);
+        await d.poll();
+        assert.equal(d.desk.view().books.length, 1);
+        await d.desk.show_run(d.old.id);
+        await d.poll();
+        assert.deepEqual([d.shown().title, d.shown().steps, d.shown().run!.id], [SYNC.title, SYNC.steps.length, d.old.id]);
+        d.desk.leave_run(d.shown().key);
+        assert.equal(d.desk.view().books.length, 1);
+        assert.equal(d.shown().title, UPDATE.title);
+    });
+
+    test('one that is not there, or cannot be read, says so and moves nothing', async () => {
+        const d = await two_runs();
+        assert.match((await d.desk.show_run('RUN-0000dead'))!, /not on this bridge/);
+        d.bridge.state.down = true;
+        assert.match((await d.desk.show_run(d.old.id))!, /could not be read/);
+        assert.deepEqual([d.shown().title, d.shown().run], [UPDATE.title, null]);
+    });
+
+    test('a playbook that is picked while the run is on its way wins', async () => {
+        const d = await two_runs();
+        const asked = d.desk.show_run(d.old.id);
+        d.desk.show(d.shown().key);
+        assert.equal(await asked, null);
+        await settle();
+        assert.deepEqual([d.shown().title, d.shown().run], [UPDATE.title, null]);
+    });
+});
+
 test('a hidden page reads nothing and holds no stream', async () => {
     const d = await desk_on();
     d.bridge.start(d.shown().id!);

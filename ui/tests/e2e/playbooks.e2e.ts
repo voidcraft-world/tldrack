@@ -1,11 +1,12 @@
 /**
  * Journey: the operator builds a playbook on the board, two directories side by side and a third step after both, presses RUN
  * with a note, and watches the steps move without a reload. One agent asks: its question is on the board, and a press opens its
- * session on the rack page that is open. The bridge restarts while one step is done, one is at work and one waits, and each
- * step still starts once. The third gets both result lines. In a second run a session from before the restart holds its
- * directory until it is closed. The switch goes off under that run, which takes the board and the rack's button away, and once
- * it is on again STOP ends the run in two presses. At the end one directory gets a skill
- * of its own: a step there is offered it, one somewhere else is not, and RUN says when a step names it where it is not.
+ * session on the rack page that is open. There its row has the step's title and a mark, which leads back to the run. The bridge
+ * restarts while one step is done, one is at work and one waits, and each step still starts once. The third gets both result
+ * lines. In a second run a session from before the restart holds its directory until it is closed. The switch goes off under
+ * that run, which takes the board, the marks and the rack's button away, and once it is on again STOP ends the run in two
+ * presses. At the end one directory gets a skill of its own: a step there is offered it, one somewhere else is not, and RUN says
+ * when a step names it where it is not.
  *
  * THE AGENTS ARE DOUBLES (`scripts/review_double.py`): the bridge's own engine starts a `claude` or a `codex` in each step's
  * directory, and what answers in the pane is the double's: its first turn reads the brief and ends there, and what it says
@@ -134,6 +135,19 @@ describe('a playbook of two directories and a step after both', { timeout: 240_0
         await board.getByText(`${asking} is open on the rack.`).waitFor({ timeout: UI_TIMEOUT_MS });
     });
 
+    test('on the rack the sessions of the run have their steps’ titles, and the mark on one goes back to its board', async () => {
+        await eventually('only the steps’ sessions are marked', async () => (await rack.locator('button.row__role-mark').count()) === 2);
+        const row = rack.locator('.row--session', { has: rack.locator('.row__name', { hasText: MOSS }) });
+        const opened = rack.waitForEvent('popup', { timeout: UI_TIMEOUT_MS });
+        await row.getByRole('button', { name: "Playbook step of 'Morning round'" }).click({ timeout: UI_TIMEOUT_MS });
+        const back = await opened;
+        await back.locator('.run', { hasText: 'RUNNING' }).waitFor({ timeout: UI_TIMEOUT_MS });
+        assert.equal(await back.locator('.bar strong').innerText(), 'Morning round');
+        assert.equal(new URL(back.url()).hash, '');
+        assert.equal(arg_session(await terminal_arg(rack)), first_run[0]); // the press did not move the rack
+        await back.close();
+    });
+
     test('a restart of the bridge starts nothing twice, and the third step gets both results', async () => {
         const [first, second] = first_run as [string, string];
         await says(first, 'done', 'One cup of rain water');
@@ -180,6 +194,7 @@ describe('a playbook of two directories and a step after both', { timeout: 240_0
         await board.getByText('Playbooks are off.').waitFor({ timeout: UI_TIMEOUT_MS });
         assert.equal(await board.locator('.step').count(), 0);
         await buttons.waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
+        await eventually('no row leads to a board', async () => (await rack.locator('button.row__role-mark').count()) === 0);
         const refused = await run_in_pane(again, ['playbook', 'done', 'One more cup']);
         assert.equal(refused.status, 1);
         assert.match(refused.stderr, /playbooks are off/);

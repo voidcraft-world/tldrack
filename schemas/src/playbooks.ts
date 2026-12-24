@@ -44,8 +44,12 @@ import { z } from 'zod';
 import { FINDING_ERROR_MAX, finding_paged, finding_text_schema } from './findings.ts';
 import { launch_directory_schema } from './launch-directories.ts';
 import { LESSON_LINE_RE } from './lessons.ts';
+import { PLAYBOOK_TITLE_MAX, playbook_id_schema, playbook_run_id_schema, playbook_step_id_schema as step_id_schema } from './playbook-session.ts';
 import { session_lineage_schema } from './session-lineage.ts';
 import { MEMORY_REV_MAX, type MemoryValue, memory_author_schema, memory_value_bytes, query_fields, query_string } from './shared-memory.ts';
+
+/** The ids, a title's bound and what a session's row says of its step: owned by `playbook-session.ts` — see the note there. */
+export * from './playbook-session.ts';
 
 export const PLAYBOOK_FORMAT = 'tldrack-playbook/1';
 
@@ -53,7 +57,6 @@ export const PLAYBOOK_FORMAT = 'tldrack-playbook/1';
 // Over a bound is a refusal, never a silent cut. A character is a Unicode code point, as Python counts.
 
 export const PLAYBOOK_STEPS_MAX = 40;
-export const PLAYBOOK_TITLE_MAX = 120;
 export const PLAYBOOK_SUMMARY_MAX = 1000;
 export const PLAYBOOK_INSTRUCTION_MAX = 4000;
 export const PLAYBOOK_DIRECTORY_MAX = 4096;
@@ -117,12 +120,8 @@ export const PLAYBOOKS_FEATURE = 'playbooks';
 
 // ── Parts ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export const PLAYBOOK_ID_RE = /^P-[0-9a-f]{8}$/;
-/** Said in full, so that it is never read as a LEAD run's `R0412-0a1b`. */
-export const PLAYBOOK_RUN_RE = /^RUN-[0-9a-f]{8}$/;
-/** In full too: `D-` and 8 hex digits is a decision in the operator's inbox (`bridge/tldrack/inbox.py`). */
+/** In full, as a run's is: `D-` and 8 hex digits is a decision in the operator's inbox (`bridge/tldrack/inbox.py`). */
 export const PLAYBOOK_DRAFT_RE = /^DRAFT-[0-9a-f]{8}$/;
-export const PLAYBOOK_STEP_RE = /^[A-Za-z][A-Za-z0-9_-]{0,15}$/;
 /** A skill by its name, without the slash. One of a plugin is `plugin:skill`. */
 export const PLAYBOOK_SKILL_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 /** An absolute path. Which ones are saved launch directories is the bridge's to ask. */
@@ -148,9 +147,6 @@ const text_schema = (max: number) => finding_text_schema(max * 4).regex(PLAYBOOK
 /** One line of it: `LESSON_LINE_RE` is owned by lessons.ts — see the note there. */
 const line_schema = (max: number) => text_schema(max).refine((text) => LESSON_LINE_RE.test(text) && text === text.trim(), 'one line, trimmed');
 
-const step_id_schema = z.string().regex(PLAYBOOK_STEP_RE);
-export const playbook_id_schema = z.string().regex(PLAYBOOK_ID_RE);
-export const playbook_run_id_schema = z.string().regex(PLAYBOOK_RUN_RE);
 export const playbook_draft_id_schema = z.string().regex(PLAYBOOK_DRAFT_RE);
 const title_schema = line_schema(PLAYBOOK_TITLE_MAX);
 const agent_line_schema = line_schema(PLAYBOOK_LINE_MAX);
@@ -585,10 +581,6 @@ export const playbook_run_row_schema = z
   })
   .refine(...has_an_end);
 export type PlaybookRunRow = z.infer<typeof playbook_run_row_schema>;
-
-/** What the snapshot says of a session that holds a step, on its row as `playbook`: ids and titles, and no other text. */
-export const playbook_session_schema = z.strictObject({ run: playbook_run_id_schema, playbook: playbook_id_schema, step: step_id_schema, title: title_schema, step_title: title_schema });
-export type PlaybookSession = z.infer<typeof playbook_session_schema>;
 
 // ── A draft ───────────────────────────────────────────────────────────────────────────────────────────────────
 

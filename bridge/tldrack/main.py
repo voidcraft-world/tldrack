@@ -1639,6 +1639,9 @@ def build_status_handler(
             for row in sessions:
                 if row["session"] in names:
                     row["auto_name"] = names[row["session"]]
+        # Additive per-row `playbook` on a live row that holds a step of a playbook run (playbooks/engine.py `on_rows`).
+        if playbook_engine is not None:
+            playbook_engine.on_rows(sessions)
         # Additive per-row `starred`, on every row so a client knows this bridge keeps stars (stars.py).
         if stars is not None:
             starred = stars.get_all()

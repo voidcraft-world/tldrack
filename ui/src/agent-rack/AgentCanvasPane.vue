@@ -26,6 +26,7 @@ import type { RackSession } from '../engine/terminal/multi-terminal-layout.ts';
 import { is_service_row } from '../engine/terminal/service-sessions.ts';
 import { set_office_enabled, useRackPrefs } from '../composables/useRackPrefs.ts';
 import { PLANS_PAGE, PLAYBOOKS_PAGE, TRAINING_PAGE } from '../config/pages.ts';
+import { PLAYBOOKS_WINDOW } from '../playbooks/run-address.ts';
 import { show_laya_review } from '../laya-review/open.ts';
 import {
     LEAD_DECISIONS_SLOT_ID,
@@ -64,7 +65,7 @@ function open_plans(): void {
 }
 /** PLAYBOOKS: the procedures the operator repeats, in its own window like PLANS. */
 function open_playbooks(): void {
-    window.open(new URL(PLAYBOOKS_PAGE, window.location.href).href, 'tldrack-playbooks');
+    window.open(new URL(PLAYBOOKS_PAGE, window.location.href).href, PLAYBOOKS_WINDOW);
 }
 /** REVIEW: Laya's verdicts to grade, in the one REVIEW window the rack's LABEL buttons also use. The address, and why
  *  a window already open is not moved: owned by `laya-review/open.ts` — see the note there. A blocked popup is the one

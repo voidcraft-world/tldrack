@@ -587,19 +587,24 @@ class PlaybookStore:
 
     def session_row(self, lineage: str) -> SessionRow | None:
         """What the snapshot says of a session that holds a step."""
+        return self.session_rows([lineage]).get(lineage)
+
+    def session_rows(self, lineages: Iterable[str]) -> dict[str, SessionRow]:
+        """`session_row` of each of these that holds a step, in one read of the file."""
         with self.db.read() as conn:
             conn.execute("BEGIN")
-            held = _held(conn, lineage)
-        if held is None:
-            return None
-        body: Body = json.loads(held.run["body"])
-        return SessionRow(
-            run=held.run["id"],
-            playbook=held.run["playbook_id"],
-            step=held.step["step"],
-            title=body["title"],
-            step_title=_step_of(body, held.step["step"])["title"],
-        )
+            held = {lineage: found for lineage in lineages if (found := _held(conn, lineage)) is not None}
+        rows = {}
+        for lineage, (run, step) in held.items():
+            body: Body = json.loads(run["body"])
+            rows[lineage] = SessionRow(
+                run=run["id"],
+                playbook=run["playbook_id"],
+                step=step["step"],
+                title=body["title"],
+                step_title=_step_of(body, step["step"])["title"],
+            )
+        return rows
 
     # ── Reads ──
 
