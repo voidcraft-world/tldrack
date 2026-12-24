@@ -183,7 +183,9 @@ class Started(NamedTuple):
 
 
 class Claimed(NamedTuple):
-    """A step to start a session for, under this lineage, in this directory (its real path)."""
+    """A step to start a session for, under this lineage, in this directory. That is its real path as it is now: a link can
+    point elsewhere since RUN, so whoever starts the session asks `LaunchDirectories.resolve` for this very path first, and
+    a directory that is not a saved one gets no session."""
 
     run: str
     step: str
@@ -738,7 +740,7 @@ class PlaybookStore:
             changes=changed,
             body=text,
         )
-        self._hold_room(conn)
+        self._hold_room(conn, writing=seq)
 
     def _usable(self, playbook_id: str, rev: int, saved_directories: Iterable[str]) -> set[str]:
         """The directories of that version that are saved ones, by real path. A version's body never changes, so this holds
@@ -868,11 +870,15 @@ class PlaybookStore:
         }
 
     @staticmethod
-    def _hold_room(conn: sqlite3.Connection) -> None:
-        """Refuse the write just made, and so undo it, when the store holds more with it than it may."""
+    def _hold_room(conn: sqlite3.Connection, *, writing: int | None = None) -> None:
+        """Refuse the write just made, and so undo it, when the store holds more with it than it may. `writing`: the `seq` of
+        the playbook that got a version. Versions are counted for each playbook, so a full one never stops another."""
+        versions = conn.execute("SELECT COUNT(*) FROM playbook_revisions WHERE playbook = ?", (writing,)).fetchone()[0]
+        if versions > PLAYBOOK_VERSIONS_MAX:
+            said = f"this playbook has {PLAYBOOK_VERSIONS_MAX} versions, the most it may: nothing was stored"
+            raise PlaybookRefused("full", said)
         caps: Sequence[tuple[str, int, str]] = (
             ("(SELECT COUNT(*) FROM playbooks)", PLAYBOOKS_MAX, "playbooks, archived ones too"),
-            ("(SELECT COUNT(*) FROM playbook_revisions)", PLAYBOOK_VERSIONS_MAX, "versions of playbooks"),
             ("(SELECT COUNT(*) FROM playbook_runs)", PLAYBOOK_RUNS_MAX, "playbook runs"),
             (_HELD, PLAYBOOK_STORE_MAX_BYTES, "bytes of playbooks"),
         )

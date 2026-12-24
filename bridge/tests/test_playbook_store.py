@@ -617,7 +617,6 @@ def test_a_full_store_refuses_what_adds_to_it_and_ends_what_runs(rack, monkeypat
     "cap, call",
     [
         ("PLAYBOOKS_MAX", lambda store, playbook: saved(store, body_of(you("S1")))),
-        ("PLAYBOOK_VERSIONS_MAX", lambda store, playbook: save(store, playbook, 1, body_of(you("S1"), title="More"))),
         ("PLAYBOOK_RUNS_MAX", lambda store, playbook: store.start_run({"action": "run", "id": playbook, "if_rev": 1}, [])),
     ],
 )
@@ -631,6 +630,25 @@ def test_past_a_cap_is_a_refusal_that_names_it(rack, monkeypatch, cap, call):
     refused = refusal(call, store, playbook)
     assert refused.code == "full" and "holds 1 " in refused.message
     assert rack.rows() == before
+
+
+def test_a_playbook_with_all_its_versions_refuses_while_another_still_saves(rack, monkeypatch):
+    monkeypatch.setattr(playbook_store, "PLAYBOOK_VERSIONS_MAX", 2)
+    store = rack.store()
+    full, other = saved(store, body_of(you("S1"))), saved(store, body_of(you("S1")))
+    rack.clock.now += wire.PLAYBOOK_FOLD_SECONDS
+    assert save(store, full, 1, body_of(you("S1"), title="More"))["rev"] == 2
+    rack.clock.now += wire.PLAYBOOK_FOLD_SECONDS
+    before = rack.rows()
+    for call in (
+        lambda: save(store, full, 2, body_of(you("S1"), title="Yet more")),
+        lambda: store.undo({"action": "undo", "id": full, "if_rev": 2, "to": 1}),
+    ):
+        refused = refusal(call)
+        assert refused.code == "full" and "this playbook has 2 versions, the most it may" in refused.message
+    assert rack.rows() == before
+    assert save(store, other, 1, body_of(you("S1"), title="More"))["rev"] == 2
+    assert saved(store, body_of(you("S1"))) not in (full, other)
 
 
 def test_an_edit_that_folds_needs_no_room_for_a_version(rack, monkeypatch):
