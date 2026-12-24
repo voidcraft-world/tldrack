@@ -735,6 +735,7 @@ watch(
 </template>
 
 <style scoped>
+/* `:deep` marks what LessonsComparison.vue draws with too: a scoped rule stops at a child's own elements. */
 /* FINDINGS' shape: owned by FindingsBar.vue. Capped, with its own scroll. */
 .lessons {
     flex: 0 0 auto;
@@ -760,36 +761,36 @@ watch(
 .lessons > .lessons__head.lessons__head--nudge {
     color: var(--fui-warn, #f8c146);
 }
-.lessons__acts {
+:deep(.lessons__acts) {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 4px;
     padding: 0 6px;
 }
-.lessons__press {
+:deep(.lessons__press) {
     min-height: 24px;
     text-transform: uppercase;
 }
 .lessons__press--main {
     color: var(--rack-text);
 }
-.lessons__press:disabled {
+:deep(.lessons__press:disabled) {
     cursor: not-allowed;
     opacity: 0.45;
 }
-.lessons__tab[aria-pressed='true'] {
+:deep(.lessons__tab[aria-pressed='true']) {
     color: var(--rack-text);
     background: var(--rack-raised);
 }
-.lessons__back,
+:deep(.lessons__back),
 .lessons__more {
     align-self: flex-start;
 }
 .lessons__more {
     margin: 0 6px 4px;
 }
-.lessons__note {
+:deep(.lessons__note) {
     margin: 0;
     padding: 0 6px;
     font-size: 11.5px;
@@ -808,7 +809,7 @@ watch(
 .lessons__note--warn {
     color: var(--fui-warn, #f8c146);
 }
-.lessons__note--bad,
+:deep(.lessons__note--bad),
 .lessons__reading--failed,
 .lessons__verdict--hurt {
     color: var(--fui-bad, #ff7b72);
@@ -866,8 +867,8 @@ watch(
     gap: 6px;
     padding: 0 6px 6px;
 }
-.lessons__detail .lessons__acts,
-.lessons__detail .lessons__note,
+.lessons__detail :deep(.lessons__acts),
+.lessons__detail :deep(.lessons__note),
 .lessons__detail .lessons__list {
     padding: 0;
 }
@@ -877,14 +878,14 @@ watch(
     font-size: 12.5px;
     font-weight: 600;
 }
-.lessons__sub {
+:deep(.lessons__sub) {
     margin-top: 4px;
     font-size: 10.5px;
     font-weight: normal;
     letter-spacing: 0.08em;
     color: var(--rack-muted);
 }
-.lessons__text {
+:deep(.lessons__text) {
     margin: 0;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -908,7 +909,7 @@ watch(
 .lessons__form {
     gap: 6px;
 }
-.lessons :focus-visible {
+.lessons :deep(:focus-visible) {
     outline: 1px solid var(--color-accent-green, #93ffd4);
     outline-offset: 1px;
 }
@@ -919,7 +920,7 @@ watch(
     outline-offset: -1px;
 }
 @media (pointer: coarse) {
-    .lessons__press,
+    :deep(.lessons__press),
     .lessons__open {
         min-height: 40px;
     }

@@ -155,7 +155,7 @@ test('a press names a repository by its key or not at all', () => {
 
 describe('what it draws', () => {
     const drawn = (rows: readonly ComparisonRow[]) =>
-        Object.fromEntries(rows.map(({ label, cells }) => [label, cells.map(({ figure, note }) => (note ? `${figure} ${note}` : figure))]));
+        Object.fromEntries(rows.map(({ label, cells }) => [label, cells.map(({ figure, note }) => (note ? `${figure} ${note}` : String(figure)))]));
 
     test('every figure is the bridge’s own', () => {
         for (const name of ['first_steps', 'too_few', 'out_of_reach', 'reached'] as const) {
@@ -176,7 +176,7 @@ describe('what it draws', () => {
             'Failing checks': ['1 of 1 step', '— no checks seen'],
             'Reported wrong': ['0', '— had none to report'],
         });
-        for (const { cells } of [...ends, ...beside]) for (const { figure, note, missing } of cells) assert.equal(missing, figure === '—' && !!note);
+        for (const { cells } of [...ends, ...beside]) for (const { figure, note } of cells) assert.ok(typeof figure === 'number' || (figure === '—' && note));
     });
 
     test('before a worker has read a lesson there is no table: its zeros would say that no step was assigned', () => {

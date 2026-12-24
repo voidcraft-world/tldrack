@@ -43,14 +43,14 @@ test('still needed, out of reach and the result are each said in the bridge’s 
 test('an empty arm has its counts, and a figure that is missing is a dash with the reason', () => {
     const view = draw(ready(COMPARED.first_steps));
     expect(cells(view, 'Steps')).toEqual(['2', '0']);
-    expect(cells(view, 'Hours to merge')).toEqual(['1.5', '—none merged']);
-    expect(cells(view, 'Reported wrong')).toEqual(['0', '—had none to report']);
-    expect(view.findAll('.compared__missing')).toHaveLength(3);
+    expect(cells(view, 'Hours to merge')).toEqual(['1.5', '— none merged']);
+    expect(cells(view, 'Reported wrong')).toEqual(['0', '— had none to report']);
+    expect(cells(view, 'Failing checks')).toEqual(['1 of 1 step', '— no checks seen']);
 });
 
 test('with nothing to compare it says so, and draws no table', async () => {
     const view = draw(ready(COMPARED.none));
-    expect(words(view)).toBe('There is no lesson yet, so there is nothing to compare.');
+    expect(view.get('[role=status]').text()).toBe('There is no lesson yet, so there is nothing to compare.');
     await view.setProps({ comparison: ready(COMPARED.not_started) });
     expect(words(view)).toBe(report_of('not_started').words);
     expect(view.find('table').exists()).toBe(false);

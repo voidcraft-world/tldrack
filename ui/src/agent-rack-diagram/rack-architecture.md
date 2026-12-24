@@ -303,9 +303,9 @@ flowchart TD
     service -->|"a draft, none, or why it failed"| store
     runs -->|"a step's first spawn"| assign["StepLessons<br/>which kept lessons fit; one step of three goes without"]
     assign <--> store
-    service --> compare["Do lessons help?<br/>the steps given one, beside those that went without"]
-    runs -->|"how each step ended"| compare
-    compare <-->|"the number of steps, then the one result: stored once each, by the look that reaches it"| store
+    service --> compare["Do lessons help?"]
+    runs --> compare
+    compare <-->|"the result, stored once"| store
     assign -->|"at most two, one line each"| brief["The worker's own tldrack lead brief"]
     service -->|"how many stopped at their cap, once the queue is empty"| notice["The operator's push notice<br/>only with notices on"]
 ```
