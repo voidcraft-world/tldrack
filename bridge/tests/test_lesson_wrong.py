@@ -7,6 +7,8 @@ Over real HTTP, from the pane of a session (`test_memory_routes.py`'s rack), wit
 from __future__ import annotations
 
 import json
+import re
+import shlex
 import sqlite3
 import threading
 from collections.abc import Iterator
@@ -21,6 +23,7 @@ from test_memory_routes import LINEAGES, PANE_OF, Rack, build_rack
 from tldrack import main as main_module
 from tldrack.features import LEAD_LESSONS
 from tldrack.lead import cli as lead_cli
+from tldrack.lead.brief import CLI, LESSONS_HEAD
 from tldrack.lead.keys import BIND_VERB, KEY_HEADER, OPERATOR_VERBS, WORKER_VERBS
 from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
 from tldrack.lead.service import LEAD_VERBS
@@ -94,8 +97,6 @@ def lead_lesson(bench: Bench, monkeypatch, *args: str, session: str | None = ONE
 
 
 def test_one_command_takes_it_out_of_new_briefs_and_shows_the_operator_why(bench, monkeypatch):
-    brief = json.loads(bench.rack.call("POST", "/lead/brief", {}, pane=PANE_OF[ONE])[1])["text"]
-    assert bench.lesson in brief and 'lead lesson <id> --wrong "why"' in brief, "the brief names this command"
     done = lead_lesson(bench, monkeypatch, bench.lesson, "--wrong", WHY)
     assert done.exit_code == 0 and f"{bench.lesson}: reported wrong" in done.output, done.output
     seen = bench.seen()
@@ -112,6 +113,20 @@ def test_one_command_takes_it_out_of_new_briefs_and_shows_the_operator_why(bench
     again = lead_lesson(bench, monkeypatch, bench.lesson, "--wrong", WHY)
     assert again.exit_code == 0 and "reported this already" in again.output
     assert bench.seen() == seen
+
+
+def test_the_command_the_brief_names_is_the_one_that_works(bench, monkeypatch):
+    """Taken from `LESSONS_HEAD` and run as a shell would split it, so neither side can change alone."""
+    brief = json.loads(bench.rack.call("POST", "/lead/brief", {}, pane=PANE_OF[ONE])[1])["text"]
+    assert LESSONS_HEAD in brief and bench.lesson in brief
+    (command,) = re.findall(r"`([^`]*)`", LESSONS_HEAD)
+    words = shlex.split(command)
+    assert words[:3] == [*CLI.split(), "lesson"] and words.count("<id>") == words.count("why") == 1, command
+    typed = [{"<id>": bench.lesson, "why": WHY}.get(word, word) for word in words[3:]]
+    done = lead_lesson(bench, monkeypatch, *typed)
+    assert done.exit_code == 0, done.output
+    lesson = bench.seen()["lesson"]
+    assert (lesson["state"], lesson["wrong"]["reason"]) == ("paused", WHY)
 
 
 def test_the_command_says_why_it_was_refused(bench, monkeypatch):
