@@ -1,6 +1,6 @@
 """The playbooks' engine (`tldrack/playbooks/engine.py`), on a rack with no tmux and no account: a run that goes to its end in
-order, a bridge killed at every moment of a start, directories and accounts that are not free, what a step waits for, and the
-bridge's own half (`main.py`): the session it starts, and that nothing starts with the switch off or from a built handler."""
+order, a bridge killed at every moment of a start, directories and accounts that are not free, what a step waits for, which
+sessions CLOSE SESSIONS may close, and the bridge's own half (`main.py`): the session it starts, and that nothing starts with the switch off or from a built handler."""
 
 from __future__ import annotations
 
@@ -36,6 +36,7 @@ from tldrack.playbooks.engine import (
     LiveSession,
     PlaybookEngine,
     Start,
+    held_by,
 )
 from tldrack.playbooks.engine import Rack as EngineRack
 from tldrack.playbooks.store import PlaybookStore
@@ -63,6 +64,9 @@ class World:
         self.starts: list[Start] = []
         self.kinds: tuple[str, ...] = PROMPT_KINDS
         self.unsaved: set[str] = set()
+        self.closed: list[str] = []
+        self.before_close = lambda: None
+        self.close_fails = False
         self.names, self.asked, self.logged = count(1), [], []
         self.on = self.readable = True
         self.kill_at: str | None = None
@@ -77,6 +81,7 @@ class World:
             resolve=self.resolve,
             pick=self.pick,
             spawn=self.spawn,
+            close=self.close,
             on=lambda: self.on,
             changed=self.note_change,
             log=self.logged.append,
@@ -110,6 +115,17 @@ class World:
         if self.kill_at == "after the spawn":
             raise Killed
         return 201, {"ok": True}
+
+    def close(self, name: str, still) -> tuple[int, dict]:
+        """By name, as tmux closes one: whoever wears that name now."""
+        self.before_close()
+        if not still():
+            return 409, {"error": "another one"}
+        if self.close_fails:
+            return 500, {"error": "tmux failed"}
+        self.closed.append(name)
+        self.live = {lineage: one for lineage, one in self.live.items() if one.name != name}
+        return 200, {"ok": True, "killed": True}
 
     def directory(self, name: str) -> str:
         made = self.root / name
@@ -345,7 +361,7 @@ def test_two_steps_of_one_directory_run_one_after_the_other(world):
     assert len(world.starts) == 1 and world.needs(run, "two") == ("held", HELD_DIRECTORY)
     world.says_done(run, "one", turn_over=False)
     world.engine.advance()
-    assert len(world.starts) == 1 and world.needs(run, "two") == ("held", HELD_LEFT_OVER)
+    assert len(world.starts) == 1 and world.needs(run, "two") == ("held", held_by(HELD_LEFT_OVER, "vc-1"))
     world.turns(run, "one", "free")
     world.engine.advance()
     assert len(world.starts) == 2 and states(world.store, run) == {"one": "done", "two": "running"}
@@ -359,7 +375,7 @@ def test_a_step_skipped_in_the_middle_of_its_turn_keeps_its_directory(world, sta
     world.turns(run, "one", state)
     world.store.settle(press("skip", run, "one", world.store.run(run)["steps"][0]["rev"]))
     world.engine.advance()
-    why = HELD_UNKNOWN if state == "unknown" else HELD_LEFT_OVER
+    why = held_by(HELD_UNKNOWN if state == "unknown" else HELD_LEFT_OVER, "vc-1")
     assert len(world.starts) == 1 and world.needs(run, "two") == ("held", why)
     world.live.clear()  # the operator closed it
     world.engine.advance()
@@ -386,10 +402,29 @@ def test_the_sessions_of_a_stopped_run_hold_back_another_run(world):
     world.store.stop({"action": "stop", "run": stopped, "if_rev": 1})
     run = started(world.store, body_of(agent("t", tides), title="Again"))
     world.engine.advance()
-    assert len(world.starts) == 1 and world.needs(run, "t") == ("held", HELD_LEFT_OVER)
+    assert len(world.starts) == 1 and world.needs(run, "t") == ("held", held_by(HELD_LEFT_OVER, "vc-1"))
     world.turns(stopped, "t", "free")
     world.engine.advance()
     assert len(world.starts) == 2
+
+
+def test_a_held_step_names_the_session_that_holds_it_whatever_it_is_called(world):
+    tides = world.directory("tides")
+    stopped = started(world.store, body_of(agent("t", tides)))
+    world.engine.advance()
+    world.store.stop({"action": "stop", "run": stopped, "if_rev": 1})
+    run = started(world.store, body_of(agent("t", tides), title="Again"))
+    for name, shown in (
+        ("tide-watch", "tide-watch"),
+        ("{0}\n{x}\x1b[31m", "{0} {x}"),
+        ("x" * 900, "x" * 100),
+        ("\x1b", "A session"),
+    ):
+        world.turns(stopped, "t", "unknown", name=name)
+        world.engine.advance()
+        needs, line = world.needs(run, "t")
+        assert needs == "held" and line.startswith(shown) and "rack cannot tell" in line and len(line) <= PLAYBOOK_LINE_MAX
+        assert check_verb({"verb": "ask", "text": line})  # one line of the wire's
 
 
 def test_a_step_settled_while_the_account_is_picked_still_keeps_its_directory(world):
@@ -510,6 +545,96 @@ def test_a_prompt_that_was_lost_reads_stopped(world):
     assert world.needs(run, "t") == ("stopped", None)
 
 
+# ── CLOSE SESSIONS ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def over(world: World, *names: str) -> str:
+    """A run that was stopped with a session at work for each of these steps."""
+    run = started(world.store, body_of(*(agent(name, world.directory(name)) for name in names)))
+    world.engine.advance()
+    world.store.stop({"action": "stop", "run": run, "if_rev": 1})
+    return run
+
+
+def close(world: World, run: str):
+    return world.engine.close_sessions({"action": "close_sessions", "run": run, "if_rev": 2})
+
+
+@pytest.mark.parametrize(
+    ("session", "closes"),
+    [
+        ({"state": "free"}, True),
+        ({"state": "busy", "ended": True}, True),  # its job is over, and its pane is held open
+        ({"state": "busy"}, False),
+        ({"state": "background"}, False),
+        ({"state": "attention"}, False),
+        ({"state": "unknown"}, False),
+        ({"state": "free", "prompted": False}, False),  # about to begin its first turn
+    ],
+)
+def test_only_a_session_that_is_known_to_be_idle_is_closed(world, session, closes):
+    run = over(world, "tides")
+    world.turns(run, "tides", **session)
+    assert close(world, run) == ((["tides"], []) if closes else ([], ["tides"]))
+    assert world.closed == (["vc-1"] if closes else []) and len(world.live) == (0 if closes else 1)
+
+
+def test_a_session_that_is_gone_is_in_neither_list_and_a_name_that_is_used_again_is_left(world):
+    run = over(world, "tides", "moon")
+    world.turns(run, "tides", "free")
+    del world.live[world.lineage(run, "moon")]
+    world.live["another"] = LiveSession("vc-2", "free", prompted=True)
+    assert close(world, run) == (["tides"], []) and world.closed == ["vc-1"]
+    assert close(world, run) == ([], []) and list(world.live) == ["another"]
+
+
+def test_a_renamed_session_is_closed_by_the_name_it_has_now(world):
+    run = over(world, "tides")
+    world.turns(run, "tides", "free", name="tide-watch")
+    assert close(world, run) == (["tides"], []) and world.closed == ["tide-watch"]
+
+
+@pytest.mark.parametrize("meanwhile", ["a turn began", "another took its name", "tmux went quiet"])
+def test_what_happens_between_the_look_and_the_close_is_seen(world, meanwhile):
+    run = over(world, "tides")
+    world.turns(run, "tides", "free")
+
+    def happens() -> None:
+        if meanwhile == "a turn began":
+            world.turns(run, "tides", "busy")
+        elif meanwhile == "another took its name":
+            world.turns(run, "tides", "free", name="tide-watch")
+            world.live["another"] = LiveSession("vc-1", "free", prompted=True)
+        else:
+            world.readable = False
+
+    world.before_close = happens
+    assert close(world, run) == ([], ["tides"]) and world.closed == []
+
+
+def test_a_close_that_fails_leaves_the_session_and_goes_on(world):
+    run = over(world, "tides", "moon")
+    for name in ("tides", "moon"):
+        world.turns(run, name, "free")
+    world.close_fails = True
+    assert close(world, run) == ([], ["tides", "moon"]) and len(world.live) == 2
+
+
+def test_with_no_tmux_to_read_nothing_is_closed(world):
+    run = over(world, "tides")
+    world.turns(run, "tides", "free")
+    world.readable = False
+    assert close(world, run) is None and world.closed == []
+
+
+def test_a_run_never_closes_the_sessions_of_another(world):
+    first = over(world, "tides")
+    second = over(world, "moon")
+    for run, name in ((first, "tides"), (second, "moon")):
+        world.turns(run, name, "free")
+    assert close(world, second) == (["moon"], []) and world.closed == ["vc-2"]
+
+
 # ── Its thread ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -561,6 +686,8 @@ class Tmux:
         if "new-session" in argv:
             self.spawned.append(argv)
             self.panes[argv[argv.index("-s") + 1]] = json.loads(argv[-1])
+        if "kill-session" in argv and self.panes.pop(argv[-1].removeprefix("="), None) is None:
+            return subprocess.CompletedProcess(argv, 1, "", f"can't find session: {argv[-1]}")
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     def sessions(self) -> dict[str, dict]:
