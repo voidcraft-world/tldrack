@@ -1,0 +1,36 @@
+import { PLAYBOOK_NEEDS_OPERATOR, playbook_next_state, type PlaybookRunStep, type PlaybookStep } from '@tldrack/schemas/playbooks';
+
+export type StepPress = 'done' | 'skip' | 'retry' | 'close';
+export const ARM_MS = 4000;
+
+export function needs_operator({ needs }: Pick<PlaybookRunStep, 'needs'>): boolean {
+    return PLAYBOOK_NEEDS_OPERATOR.some((need) => need === needs);
+}
+
+/** Follow the run's order even when the selected step just stopped needing the operator. */
+export function attention(steps: PlaybookRunStep[], picked?: string) {
+    const start = steps.findIndex(({ step }) => step === picked) + 1;
+    const waiting = [...steps.slice(start), ...steps.slice(0, start)].filter(needs_operator);
+    return { count: waiting.length, next: waiting[0]?.step };
+}
+
+export function controls({ state, needs, session }: PlaybookRunStep): StepPress[] {
+    const buttons: StepPress[] = [];
+    if (playbook_next_state(state, 'done')) buttons.push('done');
+    if (playbook_next_state(state, 'skip')) buttons.push('skip');
+    if (needs === 'gone' || needs === 'stopped') buttons.push('retry');
+    if (needs === 'stopped' && session?.name) buttons.push('close');
+    return buttons;
+}
+
+/** Leave the cards where they were placed. Show the newest small nodes that fit above the card below.
+ * The panel always has the whole list. */
+export function room_below({ position }: PlaybookStep, steps: PlaybookStep[]): number {
+    let room = Infinity;
+    for (const {
+        position: { x, y },
+    } of steps) {
+        if (y > position.y && Math.abs(x - position.x) < 240) room = Math.min(room, y - position.y);
+    }
+    return Math.max(0, Math.min(4, Math.floor((room - 120) / 32)));
+}

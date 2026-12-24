@@ -35,7 +35,7 @@ import {
     PLAYBOOKS_ROUTE,
     PLAYBOOKS_SKILLS_ROUTE,
     PLAYBOOK_FORMAT,
-    PLAYBOOK_NEEDS_OPERATOR,
+    playbook_closed_reply_schema,
     playbook_changes,
     playbook_conflict_reply_schema,
     playbook_detail_reply_schema,
@@ -57,6 +57,8 @@ import {
     type PlaybookSkillsReply,
     type PlaybookStartReply,
 } from '@tldrack/schemas/playbooks';
+import { z } from 'zod';
+import { controls, needs_operator, type StepPress } from './run-view.ts';
 import { create_section_reads, error_text, read_failure, settle_status, type Read } from '../agent-rack/section-reads.ts';
 import type { SectionBrowserDeps } from '../agent-rack/switched-section.ts';
 import { open_book, type Editor } from './board-model.ts';
@@ -104,8 +106,9 @@ export interface Book {
     readonly missing: string | null;
     readonly notes: RunNotes;
     /** The press that is out. */
-    readonly acting: 'run' | 'stop' | null;
-    /** Why the last RUN or STOP did nothing, or may have. */
+    readonly acting: 'run' | 'stop' | StepPress | 'close_sessions' | null;
+    readonly notice: string | null;
+    /** Why the last press did nothing, or may have. */
     readonly problem: string | null;
 }
 
@@ -142,7 +145,8 @@ interface Held {
     pinned: string | null;
     needs: readonly (PlaybookNeed | null)[];
     notes: RunNotes;
-    acting: 'run' | 'stop' | null;
+    acting: Book['acting'];
+    notice: string | null;
     problem: string | null;
 }
 
@@ -174,6 +178,8 @@ export interface PlaybooksDesk {
     note: (key: string, notes: RunNotes) => void;
     start: (key: string) => Promise<void>;
     stop: (key: string) => Promise<void>;
+    act: (key: string, step: string, action: StepPress, text?: string) => Promise<void>;
+    close_sessions: (key: string) => Promise<void>;
     /** Put away a run that is over. */
     leave_run: (key: string) => void;
     refresh: () => void;
@@ -236,6 +242,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             needs: [],
             notes: NO_NOTES,
             acting: null,
+            notice: null,
             problem: null,
             ...more,
         };
@@ -267,7 +274,12 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
     function take_run(one: Held, run: PlaybookRun): void {
         if (one.pinned !== run.id) one.pinned = null;
         // The same body object while it is the same run: the board is drawn again only when it changes.
-        one.run = one.run?.id === run.id ? { ...run, body: one.run.body } : run;
+        if (one.run?.id === run.id) one.run = { ...run, body: one.run.body };
+        else {
+            one.notice = null;
+            one.problem = null;
+            one.run = run;
+        }
     }
 
     // ── reads ────────────────────────────────────────────────────────────────
@@ -325,9 +337,11 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         if (one.pinned !== null && !is_open(one.run)) return;
         const run = one.pinned ?? row.open_run ?? (is_open(one.run) ? one.run.id : null);
         if (run === null) return;
+        // The action answers with a newer run. A fresh read follows even when the answer was lost.
+        if (one.acting) return;
         const get = () => reads.read(PLAYBOOKS_ROUTE, playbooks_query({ run }), playbook_run_reply_schema);
         void reads.ask_quiet('run', get, (result) => {
-            if (failed(result) || result.kind !== 'ok' || result.reply.run?.id !== run) return;
+            if (one.acting || failed(result) || result.kind !== 'ok' || result.reply.run?.id !== run) return;
             // A RUN whose answer was lost did start.
             if (is_open(result.reply.run) && one.problem === MAY_HAVE_STARTED) {
                 one.problem = null;
@@ -462,10 +476,11 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
     // ── RUN and STOP ─────────────────────────────────────────────────────────
 
     /** One press, its button drawn as out until the answer is in. What it answers is the problem to show. */
-    async function press(key: string, acting: 'run' | 'stop', send: (one: Held) => Promise<string | null>): Promise<void> {
+    async function press(key: string, acting: NonNullable<Book['acting']>, send: (one: Held) => Promise<string | null>): Promise<void> {
         const one = by_key(key);
         if (!one || one.acting) return;
         one.acting = acting;
+        one.notice = null;
         one.problem = null;
         changed();
         one.problem = await send(one);
@@ -511,21 +526,65 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         return `Nothing was started: ${failure.error}${titles.length ? ` (${titles.join(', ')})` : ''}`;
     }
 
-    async function send_stop(one: Held): Promise<string | null> {
-        if (!is_open(one.run)) return null;
-        const posted = await post({ action: 'stop', run: one.run.id, if_rev: one.run.rev });
-        if ('unsent' in posted) return `Not stopped: ${posted.unsent}`;
+    async function send_action(
+        one: Held,
+        action: StepPress | 'stop' | 'close_sessions',
+        id?: string,
+        text?: string
+    ): Promise<string | null> {
+        const { run } = one;
+        if (!run) return null;
+        if (action === 'close_sessions' ? run.state === 'open' : run.state !== 'open') return null;
+        let posted;
+        if (action === 'stop' || action === 'close_sessions') {
+            posted = await post({ action, run: run.id, if_rev: run.rev });
+        } else {
+            const step = run.steps.find((item) => item.step === id);
+            if (!step || !controls(step).includes(action)) return null;
+            if (action === 'close') {
+                const name = step.session?.name;
+                if (!name) return null;
+                const reply = await reads.post('/kill-session?session=' + encodeURIComponent(name), {});
+                if (one.run?.id !== run.id) return null;
+                if (!reply || 'unsent' in reply) return reply?.unsent ?? 'Playbooks are off.';
+                if (reply.status !== 200 || !z.object({ ok: z.literal(true), killed: z.boolean() }).safeParse(reply.body).success)
+                    return 'Could not confirm the close. Check the session on the rack.';
+                one.notice = name + ' is closed. You can retry the step.';
+                return null;
+            }
+            posted = await post({ action, run: run.id, step: step.step, if_rev: step.rev, ...(action === 'done' && text ? { text } : {}) });
+        }
+        // The rack can send this page to another run of the same playbook while the press is out.
+        if (one.run?.id !== run.id) return null;
+        if ('unsent' in posted) return posted.unsent;
         const { status, body } = posted;
-        const stopped =
-            status === 200 ? playbook_run_action_reply_schema.safeParse(body).data : playbook_conflict_reply_schema.safeParse(body).data;
-        if (stopped && 'run' in stopped) {
-            take_run(one, stopped.run);
+        if (status === 200 && action === 'close_sessions') {
+            const result = playbook_closed_reply_schema.safeParse(body).data;
+            if (!result) return 'Could not confirm which sessions closed. Check the rack.';
+            const left = run.body.steps.filter(({ id }) => result.left.includes(id)).map(({ title }) => title);
+            one.notice = `Sessions closed · ${result.closed.length}` + (left.length ? `. Left open · ${left.join(', ')}` : '');
             return null;
         }
+        const answer =
+            status === 200
+                ? playbook_run_action_reply_schema.safeParse(body).data
+                : status === 409
+                  ? playbook_conflict_reply_schema.safeParse(body).data
+                  : undefined;
+        if (answer && 'run' in answer && answer.run.id === run.id) {
+            take_run(one, answer.run);
+            return answer.ok || action === 'stop' ? null : 'This run changed. Check the updated step before pressing again.';
+        }
         const failure = read_failure(playbook_error_reply_schema, status, body, '');
-        if (failure.status === 'unknown') return 'No answer. It may have stopped: look at what shows here before you press again.';
-        // It ended by itself a moment ago, and the reread shows that.
-        return failure.code === 'run_over' ? null : `Not stopped: ${failure.error}`;
+        if (failure.status === 'unknown' || status === 200) {
+            if (status === 503 && (action === 'retry' || action === 'close_sessions'))
+                return 'The rack could not read tmux. Nothing changed. Press again.';
+            return action === 'stop'
+                ? 'No answer. It may have stopped: look at what shows here before you press again.'
+                : 'No answer. Check the run and its sessions before pressing again.';
+        }
+        if (failure.code === 'run_over') return null;
+        return action === 'stop' ? `Not stopped: ${failure.error}` : failure.error;
     }
 
     // ── skills ───────────────────────────────────────────────────────────────
@@ -552,8 +611,8 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
     // ── the page ─────────────────────────────────────────────────────────────
 
     function book(one: Held): Book {
-        const { key, id, row, editor, save: saving, run, needs, notes, acting, problem } = one;
-        const ours = needs.some((need) => (PLAYBOOK_NEEDS_OPERATOR as readonly (string | null)[]).includes(need));
+        const { key, id, row, editor, save: saving, run, needs, notes, acting, notice, problem } = one;
+        const ours = needs.some((need) => needs_operator({ needs: need }));
         return {
             key,
             id,
@@ -566,6 +625,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             missing: said_missing(one),
             notes,
             acting,
+            notice,
             problem,
         };
     }
@@ -646,10 +706,13 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             changed();
         },
         start: (key) => press(key, 'run', send_run),
-        stop: (key) => press(key, 'stop', send_stop),
+        stop: (key) => press(key, 'stop', (one) => send_action(one, 'stop')),
+        act: (key, step, action, text) => press(key, action, (one) => send_action(one, action, step, text)),
+        close_sessions: (key) => press(key, 'close_sessions', (one) => send_action(one, 'close_sessions')),
         leave_run: (key) => {
             const one = by_key(key);
-            if (!one || is_open(one.run)) return;
+            if (!one || one.acting || is_open(one.run)) return;
+            one.notice = null;
             one.run = null;
             one.pinned = null;
             one.problem = null;

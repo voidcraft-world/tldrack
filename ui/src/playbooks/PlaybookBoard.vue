@@ -9,13 +9,15 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { VueFlow, useVueFlow, MarkerType, type NodeDragEvent } from '@vue-flow/core';
 import '@vue-flow/core/dist/style.css';
-import { PLAYBOOK_NEEDS_OPERATOR, PLAYBOOK_TITLE_MAX, type PlaybookPosition } from '@tldrack/schemas/playbooks';
+import { PLAYBOOK_TITLE_MAX, type PlaybookPosition } from '@tldrack/schemas/playbooks';
 import { show_on_rack } from '../agent-rack/rack-focus-ask.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { local_event_source } from '../engine/terminal/local-network-gate.ts';
 import PlaybookList from './PlaybookList.vue';
 import PlaybookStep from './PlaybookStep.vue';
 import RunBar from './RunBar.vue';
+import RunStepPanel from './RunStepPanel.vue';
+import { attention, room_below } from './run-view.ts';
 import StepPanel from './StepPanel.vue';
 import { add_step, change_step, connect, remove, rename, to_board, undo, type Editor } from './board-model.ts';
 import { create_playbooks_desk, desk_problem } from './playbooks-client.ts';
@@ -45,7 +47,9 @@ const steps = computed(() => body.value?.steps ?? []);
 const progress = computed(() => new Map(run.value?.steps.map((one) => [one.step, one])));
 const trouble = computed(() => desk_problem(view.value));
 const picked = ref<string>();
+const room = computed(() => new Map(steps.value.map((item) => [item.id, room_below(item, steps.value)])));
 const step = computed(() => steps.value.find((item) => item.id === picked.value));
+const selected = computed(() => progress.value.get(picked.value ?? ''));
 const error = ref('');
 const graph = computed(() => (body.value ? to_board(body.value) : { nodes: [], edges: [] }));
 const line = computed(() => graph.value.edges.find((edge) => edge.id === picked.value));
@@ -74,14 +78,21 @@ function initialized() {
 }
 
 function select(id: string) {
+    said.value = '';
     picked.value = id;
     error.value = '';
 }
 
+function visit(id: string) {
+    select(id);
+    void fitView({ nodes: [id], maxZoom: 1, padding: '32px' });
+}
+
 // Another playbook, or its run: start at the step that waits for the operator.
 watch([() => current.value?.key, () => body.value === null, () => run.value?.id], () => {
-    const asks = run.value?.steps.find(({ needs }) => (PLAYBOOK_NEEDS_OPERATOR as readonly (string | null)[]).includes(needs));
-    if (asks || !steps.value.some(({ id }) => id === picked.value)) select(asks?.step ?? steps.value[0]?.id ?? '');
+    said.value = '';
+    const asks = attention(run.value?.steps ?? []).next;
+    if (asks || !steps.value.some(({ id }) => id === picked.value)) select(asks ?? steps.value[0]?.id ?? '');
     needs_fit = true;
     void nextTick(fit);
 });
@@ -96,9 +107,11 @@ const SAID = {
 };
 async function press_step(id: string) {
     select(id);
-    said.value = '';
+    const owner = run.value?.id;
     const name = progress.value.get(id)?.session?.name;
-    if (name) said.value = SAID[await show_on_rack(name, { base_url })](name);
+    if (!name) return;
+    const answer = await show_on_rack(name, { base_url });
+    if (owner === run.value?.id && picked.value === id) said.value = SAID[answer](name);
 }
 
 /** The rack sent this page to a run: owned by `run-address.ts` — see the note there. */
@@ -257,6 +270,9 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                     <RunBar
                         :book="current"
                         :now="now"
+                        :picked="picked"
+                        @select="visit"
+                        @close="desk.close_sessions(current.key)"
                         @start="desk.start(current.key)"
                         @stop="desk.stop(current.key)"
                         @leave="desk.leave_run(current.key)"
@@ -295,8 +311,11 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                             :step="data"
                             :picked="id === picked"
                             :progress="progress.get(id)"
-                            :now="now"
+                            :now="run?.ended_at ?? now"
+                            :room="room.get(id) ?? 0"
+                            :busy="!!current?.acting"
                             @select="press_step(id)"
+                            @done="current && desk.act(current.key, id, 'done')"
                         />
                     </template>
                 </VueFlow>
@@ -306,23 +325,35 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                 <p v-else-if="said" class="error" role="status">{{ said }}</p>
             </div>
             <div class="bar foot">
-                <span>{{ run ? 'Read-only' : 'Drag between dots to connect steps.' }}</span>
+                <span>{{ run ? 'Layout locked' : 'Drag between dots to connect steps.' }}</span>
                 <button class="board-btn" aria-label="Zoom out" @click="zoomOut()">−</button>
-                <button class="board-btn" aria-label="Reset zoom" @click="zoomTo(1)">{{ Math.round(viewport.zoom * 100) }}%</button>
+                <button class="board-btn" :aria-label="Math.round(viewport.zoom * 100) + '% · Reset zoom'" @click="zoomTo(1)">
+                    {{ Math.round(viewport.zoom * 100) }}%
+                </button>
                 <button class="board-btn" aria-label="Zoom in" @click="zoomIn()">+</button>
                 <button class="board-btn" @click="fit()">Fit</button>
             </div>
         </section>
+        <RunStepPanel
+            v-if="run && current && step && selected"
+            :key="run.id + '/' + step.id"
+            class="details"
+            :step="step"
+            :progress="selected"
+            :now="run.ended_at ?? now"
+            :open="run.state === 'open'"
+            :busy="!!current.acting"
+            @act="(action, text) => desk.act(current!.key, step!.id, action, text)"
+            @visit="press_step(step.id)"
+        />
         <StepPanel
-            v-if="step && current"
+            v-else-if="!run && step && current"
             :key="current.key + '/' + step.id"
             class="details"
             :step="step"
             :steps="steps"
             :directories="view.directories"
             :offered="step.kind === 'agent' ? view.skills.get(step.directory) : undefined"
-            :progress="progress.get(step.id)"
-            :now="now"
             @look_up="desk.look_up"
             @change="(next, typing) => editor && apply(change_step(editor, next, typing))"
             @after="(source, checked) => (checked ? link(source, picked!) : editor && apply(remove(editor, source + '/' + picked)))"
@@ -360,6 +391,9 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
     border-left: 1px solid var(--line);
 }
 section {
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
     display: grid;
     grid-template-rows: auto minmax(0, 1fr) auto;
 }

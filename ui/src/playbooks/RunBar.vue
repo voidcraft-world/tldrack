@@ -9,18 +9,18 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { PLAYBOOK_NOTE_MAX, playbook_unready } from '@tldrack/schemas/playbooks';
 import { useArmedAction } from '../composables/useArmedAction.ts';
+import { ARM_MS, attention } from './run-view.ts';
 import { going_for } from './board-model.ts';
 import type { Book, RunNotes } from './playbooks-client.ts';
 
-const props = defineProps<{ book: Book; now: number }>();
-const emit = defineEmits<{ start: []; stop: []; leave: []; note: [notes: RunNotes] }>();
+const props = defineProps<{ book: Book; now: number; picked?: string }>();
+const emit = defineEmits<{ start: []; stop: []; close: []; select: [id: string]; leave: []; note: [notes: RunNotes] }>();
 
-/** The rack's arm window (`plans/PlansPage.vue`). */
-const ARM_MS = 4000;
 const { armed, press, disarm } = useArmedAction(ARM_MS);
 const open = ref(false);
 const sheet = ref<HTMLElement>();
 const run = computed(() => props.book.run);
+const waiting = computed(() => attention(run.value?.steps ?? [], props.picked));
 const steps = computed(() => props.book.editor?.body.steps ?? []);
 /** Why it cannot run as it is, so that nobody writes notes for nothing. */
 const unready = computed(() => {
@@ -34,6 +34,8 @@ watch([() => props.book.key, () => run.value?.id, () => run.value?.state], () =>
     disarm();
     open.value = false;
 });
+
+watch(() => props.book.acting, disarm);
 
 async function show() {
     open.value = !open.value;
@@ -49,17 +51,33 @@ function note_step(id: string, text: string) {
 
 <template>
     <template v-if="run">
-        <span class="run" :class="run.state" role="status"
+        <button v-if="waiting.next" class="board-btn next" @click="emit('select', waiting.next)">
+            ! {{ waiting.count }} {{ waiting.count === 1 ? 'needs' : 'need' }} you · Next →
+        </button>
+        <span class="run" :class="[run.state, { waiting: waiting.count }]" role="status"
             >{{ run.state === 'open' ? 'RUNNING' : run.state }} {{ going_for(run, now) }}</span
         >
         <button v-if="run.state === 'open'" class="board-btn" :disabled="!!book.acting" @click="press('stop', () => emit('stop'))">
-            {{ book.acting ? 'STOPPING…' : armed ? 'STOP? PRESS AGAIN' : 'STOP' }}
+            {{ book.acting === 'stop' ? 'STOPPING…' : armed === 'stop' ? 'STOP? PRESS AGAIN' : 'STOP' }}
         </button>
-        <button v-else class="board-btn" @click="emit('leave')">Back to editing</button>
+        <template v-else>
+            <button class="board-btn" :disabled="!!book.acting" @click="press('close', () => emit('close'))">
+                {{ book.acting === 'close_sessions' ? 'CLOSING…' : armed === 'close' ? 'CLOSE SESSIONS? PRESS AGAIN' : 'CLOSE SESSIONS' }}
+            </button>
+            <button class="board-btn" :disabled="!!book.acting" @click="emit('leave')">Back to editing</button>
+            <ol class="results" aria-label="Step results">
+                <li v-for="(item, index) in run.steps" :key="item.step">
+                    <strong>{{ run.body.steps[index].title }}</strong> · {{ item.state }}{{ item.by ? ' by ' + item.by : '' }}
+                    <div v-if="item.result">{{ item.result }}</div>
+                </li>
+            </ol>
+        </template>
     </template>
     <button v-else class="board-btn" :aria-expanded="open" :disabled="!!book.acting" @click="show">RUN</button>
-    <p v-if="armed" class="hint">STOP starts no more steps. Sessions that are at work go on.</p>
     <p v-if="book.missing" class="hint problem" role="status">{{ book.missing }}</p>
+    <p v-if="book.notice" class="hint" role="status">{{ book.notice }}</p>
+    <p v-if="armed === 'close'" class="hint">Only idle sessions of this run will close.</p>
+    <p v-if="armed === 'stop'" class="hint">STOP starts no more steps. Sessions that are at work go on.</p>
     <p v-if="book.problem && !open" class="hint problem" role="alert">{{ book.problem }}</p>
 
     <form
@@ -115,6 +133,32 @@ function note_step(id: string, text: string) {
     font: 600 12px var(--fui-mono);
     color: var(--good);
     text-transform: uppercase;
+}
+.next.board-btn {
+    background: var(--warn);
+    color: var(--paper);
+    border: none;
+    font: 700 15px var(--fui-mono);
+    text-transform: uppercase;
+    padding: 10px 14px;
+}
+.run.waiting {
+    color: var(--warn);
+}
+.results {
+    flex-basis: 100%;
+    overflow: auto;
+    max-height: min(20vh, 140px);
+    margin: 0;
+    padding: 0 0 0 20px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+.results li {
+    margin-top: 5px;
+}
+.results div {
+    color: var(--muted);
 }
 .run.stopped {
     color: var(--muted);

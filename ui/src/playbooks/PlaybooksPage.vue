@@ -26,7 +26,7 @@ const PlaybookBoard = defineAsyncComponent(() => import('./PlaybookBoard.vue'));
     <div class="nv-board playbooks" :class="{ live: on }">
         <header class="nv-head fui-panel playbooks__head">
             <span class="fui-corner tl"></span><span class="fui-corner br"></span>
-            <strong class="fui-techtext playbooks__title">PLAYBOOKS</strong>
+            <h1 class="fui-techtext playbooks__title">PLAYBOOKS</h1>
             <span class="playbooks__grow"></span>
             <a class="board-btn" :href="page(RACK_PAGE)" title="Back to the rack"
                 ><span class="fui-corner tl"></span><span class="fui-corner br"></span>RACK</a
@@ -103,6 +103,7 @@ const PlaybookBoard = defineAsyncComponent(() => import('./PlaybookBoard.vue'));
     position: relative;
 }
 .playbooks__title {
+    margin: 0;
     font-size: 0.95rem;
     color: var(--fui-text);
 }
