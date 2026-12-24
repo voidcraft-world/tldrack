@@ -61,10 +61,15 @@ function note_step(id: string, text: string) {
             {{ book.acting === 'stop' ? 'STOPPING…' : armed === 'stop' ? 'STOP? PRESS AGAIN' : 'STOP' }}
         </button>
         <template v-else>
-            <button class="board-btn" :disabled="!!book.acting" @click="press('close', () => emit('close'))">
+            <span v-if="book.historical" class="past-date"
+                >v{{ run.playbook_rev }} · {{ new Date(run.started_at * 1000).toLocaleString() }}</span
+            >
+            <button v-if="!book.historical" class="board-btn" :disabled="!!book.acting" @click="press('close', () => emit('close'))">
                 {{ book.acting === 'close_sessions' ? 'CLOSING…' : armed === 'close' ? 'CLOSE SESSIONS? PRESS AGAIN' : 'CLOSE SESSIONS' }}
             </button>
-            <button class="board-btn" :disabled="!!book.acting" @click="emit('leave')">Back to editing</button>
+            <button class="board-btn" :disabled="!!book.acting" @click="emit('leave')">
+                {{ book.state ? 'Back to live run' : 'Back to editing' }}
+            </button>
             <ol class="results" aria-label="Step results">
                 <li v-for="(item, index) in run.steps" :key="item.step">
                     <strong>{{ run.body.steps[index].title }}</strong> · {{ item.state }}{{ item.by ? ' by ' + item.by : '' }}
@@ -160,6 +165,7 @@ function note_step(id: string, text: string) {
 .results div {
     color: var(--muted);
 }
+.past-date,
 .run.stopped {
     color: var(--muted);
 }

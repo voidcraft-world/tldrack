@@ -15,6 +15,7 @@ import {
     type PlaybookRunStep,
     type PlaybookSkillsReply,
     type PlaybookWritten,
+    type PlaybookVersion,
 } from '@tldrack/schemas/playbooks';
 
 export const FERN = '/garden/fern';
@@ -57,6 +58,8 @@ export function playbooks_bridge() {
         hold: null as Promise<void> | null,
         on: true as boolean | null,
         delivered: 0,
+        versions: [] as PlaybookVersion[],
+        page_size: 10,
         /** What each directory has. */
         skills: {} as Record<string, PlaybookSkillsReply['skills']>,
     };
@@ -132,18 +135,31 @@ export function playbooks_bridge() {
 
     function read(query: Record<string, string>): Answer {
         if (query.run) return { status: 200, body: { run: runs.find(({ id }) => id === query.run) ?? null } };
-        if (query.id) return { status: 200, body: { playbook: find(query.id) ?? null, versions: [], next_before: null } };
-        const rows = playbooks.map(({ body, ...more }) => ({ ...more, title: body.title, summary: body.summary, steps: body.steps.length, last_run: null }));
-        const open = runs
-            .filter((run) => run.state === 'open')
+        if (query.id) {
+            const older = state.versions.filter(({ rev }) => !query.before || rev < Number(query.before));
+            const versions = older.slice(0, state.page_size);
+            const next_before = older.length > versions.length ? versions.at(-1)!.rev : null;
+            return { status: 200, body: { playbook: find(query.id) ?? null, versions, next_before } };
+        }
+        const rows = playbooks.map(({ body, ...more }) => {
+            const last = runs.find((run) => run.playbook === more.id && run.state !== 'open');
+            const last_run = last ? { id: last.id, state: last.state, ended_at: last.ended_at } : null;
+            return { ...more, title: body.title, summary: body.summary, steps: body.steps.length, last_run };
+        });
+        const listed = runs
+            .filter((run) => query.runs ? run.playbook === query.runs && run.state !== 'open' && (!query.before || run.seq < Number(query.before)) : run.state === 'open')
             .map(({ body, steps, rev: _rev, learned: _learned, taught: _taught, ...more }) => ({
                 ...more,
                 title: body.title,
                 steps: steps.map(({ step, state: is, needs }, at) => ({ step, title: body.steps[at]!.title, state: is, needs })),
                 caveats: [],
             }));
+        if (query.runs) {
+            const past = listed.slice(0, state.page_size);
+            return { status: 200, body: { runs: past, next_before: listed.length > past.length ? past.at(-1)!.seq : null } };
+        }
         const places = directories.map((path) => ({ label: path.slice(8), path }));
-        return { status: 200, body: { playbooks: rows, archived: 0, runs: open, drafts: [], directories: places } };
+        return { status: 200, body: { playbooks: rows, archived: 0, runs: listed, drafts: [], directories: places } };
     }
 
     async function answer(url: URL, init?: RequestInit): Promise<Answer> {

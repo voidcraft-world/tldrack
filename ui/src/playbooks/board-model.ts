@@ -229,6 +229,10 @@ export function change_step(editor: Editor, step: PlaybookStep, typing?: string)
     return edit(editor, { ...editor.body, steps }, typing && step.id + '/' + typing);
 }
 
+export function after_run(editor: Editor, learn: PlaybookBody['learn']): Editor {
+    return edit(editor, { ...editor.body, learn });
+}
+
 export function rename(editor: Editor, title: string): Editor {
     return edit(editor, { ...editor.body, title }, 'title');
 }

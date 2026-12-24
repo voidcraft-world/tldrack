@@ -43,6 +43,8 @@ import {
     playbook_list_reply_schema,
     playbook_run_action_reply_schema,
     playbook_run_reply_schema,
+    playbook_runs_reply_schema,
+    playbook_version_reply_schema,
     playbook_saved_reply_schema,
     playbook_skills_reply_schema,
     playbook_start_reply_schema,
@@ -50,7 +52,10 @@ import {
     type Playbook,
     type PlaybookActionInput,
     type PlaybookBody,
+    type PlaybookDetailReply,
+    type PlaybookLearned,
     type PlaybookListReply,
+    type PlaybookRunsReply,
     type PlaybookNeed,
     type PlaybookRow,
     type PlaybookRun,
@@ -93,6 +98,10 @@ export interface Book {
     /** The page's own name for it: a new playbook has no id yet. */
     readonly key: string;
     readonly id: string | null;
+    readonly rev: number;
+    readonly last_run: PlaybookRow['last_run'];
+    readonly offers_ready: boolean;
+    readonly historical: boolean;
     readonly title: string;
     readonly steps: number;
     /** Its open run, in a word for the list. */
@@ -106,7 +115,7 @@ export interface Book {
     readonly missing: string | null;
     readonly notes: RunNotes;
     /** The press that is out. */
-    readonly acting: 'run' | 'stop' | StepPress | 'close_sessions' | null;
+    readonly acting: 'run' | 'stop' | 'keep' | 'undo' | StepPress | 'close_sessions' | null;
     readonly notice: string | null;
     /** Why the last press did nothing, or may have. */
     readonly problem: string | null;
@@ -142,7 +151,9 @@ interface Held {
     run: PlaybookRun | null;
     missing: { run: string; skills: PlaybookStartReply['missing'] } | null;
     /** The run that the page was sent to, while it is the one on the board. */
-    pinned: string | null;
+    pinned: { id: string; historical: boolean } | null;
+    /** The playbook revision against which the finished run's offers were read. */
+    offered_at: number;
     needs: readonly (PlaybookNeed | null)[];
     notes: RunNotes;
     acting: Book['acting'];
@@ -163,7 +174,12 @@ export interface PlaybooksDesk {
     view: () => Desk;
     show: (key: string) => void;
     /** Show one run on the board of its playbook, also one that is over. Resolves to why it is not there, or null. */
-    show_run: (run: string) => Promise<string | null>;
+    show_run: (run: string, past_of?: string) => Promise<string | null>;
+    past_runs: (id: string, before?: number) => Promise<Read<PlaybookRunsReply>>;
+    versions: (id: string, before?: number) => Promise<Read<PlaybookDetailReply>>;
+    version_body: (id: string, rev: number) => Promise<PlaybookBody | null>;
+    learn: (key: string, items: PlaybookLearned[]) => Promise<void>;
+    bring_back: (key: string, to: number) => Promise<void>;
     /** A new playbook, shown and saved like any change. */
     blank: () => void;
     edit: (key: string, editor: Editor) => void;
@@ -187,7 +203,7 @@ export interface PlaybooksDesk {
 }
 
 const NO_NOTES: RunNotes = { run: '', steps: {} };
-const is_open = (run: PlaybookRun | null): run is PlaybookRun => run?.state === 'open';
+const is_open = (run: PlaybookRun | null): boolean => run?.state === 'open';
 
 function same_body(one: PlaybookBody, other: PlaybookBody): boolean {
     const { fields, steps } = playbook_changes(one, other);
@@ -239,6 +255,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             run: null,
             missing: null,
             pinned: null,
+            offered_at: 0,
             needs: [],
             notes: NO_NOTES,
             acting: null,
@@ -271,8 +288,9 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         held = held.filter((other) => other === one || other.id !== id);
     }
 
-    function take_run(one: Held, run: PlaybookRun): void {
-        if (one.pinned !== run.id) one.pinned = null;
+    function take_run(one: Held, run: PlaybookRun, rev = one.rev): void {
+        one.offered_at = rev;
+        if (one.pinned?.id !== run.id) one.pinned = null;
         // The same body object while it is the same run: the board is drawn again only when it changes.
         if (one.run?.id === run.id) one.run = { ...run, body: one.run.body };
         else {
@@ -284,7 +302,8 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
 
     // ── reads ────────────────────────────────────────────────────────────────
 
-    const read_playbook = (id: string) => reads.read(PLAYBOOKS_ROUTE, playbooks_query({ id }), playbook_detail_reply_schema);
+    const read_playbook = (id: string, before?: number) =>
+        reads.read(PLAYBOOKS_ROUTE, playbooks_query({ id, before }), playbook_detail_reply_schema);
 
     function take_list({ playbooks, runs, directories: saved }: PlaybookListReply): void {
         list.listed = true;
@@ -330,13 +349,18 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
                     if (failed(result) || result.kind !== 'ok') return;
                     const { playbook } = result.reply;
                     // Something may have been typed, or saved, since it was asked for.
-                    if (playbook?.id === id && !is_dirty(one) && playbook.rev > one.rev) adopt(one, playbook);
+                    if (playbook?.id === id && !is_dirty(one) && playbook.rev > one.rev) {
+                        adopt(one, playbook);
+                        if (one.run && !is_open(one.run)) read_shown(one);
+                    }
                 }
             );
         }
-        if (one.pinned !== null && !is_open(one.run)) return;
-        const run = one.pinned ?? row.open_run ?? (is_open(one.run) ? one.run.id : null);
-        if (run === null) return;
+        const rev = one.rev;
+        const run = one.pinned?.id ?? row.open_run ?? one.run?.id;
+        if (!run) return;
+        // A finished board is immutable, but KEEP and UNDO change what it offers.
+        if (one.run?.id === run && one.run.state !== 'open' && one.offered_at === rev) return;
         // The action answers with a newer run. A fresh read follows even when the answer was lost.
         if (one.acting) return;
         const get = () => reads.read(PLAYBOOKS_ROUTE, playbooks_query({ run }), playbook_run_reply_schema);
@@ -347,7 +371,8 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
                 one.problem = null;
                 one.notes = NO_NOTES;
             }
-            take_run(one, result.reply.run);
+            take_run(one, result.reply.run, rev);
+            if (rev !== one.rev) read_shown(one);
             watch_events();
         });
     }
@@ -534,7 +559,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
     ): Promise<string | null> {
         const { run } = one;
         if (!run) return null;
-        if (action === 'close_sessions' ? run.state === 'open' : run.state !== 'open') return null;
+        if (action === 'close_sessions' ? run.state === 'open' || one.pinned?.historical : run.state !== 'open') return null;
         let posted;
         if (action === 'stop' || action === 'close_sessions') {
             posted = await post({ action, run: run.id, if_rev: run.rev });
@@ -587,6 +612,35 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         return action === 'stop' ? `Not stopped: ${failure.error}` : failure.error;
     }
 
+    /** Both presses change the saved playbook. Even during a run its copy on the board stays put. */
+    async function revise(one: Held, change: number | PlaybookLearned[]): Promise<string | null> {
+        const { id, rev: if_rev, run } = one;
+        if (!id || !if_rev || is_dirty(one) || one.out) return 'Save your edits first.';
+        let posted;
+        if (typeof change === 'number') {
+            posted = await post({ action: 'undo', id, if_rev, to: change });
+        } else {
+            if (!run || run.state === 'open' || one.offered_at !== if_rev) return 'Check the latest suggestions first.';
+            const items = change.map(({ step, kind, text }) => ({ step, kind, text }));
+            posted = await post({ action: 'keep', run: run.id, if_rev, items });
+        }
+        if ('unsent' in posted) return posted.unsent;
+        const { status, body } = posted;
+        const saved = status === 200 ? playbook_saved_reply_schema.safeParse(body).data : undefined;
+        const conflict = status === 409 ? playbook_conflict_reply_schema.safeParse(body).data : undefined;
+        const book = saved?.playbook ?? (conflict && 'playbook' in conflict ? conflict.playbook : null);
+        one.offered_at = 0;
+        if (book?.id === id && book.rev >= one.rev) adopt(one, book);
+        if (conflict) return 'The playbook changed elsewhere. Nothing was saved. Check the latest version before trying again.';
+        if (saved?.playbook.id === id) {
+            one.notice = typeof change === 'number' ? `Brought back version ${change}.` : 'Saved to the playbook.';
+            return null;
+        }
+        const failure = read_failure(playbook_error_reply_schema, status, body, '');
+        if (failure.status === 'unknown' || status === 200) return 'Could not confirm the change. Check History before trying again.';
+        return failure.error;
+    }
+
     // ── skills ───────────────────────────────────────────────────────────────
 
     async function look_up(directory: string): Promise<Skills> {
@@ -619,9 +673,13 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         return {
             key,
             id,
+            rev: one.rev,
+            last_run: row?.last_run ?? null,
+            historical: !!one.pinned?.historical,
+            offers_ready: !!one.rev && one.offered_at === one.rev && saving.status === 'saved',
             title: editor?.body.title ?? row?.title ?? run?.body.title ?? '',
             steps: editor?.body.steps.length ?? row?.steps ?? run?.body.steps.length ?? 0,
-            state: is_open(run) || row?.open_run ? (ours ? 'needs you' : 'running') : null,
+            state: is_open(run) || (row?.open_run && row.open_run !== run?.id) ? (ours ? 'needs you' : 'running') : null,
             editor,
             save: saving,
             run,
@@ -640,7 +698,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         reads.restart();
     }
 
-    async function show_run(id: string): Promise<string | null> {
+    async function show_run(id: string, past_of?: string): Promise<string | null> {
         sent_to = id;
         const result = await reads.read(PLAYBOOKS_ROUTE, playbooks_query({ run: id }), playbook_run_reply_schema);
         // Another run was asked for, or a playbook was picked, while this one was on its way.
@@ -648,9 +706,10 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         if (result.kind !== 'ok') return `The playbook run could not be read: ${result.kind === 'missing' ? NO_ANSWER : result.error}`;
         const { run } = result.reply;
         if (run?.id !== id) return 'That playbook run is not on this bridge.';
+        if (past_of && (run.playbook !== past_of || run.state === 'open')) return 'That run is not in this playbook’s history.';
         let one = held.find((other) => other.id === run.playbook);
         if (!one) held = [...held, (one = hold({ key: run.playbook, id: run.playbook }))];
-        one.pinned = id;
+        one.pinned = { id, historical: !!past_of };
         take_run(one, run);
         show(one);
         return null;
@@ -667,6 +726,14 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             if (one) show(one);
         },
         show_run,
+        past_runs: (runs, before) => reads.read(PLAYBOOKS_ROUTE, playbooks_query({ runs, before }), playbook_runs_reply_schema),
+        versions: read_playbook,
+        version_body: async (id, rev) => {
+            const result = await reads.read(PLAYBOOKS_ROUTE, playbooks_query({ id, rev }), playbook_version_reply_schema);
+            return result.kind === 'ok' && result.reply.version?.rev === rev ? result.reply.version.body : null;
+        },
+        learn: (key, items) => press(key, 'keep', (one) => revise(one, items)),
+        bring_back: (key, to) => press(key, 'undo', (one) => revise(one, to)),
         blank: () => {
             const titles = new Set(held.map((one) => book(one).title));
             let number = 1;
