@@ -26,8 +26,12 @@
  * A FINISHED CHANGE, WITH NO MODEL (`agent_session`, `review_double`). `start_rack({ reviewer: 'double' })` starts the
  * bridge through `scripts/review_double.py`, which owns what that is, and gives the rack a second launch profile: a Claude
  * account whose directory is `<root>/claude`. The bridge reads transcripts from an account's directory alone, and the
- * sealed rack's one profile has none. Nothing is logged in there and no journey launches it: a journey writes the
- * transcript a Claude session would have written, and posts its hooks, for a session that is a shell.
+ * sealed rack's one profile has none. Nothing is logged in there: a journey writes the transcript a Claude session would
+ * have written, and posts its hooks, for a session that is a shell.
+ *
+ * WORKERS THE BRIDGE SPAWNS (`start_rack({ lesson_draw })`, `origin_repository`, `worker_brief`). That adds a Codex account,
+ * and says which matching step goes without its lessons. The `claude` and `codex` of such a rack are the double's own, so
+ * `POST /lead/spawn` starts one of those in a worktree and the bridge types its brief: owned by `scripts/review_double.py`.
  *
  * THE BROWSER (`open_rack`, `open_phone`, `open_page`, `open_blank`). Playwright's Chromium, or the executable
  * `TLDRACK_E2E_BROWSER` names (a host with its own browser, or a Playwright cache older than the
@@ -156,25 +160,34 @@ function cli_line(env: Record<string, string | number>, cli: readonly string[] =
 /** The Claude account of the rack at `root` (module docstring § A FINISHED CHANGE). */
 const account_dir = (root: string): string => join(root, 'claude');
 
-/** The sealed profile and that account, in a file of their own: dev_rack.py writes its `profiles.json` during the start. */
-function write_profiles(root: string): string {
+/** The sealed profile and that account, and a Codex one for a rack with workers, in a file of their own: dev_rack.py writes
+ *  its `profiles.json` during the start. */
+function write_profiles(root: string, workers: boolean): string {
     const path = join(root, 'profiles.json');
     const shell = { id: SHELL_PROFILE_ID, label: 'SHELL', kind: 'shell' };
     const account = { id: 'invented', label: 'INVENTED', kind: 'claude', config_dir: account_dir(root) };
-    mkdirSync(account_dir(root));
-    writeFileSync(path, JSON.stringify({ version: 1, default: shell.id, profiles: [shell, account] }));
+    const codex = { id: 'invented-codex', label: 'INVENTED CODEX', kind: 'codex', config_dir: join(root, 'codex') };
+    const profiles = workers ? [shell, account, codex] : [shell, account];
+    for (const { config_dir } of [account, ...(workers ? [codex] : [])]) mkdirSync(config_dir);
+    writeFileSync(path, JSON.stringify({ version: 1, default: shell.id, profiles }));
     return path;
 }
 
+/** `lesson_draw`: the rack's workers are doubles too, and this is what each draw of a held-out step gives (module docstring
+ *  § WORKERS THE BRIDGE SPAWNS). */
+type RackDoubles = { reviewer?: undefined; lesson_draw?: undefined } | { reviewer: 'double'; lesson_draw?: number };
+
 /** Start a sealed rack serving this checkout. One per journey file; `stop_rack` (or the file's end)
  *  stops it. Refuses, as dev_rack.py does, while anything holds a dev port. */
-export async function start_rack({ reviewer }: { reviewer?: 'double' } = {}): Promise<Rack> {
+export async function start_rack({ reviewer, lesson_draw }: RackDoubles = {}): Promise<Rack> {
     if (run.rack) throw new Error(`a rack is already up at ${run.rack.url}: one per journey file`);
     const root = fresh_root();
     try {
         const page_dir = page_for(root);
+        const workers = lesson_draw !== undefined;
+        const double = ['python', REVIEW_DOUBLE, ...(workers ? ['--lesson-draw', String(lesson_draw)] : [])];
         const line = reviewer
-            ? cli_line({ TLDRACK_UI_DIST: page_dir, TLDRACK_PROFILES_PATH: write_profiles(root) }, ['python', REVIEW_DOUBLE])
+            ? cli_line({ TLDRACK_UI_DIST: page_dir, TLDRACK_PROFILES_PATH: write_profiles(root, workers) }, double)
             : cli_line({ TLDRACK_UI_DIST: page_dir });
         ran_ok(
             'scripts/dev_rack.py start',
@@ -330,15 +343,50 @@ export async function launched_lead(session: string, reviews?: { plan_key: strin
     return run_session(session, lead_double('launched', session, await session_lineage(session), ...given));
 }
 
-/** A shell as the worker `lead` spawned for a step of its run, at work: a worktree of its own, which a close reads, and a
- *  conversation, which its evidence names. The rack's root is what a sealed rack's worktree plugin serves, so that is where the
- *  first worker makes a repository. */
-export async function spawned_worker(session: string, lead: RunSession, run_id: string, step: string): Promise<RunSession & { agent: AgentSession }> {
+/** The repository of the rack's worktree plugin, made the first time it is asked for. */
+function rack_repository(): string {
     const { root } = current_rack();
     if (!existsSync(join(root, '.git'))) {
         git_in(root, 'init', '-q', '-b', 'main');
         git_in(root, 'commit', '-q', '--allow-empty', '-m', 'Start');
     }
+    return root;
+}
+
+/** Give that repository an `origin`, a directory beside it: `POST /lead/spawn` cuts a worker's branch from there. */
+export function origin_repository(): void {
+    const root = rack_repository();
+    const origin = join(root, 'origin.git');
+    git_in(root, 'clone', '-q', '--bare', root, origin);
+    git_in(root, 'remote', 'add', 'origin', origin);
+}
+
+/** What one worker of `POST /lead/spawn` did with the first line it was typed. */
+export interface WorkerBrief {
+    /** The program that ran in its pane. */
+    cli: 'claude' | 'codex';
+    /** The command that line named, its exit, and what it printed: the brief. */
+    command: string;
+    status: number;
+    said: string;
+}
+
+const brief_path = (session: string): string => double_file(join('workers', `${session}.json`));
+
+/** Whether `session`'s worker has read its brief. */
+export const has_brief = (session: string): boolean => existsSync(brief_path(session));
+
+/** The brief `session`'s worker read, once the bridge typed its first line: its watcher looks every five seconds. */
+export async function worker_brief(session: string): Promise<WorkerBrief> {
+    await eventually(`${session} read its brief`, async () => has_brief(session), { timeout_ms: 45_000 });
+    return JSON.parse(readFileSync(brief_path(session), 'utf8')) as WorkerBrief;
+}
+
+/** A shell as the worker `lead` spawned for a step of its run, at work: a worktree of its own, which a close reads, and a
+ *  conversation, which its evidence names. The rack's root is what a sealed rack's worktree plugin serves, so that is where the
+ *  first worker makes a repository. */
+export async function spawned_worker(session: string, lead: RunSession, run_id: string, step: string): Promise<RunSession & { agent: AgentSession }> {
+    const root = rack_repository();
     const tree = join(root, 'trees', basename(root), session); // `scripts/review_double.py` names the first, `worktree/repo.py` the rest
     git_in(root, 'worktree', 'add', '-q', '-b', session, tree);
     await spawn_shell(session, lead.session);

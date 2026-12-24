@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import os
+import pty
+import select
 import subprocess
 import sys
 from pathlib import Path
@@ -84,6 +86,76 @@ def test_with_no_answer_of_a_tests_own_it_answers_the_packet_it_got(tmp_path, pa
     assert set(answer) == outcome
     assert [row["evidence"] for row in answer.get("coverage") or answer["tried"]] == [["e7"]]
     assert json.loads((tmp_path / "packets" / "one.json").read_text(encoding="utf-8")) == sent
+
+
+@pytest.fixture
+def workers(tmp_path) -> dict[str, str]:
+    """The environment of a pane whose agent CLIs are the double's. A `tmux` that knows one session stands beside them."""
+    env = review_double.double_workers(tmp_path, {"PATH": os.environ["PATH"]})
+    programs = tmp_path / review_double.FOLDER / "bin"
+    review_double.write_program(programs / "tmux", "#!/bin/sh\necho wt-one\n")
+    review_double.write_program(programs / "tldrack", '#!/bin/sh\necho "the brief of $*"\n')
+    return {**env, "TMUX_PANE": "%1", "TLDRACK_STATUS_PORT": "9"}  # nothing listens there: a hook is lost
+
+
+@pytest.mark.parametrize("cli", ["claude", "codex"])
+def test_a_worker_double_answers_what_the_bridge_asks_before_a_spawn(workers, cli):
+    """On a terminal too: a bridge in a pane hands its own on."""
+    controller, terminal = pty.openpty()
+    said = {}
+    for asked in ("--help", "auth status", "login status", "agents --json"):
+        argv = [cli, *asked.split()]
+        said[asked] = subprocess.run(
+            argv, env=workers, stdin=terminal, capture_output=True, text=True, timeout=30, check=True
+        ).stdout
+    os.close(controller)
+    os.close(terminal)
+    assert {"--permission-mode", "--approve-for-me", "--no-daemon"} <= {line.split()[0] for line in said["--help"].splitlines()}
+    assert json.loads(said["auth status"])["loggedIn"] is True and "ChatGPT" in said["login status"]
+    assert said["agents --json"].strip() == ""
+
+
+def drew(controller: int) -> bytes:
+    """What a worker drew next, or a failure: never a wait without end."""
+    ready, _, _ = select.select([controller], [], [], 30)
+    assert ready, "the worker drew nothing"
+    return os.read(controller, 4096)
+
+
+@pytest.mark.parametrize(("cli", "empty"), [("claude", "\u276f"), ("codex", "Ask Codex to do anything")])
+def test_a_worker_double_runs_the_command_its_first_line_names(workers, tmp_path, cli, empty):
+    here = tmp_path / review_double.FOLDER
+    controller, terminal = pty.openpty()
+    worker = subprocess.Popen([cli], env=workers, stdin=terminal, stdout=terminal, stderr=terminal)
+    try:
+        drawn = b""
+        while empty.encode() not in drawn:
+            drawn += drew(controller)
+        line = '<lead-message from="a" run="b" step="c"/> You are a worker. Your brief: run `tldrack lead brief`. Work.'
+        os.write(controller, line.encode() + b"\r")
+        while not (here / "workers" / "wt-one.json").exists():
+            drew(controller)
+    finally:
+        worker.kill()
+        worker.wait(timeout=10)
+        os.close(controller)
+        os.close(terminal)
+    ran = json.loads((here / "workers" / "wt-one.json").read_text(encoding="utf-8"))
+    assert ran == {"cli": cli, "command": "tldrack lead brief", "status": 0, "said": "the brief of lead brief\n"}
+
+
+def test_the_draw_is_named_before_the_command_alone():
+    assert review_double.take_draw(["--lesson-draw", "0.9", "up", "--port", "1"]) == (["up", "--port", "1"], 0.9)
+    assert review_double.take_draw(["up", "--lesson-draw", "0.9"]) == (["up", "--lesson-draw", "0.9"], None)
+    for argv in (
+        ["--lesson-draw"],
+        ["--lesson-draw", "1"],
+        ["--lesson-draw", "-0.1"],
+        ["--lesson-draw", "nan"],
+        ["--lesson-draw", "up"],
+    ):
+        with pytest.raises(dev_rack.RackError):
+            review_double.take_draw(argv)
 
 
 def test_run_as_a_plain_cli_it_starts_nothing():
