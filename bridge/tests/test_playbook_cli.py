@@ -25,6 +25,7 @@ from tldrack.playbook_cli import playbook
 from tldrack.playbooks.brief import brief_text
 from tldrack.playbooks.engine import FIRST_PROMPT
 from tldrack.playbooks.step_routes import NO_STORE, NO_TMUX, OFF
+from tldrack.playbooks.wire import PLAYBOOK_CAVEATS_MAX, PLAYBOOK_SUB_STEPS_MAX
 
 from test_memory_routes import EVIL, PANE_OF, Rack, build_rack
 from test_playbook_brief import brief_of
@@ -108,7 +109,13 @@ def test_a_started_session_reads_its_job_and_ends_it_and_the_next_one_hears_what
 
 
 def test_the_first_prompt_names_a_command_that_is_there():
-    assert main_module.main.commands["playbook"] is playbook and set(playbook.commands) == {"brief", "ask", "done"}
+    assert main_module.main.commands["playbook"] is playbook and set(playbook.commands) == {
+        "brief",
+        "sub",
+        "caveat",
+        "ask",
+        "done",
+    }
     result = CliRunner().invoke(main_module.main, ["playbook", "--help"], catch_exceptions=False)
     assert "No command here starts one" in " ".join(result.stdout.split())
     assert "`tldrack playbook brief`" in FIRST_PROMPT
@@ -129,7 +136,7 @@ def test_a_result_can_begin_with_a_dash(steps):
     assert steps.says("rs-dev-a", "done", "-3 soups since May").stdout == "done: -3 soups since May\n"
 
 
-@pytest.mark.parametrize("verb", ["ask", "done"])
+@pytest.mark.parametrize("verb", ["sub", "caveat", "ask", "done"])
 def test_the_briefs_own_command_runs_nothing_that_its_line_names(tmp_path, verb):
     """The command as the brief shows it, in a real shell, with a line that an agent would write."""
     line = 'May I run `touch ran` or $(touch ran), Jo\'s "way"?'
@@ -154,9 +161,113 @@ def test_a_line_on_stdin_arrives_as_it_is(monkeypatch):
 
 
 def test_done_names_the_sub_steps_that_are_open(steps):
+    run = steps.run(in_directory(steps, "soups"))
+    for args in (("Sort the lids",), ("Sort the jars",), ("Sort the pans",), ("1", "--done"), ("2", "--doing")):
+        assert steps.says("rs-dev-a", "sub", *args).exit_code == 0
+    left = "left open: 2. Sort the jars\nleft open: 3. Sort the pans\n"
+    assert steps.says("rs-dev-a", "done", "Sorted.").stdout == f"done: Sorted.\n{left}"
+    assert states(steps.store, run) == {"soups": "done"}
+
+
+# ── The parts of a step, and what it ran into ─────────────────────────────────────────────────────────────────────
+
+
+def recorded(steps: Steps, run: str) -> tuple[list[dict], list[dict]]:
+    step = steps.store.run(run)["steps"][0]
+    return step["sub_steps"], step["caveats"]
+
+
+def test_a_sub_step_is_added_once_and_moved_by_its_number(steps):
+    run = steps.run(in_directory(steps, "soups"))
+    said = [
+        steps.says("rs-dev-a", "sub", *args).stdout
+        for args in (
+            ("Sort the lids",),
+            ("- the jars",),
+            (" Sort the lids ",),
+            ("1", "--doing"),
+            ("--done", "1"),
+            ("Sort the lids",),
+        )
+    ]
+    assert said == [
+        "1. Sort the lids (todo)\n",
+        "2. - the jars (todo)\n",
+        "1. Sort the lids (todo)\n",
+        "1. Sort the lids (doing)\n",
+        "1. Sort the lids (done)\n",
+        "1. Sort the lids (done)\n",
+    ]
+    lids, jars = {"n": 1, "text": "Sort the lids", "state": "done"}, {"n": 2, "text": "- the jars", "state": "todo"}
+    assert recorded(steps, run) == ([lids, jars], [])
+    assert "> 1. Sort the lids (done)\n> 2. - the jars (todo)\n" in steps.says("rs-dev-a", "brief").stdout
+
+
+def test_a_sub_step_starts_no_session(steps):
     steps.run(in_directory(steps, "soups"))
-    assert steps.post({"verb": "sub", "text": "Sort the lids"})[0] == 200
-    assert steps.says("rs-dev-a", "done", "Sorted.").stdout == "done: Sorted.\nleft open: 1. Sort the lids\n"
+    steps.says("rs-dev-a", "sub", "Sort the lids")
+    steps.says("rs-dev-a", "sub", "1", "--doing")
+    steps.engine.advance()
+    assert list(steps.live) == ["rs-dev-a"]
+
+
+def test_a_caveat_is_recorded_once_and_again_stays(steps):
+    run = steps.run(in_directory(steps, "soups"))
+    said = [
+        steps.says("rs-dev-a", "caveat", *args).stdout
+        for args in (("The oven drips",), ("--again", "The oven drips"), ("The oven drips",))
+    ]
+    for_the_next = "caveat recorded, for the next run too: The oven drips\n"
+    assert said == ["caveat recorded: The oven drips\n", for_the_next, for_the_next]
+    assert recorded(steps, run) == ([], [{"text": "The oven drips", "again": True}])
+    assert "> - The oven drips\n" in steps.says("rs-dev-a", "brief").stdout
+
+
+@pytest.mark.parametrize(
+    ("verb", "most", "called"), [("sub", PLAYBOOK_SUB_STEPS_MAX, "sub-steps"), ("caveat", PLAYBOOK_CAVEATS_MAX, "caveats")]
+)
+def test_a_step_takes_so_many_and_no_more(steps, verb, most, called):
+    run = steps.run(in_directory(steps, "soups"))
+    for n in range(most):
+        assert steps.post({"verb": verb, "text": f"Jar {n}"})[0] == 200
+    said = steps.says("rs-dev-a", verb, "One jar more")
+    assert (said.exit_code, said.stderr) == (1, f"Error: the step has {most} {called}, the most it may\n")
+    assert steps.says("rs-dev-a", verb, "Jar 0").exit_code == 0, "one that is there needs no room"
+    assert sorted(map(len, recorded(steps, run))) == [0, most]
+
+
+@pytest.mark.parametrize("args", [("sub", "Sort the pans"), ("sub", "1", "--done"), ("caveat", "The oven drips")])
+def test_a_settled_step_takes_nothing_more(steps, args):
+    run = steps.run(in_directory(steps, "soups"), in_directory(steps, "notes", "soups"))
+    steps.says("rs-dev-a", "sub", "Sort the lids")
+    steps.says("rs-dev-a", "done", "Sorted.")
+    before = steps.store.run(run)
+    said = steps.says("rs-dev-a", *args)
+    assert (said.exit_code, said.stdout, said.stderr) == (1, "", "Error: the step is settled\n")
+    assert steps.store.run(run) == before
+
+
+def test_a_number_that_is_not_there_is_refused(steps):
+    steps.run(in_directory(steps, "soups"))
+    said = steps.says("rs-dev-a", "sub", "3", "--done")
+    assert (said.exit_code, said.stderr) == (1, "Error: the step has no sub-step of that number\n")
+
+
+@pytest.mark.parametrize(
+    ("args", "why"),
+    [
+        (("sub", "Sort the lids", "--done"), "is the number of a sub-step"),
+        (("sub", "-", "--done"), "is the number of a sub-step"),
+        (("sub", "3"), "add --doing or --done"),
+        (("sub", "one\ntwo"), "one line of 1 to 500 characters"),
+        (("caveat", "x" * 501), "one line of 1 to 500 characters"),
+        (("caveat", "The oven drips", "--agian"), "unexpected extra argument"),
+    ],
+)
+def test_a_line_that_cannot_be_meant_is_never_sent(monkeypatch, args, why):
+    monkeypatch.setattr(playbook_cli, "call", lambda *_a, **_k: pytest.fail("nothing is sent"))
+    said = CliRunner().invoke(playbook, list(args))
+    assert said.exit_code == 2 and why in " ".join(said.stderr.split())
 
 
 def test_each_session_has_its_own_step_and_two_have_one_each(steps):
@@ -169,7 +280,9 @@ def test_each_session_has_its_own_step_and_two_have_one_each(steps):
 
 
 @pytest.mark.parametrize("session", [None, "rs-dev-d"], ids=["no pane", "a session with no step"])
-@pytest.mark.parametrize("args", [("brief",), ("done", "Sorted.")], ids=["brief", "done"])
+@pytest.mark.parametrize(
+    "args", [("brief",), ("sub", "Sort the lids"), ("caveat", "It drips"), ("done", "Sorted.")], ids=lambda args: args[0]
+)
 def test_a_pane_with_no_step_gets_a_sentence(steps, session, args):
     run = steps.run(in_directory(steps, "soups"))
     said = steps.says(session, *args)
