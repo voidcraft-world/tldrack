@@ -307,6 +307,29 @@ flowchart TD
     service -->|"how many stopped at their cap, once the queue is empty"| notice["The operator's push notice<br/>only with notices on"]
 ```
 
+## Playbooks
+
+A procedure the operator repeats, kept as steps and run again with a note. Only RUN on the operator's page starts one, and
+only the engine starts its steps: each in its own directory, once the steps before it are settled. STOP starts no more of
+them and leaves the sessions at work alone. Off until the operator switches it on; with the switch off, an open run waits.
+
+```mermaid
+flowchart TD
+    page["The operator's page<br/>save · archive · RUN · STOP"]
+    route["/playbooks (bridge)<br/>loopback, no-store, no session's door"]
+    store["PlaybookStore (rack.sqlite)<br/>playbooks, their versions and their runs"]
+    engine["PlaybookEngine<br/>one thread; a step is claimed on disk<br/>before its session is started"]
+    sessions["One tmux session per step<br/>on AUTO's account, in the step's directory"]
+    page -->|"POST /playbooks/action, with the decision secret"| route
+    page -->|"GET /playbooks · one playbook · one run"| route
+    route <--> store
+    route -->|"RUN and STOP wake it"| engine
+    route -->|"a run changed: the snapshot event, without its text"| page
+    engine <-->|"claims a step whose turn has come"| store
+    engine -->|"at most 3 of a run at once, one per directory"| sessions
+    sessions -->|"a turn or a session ends: look again"| engine
+```
+
 ## Script runner
 
 An experimental way for an agent to make several rack calls in one Node script and keep only what they add up
