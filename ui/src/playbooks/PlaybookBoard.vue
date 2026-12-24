@@ -185,7 +185,10 @@ async function open_session(name: string) {
 const pane_directory = ref<string | null>(null);
 /** The directory that is marked as that pane's: a saved one, or one that a step of this playbook names. */
 const marked = computed(() =>
-    directory_holding(pane_directory.value, [...view.value.directories, ...steps.value.flatMap((one) => (one.kind === 'agent' ? [one.directory] : []))])
+    directory_holding(pane_directory.value, [
+        ...view.value.directories,
+        ...steps.value.flatMap((one) => (one.kind === 'agent' ? [one.directory] : [])),
+    ])
 );
 
 /** The rack or a terminal sent this page somewhere: owned by `run-address.ts` — see the note there. */
