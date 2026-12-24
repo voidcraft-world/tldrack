@@ -42,11 +42,6 @@ TABLES = (
 )
 
 
-def is_here(step: dict) -> bool:
-    """Whether a step of the exchange is one that the bridge carries out. DESCRIBE IT, which starts a session, is not yet."""
-    return step.get("act", {}).get("action") != "describe"
-
-
 class Rack:
     """An invented rack: its file, its directories, and stores that open it as another bridge would."""
 
@@ -141,6 +136,8 @@ class Replay:
         self.rack, self.reopened, self.lineages = rack, reopened, []
         self.store = self.open()
         self.live, self.questions, self.holds = {}, {}, {}
+        #: The session DESCRIBE IT gets, None when no account can start one.
+        self.starts: str | None = None
         self.saved = [row["path"] for row in EXCHANGE["world"]["directories"]]
 
     def open(self) -> PlaybookStore:
@@ -202,6 +199,14 @@ class Replay:
         if kind == "discard":
             self.store.discard(action)
             return {}
+        if kind == "describe":
+            if "id" in action:
+                self.store.changeable(action["id"], action["if_rev"])
+            if action["directory"] not in self.saved:
+                raise PlaybookRefused("unknown_directory", "not a saved one")
+            if self.starts is None:
+                raise PlaybookRefused("cannot_start", "no account")
+            return {"session": self.starts, "directory": action["directory"]}
         if kind in ("save", "archive", "undo", "keep", "accept"):
             return {"playbook": getattr(self.store, kind)(action)}
         if kind == "run":
@@ -254,6 +259,7 @@ class Replay:
             self.store = self.open()
         try:
             if "act" in step:
+                self.starts = step.get("starts")
                 return 200, {"ok": True, **self.act(step["act"])}
             if "verb" in step:
                 return 200, self.verb(step)
@@ -287,7 +293,7 @@ class Replay:
 def test_the_wire_exchange_replays_against_the_store(rack, name, reopened):
     """Every status and every reply, field for field, but for a refusal's wording."""
     replay = Replay(rack, reopened)
-    for step in filter(is_here, SCENARIOS[name]):
+    for step in SCENARIOS[name]:
         rack.clock.now = step["at"]
         expected = copy.deepcopy(step["reply"])
         if expected is not None and expected.get("code") in ("off", "not_operator"):

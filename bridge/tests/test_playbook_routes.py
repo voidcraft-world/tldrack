@@ -24,23 +24,24 @@ from tldrack import main as main_module
 from tldrack import paths
 from tldrack.decision_secret import SECRET_HEADER
 from tldrack.features import PLAYBOOKS
+from tldrack.launch_directories import LaunchDirectories
 from tldrack.playbooks import routes, wire
 from tldrack.playbooks.engine import HELD_DIRECTORY, LiveSession
 from tldrack.playbooks.skills import Skills
 from tldrack.playbooks.store import PlaybookStore
+from tldrack.profiles import ProfileRegistry
 from tldrack.session_names import SessionNameStore
 
 from test_memory_routes import EVIL, PANE_OF, build_rack, live_rows
 from test_playbook_engine import Tmux
-from test_playbook_store import Replay, agent, body_of, is_here, you
+from test_playbook_store import Replay, agent, body_of, you
 from test_playbook_store import Rack as Rows
 from test_playbook_wire import EXCHANGE, SCENARIOS
 
 PAGE = "http://127.0.0.1:7791"
 OPERATOR = {"Origin": PAGE, SECRET_HEADER: "s" * 43}
 ACTION = wire.PLAYBOOKS_ACTION_ROUTE
-#: What the page can do so far. The rest of the wire's actions wait for what carries them out.
-SERVED = ("save", "archive", "undo", "run", "done", "skip", "retry", "stop", "close_sessions", "keep", "accept", "discard")
+ACTIONS = (*wire.PLAYBOOK_ACTIONS, *wire.PLAYBOOK_DRAFT_ACTIONS)
 #: In every text a test writes, and in nothing else.
 MARK = "quagga"
 READS = (
@@ -146,7 +147,7 @@ class Routed(Replay):
 
     DOING = {"working": "busy", "idle": "free", "asks": "attention"}
 
-    def __init__(self, bridge: Bridge) -> None:
+    def __init__(self, bridge: Bridge, monkeypatch) -> None:
         super().__init__(Rows(bridge.root), reopened=False)
         self.bridge = bridge
         bridge.engine.store = self.store
@@ -155,6 +156,13 @@ class Routed(Replay):
         saved = EXCHANGE["world"]["directories"]
         paths.config_file("launch-directories.json").write_text(
             json.dumps({"directories": saved, "default_path": saved[0]["path"]})
+        )
+        # The invented directories are not on this disk, and the exchange says which session starts, if any can.
+        pick = ProfileRegistry.pick_launch
+        monkeypatch.setattr(LaunchDirectories, "resolve", lambda _saved, path=None: path)
+        monkeypatch.setattr(main_module, "next_generated_name", lambda _taken: self.starts)
+        monkeypatch.setattr(
+            ProfileRegistry, "pick_launch", lambda one, *asked, **more: pick(one, *asked, **more) if self.starts else None
         )
 
     def sessions(self) -> dict[str, LiveSession]:
@@ -175,7 +183,8 @@ class Routed(Replay):
             return self.bridge.read(step["read"])
         if "skills" in step:
             return self.bridge.ask("GET", f"{wire.PLAYBOOKS_SKILLS_ROUTE}?{step['skills']}")
-        if step.get("act", {}).get("action") in SERVED:
+        if "act" in step:
+            self.starts = step.get("starts")
             pane = {"X-VC-Pane": next(iter(PANE_OF.values()))}  # a session is no operator, whatever its pane says
             return self.bridge.act(OPERATOR if step["as"] == "operator" else {"Origin": PAGE, **pane}, **step["act"])
         return super().answer(step)
@@ -199,11 +208,11 @@ def invented_skills(directory: str, *_where) -> Skills:
 def test_the_wire_exchange_replays_through_the_routes(bridge, name, monkeypatch):
     """Status for status and field for field, but for a refusal's wording."""
     monkeypatch.setattr(routes, "skills_of", invented_skills)
-    replay = Routed(bridge)
-    for step in filter(is_here, SCENARIOS[name]):
+    replay = Routed(bridge, monkeypatch)
+    for step in SCENARIOS[name]:
         replay.rack.clock.now = step["at"]
         status, reply = replay.answer(step)
-        if not {"read", "skills"} & step.keys() and step.get("act", {}).get("action") not in SERVED:
+        if not {"read", "skills", "act"} & step.keys():
             continue  # the store's part, which its own replay holds to the reply
         expected = as_far_as_here(step["reply"])
         if status != 200:
@@ -235,6 +244,7 @@ def test_only_the_operators_page_acts(bridge):
             {"action": "save", "if_rev": 0, "body": body_of(you("a"))},
             {"action": "done", "run": "RUN-0000dead", "step": "t", "if_rev": 1},
             {"action": "close_sessions", "run": "RUN-0000dead", "if_rev": 2},
+            {"action": "describe", "about": "Tidy it.", "directory": bridge.directory("tide"), "if_rev": 0},
         ):
             response, text = bridge.rack.call("POST", ACTION, action, headers=headers)
             assert response.status == 403, headers
@@ -262,7 +272,7 @@ def test_a_browser_may_send_the_secret(bridge):
 
 def test_no_command_runs_a_playbook():
     group = main_module.main.commands.get("playbook")
-    assert set(SERVED) & set(getattr(group, "commands", {})) == {"done"}  # an agent's word on its own step, by its pane
+    assert set(ACTIONS) & set(getattr(group, "commands", {})) == {"done"}  # an agent's word on its own step, by its pane
 
 
 # ── The switch ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -660,13 +670,6 @@ def test_run_and_stop_wake_the_engine_and_tell_an_open_page_without_the_runs_tex
 
 
 # ── What is refused, and what fails ───────────────────────────────────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize("name", [name for name, one in EXCHANGE["requests"].items() if one.get("action", "save") not in SERVED])
-def test_an_action_nobody_carries_out_yet_is_refused_and_stores_nothing(bridge, name):
-    before = bridge.rows()
-    status, reply = bridge.act(**EXCHANGE["requests"][name])
-    assert (status, reply["ok"], reply["code"]) == (400, False, "invalid") and bridge.rows() == before
 
 
 def test_what_does_not_parse_is_refused_by_its_place_and_never_quoted(bridge):

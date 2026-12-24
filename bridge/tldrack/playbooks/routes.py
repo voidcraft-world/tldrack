@@ -29,7 +29,8 @@ the version `previous` names takes them back, also those that a run added by its
 DRAFTS are listed beside the playbooks, `?draft=` is one whole, and ACCEPT or DISCARD ends one. A session's way in is a route
 of its own (`step_routes.py`), and nothing here runs one: RUN takes a playbook's id. Owned by `store.py`, see the note there.
 
-NOT HERE YET: DESCRIBE IT, which is refused as `invalid`.
+DESCRIBE IT starts one session that writes a draft. It holds no step, so the engine knows nothing of it, and nothing of the
+request is stored but a long description's file, once the request itself was not refused. The words of its first prompt: owned by `ask.py`, see the note there.
 """
 
 from __future__ import annotations
@@ -41,6 +42,8 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Any, cast
 
+from tldrack.plan_doc import PlanError
+from tldrack.playbooks.ask import describe_text
 from tldrack.playbooks.engine import LiveSession, PlaybookEngine
 from tldrack.playbooks.skills import Accounts, Skills, skills_of
 from tldrack.playbooks.store import PlaybookRefused, StoredRun, StoredStep, run_row
@@ -48,6 +51,7 @@ from tldrack.playbooks.wire import (
     PLAYBOOKS_FEATURE,
     AcceptAction,
     ArchiveAction,
+    DescribeAction,
     DetailRead,
     DiscardAction,
     DoneAction,
@@ -85,11 +89,13 @@ class _NoTmux(Exception):
 
 @dataclass(frozen=True)
 class PlaybookRoutes:
-    """Each answer is a status and a body. `directories` is `LaunchDirectories.view`, `accounts` the Claude ones."""
+    """Each answer is a status and a body. `directories` is `LaunchDirectories.view`, `accounts` the Claude ones, and
+    `describe` starts a session with a first prompt in a saved directory: `main.py` `start_asked_session`."""
 
     engine: PlaybookEngine
     directories: Callable[[], Mapping[str, Any]]
     accounts: Callable[[], Accounts]
+    describe: Callable[[str, str], tuple[int, dict[str, Any]]]
 
     def refusal(self, not_operator: str | None = None) -> PlaybookRefused | None:
         """Why a request is refused before it is read: the switch is off, or `not_operator`, why it is not the operator's."""
@@ -223,7 +229,23 @@ class PlaybookRoutes:
             if sorted_out is None:
                 raise _NoTmux
             return {"closed": sorted_out[0], "left": sorted_out[1]}
-        raise PlaybookRefused("invalid", "this bridge does not take that action yet")
+        return self._describe(cast(DescribeAction, action))
+
+    def _describe(self, action: DescribeAction) -> dict[str, Any]:
+        """Start the session that writes a draft. Every refusal is of a session that did not start."""
+        playbook, directory = action.get("id"), action["directory"]
+        if playbook is not None:
+            self.engine.store.changeable(playbook, action["if_rev"])
+        if os.path.realpath(directory) not in {os.path.realpath(path) for path in self.saved_directories()}:
+            raise PlaybookRefused("unknown_directory", "not a saved launch directory")
+        try:
+            text = describe_text(action["about"], playbook)
+        except PlanError as err:
+            raise PlaybookRefused("cannot_start", str(err)) from err
+        status, started = self.describe(text, directory)
+        if status >= 400:
+            raise PlaybookRefused("cannot_start", str(started.get("error") or "no session started"))
+        return {"session": started["session"], "directory": directory}
 
     @staticmethod
     def _there(live: Live) -> Mapping[str, LiveSession]:

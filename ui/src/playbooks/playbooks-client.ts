@@ -26,6 +26,13 @@
  * A RUN STAYS ON THE BOARD ONCE IT IS OVER, until the operator goes back to editing: that is how they see its end. So does one
  * that the page was sent to (`run-address.ts`), also when its playbook has a newer one open or is archived by now.
  *
+ * DRAFTS are listed beside the playbooks, and one is read whole when it is shown, with the version it was written against: the
+ * marks compare the two, and ACCEPT waits until both are here. A draft is never saved. EDIT FIRST changes a copy in this page
+ * alone, and ACCEPT sends that copy; with no edit it sends none, so the bridge takes the very draft that was shown. One that
+ * cannot be accepted (its playbook moved on, or nobody answered) stays on the board with what was edited, and says why.
+ *
+ * DESCRIBE IT is sent once for each press and never again by itself: a lost answer may be a session that has started.
+ *
  * Every text here is whatever a person or an agent wrote: draw it by interpolation, never as markup.
  *
  * Free of the DOM: it runs under bare `node --test`.
@@ -38,7 +45,10 @@ import {
     playbook_closed_reply_schema,
     playbook_changes,
     playbook_conflict_reply_schema,
+    playbook_described_reply_schema,
     playbook_detail_reply_schema,
+    playbook_discarded_reply_schema,
+    playbook_draft_reply_schema,
     playbook_error_reply_schema,
     playbook_list_reply_schema,
     playbook_run_action_reply_schema,
@@ -53,6 +63,7 @@ import {
     type PlaybookActionInput,
     type PlaybookBody,
     type PlaybookDetailReply,
+    type PlaybookDraftRow,
     type PlaybookLearned,
     type PlaybookListReply,
     type PlaybookRunsReply,
@@ -73,6 +84,7 @@ export const EVENT_GAP_MS = 1000;
 export const SAVE_AFTER_MS = 800;
 
 const NO_ANSWER = 'The bridge did not answer.';
+const MAY_BE_SETTLED = 'No answer. It may have been carried out: if it was, this draft says so in a moment.';
 const MAY_HAVE_STARTED = 'No answer. It may have started: if it did, the run shows here in a moment.';
 
 export type SaveState =
@@ -93,6 +105,28 @@ export interface RunNotes {
 
 export type Skills = PlaybookSkillsReply['skills'];
 
+/** What a draft on the board is of. */
+export interface BookDraft {
+    id: string;
+    /** The session that wrote it. */
+    by: string;
+    at: number;
+    /** The playbook it changes, by its title now, and the rev it was written against. Null: it is a new one. */
+    of: { title: string; rev: number } | null;
+    /** What it is compared with, null for a new playbook. Undefined: that was not read yet. */
+    base: PlaybookBody | null | undefined;
+    /** The rev that `base` is of. It is a later one than the draft's when that version is not kept any more. */
+    base_rev: number;
+    /** The rev its playbook has now, when it is not the draft's: it can no longer be accepted. */
+    moved_to: number | null;
+    /** Not waiting any more: accepted or discarded, here with a lost answer or somewhere else. */
+    gone: boolean;
+    /** EDIT FIRST was pressed. */
+    editing: boolean;
+    /** The body on the board is no longer the agent's. */
+    edited: boolean;
+}
+
 /** One playbook as the page has it. */
 export interface Book {
     /** The page's own name for it: a new playbook has no id yet. */
@@ -102,6 +136,8 @@ export interface Book {
     readonly last_run: PlaybookRow['last_run'];
     readonly offers_ready: boolean;
     readonly historical: boolean;
+    /** It is a draft, and no playbook yet. */
+    readonly draft: BookDraft | null;
     readonly title: string;
     readonly steps: number;
     /** Its open run, in a word for the list. */
@@ -115,7 +151,7 @@ export interface Book {
     readonly missing: string | null;
     readonly notes: RunNotes;
     /** The press that is out. */
-    readonly acting: 'run' | 'stop' | 'keep' | 'undo' | StepPress | 'close_sessions' | null;
+    readonly acting: 'run' | 'stop' | 'keep' | 'undo' | 'accept' | 'discard' | StepPress | 'close_sessions' | null;
     readonly notice: string | null;
     /** Why the last press did nothing, or may have. */
     readonly problem: string | null;
@@ -127,10 +163,24 @@ export interface Desk {
     /** The list was read at least once, so no books means that there are none. */
     listed: boolean;
     books: readonly Book[];
+    /** The drafts that wait, the newest first. */
+    drafts: readonly Book[];
     shown: Book | null;
     directories: readonly string[];
     /** By directory: the skills a session there would have, once they were read. */
     skills: ReadonlyMap<string, Skills>;
+}
+
+interface HeldDraft {
+    row: PlaybookDraftRow;
+    /** As the agent wrote it. Null until it was read. */
+    body: PlaybookBody | null;
+    base: PlaybookBody | null | undefined;
+    base_rev: number;
+    /** The rev its playbook has, as last read. */
+    now_rev: number;
+    gone: boolean;
+    editing: boolean;
 }
 
 interface Held {
@@ -152,6 +202,7 @@ interface Held {
     missing: { run: string; skills: PlaybookStartReply['missing'] } | null;
     /** The run that the page was sent to, while it is the one on the board. */
     pinned: { id: string; historical: boolean } | null;
+    draft: HeldDraft | null;
     /** The playbook revision against which the finished run's offers were read. */
     offered_at: number;
     needs: readonly (PlaybookNeed | null)[];
@@ -189,6 +240,12 @@ export interface PlaybooksDesk {
     save_now: (key?: string) => void;
     /** A change here that the bridge does not have. */
     unsaved: () => boolean;
+    /** EDIT FIRST, or back to looking at it. What was edited stays. */
+    edit_draft: (key: string, editing: boolean) => void;
+    accept: (key: string) => Promise<void>;
+    discard: (key: string) => Promise<void>;
+    /** Start a session that writes a draft, for a new playbook or (`change`: its key) a change to one. */
+    describe: (about: string, directory: string, change: string | null) => Promise<{ session: string } | { error: string }>;
     /** Read the skills of a saved directory. Resolves to what is known of them, which is none when no read has worked. */
     look_up: (directory: string) => Promise<Skills>;
     note: (key: string, notes: RunNotes) => void;
@@ -217,6 +274,8 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
 
     /** New ones first, then as the bridge lists them. */
     let held: Held[] = [];
+    /** Beside `held`, because nothing here is ever saved. */
+    let drafted: Held[] = [];
     let shown: Held | null = null;
     /** The run that is being read to be shown. */
     let sent_to: string | null = null;
@@ -234,7 +293,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         refusals: playbook_error_reply_schema,
         pace: () => POLL_MS,
         poll: () => void poll(),
-        signature: () => JSON.stringify([list, directories, held]),
+        signature: () => JSON.stringify([list, directories, held, drafted]),
         forget: () => {},
         forget_count: () => {},
     });
@@ -255,6 +314,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             run: null,
             missing: null,
             pinned: null,
+            draft: null,
             offered_at: 0,
             needs: [],
             notes: NO_NOTES,
@@ -265,8 +325,10 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         };
     }
 
-    const by_key = (key: string): Held | undefined => held.find((one) => one.key === key);
+    const by_key = (key: string): Held | undefined => [...held, ...drafted].find((one) => one.key === key);
     const is_dirty = ({ editor, saved }: Held): boolean => editor !== null && editor.body !== saved;
+
+    const is_edited = ({ draft, editor }: Held): boolean => !!draft?.body && !!editor && editor.body !== draft.body;
 
     function changed(): void {
         watch_events();
@@ -305,7 +367,25 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
     const read_playbook = (id: string, before?: number) =>
         reads.read(PLAYBOOKS_ROUTE, playbooks_query({ id, before }), playbook_detail_reply_schema);
 
-    function take_list({ playbooks, runs, directories: saved }: PlaybookListReply): void {
+    function take_drafts(rows: readonly PlaybookDraftRow[], playbooks: readonly PlaybookRow[]): void {
+        const waiting = rows.map((row) => {
+            const one = drafted.find(({ key }) => key === row.id);
+            const body = row.playbook === null ? null : undefined;
+            const draft = { row, body: null, base: body, base_rev: row.rev, now_rev: row.rev, gone: false, editing: false };
+            return one ?? hold({ key: row.id, draft });
+        });
+        // One that is gone stays while it is on screen, or has an edit that nobody else has.
+        const gone = drafted.filter((one) => !waiting.includes(one) && (one === shown || is_edited(one)));
+        for (const { draft } of gone) if (draft) draft.gone = true;
+        for (const one of gone) if (one.problem === MAY_BE_SETTLED) one.problem = null;
+        for (const { draft } of waiting) {
+            const rev = playbooks.find(({ id }) => id === draft?.row.playbook)?.rev;
+            if (draft && rev !== undefined) draft.now_rev = rev;
+        }
+        drafted = [...gone, ...waiting];
+    }
+
+    function take_list({ playbooks, runs, drafts, directories: saved }: PlaybookListReply): void {
         list.listed = true;
         directories = saved.map(({ path }) => path);
         const creating = held.some(({ id, out }) => id === null && out !== null);
@@ -319,6 +399,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         // One that is not listed any more was archived. It stays while it is on screen or has a change to keep.
         const others = held.filter((one) => !listed.includes(one) && (one.id === null || one === shown || is_dirty(one)));
         held = [...others, ...listed];
+        take_drafts(drafts, playbooks);
         shown ??= held.find(({ row }) => row?.open_run) ?? held[0] ?? null;
     }
 
@@ -332,9 +413,43 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             if (result.kind !== 'ok') return;
             take_list(result.reply);
             for (const one of held) if (one.save.status === 'failed' && one.save.again) void save(one);
-            if (shown) read_shown(shown);
+            if (shown?.draft) read_draft(shown, shown.draft);
+            else if (shown) read_shown(shown);
         });
         watch_events();
+    }
+
+    /** A draft never changes, so it is read once. So is what it changes, which comes with the rev that is there now. */
+    function read_draft(one: Held, draft: HeldDraft): void {
+        const { id, playbook, rev } = draft.row;
+        if (draft.gone || (draft.body && draft.base !== undefined)) return;
+        const get = async () => {
+            const read = await reads.read(PLAYBOOKS_ROUTE, playbooks_query({ draft: id }), playbook_draft_reply_schema);
+            if (playbook === null || read.kind !== 'ok') return { read, now: null, base: null };
+            const now = await read_playbook(playbook);
+            const is = now.kind === 'ok' ? now.reply.playbook : null;
+            return { read, now, base: is && (is.rev === rev ? is.body : ((await version_body(playbook, rev)) ?? null)) };
+        };
+        void reads.ask_quiet('draft', get, ({ read, now, base }) => {
+            if (failed(read) || (now && failed(now)) || read.kind !== 'ok') return;
+            const { draft: whole } = read.reply;
+            if (whole?.id !== id) {
+                draft.gone = whole === null;
+                return;
+            }
+            draft.body ??= whole.body;
+            one.editor ??= open_book(draft.body);
+            const is = now?.kind === 'ok' ? now.reply.playbook : null;
+            if (!is) return;
+            draft.now_rev = is.rev;
+            draft.base = base ?? is.body;
+            draft.base_rev = base ? rev : is.rev;
+        });
+    }
+
+    async function version_body(id: string, rev: number): Promise<PlaybookBody | null> {
+        const result = await reads.read(PLAYBOOKS_ROUTE, playbooks_query({ id, rev }), playbook_version_reply_schema);
+        return result.kind === 'ok' && result.reply.version?.rev === rev ? result.reply.version.body : null;
     }
 
     /** What the list says is newer than what is held of the playbook on screen. */
@@ -464,6 +579,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
 
     /** Save until the bridge has what is here. False: it does not, and `save` says why. */
     async function save(one: Held): Promise<boolean> {
+        if (one.draft) return false;
         while (is_dirty(one) || one.out) {
             if (one.editor === null || one.save.status === 'conflict' || reads.is_disposed()) return false;
             if (one.out === null) {
@@ -491,6 +607,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
 
     function edit(one: Held, editor: Editor): void {
         one.editor = editor;
+        if (one.draft) return changed();
         one.changed_at = Math.floor(now() / 1000);
         if (one.save.status !== 'conflict' && one.out === null) one.save = { status: is_dirty(one) ? 'waiting' : 'saved' };
         if (save_timer !== null) never(save_timer);
@@ -641,6 +758,78 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         return failure.error;
     }
 
+    // ── drafts ───────────────────────────────────────────────────────────────
+
+    /** The bridge's playbook, held and not drawn over an edit that is still to be saved. */
+    function hold_playbook(playbook: Playbook): Held {
+        let one = held.find(({ id }) => id === playbook.id);
+        if (!one) held = [(one = hold({ key: playbook.id, id: playbook.id })), ...held];
+        if (!is_dirty(one) && one.out === null && playbook.rev >= one.rev) adopt(one, playbook);
+        return one;
+    }
+
+    /** Take a draft that was settled off the page. A list that was asked for before that still has it. */
+    function put_away(one: Held, next: Held | null): void {
+        drafted = drafted.filter((other) => other !== one);
+        if (shown === one) shown = next;
+        reads.drop();
+    }
+
+    async function settle_draft(one: Held, action: 'accept' | 'discard'): Promise<string | null> {
+        const { draft, editor } = one;
+        // What nobody could compare is not accepted.
+        if (!draft?.body || !editor || draft.gone || draft.base === undefined) return 'This draft is not read yet.';
+        const { id, rev, playbook } = draft.row;
+        const body = is_edited(one) ? { body: editor.body } : {};
+        const posted = await post(action === 'accept' ? { action, draft: id, if_rev: rev, ...body } : { action, draft: id });
+        if ('unsent' in posted) return `Nothing was changed: ${posted.unsent}`;
+        const { status, body: reply } = posted;
+        if (status === 200 && action === 'discard' && playbook_discarded_reply_schema.safeParse(reply).success) {
+            put_away(one, held.find(({ id: is }) => is !== null && is === playbook) ?? held[0] ?? null);
+            return null;
+        }
+        const saved = status === 200 ? playbook_saved_reply_schema.safeParse(reply).data : undefined;
+        if (saved) {
+            const made = hold_playbook(saved.playbook);
+            made.notice = playbook ? `Accepted as version ${saved.playbook.rev}.` : 'Accepted. It runs when you press RUN.';
+            put_away(one, made);
+            return null;
+        }
+        const conflict = status === 409 ? playbook_conflict_reply_schema.safeParse(reply).data : undefined;
+        if (conflict && 'playbook' in conflict) {
+            draft.now_rev = conflict.playbook.rev;
+            hold_playbook(conflict.playbook);
+            return null; // the bar says what that means for as long as it is so
+        }
+        const failure = read_failure(playbook_error_reply_schema, status, reply, '');
+        if (failure.status === 'unknown' || status === 200) return MAY_BE_SETTLED;
+        if (failure.code === 'unknown_draft') draft.gone = true;
+        return failure.code === 'unknown_draft' ? null : `Nothing was changed: ${failure.error}`;
+    }
+
+    async function describe(about: string, directory: string, change: string | null): Promise<{ session: string } | { error: string }> {
+        const one = change === null ? null : held.find(({ key }) => key === change);
+        const nothing = (why: string) => ({ error: `Nothing was started: ${why}` });
+        if (one === undefined) return nothing('that playbook is not here any more.');
+        if (one && (!(await save(one)) || one.id === null)) return nothing('the last change to that playbook is not saved yet.');
+        const of = one?.id ? { id: one.id, if_rev: one.rev || (one.row?.rev ?? 0) } : { if_rev: 0 };
+        const posted = await post({ action: 'describe', about, directory, ...of });
+        if ('unsent' in posted) return nothing(posted.unsent);
+        const { status, body } = posted;
+        const started = status === 200 ? playbook_described_reply_schema.safeParse(body).data : undefined;
+        if (started) return { session: started.session };
+        const conflict = status === 409 ? playbook_conflict_reply_schema.safeParse(body).data : undefined;
+        if (conflict && 'playbook' in conflict) {
+            hold_playbook(conflict.playbook);
+            changed();
+            return nothing('that playbook was changed somewhere else. Look at it, then press again.');
+        }
+        const failure = read_failure(playbook_error_reply_schema, status, body, '');
+        return failure.status === 'unknown' || status === 200
+            ? { error: 'No answer. A session may have started: look on the rack before you press again.' }
+            : nothing(failure.error);
+    }
+
     // ── skills ───────────────────────────────────────────────────────────────
 
     async function look_up(directory: string): Promise<Skills> {
@@ -667,6 +856,14 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
 
     // ── the page ─────────────────────────────────────────────────────────────
 
+    function book_draft(one: Held, { row, base, base_rev, now_rev, gone, editing }: HeldDraft): BookDraft {
+        const playbook = held.find(({ id }) => id !== null && id === row.playbook);
+        const of =
+            row.playbook === null ? null : { title: playbook ? book(playbook).title : 'a playbook that is not listed', rev: row.rev };
+        const moved_to = now_rev === row.rev ? null : now_rev;
+        return { id: row.id, by: row.by.name, at: row.at, of, base, base_rev, moved_to, gone, editing, edited: is_edited(one) };
+    }
+
     function book(one: Held): Book {
         const { key, id, row, editor, save: saving, run, needs, notes, acting, notice, problem } = one;
         const ours = needs.some((need) => needs_operator({ needs: need }));
@@ -677,7 +874,8 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             last_run: row?.last_run ?? null,
             historical: !!one.pinned?.historical,
             offers_ready: !!one.rev && one.offered_at === one.rev && saving.status === 'saved',
-            title: editor?.body.title ?? row?.title ?? run?.body.title ?? '',
+            draft: one.draft && book_draft(one, one.draft),
+            title: editor?.body.title ?? row?.title ?? one.draft?.row.title ?? run?.body.title ?? '',
             steps: editor?.body.steps.length ?? row?.steps ?? run?.body.steps.length ?? 0,
             state: is_open(run) || (row?.open_run && row.open_run !== run?.id) ? (ours ? 'needs you' : 'running') : null,
             editor,
@@ -718,8 +916,9 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
     reads.restart();
     return {
         view: () => {
-            const books = held.map(book);
-            return { ...list, books, shown: books.find(({ key }) => key === shown?.key) ?? null, directories, skills };
+            const [books, drafts] = [held.map(book), drafted.map(book)];
+            const on_board = [...books, ...drafts].find(({ key }) => key === shown?.key) ?? null;
+            return { ...list, books, drafts, shown: on_board, directories, skills };
         },
         show: (key) => {
             const one = by_key(key);
@@ -728,10 +927,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         show_run,
         past_runs: (runs, before) => reads.read(PLAYBOOKS_ROUTE, playbooks_query({ runs, before }), playbook_runs_reply_schema),
         versions: read_playbook,
-        version_body: async (id, rev) => {
-            const result = await reads.read(PLAYBOOKS_ROUTE, playbooks_query({ id, rev }), playbook_version_reply_schema);
-            return result.kind === 'ok' && result.reply.version?.rev === rev ? result.reply.version.body : null;
-        },
+        version_body,
         learn: (key, items) => press(key, 'keep', (one) => revise(one, items)),
         bring_back: (key, to) => press(key, 'undo', (one) => revise(one, to)),
         blank: () => {
@@ -747,7 +943,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         edit: (key, editor) => {
             const one = by_key(key);
             // What a RUN on its way approves is what is on screen.
-            if (one && !one.acting && !is_open(one.run)) edit(one, editor);
+            if (one && !one.acting && !is_open(one.run) && (!one.draft || one.draft.editing)) edit(one, editor);
         },
         keep: (key, which) => {
             const one = by_key(key);
@@ -767,7 +963,16 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             if (one) void save(one);
             else save_all();
         },
-        unsaved: () => held.some(is_dirty),
+        unsaved: () => held.some(is_dirty) || drafted.some(is_edited),
+        edit_draft: (key, editing) => {
+            const one = by_key(key);
+            if (!one?.draft || !one.editor || one.acting) return;
+            one.draft.editing = editing;
+            changed();
+        },
+        accept: (key) => press(key, 'accept', (one) => settle_draft(one, 'accept')),
+        discard: (key) => press(key, 'discard', (one) => settle_draft(one, 'discard')),
+        describe,
         look_up,
         note: (key, notes) => {
             const one = by_key(key);

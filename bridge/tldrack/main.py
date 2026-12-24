@@ -2598,29 +2598,39 @@ def build_status_handler(
                 return 409, {"ok": False, "error": "no free session name is left"}
             return spawn_session_now(name, profile_id, prompt, lineage_for, by, auto=True, cwd=cwd, title=title)
 
-    def start_plan_session(text: str, fresh: dict) -> tuple[int, dict]:
-        """NEW PLAN / IMPORT PLAN into a session started for it: `text` is its first prompt. AUTO among the
-        accounts whose CLI takes one, a saved launch directory, a generated name (plan_ask.py § A NEW
-        SESSION owns why each). Every refusal carries the line, so the page can offer it to copy."""
+    def start_asked_session(
+        text: str, requested: object, by: str, *, stamp: Mapping[str, str] | None = None, title: str | None = None
+    ) -> tuple[int, dict]:
+        """A session started for a request the rack wrote, `text` its first prompt. AUTO among the accounts
+        whose CLI takes one, a saved launch directory, a generated name (plan_ask.py § A NEW SESSION owns
+        why each). `stamp` is added to its lineage."""
         if profiles is None:
-            return 503, {"ok": False, "error": "this bridge has no launch profiles", "text": text}
+            return 503, {"ok": False, "error": "this bridge has no launch profiles"}
         if len(text) > SPAWN_PROMPT_MAX:
-            too_long = "that request is too long to start a session with: pick a live session, or copy it"
-            return 400, {"ok": False, "error": too_long, "text": text}
+            return 400, {"ok": False, "error": "that request is too long to start a session with"}
         try:
-            cwd = launch_directories.resolve(fresh.get("cwd"))
+            cwd = launch_directories.resolve(requested)
         except ValueError as exc:
-            return 400, {"ok": False, "error": str(exc), "text": text}
+            return 400, {"ok": False, "error": str(exc)}
         profile_id = profiles.pick_launch(kinds=PROMPT_KINDS)
         if profile_id is None:
-            return 503, {"ok": False, "error": "no account can start a session right now", "text": text}
+            return 503, {"ok": False, "error": "no account can start a session right now"}
         status, body = start_generated_session(
-            profile_id, text, lambda: {**profiles.prepare_lineage(None), "purpose": "plan"}, "PLANS page", cwd
+            profile_id, text, lambda: {**profiles.prepare_lineage(None), **(stamp or {})}, by, cwd, title
         )
         if status >= 400:
-            return status, {"ok": False, "error": f"no session started: {body.get('error') or 'spawn failed'}", "text": text}
-        started = {"session": body.get("session"), "text": text, "started": True, "profile": body.get("profile"), "cwd": cwd}
-        return 201, {"ok": True, **started}
+            return status, {"ok": False, "error": f"no session started: {body.get('error') or 'spawn failed'}"}
+        return 201, {"ok": True, "session": body.get("session"), "started": True, "profile": body.get("profile"), "cwd": cwd}
+
+    def start_plan_session(text: str, fresh: dict) -> tuple[int, dict]:
+        """NEW PLAN / IMPORT PLAN into a session started for it. Every answer carries the line, so the page can
+        offer a refused one to copy, or to put in a live session."""
+        status, body = start_asked_session(text, fresh.get("cwd"), "PLANS page", stamp={"purpose": "plan"})
+        return status, {**body, "text": text}
+
+    def start_describe_session(text: str, directory: str) -> tuple[int, dict]:
+        """DESCRIBE IT (playbooks/ask.py). Named by a fixed title: no model reads the operator's words for a label."""
+        return start_asked_session(text, directory, "PLAYBOOKS page", title="playbook draft")
 
     def restamp_lineage(session: str, stamp: dict) -> bool:
         """Set a live session's `@vc_lineage` (lead adopt: the fresh lead wears its run's identity)."""
@@ -2769,7 +2779,7 @@ def build_status_handler(
                 log=lambda message: click.echo(message, err=True),
             ),
         )
-        playbook_routes = PlaybookRoutes(playbook_engine, launch_directories.view, claude_accounts)
+        playbook_routes = PlaybookRoutes(playbook_engine, launch_directories.view, claude_accounts, start_describe_session)
 
     if decision_inbox is not None and decisions is not None:
         decision_inbox.on_resolved(decisions.record_inbox)
@@ -5390,7 +5400,7 @@ def build_status_handler(
             self._send_json(*read(playbook_routes, urlsplit(self.path).query))
 
         def _handle_playbook_action(self) -> None:
-            """POST /playbooks/action {action: save|archive|accept|run|stop|done|skip|retry|close_sessions, …}: the operator's, and no session's."""
+            """POST /playbooks/action {action: save|archive|accept|describe|run|stop|done|skip|retry|close_sessions, …}: the operator's, and no session's."""
             if not self._origin_allowed() or self._unavailable(playbook_routes, "playbook store") or playbook_routes is None:
                 return
             refused = playbook_routes.refusal(answer_refusal(self.headers, secret, self._allows_origin))

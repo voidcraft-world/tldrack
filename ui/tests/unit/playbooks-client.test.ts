@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, test } from 'node:test';
 
-import { add_step, rename } from '../../src/playbooks/board-model.ts';
+import { add_step, rename, undo } from '../../src/playbooks/board-model.ts';
 import { EVENT_GAP_MS, POLL_MS, SAVE_AFTER_MS, create_playbooks_desk, desk_problem, type Book } from '../../src/playbooks/playbooks-client.ts';
 import { FERN, MOSS, SYNC, UPDATE, playbooks_bridge } from '../playbooks-bridge.ts';
 
@@ -492,4 +492,175 @@ test('a playbook with an open run is the one that is shown first, and another on
     await settle();
     assert.equal(bridge.shown().editor!.body.title, SYNC.title);
     assert.deepEqual(bridge.desk.view().directories.slice(0, 2), [FERN, MOSS]);
+});
+
+describe('drafts', () => {
+    const changed_body = { ...structuredClone(UPDATE), title: 'Update everything' };
+
+    async function draft_on(change = true) {
+        const d = await desk_on();
+        const update = d.bridge.playbooks[0]!;
+        const draft = d.bridge.propose(structuredClone(changed_body), change ? update.id : undefined);
+        await d.poll();
+        d.desk.show(draft.id);
+        await settle();
+        const accepts = () => d.bridge.actions().filter(({ action }) => action === 'accept');
+        const edit = () => {
+            d.desk.edit_draft(draft.id, true);
+            d.type('My own title');
+        };
+        return { ...d, draft, id: update.id, accepts, edit };
+    }
+
+    test('one is listed beside the playbooks, read with the version it changes, and is never saved', async () => {
+        const d = await draft_on();
+        const { books, drafts } = d.desk.view();
+        assert.deepEqual([books.length, drafts.length], [2, 1]);
+        const { draft, editor } = d.shown();
+        assert.deepEqual(draft!.of, { title: UPDATE.title, rev: 1 });
+        assert.deepEqual([draft!.by, draft!.base, draft!.moved_to, draft!.editing], ['vc-9', UPDATE, null, false]);
+        assert.deepEqual(editor!.body, changed_body);
+        d.type('Not yet'); // before EDIT FIRST nothing can be changed
+        assert.deepEqual(d.shown().editor!.body, changed_body);
+        d.edit();
+        await d.rest();
+        d.desk.save_now(d.draft.id);
+        await settle();
+        assert.deepEqual(d.saves(), []);
+        assert.ok(d.shown().draft!.edited && d.desk.unsaved());
+    });
+
+    test('ACCEPT with no edit sends none, and what is kept is byte for byte what was shown', async () => {
+        for (const change of [true, false]) {
+            const d = await draft_on(change);
+            const shown = JSON.stringify(d.shown().editor!.body);
+            await d.desk.accept(d.draft.id);
+            await settle();
+            assert.deepEqual(d.accepts(), [{ action: 'accept', draft: d.draft.id, if_rev: change ? 1 : 0 }]);
+            assert.equal(JSON.stringify(d.bridge.playbooks.find(({ id }) => id === d.shown().id)!.body), shown);
+            assert.equal(d.shown().draft, null);
+            assert.equal(d.shown().id === d.id, change);
+            assert.match(d.shown().notice!, /^Accepted/);
+            assert.deepEqual(d.desk.view().drafts, []);
+            assert.equal(d.desk.view().books.length, change ? 2 : 3);
+        }
+    });
+
+    test('EDIT FIRST accepts what was edited, and an edit taken back is no edit', async () => {
+        const d = await draft_on();
+        d.edit();
+        d.desk.edit(d.draft.id, undo(d.shown().editor!));
+        assert.equal(d.shown().draft!.edited, false);
+        d.type('My own title');
+        await d.desk.accept(d.draft.id);
+        assert.deepEqual(d.accepts(), [{ action: 'accept', draft: d.draft.id, if_rev: 1, body: { ...changed_body, title: 'My own title' } }]);
+        assert.equal(d.bridge.playbooks[0]!.body.title, 'My own title');
+    });
+
+    test('one whose playbook changed since is refused, and stays with its edit and what it was written against', async () => {
+        const d = await draft_on();
+        d.edit();
+        d.bridge.write({ ...UPDATE, summary: 'Weekly' }, d.id);
+        await d.desk.accept(d.draft.id); // before a poll has said so
+        await settle();
+        const { draft, editor } = d.shown();
+        assert.deepEqual([draft!.moved_to, draft!.base, draft!.base_rev, draft!.gone], [2, UPDATE, 1, false]);
+        assert.equal(editor!.body.title, 'My own title');
+        assert.equal(d.bridge.drafts.length, 1);
+        assert.equal(d.bridge.playbooks[0]!.rev, 2);
+    });
+
+    test('a version that is not kept any more is replaced by the one there is now, and that is said', async () => {
+        const d = await desk_on();
+        const { id } = d.bridge.playbooks[0]!;
+        const draft = d.bridge.propose(structuredClone(changed_body), id);
+        const now = d.bridge.write({ ...UPDATE, summary: 'Weekly' }, id);
+        d.bridge.bodies.delete(`${id}/1`);
+        await d.poll();
+        d.desk.show(draft.id);
+        await settle();
+        const { base, base_rev, moved_to } = d.shown().draft!;
+        assert.deepEqual([base, base_rev, moved_to], [now.body, 2, 2]);
+    });
+
+    test('a lost answer is not sent again: the draft says that it is gone, with the edit still here', async () => {
+        const d = await draft_on();
+        d.edit();
+        d.bridge.state.lose_answer = true;
+        await d.desk.accept(d.draft.id);
+        await settle();
+        assert.equal(d.accepts().length, 1);
+        const { draft, editor, problem } = d.shown();
+        assert.deepEqual([draft!.gone, editor!.body.title, problem], [true, 'My own title', null]);
+        await d.desk.accept(d.draft.id);
+        assert.equal(d.accepts().length, 1);
+    });
+
+    test('one that was settled elsewhere is said to be gone, by the read or by ACCEPT', async () => {
+        const d = await draft_on();
+        d.bridge.drafts.splice(0);
+        await d.desk.accept(d.draft.id); // before a poll has said so
+        assert.deepEqual([d.shown().draft!.gone, d.shown().problem], [true, null]);
+
+        const late = await desk_on();
+        const draft = late.bridge.propose(structuredClone(changed_body));
+        await late.poll();
+        late.bridge.drafts.splice(0);
+        late.desk.show(draft.id);
+        await settle();
+        assert.deepEqual([late.shown().draft!.gone, late.shown().editor], [true, null]);
+    });
+
+    test('nothing is accepted before it could be compared', async () => {
+        const d = await desk_on();
+        const { id } = d.bridge.playbooks[0]!;
+        const draft = d.bridge.propose(structuredClone(changed_body), id);
+        await d.poll();
+        d.bridge.state.down = true;
+        d.desk.show(draft.id);
+        await settle();
+        await d.desk.accept(draft.id);
+        assert.equal(d.shown().draft!.base, undefined);
+        assert.ok(!d.bridge.actions().some(({ action }) => action === 'accept'));
+    });
+
+    test('DISCARD deletes it and goes back to the playbook it was for', async () => {
+        const d = await draft_on();
+        await d.desk.discard(d.draft.id);
+        await settle();
+        assert.deepEqual([d.bridge.drafts, d.desk.view().drafts, d.shown().id], [[], [], d.id]);
+        assert.equal(d.bridge.playbooks[0]!.rev, 1);
+    });
+});
+
+describe('DESCRIBE IT', () => {
+    test('a change saves what is on the board first, and names that rev', async () => {
+        const d = await desk_on();
+        d.type('Update all');
+        const { key, id } = d.shown();
+        assert.deepEqual(await d.desk.describe('Add a step.', FERN, key), { session: 'vc-7' });
+        assert.deepEqual(d.bridge.actions().at(-1), { action: 'describe', about: 'Add a step.', directory: FERN, id, if_rev: 2 });
+        await d.desk.describe('Water it.', MOSS, null);
+        assert.deepEqual(d.bridge.actions().at(-1), { action: 'describe', about: 'Water it.', directory: MOSS, if_rev: 0 });
+    });
+
+    test('every failure says whether something may have started, and nothing is sent twice', async () => {
+        const d = await desk_on();
+        const sent = () => d.bridge.actions().filter(({ action }) => action === 'describe').length;
+        const said = async (change: string | null = null) => {
+            const answer = await d.desk.describe('Water it.', FERN, change);
+            return 'error' in answer ? answer.error : '';
+        };
+        d.bridge.state.starts = null;
+        assert.match(await said(), /^Nothing was started: refused: cannot_start/);
+        d.bridge.state.starts = 'vc-7';
+        d.bridge.state.lose_answer = true;
+        assert.match(await said(), /may have started/);
+        assert.equal(sent(), 2);
+        const sync = d.bridge.playbooks[1]!;
+        d.bridge.write({ ...SYNC, summary: 'Weekly' }, sync.id);
+        assert.match(await said(sync.id), /^Nothing was started: that playbook was changed/);
+        assert.match(await said('gone'), /^Nothing was started/);
+        assert.equal(sent(), 3);
+    });
 });

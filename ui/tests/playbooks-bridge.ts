@@ -11,6 +11,7 @@ import {
     type Playbook,
     type PlaybookAction,
     type PlaybookBody,
+    type PlaybookDraft,
     type PlaybookRun,
     type PlaybookRunStep,
     type PlaybookSkillsReply,
@@ -40,12 +41,17 @@ export const SYNC = body_of('Sync pull requests', [
 type Answer = { status: number; body: unknown };
 const refused = (status: number, code: string, more: object = {}): Answer => ({ status, body: { ok: false, code, error: `refused: ${code}`, ...more } });
 
+const AUTHOR = { lineage: 'b0b0b0b0-0000-4000-8000-000000000001', name: 'vc-9' };
+
 export function playbooks_bridge() {
     let seconds = 1_790_000_000;
     let ids = 0;
     const next = (prefix: string) => `${prefix}-${(++ids).toString(16).padStart(8, '0')}`;
     const playbooks: Playbook[] = [];
     const runs: PlaybookRun[] = [];
+    const drafts: PlaybookDraft[] = [];
+    /** Every body a playbook had, by `id/rev`. */
+    const bodies = new Map<string, PlaybookBody>();
     const log: { path: string; query: Record<string, string>; action?: PlaybookAction; secret: string | null }[] = [];
     const state = {
         /** Nothing answers. */
@@ -58,6 +64,8 @@ export function playbooks_bridge() {
         hold: null as Promise<void> | null,
         on: true as boolean | null,
         delivered: 0,
+        /** The session DESCRIBE IT gets. Null: no account can start one. */
+        starts: 'vc-7' as string | null,
         versions: [] as PlaybookVersion[],
         page_size: 10,
         /** What each directory has. */
@@ -74,7 +82,25 @@ export function playbooks_bridge() {
         const playbook = { id: id ?? next('P'), rev: (made?.rev ?? 0) + 1, updated_at: seconds, archived: false, open_run: made?.open_run ?? null, body };
         if (made) playbooks.splice(playbooks.indexOf(made), 1, playbook);
         else playbooks.unshift(playbook);
+        bodies.set(`${playbook.id}/${playbook.rev}`, body);
         return playbook;
+    }
+
+    /** A session's draft: of a new playbook, or of a change to the one that is there now. */
+    function propose(body: PlaybookBody, id?: string): PlaybookDraft {
+        const draft = { id: next('DRAFT'), at: ++seconds, by: AUTHOR, playbook: id ?? null, rev: id === undefined ? 0 : find(id).rev, body };
+        drafts.unshift(draft);
+        return draft;
+    }
+
+    function settle(action: Extract<PlaybookAction, { action: 'accept' | 'discard' }>): Answer {
+        const draft = drafts.find(({ id }) => id === action.draft);
+        if (!draft) return refused(422, 'unknown_draft');
+        const playbook = draft.playbook === null ? null : find(draft.playbook);
+        if (action.action === 'accept' && playbook && playbook.rev !== draft.rev) return refused(409, 'stale_rev', { playbook });
+        drafts.splice(drafts.indexOf(draft), 1);
+        if (action.action === 'discard') return { status: 200, body: { ok: true } };
+        return { status: 200, body: { ok: true, playbook: write(action.body ?? draft.body, playbook?.id) } };
     }
 
     function free(run: PlaybookRun): void {
@@ -124,6 +150,12 @@ export function playbooks_bridge() {
             );
             return { status: 200, body: { ok: true, run: start(playbook, action.note, action.notes), replayed: false, missing } };
         }
+        if (action.action === 'accept' || action.action === 'discard') return settle(action);
+        if (action.action === 'describe') {
+            if (playbook && playbook.rev !== action.if_rev) return refused(409, 'stale_rev', { playbook });
+            if (!directories.includes(action.directory)) return refused(422, 'unknown_directory');
+            return state.starts === null ? refused(503, 'cannot_start') : { status: 200, body: { ok: true, session: state.starts, directory: action.directory } };
+        }
         if (action.action === 'stop') {
             const run = find_run(action.run);
             if (run.state !== 'open') return refused(422, 'run_over');
@@ -135,6 +167,12 @@ export function playbooks_bridge() {
 
     function read(query: Record<string, string>): Answer {
         if (query.run) return { status: 200, body: { run: runs.find(({ id }) => id === query.run) ?? null } };
+        if (query.draft) return { status: 200, body: { draft: drafts.find(({ id }) => id === query.draft) ?? null } };
+        if (query.id && query.rev) {
+            const [body, rev] = [bodies.get(`${query.id}/${query.rev}`), Number(query.rev)];
+            const version = { rev, at: seconds, by: 'operator', run: null, back_to: null, previous: null, changes: { fields: [], steps: [] }, body };
+            return { status: 200, body: { version: body ? version : null } };
+        }
         if (query.id) {
             const older = state.versions.filter(({ rev }) => !query.before || rev < Number(query.before));
             const versions = older.slice(0, state.page_size);
@@ -159,7 +197,7 @@ export function playbooks_bridge() {
             return { status: 200, body: { runs: past, next_before: listed.length > past.length ? past.at(-1)!.seq : null } };
         }
         const places = directories.map((path) => ({ label: path.slice(8), path }));
-        return { status: 200, body: { playbooks: rows, archived: 0, runs: listed, drafts: [], directories: places } };
+        return { status: 200, body: { playbooks: rows, archived: 0, runs: listed, drafts: drafts.map(({ body, ...row }) => ({ ...row, title: body.title })), directories: places } };
     }
 
     async function answer(url: URL, init?: RequestInit): Promise<Answer> {
@@ -193,7 +231,10 @@ export function playbooks_bridge() {
         log,
         playbooks,
         runs,
+        drafts,
+        bodies,
         write,
+        propose,
         start: (id: string) => start(find(id)),
         /** What the engine and the agents do to one step. */
         move: (run: PlaybookRun, id: string, more: Partial<PlaybookRunStep>) => {

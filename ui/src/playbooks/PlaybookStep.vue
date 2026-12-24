@@ -4,10 +4,20 @@ import { mdiRobotOutline, mdiAccountOutline } from '@mdi/js';
 import { computed } from 'vue';
 import type { PlaybookRunStep, PlaybookStep } from '@tldrack/schemas/playbooks';
 import { going_for, needs_text } from './board-model.ts';
+import type { StepView } from './draft-view.ts';
 import { needs_operator } from './run-view.ts';
 
 defineEmits<{ select: [event: MouseEvent]; done: [] }>();
-const props = defineProps<{ step: PlaybookStep; picked: boolean; progress?: PlaybookRunStep; now: number; room: number; busy: boolean }>();
+const props = defineProps<{
+    step: PlaybookStep;
+    picked: boolean;
+    progress?: PlaybookRunStep;
+    now: number;
+    room: number;
+    busy: boolean;
+    /** What a draft does to it. */
+    draft?: StepView;
+}>();
 /** Only a run gives a step a state. */
 const state = computed(() => props.progress && (props.progress.needs ?? props.progress.state));
 const needs = computed(() => props.progress && needs_text(props.progress));
@@ -16,6 +26,7 @@ const session = computed(() => props.progress?.session?.name);
 const urgent = computed(() => props.progress && needs_operator(props.progress));
 const subs = computed(() => props.progress?.sub_steps ?? []);
 const shown = computed(() => subs.value.slice(Math.max(0, subs.value.length - props.room)));
+const MARKS = { added: 'New', changed: 'Changed', removed: 'Removed' };
 const caveats = computed(() => props.progress?.caveats.length ?? 0);
 </script>
 
@@ -23,7 +34,7 @@ const caveats = computed(() => props.progress?.caveats.length ?? 0);
     <Handle :style="progress ? { top: '42px' } : undefined" type="target" :position="Position.Left" />
     <button
         class="step"
-        :class="[step.kind, { urgent, live: progress }]"
+        :class="[step.kind, draft?.change, { urgent, live: progress }]"
         :aria-pressed="picked"
         :title="session ? 'Open ' + session + ' on the rack' : undefined"
         @click="$emit('select', $event)"
@@ -33,6 +44,7 @@ const caveats = computed(() => props.progress?.caveats.length ?? 0);
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="step.kind === 'you' ? mdiAccountOutline : mdiRobotOutline" /></svg>
                 {{ step.kind }}
                 <span v-if="state" class="state" :class="state">{{ state === 'you' ? 'Needs you' : state }} {{ going }}</span>
+                <span v-else-if="draft?.change" class="change">{{ draft.loud.length ? '⚠ ' : '' }}{{ MARKS[draft.change] }}</span>
             </span>
             <strong>{{ step.title }}</strong>
             <span v-if="step.kind === 'agent'" class="meta">
@@ -116,6 +128,31 @@ svg {
 strong {
     font-size: 16px;
     line-height: 1.3;
+}
+.change {
+    margin-left: auto;
+}
+.added .card,
+.changed .card {
+    border: 2px solid var(--good);
+}
+.changed .card {
+    border-color: var(--accent);
+}
+.removed .card {
+    border: 2px dashed var(--warn);
+}
+.added .change {
+    color: var(--good);
+}
+.changed .change {
+    color: var(--accent);
+}
+.removed .change {
+    color: var(--warn);
+}
+.removed strong {
+    text-decoration: line-through;
 }
 .path {
     color: var(--muted);

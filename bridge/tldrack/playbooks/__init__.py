@@ -18,9 +18,10 @@ Who owns what here:
   `tldrack playbook` (`playbook_cli.py`) is the door of both.
 - `brief.py`: the words of a step's brief, and the rules in it. They are words, not a lock.
 - `guide.py`: the words of `tldrack playbook guide`, the format as the agent that writes a draft reads it.
+- `ask.py`: the words of DESCRIBE IT, the first prompt of a session that writes a draft.
 - `skills.py`: the skills a session in a saved directory would have, read from disk: the directory's own and the accounts'.
 - `routes.py`: what the operator's page reads and does, `GET /playbooks`, `GET /playbooks/skills` and `POST /playbooks/action`.
-  It starts no session.
+  DESCRIBE IT is the one press that starts a session here, and that session holds no step.
 
 A new module adds its line here.
 """

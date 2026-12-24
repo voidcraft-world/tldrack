@@ -509,6 +509,11 @@ class PlaybookStore:
 
     # ── A draft, from any session until the operator accepts or discards it ──
 
+    def changeable(self, playbook: str, rev: int) -> None:
+        """Refuse a change to a playbook that is not there, has changed since `rev`, or is archived."""
+        with self.db.read() as conn:
+            _changeable(_head(conn, playbook), rev)
+
     def propose(self, said: Propose, author: DraftAuthor | None, saved_directories: Iterable[str]) -> str:
         """Keep a draft and give back its id. `author`: the session its pane names, None when that is none of the rack."""
         if author is None:
