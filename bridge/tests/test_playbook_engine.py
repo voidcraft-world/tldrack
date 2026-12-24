@@ -1,0 +1,687 @@
+"""The playbooks' engine (`tldrack/playbooks/engine.py`), on a rack with no tmux and no account: a run that goes to its end in
+order, a bridge killed at every moment of a start, directories and accounts that are not free, what a step waits for, and the
+bridge's own half (`main.py`): the session it starts, and that nothing starts with the switch off or from a built handler."""
+
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import threading
+from itertools import count
+from pathlib import Path
+
+import pytest
+
+from dev_page import DEV_SETTINGS
+from tldrack import main as main_module
+from tldrack import snapshot
+from tldrack.features import PLAYBOOKS, FeatureSwitches
+from tldrack.icons import SessionIconStore
+from tldrack.main import ShutdownControl, StatusStore, build_status_handler
+from tldrack.models import SessionModelStore
+from tldrack.playbooks import engine as playbook_engine
+from tldrack.playbooks.engine import (
+    FIRST_PROMPT,
+    FIRST_TURN_SECONDS,
+    HELD_ACCOUNT,
+    HELD_CLAUDE,
+    HELD_DIRECTORY,
+    HELD_LEFT_OVER,
+    HELD_SAVED,
+    HELD_SESSIONS,
+    HELD_UNKNOWN,
+    RETRY_SECONDS,
+    START_GRACE_SECONDS,
+    LiveSession,
+    PlaybookEngine,
+    Start,
+)
+from tldrack.playbooks.engine import Rack as EngineRack
+from tldrack.playbooks.store import PlaybookStore
+from tldrack.playbooks.wire import PLAYBOOK_LINE_MAX, check_verb
+from tldrack.profiles import PROMPT_KINDS, Profile, ProfileRegistry
+from tldrack.rack_db import RackDb
+from tldrack.session_names import SessionNameStore
+
+from test_playbook_store import agent, body_of, press, started, states, you
+from test_shared_memory import Clock
+
+T0 = 1_900_000_000
+
+
+class Killed(BaseException):
+    """The bridge process ends here: nothing after this line runs, no handler and no clean-up."""
+
+
+class World:
+    """What outlives a bridge: the clock, the disk, tmux and the accounts. `bridge()` is a new bridge on it."""
+
+    def __init__(self, root: Path) -> None:
+        self.root, self.clock = root, Clock(T0)
+        self.live: dict[str, LiveSession] = {}
+        self.starts: list[Start] = []
+        self.kinds: tuple[str, ...] = PROMPT_KINDS
+        self.unsaved: set[str] = set()
+        self.names, self.asked, self.logged = count(1), [], []
+        self.on = self.readable = True
+        self.kill_at: str | None = None
+        self.refuses: list[tuple[int, dict]] = []
+        self.changed = 0
+        self.store, self.engine = self.bridge()
+
+    def bridge(self) -> tuple[PlaybookStore, PlaybookEngine]:
+        self.store = PlaybookStore(RackDb(self.root / "rack.sqlite"), clock=self.clock)
+        rack = EngineRack(
+            sessions=self.sessions,
+            resolve=self.resolve,
+            pick=self.pick,
+            spawn=self.spawn,
+            on=lambda: self.on,
+            changed=self.note_change,
+            log=self.logged.append,
+        )
+        self.engine = PlaybookEngine(self.store, rack, monotonic=self.clock)
+        return self.store, self.engine
+
+    def note_change(self) -> None:
+        self.changed += 1
+
+    def sessions(self):
+        self.asked.append("tmux")
+        return dict(self.live) if self.readable else None
+
+    def resolve(self, directory) -> str:
+        if directory in self.unsaved:
+            raise ValueError("Launch directory is no longer saved; choose it again in Settings")
+        return directory
+
+    def pick(self, kinds) -> str | None:
+        self.asked.append(kinds)
+        return next((f"{kind}-1" for kind in self.kinds if kind in kinds), None)
+
+    def spawn(self, start: Start) -> tuple[int, dict]:
+        if self.kill_at == "before the spawn":
+            raise Killed
+        if self.refuses:
+            return self.refuses.pop(0)
+        self.starts.append(start)
+        self.live[start.lineage["id"]] = LiveSession(f"vc-{next(self.names)}", "busy", prompted=True)
+        if self.kill_at == "after the spawn":
+            raise Killed
+        return 201, {"ok": True}
+
+    def directory(self, name: str) -> str:
+        made = self.root / name
+        made.mkdir(exist_ok=True)
+        return str(made.resolve())
+
+    # ── What agents and time do ──
+
+    def lineage(self, run: str, step: str) -> str:
+        return next(one["lineage"] for one in self.store.run(run)["steps"] if one["step"] == step)
+
+    def turns(self, run: str, step: str, state: str, **more) -> None:
+        """The session of a step is in this state now."""
+        lineage = self.lineage(run, step)
+        self.live[lineage] = self.live[lineage]._replace(state=state, **more)
+
+    def says_done(self, run: str, step: str, *, turn_over: bool = True) -> None:
+        self.store.verb(self.lineage(run, step), check_verb({"verb": "done", "text": f"{step} is tidy"}))
+        if turn_over:
+            self.turns(run, step, "free")
+
+    def started_in(self) -> list[str]:
+        return [Path(start.directory).name for start in self.starts]
+
+    def needs(self, run_id: str, step_id: str):
+        run = self.store.run(run_id)
+        return self.engine.needs(run, next(step for step in run["steps"] if step["step"] == step_id), self.live)
+
+    def pass_time(self, seconds: float) -> None:
+        self.clock.now += seconds
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> World:
+    return World(tmp_path)
+
+
+# ── A run, from its first step to its end ─────────────────────────────────────────────────────────────────────────
+
+
+def test_a_four_step_playbook_runs_to_its_end_in_order(world):
+    """tides and moon together, then rocks after both, then shore after rocks. No turn's end starts anything by itself."""
+    a, b, c, d = (world.directory(name) for name in ("tides", "moon", "rocks", "shore"))
+    body = body_of(agent("t", a), agent("m", b), agent("r", c, "t", "m"), agent("s", d, "r"))
+    run = started(world.store, body)
+    world.engine.advance()
+    assert world.started_in() == ["tides", "moon"] and set(states(world.store, run).values()) == {"running", "waiting"}
+    world.says_done(run, "t")
+    world.engine.advance()
+    assert world.started_in() == ["tides", "moon"]
+    world.says_done(run, "m")
+    world.engine.advance()
+    assert world.started_in() == ["tides", "moon", "rocks"]
+    world.says_done(run, "r")
+    world.engine.advance()
+    world.says_done(run, "s")
+    world.engine.advance()
+    assert world.started_in() == ["tides", "moon", "rocks", "shore"]
+    assert world.store.run(run)["state"] == "done" and set(states(world.store, run).values()) == {"done"}
+    assert {start.prompt for start in world.starts} == {FIRST_PROMPT}
+    assert [start.title for start in world.starts] == ["Step t", "Step m", "Step r", "Step s"]
+    assert all(start.lineage["purpose"] == "playbook" for start in world.starts)
+    assert len({start.lineage["id"] for start in world.starts}) == 4
+
+
+def test_the_step_holds_the_lineage_of_its_session(world):
+    run = started(world.store, body_of(agent("t", world.directory("tides"))))
+    world.engine.advance()
+    assert world.lineage(run, "t") == world.starts[0].lineage["id"]
+
+
+def test_a_turn_that_ends_without_done_starts_nothing_after_it(world):
+    run = started(world.store, body_of(agent("t", world.directory("tides")), agent("m", world.directory("moon"), "t")))
+    world.engine.advance()
+    world.turns(run, "t", "free")
+    for _ in range(3):
+        world.pass_time(600)
+        world.engine.advance()
+    assert world.started_in() == ["tides"] and states(world.store, run) == {"t": "running", "m": "waiting"}
+    assert world.needs(run, "t") == ("stopped", None)
+
+
+def test_nothing_is_asked_without_an_open_run_or_with_the_switch_off(world):
+    world.engine.advance()
+    assert world.asked == [] and world.changed == 0
+    run = started(world.store, body_of(agent("t", world.directory("tides"))))
+    world.on = False
+    world.engine.advance()
+    assert world.asked == [] and world.starts == [] and states(world.store, run) == {"t": "ready"}
+    world.on = True
+    world.engine.advance()
+    assert world.started_in() == ["tides"]
+
+
+def test_a_you_step_starts_no_session(world):
+    run = started(world.store, body_of(you("y"), agent("t", world.directory("tides"), "y")))
+    world.engine.advance()
+    assert world.starts == [] and world.needs(run, "y") == ("you", None)
+    world.store.settle(press("done", run, "y", 1))
+    world.engine.advance()
+    assert world.started_in() == ["tides"]
+
+
+def test_a_stopped_run_starts_nothing_more(world):
+    run = started(world.store, body_of(agent("t", world.directory("tides")), agent("m", world.directory("moon"), "t")))
+    world.engine.advance()
+    world.store.stop({"action": "stop", "run": run, "if_rev": 1})
+    world.turns(run, "t", "free")
+    world.engine.advance()
+    assert world.started_in() == ["tides"] and world.needs(run, "t") == (None, None)
+
+
+def test_a_stop_between_the_claim_and_the_spawn_starts_no_session(world, monkeypatch):
+    run = started(world.store, body_of(agent("t", world.directory("tides"))))
+    claim = PlaybookStore.claim_ready
+
+    def claim_then_stop(self, *args, **more):
+        claimed = claim(self, *args, **more)
+        self.stop({"action": "stop", "run": run, "if_rev": 1})
+        return claimed
+
+    monkeypatch.setattr(PlaybookStore, "claim_ready", claim_then_stop)
+    world.engine.advance()
+    assert world.starts == [] and world.store.run(run)["state"] == "stopped"
+
+
+# ── A start is made once ──────────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_a_bridge_killed_between_the_claim_and_the_spawn_starts_the_step_once(world):
+    run = started(world.store, body_of(agent("t", world.directory("tides"))))
+    world.kill_at = "before the spawn"
+    with pytest.raises(Killed):
+        world.engine.advance()
+    assert states(world.store, run) == {"t": "starting"} and world.starts == []
+    world.kill_at = None
+    world.bridge()
+    world.engine.advance()  # tmux may still be making the session the dead bridge asked for
+    assert states(world.store, run) == {"t": "starting"} and world.starts == []
+    world.pass_time(START_GRACE_SECONDS)
+    world.engine.advance()
+    world.engine.advance()
+    assert world.started_in() == ["tides"] and states(world.store, run) == {"t": "running"}
+
+
+def test_a_bridge_killed_between_the_spawn_and_the_write_starts_the_step_once(world):
+    run = started(world.store, body_of(agent("t", world.directory("tides"))))
+    world.kill_at = "after the spawn"
+    with pytest.raises(Killed):
+        world.engine.advance()
+    assert states(world.store, run) == {"t": "starting"}
+    world.kill_at = None
+    world.bridge()
+    world.engine.advance()
+    world.pass_time(START_GRACE_SECONDS * 3)
+    world.engine.advance()
+    assert world.started_in() == ["tides"] and states(world.store, run) == {"t": "running"}
+
+
+def test_a_session_that_comes_late_is_the_one_and_no_other_is_started(world):
+    run = started(world.store, body_of(agent("t", world.directory("tides"))))
+    world.refuses = [(500, {"error": "tmux new-session timed out"})]
+    world.engine.advance()
+    world.engine.advance()
+    assert states(world.store, run) == {"t": "starting"}
+    world.live[world.lineage(run, "t")] = LiveSession("vc-9", "unknown")
+    world.pass_time(START_GRACE_SECONDS)
+    world.engine.advance()
+    assert world.starts == [] and states(world.store, run) == {"t": "running"}
+
+
+def test_tmux_that_cannot_be_read_decides_nothing(world):
+    run = started(world.store, body_of(agent("t", world.directory("tides")), agent("m", world.directory("moon"))))
+    world.kill_at = "before the spawn"
+    with pytest.raises(Killed):
+        world.engine.advance()
+    world.kill_at, world.readable = None, False
+    world.bridge()
+    for _ in range(3):
+        world.pass_time(START_GRACE_SECONDS)
+        world.engine.advance()
+    assert states(world.store, run) == {"t": "starting", "m": "ready"} and world.starts == []
+
+
+def test_two_passes_at_once_start_a_step_once(world):
+    started(world.store, body_of(agent("t", world.directory("tides")), agent("m", world.directory("moon"))))
+    _, other = world.bridge()
+    engines = [world.engine, other, world.engine, other]
+    threads = [threading.Thread(target=engine.advance) for engine in engines]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(world.started_in()) == ["moon", "tides"]
+
+
+def test_a_refused_start_gives_the_step_back_and_waits_before_the_next_one(world):
+    run = started(world.store, body_of(agent("t", world.directory("tides"))))
+    world.refuses = [(400, {"error": "the hooks\nare \x1b[31mmissing\u2028" + "x" * 900})]
+    world.engine.advance()
+    needs, line = world.needs(run, "t")
+    assert (
+        needs == "held" and line.startswith("No session started: the hooks are [31mmissing x") and len(line) <= PLAYBOOK_LINE_MAX
+    )
+    rev = world.store.run(run)["steps"][0]["rev"]
+    world.pass_time(RETRY_SECONDS - 1)
+    world.engine.advance()
+    assert world.starts == [] and world.store.run(run)["steps"][0]["rev"] == rev and world.needs(run, "t") == ("held", line)
+    world.pass_time(1)
+    world.engine.advance()
+    assert world.started_in() == ["tides"] and world.needs(run, "t") == (None, None)
+
+
+def test_a_spawn_that_raises_is_logged_by_its_type_alone_and_is_not_made_twice(world):
+    run = started(world.store, body_of(agent("t", world.directory("tides"))))
+
+    def broken(_start):
+        raise RuntimeError("a secret path")
+
+    object.__setattr__(world.engine.rack, "spawn", broken)
+    world.engine.advance()
+    assert states(world.store, run) == {"t": "starting"}
+    assert world.logged == ["playbooks: a session could not be started (RuntimeError)"]
+
+
+# ── What a step waits for before it can start ─────────────────────────────────────────────────────────────────────
+
+
+def test_two_steps_of_one_directory_run_one_after_the_other(world):
+    tides = world.directory("tides")
+    run = started(world.store, body_of(agent("one", tides), agent("two", tides)))
+    world.engine.advance()
+    assert len(world.starts) == 1 and world.needs(run, "two") == ("held", HELD_DIRECTORY)
+    world.says_done(run, "one", turn_over=False)
+    world.engine.advance()
+    assert len(world.starts) == 1 and world.needs(run, "two") == ("held", HELD_LEFT_OVER)
+    world.turns(run, "one", "free")
+    world.engine.advance()
+    assert len(world.starts) == 2 and states(world.store, run) == {"one": "done", "two": "running"}
+
+
+@pytest.mark.parametrize("state", ["busy", "attention", "background", "unknown"])
+def test_a_step_skipped_in_the_middle_of_its_turn_keeps_its_directory(world, state):
+    tides = world.directory("tides")
+    run = started(world.store, body_of(agent("one", tides), agent("two", tides, "one")))
+    world.engine.advance()
+    world.turns(run, "one", state)
+    world.store.settle(press("skip", run, "one", world.store.run(run)["steps"][0]["rev"]))
+    world.engine.advance()
+    why = HELD_UNKNOWN if state == "unknown" else HELD_LEFT_OVER
+    assert len(world.starts) == 1 and world.needs(run, "two") == ("held", why)
+    world.live.clear()  # the operator closed it
+    world.engine.advance()
+    assert len(world.starts) == 2
+
+
+def test_a_session_about_to_begin_its_first_turn_keeps_its_directory(world):
+    tides = world.directory("tides")
+    run = started(world.store, body_of(agent("one", tides), agent("two", tides, "one")))
+    world.engine.advance()
+    world.turns(run, "one", "free", prompted=False)
+    world.store.settle(press("skip", run, "one", world.store.run(run)["steps"][0]["rev"]))
+    world.engine.advance()
+    assert len(world.starts) == 1
+    world.pass_time(FIRST_TURN_SECONDS)
+    world.engine.advance()
+    assert len(world.starts) == 2
+
+
+def test_the_sessions_of_a_stopped_run_hold_back_another_run(world):
+    tides = world.directory("tides")
+    stopped = started(world.store, body_of(agent("t", tides)))
+    world.engine.advance()
+    world.store.stop({"action": "stop", "run": stopped, "if_rev": 1})
+    run = started(world.store, body_of(agent("t", tides), title="Again"))
+    world.engine.advance()
+    assert len(world.starts) == 1 and world.needs(run, "t") == ("held", HELD_LEFT_OVER)
+    world.turns(stopped, "t", "free")
+    world.engine.advance()
+    assert len(world.starts) == 2
+
+
+def test_a_step_settled_while_the_account_is_picked_still_keeps_its_directory(world):
+    """The store lets go of a directory between the engine's look and its claim, while the agent is still in its turn."""
+    tides = world.directory("tides")
+    run = started(world.store, body_of(agent("one", tides), agent("two", tides)))
+    world.engine.advance()
+    view = world.engine._look()
+    world.says_done(run, "one", turn_over=False)
+    assert world.store.claim_ready(run, view.busy) is None
+    assert world.store.claim_ready(run) is not None  # the store alone would start it
+
+
+def test_three_sessions_of_a_run_at_once(world):
+    names = ("tides", "moon", "rocks", "shore")
+    run = started(world.store, body_of(*(agent(name, world.directory(name)) for name in names)))
+    world.engine.advance()
+    assert world.started_in() == ["tides", "moon", "rocks"] and world.needs(run, "shore") == ("held", HELD_SESSIONS)
+    world.says_done(run, "moon")
+    world.engine.advance()
+    assert world.started_in()[3:] == ["shore"]
+
+
+def test_a_step_with_skills_takes_a_claude_account_and_holds_nobody_else(world):
+    """Both steps are in one directory, and the one that cannot start comes first."""
+    tides = world.directory("tides")
+    run = started(world.store, body_of(agent("skilled", tides, skills=["tidy"]), agent("plain", tides)))
+    world.kinds = ("codex",)
+    world.engine.advance()
+    assert [start.profile for start in world.starts] == ["codex-1"]
+    assert states(world.store, run) == {"skilled": "ready", "plain": "running"}
+    world.says_done(run, "plain")
+    world.engine.advance()
+    assert world.needs(run, "skilled") == ("held", HELD_CLAUDE)
+    world.kinds = ("codex", "claude")
+    world.engine.advance()
+    assert [start.profile for start in world.starts] == ["codex-1", "claude-1"]
+
+
+def test_no_account_leaves_each_step_ready_unclaimed_and_is_asked_once_a_pass(world):
+    run = started(world.store, body_of(*(agent(name, world.directory(name)) for name in ("tides", "moon"))))
+    world.kinds = ()
+    for _ in range(3):
+        world.engine.advance()
+    assert [step["rev"] for step in world.store.run(run)["steps"]] == [1, 1]
+    assert world.needs(run, "moon") == ("held", HELD_ACCOUNT) and world.asked.count(PROMPT_KINDS) == 3
+    assert world.changed == 1  # the page is told once, not at every look
+
+
+def test_a_directory_that_is_no_longer_saved_gets_no_session(world):
+    tides = world.directory("tides")
+    run = started(world.store, body_of(agent("t", tides)))
+    world.unsaved = {tides}
+    world.engine.advance()
+    assert world.starts == [] and world.needs(run, "t") == ("held", HELD_SAVED)
+    assert world.store.run(run)["steps"][0]["rev"] == 1
+    world.unsaved = set()
+    world.engine.advance()
+    assert world.started_in() == ["tides"]
+
+
+def test_a_link_that_points_elsewhere_since_run_gets_no_session(world):
+    tides, link = world.directory("tides"), world.root / "link"
+    link.symlink_to(tides)
+    run = started(world.store, body_of(agent("t", str(link))))
+    link.unlink()
+    link.symlink_to(world.directory("private"))
+    world.unsaved = {world.directory("private")}
+    world.engine.advance()
+    assert world.starts == [] and world.needs(run, "t") == ("held", HELD_SAVED)
+
+
+def test_a_directory_unsaved_between_the_look_and_the_start_gives_the_step_back(world):
+    tides = world.directory("tides")
+    run = started(world.store, body_of(agent("t", tides)))
+    pick = world.pick
+
+    def unsaved_meanwhile(kinds):
+        world.unsaved = {tides}
+        return pick(kinds)
+
+    object.__setattr__(world.engine.rack, "pick", unsaved_meanwhile)
+    world.engine.advance()
+    assert world.starts == [] and states(world.store, run) == {"t": "ready"} and world.needs(run, "t") == ("held", HELD_SAVED)
+
+
+# ── `needs` of a step at work ─────────────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("session", "needs"),
+    [
+        (LiveSession("vc-1", "busy"), None),
+        (LiveSession("vc-1", "background"), None),
+        (LiveSession("vc-1", "unknown"), None),
+        (LiveSession("vc-1", "attention"), "asks"),
+        (LiveSession("vc-1", "free", prompted=True), "stopped"),
+        (LiveSession("vc-1", "free"), None),
+        (LiveSession("vc-1", "busy", ended=True), "stopped"),
+        (None, "gone"),
+    ],
+)
+def test_needs_of_a_running_step_is_read_off_its_session_and_moves_nothing(world, session, needs):
+    run = started(world.store, body_of(agent("t", world.directory("tides"))))
+    world.engine.advance()
+    lineage = world.lineage(run, "t")
+    world.live = {lineage: session} if session is not None else {}
+    before = world.store.run(run)
+    world.engine.advance()
+    assert world.needs(run, "t") == (needs, None) and world.store.run(run) == before
+
+
+def test_a_prompt_that_was_lost_reads_stopped(world):
+    run = started(world.store, body_of(agent("t", world.directory("tides"))))
+    world.engine.advance()
+    world.turns(run, "t", "free", prompted=False)
+    world.pass_time(FIRST_TURN_SECONDS)
+    assert world.needs(run, "t") == ("stopped", None)
+
+
+# ── Its thread ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_the_thread_looks_at_start_when_woken_and_on_a_tick_only_while_a_run_is_open(world, monkeypatch):
+    monkeypatch.setattr(playbook_engine, "TICK_SECONDS", 0.01)
+    looks, looked = [], threading.Semaphore(0)
+    advance = world.engine.advance
+
+    def counted():
+        advance()
+        looks.append(world.engine._open)
+        looked.release()
+
+    world.engine.advance = counted
+    world.engine.start()
+    try:
+        assert looked.acquire(timeout=5)
+        world.engine.session_moved()  # no run is open: nothing to look at
+        assert not looked.acquire(timeout=0.2) and looks == [False]
+        started(world.store, body_of(agent("t", world.directory("tides"))))
+        world.engine.wake()
+        assert all(looked.acquire(timeout=5) for _ in range(3)) and looks[1:4] == [True] * 3
+        assert world.started_in() == ["tides"]
+    finally:
+        world.engine.stop()
+        world.engine._thread.join(timeout=5)
+    assert not world.engine._thread.is_alive()
+
+
+def test_a_stopped_engine_starts_nothing(world):
+    started(world.store, body_of(agent("t", world.directory("tides"))))
+    world.engine.stop()
+    world.engine.advance()
+    assert world.starts == []
+
+
+# ── The bridge's half ─────────────────────────────────────────────────────────────────────────────────────────────
+
+
+class Tmux:
+    """The calls the bridge makes of tmux: `new-session` puts a stamped session in what `list-panes` answers."""
+
+    def __init__(self) -> None:
+        self.spawned: list[list[str]] = []
+        self.panes: dict[str, dict] = {}
+
+    def run(self, argv, **_kwargs):
+        argv = list(argv)
+        if "new-session" in argv:
+            self.spawned.append(argv)
+            self.panes[argv[argv.index("-s") + 1]] = json.loads(argv[-1])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def sessions(self) -> dict[str, dict]:
+        bare = {"title": None, "attached": False, "cwd": None}
+        return {name: {**bare, "lineage": lineage} for name, lineage in self.panes.items()}
+
+
+@pytest.fixture
+def bridge(tmp_path, monkeypatch):
+    """A built handler with everything a playbook run needs, behind a stand-in tmux."""
+    tmux = Tmux()
+    monkeypatch.setattr(subprocess, "run", tmux.run)
+    monkeypatch.setattr(main_module, "list_tmux_sessions", tmux.sessions)
+    monkeypatch.setattr(main_module, "read_tmux_sessions", tmux.sessions)
+    monkeypatch.setattr(main_module, "list_tmux_clients", dict)
+    (tmp_path / ".claude-a").mkdir()
+    registry = ProfileRegistry(
+        [Profile("claude-a", "A", "claude", str(tmp_path / ".claude-a"), True)],
+        "claude-a",
+        home=tmp_path,
+        source="file",
+        which=lambda name: f"/usr/bin/{name}",
+    )
+    switches = FeatureSwitches()
+    cls = build_status_handler(
+        store=StatusStore(),
+        icon_store=SessionIconStore(tmp_path / "icons.json"),
+        model_store=SessionModelStore(tmp_path / "models.json"),
+        default_session="tldrack",
+        bridge_info={"pid": 1234, "status_port": 7682, "started_at": 0},
+        control=ShutdownControl("status-only"),
+        start_dir=str(tmp_path),
+        profiles=registry,
+        auto_names=SessionNameStore(tmp_path / "names.json"),
+        rack_db=RackDb(tmp_path / "rack.sqlite"),
+        settings=DEV_SETTINGS,
+        features=switches,
+        topic_ask=lambda *_asked: pytest.fail("the bridge calls no model for a playbook run"),
+    )
+    cls.tmux, cls.switches, cls.root = tmux, switches, str(tmp_path.resolve())
+    return cls
+
+
+def test_the_bridge_starts_a_step_on_auto_in_its_directory_with_the_fixed_prompt(bridge):
+    bridge.switches.save({"set": {PLAYBOOKS: True}})
+    store = bridge.playbooks.store
+    run = started(store, body_of(agent("t", bridge.root, title="Tidy the tide tables", instruction="Say nothing of this.")))
+    bridge.playbooks.advance()
+    (argv,) = bridge.tmux.spawned
+    assert argv[:7] == ["tmux", "new-session", "-d", "-s", "vc-1", "-c", bridge.root]
+    line = " ".join(argv)
+    assert "tldrack playbook brief" in line and "Say nothing of this." not in line and "--permission-mode" not in line
+    step = store.run(run)["steps"][0]
+    assert json.loads(argv[-1]) == {"id": step["lineage"], "purpose": "playbook"} and step["state"] == "running"
+    (row,) = [row for row in object.__new__(bridge).snapshot_payload()["sessions"] if row["session"] == "vc-1"]
+    assert row["lineage"]["purpose"] == "playbook" and "tide" in row["auto_name"]
+    bridge.playbooks.advance()
+    assert len(bridge.tmux.spawned) == 1
+
+
+def test_an_account_with_no_room_left_starts_no_step(bridge, monkeypatch):
+    bridge.switches.save({"set": {PLAYBOOKS: True}})
+    pick = main_module.pick_launch_profile
+
+    class Spent:
+        def __init__(self, found) -> None:
+            self.found = found
+
+        def as_wire(self) -> dict:
+            wire = self.found.as_wire()
+            return {**wire, "ranking": [{**row, "spent": True} for row in wire["ranking"]]}
+
+    monkeypatch.setattr(main_module, "pick_launch_profile", lambda *asked: Spent(pick(*asked)))
+    store = bridge.playbooks.store
+    run = store.run(started(store, body_of(agent("t", bridge.root))))
+    bridge.playbooks.advance()
+    assert bridge.tmux.spawned == [] and bridge.playbooks.needs(run, run["steps"][0], {}) == ("held", HELD_ACCOUNT)
+
+
+def test_with_the_switch_off_and_in_a_handler_that_was_only_built_nothing_starts(bridge):
+    assert bridge.playbooks._thread is None
+    started(bridge.playbooks.store, body_of(agent("t", bridge.root)))
+    bridge.playbooks.advance()  # the switch is off until the operator turns it on
+    assert bridge.tmux.spawned == []
+
+
+def test_tmux_that_fails_is_not_a_tmux_with_no_sessions(monkeypatch):
+    def answers(returncode: int, stderr: str):
+        done = subprocess.CompletedProcess([], returncode, "", stderr)
+        monkeypatch.setattr(snapshot.subprocess, "run", lambda *_a, **_k: done)
+        return snapshot.read_tmux_sessions()
+
+    assert answers(0, "") == {}
+    assert answers(1, "no server running on /private/tmp/tmux-501/default") == {}
+    assert answers(1, "error connecting to /private/tmp/tmux-501/default (No such file or directory)") == {}
+    assert answers(1, "server exited unexpectedly") is None
+
+    def hangs(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired("tmux", 5)
+
+    monkeypatch.setattr(snapshot.subprocess, "run", hangs)
+    assert snapshot.read_tmux_sessions() is None
+
+
+def test_the_end_of_a_turn_and_of_a_session_wake_the_engine(bridge, monkeypatch):
+    woken = []
+    monkeypatch.setattr(bridge.playbooks, "session_moved", lambda: woken.append(True))
+    handler = object.__new__(bridge)
+    handler._send_json = lambda *_answer: None
+
+    def post(path: str, body: dict) -> None:
+        raw = json.dumps(body).encode()
+        handler.path, handler.rfile = path, io.BytesIO(raw)
+        handler.headers = {"Origin": "http://127.0.0.1:5173", "Content-Length": str(len(raw))}
+
+    post("/hook?session=vc-1&event=UserPromptSubmit", {"hook_event_name": "UserPromptSubmit", "prompt": "tidy"})
+    handler._handle_hook()
+    assert woken == []
+    post("/hook?session=vc-1&event=Stop", {"hook_event_name": "Stop"})
+    handler._handle_hook()
+    assert woken == [True]
+    post("/kill-session?session=vc-1", {})
+    handler._handle_kill_session()
+    assert len(woken) > 1

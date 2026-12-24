@@ -122,6 +122,7 @@ import {
     mdiPauseCircle,
     mdiPauseCircleOutline,
     mdiPencilOutline,
+    mdiPlayCircleOutline,
     mdiStar,
     mdiStarOutline,
     mdiThumbsUpDown,
@@ -301,7 +302,7 @@ const summary_counts = computed(() =>
         : ''
 );
 
-const role_icons = { coordinator: mdiCrown, plan: mdiFileEdit, fix: mdiWrench, skill: mdiLightningBolt };
+const role_icons = { coordinator: mdiCrown, plan: mdiFileEdit, fix: mdiWrench, skill: mdiLightningBolt, playbook: mdiPlayCircleOutline };
 const session_search = ref('');
 /** The bridge's answer for what the box says now: sessions whose CHAT met the terms their titles
  *  did not. The host asks (`chat-search.ts`); while a newer question is out the last answer stands,
@@ -5147,6 +5148,9 @@ span.mark__open-work {
 }
 .row__main[data-agent-role='skill'] {
     --rack-role: #86d5ff;
+}
+.row__main[data-agent-role='playbook'] {
+    --rack-role: #8fe3b0;
 }
 .row__role-mark,
 .row__star-mark,

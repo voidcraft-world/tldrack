@@ -20,6 +20,7 @@ export {
     mdiPauseCircle,
     mdiPauseCircleOutline,
     mdiPencilOutline,
+    mdiPlayCircleOutline,
     mdiStar,
     mdiStarOutline,
     mdiThumbsUpDown,

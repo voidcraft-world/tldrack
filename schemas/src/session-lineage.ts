@@ -5,7 +5,7 @@ const session_id = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 /** Bridge spawn identity. Session names remain transport addresses and can change. */
 export const session_lineage_schema = z.object({
     id: session_id,
-    purpose: z.enum(['plan', 'fix', 'skill']).optional().catch(undefined),
+    purpose: z.enum(['plan', 'fix', 'skill', 'playbook']).optional().catch(undefined),
     parent_id: session_id.optional(),
     parent_name: z.string().regex(/^[A-Za-z0-9_-]{1,200}$/).optional(),
 });
