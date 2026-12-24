@@ -6,7 +6,7 @@ import type { PlaybookRunStep, PlaybookStep } from '@tldrack/schemas/playbooks';
 import { going_for, needs_text } from './board-model.ts';
 import { needs_operator } from './run-view.ts';
 
-defineEmits<{ select: []; done: [] }>();
+defineEmits<{ select: [event: MouseEvent]; done: [] }>();
 const props = defineProps<{ step: PlaybookStep; picked: boolean; progress?: PlaybookRunStep; now: number; room: number; busy: boolean }>();
 /** Only a run gives a step a state. */
 const state = computed(() => props.progress && (props.progress.needs ?? props.progress.state));
@@ -26,8 +26,7 @@ const caveats = computed(() => props.progress?.caveats.length ?? 0);
         :class="[step.kind, { urgent, live: progress }]"
         :aria-pressed="picked"
         :title="session ? 'Open ' + session + ' on the rack' : undefined"
-        @click="$emit('select')"
-        @keydown.delete="$emit('select')"
+        @click="$emit('select', $event)"
     >
         <span class="card">
             <span class="tags">

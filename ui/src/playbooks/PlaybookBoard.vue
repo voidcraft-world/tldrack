@@ -9,7 +9,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { VueFlow, useVueFlow, MarkerType, type NodeDragEvent } from '@vue-flow/core';
 import '@vue-flow/core/dist/style.css';
-import { PLAYBOOK_TITLE_MAX, type PlaybookPosition } from '@tldrack/schemas/playbooks';
+import { PLAYBOOK_TITLE_MAX, type PlaybookPosition, type PlaybookStep as Step } from '@tldrack/schemas/playbooks';
 import { show_on_rack } from '../agent-rack/rack-focus-ask.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { local_event_source } from '../engine/terminal/local-network-gate.ts';
@@ -19,7 +19,23 @@ import RunBar from './RunBar.vue';
 import RunStepPanel from './RunStepPanel.vue';
 import { attention, room_below } from './run-view.ts';
 import StepPanel from './StepPanel.vue';
-import { add_step, change_step, connect, remove, rename, to_board, undo, type Editor } from './board-model.ts';
+import {
+    add_step,
+    change_step,
+    connect,
+    remove,
+    rename,
+    to_board,
+    undo,
+    redo,
+    can_redo,
+    duplicate,
+    for_directory,
+    move_steps,
+    paste,
+    tidy,
+    type Editor,
+} from './board-model.ts';
 import { create_playbooks_desk, desk_problem } from './playbooks-client.ts';
 import { take_addressed_run } from './run-address.ts';
 
@@ -46,12 +62,18 @@ const locked = computed(() => !!run.value || !!current.value?.acting || !editor.
 const steps = computed(() => body.value?.steps ?? []);
 const progress = computed(() => new Map(run.value?.steps.map((one) => [one.step, one])));
 const trouble = computed(() => desk_problem(view.value));
-const picked = ref<string>();
 const room = computed(() => new Map(steps.value.map((item) => [item.id, room_below(item, steps.value)])));
+const selection = ref<string[]>([]);
+const picked = computed(() => (selection.value.length === 1 ? selection.value[0] : undefined));
+const multiple = ref(false);
+const list = ref(false);
+const clipboard = shallowRef<Step[]>([]);
+const selected = computed(() => steps.value.filter((item) => selection.value.includes(item.id)));
 const step = computed(() => steps.value.find((item) => item.id === picked.value));
-const selected = computed(() => progress.value.get(picked.value ?? ''));
+const run_step = computed(() => progress.value.get(picked.value ?? ''));
 const error = ref('');
 const graph = computed(() => (body.value ? to_board(body.value) : { nodes: [], edges: [] }));
+const nodes = computed(() => graph.value.nodes.map((node) => ({ ...node, selected: !locked.value && selection.value.includes(node.id) })));
 const line = computed(() => graph.value.edges.find((edge) => edge.id === picked.value));
 const title = (id: string) => steps.value.find((item) => item.id === id)?.title ?? id;
 const edges = computed(() =>
@@ -78,8 +100,14 @@ function initialized() {
 }
 
 function select(id: string) {
+    selection.value = id ? [id] : [];
     said.value = '';
-    picked.value = id;
+    error.value = '';
+}
+
+function toggle(id: string) {
+    const ids = selected.value.map((item) => item.id);
+    selection.value = ids.includes(id) ? ids.filter((key) => key !== id) : [...ids, id];
     error.value = '';
 }
 
@@ -90,6 +118,7 @@ function visit(id: string) {
 
 // Another playbook, or its run: start at the step that waits for the operator.
 watch([() => current.value?.key, () => body.value === null, () => run.value?.id], () => {
+    multiple.value = false;
     said.value = '';
     const asks = attention(run.value?.steps ?? []).next;
     if (asks || !steps.value.some(({ id }) => id === picked.value)) select(asks ?? steps.value[0]?.id ?? '');
@@ -105,7 +134,8 @@ const SAID = {
     gone: (name: string) => `${name} is not on the rack any more.`,
     blocked: (name: string) => `Your browser blocked the rack's window. Allow it for this page, or open ${name} on the rack.`,
 };
-async function press_step(id: string) {
+async function press_step(id: string, event?: MouseEvent) {
+    if (!locked.value && (multiple.value || event?.shiftKey || event?.metaKey || event?.ctrlKey)) return toggle(id);
     select(id);
     const owner = run.value?.id;
     const name = progress.value.get(id)?.session?.name;
@@ -130,7 +160,7 @@ function apply(result: Editor | string) {
         error.value = result;
         return false;
     }
-    change(result);
+    if (result !== editor.value) change(result);
     error.value = '';
     return true;
 }
@@ -155,9 +185,29 @@ function add(directory: string | null, position?: PlaybookPosition) {
     needs_fit = !position;
 }
 
-function drop(event: DragEvent) {
+function duplicate_book() {
+    if (!editor.value || locked.value) return;
+    const copy = duplicate(
+        editor.value.body,
+        view.value.books.map((book) => book.title)
+    );
+    desk.blank();
+    change(copy);
+}
+
+function repeat(id: string, directory: string) {
+    if (locked.value || !editor.value || !apply(for_directory(editor.value, id, directory))) return;
+    select(steps.value.at(-1)?.id ?? '');
+    needs_fit = true;
+}
+
+function drop(event: DragEvent, id?: string) {
     const value = event.dataTransfer?.getData('application/x-playbook-step');
     if (!value || (value !== 'you' && !view.value.directories.includes(value))) return;
+    if (id) {
+        if (value !== 'you') repeat(id, value);
+        return;
+    }
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
     const point = project({ x: event.clientX - rect.left, y: event.clientY - rect.top });
     add(value === 'you' ? null : value, { x: point.x - 120, y: point.y - 48 });
@@ -166,8 +216,10 @@ function drop(event: DragEvent) {
 function move({ node }: NodeDragEvent) {
     const original = steps.value.find((item) => item.id === node.id);
     if (!original || locked.value || !editor.value) return;
-    apply(change_step(editor.value, { ...original, position: node.position }));
-    select(node.id);
+    if (!selection.value.includes(node.id)) select(node.id);
+    apply(
+        move_steps(editor.value, selection.value, { x: node.position.x - original.position.x, y: node.position.y - original.position.y })
+    );
 }
 
 function link(source: string, target: string) {
@@ -175,31 +227,70 @@ function link(source: string, target: string) {
 }
 
 function erase() {
-    if (!picked.value || locked.value || !editor.value) return;
-    apply(remove(editor.value, picked.value));
+    if (!selection.value.length || locked.value || !editor.value) return;
+    apply(remove(editor.value, selection.value));
     select('');
 }
 
-function restore() {
-    if (locked.value || !editor.value?.previous) return;
-    apply(undo(editor.value));
-    if (!step.value && !line.value) select('');
+function restore(forward: boolean) {
+    if (locked.value || !editor.value) return;
+    apply(forward ? redo(editor.value) : undo(editor.value));
+    if (!line.value) selection.value = selected.value.map((item) => item.id);
 }
 
+function copy() {
+    clipboard.value = selected.value;
+    said.value = `Copied ${clipboard.value.length}.`;
+    error.value = '';
+}
+
+function paste_steps() {
+    if (locked.value || !editor.value || !clipboard.value.length || !apply(paste(editor.value, clipboard.value))) return;
+    selection.value = steps.value.slice(-clipboard.value.length).map((item) => item.id);
+    said.value = '';
+    needs_fit = true;
+}
+
+function arrange() {
+    if (editor.value) apply(tidy(editor.value));
+    void nextTick(fit);
+}
+
+const arrows: Record<string, PlaybookPosition> = {
+    ArrowLeft: { x: -16, y: 0 },
+    ArrowRight: { x: 16, y: 0 },
+    ArrowUp: { x: 0, y: -16 },
+    ArrowDown: { x: 0, y: 16 },
+};
+
 function shortcut(event: KeyboardEvent) {
-    if (locked.value || !(event.target instanceof Element) || event.target.matches('input, textarea, select')) return;
-    const focused = event.target.getAttribute('data-line');
-    if (event.key === 'Delete' || event.key === 'Backspace') {
-        if (focused) select(focused);
+    if (
+        locked.value ||
+        !editor.value ||
+        !(event.target instanceof Element) ||
+        event.target.closest('input, textarea, select, form, [contenteditable]')
+    )
+        return;
+    const focused = event.target.getAttribute('data-line') ?? event.target.closest('[data-step]')?.getAttribute('data-step');
+    const key = event.key.toLowerCase();
+    const command = event.ctrlKey || event.metaKey;
+    if (key === 'delete' || key === 'backspace') {
+        if (focused && !selection.value.includes(focused)) select(focused);
         erase();
-    } else if (focused && (event.key === 'Enter' || event.key === ' ')) select(focused);
-    else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') restore();
+    } else if (command && (key === 'z' || key === 'y')) restore(key === 'y' || event.shiftKey);
+    else if (command && key === 'c' && selected.value.length && !window.getSelection()?.toString()) copy();
+    else if (command && key === 'v' && clipboard.value.length) paste_steps();
+    else if (command && key === 'a') selection.value = steps.value.map((item) => item.id);
+    else if (focused && event.target.hasAttribute('data-line') && (key === 'enter' || key === ' ')) select(focused);
+    else if (Object.hasOwn(arrows, event.key) && selected.value.length && !command && !event.altKey)
+        apply(move_steps(editor.value, selection.value, arrows[event.key]));
     else return;
     event.preventDefault();
+    event.stopPropagation();
 }
 
 // Delete can remove the focused step or line. Its following Undo then arrives on the document body.
-window.addEventListener('keydown', shortcut);
+window.addEventListener('keydown', shortcut, true);
 
 const now = ref(Date.now() / 1000);
 const clock = window.setInterval(() => {
@@ -224,7 +315,7 @@ onMounted(() => {
     window.addEventListener('beforeunload', leaving);
 });
 onBeforeUnmount(() => {
-    window.removeEventListener('keydown', shortcut);
+    window.removeEventListener('keydown', shortcut, true);
     window.removeEventListener('hashchange', go_to_run);
     document.removeEventListener('visibilitychange', looked_at);
     window.removeEventListener('beforeunload', leaving);
@@ -247,6 +338,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
             @select="desk.show"
             @add="add"
             @blank="desk.blank"
+            @duplicate="duplicate_book"
         />
         <section aria-label="Playbook board">
             <div class="bar">
@@ -264,8 +356,9 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                     <template v-if="!run">
                         <span class="saved" :class="current.save.status" role="status">{{ SAVE_WORDS[current.save.status] }}</span>
                         <button v-if="save_error" class="board-btn" @click="desk.save_now(current.key)">Retry</button>
-                        <button class="board-btn" :disabled="!picked || locked" @click="erase">Delete</button>
-                        <button class="board-btn" :disabled="!editor?.previous || locked" @click="restore">Undo</button>
+                        <button class="board-btn" :disabled="!selection.length || locked" @click="erase">Delete</button>
+                        <button class="board-btn" :disabled="!editor?.previous || locked" @click="restore(false)">Undo</button>
+                        <button class="board-btn" :disabled="!editor || !can_redo(editor) || locked" @click="restore(true)">Redo</button>
                     </template>
                     <RunBar
                         :book="current"
@@ -289,9 +382,31 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                 </div>
                 <p v-if="trouble" class="wide" role="alert">{{ trouble }}</p>
             </div>
-            <div class="ground" :style="dots" @dragover.prevent @drop.prevent="drop">
+            <div v-if="editor && !run" class="bar tools">
+                <button class="board-btn" :aria-pressed="list" @click="list = !list">{{ list ? 'Board' : 'List' }}</button>
+                <button class="board-btn" :aria-pressed="multiple" :disabled="locked" @click="multiple = !multiple">Select multiple</button>
+                <button class="board-btn" :disabled="locked || !selected.length" @click="copy">Copy</button>
+                <button class="board-btn" :disabled="locked || !clipboard.length" @click="paste_steps">Paste</button>
+                <button class="board-btn" :disabled="locked || !steps.length" @click="arrange">Tidy</button>
+            </div>
+            <div class="ground" :style="dots" @dragover.prevent @drop.prevent="drop($event)">
+                <ol v-if="list && !run" aria-label="Playbook steps">
+                    <li v-for="item in steps" :key="item.id">
+                        <button
+                            :data-step="item.id"
+                            :aria-pressed="selection.includes(item.id)"
+                            @click="press_step(item.id, $event)"
+                            @drop.stop.prevent="drop($event, item.id)"
+                        >
+                            <strong>{{ item.title }}</strong> · {{ item.kind === 'agent' ? item.directory : 'You' }}
+                            <span v-if="item.after.length">After {{ item.after.map(title).join(', ') }}</span>
+                        </button>
+                    </li>
+                </ol>
                 <VueFlow
-                    :nodes="graph.nodes"
+                    v-show="!list || !!run"
+                    :nodes="nodes"
+                    :select-nodes-on-drag="false"
                     :edges="edges"
                     :delete-key-code="null"
                     :nodes-draggable="!locked"
@@ -307,16 +422,18 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                     @pane-click="select('')"
                 >
                     <template #node-step="{ id, data }">
-                        <PlaybookStep
-                            :step="data"
-                            :picked="id === picked"
-                            :progress="progress.get(id)"
-                            :now="run?.ended_at ?? now"
-                            :room="room.get(id) ?? 0"
-                            :busy="!!current?.acting"
-                            @select="press_step(id)"
-                            @done="current && desk.act(current.key, id, 'done')"
-                        />
+                        <div :data-step="id" @drop.stop.prevent="drop($event, id)">
+                            <PlaybookStep
+                                :step="data"
+                                :picked="selection.includes(id)"
+                                :progress="progress.get(id)"
+                                :now="run?.ended_at ?? now"
+                                :room="room.get(id) ?? 0"
+                                :busy="!!current?.acting"
+                                @select="press_step(id, $event)"
+                                @done="current && desk.act(current.key, id, 'done')"
+                            />
+                        </div>
                     </template>
                 </VueFlow>
                 <p v-if="view.listed && !view.books.length" class="empty">No playbooks yet. Press + New to make one.</p>
@@ -325,21 +442,25 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                 <p v-else-if="said" class="error" role="status">{{ said }}</p>
             </div>
             <div class="bar foot">
-                <span>{{ run ? 'Layout locked' : 'Drag between dots to connect steps.' }}</span>
-                <button class="board-btn" aria-label="Zoom out" @click="zoomOut()">−</button>
-                <button class="board-btn" :aria-label="Math.round(viewport.zoom * 100) + '% · Reset zoom'" @click="zoomTo(1)">
-                    {{ Math.round(viewport.zoom * 100) }}%
-                </button>
-                <button class="board-btn" aria-label="Zoom in" @click="zoomIn()">+</button>
-                <button class="board-btn" @click="fit()">Fit</button>
+                <span>{{
+                    run ? 'Layout locked' : list ? 'Choose a step to edit what it runs after.' : 'Drag between dots to connect steps.'
+                }}</span>
+                <template v-if="!list || run">
+                    <button class="board-btn" aria-label="Zoom out" @click="zoomOut()">−</button>
+                    <button class="board-btn" :aria-label="Math.round(viewport.zoom * 100) + '% · Reset zoom'" @click="zoomTo(1)">
+                        {{ Math.round(viewport.zoom * 100) }}%
+                    </button>
+                    <button class="board-btn" aria-label="Zoom in" @click="zoomIn()">+</button>
+                    <button class="board-btn" @click="fit()">Fit</button>
+                </template>
             </div>
         </section>
         <RunStepPanel
-            v-if="run && current && step && selected"
+            v-if="run && current && step && run_step"
             :key="run.id + '/' + step.id"
             class="details"
             :step="step"
-            :progress="selected"
+            :progress="run_step"
             :now="run.ended_at ?? now"
             :open="run.state === 'open'"
             :busy="!!current.acting"
@@ -355,13 +476,29 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
             :directories="view.directories"
             :offered="step.kind === 'agent' ? view.skills.get(step.directory) : undefined"
             @look_up="desk.look_up"
+            @repeat="repeat(step.id, $event)"
             @change="(next, typing) => editor && apply(change_step(editor, next, typing))"
             @after="(source, checked) => (checked ? link(source, picked!) : editor && apply(remove(editor, source + '/' + picked)))"
         />
         <aside v-else class="details">
-            <h2>{{ picked ? 'Connection' : 'Step details' }}</h2>
-            <p v-if="line">{{ title(line.source) }} → {{ title(line.target) }}</p>
-            <p v-else>Pick a step on the board to see its details.</p>
+            <template v-if="selected.length > 1">
+                <h2>{{ selected.length }} steps selected</h2>
+                <p>Drag a selected step or use the arrow keys to move the group.</p>
+                <button
+                    class="board-btn"
+                    @click="
+                        multiple = false;
+                        select('');
+                    "
+                >
+                    Clear selection
+                </button>
+            </template>
+            <template v-else>
+                <h2>{{ picked ? 'Connection' : 'Step details' }}</h2>
+                <p v-if="line">{{ title(line.source) }} → {{ title(line.target) }}</p>
+                <p v-else>Pick a step on the board to see its details.</p>
+            </template>
         </aside>
     </div>
 </template>
@@ -396,6 +533,45 @@ section {
     overflow-wrap: anywhere;
     display: grid;
     grid-template-rows: auto minmax(0, 1fr) auto;
+    min-height: 0;
+}
+section:has(.tools) {
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+.bar.tools {
+    padding-block: 6px;
+}
+.tools [aria-pressed='true'],
+ol button[aria-pressed='true'] {
+    background: var(--tint);
+    border-color: var(--accent);
+    color: var(--accent);
+}
+ol {
+    box-sizing: border-box;
+    height: 100%;
+    margin: 0;
+    padding: 12px 20px 12px 44px;
+    overflow: auto;
+    background: var(--ground);
+}
+ol button {
+    width: 100%;
+    padding: 12px;
+    margin: 4px 0;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    text-align: left;
+    overflow-wrap: anywhere;
+    border-radius: 5px;
+}
+ol span {
+    display: block;
+    margin-top: 4px;
+    color: var(--muted);
 }
 .bar {
     position: relative;

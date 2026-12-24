@@ -424,3 +424,114 @@ test('a step whose session is not on the rack any more says so, and the stream c
     page.unmount();
     expect(stream.close).toHaveBeenCalled();
 });
+
+test('one drag covers a third directory, including the instruction, settings and a downstream review', async () => {
+    const { page, flow, button, saved } = await board_page();
+    const [, caveats, usual] = page.findAll('.details textarea');
+    await caveats.setValue(' gate \ngate');
+    expect(page.get('[role=alert]').text()).toContain('different lines');
+    await caveats.setValue('  <b>Gate</b>  \n\n Check rain ');
+    await usual.setValue('a'.repeat(501));
+    expect(page.get('[role=alert]').text()).toContain('500');
+    await usual.setValue('Bring tools\nCheck soil');
+    expect(page.find('[role=alert]').exists()).toBe(false);
+    const transfer = new Map<string, string>();
+    const dataTransfer = { setData: transfer.set.bind(transfer), getData: transfer.get.bind(transfer) };
+    await button(directories[2]).trigger('dragstart', { dataTransfer });
+    await page.get('.step strong').trigger('drop', { dataTransfer });
+    const nodes = flow.props('nodes')!;
+    expect(nodes).toHaveLength(4);
+    expect(nodes[3].data).toMatchObject({
+        directory: directories[2], instruction: 'Update it.', skills: ['check-deps'], ask_first: true,
+        usual: ['Bring tools', 'Check soil'], caveats: ['<b>Gate</b>', 'Check rain'],
+    });
+    expect(nodes[2].data.after).toEqual(['fern', 'moss', nodes[3].id]);
+    expect(page.find('.details b').exists()).toBe(false);
+    await button('Undo').trigger('click');
+    expect(flow.props('nodes')).toHaveLength(3);
+    await button('Redo').trigger('click');
+    await saved();
+    expect(bridge.playbooks[0].body.steps[3]).toMatchObject(nodes[3].data);
+    await page.get('.step.you').trigger('drop', { dataTransfer });
+    expect(page.get('[role=alert]').text()).toContain('agent step');
+    expect(flow.props('nodes')).toHaveLength(4);
+});
+
+test('shift click selects a group, a drag moves the whole group and tidy follows the lines', async () => {
+    const { page, flow, button } = await board_page();
+    await page.findAll('.step')[1].trigger('click', { shiftKey: true });
+    expect(page.findAll('.step[aria-pressed=true]')).toHaveLength(2);
+    expect(flow.props('nodes')).toMatchObject([{ selected: true }, { selected: true }, { selected: false }]);
+    flow.vm.$emit('nodeDragStop', { node: { id: 'moss', position: { x: 60, y: 200 } } });
+    await flushPromises();
+    const places = () => flow.props('nodes')!.map(node => node.position);
+    expect(places()).toEqual([{ x: 60, y: 40 }, { x: 60, y: 200 }, { x: 360, y: 80 }]);
+    await button('Tidy').trigger('click');
+    expect(places()).toEqual([{ x: 0, y: 0 }, { x: 0, y: 160 }, { x: 320, y: 0 }]);
+    await button('Undo').trigger('click');
+    await button('Undo').trigger('click');
+    expect(places()).toEqual(UPDATE.steps.map(step => step.position));
+    await button('Clear selection').trigger('click');
+    expect(page.findAll('.step[aria-pressed=true]')).toHaveLength(0);
+    flow.vm.$emit('paneClick', {});
+    await flushPromises();
+    for (const name of ['Zoom in', 'Zoom out', 'Reset zoom']) await page.get(`button[aria-label$="${name}"]`).trigger('click');
+    await button('Fit').trigger('click');
+});
+
+test('touch selection and copy work across playbooks, and duplicate saves an independent playbook', async () => {
+    const { page, flow, button, saved } = await board_page();
+    const tap = async (target: ReturnType<typeof button>) => {
+        await target.trigger('touchstart');
+        await target.trigger('touchend');
+        await target.trigger('click', { detail: 1 });
+    };
+    await tap(button('Select multiple'));
+    await tap(page.findAll('.step')[2]);
+    await tap(button('Copy'));
+    await tap(page.findAll('.book')[1]);
+    await vi.waitFor(() => expect(flow.props('nodes')).toHaveLength(2));
+    await tap(button('Paste'));
+    const nodes = flow.props('nodes')!;
+    expect(nodes).toHaveLength(4);
+    expect(nodes[3].data.after).toEqual([nodes[2].id]);
+    await saved();
+    await tap(button('Duplicate'));
+    await saved();
+    const [copy, original, target] = bridge.playbooks;
+    expect(original.body).toEqual(UPDATE);
+    expect(copy.body.title).toBe(SYNC.title + ' (copy)');
+    expect(copy.body.steps).toHaveLength(4);
+    expect(copy.body.steps[3].after).toEqual([copy.body.steps[2].id]);
+    expect(copy.body.steps[2].id).not.toBe(target.body.steps[2].id);
+    expect(button('Undo').attributes('disabled')).toBeDefined();
+    expect(bridge.runs).toHaveLength(0);
+});
+
+test('the plain list names predecessors and supports keyboard copy, paste, move, delete, undo and redo', async () => {
+    const { page, flow, button } = await board_page();
+    await button('List').trigger('click', { detail: 0 });
+    const list = page.get('ol[aria-label="Playbook steps"]');
+    const items = () => list.findAll('button');
+    expect(items()[2].text()).toContain('After Update the client, Update the server');
+    await items()[1].trigger('click', { detail: 0 });
+    await page.findAll('.details select').at(-1)!.setValue(directories[2]);
+    expect(flow.props('nodes')![3].data.directory).toBe(directories[2]);
+    await items()[2].trigger('click', { detail: 0, ctrlKey: true });
+    const key = (key: string, ctrlKey = true, shiftKey = false) => items()[2].trigger('keydown', { key, ctrlKey, shiftKey });
+    await key('c');
+    await key('v');
+    expect(items()).toHaveLength(6);
+    expect(flow.props('nodes')![4].data.after).toEqual([flow.props('nodes')![5].id]);
+    await key('ArrowRight', false);
+    expect(flow.props('nodes')![5].position.x).toBe(16);
+    await key('a');
+    await key('Delete', false);
+    expect(items()).toHaveLength(0);
+    await button('Undo').trigger('click');
+    await key('z', true, true);
+    expect(items()).toHaveLength(0);
+    await button('Undo').trigger('click');
+    await button('Board').trigger('click');
+    expect(page.findAll('.step')).toHaveLength(6);
+});

@@ -3,7 +3,14 @@ import { test } from 'node:test';
 import { PLAYBOOK_POSITION_MAX, PLAYBOOK_STEPS_MAX, PLAYBOOK_STEP_RE, playbook_body_schema } from '@tldrack/schemas/playbooks';
 import {
     add_step,
+    can_redo,
     change_step,
+    duplicate,
+    for_directory,
+    move_steps,
+    paste,
+    redo,
+    tidy,
     connect,
     going_for,
     needs_text,
@@ -68,7 +75,7 @@ test('delete a line or a step with both incoming and outgoing lines, then undo o
     for (const change of [deleted, cut]) {
         const restored = undo(change);
         assert.deepEqual(restored.body, editor.body);
-        assert.equal(undo(restored), restored);
+        assert.deepEqual(undo(restored).body, UPDATE);
     }
 });
 
@@ -126,4 +133,77 @@ test('a step says what it waits for in its own line, else in words, and how long
     assert.equal(going_for({ started_at: 40, ended_at: null }, 100), '1m');
     assert.equal(going_for({ started_at: 40, ended_at: 52 }, 100), '12s');
     assert.equal(going_for({ started_at: 140, ended_at: null }, 100), '0s');
+});
+
+test('a directory gets a parallel step with the same work, including the lines before and after it', () => {
+    const base = accepted(connect(open_book(UPDATE), 'moss', 'fern'));
+    const original = base.body.steps[0];
+    assert.equal(original.kind, 'agent');
+    const source = { ...original, caveats: ['Watch the gate'], usual: ['Check the lock'] };
+    const editor = change_step(base, source);
+    const next = accepted(for_directory(editor, 'fern', directories[2]));
+    const [, , review, added] = next.body.steps;
+    assert.notEqual(added.id, source.id);
+    assert.notEqual(added.title, source.title);
+    assert.deepEqual(added, { ...source, id: added.id, title: added.title, directory: directories[2], position: { x: 320, y: 320 } });
+    assert.deepEqual(review.after, ['fern', 'moss', added.id]);
+    assert.match(String(for_directory(next, 'review', directories[2])), /agent step/);
+    assert.equal(typeof for_directory(next, 'fern', 'bad'), 'string');
+    assert.deepEqual(undo(next).body, editor.body);
+});
+
+test('paste remaps only internal lines, moves as one group at the boundary, and never inserts a partial selection', () => {
+    const editor = open_book(UPDATE);
+    const pasted = accepted(paste(editor, [UPDATE.steps[0], UPDATE.steps[2]]));
+    const [, , , agent, review] = pasted.body.steps;
+    assert.deepEqual(review.after, [agent.id]);
+    assert.deepEqual(pasted.body.steps.slice(0, 3), UPDATE.steps);
+    assert.ok(agent.position.y > UPDATE.steps[1].position.y);
+    const ids = [agent.id, review.id];
+    const moved = accepted(move_steps(pasted, ids, { x: 1e7, y: -1e7 }));
+    assert.deepEqual(moved.body.steps[3].position, { x: PLAYBOOK_POSITION_MAX - 360, y: -PLAYBOOK_POSITION_MAX });
+    assert.deepEqual(moved.body.steps[4].position, { x: PLAYBOOK_POSITION_MAX, y: -PLAYBOOK_POSITION_MAX + 80 });
+    assert.deepEqual(remove(moved, ids).body, UPDATE);
+    let almost = editor;
+    while (almost.body.steps.length < PLAYBOOK_STEPS_MAX - 1) almost = accepted(add_step(almost, null));
+    assert.match(String(paste(almost, UPDATE.steps)), /at most/);
+    assert.match(String(for_directory(accepted(add_step(almost, null)), 'fern', directories[2])), /at most/);
+});
+
+test('duplicate has its own ids, valid bounded title, settings, positions, lines and empty history', () => {
+    const body = { ...UPDATE, summary: 'The whole garden', title: '🌲'.repeat(120), learn: 'auto' as const };
+    const first = accepted(duplicate(body, []));
+    const second = accepted(duplicate(body, [first.body.title]));
+    assert.notEqual(first.body.title, second.body.title);
+    assert.equal(second.previous, undefined);
+    const [one, two, review] = second.body.steps;
+    assert.deepEqual(review.after, [one.id, two.id]);
+    assert.deepEqual(second.body, { ...body, title: second.body.title, steps: body.steps.map((step, index) => ({
+        ...step, id: second.body.steps[index].id, after: index === 2 ? [one.id, two.id] : [],
+    })) });
+    assert.ok(body.steps.every(step => !second.body.steps.some(copy => copy.id === step.id)));
+});
+
+test('tidy follows the longest chain and the whole edit can be undone and redone byte for byte', () => {
+    const start = open_book(UPDATE);
+    const linked = accepted(connect(start, 'moss', 'fern'));
+    const arranged = accepted(tidy(linked));
+    assert.deepEqual(arranged.body.steps.map(step => step.position), [{ x: 320, y: 0 }, { x: 0, y: 0 }, { x: 640, y: 0 }]);
+    const repeated = accepted(for_directory(arranged, 'fern', directories[2]));
+    const pasted = accepted(paste(repeated, repeated.body.steps));
+    const typed = rename(rename(pasted, 'T'), 'Title');
+    const edits = [start, linked, arranged, repeated, pasted, typed, remove(typed, 'moss')];
+    let current = edits.at(-1)!;
+    for (const before of edits.slice(0, -1).reverse()) {
+        current = undo(current);
+        assert.equal(JSON.stringify(current.body), JSON.stringify(before.body));
+    }
+    assert.equal(undo(current), current);
+    assert.equal(can_redo(rename(current, 'Another path')), false);
+    for (const after of edits.slice(1)) {
+        assert.ok(can_redo(current));
+        current = redo(current);
+        assert.equal(JSON.stringify(current.body), JSON.stringify(after.body));
+    }
+    assert.equal(redo(current), current);
 });
