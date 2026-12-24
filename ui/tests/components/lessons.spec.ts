@@ -45,7 +45,7 @@ const paused: LessonRecord = {
 const NONE: LessonCounts = { waiting: 0, oldest_waiting_at: null, drafts: 0, paused: 0, expired: 0 };
 const ready = (counts: Partial<LessonCounts> = {}): LessonsCount => ({ status: 'ready', counts: { ...NONE, ...counts } });
 const folded: LessonsView = { count: ready({ drafts: 1 }), list: null, press: null, busy: false };
-const base_list: LessonsList = { tab: 'draft', status: 'ready', runs: [], lessons: [DRAFT], more: false, more_loading: false, detail: null };
+const base_list: LessonsList = { tab: 'draft', status: 'ready', runs: [], lessons: [DRAFT], more: false, more_loading: false, detail: null, comparison: null };
 const listed = (list: Partial<LessonsList> = {}, more: Partial<LessonsView> = {}): LessonsView => ({ ...folded, list: { ...base_list, ...list }, ...more });
 const base_detail: LessonsDetail = {
     id: DRAFT.id,

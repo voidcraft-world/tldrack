@@ -617,6 +617,16 @@ class LessonStore:
         more = len(rows) > read["limit"]
         return {"lessons": lessons, "next_before": lessons[-1]["seq"] if more else None, "unassigned": unassigned}
 
+    def repositories(self) -> list[str]:
+        """Every repository with a lesson, or with a step that lessons were chosen for: the one with the newest such step first."""
+        with self.db.read() as conn:
+            rows = conn.execute(
+                "SELECT repository FROM (SELECT repository, seq, 1 AS step FROM lesson_assignments"
+                " UNION ALL SELECT repository, seq, 0 FROM lessons)"
+                " GROUP BY repository ORDER BY MAX(step) DESC, MAX(CASE WHEN step THEN seq END) DESC, MAX(seq) DESC"
+            ).fetchall()
+        return [row["repository"] for row in rows]
+
     def runs(self, read: RunsRead) -> dict[str, Any]:
         """The runs that wait to be read, or all that are there, newest first, each with whether it had friction."""
         with self.db.read() as conn:

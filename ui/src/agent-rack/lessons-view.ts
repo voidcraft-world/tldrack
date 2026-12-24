@@ -29,6 +29,8 @@ import {
     type LessonAction,
     type LessonArm,
     type LessonAssignment,
+    type LessonComparedArm,
+    type LessonComparison,
     type LessonConfidence,
     type LessonDecision,
     type LessonEntry,
@@ -335,6 +337,63 @@ export function older_reports_text({ reports }: Pick<LessonRecord, 'reports'>, h
 export function unassigned_text(unassigned: number | undefined): string | null {
     if (!unassigned) return null;
     return `${plural(unassigned, 'step')} started with no choice of lessons, because making it failed. No lesson lists ${unassigned === 1 ? 'it' : 'them'}.`;
+}
+
+// ── do lessons help? ─────────────────────────────────────────────────────────
+
+/** One arm's figure. The bridge has none: it is drawn as MISSING_FIGURE, and `note` says why. */
+interface ComparisonCell {
+    figure: number | typeof MISSING_FIGURE;
+    note?: string;
+}
+export interface ComparisonRow {
+    label: string;
+    title: string;
+    /** With lessons, then without. */
+    cells: ComparisonCell[];
+}
+
+const MISSING_FIGURE = '—';
+/** `none`: why the bridge may have no figure for it. */
+type ArmRow = [key: Exclude<keyof LessonComparedArm, 'checked'>, label: string, title: string, none?: string];
+const ENDS: ArmRow[] = [
+    ['steps', 'Steps', 'Steps that a lesson fits: two of every three are given it, one goes without'],
+    ['clean', 'Clean', 'Finished with no correction after the worker first called it ready'],
+    ['corrected', 'Corrected', 'Finished after at least one correction'],
+    ['unknown', 'Unknown', 'Finished, with no record of whether it was corrected. In no share'],
+    ['abandoned', 'Abandoned', 'Given up. In no share'],
+    ['open', 'Still open', 'Not finished yet'],
+];
+const BESIDE: ArmRow[] = [
+    ['questions', 'Questions', 'Questions its finished steps asked'],
+    ['hours_to_merge', 'Hours to merge', 'Median, from the first start of a step to its merge', 'none merged'],
+    ['failing', 'Failing checks', 'Finished steps with a failing check, of those with checks seen', 'no checks seen'],
+    ['wrong', 'Reported wrong', 'Times a worker reported that a lesson it was given is wrong', 'had none to report'],
+];
+
+/**
+ * The two arms side by side: how their steps ended, which the bridge's words are about, and `beside` it what nothing is
+ * claimed of. Every figure is the bridge's own. Null before a worker has read a lesson: no step counts yet, so a 0 would
+ * say that none was assigned. A result has only steps that ended, so it has no row for the open ones.
+ */
+export function comparison_rows({ state, arms }: LessonComparison): { ends: ComparisonRow[]; beside: ComparisonRow[] } | null {
+    if (state === 'not_started') return null;
+    const draw = ([key, label, title, none]: ArmRow): ComparisonRow => ({
+        label,
+        title,
+        cells: [arms.given, arms.held_out].map((arm) => {
+            const of_checked = key === 'failing';
+            const figure = of_checked && arm.checked === 0 ? null : arm[key];
+            if (figure === null) return { figure: MISSING_FIGURE, note: none };
+            return of_checked ? { figure, note: `of ${plural(arm.checked, 'step')}` } : { figure };
+        }),
+    });
+    return { ends: ENDS.filter(([key]) => key !== 'open' || state !== 'reached').map(draw), beside: BESIDE.map(draw) };
+}
+
+/** Steps that finished once the result was fixed, or null with none. */
+export function later_text({ later }: Pick<LessonComparison, 'later'>): string | null {
+    return later ? `${plural(later, 'step')} finished later: not in this result.` : null;
 }
 
 /** What a scope preview found, and `broad` when it fits so many steps that it says little about any. */

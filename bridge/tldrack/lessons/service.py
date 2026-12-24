@@ -53,11 +53,13 @@ from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 from tldrack.findings import compact_json
+from tldrack.lessons.compare import look
 from tldrack.lessons.evidence import NoPacket, collect_run, known_that_fit
 from tldrack.lessons.reflector import REFLECTOR_LIMITS, ReflectorSetup, reflect
 from tldrack.lessons.store import Answered, LessonRefused, LessonStore, Unanswered
 from tldrack.lessons.wire import (
     LESSON_NO_PACKET_REASONS,
+    LESSONS_COMPARISON_ROUTE,
     LESSONS_COUNTS_ROUTE,
     LESSONS_FEATURE,
     DecideAction,
@@ -72,6 +74,7 @@ from tldrack.lessons.wire import (
     RunsRead,
     check_action,
     check_wrong,
+    comparison_request,
     read_request,
     run_stopped,
 )
@@ -187,13 +190,15 @@ class LessonService:
     # ── What the routes answer ──
 
     def read(self, path: str, query: str) -> Json:
-        """The body of a 200 for `GET /lessons` or its counts. Raises LessonRefused."""
+        """The body of a 200 for `GET /lessons`, its counts or its comparison. Raises LessonRefused."""
         self._need_on()
         if path == LESSONS_COUNTS_ROUTE:
             if query:
                 raise LessonRefused("invalid", "the counts take no parameter")
             return cast(Json, self.store.counts())
         try:
+            if path == LESSONS_COMPARISON_ROUTE:
+                return self._compared(comparison_request(query).get("repo"))
             read = read_request(query)
         except LessonInvalid as invalid:
             raise LessonRefused("invalid", str(invalid)) from None
@@ -204,6 +209,15 @@ class LessonService:
         if "runs" in read:
             return self.store.runs(cast(RunsRead, read))
         return self.store.page(cast(PageRead, read))
+
+    def _compared(self, repository: str | None) -> Json:
+        """Whether lessons help in one repository: the one asked for, or the one whose step was the last to have its lessons
+        chosen. THIS READ WRITES, at most twice for a repository in its whole life: what is stored, and why a read does it:
+        owned by `compare.py` — see WHO STORES there. A repository that has no lesson here is no report, and stores nothing."""
+        there = self.store.repositories()
+        asked = repository if repository is not None else next(iter(there), None)
+        report = look(self.store.db, self.store.run_root, asked) if asked is not None and asked in there else None
+        return {"repositories": there, "report": report}
 
     def act(self, body: object) -> Json:
         """`POST /lessons/action`, once the caller has checked the decision secret. Raises LessonRefused."""

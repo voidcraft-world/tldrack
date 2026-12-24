@@ -10,10 +10,12 @@
  *   folded   the counts route and nothing else, every LESSONS_FOLDED_POLL_MS. No title and no lesson reaches the page.
  *   open     the counts, one page (the runs or the lessons of the tab that is shown), and the one lesson being read with
  *            its source and history, every LESSONS_OPEN_POLL_MS. A scope preview is asked once per press, never polled.
+ *            So is the comparison of the two arms, and that read stores: owned by `bridge/tldrack/lessons/compare.py` —
+ *            see WHO STORES there.
  *
  * What a count is when there is no number, which late answers are dropped, an older bridge, and how a press is sent: owned
- * by `section-reads.ts` — see the notes there. A preview is the one answer that outlives a poll: it is used as long as it
- * is still the preview asked for.
+ * by `section-reads.ts` — see the notes there. A preview and a comparison are the answers that outlive a poll: each is used
+ * as long as it is still the one asked for. A bridge from before the comparison lacks that alone, so the rest goes on.
  *
  * THE CLOCK IS THE BRIDGE'S. Whether a kept lesson is expired is the bridge's answer, so a page is never refused, and
  * no row dropped, by this browser's clock.
@@ -31,6 +33,7 @@ import { z } from 'zod';
 
 import {
     LESSONS_ACTION_ROUTE,
+    LESSONS_COMPARISON_ROUTE,
     LESSONS_COUNTS_ROUTE,
     LESSONS_FEATURE,
     LESSONS_PAGE_DEFAULT,
@@ -38,6 +41,9 @@ import {
     LESSONS_ROUTE,
     LESSON_STANDINGS,
     lesson_action_schema,
+    lesson_comparison_query,
+    lesson_comparison_reply_schema,
+    lesson_comparison_request_schema,
     lesson_conflict_reply_schema,
     lesson_counts_reply_schema,
     lesson_decide_reply_schema,
@@ -54,6 +60,7 @@ import {
     lessons_query,
     type LessonAction,
     type LessonAssignment,
+    type LessonComparison,
     type LessonCounts,
     type LessonDetailReply,
     type LessonEntry,
@@ -95,6 +102,8 @@ export const LESSONS_FOLDED_POLL_MS = 15_000;
 export const LESSONS_OPEN_POLL_MS = 5_000;
 /** A preview tries a scope on every recent step of the repository, so it may take longer than a read of what is stored. */
 const PREVIEW_TIMEOUT_MS = 10_000;
+/** A comparison reads the record of every run that a compared step is in. */
+const COMPARISON_TIMEOUT_MS = 15_000;
 
 // ── what the section draws ───────────────────────────────────────────────────
 
@@ -127,6 +136,18 @@ export interface LessonsDetail {
     preview: LessonsPreview | null;
 }
 
+/** Whether lessons helped, in one repository. `missing`: a bridge from before the route, and only this is missing. */
+export interface LessonsComparison {
+    /** The repository that was chosen. Absent: the bridge's own choice, which `report` names. */
+    repository?: string;
+    status: 'loading' | 'ready' | 'missing' | 'failed';
+    error?: string;
+    /** Those to choose from. Kept while another one is read. */
+    repositories: readonly string[];
+    /** Null until it was read, and when there is nothing to compare at all. */
+    report: LessonComparison | null;
+}
+
 /** What an open section holds. `failed` keeps what was read before it. */
 export interface LessonsList {
     tab: LessonsTab;
@@ -140,6 +161,8 @@ export interface LessonsList {
     more: boolean;
     more_loading: boolean;
     detail: LessonsDetail | null;
+    /** Null while it is folded, which asks nothing. Another tab leaves it. */
+    comparison: LessonsComparison | null;
 }
 
 /** What an action is about, as the bridge says it stands. */
@@ -186,6 +209,9 @@ const lessons_command_schema = z.discriminatedUnion('do', [
     z.strictObject({ do: z.literal('read'), id: lesson_id_schema }),
     /** Try the scope of the lesson being read, or this one in its place, on past steps. */
     z.strictObject({ do: z.literal('preview'), scope: lesson_scope_schema.optional() }),
+    /** Open the comparison, or read it again, of this repository or of the bridge's own choice. */
+    z.strictObject({ do: z.literal('compare'), repository: lesson_comparison_request_schema.shape.repo }),
+    z.strictObject({ do: z.literal('uncompare') }),
     /** Reflect on one run, or decide about one lesson. */
     z.strictObject({ do: z.literal('send'), action: lesson_action_schema }),
     z.strictObject({
@@ -334,6 +360,7 @@ function create_lessons_browser(deps: SectionBrowserDeps): SectionBrowser<Lesson
         runs: NO_PAGES,
         lessons: NO_PAGES,
         detail: null,
+        comparison: null,
     });
 
     /** The bridge has no lessons, or has them switched off: nothing held is true any more. */
@@ -427,6 +454,33 @@ function create_lessons_browser(deps: SectionBrowserDeps): SectionBrowser<Lesson
         deps.on_change();
     }
 
+    async function compare(repository: string | undefined): Promise<void> {
+        const before = list?.comparison;
+        if (!reads.may_ask() || list === null) return;
+        if (before?.status === 'loading' && before.repository === repository) return;
+        const chosen = repository === undefined ? {} : { repository };
+        const mine: LessonsComparison = { ...chosen, status: 'loading', repositories: before?.repositories ?? [], report: null };
+        list.comparison = mine;
+        deps.on_change();
+        const result = only(
+            await reads.read(
+                LESSONS_COMPARISON_ROUTE,
+                lesson_comparison_query({ repo: repository }),
+                lesson_comparison_reply_schema,
+                COMPARISON_TIMEOUT_MS
+            ),
+            ({ report }) => repository === undefined || report === null || report.repository === repository,
+            OTHER_ANSWER
+        );
+        // Another repository, a fold and the switch each took it away.
+        if (reads.is_disposed() || list?.comparison !== mine) return;
+        if (result.kind === 'ok') list.comparison = { ...mine, status: 'ready', ...result.reply };
+        else if (result.kind === 'failed') list.comparison = { ...mine, status: 'failed', error: result.error };
+        else if (result.kind === 'missing') list.comparison = { ...mine, status: 'missing' };
+        else settle_closed([result]);
+        deps.on_change();
+    }
+
     // ── a press ──────────────────────────────────────────────────────────────
 
     /** Draw what an action brought back, without waiting for the reread. */
@@ -495,7 +549,7 @@ function create_lessons_browser(deps: SectionBrowserDeps): SectionBrowser<Lesson
         switch (command.do) {
             case 'open':
                 if (list !== null && list.status !== 'missing' && list.tab === command.tab) return;
-                list = open_list(command.tab, { status: 'loading' });
+                list = { ...open_list(command.tab, { status: 'loading' }), comparison: list?.comparison ?? null };
                 reads.restart();
                 break;
             case 'fold':
@@ -514,6 +568,10 @@ function create_lessons_browser(deps: SectionBrowserDeps): SectionBrowser<Lesson
                 if (!list?.detail) return;
                 list.detail = null;
                 break;
+            case 'uncompare':
+                if (!list?.comparison) return;
+                list.comparison = null;
+                break;
             case 'clear':
                 // One that is out says what it does until it is over.
                 if (press === null || busy) return;
@@ -526,6 +584,8 @@ function create_lessons_browser(deps: SectionBrowserDeps): SectionBrowser<Lesson
                 return void more_history();
             case 'preview':
                 return void preview(command.scope);
+            case 'compare':
+                return void compare(command.repository);
             case 'send':
                 return void send([command.action]);
             case 'reflect_all':

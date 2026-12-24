@@ -245,6 +245,36 @@ describe('the exchange: reflections, decisions, assignments, wrong reports, read
   });
 });
 
+describe('the comparison', () => {
+  const { replies, invalid } = JSON.parse(readFileSync(new URL('./fixtures/lesson-comparisons.json', import.meta.url), 'utf8')) as {
+    replies: Record<string, lessons.LessonComparisonReply>;
+    invalid: Array<{ why: string; query: string }>;
+  };
+  const schema = lessons.lesson_comparison_reply_schema;
+
+  it('reads every reply the bridge gives, whole, one of each state', () => {
+    for (const [name, reply] of Object.entries(replies)) assert.deepEqual(schema.parse(reply), reply, name);
+    assert.deepEqual(new Set(Object.values(replies).flatMap(({ report }) => report?.state ?? [])), new Set(lessons.LESSON_COMPARISON_STATES));
+  });
+
+  it('refuses a result before the number is reached, a report of another repository, and a figure that is absent', () => {
+    const { too_few, reached } = replies as Record<'too_few' | 'reached', lessons.LessonComparisonReply>;
+    const report = too_few.report!;
+    const { hours_to_merge: _, ...given } = report.arms.given;
+    for (const change of [{ result: reached.report!.result }, { repository: 'third-app-0a1b2c3d' }, { since: null }, { words: ' ' }, { arms: { ...report.arms, given } }])
+      assert.equal(accepts(schema, { ...too_few, report: { ...report, ...change } }), false, JSON.stringify(Object.keys(change)));
+    assert.equal(accepts(schema, { ...reached, report: { ...reached.report, result: null } }), false);
+    const none = { difference: null, low: null, high: null, by_runs: { runs: 9, low: null, high: null } };
+    assert.ok(accepts(schema, { ...reached, report: { ...reached.report, result: none } }), 'an arm with no step gives no difference');
+  });
+
+  it('asks for one repository or none, and nothing else', () => {
+    const parse = (query: string) => lessons.parse_lesson_comparison_query(new URLSearchParams(query));
+    for (const { why, query } of invalid) assert.equal(parse(query).success, false, why);
+    for (const read of [{}, { repo: 'sample-app-0a1b2c3d' }]) assert.deepEqual(parse(lessons.lesson_comparison_query(read)).data, read);
+  });
+});
+
 describe('a request says what, never who', () => {
   const act = { action: 'keep', id: 'L-00000001', if_rev: 1 };
   const { lesson } = reply_to<lessons.LessonDecideReply>('KEEP with an edited lesson');

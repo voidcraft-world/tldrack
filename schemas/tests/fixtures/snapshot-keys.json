@@ -148,6 +148,7 @@
       "/reviews/status",
       "/lessons",
       "/lessons/counts",
+      "/lessons/comparison",
       "/playbooks"
     ],
     "POST": [

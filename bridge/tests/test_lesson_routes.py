@@ -20,8 +20,9 @@ from itertools import count
 from pathlib import Path
 
 import pytest
+from test_lesson_compare import CORRECTED, Trial, by_chance
 from test_lesson_reflector import ANSWERS, Reflector
-from test_lesson_store import EXCHANGE, HERE, exchange_rack, settle
+from test_lesson_store import EXCHANGE, FIXTURES, HERE, T0, THERE, exchange_rack, settle
 from test_lesson_store import Rack as Rows
 from test_memory_routes import EVIL, LINEAGES, PANE_OF, Rack, bare, build_rack  # noqa: F401 — `bare` is a fixture
 from test_reviewer import TOKEN, reported, stream
@@ -42,7 +43,16 @@ OPERATOR = {"Origin": PAGE, SECRET_HEADER: "s" * 43}
 RUN, NEXT, LAST, EARLY = "R0102-ab12", "R0103-ab12", "R0104-ab12", "R0101-ab12"
 MISSING = "L-0badcafe"
 ACTION = wire.LESSONS_ACTION_ROUTE
-READS = ("/lessons", "/lessons?runs=waiting", f"/lessons?id={MISSING}", f"/lessons?preview={MISSING}", "/lessons/counts")
+COMPARISON = wire.LESSONS_COMPARISON_ROUTE
+READS = (
+    "/lessons",
+    "/lessons?runs=waiting",
+    f"/lessons?id={MISSING}",
+    f"/lessons?preview={MISSING}",
+    "/lessons/counts",
+    COMPARISON,
+)
+COMPARISONS = json.loads((FIXTURES / "lesson-comparisons.json").read_text(encoding="utf-8"))
 TABLES = ("lessons", "lesson_entries", "lesson_reflections")
 WAIT = 20.0
 #: In every text a run or a model wrote here, and in nothing else.
@@ -612,7 +622,7 @@ def test_only_the_action_routes_preflight_allows_the_secret(lessons: Lessons) ->
         return response.getheader("Access-Control-Allow-Headers")
 
     assert allowed(ACTION) == f"Content-Type, {SECRET_HEADER}"
-    assert {allowed("/lessons"), allowed("/lessons/counts")} == {"Content-Type"}
+    assert {allowed("/lessons"), allowed("/lessons/counts"), allowed(COMPARISON)} == {"Content-Type"}
 
 
 def test_what_the_wire_refuses_is_a_400_that_stores_nothing(lessons: Lessons) -> None:
@@ -693,6 +703,102 @@ def test_the_wires_exchange_replays_over_http(fresh: Lessons, monkeypatch) -> No
             assert (status, reply) == (step["status"], expected), step["note"]
             asked += 1
     assert asked == sum(bool({"act", "wrong", "read", "count"} & step.keys()) for step in EXCHANGE["steps"]) > 50
+
+
+# ── The comparison ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def few(root: Path) -> None:
+    """One arm has two steps, of which one went on to a merge, and the other arm has none."""
+    trial = Trial(root)
+    trial.place("R0002-ab12", "S1", "given", CORRECTED, at=T0 + 60)
+    trial.place("R0002-ab12", "S2", "given", "open", at=T0 + 60)
+
+
+def on_the_way(root: Path) -> None:
+    trial = Trial(root)
+    trial.place("R0002-ab12", "S1", "given", at=T0 + 60, repository=THERE)
+    trial.fill(100, by_chance(7, 0.5, 0.5))
+
+
+RACKS: dict[str, Callable[[Path], object]] = {
+    "none": lambda root: None,
+    "not_started": lambda root: Trial(root, read=False),
+    "first_steps": few,
+    "too_few": on_the_way,
+    "out_of_reach": lambda root: Trial(root).fill(110, by_chance(6, 0.5, 0.9), a_day=3 / 7),
+    "reached": lambda root: Trial(root).fill(300, by_chance(8, 0.45, 0.75)),
+}
+
+
+def compared(lessons: Lessons) -> list[tuple]:
+    with lessons.service.store.db.read() as conn:
+        return [tuple(row) for row in conn.execute("SELECT * FROM lesson_comparisons")]
+
+
+@pytest.mark.parametrize("name", RACKS)
+def test_the_comparison_answers_what_the_page_is_tested_on(fresh: Lessons, name: str) -> None:
+    """`schemas/tests/fixtures/lesson-comparisons.json`, from an invented rack each. The page's tests draw the same replies."""
+    RACKS[name](fresh.root)
+    fresh.switch(True)
+    said = fresh.ask("GET", COMPARISON)
+    assert said == (200, COMPARISONS["replies"][name])
+    stored = compared(fresh)
+    assert len(stored) == (name in ("too_few", "out_of_reach", "reached"))
+    assert fresh.ask("GET", f"{COMPARISON}?repo={HERE}") == (
+        (200, {"repositories": [], "report": None}) if name == "none" else said
+    )
+    assert compared(fresh) == stored, "once each"
+
+
+def test_every_reply_of_the_fixture_comes_from_a_rack() -> None:
+    assert COMPARISONS["replies"].keys() == RACKS.keys()
+
+
+@pytest.fixture
+def due(fresh: Lessons) -> Lessons:
+    """The number was reached and nobody looked: the next look stores it and the result."""
+    RACKS["reached"](fresh.root)
+    fresh.switch(True)
+    return fresh
+
+
+@pytest.mark.parametrize(
+    "wrong", [EVIL, {"Host": "rebound.example"}, {"Origin": "http://127.0.0.1:9999"}, {"Sec-Fetch-Site": "cross-site"}]
+)
+def test_another_site_cannot_make_it_store(due: Lessons, wrong: dict) -> None:
+    for path in (COMPARISON, f"{COMPARISON}?repo={HERE}"):
+        assert due.ask("GET", path, headers=wrong)[0] == 403
+    assert compared(due) == []
+    assert due.ask("GET", COMPARISON, headers={"Origin": PAGE})[0] == 200 and len(compared(due)) == 1
+
+
+def test_a_look_that_is_refused_or_finds_nothing_stores_nothing(due: Lessons) -> None:
+    for case in COMPARISONS["invalid"]:
+        status, reply = due.ask("GET", f"{COMPARISON}?{case['query']}")
+        assert (status, reply["code"]) == (400, "invalid") and MARK not in reply["error"], case["why"]
+    assert due.ask("GET", f"{COMPARISON}?repo={THERE}") == (200, {"repositories": [HERE], "report": None})
+    due.switch(False)
+    assert due.ask("GET", COMPARISON)[1]["code"] == "off"
+    assert compared(due) == []
+
+
+def test_a_result_that_cannot_be_stored_is_not_answered(due: Lessons) -> None:
+    with due.service.store.db.write() as conn:
+        conn.execute("CREATE TRIGGER no_room BEFORE INSERT ON lesson_comparisons BEGIN SELECT RAISE(ABORT, 'full'); END")
+    assert due.ask("GET", COMPARISON) == (500, {"ok": False, "error": "the lesson store cannot be used right now"})
+
+
+def test_no_other_route_looks_and_no_agents_door_knows_of_it(due: Lessons) -> None:
+    """A lead that heard how its arms compare could act on it. The LEAD verbs, the CLI and the script runner never name it."""
+    for path in (*READS[:-1], "/snapshot", "/lead/state", "/features"):
+        due.ask("GET", path) if path in READS else due.rack.call("GET", path)
+    assert compared(due) == []
+    package = Path(service.__file__).parent.parent
+    for file in [*(package / "lead").rglob("*.py"), *(package / "rack_script").rglob("*.*"), *package.glob("*_cli.py")]:
+        if file.suffix in (".py", ".mjs", ".ts"):
+            text = file.read_text(encoding="utf-8")
+            assert "lessons/comparison" not in text and "lessons.compare" not in text, file.name
 
 
 # ── Off ───────────────────────────────────────────────────────────────────────────────────────────────────────────
