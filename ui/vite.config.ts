@@ -35,6 +35,7 @@ export default defineConfig({
                 settings: page('settings.html'),
                 training: page('training.html'),
                 plans: page('plans.html'),
+                playbooks: page('playbooks.html'),
                 decisions: page('decisions.html'),
             },
         },

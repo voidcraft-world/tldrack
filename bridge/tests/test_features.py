@@ -13,6 +13,7 @@ from tldrack.features import (
     ADVERSARIAL_REVIEW,
     LEAD_LESSONS,
     AUTO_PR,
+    PLAYBOOKS,
     AUTO_UPDATE,
     BRIDGE_FEATURES,
     CODE_WATCH,
@@ -87,6 +88,7 @@ def test_no_file_runs_everything(tmp_path):
         QUIET_TURNS,
         ADVERSARIAL_REVIEW,
         LEAD_LESSONS,
+        PLAYBOOKS,
     ]
     assert switches.view()["error"] is None and switches.off_keys() == []
     assert not switches.path.exists()  # reading never writes

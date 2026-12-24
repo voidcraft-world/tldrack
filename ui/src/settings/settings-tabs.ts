@@ -11,6 +11,7 @@ import {
     EVALS_PAGE,
     OFFICE_PAGE,
     PLANS_PAGE,
+    PLAYBOOKS_PAGE,
     RACK_PAGE,
     REVIEW_PAGE,
     TRAINING_PAGE,
@@ -50,7 +51,7 @@ export const SETTINGS_TABS = [
         id: 'help',
         label: 'Help & tools',
         group: 'System',
-        title: 'How the rack works, diagram, review, office, evals, training, plans, decisions and keyboard shortcuts',
+        title: 'How the rack works, diagram, review, office, evals, training, plans, playbooks, decisions and keyboard shortcuts',
     },
 ] as const;
 
@@ -116,6 +117,8 @@ export function page_links(page_href: string): PageLink[] {
         { label: 'Evals', title: 'The eval results', page: EVALS_PAGE },
         { label: 'Training', title: 'Compare Laya snapshots and review training results', page: TRAINING_PAGE },
         { label: 'Plans', title: 'Find, create or import a plan', page: PLANS_PAGE },
+        // Listed with the switch off too: the page itself says it is off, and links to the switch.
+        { label: 'Playbooks', title: 'The procedures you repeat (experimental, off by default)', page: PLAYBOOKS_PAGE },
         { label: 'Decisions', title: 'Review and answer pending decisions from leads', page: DECISIONS_PAGE },
     ];
     try {

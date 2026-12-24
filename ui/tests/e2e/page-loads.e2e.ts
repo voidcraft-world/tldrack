@@ -1,6 +1,7 @@
 /**
  * Journey: the page loads. On an empty sealed rack the page answers, the rack mounts, it offers a
- * new session, and it stays clean: no console error, no failed request, no dialog.
+ * new session, and it stays clean: no console error, no failed request, no dialog. The PLAYBOOKS page is off on a new
+ * rack: it says so, and the rack draws no button for it until its switch is on.
  *
  * The planted break: `throw` at the top of `mount_rack_window` in `src/agent-rack/mount.ts` fails
  * this at "the rack mounts" and leaves a screenshot under `ui/output/e2e/`.
@@ -12,7 +13,8 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import type { Page } from 'playwright';
-import { UI_TIMEOUT_MS, open_rack, snapshot, start_rack, stop_rack, watch, type Rack } from './harness.ts';
+import { PLAYBOOKS_PAGE, SETTINGS_PAGE } from '../../src/config/pages.ts';
+import { UI_TIMEOUT_MS, open_page, open_rack, set_feature, snapshot, start_rack, stop_rack, watch, type Rack } from './harness.ts';
 
 /** How long the mounted page must stay clean: past one tick of the rack's slowest steady poll
  *  (3 s, the devices section), so a poll that errors is seen. */
@@ -62,6 +64,31 @@ describe('the page loads', () => {
         await shell.waitFor({ state: 'visible', timeout: UI_TIMEOUT_MS });
         assert.ok(await shell.isEnabled(), 'the SHELL chip is not launchable');
         assert.deepEqual((await snapshot()).sessions, [], 'opening the LAUNCH row started a session');
+    });
+
+    test('PLAYBOOKS is off until its switch is on, then stands beside PLANS and opens an empty page', async () => {
+        const controls = page.getByRole('group', { name: 'View controls' });
+        await controls.getByRole('button', { name: 'PLANS' }).waitFor({ state: 'visible', timeout: UI_TIMEOUT_MS });
+        const names = async (): Promise<string[]> => (await controls.getByRole('button').allInnerTexts()).map((name) => name.trim().toUpperCase());
+        const off = await open_page(PLAYBOOKS_PAGE);
+        await off.getByText('Playbooks are off.').waitFor({ timeout: UI_TIMEOUT_MS });
+        assert.equal(await off.getByRole('link', { name: 'Settings → Features' }).getAttribute('href'), `${rack.url}${SETTINGS_PAGE}#features`);
+        assert.ok(!(await names()).includes('PLAYBOOKS'), 'the button is drawn with the switch off');
+
+        await set_feature('playbooks', true);
+        // Both pages read the switch again when the operator comes back to them.
+        for (const open of [page, off]) await open.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        await off.getByText('No playbooks yet.').waitFor({ timeout: UI_TIMEOUT_MS });
+        const button = controls.getByRole('button', { name: 'PLAYBOOKS' });
+        await button.waitFor({ state: 'visible', timeout: UI_TIMEOUT_MS });
+        const drawn = await names();
+        assert.equal(drawn[drawn.indexOf('PLANS') + 1], 'PLAYBOOKS');
+        const [opened] = await Promise.all([page.waitForEvent('popup'), button.click()]);
+        await opened.getByText('No playbooks yet.').waitFor({ timeout: UI_TIMEOUT_MS });
+        assert.equal(opened.url(), `${rack.url}${PLAYBOOKS_PAGE}`);
+        assert.deepEqual(watch(off).problems(), []);
+        await opened.close();
+        await off.close();
     });
 
     test('watch saw no console error, no failed request and no dialog', async () => {

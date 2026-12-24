@@ -89,6 +89,7 @@
     "settings.html",
     "training.html",
     "plans.html",
+    "playbooks.html",
     "decisions.html"
   ],
   "engines": {
