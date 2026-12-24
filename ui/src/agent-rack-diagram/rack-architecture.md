@@ -250,26 +250,6 @@ flowchart TD
     checklists -->|"the source session's progress, by lineage"| findingroute
 ```
 
-## Playbooks
-
-Procedures the operator repeats, off until they switch them on. Only their RUN starts a playbook run, and only the engine
-starts its steps. A step's agent reads its job and says that it is done from its own pane, and names no step.
-
-```mermaid
-flowchart TD
-    engine["PlaybookEngine<br/>one session per step, when its turn has come<br/>three at once in a run, one per directory"]
-    store["PlaybookStore (rack.sqlite)<br/>playbooks, versions, runs, steps"]
-    agent["A step's session<br/>first prompt: run tldrack playbook brief"]
-    cli["tldrack playbook<br/>brief · done"]
-    route["/playbook/step (bridge)<br/>X-VC-Pane → session → lineage → its one step"]
-    engine -->|"claims a ready step, then starts it"| store
-    engine -->|"AUTO's account, the step's directory"| agent
-    agent --> cli
-    cli -->|"POST the verb, and no step"| route
-    route --> store
-    route -->|"a settled step wakes it"| engine
-```
-
 ## Reviews
 
 The operator has a session's branch, or its last finished turn, challenged by a model that can only return a report. The
@@ -325,6 +305,34 @@ flowchart TD
     assign <--> store
     assign -->|"at most two, one line each"| brief["The worker's own tldrack lead brief"]
     service -->|"how many stopped at their cap, once the queue is empty"| notice["The operator's push notice<br/>only with notices on"]
+```
+
+## Playbooks
+
+A procedure the operator repeats, kept as steps and run again with a note. Only RUN on the operator's page starts one, and
+only the engine starts its steps: each in its own directory, once the steps before it are settled. STOP starts no more of
+them and leaves the sessions at work alone. Off until the operator switches it on; with the switch off, an open run waits.
+A step's agent reads its job and says that it is done from its own pane, and names no step.
+
+```mermaid
+flowchart TD
+    page["The operator's page<br/>save · archive · RUN · STOP"]
+    route["/playbooks (bridge)<br/>loopback, no-store, no session's door"]
+    store["PlaybookStore (rack.sqlite)<br/>playbooks, their versions and their runs"]
+    engine["PlaybookEngine<br/>one thread; a step is claimed on disk<br/>before its session is started"]
+    sessions["One tmux session per step<br/>on AUTO's account, in the step's directory"]
+    page -->|"POST /playbooks/action, with the decision secret"| route
+    page -->|"GET /playbooks · one playbook · one run"| route
+    route <--> store
+    route -->|"RUN and STOP wake it"| engine
+    route -->|"a run changed: the snapshot event, without its text"| page
+    engine <-->|"claims a step whose turn has come"| store
+    engine -->|"at most 3 of a run at once, one per directory"| sessions
+    sessions -->|"a turn or a session ends: look again"| engine
+    steproute["/playbook/step (bridge)<br/>X-VC-Pane → session → lineage → its one step"]
+    sessions -->|"tldrack playbook brief · done, and no step's name"| steproute
+    steproute --> store
+    steproute -->|"a settled step wakes it"| engine
 ```
 
 ## Script runner

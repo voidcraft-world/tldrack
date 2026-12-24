@@ -58,6 +58,7 @@ class Steps:
 
     def post(self, body: object, session: str | None = "rs-dev-a", **more) -> tuple[int, dict]:
         response, text = self.rack.call("POST", "/playbook/step", body, pane=PANE_OF.get(session or ""), **more)
+        assert response.getheader("Cache-Control") == "no-store"
         return response.status, json.loads(text)
 
 

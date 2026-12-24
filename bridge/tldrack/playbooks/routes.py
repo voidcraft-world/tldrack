@@ -1,0 +1,165 @@
+"""What `GET /playbooks` and `POST /playbooks/action` answer: the store with what only this bridge can say of a run.
+
+THE OPERATOR'S DOOR. An action is asked for the switch, then for the decision secret, and only then is its body read: RUN
+starts agents that may merge and push. No session has a door here, whatever its pane says, and no CLI verb asks for one. The
+guards that need the request itself (Host, Origin, the secret) are `main.py` § Playbooks.
+
+WHAT IS ADDED TO A STORED RUN. What a step waits for, why it is held and what its session is called now come from the engine
+and from one look at tmux for each reply, whatever it holds, a refusal's run included. When tmux cannot be read, a step that
+has a session says nothing of it: `gone` would be a guess.
+
+A CHANGE OF A RUN IS TOLD AT ONCE. RUN and STOP send the snapshot event, with none of a run's text in it, and wake the
+engine: it starts the first steps, or those that waited for a directory which a stopped run let go of.
+
+NOT HERE YET, and answered as the wire has it: what a run learned (`learned` is empty), skills a directory does not have
+(`missing` is empty) and drafts (there are none). An action nobody carries out yet is refused as `invalid`.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from functools import cache
+from typing import Any, cast
+
+from tldrack.playbooks.engine import LiveSession, PlaybookEngine
+from tldrack.playbooks.store import PlaybookRefused, StoredRun, StoredStep, run_row
+from tldrack.playbooks.wire import (
+    PLAYBOOKS_FEATURE,
+    ArchiveAction,
+    DetailRead,
+    ListRead,
+    OpenRunAction,
+    PlaybookInvalid,
+    Run,
+    RunAction,
+    RunRead,
+    RunRow,
+    RunRowStep,
+    RunsRead,
+    RunStep,
+    SaveAction,
+    StepSession,
+    VersionRead,
+    check_action,
+    read_request,
+)
+
+#: The live sessions by lineage, read at the first call of a reply and once at most. None: tmux could not be read.
+Live = Callable[[], Mapping[str, LiveSession] | None]
+
+
+@dataclass(frozen=True)
+class PlaybookRoutes:
+    """Each answer is a status and a body. `directories` is `LaunchDirectories.view`."""
+
+    engine: PlaybookEngine
+    directories: Callable[[], Mapping[str, Any]]
+
+    def refusal(self, not_operator: str | None = None) -> PlaybookRefused | None:
+        """Why a request is refused before it is read: the switch is off, or `not_operator`, why it is not the operator's."""
+        if not self.engine.rack.on():
+            said = (
+                "playbooks are off: switch on Playbooks on the rack's Settings page,"
+                f' or POST /features {{"set": {{"{PLAYBOOKS_FEATURE}": true}}}}'
+            )
+            return PlaybookRefused("off", said, {"feature": PLAYBOOKS_FEATURE})
+        return PlaybookRefused("not_operator", not_operator) if not_operator is not None else None
+
+    def read(self, query: str) -> tuple[int, dict[str, Any]]:
+        """`GET /playbooks`, from its query string. An id that is not there is null."""
+        return self._answer(lambda live: self._read(query, live))
+
+    def act(self, body: object) -> tuple[int, dict[str, Any]]:
+        """`POST /playbooks/action`, once the caller has asked `refusal`."""
+        return self._answer(lambda live: {"ok": True, **self._act(body, live)})
+
+    def _answer(self, answer: Callable[[Live], dict[str, Any]]) -> tuple[int, dict[str, Any]]:
+        live = cache(self.engine.rack.sessions)
+        try:
+            refused = self.refusal()
+            if refused is not None:
+                raise refused
+            return 200, answer(live)
+        except PlaybookInvalid as invalid:
+            return self._refused(PlaybookRefused("invalid", str(invalid)), live)
+        except PlaybookRefused as refused:
+            return self._refused(refused, live)
+        except sqlite3.Error:
+            # No `code`: nobody knows whether it landed, so the page rereads. A RUN sent again gets the run that is open.
+            return 500, {"ok": False, "error": "the playbook store cannot be used right now"}
+
+    def _refused(self, refused: PlaybookRefused, live: Live) -> tuple[int, dict[str, Any]]:
+        reply = refused.reply()
+        return refused.status, {**reply, "run": self._run(reply["run"], live)} if "run" in reply else reply
+
+    # ── Reads ──
+
+    def _read(self, query: str, live: Live) -> dict[str, Any]:
+        read, store = read_request(query), self.engine.store
+        if "run" in read:
+            run = store.run(cast(RunRead, read)["run"])
+            return {"run": self._run(run, live) if run is not None else None}
+        if "runs" in read:
+            return store.past_runs(cast(RunsRead, read))
+        if "draft" in read:
+            return {"draft": None}
+        if "id" in read:
+            return store.version(cast(VersionRead, read)) if "rev" in read else store.detail(cast(DetailRead, read))
+        listed = store.listing(cast(ListRead, read))
+        runs = [self._row(run, live) for run in listed["runs"]]
+        return {**listed, "runs": runs, "drafts": [], "directories": self._saved()}
+
+    def _saved(self) -> list[dict[str, str]]:
+        """The saved launch directories. A file that cannot be read has none to run in, and Settings says what is wrong."""
+        try:
+            return list(self.directories()["directories"])
+        except ValueError:
+            return []
+
+    # ── Actions ──
+
+    def _act(self, body: object, live: Live) -> dict[str, Any]:
+        action, store = check_action(body), self.engine.store
+        said = action["action"]
+        if said == "save":
+            return {"playbook": store.save(cast(SaveAction, action))}
+        if said == "archive":
+            return {"playbook": store.archive(cast(ArchiveAction, action))}
+        if said == "run":
+            run, replayed = store.start_run(cast(RunAction, action), [row["path"] for row in self._saved()])
+            self._moved()
+            return {"run": self._run(run, live), "replayed": replayed, "missing": []}
+        if said == "stop":
+            stopped = store.stop(cast(OpenRunAction, action))
+            self._moved()
+            return {"run": self._run(stopped, live)}
+        raise PlaybookRefused("invalid", "this bridge does not take that action yet")
+
+    def _moved(self) -> None:
+        self.engine.wake()
+        self.engine.rack.changed()
+
+    # ── A run, as the wire has it ──
+
+    def _run(self, run: StoredRun, live: Live) -> Run:
+        return cast(Run, {**run, "steps": [self._step(run, step, live) for step in run["steps"]], "learned": []})
+
+    def _step(self, run: StoredRun, step: StoredStep, live: Live) -> RunStep:
+        needs, line = self._needs(run, step, live)
+        session = None
+        if step["lineage"] is not None:
+            there = (live() or {}).get(step["lineage"])
+            session = StepSession(lineage=step["lineage"], name=there.name if there is not None else None)
+        stored = {name: value for name, value in step.items() if name != "lineage"}
+        return cast(RunStep, {**stored, "needs": needs, "line": line, "session": session})
+
+    def _row(self, run: StoredRun, live: Live) -> RunRow:
+        row = run_row(run)
+        steps = zip(row["steps"], run["steps"], strict=True)
+        return {**row, "steps": [RunRowStep(**{**one, "needs": self._needs(run, step, live)[0]}) for one, step in steps]}
+
+    def _needs(self, run: StoredRun, step: StoredStep, live: Live) -> tuple[str | None, str | None]:
+        there = live() if step["lineage"] is not None else {}
+        return self.engine.needs(run, step, there) if there is not None else (None, None)

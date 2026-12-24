@@ -354,6 +354,15 @@ A model reads one finished LEAD run and drafts at most one lesson, which the ope
 - **A change step's lessons are chosen once, at its first spawn, and its lead must not learn of them**: nothing about them in a lead's status, event, wake, tell or reply. A fault in choosing never stops the spawn. Owned by `tldrack/lessons/assign.py` — see the note there.
 - **Run text and lesson text stay on their routes**: never in a log, push, snapshot, event or hook reply.
 
+## Playbooks
+
+A procedure the operator repeats, as steps on a board, and its runs (wire: `schemas/src/playbooks.ts`; package map: `tldrack/playbooks/__init__.py`). Off by default (`features.py` `playbooks`): off, every route is a 503 `off` that names the feature, no step starts, and an open run waits. `GET /playbooks` is the list with every open run and the saved launch directories; `?id=`, `?run=` and `?runs=` answer one playbook, one run and its past runs. `POST /playbooks/action` is the operator's `save`, `archive`, `run` and `stop`, behind the decision secret. Owned by `tldrack/playbooks/routes.py` — see the note there.
+
+- **Only the operator's RUN starts a playbook run, and only the engine starts its steps**: no timer, no CLI verb, no session's door. STOP starts no more steps and leaves the sessions at work alone. Owned by `tldrack/playbooks/engine.py` — see the note there.
+- **A step's agent** has `tldrack playbook brief` and `done`, over `POST /playbook/step {verb}`: its pane says which step it is, never the request. Owned by `tldrack/playbooks/step_routes.py` — see the note there; the brief's words: `playbooks/brief.py`.
+- **RUN approves what the steps say.** That is an instruction to their agents, not a lock: never write that the rack enforces it.
+- **A run's text stays on these routes**: never in a log, push, snapshot, event or hook reply.
+
 ## Agent ops and the session ledger
 
 - **Attention metrics** (`rack_metrics.py`): a local SQLite file, `GET /rack-metrics`, `POST /rack-metrics/event|settings`. The bridge writes its own attention signals there through `SignalQueue`, so no hook waits on SQLite.
