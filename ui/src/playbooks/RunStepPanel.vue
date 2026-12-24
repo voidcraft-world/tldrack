@@ -1,18 +1,22 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue';
-import type { PlaybookRunStep, PlaybookStep } from '@tldrack/schemas/playbooks';
+import { computed, ref, watch } from 'vue';
+import { PLAYBOOK_LINE_MAX, playbook_done_schema, type PlaybookRunStep, type PlaybookStep } from '@tldrack/schemas/playbooks';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import { going_for, needs_text } from './board-model.ts';
 import { ARM_MS, controls, needs_operator, type StepPress } from './run-view.ts';
 
 const props = defineProps<{ step: PlaybookStep; progress: PlaybookRunStep; now: number; open: boolean; busy: boolean }>();
-const emit = defineEmits<{ act: [action: StepPress]; visit: [] }>();
+const emit = defineEmits<{ act: [action: StepPress, text?: string]; visit: [] }>();
 const buttons = computed(() => (props.open ? controls(props.progress) : []));
+const result = ref('');
+const line = computed(() => result.value.trim() || undefined);
+const invalid = computed(() => !playbook_done_schema.shape.text.safeParse(line.value).success);
 const session = computed(() => props.progress.session?.name);
 const { armed, press, disarm } = useArmedAction(ARM_MS);
 watch([session, () => props.progress.rev, () => props.progress.needs, () => props.open, () => props.busy], disarm);
 function act(action: StepPress) {
     if (action === 'close') press(action, () => emit('act', action));
+    else if (action === 'done') emit('act', action, line.value);
     else emit('act', action);
 }
 </script>
@@ -29,7 +33,18 @@ function act(action: StepPress) {
         </div>
         <button v-if="session" class="board-btn visit" @click="emit('visit')">Open {{ session }} on the rack ↗</button>
         <div v-if="buttons.length" class="controls">
-            <button v-for="action in buttons" :key="action" class="board-btn" :disabled="busy" @click="act(action)">
+            <label v-if="buttons.includes('done')" class="result">
+                Result for later steps (optional)
+                <input v-model="result" type="text" :maxlength="PLAYBOOK_LINE_MAX" :disabled="busy" :aria-invalid="invalid" />
+            </label>
+            <p v-if="invalid" role="alert" class="warning">Use a single line of up to {{ PLAYBOOK_LINE_MAX }} characters.</p>
+            <button
+                v-for="action in buttons"
+                :key="action"
+                class="board-btn"
+                :disabled="busy || (action === 'done' && invalid)"
+                @click="act(action)"
+            >
                 {{ action === 'close' ? (armed ? 'CLOSE SESSION? PRESS AGAIN' : 'CLOSE SESSION') : action.toUpperCase() }}
             </button>
         </div>
@@ -42,7 +57,7 @@ function act(action: StepPress) {
         <template v-if="progress.caveats.length">
             <h2>Caveats · {{ progress.caveats.length }}</h2>
             <ul>
-                <li v-for="(caveat, index) in progress.caveats" :key="index">{{ caveat.text }}</li>
+                <li v-for="(caveat, index) in progress.caveats" :key="index">{{ caveat.text }} <b v-if="caveat.again">next run too</b></li>
             </ul>
         </template>
         <template v-if="progress.sub_steps.length">
@@ -117,6 +132,25 @@ ul li::marker {
     gap: 6px;
     margin-top: 14px;
 }
+.result {
+    flex-basis: 100%;
+    min-width: 0;
+    font-weight: 600;
+}
+.result input {
+    display: block;
+    box-sizing: border-box;
+    margin-top: 4px;
+    width: 100%;
+    padding: 7px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: inherit;
+    font-size: 14px;
+    line-height: 1.5;
+}
 button {
     padding: 8px;
     white-space: normal;
@@ -129,6 +163,10 @@ button {
 ol,
 ul {
     padding-left: 22px;
+}
+ul b {
+    display: block;
+    margin-top: 4px;
 }
 li {
     margin-bottom: 8px;

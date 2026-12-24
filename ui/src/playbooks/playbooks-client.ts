@@ -173,7 +173,7 @@ export interface PlaybooksDesk {
     note: (key: string, notes: RunNotes) => void;
     start: (key: string) => Promise<void>;
     stop: (key: string) => Promise<void>;
-    act: (key: string, step: string, action: StepPress) => Promise<void>;
+    act: (key: string, step: string, action: StepPress, text?: string) => Promise<void>;
     close_sessions: (key: string) => Promise<void>;
     /** Put away a run that is over. */
     leave_run: (key: string) => void;
@@ -515,7 +515,12 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         return `Nothing was started: ${failure.error}${titles.length ? ` (${titles.join(', ')})` : ''}`;
     }
 
-    async function send_action(one: Held, action: StepPress | 'stop' | 'close_sessions', id?: string): Promise<string | null> {
+    async function send_action(
+        one: Held,
+        action: StepPress | 'stop' | 'close_sessions',
+        id?: string,
+        text?: string
+    ): Promise<string | null> {
         const { run } = one;
         if (!run) return null;
         if (action === 'close_sessions' ? run.state === 'open' : run.state !== 'open') return null;
@@ -535,7 +540,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
                 one.notice = name + ' is closed. You can retry the step.';
                 return null;
             }
-            posted = await post({ action, run: run.id, step: step.step, if_rev: step.rev });
+            posted = await post({ action, run: run.id, step: step.step, if_rev: step.rev, ...(action === 'done' && text ? { text } : {}) });
         }
         if ('unsent' in posted) return posted.unsent;
         const { status, body } = posted;
@@ -670,7 +675,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         },
         start: (key) => press(key, 'run', send_run),
         stop: (key) => press(key, 'stop', (one) => send_action(one, 'stop')),
-        act: (key, step, action) => press(key, action, (one) => send_action(one, action, step)),
+        act: (key, step, action, text) => press(key, action, (one) => send_action(one, action, step, text)),
         close_sessions: (key) => press(key, 'close_sessions', (one) => send_action(one, 'close_sessions')),
         leave_run: (key) => {
             const one = by_key(key);

@@ -331,7 +331,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
             :now="run.ended_at ?? now"
             :open="run.state === 'open'"
             :busy="!!current.acting"
-            @act="desk.act(current.key, step.id, $event)"
+            @act="(action, text) => desk.act(current!.key, step!.id, action, text)"
             @visit="press_step(step.id)"
         />
         <StepPanel

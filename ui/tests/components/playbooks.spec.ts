@@ -288,7 +288,8 @@ test('RUN opens a sheet that names each directory, its second press sends the no
     expect(bridge.actions().at(-1)).toMatchObject({ action: 'run', note: 'Skip the beta', notes: [{ step: 'moss', text: 'Minor only' }] });
     expect(page.find('form.sheet').exists()).toBe(false);
     expect(page.find('.tray').exists()).toBe(false);
-    expect(page.find('.details input').exists()).toBe(false);
+    expect(page.findAll('.details input')).toHaveLength(1);
+    expect(page.get('.details label').text()).toContain('Result for later steps');
     await button('STOP').trigger('click');
     expect(page.text()).toContain('Sessions that are at work go on');
     expect(bridge.runs[0].state).toBe('open');

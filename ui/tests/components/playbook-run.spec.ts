@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
+import { PLAYBOOK_LINE_MAX } from '@tldrack/schemas/playbooks';
 import { VueFlow } from '@vue-flow/core';
 import { set_bridge_origin } from '../../src/config/bridge-origin.ts';
 import { answer_focus } from '../../src/agent-rack/rack-focus.ts';
@@ -119,6 +120,8 @@ test('YOU has DONE on the board. Results stay readable and closing reports sessi
     bridge.move(run, 'fern', { state: 'done', result: hostile });
     bridge.move(run, 'moss', { state: 'done' });
     await read();
+    await page.findAll('.step')[2].trigger('click');
+    await page.get('.details input').setValue('Do not send from the card');
     const if_rev = run.steps[2].rev;
     bridge.move(run, 'review', { state: 'done', by: 'operator', result: null });
     bridge.state.refuse = { status: 200, body: { ok: true, run } };
@@ -162,4 +165,46 @@ test('SKIP and DONE use the open panel’s step revision and a stopped run has n
     await click('STOP? PRESS AGAIN');
     expect(page.find('.controls').exists()).toBe(false);
     expect(page.get('.results').text()).toContain('running');
+});
+
+test('the panel keeps the optional DONE line through updates and marks only recurring caveats', async () => {
+    const { page, run, bridge, read, click } = await running();
+    const field = () => page.get<HTMLInputElement>('.details .result input');
+    expect(field().element.maxLength).toBe(PLAYBOOK_LINE_MAX);
+    await field().setValue('  ' + hostile + '  ');
+    bridge.move(run, 'fern', {
+        state: 'running', needs: 'asks', line: 'Proceed?',
+        caveats: [{ text: 'Needs dry soil', again: true }, { text: 'Out of pots', again: false }],
+    });
+    await read();
+    expect(field().element.value).toBe('  ' + hostile + '  ');
+    const [always, once] = page.findAll('.details ul li');
+    expect(always.text()).toContain('next run too');
+    expect(once.text()).toBe('Out of pots');
+    await click('SKIP');
+    expect(bridge.actions().at(-1)).not.toHaveProperty('text');
+    expect(field().element.value).toBe('  ' + hostile + '  ');
+    const if_rev = run.steps[0].rev;
+    bridge.move(run, 'fern', { state: 'done', by: 'operator', result: hostile });
+    bridge.state.refuse = { status: 200, body: { ok: true, run } };
+    await click('DONE');
+    expect(bridge.actions().at(-1)).toEqual({ action: 'done', run: run.id, step: 'fern', if_rev, text: hostile });
+    expect(page.find('.details input').exists()).toBe(false);
+    expect(page.get('.details').text()).toContain(hostile);
+    expect(page.find('img').exists()).toBe(false);
+});
+
+test('DONE omits blank results and rejects invalid lines without sending a press', async () => {
+    const { page, bridge, click } = await running();
+    const field = page.get('.details .result input');
+    for (const invalid of ['x'.repeat(PLAYBOOK_LINE_MAX + 1), 'one\u2028two']) {
+        await field.setValue(invalid);
+        expect(field.attributes('aria-invalid')).toBe('true');
+        await click('DONE');
+        expect(bridge.actions()).toEqual([]);
+    }
+    await field.setValue('   ');
+    await click('DONE');
+    expect(bridge.actions()).toHaveLength(1);
+    expect(bridge.actions()[0]).not.toHaveProperty('text');
 });
