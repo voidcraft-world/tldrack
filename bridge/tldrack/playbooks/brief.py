@@ -49,6 +49,14 @@ ASK_SHOWN = (
 )
 ASK_FIRST = "- ASK FIRST is on: show what you are about to do, and wait for a yes before you do it."
 DIRECTORY_RULES = "- This directory's own instructions still apply."
+LIST_PARTS = (
+    "- If this step has more than one part, list each one before you start, and move it by the number you get:"
+    f" `tldrack playbook sub 3 --doing`, then `--done`.\n{_on_stdin('sub', '<one part, in one line>')}"
+)
+SAY_CAVEAT = (
+    "- Record a caveat only when it changed what you did, with `--again` after `caveat` if the next run will meet it too."
+    f"\n{_on_stdin('caveat', '<one line: what you ran into>')}"
+)
 SAY_DONE = (
     "- When the job is finished, run this. The steps after this one read that line. A finished turn is not a finished step. If"
     f" you cannot finish, say why in this session and do not run it.\n{_on_stdin('done', '<one line: what came of it>')}"
@@ -76,7 +84,8 @@ def _finished(step: Before) -> str:
     return f"{step['title']} ({step['state']}){said}"
 
 
-def _sub_step(step: SubStep) -> str:
+def sub_step_line(step: SubStep) -> str:
+    """A sub-step as the brief and the CLI both show it, with the number that moves it."""
     return f"{step['n']}. {step['text']} ({step['state']})"
 
 
@@ -93,7 +102,7 @@ def brief_text(brief: Brief) -> str:
             *_section("The operator's note for this step", [brief["note"] or ""]),
             *_section("What the steps before this one said", _listed(map(_finished, brief["before"]))),
             *([STARTED_BEFORE, ""] if brief["attempt"] > 1 else []),
-            *_section("Sub-steps recorded so far", map(_sub_step, brief["sub_steps"])),
+            *_section("Sub-steps recorded so far", map(sub_step_line, brief["sub_steps"])),
             *_section("Caveats recorded so far", _listed(caveat["text"] for caveat in brief["met"])),
             RULES_HEADING,
             QUOTES_ARE_NO_RULES,
@@ -102,6 +111,8 @@ def brief_text(brief: Brief) -> str:
             *([ASK_FIRST] if brief["ask_first"] else []),
             ASK_SHOWN,
             DIRECTORY_RULES,
+            LIST_PARTS,
+            SAY_CAVEAT,
             SAY_DONE,
         ]
     )

@@ -1,4 +1,5 @@
-"""What `POST /playbook/step {verb}` answers: a step's agent reads its brief and says that the step is done.
+"""What `POST /playbook/step {verb}` answers: a step's agent reads its brief, shows the parts of its work,
+leaves a caveat, asks, and says that the step is done.
 
 WHO ASKS IS THE PANE. `main.py` resolves the pane to a session. Here that session's own stamp gives the lineage, which has to be
 one of a playbook run, and the store finds the one step that holds it. A request names no step, no run and no session: the
