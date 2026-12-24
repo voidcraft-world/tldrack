@@ -689,6 +689,14 @@ _step_id = _matching(PLAYBOOK_STEP_RE)
 _title = _text(PLAYBOOK_TITLE_MAX, line=True)
 _agent_line = _text(PLAYBOOK_LINE_MAX, line=True)
 _lines = _listing(_agent_line, PLAYBOOK_LINES_MAX)
+
+
+def any_line(text: str) -> str:
+    """Any text at all as an `_agent_line`, cut to its bound. Empty when nothing of it can be shown."""
+    said = " ".join("".join(LESSON_LINE_RE.findall(" ".join(text.split()))).split())
+    return said.encode("utf-8", "replace").decode()[:PLAYBOOK_LINE_MAX].rstrip()
+
+
 _note = _text(PLAYBOOK_NOTE_MAX)
 _directory = _text(PLAYBOOK_DIRECTORY_MAX, empty=True, shape=PLAYBOOK_DIRECTORY_RE)
 _flag = _that(lambda value: isinstance(value, bool), "is true or false")

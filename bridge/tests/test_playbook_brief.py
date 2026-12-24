@@ -55,6 +55,7 @@ def test_the_rules_are_in_every_brief_and_come_last():
         "RUN approved",
         "changes a remote, deploys, force-pushes or deletes",
         "own instructions",
+        "playbook ask",
         "playbook done",
         "finished turn",
     ):

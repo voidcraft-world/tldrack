@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import json
 import sqlite3
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -21,10 +22,12 @@ from tldrack import playbook_cli
 from tldrack.features import PLAYBOOKS
 from tldrack.mission_cli import BridgeRefused, BridgeUnreachable
 from tldrack.playbook_cli import playbook
+from tldrack.playbooks.brief import brief_text
 from tldrack.playbooks.engine import FIRST_PROMPT
-from tldrack.playbooks.step_routes import NO_QUESTIONS, NO_STORE, NO_TMUX, OFF
+from tldrack.playbooks.step_routes import NO_STORE, NO_TMUX, OFF
 
 from test_memory_routes import EVIL, PANE_OF, Rack, build_rack
+from test_playbook_brief import brief_of
 from test_playbook_store import agent, body_of, directories, saved, states
 
 NO_STEP = "this session holds no step of a playbook run"
@@ -105,7 +108,7 @@ def test_a_started_session_reads_its_job_and_ends_it_and_the_next_one_hears_what
 
 
 def test_the_first_prompt_names_a_command_that_is_there():
-    assert main_module.main.commands["playbook"] is playbook and set(playbook.commands) == {"brief", "done"}
+    assert main_module.main.commands["playbook"] is playbook and set(playbook.commands) == {"brief", "ask", "done"}
     result = CliRunner().invoke(main_module.main, ["playbook", "--help"], catch_exceptions=False)
     assert "No command here starts one" in " ".join(result.stdout.split())
     assert "`tldrack playbook brief`" in FIRST_PROMPT
@@ -124,6 +127,30 @@ def test_a_second_done_keeps_the_first_result_and_wakes_nobody(steps):
 def test_a_result_can_begin_with_a_dash(steps):
     steps.run(in_directory(steps, "soups"))
     assert steps.says("rs-dev-a", "done", "-3 soups since May").stdout == "done: -3 soups since May\n"
+
+
+@pytest.mark.parametrize("verb", ["ask", "done"])
+def test_the_briefs_own_command_runs_nothing_that_its_line_names(tmp_path, verb):
+    """The command as the brief shows it, in a real shell, with a line that an agent would write."""
+    line = 'May I run `touch ran` or $(touch ran), Jo\'s "way"?'
+    brief = brief_text(brief_of()).splitlines()
+    at = brief.index(f"tldrack playbook {verb} - <<'EOF'")
+    assert brief[at + 2] == "EOF"
+    seen = "tldrack() { printf '%s|' \"$@\"; cat; }\n"
+    ran = subprocess.run(
+        ["sh", "-c", seen + "\n".join([brief[at], line, "EOF"])], cwd=tmp_path, capture_output=True, text=True, check=True
+    )
+    assert ran.stdout == f"playbook|{verb}|-|{line}\n" and list(tmp_path.iterdir()) == []
+
+
+def test_a_line_on_stdin_arrives_as_it_is(monkeypatch):
+    sent = []
+    monkeypatch.setattr(playbook_cli, "call", lambda _route, body, **_more: sent.append(body) or {"result": body["text"]})
+    line = "Ran `make tidy` for $5, Jo's way"
+    for verb in ("ask", "done"):
+        assert CliRunner().invoke(playbook, [verb, "-"], input=f"{line}\n").exit_code == 0
+        assert CliRunner().invoke(playbook, [verb, "-"], input="one\ntwo\n").exit_code == 2
+    assert sent == [{"verb": "ask", "text": line}, {"verb": "done", "text": line}]
 
 
 def test_done_names_the_sub_steps_that_are_open(steps):
@@ -182,11 +209,6 @@ def test_with_the_switch_off_the_step_stays_as_it_is(steps):
     said = steps.says("rs-dev-a", "done", "Sorted.")
     assert (said.exit_code, said.stderr) == (1, f"Error: {OFF}\n")
     assert states(steps.store, run) == {"soups": "running"}
-
-
-def test_a_question_is_refused_while_no_page_can_show_it(steps):
-    steps.run(in_directory(steps, "soups"))
-    assert steps.post({"verb": "ask", "text": "May I?"}) == (400, {"ok": False, "code": "invalid", "error": NO_QUESTIONS})
 
 
 def test_tmux_that_cannot_be_read_is_not_a_session_with_no_step(steps, monkeypatch):

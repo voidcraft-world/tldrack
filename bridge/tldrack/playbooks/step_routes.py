@@ -5,23 +5,21 @@ one of a playbook run, and the store finds the one step that holds it. A request
 wire refuses one that tries. tmux that cannot be read is said as that, never as "you have no step".
 
 WHAT A VERB DOES is the store's (`store.py` `verb`), and so is the proof that the session is up. This file adds what the store
-does not know: the switch, and that somebody has to hear of it. A verb that was taken tells the open pages to read again,
-and a step that was settled wakes the engine for the steps after it. Neither carries a text.
-
-`ask` IS NOT TAKEN YET. The store would answer it and nobody would see the question, so it is refused in words.
+does not know: the switch, the question of `ask` (kept in memory: `questions.py`), and that somebody has to hear of it. A verb
+that was taken tells the open pages to read again, and a step that was settled wakes the engine for the steps after it.
+Neither carries a text.
 """
 
 from __future__ import annotations
 
 import sqlite3
-from typing import Any
+from typing import Any, cast
 
 from tldrack.playbooks.engine import PlaybookEngine
 from tldrack.playbooks.store import PlaybookRefused
-from tldrack.playbooks.wire import PLAYBOOKS_FEATURE, PlaybookInvalid, check_verb
+from tldrack.playbooks.wire import PLAYBOOKS_FEATURE, LineVerb, PlaybookInvalid, check_verb
 
 OFF = "playbooks are off: only the operator switches them on, on the rack's Settings page"
-NO_QUESTIONS = "a question cannot be shown on the step yet: ask it here, in your session"
 NO_TMUX = "tmux did not answer, so the rack cannot tell which step is yours: run the same command again"
 NO_STORE = "the playbook store cannot be used right now"
 
@@ -32,13 +30,13 @@ def answer_verb(engine: PlaybookEngine, body: object, session: str | None) -> tu
         if not engine.rack.on():
             raise PlaybookRefused("off", OFF, {"feature": PLAYBOOKS_FEATURE})
         said = check_verb(body)
-        if said["verb"] == "ask":
-            raise PlaybookRefused("invalid", NO_QUESTIONS)
         live = engine.rack.sessions()
         if live is None:
             return 503, {"ok": False, "error": NO_TMUX}
         lineage = next((held for held, one in live.items() if one.name == session), None)
         answer = engine.store.verb(lineage, said)
+        if said["verb"] == "ask" and session is not None and lineage is not None:
+            engine.questions.said(session, lineage, cast(LineVerb, said)["text"])
     except PlaybookInvalid as invalid:
         refused = PlaybookRefused("invalid", str(invalid))
         return refused.status, refused.reply()

@@ -24,7 +24,8 @@ WHAT IS CHECKED BEFORE THE CLAIM. A claim that is given back moves the step's re
 directory and the account are asked for first, and a step that cannot start stays `ready`, unclaimed, with the reason in
 memory. After a start that was refused all the same, the step waits RETRY_SECONDS.
 
-`needs` IS READ, NEVER STORED, and moves no step: a turn that ended is not a step that is done.
+`needs` IS READ, NEVER STORED, and moves no step: a turn that ended is not a step that is done. What a step asks is in memory
+(`questions.py`), and each look at tmux tells it which sessions hold a step.
 
 TEXT STAYS ON ITS ROUTE. A log line here has the type of an error and nothing else.
 """
@@ -38,9 +39,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import KW_ONLY, dataclass, field
 from typing import Any, NamedTuple
 
-from tldrack.lessons.wire import LESSON_LINE_RE
+from tldrack.playbooks.questions import StepQuestions
 from tldrack.playbooks.store import Claimed, PlaybookStore, StoredRun, StoredStep
-from tldrack.playbooks.wire import PLAYBOOK_LINE_MAX, PLAYBOOK_SESSIONS_MAX
+from tldrack.playbooks.wire import PLAYBOOK_SESSIONS_MAX, any_line
 from tldrack.profiles import PROMPT_KINDS
 
 #: How often an open run is looked at when nothing woke the engine.
@@ -128,8 +129,7 @@ def _work(run: StoredRun, step_id: str) -> dict[str, Any]:
 
 def _refused_line(error: object) -> str:
     """Why a start was refused, as the wire's one line: tmux's own words can hold anything."""
-    said = " ".join("".join(LESSON_LINE_RE.findall(" ".join(str(error).split()))).split())
-    return f"No session started: {said or 'no reason was given'}".encode("utf-8", "replace").decode()[:PLAYBOOK_LINE_MAX].rstrip()
+    return any_line(f"No session started: {any_line(str(error)) or 'no reason was given'}")
 
 
 @dataclass
@@ -138,6 +138,7 @@ class PlaybookEngine:
     rack: Rack
     _: KW_ONLY
     monotonic: Callable[[], float] = time.monotonic
+    questions: StepQuestions = field(default_factory=StepQuestions, init=False, repr=False)
     _pass: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _wake: threading.Event = field(default_factory=threading.Event, init=False, repr=False)
     _stopped: threading.Event = field(default_factory=threading.Event, init=False, repr=False)
@@ -198,6 +199,7 @@ class PlaybookEngine:
                 self._holds = {}
                 self._refused.clear()
                 self._missing.clear()
+                self.questions.held_by({})
                 return
             before = self._holds
             moved = self._settle_starting(runs)
@@ -269,6 +271,7 @@ class PlaybookEngine:
         live = self.rack.sessions()
         if live is None:
             return None
+        self.questions.held_by({session.name: lineage for lineage, session in live.items()})
         busy: dict[str, str] = {}
         for lineage, session in live.items():
             held = self.store.session_row(lineage)
@@ -349,6 +352,7 @@ class PlaybookEngine:
         session = live.get(step["lineage"] or "")
         if session is None:
             return "gone", None
-        if session.state == "attention" and not session.ended:
-            return "asks", None
+        question = self.questions.of(step["lineage"] or "")
+        if not session.ended and (question is not None or session.state == "attention"):
+            return "asks", question.text if question is not None else None
         return (None if self._works(session, step) else "stopped"), None
