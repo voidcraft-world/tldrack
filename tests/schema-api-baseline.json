@@ -13,6 +13,7 @@
   "schemas/src/missions.ts": "c048b1176205fa3daa9e337f6f893ad475e056f4b63d91ec3dbd2f13bfdcea27",
   "schemas/src/next-step.ts": "58b5fae60abe290c5a559ceba8cda876a512adc35cb3a50594546a23dea09b63",
   "schemas/src/plan.ts": "2d9ae82cbf7cc263eef377086705820f0341f9332ff2247d92ef3cf54582186f",
+  "schemas/src/playbooks.ts": "0b7890244622f746c5c8feaa577ab4985157b0abf8b5ec98d713a0574623a2b7",
   "schemas/src/rack-metrics.ts": "22d072a615a0d63309d136a91c814ce5b0ac86020d89cff5e22e802d37cd9987",
   "schemas/src/resource-lease.ts": "1e94782847f88f3472e9213ee81a6a1ce9916194350e3cf3eaa338bc9d4b0518",
   "schemas/src/review-summary.ts": "35e6c4f3dc51f44728abd830b3b10a20a274e4981f75f152e312049528bc1716",
