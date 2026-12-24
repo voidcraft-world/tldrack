@@ -128,8 +128,8 @@ export function duplicate(body: PlaybookBody, titles: string[]): Editor {
     return open_book({ ...body, title: copy_title(body.title, new Set(titles)), steps: copies(body.steps) });
 }
 
-function insert(editor: Editor, steps: PlaybookStep[]): Editor | string {
-    const body = { ...editor.body, steps };
+export function insert(editor: Editor, steps: PlaybookStep[], title = editor.body.title): Editor | string {
+    const body = { ...editor.body, title, steps };
     const checked = playbook_written_schema.safeParse(body);
     return checked.success ? edit(editor, body) : checked.error.issues[0].message;
 }

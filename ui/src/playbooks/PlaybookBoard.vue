@@ -17,7 +17,9 @@ import PlaybookList from './PlaybookList.vue';
 import PlaybookStep from './PlaybookStep.vue';
 import RunBar from './RunBar.vue';
 import RunStepPanel from './RunStepPanel.vue';
+import StarterOffer from './StarterOffer.vue';
 import { attention, room_below } from './run-view.ts';
+import { starter_title, type Starter } from './starters.ts';
 import StepPanel from './StepPanel.vue';
 import {
     add_step,
@@ -31,6 +33,7 @@ import {
     can_redo,
     duplicate,
     for_directory,
+    insert,
     move_steps,
     paste,
     tidy,
@@ -183,6 +186,17 @@ function add(directory: string | null, position?: PlaybookPosition) {
     if (locked.value || !editor.value || !apply(add_step(editor.value, directory, position))) return;
     select(steps.value.at(-1)?.id ?? '');
     needs_fit = !position;
+}
+
+/** No playbook at all, or one with no step yet: the board offers the starters. */
+const unstarted = computed(() => (current.value ? !locked.value && !steps.value.length : view.value.listed && !view.value.books.length));
+function begin(starter: Starter, added: Step[]) {
+    if (!current.value) desk.blank();
+    if (locked.value || !editor.value) return;
+    const taken = view.value.books.map((book) => book.title);
+    if (!apply(insert(editor.value, added, starter_title(starter, editor.value.body.title, taken)))) return;
+    select(steps.value[0].id);
+    needs_fit = true;
 }
 
 function duplicate_book() {
@@ -436,8 +450,13 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                         </div>
                     </template>
                 </VueFlow>
-                <p v-if="view.listed && !view.books.length" class="empty">No playbooks yet. Press + New to make one.</p>
-                <p v-else-if="editor && !steps.length" class="empty">Drag a directory here to add your first step.</p>
+                <StarterOffer v-if="unstarted" :key="current?.key" :directories="view.directories" :look_up="desk.look_up" @make="begin">
+                    {{
+                        current
+                            ? 'Drag a directory here to add your first step, or start with one of these.'
+                            : 'No playbooks yet. Start with one of these, or press + New for an empty one.'
+                    }}
+                </StarterOffer>
                 <p v-if="error" class="error" role="alert">{{ error }}</p>
                 <p v-else-if="said" class="error" role="status">{{ said }}</p>
             </div>
@@ -645,10 +664,6 @@ ol span {
     transform: translateX(-50%);
     text-align: center;
     pointer-events: none;
-}
-.empty {
-    top: 40%;
-    color: var(--muted);
 }
 .ground .error {
     bottom: 6px;
