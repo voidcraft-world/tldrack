@@ -10,8 +10,10 @@
  * the seal, on a fresh root under /tmp (a tmux socket path must stay short). The rack serves THIS
  * checkout, never an installed copy:
  *
- * - the page is built fresh from this checkout's sources into `<root>/page` (about three seconds),
- *   never into `ui/dist`, which the live rack may be serving;
+ * - the page is built fresh from this checkout's sources into `<root>/page`, never into `ui/dist`, which the live rack
+ *   may be serving. A caller that runs several journeys names one new directory for them all in `TLDRACK_E2E_PAGE`
+ *   (`scripts/ci_journeys.py run`): the first builds into it and the rest serve that build. It must be the caller's own and
+ *   gone when it ends, or a journey would pass against an older page;
  * - the bridge runs from this checkout's `bridge/` through `uv run`, the way the CLI line
  *   `--tldrack` of dev_rack.py takes it, with `TLDRACK_UI_DIST` naming that page. The seal sheds
  *   the caller's `TLDRACK_*` variables, so the variable rides INSIDE the CLI line, after the seal:
@@ -61,6 +63,8 @@ const OUTPUT_DIR = join(UI_DIR, 'output', 'e2e');
 
 /** The variable that names a browser executable to use instead of Playwright's own. */
 const BROWSER_ENV = 'TLDRACK_E2E_BROWSER';
+/** The variable that names the directory a run of several journeys shares its page in (module docstring § THE RACK). */
+const PAGE_ENV = 'TLDRACK_E2E_PAGE';
 const INSTALL_LINE = `cd ui && npx playwright install chromium   (or set ${BROWSER_ENV} to a Chromium executable)`;
 /** The sealed rack's one launch profile: dev_rack.py `SHELL_PROFILE` owns it. */
 const SHELL_PROFILE_ID = 'shell';
@@ -127,6 +131,22 @@ function build_page(out: string): void {
     if (!existsSync(join(out, 'index.html'))) throw new Error(`the page build wrote no index.html into ${out}`);
 }
 
+/** The directory the rack at `root` serves its page from, built unless an earlier journey of this run did. */
+function page_for(root: string): string {
+    const shared = process.env[PAGE_ENV];
+    if (!shared) {
+        const own = join(root, 'page');
+        build_page(own);
+        return own;
+    }
+    if (!existsSync(shared)) {
+        const part = `${shared}.part`; // moved into place whole: a build that died is never served
+        build_page(part);
+        renameSync(part, shared);
+    }
+    return shared;
+}
+
 /** This checkout's CLI as a shell line, with `env` set for it. */
 function cli_line(env: Record<string, string | number>, cli: readonly string[] = ['tldrack']): string {
     const vars = Object.entries(env).map(([name, value]) => `${name}=${value}`);
@@ -152,8 +172,7 @@ export async function start_rack({ reviewer }: { reviewer?: 'double' } = {}): Pr
     if (run.rack) throw new Error(`a rack is already up at ${run.rack.url}: one per journey file`);
     const root = fresh_root();
     try {
-        const page_dir = join(root, 'page');
-        build_page(page_dir);
+        const page_dir = page_for(root);
         const line = reviewer
             ? cli_line({ TLDRACK_UI_DIST: page_dir, TLDRACK_PROFILES_PATH: write_profiles(root) }, ['python', REVIEW_DOUBLE])
             : cli_line({ TLDRACK_UI_DIST: page_dir });

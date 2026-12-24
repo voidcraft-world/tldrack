@@ -8,14 +8,21 @@ junit report and an exit file per run, either one missing, empty or malformed on
 whose `ui/tests/e2e/` is the journey inventory. The workflow's old `The judge's script` step is kept below,
 word for word, and runs in Bash to write its `judge.py`; that file and the script then judge the same
 fixture in both modes, and must agree on stdout, stderr, exit status and the summary bytes they append.
+
+The shards, the run and its budget came after that judge. A run here is real, over a tree whose `test:e2e` script is a
+stand-in for node: it writes the report a journey would, or hangs until it is stopped.
 """
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
+import signal
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from xml.sax.saxutils import quoteattr
@@ -28,6 +35,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "journeys.yml"
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tests"))
 import ci_journeys  # noqa: E402
+import projects  # noqa: E402
 import test_workflows  # noqa: E402
 
 #: The journeys workflow's `The judge's script` step before scripts/ci_journeys.py, as it ran there: the
@@ -349,11 +357,177 @@ def workflow_step(name: str) -> test_workflows.Step:
 
 def test_both_verdict_steps_run_the_one_checked_in_judge():
     judge, ran = workflow_step("The judge"), workflow_step("Every journey ran")
-    assert test_workflows.run_lines(judge) == ["python3 scripts/ci_journeys.py verdict"]
-    assert test_workflows.run_lines(ran) == ["python3 scripts/ci_journeys.py ran"]
+    assert test_workflows.run_lines(judge) == ['python3 scripts/ci_journeys.py verdict --shard "$SHARD"']
+    assert test_workflows.run_lines(ran) == ['python3 scripts/ci_journeys.py ran --shard "$SHARD"']
     assert judge.tree["continue-on-error"].value == "true", "report mode: the verdict keeps the job green"
     assert "if" not in judge.tree
     assert "continue-on-error" not in ran.tree, "what did not run is red in every mode"
     assert ran.tree["if"].value == "always()", "it runs after a red verdict too"
     assert "working-directory" not in judge.tree and "working-directory" not in ran.tree, "from the root"
     assert "judge.py" not in WORKFLOW.read_text(), "nothing generates a judge any more"
+
+
+# -- the shards ---------------------------------------------------------------------------------
+
+
+def workflow_shards() -> list[projects.Shard]:
+    job = test_workflows.outline(WORKFLOW.read_text())["jobs"].children["journeys"].children
+    assert job["strategy"].children["fail-fast"].value == "false", "one red share never hides another"
+    assert test_workflows.unwrapped(job["env"].children["SHARD"].value) == "matrix.shard"
+    return [projects.Shard.parse(text) for text in test_workflows.listed(job["strategy"].children["matrix"].children["shard"])]
+
+
+def test_the_workflows_shards_hold_every_journey_exactly_once(monkeypatch):
+    monkeypatch.chdir(ROOT)
+    shards = workflow_shards()
+    assert shards == [projects.Shard(index, len(shards)) for index in range(1, len(shards) + 1)], "every K/N of one N"
+    shares = [ci_journeys.share(shard) for shard in shards]
+    assert all(shares), "a share with no journey is a job that proves nothing"
+    assert sorted(name for share in shares for name in share) == ci_journeys.share(None) != []
+
+
+def test_every_step_that_runs_or_judges_the_journeys_is_told_the_shard():
+    text = [line for step in test_workflows.steps(WORKFLOW.read_text()) for line in test_workflows.run_lines(step)]
+    calls = [line for line in text if "ci_journeys.py" in line]
+    assert [re.search(r"ci_journeys\.py (\w+)", line)[1] for line in calls] == ["run", "verdict", "ran", "budget"]
+    assert all('--shard "$SHARD"' in line for line in calls), "a step that drops its shard reads the whole tree"
+
+
+def test_the_budget_comes_before_the_limit_and_the_limit_before_the_jobs():
+    """docs/TESTING.md § Budgets owns the numbers' why."""
+    (run,) = [line for line in test_workflows.run_lines(workflow_step("The journeys")) if "ci_journeys.py" in line]
+    limit = int(re.match(r"timeout (\d+) ", run)[1])
+    step = workflow_step("The journeys' budget")
+    (line,) = test_workflows.run_lines(step)
+    job = test_workflows.outline(WORKFLOW.read_text())["jobs"].children["journeys"].children
+    assert int(re.search(r"--seconds (\d+)", line)[1]) < limit < int(job["timeout-minutes"].value) * 60
+    assert step.tree["if"].value == "always()" and "continue-on-error" not in step.tree, "red in report mode too"
+
+
+def test_ran_holds_a_job_to_its_own_share(tmp_path):
+    """Two shards of one tree: each is whole with its own journeys, and neither with the other's."""
+    shards = [projects.Shard(1, 2), projects.Shard(2, 2)]
+    shares = [[name for name in JOURNEYS if shard.holds(f"ui/tests/e2e/{name}")] for shard in shards]
+    assert all(shares), shares
+    for index, share in enumerate(shares):
+        tree, results = lay_out(tmp_path / str(index), Fixture(junit(passing(tuple(share))), "0\n"))
+        codes = [
+            judged([sys.executable, str(SCRIPT), "ran", "--shard", str(shard)], tree, results, tmp_path / "s.md").code
+            for shard in shards
+        ]
+        assert codes == [int(at != index) for at in range(2)]
+
+
+# -- the run ------------------------------------------------------------------------------------
+
+#: What the stand-in for node does with one journey, by its file: pass, fail, write nothing, or hang.
+STAND_IN = """\
+import os, sys, time
+from pathlib import Path
+name = Path(sys.argv[-1]).name
+(report,) = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--test-reporter-destination=/")]
+page = Path(os.environ["TLDRACK_E2E_PAGE"])
+with open("../seen.txt", "a") as seen:
+    seen.write(f"{name} {page} {page.exists()}\\n")
+page.mkdir(exist_ok=True)
+if name.startswith("hang"):
+    time.sleep(60)
+if name.startswith("silent"):
+    sys.exit(1)
+bad = "<failure message='boom'/>" if name.startswith("fail") else ""
+Path(report).write_text(
+    f"<testsuites><testsuite name='{name}'><testcase name='one' file='/x/{name}'>{bad}</testcase></testsuite></testsuites>"
+)
+sys.exit(bool(bad))
+"""
+
+
+def run_tree(root: Path, *names: str) -> tuple[Path, Path, dict[str, str]]:
+    """A tree with these journeys, its results directory, and the environment a run gets."""
+    tree, results = lay_out(root, Fixture(None, None, in_tree=names))
+    (root / "node.py").write_text(STAND_IN)
+    script = f"{sys.executable} {root / 'node.py'} --test tests/e2e/*.e2e.ts"
+    (tree / "ui" / "package.json").write_text(json.dumps({"scripts": {"test:e2e": script}}))
+    return tree, results, {**os.environ, "RESULTS": str(results), "GITHUB_STEP_SUMMARY": str(root / "summary.md")}
+
+
+def ran_missing(tree: Path, results: Path) -> list[str]:
+    in_tree = sorted(path.name for path in (tree / "ui/tests/e2e").glob("*.e2e.ts"))
+    return ci_journeys.judge("ran", results, in_tree)[0]
+
+
+def test_a_run_reports_each_journey_and_builds_its_page_once(tmp_path):
+    tree, results, env = run_tree(tmp_path, "a.e2e.ts", "fail.e2e.ts", "silent.e2e.ts", "z.e2e.ts")
+    done = subprocess.run([sys.executable, str(SCRIPT), "run"], cwd=tree, env=env, capture_output=True, text=True, check=False)
+    assert done.returncode == 1, done.stderr
+    (results / "journeys.exit").write_text("1\n")
+    lines, bad, _ = ci_journeys.judge("verdict", results, ())
+    assert bad and "- `fail.e2e.ts` at **one**: boom" in lines
+    assert "- 1 of 4 journeys did not run: silent.e2e.ts (exit 1)" in ran_missing(tree, results)
+    kept = json.loads((results / ci_journeys.TIMES).read_text())
+    assert list(kept["took"]) == ["a.e2e.ts", "fail.e2e.ts", "silent.e2e.ts", "z.e2e.ts"] and kept["cut"] is None
+    seen = [line.split(" ") for line in (tree / "seen.txt").read_text().splitlines()]
+    assert [exists for _, _, exists in seen] == ["False", "True", "True", "True"], "the first finds none, the rest share its"
+    assert len({page for _, page, _ in seen}) == 1 and not Path(seen[0][1]).exists(), "one page, gone with its run"
+
+
+def test_a_run_stopped_at_its_limit_keeps_what_ended_and_names_where_it_was(tmp_path):
+    tree, results, env = run_tree(tmp_path, "a.e2e.ts", "hang.e2e.ts", "z.e2e.ts")
+    child = subprocess.Popen([sys.executable, str(SCRIPT), "run"], cwd=tree, env=env, stdout=subprocess.DEVNULL)
+    seen, deadline = tree / "seen.txt", time.monotonic() + 30
+    while not (seen.exists() and "hang" in seen.read_text()):
+        assert child.poll() is None and time.monotonic() < deadline
+        time.sleep(0.02)
+    child.send_signal(signal.SIGTERM)
+    assert child.wait(timeout=30) == 128 + signal.SIGTERM
+    (results / "journeys.exit").write_text("124\n")
+    assert "- 2 of 3 journeys did not run: hang.e2e.ts, z.e2e.ts (exit 124)" in ran_missing(tree, results)
+    lines, bad = ci_journeys.budget(results, None, 240)
+    assert bad and any(line.startswith("- journeys was stopped in `hang.e2e.ts`") for line in lines)
+
+
+def test_the_command_is_the_uis_own_script_for_one_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    command = ci_journeys.journey_command("typing.e2e.ts", tmp_path / "one.xml")
+    assert command[0] == "node" and "--test" in command and command[-1] == "tests/e2e/typing.e2e.ts"
+    assert command.index("--import") < command.index("--test-reporter=junit") < len(command) - 1
+
+
+# -- the budget ---------------------------------------------------------------------------------
+
+
+def budget_run(tmp_path: Path, times: dict | None, shard: str = "2/3") -> Ran:
+    tree, results = lay_out(tmp_path, CASES["all ran"])
+    if times is not None:
+        (results / ci_journeys.TIMES).write_text(json.dumps(times))
+    argv = [sys.executable, str(SCRIPT), "budget", "--shard", shard, "--seconds", "240"]
+    return judged(argv, tree, results, tmp_path / "summary.md")
+
+
+def test_a_share_past_its_budget_fails_by_name_with_its_journeys_times(tmp_path, monkeypatch):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    ran = budget_run(tmp_path, {"took": {"typing.e2e.ts": 11.2, "reviews.e2e.ts": 230.0}, "cut": None})
+    assert ran.code == 1
+    assert "journeys 2/3: its tests took 241 s, over the budget of 240 s" in ran.stderr
+    assert "::error title=Test budget::journeys 2/3" in ran.stdout
+    summary = ran.summary.decode()
+    assert summary.index("| `reviews.e2e.ts` | 230 |") < summary.index("| `typing.e2e.ts` | 11 |"), "slowest first"
+
+
+def test_a_share_inside_its_budget_passes_and_still_shows_its_times(tmp_path):
+    ran = budget_run(tmp_path, {"took": {"typing.e2e.ts": 240.0}, "cut": None})
+    assert (ran.code, ran.stderr) == (0, "")
+    assert "| `typing.e2e.ts` | 240 |" in ran.summary.decode()
+
+
+def test_a_share_with_no_times_is_red(tmp_path):
+    assert budget_run(tmp_path, None).code == 1
+
+
+@pytest.mark.parametrize(
+    "argv", [["budget"], ["ran", "--seconds", "240"], ["ran", "--shard", "4/3"], ["run", "--shard", "1/900"]]
+)
+def test_a_budget_with_no_number_and_a_shard_that_is_none_are_usage_errors(tmp_path, argv):
+    tree, results = lay_out(tmp_path, CASES["all ran"])
+    ran = judged([sys.executable, str(SCRIPT), *argv], tree, results, tmp_path / "summary.md")
+    assert ran.code == 2 and "usage:" in ran.stderr

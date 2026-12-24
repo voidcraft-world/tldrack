@@ -42,7 +42,7 @@ Every kind below is built. The command is what to type at the root of a checkout
 | Coverage | `scripts/covered.py` | `python3 scripts/covered.py --check` | `coverage.yml` | report; a gate once three runs on `main` print the same numbers and pass | `tests/coverage-baseline.json`, per source file |
 | Context budget | `scripts/context_budget.py` | `python3 scripts/context_budget.py --check` | `ci.yml` `lint`, among the source checks | gate | `tests/context-baseline.json`, per text |
 | Bundle size | `scripts/bundle_size.py` | `npm run build` in `ui/`, then `python3 scripts/bundle_size.py --check` | `size.yml` | gate: five runs in a row on `main` printed the same bytes | `tests/size-baseline.json` |
-| Browser journeys | `ui/tests/e2e/*.e2e.ts` | `npm run test:e2e` in `ui/` | `journeys.yml` | report until seven green days on `main`: the earliest is 2026-12-11 01:51 UTC, seven days after its first green run there, then a gate | none: pass or fail |
+| Browser journeys | `ui/tests/e2e/*.e2e.ts` | `npm run test:e2e` in `ui/` | `journeys.yml`, in three shards | report until seven green days on `main`: the earliest is 2026-12-11 01:51 UTC, seven days after its first green run there, then a gate | none: pass or fail |
 | `/snapshot` contract | `schemas/tests/fixtures/snapshot-keys.json` | inside the unit suites of `bridge` and `ui` | the `python` and `node` jobs | gate | the key list itself |
 | Property, fixed seed | `test_property_*.py`, `property-*.test.ts` | inside the unit suites | the `python` and `node` jobs; the edit hook | gate | none |
 | Property, long random | the same files, a random seed | `python3 scripts/weekly.py --only property` | weekly, on a Linux host | weekly | the failing seed, in the weekly report |
@@ -210,6 +210,14 @@ both read the same gate.
   **When it fails**, read the slowest tests first: a real sleep, a server stopped at its default poll, a sequence
   rebuilt per test. Only a suite that is long because it is large takes a higher `test-shards` (the project's
   `pyproject.toml`), which splits its test files over more jobs. Raising the number is neither.
+- **A job's journeys: 4 minutes too.** `journeys.yml` runs them in three jobs, each a share by the hash of a file's
+  path, and the step `The journeys' budget` fails a share past 240 seconds with what each of its journeys took. It is red
+  while the kind is still a report. One job ran all 14 in 233 to 353 seconds of a 360-second limit on 2026-12-23, and
+  a pull request that changed no journey was then stopped there. The longest single waits are the pages' own polls (up to
+  15 seconds), which the journeys are there to see, so the shares run side by side instead. 240 leaves a share 2 minutes
+  under the limit, which now only ends a hang.
+  **When it fails**, read the slowest journey first: a wait longer than what it waits for, a reload that starts a
+  poll over. Only then add a share to the `shard` list of `journeys.yml`. Raising the number is neither.
 - **Property tests may add 5 seconds** to a suite the edit hook runs, at the fixed seed. A property that
   needs more examples to mean something runs them in the weekly random run.
 
