@@ -839,3 +839,22 @@ def report(path: str) -> None:
 
     Pipe it, or keep its file outside your worktree: lead/close.py § A SAVED REPORT'S OWN COPY — see the note there."""
     show(post("report", {"text": read_text(path)}))
+
+
+@lead.command(hidden=True)  # a worker reads of it in its brief; `lead --help` is its lead's too (lessons/assign.py)
+@click.argument("lesson_id")
+@click.option("--wrong", "why", required=True, help="Why it is wrong, for the operator: up to 1000 characters.")
+def lesson(lesson_id: str, why: str) -> None:
+    """Say that a lesson your brief gave you (L-…) is wrong. No new step is given it until the operator decides.
+
+    Safe to run again: the same words are one report. Then carry on with your brief."""
+    require_session()
+    # Not `post`: this request is strict, and names no session. The bridge knows its pane.
+    said = bridge_call(
+        "/lead/lesson",
+        {"lesson": lesson_id, "reason": why},
+        missing="this bridge has no `lead lesson` yet: the operator restarts it",
+        timeout=TIMEOUT,
+    )
+    heard = "you had reported this already" if said["replayed"] else "reported wrong"
+    click.echo(f"{said['lesson']}: {heard}. The operator decides what becomes of it. Carry on with your brief.")

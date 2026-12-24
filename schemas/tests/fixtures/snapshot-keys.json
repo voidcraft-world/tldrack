@@ -242,7 +242,8 @@
       "/findings",
       "/findings/action",
       "/reviews/action",
-      "/lessons/action"
+      "/lessons/action",
+      "/lead/lesson"
     ]
   }
 }

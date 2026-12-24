@@ -348,7 +348,7 @@ A model challenges a session's branch or last turn from pinned evidence (`review
 
 ## LEAD lessons
 
-A model reads one finished LEAD run and drafts at most one lesson, which the operator keeps or drops (wire: `schemas/src/lessons.ts`; package map: `tldrack/lessons/__init__.py`). Off by default (`features.py` `lead_lessons`), a switch apart from reviews though both use one login: off, every `/lessons` route is a 503. `GET /lessons` and `/lessons/counts` read; `POST /lessons/action` is the operator's, behind the decision secret.
+A model reads one finished LEAD run and drafts at most one lesson, which the operator keeps or drops (wire: `schemas/src/lessons.ts`; package map: `tldrack/lessons/__init__.py`). Off by default (`features.py` `lead_lessons`), a switch apart from reviews though both use one login: off, every `/lessons` route is a 503. `GET /lessons` and `/lessons/counts` read; `POST /lessons/action` is the operator's, behind the decision secret. `POST /lead/lesson` (`tldrack lead lesson`) is a worker's report that a lesson its step was given is wrong, by its pane alone.
 
 - **Only a press starts a call, and ending a run never touches this**: add nothing of it to `verb_end` or `LeadRuns.end`. Owned by `tldrack/lessons/service.py` — see the note there.
 - **A change step's lessons are chosen once, at its first spawn, and its lead must not learn of them**: nothing about them in a lead's status, event, wake, tell or reply. A fault in choosing never stops the spawn. Owned by `tldrack/lessons/assign.py` — see the note there.

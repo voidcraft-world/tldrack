@@ -295,6 +295,8 @@ flowchart TD
     page -->|"POST /lessons/action, with the decision secret"| route
     page -->|"GET /lessons · counts"| route
     route --> service
+    worker["A worker that was given a lesson<br/>tldrack lead lesson L-… --wrong"]
+    worker -->|"POST /lead/lesson, known by its pane: pauses it"| service
     runs -->|"read only"| evidence
     service --> evidence -->|"the packet, on stdin"| reflector
     reflector -->|"a strict answer, on stdout"| service

@@ -21,9 +21,10 @@ brief without them (`lead/service.py` `_lessons_for`).
 
 THE LEAD MUST NOT LEARN OF IT. A lead that knew a step's arm could write its brief or its tells to suit, and the two arms would
 differ by more than the lessons. So nothing of this is in `lead status`, an event, a wake, a tell, `/lead/state` or a reply
-to a lead's verb. Only `lead brief` has them, which answers the worker's own pane. What stays open: `lead peek` shows a
-worker's screen, where its brief may be, and a lead's shell can read `/lessons` and rack.sqlite as any program of the operator
-can. Neither is hidden, and neither is pointed out to it.
+to a lead's verb. `lead brief` has them, which answers the worker's own pane, and `lead lesson` takes that worker's word that
+one is wrong, for the operator alone: `lead --help` does not list it. What stays open: `lead peek` shows a worker's screen,
+where its brief may be, and a lead's shell can read `/lessons` and rack.sqlite as any program of the operator can. Neither is
+hidden, and neither is pointed out to it.
 """
 
 from __future__ import annotations

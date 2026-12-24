@@ -28,6 +28,8 @@ from tldrack.features import LEAD_LESSONS
 from tldrack.lead.runs import LeadError, LeadRuns
 from tldrack.lessons import store as lesson_store
 from tldrack.lessons.assign import CHOOSE_SECONDS, StepLessons
+from tldrack.lessons.service import LessonService
+from tldrack.lessons.store import LessonRefused
 from tldrack.rack_db import RackDb
 
 OPEN, OTHER, NOWHERE = "R0201-ab12", "R0201-cd34", "R0201-ef56"
@@ -372,7 +374,7 @@ def told(root: Path, patch, mode: str) -> tuple[str, list[str], list[str]]:
     for run in (OPEN, OTHER, NOWHERE):
         with field.db.write() as conn:
             conn.execute("DELETE FROM lead_runs WHERE id = ?", (run,))
-    field.kept(scope={"paths": [], "terms": ["step"]})
+    lesson = field.kept(scope={"paths": [], "terms": ["step"]})
     field.clock = LeadClock(field.clock.now)
     service, fake, clock = build(root, field.clock, db=field.db)
     fake.worktree.repos = [repo_row(HERE, "/repo", default=True)]
@@ -423,6 +425,23 @@ def told(root: Path, patch, mode: str) -> tuple[str, list[str], list[str]]:
     say("spawn", {"step": "S3"}, lead)
     say("spawn", {"step": "S3"}, lead)
     say("abandon", {"step": "S3", "reason": "not now"}, lead)
+    # A worker says its lesson is wrong. Its own answer may differ from mode to mode, and nothing else may.
+    nothing = {"setup": lambda: pytest.fail("nothing is sent"), "tell": lambda *_: None}
+    lessons = LessonService(field.lessons, on=lambda: field.on and mode != "no feature", **nothing)
+    wrong = {"lesson": lesson, "reason": "The jar is gone."}
+
+    def reported(sent, worker: tuple[str, str] | None) -> tuple[int, dict]:
+        try:
+            return 200, lessons.wrong(sent, worker)
+        except LessonRefused as refused:
+            return refused.status, refused.reply()
+
+    service.bridge.lesson_wrong = reported
+    status, _ = service.handle("lesson", wrong, service.runs.step(run_id, "S1")["worker_session"])
+    assert (status, head(field.lessons, lesson)["state"]) == {
+        "on": (200, "paused"),
+        "full": (422, "kept"),
+    }.get(mode, (503, "kept"))
     say("whoami", {}, lead)
     look()
     with field.db.read() as conn:
