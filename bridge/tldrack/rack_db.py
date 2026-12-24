@@ -1,4 +1,4 @@
-"""rack.sqlite — the decision inbox, the LEAD runs, shared memory, findings, reviews and lessons, in one file.
+"""rack.sqlite — the decision inbox, the LEAD runs, shared memory, findings, reviews, lessons and playbooks, in one file.
 
 ONE FILE ON PURPOSE. Answering a decision and reopening the steps built on its assumption must
 commit together (inbox.py `answer`): two files would leave a window where the operator's answer is
@@ -652,6 +652,168 @@ CREATE TRIGGER lesson_comparisons_said_once BEFORE UPDATE OF result ON lesson_co
 BEGIN SELECT RAISE(ABORT, 'the result of a comparison never changes'); END;
 """
 
+#: Playbooks: the head of each, its versions, its runs, and what a run's steps came to. Owned by playbooks/store.py, see
+#: the note there. A run holds a copy of its body and points at the version it ran, so that version can never give way to a
+#: later save. `holds` is the real path of the directory a step works in, while it does: one unique index on it is what
+#: keeps two steps out of one directory, also across runs, and another keeps a playbook at one open run. The triggers hold
+#: the rest whatever the code above them does: a version is never edited, only the newest plain save gives way to the next
+#: one, a run that is over never changes, and a step moves only as `PLAYBOOK_STEP_CHANGES` says (playbooks/wire.py).
+_SCHEMA_V25 = """
+CREATE TABLE playbooks (
+    seq INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    rev INTEGER NOT NULL CHECK (rev > 0),
+    archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+    FOREIGN KEY (seq, rev) REFERENCES playbook_revisions(playbook, rev) DEFERRABLE INITIALLY DEFERRED
+);
+CREATE TABLE playbook_revisions (
+    playbook INTEGER NOT NULL REFERENCES playbooks(seq),
+    rev INTEGER NOT NULL CHECK (rev > 0),
+    at INTEGER NOT NULL,
+    made_by TEXT NOT NULL CHECK (made_by IN ('operator', 'run', 'draft')),
+    run TEXT REFERENCES playbook_runs(id),
+    back_to INTEGER,
+    previous INTEGER,
+    bytes INTEGER NOT NULL CHECK (bytes > 0),
+    changes TEXT NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (playbook, rev),
+    CHECK (previous IS NULL OR previous < rev),
+    CHECK (back_to IS NULL OR (back_to < rev AND made_by = 'operator' AND run IS NULL)),
+    CHECK (made_by <> 'run' OR run IS NOT NULL),
+    CHECK (made_by <> 'draft' OR run IS NULL)
+);
+CREATE INDEX playbook_revisions_run ON playbook_revisions(run) WHERE run IS NOT NULL;
+CREATE INDEX playbook_revisions_bytes ON playbook_revisions(bytes);
+CREATE TABLE playbook_runs (
+    seq INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    playbook INTEGER NOT NULL,
+    playbook_rev INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('open', 'done', 'stopped')),
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    note TEXT,
+    bytes INTEGER NOT NULL CHECK (bytes > 0),
+    body TEXT NOT NULL,
+    FOREIGN KEY (playbook, playbook_rev) REFERENCES playbook_revisions(playbook, rev),
+    CHECK ((state = 'open') = (ended_at IS NULL))
+);
+CREATE UNIQUE INDEX playbook_runs_open ON playbook_runs(playbook) WHERE state = 'open';
+CREATE INDEX playbook_runs_playbook ON playbook_runs(playbook, seq);
+CREATE INDEX playbook_runs_version ON playbook_runs(playbook, playbook_rev);
+CREATE INDEX playbook_runs_bytes ON playbook_runs(bytes);
+CREATE TABLE playbook_run_steps (
+    run INTEGER NOT NULL REFERENCES playbook_runs(seq),
+    ord INTEGER NOT NULL,
+    step TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('waiting', 'ready', 'starting', 'running', 'done', 'skipped')),
+    rev INTEGER NOT NULL DEFAULT 1 CHECK (rev > 0),
+    attempt INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0),
+    lineage TEXT,
+    holds TEXT,
+    started_at INTEGER,
+    ended_at INTEGER,
+    settled_by TEXT CHECK (settled_by IN ('agent', 'operator')),
+    result TEXT,
+    note TEXT,
+    PRIMARY KEY (run, ord),
+    CHECK ((state IN ('done', 'skipped')) = (ended_at IS NOT NULL)),
+    CHECK ((ended_at IS NULL) = (settled_by IS NULL)),
+    CHECK (settled_by IS NOT 'agent' OR (state = 'done' AND result IS NOT NULL)),
+    CHECK (result IS NULL OR state = 'done'),
+    CHECK ((lineage IS NULL) = (started_at IS NULL)),
+    CHECK (lineage IS NULL OR attempt > 0),
+    CHECK (state NOT IN ('starting', 'running') OR lineage IS NOT NULL),
+    CHECK (state NOT IN ('waiting', 'ready') OR lineage IS NULL),
+    CHECK (holds IS NULL OR state IN ('starting', 'running'))
+);
+CREATE UNIQUE INDEX playbook_run_steps_step ON playbook_run_steps(run, step);
+CREATE UNIQUE INDEX playbook_run_steps_holds ON playbook_run_steps(holds) WHERE holds IS NOT NULL;
+CREATE UNIQUE INDEX playbook_run_steps_session ON playbook_run_steps(lineage) WHERE holds IS NOT NULL;
+CREATE INDEX playbook_run_steps_lineage ON playbook_run_steps(lineage, run) WHERE lineage IS NOT NULL;
+CREATE TABLE playbook_sub_steps (
+    run INTEGER NOT NULL,
+    ord INTEGER NOT NULL,
+    n INTEGER NOT NULL CHECK (n > 0),
+    state TEXT NOT NULL CHECK (state IN ('todo', 'doing', 'done')),
+    bytes INTEGER NOT NULL CHECK (bytes > 0),
+    text TEXT NOT NULL,
+    PRIMARY KEY (run, ord, n),
+    UNIQUE (run, ord, text),
+    FOREIGN KEY (run, ord) REFERENCES playbook_run_steps(run, ord)
+);
+CREATE TABLE playbook_caveats (
+    run INTEGER NOT NULL,
+    ord INTEGER NOT NULL,
+    n INTEGER NOT NULL CHECK (n > 0),
+    again INTEGER NOT NULL CHECK (again IN (0, 1)),
+    bytes INTEGER NOT NULL CHECK (bytes > 0),
+    text TEXT NOT NULL,
+    PRIMARY KEY (run, ord, n),
+    UNIQUE (run, ord, text),
+    FOREIGN KEY (run, ord) REFERENCES playbook_run_steps(run, ord)
+);
+CREATE TRIGGER playbooks_never_removed BEFORE DELETE ON playbooks
+BEGIN SELECT RAISE(ABORT, 'a playbook is never removed'); END;
+CREATE TRIGGER playbooks_made_once BEFORE UPDATE OF seq, id ON playbooks
+BEGIN SELECT RAISE(ABORT, 'a playbook keeps its id'); END;
+CREATE TRIGGER playbook_revisions_never_edited BEFORE UPDATE ON playbook_revisions
+BEGIN SELECT RAISE(ABORT, 'a saved version is never edited'); END;
+CREATE TRIGGER playbook_revisions_give_way BEFORE DELETE ON playbook_revisions
+WHEN OLD.made_by <> 'operator' OR OLD.run IS NOT NULL OR OLD.back_to IS NOT NULL
+    OR EXISTS (SELECT 1 FROM playbook_revisions WHERE playbook = OLD.playbook AND rev > OLD.rev)
+BEGIN SELECT RAISE(ABORT, 'only the newest plain save gives way to the next'); END;
+CREATE TRIGGER playbook_runs_never_removed BEFORE DELETE ON playbook_runs
+BEGIN SELECT RAISE(ABORT, 'a playbook run is never removed'); END;
+CREATE TRIGGER playbook_runs_asked_once
+BEFORE UPDATE OF seq, id, playbook, playbook_rev, started_at, note, bytes, body ON playbook_runs
+BEGIN SELECT RAISE(ABORT, 'what a playbook run was asked never changes'); END;
+CREATE TRIGGER playbook_runs_end_once BEFORE UPDATE ON playbook_runs WHEN OLD.state <> 'open'
+BEGIN SELECT RAISE(ABORT, 'a playbook run that is over never changes'); END;
+CREATE TRIGGER playbook_run_steps_never_removed BEFORE DELETE ON playbook_run_steps
+BEGIN SELECT RAISE(ABORT, 'a step of a playbook run is never removed'); END;
+CREATE TRIGGER playbook_run_steps_asked_once BEFORE UPDATE OF run, ord, step, note ON playbook_run_steps
+BEGIN SELECT RAISE(ABORT, 'what a step was asked never changes'); END;
+CREATE TRIGGER playbook_run_steps_added_open BEFORE INSERT ON playbook_run_steps
+WHEN (SELECT state FROM playbook_runs WHERE seq = NEW.run) <> 'open'
+BEGIN SELECT RAISE(ABORT, 'a playbook run that is over never changes'); END;
+CREATE TRIGGER playbook_run_steps_moved_open BEFORE UPDATE ON playbook_run_steps
+WHEN (SELECT state FROM playbook_runs WHERE seq = OLD.run) <> 'open'
+BEGIN SELECT RAISE(ABORT, 'a playbook run that is over never changes'); END;
+CREATE TRIGGER playbook_run_steps_settle_once BEFORE UPDATE ON playbook_run_steps WHEN OLD.state IN ('done', 'skipped')
+BEGIN SELECT RAISE(ABORT, 'a settled step never changes'); END;
+CREATE TRIGGER playbook_run_steps_move BEFORE UPDATE ON playbook_run_steps
+WHEN NEW.state <> OLD.state AND OLD.state || ' ' || NEW.state NOT IN (
+    'waiting ready', 'ready starting', 'starting running', 'starting ready', 'ready done', 'running done',
+    'waiting skipped', 'ready skipped', 'running skipped', 'running ready'
+)
+BEGIN SELECT RAISE(ABORT, 'a step does not move so'); END;
+CREATE TRIGGER playbook_run_steps_count BEFORE UPDATE ON playbook_run_steps
+WHEN NEW.rev <> OLD.rev + (NEW.state <> OLD.state) OR NEW.attempt <> OLD.attempt + (OLD.state = 'ready' AND NEW.state = 'starting')
+BEGIN SELECT RAISE(ABORT, 'a step counts its moves and its sessions'); END;
+CREATE TRIGGER playbook_sub_steps_never_removed BEFORE DELETE ON playbook_sub_steps
+BEGIN SELECT RAISE(ABORT, 'a sub-step is never removed'); END;
+CREATE TRIGGER playbook_sub_steps_said_once BEFORE UPDATE OF run, ord, n, bytes, text ON playbook_sub_steps
+BEGIN SELECT RAISE(ABORT, 'what a sub-step says never changes'); END;
+CREATE TRIGGER playbook_sub_steps_added_open BEFORE INSERT ON playbook_sub_steps
+WHEN (SELECT state FROM playbook_runs WHERE seq = NEW.run) <> 'open'
+BEGIN SELECT RAISE(ABORT, 'a playbook run that is over never changes'); END;
+CREATE TRIGGER playbook_sub_steps_moved_open BEFORE UPDATE ON playbook_sub_steps
+WHEN (SELECT state FROM playbook_runs WHERE seq = OLD.run) <> 'open'
+BEGIN SELECT RAISE(ABORT, 'a playbook run that is over never changes'); END;
+CREATE TRIGGER playbook_caveats_never_removed BEFORE DELETE ON playbook_caveats
+BEGIN SELECT RAISE(ABORT, 'a caveat is never removed'); END;
+CREATE TRIGGER playbook_caveats_said_once BEFORE UPDATE OF run, ord, n, bytes, text ON playbook_caveats
+BEGIN SELECT RAISE(ABORT, 'what a caveat says never changes'); END;
+CREATE TRIGGER playbook_caveats_added_open BEFORE INSERT ON playbook_caveats
+WHEN (SELECT state FROM playbook_runs WHERE seq = NEW.run) <> 'open'
+BEGIN SELECT RAISE(ABORT, 'a playbook run that is over never changes'); END;
+CREATE TRIGGER playbook_caveats_moved_open BEFORE UPDATE ON playbook_caveats
+WHEN (SELECT state FROM playbook_runs WHERE seq = OLD.run) <> 'open'
+BEGIN SELECT RAISE(ABORT, 'a playbook run that is over never changes'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -677,6 +839,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V22,
     _SCHEMA_V23,
     _SCHEMA_V24,
+    _SCHEMA_V25,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

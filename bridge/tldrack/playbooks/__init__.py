@@ -8,6 +8,8 @@ Who owns what here:
 - `wire.py`: the playbook, the playbook run, the draft and every request, checked, with the rules between their states. The
   Python twin of `schemas/src/playbooks.ts`, which owns the shapes, the bounds and the why. It reads no file and no
   database, and it starts nothing.
+- `store.py`: the playbooks, their versions, their runs and what each step came to, in rack.sqlite. It owns the claim that
+  starts a step once. It starts nothing itself.
 
 A new module adds its line here.
 """
