@@ -13,7 +13,7 @@ can import the same modules as a package.
 | `settings.html` | The rack's settings: setup, features, plugins, the terminal's appearance, launch directories (the rack's ALL SETTINGS button) |
 | `training.html` | Compare local Laya snapshots and benchmark models, and review retraining results |
 | `plans.html` | Find active and completed plans, create a plan or import one |
-| `playbooks.html` | The procedures you repeat. Experimental: off until you switch on Playbooks in Settings → Features, and empty for now |
+| `playbooks.html` | [PLAYBOOKS](../README.md#playbooks) · build a procedure, review drafts and follow a run on the same board |
 | `decisions.html` | Every decision a lead has waiting on you, whole and at reading size (POP OUT on a lead's DECISIONS card) |
 
 ## Build and run
@@ -218,6 +218,7 @@ What a host has to know:
 | `src/agent-rack/` | The rack: the list, the page, the transports, and one client per bridge route |
 | `src/engine/terminal/` | Pure logic the rack draws from: rows, cohorts, status, render options |
 | `src/laya-review/`, `src/decide/` | Laya review and the Laya plugin's clients |
+| `src/playbooks/` | The Vue Flow board, step editor, draft comparisons, live runs and history. `run-address.ts` handles links from the rack and terminal |
 | `src/agent-rack-diagram/`, `src/agent-office/` | The two smaller pages |
 | `src/config/` | Flags, as plain objects a page or a host may set before mount |
 | `src/styles/` | The shared stylesheets and their one loader |

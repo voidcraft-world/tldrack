@@ -27,7 +27,7 @@ flowchart LR
     subgraph pages["Pages (ui/dist, served at /)"]
         rack["index.html<br/>the rack: list + live terminal"]
         review["review.html<br/>Laya review"]
-        more["diagram.html · office.html"]
+        more["diagram.html · office.html · playbooks.html"]
     end
     host["A host application (optional)<br/>imports @tldrack/ui: a framed rack<br/>or a satellite window"]
     phone["Phone<br/>tailnet: 443 to ttyd, 8443 to bridge"]
@@ -312,48 +312,44 @@ flowchart TD
 
 ## Playbooks
 
-A procedure the operator repeats, kept as steps and run again with a note. Only RUN on the operator's page starts one, and
-only the engine starts its steps: each in its own directory, once the steps before it are settled. STOP starts no more of
-them and leaves the sessions at work alone. Off until the operator switches it on; with the switch off, an open run waits.
-Any session may propose a playbook, which waits as a draft until the operator accepts or discards it. DESCRIBE IT starts one
-that writes such a draft from the operator's own words.
-A step's agent reads its job, shows what it asks and says that it is done from its own pane, and names no step. The answer to
-a question is given in the session, never on the page.
+Switch on Playbooks in Settings → Features. DESCRIBE IT starts an agent to propose a draft. Only ACCEPT makes it
+a playbook and only the operator's RUN starts a run. The engine starts each agent step once its predecessors are
+done or skipped. YOU steps wait for the operator. STOP leaves active sessions running and starts no more steps.
+ASK FIRST and the brief's rules instruct the agent. The rack does not enforce them.
 
 ```mermaid
-flowchart TD
-    page["The operator's page<br/>save · archive · DESCRIBE IT · ACCEPT · RUN · STOP"]
-    route["/playbooks (bridge)<br/>loopback, no-store, no session's door"]
-    store["PlaybookStore (rack.sqlite)<br/>playbooks, their versions and their runs"]
-    engine["PlaybookEngine<br/>one thread; a step is claimed on disk<br/>before its session is started"]
-    sessions["One tmux session per step<br/>on AUTO's account, in the step's directory"]
-    page -->|"POST /playbooks/action, with the decision secret"| route
-    page -->|"GET /playbooks · one playbook · one run"| route
-    page -->|"GET /playbooks/skills?directory= · a step's directory is picked"| route
-    skills["playbooks/skills.py<br/>the directory's own skills, then those of the Claude<br/>accounts that can launch; read each time, kept nowhere"]
-    route -->|"only for a saved launch directory; RUN names what is missing"| skills
-    route <--> store
-    route -->|"RUN and STOP wake it"| engine
-    route -->|"a run changed: the snapshot event, without its text"| page
-    engine <-->|"claims a step whose turn has come"| store
-    engine -->|"at most 3 of a run at once, one per directory"| sessions
-    sessions -->|"a turn or a session ends: look again"| engine
-    page -->|"a press on a running step: POST /focus, target=rack"| rackpage["The rack page<br/>goes to a live session, and says so;<br/>with none open, the page opens one"]
-    rackpage -->|"the mark on a step's session: its board, at that run"| page
-    store -->|"/snapshot: the ids and two titles of the step a session holds"| rackpage
-    steproute["/playbook/step (bridge)<br/>X-VC-Pane → session → lineage → its one step"]
-    sessions -->|"tldrack playbook brief · sub · caveat · ask · done, and no step's name"| steproute
-    steproute --> store
-    draftroute["/playbook/draft (bridge)<br/>X-VC-Pane → session: who wrote it"]
-    anysession["Any rack session<br/>tldrack playbook guide · check · show · propose"]
-    anysession -->|"a playbook, or a change to one"| draftroute
-    route -->|"DESCRIBE IT: one session on AUTO, with a request the rack wrote"| anysession
-    draftroute -->|"a draft: stored apart, never run; only the operator's accept makes it a playbook"| store
-    questions["StepQuestions<br/>in memory: one line, until the session works again"]
-    steproute -->|"ask"| questions
-    sessions -->|"/hook: a question dialog opens, or was answered"| questions
-    questions -->|"why a step waits, on GET /playbooks alone"| route
-    steproute -->|"a settled step wakes it"| engine
+flowchart LR
+    rack["Rack · /snapshot<br/>playbook ids and titles only"]
+    terminal["Terminal · PLAYBOOKS"]
+    page["playbooks.html<br/>Vue Flow board"]
+    terminal -->|"mark Your pane"| page
+    rack <-->|"step mark to board<br/>POST /focus to answer"| page
+
+    reads["GET /playbooks<br/>drafts · versions<br/>runs · questions"]
+    action["POST /playbooks/action<br/>decision secret"]
+    skills["GET /playbooks/skills<br/>?directory="]
+    page -->|"poll and reread on /events<br/>no run text in events"| reads
+    page -->|"save · ACCEPT · RUN · STOP"| action
+    page -->|"saved directory"| skills
+
+    author["Drafting agent"]
+    action -->|"DESCRIBE IT"| author
+    author -->|"tldrack playbook propose"| draft["POST /playbook/draft<br/>any rack session"]
+    store["PlaybookStore<br/>rack.sqlite"]
+    draft -->|"draft for review"| store
+    action -->|"operator decisions"| store
+    reads --- store
+
+    engine["PlaybookEngine<br/>up to 3 per run<br/>one per directory"]
+    action -->|"wake on run changes"| engine
+    engine <-->|"claim on disk before launch"| store
+    engine -->|"AUTO"| session["One tmux session<br/>per agent step"]
+    session -->|"tldrack playbook brief<br/>sub · caveat · ask · done"| step["POST /playbook/step<br/>X-VC-Pane → session<br/>lineage → own step"]
+    step -->|"progress and result"| store
+    step -->|"step settled"| engine
+    session -->|"/hook"| questions["StepQuestions<br/>in memory"]
+    step -->|"ask"| questions
+    reads --- questions
 ```
 
 ## Script runner
