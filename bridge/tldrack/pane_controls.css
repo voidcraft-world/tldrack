@@ -71,9 +71,12 @@
 .rack-playbooks p { margin: 9px 5px; color: #a4b4bd; }
 .rack-playbooks p:empty { display: none; }
 .rack-books { display: grid; padding: 5px 0; }
-.rack-books button { min-height: 38px; text-align: left; overflow-wrap: anywhere; }
+.rack-books button {
+    display: flex; align-items: baseline; gap: 10px; min-height: 38px; padding-block: 10px;
+    text-align: left; overflow-wrap: anywhere;
+}
 .rack-books button::before {
-    content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 10px; border-radius: 50%;
+    content: ''; flex: none; width: 9px; height: 9px; border-radius: 50%;
 }
 .rack-books .running::before { background: #5fd98f; }
 @media (max-width: 900px) {
