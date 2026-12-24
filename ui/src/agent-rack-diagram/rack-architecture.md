@@ -315,6 +315,7 @@ flowchart TD
 A procedure the operator repeats, kept as steps and run again with a note. Only RUN on the operator's page starts one, and
 only the engine starts its steps: each in its own directory, once the steps before it are settled. STOP starts no more of
 them and leaves the sessions at work alone. Off until the operator switches it on; with the switch off, an open run waits.
+Any session may propose a playbook, which waits as a draft until the operator accepts or discards it.
 A step's agent reads its job, shows what it asks and says that it is done from its own pane, and names no step. The answer to
 a question is given in the session, never on the page.
 
@@ -342,6 +343,10 @@ flowchart TD
     steproute["/playbook/step (bridge)<br/>X-VC-Pane → session → lineage → its one step"]
     sessions -->|"tldrack playbook brief · sub · caveat · ask · done, and no step's name"| steproute
     steproute --> store
+    draftroute["/playbook/draft (bridge)<br/>X-VC-Pane → session: who wrote it"]
+    anysession["Any rack session<br/>tldrack playbook guide · check · show · propose"]
+    anysession -->|"a playbook, or a change to one"| draftroute
+    draftroute -->|"a draft: stored apart, never run; only the operator's accept makes it a playbook"| store
     questions["StepQuestions<br/>in memory: one line, until the session works again"]
     steproute -->|"ask"| questions
     sessions -->|"/hook: a question dialog opens, or was answered"| questions

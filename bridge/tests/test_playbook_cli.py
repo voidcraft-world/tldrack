@@ -115,6 +115,10 @@ def test_the_first_prompt_names_a_command_that_is_there():
         "caveat",
         "ask",
         "done",
+        "guide",
+        "check",
+        "show",
+        "propose",
     }
     result = CliRunner().invoke(main_module.main, ["playbook", "--help"], catch_exceptions=False)
     assert "No command here starts one" in " ".join(result.stdout.split())

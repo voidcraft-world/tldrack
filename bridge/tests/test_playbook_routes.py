@@ -32,7 +32,7 @@ from tldrack.session_names import SessionNameStore
 
 from test_memory_routes import EVIL, PANE_OF, build_rack, live_rows
 from test_playbook_engine import Tmux
-from test_playbook_store import NOT_HERE, Replay, agent, body_of, you
+from test_playbook_store import Replay, agent, body_of, is_here, you
 from test_playbook_store import Rack as Rows
 from test_playbook_wire import EXCHANGE, SCENARIOS
 
@@ -40,7 +40,7 @@ PAGE = "http://127.0.0.1:7791"
 OPERATOR = {"Origin": PAGE, SECRET_HEADER: "s" * 43}
 ACTION = wire.PLAYBOOKS_ACTION_ROUTE
 #: What the page can do so far. The rest of the wire's actions wait for what carries them out.
-SERVED = ("save", "archive", "undo", "run", "done", "skip", "retry", "stop", "close_sessions", "keep")
+SERVED = ("save", "archive", "undo", "run", "done", "skip", "retry", "stop", "close_sessions", "keep", "accept", "discard")
 #: In every text a test writes, and in nothing else.
 MARK = "quagga"
 READS = (
@@ -195,12 +195,12 @@ def invented_skills(directory: str, *_where) -> Skills:
     return Skills(rows, frozenset(row["name"] for row in rows))
 
 
-@pytest.mark.parametrize("name", [name for name in SCENARIOS if name not in NOT_HERE - {"The skills of a directory"}])
+@pytest.mark.parametrize("name", SCENARIOS)
 def test_the_wire_exchange_replays_through_the_routes(bridge, name, monkeypatch):
     """Status for status and field for field, but for a refusal's wording."""
     monkeypatch.setattr(routes, "skills_of", invented_skills)
     replay = Routed(bridge)
-    for step in SCENARIOS[name]:
+    for step in filter(is_here, SCENARIOS[name]):
         replay.rack.clock.now = step["at"]
         status, reply = replay.answer(step)
         if not {"read", "skills"} & step.keys() and step.get("act", {}).get("action") not in SERVED:

@@ -28,11 +28,8 @@ from tldrack.playbooks.store import PlaybookRefused, PlaybookStore, run_row
 from tldrack.rack_db import RackDb
 
 T0 = 1_900_000_000
-#: Scenarios of what this store does not hold yet: drafts, and the skills on disk.
-NOT_HERE = {
-    "An agent’s draft",
-    "The skills of a directory",
-}
+#: Scenarios of what this store does not hold: the skills on disk.
+NOT_HERE = {"The skills of a directory"}
 REPLAYED = [name for name in SCENARIOS if name not in NOT_HERE]
 TABLES = (
     "playbooks",
@@ -41,7 +38,13 @@ TABLES = (
     "playbook_run_steps",
     "playbook_sub_steps",
     "playbook_caveats",
+    "playbook_drafts",
 )
+
+
+def is_here(step: dict) -> bool:
+    """Whether a step of the exchange is one that the bridge carries out. DESCRIBE IT, which starts a session, is not yet."""
+    return step.get("act", {}).get("action") != "describe"
 
 
 class Rack:
@@ -196,7 +199,10 @@ class Replay:
     def act(self, said: dict) -> dict:
         action = wire.check_action(said)
         kind = action["action"]
-        if kind in ("save", "archive", "undo", "keep"):
+        if kind == "discard":
+            self.store.discard(action)
+            return {}
+        if kind in ("save", "archive", "undo", "keep", "accept"):
             return {"playbook": getattr(self.store, kind)(action)}
         if kind == "run":
             run, replayed = self.store.start_run(action, self.saved)
@@ -217,11 +223,13 @@ class Replay:
             return {"run": self.dressed(self.store.run(read["run"]))}
         if "runs" in read:
             return self.store.past_runs(read)
+        if "draft" in read:
+            return {"draft": self.store.draft(read["draft"])}
         if "id" in read:
             return self.store.version(read) if "rev" in read else self.store.detail(read)
         listed = self.store.listing(read)
         rows = [self.row(run) for run in listed["runs"]]
-        return {**listed, "runs": rows, "drafts": [], "directories": EXCHANGE["world"]["directories"]}
+        return {**listed, "runs": rows, "directories": EXCHANGE["world"]["directories"]}
 
     def verb(self, step: dict) -> dict:
         lineage = EXCHANGE["sessions"].get(step["as"], {}).get("lineage")
@@ -249,6 +257,9 @@ class Replay:
                 return 200, {"ok": True, **self.act(step["act"])}
             if "verb" in step:
                 return 200, self.verb(step)
+            if "propose" in step:
+                said = wire.check_propose(step["propose"])
+                return 200, {"ok": True, "draft": self.store.propose(said, EXCHANGE["sessions"].get(step["as"]), self.saved)}
             if "read" in step:
                 return 200, self.read(step["read"])
             if "claim" in step:
@@ -276,7 +287,7 @@ class Replay:
 def test_the_wire_exchange_replays_against_the_store(rack, name, reopened):
     """Every status and every reply, field for field, but for a refusal's wording."""
     replay = Replay(rack, reopened)
-    for step in SCENARIOS[name]:
+    for step in filter(is_here, SCENARIOS[name]):
         rack.clock.now = step["at"]
         expected = copy.deepcopy(step["reply"])
         if expected is not None and expected.get("code") in ("off", "not_operator"):
@@ -296,7 +307,7 @@ def test_what_is_not_replayed_is_named_and_the_rest_covers_the_store():
     assert set(SCENARIOS) >= NOT_HERE and len(REPLAYED) == len(SCENARIOS) - len(NOT_HERE)
     steps = [step for name in REPLAYED for step in SCENARIOS[name]]
     acts = {step["act"]["action"] for step in steps if "act" in step}
-    assert acts == set(wire.PLAYBOOK_ACTIONS)
+    assert acts == {*wire.PLAYBOOK_ACTIONS, *wire.PLAYBOOK_DRAFT_ACTIONS}
     assert {step["verb"]["verb"] for step in steps if "verb" in step} == set(wire.PLAYBOOK_VERBS)
 
 
@@ -960,4 +971,4 @@ def test_two_bridges_open_a_file_from_before_at_once(rack):
         thread.start()
     for thread in threads:
         thread.join(30)
-    assert listed == [{"playbooks": [], "archived": 0, "runs": []}] * 4
+    assert listed == [{"playbooks": [], "archived": 0, "runs": [], "drafts": []}] * 4

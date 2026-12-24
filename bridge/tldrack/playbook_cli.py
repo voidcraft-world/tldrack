@@ -1,5 +1,5 @@
 """`tldrack playbook`: how the agent of a playbook step reads its job, shows the parts of its work and what it asks, leaves a
-caveat and says that it is done, from its pane.
+caveat and says that it is done, from its pane. And how any session of the rack proposes a playbook, as a draft.
 
 A client of the running bridge, never of the database. It sends the verb and nothing else: the pane header
 (`mission_cli.call` adds `X-VC-Pane` from `$TMUX_PANE`) is the caller's whole identity, so no command here takes a step or a
@@ -11,22 +11,51 @@ A REFUSAL is the bridge's sentence on stderr and exit 1. `done` settles a step o
 answer that was lost the one safe thing is the same command, and that is what it says. The others can be run again whatever
 came of them: `ask` only shows a question, and the same sub-step or caveat twice is one.
 
+A DRAFT IS ALL THAT A SESSION CAN WRITE OF A PLAYBOOK. `guide`, `check`, `show` and `propose` are for any session of the rack.
+The first three send nothing, and no command starts, accepts, edits or discards anything: that is the operator's, on the page.
+`check` asks the bridge only which directories are saved, so it lists what is wrong with the format also without one. A
+problem names its place in the file and never quotes it. The same draft again is the one that waits, so after an answer that
+was lost the same command is safe here too.
+
 A SUB-STEP IS A LINE, NOT A SESSION. It belongs to its step and starts nothing: the agent does that part itself or gives it to
 a subagent.
 """
 
 from __future__ import annotations
 
+import json
 import sys
-from typing import Any, cast
+from collections.abc import Collection
+from typing import Any, BinaryIO, cast
 
 import click
 
 from tldrack.mission_cli import BridgeRefused, BridgeUnreachable, call
 from tldrack.playbooks.brief import brief_text, sub_step_line
-from tldrack.playbooks.wire import PLAYBOOK_LINE_MAX, PLAYBOOK_STEP_ROUTE, Brief, SubStep
+from tldrack.playbooks.guide import GUIDE
+from tldrack.playbooks.step_routes import OFF
+from tldrack.playbooks.store import unsaved_steps, usable_directories
+from tldrack.playbooks.wire import (
+    PLAYBOOK_DRAFT_ROUTE,
+    PLAYBOOK_ID_RE,
+    PLAYBOOK_LINE_MAX,
+    PLAYBOOK_POST_MAX_BYTES,
+    PLAYBOOK_STEP_ROUTE,
+    PLAYBOOKS_ROUTE,
+    Brief,
+    Playbook,
+    PlaybookRow,
+    Propose,
+    SubStep,
+    body_problems,
+    check_propose,
+    propose_problems,
+    unready,
+)
 
 MISSING_ROUTE = "this bridge is older than playbook steps: it takes them once the operator restarts it"
+MISSING_DRAFTS = "this bridge is older than playbook drafts: it takes them once the operator restarts it"
+DRAFT_AGAIN = "It may be recorded or not. Run the same command again: the same draft is kept once."
 AGAIN = "It may be recorded or not. Run the same command again: a step is settled once."
 
 
@@ -45,8 +74,9 @@ def one_line(text: str) -> str:
 @click.group(name="playbook")
 def playbook() -> None:
     """The playbook step this session works on: read it, show its parts and what you ask, and say when it is done.
+    From any session: propose a playbook as a draft (`guide` first).
 
-    The operator makes and runs playbooks on the rack's PLAYBOOKS page. No command here starts one."""
+    The operator makes and runs playbooks on the rack's PLAYBOOKS page. No command here starts one, or accepts a draft."""
 
 
 @playbook.command(name="brief")
@@ -117,3 +147,134 @@ def done_command(text: str) -> None:
     click.echo(f"done already, and this line was not stored{said}" if answer.get("replayed") else f"done{said}")
     for sub_step in answer.get("open") or []:
         click.echo(f"left open: {sub_step['n']}. {sub_step['text']}")
+
+
+# ── A draft, from any session ─────────────────────────────────────────────────────────────────────────────────────
+
+
+def _reads(query: str = "") -> dict[str, Any]:
+    try:
+        return call(f"{PLAYBOOKS_ROUTE}?{query}" if query else PLAYBOOKS_ROUTE, missing=MISSING_DRAFTS)
+    except BridgeRefused as err:
+        if err.code != "off":
+            raise
+        raise click.ClickException(OFF) from err  # the page's sentence says how to switch it on, which is no agent's to do
+
+
+def _saved_directories() -> list[str]:
+    return [row["path"] for row in _reads()["directories"]]
+
+
+def _written(file: BinaryIO) -> Any:
+    """The JSON of FILE. What is wrong with it is said without a word of it."""
+    raw = file.read(PLAYBOOK_POST_MAX_BYTES + 1)
+    if len(raw) > PLAYBOOK_POST_MAX_BYTES:
+        raise click.ClickException(f"the file is over {PLAYBOOK_POST_MAX_BYTES} bytes")
+    try:
+        return json.loads(raw.decode("utf-8-sig"))
+    except UnicodeDecodeError as err:
+        raise click.ClickException(f"the file is not UTF-8 at byte {err.start}") from None
+    except json.JSONDecodeError as err:
+        raise click.ClickException(f"the file is not JSON: {err}") from None
+    except (RecursionError, ValueError):
+        raise click.ClickException("the file is not JSON that can be read") from None
+
+
+def _draft_of(written: Any) -> Propose:
+    """The request that a file stands for: what `show` printed, or a playbook alone, which is a new one. Lists every problem of
+    its format and exits 1 when there is one."""
+    from_show = isinstance(written, dict) and "body" in written
+    problems = propose_problems(written, "file") if from_show else body_problems(written, "file")
+    if problems:
+        _refuse_problems([str(problem) for problem in problems])
+    return check_propose(written if from_show else {"if_rev": 0, "body": written})
+
+
+def _refuse_problems(problems: Collection[str]) -> None:
+    for problem in problems:
+        click.echo(problem, err=True)
+    raise click.ClickException(f"{len(problems)} problem{'s' if len(problems) > 1 else ''}, and nothing was sent")
+
+
+def _check_directories(draft: Propose, written: Any) -> None:
+    """Refuse a step whose directory is not a saved launch directory, by its place in the file."""
+    try:
+        saved = _saved_directories()
+    except click.ClickException as err:
+        raise click.ClickException(f"the format holds, but the directories were not checked: {err.message}") from err
+    body = draft["body"]
+    unsaved = unsaved_steps(body, usable_directories(body, saved))
+    if not unsaved:
+        return
+    steps = "file.body.steps" if "body" in written else "file.steps"
+    places = [place for place, step in enumerate(body["steps"]) if step["id"] in unsaved]
+    click.echo(f"The saved launch directories: {', '.join(saved) or 'none'}", err=True)
+    _refuse_problems([f"{steps}.{place}.directory is not a saved launch directory" for place in places])
+
+
+def _checked(file: BinaryIO) -> Propose:
+    written = _written(file)
+    draft = _draft_of(written)
+    _check_directories(draft, written)
+    return draft
+
+
+@playbook.command(name="guide")
+def guide_command() -> None:
+    """The format of a playbook, for whoever proposes one."""
+    click.echo(GUIDE, nl=False)
+
+
+@playbook.command(name="check")
+@click.argument("file", type=click.File("rb"))
+def check_command(file: BinaryIO) -> None:
+    """Every problem with the playbook in FILE, each with its place. It sends nothing. With `-`, FILE is stdin."""
+    body = _checked(file)["body"]
+    for step in unready(body):
+        click.echo(f"note: step {step} has no instruction and no skill, so the playbook cannot run until it has one")
+    if not body["steps"]:
+        click.echo("note: there is no step, so the playbook cannot run until it has one")
+    click.echo("no problems. `tldrack playbook propose` sends it as a draft")
+
+
+@playbook.command(name="show")
+@click.argument("playbook_id", metavar="[ID]", required=False)
+def show_command(playbook_id: str | None) -> None:
+    """Print playbook ID as the JSON that `propose` takes, to edit its "body". Without ID, list every playbook."""
+    if playbook_id is None:
+        rows = cast("list[PlaybookRow]", _reads()["playbooks"])
+        for row in rows:
+            click.echo(f"{row['id']}  {row['title']}")
+        if not rows:
+            click.echo("no playbooks yet", err=True)
+        return
+    if not PLAYBOOK_ID_RE.fullmatch(playbook_id):
+        raise click.BadParameter("is P- and 8 hex digits: `tldrack playbook show` lists them", param_hint="ID")
+    found = cast("Playbook | None", _reads(f"id={playbook_id}")["playbook"])
+    if found is None:
+        raise click.ClickException("no such playbook: `tldrack playbook show` lists them")
+    if found["archived"]:
+        click.echo("archived: a change to it is refused until the operator brings it back", err=True)
+    click.echo(json.dumps({"id": found["id"], "if_rev": found["rev"], "body": found["body"]}, ensure_ascii=False, indent=2))
+
+
+@playbook.command(name="propose")
+@click.argument("file", type=click.File("rb"))
+def propose_command(file: BinaryIO) -> None:
+    """Check the playbook in FILE, then send it as a draft. It waits for the operator and cannot run before they accept it.
+    With `-`, FILE is stdin.
+
+    FILE is one playbook, or what `show ID` printed with its "body" edited: a change to that playbook."""
+    draft = _checked(file)
+    try:
+        sent = call(PLAYBOOK_DRAFT_ROUTE, draft, missing=MISSING_DRAFTS)["draft"]
+    except BridgeRefused as err:
+        if err.code == "stale_rev":
+            again = f"tldrack playbook show {draft['id']}"
+            raise click.ClickException(f"{err.message}. Nothing was sent: run `{again}` again and redo the change on it") from err
+        if err.status != 500:
+            raise
+        raise click.ClickException(f"not confirmed: {err.message}. {DRAFT_AGAIN}") from err
+    except BridgeUnreachable as err:
+        raise click.ClickException(f"not confirmed: {err.message}. {DRAFT_AGAIN}") from err
+    click.echo(f"{sent} waits for the operator on the PLAYBOOKS page. Nothing in it runs before they accept it")

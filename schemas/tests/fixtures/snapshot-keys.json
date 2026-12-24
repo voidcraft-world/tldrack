@@ -243,6 +243,7 @@
       "/script-runs/end",
       "/script-runs/trace",
       "/turn/quiet",
+      "/playbook/draft",
       "/playbook/step",
       "/findings",
       "/findings/action",

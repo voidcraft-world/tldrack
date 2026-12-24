@@ -352,6 +352,8 @@ export class ReferencePlaybooks {
     if (refused !== null) return refused;
     const unsaved = this.unsaved(body);
     if (unsaved.length > 0) return refuse('unknown_directory', { steps: unsaved });
+    const known = [...this.drafts.values()].find((one) => one.by.lineage === session.lineage && one.playbook === (id ?? null) && one.rev === if_rev && same(one.body, body));
+    if (known !== undefined) return ok({ draft: known.id });
     this.drafted += 1;
     const draft = numbered('DRAFT', this.drafted);
     this.drafts.set(draft, { id: draft, at, by: { lineage: session.lineage, name: session.name }, playbook: id ?? null, rev: if_rev, body });

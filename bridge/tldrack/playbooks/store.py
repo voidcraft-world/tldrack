@@ -27,6 +27,11 @@ WHAT A RUN TEACHES is written in two ways, each as one version that names the ru
 itself, in the transaction that ends the run as `done`. A STOP teaches nothing. What may be added: owned by `learned.py`, see
 the note there.
 
+A DRAFT IS NO PLAYBOOK. Any rack session may write one, so it is kept in a table that no run, claim or listing of playbooks
+reads. It never changes. The operator's `accept` is the only way from there to a playbook, or to a new version of the one it
+was written against, and only while that one is still at the rev the draft names. The same draft sent again by its session
+is the one that is there, so an answer that was lost can be asked for again.
+
 FULL IS A REFUSAL, NEVER AN EVICTION. A run counts from its start for the longest results its steps can end with, so an end
 never asks for room. A run that teaches by itself does, and ends all the same: what had no room stays on offer.
 
@@ -49,6 +54,7 @@ from tldrack.findings import compact_json, utf8_bytes
 from tldrack.playbooks.learned import apply_learned, learned
 from tldrack.playbooks.wire import (
     PLAYBOOK_CAVEATS_MAX,
+    PLAYBOOK_DRAFTS_MAX,
     PLAYBOOK_LINE_MAX,
     PLAYBOOK_REFUSALS,
     PLAYBOOK_RUNS_MAX,
@@ -60,13 +66,18 @@ from tldrack.playbooks.wire import (
     PLAYBOOK_VERSIONS_MAX,
     PLAYBOOK_VERSIONS_PAGE,
     PLAYBOOKS_MAX,
+    AcceptAction,
     ArchiveAction,
     Before,
     Body,
     Caveat,
     CaveatVerb,
     DetailRead,
+    DiscardAction,
     DoneAction,
+    Draft,
+    DraftAuthor,
+    DraftRow,
     KeepAction,
     LastRun,
     Learned,
@@ -75,6 +86,7 @@ from tldrack.playbooks.wire import (
     OpenRunAction,
     Playbook,
     PlaybookRow,
+    Propose,
     RunAction,
     RunRow,
     RunRowCaveat,
@@ -230,8 +242,9 @@ _VERSION = "rev, at, made_by, run, back_to, previous, changes"
 #: Everything the store holds, each run at the most its steps' results can take.
 _HELD = " + ".join(
     f"(SELECT COALESCE(SUM(bytes), 0) FROM {table})"
-    for table in ("playbook_revisions", "playbook_runs", "playbook_sub_steps", "playbook_caveats")
+    for table in ("playbook_revisions", "playbook_runs", "playbook_sub_steps", "playbook_caveats", "playbook_drafts")
 )
+_DRAFT = "SELECT d.*, p.id AS playbook_id FROM playbook_drafts d LEFT JOIN playbooks p ON p.seq = d.playbook"
 
 
 class _Held(NamedTuple):
@@ -264,10 +277,23 @@ def _version(row: sqlite3.Row) -> Version:
     )
 
 
+def _draft_head(row: sqlite3.Row) -> dict[str, Any]:
+    """What a draft and its row in a list both say."""
+    by = DraftAuthor(lineage=row["lineage"], name=row["name"])
+    return {"id": row["id"], "at": row["at"], "by": by, "playbook": row["playbook_id"], "rev": row["rev"]}
+
+
 def _head(conn: sqlite3.Connection, playbook_id: str) -> sqlite3.Row:
     row = conn.execute(f"{_HEAD} WHERE p.id = ?", (playbook_id,)).fetchone()
     if row is None:
         raise PlaybookRefused("unknown_playbook", "no such playbook")
+    return row
+
+
+def _draft_row(conn: sqlite3.Connection, draft_id: str) -> sqlite3.Row:
+    row = conn.execute(f"{_DRAFT} WHERE d.id = ?", (draft_id,)).fetchone()
+    if row is None:
+        raise PlaybookRefused("unknown_draft", "no such draft")
     return row
 
 
@@ -374,6 +400,26 @@ def _stale(playbook: Playbook) -> PlaybookRefused:
     return PlaybookRefused("stale_rev", "the playbook has changed since that rev", {"playbook": playbook})
 
 
+def _changeable(head: sqlite3.Row, rev: int) -> None:
+    """Refuse a new version of a playbook that has changed since `rev`, or that is archived."""
+    if head["rev"] != rev:
+        raise _stale(_playbook(head))
+    if head["archived"]:
+        raise PlaybookRefused("bad_state", "an archived playbook is not edited: bring it back first")
+
+
+def usable_directories(body: Body, saved_directories: Iterable[str]) -> set[str]:
+    """The directories a body names that are saved ones, by real path. It reads the disk."""
+    named = {step["directory"] for step in body["steps"] if step["kind"] == "agent"}
+    saved = {os.path.realpath(directory) for directory in saved_directories}
+    return {directory for directory in named if os.path.realpath(directory) in saved}
+
+
+def unsaved_steps(body: Body, usable: Collection[str]) -> list[str]:
+    """The agent steps whose directory is none of the `usable` ones."""
+    return [step["id"] for step in body["steps"] if step["kind"] == "agent" and step["directory"] not in usable]
+
+
 def _new_id(prefix: str) -> str:
     return f"{prefix}-{secrets.token_hex(4)}"
 
@@ -407,10 +453,7 @@ class PlaybookStore:
                 return self._create(conn, action["body"], Made())
             head = _head(conn, action["id"])
             if head["archived"] or compact_json(action["body"]) != head["body"]:
-                if head["rev"] != action["if_rev"]:
-                    raise _stale(_playbook(head))
-                if head["archived"]:
-                    raise PlaybookRefused("bad_state", "an archived playbook is not edited: bring it back first")
+                _changeable(head, action["if_rev"])
                 self._write(conn, head, action["body"], Made())
             return _playbook(_head(conn, action["id"]))
 
@@ -464,6 +507,70 @@ class PlaybookStore:
             self._write(conn, head, body, Made(run=action["run"]))
             return _playbook(_head(conn, playbook["id"]))
 
+    # ── A draft, from any session until the operator accepts or discards it ──
+
+    def propose(self, said: Propose, author: DraftAuthor | None, saved_directories: Iterable[str]) -> str:
+        """Keep a draft and give back its id. `author`: the session its pane names, None when that is none of the rack."""
+        if author is None:
+            raise PlaybookRefused("no_session", "a draft comes from a session of the rack, known by its pane")
+        body = said["body"]
+        unsaved = unsaved_steps(body, usable_directories(body, saved_directories))
+        text = compact_json(body)
+        with self.db.write() as conn:
+            playbook = None
+            if "id" in said:
+                head = _head(conn, said["id"])
+                _changeable(head, said["if_rev"])
+                playbook = head["seq"]
+            if unsaved:
+                raise PlaybookRefused("unknown_directory", "a step's directory is not a saved one", {"steps": unsaved})
+            known = conn.execute(
+                "SELECT id FROM playbook_drafts WHERE lineage = ? AND playbook IS ? AND rev = ? AND body = ?",
+                (author["lineage"], playbook, said["if_rev"], text),
+            ).fetchone()
+            if known is not None:
+                return known["id"]
+            if conn.execute("SELECT COUNT(*) FROM playbook_drafts").fetchone()[0] >= PLAYBOOK_DRAFTS_MAX:
+                waiting = f"{PLAYBOOK_DRAFTS_MAX} drafts wait for the operator, the most that may: one has to be accepted or"
+                raise PlaybookRefused("full", f"{waiting} discarded first. Nothing was stored")
+            draft = self._fresh_id(conn, "DRAFT", "playbook_drafts")
+            _insert(
+                conn,
+                "playbook_drafts",
+                id=draft,
+                at=self._now(),
+                lineage=author["lineage"],
+                name=author["name"],
+                playbook=playbook,
+                rev=said["if_rev"],
+                bytes=utf8_bytes(text),
+                body=text,
+            )
+            self._hold_room(conn)
+            return draft
+
+    def accept(self, action: AcceptAction) -> Playbook:
+        """The operator's `accept`: the draft, or the body they made of it, is a playbook or a version of one, and is gone."""
+        with self.db.write() as conn:
+            draft = _draft_row(conn, action["draft"])
+            body = action["body"] if "body" in action else json.loads(draft["body"])
+            head = _head(conn, draft["playbook_id"]) if draft["playbook"] is not None else None
+            if head is not None:
+                if draft["rev"] != head["rev"]:
+                    raise _stale(_playbook(head))
+                _changeable(head, action["if_rev"])
+            elif action["if_rev"] != 0:
+                raise PlaybookRefused("invalid", "action.if_rev is 0 for the draft of a new playbook")
+            conn.execute("DELETE FROM playbook_drafts WHERE seq = ?", (draft["seq"],))
+            if head is None:
+                return self._create(conn, body, Made(by="draft"))
+            self._write(conn, head, body, Made(by="draft"))
+            return _playbook(_head(conn, head["id"]))
+
+    def discard(self, action: DiscardAction) -> None:
+        with self.db.write() as conn:
+            conn.execute("DELETE FROM playbook_drafts WHERE seq = ?", (_draft_row(conn, action["draft"])["seq"],))
+
     # ── A run, from RUN to its end ──
 
     def start_run(self, action: RunAction, saved_directories: Iterable[str]) -> Started:
@@ -490,7 +597,7 @@ class PlaybookStore:
             empty = unready(body)
             if empty or not steps:
                 raise PlaybookRefused("not_runnable", "each step says what to do, and there is at least one", {"steps": empty})
-            unsaved = [step["id"] for step in steps if step["kind"] == "agent" and step["directory"] not in usable]
+            unsaved = unsaved_steps(body, usable)
             if unsaved:
                 raise PlaybookRefused("unknown_directory", "a step's directory is not a saved one", {"steps": unsaved})
             run_id, at = self._fresh_id(conn, "RUN", "playbook_runs"), self._now()
@@ -650,7 +757,7 @@ class PlaybookStore:
             return _open_runs(conn)
 
     def listing(self, read: ListRead) -> dict[str, Any]:
-        """The playbooks, `live` or `archived`, how many are archived, and every open run."""
+        """The playbooks, `live` or `archived`, how many are archived, and every open run and draft."""
         with self.db.read() as conn:
             conn.execute("BEGIN")  # one view of the file: each open run a row names is there
             rows = conn.execute(
@@ -666,6 +773,10 @@ class PlaybookStore:
             ).fetchall()
             archived = conn.execute("SELECT COUNT(*) FROM playbooks WHERE archived = 1").fetchone()[0]
             runs = _open_runs(conn)
+            waiting = conn.execute(
+                "SELECT d.id, d.at, d.lineage, d.name, d.rev, p.id AS playbook_id, json_extract(d.body, '$.title') AS title"
+                " FROM playbook_drafts d LEFT JOIN playbooks p ON p.seq = d.playbook ORDER BY d.seq DESC"
+            ).fetchall()
         playbooks = [
             PlaybookRow(
                 id=row["id"],
@@ -682,7 +793,16 @@ class PlaybookStore:
             )
             for row in rows
         ]
-        return {"playbooks": playbooks, "archived": archived, "runs": runs}
+        drafts = [cast(DraftRow, {**_draft_head(row), "title": row["title"]}) for row in waiting]
+        return {"playbooks": playbooks, "archived": archived, "runs": runs, "drafts": drafts}
+
+    def draft(self, draft_id: str) -> Draft | None:
+        with self.db.read() as conn:
+            try:
+                row = _draft_row(conn, draft_id)
+            except PlaybookRefused:
+                return None
+        return cast(Draft, {**_draft_head(row), "body": json.loads(row["body"])})
 
     def detail(self, read: DetailRead) -> dict[str, Any]:
         """One playbook with a page of its versions, newest first."""
@@ -802,9 +922,7 @@ class PlaybookStore:
             ).fetchone()
         if row is None:
             return set()
-        named = {step["directory"] for step in json.loads(row["body"])["steps"] if step["kind"] == "agent"}
-        saved = {os.path.realpath(directory) for directory in saved_directories}
-        return {directory for directory in named if os.path.realpath(directory) in saved}
+        return usable_directories(json.loads(row["body"]), saved_directories)
 
     def _pressed(self, conn: sqlite3.Connection, action: DoneAction | StepAction) -> _Held:
         """The step of an operator's press that applies to it."""

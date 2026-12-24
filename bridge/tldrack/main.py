@@ -117,9 +117,10 @@ from tldrack.playbooks.engine import Rack as PlaybookRack
 from tldrack.playbooks.engine import Start as PlaybookStart
 from tldrack.playbooks.routes import PlaybookRoutes
 from tldrack.playbooks.skills import Accounts as SkillAccounts
+from tldrack.playbooks.step_routes import answer_draft as answer_playbook_draft
 from tldrack.playbooks.step_routes import answer_verb as answer_step_verb
 from tldrack.playbooks.store import PlaybookStore
-from tldrack.playbooks.wire import PLAYBOOK_POST_MAX_BYTES, PLAYBOOKS_ACTION_ROUTE
+from tldrack.playbooks.wire import PLAYBOOK_POST_MAX_BYTES, PLAYBOOKS_ACTION_ROUTE, DraftAuthor
 from tldrack.lead.cli import lead as lead_group
 from tldrack.missions import (
     MissionError,
@@ -3021,6 +3022,8 @@ def build_status_handler(
             "/turn/quiet": "_handle_turn_quiet",
             # A playbook step's agent, known by its pane (playbooks/step_routes.py; `tldrack playbook`).
             "/playbook/step": "_handle_playbook_step",
+            # A draft of a playbook from any rack session, known by its pane (`tldrack playbook propose`).
+            "/playbook/draft": "_handle_playbook_draft",
             # The LEAD launch (lead/service.py): one handler, the verb is the path's last segment.
             **{f"/lead/{verb}": "_handle_lead_verb" for verb in LEAD_VERBS},
             # The operator's decision verbs, behind the per-launch secret (decision_secret.py).
@@ -3126,6 +3129,7 @@ def build_status_handler(
                 "/playbooks/skills",
                 "/playbooks/action",
                 "/playbook/step",
+                "/playbook/draft",
                 "/script-runs",
                 "/script-runs/trace",
                 "/script-runs/source",
@@ -5369,7 +5373,7 @@ def build_status_handler(
 
         def _handle_get_playbooks(self) -> None:
             """GET /playbooks?[show=archived] (the list, every open run and the saved launch directories), ?id=[&before=] (one
-            playbook and its versions), ?id=&rev= (one version), ?run= (one run) or ?runs=[&limit=][&before=] (its past runs)."""
+            playbook and its versions), ?id=&rev= (one version), ?draft= (one draft), ?run= (one run) or ?runs=[&limit=][&before=] (its past runs)."""
             self._answer_playbooks(PlaybookRoutes.read)
 
         def _handle_get_playbook_skills(self) -> None:
@@ -5386,7 +5390,7 @@ def build_status_handler(
             self._send_json(*read(playbook_routes, urlsplit(self.path).query))
 
         def _handle_playbook_action(self) -> None:
-            """POST /playbooks/action {action: save|archive|run|stop|done|skip|retry|close_sessions, …}: the operator's, and no session's."""
+            """POST /playbooks/action {action: save|archive|accept|run|stop|done|skip|retry|close_sessions, …}: the operator's, and no session's."""
             if not self._origin_allowed() or self._unavailable(playbook_routes, "playbook store") or playbook_routes is None:
                 return
             refused = playbook_routes.refusal(answer_refusal(self.headers, secret, self._allows_origin))
@@ -5443,6 +5447,24 @@ def build_status_handler(
             if body is not None:
                 caller = self._pane_caller()
                 self._send_json(*answer_step_verb(playbook_engine, body, caller[1] if caller is not None else None))
+
+        def _handle_playbook_draft(self) -> None:
+            """POST /playbook/draft {[id,] if_rev, body}: a playbook, or a change to one, that a session proposes. Who wrote it
+            is its pane's to tell. Every answer: playbooks/step_routes.py."""
+            if not self._origin_allowed() or self._unavailable(playbook_routes, "playbook store") or playbook_routes is None:
+                return
+            body = self._read_json_object(PLAYBOOK_POST_MAX_BYTES)
+            if body is None:
+                return
+
+            def author() -> DraftAuthor | None:
+                try:
+                    _scope, by = self._memory_scope("rack", write=True)
+                except MemoryRefused:  # no pane, or one that names no live session with a lineage
+                    return None
+                return DraftAuthor(lineage=by.lineage, name=by.name) if by is not None else None
+
+            self._send_json(*answer_playbook_draft(playbook_routes.engine, body, author, playbook_routes.saved_directories))
 
         def _handle_inbox_verb(self) -> None:
             """POST /inbox/answer|defer|dismiss|tasks — the operator's, from a browser page holding the secret."""
