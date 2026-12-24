@@ -622,12 +622,23 @@ LESSONS_HEAD = (
 LESSON_LINE_MAX = 500
 
 
+#: What draws nothing though Python calls it printable: joiners, fillers and variation selectors, which can spell a text.
+_UNSEEN = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\uffa0\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+
+
+def _seen(value: object) -> str:
+    """`value` without the characters that no page draws. The operator kept a lesson by what they saw of it, so a worker's
+    model is not handed more than that."""
+    text = _UNSEEN.sub("", _CONTROL.sub(" ", value)) if isinstance(value, str) else ""
+    return "".join(char for char in text if char.isprintable() or char.isspace())
+
+
 def _lesson_lines(lessons: Iterable[Mapping[str, Any]]) -> list[str]:
     """One line for each lesson, held here to the count and the length again, whatever the store let in. One line, so a
     lesson cannot open a section of its own."""
     lines = []
     for given in list(lessons)[:LESSON_ASSIGNED_MAX]:
-        cue, lesson = one_line(given["cue"], LESSON_LINE_MAX), one_line(given["lesson"], LESSON_LINE_MAX)
+        cue, lesson = (one_line(_seen(given[name]), LESSON_LINE_MAX) for name in ("cue", "lesson"))
         if cue and lesson:
             line = one_line(f"{given['id']} When {cue}: {lesson}", LESSON_LINE_MAX - 2)
             lines.append(f"  {line}")
