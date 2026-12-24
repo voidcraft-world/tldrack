@@ -34,6 +34,10 @@ APPROVED = (
 ASK_BEFORE = (
     "- Before anything else that changes a remote, deploys, force-pushes or deletes, ask in this session and wait for a yes."
 )
+ASK_SHOWN = (
+    '- If you ask in prose, run `tldrack playbook ask "<the question, in one line>"` last, then end your turn: the rack shows it'
+    " on this step. The answer comes in this session. A question dialog needs no command."
+)
 ASK_FIRST = "- ASK FIRST is on: show what you are about to do, and wait for a yes before you do it."
 DIRECTORY_RULES = "- This directory's own instructions still apply."
 SAY_DONE = (
@@ -87,6 +91,7 @@ def brief_text(brief: Brief) -> str:
             APPROVED,
             ASK_BEFORE,
             *([ASK_FIRST] if brief["ask_first"] else []),
+            ASK_SHOWN,
             DIRECTORY_RULES,
             SAY_DONE,
         ]

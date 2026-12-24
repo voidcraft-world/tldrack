@@ -1867,6 +1867,8 @@ def build_status_handler(
             verdict_left_row(session, "expired")
         elif not previous.get("state") and state in TURN_OVER_STATES:
             recover_turn_end(session)  # the row a restart lost, rebuilt from the index
+        if playbook_engine is not None:  # a dialog closed with Esc fires no hook
+            playbook_engine.questions.heard(session, "index", state, {})
         record_transition(session, "index", previous, state, activity)
         click.echo(f"  status: {session}: {previous.get('state') or '(new)'} → {state}  (index)")
 
@@ -3615,6 +3617,9 @@ def build_status_handler(
             stuck.rename(old, new)
             finding_cues.rename(old, new)
             pr_asks.rename(old, new)
+            if playbook_engine is not None:
+                playbook_engine.questions.renamed(old, new)
+                playbook_engine.session_moved()  # a look at tmux that began before the rename is taken again
             carry_on_rename(verdict_landed, old, new)
             carry_on_rename(judged_from, old, new)  # the turn the judge read (`judge_turn_end`)
             if auto_names is not None:
@@ -5632,6 +5637,10 @@ def build_status_handler(
                 if lead_service is not None and answerable and event == "PreToolUse"
                 else None
             )
+            # What a playbook step's agent asks, and that it was answered (playbooks/questions.py). A question that went to
+            # a lead opens no dialog.
+            if playbook_engine is not None and not is_subagent_hook(payload):
+                playbook_engine.questions.heard(session, event, state, payload if lead_answer is None else {})
             # The operator's answers to an agent's questions (decisions.py). Main thread only: a
             # subagent cannot ask the operator anything.
             if decisions is not None and payload.get("tool_name") == ANSWER_HOOK[1] and not is_subagent_hook(payload):
