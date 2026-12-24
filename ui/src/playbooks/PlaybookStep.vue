@@ -154,6 +154,9 @@ strong {
 .live.you .card {
     padding: 14px 22px;
 }
+.you .question {
+    margin: 10px 68px 0 0;
+}
 .live strong,
 .live .path,
 .question,
