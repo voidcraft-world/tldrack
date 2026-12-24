@@ -271,6 +271,17 @@ has the lessons' store. Without `--write` it changes nothing and says what it wo
 project because it needs the package and its test bench. The page's own script runs there under node, against
 `bridge/tests/fixtures/lesson_page_harness.cjs`.
 
+## The lesson comparison
+
+Whether lessons help is decided by a rule that was written before any real result was read: which steps count, how many are
+needed, and what may be said at each point. The docstring of `bridge/tldrack/lessons/compare.py` is that protocol and owns it.
+See the note there. Do not change it because of a result you have seen.
+
+`bridge/tests/test_lesson_compare.py` holds the rule to its promises with fixed seeds. With no effect it claims one in about 5%
+of 1,000 invented comparisons. With a planted effect of 20 points it finds one in about 80%. Each try runs the whole rule, the
+number of steps included. A change to the arithmetic that leaves those two ranges is a wrong change: do not widen them. No test
+reads a real store, and real figures never enter a commit or a pull request.
+
 ## Local verification
 
 Install the pinned Node tools once from the checkout root with `npm ci --ignore-scripts`,

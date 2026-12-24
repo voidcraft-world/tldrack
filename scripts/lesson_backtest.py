@@ -54,7 +54,6 @@ import base64
 import fcntl
 import hashlib
 import json
-import math
 import os
 import re
 import sqlite3
@@ -69,7 +68,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import cached_property
 from pathlib import Path
-from statistics import NormalDist
 from typing import Any, TypedDict
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,6 +77,7 @@ from review_trial import AlreadySent, _keep, operators_setup, plan_line  # noqa:
 from tldrack import paths  # noqa: E402
 from tldrack.findings import compact_json, utf8_bytes  # noqa: E402
 from tldrack.lessons import match, outcome, reflector, wire  # noqa: E402
+from tldrack.lessons.compare import CERTAINTY, DIFFERENCE, POWER, SMALLER, WEEK, steps_for  # noqa: E402
 from tldrack.lessons.evidence import NoPacket, collect_run, known_that_fit, open_snapshot, title_line  # noqa: E402
 from tldrack.lessons.store import KeptBefore, LessonRefused, LessonStore, _new_id  # noqa: E402
 from tldrack.rack_db import BUSY_TIMEOUT, SCHEMA_VERSION, RackDb, resolve_rack_db_path  # noqa: E402
@@ -110,11 +109,8 @@ AGAIN_RUNS = 2
 #: A lesson that fits more than one step in this many is too generic.
 GENERIC_ONE_IN = 3
 
-#: The comparison the lessons would be held to later: one matching step in three goes without.
-HELD_OUT = 1 / 3
-DROPS = (0.20, 0.10)
-CERTAINTY, POWER = 0.95, 0.80
-WEEK = 7 * 24 * 3600.0
+#: The drops of the comparison the lessons are held to later (`lessons/compare.py`).
+DROPS = (DIFFERENCE, SMALLER)
 
 
 class Refused(Exception):
@@ -917,11 +913,11 @@ def judge(choices: Mapping[str, Json], checks: Mapping[str, Json]) -> Json:
 
 def steps_needed(corrected: float, drop: float) -> int | None:
     """The matching steps a comparison needs to show a drop of that size from this share, both arms together, or None when
-    the share cannot drop so far. Two shares, two-sided, both arms' spread taken at today's share."""
+    the share cannot drop so far. Both arms' spread is taken at today's share. The arithmetic: owned by
+    `lessons/compare.py` — see the note there."""
     if corrected < drop or not 0 < corrected < 1:
         return None
-    z = NormalDist().inv_cdf((1 + CERTAINTY) / 2) + NormalDist().inv_cdf(POWER)
-    return math.ceil(z**2 * corrected * (1 - corrected) * (1 / HELD_OUT + 1 / (1 - HELD_OUT)) / drop**2)
+    return steps_for(corrected * (1 - corrected), drop)
 
 
 def measures(conn: sqlite3.Connection, run_root: Path, runs: Sequence[Json], lessons: Sequence[Json]) -> Json:
