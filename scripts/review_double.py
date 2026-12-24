@@ -234,6 +234,9 @@ def double_workers(root: Path, environ: dict[str, str]) -> dict[str, str]:
     for cli in ("claude", "codex"):
         write_program(programs / cli, WORKER.format(python=sys.executable, here=str(here)))
     write_program(programs / "tldrack", TLDRACK.format(python=shlex.quote(sys.executable)))
+    # Ubuntu's /etc/zsh/zshrc runs `compinit`, which stops at a question when anyone may write to a completion directory. On
+    # GitHub's runners anyone may, so no agent CLI ever started in a pane there. This is that file's own way to say no.
+    (profile / ".zshenv").write_text("skip_global_compinit=1\n", encoding="utf-8")
     # `.zlogin` is read last, after a system file that puts its own directories first (macOS's `path_helper`).
     (profile / ".zlogin").write_text(f"export PATH={shlex.quote(str(programs))}:$PATH\n", encoding="utf-8")
     return {"PATH": f"{programs}{os.pathsep}{environ.get('PATH', os.defpath)}", "ZDOTDIR": str(profile)}

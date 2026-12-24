@@ -7,6 +7,7 @@ import json
 import os
 import pty
 import select
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -158,6 +159,30 @@ def test_a_worker_double_runs_what_the_prompt_on_its_command_line_names_then_tak
         os.write(controller, b"tldrack playbook done\r")
         while ran.read_text(encoding="utf-8") != "playbook brief\nplaybook done\n":
             drew(controller)
+    finally:
+        worker.kill()
+        worker.wait(timeout=10)
+        os.close(controller)
+        os.close(terminal)
+
+
+@pytest.mark.skipif(shutil.which("zsh") is None, reason="an agent's pane runs zsh")
+def test_a_worker_starts_where_anyone_may_write_to_a_completion_directory(workers, tmp_path):
+    """GitHub's Ubuntu runner. Its /etc/zsh/zshrc cannot be put here, so its last lines stand in the next file zsh reads."""
+    loose = tmp_path / "loose"
+    loose.mkdir()
+    loose.chmod(0o777)
+    ubuntu = f'fpath=({loose} $fpath)\nif [[ -z "$skip_global_compinit" ]]; then\n  autoload -U compinit\n  compinit -D\nfi\n'
+    (Path(workers["ZDOTDIR"]) / ".zshrc").write_text(ubuntu, encoding="utf-8")
+    controller, terminal = pty.openpty()
+    pane = {**workers, "HOME": str(tmp_path), "TERM": "xterm-256color"}
+    argv = ["zsh", "-lic", "claude --permission-mode auto"]
+    worker = subprocess.Popen(argv, env=pane, stdin=terminal, stdout=terminal, stderr=terminal, start_new_session=True)
+    drawn = b""
+    try:
+        while "\u276f".encode() not in drawn:
+            assert b"insecure directories" not in drawn, "zsh asks before the worker starts"
+            drawn += drew(controller)
     finally:
         worker.kill()
         worker.wait(timeout=10)
