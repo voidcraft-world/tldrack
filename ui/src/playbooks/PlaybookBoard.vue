@@ -13,6 +13,10 @@ import { PLAYBOOK_TITLE_MAX, type PlaybookPosition, type PlaybookStep as Step } 
 import { show_on_rack } from '../agent-rack/rack-focus-ask.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { local_event_source } from '../engine/terminal/local-network-gate.ts';
+import DescribePlaybook from './DescribePlaybook.vue';
+import DraftBar from './DraftBar.vue';
+import DraftPanel from './DraftPanel.vue';
+import { draft_view, removed_steps } from './draft-view.ts';
 import PlaybookList from './PlaybookList.vue';
 import PlaybookStep from './PlaybookStep.vue';
 import RunHistory from './RunHistory.vue';
@@ -64,7 +68,12 @@ const current = computed(() => view.value.shown);
 const run = computed(() => current.value?.run ?? null);
 const editor = computed(() => current.value?.editor ?? null);
 const body = computed(() => run.value?.body ?? editor.value?.body ?? null);
-const locked = computed(() => !!run.value || !!current.value?.acting || !editor.value);
+const draft = computed(() => current.value?.draft ?? null);
+/** Null until both the draft and what it changes were read. */
+const draft_marks = computed(() => (draft.value?.base !== undefined && body.value ? draft_view(draft.value.base, body.value) : null));
+/** It is only looked at: EDIT FIRST was not pressed. */
+const reading = computed(() => !!draft.value && (!draft.value.editing || draft.value.gone));
+const locked = computed(() => !!run.value || !!current.value?.acting || !editor.value || reading.value);
 const steps = computed(() => body.value?.steps ?? []);
 const progress = computed(() => new Map(run.value?.steps.map((one) => [one.step, one])));
 const trouble = computed(() => desk_problem(view.value));
@@ -80,7 +89,19 @@ const step = computed(() => steps.value.find((item) => item.id === picked.value)
 const run_step = computed(() => progress.value.get(picked.value ?? ''));
 const error = ref('');
 const graph = computed(() => (body.value ? to_board(body.value) : { nodes: [], edges: [] }));
-const nodes = computed(() => graph.value.nodes.map((node) => ({ ...node, selected: !locked.value && selection.value.includes(node.id) })));
+/** By step, what the draft does to it. */
+const marks = computed(() => new Map(draft_marks.value?.steps.map((one) => [one.step.id, one])));
+const nodes = computed(() => [
+    ...graph.value.nodes.map((node) => ({ ...node, selected: !locked.value && selection.value.includes(node.id) })),
+    // What it removes is on the board while it is only looked at: there is nothing in it to edit.
+    ...(reading.value && draft_marks.value ? removed_steps(draft_marks.value) : []).map((data) => ({
+        id: data.id,
+        type: 'step',
+        position: { ...data.position },
+        data,
+        selected: false,
+    })),
+]);
 const line = computed(() => graph.value.edges.find((edge) => edge.id === picked.value));
 const title = (id: string) => steps.value.find((item) => item.id === id)?.title ?? id;
 const edges = computed(() =>
@@ -151,6 +172,13 @@ async function press_step(id: string, event?: MouseEvent) {
     if (!name) return;
     const answer = await show_on_rack(name, { base_url });
     if (owner === run.value?.id && picked.value === id) said.value = SAID[answer](name);
+}
+
+const describing = ref(false);
+/** What was written there. It outlives the form, so closing it loses nothing. */
+const about = ref('');
+async function open_session(name: string) {
+    said.value = SAID[await show_on_rack(name, { base_url })](name);
 }
 
 /** The rack sent this page to a run: owned by `run-address.ts` — see the note there. */
@@ -353,8 +381,11 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
     <div class="workspace">
         <PlaybookList
             :books="view.books"
+            :drafts="view.drafts"
             :shown="current"
             :directories="view.directories"
+            :describing="describing"
+            @describe="describing = !describing"
             @select="desk.show"
             @add="add"
             @blank="desk.blank"
@@ -373,8 +404,10 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                         @input="type_title"
                         @change="title_text = body.title"
                     />
-                    <template v-if="!run">
-                        <span class="saved" :class="current.save.status" role="status">{{ SAVE_WORDS[current.save.status] }}</span>
+                    <template v-if="!run && !reading">
+                        <span v-if="!draft" class="saved" :class="current.save.status" role="status">{{
+                            SAVE_WORDS[current.save.status]
+                        }}</span>
                         <button v-if="save_error" class="board-btn" @click="desk.save_now(current.key)">Retry</button>
                         <button class="board-btn" :disabled="!selection.length || locked" @click="erase">Delete</button>
                         <button class="board-btn" :disabled="!editor?.previous || locked" @click="restore(false)">Undo</button>
@@ -384,6 +417,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                         History
                     </button>
                     <RunBar
+                        v-if="!draft"
                         :book="current"
                         :now="now"
                         :picked="picked"
@@ -395,6 +429,15 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                         @note="desk.note(current.key, $event)"
                     />
                 </template>
+                <DraftBar
+                    v-if="current && draft"
+                    :book="current"
+                    :draft="draft"
+                    :view="draft_marks"
+                    @accept="desk.accept(current.key)"
+                    @discard="desk.discard(current.key)"
+                    @edit="desk.edit_draft(current.key, $event)"
+                />
                 <p v-if="save_error" class="wide" role="alert">{{ save_error }} What you wrote is still here.</p>
                 <div v-if="conflict" class="wide" role="alert">
                     <p>This playbook was also changed somewhere else. Which one do you want to keep?</p>
@@ -404,8 +447,17 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                     </button>
                 </div>
                 <p v-if="trouble" class="wide" role="alert">{{ trouble }}</p>
+                <DescribePlaybook
+                    v-if="describing"
+                    v-model:about="about"
+                    :books="view.books"
+                    :directories="view.directories"
+                    :describe="desk.describe"
+                    @close="describing = false"
+                    @open="open_session"
+                />
             </div>
-            <div v-if="editor && !run" class="bar tools">
+            <div v-if="editor && !run && !reading" class="bar tools">
                 <button class="board-btn" :aria-pressed="list" @click="list = !list">{{ list ? 'Board' : 'List' }}</button>
                 <button class="board-btn" :aria-pressed="multiple" :disabled="locked" @click="multiple = !multiple">Select multiple</button>
                 <button class="board-btn" :disabled="locked || !selected.length" @click="copy">Copy</button>
@@ -427,7 +479,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                 </div>
             </div>
             <div class="ground" :style="dots" @dragover.prevent @drop.prevent="drop($event)">
-                <ol v-if="list && !run" aria-label="Playbook steps">
+                <ol v-if="list && !run && !reading" aria-label="Playbook steps">
                     <li v-for="item in steps" :key="item.id">
                         <button
                             :data-step="item.id"
@@ -441,7 +493,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                     </li>
                 </ol>
                 <VueFlow
-                    v-show="!list || !!run"
+                    v-show="!list || !!run || reading"
                     :nodes="nodes"
                     :select-nodes-on-drag="false"
                     :edges="edges"
@@ -467,6 +519,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                                 :now="run?.ended_at ?? now"
                                 :room="room.get(id) ?? 0"
                                 :busy="!!current?.acting"
+                                :draft="draft?.of ? marks.get(id) : undefined"
                                 @select="press_step(id, $event)"
                                 @done="current && desk.act(current.key, id, 'done')"
                             />
@@ -477,7 +530,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                     {{
                         current
                             ? 'Drag a directory here to add your first step, or start with one of these.'
-                            : 'No playbooks yet. Start with one of these, or press + New for an empty one.'
+                            : 'No playbooks yet. Start with one of these, press + New for an empty one, or DESCRIBE IT to have one written.'
                     }}
                 </StarterOffer>
                 <p v-if="error" class="error" role="alert">{{ error }}</p>
@@ -485,9 +538,13 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
             </div>
             <div class="bar foot">
                 <span>{{
-                    run ? 'Layout locked' : list ? 'Choose a step to edit what it runs after.' : 'Drag between dots to connect steps.'
+                    run || reading
+                        ? 'Layout locked'
+                        : list
+                          ? 'Choose a step to edit what it runs after.'
+                          : 'Drag between dots to connect steps.'
                 }}</span>
-                <template v-if="!list || run">
+                <template v-if="!list || run || reading">
                     <button class="board-btn" aria-label="Zoom out" @click="zoomOut()">−</button>
                     <button class="board-btn" :aria-label="Math.round(viewport.zoom * 100) + '% · Reset zoom'" @click="zoomTo(1)">
                         {{ Math.round(viewport.zoom * 100) }}%
@@ -518,6 +575,9 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                 @act="(action, text) => desk.act(current!.key, step!.id, action, text)"
                 @visit="press_step(step.id)"
             />
+        </div>
+        <div v-else-if="reading" class="details run-details">
+            <DraftPanel v-if="draft_marks" :view="draft_marks" :fresh="!draft?.of" :picked="picked" @select="visit" />
         </div>
         <StepPanel
             v-else-if="!run && step && current"

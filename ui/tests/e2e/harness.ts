@@ -261,7 +261,7 @@ async function bridge(path: string, init?: RequestInit): Promise<Response> {
     return fetch(new URL(path, current_rack().url), { ...init, signal: AbortSignal.timeout(30_000) });
 }
 
-async function bridge_json<T>(path: string, init?: RequestInit, ok: readonly number[] = [200]): Promise<T> {
+export async function bridge_json<T>(path: string, init?: RequestInit, ok: readonly number[] = [200]): Promise<T> {
     const response = await bridge(path, init);
     const text = await response.text();
     if (!ok.includes(response.status)) throw new Error(`${init?.method ?? 'GET'} ${path}: ${response.status} ${text.slice(0, 300)}`);

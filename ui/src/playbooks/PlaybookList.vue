@@ -3,8 +3,17 @@ import { mdiFolderOutline, mdiRobotOutline, mdiAccountOutline, mdiDragVertical }
 import { computed } from 'vue';
 import type { Book } from './playbooks-client.ts';
 
-const props = defineProps<{ books: readonly Book[]; shown: Book | null; directories: readonly string[] }>();
-const emit = defineEmits<{ select: [key: string]; add: [directory: string | null]; blank: []; duplicate: [] }>();
+const props = defineProps<{
+    books: readonly Book[];
+    drafts: readonly Book[];
+    shown: Book | null;
+    directories: readonly string[];
+    /** DESCRIBE IT is open. */
+    describing: boolean;
+}>();
+const emit = defineEmits<{ select: [key: string]; add: [directory: string | null]; blank: []; describe: []; duplicate: [] }>();
+/** A draft can be built on once EDIT FIRST was pressed, and a run not at all. */
+const building = computed(() => !!props.shown?.editor && !props.shown.run && (props.shown.draft?.editing ?? true));
 const tray = computed(() => [
     { label: 'Agent', icon: mdiRobotOutline, directory: props.directories[0] },
     { label: 'You', icon: mdiAccountOutline, directory: null },
@@ -23,7 +32,22 @@ function drag(event: DragEvent, directory: string | null) {
         <div class="heading">
             <h2>Playbooks</h2>
             <button class="board-btn" @click="emit('blank')">+ New</button>
+            <button class="board-btn" :aria-expanded="describing" @click="emit('describe')">DESCRIBE IT</button>
         </div>
+        <template v-if="drafts.length">
+            <h2>Drafts · {{ drafts.length }}</h2>
+            <button
+                v-for="book in drafts"
+                :key="book.key"
+                class="book draft"
+                :aria-pressed="book.key === shown?.key"
+                @click="emit('select', book.key)"
+            >
+                <strong>{{ book.title }}</strong>
+                <span>{{ book.draft?.of ? `A change to ${book.draft.of.title}` : 'A new playbook' }} · by {{ book.draft?.by }}</span>
+            </button>
+            <h2 v-if="books.length" class="rest">Saved</h2>
+        </template>
         <button
             v-for="book in books"
             :key="book.key"
@@ -41,8 +65,10 @@ function drag(event: DragEvent, directory: string | null) {
                 {{ new Date(book.last_run.ended_at * 1000).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) }}
             </span>
         </button>
-        <template v-if="shown?.editor && !shown.run">
-            <button class="board-btn duplicate" :disabled="!!shown.acting" @click="emit('duplicate')">Duplicate</button>
+        <template v-if="building">
+            <button v-if="!shown?.draft" class="board-btn duplicate" :disabled="!!shown?.acting" @click="emit('duplicate')">
+                Duplicate
+            </button>
             <h2 class="add">Add a step</h2>
             <p>Click to add or drag onto the board. Drop a directory on an agent step to copy it.</p>
             <template v-for="(item, index) in tray" :key="item.label">
@@ -78,8 +104,18 @@ h2 {
 .heading {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
     margin-bottom: 14px;
+}
+.heading h2 {
+    flex-basis: 100%;
+}
+.draft {
+    border: 1px dashed var(--you);
+}
+h2.rest {
+    margin-top: 18px;
 }
 .duplicate {
     margin-top: 6px;

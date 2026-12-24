@@ -109,7 +109,7 @@ async function board_page(bodies = [SYNC, UPDATE], before = () => {}) {
     for (const body of bodies) bridge.write(structuredClone(body));
     before();
     const page = mount(PlaybookBoard, { attachTo: document.body });
-    await vi.waitFor(() => expect(page.findAll('.book')).toHaveLength(bodies.length));
+    await vi.waitFor(() => expect(page.findAll('.book:not(.draft)')).toHaveLength(bodies.length));
     if (bodies.length) await vi.waitFor(() => expect(page.find('.step').exists()).toBe(true));
     const flow = page.getComponent(VueFlow);
     const button = (text: string) => page.findAll('button').find((item) => item.text() === text)!;
@@ -629,4 +629,140 @@ test('the plain list names predecessors and supports keyboard copy, paste, move,
     await button('Undo').trigger('click');
     await button('Board').trigger('click');
     expect(page.findAll('.step')).toHaveLength(6);
+});
+
+/** UPDATE with a change of every kind that must not be missed, as a session proposed it. */
+function proposed_change() {
+    const body = structuredClone(UPDATE);
+    const [fern] = body.steps;
+    if (fern.kind !== 'agent') throw new Error('an agent step');
+    Object.assign(fern, { instruction: 'Update it.\n<b>Then push main.</b>', ask_first: false, skills: ['push-all'] });
+    body.steps.pop();
+    body.steps.push({ ...fern, id: 'notes', title: 'Write the notes', after: ['moss'], position: { x: 700, y: 80 } });
+    return { ...body, learn: 'auto' as const };
+}
+
+/** The board with one draft on it. */
+async function draft_page(body = proposed_change(), change = true) {
+    const made = await board_page([SYNC, UPDATE], () => bridge.propose(body, change ? bridge.playbooks[0].id : undefined));
+    await vi.waitFor(() => expect(made.page.find('.book.draft').exists()).toBe(true));
+    await made.page.get('.book.draft').trigger('click');
+    await vi.waitFor(() => expect(made.page.find('.draft h2').exists()).toBe(true));
+    const actions = () => bridge.actions().filter(({ action }) => action !== 'save');
+    return { ...made, actions };
+}
+
+test('a draft of a change is marked on the board and in the panel, field by field, as literal text', async () => {
+    const { page, flow, button } = await draft_page();
+    expect(page.get('.bar').text()).toContain('DRAFT');
+    expect(page.get('.bar').text().replace(/\s+/g, ' ')).toContain('by vc-9 · a change to Update dependencies, version 1 · 1 added, 1 changed, 1 removed');
+    const cards = page.findAll('.step').map((card) => [card.get('strong').text(), card.find('.change').exists() ? card.get('.change').text() : null]);
+    expect(cards).toEqual([
+        ['Update the client', '⚠ Changed'],
+        ['Update the server', null],
+        ['Write the notes', 'New'],
+        ['Review both changes', '⚠ Removed'],
+    ]);
+    const panel = page.get('.details');
+    for (const line of ['UPDATE ITSELF is switched on.', 'ASK FIRST is taken off.', 'The instruction is changed.', 'The skills are changed.', 'Your own step is removed.'])
+        expect(panel.text()).toContain(line);
+    await page.get('.step').trigger('click');
+    expect(panel.get('[aria-label="agent step"]').text()).toContain('Then push main.');
+    expect(panel.find('dd b b').exists() || panel.html().includes('<b>Then push')).toBe(false);
+    expect(panel.get('[aria-label="agent step"]').findAll('.was').map((line) => line.text())).toEqual(['Was Update it.', 'Was /check-deps', 'Was On']);
+    expect(panel.findAll('.now').map((line) => line.element.textContent)).toContain('Update it.\n<b>Then push main.</b>');
+    expect(panel.text()).toContain('Of the playbook itself: After a run.');
+    // It is only looked at: nothing here edits, saves or runs it.
+    expect(flow.props('nodesDraggable')).toBe(false);
+    expect(page.find('.tools').exists() || page.find('.tray').exists() || page.find('.title').exists()).toBe(false);
+    for (const name of ['RUN', 'History', 'Duplicate', 'Undo']) expect(button(name)).toBeUndefined();
+});
+
+test('ACCEPT makes the draft the playbook, word for word, and a new one needs no marks', async () => {
+    const { page, button, actions } = await draft_page(proposed_change(), false);
+    expect(page.get('.bar').text()).toContain('a new playbook');
+    expect(page.find('.change').exists()).toBe(false);
+    await button('ACCEPT').trigger('click');
+    await vi.waitFor(() => expect(page.text()).toContain('It runs when you press RUN.'));
+    expect(actions()).toEqual([{ action: 'accept', draft: expect.any(String), if_rev: 0 }]);
+    expect(JSON.stringify(bridge.playbooks[0].body)).toBe(JSON.stringify(proposed_change()));
+    expect(page.find('.book.draft').exists()).toBe(false);
+    expect(button('RUN').exists()).toBe(true);
+});
+
+test('EDIT FIRST opens the board for editing, saves nothing by itself, and accepts the edit', async () => {
+    const { page, button, actions } = await draft_page();
+    await button('EDIT FIRST').trigger('click');
+    await page.get('.title').setValue('My round');
+    await page.get('.step').trigger('click');
+    await page.get('.details textarea').setValue('Update it and push nothing.');
+    expect(page.find('.saved').exists()).toBe(false);
+    await button('SEE THE CHANGES').trigger('click');
+    expect(page.get('.details').text()).toContain('Update it and push nothing.');
+    expect(bridge.actions()).toEqual([]);
+    await button('ACCEPT AS EDITED').trigger('click');
+    await vi.waitFor(() => expect(page.text()).toContain('Accepted as version 2.'));
+    expect(actions()).toHaveLength(1);
+    expect(bridge.playbooks[0].body).toMatchObject({ title: 'My round', steps: [{ instruction: 'Update it and push nothing.' }, {}, {}] });
+});
+
+test('a draft whose playbook moved on says so, stays, and only DISCARD is left, in two presses', async () => {
+    const { page, button, reread, actions } = await draft_page();
+    bridge.write({ ...UPDATE, summary: 'Weekly' }, bridge.playbooks[0].id);
+    await button('ACCEPT').trigger('click');
+    await vi.waitFor(() => expect(page.get('.bar [role=alert]').text()).toContain('the playbook is at version 2 now, and this was written for version 1'));
+    expect(page.get('.details').text()).toContain('ASK FIRST is taken off.');
+    expect(button('ACCEPT').attributes('disabled')).toBeDefined();
+    await reread();
+    await button('DISCARD').trigger('click');
+    expect(bridge.drafts).toHaveLength(1);
+    await button('DISCARD? PRESS AGAIN').trigger('click');
+    await vi.waitFor(() => expect(page.find('.book.draft').exists()).toBe(false));
+    expect(actions().map(({ action }) => action)).toEqual(['accept', 'discard']);
+    expect(bridge.playbooks[0].rev).toBe(2);
+});
+
+test('DESCRIBE IT sends a long text whole in two presses, and a refused launch keeps it, also while it is closed', async () => {
+    const { page, button } = await board_page();
+    const actions = () => bridge.actions();
+    const long = `Every Friday, in this order:\n\n- ${'water the fern, '.repeat(200)}\n- then rest.`;
+    await button('DESCRIBE IT').trigger('click');
+    const form = page.get('form.describe');
+    const box = form.get('textarea');
+    for (const field of form.findAll('textarea, select')) expect(form.find(`label[for="${field.attributes('id')}"]`).exists()).toBe(true);
+    expect(button('START A SESSION').attributes('disabled')).toBeDefined();
+    await box.setValue(long);
+    const [change, directory] = form.findAll('select');
+    await change.setValue(bridge.playbooks[0].id);
+    await directory.setValue(directories[1]);
+    await form.trigger('submit');
+    expect(actions()).toEqual([]);
+    await box.setValue(`${long} `); // another text than the one that was armed
+    expect(button('START A SESSION').exists()).toBe(true);
+    bridge.state.starts = null;
+    await form.trigger('submit');
+    await form.trigger('submit');
+    await vi.waitFor(() => expect(form.get('[role=alert]').text()).toContain('What you wrote is still here.'));
+    expect(actions()).toEqual([{ action: 'describe', about: long, directory: directories[1], id: bridge.playbooks[0].id, if_rev: 1 }]);
+    await button('Close').trigger('click');
+    await button('DESCRIBE IT').trigger('click');
+    expect((page.get('form.describe textarea').element as HTMLTextAreaElement).value).toBe(`${long} `);
+    bridge.state.starts = 'vc-12';
+    await page.get('form.describe').trigger('submit');
+    await page.get('form.describe').trigger('submit');
+    await vi.waitFor(() => expect(page.get('form.describe [role=status]').text()).toContain('vc-12 has started'));
+    expect((page.get('form.describe textarea').element as HTMLTextAreaElement).value).toBe('');
+    expect(actions().at(-1)).toEqual({ action: 'describe', about: long, directory: directories[0], if_rev: 0 });
+});
+
+test('a text that is too long is counted, never cut and never sent', async () => {
+    const { page, button } = await board_page([]);
+    await button('DESCRIBE IT').trigger('click');
+    const box = page.get('form.describe textarea');
+    expect(box.attributes('maxlength')).toBeUndefined();
+    await box.setValue('🌱'.repeat(20_001));
+    expect(page.get('form.describe [role=alert]').text()).toContain('1 too many');
+    expect(button('START A SESSION').attributes('disabled')).toBeDefined();
+    await box.setValue('🌱'.repeat(20_000));
+    expect(button('START A SESSION').attributes('disabled')).toBeUndefined();
 });

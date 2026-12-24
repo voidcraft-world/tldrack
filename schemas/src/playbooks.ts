@@ -881,7 +881,7 @@ export type PlaybookSkillsReply = z.infer<typeof playbook_skills_reply_schema>;
  *   is still open). `run_over`: the playbook run has ended.
  * - `session_alive`: a retry while the old session is there.
  * - `not_runnable`: no steps, or an agent step that says nothing. `not_offered`: a KEEP of a line the run does not offer.
- * - `cannot_start`: no account can start a session for DESCRIBE IT. A step is `held` instead.
+ * - `cannot_start`: no session was started for DESCRIBE IT, such as when no account can. A step is `held` instead.
  * - `off`: the switch PLAYBOOKS_FEATURE. `full`: a cap would be passed.
  *
  * `unknown_directory` and `not_runnable` name the `steps` they are about.

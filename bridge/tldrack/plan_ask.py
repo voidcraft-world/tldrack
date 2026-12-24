@@ -19,6 +19,9 @@ one of two doors, and in both nothing runs that the operator did not send:
   for a first prompt (`main.SPAWN_PROMPT_MAX`; in practice a very long IMPORT path) is refused with the line,
   to send in a live session instead.
 
+DESCRIBE IT on the PLAYBOOKS page (`playbooks/ask.py`) goes through the second door for the same reasons, and has no other:
+it shares `worded` below and `main.py` `start_asked_session`. Its templates are its own.
+
 The line is built HERE, from a closed set of templates and one field, never taken whole from the
 request. A page on an allowed origin can therefore ask for one of these two requests and nothing
 else; what it cannot do is put arbitrary text in an agent's input.
@@ -111,11 +114,10 @@ IMPORT = (
 )
 
 
-def _about(value: object) -> str:
-    """What the plan is for, as the operator wrote it: line ends made `\n`, trailing blanks and the blank
+def _about(value: object, what: str) -> str:
+    """What the operator asks for (`what`, in words), as they wrote it: line ends made `\n`, trailing blanks and the blank
     lines at either end dropped, and nothing else touched. A control character other than a line break
     or a tab is refused: nothing an operator types or pastes as prose holds one."""
-    what = "what the plan is for"
     if not isinstance(value, str):
         raise PlanError(f"{what} is required")
     text = "\n".join(line.rstrip() for line in value.replace("\r\n", "\n").replace("\r", "\n").split("\n")).strip("\n")
@@ -207,16 +209,22 @@ def path_for_prompt(value: object, limit: int, what: str, *, absolute: bool = Fa
     return named
 
 
+def worded(line: str, from_brief: str, about: object, what: str, **more: str) -> str:
+    """The operator's `about` in one of two templates: `line` holds it as {about}, and `from_brief` names the file that keeps it
+    whole, as {path} with its {gist} (module note § A LONG REQUEST). `what` names it in a refusal; `more` fills both."""
+    text = _about(about, what)
+    typed = _typed(text)
+    if typed is not None:
+        return line.format(about=typed.rstrip("."), **more)
+    brief = path_for_prompt(str(keep_brief(text)), PATH_MAX, "the folder the rack keeps a long request in", absolute=True)
+    return from_brief.format(path=brief, gist=gist(text), **more)
+
+
 def request_text(kind: object, *, about: object = None, path: object = None) -> str:
     """The line for one button press. Refuses, with a sentence, a kind or a field it will not write (module note).
     A long NEW PLAN request is kept as a file on the way, which the line names (§ A LONG REQUEST)."""
     if kind == "new":
-        text = _about(about)
-        typed = _typed(text)
-        if typed is not None:
-            return NEW.format(about=typed.rstrip("."))
-        brief = path_for_prompt(str(keep_brief(text)), PATH_MAX, "the folder the rack keeps a long request in", absolute=True)
-        return NEW_FROM_BRIEF.format(path=brief, gist=gist(text))
+        return worded(NEW, NEW_FROM_BRIEF, about, "what the plan is for")
     if kind == "import":
         return IMPORT.format(path=path_for_prompt(path, PATH_MAX, "the plan document's path"))
     raise PlanError(f"kind must be one of {', '.join(KINDS)}")

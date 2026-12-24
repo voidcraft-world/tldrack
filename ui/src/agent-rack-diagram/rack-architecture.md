@@ -315,13 +315,14 @@ flowchart TD
 A procedure the operator repeats, kept as steps and run again with a note. Only RUN on the operator's page starts one, and
 only the engine starts its steps: each in its own directory, once the steps before it are settled. STOP starts no more of
 them and leaves the sessions at work alone. Off until the operator switches it on; with the switch off, an open run waits.
-Any session may propose a playbook, which waits as a draft until the operator accepts or discards it.
+Any session may propose a playbook, which waits as a draft until the operator accepts or discards it. DESCRIBE IT starts one
+that writes such a draft from the operator's own words.
 A step's agent reads its job, shows what it asks and says that it is done from its own pane, and names no step. The answer to
 a question is given in the session, never on the page.
 
 ```mermaid
 flowchart TD
-    page["The operator's page<br/>save · archive · RUN · STOP"]
+    page["The operator's page<br/>save · archive · DESCRIBE IT · ACCEPT · RUN · STOP"]
     route["/playbooks (bridge)<br/>loopback, no-store, no session's door"]
     store["PlaybookStore (rack.sqlite)<br/>playbooks, their versions and their runs"]
     engine["PlaybookEngine<br/>one thread; a step is claimed on disk<br/>before its session is started"]
@@ -346,6 +347,7 @@ flowchart TD
     draftroute["/playbook/draft (bridge)<br/>X-VC-Pane → session: who wrote it"]
     anysession["Any rack session<br/>tldrack playbook guide · check · show · propose"]
     anysession -->|"a playbook, or a change to one"| draftroute
+    route -->|"DESCRIBE IT: one session on AUTO, with a request the rack wrote"| anysession
     draftroute -->|"a draft: stored apart, never run; only the operator's accept makes it a playbook"| store
     questions["StepQuestions<br/>in memory: one line, until the session works again"]
     steproute -->|"ask"| questions
