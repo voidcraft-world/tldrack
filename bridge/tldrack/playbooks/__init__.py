@@ -11,6 +11,7 @@ Who owns what here:
 - `store.py`: the playbooks, their versions, their runs and what each step came to, in rack.sqlite. It owns the claim that
   starts a step once. It starts nothing itself.
 - `engine.py`: the one thing that starts a step's session, when its turn has come, and what a step waits for (`needs`).
+- `questions.py`: what the agents of steps ask right now, in memory: who may say it, and when it is over.
 - `step_routes.py`: what a step's agent is answered, known by its pane. `tldrack playbook` (`playbook_cli.py`) is its door.
 - `brief.py`: the words of a step's brief, and the rules in it. They are words, not a lock.
 - `routes.py`: what the operator's page reads and does, `GET /playbooks` and `POST /playbooks/action`. It starts no session.

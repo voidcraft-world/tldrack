@@ -315,7 +315,8 @@ flowchart TD
 A procedure the operator repeats, kept as steps and run again with a note. Only RUN on the operator's page starts one, and
 only the engine starts its steps: each in its own directory, once the steps before it are settled. STOP starts no more of
 them and leaves the sessions at work alone. Off until the operator switches it on; with the switch off, an open run waits.
-A step's agent reads its job and says that it is done from its own pane, and names no step.
+A step's agent reads its job, shows what it asks and says that it is done from its own pane, and names no step. The answer to
+a question is given in the session, never on the page.
 
 ```mermaid
 flowchart TD
@@ -333,8 +334,12 @@ flowchart TD
     engine -->|"at most 3 of a run at once, one per directory"| sessions
     sessions -->|"a turn or a session ends: look again"| engine
     steproute["/playbook/step (bridge)<br/>X-VC-Pane → session → lineage → its one step"]
-    sessions -->|"tldrack playbook brief · done, and no step's name"| steproute
+    sessions -->|"tldrack playbook brief · ask · done, and no step's name"| steproute
     steproute --> store
+    questions["StepQuestions<br/>in memory: one line, until the session works again"]
+    steproute -->|"ask"| questions
+    sessions -->|"/hook: a question dialog opens, or was answered"| questions
+    questions -->|"why a step waits, on GET /playbooks alone"| route
     steproute -->|"a settled step wakes it"| engine
 ```
 
