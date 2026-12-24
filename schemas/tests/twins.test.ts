@@ -15,7 +15,9 @@ import { DEFAULT_CARD_REPO, GITHUB_REPO } from '../src/laya-review.ts';
 import * as lead from '../src/lead.ts';
 import * as lessons from '../src/lessons.ts';
 import { NEXT_STEP_ACTIONS } from '../src/next-step.ts';
+import { PLAN_ASK_ABOUT_MAX } from '../src/plan.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
+import * as playbooks from '../src/playbooks.ts';
 import * as reviews from '../src/reviews.ts';
 import * as memory from '../src/shared-memory.ts';
 
@@ -323,5 +325,77 @@ describe('the Python twins', () => {
       PreviewRead: lessons.lesson_preview_request_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+  });
+
+  it('playbooks: bridge/tldrack/playbooks/wire.py bounds, patterns, words, tables and fields', () => {
+    const wire = python('bridge/tldrack/playbooks/wire.py');
+    // Every constant the wire exports is pinned by its kind, so a new one fails here until its twin is written.
+    for (const [name, value] of Object.entries(playbooks).filter(([name]) => /^PLAYBOOKS?_[A-Z_]+$/.test(name))) {
+      if (typeof value === 'number') assert.equal(integer(wire, name), value, name);
+      else if (typeof value === 'string') assert.equal(string(wire, name), value, name);
+      else if (value instanceof RegExp) assert.equal(pattern(wire, name), value.source.replaceAll('\\/', '/'), name);
+      else if (Array.isArray(value)) assert.deepEqual(tuple(wire, name), [...value], name);
+      else if (name === 'PLAYBOOK_REFUSALS') assert.deepEqual(numbers(wire, name), value, name);
+      else assert.deepEqual(table(wire, name), value, name);
+    }
+    // A step's id is a LEAD step's shape, and DESCRIBE IT takes what NEW PLAN takes.
+    assert.equal(playbooks.PLAYBOOK_STEP_RE.source, lessons.LESSON_STEP_RE.source);
+    assert.equal(playbooks.PLAYBOOK_ABOUT_MAX, PLAN_ASK_ABOUT_MAX);
+    const { shape: run } = playbooks.playbook_run_schema;
+    const { shape: row } = playbooks.playbook_run_row_schema;
+    const shapes = {
+      Position: playbooks.playbook_position_schema,
+      YouStep: playbooks.playbook_you_step_schema,
+      AgentStep: playbooks.playbook_agent_step_schema,
+      Body: playbooks.playbook_body_schema,
+      StepChange: playbooks.playbook_step_change_schema,
+      Changes: playbooks.playbook_changes_schema,
+      Version: playbooks.playbook_version_schema,
+      Playbook: playbooks.playbook_schema,
+      SubStep: playbooks.playbook_sub_step_schema,
+      Caveat: playbooks.playbook_caveat_schema,
+      StepSession: run.steps.element.shape.session.unwrap(),
+      RunStep: playbooks.playbook_run_step_schema,
+      Learned: playbooks.playbook_learned_schema,
+      Run: playbooks.playbook_run_schema,
+      RunRowStep: row.steps.element,
+      RunRowCaveat: row.caveats.element,
+      RunRow: playbooks.playbook_run_row_schema,
+      SessionRow: playbooks.playbook_session_schema,
+      LastRun: playbooks.playbook_row_schema.shape.last_run.unwrap(),
+      PlaybookRow: playbooks.playbook_row_schema,
+      DraftAuthor: playbooks.playbook_draft_schema.shape.by,
+      Draft: playbooks.playbook_draft_schema,
+      DraftRow: playbooks.playbook_draft_row_schema,
+      Before: playbooks.playbook_brief_reply_schema.shape.before.element,
+      Brief: playbooks.playbook_brief_reply_schema,
+      SaveAction: playbooks.playbook_save_schema,
+      ArchiveAction: playbooks.playbook_archive_schema,
+      UndoAction: playbooks.playbook_undo_schema,
+      StepNote: playbooks.playbook_start_schema.shape.notes.unwrap().element,
+      RunAction: playbooks.playbook_start_schema,
+      DoneAction: playbooks.playbook_done_schema,
+      StepAction: playbooks.playbook_step_action_schema,
+      OpenRunAction: playbooks.playbook_run_action_schema,
+      KeptItem: playbooks.playbook_keep_schema.shape.items.element,
+      KeepAction: playbooks.playbook_keep_schema,
+      AcceptAction: playbooks.playbook_accept_schema,
+      DiscardAction: playbooks.playbook_discard_schema,
+      DescribeAction: playbooks.playbook_describe_schema,
+      BriefVerb: playbooks.playbook_brief_schema,
+      SubVerb: playbooks.playbook_sub_schema,
+      CaveatVerb: playbooks.playbook_note_caveat_schema,
+      LineVerb: playbooks.playbook_ask_schema,
+      Propose: playbooks.playbook_propose_schema,
+      ListRead: playbooks.playbook_list_request_schema,
+      DetailRead: playbooks.playbook_detail_request_schema,
+      VersionRead: playbooks.playbook_version_request_schema,
+      RunRead: playbooks.playbook_run_request_schema,
+      RunsRead: playbooks.playbook_runs_request_schema,
+      DraftRead: playbooks.playbook_draft_request_schema,
+      SkillsRead: playbooks.playbook_skills_request_schema,
+    };
+    for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+    assert.deepEqual(Object.keys(playbooks.playbook_finish_schema.shape), fields(wire, 'LineVerb'));
   });
 });
