@@ -1,5 +1,5 @@
 {
-  "about": "Every request, reply, refusal and state change of playbooks. Owner: schemas/src/playbooks.ts. `scenarios`: each starts from an empty store and is replayed in order; every status and reply must match (a refusal’s wording is the bridge’s own). A step is one request, or one thing the bridge does itself: act (POST /playbooks/action), verb (POST /playbook/step), propose (POST /playbook/draft), read (GET /playbooks?), skills (GET /playbooks/skills?), claim (the engine asks for a step to start, with the lineage made for it and the directories other work holds), start (that session is there: `up`, or never came: `lost`), live (every live session from now on, no reply), hears (what a session asks, no reply), hold (why a ready step does not start, no reply) and row (what the snapshot says of a session). `as` is who asks: the operator with the decision secret, a key of `sessions`, or a stranger. `at` is the clock. `off`: the switch is off for this step alone. `starts`: the session DESCRIBE IT gets, null when no account can start one. `times`: the verb is sent so often, with # in its text as the count from 1, and the reply is the last one’s. Ids are given from P-00000001, RUN-00000001 and D-00000001 onward. {\"$\": name} stands for a body of `bodies`: as it is `written` in a request, `whole` in a reply. `accepted` and `refused` change one place, `at`, of a request in `requests`: to `value`, to a text `repeat`ed, to a list `fill`ed with so many copies with # as the count from 1, or `absent`. `refused_at` is the place the refusal names. `reads` are queries every parser refuses. `others` are replies no scenario can lead to. `waves`, `layouts` and `folds` are three rules worked out. Playbooks, directories and text are invented.",
+  "about": "Every request, reply, refusal and state change of playbooks. Owner: schemas/src/playbooks.ts. `scenarios`: each starts from an empty store and is replayed in order; every status and reply must match (a refusal’s wording is the bridge’s own). A step is one request, or one thing the bridge does itself: act (POST /playbooks/action), verb (POST /playbook/step), propose (POST /playbook/draft), read (GET /playbooks?), skills (GET /playbooks/skills?), claim (the engine asks for a step to start, with the lineage made for it and the directories other work holds), start (that session is there: `up`, or never came: `lost`), live (every live session from now on, no reply), hears (what a session asks, no reply), hold (why a ready step does not start, no reply) and row (what the snapshot says of a session). `as` is who asks: the operator with the decision secret, a key of `sessions`, or a stranger. `at` is the clock. `off`: the switch is off for this step alone. `starts`: the session DESCRIBE IT gets, null when no account can start one. `times`: the verb is sent so often, with # in its text as the count from 1, and the reply is the last one’s. Ids are given from P-00000001, RUN-00000001 and DRAFT-00000001 onward. {\"$\": name} stands for a body of `bodies`: as it is `written` in a request, `whole` in a reply. `accepted` and `refused` change one place, `at`, of a request in `requests`: to `value`, to a text `repeat`ed, to a list `fill`ed with so many copies with # as the count from 1, or `absent`. `refused_at` is the place the refusal names. `reads` are queries every parser refuses. `others` are replies no scenario can lead to. `waves`, `layouts` and `folds` are three rules worked out. Playbooks, directories and text are invented.",
   "world": {
     "directories": [{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}],
     "skills": {
@@ -1851,26 +1851,26 @@
           "as": "other",
           "propose": {"if_rev":0,"body":{"$":"proposed"}},
           "status": 200,
-          "reply": {"ok":true,"draft":"D-00000001"}
+          "reply": {"ok":true,"draft":"DRAFT-00000001"}
         },
         {
           "note": "The list has the draft, and no playbook",
           "at": 1770000040,
           "read": "",
           "status": 200,
-          "reply": {"playbooks":[],"archived":0,"runs":[],"drafts":[{"id":"D-00000001","at":1770000030,"by":{"lineage":"a0a0a0a0-0000-4000-8000-000000000099","name":"vc-99"},"playbook":null,"rev":0,"title":"Press the flowers"}],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
+          "reply": {"playbooks":[],"archived":0,"runs":[],"drafts":[{"id":"DRAFT-00000001","at":1770000030,"by":{"lineage":"a0a0a0a0-0000-4000-8000-000000000099","name":"vc-99"},"playbook":null,"rev":0,"title":"Press the flowers"}],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
         },
         {
           "note": "The draft, its steps laid out in columns",
           "at": 1770000050,
-          "read": "draft=D-00000001",
+          "read": "draft=DRAFT-00000001",
           "status": 200,
-          "reply": {"draft":{"id":"D-00000001","at":1770000030,"by":{"lineage":"a0a0a0a0-0000-4000-8000-000000000099","name":"vc-99"},"playbook":null,"rev":0,"body":{"$":"proposed"}}}
+          "reply": {"draft":{"id":"DRAFT-00000001","at":1770000030,"by":{"lineage":"a0a0a0a0-0000-4000-8000-000000000099","name":"vc-99"},"playbook":null,"rev":0,"body":{"$":"proposed"}}}
         },
         {
           "note": "A draft that is not there is null",
           "at": 1770000060,
-          "read": "draft=D-0000dead",
+          "read": "draft=DRAFT-0000dead",
           "status": 200,
           "reply": {"draft":null}
         },
@@ -1878,7 +1878,7 @@
           "note": "A new playbook has no rev to accept it at",
           "at": 1770000070,
           "as": "operator",
-          "act": {"action":"accept","draft":"D-00000001","if_rev":1},
+          "act": {"action":"accept","draft":"DRAFT-00000001","if_rev":1},
           "status": 400,
           "reply": {"ok":false,"code":"invalid","error":"a new playbook has no rev"}
         },
@@ -1886,7 +1886,7 @@
           "note": "Its own session cannot accept it",
           "at": 1770000080,
           "as": "other",
-          "act": {"action":"accept","draft":"D-00000001","if_rev":0},
+          "act": {"action":"accept","draft":"DRAFT-00000001","if_rev":0},
           "status": 403,
           "reply": {"ok":false,"code":"not_operator","error":"an action needs the decision secret"}
         },
@@ -1894,7 +1894,7 @@
           "note": "The operator accepts it with an edit",
           "at": 1770000090,
           "as": "operator",
-          "act": {"action":"accept","draft":"D-00000001","if_rev":0,"body":{"$":"proposed_edited"}},
+          "act": {"action":"accept","draft":"DRAFT-00000001","if_rev":0,"body":{"$":"proposed_edited"}},
           "status": 200,
           "reply": {"ok":true,"playbook":{"id":"P-00000001","rev":1,"updated_at":1770000090,"archived":false,"open_run":null,"body":{"$":"proposed_edited"}}}
         },
@@ -1902,7 +1902,7 @@
           "note": "It is accepted once",
           "at": 1770000100,
           "as": "operator",
-          "act": {"action":"accept","draft":"D-00000001","if_rev":0},
+          "act": {"action":"accept","draft":"DRAFT-00000001","if_rev":0},
           "status": 422,
           "reply": {"ok":false,"code":"unknown_draft","error":"no such draft"}
         },
@@ -1920,7 +1920,7 @@
           "as": "other",
           "propose": {"id":"P-00000001","if_rev":1,"body":{"$":"proposed_change"}},
           "status": 200,
-          "reply": {"ok":true,"draft":"D-00000002"}
+          "reply": {"ok":true,"draft":"DRAFT-00000002"}
         },
         {
           "note": "And another",
@@ -1928,20 +1928,20 @@
           "as": "other",
           "propose": {"id":"P-00000001","if_rev":1,"body":{"$":"proposed"}},
           "status": 200,
-          "reply": {"ok":true,"draft":"D-00000003"}
+          "reply": {"ok":true,"draft":"DRAFT-00000003"}
         },
         {
           "note": "Both wait, the newest first",
           "at": 1770000140,
           "read": "",
           "status": 200,
-          "reply": {"playbooks":[{"id":"P-00000001","rev":1,"updated_at":1770000090,"archived":false,"open_run":null,"title":"Press the flowers","summary":"","steps":2,"last_run":null}],"archived":0,"runs":[],"drafts":[{"id":"D-00000003","at":1770000130,"by":{"lineage":"a0a0a0a0-0000-4000-8000-000000000099","name":"vc-99"},"playbook":"P-00000001","rev":1,"title":"Press the flowers"},{"id":"D-00000002","at":1770000120,"by":{"lineage":"a0a0a0a0-0000-4000-8000-000000000099","name":"vc-99"},"playbook":"P-00000001","rev":1,"title":"Press the flowers"}],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
+          "reply": {"playbooks":[{"id":"P-00000001","rev":1,"updated_at":1770000090,"archived":false,"open_run":null,"title":"Press the flowers","summary":"","steps":2,"last_run":null}],"archived":0,"runs":[],"drafts":[{"id":"DRAFT-00000003","at":1770000130,"by":{"lineage":"a0a0a0a0-0000-4000-8000-000000000099","name":"vc-99"},"playbook":"P-00000001","rev":1,"title":"Press the flowers"},{"id":"DRAFT-00000002","at":1770000120,"by":{"lineage":"a0a0a0a0-0000-4000-8000-000000000099","name":"vc-99"},"playbook":"P-00000001","rev":1,"title":"Press the flowers"}],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
         },
         {
           "note": "The first is accepted as it was shown",
           "at": 1770000150,
           "as": "operator",
-          "act": {"action":"accept","draft":"D-00000002","if_rev":1},
+          "act": {"action":"accept","draft":"DRAFT-00000002","if_rev":1},
           "status": 200,
           "reply": {"ok":true,"playbook":{"id":"P-00000001","rev":2,"updated_at":1770000150,"archived":false,"open_run":null,"body":{"$":"proposed_change"}}}
         },
@@ -1949,7 +1949,7 @@
           "note": "The other one was written against the rev before",
           "at": 1770000160,
           "as": "operator",
-          "act": {"action":"accept","draft":"D-00000003","if_rev":2},
+          "act": {"action":"accept","draft":"DRAFT-00000003","if_rev":2},
           "status": 409,
           "reply": {"ok":false,"code":"stale_rev","playbook":{"id":"P-00000001","rev":2,"updated_at":1770000150,"archived":false,"open_run":null,"body":{"$":"proposed_change"}},"error":"it has changed since that rev"}
         },
@@ -1957,7 +1957,7 @@
           "note": "So it is discarded",
           "at": 1770000170,
           "as": "operator",
-          "act": {"action":"discard","draft":"D-00000003"},
+          "act": {"action":"discard","draft":"DRAFT-00000003"},
           "status": 200,
           "reply": {"ok":true}
         },
@@ -1965,7 +1965,7 @@
           "note": "Once",
           "at": 1770000180,
           "as": "operator",
-          "act": {"action":"discard","draft":"D-00000003"},
+          "act": {"action":"discard","draft":"DRAFT-00000003"},
           "status": 422,
           "reply": {"ok":false,"code":"unknown_draft","error":"no such draft"}
         },
@@ -2138,8 +2138,8 @@
     "stop": {"action":"stop","run":"RUN-00000001","if_rev":1},
     "close_sessions": {"action":"close_sessions","run":"RUN-00000001","if_rev":2},
     "keep": {"action":"keep","run":"RUN-00000001","if_rev":1,"items":[{"step":"S1","kind":"caveat","text":"Two have no name"}]},
-    "accept": {"action":"accept","draft":"D-00000001","if_rev":1,"body":{"format":"tldrack-playbook/1","title":"Sort everything","summary":"","learn":"ask","steps":[{"id":"S1","kind":"agent","title":"Sort the recipes","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort them.","skills":["tidy-notes"],"ask_first":false,"caveats":["One has no name"],"usual":["Sort the soups"]},{"id":"S2","kind":"you","title":"Look at it","after":["S1"],"position":{"x":320,"y":0}}]}},
-    "discard": {"action":"discard","draft":"D-00000001"},
+    "accept": {"action":"accept","draft":"DRAFT-00000001","if_rev":1,"body":{"format":"tldrack-playbook/1","title":"Sort everything","summary":"","learn":"ask","steps":[{"id":"S1","kind":"agent","title":"Sort the recipes","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort them.","skills":["tidy-notes"],"ask_first":false,"caveats":["One has no name"],"usual":["Sort the soups"]},{"id":"S2","kind":"you","title":"Look at it","after":["S1"],"position":{"x":320,"y":0}}]}},
+    "discard": {"action":"discard","draft":"DRAFT-00000001"},
     "describe": {"action":"describe","about":"Sort the soups.","directory":"/srv/projects/recipe-box","id":"P-00000001","if_rev":1},
     "brief": {"verb":"brief"},
     "sub": {"verb":"sub","text":"Sort the soups"},
@@ -2352,6 +2352,7 @@
     {"why":"An undo to rev 0","of":"undo","at":["to"],"value":0,"refused_at":"action.to"},
     {"why":"A malformed playbook id","of":"archive","at":["id"],"value":"P-1","refused_at":"action.id"},
     {"why":"A LEAD run’s id","of":"stop","at":["run"],"value":"R0412-0a1b","refused_at":"action.run"},
+    {"why":"The id of a decision in the inbox","of":"discard","at":["draft"],"value":"D-00000001","refused_at":"action.draft"},
     {"why":"A malformed draft id","of":"discard","at":["draft"],"value":"P-00000001","refused_at":"action.draft"},
     {"why":"A line of a kind there is not","of":"keep","at":["items",0,"kind"],"value":"instruction","refused_at":"action.items.0.kind"},
     {"why":"save that names its session","of":"save","at":["session"],"value":"a0a0a0a0-0000-4000-8000-000000000001","refused_at":"action"},
@@ -2416,8 +2417,8 @@
     {"why":"no runs at all","read":"runs=P-00000001&limit=0"},
     {"why":"a limit past the most","read":"runs=P-00000001&limit=51"},
     {"why":"runs before no number","read":"runs=P-00000001&before=RUN-00000001"},
-    {"why":"a malformed draft id","read":"draft=D-1"},
-    {"why":"a draft and a rev","read":"draft=D-00000001&rev=1"},
+    {"why":"a malformed draft id","read":"draft=DRAFT-1"},
+    {"why":"a draft and a rev","read":"draft=DRAFT-00000001&rev=1"},
     {"why":"skills of no directory","skills":""},
     {"why":"skills of a relative path","skills":"directory=recipe-box"},
     {"why":"skills of a directory and a name","skills":"directory=%2Fsrv&name=tidy-notes"}

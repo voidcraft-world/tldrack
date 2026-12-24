@@ -62,7 +62,7 @@ PLAYBOOKS_FEATURE = "playbooks"
 
 PLAYBOOK_ID_RE = re.compile(r"P-[0-9a-f]{8}")
 PLAYBOOK_RUN_RE = re.compile(r"RUN-[0-9a-f]{8}")
-PLAYBOOK_DRAFT_RE = re.compile(r"D-[0-9a-f]{8}")
+PLAYBOOK_DRAFT_RE = re.compile(r"DRAFT-[0-9a-f]{8}")
 PLAYBOOK_STEP_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,15}")
 PLAYBOOK_SKILL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}")
 PLAYBOOK_DIRECTORY_RE = re.compile(r"/[^\x00-\x1f\x7f]*")

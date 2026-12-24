@@ -119,7 +119,8 @@ export const PLAYBOOKS_FEATURE = 'playbooks';
 export const PLAYBOOK_ID_RE = /^P-[0-9a-f]{8}$/;
 /** Said in full, so that it is never read as a LEAD run's `R0412-0a1b`. */
 export const PLAYBOOK_RUN_RE = /^RUN-[0-9a-f]{8}$/;
-export const PLAYBOOK_DRAFT_RE = /^D-[0-9a-f]{8}$/;
+/** In full too: `D-` and 8 hex digits is a decision in the operator's inbox (`bridge/tldrack/inbox.py`). */
+export const PLAYBOOK_DRAFT_RE = /^DRAFT-[0-9a-f]{8}$/;
 export const PLAYBOOK_STEP_RE = /^[A-Za-z][A-Za-z0-9_-]{0,15}$/;
 /** A skill by its name, without the slash. One of a plugin is `plugin:skill`. */
 export const PLAYBOOK_SKILL_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;

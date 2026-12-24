@@ -353,7 +353,7 @@ export class ReferencePlaybooks {
     const unsaved = this.unsaved(body);
     if (unsaved.length > 0) return refuse('unknown_directory', { steps: unsaved });
     this.drafted += 1;
-    const draft = numbered('D', this.drafted);
+    const draft = numbered('DRAFT', this.drafted);
     this.drafts.set(draft, { id: draft, at, by: { lineage: session.lineage, name: session.name }, playbook: id ?? null, rev: if_rev, body });
     return ok({ draft });
   }

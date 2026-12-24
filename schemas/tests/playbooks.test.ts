@@ -235,7 +235,7 @@ describe('a request', () => {
   });
 
   it('is built as its query, and read back the same', () => {
-    const [id, run, draft] = ['P-00000001', 'RUN-00000001', 'D-00000001'];
+    const [id, run, draft] = ['P-00000001', 'RUN-00000001', 'DRAFT-00000001'];
     const reads: playbooks.PlaybookReadRequestInput[] = [{ show: 'archived' }, { id }, { id, before: 3 }, { id, rev: 2 }, { run }, { runs: id, limit: 5, before: 4 }, { draft }];
     for (const read of reads) assert.deepEqual(playbooks.parse_playbooks_query(query(playbooks.playbooks_query(read))).data, read);
     assert.deepEqual(playbooks.parse_playbooks_query(query('')).data, { show: 'live' });
