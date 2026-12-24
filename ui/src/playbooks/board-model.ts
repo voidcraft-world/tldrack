@@ -1,5 +1,8 @@
 import {
     PLAYBOOK_POSITION_MAX,
+    PLAYBOOK_TITLE_MAX,
+    PLAYBOOK_ROW,
+    playbook_written_schema,
     PLAYBOOK_STEPS_MAX,
     playbook_laid_out,
     playbook_waves,
@@ -10,7 +13,11 @@ import {
 } from '@tldrack/schemas/playbooks';
 import { format_age } from '../engine/terminal/rack-board-logic.ts';
 
+// The desk serializes its state to compare polls. Keep history out of that comparison.
+const history = Symbol('history');
+
 export interface Editor {
+    [history]?: { earlier: PlaybookBody[]; later: PlaybookBody[] };
     body: PlaybookBody;
     /** What Undo brings back. */
     previous?: PlaybookBody;
@@ -52,13 +59,35 @@ export function to_body({ header, nodes, edges }: Board): PlaybookBody {
     };
 }
 
-function edit(editor: Editor, body: PlaybookBody, typing?: string): Editor {
-    const goes_on = typing !== undefined && typing === editor.typing;
-    return { body, previous: goes_on ? editor.previous : editor.body, typing };
+function edit(editor: Editor, body: PlaybookBody, typing?: string, later: PlaybookBody[] = []): Editor {
+    if (typing !== undefined && typing === editor.typing) return { ...editor, body };
+    const earlier = editor[history]?.earlier ?? [];
+    return {
+        body,
+        typing,
+        previous: editor.body,
+        [history]: { earlier: editor.previous ? [...earlier, editor.previous] : earlier, later },
+    };
 }
 
 export function undo(editor: Editor): Editor {
-    return editor.previous ? { body: editor.previous } : editor;
+    if (!editor.previous) return editor;
+    const { earlier = [], later = [] } = editor[history] ?? {};
+    return {
+        body: editor.previous,
+        previous: earlier.at(-1),
+        [history]: { earlier: earlier.slice(0, -1), later: [...later, editor.body] },
+    };
+}
+
+export function can_redo(editor: Editor) {
+    return !!editor[history]?.later.length;
+}
+
+export function redo(editor: Editor): Editor {
+    const later = editor[history]?.later;
+    if (!later?.length) return editor;
+    return edit(editor, later[later.length - 1], undefined, later.slice(0, -1));
 }
 
 /** A step's id is for good (`schemas/src/playbooks.ts`), and this page cannot know the ids that went with a deleted step.
@@ -67,9 +96,110 @@ export function new_step_id(): string {
     return 's' + Array.from(crypto.getRandomValues(new Uint8Array(6)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+const full = `A playbook can have at most ${PLAYBOOK_STEPS_MAX} steps.`;
+
+function copy_title(title: string, taken: Set<string>) {
+    for (let n = 1; ; n++) {
+        const suffix = n === 1 ? ' (copy)' : ` (copy ${n})`;
+        const name =
+            [...title]
+                .slice(0, PLAYBOOK_TITLE_MAX - suffix.length)
+                .join('')
+                .trimEnd() + suffix;
+        if (!taken.has(name)) {
+            taken.add(name);
+            return name;
+        }
+    }
+}
+
+/** A selection carries only the lines between its own steps, even when pasted in a different playbook. */
+function copies(steps: PlaybookStep[], taken?: Set<string>) {
+    const ids = new Map(steps.map(({ id }) => [id, new_step_id()]));
+    return steps.map((step) => ({
+        ...step,
+        id: ids.get(step.id) ?? step.id,
+        title: taken ? copy_title(step.title, taken) : step.title,
+        after: step.after.flatMap((id) => ids.get(id) ?? []),
+    }));
+}
+
+export function duplicate(body: PlaybookBody, titles: string[]): Editor {
+    return open_book({ ...body, title: copy_title(body.title, new Set(titles)), steps: copies(body.steps) });
+}
+
+function insert(editor: Editor, steps: PlaybookStep[]): Editor | string {
+    const body = { ...editor.body, steps };
+    const checked = playbook_written_schema.safeParse(body);
+    return checked.success ? edit(editor, body) : checked.error.issues[0].message;
+}
+
+/** Run the same work alongside the original. A later step waiting for it must now wait for both. */
+export function for_directory(editor: Editor, id: string, directory: string): Editor | string {
+    const { steps } = editor.body;
+    const step = steps.find((item) => item.id === id);
+    if (step?.kind !== 'agent') return 'Choose an agent step to copy.';
+    if (steps.length >= PLAYBOOK_STEPS_MAX) return full;
+    const added = {
+        ...step,
+        id: new_step_id(),
+        title: copy_title(step.title, new Set(steps.map((item) => item.title))),
+        directory,
+        position: undefined,
+    };
+    const linked = steps.map((item) => (item.after.includes(id) ? { ...item, after: [...item.after, added.id] } : item));
+    return insert(editor, playbook_laid_out([...linked, added]));
+}
+
+export function paste(editor: Editor, selection: PlaybookStep[]): Editor | string {
+    const { steps } = editor.body;
+    if (steps.length + selection.length > PLAYBOOK_STEPS_MAX) return full;
+    const added = copies(selection, new Set(steps.map((item) => item.title)));
+    const below = Math.max(...steps.map((item) => item.position.y)) + PLAYBOOK_ROW;
+    const shift = Math.max(0, below - Math.min(...added.map((item) => item.position.y)));
+    return insert(
+        editor,
+        playbook_laid_out([
+            ...steps,
+            ...added.map((step) => {
+                const { x, y } = step.position;
+                return { ...step, position: y + shift <= PLAYBOOK_POSITION_MAX ? { x, y: y + shift } : undefined };
+            }),
+        ])
+    );
+}
+
+export function tidy(editor: Editor) {
+    const steps = playbook_laid_out(editor.body.steps.map((step) => ({ ...step, position: undefined })));
+    const moved = steps.some(({ position }, at) => {
+        const old = editor.body.steps[at].position;
+        return old.x !== position.x || old.y !== position.y;
+    });
+    return moved ? edit(editor, { ...editor.body, steps }) : editor;
+}
+
+export function move_steps(editor: Editor, ids: string[], delta: PlaybookPosition): Editor {
+    const moving = editor.body.steps.filter((step) => ids.includes(step.id));
+    // Clamp the translation once for the whole group to preserve distances at the edge.
+    function shift(axis: 'x' | 'y') {
+        const positions = moving.map((step) => step.position[axis]);
+        return Math.max(
+            -PLAYBOOK_POSITION_MAX - Math.min(...positions),
+            Math.min(PLAYBOOK_POSITION_MAX - Math.max(...positions), Math.round(delta[axis]))
+        );
+    }
+    const dx = shift('x');
+    const dy = shift('y');
+    if (!dx && !dy) return editor;
+    const steps = editor.body.steps.map((step) =>
+        moving.includes(step) ? { ...step, position: { x: step.position.x + dx, y: step.position.y + dy } } : step
+    );
+    return edit(editor, { ...editor.body, steps });
+}
+
 export function add_step(editor: Editor, directory: string | null, position?: PlaybookPosition): Editor | string {
     const { steps } = editor.body;
-    if (steps.length >= PLAYBOOK_STEPS_MAX) return `A playbook can have at most ${PLAYBOOK_STEPS_MAX} steps.`;
+    if (steps.length >= PLAYBOOK_STEPS_MAX) return full;
     const taken = new Set(steps.map(({ title }) => title));
     const words = directory === null ? 'Your step ' : 'New step ';
     let number = steps.length + 1;
@@ -114,10 +244,11 @@ export function connect(editor: Editor, source: string, target: string): Editor 
 }
 
 /** A slash separates the ends of a line and cannot occur in a step id. */
-export function remove(editor: Editor, id: string): Editor {
+export function remove(editor: Editor, id: string | string[]): Editor {
     const board = to_board(editor.body);
-    board.nodes = board.nodes.filter((node) => node.id !== id);
-    board.edges = board.edges.filter((edge) => edge.id !== id && edge.source !== id && edge.target !== id);
+    const ids = new Set(Array.isArray(id) ? id : [id]);
+    board.nodes = board.nodes.filter((node) => !ids.has(node.id));
+    board.edges = board.edges.filter((edge) => !ids.has(edge.id) && !ids.has(edge.source) && !ids.has(edge.target));
     return edit(editor, to_body(board));
 }
 

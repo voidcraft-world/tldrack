@@ -4,7 +4,7 @@ import { computed } from 'vue';
 import type { Book } from './playbooks-client.ts';
 
 const props = defineProps<{ books: readonly Book[]; shown: Book | null; directories: readonly string[] }>();
-const emit = defineEmits<{ select: [key: string]; add: [directory: string | null]; blank: [] }>();
+const emit = defineEmits<{ select: [key: string]; add: [directory: string | null]; blank: []; duplicate: [] }>();
 const tray = computed(() => [
     { label: 'Agent', icon: mdiRobotOutline, directory: props.directories[0] },
     { label: 'You', icon: mdiAccountOutline, directory: null },
@@ -38,11 +38,18 @@ function drag(event: DragEvent, directory: string | null) {
             >
         </button>
         <template v-if="shown?.editor && !shown.run">
+            <button class="board-btn duplicate" :disabled="!!shown.acting" @click="emit('duplicate')">Duplicate</button>
             <h2 class="add">Add a step</h2>
-            <p>Drag onto the board or click to add.</p>
+            <p>Click to add or drag onto the board. Drop a directory on an agent step to copy it.</p>
             <template v-for="(item, index) in tray" :key="item.label">
                 <h2 v-if="index === 2">Saved directories</h2>
-                <button class="tray" draggable="true" @dragstart="drag($event, item.directory)" @click="emit('add', item.directory)">
+                <button
+                    class="tray"
+                    :disabled="!index && !directories.length"
+                    :draggable="!!index || !!directories.length"
+                    @dragstart="drag($event, item.directory)"
+                    @click="emit('add', item.directory)"
+                >
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="item.icon" /></svg>
                     {{ item.label }}
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiDragVertical" /></svg>
@@ -69,6 +76,10 @@ h2 {
     align-items: center;
     justify-content: space-between;
     margin-bottom: 14px;
+}
+.duplicate {
+    margin-top: 6px;
+    padding: 7px 10px;
 }
 h2.add {
     border-top: 1px solid var(--line);

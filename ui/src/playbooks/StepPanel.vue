@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, useId, watch } from 'vue';
 import {
     PLAYBOOK_TITLE_MAX,
     PLAYBOOK_INSTRUCTION_MAX,
-    PLAYBOOK_SKILLS_MAX,
-    PLAYBOOK_SKILL_RE,
+    PLAYBOOK_LINES_MAX,
+    PLAYBOOK_LINE_MAX,
+    playbook_agent_step_schema,
     type PlaybookStep,
 } from '@tldrack/schemas/playbooks';
+import SkillPicker from './SkillPicker.vue';
 import type { Skills } from './playbooks-client.ts';
 
 const props = defineProps<{
@@ -21,58 +23,53 @@ const emit = defineEmits<{
     change: [step: PlaybookStep, typing?: string];
     after: [source: string, checked: boolean];
     look_up: [directory: string];
+    repeat: [directory: string];
 }>();
-const skills = ref('');
-const error = ref('');
-watch(
-    // Its text: the same names in a new list must not take away what is being typed.
-    () => (props.step.kind === 'agent' ? props.step.skills.join(', ') : ''),
-    (names) => {
-        skills.value = names;
-        error.value = '';
-    },
-    { immediate: true }
-);
+const directory_id = useId();
+const copy_id = useId();
+
 /** A saved directory that was removed from the list is still this step's. */
 const places = computed(() => {
     const { step, directories } = props;
     return step.kind === 'agent' && !directories.includes(step.directory) ? [step.directory, ...directories] : directories;
 });
 
-function change_skills() {
-    const step = props.step;
-    if (step.kind !== 'agent') return;
-    const names = skills.value.split(/[,\s]+/).filter(Boolean);
-    if (
-        names.length > PLAYBOOK_SKILLS_MAX ||
-        new Set(names).size !== names.length ||
-        !names.every((name) => PLAYBOOK_SKILL_RE.test(name))
-    ) {
-        error.value = `Use up to ${PLAYBOOK_SKILLS_MAX} different skill names, without a slash.`;
-        return;
-    }
-    emit('change', { ...step, skills: names });
+const fields = { caveats: 'Known caveats', usual: 'Usual sub-steps' };
+type Field = keyof typeof fields;
+const drafts = ref({ usual: '', caveats: '' });
+const errors = ref({ usual: '', caveats: '' });
+const lines = (field: Field) =>
+    drafts.value[field]
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean);
+
+for (const field of Object.keys(fields) as Field[]) {
+    watch(
+        () => (props.step.kind === 'agent' ? props.step[field].join('\n') : ''),
+        (saved) => {
+            if (lines(field).join('\n') !== saved) drafts.value[field] = saved;
+            errors.value[field] = '';
+        },
+        { immediate: true }
+    );
 }
 
-watch(
-    () => (props.step.kind === 'agent' ? props.step.directory : null),
-    (directory) => directory !== null && emit('look_up', directory),
-    { immediate: true }
-);
-/** What can still be added, the directory's own first. */
-const groups = computed(() => {
-    const { step, offered = [] } = props;
-    if (step.kind !== 'agent' || step.skills.length >= PLAYBOOK_SKILLS_MAX) return [];
-    const more = offered.filter(({ name }) => !step.skills.includes(name));
-    return [
-        { label: 'In this directory', skills: more.filter(({ from }) => from === 'directory') },
-        { label: 'From your Claude accounts', skills: more.filter(({ from }) => from === 'account') },
-    ].filter(({ skills: some }) => some.length);
-});
-function add_skill(select: HTMLSelectElement) {
-    const name = select.value;
+function type_lines(field: Field) {
+    if (props.step.kind !== 'agent') return;
+    const values = lines(field);
+    if (!playbook_agent_step_schema.shape[field].safeParse(values).success) {
+        errors.value[field] =
+            `Not applied. Use up to ${PLAYBOOK_LINES_MAX} different lines of at most ${PLAYBOOK_LINE_MAX} characters each.`;
+        return;
+    }
+    errors.value[field] = '';
+    if (values.join('\n') !== props.step[field].join('\n')) emit('change', { ...props.step, [field]: values }, field);
+}
+
+function repeat(select: HTMLSelectElement) {
+    if (select.value) emit('repeat', select.value);
     select.value = '';
-    if (props.step.kind === 'agent' && name) emit('change', { ...props.step, skills: [...props.step.skills, name] });
 }
 
 function toggle_after(id: string, input: HTMLInputElement) {
@@ -105,15 +102,14 @@ function type_title() {
             <input v-model="title" :maxlength="PLAYBOOK_TITLE_MAX" @input="type_title" @change="title = step.title" />
         </label>
         <template v-if="step.kind === 'agent'">
-            <label
-                >Directory
-                <select
-                    :value="step.directory"
-                    @change="emit('change', { ...step, directory: ($event.target as HTMLSelectElement).value })"
-                >
-                    <option v-for="path in places" :key="path">{{ path }}</option>
-                </select>
-            </label>
+            <label :for="directory_id">Directory</label>
+            <select
+                :id="directory_id"
+                :value="step.directory"
+                @change="emit('change', { ...step, directory: ($event.target as HTMLSelectElement).value })"
+            >
+                <option v-for="path in places" :key="path">{{ path }}</option>
+            </select>
             <label
                 >Instruction
                 <textarea
@@ -123,24 +119,36 @@ function type_title() {
                     @input="emit('change', { ...step, instruction: ($event.target as HTMLTextAreaElement).value }, 'instruction')"
                 ></textarea>
             </label>
-            <label
-                >Skills
-                <input v-model="skills" placeholder="Comma-separated names" :aria-invalid="!!error" @change="change_skills" />
-            </label>
-            <p v-if="error" role="alert">{{ error }}</p>
-            <select v-if="groups.length" aria-label="Add a skill" @change="add_skill($event.target as HTMLSelectElement)">
-                <option value="">Add a skill…</option>
-                <optgroup v-for="group in groups" :key="group.label" :label="group.label">
-                    <option v-for="skill in group.skills" :key="skill.name" :value="skill.name" :title="skill.about ?? undefined">
-                        {{ skill.name }}{{ skill.partial ? ' (only on some accounts)' : ''
-                        }}{{ skill.about ? ` · ${skill.about.slice(0, 80)}` : '' }}
-                    </option>
-                </optgroup>
-            </select>
+            <SkillPicker
+                :step="step"
+                :offered="offered"
+                @look_up="emit('look_up', $event)"
+                @change="emit('change', { ...step, skills: $event })"
+            />
             <label class="check"
                 ><input type="checkbox" :checked="step.ask_first" @change="emit('change', { ...step, ask_first: !step.ask_first })" />ASK
                 FIRST</label
             >
+            <template v-for="(label, field) in fields" :key="field">
+                <label
+                    >{{ label }}
+                    <textarea
+                        v-model="drafts[field]"
+                        rows="2"
+                        placeholder="One per line"
+                        :aria-invalid="!!errors[field]"
+                        @input="type_lines(field)"
+                    />
+                </label>
+                <p v-if="errors[field]" role="alert">{{ errors[field] }}</p>
+            </template>
+            <template v-if="directories.length">
+                <label :for="copy_id">Copy step to</label>
+                <select :id="copy_id" @change="repeat($event.target as HTMLSelectElement)">
+                    <option value="">Choose a directory…</option>
+                    <option v-for="path in directories" :key="path">{{ path }}</option>
+                </select>
+            </template>
         </template>
         <p v-else>You do this step yourself.</p>
         <fieldset v-if="steps.length > 1">
@@ -163,14 +171,14 @@ function type_title() {
 aside {
     overflow-wrap: anywhere;
 }
-label,
+aside :deep(label),
 legend {
     display: block;
     margin: 20px 0 0;
     font-weight: 600;
 }
-input:not([type='checkbox']),
-select,
+aside :deep(input:not([type='checkbox'])),
+aside :deep(select),
 textarea {
     display: block;
     box-sizing: border-box;
@@ -214,7 +222,7 @@ p {
     line-height: 1.5;
     color: var(--muted);
 }
-[role='alert'] {
+aside :deep([role='alert']) {
     color: var(--warn);
 }
 </style>
