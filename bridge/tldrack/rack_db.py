@@ -635,6 +635,23 @@ CREATE TRIGGER lesson_assignments_read_once BEFORE UPDATE OF read_at ON lesson_a
 BEGIN SELECT RAISE(ABORT, 'when a brief first showed them never changes'); END;
 """
 
+#: Whether lessons help, for each repository: how many steps the comparison takes, fixed once, and what it said when it had
+#: them, said once. Both are JSON of `lessons/compare.py`, which owns the rule — see the note there. The triggers hold
+#: "once": a number that could be fixed again, or a result that could be made again, could be chosen.
+_SCHEMA_V24 = """
+CREATE TABLE lesson_comparisons (
+    repository TEXT PRIMARY KEY,
+    target TEXT NOT NULL,
+    result TEXT
+);
+CREATE TRIGGER lesson_comparisons_never_removed BEFORE DELETE ON lesson_comparisons
+BEGIN SELECT RAISE(ABORT, 'a comparison is never removed'); END;
+CREATE TRIGGER lesson_comparisons_fixed_once BEFORE UPDATE OF repository, target ON lesson_comparisons
+BEGIN SELECT RAISE(ABORT, 'the steps a comparison takes never change'); END;
+CREATE TRIGGER lesson_comparisons_said_once BEFORE UPDATE OF result ON lesson_comparisons WHEN OLD.result IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'the result of a comparison never changes'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -659,6 +676,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V21,
     _SCHEMA_V22,
     _SCHEMA_V23,
+    _SCHEMA_V24,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

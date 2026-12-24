@@ -22,6 +22,7 @@ and on-disk rows are strict.
 | `agent-canvas` | Typed canvas documents, blocks and questions |
 | `launch-directories` | Saved project shortcuts and the default launch directory |
 | `plan` | Plans, progress, plan requests and session checklists |
+| `playbooks` | Procedures the operator repeats, as steps on a board (`/playbooks`): playbooks and their versions, playbook runs and the state changes of their steps, the operator's actions, the verbs of a step's agent, drafts, and what a run learned. No route serves it yet |
 | `script-runs` | Recent script runs, call traces and source replies |
 | `agent-history` | The session ledger's search, conversations and REVIEW thread join |
 | `lead` | LEAD runs, steps, the reviews a run may use, and the decision inbox |

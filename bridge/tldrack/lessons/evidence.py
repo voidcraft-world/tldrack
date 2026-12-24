@@ -133,7 +133,7 @@ def collect_run(conn: sqlite3.Connection, run_root: Path, run_id: str, known: It
 
 
 def _run_of(conn: sqlite3.Connection, run_id: str) -> sqlite3.Row:
-    run = next(iter(_rows(conn, "SELECT * FROM lead_runs WHERE id = ?", run_id)), None)
+    run = next(iter(select(conn, "SELECT * FROM lead_runs WHERE id = ?", run_id)), None)
     if run is None or not RUN_ID_RE.fullmatch(run_id):
         raise NoPacket("no_run")
     if run["state"] != "ended":
@@ -143,7 +143,8 @@ def _run_of(conn: sqlite3.Connection, run_id: str) -> sqlite3.Row:
     return run
 
 
-def _rows(conn: sqlite3.Connection, sql: str, *args: object) -> list[sqlite3.Row]:
+def select(conn: sqlite3.Connection, sql: str, *args: object) -> list[sqlite3.Row]:
+    """What a read-only query answers, by column name."""
     cursor = conn.cursor()
     cursor.row_factory = sqlite3.Row  # whatever the caller's connection answers with
     return cursor.execute(sql, args).fetchall()
@@ -208,7 +209,7 @@ class Tell:
 
 def tells_of(conn: sqlite3.Connection, run_root: Path, run_id: str) -> list[Tell]:
     """Every tell of a run in the order it was sent, those from before `lead_tells` existed included."""
-    receipts = _rows(
+    receipts = select(
         conn,
         "SELECT t.*, q.text, q.delivered_at, q.dropped FROM lead_tells t LEFT JOIN typed_queue q ON q.id = t.id "
         "WHERE t.run_id = ? ORDER BY t.id",
@@ -246,17 +247,17 @@ def _tell(line: sqlite3.Row, step: str, sent_at: float, folder: Path, receipt: s
 def _tells_without_receipt(conn: sqlite3.Connection, run_id: str) -> list[tuple[sqlite3.Row, str]]:
     """The queue's `tell` lines with no receipt, each with its step. A line names only a session, and a session's name is
     used again, so it belongs to the last step that spawned that session before the line was queued."""
-    run = _rows(conn, "SELECT created_at, ended_at FROM lead_runs WHERE id = ?", run_id)[0]
+    run = select(conn, "SELECT created_at, ended_at FROM lead_runs WHERE id = ?", run_id)[0]
     spawns: dict[str, list[tuple[float, str, str]]] = {}
-    for row in _rows(conn, "SELECT run_id, step_id, at, detail FROM lead_events WHERE kind = 'spawned' ORDER BY at, id"):
+    for row in select(conn, "SELECT run_id, step_id, at, detail FROM lead_events WHERE kind = 'spawned' ORDER BY at, id"):
         session = _detail(row).get("session")
         if isinstance(session, str) and row["step_id"]:
             spawns.setdefault(session, []).append((row["at"], row["run_id"], row["step_id"]))
-    for row in _rows(conn, "SELECT step_id, worker_session FROM lead_steps WHERE run_id = ? ORDER BY ord", run_id):
+    for row in select(conn, "SELECT step_id, worker_session FROM lead_steps WHERE run_id = ? ORDER BY ord", run_id):
         if row["worker_session"] and row["worker_session"] not in spawns:
             spawns[row["worker_session"]] = [(run["created_at"], run_id, row["step_id"])]
     found = []
-    for line in _rows(
+    for line in select(
         conn,
         "SELECT q.* FROM typed_queue q LEFT JOIN lead_tells t ON t.id = q.id WHERE q.kind = ? AND t.id IS NULL ORDER BY q.id",
         TELL_KIND,
@@ -325,8 +326,8 @@ class _Reader:
 
     def read(self) -> None:
         run_id = self.run["id"]
-        rows = _rows(self.conn, "SELECT * FROM lead_steps WHERE run_id = ? ORDER BY ord", run_id)
-        events = _rows(self.conn, "SELECT * FROM lead_events WHERE run_id = ? ORDER BY id", run_id)
+        rows = select(self.conn, "SELECT * FROM lead_steps WHERE run_id = ? ORDER BY ord", run_id)
+        events = select(self.conn, "SELECT * FROM lead_events WHERE run_id = ? ORDER BY id", run_id)
         if not rows:
             raise NoPacket("no_steps")
         self.steps = [
@@ -360,7 +361,7 @@ class _Reader:
     def _questions(self, tells: list[Tell], events: list[sqlite3.Row]) -> None:
         answers = {tell.question: tell for tell in tells if tell.question and tell.settled}
         told_at = {_detail(event).get("question"): event["at"] for event in events if event["kind"] == "told"}
-        for row in _rows(self.conn, "SELECT * FROM worker_questions WHERE run_id = ? ORDER BY opened_at, id", self.run["id"]):
+        for row in select(self.conn, "SELECT * FROM worker_questions WHERE run_id = ? ORDER BY opened_at, id", self.run["id"]):
             qid, step, answer = row["id"], row["step_id"], answers.pop(row["id"], None)
             self.troubled.add(step)
             waits = "blocking" if row["blocking"] else f"meanwhile: {row['assumption']}"
@@ -392,8 +393,8 @@ class _Reader:
 
     def _decisions(self) -> None:
         run_id = self.run["id"]
-        links = _rows(self.conn, "SELECT * FROM decision_steps WHERE run_id = ? ORDER BY decision_key, step_id", run_id)
-        for row in _rows(self.conn, "SELECT * FROM decisions WHERE run_id = ? ORDER BY opened_at, key", run_id):
+        links = select(self.conn, "SELECT * FROM decision_steps WHERE run_id = ? ORDER BY decision_key, step_id", run_id)
+        for row in select(self.conn, "SELECT * FROM decisions WHERE run_id = ? ORDER BY opened_at, key", run_id):
             steps = [link["step_id"] for link in links if link["decision_key"] == row["key"]]
             self.troubled.update(steps)
             lines = [f"{row['key']}, {'blocking' if row['blocking'] else 'not blocking'}, {row['state']}"]
