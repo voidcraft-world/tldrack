@@ -15,12 +15,15 @@ import { bridge_origin } from '../config/bridge-origin.ts';
 import { local_event_source } from '../engine/terminal/local-network-gate.ts';
 import PlaybookList from './PlaybookList.vue';
 import PlaybookStep from './PlaybookStep.vue';
+import RunHistory from './RunHistory.vue';
+import LearnedPanel from './LearnedPanel.vue';
 import RunBar from './RunBar.vue';
 import RunStepPanel from './RunStepPanel.vue';
 import { attention, room_below } from './run-view.ts';
 import StepPanel from './StepPanel.vue';
 import {
     add_step,
+    after_run,
     change_step,
     connect,
     remove,
@@ -65,6 +68,7 @@ const trouble = computed(() => desk_problem(view.value));
 const room = computed(() => new Map(steps.value.map((item) => [item.id, room_below(item, steps.value)])));
 const selection = ref<string[]>([]);
 const picked = computed(() => (selection.value.length === 1 ? selection.value[0] : undefined));
+const history_open = ref(false);
 const multiple = ref(false);
 const list = ref(false);
 const clipboard = shallowRef<Step[]>([]);
@@ -100,6 +104,7 @@ function initialized() {
 }
 
 function select(id: string) {
+    history_open.value = false;
     selection.value = id ? [id] : [];
     said.value = '';
     error.value = '';
@@ -118,6 +123,7 @@ function visit(id: string) {
 
 // Another playbook, or its run: start at the step that waits for the operator.
 watch([() => current.value?.key, () => body.value === null, () => run.value?.id], () => {
+    history_open.value = false;
     multiple.value = false;
     said.value = '';
     const asks = attention(run.value?.steps ?? []).next;
@@ -268,7 +274,7 @@ function shortcut(event: KeyboardEvent) {
         locked.value ||
         !editor.value ||
         !(event.target instanceof Element) ||
-        event.target.closest('input, textarea, select, form, [contenteditable]')
+        event.target.closest('input, textarea, select, form, .history, [contenteditable]')
     )
         return;
     const focused = event.target.getAttribute('data-line') ?? event.target.closest('[data-step]')?.getAttribute('data-step');
@@ -360,6 +366,9 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                         <button class="board-btn" :disabled="!editor?.previous || locked" @click="restore(false)">Undo</button>
                         <button class="board-btn" :disabled="!editor || !can_redo(editor) || locked" @click="restore(true)">Redo</button>
                     </template>
+                    <button v-if="current.id" class="board-btn" :aria-pressed="history_open" @click="history_open = !history_open">
+                        History
+                    </button>
                     <RunBar
                         :book="current"
                         :now="now"
@@ -388,6 +397,20 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                 <button class="board-btn" :disabled="locked || !selected.length" @click="copy">Copy</button>
                 <button class="board-btn" :disabled="locked || !clipboard.length" @click="paste_steps">Paste</button>
                 <button class="board-btn" :disabled="locked || !steps.length" @click="arrange">Tidy</button>
+                <div class="learning" role="group" aria-label="After a run">
+                    <strong>After a run</strong>
+                    <button
+                        v-for="mode in ['ask', 'auto'] as const"
+                        :key="mode"
+                        class="board-btn"
+                        :aria-pressed="editor.body.learn === mode"
+                        :disabled="locked"
+                        @click="editor.body.learn !== mode && change(after_run(editor, mode))"
+                    >
+                        {{ mode === 'ask' ? 'I CHOOSE' : 'UPDATE ITSELF' }}
+                    </button>
+                    <span>UPDATE ITSELF only adds recurring caveats and repeated sub-steps.</span>
+                </div>
             </div>
             <div class="ground" :style="dots" @dragover.prevent @drop.prevent="drop($event)">
                 <ol v-if="list && !run" aria-label="Playbook steps">
@@ -455,18 +478,28 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                 </template>
             </div>
         </section>
-        <RunStepPanel
-            v-if="run && current && step && run_step"
-            :key="run.id + '/' + step.id"
+        <RunHistory
+            v-if="history_open && current?.id"
+            :key="current.key"
             class="details"
-            :step="step"
-            :progress="run_step"
-            :now="run.ended_at ?? now"
-            :open="run.state === 'open'"
-            :busy="!!current.acting"
-            @act="(action, text) => desk.act(current!.key, step!.id, action, text)"
-            @visit="press_step(step.id)"
+            :book="current"
+            :desk="desk"
+            @close="history_open = false"
         />
+        <div v-else-if="run && current" :key="run.id + run.state" class="details run-details">
+            <LearnedPanel v-if="run.state !== 'open'" :book="current" :run="run" :desk="desk" />
+            <RunStepPanel
+                v-if="step && run_step"
+                :key="step.id"
+                :step="step"
+                :progress="run_step"
+                :now="run.ended_at ?? now"
+                :open="run.state === 'open'"
+                :busy="!!current.acting"
+                @act="(action, text) => desk.act(current!.key, step!.id, action, text)"
+                @visit="press_step(step.id)"
+            />
+        </div>
         <StepPanel
             v-else-if="!run && step && current"
             :key="current.key + '/' + step.id"
@@ -537,6 +570,26 @@ section {
 }
 section:has(.tools) {
     grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+.run-details {
+    overflow: auto;
+}
+.learning {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    flex-basis: 100%;
+    font-size: 13px;
+    color: var(--muted);
+}
+.bar .learning strong {
+    font-size: inherit;
+    margin: 0 4px 0 0;
+}
+.learning span {
+    flex: 1 1 210px;
+    line-height: 1.4;
 }
 .bar.tools {
     padding-block: 6px;

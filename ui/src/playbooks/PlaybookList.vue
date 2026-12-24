@@ -36,6 +36,10 @@ function drag(event: DragEvent, directory: string | null) {
                 >{{ book.steps }} {{ book.steps === 1 ? 'step' : 'steps' }}
                 <b v-if="book.state" :class="{ ask: book.state === 'needs you' }">· {{ book.state }}</b></span
             >
+            <span v-if="book.last_run">
+                Last run · {{ book.last_run.state }} ·
+                {{ new Date(book.last_run.ended_at * 1000).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) }}
+            </span>
         </button>
         <template v-if="shown?.editor && !shown.run">
             <button class="board-btn duplicate" :disabled="!!shown.acting" @click="emit('duplicate')">Duplicate</button>
