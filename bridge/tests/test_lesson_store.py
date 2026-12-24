@@ -501,8 +501,10 @@ def test_an_assignment_goes_with_the_transaction_it_is_part_of(rack):
 
 def test_a_step_that_started_with_no_assignment_is_counted(rack):
     store = rack.store()
-    store.note_unassigned()
-    assert store.page({"limit": 25})["unassigned"] == 1
+    for times in (1, 2):
+        with store.db.write() as conn:
+            store.note_unassigned(conn)
+        assert store.page({"limit": 25})["unassigned"] == times
 
 
 # ── The import ────────────────────────────────────────────────────────────────────────────────────────────────────

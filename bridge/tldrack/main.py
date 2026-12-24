@@ -201,6 +201,7 @@ from tldrack.lead.step_review import StepReviews
 from tldrack.lead.runs import LeadRuns
 from tldrack.lead.service import BODY_MAX as LEAD_BODY_MAX, LEAD_VERBS, Bridge as LeadBridge, LeadService
 from tldrack.lead.subscription import SubscriptionGate
+from tldrack.lessons.assign import StepLessons
 from tldrack.lessons.reflector import ReflectorSetup
 from tldrack.lessons.service import LessonService
 from tldrack.lessons.store import LessonRefused, LessonStore
@@ -2646,7 +2647,8 @@ def build_status_handler(
         else None
     )
     # Lessons from finished LEAD runs (lessons/service.py), in the same file, on a switch of their own. The LEAD service is not
-    # told of them: a run ends the same whatever becomes of this.
+    # told of them: a run ends the same whatever becomes of this, and what a step is given is stored beside its first spawn
+    # with no word to its lead (lessons/assign.py).
     lesson_service = (
         LessonService(
             LessonStore(rack_db, rack_db.path.parent / "runs"),
@@ -2660,7 +2662,10 @@ def build_status_handler(
     if decision_inbox is not None and decisions is not None:
         decision_inbox.on_resolved(decisions.record_inbox)
     if decision_inbox is not None and profiles is not None:
-        lead_runs = LeadRuns(rack_db)
+        step_lessons = (
+            StepLessons(lesson_service.store, on=lambda: switches.on(LEAD_LESSONS)) if lesson_service is not None else None
+        )
+        lead_runs = LeadRuns(rack_db, first_spawn=step_lessons)
         plan_of = plans.get if plans is not None else (lambda _key: None)
         final_review = FinalReview(
             lead_runs,

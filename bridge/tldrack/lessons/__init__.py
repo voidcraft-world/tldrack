@@ -14,6 +14,7 @@ Who owns what here:
 - `store.py`: the attempts, the lessons, their history and what each step was given, in rack.sqlite.
 - `service.py`: a press, from the attempt it stores to the end it gets, and what `/lessons` answers.
 - `match.py`: which lessons fit a step, by fixed rules, and what matched. It owns the glob dialect.
+- `assign.py`: what a step is given at its first spawn, and which steps go without, for the comparison.
 
 A new module adds its line here.
 """

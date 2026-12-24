@@ -204,6 +204,7 @@ and the run could not end (2026-12-17). So:
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -215,7 +216,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, TypeGuard
+from typing import Any, Protocol, TypeGuard
 
 from tldrack.inbox import InboxError, flat
 from tldrack.lead.review_choice import ADOPTED_RUN, bind_issue, end_wait_words
@@ -572,10 +573,26 @@ def _replace_file(path: Path, data: bytes) -> None:
         raise
 
 
+class FirstSpawn(Protocol):
+    """Who hears that a step is claimed for its first worker, inside that claim's transaction, so before the worker exists.
+
+    Each part runs in a savepoint of its own (`LeadRuns._aside`): one that raises is undone alone, and the spawn goes on as
+    if nobody had listened. A part uses the connection it is given and opens no other: the claim holds the write lock. The
+    step is as it was before the claim. A respawn and a follow-up are not said.
+    """
+
+    def chosen(self, conn: sqlite3.Connection, run: Mapping[str, Any], step: Mapping[str, Any]) -> None:
+        """The step is claimed."""
+
+    def missed(self, conn: sqlite3.Connection) -> None:
+        """`chosen` failed, and what it wrote is undone."""
+
+
 class LeadRuns:
-    def __init__(self, db: RackDb, *, clock: Callable[[], float] = time.time) -> None:
+    def __init__(self, db: RackDb, *, clock: Callable[[], float] = time.time, first_spawn: FirstSpawn | None = None) -> None:
         self.db = db
         self._clock = clock
+        self.first_spawn = first_spawn
         #: Notified on every event written: a blocked `lead wait` reads again (lead/service.py § THE BACKGROUND
         #: WAIT). A hint only: an event written inside a longer transaction is notified before its commit, so a
         #: waiter also reads again on its own short timeout.
@@ -1124,33 +1141,82 @@ class LeadRuns:
         self, run_id: str, step_id: str, *, expect: Iterable[str], branch: str, session: str, profile: str, follow_up: bool
     ) -> dict:
         """Claim the spawn BEFORE the worker exists: the cap is spent and the step leaves its spawnable
-        state in one transaction, so two quick `spawn` calls cannot both launch a worker."""
+        state in one transaction, so two quick `spawn` calls cannot both launch a worker. `first_spawn` hears of a
+        step's first claim in that transaction, and none of its faults costs the claim (`FirstSpawn`)."""
+        claim = functools.partial(
+            self._claim_spawn,
+            run_id,
+            step_id,
+            tuple(expect),
+            branch=branch,
+            session=session,
+            profile=profile,
+            follow_up=follow_up,
+        )
+        hears = self.first_spawn
         with self.db.write() as conn:
-            run = conn.execute("SELECT * FROM lead_runs WHERE id = ?", (run_id,)).fetchone()
-            row = conn.execute("SELECT * FROM lead_steps WHERE run_id = ? AND step_id = ?", (run_id, step_id)).fetchone()
-            if run is None or row is None:
-                raise LeadError("no such step", 404)
-            if row["state"] not in set(expect):
-                raise LeadError(f"{step_id} is {row['state']} now", 409)
-            # Inside the claim: a `lead hold` may have landed since the service checked (§ A HELD RUN).
-            if run["hold"] is not None:
-                raise LeadError(f"{step_id} is not spawned: {held_refusal(json.loads(run['hold']))}", 409)
-            # Again inside the claim: an answer may have moved the boundary since the service checked it.
-            why = scope_refusal(_run_row(run), _row(row))
-            if why is not None:
-                spent = run["spawns"] >= run["spawn_cap"]
-                also = f". Also: {run_id} has spent its {run['spawn_cap']} worker spawns" if spent else ""
-                raise LeadError(f"{step_id} is not spawned: {why}{also}", 403)
-            if run["spawns"] >= run["spawn_cap"]:
-                raise LeadError(f"{run_id} has spent its {run['spawn_cap']} worker spawns; end or abandon steps", 429)
-            conn.execute("UPDATE lead_runs SET spawns = spawns + 1 WHERE id = ?", (run_id,))
-            conn.execute(
-                "UPDATE lead_steps SET state = 'spawning', branch = ?, worker_session = ?, worker_lineage = NULL, "
-                "profile = ?, attempts = attempts + 1, observed = '{}', spawned_at = ? WHERE run_id = ? AND step_id = ?",
-                (branch, session, profile, self._clock(), run_id, step_id),
-            )
-            self._event(conn, run_id, "spawned", step_id, {"session": session, "profile": profile, "follow_up": follow_up})
+            run, step = claim(conn)
+            if hears is not None and step["attempts"] == 0:
+                for part in (functools.partial(hears.chosen, conn, run, step), functools.partial(hears.missed, conn)):
+                    if self._aside(conn, part):
+                        break
+                    if not conn.in_transaction:  # SQLite answers some faults by undoing it all, the claim too
+                        conn.execute("BEGIN IMMEDIATE")
+                        claim(conn)
         return self.step(run_id, step_id)
+
+    @staticmethod
+    def _aside(conn: sqlite3.Connection, part: Callable[[], None]) -> bool:
+        """Whether `part` was done. What a failed one wrote is undone, and nothing else is, while the transaction lives."""
+        conn.execute("SAVEPOINT aside")
+        try:
+            part()
+            conn.execute("RELEASE aside")
+        except Exception:  # noqa: BLE001 — whatever went wrong, the worker still starts
+            if conn.in_transaction:
+                conn.execute("ROLLBACK TO aside")
+                conn.execute("RELEASE aside")
+            return False
+        return True
+
+    def _claim_spawn(
+        self,
+        run_id: str,
+        step_id: str,
+        expect: tuple[str, ...],
+        conn: sqlite3.Connection,
+        *,
+        branch: str,
+        session: str,
+        profile: str,
+        follow_up: bool,
+    ) -> tuple[dict, dict]:
+        """The claim itself. Returns the run and the step as they were before it."""
+        run = conn.execute("SELECT * FROM lead_runs WHERE id = ?", (run_id,)).fetchone()
+        row = conn.execute("SELECT * FROM lead_steps WHERE run_id = ? AND step_id = ?", (run_id, step_id)).fetchone()
+        if run is None or row is None:
+            raise LeadError("no such step", 404)
+        if row["state"] not in expect:
+            raise LeadError(f"{step_id} is {row['state']} now", 409)
+        # Inside the claim: a `lead hold` may have landed since the service checked (§ A HELD RUN).
+        if run["hold"] is not None:
+            raise LeadError(f"{step_id} is not spawned: {held_refusal(json.loads(run['hold']))}", 409)
+        # Again inside the claim: an answer may have moved the boundary since the service checked it.
+        why = scope_refusal(_run_row(run), _row(row))
+        if why is not None:
+            spent = run["spawns"] >= run["spawn_cap"]
+            also = f". Also: {run_id} has spent its {run['spawn_cap']} worker spawns" if spent else ""
+            raise LeadError(f"{step_id} is not spawned: {why}{also}", 403)
+        if run["spawns"] >= run["spawn_cap"]:
+            raise LeadError(f"{run_id} has spent its {run['spawn_cap']} worker spawns; end or abandon steps", 429)
+        conn.execute("UPDATE lead_runs SET spawns = spawns + 1 WHERE id = ?", (run_id,))
+        conn.execute(
+            "UPDATE lead_steps SET state = 'spawning', branch = ?, worker_session = ?, worker_lineage = NULL, "
+            "profile = ?, attempts = attempts + 1, observed = '{}', spawned_at = ? WHERE run_id = ? AND step_id = ?",
+            (branch, session, profile, self._clock(), run_id, step_id),
+        )
+        self._event(conn, run_id, "spawned", step_id, {"session": session, "profile": profile, "follow_up": follow_up})
+        return _run_row(run), _row(row)
 
     def save_report(self, run_id: str, step_id: str, text: str, folder: Path) -> dict:
         """Keep a report step's report: the copy and its hash move together or not at all (§ A SAVED REPORT)."""
