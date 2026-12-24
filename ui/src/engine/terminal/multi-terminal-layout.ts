@@ -251,6 +251,7 @@ export const AGENT_ROLE_LABELS: Record<AgentRole, string> = {
     plan: 'Planner',
     fix: 'Auto-fix',
     skill: 'Skill run',
+    playbook: 'Playbook step',
 };
 
 export interface RackRow {

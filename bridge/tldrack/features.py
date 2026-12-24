@@ -322,8 +322,9 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "Playbooks",
         "Experimental. A page for the procedures you repeat, opened with PLAYBOOKS beside PLANS above the canvas. "
         "The page is empty for now: no playbook can be made or run yet.",
-        "One small read of this switch every 30 s from each open rack and PLAYBOOKS page.",
-        "No PLAYBOOKS button, and the page says that playbooks are off.",
+        "One small read of this switch every 30 s from each open rack and PLAYBOOKS page. While a playbook run is open, a look at "
+        "its sessions every 15 s.",
+        "No PLAYBOOKS button, the page says that playbooks are off, and no step of a run starts.",
         lite=True,
         default=False,
     ),

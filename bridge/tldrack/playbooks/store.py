@@ -483,21 +483,23 @@ class PlaybookStore:
             self._hold_room(conn)
             return Started(_whole(conn, _run(conn, run_id)), replayed=False)
 
-    def claim_ready(self, run_id: str, busy_directories: Iterable[str] = ()) -> Claimed | None:
+    def claim_ready(
+        self, run_id: str, busy_directories: Iterable[str] = (), *, steps: Collection[str] | None = None
+    ) -> Claimed | None:
         """Take the first `ready` agent step whose directory nobody works in, and move it to `starting`. None: nothing of this
-        run can start now. Start a session only for what this returns, under its lineage."""
+        run can start now. `steps`: only one of these. Start a session only for what this returns, under its lineage."""
         with self.db.read() as conn:
             body: Body = json.loads(_run(conn, run_id)["body"])
         works_in = {step["id"]: os.path.realpath(step["directory"]) for step in body["steps"] if step["kind"] == "agent"}
         busy = {os.path.realpath(directory) for directory in busy_directories}
         with self.db.write() as conn:
             run = _run(conn, run_id)
-            steps = _steps(conn, run)
-            if run["state"] != "open" or sum(step["holds"] is not None for step in steps) >= PLAYBOOK_SESSIONS_MAX:
+            rows = _steps(conn, run)
+            if run["state"] != "open" or sum(step["holds"] is not None for step in rows) >= PLAYBOOK_SESSIONS_MAX:
                 return None
             busy.update(row["holds"] for row in conn.execute("SELECT holds FROM playbook_run_steps WHERE holds IS NOT NULL"))
-            for step in steps:
-                directory = works_in.get(step["step"])
+            for step in rows:
+                directory = works_in.get(step["step"]) if steps is None or step["step"] in steps else None
                 if step["state"] != "ready" or directory is None or directory in busy:
                     continue
                 lineage, attempt = self.new_lineage(), step["attempt"] + 1

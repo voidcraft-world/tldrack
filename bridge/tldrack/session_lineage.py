@@ -17,6 +17,8 @@ import threading
 import uuid
 
 LINEAGE_OPTION = "@vc_lineage"
+#: `playbook`: the session of one step of a playbook run (playbooks/engine.py). The step holds this lineage's id.
+PURPOSES = ("plan", "fix", "skill", "playbook")
 _lock = threading.Lock()
 _name = re.compile(r"[A-Za-z0-9_-]{1,200}")
 
@@ -33,7 +35,7 @@ def clean_lineage(raw: object) -> dict | None:
     if not valid_id(raw.get("id")):
         return None
     out = {"id": raw["id"]}
-    if raw.get("purpose") in ("plan", "fix", "skill"):
+    if raw.get("purpose") in PURPOSES:
         out["purpose"] = raw["purpose"]
     parent = raw.get("parent_id")
     if valid_id(parent) and parent != raw["id"]:

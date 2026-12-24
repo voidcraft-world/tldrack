@@ -111,6 +111,10 @@ from tldrack.plan_doc import PlanError
 from tldrack import checklists as checklists_mod
 from tldrack.checklists import ChecklistError, ChecklistStore
 from tldrack.plans import MAX_PLAN_BODY_BYTES, PAGE_POLICY, PlanStore
+from tldrack.playbooks.engine import LiveSession, PlaybookEngine
+from tldrack.playbooks.engine import Rack as PlaybookRack
+from tldrack.playbooks.engine import Start as PlaybookStart
+from tldrack.playbooks.store import PlaybookStore
 from tldrack.lead.cli import lead as lead_group
 from tldrack.missions import (
     MissionError,
@@ -239,6 +243,7 @@ from tldrack.features import (
     SESSION_INSPECTOR,
     ADVERSARIAL_REVIEW,
     LEAD_LESSONS,
+    PLAYBOOKS,
     INCIDENT_CAPTURE,
     FeatureSwitches,
     mountable,
@@ -277,6 +282,7 @@ from tldrack.snapshot import (
     list_tmux_clients,
     list_tmux_sessions,
     merge_snapshot,
+    read_tmux_sessions,
     tail_visible,
 )
 from tldrack.wait import (
@@ -1487,6 +1493,7 @@ def build_status_handler(
     # The LEAD launch (lead/service.py), built below once spawn and kill exist; read late by the
     # snapshot (rows' `lead` / `worker`) and the hook.
     lead_service: LeadService | None = None
+    playbook_engine: PlaybookEngine | None = None
     # A session's own synced checklist (checklists.py), in the same rack.sqlite; absent with no `rack_db`, so the
     # checklist routes answer 503 and no row grows a checklist `plan`.
     checklists = ChecklistStore(rack_db) if rack_db is not None else None
@@ -1842,6 +1849,8 @@ def build_status_handler(
         user-visible (see history.py)."""
         if state == "attention" and previous.get("state") != "attention":
             signals.put("wait_started", session)  # the denominator for every ping (rack_metrics.py)
+        if state == "free" and playbook_engine is not None:  # a turn's end can be what a step waits for
+            playbook_engine.session_moved()
         entry = transition_entry(session, event, previous, state, activity)
         if entry is not None:
             transitions.append(entry)
@@ -2338,6 +2347,8 @@ def build_status_handler(
         stays (ENDED_ROWS_MAX owns why); the oldest ended past the bound are forgotten. One evicted
         name that holds a live session again (re-created outside /spawn) is not ended, so it keeps
         its row. `live` is the caller's tmux listing, when it has one."""
+        if playbook_engine is not None:
+            playbook_engine.session_moved()
         evicted = ended_rows.mark(session)
         if not evicted:
             return
@@ -2433,6 +2444,7 @@ def build_status_handler(
         cwd: str | None = None,
         session_id: str | None = None,
         runner_trial: bool = False,
+        title: str | None = None,
     ) -> tuple[int, dict]:
         """Start a NEW tmux session on a resolved profile. POST /spawn and the LEAD launch share it.
         `lineage_for` runs only after the name is known to be free (it may stamp a legacy parent).
@@ -2441,7 +2453,9 @@ def build_status_handler(
         `model` / `subagent_model`: owned by profiles.py § LAUNCH MODELS — see the note there.
         `permission_mode`: owned by profiles.py (`PERMISSION_ARGS`) — see the note there.
         `runner_trial`: the operator's explicit opt-in to the script runner trial, refused while the rack's
-        switch is off and on a kind outside the trial: owned by rack_script/trial.py — see the note there."""
+        switch is off and on a kind outside the trial: owned by rack_script/trial.py — see the note there.
+        `title`: what the session is for, in words someone wrote. It is the row's label, for good and with no
+        model call, where the prompt would only name the rack's own fixed line."""
         profile = profiles.get(profile_id) if profiles is not None else None
         if profile is None or profiles is None:
             return 400, {"ok": False, "error": f"unknown profile '{profile_id}'"}
@@ -2541,13 +2555,32 @@ def build_status_handler(
             body["permission_mode"] = permission_mode
         if runner_trial:
             body["runner_trial"] = True
-        if prompt:
+        if title is not None and auto_names is not None:
+            auto_names.title(name, title_label(title, topic_taken(name)) or title_label("playbook step", topic_taken(name)))
+        elif prompt:
             note_prompt(name, prompt)
+        if prompt:
             body["prompt"] = True
         return 201, body
 
     # Two presses landing together must not mint the same `vc-N`: the name is picked and taken under this.
-    plan_session_lock = threading.Lock()
+    generated_name_lock = threading.Lock()
+
+    def start_generated_session(
+        profile_id: str,
+        prompt: str,
+        lineage_for: Callable[[], dict],
+        by: str,
+        cwd: str,
+        title: str | None = None,
+    ) -> tuple[int, dict]:
+        """`spawn_session_now` under the next free `vc-N`, for a session the bridge starts on AUTO."""
+        with generated_name_lock:
+            taken = set(list_tmux_sessions()) | {row.get("session") for row in snapshot_payload().get("sessions") or []}
+            name = next_generated_name(taken)
+            if name is None:
+                return 409, {"ok": False, "error": "no free session name is left"}
+            return spawn_session_now(name, profile_id, prompt, lineage_for, by, auto=True, cwd=cwd, title=title)
 
     def start_plan_session(text: str, fresh: dict) -> tuple[int, dict]:
         """NEW PLAN / IMPORT PLAN into a session started for it: `text` is its first prompt. AUTO among the
@@ -2565,23 +2598,13 @@ def build_status_handler(
         profile_id = profiles.pick_launch(kinds=PROMPT_KINDS)
         if profile_id is None:
             return 503, {"ok": False, "error": "no account can start a session right now", "text": text}
-        with plan_session_lock:
-            taken = set(list_tmux_sessions()) | {row.get("session") for row in snapshot_payload().get("sessions") or []}
-            name = next_generated_name(taken)
-            if name is None:
-                return 409, {"ok": False, "error": "no free session name is left", "text": text}
-            status, body = spawn_session_now(
-                name,
-                profile_id,
-                text,
-                lambda: {**profiles.prepare_lineage(None), "purpose": "plan"},
-                "PLANS page",
-                auto=True,
-                cwd=cwd,
-            )
+        status, body = start_generated_session(
+            profile_id, text, lambda: {**profiles.prepare_lineage(None), "purpose": "plan"}, "PLANS page", cwd
+        )
         if status >= 400:
             return status, {"ok": False, "error": f"no session started: {body.get('error') or 'spawn failed'}", "text": text}
-        return 201, {"ok": True, "session": name, "text": text, "started": True, "profile": body.get("profile"), "cwd": cwd}
+        started = {"session": body.get("session"), "text": text, "started": True, "profile": body.get("profile"), "cwd": cwd}
+        return 201, {"ok": True, **started}
 
     def restamp_lineage(session: str, stamp: dict) -> bool:
         """Set a live session's `@vc_lineage` (lead adopt: the fresh lead wears its run's identity)."""
@@ -2673,6 +2696,51 @@ def build_status_handler(
         if lesson_service is None:
             return 503, {"ok": False, "error": "no lesson store on this bridge"}
         return lesson_answer(partial(lesson_service.wrong, said, worker))
+
+    # What starts the steps of a playbook run (playbooks/engine.py), in the same file, on a switch of its own. Built here,
+    # STARTED only by start_status_server, as the LEAD watcher is.
+    if rack_db is not None and profiles is not None:
+        launch_profiles = profiles
+
+        def playbook_sessions() -> dict[str, LiveSession] | None:
+            """Off the tmux stamps and the reported states alone: a pass must not cost a whole snapshot."""
+            panes = read_tmux_sessions()
+            if panes is None:
+                return None
+            reported = {row["session"]: row for row in store.list()}
+            live = {}
+            for name, pane in panes.items():
+                stamp, row = pane.get("lineage") or {}, reported.get(name) or {}
+                if stamp.get("purpose") == "playbook":
+                    state, prompted = row.get("state") or "unknown", bool(row.get("prompted"))
+                    live[stamp["id"]] = LiveSession(name, state, prompted, ended=bool(pane.get("exited")))
+            return live
+
+        def playbook_account(kinds: tuple[str, ...]) -> str | None:
+            """AUTO's account of these CLIs, or None. `pick_launch` names one that would refuse, or one with no room left,
+            when it has no better: an operator who presses can judge that, and a step that starts by itself waits."""
+            chosen = launch_profiles.pick_launch(kinds=kinds)
+            if chosen is None or launch_profiles.kind_of(chosen) not in kinds:
+                return None
+            ranking = (snapshot_payload().get("launch_pick") or {}).get("ranking") or []
+            return None if any(row.get("id") == chosen and row.get("spent") for row in ranking) else chosen
+
+        def start_playbook_session(start: PlaybookStart) -> tuple[int, dict]:
+            by = "playbook run"
+            return start_generated_session(start.profile, start.prompt, lambda: start.lineage, by, start.directory, start.title)
+
+        playbook_engine = PlaybookEngine(
+            PlaybookStore(rack_db),
+            PlaybookRack(
+                sessions=playbook_sessions,
+                resolve=launch_directories.resolve,
+                pick=playbook_account,
+                spawn=start_playbook_session,
+                on=lambda: switches.on(PLAYBOOKS),
+                changed=notify_snapshot,
+                log=lambda message: click.echo(message, err=True),
+            ),
+        )
 
     if decision_inbox is not None and decisions is not None:
         decision_inbox.on_resolved(decisions.record_inbox)
@@ -5937,6 +6005,7 @@ def build_status_handler(
     StatusHandler.findings = finding_routes
     StatusHandler.reviews = review_service
     StatusHandler.lessons = lesson_service
+    StatusHandler.playbooks = playbook_engine
     StatusHandler.decision_secret = secret
     # Read by tests/test_churn_leaks.py only: a churned agent must leave it the size it was.
     StatusHandler.judged_from = judged_from
@@ -6032,6 +6101,9 @@ def start_status_server(
     if handler.lead is not None:
         handler.lead.start()
         click.echo(f"  LEAD + inbox:      {rack_path}")
+    if handler.playbooks is not None:
+        handler.playbooks.start()
+        atexit.register(handler.playbooks.stop)
     if handler.suggester is not None:
         handler.suggester.start()
         click.echo(

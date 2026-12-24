@@ -465,6 +465,29 @@ def list_tmux_sessions() -> dict[str, dict]:
     return parse_tmux_panes(result.stdout)
 
 
+#: What tmux says when there is no server, so no session: no socket, or one that nobody listens on.
+NO_TMUX_SERVER = ("no server running", "No such file or directory", "Connection refused")
+TMUX_READ_TIMEOUT_SECONDS = 5
+
+
+def read_tmux_sessions() -> dict[str, dict] | None:
+    """`list_tmux_sessions` for a caller that acts on a session's ABSENCE: None when tmux could not be read, so that a
+    failure is never taken for "that session is gone". No server is an answer: `{}`."""
+    try:
+        result = subprocess.run(
+            ["tmux", "list-panes", "-a", "-F", TMUX_PANE_FORMAT],
+            capture_output=True,
+            text=True,
+            timeout=TMUX_READ_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return {} if any(said in (result.stderr or "") for said in NO_TMUX_SERVER) else None
+    return parse_tmux_panes(result.stdout)
+
+
 def list_tmux_clients() -> dict[str, list[str]]:
     """Enumerate attached tmux clients as session → ttys, or `{}` if none/no server.
 
