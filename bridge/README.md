@@ -106,7 +106,7 @@ quota floors still take precedence over AUTO.
 | Incident capture | collection stops and retained incidents are cleared | at once |
 | Adversarial review | no REVIEW, and no review can start; one that is running is cancelled. Stored reports stay | at once |
 | LEAD lessons | no LESSONS section, no lesson in a worker's brief, and no reflection can start; one that is running is cancelled. Stored lessons stay | at once |
-| Playbooks | no PLAYBOOKS button; the page says it is off | at once |
+| [Playbooks](../README.md#playbooks) | hides the board and refuses playbook requests. Open runs wait, existing sessions continue | at once |
 | A plugin, by name | it is not mounted: its routes and its part of the page are gone | at the next start |
 | 3D office, office quality, motion | this browser stops drawing them | at once, per browser |
 
@@ -115,6 +115,17 @@ apply across devices. Update check, Auto-update, Shared memory, Incident capture
 Adversarial review, LEAD lessons and Playbooks start off. The [plugin list](../plugins/README.md) shows which plugins mount on a fresh checkout.
 Each browser keeps its own display preferences. Rack metrics start on and store their recording
 preference in the [metrics database](#individual-path-overrides).
+
+### Playbooks
+
+The [Playbooks diagram](../ui/src/agent-rack-diagram/rack-architecture.md#playbooks) traces the routes
+from the board to the engine. Each run keeps the version it started with in `rack.sqlite`. After a restart,
+the engine matches each claimed step to its tmux session by lineage, even if the session was renamed.
+
+In a rack session, `tldrack playbook guide` explains how to propose a draft. Only the operator can start
+a run from the board. A step that names skills requires a Claude account. AUTO can choose an account
+that lacks the skill. The board lists skills it couldn't find when the run started, which can include
+Claude Code built-ins. That warning disappears on reload.
 
 ### Adversarial review and your Claude plan
 

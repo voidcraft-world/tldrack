@@ -16,6 +16,13 @@ and their licences, are in [`NOTICE`](../NOTICE); what it downloads or calls at 
 | [OpenBot](https://github.com/openbot-hub/openbot) by Synthetify Labs (PolyForm Noncommercial; ideas only) | **"Nothing to report" is a call, not a phrase.** Its scheduled runs end without news through a tool the agent calls, because a model writes a sentence where an exact marker is asked for. `tldrack turn quiet` is that call for a turn the operator did not start (`bridge/tldrack/quiet_turns.py`); unlike there, Laya still judges the turn. |
 | [harness2](https://github.com/google-research/harness2) by Google Research (Apache-2.0; ideas only) | **A finished run is read once for what it teaches.** Its experience reflector is where LEAD lessons come from: a lesson has a cue, its evidence and a confidence, a run gives at most one and often none, every claim cites the record, and `confounded` is a better verdict than an invented cause. Unlike there, a reflection starts only when the operator presses, and a lesson counts only once they keep it (`bridge/tldrack/lessons/`). |
 
+## Playbooks
+
+| Work | What tldrack took from it |
+|---|---|
+| [React Flow](https://reactflow.dev/) and [LiteGraph](https://github.com/jagenjo/litegraph.js) (ideas only, no code copied) | **Draw the order of work.** Connect two steps to make one wait for the other. Follow the same lines during a run to see which steps a question holds up. |
+| [Vue Flow](https://vueflow.dev/) (MIT) | The rack already uses this library for its session graph. It supplies dragging, connecting, panning and zooming on the playbook board. |
+
 ## Rack scripts
 
 | Work | What tldrack took from it |

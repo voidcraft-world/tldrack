@@ -168,6 +168,46 @@ Choose **Replay** on an incident, or run `tldrack replay ID` using an ID from `t
 Replay checks the recorded decision using its saved inputs. It never contacts the agent or reruns work.
 Both commands accept `--json`.
 
+## Playbooks
+
+Use a **playbook** for a procedure you repeat across one or more projects. For example, update a client
+and server in parallel, then test them together. The arrows on the board show which steps must finish first.
+A **skill** tells one agent how to do a job and can be part of a step. Use a **plan** for a one-off project
+that a LEAD and its workers will build.
+
+### Run your first playbook
+
+1. Save a project under **Settings → Directories**. Turn on **Playbooks** under **Settings → Features**
+   (experimental, off by default). Open **PLAYBOOKS** on the rack.
+2. On the empty board, choose **Update dependencies**. If another playbook is open, press **+ New** first.
+   Select your directory and press **Make the playbook**. Each directory gets its own agent step.
+3. Select the step and read its **Instruction**. This starter asks the agent to propose updates, wait for
+   your approval, then apply them and run tests. Edit the instructions as needed. The board saves automatically.
+4. Press **RUN**, check the directories and add an optional note such as “Leave major upgrades for next week.”
+   Press **START THE RUN**.
+5. When a step asks a question, click it to open its session and answer there.
+   For a **YOU** step, do the work yourself and press **DONE** on the board.
+
+**RUN approves only what the steps say.** **ASK FIRST** tells the agent to show its plan and wait for a yes.
+ASK FIRST and the other rules in the brief are instructions to the agent. The rack does not enforce them.
+The agent's actual permissions depend on its CLI, permission mode and account. **STOP** prevents further
+steps from starting. Sessions already at work continue.
+
+[![A running playbook. The client tests are running, the server agent has a question, and integration tests and a manual review are waiting.](docs/images/playbooks.webp)](docs/images/playbooks.webp)
+
+*The real board with invented projects and run data. The integration test waits for both updates.*
+
+To add a step like the integration test, drag a saved directory onto the board while editing. Under
+**Runs after**, select both updates. The new agent gets their one-line results in its brief.
+
+For a custom procedure, choose **DESCRIBE IT**, describe the work, pick a directory and confirm **START A SESSION**.
+An agent asks questions in that session and proposes a draft. Review it under **Drafts**. Only **ACCEPT** makes
+it a playbook. You still choose when to run it.
+
+The terminal's **PLAYBOOKS** menu replaces **SYNC** and **DEPS**. A green dot marks a running playbook.
+Choosing one opens its board with the matching directory marked **Your pane**. It starts nothing.
+[How to request the skills by name](plugins/claude-skills/README.md#tiers).
+
 ## Local review
 
 Laya reviews finished turns locally. Your grades tune it on your machine; 40 labels, with at least
@@ -203,6 +243,7 @@ Everything below is off until you turn it on. **Settings → FEATURES** has the 
 
 | | Adds | Turn on |
 |---|---|---|
+| [Playbooks](#playbooks) | run a saved procedure across projects | Settings → Features → Playbooks |
 | **Ollama** | a local model suggests the next step for a finished session | Settings → FEATURES → Next step |
 | **Agents open their pull requests** | an agent whose turn ends with work and no pull request is asked once to open it, or to say why not | Settings → FEATURES |
 | **ntfy** | a push to your phone when an agent has waited on you a while | `tldrack notify --init` once, then its switch in Settings |
