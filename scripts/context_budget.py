@@ -118,6 +118,7 @@ RENDERED: dict[str, Callable[[Mapping[str, Any]], str]] = {
     "prompt.plan-import": lambda f: _of("tldrack.plan_ask").request_text("import", path=f["plan"]),
     "prompt.error-fix": lambda f: _of("tldrack.error_fix").build_prompt(Path(f["brief"])),
     "prompt.canvas-draw": lambda f: _of("agent_canvas.draw").draw_request(f["canvas"]),
+    "cli.brief-lessons": lambda f: _of("tldrack.lead.brief").LESSONS_HEAD,
     "cli.plan-guide": lambda f: _of("tldrack.plan_guide").GUIDE,
 }
 

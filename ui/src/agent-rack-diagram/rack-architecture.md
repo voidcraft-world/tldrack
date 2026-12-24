@@ -279,8 +279,9 @@ flowchart TD
 ## Lessons
 
 The operator has a model read one finished LEAD run and draft at most one lesson, then keeps or drops it. Nothing else
-starts one: the end of a run knows nothing of this, and the runs that wait are read from the store. Off until the operator
-switches it on, with a switch of its own beside the one of reviews.
+starts one: the end of a run knows nothing of this, and the runs that wait are read from the store. A kept lesson reaches
+a worker only in its own brief, and its lead is not told. Off until the operator switches it on, with a switch of its own
+beside the one of reviews.
 
 ```mermaid
 flowchart TD
@@ -298,6 +299,9 @@ flowchart TD
     service --> evidence -->|"the packet, on stdin"| reflector
     reflector -->|"a strict answer, on stdout"| service
     service -->|"a draft, none, or why it failed"| store
+    runs -->|"a step's first spawn"| assign["StepLessons<br/>which kept lessons fit; one step of three goes without"]
+    assign <--> store
+    assign -->|"at most two, one line each"| brief["The worker's own tldrack lead brief"]
     service -->|"how many stopped at their cap, once the queue is empty"| notice["The operator's push notice<br/>only with notices on"]
 ```
 

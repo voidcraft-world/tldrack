@@ -304,14 +304,15 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         BRIDGE,
         "LEAD lessons",
         "Experimental. REFLECT on a finished LEAD run has a model read its record and draft at most one lesson, which you keep "
-        "or drop. No worker is given a lesson yet.",
+        "or drop. A new worker reads the kept lessons that fit its step, at most two, in its brief. One of every three such "
+        "steps goes without, for comparison.",
         "Each reflection is one call to Anthropic on your own Claude login, the one reviews use: it counts against your plan, at "
         "most 2.00 USD at list price. Nothing is sent until you add that login (`tldrack review login`) and press REFLECT, and "
         "a run with no question, correction or failing check is never sent. A call past the plan's limit would be billed if "
         "extra usage is on in your Claude account: the rack refuses near the limit, and switching extra usage off there is the "
         "sure way.",
-        "No LESSONS section, and nothing can start a reflection. One that is running is cancelled. Lessons already stored stay "
-        "on disk for when it is back on. A run that ended before the first time this was on is never offered.",
+        "No LESSONS section, no lesson in a worker's brief, and nothing can start a reflection. One that is running is cancelled. "
+        "Lessons already stored stay on disk for when it is back on. A run that ended before the first time this was on is never offered.",
         lite=True,
         default=False,
     ),

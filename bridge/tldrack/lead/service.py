@@ -394,6 +394,9 @@ class Bridge:
     # The plan mirror's `plan_for_path` (plans.py): the plan a run follows as last pushed, or None. `lead brief`
     # reads a step's later notes from it (lead/plan_link.py `notes_to_add`). A bridge with no mirror has none.
     plan_for_path: Callable[[object], dict | None] = lambda path: None
+    # `(run, step)` → the lessons that step's brief shows, `{id, cue, lesson}` (lessons/assign.py `shown`). For the worker's
+    # brief alone: that module owns why no lead may hear of them. A bridge with no lesson store has none.
+    lessons_for: Callable[[str, str], list] = lambda run, step: []
     # `(session, pane id)` of the pane whose Claude parked this conversation into its background host, or None
     # (agent_index.py § A PARKED CONVERSATION). A bridge built without it (a test) knows no park.
     parked_pane: Callable[[str], tuple[str, str] | None] = lambda conversation: None
@@ -3364,7 +3367,16 @@ class LeadService:
         _, run, step = self._worker(caller, self._live())
         found = self.bridge.plan_for_path(run.get("plan_path"))
         notes = plan_link.notes_to_add(step, step["brief"], found["plan"] if found else None)
-        return 200, {"ok": True, "text": brief.brief_text(run, step, self.inbox.resolved_rows(run["id"]), notes)}
+        resolved = self.inbox.resolved_rows(run["id"])
+        return 200, {"ok": True, "text": brief.brief_text(run, step, resolved, notes, self._lessons_for(run, step))}
+
+    def _lessons_for(self, run: Mapping, step: Mapping) -> list:
+        """The step's lessons, or none when they cannot be read: a fault there never costs a worker its brief."""
+        try:
+            return self.bridge.lessons_for(run["id"], step["step_id"])
+        except Exception as error:  # noqa: BLE001 — whatever went wrong, the worker reads its brief
+            self.bridge.log(f"lead: a step's lessons could not be read ({type(error).__name__}); its brief went without them")
+            return []
 
     def verb_ask(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run, step = self._worker(caller, self._live())
@@ -4130,7 +4142,6 @@ _IN_FLIGHT = frozenset(STATES) - frozenset(FINAL) - {"pending", "failed"}
 _CURRENT_MAX = 80
 #: The longest `title`: a run's title is already one line of at most this (runs.py `start`).
 _TITLE_MAX = 200
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def plan_progress(run: Mapping[str, Any], steps: Iterable[Mapping[str, Any]]) -> dict | None:
@@ -4155,17 +4166,11 @@ def plan_progress(run: Mapping[str, Any], steps: Iterable[Mapping[str, Any]]) ->
     out: dict[str, Any] = {
         "done": len(eligible) - len(open_steps),
         "total": len(eligible),
-        "current": _one_line(now.get("title"), _CURRENT_MAX) if now is not None else None,
+        "current": brief.one_line(now.get("title"), _CURRENT_MAX) if now is not None else None,
     }
-    if title := _one_line(run.get("title"), _TITLE_MAX):
+    if title := brief.one_line(run.get("title"), _TITLE_MAX):
         out["title"] = title
     return out
-
-
-def _one_line(value: object, limit: int) -> str | None:
-    """`value` as one printable line of at most `limit` characters, or None when nothing is left of it."""
-    text = flat(_CONTROL.sub(" ", value), limit) if isinstance(value, str) else ""
-    return text or None
 
 
 def _lead_tool_guard(tool: object, payload: Mapping[str, Any], *, capped: bool) -> dict | None:

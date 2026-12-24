@@ -359,9 +359,10 @@ def test_a_spawn_that_is_refused_stores_nothing(field):
 # ── What the lead hears ───────────────────────────────────────────────────────────────────────────────────────────
 
 
-def told(root: Path, patch, mode: str) -> tuple[str, list[str]]:
+def told(root: Path, patch, mode: str) -> tuple[str, list[str], list[str]]:
     """One run led from its launch to its end: everything a lead or its worker was answered, was typed or can read of the
-    run, as text, and the arms stored when each worker was made. The same names and ids every time."""
+    run, as text, but for the workers' briefs; the arms stored when each worker was made; and those briefs. The same names
+    and ids every time."""
     names = random.Random(7)
     patch.setattr(uuid, "uuid4", lambda: uuid.UUID(int=names.getrandbits(128), version=4))
     patch.setattr(secrets, "token_hex", lambda n=32: f"{names.getrandbits(8 * n):0{2 * n}x}")
@@ -379,10 +380,11 @@ def told(root: Path, patch, mode: str) -> tuple[str, list[str]]:
     if mode != "no feature":
         field.on = mode != "off"
         field.draw = lambda: next(draws)
-        service.runs.first_spawn = field.hook()
+        service.runs.first_spawn = hook = field.hook()
+        service.bridge.lessons_for = hook.shown
         if mode == "full":
             patch.setattr(lesson_store, "LESSON_STORE_MAX_BYTES", 0)
-    arms, said = [], []
+    arms, said, briefs = [], [], []
     make = fake.worktree.handle_post
 
     def handle_post(path, query, body):
@@ -409,7 +411,7 @@ def told(root: Path, patch, mode: str) -> tuple[str, list[str]]:
         say("spawn", {"step": step}, lead)
         look()
         worker = worker_appears(service, fake, lead, step, run_id)
-        say("brief", {}, worker)
+        briefs.append(ok(service.handle("brief", {}, worker))["text"].replace(str(root), "ROOT"))
         say("tell", {"step": step, "text": "Mind the jars."}, lead)
         say("peek", {"step": step}, lead)
         say("ask", {"text": "Which jar?", "blocking": True}, worker)
@@ -430,20 +432,24 @@ def told(root: Path, patch, mode: str) -> tuple[str, list[str]]:
                 said.append((table, [tuple(row) for row in conn.execute(f"SELECT * FROM {table}")]))
     said += [("typed", fake.typed), ("pushed", fake.pushes), ("made", fake.worktree.creates), ("asked", fake.worktree.calls)]
     patch.undo()
-    return json.dumps(said, indent=1, default=str).replace(str(root), "ROOT"), arms
+    return json.dumps(said, indent=1, default=str).replace(str(root), "ROOT"), arms, briefs
 
 
 def test_a_lead_is_answered_the_same_bytes_whatever_becomes_of_lessons(tmp_path):
     patch = pytest.MonkeyPatch()
-    heard, arms = {}, {}
+    heard, arms, briefs = {}, {}, {}
     for mode in ("no feature", "off", "on", "full"):
-        heard[mode], arms[mode] = told(tmp_path / mode.replace(" ", "-"), patch, mode)
+        heard[mode], arms[mode], briefs[mode] = told(tmp_path / mode.replace(" ", "-"), patch, mode)
     assert arms["on"] == ["given", "held_out", "given"], "each arm is stored before its worker is made"
     assert arms["no feature"] == arms["off"] == arms["full"] == ["nothing"] * 3
     assert len(heard["no feature"]) > 10_000 and '"spawned"' in heard["no feature"]
     assert heard["off"] == heard["no feature"]
     assert heard["on"] == heard["no feature"]
     assert heard["full"] == heard["no feature"]
+    given, held_out = briefs["on"]
+    assert "Lessons from earlier runs" in given, "and the lessons were read by a worker, not only stored"
+    assert held_out == briefs["no feature"][1]
+    assert briefs["off"] == briefs["full"] == briefs["no feature"]
 
 
 # ── The bridge ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -467,3 +473,4 @@ def test_the_bridge_asks_its_own_switch_at_every_spawn(bridge):
         rack.switches.save({"set": {LEAD_LESSONS: on}})
         field.spawn(field.pending(step), runs=runs)
         assert (field.given(step) is not None) == on
+        assert len(rack.handler.lead.bridge.lessons_for(OPEN, step)) == (on and field.given(step)[0] == "given")
