@@ -14,6 +14,7 @@ be run again whatever came of it.
 
 from __future__ import annotations
 
+import sys
 from typing import Any, cast
 
 import click
@@ -31,7 +32,8 @@ def step_verb(verb: str, **said: Any) -> dict[str, Any]:
 
 
 def one_line(text: str) -> str:
-    line = text.strip()
+    """TEXT as the one line it has to be. `-` reads it from stdin, where no shell looks into it (`playbooks/brief.py`)."""
+    line = (sys.stdin.read() if text == "-" else text).strip()
     if not line or len(line.splitlines()) > 1 or len(line) > PLAYBOOK_LINE_MAX:
         raise click.BadParameter(f"is one line of 1 to {PLAYBOOK_LINE_MAX} characters", param_hint="TEXT")
     return line
@@ -54,6 +56,7 @@ def brief_command() -> None:
 @click.argument("text")
 def ask_command(text: str) -> None:
     """Show TEXT on this step: the question you ask in this session, in one line. Then end your turn and wait.
+    With `-`, TEXT is read from stdin.
 
     The answer comes in this session, never from this command. The line goes once the session works again."""
     step_verb("ask", text=one_line(text))
@@ -63,7 +66,8 @@ def ask_command(text: str) -> None:
 @playbook.command(name="done", context_settings={"ignore_unknown_options": True})  # a line may begin with a dash
 @click.argument("text")
 def done_command(text: str) -> None:
-    """Say that this step is done, with TEXT: one line on what came of it. The steps after it read that line."""
+    """Say that this step is done, with TEXT: one line on what came of it. The steps after it read that line.
+    With `-`, TEXT is read from stdin."""
     line = one_line(text)
     try:
         answer = step_verb("done", text=line)
