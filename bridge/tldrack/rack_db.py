@@ -743,6 +743,8 @@ CREATE TABLE playbook_sub_steps (
     UNIQUE (run, ord, text),
     FOREIGN KEY (run, ord) REFERENCES playbook_run_steps(run, ord)
 );
+-- jscpd:ignore-start
+-- Two kinds of line of one step, each a table as it stood at this rung: a rung is never edited, so nothing is shared.
 CREATE TABLE playbook_caveats (
     run INTEGER NOT NULL,
     ord INTEGER NOT NULL,
@@ -754,6 +756,7 @@ CREATE TABLE playbook_caveats (
     UNIQUE (run, ord, text),
     FOREIGN KEY (run, ord) REFERENCES playbook_run_steps(run, ord)
 );
+-- jscpd:ignore-end
 CREATE TRIGGER playbooks_never_removed BEFORE DELETE ON playbooks
 BEGIN SELECT RAISE(ABORT, 'a playbook is never removed'); END;
 CREATE TRIGGER playbooks_made_once BEFORE UPDATE OF seq, id ON playbooks
