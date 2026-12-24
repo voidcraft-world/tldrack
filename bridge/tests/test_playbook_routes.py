@@ -1,5 +1,6 @@
 """`/playbooks` over real HTTP: the wire's exchange replayed through the routes, who may ask, the switch, one RUN of two
-presses, and what an open page is told.
+presses, every press on a step in every state it can be in, a run brought to its end from the page, sessions closed the way
+the rack closes one, and what an open page is told.
 
 The bridge is `test_memory_routes.py`'s with the stand-in tmux of `test_playbook_engine.py`: no session is started and no
 model is called. Its engine has no thread here, so a pass is the test's own `advance()`. The store's rules are
@@ -39,7 +40,7 @@ PAGE = "http://127.0.0.1:7791"
 OPERATOR = {"Origin": PAGE, SECRET_HEADER: "s" * 43}
 ACTION = wire.PLAYBOOKS_ACTION_ROUTE
 #: What the page can do so far. The rest of the wire's actions wait for what carries them out.
-SERVED = ("save", "archive", "run", "stop")
+SERVED = ("save", "archive", "run", "done", "skip", "retry", "stop", "close_sessions")
 #: In every text a test writes, and in nothing else.
 MARK = "quagga"
 READS = (
@@ -103,6 +104,21 @@ class Bridge:
         assert status == 200, reply
         return reply["run"]
 
+    def step(self, run: str, name: str) -> dict:
+        return next(step for step in self.read(f"run={run}")[1]["run"]["steps"] if step["step"] == name)
+
+    def press(self, action: str, run: str, name: str, **more) -> tuple[int, dict]:
+        """A press on a step as the page has it now."""
+        return self.act(action=action, run=run, step=name, if_rev=self.step(run, name)["rev"], **more)
+
+    def reports(self, session: str, state: str) -> None:
+        response, text = self.rack.call("POST", "/status", {"session": session, "state": state})
+        assert response.status == 200, text
+
+    def says(self, run: str, name: str, **verb) -> dict:
+        """What the agent of a step says, as its pane's lineage has it."""
+        return self.store.verb(self.step(run, name)["session"]["lineage"], wire.check_verb(verb))
+
     def rows(self) -> list[tuple]:
         return Rows(self.root).rows()
 
@@ -134,7 +150,7 @@ class Routed(Replay):
         super().__init__(Rows(bridge.root), reopened=False)
         self.bridge = bridge
         bridge.engine.store = self.store
-        bridge.engine.rack = replace(bridge.engine.rack, sessions=self.sessions)
+        bridge.engine.rack = replace(bridge.engine.rack, sessions=self.sessions, close=self.close)
         paths.config_file("launch-directories.json").parent.mkdir(parents=True, exist_ok=True)
         saved = EXCHANGE["world"]["directories"]
         paths.config_file("launch-directories.json").write_text(
@@ -146,6 +162,11 @@ class Routed(Replay):
             return "attention" if lineage in self.questions else self.DOING[doing]
 
         return {at: LiveSession(one["name"], state(at, one["doing"]), prompted=True) for at, one in self.live.items()}
+
+    def close(self, name: str, still) -> tuple[int, dict]:
+        assert still()
+        self.live = {lineage: one for lineage, one in self.live.items() if one["name"] != name}
+        return 200, {"ok": True, "killed": True}
 
     def answer(self, step: dict) -> tuple[int, dict | None]:
         self.bridge.engine._holds = dict(self.holds)
@@ -212,6 +233,8 @@ def test_only_the_operators_page_acts(bridge):
             {"action": "run", "id": playbook, "if_rev": 1},
             {"action": "archive", "id": playbook, "if_rev": 1},
             {"action": "save", "if_rev": 0, "body": body_of(you("a"))},
+            {"action": "done", "run": "RUN-0000dead", "step": "t", "if_rev": 1},
+            {"action": "close_sessions", "run": "RUN-0000dead", "if_rev": 2},
         ):
             response, text = bridge.rack.call("POST", ACTION, action, headers=headers)
             assert response.status == 403, headers
@@ -239,7 +262,7 @@ def test_a_browser_may_send_the_secret(bridge):
 
 def test_no_command_runs_a_playbook():
     group = main_module.main.commands.get("playbook")
-    assert not set(SERVED) & set(getattr(group, "commands", {}))
+    assert set(SERVED) & set(getattr(group, "commands", {})) == {"done"}  # an agent's word on its own step, by its pane
 
 
 # ── The switch ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -364,6 +387,171 @@ def test_stop_starts_nothing_more_and_leaves_the_sessions_alone(bridge):
     assert len(bridge.tmux.spawned) == len(bridge.tmux.panes) == 1
     status, reply = bridge.act(action="stop", run=run["id"], if_rev=1)
     assert (status, reply["code"], reply["run"]["steps"][0]["session"]) == (409, "stale_rev", stopped["steps"][0]["session"])
+
+
+# ── DONE, SKIP and RETRY ──────────────────────────────────────────────────────────────────────────────────────────
+
+
+def in_state(bridge: Bridge, state: str) -> str:
+    """A run whose step `t` is in this state and has no session that is there. `last` keeps the run open."""
+    tide = bridge.directory("tide")
+    bridge.saves(tide)
+    before = [you("first")] if state == "waiting" else []
+    playbook = bridge.saved(*before, agent("t", tide, *(["first"] if before else [])), you("last", "t"))
+    run = bridge.run(playbook)["id"]
+    if state in ("starting", "running"):
+        claimed = bridge.store.claim_ready(run)
+        if state == "running":
+            bridge.store.up(claimed.lineage)
+    elif state in ("done", "skipped"):
+        assert bridge.press({"done": "done", "skipped": "skip"}[state], run, "t")[0] == 200
+    assert bridge.step(run, "t")["state"] == state
+    return run
+
+
+@pytest.mark.parametrize("state", wire.PLAYBOOK_STEP_STATES)
+@pytest.mark.parametrize("action", ["done", "skip", "retry"])
+def test_each_press_in_each_state_does_what_the_table_says(bridge, action, state):
+    run = in_state(bridge, state)
+    before, told, rev = bridge.rows(), len(bridge.told), bridge.step(run, "t")["rev"]
+    status, reply = bridge.press(action, run, "t")
+    to = wire.PLAYBOOK_STEP_CHANGES[action].get(state)
+    if to is None:
+        assert (status, reply["code"]) == (422, "bad_state") and bridge.rows() == before and len(bridge.told) == told
+        return
+    step = next(one for one in reply["run"]["steps"] if one["step"] == "t")
+    assert (status, step["state"], step["rev"]) == (200, to, rev + 1) and len(bridge.told) == told + 1
+    assert step["by"] == (None if action == "retry" else "operator")
+    status, reply = bridge.act(action=action, run=run, step="t", if_rev=rev)  # the same press again
+    assert (status, reply["code"], reply["run"]["steps"]) == (409, "stale_rev", bridge.read(f"run={run}")[1]["run"]["steps"])
+
+
+@pytest.mark.parametrize("action", ["done", "skip", "retry"])
+def test_no_press_moves_a_step_of_a_run_that_is_over(bridge, action):
+    run = in_state(bridge, "running")
+    assert bridge.act(action="stop", run=run, if_rev=1)[0] == 200
+    before = bridge.rows()
+    status, reply = bridge.press(action, run, "t")
+    assert (status, reply["code"]) == (422, "run_over") and bridge.rows() == before
+
+
+def test_a_run_with_a_you_step_a_failed_one_and_a_skipped_one_is_brought_to_its_end_from_the_page(bridge):
+    tide, garden, shed = (bridge.directory(name) for name in ("tide", "garden", "shed"))
+    bridge.saves(tide, garden, shed)
+    steps = (you("look"), agent("t", tide, "look"), agent("g", garden, "t"), agent("s", shed, "g"))
+    run = bridge.run(bridge.saved(*steps))["id"]
+    bridge.engine.advance()
+    assert bridge.tmux.spawned == [] and bridge.step(run, "look")["needs"] == "you"
+    assert bridge.press("done", run, "look", text=f"{MARK}: the gate is open")[0] == 200
+    bridge.engine.advance()
+    first = bridge.step(run, "t")["session"]
+    before = bridge.says(run, "t", verb="brief")["before"]
+    assert before == [{"title": "Step look", "state": "done", "result": f"{MARK}: the gate is open"}]
+    bridge.says(run, "t", verb="sub", text=f"{MARK}: count the boats")
+    bridge.says(run, "t", verb="caveat", text=f"{MARK}: the jetty is wet")
+
+    # Its turn ended with nothing said. RETRY waits for the operator to close that session.
+    bridge.reports(first["name"], "free")
+    bridge.reports(first["name"], "busy")
+    bridge.reports(first["name"], "free")
+    assert bridge.step(run, "t")["needs"] == "stopped"
+    stored = bridge.rows()
+    status, reply = bridge.press("retry", run, "t")
+    assert (status, reply["code"]) == (422, "session_alive") and "finish it there, or close it first" in reply["error"]
+    assert bridge.rows() == stored
+    assert bridge.rack.call("POST", f"/kill-session?session={first['name']}")[0].status == 200
+    assert bridge.step(run, "t")["needs"] == "gone"
+    assert bridge.press("retry", run, "t")[0] == 200
+    bridge.engine.advance()
+    again = bridge.step(run, "t")
+    assert (again["state"], again["attempt"], len(bridge.tmux.spawned)) == ("running", 2, 2)
+    assert again["session"]["lineage"] != first["lineage"]
+    brief = bridge.says(run, "t", verb="brief")
+    assert brief["attempt"] == 2 and brief["sub_steps"] == [{"n": 1, "text": f"{MARK}: count the boats", "state": "todo"}]
+    assert brief["met"] == [{"text": f"{MARK}: the jetty is wet", "again": False}]
+
+    # The operator finished it by hand, and the one after it is not wanted this time.
+    assert bridge.press("done", run, "t")[0] == bridge.press("skip", run, "g")[0] == 200
+    bridge.engine.advance()
+    assert bridge.says(run, "s", verb="brief")["before"] == [{"title": "Step g", "state": "skipped", "result": None}]
+    bridge.says(run, "s", verb="done", text="The shed is tidy")
+    over = bridge.read(f"run={run}")[1]["run"]
+    assert over["state"] == "done" and [step["by"] for step in over["steps"]] == ["operator"] * 3 + ["agent"]
+    assert len(bridge.tmux.spawned) == 3
+
+
+def test_a_retry_is_refused_while_nobody_can_tell_whether_the_session_is_there(bridge):
+    run = in_state(bridge, "running")
+    before, told = bridge.rows(), len(bridge.told)
+    bridge.engine.rack = replace(bridge.engine.rack, sessions=lambda: None)
+    status, reply = bridge.press("retry", run, "t")
+    assert status == 503 and "code" not in reply and "tmux did not answer" in reply["error"]
+    assert bridge.rows() == before and len(bridge.told) == told
+    assert bridge.press("skip", run, "t")[0] == 200  # what needs no session is still taken
+
+
+def test_a_settled_step_wakes_the_engine(bridge, monkeypatch):
+    run, woken = in_state(bridge, "running"), []
+    monkeypatch.setattr(type(bridge.engine), "wake", lambda _engine: woken.append(True))
+    assert bridge.press("retry", run, "t")[0] == bridge.press("done", run, "t")[0] == bridge.press("skip", run, "last")[0] == 200
+    assert len(woken) == 3
+
+
+# ── CLOSE SESSIONS ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_close_sessions_closes_as_the_rack_does_and_leaves_what_is_at_work(bridge):
+    names = ("tide", "garden", "shed")
+    bridge.saves(*map(bridge.directory, names))
+    run = bridge.run(bridge.saved(*(agent(name, bridge.directory(name)) for name in names)))["id"]
+    bridge.engine.advance()
+    sessions = {name: bridge.step(run, name)["session"]["name"] for name in names}
+    for name in ("tide", "garden"):
+        bridge.reports(sessions[name], "busy")
+    bridge.reports(sessions["tide"], "free")  # and of the third, nothing was heard
+    status, reply = bridge.act(action="close_sessions", run=run, if_rev=1)
+    assert (status, reply["code"]) == (422, "bad_state") and len(bridge.tmux.panes) == 3
+    assert bridge.act(action="stop", run=run, if_rev=1)[0] == 200
+    stored = bridge.rows()
+    status, reply = bridge.act(action="close_sessions", run=run, if_rev=2)
+    assert (status, reply) == (200, {"ok": True, "closed": ["tide"], "left": ["garden", "shed"]})
+    assert set(bridge.tmux.panes) == {sessions["garden"], sessions["shed"]} and bridge.rows() == stored
+    _response, text = bridge.rack.call("GET", "/snapshot")
+    rows = {row["session"]: row for row in json.loads(text)["sessions"]}
+    assert rows[sessions["tide"]]["live"] is False and "auto_name" not in rows[sessions["tide"]]  # its stores forgot it
+    assert rows[sessions["garden"]]["live"] is True and "auto_name" in rows[sessions["garden"]]
+    assert bridge.act(action="close_sessions", run=run, if_rev=2)[1]["closed"] == []
+
+
+def test_close_sessions_never_closes_who_took_over_the_name(bridge):
+    tide = bridge.directory("tide")
+    bridge.saves(tide)
+    run = bridge.run(bridge.saved(agent("t", tide)))["id"]
+    bridge.engine.advance()
+    name = bridge.step(run, "t")["session"]["name"]
+    assert bridge.act(action="stop", run=run, if_rev=1)[0] == 200
+    bridge.reports(name, "busy")
+    bridge.reports(name, "free")
+    ours, looks, sessions = bridge.tmux.panes[name], [], bridge.engine.rack.sessions
+
+    def taken_over_after_the_first_look():
+        seen = sessions()
+        if not looks:
+            bridge.tmux.panes = {"renamed": ours, name: {"id": "another", "purpose": "plan"}}
+        looks.append(True)
+        return seen
+
+    bridge.engine.rack = replace(bridge.engine.rack, sessions=taken_over_after_the_first_look)
+    assert bridge.act(action="close_sessions", run=run, if_rev=2) == (200, {"ok": True, "closed": [], "left": ["t"]})
+    assert set(bridge.tmux.panes) == {"renamed", name} and len(looks) == 2
+
+
+def test_close_sessions_with_no_tmux_to_read_says_so(bridge):
+    run = in_state(bridge, "running")
+    assert bridge.act(action="stop", run=run, if_rev=1)[0] == 200
+    bridge.engine.rack = replace(bridge.engine.rack, sessions=lambda: None)
+    status, reply = bridge.act(action="close_sessions", run=run, if_rev=2)
+    assert status == 503 and "code" not in reply and "tmux did not answer" in reply["error"]
 
 
 # ── What a step waits for, and what a page is told ────────────────────────────────────────────────────────────────

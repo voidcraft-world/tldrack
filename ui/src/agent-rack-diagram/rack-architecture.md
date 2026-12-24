@@ -338,7 +338,7 @@ flowchart TD
     sessions -->|"a turn or a session ends: look again"| engine
     page -->|"a press on a running step: POST /focus, target=rack"| rackpage["The rack page<br/>goes to a live session, and says so;<br/>with none open, the page opens one"]
     steproute["/playbook/step (bridge)<br/>X-VC-Pane → session → lineage → its one step"]
-    sessions -->|"tldrack playbook brief · ask · done, and no step's name"| steproute
+    sessions -->|"tldrack playbook brief · sub · caveat · ask · done, and no step's name"| steproute
     steproute --> store
     questions["StepQuestions<br/>in memory: one line, until the session works again"]
     steproute -->|"ask"| questions

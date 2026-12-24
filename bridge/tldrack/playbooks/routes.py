@@ -9,8 +9,12 @@ WHAT IS ADDED TO A STORED RUN. What a step waits for, why it is held and what it
 and from one look at tmux for each reply, whatever it holds, a refusal's run included. When tmux cannot be read, a step that
 has a session says nothing of it: `gone` would be a guess.
 
-A CHANGE OF A RUN IS TOLD AT ONCE. RUN and STOP send the snapshot event, with none of a run's text in it, and wake the
-engine: it starts the first steps, or those that waited for a directory which a stopped run let go of.
+A CHANGE OF A RUN IS TOLD AT ONCE. RUN, STOP, DONE, SKIP and RETRY send the snapshot event, with none of a run's text in it,
+and wake the engine: it starts the first steps, those that a settled step freed, the one that is tried again, or those that
+waited for a directory which a stopped run let go of. A session that is closed tells of itself, as every close does.
+
+RETRY AND CLOSE SESSIONS ASK WHO IS THERE. When tmux cannot be read they are refused, with no `code`: a session nobody can see
+may still be at work, and a second one beside it is what RETRY must never start.
 
 SKILLS. Only a saved directory is read. RUN names the skills that its steps' directories do not have, and starts all the same.
 Where they are looked for, and what is not seen: owned by `skills.py`, see the note there.
@@ -35,6 +39,7 @@ from tldrack.playbooks.wire import (
     PLAYBOOKS_FEATURE,
     ArchiveAction,
     DetailRead,
+    DoneAction,
     ListRead,
     OpenRunAction,
     PlaybookInvalid,
@@ -46,6 +51,7 @@ from tldrack.playbooks.wire import (
     RunsRead,
     RunStep,
     SaveAction,
+    StepAction,
     StepSession,
     VersionRead,
     check_action,
@@ -55,6 +61,12 @@ from tldrack.playbooks.wire import (
 
 #: The live sessions by lineage, read at the first call of a reply and once at most. None: tmux could not be read.
 Live = Callable[[], Mapping[str, LiveSession] | None]
+
+NO_TMUX = "tmux did not answer, so the rack cannot tell which sessions are there: nothing was changed, press again"
+
+
+class _NoTmux(Exception):
+    """An action that has to know which sessions are there, and cannot."""
 
 
 @dataclass(frozen=True)
@@ -98,6 +110,8 @@ class PlaybookRoutes:
             return self._refused(PlaybookRefused("invalid", str(invalid)), live)
         except PlaybookRefused as refused:
             return self._refused(refused, live)
+        except _NoTmux:
+            return 503, {"ok": False, "error": NO_TMUX}
         except sqlite3.Error:
             # No `code`: nobody knows whether it landed, so the page rereads. A RUN sent again gets the run that is open.
             return 500, {"ok": False, "error": "the playbook store cannot be used right now"}
@@ -168,11 +182,28 @@ class PlaybookRoutes:
             run, replayed = store.start_run(cast(RunAction, action), [row["path"] for row in self._saved()])
             self._moved()
             return {"run": self._run(run, live), "replayed": replayed, "missing": self._missing(run)}
-        if said == "stop":
-            stopped = store.stop(cast(OpenRunAction, action))
+        if said in ("stop", "done", "skip", "retry"):
+            if said == "stop":
+                moved = store.stop(cast(OpenRunAction, action))
+            elif said == "retry":
+                moved = store.retry(cast(StepAction, action), self._there(live))
+            else:
+                moved = store.settle(cast(DoneAction | StepAction, action))
             self._moved()
-            return {"run": self._run(stopped, live)}
+            return {"run": self._run(moved, live)}
+        if said == "close_sessions":
+            sorted_out = self.engine.close_sessions(cast(OpenRunAction, action))
+            if sorted_out is None:
+                raise _NoTmux
+            return {"closed": sorted_out[0], "left": sorted_out[1]}
         raise PlaybookRefused("invalid", "this bridge does not take that action yet")
+
+    @staticmethod
+    def _there(live: Live) -> Mapping[str, LiveSession]:
+        there = live()
+        if there is None:
+            raise _NoTmux
+        return there
 
     def _moved(self) -> None:
         self.engine.wake()

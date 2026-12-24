@@ -2383,14 +2383,18 @@ def build_status_handler(
         if work_trees is not None:
             work_trees.forget(session)
 
-    def kill_session_now(session: str, by: str) -> tuple[int, dict]:
-        """Kill ONE tmux session and forget it in every store a close owes. POST /kill-session and
-        the LEAD's verified close (lead/close.py) both end a session here, so neither can skip one."""
+    def kill_session_now(session: str, by: str, still: Callable[[], bool] | None = None) -> tuple[int, dict]:
+        """Kill ONE tmux session and forget it in every store a close owes. POST /kill-session, the
+        LEAD's verified close (lead/close.py) and a playbook run's CLOSE SESSIONS (playbooks/engine.py)
+        all end a session here, so none can skip one. `still` is asked right before the kill, and a
+        no is a 409 that touched nothing: it is for a caller that chose the session by more than its name."""
         # '=' prefix = exact match; a bare -t would prefix-match some OTHER
         # session when the named one is already gone.
         # The record is filed and forgotten inside the fence, with the kill: session_records.py
         # § A LISTING IS EVIDENCE ONLY IF NO NAME MOVED UNDER IT — see the note there.
         with moving_names():
+            if still is not None and not still():
+                return 409, {"error": "that session is not the one it was a moment ago"}
             result = subprocess.run(
                 ["tmux", "kill-session", "-t", f"={session}"],
                 capture_output=True,
@@ -2755,6 +2759,7 @@ def build_status_handler(
                 resolve=launch_directories.resolve,
                 pick=playbook_account,
                 spawn=start_playbook_session,
+                close=lambda session, still: kill_session_now(session, "CLOSE SESSIONS of a playbook run", still),
                 on=lambda: switches.on(PLAYBOOKS),
                 changed=notify_snapshot,
                 log=lambda message: click.echo(message, err=True),
@@ -3006,7 +3011,7 @@ def build_status_handler(
             "/reviews/action": "_handle_review_action",
             # The operator's reflect, keep, drop, renew and retire, behind the secret.
             "/lessons/action": "_handle_lesson_action",
-            # The operator's save, archive, RUN and STOP of a playbook, behind the secret.
+            # The operator's presses on a playbook and its runs, behind the secret.
             "/playbooks/action": "_handle_playbook_action",
             # An agent's word that its turn has nothing for the operator (quiet_turns.py `QUIET_ROUTE`; `tldrack turn
             # quiet`). Written out, like every path here: scripts/covered.py reads these tables as literals.
@@ -5378,7 +5383,7 @@ def build_status_handler(
             self._send_json(*read(playbook_routes, urlsplit(self.path).query))
 
         def _handle_playbook_action(self) -> None:
-            """POST /playbooks/action {action: save|archive|run|stop, …}: the operator's, and no session's."""
+            """POST /playbooks/action {action: save|archive|run|stop|done|skip|retry|close_sessions, …}: the operator's, and no session's."""
             if not self._origin_allowed() or self._unavailable(playbook_routes, "playbook store") or playbook_routes is None:
                 return
             refused = playbook_routes.refusal(answer_refusal(self.headers, secret, self._allows_origin))

@@ -4,7 +4,7 @@
 nothing more can start. It never begins a run: that is the operator's RUN. One thread calls it, started only by
 `start_status_server`: once at bridge start, at each `wake()` (RUN, a settled step), when a session ends or ends its turn while
 a run is open (`session_moved`), and every TICK_SECONDS while one is. With no open run, or with the switch off, it asks tmux
-nothing and starts nothing. No model is called here, nothing is typed into a pane, and no session is closed.
+nothing and starts nothing. No model is called here, nothing is typed into a pane, and a pass closes no session.
 
 A STEP IS STARTED ONCE, whenever the bridge stops. The claim is on disk with a lineage before tmux is asked, and the session
 wears that lineage from its first moment, so the lineage alone says what became of a step that is `starting`:
@@ -19,6 +19,14 @@ tmux that cannot be read is not a tmux with no sessions: then nothing is decided
 A DIRECTORY IS BUSY while a step at work holds it (the store's own rule), and while the session of ANY step still works in it.
 A step can be settled, or its run stopped, while its agent is in the middle of a turn: what comes next in that directory waits
 for the end of that turn. A session whose state is unknown counts as working: after a restart the rack has not heard from it.
+
+So what holds a directory is never idle, and CLOSE SESSIONS leaves it alone: the line of the held step names that session, for
+the operator to look at and close.
+
+CLOSE SESSIONS (`close_sessions`) is the operator's press, for a run that is over. It closes a session only when it wears the
+lineage its step holds and is known to be idle: one at work, one that waits for an answer and one whose state is unknown are
+left. Each is looked at again right before it is closed, because its name can be another session's by then, and a turn can
+have begun.
 
 WHAT IS CHECKED BEFORE THE CLAIM. A claim that is given back moves the step's rev, which makes a press on it stale. So the
 directory and the account are asked for first, and a step that cannot start stays `ready`, unclaimed, with the reason in
@@ -41,7 +49,7 @@ from typing import Any, NamedTuple
 
 from tldrack.playbooks.questions import StepQuestions
 from tldrack.playbooks.store import Claimed, PlaybookStore, StoredRun, StoredStep
-from tldrack.playbooks.wire import PLAYBOOK_SESSIONS_MAX, any_line
+from tldrack.playbooks.wire import PLAYBOOK_SESSIONS_MAX, OpenRunAction, any_line
 from tldrack.profiles import PROMPT_KINDS
 
 #: How often an open run is looked at when nothing woke the engine.
@@ -62,9 +70,12 @@ FIRST_PROMPT = (
 SKILL_KINDS = ("claude",)
 
 HELD_DIRECTORY = "Another session is at work in this directory"
-HELD_LEFT_OVER = "An earlier step's session is still at work in this directory: this step starts once it stops or is closed"
+#: These two name the session, as it is called now: see A DIRECTORY IS BUSY.
+HELD_LEFT_OVER = (
+    "{session}, an earlier step's session, is still at work in this directory: this step starts once it stops or is closed"
+)
 HELD_UNKNOWN = (
-    "An earlier step's session is in this directory, and the rack cannot tell whether it still works: "
+    "{session}, an earlier step's session, is in this directory, and the rack cannot tell whether it still works: "
     "this step starts once it is known to have stopped, or is closed"
 )
 HELD_SESSIONS = f"{PLAYBOOK_SESSIONS_MAX} sessions of this playbook run are at work, the most at once"
@@ -101,12 +112,15 @@ class Rack:
     - `resolve`: `LaunchDirectories.resolve`.
     - `pick`: AUTO's account among these CLIs, or None when none can start a session.
     - `spawn`: a status and a body, as `POST /spawn` has them. Below 500, and 503, nothing was started.
+    - `close`: close the session of this name, as `POST /kill-session` does and with its answer, if `still` says yes when
+      asked right before.
     """
 
     sessions: Callable[[], Mapping[str, LiveSession] | None]
     resolve: Callable[[object], str]
     pick: Callable[[tuple[str, ...]], str | None]
     spawn: Callable[[Start], tuple[int, Mapping[str, Any]]]
+    close: Callable[[str, Callable[[], bool]], tuple[int, Mapping[str, Any]]]
     on: Callable[[], bool] = lambda: True
     changed: Callable[[], None] = lambda: None
     log: Callable[[str], None] = lambda _line: None
@@ -125,6 +139,11 @@ def _at_work(run: StoredRun) -> list[StoredStep]:
 
 def _work(run: StoredRun, step_id: str) -> dict[str, Any]:
     return next(step for step in run["body"]["steps"] if step["id"] == step_id)
+
+
+def held_by(line: str, session: str) -> str:
+    """HELD_LEFT_OVER or HELD_UNKNOWN of this session. Its name can be anything: tmux takes a rename from any shell."""
+    return any_line(line.format(session=any_line(session)[:100] or "A session"))
 
 
 def _refused_line(error: object) -> str:
@@ -280,7 +299,7 @@ class PlaybookEngine:
                 continue
             if self._works(session, next(step for step in run["steps"] if step["step"] == held["step"])):
                 directory = os.path.realpath(_work(run, held["step"])["directory"])
-                busy[directory] = HELD_UNKNOWN if session.state == "unknown" else HELD_LEFT_OVER
+                busy[directory] = held_by(HELD_UNKNOWN if session.state == "unknown" else HELD_LEFT_OVER, session.name)
         runs = {run["id"]: run for run in reversed(self.store.open_runs())}
         for run in runs.values():
             for step in _at_work(run):
@@ -335,6 +354,35 @@ class PlaybookEngine:
         self.store.lost(claimed.lineage)
         self._refused[claimed.run, claimed.step] = (self.monotonic() + RETRY_SECONDS, why)
         return why
+
+    # ── What is closed ──
+
+    def close_sessions(self, action: OpenRunAction) -> tuple[list[str], list[str]] | None:
+        """The operator's `close_sessions`: the steps whose session was closed, and those whose session was left. One that is
+        gone is in neither. None: tmux could not be read, and nothing was closed."""
+        held = self.store.sessions_left(action)
+        run, live = self.store.run(action["run"]), self.rack.sessions()
+        if run is None or live is None:
+            return None
+        closed: list[str] = []
+        left: list[str] = []
+        for step in run["steps"]:
+            session = live.get(held.get(step["step"], ""))
+            if session is None:
+                continue
+            status, said = (409, {}) if self._works(session, step) else self._close(session, step)
+            if status >= 400:
+                left.append(step["step"])
+            elif said.get("killed"):
+                closed.append(step["step"])
+        return closed, left
+
+    def _close(self, session: LiveSession, step: StoredStep) -> tuple[int, Mapping[str, Any]]:
+        def still() -> bool:
+            now = (self.rack.sessions() or {}).get(step["lineage"] or "")
+            return now is not None and now.name == session.name and not self._works(now, step)
+
+        return self.rack.close(session.name, still)
 
     # ── What a step waits for ──
 
