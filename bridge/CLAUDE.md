@@ -363,6 +363,8 @@ A procedure the operator repeats, as steps on a board, and its runs (wire: `sche
 - **`GET /playbooks/skills?directory=`**: the skills a session there would have. RUN names those that are `missing`. Owned by `tldrack/playbooks/skills.py` — see the note there.
 - **A step's question** (`needs: asks` with its `line`) comes from `/hook`, for a Claude dialog, or from `ask`. It is in memory only, and the answer is given in the session, never on the board. Owned by `tldrack/playbooks/questions.py` — see the note there.
 - **RUN approves what the steps say.** That is an instruction to their agents, not a lock: never write that the rack enforces it.
+- **A run only ever adds lines to a step's `caveats` and `usual`**, by KEEP or, with `learn: auto`, once it is `done`: never widen
+  that. Owned by `tldrack/playbooks/learned.py` — see the note there.
 - **A run's text stays on these routes**: never in a log, push, snapshot, event or hook reply. Its two titles alone are on the step's own row (`playbook`; `engine.py` `on_rows`).
 
 ## Agent ops and the session ledger

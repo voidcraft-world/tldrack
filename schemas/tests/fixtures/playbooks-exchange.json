@@ -1827,6 +1827,111 @@
       ]
     },
     {
+      "name": "A line the operator took out stays out",
+      "steps": [
+        {
+          "note": "A playbook that updates itself, with a line of each kind",
+          "at": 1770000010,
+          "as": "operator",
+          "act": {"action":"save","if_rev":0,"body":{"format":"tldrack-playbook/1","title":"Sort the pictures","learn":"auto","steps":[{"id":"S1","kind":"agent","title":"Sort the pictures","directory":"/srv/projects/recipe-box","instruction":"Sort them by date.","caveats":["Some pictures have no date"],"usual":["Sort the summer"]}]}},
+          "status": 200,
+          "reply": {"ok":true,"playbook":{"id":"P-00000001","rev":1,"updated_at":1770000010,"archived":false,"open_run":null,"body":{"format":"tldrack-playbook/1","title":"Sort the pictures","summary":"","learn":"auto","steps":[{"kind":"agent","id":"S1","title":"Sort the pictures","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort them by date.","skills":[],"ask_first":false,"caveats":["Some pictures have no date"],"usual":["Sort the summer"]}]}}}
+        },
+        {
+          "note": "Its first run",
+          "at": 1770000020,
+          "as": "operator",
+          "act": {"action":"run","id":"P-00000001","if_rev":1},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"format":"tldrack-playbook/1","title":"Sort the pictures","summary":"","learn":"auto","steps":[{"kind":"agent","id":"S1","title":"Sort the pictures","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort them by date.","skills":[],"ask_first":false,"caveats":["Some pictures have no date"],"usual":["Sort the summer"]}]},"steps":[{"step":"S1","state":"ready","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[]},"replayed":false,"missing":[]}
+        },
+        {
+          "note": "Its step",
+          "at": 1770000030,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000001"},
+          "status": 200,
+          "reply": {"step":"S1"}
+        },
+        {
+          "note": "The operator takes both lines out meanwhile",
+          "at": 1770000040,
+          "as": "operator",
+          "act": {"action":"save","id":"P-00000001","if_rev":1,"body":{"format":"tldrack-playbook/1","title":"Sort the pictures","learn":"auto","steps":[{"id":"S1","kind":"agent","title":"Sort the pictures","directory":"/srv/projects/recipe-box","instruction":"Sort them by date."}]}},
+          "status": 200,
+          "reply": {"ok":true,"playbook":{"id":"P-00000001","rev":2,"updated_at":1770000040,"archived":false,"open_run":"RUN-00000001","body":{"format":"tldrack-playbook/1","title":"Sort the pictures","summary":"","learn":"auto","steps":[{"kind":"agent","id":"S1","title":"Sort the pictures","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort them by date.","skills":[],"ask_first":false,"caveats":[],"usual":[]}]}}}
+        },
+        {
+          "note": "The agent does what its brief lists",
+          "at": 1770000050,
+          "as": "agent-1",
+          "verb": {"verb":"sub","text":"Sort the summer"},
+          "status": 200,
+          "reply": {"ok":true,"sub_step":{"n":1,"text":"Sort the summer","state":"todo"}}
+        },
+        {
+          "note": "And meets what it was told of",
+          "at": 1770000060,
+          "as": "agent-1",
+          "verb": {"verb":"caveat","text":"Some pictures have no date","again":true},
+          "status": 200,
+          "reply": {"ok":true,"caveat":{"text":"Some pictures have no date","again":true}}
+        },
+        {
+          "note": "The run is done",
+          "at": 1770000070,
+          "as": "agent-1",
+          "verb": {"verb":"done","text":"Sorted."},
+          "status": 200,
+          "reply": {"ok":true,"result":"Sorted.","open":[{"n":1,"text":"Sort the summer","state":"todo"}],"replayed":false}
+        },
+        {
+          "note": "What the run was given is no news: both lines stay out, and neither is offered",
+          "at": 1770000080,
+          "read": "run=RUN-00000001",
+          "status": 200,
+          "reply": {"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"done","note":null,"started_at":1770000020,"ended_at":1770000070,"rev":2,"body":{"format":"tldrack-playbook/1","title":"Sort the pictures","summary":"","learn":"auto","steps":[{"kind":"agent","id":"S1","title":"Sort the pictures","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort them by date.","skills":[],"ask_first":false,"caveats":["Some pictures have no date"],"usual":["Sort the summer"]}]},"steps":[{"step":"S1","state":"done","rev":4,"attempt":1,"note":null,"result":"Sorted.","by":"agent","started_at":1770000030,"ended_at":1770000070,"sub_steps":[{"n":1,"text":"Sort the summer","state":"todo"}],"caveats":[{"text":"Some pictures have no date","again":true}],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":null}}],"learned":[],"taught":[]}}
+        },
+        {
+          "note": "The second run, without them",
+          "at": 1770000090,
+          "as": "operator",
+          "act": {"action":"run","id":"P-00000001","if_rev":2},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000002","seq":2,"playbook":"P-00000001","playbook_rev":2,"state":"open","note":null,"started_at":1770000090,"ended_at":null,"rev":1,"body":{"format":"tldrack-playbook/1","title":"Sort the pictures","summary":"","learn":"auto","steps":[{"kind":"agent","id":"S1","title":"Sort the pictures","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort them by date.","skills":[],"ask_first":false,"caveats":[],"usual":[]}]},"steps":[{"step":"S1","state":"ready","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[]},"replayed":false,"missing":[]}
+        },
+        {
+          "note": "Its step",
+          "at": 1770000100,
+          "claim": {"run":"RUN-00000002","lineage":"a0a0a0a0-0000-4000-8000-000000000002"},
+          "status": 200,
+          "reply": {"step":"S1"}
+        },
+        {
+          "note": "The same sub-step, now of its own accord",
+          "at": 1770000110,
+          "as": "agent-2",
+          "verb": {"verb":"sub","text":"Sort the summer"},
+          "status": 200,
+          "reply": {"ok":true,"sub_step":{"n":1,"text":"Sort the summer","state":"todo"}}
+        },
+        {
+          "note": "The run is done",
+          "at": 1770000120,
+          "as": "agent-2",
+          "verb": {"verb":"done","text":"Sorted."},
+          "status": 200,
+          "reply": {"ok":true,"result":"Sorted.","open":[{"n":1,"text":"Sort the summer","state":"todo"}],"replayed":false}
+        },
+        {
+          "note": "That is once, not twice in a row: it is offered, and not added",
+          "at": 1770000130,
+          "read": "run=RUN-00000002",
+          "status": 200,
+          "reply": {"run":{"id":"RUN-00000002","seq":2,"playbook":"P-00000001","playbook_rev":2,"state":"done","note":null,"started_at":1770000090,"ended_at":1770000120,"rev":2,"body":{"format":"tldrack-playbook/1","title":"Sort the pictures","summary":"","learn":"auto","steps":[{"kind":"agent","id":"S1","title":"Sort the pictures","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort them by date.","skills":[],"ask_first":false,"caveats":[],"usual":[]}]},"steps":[{"step":"S1","state":"done","rev":4,"attempt":1,"note":null,"result":"Sorted.","by":"agent","started_at":1770000100,"ended_at":1770000120,"sub_steps":[{"n":1,"text":"Sort the summer","state":"todo"}],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000002","name":null}}],"learned":[{"step":"S1","kind":"usual","text":"Sort the summer","again":false}],"taught":[]}}
+        }
+      ]
+    },
+    {
       "name": "An agent’s draft",
       "steps": [
         {

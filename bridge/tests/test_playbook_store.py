@@ -28,10 +28,8 @@ from tldrack.playbooks.store import PlaybookRefused, PlaybookStore, run_row
 from tldrack.rack_db import RackDb
 
 T0 = 1_900_000_000
-#: Scenarios of what this store does not hold yet: what a run teaches (KEEP and `learn: auto`), drafts, and the skills on disk.
+#: Scenarios of what this store does not hold yet: drafts, and the skills on disk.
 NOT_HERE = {
-    "The operator keeps what a run learned",
-    "A playbook updates itself",
     "An agent’s draft",
     "The skills of a directory",
 }
@@ -169,7 +167,7 @@ class Replay:
         return ("stopped" if session["doing"] == "idle" else None), None
 
     def dressed(self, run: dict | None) -> dict | None:
-        """A stored run as a reply has it, but for `learned`."""
+        """A stored run as a reply has it."""
         if run is None:
             return None
         steps = []
@@ -179,7 +177,7 @@ class Replay:
             session = {"lineage": lineage, "name": self.live.get(lineage, {}).get("name")} if lineage else None
             bare = {name: value for name, value in step.items() if name != "lineage"}
             steps.append({**bare, "needs": needs, "line": line, "session": session})
-        return {**run, "steps": steps}
+        return {**run, "steps": steps, "learned": self.store.learned(run)}
 
     def row(self, run: dict) -> dict:
         row = run_row(run)
@@ -198,7 +196,7 @@ class Replay:
     def act(self, said: dict) -> dict:
         action = wire.check_action(said)
         kind = action["action"]
-        if kind in ("save", "archive", "undo"):
+        if kind in ("save", "archive", "undo", "keep"):
             return {"playbook": getattr(self.store, kind)(action)}
         if kind == "run":
             run, replayed = self.store.start_run(action, self.saved)
@@ -276,7 +274,7 @@ class Replay:
 @pytest.mark.parametrize("reopened", [False, True], ids=["one bridge", "a restart before every step"])
 @pytest.mark.parametrize("name", REPLAYED)
 def test_the_wire_exchange_replays_against_the_store(rack, name, reopened):
-    """Every status and every reply, field for field, but for a refusal's wording and for `learned`, which is not stored."""
+    """Every status and every reply, field for field, but for a refusal's wording."""
     replay = Replay(rack, reopened)
     for step in SCENARIOS[name]:
         rack.clock.now = step["at"]
@@ -291,8 +289,6 @@ def test_the_wire_exchange_replays_against_the_store(rack, name, reopened):
         if status != 200:
             assert reply.pop("error") and expected.pop("error")
             assert rack.rows() == before, f"{step['note']}: a refusal stores nothing"
-        if isinstance(expected.get("run"), dict):
-            del expected["run"]["learned"]
         assert (status, reply) == (step["status"], expected), step["note"]
 
 
@@ -300,7 +296,7 @@ def test_what_is_not_replayed_is_named_and_the_rest_covers_the_store():
     assert set(SCENARIOS) >= NOT_HERE and len(REPLAYED) == len(SCENARIOS) - len(NOT_HERE)
     steps = [step for name in REPLAYED for step in SCENARIOS[name]]
     acts = {step["act"]["action"] for step in steps if "act" in step}
-    assert acts == set(wire.PLAYBOOK_ACTIONS) - {"keep"}
+    assert acts == set(wire.PLAYBOOK_ACTIONS)
     assert {step["verb"]["verb"] for step in steps if "verb" in step} == set(wire.PLAYBOOK_VERBS)
 
 
