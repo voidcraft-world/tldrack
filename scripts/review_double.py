@@ -17,7 +17,8 @@ on, as an operator does. And this file runs only inside the seal (`sealed_root`)
 
 A LEAD'S WORKERS ARE DOUBLES TOO (`WORKER`): a `claude` and a `codex` that draw the empty input the bridge looks for, take the
 line it types, send the hooks of a turn, and run the command that a worker's first line names. Anything else typed there is run
-as a shell would. So `POST /lead/spawn` is real from the route to the brief on the worker's screen, and no model is asked. The
+as a shell would. A first prompt on the command line that names a `tldrack` command, as a playbook step's does, is a turn that runs
+it before anything is typed. So `POST /lead/spawn` is real from the route to the brief on the worker's screen, and no model is asked. The
 bridge finds them first on its PATH, and each pane's shell reads its profile from the double's own directory (`ZDOTDIR`), which
 puts them first again: on this rack neither name reaches a program of the operator's.
 
@@ -103,7 +104,8 @@ answers = {{  # what the bridge asks of a CLI before it starts a worker on it
     "auth status": json.dumps(dict(loggedIn=True, authMethod="claude.ai", apiProvider="firstParty")),
     "login status": "Logged in using ChatGPT",
 }}
-if asked in answers or (asked and not asked.startswith("-")) or not sys.stdin.isatty():
+prompted = re.search("Run `(tldrack [^`]+)`", sys.argv[-1]) if sys.stdin.isatty() else None
+if not prompted and (asked in answers or (asked and not asked.startswith("-")) or not sys.stdin.isatty()):
     print(answers.get(asked, ""))
     sys.exit()
 here, cli = {here!r}, os.path.basename(sys.argv[0])
@@ -145,6 +147,12 @@ def typed_line():
 while os.path.exists(os.path.join(here, "hold")):
     time.sleep(0.02)
 tty.setraw(0)
+if prompted:
+    draw("")
+    time.sleep(1)  # the bridge looks for a pane it does not know every half second, and a model takes longer to say a word
+    hook("UserPromptSubmit", prompt=sys.argv[-1])
+    subprocess.run(prompted.group(1), shell=True, stdin=subprocess.DEVNULL, capture_output=True)
+    hook("Stop", last_assistant_message="I read it.")
 while True:
     line = typed_line()
     draw("")
@@ -226,6 +234,9 @@ def double_workers(root: Path, environ: dict[str, str]) -> dict[str, str]:
     for cli in ("claude", "codex"):
         write_program(programs / cli, WORKER.format(python=sys.executable, here=str(here)))
     write_program(programs / "tldrack", TLDRACK.format(python=shlex.quote(sys.executable)))
+    # Ubuntu's /etc/zsh/zshrc runs `compinit`, which stops at a question when anyone may write to a completion directory. On
+    # GitHub's runners anyone may, so no agent CLI ever started in a pane there. This is that file's own way to say no.
+    (profile / ".zshenv").write_text("skip_global_compinit=1\n", encoding="utf-8")
     # `.zlogin` is read last, after a system file that puts its own directories first (macOS's `path_helper`).
     (profile / ".zlogin").write_text(f"export PATH={shlex.quote(str(programs))}:$PATH\n", encoding="utf-8")
     return {"PATH": f"{programs}{os.pathsep}{environ.get('PATH', os.defpath)}", "ZDOTDIR": str(profile)}

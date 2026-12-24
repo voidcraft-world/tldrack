@@ -1,0 +1,604 @@
+/**
+ * The PLAYBOOKS page's desk: what it reads from the bridge, when an edit is saved, and how RUN and STOP are sent. What a
+ * playbook and a run are, the bounds, the routes and the refusals: owned by `schemas/src/playbooks.ts` — see the note there.
+ * How a read is checked, which late answers are dropped, and how a press gets the decision secret: owned by
+ * `agent-rack/section-reads.ts` — see the notes there.
+ *
+ * WHAT IS READ. While the page is on screen: the list, the one playbook that is shown when the bridge has a newer version of
+ * it, and its run while that is open. Every POLL_MS, and while its run is open also on the bridge's own events, at most once
+ * in EVENT_GAP_MS. An event says that something changed and nothing of what, so it is a reason to read and is never drawn.
+ *
+ * SAVING. Every change is saved SAVE_AFTER_MS after the last one, one save at a time. What was typed goes only when the
+ * operator says so:
+ *
+ *   no answer   it is sent again as soon as the bridge answers a read. A new playbook has no id to send again, so the desk
+ *               first looks whether the bridge made it after all (`find_made`): else one lost answer makes two playbooks.
+ *   refused     it says why, and is sent again with the next change, or with RETRY.
+ *   stale rev   the playbook was also changed somewhere else. Nothing is saved until the operator keeps one of the two. The
+ *               other version, when it is kept, comes with an Undo back to what was here.
+ *
+ * RUN APPROVES WHAT IS ON SCREEN. The last change is saved first, and the run names that rev, so the bridge refuses it when
+ * the playbook has moved on. Nothing can be edited while it is on its way, and the desk never sends a RUN again by itself.
+ *
+ * A RUN STAYS ON THE BOARD ONCE IT IS OVER, until the operator goes back to editing: that is how they see its end.
+ *
+ * Every text here is whatever a person or an agent wrote: draw it by interpolation, never as markup.
+ *
+ * Free of the DOM: it runs under bare `node --test`.
+ */
+import {
+    PLAYBOOKS_ACTION_ROUTE,
+    PLAYBOOKS_ROUTE,
+    PLAYBOOK_FORMAT,
+    PLAYBOOK_NEEDS_OPERATOR,
+    playbook_changes,
+    playbook_conflict_reply_schema,
+    playbook_detail_reply_schema,
+    playbook_error_reply_schema,
+    playbook_list_reply_schema,
+    playbook_run_action_reply_schema,
+    playbook_run_reply_schema,
+    playbook_saved_reply_schema,
+    playbook_start_reply_schema,
+    playbooks_query,
+    type Playbook,
+    type PlaybookActionInput,
+    type PlaybookBody,
+    type PlaybookListReply,
+    type PlaybookNeed,
+    type PlaybookRow,
+    type PlaybookRun,
+} from '@tldrack/schemas/playbooks';
+import { create_section_reads, error_text, read_failure, settle_status, type Read } from '../agent-rack/section-reads.ts';
+import type { SectionBrowserDeps } from '../agent-rack/switched-section.ts';
+import { open_book, type Editor } from './board-model.ts';
+
+export const POLL_MS = 4000;
+export const EVENT_GAP_MS = 1000;
+export const SAVE_AFTER_MS = 800;
+
+const NO_ANSWER = 'The bridge did not answer.';
+const MAY_HAVE_STARTED = 'No answer. It may have started: if it did, the run shows here in a moment.';
+
+export type SaveState =
+    | { status: 'saved' }
+    /** Changed, and not sent yet. */
+    | { status: 'waiting' }
+    | { status: 'saving' }
+    /** `again`: it is sent again once the bridge answers. */
+    | { status: 'failed'; error: string; again: boolean }
+    /** `mine_at`: when the last change here was made, in seconds. */
+    | { status: 'conflict'; theirs: Playbook; mine_at: number };
+
+/** What the operator writes for one run. It stays until that run has started. */
+export interface RunNotes {
+    run: string;
+    steps: Readonly<Record<string, string>>;
+}
+
+/** One playbook as the page has it. */
+export interface Book {
+    /** The page's own name for it: a new playbook has no id yet. */
+    readonly key: string;
+    readonly id: string | null;
+    readonly title: string;
+    readonly steps: number;
+    /** Its open run, in a word for the list. */
+    readonly state: 'running' | 'needs you' | null;
+    /** Null until it was read. */
+    readonly editor: Editor | null;
+    readonly save: SaveState;
+    /** Its open run, or the one that was watched until its end. */
+    readonly run: PlaybookRun | null;
+    readonly notes: RunNotes;
+    /** The press that is out. */
+    readonly acting: 'run' | 'stop' | null;
+    /** Why the last RUN or STOP did nothing, or may have. */
+    readonly problem: string | null;
+}
+
+export interface Desk {
+    status: 'loading' | 'ready' | 'missing' | 'failed';
+    error?: string;
+    /** The list was read at least once, so no books means that there are none. */
+    listed: boolean;
+    books: readonly Book[];
+    shown: Book | null;
+    directories: readonly string[];
+}
+
+interface Held {
+    key: string;
+    id: string | null;
+    /** The version that `editor` changes. 0: there is none yet. */
+    rev: number;
+    row: PlaybookRow | null;
+    editor: Editor | null;
+    /** The body that the bridge has at `rev`. */
+    saved: PlaybookBody | null;
+    save: SaveState;
+    changed_at: number;
+    /** The save that is out. */
+    out: Promise<void> | null;
+    /** A create that got no answer: what was sent, and the playbooks that were there before it. */
+    lost: { body: PlaybookBody; before: ReadonlySet<string> } | null;
+    run: PlaybookRun | null;
+    needs: readonly (PlaybookNeed | null)[];
+    notes: RunNotes;
+    acting: 'run' | 'stop' | null;
+    problem: string | null;
+}
+
+export interface PlaybooksDeskDeps extends SectionBrowserDeps {
+    /** The bridge's events, until the returned function is called. Null: there is no stream, and the poll carries it. */
+    events: (on_event: () => void) => (() => void) | null;
+    set_timeout?: (fn: () => void, ms: number) => unknown;
+    clear_timeout?: (handle: unknown) => void;
+    /** In milliseconds. */
+    now?: () => number;
+}
+
+export interface PlaybooksDesk {
+    view: () => Desk;
+    show: (key: string) => void;
+    /** A new playbook, shown and saved like any change. */
+    blank: () => void;
+    edit: (key: string, editor: Editor) => void;
+    /** Which version stays, after a conflict. */
+    keep: (key: string, which: 'mine' | 'theirs') => void;
+    /** Send now what waits to be saved: RETRY, and leaving the page. */
+    save_now: (key?: string) => void;
+    /** A change here that the bridge does not have. */
+    unsaved: () => boolean;
+    note: (key: string, notes: RunNotes) => void;
+    start: (key: string) => Promise<void>;
+    stop: (key: string) => Promise<void>;
+    /** Put away a run that is over. */
+    leave_run: (key: string) => void;
+    refresh: () => void;
+    dispose: () => void;
+}
+
+const NO_NOTES: RunNotes = { run: '', steps: {} };
+const is_open = (run: PlaybookRun | null): run is PlaybookRun => run?.state === 'open';
+
+function same_body(one: PlaybookBody, other: PlaybookBody): boolean {
+    const { fields, steps } = playbook_changes(one, other);
+    return fields.length === 0 && steps.length === 0 && one.steps.every(({ id }, at) => other.steps[at]?.id === id);
+}
+
+export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
+    const later = deps.set_timeout ?? ((fn, ms) => setTimeout(fn, ms));
+    const never = deps.clear_timeout ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+    const now = deps.now ?? Date.now;
+
+    /** New ones first, then as the bridge lists them. */
+    let held: Held[] = [];
+    let shown: Held | null = null;
+    let made = 0;
+    let directories: string[] = [];
+    const list: Pick<Desk, 'status' | 'error' | 'listed'> = { status: 'loading', listed: false };
+    let save_timer: unknown = null;
+    let event_timer: unknown = null;
+    let stop_events: (() => void) | null = null;
+    let read_at = -Infinity;
+
+    const reads = create_section_reads({
+        ...deps,
+        refusals: playbook_error_reply_schema,
+        pace: () => POLL_MS,
+        poll: () => void poll(),
+        signature: () => JSON.stringify([list, directories, held]),
+        forget: () => {},
+        forget_count: () => {},
+    });
+
+    // ── what is held ─────────────────────────────────────────────────────────
+
+    function hold(more: Partial<Held> & Pick<Held, 'key'>): Held {
+        return {
+            id: null,
+            rev: 0,
+            row: null,
+            editor: null,
+            saved: null,
+            save: { status: 'saved' },
+            changed_at: 0,
+            out: null,
+            lost: null,
+            run: null,
+            needs: [],
+            notes: NO_NOTES,
+            acting: null,
+            problem: null,
+            ...more,
+        };
+    }
+
+    const by_key = (key: string): Held | undefined => held.find((one) => one.key === key);
+    const is_dirty = ({ editor, saved }: Held): boolean => editor !== null && editor.body !== saved;
+
+    function changed(): void {
+        watch_events();
+        deps.on_change();
+    }
+
+    /** The bridge's version takes the place of the one here. */
+    function adopt(one: Held, { rev, body }: Playbook, previous?: PlaybookBody): void {
+        one.editor = { ...open_book(body), previous };
+        one.saved = body;
+        one.rev = rev;
+        one.save = { status: 'saved' };
+    }
+
+    /** The bridge has given a new playbook its id. A read may have listed it meanwhile. */
+    function named(one: Held, id: string): void {
+        one.id = id;
+        if (shown?.id === id) shown = one;
+        held = held.filter((other) => other === one || other.id !== id);
+    }
+
+    function take_run(one: Held, run: PlaybookRun): void {
+        // The same body object while it is the same run: the board is drawn again only when it changes.
+        one.run = one.run?.id === run.id ? { ...run, body: one.run.body } : run;
+    }
+
+    // ── reads ────────────────────────────────────────────────────────────────
+
+    const read_playbook = (id: string) => reads.read(PLAYBOOKS_ROUTE, playbooks_query({ id }), playbook_detail_reply_schema);
+
+    function take_list({ playbooks, runs, directories: saved }: PlaybookListReply): void {
+        list.listed = true;
+        directories = saved.map(({ path }) => path);
+        const creating = held.some(({ id, out }) => id === null && out !== null);
+        const listed = playbooks.flatMap((row) => {
+            const one = held.find(({ id }) => id === row.id) ?? (creating ? null : hold({ key: row.id, id: row.id }));
+            if (one === null) return [];
+            one.row = row;
+            one.needs = runs.find(({ id }) => id === row.open_run)?.steps.map(({ needs }) => needs) ?? [];
+            return [one];
+        });
+        // One that is not listed any more was archived. It stays while it is on screen or has a change to keep.
+        const others = held.filter((one) => !listed.includes(one) && (one.id === null || one === shown || is_dirty(one)));
+        held = [...others, ...listed];
+        shown ??= held.find(({ row }) => row?.open_run) ?? held[0] ?? null;
+    }
+
+    async function poll(): Promise<void> {
+        read_at = now();
+        const get = () => reads.read(PLAYBOOKS_ROUTE, '', playbook_list_reply_schema);
+        await reads.ask_quiet('list', get, (result) => {
+            const closed = reads.closed([result]);
+            if (closed) Object.assign(list, closed);
+            else settle_status(list, result);
+            if (result.kind !== 'ok') return;
+            take_list(result.reply);
+            for (const one of held) if (one.save.status === 'failed' && one.save.again) void save(one);
+            if (shown) read_shown(shown);
+        });
+        watch_events();
+    }
+
+    /** What the list says is newer than what is held of the playbook on screen. */
+    function read_shown(one: Held): void {
+        const { id, row } = one;
+        if (id === null || row === null) return;
+        if (one.editor === null || (row.rev > one.rev && !is_dirty(one) && one.out === null)) {
+            void reads.ask_quiet(
+                'playbook',
+                () => read_playbook(id),
+                (result) => {
+                    if (failed(result) || result.kind !== 'ok') return;
+                    const { playbook } = result.reply;
+                    // Something may have been typed, or saved, since it was asked for.
+                    if (playbook?.id === id && !is_dirty(one) && playbook.rev > one.rev) adopt(one, playbook);
+                }
+            );
+        }
+        const run = row.open_run ?? (is_open(one.run) ? one.run.id : null);
+        if (run === null) return;
+        const get = () => reads.read(PLAYBOOKS_ROUTE, playbooks_query({ run }), playbook_run_reply_schema);
+        void reads.ask_quiet('run', get, (result) => {
+            if (failed(result) || result.kind !== 'ok' || result.reply.run?.id !== run) return;
+            // A RUN whose answer was lost did start.
+            if (is_open(result.reply.run) && one.problem === MAY_HAVE_STARTED) {
+                one.problem = null;
+                one.notes = NO_NOTES;
+            }
+            take_run(one, result.reply.run);
+            watch_events();
+        });
+    }
+
+    function failed(result: Read<unknown>): boolean {
+        if (result.kind === 'ok') return false;
+        settle_status(list, result);
+        return true;
+    }
+
+    // ── events ───────────────────────────────────────────────────────────────
+
+    function watch_events(): void {
+        const wanted = !reads.is_disposed() && deps.enabled() && deps.visible() && is_open(shown?.run ?? null);
+        if (wanted) stop_events ??= deps.events(heard);
+        else {
+            stop_events?.();
+            stop_events = null;
+        }
+    }
+
+    function heard(): void {
+        if (event_timer !== null) return;
+        event_timer = later(
+            () => {
+                event_timer = null;
+                void poll();
+            },
+            Math.max(0, read_at + EVENT_GAP_MS - now())
+        );
+    }
+
+    // ── saving ───────────────────────────────────────────────────────────────
+
+    const post = async (action: PlaybookActionInput) => {
+        const posted = await reads.post(PLAYBOOKS_ACTION_ROUTE, action);
+        // Null: the page went away, or its switch went off, before it was sent.
+        return posted === null ? { unsent: 'Playbooks are off.' } : posted;
+    };
+
+    /** The playbook of a create whose answer was lost, if the bridge made it. Undefined: nobody can tell yet. */
+    async function find_made({ body, before }: NonNullable<Held['lost']>): Promise<Playbook | null | undefined> {
+        const listed = await reads.read(PLAYBOOKS_ROUTE, '', playbook_list_reply_schema);
+        if (listed.kind !== 'ok') return undefined;
+        for (const { id, title, steps } of listed.reply.playbooks) {
+            if (before.has(id) || title !== body.title || steps !== body.steps.length) continue;
+            const read = await read_playbook(id);
+            if (read.kind !== 'ok') return undefined;
+            if (read.reply.playbook && same_body(read.reply.playbook.body, body)) return read.reply.playbook;
+        }
+        return null;
+    }
+
+    async function send_save(one: Held, body: PlaybookBody): Promise<void> {
+        const failed_with = (error: string, again: boolean): void => {
+            one.save = { status: 'failed', error, again };
+        };
+        if (one.lost) {
+            const playbook = await find_made(one.lost);
+            if (playbook === undefined) return failed_with(NO_ANSWER, true);
+            if (playbook) {
+                named(one, playbook.id);
+                one.rev = playbook.rev;
+                one.saved = playbook.body;
+            }
+            one.lost = null;
+        }
+        const before = new Set(held.flatMap(({ id }) => id ?? []));
+        const posted = await post({ action: 'save', ...(one.id === null ? {} : { id: one.id }), if_rev: one.rev, body });
+        if ('unsent' in posted) return failed_with(posted.unsent, true);
+        const { status, body: reply } = posted;
+        const saved = status === 200 ? playbook_saved_reply_schema.safeParse(reply).data : undefined;
+        if (saved) {
+            named(one, saved.playbook.id);
+            one.rev = saved.playbook.rev;
+            one.saved = body;
+            one.save = { status: is_dirty(one) ? 'waiting' : 'saved' };
+            return;
+        }
+        const conflict = status === 409 ? playbook_conflict_reply_schema.safeParse(reply).data : undefined;
+        if (conflict && 'playbook' in conflict) {
+            one.save = { status: 'conflict', theirs: conflict.playbook, mine_at: one.changed_at };
+            return;
+        }
+        const failure = read_failure(playbook_error_reply_schema, status, reply, NO_ANSWER);
+        if (failure.status === 'unknown' && one.id === null) one.lost = { body, before };
+        failed_with(failure.error, failure.status === 'unknown');
+    }
+
+    /** Save until the bridge has what is here. False: it does not, and `save` says why. */
+    async function save(one: Held): Promise<boolean> {
+        while (is_dirty(one) || one.out) {
+            if (one.editor === null || one.save.status === 'conflict' || reads.is_disposed()) return false;
+            if (one.out === null) {
+                one.save = { status: 'saving' };
+                one.out = send_save(one, one.editor.body).finally(() => {
+                    one.out = null;
+                    // A list that was asked for before this save says less than what is known now.
+                    reads.drop();
+                    changed();
+                });
+                changed();
+            }
+            await one.out;
+            const { status } = one.save as SaveState;
+            if (status === 'failed' || status === 'conflict') return false;
+        }
+        return true;
+    }
+
+    function save_all(): void {
+        if (save_timer !== null) never(save_timer);
+        save_timer = null;
+        for (const one of held) if (one.save.status === 'waiting') void save(one);
+    }
+
+    function edit(one: Held, editor: Editor): void {
+        one.editor = editor;
+        one.changed_at = Math.floor(now() / 1000);
+        if (one.save.status !== 'conflict' && one.out === null) one.save = { status: is_dirty(one) ? 'waiting' : 'saved' };
+        if (save_timer !== null) never(save_timer);
+        save_timer = later(save_all, SAVE_AFTER_MS);
+        changed();
+    }
+
+    // ── RUN and STOP ─────────────────────────────────────────────────────────
+
+    /** One press, its button drawn as out until the answer is in. What it answers is the problem to show. */
+    async function press(key: string, acting: 'run' | 'stop', send: (one: Held) => Promise<string | null>): Promise<void> {
+        const one = by_key(key);
+        if (!one || one.acting) return;
+        one.acting = acting;
+        one.problem = null;
+        changed();
+        one.problem = await send(one);
+        one.acting = null;
+        changed();
+        reads.restart();
+    }
+
+    async function send_run(one: Held): Promise<string | null> {
+        if (!(await save(one)) || one.id === null) return 'Nothing was started: the last change is not saved yet.';
+        const { run, steps } = one.notes;
+        const ids = one.editor?.body.steps.map(({ id }) => id) ?? [];
+        const notes = ids.flatMap((step) => (steps[step]?.trim() ? [{ step, text: steps[step] }] : []));
+        const posted = await post({
+            action: 'run',
+            id: one.id,
+            if_rev: one.rev,
+            ...(run.trim() ? { note: run } : {}),
+            ...(notes.length ? { notes } : {}),
+        });
+        if ('unsent' in posted) return `Nothing was started: ${posted.unsent}`;
+        const { status, body } = posted;
+        const started = status === 200 ? playbook_start_reply_schema.safeParse(body).data : undefined;
+        if (started) {
+            take_run(one, started.run);
+            one.notes = NO_NOTES;
+            return null;
+        }
+        const conflict = status === 409 ? playbook_conflict_reply_schema.safeParse(body).data : undefined;
+        if (conflict && 'run' in conflict) {
+            take_run(one, conflict.run);
+            return 'This run was open already, so nothing new was started and your notes were not sent.';
+        }
+        if (conflict) {
+            adopt(one, conflict.playbook);
+            return 'Nothing was started: the playbook was changed somewhere else. That version is on the board now. Look at it, then start it.';
+        }
+        const failure = read_failure(playbook_error_reply_schema, status, body, '');
+        if (failure.status === 'unknown') return MAY_HAVE_STARTED;
+        const about = playbook_error_reply_schema.safeParse(body).data?.steps ?? [];
+        const titles = one.editor?.body.steps.flatMap(({ id, title }) => (about.includes(id) ? [title] : [])) ?? [];
+        return `Nothing was started: ${failure.error}${titles.length ? ` (${titles.join(', ')})` : ''}`;
+    }
+
+    async function send_stop(one: Held): Promise<string | null> {
+        if (!is_open(one.run)) return null;
+        const posted = await post({ action: 'stop', run: one.run.id, if_rev: one.run.rev });
+        if ('unsent' in posted) return `Not stopped: ${posted.unsent}`;
+        const { status, body } = posted;
+        const stopped =
+            status === 200 ? playbook_run_action_reply_schema.safeParse(body).data : playbook_conflict_reply_schema.safeParse(body).data;
+        if (stopped && 'run' in stopped) {
+            take_run(one, stopped.run);
+            return null;
+        }
+        const failure = read_failure(playbook_error_reply_schema, status, body, '');
+        if (failure.status === 'unknown') return 'No answer. It may have stopped: look at what shows here before you press again.';
+        // It ended by itself a moment ago, and the reread shows that.
+        return failure.code === 'run_over' ? null : `Not stopped: ${failure.error}`;
+    }
+
+    // ── the page ─────────────────────────────────────────────────────────────
+
+    function book({ key, id, row, editor, save: saving, run, needs, notes, acting, problem }: Held): Book {
+        const ours = needs.some((need) => (PLAYBOOK_NEEDS_OPERATOR as readonly (string | null)[]).includes(need));
+        return {
+            key,
+            id,
+            title: editor?.body.title ?? row?.title ?? '',
+            steps: editor?.body.steps.length ?? row?.steps ?? 0,
+            state: is_open(run) || row?.open_run ? (ours ? 'needs you' : 'running') : null,
+            editor,
+            save: saving,
+            run,
+            notes,
+            acting,
+            problem,
+        };
+    }
+
+    function show(one: Held): void {
+        shown = one;
+        changed();
+        reads.restart();
+    }
+
+    reads.restart();
+    return {
+        view: () => {
+            const books = held.map(book);
+            return { ...list, books, shown: books.find(({ key }) => key === shown?.key) ?? null, directories };
+        },
+        show: (key) => {
+            const one = by_key(key);
+            if (one) show(one);
+        },
+        blank: () => {
+            const titles = new Set(held.map((one) => book(one).title));
+            let number = 1;
+            while (titles.has(`New playbook ${number}`)) number++;
+            const body = { format: PLAYBOOK_FORMAT, title: `New playbook ${number}`, summary: '', learn: 'ask', steps: [] } as const;
+            const one = hold({ key: `new-${++made}` });
+            held = [one, ...held];
+            edit(one, open_book({ ...body, steps: [] }));
+            show(one);
+        },
+        edit: (key, editor) => {
+            const one = by_key(key);
+            // What a RUN on its way approves is what is on screen.
+            if (one && !one.acting && !is_open(one.run)) edit(one, editor);
+        },
+        keep: (key, which) => {
+            const one = by_key(key);
+            if (one?.save.status !== 'conflict') return;
+            const { theirs } = one.save;
+            if (which === 'theirs') adopt(one, theirs, one.editor?.body);
+            else {
+                one.rev = theirs.rev;
+                one.saved = theirs.body;
+                one.save = { status: 'waiting' };
+                void save(one);
+            }
+            changed();
+        },
+        save_now: (key) => {
+            const one = key === undefined ? undefined : by_key(key);
+            if (one) void save(one);
+            else save_all();
+        },
+        unsaved: () => held.some(is_dirty),
+        note: (key, notes) => {
+            const one = by_key(key);
+            if (!one || one.acting) return;
+            one.notes = notes;
+            changed();
+        },
+        start: (key) => press(key, 'run', send_run),
+        stop: (key) => press(key, 'stop', send_stop),
+        leave_run: (key) => {
+            const one = by_key(key);
+            if (!one || is_open(one.run)) return;
+            one.run = null;
+            one.problem = null;
+            changed();
+        },
+        refresh: () => {
+            watch_events();
+            reads.restart();
+        },
+        dispose: () => {
+            for (const timer of [save_timer, event_timer]) if (timer !== null) never(timer);
+            reads.controls.dispose();
+            watch_events();
+        },
+    };
+}
+
+/** An error of the list, as the page draws it. */
+export function desk_problem({ status, error, listed }: Desk): string | null {
+    if (status === 'missing') return 'This bridge has no playbooks yet. Update it, then restart it.';
+    if (status !== 'failed') return null;
+    const said = error_text(error ?? NO_ANSWER).replace(/\.$/, '');
+    return said.charAt(0).toUpperCase() + said.slice(1) + (listed ? '. What you see may be out of date.' : '.');
+}

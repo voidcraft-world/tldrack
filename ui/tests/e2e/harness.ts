@@ -617,6 +617,15 @@ export async function set_feature(key: string, on: boolean): Promise<void> {
     await bridge_json('/features', post_json({ set: { [key]: on } }));
 }
 
+/** Make these directories in the rack's root, and save them as the launch directories, as the Settings page does: their paths. */
+export async function save_directories(...names: string[]): Promise<string[]> {
+    const paths = names.map((name) => join(current_rack().root, name));
+    for (const path of paths) mkdirSync(path);
+    const directories = paths.map((path, at) => ({ label: names[at], path }));
+    await bridge_json('/launch-directories', post_json({ directories, default_path: paths[0] }));
+    return paths;
+}
+
 // -- the browser ----------------------------------------------------------------------------------
 
 async function browser(): Promise<Browser> {

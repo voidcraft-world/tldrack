@@ -1,0 +1,389 @@
+/**
+ * The PLAYBOOKS page's desk (`src/playbooks/playbooks-client.ts`) against a scripted bridge (`tests/playbooks-bridge.ts`): what
+ * is saved and when, a conflict, RUN with its notes, how a run moves, and STOP. A failed request keeps what was typed.
+ */
+import assert from 'node:assert/strict';
+import { afterEach, describe, test } from 'node:test';
+
+import { add_step, rename } from '../../src/playbooks/board-model.ts';
+import { EVENT_GAP_MS, POLL_MS, SAVE_AFTER_MS, create_playbooks_desk, desk_problem, type Book } from '../../src/playbooks/playbooks-client.ts';
+import { FERN, MOSS, SYNC, UPDATE, playbooks_bridge } from '../playbooks-bridge.ts';
+
+async function settle(): Promise<void> {
+    for (let i = 0; i < 25; i++) await new Promise((resolve) => setImmediate(resolve));
+}
+
+const cleanups: Array<() => void> = [];
+afterEach(() => cleanups.splice(0).forEach((cleanup) => cleanup()));
+let bridges = 0;
+
+async function desk_on(bodies = [SYNC, UPDATE]) {
+    const bridge = playbooks_bridge();
+    for (const body of bodies) bridge.write(body);
+    // The decision secret is cached per bridge, so each test has one of its own.
+    const origin = `http://desk-${++bridges}.test:7682`;
+    const timers = new Map<number, { fn: () => void; ms: number }>();
+    let timer = 0;
+    const page = { visible: true, clock: 1_790_001_000_000, streams: 0, event: () => {} };
+    const set = (fn: () => void, ms: number) => {
+        timers.set(++timer, { fn, ms });
+        return timer;
+    };
+    const desk = create_playbooks_desk({
+        base_url: (path) => origin + path,
+        fetch_impl: bridge.fetch,
+        on_change: () => {},
+        on_failure: () => {},
+        visible: () => page.visible,
+        enabled: () => true,
+        events: (on_event) => {
+            page.streams += 1;
+            page.event = on_event;
+            return () => {
+                page.streams -= 1;
+            };
+        },
+        now: () => page.clock,
+        set_interval: (fn, ms) => set(fn, ms) as unknown as ReturnType<typeof setInterval>,
+        clear_interval: (handle) => timers.delete(handle as unknown as number),
+        set_timeout: set,
+        clear_timeout: (handle) => timers.delete(handle as number),
+    });
+    cleanups.push(desk.dispose);
+    await settle();
+    const fire = async (wanted: (ms: number) => boolean, once: boolean) => {
+        for (const [handle, { fn, ms }] of new Map(timers)) {
+            if (!wanted(ms)) continue;
+            if (once) timers.delete(handle);
+            fn();
+        }
+        await settle();
+    };
+    return {
+        bridge,
+        desk,
+        page,
+        timers,
+        shown: (): Book => {
+            const { shown } = desk.view();
+            assert.ok(shown, 'a playbook is shown');
+            return shown;
+        },
+        poll: () => fire((ms) => ms === POLL_MS, false),
+        /** The moment after the last change is over. */
+        rest: () => fire((ms) => ms === SAVE_AFTER_MS, true),
+        type: (title: string) => {
+            const { shown } = desk.view();
+            desk.edit(shown!.key, rename(shown!.editor!, title));
+        },
+        saves: () => bridge.actions().filter(({ action }) => action === 'save'),
+    };
+}
+
+describe('saving', () => {
+    test('a change is saved by itself a moment after the last one, with the secret and the rev that was read', async () => {
+        const d = await desk_on();
+        assert.equal(d.shown().title, UPDATE.title);
+        d.type('Update');
+        d.type('Update all');
+        assert.equal(d.shown().save.status, 'waiting');
+        assert.ok(d.desk.unsaved());
+        assert.deepEqual(d.saves(), []);
+        await d.rest();
+        assert.deepEqual(d.saves().map((save) => ({ ...save, body: undefined })), [{ action: 'save', id: d.shown().id, if_rev: 1, body: undefined }]);
+        assert.equal(d.bridge.log.find(({ action }) => action)?.secret, 'a'.repeat(64));
+        assert.equal(d.bridge.playbooks[0]!.body.title, 'Update all');
+        assert.equal(d.shown().save.status, 'saved');
+        assert.ok(!d.desk.unsaved());
+        await d.rest();
+        await d.poll();
+        assert.equal(d.saves().length, 1);
+    });
+
+    test('what is typed while a save is out is saved after it, at the new rev', async () => {
+        const d = await desk_on();
+        let release = () => {};
+        d.bridge.state.hold = new Promise((resolve) => (release = resolve));
+        d.type('One');
+        await d.rest();
+        assert.equal(d.shown().save.status, 'saving');
+        d.type('Two');
+        await d.rest();
+        assert.equal(d.saves().length, 1, 'one save at a time');
+        d.bridge.state.hold = null;
+        release();
+        await settle();
+        assert.deepEqual(d.saves().map((save) => 'if_rev' in save && save.if_rev), [1, 2]);
+        assert.equal(d.bridge.playbooks[0]!.body.title, 'Two');
+        assert.equal(d.shown().save.status, 'saved');
+    });
+
+    test('a new playbook gets its id with its first save, and stays the one that is shown', async () => {
+        const d = await desk_on([]);
+        assert.deepEqual([d.desk.view().status, d.desk.view().shown], ['ready', null]);
+        d.desk.blank();
+        await d.rest();
+        await d.poll();
+        const { key, id } = d.shown();
+        assert.equal(key, 'new-1');
+        assert.equal(id, d.bridge.playbooks[0]!.id);
+        assert.equal(d.desk.view().books.length, 1);
+        d.desk.edit(key, add_step(d.shown().editor!, FERN) as never);
+        await d.rest();
+        assert.equal(d.bridge.playbooks.length, 1);
+        assert.equal(d.bridge.playbooks[0]!.body.steps.length, 1);
+    });
+
+    test('a lost answer to a new playbook makes no second one', async () => {
+        const d = await desk_on();
+        d.desk.blank();
+        d.bridge.state.lose_answer = true;
+        await d.rest();
+        assert.equal(d.shown().save.status, 'failed');
+        await d.poll();
+        await settle();
+        assert.equal(d.shown().save.status, 'saved');
+        assert.equal(d.bridge.playbooks.length, 3);
+        assert.equal(d.desk.view().books.length, 3);
+        assert.equal(d.shown().id, d.bridge.playbooks[0]!.id);
+    });
+
+    test('with no answer it keeps what was typed, and saves it once the bridge is back', async () => {
+        const d = await desk_on();
+        d.bridge.state.down = true;
+        d.type('Kept');
+        await d.rest();
+        await d.poll();
+        assert.equal(d.shown().save.status, 'failed');
+        assert.equal(d.shown().editor!.body.title, 'Kept');
+        assert.match(desk_problem(d.desk.view())!, /out of date/);
+        d.bridge.state.down = false;
+        await d.poll();
+        await settle();
+        assert.equal(d.bridge.playbooks[0]!.body.title, 'Kept');
+        assert.equal(d.shown().save.status, 'saved');
+        assert.equal(desk_problem(d.desk.view()), null);
+    });
+
+    test('a refusal is said in the bridge’s words and is not sent again until something changes, or on RETRY', async () => {
+        const d = await desk_on();
+        d.bridge.state.refuse = { status: 507, body: { ok: false, code: 'full', error: 'the store of playbooks is full' } };
+        d.type('Too much');
+        await d.rest();
+        assert.deepEqual(d.shown().save, { status: 'failed', error: 'the store of playbooks is full', again: false });
+        await d.poll();
+        assert.equal(d.saves().length, 1);
+        d.desk.save_now(d.shown().key);
+        await settle();
+        assert.equal(d.shown().save.status, 'saved');
+    });
+
+    for (const which of ['mine', 'theirs'] as const) {
+        test(`a conflict saves nothing until the operator chooses: ${which}`, async () => {
+            const d = await desk_on();
+            const { key, id } = d.shown();
+            const theirs = d.bridge.write({ ...UPDATE, title: 'Theirs' }, id!);
+            d.type('Mine');
+            await d.rest();
+            assert.deepEqual(d.shown().save, { status: 'conflict', theirs, mine_at: 1_790_001_000 });
+            d.type('Mine, longer');
+            await d.rest();
+            await d.poll();
+            assert.equal(d.saves().length, 1);
+            assert.equal(d.bridge.playbooks[0]!.body.title, 'Theirs');
+            await d.desk.start(key);
+            assert.match(d.shown().problem!, /Nothing was started/);
+            assert.equal(d.bridge.runs.length, 0);
+            d.desk.keep(key, which);
+            await settle();
+            assert.equal(d.shown().title, which === 'mine' ? 'Mine, longer' : 'Theirs');
+            assert.equal(d.bridge.playbooks[0]!.body.title, d.shown().title);
+            assert.equal(d.shown().save.status, 'saved');
+            if (which === 'theirs') assert.equal(d.shown().editor!.previous!.title, 'Mine, longer');
+        });
+    }
+
+    test('a newer version is read when nothing here is unsaved', async () => {
+        const d = await desk_on();
+        d.bridge.write({ ...UPDATE, title: 'From elsewhere' }, d.shown().id!);
+        await d.poll();
+        await settle();
+        assert.equal(d.shown().editor!.body.title, 'From elsewhere');
+        assert.equal(d.shown().save.status, 'saved');
+    });
+});
+
+describe('a run', () => {
+    test('RUN saves the last change first, and sends the notes that say something', async () => {
+        const d = await desk_on();
+        const { key } = d.shown();
+        d.type('Update now');
+        d.desk.note(key, { run: 'Skip the beta', steps: { fern: 'Minor only', moss: '  ', gone: 'x' } });
+        await d.desk.start(key);
+        await settle();
+        const [save, run, ...more] = d.bridge.actions();
+        assert.equal(save!.action, 'save');
+        assert.deepEqual(run, { action: 'run', id: d.shown().id, if_rev: 2, note: 'Skip the beta', notes: [{ step: 'fern', text: 'Minor only' }] });
+        assert.deepEqual(more, []);
+        assert.equal(d.shown().run!.body.title, 'Update now');
+        assert.deepEqual(d.shown().notes, { run: '', steps: {} });
+        assert.equal(d.shown().state, 'running');
+    });
+
+    test('nothing can be edited while a RUN is out, and a second press sends nothing', async () => {
+        const d = await desk_on();
+        const { key } = d.shown();
+        let release = () => {};
+        d.bridge.state.hold = new Promise((resolve) => (release = resolve));
+        const first = d.desk.start(key);
+        const second = d.desk.start(key);
+        await settle();
+        assert.equal(d.shown().acting, 'run');
+        d.type('Sneaked in');
+        assert.equal(d.shown().title, UPDATE.title);
+        release();
+        await Promise.all([first, second]);
+        assert.equal(d.bridge.actions().length, 1);
+    });
+
+    test('steps move on the bridge’s events, and one that asks, stopped or is held says so', async () => {
+        const d = await desk_on();
+        const run = d.bridge.start(d.shown().id!);
+        assert.equal(d.page.streams, 0, 'no stream without an open run');
+        await d.poll();
+        assert.equal(d.page.streams, 1);
+        const { body } = d.shown().run!;
+        d.bridge.move(run, 'fern', { state: 'running', needs: 'asks', line: 'Keep the old lockfile?' });
+        d.bridge.move(run, 'moss', { needs: 'held', line: 'Another session is at work in this directory' });
+        const before = d.bridge.log.length;
+        for (let i = 0; i < 5; i++) d.page.event();
+        const waits = [...d.timers.entries()].filter(([, { ms }]) => ms <= EVENT_GAP_MS && ms !== SAVE_AFTER_MS);
+        assert.equal(waits.length, 1, 'many events are one read');
+        d.timers.delete(waits[0]![0]);
+        waits[0]![1].fn();
+        await settle();
+        assert.deepEqual(d.bridge.log.slice(before).map(({ path }) => path), ['/playbooks', '/playbooks']);
+        assert.deepEqual(d.shown().run!.steps.map(({ needs, line }) => [needs, line]), [
+            ['asks', 'Keep the old lockfile?'],
+            ['held', 'Another session is at work in this directory'],
+            [null, null],
+        ]);
+        assert.equal(d.shown().state, 'needs you');
+        assert.equal(d.shown().run!.body, body, 'the board is not drawn again');
+        d.bridge.move(run, 'fern', { state: 'running', needs: 'stopped' });
+        await d.poll();
+        assert.equal(d.shown().run!.steps[0]!.needs, 'stopped');
+    });
+
+    test('a run that ends stays until it is put away, and then the playbook can be edited', async () => {
+        const d = await desk_on([SYNC]);
+        const run = d.bridge.start(d.shown().id!);
+        await d.poll();
+        for (const id of ['fern', 'cedar']) {
+            d.bridge.move(run, id, { state: 'running' });
+            d.bridge.move(run, id, { state: 'done' });
+        }
+        await d.poll();
+        await d.poll();
+        assert.equal(d.shown().run!.state, 'done');
+        assert.equal(d.shown().state, null);
+        assert.equal(d.page.streams, 0);
+        d.desk.leave_run(d.shown().key);
+        await d.poll();
+        assert.equal(d.shown().run, null);
+        d.type('Edited');
+        assert.equal(d.shown().title, 'Edited');
+    });
+
+    test('STOP ends the run at the rev that was read, and a run that ended by itself is no problem', async () => {
+        const d = await desk_on();
+        const { key, id } = d.shown();
+        await d.desk.start(key);
+        d.desk.leave_run(key);
+        assert.ok(d.shown().run, 'an open run cannot be put away');
+        await d.desk.stop(key);
+        assert.deepEqual(d.bridge.actions().at(-1), { action: 'stop', run: d.bridge.runs[0]!.id, if_rev: 1 });
+        assert.equal(d.shown().run!.state, 'stopped');
+        d.desk.leave_run(key);
+        await d.desk.start(key);
+        d.bridge.state.refuse = { status: 422, body: { ok: false, code: 'run_over', error: 'the playbook run has ended' } };
+        await d.desk.stop(key);
+        assert.equal(d.shown().problem, null);
+        d.bridge.state.lose_answer = true;
+        await d.desk.stop(key);
+        assert.match(d.shown().problem!, /may have stopped/);
+        await settle();
+        assert.equal(d.shown().run!.state, 'stopped');
+        assert.equal(d.bridge.playbooks.find((one) => one.id === id)!.open_run, null);
+    });
+
+    test('a RUN with no answer is never sent again: its notes stay until the run shows', async () => {
+        const d = await desk_on();
+        const { key } = d.shown();
+        d.desk.note(key, { run: 'Mind the frost', steps: {} });
+        d.bridge.state.down = true;
+        await d.desk.start(key);
+        assert.match(d.shown().problem!, /Nothing was started|may have started/);
+        assert.equal(d.shown().notes.run, 'Mind the frost');
+        d.bridge.state.down = false;
+        d.bridge.state.lose_answer = true;
+        const started = d.desk.start(key);
+        await started;
+        assert.equal(d.bridge.runs.length, 1);
+        await settle();
+        assert.equal(d.shown().run!.id, d.bridge.runs[0]!.id);
+        assert.equal(d.shown().problem, null);
+        assert.equal(d.shown().notes.run, '');
+        await d.poll();
+        assert.equal(d.bridge.actions().filter(({ action }) => action === 'run').length, 1);
+    });
+
+    test('a RUN of a playbook that moved on starts nothing, and shows what is there now', async () => {
+        const d = await desk_on();
+        const { key, id } = d.shown();
+        d.bridge.write({ ...UPDATE, title: 'Changed' }, id!);
+        d.desk.note(key, { run: 'Careful', steps: {} });
+        await d.desk.start(key);
+        assert.equal(d.bridge.runs.length, 0);
+        assert.equal(d.shown().title, 'Changed');
+        assert.match(d.shown().problem!, /changed somewhere else/);
+        assert.equal(d.shown().notes.run, 'Careful');
+    });
+
+    test('a RUN while another page has one open shows that one', async () => {
+        const d = await desk_on();
+        const run = d.bridge.start(d.shown().id!);
+        await d.desk.start(d.shown().key);
+        assert.equal(d.shown().run!.id, run.id);
+        assert.match(d.shown().problem!, /open already/);
+    });
+
+    test('a refused RUN names the steps by their titles', async () => {
+        const d = await desk_on();
+        d.bridge.state.refuse = { status: 422, body: { ok: false, code: 'unknown_directory', error: 'not a saved launch directory', steps: ['moss'] } };
+        await d.desk.start(d.shown().key);
+        assert.equal(d.shown().problem, 'Nothing was started: not a saved launch directory (Update the server)');
+    });
+});
+
+test('a hidden page reads nothing and holds no stream', async () => {
+    const d = await desk_on();
+    d.bridge.start(d.shown().id!);
+    await d.poll();
+    assert.equal(d.page.streams, 1);
+    d.page.visible = false;
+    d.desk.refresh();
+    const before = d.bridge.log.length;
+    await d.poll();
+    assert.equal(d.bridge.log.length, before);
+    assert.equal(d.page.streams, 0);
+});
+
+test('a playbook with an open run is the one that is shown first, and another one can be picked', async () => {
+    const bridge = await desk_on();
+    const other = bridge.desk.view().books[1]!;
+    bridge.desk.show(other.key);
+    await settle();
+    assert.equal(bridge.shown().editor!.body.title, SYNC.title);
+    assert.deepEqual(bridge.desk.view().directories.slice(0, 2), [FERN, MOSS]);
+});

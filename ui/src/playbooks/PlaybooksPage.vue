@@ -1,12 +1,13 @@
 <script setup lang="ts">
 /**
  * PLAYBOOKS: the procedures the operator repeats, on a page of their own. Experimental, behind the bridge's `playbooks`
- * switch (`bridge/tldrack/features.py`). Only the sample board has content, and only in memory.
+ * switch (`bridge/tldrack/features.py`). The board itself is `PlaybookBoard.vue`, off the first paint, and it is there only
+ * while the switch is on.
  *
  * The address works with the switch off (a bookmark, Settings › Help), so the page says which it is, and where the switch
  * is. A switch flipped while the page is open is noticed without a reload (`agent-rack/use-feature-switch.ts`).
  */
-import { defineAsyncComponent, h, onBeforeUnmount, ref } from 'vue';
+import { defineAsyncComponent } from 'vue';
 import '../styles/rack-palette.css';
 import { PLAYBOOKS_FEATURE, use_feature_switch } from '../agent-rack/use-feature-switch.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
@@ -18,36 +19,22 @@ const settings = page(SETTINGS_PAGE + tab_hash('features'));
 
 const { on, asked } = use_feature_switch((path) => `${bridge_origin()}${path}`, PLAYBOOKS_FEATURE);
 
-const sample = ref(location.hash === '#sample');
-const read_hash = () => {
-    sample.value = location.hash === '#sample';
-};
-window.addEventListener('hashchange', read_hash);
-onBeforeUnmount(() => window.removeEventListener('hashchange', read_hash));
-
-const SampleBoard = defineAsyncComponent(async () => {
-    const [{ default: Board }, { books, directories }] = await Promise.all([
-        import('./PlaybookBoard.vue'),
-        import('./sample-playbooks.ts'),
-    ]);
-    return () => h(Board, { books, directories });
-});
+const PlaybookBoard = defineAsyncComponent(() => import('./PlaybookBoard.vue'));
 </script>
 
 <template>
-    <div class="nv-board playbooks" :class="{ sample: on && sample }">
+    <div class="nv-board playbooks" :class="{ live: on }">
         <header class="nv-head fui-panel playbooks__head">
             <span class="fui-corner tl"></span><span class="fui-corner br"></span>
             <strong class="fui-techtext playbooks__title">PLAYBOOKS</strong>
-            <span v-if="on && sample" class="sample-note">Sample · Changes aren’t saved</span><span class="playbooks__grow"></span>
+            <span class="playbooks__grow"></span>
             <a class="board-btn" :href="page(RACK_PAGE)" title="Back to the rack"
                 ><span class="fui-corner tl"></span><span class="fui-corner br"></span>RACK</a
             >
         </header>
 
         <main>
-            <SampleBoard v-if="on && sample" />
-            <p v-else-if="on" class="playbooks__line" role="status">No playbooks yet.</p>
+            <PlaybookBoard v-if="on" />
             <p v-else-if="on === false" class="playbooks__line" role="status">
                 Playbooks are off. Switch on <b>Playbooks</b> in <a :href="settings">Settings → Features</a>.
             </p>
@@ -62,7 +49,7 @@ const SampleBoard = defineAsyncComponent(async () => {
 .playbooks {
     --fui-accent: rgba(157, 218, 255, 0.9);
 }
-.playbooks.sample {
+.playbooks.live {
     --paper: var(--rack-surface);
     --ground: var(--rack-base);
     --ink: var(--rack-text);
@@ -87,7 +74,7 @@ const SampleBoard = defineAsyncComponent(async () => {
     gap: 0;
 }
 @media (prefers-color-scheme: light) {
-    .playbooks.sample {
+    .playbooks.live {
         color-scheme: light;
         --paper: #fff;
         --ground: #eff3f7;
@@ -99,19 +86,16 @@ const SampleBoard = defineAsyncComponent(async () => {
         --warn: #925000;
     }
 }
-.sample .playbooks__head {
+.live .playbooks__head {
     box-shadow: none;
     border-radius: 0;
 }
-.sample-note {
-    color: var(--muted);
-}
-.sample main {
+.live main {
     flex: 1;
     min-height: 0;
     overflow: auto;
 }
-.sample :deep(:focus-visible) {
+.live :deep(:focus-visible) {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
 }

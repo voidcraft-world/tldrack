@@ -1,26 +1,40 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
     PLAYBOOK_TITLE_MAX,
     PLAYBOOK_INSTRUCTION_MAX,
     PLAYBOOK_SKILLS_MAX,
     PLAYBOOK_SKILL_RE,
+    type PlaybookRunStep,
     type PlaybookStep,
 } from '@tldrack/schemas/playbooks';
-import type { Progress } from './board-model.ts';
+import { going_for, needs_text } from './board-model.ts';
 
-const props = defineProps<{ step: PlaybookStep; steps: PlaybookStep[]; directories: string[]; progress?: Progress }>();
-const emit = defineEmits<{ change: [step: PlaybookStep]; after: [source: string, checked: boolean] }>();
+const props = defineProps<{
+    step: PlaybookStep;
+    steps: PlaybookStep[];
+    directories: readonly string[];
+    progress?: PlaybookRunStep;
+    now: number;
+}>();
+/** `typing`: the field a keystroke is in. */
+const emit = defineEmits<{ change: [step: PlaybookStep, typing?: string]; after: [source: string, checked: boolean] }>();
 const skills = ref('');
 const error = ref('');
 watch(
-    () => (props.step.kind === 'agent' ? props.step.skills : []),
+    // Its text: the same names in a new list must not take away what is being typed.
+    () => (props.step.kind === 'agent' ? props.step.skills.join(', ') : ''),
     (names) => {
-        skills.value = names.join(', ');
+        skills.value = names;
         error.value = '';
     },
     { immediate: true }
 );
+/** A saved directory that was removed from the list is still this step's. */
+const places = computed(() => {
+    const { step, directories } = props;
+    return step.kind === 'agent' && !directories.includes(step.directory) ? [step.directory, ...directories] : directories;
+});
 
 function change_skills() {
     const step = props.step;
@@ -44,10 +58,18 @@ function toggle_after(id: string, input: HTMLInputElement) {
     emit('after', id, checked);
 }
 
-function change_title(input: HTMLInputElement) {
-    const title = input.value.trim();
-    input.value = title || props.step.title;
-    if (title && title !== props.step.title) emit('change', { ...props.step, title });
+/** What is being typed, as it is: a title is saved without the spaces at its ends, and never empty. */
+const title = ref('');
+watch(
+    () => props.step.title,
+    (saved) => {
+        if (title.value.trim() !== saved) title.value = saved;
+    },
+    { immediate: true }
+);
+function type_title() {
+    const text = title.value.trim();
+    if (text && text !== props.step.title) emit('change', { ...props.step, title: text }, 'title');
 }
 </script>
 
@@ -57,18 +79,27 @@ function change_title(input: HTMLInputElement) {
         <template v-if="progress">
             <h3>{{ step.title }}</h3>
             <p v-if="step.kind === 'agent'">{{ step.directory }}</p>
-            <p v-if="progress.line" class="question">{{ progress.line }}</p>
-            <p v-else class="state">{{ progress.state }}</p>
+            <p class="state">{{ progress.state }} {{ going_for(progress, now) }}</p>
+            <p v-if="needs_text(progress)" class="question">{{ needs_text(progress) }}</p>
             <p v-for="sub in progress.sub_steps" :key="sub.n">{{ sub.text }} · {{ sub.state }}</p>
-            <template v-if="step.kind === 'agent'">
+            <p v-for="caveat in progress.caveats" :key="caveat.text" class="question">{{ caveat.text }}</p>
+            <template v-if="progress.result">
+                <h2>Result</h2>
+                <p>{{ progress.result }}</p>
+            </template>
+            <template v-if="progress.note">
+                <h2>Your note</h2>
+                <p class="lines">{{ progress.note }}</p>
+            </template>
+            <template v-if="step.kind === 'agent' && step.instruction">
                 <h2>Instruction</h2>
-                <p>{{ step.instruction }}</p>
+                <p class="lines">{{ step.instruction }}</p>
             </template>
         </template>
         <template v-else>
             <label
                 >Title
-                <input :value="step.title" :maxlength="PLAYBOOK_TITLE_MAX" @change="change_title($event.target as HTMLInputElement)" />
+                <input v-model="title" :maxlength="PLAYBOOK_TITLE_MAX" @input="type_title" @change="title = step.title" />
             </label>
             <template v-if="step.kind === 'agent'">
                 <label
@@ -77,7 +108,7 @@ function change_title(input: HTMLInputElement) {
                         :value="step.directory"
                         @change="emit('change', { ...step, directory: ($event.target as HTMLSelectElement).value })"
                     >
-                        <option v-for="path in directories" :key="path">{{ path }}</option>
+                        <option v-for="path in places" :key="path">{{ path }}</option>
                     </select>
                 </label>
                 <label
@@ -86,7 +117,7 @@ function change_title(input: HTMLInputElement) {
                         rows="5"
                         :maxlength="PLAYBOOK_INSTRUCTION_MAX"
                         :value="step.instruction"
-                        @change="emit('change', { ...step, instruction: ($event.target as HTMLTextAreaElement).value })"
+                        @input="emit('change', { ...step, instruction: ($event.target as HTMLTextAreaElement).value }, 'instruction')"
                     ></textarea>
                 </label>
                 <label
@@ -174,6 +205,9 @@ input[type='checkbox'] {
 p {
     line-height: 1.5;
     color: var(--muted);
+}
+.lines {
+    white-space: pre-line;
 }
 .state {
     text-transform: uppercase;

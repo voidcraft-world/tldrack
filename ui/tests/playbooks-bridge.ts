@@ -1,0 +1,195 @@
+/**
+ * A scripted bridge under the PLAYBOOKS page: it keeps playbooks and their runs as the routes do
+ * (`bridge/tldrack/playbooks/routes.py`), and a test moves the steps. The page reads every answer through the zod schemas, so
+ * one that the real routes could not give fails there. The names are invented.
+ */
+import {
+    PLAYBOOK_FORMAT,
+    playbook_action_schema,
+    playbook_freed,
+    playbook_written_schema,
+    type Playbook,
+    type PlaybookAction,
+    type PlaybookBody,
+    type PlaybookRun,
+    type PlaybookRunStep,
+    type PlaybookWritten,
+} from '@tldrack/schemas/playbooks';
+
+export const FERN = '/garden/fern';
+export const MOSS = '/garden/moss';
+export const CEDAR = '/garden/cedar';
+export const directories = [FERN, MOSS, CEDAR];
+
+function body_of(title: string, steps: PlaybookWritten['steps']): PlaybookBody {
+    return playbook_written_schema.parse({ format: PLAYBOOK_FORMAT, title, steps });
+}
+
+export const UPDATE = body_of('Update dependencies', [
+    { id: 'fern', kind: 'agent', title: 'Update the client', directory: FERN, instruction: 'Update it.', skills: ['check-deps'], ask_first: true },
+    { id: 'moss', kind: 'agent', title: 'Update the server', directory: MOSS, instruction: 'Update it too.' },
+    { id: 'review', kind: 'you', title: 'Review both changes', after: ['fern', 'moss'], position: { x: 360, y: 80 } },
+]);
+export const SYNC = body_of('Sync pull requests', [
+    { id: 'fern', kind: 'agent', title: 'Sync the client', directory: FERN, instruction: 'Refresh open pull requests.' },
+    { id: 'cedar', kind: 'agent', title: 'Sync the docs', directory: CEDAR, instruction: 'Flag conflicts.', after: ['fern'] },
+]);
+
+type Answer = { status: number; body: unknown };
+const refused = (status: number, code: string, more: object = {}): Answer => ({ status, body: { ok: false, code, error: `refused: ${code}`, ...more } });
+
+export function playbooks_bridge() {
+    let seconds = 1_790_000_000;
+    let ids = 0;
+    const next = (prefix: string) => `${prefix}-${(++ids).toString(16).padStart(8, '0')}`;
+    const playbooks: Playbook[] = [];
+    const runs: PlaybookRun[] = [];
+    const log: { path: string; query: Record<string, string>; action?: PlaybookAction; secret: string | null }[] = [];
+    const state = {
+        /** Nothing answers. */
+        down: false,
+        /** The next action is carried out, and its answer is lost. */
+        lose_answer: false,
+        /** What the next action gets in place of its answer. */
+        refuse: null as Answer | null,
+        /** Holds every answer to an action back until it resolves. */
+        hold: null as Promise<void> | null,
+        on: true as boolean | null,
+        delivered: 0,
+    };
+
+    const find = (id: string) => playbooks.find((one) => one.id === id)!;
+    const find_run = (id: string) => runs.find((one) => one.id === id)!;
+
+    /** Another page's save, or this one's. */
+    function write(body: PlaybookBody, id?: string): Playbook {
+        seconds += 60;
+        const made = id === undefined ? undefined : find(id);
+        const playbook = { id: id ?? next('P'), rev: (made?.rev ?? 0) + 1, updated_at: seconds, archived: false, open_run: made?.open_run ?? null, body };
+        if (made) playbooks.splice(playbooks.indexOf(made), 1, playbook);
+        else playbooks.unshift(playbook);
+        return playbook;
+    }
+
+    function free(run: PlaybookRun): void {
+        for (const id of playbook_freed(run.body.steps, new Map(run.steps.map(({ step, state: is }) => [step, is])))) {
+            const you = run.body.steps.find((step) => step.id === id)!.kind === 'you';
+            Object.assign(run.steps.find(({ step }) => step === id)!, { state: 'ready', needs: you ? 'you' : null });
+        }
+    }
+
+    function start(playbook: Playbook, note: string | null = null, notes: { step: string; text: string }[] = []): PlaybookRun {
+        const steps = playbook.body.steps.map(
+            ({ id }): PlaybookRunStep => ({
+                step: id, state: 'waiting', rev: 1, attempt: 0, note: notes.find(({ step }) => step === id)?.text ?? null, needs: null, line: null,
+                session: null, result: null, by: null, started_at: null, ended_at: null, sub_steps: [], caveats: [],
+            })
+        );
+        const run: PlaybookRun = {
+            id: next('RUN'), seq: runs.length + 1, playbook: playbook.id, playbook_rev: playbook.rev, state: 'open', note, started_at: seconds,
+            ended_at: null, rev: 1, body: playbook.body, steps, learned: [], taught: [],
+        };
+        free(run);
+        runs.unshift(run);
+        playbook.open_run = run.id;
+        return run;
+    }
+
+    function end(run: PlaybookRun, how: 'done' | 'stopped'): void {
+        Object.assign(run, { state: how, ended_at: seconds, rev: 2 });
+        for (const step of run.steps) Object.assign(step, { needs: null, line: null });
+        find(run.playbook).open_run = null;
+    }
+
+    function act(action: PlaybookAction): Answer {
+        const playbook = 'id' in action && action.id ? find(action.id) : undefined;
+        if (action.action === 'save') {
+            if (playbook && JSON.stringify(playbook.body) === JSON.stringify(action.body)) return { status: 200, body: { ok: true, playbook } };
+            if (playbook && playbook.rev !== action.if_rev) return refused(409, 'stale_rev', { playbook });
+            return { status: 200, body: { ok: true, playbook: write(action.body, action.id) } };
+        }
+        if (action.action === 'run' && playbook) {
+            if (playbook.open_run) return refused(409, 'run_open', { run: find_run(playbook.open_run) });
+            if (playbook.rev !== action.if_rev) return refused(409, 'stale_rev', { playbook });
+            return { status: 200, body: { ok: true, run: start(playbook, action.note, action.notes), replayed: false, missing: [] } };
+        }
+        if (action.action === 'stop') {
+            const run = find_run(action.run);
+            if (run.state !== 'open') return refused(422, 'run_over');
+            end(run, 'stopped');
+            return { status: 200, body: { ok: true, run } };
+        }
+        return refused(400, 'invalid');
+    }
+
+    function read(query: Record<string, string>): Answer {
+        if (query.run) return { status: 200, body: { run: runs.find(({ id }) => id === query.run) ?? null } };
+        if (query.id) return { status: 200, body: { playbook: find(query.id) ?? null, versions: [], next_before: null } };
+        const rows = playbooks.map(({ body, ...more }) => ({ ...more, title: body.title, summary: body.summary, steps: body.steps.length, last_run: null }));
+        const open = runs
+            .filter((run) => run.state === 'open')
+            .map(({ body, steps, rev: _rev, learned: _learned, taught: _taught, ...more }) => ({
+                ...more,
+                title: body.title,
+                steps: steps.map(({ step, state: is, needs }, at) => ({ step, title: body.steps[at]!.title, state: is, needs })),
+                caveats: [],
+            }));
+        const places = directories.map((path) => ({ label: path.slice(8), path }));
+        return { status: 200, body: { playbooks: rows, archived: 0, runs: open, drafts: [], directories: places } };
+    }
+
+    async function answer(url: URL, init?: RequestInit): Promise<Answer> {
+        const query = Object.fromEntries(url.searchParams);
+        const secret = new Headers(init?.headers).get('X-VC-Decision-Secret');
+        const entry: (typeof log)[number] = { path: url.pathname, query, secret };
+        log.push(entry);
+        if (url.pathname === '/features') return { status: 200, body: { features: [{ key: 'playbooks', on: state.on }] } };
+        if (url.pathname === '/decision-secret') return { status: 200, body: { secret: 'a'.repeat(64) } };
+        if (url.pathname === '/focus') return { status: 200, body: { ok: true, delivered: state.delivered } };
+        if (url.pathname === '/playbooks') return read(query);
+        if (secret === null) return refused(403, 'not_operator');
+        const action = playbook_action_schema.parse(JSON.parse(String(init?.body)));
+        entry.action = action;
+        if (state.hold) await state.hold;
+        const given = state.refuse ?? act(action);
+        state.refuse = null;
+        if (state.lose_answer) {
+            state.lose_answer = false;
+            throw new TypeError('Failed to fetch');
+        }
+        return given;
+    }
+
+    return {
+        state,
+        log,
+        playbooks,
+        runs,
+        write,
+        start: (id: string) => start(find(id)),
+        /** What the engine and the agents do to one step. */
+        move: (run: PlaybookRun, id: string, more: Partial<PlaybookRunStep>) => {
+            const step = run.steps.find((one) => one.step === id)!;
+            const works = more.state === 'running';
+            const settled = more.state === 'done';
+            Object.assign(
+                step,
+                { needs: null, line: null, rev: step.rev + 1 },
+                works && !step.session
+                    ? { attempt: 1, started_at: seconds, session: { lineage: `a0a0a0a0-0000-4000-8000-${String(++ids).padStart(12, '0')}`, name: `vc-${id}` } }
+                    : {},
+                settled ? { ended_at: seconds, by: 'agent', result: 'Done.' } : {},
+                more
+            );
+            free(run);
+            if (run.steps.every(({ state: is }) => is === 'done')) end(run, 'done');
+        },
+        actions: () => log.flatMap(({ action }) => action ?? []),
+        fetch: async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+            if (state.down) throw new TypeError('Failed to fetch');
+            const { status, body } = await answer(new URL(String(input)), init);
+            return new Response(JSON.stringify(body), { status });
+        },
+    };
+}
+export type PlaybooksBridge = ReturnType<typeof playbooks_bridge>;

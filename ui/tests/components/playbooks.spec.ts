@@ -4,20 +4,29 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AgentCanvasPane from '../../src/agent-rack/AgentCanvasPane.vue';
 import { FEATURE_SWITCH_POLL_MS } from '../../src/agent-rack/feature-switch.ts';
 import { PLAYBOOKS_PAGE, SETTINGS_PAGE } from '../../src/config/pages.ts';
-import { local_fetch } from '../../src/engine/terminal/local-network-gate.ts';
+import { local_event_source, local_fetch } from '../../src/engine/terminal/local-network-gate.ts';
 import PlaybookBoard from '../../src/playbooks/PlaybookBoard.vue';
-import { books, directories } from '../../src/playbooks/sample-playbooks.ts';
+import { SAVE_AFTER_MS } from '../../src/playbooks/playbooks-client.ts';
 import PlaybooksPage from '../../src/playbooks/PlaybooksPage.vue';
+import { answer_focus } from '../../src/agent-rack/rack-focus.ts';
+import { bridge_origin, set_bridge_origin } from '../../src/config/bridge-origin.ts';
+import { SYNC, UPDATE, directories, playbooks_bridge, type PlaybooksBridge } from '../playbooks-bridge.ts';
 
-vi.mock('../../src/engine/terminal/local-network-gate.ts', () => ({ local_fetch: vi.fn() }));
+vi.mock('../../src/engine/terminal/local-network-gate.ts', () => ({ local_fetch: vi.fn(), local_event_source: vi.fn(() => null) }));
 
 /** What the bridge says of the switch; null: it does not answer. */
 let on: boolean | null;
+let bridge: PlaybooksBridge;
+let bridges = 0;
 beforeEach(() => {
     vi.useFakeTimers();
-    vi.mocked(local_fetch).mockImplementation(async () => {
+    bridge = playbooks_bridge();
+    // The decision secret is cached per bridge, so each test has one of its own.
+    set_bridge_origin(`http://board-${++bridges}.test:7682`);
+    vi.mocked(local_fetch).mockImplementation(async (input, init) => {
         if (on === null) throw new TypeError('Failed to fetch');
-        return Response.json({ features: [{ key: 'playbooks', on }] });
+        bridge.state.on = on;
+        return bridge.fetch(input, init);
     });
 });
 afterEach(() => {
@@ -32,6 +41,7 @@ async function next_read(): Promise<void> {
 }
 
 test('the page claims nothing before an answer, then says off, on, and keeps its last answer through a hiccup', async () => {
+    observe_board();
     on = null;
     const page = mount(PlaybooksPage);
     expect(page.get('main').text()).toBe('');
@@ -41,13 +51,13 @@ test('the page claims nothing before an answer, then says off, on, and keeps its
     await next_read();
     expect(page.text()).toContain('Playbooks are off');
     expect(page.get('main a').attributes('href')).toBe(new URL(`${SETTINGS_PAGE}#features`, location.href).href);
+    expect(bridge.log.some(({ path }) => path !== '/features')).toBe(false);
     on = true;
     document.dispatchEvent(new Event('visibilitychange')); // back from Settings: read at once
-    await flushPromises();
-    expect(page.get('main').text()).toBe('No playbooks yet.');
+    await vi.waitFor(() => expect(page.get('main').text()).toContain('No playbooks yet.'));
     on = null;
     await next_read();
-    expect(page.get('main').text()).toBe('No playbooks yet.');
+    expect(page.get('main').text()).toContain('No playbooks yet.');
     const reads = vi.mocked(local_fetch).mock.calls.length;
     page.unmount();
     document.dispatchEvent(new Event('visibilitychange'));
@@ -91,52 +101,32 @@ function observe_board() {
     );
 }
 
-test('the sample waits for the switch, shows both invented playbooks, and leaves no edits behind', async () => {
+/** The board over the scripted bridge, UPDATE on it. Only the clocks of the page are real. */
+async function board_page(bodies = [SYNC, UPDATE], before = () => {}) {
     vi.useRealTimers();
     observe_board();
-    on = false;
-    history.replaceState(null, '', '#sample');
-    const page = mount(PlaybooksPage);
-    await flushPromises();
-    expect(page.text()).toContain('Playbooks are off');
     on = true;
-    document.dispatchEvent(new Event('visibilitychange'));
-    await vi.waitFor(() => expect(page.findAll('.book')).toHaveLength(2));
-    await page.get('.tray').trigger('click');
-    expect(page.get('.book').text()).toContain('4 steps');
-    await page.findAll('.book')[1].trigger('click');
-    await flushPromises();
-    const run = page.get('.ground').text();
-    for (const word of ['running', 'done', 'waiting', 'asks', 'Compare branches', 'Run server tests', 'setup guide'])
-        expect(run).toContain(word);
-    expect(page.find('.tray').exists()).toBe(false);
-    expect(page.find('.details input').exists()).toBe(false);
-    await page.get('.book').trigger('click');
-    expect(page.get('.book').text()).toContain('4 steps');
-    history.replaceState(null, '', location.pathname);
-    window.dispatchEvent(new Event('hashchange'));
-    await flushPromises();
-    expect(page.get('main').text()).toBe('No playbooks yet.');
-    history.replaceState(null, '', '#sample');
-    window.dispatchEvent(new Event('hashchange'));
-    await flushPromises();
-    expect(page.get('.book').text()).toContain('3 steps');
-    history.replaceState(null, '', location.pathname);
-});
-
-async function board_page() {
-    vi.useRealTimers();
-    observe_board();
-    const page = mount(PlaybookBoard, { props: { books, directories }, attachTo: document.body });
-    await flushPromises();
+    for (const body of bodies) bridge.write(structuredClone(body));
+    before();
+    const page = mount(PlaybookBoard, { attachTo: document.body });
+    await vi.waitFor(() => expect(page.findAll('.book')).toHaveLength(bodies.length));
+    if (bodies.length) await vi.waitFor(() => expect(page.find('.step').exists()).toBe(true));
     const flow = page.getComponent(VueFlow);
     const button = (text: string) => page.findAll('button').find((item) => item.text() === text)!;
-    return { page, flow, button };
+    /** Coming back to the page reads at once, as the bridge's event would. */
+    const reread = async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+        await flushPromises();
+        await flushPromises();
+    };
+    const saved = () => vi.waitFor(() => expect(page.get('.saved').text()).toBe('Saved'), { timeout: SAVE_AFTER_MS + 1000 });
+    return { page, flow, button, reread, saved };
 }
 
 test('drop two directories, draw and remove their line, then delete and restore a step with the toolbar', async () => {
-    const { page, flow, button } = await board_page();
+    const { page, flow, button, saved } = await board_page();
     await button('+ New').trigger('click');
+    await flushPromises();
     for (const [index, path] of directories.slice(0, 2).entries()) {
         const transfer = new Map<string, string>();
         const dataTransfer = { setData: transfer.set.bind(transfer), getData: transfer.get.bind(transfer) };
@@ -166,6 +156,11 @@ test('drop two directories, draw and remove their line, then delete and restore 
     await button('Undo').trigger('click');
     expect(flow.props('nodes')).toHaveLength(2);
     expect(flow.props('edges')).toHaveLength(1);
+    expect(page.get('.step').text()).not.toMatch(/ready|waiting/i);
+    await page.get('.title').setValue('Two gardens');
+    await saved();
+    expect(bridge.playbooks).toHaveLength(3);
+    expect(bridge.playbooks[0].body).toMatchObject({ title: 'Two gardens', steps: [{ directory: directories[0] }, { directory: directories[1], after: [first.id] }] });
 });
 
 test('keyboard activation adds a step, Runs after connects it, and Delete then Ctrl+Z works even after focus is gone', async () => {
@@ -209,6 +204,168 @@ test('the selected agent edits its own fields and displays literal text', async 
         skills: ['review', 'tools:test'],
         ask_first: false,
     });
+    await page.get('.details input').setValue('  ');
     expect(page.get('.step').text()).toContain('<b>First</b>');
     expect(page.find('.step b').exists()).toBe(false);
+});
+
+test('text that is being typed outlives a poll and a failed save, and is saved with RETRY', async () => {
+    const { page, button, reread, saved } = await board_page();
+    bridge.state.refuse = { status: 507, body: { ok: false, code: 'full', error: 'the store of playbooks is full' } };
+    await page.get('textarea').setValue('Water it. ');
+    await vi.waitFor(() => expect(page.get('.saved').text()).toBe('Not saved'), { timeout: 2000 });
+    expect(page.get('.wide').text()).toContain('What you wrote is still here');
+    await reread();
+    expect(page.get<HTMLTextAreaElement>('textarea').element.value).toBe('Water it. ');
+    const leave = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leave);
+    expect(leave.defaultPrevented).toBe(true);
+    await button('Retry').trigger('click');
+    await saved();
+    expect(bridge.playbooks[0].body.steps[0]).toMatchObject({ instruction: 'Water it. ' });
+    const late = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(late);
+    expect(late.defaultPrevented).toBe(false);
+});
+
+test('a conflict shows when each version was made, and keeps the one that is picked', async () => {
+    const { page, button, saved } = await board_page();
+    const theirs = bridge.write({ ...UPDATE, title: 'Theirs' }, bridge.playbooks[0].id);
+    await page.get('.title').setValue('Mine');
+    await vi.waitFor(() => expect(page.text()).toContain('changed somewhere else'), { timeout: 2000 });
+    expect(page.text()).toContain('Keep mine, from ' + new Date().toLocaleDateString());
+    await button('Keep the other, from ' + new Date(theirs.updated_at * 1000).toLocaleString()).trigger('click');
+    await saved();
+    expect(page.get<HTMLInputElement>('.title').element.value).toBe('Theirs');
+    expect(bridge.playbooks[0].body.title).toBe('Theirs');
+});
+
+test('RUN opens a sheet that names each directory, its second press sends the notes, and STOP takes two', async () => {
+    const { page, button } = await board_page();
+    await button('RUN').trigger('click');
+    const sheet = page.get('form.sheet');
+    for (const words of [directories[0], directories[1], 'You do this step', 'approves what these steps say', 'does not lock'])
+        expect(sheet.text()).toContain(words);
+    expect(bridge.actions()).toEqual([]);
+    const [run_note, , moss_note] = sheet.findAll('textarea');
+    await run_note.setValue('Skip the beta');
+    await moss_note.setValue('Minor only');
+    bridge.state.refuse = { status: 422, body: { ok: false, code: 'unknown_directory', error: 'not a saved directory', steps: ['moss'] } };
+    await sheet.trigger('submit');
+    await vi.waitFor(() => expect(sheet.get('[role=alert]').text()).toContain('Update the server'));
+    expect(run_note.element.value).toBe('Skip the beta');
+    await sheet.trigger('submit');
+    await vi.waitFor(() => expect(page.get('.run').text()).toContain('RUNNING'));
+    expect(bridge.actions().at(-1)).toMatchObject({ action: 'run', note: 'Skip the beta', notes: [{ step: 'moss', text: 'Minor only' }] });
+    expect(page.find('form.sheet').exists()).toBe(false);
+    expect(page.find('.tray').exists()).toBe(false);
+    expect(page.find('.details input').exists()).toBe(false);
+    await button('STOP').trigger('click');
+    expect(page.text()).toContain('Sessions that are at work go on');
+    expect(bridge.runs[0].state).toBe('open');
+    await button('STOP? PRESS AGAIN').trigger('click');
+    await vi.waitFor(() => expect(page.get('.run').text()).toContain('stopped'));
+    await button('Back to editing').trigger('click');
+    expect(page.find('.title').exists()).toBe(true);
+});
+
+test('a playbook that cannot run says why before anything is sent', async () => {
+    const { page, button } = await board_page([{ ...SYNC, steps: [{ ...SYNC.steps[0], instruction: ' ' } as never] }]);
+    await button('RUN').trigger('click');
+    expect(page.get('form.sheet [role=alert]').text()).toContain('Sync the client');
+    expect(button('START THE RUN').attributes('disabled')).toBeDefined();
+    await page.get('form.sheet').trigger('keydown', { key: 'Escape' });
+    expect(page.find('form.sheet').exists()).toBe(false);
+});
+
+test('a running board moves by itself, starts at the step that asks, and draws its text as text', async () => {
+    const { page, reread } = await board_page([UPDATE], () => {
+        const run = bridge.start(bridge.playbooks[0].id);
+        bridge.move(run, 'moss', { state: 'running', needs: 'asks', line: '<b>Old</b> or new guide?', sub_steps: [{ n: 1, text: 'Compare branches', state: 'done' }] });
+        bridge.move(run, 'fern', { needs: 'held', line: 'Another session is at work' });
+    });
+    const step = (at: number) => page.findAll('.step')[at].text();
+    await vi.waitFor(() => expect(step(1)).toContain('asks'));
+    expect(step(1)).toContain('<b>Old</b> or new guide?');
+    expect(step(1)).toContain('Compare branches');
+    expect(page.get('.details').text()).toContain('Update the server');
+    expect(step(0)).toContain('Another session is at work');
+    expect(step(2)).toContain('waiting');
+    expect(page.get('.book').text()).toContain('needs you');
+    const [run] = bridge.runs;
+    bridge.move(run, 'moss', { state: 'running', needs: 'stopped' });
+    bridge.move(run, 'fern', { state: 'running' });
+    await reread();
+    await vi.waitFor(() => expect(step(1)).toContain('did not say that it is done'));
+    expect(step(0)).toContain('running');
+    bridge.move(run, 'fern', { state: 'done' });
+    bridge.move(run, 'moss', { state: 'done', note: 'Mind the frost' });
+    await reread();
+    await vi.waitFor(() => expect(step(2)).toContain('Your turn.'));
+    expect(page.get('.details').text()).toContain('Mind the frost');
+    expect(page.get('.details').text()).toContain('Done.');
+});
+
+test('a press on a step opens its session on the rack, and one with no session only shows the step', async () => {
+    const { page, reread } = await board_page([UPDATE]);
+    const open = vi.spyOn(window, 'open').mockReturnValue(window);
+    const run = bridge.start(bridge.playbooks[0].id);
+    bridge.move(run, 'fern', { state: 'running' });
+    await reread();
+    await vi.waitFor(() => expect(page.get('.step').attributes('title')).toBe('Open vc-fern on the rack'));
+    await page.findAll('.step')[1].trigger('click');
+    expect(bridge.log.some(({ path }) => path === '/focus')).toBe(false);
+    await page.get('.step').trigger('click');
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith(expect.stringMatching(/index\.html#session=vc-fern$/), 'tldrack-rack'), { timeout: 2000 });
+    expect(bridge.log.find(({ path }) => path === '/focus')?.query).toEqual({ session: 'vc-fern', target: 'rack' });
+    open.mockReturnValue(null);
+    await page.get('.step').trigger('click');
+    await vi.waitFor(() => expect(page.get('.ground [role=status]').text()).toContain('blocked'), { timeout: 2000 });
+});
+
+test('another playbook starts at its first step, and an empty one cannot run', async () => {
+    const { page, button } = await board_page();
+    await page.findAll('.book').find((book) => book.text().includes(SYNC.title))!.trigger('click');
+    await vi.waitFor(() => expect(page.get<HTMLInputElement>('.title').element.value).toBe(SYNC.title));
+    expect(page.get<HTMLInputElement>('.details input').element.value).toBe(SYNC.steps[0].title);
+    await button('+ New').trigger('click');
+    await flushPromises();
+    await button('RUN').trigger('click');
+    expect(page.get('form.sheet [role=alert]').text()).toBe('Add a step first.');
+    await button('Cancel').trigger('click');
+    expect(page.find('form.sheet').exists()).toBe(false);
+});
+
+test('leaving the page saves at once, and a conflict can keep what is here', async () => {
+    const { page, button, saved } = await board_page();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    await page.get('.title').setValue('Typed last');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.waitFor(() => expect(bridge.playbooks[0].body.title).toBe('Typed last'), { timeout: SAVE_AFTER_MS / 2 });
+    hidden.mockReturnValue(false);
+    bridge.write({ ...UPDATE, title: 'Theirs' }, bridge.playbooks[0].id);
+    await page.get('.title').setValue('Mine');
+    await vi.waitFor(() => expect(page.text()).toContain('Keep mine'), { timeout: 2000 });
+    await button(page.findAll('button').find((item) => item.text().startsWith('Keep mine'))!.text()).trigger('click');
+    await saved();
+    expect(bridge.playbooks[0].body.title).toBe('Mine');
+});
+
+test('a step whose session is not on the rack any more says so, and the stream closes with the page', async () => {
+    const stream = { addEventListener: vi.fn(), close: vi.fn() };
+    vi.mocked(local_event_source).mockReturnValue(stream as never);
+    const { page } = await board_page([UPDATE], () => {
+        const run = bridge.start(bridge.playbooks[0].id);
+        bridge.move(run, 'fern', { state: 'running', needs: 'gone', caveats: [{ text: 'The gate sticks', again: false }] });
+    });
+    await vi.waitFor(() => expect(page.get('.details').text()).toContain('The gate sticks'));
+    await page.get('.step').trigger('click');
+    answer_focus({ bridge: bridge_origin(), session: 'vc-fern', shown: false });
+    await vi.waitFor(() => expect(page.get('.ground [role=status]').text()).toBe('vc-fern is not on the rack any more.'), { timeout: 600 });
+    await page.get('.step').trigger('click');
+    answer_focus({ bridge: bridge_origin(), session: 'vc-fern', shown: true });
+    await vi.waitFor(() => expect(page.get('.ground [role=status]').text()).toBe('vc-fern is open on the rack.'), { timeout: 600 });
+    expect(stream.addEventListener).toHaveBeenCalledWith('snapshot', expect.any(Function));
+    page.unmount();
+    expect(stream.close).toHaveBeenCalled();
 });
