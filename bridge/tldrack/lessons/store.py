@@ -371,10 +371,14 @@ class LessonStore:
         with self.db.write() as conn:
             conn.execute("INSERT INTO lesson_switch (id, first_on) VALUES (1, ?) ON CONFLICT DO NOTHING", (float(self.clock()),))
 
-    def note_unassigned(self) -> None:
-        """A step started with no assignment, because storing it failed."""
-        with self.db.write() as conn:
-            conn.execute("UPDATE lesson_switch SET unassigned = unassigned + 1")
+    def note_unassigned(self, conn: sqlite3.Connection) -> None:
+        """A step starts with no assignment, because storing it failed: counted inside the transaction that starts it. Lessons
+        are on then, so where that was never noted, it is now."""
+        conn.execute(
+            "INSERT INTO lesson_switch (id, first_on, unassigned) VALUES (1, ?, 1)"
+            " ON CONFLICT (id) DO UPDATE SET unassigned = unassigned + 1",
+            (float(self.clock()),),
+        )
 
     # ── An attempt, from the press to its end ──
 
@@ -515,6 +519,25 @@ class LessonStore:
             return Reported(stored["id"], stored["rev"], replayed=False)
 
     # ── What a step is given ──
+
+    def given_now(self, conn: sqlite3.Connection, repository: str) -> list[match.ScopedLesson]:
+        """The lessons a step of `repository` may be given now: kept, and not expired."""
+        rows = conn.execute(
+            "SELECT id, created_at, words FROM lessons WHERE repository = ? AND state = 'kept' AND expires_at > ?",
+            (repository, self._now()),
+        )
+        return [
+            match.ScopedLesson(id=row["id"], repository=repository, at=row["created_at"], scope=json.loads(row["words"])["scope"])
+            for row in rows
+        ]
+
+    @staticmethod
+    def arms_since(conn: sqlite3.Connection, repository: str, block: int) -> list[str]:
+        """The arms of the repository's matching steps since the last whole `block` of them, the newest first."""
+        matching = "FROM lesson_assignments WHERE repository = ? AND arm <> 'no_match'"
+        count = conn.execute(f"SELECT COUNT(*) {matching}", (repository,)).fetchone()[0]
+        rows = conn.execute(f"SELECT arm {matching} ORDER BY seq DESC LIMIT ?", (repository, count % block))
+        return [row["arm"] for row in rows]
 
     def assign(self, conn: sqlite3.Connection, step: Chosen) -> Assignment:
         """Store a step's arm, inside the transaction that starts it. The first one stays, whatever is chosen later."""
