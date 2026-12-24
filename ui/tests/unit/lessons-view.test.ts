@@ -15,6 +15,7 @@ import {
     LESSON_TEXT_MAX,
     type LessonAction,
     type LessonCounts,
+    type LessonDetailReply,
     type LessonFailedReason,
     type LessonPreviewReply,
     type LessonRecord,
@@ -35,6 +36,7 @@ import {
     entry_text,
     form_reason,
     form_words,
+    lesson_uses,
     make_decision,
     make_keep,
     make_preview,
@@ -42,6 +44,7 @@ import {
     make_reflect_all,
     match_text,
     nudge,
+    older_reports_text,
     opening_tab,
     outcome_for,
     outcome_text,
@@ -53,6 +56,7 @@ import {
     scope_of,
     standing_text,
     tab_count,
+    unassigned_text,
 } from '../../src/agent-rack/lessons-view.ts';
 import { DRAFT, HISTORY, KEPT, WAITING_RUN, reply, step } from '../lessons-exchange.ts';
 
@@ -256,6 +260,49 @@ describe('deciding', () => {
         assert.deepEqual(make_decision(DRAFT, 'drop', ' \n'), { ok: true, action: head });
         assert.deepEqual(make_decision(DRAFT, 'drop', ' Too narrow. '), { ok: true, action: { ...head, reason: 'Too narrow.' } });
         assert.equal(make_decision(DRAFT, 'drop', 'x'.repeat(LESSON_TEXT_MAX + 1)).ok, false);
+    });
+});
+
+describe('where a lesson went', () => {
+    const WHOLE = reply<LessonDetailReply>('The lesson with its whole history');
+    const id = WHOLE.lesson!.id;
+    const { assignments } = WHOLE;
+    const heads = (steps: Parameters<typeof lesson_uses>[1]) => lesson_uses(id, steps, []).map(({ heading }) => heading);
+
+    test('no use is no group, and an arm with no step is not drawn', () => {
+        assert.deepEqual(heads({ assignments: [], given: 0, held_out: 0 }), []);
+        const given = assignments.filter(({ arm }) => arm === 'given');
+        assert.deepEqual(heads({ assignments: given, given: 2, held_out: 0 }), ['GIVEN TO 2 STEPS']);
+    });
+
+    test('both arms: each step with the rev it was given, what matched, and its own wrong reports', () => {
+        const [given, held_out] = lesson_uses(id, WHOLE, WHOLE.history);
+        assert.deepEqual([given!.heading, held_out!.heading], ['GIVEN TO 2 STEPS', 'HELD BACK FROM 1 STEP, TO COMPARE']);
+        const said = (group: typeof given) => group!.uses.map(({ step, rev, why, reports }) => [`${step.run} ${step.step}`, rev, why, reports]);
+        assert.deepEqual(said(given), [
+            ['R0415-1b1b S1', 4, 'store/*.py fits store/shelf.py', [9, 7]],
+            ['R0414-1a1a S1', 2, 'store/**/*.sql fits store/menu.sql · says “view”', [6, 3]],
+        ]);
+        assert.deepEqual(said(held_out), [['R0414-1a1a S2', 2, 'says “rename column” · says “view”', []]]);
+    });
+
+    test('a step that was given two lessons says what matched this one', () => {
+        const [first] = assignments;
+        const other = { id: 'L-0000eeee', rev: 7, match: { paths: [], terms: ['other'] } };
+        const [group] = lesson_uses(id, { assignments: [{ ...first!, lessons: [other, ...first!.lessons] }], given: 1, held_out: 0 }, []);
+        assert.deepEqual([group!.uses[0]!.rev, group!.uses[0]!.why], [4, 'store/*.py fits store/shelf.py']);
+    });
+
+    test('more steps than are listed, and reports that are not read yet, are said', () => {
+        assert.deepEqual(heads({ assignments, given: 60, held_out: 1 }), ['GIVEN TO 60 STEPS · THE NEWEST 2', 'HELD BACK FROM 1 STEP, TO COMPARE']);
+        assert.equal(older_reports_text(WHOLE.lesson!, WHOLE.history), null);
+        assert.match(older_reports_text(WHOLE.lesson!, WHOLE.history.slice(0, 1))!, /^3 older wrong reports not read yet/);
+    });
+
+    test('steps with no choice of lessons are counted, and nothing is said of none or of not known', () => {
+        assert.deepEqual([unassigned_text(undefined), unassigned_text(0)], [null, null]);
+        assert.match(unassigned_text(1)!, /^1 step started .* No lesson lists it\.$/);
+        assert.match(unassigned_text(3)!, /^3 steps started .* No lesson lists them\.$/);
     });
 });
 

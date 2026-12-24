@@ -388,6 +388,48 @@ test('a paused lesson shows the worker’s reason above KEEP', () => {
     expect(view.findAll('.lessons__detail ol > li')).toHaveLength(WHOLE.history.length);
 });
 
+test('a kept lesson lists the steps that got it and those held back, with why, whether the brief was read, and each wrong report', async () => {
+    const { assignments, given, held_out, history } = WHOLE;
+    const kept = { ...KEPT, reports: WHOLE.lesson!.reports, wrong: WHOLE.lesson!.wrong, rev: WHOLE.lesson!.rev };
+    const steps = { assignments: [{ ...assignments[0]!, read_at: null }, ...assignments.slice(1)], given, held_out };
+    // Its runs are on no page of runs: they ended long ago, and a row needs nothing of them.
+    const view = bar(reading({ lesson: kept, steps, history }));
+    const rows = (arm: string) => view.findAll(`[data-arm=${arm}] > li`).map((row) => row.text());
+    const [unread, read] = rows('given');
+    for (const part of ['Drop the shelf column', 'R0415-1b1b S1', 'r4', 'Matched: store/*.py fits store/shelf.py', 'Brief not read', 'Reported it wrong: r9, r7']) expect(unread).toContain(part);
+    expect(read).toMatch(/Brief read \d+d.*Reported it wrong: r6, r3/);
+    const [held] = rows('held_out');
+    expect(held).toContain('Rename column shelf in every view');
+    expect(held).toContain('Matched: says “rename column”');
+    // Nothing was shown to it, so there is nothing to have read or reported; and no row says how its step ended.
+    expect(held).not.toMatch(/Brief|Reported/);
+    expect(view.text()).not.toMatch(/\b(corrected|clean)\b/i);
+
+    // With the older history not read yet, the reports that are missing are counted.
+    expect(view.text()).not.toContain('older wrong report');
+    await view.setProps({ lessons: reading({ lesson: kept, steps, history: history.slice(0, 1), more: true }) });
+    expect(view.text()).toContain('3 older wrong reports not read yet');
+});
+
+test('a kept lesson that no step got says so, a draft says nothing of steps, and an unread one claims nothing', async () => {
+    const none = { assignments: [], given: 0, held_out: 0 };
+    const view = bar(reading({ lesson: KEPT, steps: none }));
+    expect(view.get('.lessons__unused').text()).toBe('No step was given it, and none was held back.');
+    await view.setProps({ lessons: reading({ steps: none }) });
+    expect(view.find('.lessons__unused').exists()).toBe(false);
+    await view.setProps({ lessons: reading({ lesson: KEPT, steps: null }) });
+    expect(view.find('.lessons__unused').exists()).toBe(false);
+});
+
+test('steps that started with no choice of lessons are counted over the list and over a lesson, when there are any', async () => {
+    const view = bar(listed({ unassigned: 2 }));
+    expect(view.get('.lessons__unassigned').text()).toContain('2 steps started with no choice of lessons');
+    await view.setProps({ lessons: listed({ unassigned: 2, detail: base_detail }) });
+    expect(view.find('.lessons__unassigned').exists()).toBe(true);
+    await view.setProps({ lessons: listed({ unassigned: 0 }) });
+    expect(view.find('.lessons__unassigned').exists()).toBe(false);
+});
+
 test('markup in any text stays text', async () => {
     const hostile = '<img src=x onerror="alert(1)"><b>bold</b>';
     const words = { cue: hostile, lesson: hostile, scope: { paths: [hostile], terms: [hostile] } };
@@ -404,11 +446,13 @@ test('markup in any text stays text', async () => {
         { kind: 'drafted', rev: 1, at: 1, words },
     ] as const;
     const refused = outcome_of({ sent: { action: 'keep', id: DRAFT.id, if_rev: 1 }, status: 'refused', error: hostile });
-    const view = bar(reading({ lesson: bad, source, preview, history }, refused));
+    const step = { ...WHOLE.assignments[0]!, title: hostile, lessons: [{ id: bad.id, rev: 1, match }] };
+    const steps = { assignments: [step], given: 1, held_out: 0 };
+    const view = bar(reading({ lesson: bad, source, preview, history, steps }, refused));
     const clean = () => expect(view.find('img, b').exists()).toBe(false);
     clean();
-    // Reason, cue, lesson, scope twice, outcome, step title and match three times, why, repository, tried twice, cited twice, history: a reason, cue, lesson, scope twice.
-    expect(view.text().split(hostile).length - 1).toBe(21);
+    // Reason, cue, lesson, scope twice, outcome, past step title and match three times, given step the same, why, repository, tried twice, cited twice, history: a reason, cue, lesson, scope twice.
+    expect(view.text().split(hostile).length - 1).toBe(25);
     await act(view, 'edit').trigger('click');
     clean();
     expect(view.findAll('textarea').every((one) => one.element.value === hostile)).toBe(true);

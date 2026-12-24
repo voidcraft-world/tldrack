@@ -28,6 +28,7 @@ import {
     lesson_standing,
     type LessonAction,
     type LessonArm,
+    type LessonAssignment,
     type LessonConfidence,
     type LessonDecision,
     type LessonEntry,
@@ -45,7 +46,7 @@ import {
     type LessonWords,
 } from '@tldrack/schemas/lessons.ts';
 
-import type { LessonsCommand, LessonsCount, LessonsOutcome, LessonsPress, LessonsTab } from './lessons-client.ts';
+import type { LessonsCommand, LessonsCount, LessonsDetail, LessonsOutcome, LessonsPress, LessonsTab } from './lessons-client.ts';
 import { plural, usd } from './review-basics.ts';
 import { usage_text } from './review-view.ts';
 import { INCOMPLETE_WORDS, UNAVAILABLE_WORDS } from './review-words.ts';
@@ -262,12 +263,6 @@ export const CONFIDENCE_WORDS: Readonly<Record<LessonConfidence, string>> = {
     low: 'Low confidence',
 };
 
-export const ARM_WORDS: Readonly<Record<LessonArm, string>> = {
-    given: 'Given to the step',
-    held_out: 'Held back, to compare',
-    no_match: 'No lesson fits',
-};
-
 /** What one history entry did. Its reason and words are drawn beside it. */
 export function entry_text(entry: LessonEntry): string {
     if (entry.kind === 'drafted') return 'Drafted';
@@ -284,6 +279,62 @@ export function scope_text({ paths, terms }: LessonScope): string {
 /** Why a scope fits a step: `store/** fits store/schema.sql · says “column”`. */
 export function match_text({ paths, terms }: LessonMatch): string {
     return [...paths.map(({ glob, path }) => `${glob} fits ${path}`), ...terms.map((term) => `says “${term}”`)].join(' · ');
+}
+
+type UsedArm = Exclude<LessonArm, 'no_match'>;
+const ARM_HEADINGS: Readonly<Record<UsedArm, (steps: string) => string>> = {
+    given: (steps) => `GIVEN TO ${steps}`,
+    held_out: (steps) => `HELD BACK FROM ${steps}, TO COMPARE`,
+};
+
+/** One step that got the lesson or went without it. */
+export interface LessonUse {
+    step: LessonAssignment;
+    /** The rev it was given, or would have been. */
+    rev: number;
+    /** What matched. */
+    why: string;
+    /** The revs of its wrong reports, newest first. Their reasons are in the history, under the same revs. */
+    reports: number[];
+}
+
+/**
+ * Where a lesson went: the steps that were given it, then those held back, newest first, each group there only when it has
+ * any. How a step ended is not said here, on purpose: two or three steps prove nothing, and the comparison has rules of its
+ * own, owned by `bridge/tldrack/lessons/compare.py`.
+ *
+ * A row says nothing of whether its run goes on, because an assignment does not know. So its words hold after the end too.
+ */
+export function lesson_uses(
+    id: string,
+    { assignments, given, held_out }: NonNullable<LessonsDetail['steps']>,
+    history: readonly LessonEntry[]
+): { arm: UsedArm; heading: string; uses: LessonUse[] }[] {
+    const totals: Readonly<Record<UsedArm, number>> = { given, held_out };
+    return (['given', 'held_out'] as const)
+        .filter((arm) => totals[arm] > 0)
+        .map((arm) => {
+            const uses = assignments.flatMap((step) => {
+                const named = step.arm === arm ? step.lessons.find((lesson) => lesson.id === id) : undefined;
+                if (!named) return [];
+                const reports = history.filter((entry) => entry.kind === 'reported' && entry.run === step.run && entry.step === step.step);
+                return [{ step, rev: named.rev, why: match_text(named.match), reports: reports.map(({ rev }) => rev) }];
+            });
+            const newest = uses.length < totals[arm] ? ` · THE NEWEST ${uses.length}` : '';
+            return { arm, heading: `${ARM_HEADINGS[arm](plural(totals[arm], 'STEP').toUpperCase())}${newest}`, uses };
+        });
+}
+
+/** The wrong reports that the history read so far does not reach, or null when it holds them all. */
+export function older_reports_text({ reports }: Pick<LessonRecord, 'reports'>, history: readonly LessonEntry[]): string | null {
+    const older = reports - history.filter(({ kind }) => kind === 'reported').length;
+    return older > 0 ? `${plural(older, 'older wrong report')} not read yet: press OLDER HISTORY.` : null;
+}
+
+/** Steps that no lesson can list, because choosing theirs failed. Null when there are none, or it is not known. */
+export function unassigned_text(unassigned: number | undefined): string | null {
+    if (!unassigned) return null;
+    return `${plural(unassigned, 'step')} started with no choice of lessons, because making it failed. No lesson lists ${unassigned === 1 ? 'it' : 'them'}.`;
 }
 
 /** What a scope preview found, and `broad` when it fits so many steps that it says little about any. */

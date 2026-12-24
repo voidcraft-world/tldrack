@@ -160,6 +160,8 @@ A change step that starts later in the same repository is given the kept lessons
 them in `tldrack lead brief`, as hypotheses to check: the brief, your decisions and the repository's rules come first. One of
 every three steps that a lesson fits goes without, so that the two groups can be compared. The lead is told nothing of either.
 A lesson you retire leaves every brief at once. One that is paused or expired stays only with the steps that already have it.
+Open a lesson in the LESSONS section to see the steps that got it and those that went without, what matched, whether the brief
+was read, and who reported it wrong.
 
 Switch on **LEAD lessons** in Settings → Features. It uses the login, the proven Claude Code release and the plan limits
 of [reviews](#adversarial-review-and-your-claude-plan), so do step 2 there first; Adversarial review itself can stay off.
