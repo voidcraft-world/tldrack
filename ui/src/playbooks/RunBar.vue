@@ -13,7 +13,7 @@ import { ARM_MS, attention } from './run-view.ts';
 import { going_for } from './board-model.ts';
 import type { Book, RunNotes } from './playbooks-client.ts';
 
-const props = defineProps<{ book: Book; now: number; picked?: string }>();
+const props = defineProps<{ book: Book; now: number; picked?: string; marked: string | null }>();
 const emit = defineEmits<{ start: []; stop: []; close: []; select: [id: string]; leave: []; note: [notes: RunNotes] }>();
 
 const { armed, press, disarm } = useArmedAction(ARM_MS);
@@ -108,7 +108,10 @@ function note_step(id: string, text: string) {
         <div class="steps">
             <label v-for="step in steps" :key="step.id"
                 >{{ step.title }}
-                <span>{{ step.kind === 'agent' ? step.directory : 'You do this step' }}</span>
+                <span
+                    >{{ step.kind === 'agent' ? step.directory : 'You do this step' }}
+                    <b v-if="step.kind === 'agent' && step.directory === marked" class="your-pane">Your pane</b></span
+                >
                 <textarea
                     rows="1"
                     :maxlength="PLAYBOOK_NOTE_MAX"

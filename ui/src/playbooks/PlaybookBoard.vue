@@ -47,7 +47,7 @@ import {
     type Editor,
 } from './board-model.ts';
 import { create_playbooks_desk, desk_problem } from './playbooks-client.ts';
-import { take_addressed_run } from './run-address.ts';
+import { directory_holding, take_address } from './run-address.ts';
 
 const base_url = (path: string): string => `${bridge_origin()}${path}`;
 const desk = create_playbooks_desk({
@@ -181,12 +181,24 @@ async function open_session(name: string) {
     said.value = SAID[await show_on_rack(name, { base_url })](name);
 }
 
-/** The rack sent this page to a run: owned by `run-address.ts` — see the note there. */
-async function go_to_run() {
-    const run = take_addressed_run();
-    if (run === null) return;
+/** Where the pane works that sent this page here. */
+const pane_directory = ref<string | null>(null);
+/** The directory that is marked as that pane's: a saved one, or one that a step of this playbook names. */
+const marked = computed(() =>
+    directory_holding(pane_directory.value, [...view.value.directories, ...steps.value.flatMap((one) => (one.kind === 'agent' ? [one.directory] : []))])
+);
+
+/** The rack or a terminal sent this page somewhere: owned by `run-address.ts` — see the note there. */
+async function go_to_address() {
+    const address = take_address();
+    if (!address) return;
     said.value = '';
-    said.value = (await desk.show_run(run)) ?? '';
+    if (address.run !== null) {
+        said.value = (await desk.show_run(address.run)) ?? '';
+        return;
+    }
+    pane_directory.value = address.directory;
+    if (address.playbook !== null) said.value = (await desk.show_playbook(address.playbook)) ?? '';
 }
 
 const change = (next: Editor) => {
@@ -357,14 +369,14 @@ function leaving(event: BeforeUnloadEvent) {
     event.preventDefault();
 }
 onMounted(() => {
-    void go_to_run();
-    window.addEventListener('hashchange', go_to_run);
+    void go_to_address();
+    window.addEventListener('hashchange', go_to_address);
     document.addEventListener('visibilitychange', looked_at);
     window.addEventListener('beforeunload', leaving);
 });
 onBeforeUnmount(() => {
     window.removeEventListener('keydown', shortcut, true);
-    window.removeEventListener('hashchange', go_to_run);
+    window.removeEventListener('hashchange', go_to_address);
     document.removeEventListener('visibilitychange', looked_at);
     window.removeEventListener('beforeunload', leaving);
     window.clearInterval(clock);
@@ -384,6 +396,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
             :drafts="view.drafts"
             :shown="current"
             :directories="view.directories"
+            :marked="marked"
             :describing="describing"
             @describe="describing = !describing"
             @select="desk.show"
@@ -421,6 +434,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                         :book="current"
                         :now="now"
                         :picked="picked"
+                        :marked="marked"
                         @select="visit"
                         @close="desk.close_sessions(current.key)"
                         @start="desk.start(current.key)"
@@ -520,13 +534,21 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                                 :room="room.get(id) ?? 0"
                                 :busy="!!current?.acting"
                                 :draft="draft?.of ? marks.get(id) : undefined"
+                                :marked="data.kind === 'agent' && data.directory === marked"
                                 @select="press_step(id, $event)"
                                 @done="current && desk.act(current.key, id, 'done')"
                             />
                         </div>
                     </template>
                 </VueFlow>
-                <StarterOffer v-if="unstarted" :key="current?.key" :directories="view.directories" :look_up="desk.look_up" @make="begin">
+                <StarterOffer
+                    v-if="unstarted"
+                    :key="current?.key"
+                    :directories="view.directories"
+                    :marked="marked"
+                    :look_up="desk.look_up"
+                    @make="begin"
+                >
                     {{
                         current
                             ? 'Drag a directory here to add your first step, or start with one of these.'

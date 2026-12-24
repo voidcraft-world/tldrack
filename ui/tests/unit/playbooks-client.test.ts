@@ -462,6 +462,19 @@ describe('a run the page is sent to', () => {
         assert.deepEqual([d.shown().title, d.shown().run], [UPDATE.title, null]);
     });
 
+    test('a playbook is shown by its id, one made since the last read too, and one that is not there says so', async () => {
+        const d = await two_runs();
+        assert.equal(await d.desk.show_playbook(d.id), null);
+        assert.equal(d.shown().id, d.id);
+        const newer = d.bridge.write(structuredClone(UPDATE));
+        assert.equal(await d.desk.show_playbook(newer.id), null);
+        assert.equal(d.shown().id, newer.id);
+        assert.match((await d.desk.show_playbook('P-0000dead'))!, /not on this bridge/);
+        d.bridge.state.down = true;
+        assert.match((await d.desk.show_playbook('P-0000dead'))!, /could not be read/);
+        assert.equal(d.shown().id, newer.id);
+    });
+
     test('a playbook that is picked while the run is on its way wins', async () => {
         const d = await two_runs();
         const asked = d.desk.show_run(d.old.id);

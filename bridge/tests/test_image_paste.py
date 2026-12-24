@@ -18,10 +18,14 @@ function element() {
             const at = this.children.indexOf(before);
             this.children.splice(at === -1 ? this.children.length : at, 0, child);
         }, setAttribute(k, v){this.attrs[k] = v;}, removeAttribute(k){delete this.attrs[k];},
+        replaceChildren(){ for (const child of this.children) child.parent = null; this.children = []; },
+        contains(other){ while (other && other !== this) other = other.parent; return !!other; },
+        getBoundingClientRect(){ return {bottom:36}; }, focus(){},
         addEventListener(type, fn){this.listeners[type] = fn;}};
     elements.push(node); return node;
 }
-global.window = {location:{href:config.url || 'http://localhost:7681/?arg=codex'},
+const opened = [];
+global.window = {open(url, name){ opened.push({url, name}); return config.blocked ? null : {focus(){}}; }, innerHeight:800, location:{href:config.url || 'http://localhost:7681/?arg=codex'},
     term:{options:{disableStdin:!!config.readonly},paste(text){pasted.push(text);},
         input(text){typed.push(text);},focus(){},
         attachCustomKeyEventHandler(){}},
@@ -33,14 +37,25 @@ if (!config.block_storage) window.localStorage = {
     getItem(key){return prefs.get(key) ?? null;},
     setItem(key,value){prefs.set(key,value);}, removeItem(key){prefs.delete(key);}
 };
-const intervals = [];
+const intervals = [], reads = [];
+let switched = null;
 global.setInterval = (fn) => { intervals.push(fn); return 1; };
 global.clearInterval = () => {};
 global.FileReader = class {
     readAsDataURL(file){ this.result = 'data:image/png;base64,aW1hZ2U='; this.onload(); }
 };
 global.fetch = async (url, options) => {
-    // The skills plugin's allow-list (index_patch.py `draw_runnable`): a read, never an upload.
+    // The PLAYBOOKS switch, and what the open panel reads (index_patch.py `install_playbooks`). `books`: null is a refusal.
+    const path = new URL(url).pathname;
+    if (['/features', '/playbooks', '/snapshot'].includes(path)) {
+        reads.push(path);
+        if (config.no_bridge) throw new Error('connection refused');
+        const books = config.books === null ? {error:'playbooks are off'} : {playbooks:config.books || []};
+        return {ok:path !== '/playbooks' || config.books !== null, json:async()=>({
+            '/features':{features:[{key:'other', on:true}, {key:'playbooks', on:switched ?? !!config.playbooks}]},
+            '/playbooks':books, '/snapshot':{sessions:config.sessions || []}})[path]};
+    }
+    // The skills plugin's allow-list (index_patch.py `draw_checks`): a read, never an upload.
     if (String(url).endsWith('/plugin/claude-skills/state')) {
         if (config.no_skills_plugin) throw new Error('connection refused');
         return {ok:true, json:async()=>({runnable:(config.runnable || []).map(key=>({key, skill:key, session:key}))})};
@@ -61,6 +76,8 @@ global.fetch = async (url, options) => {
 """
 
 PROBE = r"""
+const panel = () => elements.find(e=>e.id === 'rack-playbooks');
+const panel_buttons = () => elements.filter(e=>e.listeners.click && e !== panel() && panel().contains(e));
 let claimed = false, stopped = false, drop_effect = null;
 const file = {type:'image/png', size:config.oversize ? 9000000 : 10};
 const item = {kind:'file',type:'image/png',getAsFile:()=>file};
@@ -68,9 +85,13 @@ const event = {isTrusted:!config.synthetic,clipboardData:{items:config.text ? []
     preventDefault(){claimed=true;},stopImmediatePropagation(){stopped=true;}};
 if (config.draw) elements.find(e=>e.textContent === 'DRAW').listeners.click();
 else if (config.skills) elements.find(e=>e.textContent === 'SKILLS').listeners.click();
-else if (config.sync) {
-    const button = elements.find(e=>e.textContent === 'SYNC');
-    for (let press = 0; press < config.sync; press++) button.listeners.click();
+else if (config.panel) {
+    // The panel reads as it opens; `pick` is what is pressed in it, `then_switch` what the operator does in Settings.
+    elements.find(e=>e.textContent === 'PLAYBOOKS').listeners.click();
+    setTimeout(()=>{
+        if (config.pick) panel_buttons().find(e=>e.textContent === config.pick).listeners.click();
+        if (config.escape) for (const fn of listeners.keydown) fn({key:'Escape', preventDefault(){}, stopPropagation(){}});
+    }, 5);
 }
 else if (config.top) {
     // One reference: the label changes with each press.
@@ -81,7 +102,6 @@ else if (config.press) {
     // A plugin's button exists only once GET /pane-buttons has answered.
     setTimeout(()=>elements.find(e=>e.textContent === config.press).listeners.click(), 5);
 }
-else if (config.deps) elements.find(e=>e.textContent === 'DEPS').listeners.click();
 else if (config.checks) elements.find(e=>e.textContent === 'CHECKS').listeners.click();
 else if (config.opens) {
     // The terminal opens: the poll runs once, which loads a lead's merge toggle; `flip` presses it.
@@ -124,9 +144,13 @@ setTimeout(()=>{
     }
     if (config.bulk) elements.find(e=>e.textContent === config.bulk).listeners.click();
     if (config.storage) for (const fn of listeners.storage) fn(config.storage);
+    if (config.then_switch !== undefined) {
+        switched = config.then_switch;
+        for (const fn of listeners.focus) fn();
+    }
 }, 10);
 const on_page = (node) => { while (node.parent) node = node.parent; return node === document.body; };
-// The answer is the end: a timer the page left armed (SYNC's 4 seconds) must not hold node open.
+// The answer is the end: a timer the page left armed must not hold node open.
 setTimeout(()=>process.stdout.write(JSON.stringify({claimed,stopped,drop_effect,uploads,pasted,typed,
     font_size:window.term?.options?.fontSize ?? null,
     saved:Object.fromEntries(prefs),
@@ -134,7 +158,7 @@ setTimeout(()=>process.stdout.write(JSON.stringify({claimed,stopped,drop_effect,
     hidden:elements.filter(e=>e.hidden && e.className?.includes('rack-control') && on_page(e)).map(e=>e.textContent || e.attrs['aria-label']).filter(Boolean),
     drawn:elements.filter(e=>e.textContent && on_page(e) && !e.hidden).map(e=>e.textContent),
     pane_row:(elements.find(e=>e.textContent === 'IMAGE').parent?.children || [])
-        .filter(e=>e.listeners.click).map(e=>({text:e.textContent, title:e.title, label:e.attrs['aria-label']})),
+        .filter(e=>e.listeners.click && e.style.display !== 'none').map(e=>({text:e.textContent, title:e.title, label:e.attrs['aria-label']})),
     notices:elements.map(e=>e.textContent).filter(Boolean),
     checked:elements.filter(e=>e.attrs['aria-checked'] === 'true').map(e=>e.attrs['aria-label']),
     toggle:(()=>{ const t = elements.find(e=>e.attrs['aria-label'] === 'Merge setting');
@@ -143,6 +167,10 @@ setTimeout(()=>process.stdout.write(JSON.stringify({claimed,stopped,drop_effect,
     stepper:(()=>{ const g = elements.find(e=>e.attrs['aria-label'] === 'Worker ceiling');
         return g && {display:g.style.display, title:g.title, text:g.children.map(c=>c.textContent),
             disabled:g.children.filter(c=>c.disabled).map(c=>c.attrs['aria-label'])}; })(),
+    opened, reads,
+    playbooks:elements.find(e=>e.textContent === 'PLAYBOOKS')?.style.display === 'flex',
+    panel:panel().hidden ? null : {rows:panel_buttons().map(e=>({text:e.textContent, running:e.className === 'running',
+        label:e.attrs['aria-label'] ?? null})), says:elements.find(e=>e.attrs.role === 'status' && e.parent === panel()).textContent},
     rekey:elements.find(e=>e.textContent === 'REKEY')?.style.display ?? null}), ()=>process.exit(0)), 20);
 """
 
@@ -322,58 +350,12 @@ def test_skills_says_why_when_it_cannot_flip(config, message):
     assert message in result["notices"]
 
 
-def test_sync_does_nothing_on_one_press():
-    result = run_paste(sync=1)
-    assert result["uploads"] == [] and result["pasted"] == []
-    assert "CONFIRM SYNC?" in result["notices"]
-
-
-@pytest.mark.parametrize(
-    "created,notice",
-    [
-        (True, "sync-main started: see its row in the rack"),
-        (False, "sync-main is already running: see its row in the rack"),
-    ],
-)
-def test_sync_starts_its_own_session_on_the_second_press_and_never_types(created, notice):
-    result = run_paste(sync=2, reply={"skill": "sync-main", "session": "sync-main", "created": created})
-    assert result["uploads"] == [{"url": "http://localhost:7792/plugin/claude-skills/run", "body": {"skill": "sync-main"}}]
-    assert result["pasted"] == []
-    assert notice in result["notices"]
-
-
-def test_sync_failure_is_visible():
-    assert "Disk full" in run_paste(sync=2, fail=True)["notices"]
-
-
-def test_merge_prs_has_no_button_of_its_own():
-    # SYNC runs merge-prs as its first half; a second button would race a second agent on main.
-    assert "⇄ MERGE PRS" not in run_paste(sync=1)["notices"]
-
-
-@pytest.mark.parametrize(
-    "created,notice",
-    [
-        (True, "deps-update started: see its row in the rack"),
-        (False, "deps-update is already running: see its row in the rack"),
-    ],
-)
-def test_deps_starts_its_own_session_on_one_press_and_never_types(created, notice):
-    result = run_paste(deps=True, reply={"skill": "deps-update", "session": "deps-update", "created": created})
-    assert result["uploads"] == [{"url": "http://localhost:7792/plugin/claude-skills/run", "body": {"skill": "deps-update"}}]
-    assert result["pasted"] == []
-    assert notice in result["notices"]
-
-
-def test_deps_failure_is_visible():
-    assert "Disk full" in run_paste(deps=True, fail=True)["notices"]
-
-
 def test_checks_starts_the_ci_sweep_on_one_press_and_never_types():
     result = run_paste(checks=True, reply={"skill": "ci-sweep", "session": "ci-sweep", "created": True})
     assert result["uploads"] == [{"url": "http://localhost:7792/plugin/claude-skills/run", "body": {"skill": "ci-sweep"}}]
     assert result["pasted"] == []
     assert "ci-sweep started: see its row in the rack" in result["notices"]
+    assert "Disk full" in run_paste(checks=True, fail=True)["notices"]
 
 
 STATES = {
@@ -500,25 +482,87 @@ def test_rekey_posts_through_the_operator_door_then_hides_and_never_types():
     assert result["pasted"] == [] and result["typed"] == []
 
 
-SKILL_BUTTONS = {"SYNC", "DEPS", "CHECKS"}
+def test_checks_is_drawn_only_once_the_operator_allows_it_and_sync_and_deps_never():
+    everything = ["sync-main", "deps-update", "ci-sweep", "something-else"]
+    for config, checks in (
+        ({}, False),
+        ({"runnable": ["sync-main", "deps-update"]}, False),
+        ({"runnable": everything}, True),
+        ({"runnable": everything, "playbooks": True}, True),
+        ({"no_skills_plugin": True, "playbooks": True}, False),
+    ):
+        result = run_paste(**config)
+        assert ("CHECKS" in result["drawn"]) is checks, config
+        assert not {"SYNC", "DEPS"} & set(result["notices"]), config
+        assert result["pasted"] == ["/tmp/image.png "], "the pane works with or without them"
 
 
-def test_no_skill_button_is_drawn_until_the_operator_allows_a_skill():
-    drawn = set(run_paste(text=True)["drawn"])
-    assert not drawn & SKILL_BUTTONS and {"IMAGE", "DRAW", "SKILLS"} <= drawn
+BOARD = "http://localhost:7792/playbooks.html"
+BOOKS = [
+    {"id": "P-0a1b2c3d", "title": "Sync pull requests", "open_run": "RUN-0a1b2c3d"},
+    {"id": "P-00000002", "title": "<b>Water</b> the pots", "open_run": None},
+]
+PANE = {"session": "codex", "cwd": "/garden/fern & co", "work_tree": None}
 
 
-def test_only_the_runnable_skills_get_a_button():
-    assert set(run_paste(text=True, runnable=["deps-update"])["drawn"]) & SKILL_BUTTONS == {"DEPS"}
-    assert set(run_paste(text=True, runnable=["sync-main", "ci-sweep", "something-else"])["drawn"]) & SKILL_BUTTONS == {
-        "SYNC",
-        "CHECKS",
+def test_playbooks_is_there_only_with_the_switch_on():
+    off = run_paste(text=True)
+    assert not off["playbooks"] and "Playbooks" not in off["choices"]
+    assert off["reads"] == ["/features"], "off, its own route is asked nothing"
+    assert not run_paste(text=True, no_bridge=True)["playbooks"]
+    on = run_paste(text=True, playbooks=True)
+    assert on["playbooks"] and on["choices"]["Playbooks"] and on["reads"] == ["/features"]
+    # Switched in Settings while the pane is open: read again as the operator comes back.
+    assert run_paste(text=True, then_switch=True)["playbooks"]
+    gone = run_paste(panel=True, playbooks=True, then_switch=False)
+    assert not gone["playbooks"] and gone["panel"] is None
+
+
+def test_the_panel_lists_the_playbooks_marks_a_running_one_and_starts_nothing():
+    result = run_paste(panel=True, playbooks=True, books=[*BOOKS, {"id": "javascript:1", "title": "x"}, None], sessions=[PANE])
+    assert result["panel"] == {
+        "says": "",
+        "rows": [  # as they were made: the board's button stands below the list
+            {"text": "Open the board", "running": False, "label": None},
+            {"text": "Sync pull requests", "running": True, "label": "Sync pull requests, running"},
+            {"text": "<b>Water</b> the pots", "running": False, "label": None},
+        ],
     }
+    assert result["uploads"] == result["pasted"] == result["typed"] == result["opened"] == []
+    assert run_paste(panel=True, playbooks=True, books=BOOKS, escape=True)["panel"] is None
 
 
-def test_no_skills_plugin_means_no_skill_buttons_and_the_pane_still_works():
-    result = run_paste(no_skills_plugin=True)
-    assert not set(result["drawn"]) & SKILL_BUTTONS and result["pasted"] == ["/tmp/image.png "]
+@pytest.mark.parametrize(
+    "row,directory",
+    [
+        (PANE, "&directory=%2Fgarden%2Ffern%20%26%20co"),
+        # A linked worktree is named by its main checkout, the directory a playbook's step has.
+        (
+            {**PANE, "cwd": "/trees/moss-1", "work_tree": {"path": "/trees/moss-1", "main": "/garden/moss"}},
+            "&directory=%2Fgarden%2Fmoss",
+        ),
+        ({**PANE, "session": "other"}, ""),
+        ({**PANE, "cwd": None}, ""),
+    ],
+)
+def test_a_press_opens_the_board_at_that_playbook_with_this_panes_directory_and_runs_nothing(row, directory):
+    result = run_paste(panel=True, playbooks=True, books=BOOKS, sessions=[row], pick="<b>Water</b> the pots")
+    # The address and the window's name: ui/src/playbooks/run-address.ts reads and shares them.
+    assert result["opened"] == [{"url": f"{BOARD}#playbook=P-00000002{directory}", "name": "tldrack-playbooks"}]
+    assert result["panel"] is None
+    assert result["uploads"] == result["pasted"] == result["typed"] == []
+
+
+def test_with_no_playbook_or_no_answer_the_board_is_still_a_press_away():
+    none = run_paste(panel=True, playbooks=True, sessions=[PANE])
+    assert "No playbooks yet" in none["panel"]["says"] and [row["text"] for row in none["panel"]["rows"]] == ["Open the board"]
+    assert run_paste(panel=True, playbooks=True, books=None)["panel"]["says"] == "playbooks are off"
+    opened = run_paste(panel=True, playbooks=True, sessions=[PANE], pick="Open the board")["opened"]
+    assert opened == [{"url": f"{BOARD}#directory=%2Fgarden%2Ffern%20%26%20co", "name": "tldrack-playbooks"}]
+    remote = run_paste(panel=True, playbooks=True, pick="Open the board", url="https://mac.tail.example/")
+    assert remote["opened"][0]["url"] == "https://mac.tail.example:8443/playbooks.html"
+    blocked = run_paste(panel=True, playbooks=True, pick="Open the board", blocked=True)
+    assert any("blocked the PLAYBOOKS window" in notice for notice in blocked["notices"])
 
 
 CTRL_HOME, CTRL_END = "\x1b[1;5H", "\x1b[1;5F"
@@ -586,10 +630,10 @@ def test_a_plugin_button_never_types_on_a_cancel_a_refusal_or_an_answer_that_cou
 
 
 def test_picker_remembers_only_available_buttons_and_never_runs_them():
-    config = dict(text=True, pane_buttons=[SAMPLE], runnable=["deps-update"])
-    result = run_paste(**config, hide=["Image", "+ SAMPLE", "Deps"])
-    assert set(result["choices"]) == {"Top / End", "Image", "Draw", "Skills", "+ SAMPLE", "Deps"}
-    assert set(result["hidden"]) == {"IMAGE", "+ SAMPLE", "DEPS"}
+    config = dict(text=True, pane_buttons=[SAMPLE], runnable=["ci-sweep"])
+    result = run_paste(**config, hide=["Image", "+ SAMPLE", "Checks"])
+    assert set(result["choices"]) == {"Top / End", "Image", "Draw", "Skills", "+ SAMPLE", "Checks"}
+    assert set(result["hidden"]) == {"IMAGE", "+ SAMPLE", "CHECKS"}
     assert not result["uploads"] and not result["typed"] and not result["pasted"]
     assert run_paste(**config, saved=result["saved"])["hidden"] == result["hidden"]
     restored = run_paste(**config, saved=result["saved"], bulk="Show all")
@@ -606,12 +650,10 @@ def test_hidden_lead_controls_do_not_override_availability_or_lose_their_prefere
     assert set(run_paste(**config, saved=other["saved"])["hidden"]) == {"Merge setting", "Worker ceiling", "REKEY"}
 
 
-def test_hidden_sync_disarms_and_other_panes_follow_storage_events():
-    result = run_paste(sync=1, runnable=["sync-main"], hide=["Sync"])
-    assert result["hidden"] == ["SYNC"] and not result["uploads"]
-    key = next(iter(result["saved"]))
-    other = run_paste(text=True, runnable=["sync-main"], storage={"key": key, "newValue": "1"})
-    assert other["hidden"] == ["SYNC"] and other["choices"]["Sync"] is False
+def test_other_panes_follow_storage_events():
+    key = next(iter(run_paste(text=True, runnable=["ci-sweep"], hide=["Checks"])["saved"]))
+    other = run_paste(text=True, runnable=["ci-sweep"], storage={"key": key, "newValue": "1"})
+    assert other["hidden"] == ["CHECKS"] and other["choices"]["Checks"] is False
 
 
 def test_visibility_works_without_storage_and_hiding_image_keeps_paste():

@@ -49,6 +49,19 @@ Why the declaration sits on the winner: `scan.py` § supersession.
 **`runnable`** lists what `POST /run` accepts, as `{key, skill, session}` rows (never the prompts),
 so a page draws a skill's button only when pressing it would work.
 
+**The terminal draws one of them**: ✓ CHECKS, while `ci-sweep` is a key of `run`. It used to draw ⟳ SYNC
+(`sync-main`) and ⇡ DEPS (`deps-update`) too. PLAYBOOKS took their place, and there are two ways to do that
+work now:
+
+- **A playbook.** Switch on Playbooks in Settings → Features, press PLAYBOOKS in a terminal and open the board.
+  Its starters, *Sync pull requests* and *Update dependencies*, make one step for each directory you pick, and
+  nothing starts before you press RUN.
+- **The skill, by name.** With or without playbooks, type `/sync-main` or `/deps-update` in a Claude session of
+  the repository, or ask for the skill in words. Those skills are yours: tldrack ships neither, so the
+  name is the one that ◇ SKILLS shows, and one that is not listed there cannot be asked for.
+
+Your `run` settings did not change. `POST /run` still starts every key in them, for a page that asks.
+
 ## The built-ins are a scrape, and that is load-bearing
 
 Built-in slash commands are **not files**. The CLI ships as one large native executable with no

@@ -37,7 +37,7 @@
 .rack-control:hover::before, .rack-gear::before { background: #b2f6df; }
 .rack-control:disabled { cursor: wait; opacity: .7; }
 .rack-control[aria-pressed=true] { border-left-color: #80ddba; color: #a4f3d6; }
-.rack-control[data-confirm], .rack-rekey { border-left-color: #e0a650; color: #ffd696; background: #352911; }
+.rack-rekey { border-left-color: #e0a650; color: #ffd696; background: #352911; }
 .rack-limit { font-weight: 400; color: #a4bbbe; gap: 2px; }
 .rack-limit button { background: none; border: none; padding: 0 5px; font: 16px monospace; }
 .rack-gear {
@@ -68,6 +68,14 @@
 .rack-picker input:checked { background: #8de1bc; }
 .rack-picker input:checked::after { background: #17362d; transform: translateX(13px); }
 .rack-picker footer { border-top: 1px solid #495059; padding-top: 8px; color: #a4f3d6; }
+.rack-playbooks p { margin: 9px 5px; color: #a4b4bd; }
+.rack-playbooks p:empty { display: none; }
+.rack-books { display: grid; padding: 5px 0; }
+.rack-books button { min-height: 38px; text-align: left; overflow-wrap: anywhere; }
+.rack-books button::before {
+    content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 10px; border-radius: 50%;
+}
+.rack-books .running::before { background: #5fd98f; }
 @media (max-width: 900px) {
     .rack-tools { grid-template-columns: auto 1fr; }
     .rack-jump { grid-area: 1 / 1; }

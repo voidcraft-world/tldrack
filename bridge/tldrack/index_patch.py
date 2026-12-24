@@ -10,7 +10,7 @@ then serves it via `ttyd -I <path>`.
 Every failure degrades gracefully to ttyd's stock page: the terminal still works,
 you only lose the live font size, the Shift+Enter newline, the hidden
 scrollbar (see the style sheet in INJECTED_SCRIPT), copy-on-select, image attachments, ◧ DRAW,
-◇ SKILLS, the buttons mounted plugins declare (pane_buttons.py), ⟳ SYNC, ⇡ DEPS, ✓ CHECKS, ⤒ TOP,
+◇ SKILLS, PLAYBOOKS, the buttons mounted plugins declare (pane_buttons.py), ✓ CHECKS, ⤒ TOP,
 the mark on a FOR YOU task's text and, on a LEAD's pane, its merge toggle and MAX WORKERS stepper.
 
 Copy-on-select: a tmux copy reaches this page only as an OSC 52 escape, which
@@ -474,8 +474,7 @@ INJECTED_SCRIPT = (
         image: 'M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M16 8h1v1h-1z',
         draw: 'M4 20l1-5L17 3l4 4L9 19zM14 6l4 4M13 20h8',
         skills: 'M12 2l10 10-10 10L2 12zM7 12l5 5 5-5',
-        sync: 'M3 10a9 9 0 0 1 16-4l2 3m0-6v6h-6M21 14a9 9 0 0 1-16 4l-2-3m0 6v-6h6',
-        deps: 'M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10M7 5l10 5',
+        playbooks: 'M3 3h7v6H3zM14 15h7v6h-7zM6.5 9v9H14',
         checks: 'M4 12l5 5L20 6',
         gear: 'M9.6 2h4.8l.5 2.6 2.1 1.2 2.5-.8 2.4 4.1-2 1.9v2l2 1.9-2.4 4.1-2.5-.8-2.1 1.2-.5 2.6H9.6l-.5-2.6L7 18.2l-2.5.8-2.4-4.1 2-1.9v-2l-2-1.9L4.5 5l2.5.8 2.1-1.2zM12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8'
     };
@@ -513,7 +512,6 @@ INJECTED_SCRIPT = (
         function show(visible) {
             input.checked = visible;
             button.hidden = !visible;
-            if (!visible && id === 'sync') disarm_sync();
         }
         function save(visible) {
             show(visible);
@@ -533,14 +531,53 @@ INJECTED_SCRIPT = (
         return label;
     }
 
+    /* A panel under the buttons that `opener` opens and closes. Escape, a press outside it, or the focus going elsewhere
+       closes it too. Answers what closes it and gives `opener` the focus back. */
+    function install_panel(opener, panel, opened) {
+        panel.hidden = true;
+        opener.setAttribute('aria-controls', panel.id);
+        opener.setAttribute('aria-expanded', 'false');
+        function position() {
+            if (panel.hidden) return;
+            // Keep what is in it stationary while the rows above it shrink.
+            var top = Math.min(tools.getBoundingClientRect().bottom + 6, Math.max(40, window.innerHeight - 240));
+            panel.style.setProperty('--top', top + 'px');
+        }
+        function dismiss() {
+            panel.hidden = true;
+            opener.setAttribute('aria-expanded', 'false');
+        }
+        function close_panel() {
+            dismiss();
+            opener.focus();
+        }
+        opener.addEventListener('click', function () {
+            if (!panel.hidden) { dismiss(); return; }
+            panel.hidden = false;
+            opener.setAttribute('aria-expanded', 'true');
+            position();
+            opened();
+        });
+        window.addEventListener('resize', position);
+        function dismiss_outside(event) {
+            if (!panel.hidden && !panel.contains(event.target) && event.target !== opener) dismiss();
+        }
+        document.addEventListener('pointerdown', dismiss_outside, true);
+        document.addEventListener('focusin', dismiss_outside);
+        document.addEventListener('keydown', function (event) {
+            if (panel.hidden || event.key !== 'Escape') return;
+            event.preventDefault();
+            event.stopPropagation();
+            close_panel();
+        }, true);
+        return close_panel;
+    }
+
     function install_picker() {
         gear.title = 'Customize terminal buttons';
         gear.setAttribute('aria-label', gear.title);
-        gear.setAttribute('aria-controls', 'rack-picker');
-        gear.setAttribute('aria-expanded', 'false');
         set_icon(gear, 'gear');
         menu.id = 'rack-picker';
-        menu.hidden = true;
         menu.setAttribute('aria-label', 'Terminal buttons');
         var head = append_node(menu, 'header', '', 'Terminal buttons');
         var close = append_node(head, 'button', '', '×');
@@ -555,41 +592,7 @@ INJECTED_SCRIPT = (
                 });
             });
         });
-        function position() {
-            if (menu.hidden) return;
-            // Keep the switches stationary while the rows above them shrink.
-            var top = Math.min(tools.getBoundingClientRect().bottom + 6, Math.max(40, window.innerHeight - 240));
-            menu.style.setProperty('--top', top + 'px');
-        }
-        function dismiss() {
-            menu.hidden = true;
-            gear.setAttribute('aria-expanded', 'false');
-        }
-        function close_picker() {
-            dismiss();
-            gear.focus();
-        }
-        gear.addEventListener('click', function () {
-            if (!menu.hidden) { dismiss(); return; }
-            disarm_sync();
-            menu.hidden = false;
-            gear.setAttribute('aria-expanded', 'true');
-            position();
-            close.focus();
-        });
-        close.addEventListener('click', close_picker);
-        window.addEventListener('resize', position);
-        function dismiss_outside(event) {
-            if (!menu.hidden && !menu.contains(event.target) && event.target !== gear) dismiss();
-        }
-        document.addEventListener('pointerdown', dismiss_outside, true);
-        document.addEventListener('focusin', dismiss_outside);
-        document.addEventListener('keydown', function (event) {
-            if (menu.hidden || event.key !== 'Escape') return;
-            event.preventDefault();
-            event.stopPropagation();
-            close_picker();
-        }, true);
+        close.addEventListener('click', install_panel(gear, menu, function () { close.focus(); }));
     }
     install_picker();
 
@@ -690,58 +693,124 @@ INJECTED_SCRIPT = (
             .finally(function () { button.disabled = false; });
     }
 
-    /* A button that starts a skill is drawn only when this rack may run that skill. The allow-list
+    /* ✓ CHECKS starts a skill, so it is drawn only when this rack may run that skill. The allow-list
        is the operator's and is empty by default (plugins/claude-skills/claude_skills/run.py; it is
        served as `runnable` on GET /state), and /run refuses anything else, so a button drawn
-       without asking would be a control that can only fail. No plugin, or no answer: no buttons. */
-    function draw_runnable(controls, row, before, buttons) {
+       without asking would be a control that can only fail. No plugin, or no answer: no button. */
+    function draw_checks(controls, row, before, button) {
         fetch(attachment_url('/plugin/claude-skills/state'), { signal: AbortSignal.timeout(10000) })
             .then(function (response) { return response.ok ? response.json() : {}; })
             .then(function (state) {
-                var keys = {};
-                (Array.isArray(state.runnable) ? state.runnable : []).forEach(function (entry) {
-                    if (entry && typeof entry.key === 'string') keys[entry.key] = true;
+                var runs = (Array.isArray(state.runnable) ? state.runnable : []).some(function (entry) {
+                    return entry && entry.key === 'ci-sweep';
                 });
-                var drawn = 0;
-                buttons.forEach(function (pair) {
-                    if (keys[pair[0]] !== true) return;
-                    row.appendChild(pair[1]);
-                    offer_control(pair[1], pair[2]);
-                    drawn++;
-                });
-                if (drawn) controls.insertBefore(row, before);
+                if (!runs) return;
+                row.appendChild(button);
+                offer_control(button, 'checks');
+                controls.insertBefore(row, before);
             }).catch(function () {});
     }
 
-    /* ⟳ SYNC: armed — the first press only asks, a second within SYNC_ARM_MS starts sync-main —
-       because the skill merges on GitHub. It replaced ⇄ MERGE PRS (its first half): two buttons
-       would start two agents on main. Deploy and push wait for a press inside the session. */
-    var SYNC_ARM_MS = 4000;
-    var sync_armed = null;
-    var sync_button;
-    var SYNC_LABEL = 'Sync open pull requests, pull main and clean up merged branches';
-    function disarm_sync() {
-        if (sync_armed === null) return;
-        clearTimeout(sync_armed);
-        sync_armed = null;
-        sync_button.textContent = 'SYNC';
-        sync_button.removeAttribute('data-confirm');
-        sync_button.setAttribute('aria-label', SYNC_LABEL);
-        set_icon(sync_button, 'sync');
-        image_result('');
+    /* PLAYBOOKS: the playbooks of this rack, a green dot on one that is running. A press opens it on the board, in the one
+       PLAYBOOKS window, with this pane's directory marked there. RUN is on the board, where the notes are: nothing here
+       starts a run, and nothing is typed. With no playbook yet the board is still a press away, and offers its starters.
+       The page's name, its window's and the words of its address: owned by ui/src/playbooks/run-address.ts — see the note there.
+
+       Drawn only while the operator has the `playbooks` switch on (features.py), read again when they come back to this
+       page. A read that fails keeps the last answer. */
+    var PLAYBOOK_ID_RE = /^P-[0-9a-f]{8}$/;
+    var playbooks_button = null;
+    var pane_directory = null;
+
+    function read_json(path) {
+        return fetch(attachment_url(path), { signal: AbortSignal.timeout(10000) }).then(function (response) {
+            return response.json().then(function (body) {
+                if (!response.ok) throw new Error((body && body.error) || 'The bridge did not answer');
+                return body;
+            });
+        });
     }
-    function press_sync() {
-        if (sync_armed === null) {
-            sync_button.textContent = 'CONFIRM SYNC?';
-            sync_button.setAttribute('data-confirm', '');
-            sync_button.removeAttribute('data-icon');
-            sync_button.setAttribute('aria-label', 'Confirm sync');
-            image_result('Press again: merges the open PRs, pulls main, cleans up merged branches + worktrees');
-            sync_armed = setTimeout(disarm_sync, SYNC_ARM_MS);
-            return;
+
+    /* In a linked worktree it is the main checkout: that is the directory an operator saves, and a playbook's step names. */
+    function directory_of(row) {
+        var tree = row && row.work_tree;
+        var directory = tree && typeof tree.main === 'string' ? tree.main : row && row.cwd;
+        return typeof directory === 'string' ? directory : null;
+    }
+
+    function open_playbooks(id) {
+        var words = [];
+        if (id) words.push('playbook=' + id);
+        if (pane_directory) words.push('directory=' + encodeURIComponent(pane_directory));
+        var board = window.open(attachment_url('/playbooks.html') + (words.length ? '#' + words.join('&') : ''), 'tldrack-playbooks');
+        if (board) board.focus();
+        else image_result('Your browser blocked the PLAYBOOKS window. Allow it for this page');
+    }
+
+    function install_playbooks() {
+        var panel = append_node(document.body, 'section', 'rack-picker rack-playbooks');
+        panel.id = 'rack-playbooks';
+        panel.setAttribute('aria-label', 'Playbooks');
+        append_node(panel, 'header', '', 'Playbooks');
+        var status = append_node(panel, 'p', '');
+        status.setAttribute('role', 'status');
+        var rows = append_node(panel, 'div', 'rack-books');
+        var foot = append_node(panel, 'footer', '');
+        var board = append_node(foot, 'button', '', 'Open the board');
+        var last_read = 0;
+        var close_panel = install_panel(playbooks_button, panel, function () {
+            board.focus();
+            load();
+        });
+        function offer(button, id) {
+            button.addEventListener('click', function () {
+                close_panel();
+                open_playbooks(id);
+            });
         }
-        disarm_sync();
-        start_skill(sync_button, 'sync-main');
+        offer(board, null);
+
+        /* The directory is read before the list is drawn, so that a press opens its window at once: a browser blocks one
+           that comes later. */
+        function load() {
+            var read = ++last_read;
+            var session = arg_session();
+            pane_directory = null;
+            rows.replaceChildren();
+            status.textContent = 'Reading…';
+            var place = !session ? null : read_json('/snapshot').then(function (body) {
+                return directory_of(body.sessions.filter(function (row) { return row && row.session === session; })[0]);
+            }).catch(function () { return null; });  // the board opens all the same, with nothing marked
+            Promise.all([read_json('/playbooks'), place]).then(function (both) {
+                if (read !== last_read) return;
+                var body = both[0];
+                pane_directory = both[1];
+                var listed = (Array.isArray(body.playbooks) ? body.playbooks : []).filter(function (row) {
+                    return row && PLAYBOOK_ID_RE.test(row.id) && typeof row.title === 'string';
+                });
+                status.textContent = listed.length ? '' : 'No playbooks yet. The board has two to start from.';
+                listed.forEach(function (row) {
+                    var button = append_node(rows, 'button', row.open_run ? 'running' : '', row.title);
+                    if (row.open_run) button.setAttribute('aria-label', row.title + ', running');
+                    button.title = row.open_run ? 'Running: open it on the board' : 'Open it on the board, ready to RUN';
+                    offer(button, row.id);
+                });
+            }).catch(function (error) {
+                if (read === last_read) status.textContent = error.message;
+            });
+        }
+        function load_switch() {
+            if (document.hidden) return;
+            read_json('/features').then(function (body) {
+                if (!Array.isArray(body.features)) return;
+                var on = body.features.some(function (row) { return row && row.key === 'playbooks' && row.on === true; });
+                if (!on && !panel.hidden) close_panel();
+                playbooks_button.available(on);
+            }).catch(function () {});
+        }
+        window.addEventListener('focus', load_switch);
+        document.addEventListener('visibilitychange', load_switch);
+        load_switch();
     }
 
     /* A LEAD's limits, top left, on a lead's pane only; every other pane shows nothing there. Nothing is
@@ -753,8 +822,8 @@ INJECTED_SCRIPT = (
          bridge/tldrack/lead/runs.py § THE WORKER CEILING. */
     var MERGE_HUES = { auto: '#5fc48a', manual: '#e0a650' };
     var MERGE_DIM = '#8da1a6';
-    // Availability and the saved hidden flag are independent, including on a focus refresh.
-    function lead_control(tag, id, name) {
+    // One that is not always there. Availability and the saved hidden flag are independent, including on a focus refresh.
+    function optional_control(tag, id, name) {
         var node = document.createElement(tag);
         node.className = 'rack-control rack-' + id;
         var label = offer_control(node, id, name);
@@ -917,13 +986,13 @@ INJECTED_SCRIPT = (
 
     function install_merge_toggle() {
         var strip = append_node(tools, 'div', 'rack-lead');
-        merge_box = lead_control('button', 'merge', 'Merge mode');
+        merge_box = optional_control('button', 'merge', 'Merge mode');
         merge_box.setAttribute('role', 'switch');
         merge_box.setAttribute('aria-label', 'Merge setting');
         merge_box.addEventListener('click', flip_merge);
         strip.appendChild(merge_box);
 
-        ceiling_box = lead_control('div', 'limit', 'Max workers');
+        ceiling_box = optional_control('div', 'limit', 'Max workers');
         ceiling_box.setAttribute('role', 'group');
         ceiling_box.setAttribute('aria-label', 'Worker ceiling');
         var label = document.createElement('span');
@@ -941,7 +1010,7 @@ INJECTED_SCRIPT = (
         [label, ceiling_parts.down, value, ceiling_parts.up].forEach(function (node) { ceiling_box.appendChild(node); });
         strip.appendChild(ceiling_box);
 
-        rekey_button = lead_control('button', 'rekey', 'Rekey');
+        rekey_button = optional_control('button', 'rekey', 'Rekey');
         rekey_button.textContent = 'REKEY';
         rekey_button.title = "Let this coordinator bind a key from its pane";
         rekey_button.addEventListener('click', press_rekey);
@@ -950,8 +1019,8 @@ INJECTED_SCRIPT = (
     }
 
     function install_image_paste() {
-        /* Two rows: this pane's tools on top; below, the buttons that start a repo agent in its own
-           session, when the rack may run any (draw_runnable). */
+        /* Two rows: this pane's tools on top; below, the button that starts a repo agent in its own
+           session, when the rack may run it (draw_checks). */
         var controls = append_node(tools, 'div', 'rack-actions');
         var pane_row = append_node(controls, 'div', 'rack-row rack-pane');
         var agent_row = document.createElement('div');
@@ -983,12 +1052,12 @@ INJECTED_SCRIPT = (
         pane_action('skills',
             "Show every skill an agent here can call on this pane's canvas: project, global, synced, plugin, built-in. Press again for the canvas",
             'Show the skills on the canvas', toggle_skills);
-        sync_button = action('sync',
-            'Start an agent that merges eligible open PRs (resolving conflicts), pulls main and cleans up merged branches and worktrees. It asks once before it deploys dev, fixes small gate failures and pushes. Press twice',
-            SYNC_LABEL, press_sync);
-        var deps_button = action('deps',
-            'Start an agent that audits every npm and Python dependency in the repo, shows one update plan, and applies only what you approve. It never commits or deploys',
-            'Audit and update the third-party dependencies', function (button) { start_skill(button, 'deps-update'); });
+        playbooks_button = optional_control('button', 'playbooks', 'Playbooks');
+        playbooks_button.textContent = 'PLAYBOOKS';
+        playbooks_button.title = 'The procedures you repeat. Pick one to open it on its board: it runs only when you press RUN there';
+        set_icon(playbooks_button, 'playbooks');
+        pane_row.appendChild(playbooks_button);
+        install_playbooks();
         var checks_button = action('checks',
             'Start an agent that runs every deploy check (verify --env dev --all: lint, typecheck, unit tests, duplication, ratchets), then fixes what fails. Pairs with deploy --quick. It never commits or deploys',
             'Run every deploy check, then fix what fails', function (button) { start_skill(button, 'ci-sweep'); });
@@ -1004,8 +1073,7 @@ INJECTED_SCRIPT = (
         });
         controls.appendChild(picker);
         draw_plugin_buttons(pane_row, draw_button);
-        draw_runnable(controls, agent_row, picker,
-            [['sync-main', sync_button, 'sync'], ['deps-update', deps_button, 'deps'], ['ci-sweep', checks_button, 'checks']]);
+        draw_checks(controls, agent_row, picker, checks_button);
         window.addEventListener('paste', function (event) {
             if (!event.isTrusted || !event.clipboardData) return;
             var files = [];

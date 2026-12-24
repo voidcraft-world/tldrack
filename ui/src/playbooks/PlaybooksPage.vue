@@ -95,6 +95,17 @@ const PlaybookBoard = defineAsyncComponent(() => import('./PlaybookBoard.vue'));
     min-height: 0;
     overflow: auto;
 }
+/* The directory of the pane that sent the page here, wherever it is drawn: `run-address.ts`. */
+.live :deep(.your-pane) {
+    display: inline-block;
+    flex: none;
+    padding: 1px 6px;
+    border: 1px solid var(--good);
+    border-radius: 9px;
+    color: var(--good);
+    font: 600 11px var(--fui-mono);
+    text-transform: uppercase;
+}
 .live :deep(:focus-visible) {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
