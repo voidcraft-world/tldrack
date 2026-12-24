@@ -41,9 +41,10 @@ TEXT STAYS ON ITS ROUTE. A log line here has the type of an error and nothing el
 from __future__ import annotations
 
 import os.path
+import sqlite3
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import KW_ONLY, dataclass, field
 from typing import Any, NamedTuple
 
@@ -383,6 +384,28 @@ class PlaybookEngine:
             return now is not None and now.name == session.name and not self._works(now, step)
 
         return self.rack.close(session.name, still)
+
+    # ── What the rack's rows say ──
+
+    def on_rows(self, rows: Iterable[dict[str, Any]]) -> None:
+        """Put `playbook` on each live row of a snapshot whose session holds a step: the ids and the two titles, and no other
+        text of the run. With the switch off no row gets it. A store that cannot be read costs the key, never the snapshot."""
+        if not self.rack.on():
+            return
+        stamped = {
+            row["lineage"]["id"]: row
+            for row in rows
+            if row.get("live") and (row.get("lineage") or {}).get("purpose") == "playbook"
+        }
+        if not stamped:
+            return
+        try:
+            held = self.store.session_rows(stamped)
+        except sqlite3.Error as err:
+            self.rack.log(f"playbooks: the rows of a snapshot could not be read ({type(err).__name__})")
+            return
+        for lineage, said in held.items():
+            stamped[lineage]["playbook"] = said
 
     # ── What a step waits for ──
 

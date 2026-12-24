@@ -337,6 +337,8 @@ flowchart TD
     engine -->|"at most 3 of a run at once, one per directory"| sessions
     sessions -->|"a turn or a session ends: look again"| engine
     page -->|"a press on a running step: POST /focus, target=rack"| rackpage["The rack page<br/>goes to a live session, and says so;<br/>with none open, the page opens one"]
+    rackpage -->|"the mark on a step's session: its board, at that run"| page
+    store -->|"/snapshot: the ids and two titles of the step a session holds"| rackpage
     steproute["/playbook/step (bridge)<br/>X-VC-Pane → session → lineage → its one step"]
     sessions -->|"tldrack playbook brief · sub · caveat · ask · done, and no step's name"| steproute
     steproute --> store

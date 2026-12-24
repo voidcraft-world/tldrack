@@ -753,7 +753,9 @@ export function to_rack_session(row: PortSnapshotRow, profiles?: readonly Profil
     return {
         session: row.session,
         ...(inferred_job ? { inferred_job: true as const } : {}),
-        ...(row.auto_name ? { auto_name: row.auto_name } : {}),
+        // A playbook step's session is named by the step, in the operator's own words, until somebody renames it: that takes
+        // the generated name's label away (`bridge/tldrack/session_names.py`).
+        ...(row.auto_name ? { auto_name: row.playbook?.step_title ?? row.auto_name } : {}),
         ...(row.created_at ? { created_at: row.created_at } : {}),
         ...(row.lineage ? { lineage: row.lineage } : {}),
         // The committed post-debounce state (it also carries 'done'), i.e. the
@@ -815,6 +817,7 @@ export function to_rack_session(row: PortSnapshotRow, profiles?: readonly Profil
         ...(row.next_step ? { next_step: row.next_step } : {}),
         ...(row.lead ? { lead: row.lead } : {}),
         ...(row.worker ? { worker: row.worker } : {}),
+        ...(row.playbook ? { playbook: row.playbook } : {}),
         ...(row.stop_failure ? { stop_failure: row.stop_failure } : {}),
         ...(row.fresh === true ? { fresh: true as const } : {}),
         ...(row.pr_links ? { pr_links: row.pr_links } : {}),

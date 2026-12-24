@@ -19,6 +19,7 @@ import RunBar from './RunBar.vue';
 import StepPanel from './StepPanel.vue';
 import { add_step, change_step, connect, remove, rename, to_board, undo, type Editor } from './board-model.ts';
 import { create_playbooks_desk, desk_problem } from './playbooks-client.ts';
+import { take_addressed_run } from './run-address.ts';
 
 const base_url = (path: string): string => `${bridge_origin()}${path}`;
 const desk = create_playbooks_desk({
@@ -85,7 +86,7 @@ watch([() => current.value?.key, () => body.value === null, () => run.value?.id]
     void nextTick(fit);
 });
 
-/** What came of the last press on a step of a run. */
+/** What came of the last press on a step of a run, or on a session's mark on the rack. */
 const said = ref('');
 const SAID = {
     shown: (name: string) => `${name} is open on the rack.`,
@@ -98,6 +99,14 @@ async function press_step(id: string) {
     said.value = '';
     const name = progress.value.get(id)?.session?.name;
     if (name) said.value = SAID[await show_on_rack(name, { base_url })](name);
+}
+
+/** The rack sent this page to a run: owned by `run-address.ts` — see the note there. */
+async function go_to_run() {
+    const run = take_addressed_run();
+    if (run === null) return;
+    said.value = '';
+    said.value = (await desk.show_run(run)) ?? '';
 }
 
 const change = (next: Editor) => {
@@ -196,11 +205,14 @@ function leaving(event: BeforeUnloadEvent) {
     event.preventDefault();
 }
 onMounted(() => {
+    void go_to_run();
+    window.addEventListener('hashchange', go_to_run);
     document.addEventListener('visibilitychange', looked_at);
     window.addEventListener('beforeunload', leaving);
 });
 onBeforeUnmount(() => {
     window.removeEventListener('keydown', shortcut);
+    window.removeEventListener('hashchange', go_to_run);
     document.removeEventListener('visibilitychange', looked_at);
     window.removeEventListener('beforeunload', leaving);
     window.clearInterval(clock);

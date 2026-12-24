@@ -94,6 +94,7 @@ const SAMPLE: Record<string, unknown> = {
     exited: true,
     exit_code: 3,
     tasks: { done: 2, total: 5, current: 'Wire it' },
+    playbook: { run: 'RUN-0a1b2c3d', playbook: 'P-0a1b2c3d', step: 'fern', title: 'Morning round', step_title: 'Water the fern' },
     plan: { done: 1, total: 4, current: 'Draw the chip', title: 'Shelf progress' },
 };
 
@@ -101,9 +102,23 @@ describe('the /snapshot row contract, from the page', () => {
     it('keeps the identity if a newer bridge sends an unknown purpose', () => {
         const id = '0b1c2d3e-4f50-4a61-8b72-9c8d7e6f5a41';
         const parse = (purpose: string) => parse_session_row({ session: 'vc-1', lineage: { id, purpose } })?.lineage;
-        for (const purpose of ['plan', 'skill', 'fix']) assert.deepEqual(parse(purpose), { id, purpose });
+        for (const purpose of ['plan', 'skill', 'fix', 'playbook']) assert.deepEqual(parse(purpose), { id, purpose });
         assert.equal(parse('unknown')?.id, id);
         assert.equal(parse('unknown')?.purpose, undefined);
+    });
+
+    it('drops a playbook block that is not one, and keeps its row', () => {
+        const playbook = SAMPLE.playbook as Record<string, unknown>;
+        const parse = (value: unknown) => parse_session_row({ session: 'vc-1', auto_name: 'fern', playbook: value });
+        assert.deepEqual(parse(playbook)?.playbook, playbook);
+        const no_title: Record<string, unknown> = { ...playbook };
+        delete no_title.title;
+        const bad = [null, 'RUN-0a1b2c3d', no_title, { ...playbook, run: '../x' }, { ...playbook, step_title: 'a\nb' }, { ...playbook, title: 'x'.repeat(241) }, { ...playbook, note: 'x' }];
+        for (const value of bad) {
+            const row = parse(value);
+            assert.ok(row && !('playbook' in row), JSON.stringify(value));
+            assert.equal(row.auto_name, 'fern');
+        }
     });
 
     it('reads the parser as it is: the scan finds the keys it must', () => {

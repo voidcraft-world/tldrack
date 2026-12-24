@@ -6,6 +6,7 @@ import { CANVAS_LAYOUT_KEY, CANVAS_SIZE_KEY, LEAD_DECISIONS_SLOT_ID, PLAN_SLOT_I
 import { SPLIT_STORAGE_KEY } from '../../src/agent-rack/rack-window-geometry.ts';
 import { set_office_enabled } from '../../src/composables/useRackPrefs.ts';
 import AgentRackWindow from '../../src/agent-rack/AgentRackWindow.vue';
+import { to_rack_session } from '../../src/engine/terminal/rack-view.ts';
 import { MESSAGE_TERMINAL_FIND } from '../../src/events/messages.ts';
 import vectors from '../../../schemas/tests/fixtures/plan-vectors.json';
 import type { RackPayload, RackTransport } from '../../src/agent-rack/rack-transport.ts';
@@ -107,6 +108,34 @@ test('dedicated launches have searchable role marks alongside status, with the c
     expect(names()).toEqual(['Faster first load']);
     expect(view.get('.row__role-mark').attributes('title')).toBe('Planner');
     expect(view.find('.row--session .mark').exists()).toBe(true);
+    view.unmount();
+});
+
+test("a playbook step's session has the step's title until it is renamed, and its mark opens the board on that run", async () => {
+    const { view, names } = list();
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const playbook = { run: 'RUN-0a1b2c3d', playbook: 'P-0a1b2c3d', step: 'fern', title: 'Morning round', step_title: 'Water the fern' };
+    const row = { live: true, display: 'busy', state: 'busy', repo: 'project', lineage: { id: 'vc-2', purpose: 'playbook' }, playbook };
+    const show = (more: object) => update({ sessions: [...rows.sessions, to_rack_session({ ...row, ...more } as never)] });
+    await show({ session: 'vc-2', auto_name: 'water-fern' });
+    expect(names()).toContain('Water the fern');
+    const marks = view.findAll('.row__role-mark');
+    expect(marks).toHaveLength(1);
+    expect(marks[0].element.tagName).toBe('BUTTON');
+    expect(marks[0].attributes('aria-label')).toBe("Playbook step of 'Morning round' · click to open its board");
+    const sent = send.mock.calls.length;
+    await marks[0].trigger('click');
+    expect(open).toHaveBeenCalledExactlyOnceWith(new URL('playbooks.html#run=RUN-0a1b2c3d', location.href).href, 'tldrack-playbooks');
+    expect(send).toHaveBeenCalledTimes(sent); // the row was not pressed
+    await show({ session: 'fern-again' });
+    expect(names()).toContain('fern-again');
+    expect(names()).not.toContain('Water the fern');
+    expect(view.find('button.row__role-mark').exists()).toBe(true);
+    await show({ session: 'vc-2', auto_name: 'water-fern', lead: { run: null, open_decisions: 0 } });
+    expect(view.findAll('.row__role-mark').map((mark) => mark.element.tagName)).toEqual(['BUTTON', 'SPAN']);
+    await show({ session: 'vc-2', auto_name: 'water-fern', playbook: undefined }); // the switch is off
+    expect(view.find('button.row__role-mark').exists()).toBe(false);
+    expect(names()).toContain('water-fern');
     view.unmount();
 });
 

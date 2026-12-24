@@ -15,6 +15,7 @@
  */
 import { session_lineage_schema, type SessionLineage } from '@tldrack/schemas/session-lineage.ts';
 import { next_step_schema, type NextStep, type NextStepMode } from '@tldrack/schemas/next-step.ts';
+import { playbook_session_schema, type PlaybookSession } from '@tldrack/schemas/playbook-session.ts';
 import { session_worker_schema, session_lead_schema, type SessionWorker, type SessionLead } from '@tldrack/schemas/lead.ts';
 
 /** `background`: owned by bridge/tldrack/agent_index.py — see § BACKGROUND WORK there. */
@@ -214,6 +215,9 @@ export interface SessionStatus {
     lead?: SessionLead;
     /** A worker session: the run and step it works (`tldrack/lead/`). Same validation as `lead`. */
     worker?: SessionWorker;
+    /** The step of a playbook run that this session holds, with the two titles. Validated by `parse_session_row` against
+     *  `schemas/src/playbook-session.ts`; dropped when malformed, absent on other rows and with the switch off. */
+    playbook?: PlaybookSession;
 }
 
 /** Why a turn was cut off, off Claude Code's own synthetic error entry. */
@@ -472,6 +476,11 @@ export function parse_session_row(value: unknown): SessionStatus | null {
         const parsed = session_worker_schema.safeParse(worker);
         if (parsed.success) row.worker = parsed.data;
         else delete row.worker;
+    }
+    if (raw.playbook !== undefined) {
+        const parsed = playbook_session_schema.safeParse(raw.playbook);
+        if (parsed.success) row.playbook = parsed.data;
+        else delete row.playbook;
     }
     if (raw.children_running !== undefined) {
         const n = raw.children_running;

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import io
 import json
+import sqlite3
 import subprocess
 import threading
 from itertools import count
@@ -45,7 +46,7 @@ from tldrack.profiles import PROMPT_KINDS, Profile, ProfileRegistry
 from tldrack.rack_db import RackDb
 from tldrack.session_names import SessionNameStore
 
-from test_playbook_store import agent, body_of, press, started, states, you
+from test_playbook_store import agent, body_of, directories, press, save, saved, started, states, you
 from test_shared_memory import Clock
 
 T0 = 1_900_000_000
@@ -721,12 +722,13 @@ def bridge(tmp_path, monkeypatch):
         control=ShutdownControl("status-only"),
         start_dir=str(tmp_path),
         profiles=registry,
-        auto_names=SessionNameStore(tmp_path / "names.json"),
+        auto_names=(names := SessionNameStore(tmp_path / "names.json")),
         rack_db=RackDb(tmp_path / "rack.sqlite"),
         settings=DEV_SETTINGS,
         features=switches,
         topic_ask=lambda *_asked: pytest.fail("the bridge calls no model for a playbook run"),
     )
+    cls.names = names
     cls.tmux, cls.switches, cls.root = tmux, switches, str(tmp_path.resolve())
     return cls
 
@@ -744,8 +746,59 @@ def test_the_bridge_starts_a_step_on_auto_in_its_directory_with_the_fixed_prompt
     assert json.loads(argv[-1]) == {"id": step["lineage"], "purpose": "playbook"} and step["state"] == "running"
     (row,) = [row for row in object.__new__(bridge).snapshot_payload()["sessions"] if row["session"] == "vc-1"]
     assert row["lineage"]["purpose"] == "playbook" and "tide" in row["auto_name"]
+    assert row["playbook"]["step_title"] == "Tidy the tide tables"
     bridge.playbooks.advance()
     assert len(bridge.tmux.spawned) == 1
+
+
+def rows_of(bridge) -> dict[str, dict]:
+    return {row["session"]: row for row in object.__new__(bridge).snapshot_payload()["sessions"]}
+
+
+def test_a_row_says_which_step_it_holds_in_ids_and_titles_alone(bridge, monkeypatch):
+    bridge.switches.save({"set": {PLAYBOOKS: True}})
+    store = bridge.playbooks.store
+    body = body_of(agent("t", bridge.root, title="Tidy the tide tables", instruction="zebra"), title="Low tide")
+    playbook = saved(store, body)
+    run = store.start_run({"action": "run", "id": playbook, "if_rev": 1, "note": "zebra"}, directories(body)).run["id"]
+    bridge.playbooks.advance()
+    lineage = store.run(run)["steps"][0]["lineage"]
+    store.verb(lineage, {"verb": "sub", "text": "zebra"})
+    bridge.tmux.panes["by-hand"] = {"id": "0" * 8 + lineage[8:], "purpose": "playbook"}  # holds no step
+    bridge.tmux.panes["planner"] = {"id": "1" * 8 + lineage[8:], "purpose": "plan"}
+    said = {"run": run, "playbook": playbook, "step": "t", "title": "Low tide", "step_title": "Tidy the tide tables"}
+    assert {name: row.get("playbook") for name, row in rows_of(bridge).items()} == {
+        "vc-1": said,
+        "by-hand": None,
+        "planner": None,
+    }
+    assert "playbook" not in rows_of(bridge)["by-hand"] and "zebra" not in json.dumps(rows_of(bridge))
+
+    # The titles are the run's own: a later version of the playbook does not rename what is at work.
+    save(store, playbook, 1, body_of(agent("t", bridge.root, title="Other"), title="Other"))
+    assert rows_of(bridge)["vc-1"]["playbook"] == said
+    store.stop({"action": "stop", "run": run, "if_rev": 1})
+    assert rows_of(bridge)["vc-1"]["playbook"] == said  # the way back to its board, also once the run is over
+
+    # Renamed by hand: the row still knows its step, and carries no label that could stand in for the new name.
+    bridge.tmux.panes["tides"] = bridge.tmux.panes.pop("vc-1")
+    bridge.names.manual("vc-1", "tides")
+    renamed = rows_of(bridge)["tides"]
+    assert renamed["playbook"] == said and "auto_name" not in renamed
+
+    def fails(*_asked):
+        raise sqlite3.OperationalError("zebra")
+
+    logged = []
+    with monkeypatch.context() as patched:
+        patched.setattr(type(store), "session_rows", fails)
+        object.__setattr__(bridge.playbooks.rack, "log", logged.append)
+        assert "playbook" not in rows_of(bridge)["tides"]
+    assert logged and "zebra" not in "".join(logged)
+
+    bridge.switches.save({"set": {PLAYBOOKS: False}})
+    monkeypatch.setattr(type(store), "session_rows", lambda *_asked: pytest.fail("off, the store is not read"))
+    assert not [name for name, row in rows_of(bridge).items() if "playbook" in row]
 
 
 def test_an_account_with_no_room_left_starts_no_step(bridge, monkeypatch):

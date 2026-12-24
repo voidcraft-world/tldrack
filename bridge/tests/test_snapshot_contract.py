@@ -28,6 +28,9 @@ import tldrack.main as main
 from tldrack import paths
 from tldrack.icons import SessionIconStore
 from tldrack.models import SessionModelStore
+from tldrack.playbooks.store import PlaybookStore
+from tldrack.playbooks.wire import PLAYBOOK_FORMAT, check_body
+from tldrack.rack_db import RackDb, resolve_rack_db_path
 from tldrack.session_records import SessionRecordStore, resolve_records_path
 
 PINNED = json.loads(
@@ -71,6 +74,7 @@ CHILD_ID = "1c2d3e4f-5061-4b72-8c83-ad9e8f7a6b52"
 CUT_OFF_ID = "2d3e4f50-6172-4c83-9d94-bea09f8b7c63"
 CIRCLING_ID = "3e4f5061-7283-4d94-aea5-cfb1a09c8d74"
 CLOSING_ID = "4f506172-8394-4ea5-bfb6-d0c2b1a09e85"
+STEP_ID = "50617283-94a5-4fb6-80c7-e1d3c2b1af96"
 SOURCES = {"/fixture/agents-root": {"mode": "private", "checked_at": 1764300000.0, "agrees": True, "detail": None}}
 
 
@@ -94,6 +98,7 @@ def tmux_state(cwd: Path, tree: Path, *, with_closing: bool) -> dict:
         "vc-4": {**pane, "profile": "claude-a"},
         "vc-5": dict(pane),
         "vc-6": {**pane, "profile": "claude-a"},
+        "vc-7": {**pane, "profile": "claude-a", "lineage": {"id": STEP_ID, "purpose": "playbook"}},
         "vc-8": {**pane, "job_command": True, "exited": True, "exit_code": 3},
     }
     if with_closing:
@@ -150,6 +155,18 @@ def circle(transcript: Path) -> None:
         handle.write("".join(json.dumps(line) + "\n" for line in lines))
 
 
+def stop_a_playbook_run(directory: Path) -> None:
+    """One playbook run whose step `STEP_ID` holds. It is stopped, so the bridge's engine starts nothing for it."""
+    store = PlaybookStore(RackDb(resolve_rack_db_path()), new_lineage=lambda: STEP_ID)
+    step = {"id": "shelf", "kind": "agent", "title": "Tidy the shelf", "directory": str(directory), "instruction": "Tidy it."}
+    body = check_body({"format": PLAYBOOK_FORMAT, "title": "Morning round", "steps": [step]})
+    playbook = store.save({"action": "save", "if_rev": 0, "body": body})["id"]
+    run = store.start_run({"action": "run", "id": playbook, "if_rev": 1}, [str(directory)]).run["id"]
+    assert store.claim_ready(run, {}) is not None
+    store.up(STEP_ID)
+    store.stop({"action": "stop", "run": run, "if_rev": 1})
+
+
 def git(*args: str, cwd: Path) -> None:
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
@@ -185,9 +202,9 @@ def primed_snapshot(tmp_path_factory) -> dict:
         )
     )
     # Nothing on a timer reaches past this bridge's own directories: no agent CLI, no ledger walk. The script
-    # runner is on, so a row launched into its trial says so.
+    # runner is on, so a row launched into its trial says so, and so are playbooks, for the row that holds a step.
     (roles["config"] / "features.json").write_text(
-        json.dumps({"version": 1, "off": ["public_status", "ledger_ingest"], "on": ["script_runner"]})
+        json.dumps({"version": 1, "off": ["public_status", "ledger_ingest"], "on": ["script_runner", "playbooks"]})
     )
     tmux_file = tmp / "tmux.json"
     tmux_file.write_text(json.dumps(tmux_state(tmp, tree, with_closing=True)))
@@ -206,6 +223,7 @@ def primed_snapshot(tmp_path_factory) -> dict:
         SessionRecordStore(resolve_records_path()).observe_live(
             [{"session": "vc-3", "live": True, "cwd": str(tmp), "profile": "shell"}], lambda _profile: "shell"
         )
+        stop_a_playbook_run(tmp)
     finally:
         os.environ.clear()
         os.environ.update(previous)

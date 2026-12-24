@@ -64,6 +64,8 @@ import { state_label } from '../engine/terminal/rack-board-logic.ts';
 import type { TerminalRenderOptions } from '../engine/terminal/terminal-render-options.ts';
 import type { RackAction, RackPayload, RackTransport } from './rack-transport.ts';
 import type { OpenWorkAnswer } from './open-work-client.ts';
+import type { PlaybookSession } from '@tldrack/schemas/playbook-session.ts';
+import { open_run_board } from '../playbooks/run-address.ts';
 import {
     AUTO_PROFILE_ID,
     background_jobs_label,
@@ -1776,9 +1778,13 @@ function name_renames(row: RackRow): boolean {
     return row.focused === true || row.dim === true;
 }
 
+function playbook_mark_title({ title }: PlaybookSession): string {
+    return `${AGENT_ROLE_LABELS.playbook} of '${title}' · click to open its board`;
+}
+
 function name_title(row: RackRow): string {
     if (row.session === payload.value?.spawning) return 'Starting — rename once the terminal is up';
-    const named = row.auto_name ? `Auto-named by topic · ${row.session} · ` : '';
+    const named = row.auto_name ? `${row.playbook ? 'Named by its playbook step' : 'Auto-named by topic'} · ${row.session} · ` : '';
     if (!name_renames(row)) return `${named}Click to show '${row.session}' in the terminal · click again, or right-click, to rename`;
     return name_locked(row) ? `${named}Click to rename once the terminal is up` : `${named}Click to rename '${row.session}'`;
 }
@@ -2908,8 +2914,19 @@ onUnmounted(() => {
                                 :title="'Sessions in this family waiting for you'"
                                 >{{ row.attention_count }} need you</span
                             >
+                            <!-- `.stop`: the press goes to the board, and the row stays as it is. -->
+                            <button
+                                v-if="row.playbook"
+                                type="button"
+                                class="row__role-mark row__role-mark--door"
+                                :aria-label="playbook_mark_title(row.playbook)"
+                                :title="playbook_mark_title(row.playbook)"
+                                @click.stop="open_run_board(row.playbook.run)"
+                            >
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="role_icons.playbook" /></svg>
+                            </button>
                             <span
-                                v-if="row.agent_role"
+                                v-if="row.agent_role && !(row.playbook && row.agent_role === 'playbook')"
                                 class="row__role-mark"
                                 role="img"
                                 :aria-label="AGENT_ROLE_LABELS[row.agent_role]"
@@ -5160,6 +5177,18 @@ span.mark__open-work {
 }
 .row__role-mark {
     color: var(--rack-role);
+}
+/* The playbook mark is a button: 24px to press, and the 18px glyph stays where the other marks have theirs. */
+.row__role-mark--door {
+    padding: 3px;
+    margin: -3px;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    cursor: pointer;
+}
+.row__role-mark--door:is(:hover, :focus-visible) {
+    background: color-mix(in srgb, var(--rack-role) 22%, transparent);
 }
 .row__role-mark ~ .row__name {
     color: color-mix(in srgb, var(--rack-role) 40%, var(--rack-text));

@@ -17,6 +17,7 @@
 import type { SessionLineage } from '@tldrack/schemas/session-lineage.ts';
 import type { NextStep } from '@tldrack/schemas/next-step.ts';
 import type { SessionLead, SessionWorker } from '@tldrack/schemas/lead.ts';
+import type { PlaybookSession } from '@tldrack/schemas/playbook-session.ts';
 import { session_families, flatten_family, visible_families } from './session-families.ts';
 import { render_query, type TerminalRenderOptions } from './terminal-render-options.ts';
 import type { PrStage } from './pr-stage.ts';
@@ -152,6 +153,8 @@ export interface RackSession {
     /** A worker session: the run and the step it works, which is how its row finds the plan that run
      *  follows (`agent-rack/PlanCard.vue`). Absent on every other row. */
     worker?: SessionWorker;
+    /** The step of a playbook run this session holds. Absent on every other row. */
+    playbook?: PlaybookSession;
     /** The last turn was CUT OFF by an API error, mostly the session limit — the
      *  mark that replaces 💬/○ (`stop_failure_shown` decides where). Absent otherwise. */
     stop_failure?: StopFailure;
@@ -258,6 +261,8 @@ export interface RackRow {
     agent_role?: AgentRole;
     inferred_job?: true;
     lead?: SessionLead;
+    /** Carried from {@link RackSession.playbook}: its mark opens the board on that run. */
+    playbook?: PlaybookSession;
     node_id?: string;
     ancestors?: string[];
     depth?: number;
@@ -688,6 +693,7 @@ export function build_rack_rows(input: RackInput): RackRow[] {
                     ...(entry.stop_failure ? { stop_failure: entry.stop_failure } : {}),
                     ...(entry.fresh ? { fresh: true as const } : {}),
                     ...(entry.lead ? { lead: entry.lead } : {}),
+                    ...(entry.playbook ? { playbook: entry.playbook } : {}),
                     ...(agent_role ? { agent_role } : {}),
                     ...(entry.pr_links ? { pr_links: entry.pr_links } : {}),
                     ...(entry.starred !== undefined ? { starred: entry.starred } : {}),

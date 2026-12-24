@@ -23,7 +23,8 @@
  * RUN APPROVES WHAT IS ON SCREEN. The last change is saved first, and the run names that rev, so the bridge refuses it when
  * the playbook has moved on. Nothing can be edited while it is on its way, and the desk never sends a RUN again by itself.
  *
- * A RUN STAYS ON THE BOARD ONCE IT IS OVER, until the operator goes back to editing: that is how they see its end.
+ * A RUN STAYS ON THE BOARD ONCE IT IS OVER, until the operator goes back to editing: that is how they see its end. So does one
+ * that the page was sent to (`run-address.ts`), also when its playbook has a newer one open or is archived by now.
  *
  * Every text here is whatever a person or an agent wrote: draw it by interpolation, never as markup.
  *
@@ -137,6 +138,8 @@ interface Held {
     lost: { body: PlaybookBody; before: ReadonlySet<string> } | null;
     run: PlaybookRun | null;
     missing: { run: string; skills: PlaybookStartReply['missing'] } | null;
+    /** The run that the page was sent to, while it is the one on the board. */
+    pinned: string | null;
     needs: readonly (PlaybookNeed | null)[];
     notes: RunNotes;
     acting: 'run' | 'stop' | null;
@@ -155,6 +158,8 @@ export interface PlaybooksDeskDeps extends SectionBrowserDeps {
 export interface PlaybooksDesk {
     view: () => Desk;
     show: (key: string) => void;
+    /** Show one run on the board of its playbook, also one that is over. Resolves to why it is not there, or null. */
+    show_run: (run: string) => Promise<string | null>;
     /** A new playbook, shown and saved like any change. */
     blank: () => void;
     edit: (key: string, editor: Editor) => void;
@@ -191,6 +196,8 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
     /** New ones first, then as the bridge lists them. */
     let held: Held[] = [];
     let shown: Held | null = null;
+    /** The run that is being read to be shown. */
+    let sent_to: string | null = null;
     let made = 0;
     let directories: string[] = [];
     let skills: ReadonlyMap<string, Skills> = new Map();
@@ -225,6 +232,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             lost: null,
             run: null,
             missing: null,
+            pinned: null,
             needs: [],
             notes: NO_NOTES,
             acting: null,
@@ -257,6 +265,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
     }
 
     function take_run(one: Held, run: PlaybookRun): void {
+        if (one.pinned !== run.id) one.pinned = null;
         // The same body object while it is the same run: the board is drawn again only when it changes.
         one.run = one.run?.id === run.id ? { ...run, body: one.run.body } : run;
     }
@@ -313,7 +322,8 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
                 }
             );
         }
-        const run = row.open_run ?? (is_open(one.run) ? one.run.id : null);
+        if (one.pinned !== null && !is_open(one.run)) return;
+        const run = one.pinned ?? row.open_run ?? (is_open(one.run) ? one.run.id : null);
         if (run === null) return;
         const get = () => reads.read(PLAYBOOKS_ROUTE, playbooks_query({ run }), playbook_run_reply_schema);
         void reads.ask_quiet('run', get, (result) => {
@@ -547,8 +557,8 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         return {
             key,
             id,
-            title: editor?.body.title ?? row?.title ?? '',
-            steps: editor?.body.steps.length ?? row?.steps ?? 0,
+            title: editor?.body.title ?? row?.title ?? run?.body.title ?? '',
+            steps: editor?.body.steps.length ?? row?.steps ?? run?.body.steps.length ?? 0,
             state: is_open(run) || row?.open_run ? (ours ? 'needs you' : 'running') : null,
             editor,
             save: saving,
@@ -561,9 +571,26 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
     }
 
     function show(one: Held): void {
+        sent_to = null;
         shown = one;
         changed();
         reads.restart();
+    }
+
+    async function show_run(id: string): Promise<string | null> {
+        sent_to = id;
+        const result = await reads.read(PLAYBOOKS_ROUTE, playbooks_query({ run: id }), playbook_run_reply_schema);
+        // Another run was asked for, or a playbook was picked, while this one was on its way.
+        if (sent_to !== id || reads.is_disposed()) return null;
+        if (result.kind !== 'ok') return `The playbook run could not be read: ${result.kind === 'missing' ? NO_ANSWER : result.error}`;
+        const { run } = result.reply;
+        if (run?.id !== id) return 'That playbook run is not on this bridge.';
+        let one = held.find((other) => other.id === run.playbook);
+        if (!one) held = [...held, (one = hold({ key: run.playbook, id: run.playbook }))];
+        one.pinned = id;
+        take_run(one, run);
+        show(one);
+        return null;
     }
 
     reads.restart();
@@ -576,6 +603,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             const one = by_key(key);
             if (one) show(one);
         },
+        show_run,
         blank: () => {
             const titles = new Set(held.map((one) => book(one).title));
             let number = 1;
@@ -623,8 +651,15 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             const one = by_key(key);
             if (!one || is_open(one.run)) return;
             one.run = null;
+            one.pinned = null;
             one.problem = null;
+            // One that only its run brought here: it is archived, and there is nothing to edit.
+            if (list.listed && one.row === null && one.editor === null) {
+                held = held.filter((other) => other !== one);
+                shown = held[0] ?? null;
+            }
             changed();
+            reads.restart();
         },
         refresh: () => {
             watch_events();

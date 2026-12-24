@@ -91,7 +91,8 @@
     "paused": "on every row of a bridge that keeps pauses (pauses.py)",
     "paused_until": "on a paused row whose pause ends by itself (pauses.py)",
     "plan": "on a row following a plan: a LEAD's closed steps of its active run (lead/service.py), or the session's synced checklist",
-    "quiet": "on a live turn-over row whose agent declared the turn has nothing for the operator (quiet_turns.py)"
+    "quiet": "on a live turn-over row whose agent declared the turn has nothing for the operator (quiet_turns.py)",
+    "playbook": "on a live row whose session holds a step of a playbook run, while the playbooks switch is on: ids and the two titles (playbooks/engine.py on_rows)"
   },
   "routes": {
     "GET": [
