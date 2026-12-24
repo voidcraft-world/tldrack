@@ -2,9 +2,11 @@ import { AxeBuilder } from '@axe-core/playwright';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { after, before, describe, test } from 'node:test';
 import type { Page } from 'playwright';
-import { REVIEW_PAGE, SETTINGS_PAGE } from '../../src/config/pages.ts';
+import { PLAYBOOKS_PAGE, REVIEW_PAGE, SETTINGS_PAGE } from '../../src/config/pages.ts';
 import { report_table } from '../report-table.ts';
-import { UI_TIMEOUT_MS, open_page, open_rack, select_row, spawn_shell, start_rack, stop_rack } from './harness.ts';
+import {
+    UI_TIMEOUT_MS, build_playbook, open_page, open_rack, save_directories, select_row, set_feature, spawn_shell, start_rack, stop_rack,
+} from './harness.ts';
 
 async function scan(screen: string, page: Page) {
     // Store only axe's rule metadata and counts. DOM text, selectors and markup stay in the browser test process.
@@ -20,13 +22,13 @@ async function scan(screen: string, page: Page) {
 
 describe('accessibility on the sealed rack', () => {
     before(async () => {
-        await start_rack();
+        await start_rack({ reviewer: 'double', lesson_draw: 0 }); // a playbook run needs an agent, and no model
     });
     after(async () => {
         await stop_rack();
     });
 
-    test('all four screens can be inspected, violations are advisory', async () => {
+    test('all six screens can be inspected, violations are advisory', async () => {
         const rack = await open_rack();
         const timeout = UI_TIMEOUT_MS;
         await rack.getByText('No tmux sessions').waitFor({ timeout });
@@ -48,6 +50,20 @@ describe('accessibility on the sealed rack', () => {
         const review = await open_page(REVIEW_PAGE);
         await review.getByRole('navigation', { name: 'View' }).waitFor({ timeout });
         results.push(await scan('Review', review));
+
+        const [fern, moss] = (await save_directories('fern', 'moss')) as [string, string];
+        await set_feature('playbooks', true);
+        const board = await open_page(PLAYBOOKS_PAGE);
+        await build_playbook(board, 'Morning round', [
+            { directory: fern, title: 'Water the fern', instruction: 'Give it a cup.' },
+            { directory: moss, title: 'Mist the moss', instruction: 'Mist it twice.', after: ['Water the fern'] },
+        ]);
+        await board.getByRole('button', { name: 'RUN', exact: true }).click({ timeout });
+        await board.getByRole('form', { name: 'Start a run' }).waitFor({ timeout });
+        results.push(await scan('Playbook editor', board));
+        await board.getByRole('button', { name: 'START THE RUN' }).click({ timeout });
+        await board.locator('.step .question').waitFor({ timeout: 45_000 }); // its first turn is over: one step waits for a person
+        results.push(await scan('Playbook run', board));
 
         mkdirSync('output', { recursive: true });
         writeFileSync('output/accessibility.json', JSON.stringify(results, null, 2) + '\n');

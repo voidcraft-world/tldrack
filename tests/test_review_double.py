@@ -159,6 +159,8 @@ def test_a_worker_double_runs_what_the_prompt_on_its_command_line_names_then_tak
         os.write(controller, b"tldrack playbook done\r")
         while ran.read_text(encoding="utf-8") != "playbook brief\nplaybook done\n":
             drew(controller)
+        record = json.loads((tmp_path / review_double.FOLDER / "workers" / "wt-one.json").read_text(encoding="utf-8"))
+        assert record == {"cli": cli, "command": "tldrack playbook brief", "status": 0, "said": ""}
     finally:
         worker.kill()
         worker.wait(timeout=10)
