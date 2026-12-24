@@ -142,7 +142,7 @@ LEAD_VERBS = frozenset(
         "resume",
     }
 )
-WORKER_VERBS = frozenset({"brief", "ask", "progress", "ready", "report"})
+WORKER_VERBS = frozenset({"brief", "ask", "progress", "ready", "report", "lesson"})
 OPERATOR_VERBS = frozenset({"launch", "models", "merge-mode", "ceiling", "rekey"})
 #: The rebind: from the lead's own pane, never with a key (it is how a key is got).
 BIND_VERB = "bind"

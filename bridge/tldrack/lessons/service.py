@@ -71,6 +71,7 @@ from tldrack.lessons.wire import (
     Reflection,
     RunsRead,
     check_action,
+    check_wrong,
     read_request,
     run_stopped,
 )
@@ -214,6 +215,18 @@ class LessonService:
         if action["action"] == "reflect":
             return self._press(cast(ReflectAction, action))
         return {"ok": True, "lesson": self.store.decide(cast("KeepAction | DecideAction", action))}
+
+    def wrong(self, said: object, worker: tuple[str, str] | None) -> Json:
+        """`POST /lead/lesson`, from the run and the step of the pane that asked, or None: no worker's. The switch is asked
+        first, as on every route. Raises LessonRefused."""
+        self._need_on()
+        if worker is None:
+            raise LessonRefused("no_worker", "a wrong report comes from the pane of a worker in an open run")
+        try:
+            report = check_wrong(said)
+        except LessonInvalid as invalid:
+            raise LessonRefused("invalid", str(invalid)) from None
+        return {"ok": True, **self.store.wrong(report, *worker)._asdict()}
 
     def off(self) -> LessonRefused | None:
         """The refusal of every route while the switch is off, or None."""

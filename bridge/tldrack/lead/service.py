@@ -260,6 +260,7 @@ LEAD_VERBS = (
     "progress",
     "ready",
     "report",
+    "lesson",
     "scope",
     "hold",
     "resume",
@@ -400,6 +401,12 @@ class Bridge:
     # `(session, pane id)` of the pane whose Claude parked this conversation into its background host, or None
     # (agent_index.py § A PARKED CONVERSATION). A bridge built without it (a test) knows no park.
     parked_pane: Callable[[str], tuple[str, str] | None] = lambda conversation: None
+    # A worker's report that a lesson is wrong (lessons/service.py `wrong`), as `(status, body)`: what it sent, and its
+    # (run, step), or None when no worker's pane sent it. A bridge built without it (a test) keeps no lessons.
+    lesson_wrong: Callable[[Mapping[str, Any], tuple[str, str] | None], tuple[int, dict]] = lambda said, worker: (
+        503,
+        {"ok": False, "error": "this bridge keeps no lessons"},
+    )
 
 
 class LeadService:
@@ -3431,6 +3438,15 @@ class LeadService:
         saved = self.runs.save_report(run["id"], step["step_id"], text, self.run_root / run["id"] / "reports")
         self.reviews.notify("report", run, step, f"sha256:{saved['report_sha256']}")
         return 200, {"ok": True, "report": saved["report_path"]}
+
+    def verb_lesson(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
+        """`POST /lead/lesson {lesson, reason}`: a worker says a lesson it was given is wrong. Known by its pane alone, so not
+        by a session the body names. Nothing here tells the lead: owned by lessons/assign.py — see the note there."""
+        try:
+            _, run, step = self._worker(Caller(caller.pane), self._live())
+        except LeadError:
+            return self.bridge.lesson_wrong(payload, None)
+        return self.bridge.lesson_wrong(payload, (run["id"], step["step_id"]))
 
     # ── reads for the UI, the snapshot and the hooks ──────────────────────────
 

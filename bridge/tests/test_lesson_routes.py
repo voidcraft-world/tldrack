@@ -645,12 +645,21 @@ def test_a_bridge_with_no_rack_database_answers_503(bare: Rack) -> None:  # noqa
 
 def test_the_wires_exchange_replays_over_http(fresh: Lessons, monkeypatch) -> None:
     """Every read, action, stale rev and refusal that has a route now, as `schemas/tests/fixtures/lessons-exchange.json` says
-    it. What the bridge does itself, a step's lessons and the reports, is done on the store beside it. Nothing is sent."""
+    it. What the bridge does itself, a step's lessons, is done on the store beside it. Nothing is sent. Each worker is live in a
+    pane, on a step of an open run in the bridge's own store."""
     monkeypatch.setattr(LessonService, "_start", lambda _service, _job: None)
     fresh.switch(True)
     (fresh.root / "exchange").mkdir()
     rows = exchange_rack(fresh.root / "exchange")
     store = fresh.service.store = rows.store()
+    panes = dict(zip(EXCHANGE["workers"], LINEAGES, strict=True))
+    for run in {worker["run"] for worker in EXCHANGE["workers"].values()}:
+        led = {"title": "A run", "lead_identity": run, "parallel_max": 3, "spawn_cap": 9, "created_at": 1}
+        fresh.rows.add("lead_runs", id=run, state="open", **led)
+    for name, worker in EXCHANGE["workers"].items():
+        works = {"title": "A step", "brief": "b", "kind": "change", "lane": "claude", "after": "[]", "state": "working"}
+        pane = {"worker_session": panes[name], "worker_lineage": LINEAGES[panes[name]]}
+        fresh.rows.add("lead_steps", run_id=worker["run"], step_id=worker["step"], ord=1, **works, **pane)
     asked = 0
     for step in EXCHANGE["steps"]:
         rows.clock.now = step["at"]
@@ -664,15 +673,16 @@ def test_the_wires_exchange_replays_over_http(fresh: Lessons, monkeypatch) -> No
         elif "assign" in step:
             with store.db.write() as conn:
                 store.assign(conn, step["assign"])
-        elif "as" in step and (worker := EXCHANGE["workers"].get(step["as"])) and step["status"] == 200:
-            if "brief" in step:
-                store.brief(worker["run"], worker["step"])
-            else:
-                store.wrong(step["wrong"], worker["run"], worker["step"])
-        elif "act" in step or "read" in step or "count" in step:
+        elif "brief" in step:
+            worker = EXCHANGE["workers"][step["as"]]
+            store.brief(worker["run"], worker["step"])
+        elif {"act", "wrong", "read", "count"} & step.keys():
             fresh.rack.switches.save({"set": {LEAD_LESSONS: not step.get("off", False)}})
             if "act" in step:
                 status, reply = fresh.act(OPERATOR if step["as"] == "operator" else {"Origin": PAGE}, **step["act"])
+            elif "wrong" in step:
+                pane = PANE_OF[panes.get(step["as"], "rs-dev-e")]
+                status, reply = fresh.ask("POST", wire.LESSON_WRONG_ROUTE, step["wrong"], pane=pane)
             else:
                 query = step.get("read") or step.get("count")
                 path = "/lessons" if "read" in step else "/lessons/counts"
@@ -682,7 +692,7 @@ def test_the_wires_exchange_replays_over_http(fresh: Lessons, monkeypatch) -> No
                 assert reply.pop("error") and expected.pop("error")
             assert (status, reply) == (step["status"], expected), step["note"]
             asked += 1
-    assert asked == sum(bool({"act", "read", "count"} & step.keys()) for step in EXCHANGE["steps"]) > 50
+    assert asked == sum(bool({"act", "wrong", "read", "count"} & step.keys()) for step in EXCHANGE["steps"]) > 50
 
 
 # ── Off ───────────────────────────────────────────────────────────────────────────────────────────────────────────

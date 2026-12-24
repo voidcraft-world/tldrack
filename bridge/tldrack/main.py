@@ -205,7 +205,7 @@ from tldrack.lessons.assign import StepLessons
 from tldrack.lessons.reflector import ReflectorSetup
 from tldrack.lessons.service import LessonService
 from tldrack.lessons.store import LessonRefused, LessonStore
-from tldrack.lessons.wire import LESSON_BODY_MAX_BYTES, LESSONS_ACTION_ROUTE
+from tldrack.lessons.wire import LESSON_BODY_MAX_BYTES, LESSON_WRONG_ROUTE, LESSONS_ACTION_ROUTE
 from tldrack.pane_typist import PaneTypist
 from tldrack.rack_db import RackDb, resolve_rack_db_path
 from tldrack.review_evidence import ReviewSources
@@ -2646,9 +2646,9 @@ def build_status_handler(
         if rack_db is not None
         else None
     )
-    # Lessons from finished LEAD runs (lessons/service.py), in the same file, on a switch of their own. The LEAD service is
-    # given one thing of them, what a worker's own brief shows: a run ends the same whatever becomes of this, and what a step
-    # is given is stored beside its first spawn with no word to its lead (lessons/assign.py).
+    # Lessons from finished LEAD runs (lessons/service.py), in the same file, on a switch of their own. The LEAD service has two
+    # things of them, what a worker's own brief shows and that worker's word that one is wrong: a run ends the same whatever
+    # becomes of this, and what a step is given is stored beside its first spawn with no word to its lead (lessons/assign.py).
     lesson_service = (
         LessonService(
             LessonStore(rack_db, rack_db.path.parent / "runs"),
@@ -2659,6 +2659,21 @@ def build_status_handler(
         if rack_db is not None
         else None
     )
+
+    def lesson_answer(answer: Callable[[], dict]) -> tuple[int, dict]:
+        try:
+            return 200, answer()
+        except LessonRefused as refused:
+            return refused.status, refused.reply()
+        except sqlite3.Error:
+            # No `code`, as for a review: nobody knows whether it landed, so the page rereads and a worker says it again.
+            return 500, {"ok": False, "error": "the lesson store cannot be used right now"}
+
+    def lesson_wrong(said: Mapping[str, object], worker: tuple[str, str] | None) -> tuple[int, dict]:
+        if lesson_service is None:
+            return 503, {"ok": False, "error": "no lesson store on this bridge"}
+        return lesson_answer(partial(lesson_service.wrong, said, worker))
+
     if decision_inbox is not None and decisions is not None:
         decision_inbox.on_resolved(decisions.record_inbox)
     if decision_inbox is not None and profiles is not None:
@@ -2725,6 +2740,7 @@ def build_status_handler(
                 log=lambda message: click.echo(message, err=True),
                 plan_for_path=plans.plan_for_path if plans is not None else (lambda path: None),
                 lessons_for=step_lessons.shown if step_lessons is not None else (lambda run, step: []),
+                lesson_wrong=lesson_wrong,
             ),
             keys=LeadKeys(lead_runs.db, lead_key_dir()),
             reviews=LeadReviews(
@@ -2998,6 +3014,7 @@ def build_status_handler(
                 "/lessons",
                 "/lessons/counts",
                 "/lessons/action",
+                LESSON_WRONG_ROUTE,
                 "/script-runs",
                 "/script-runs/trace",
                 "/script-runs/source",
@@ -5202,13 +5219,7 @@ def build_status_handler(
             return None if self._unavailable(lesson_service, "lesson store") else lesson_service
 
         def _answer_lesson(self, answer: Callable[[], dict]) -> None:
-            try:
-                self._send_json(200, answer())
-            except LessonRefused as refused:
-                self._send_json(refused.status, refused.reply())
-            except sqlite3.Error:
-                # No `code`, as for a review: nobody knows whether it landed, so the page rereads.
-                self._send_json(500, {"ok": False, "error": "the lesson store cannot be used right now"})
+            self._send_json(*lesson_answer(answer))
 
         def _handle_get_lessons(self) -> None:
             """GET /lessons?[state=][&limit=][&before=] (a page, newest first), ?runs=waiting|all[&limit=][&before_run=] (finished
