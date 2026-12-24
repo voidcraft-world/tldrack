@@ -487,9 +487,9 @@ test('touch selection and copy work across playbooks, and duplicate saves an ind
         await target.trigger('click', { detail: 1 });
     };
     await tap(button('Select multiple'));
-    await tap(page.findAll('.step')[2]);
+    await tap(page.findAll<HTMLButtonElement>('.step')[2]);
     await tap(button('Copy'));
-    await tap(page.findAll('.book')[1]);
+    await tap(page.findAll<HTMLButtonElement>('.book')[1]);
     await vi.waitFor(() => expect(flow.props('nodes')).toHaveLength(2));
     await tap(button('Paste'));
     const nodes = flow.props('nodes')!;
