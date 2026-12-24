@@ -9,12 +9,15 @@ from __future__ import annotations
 import json
 import random
 import sqlite3
+import threading
 from collections.abc import Callable, Iterator
+from contextlib import closing
 from pathlib import Path
 
 import pytest
-from test_lesson_store import HERE, T0, THERE, Rack
+from test_lesson_store import FOREIGN, HERE, NEXT, RUN, T0, THERE, Rack, full, give, press
 
+from tldrack import rack_db
 from tldrack.lessons import compare, evidence
 from tldrack.lessons.compare import (
     DRAWS,
@@ -406,6 +409,99 @@ def test_the_file_itself_holds_once(trial, change):
     trial.look()
     with pytest.raises(sqlite3.IntegrityError, match="never"), trial.db.write() as conn:
         conn.execute(change)
+
+
+def test_two_looks_at_once_store_one_row_and_say_the_same(trial):
+    trial.fill(300, by_chance(8, 0.45, 0.75))
+    gate, said = threading.Barrier(2), []
+
+    def one() -> None:
+        gate.wait()
+        said.append(look(compare.RackDb(trial.path), trial.runs, HERE))
+
+    both = [threading.Thread(target=one) for _ in range(2)]
+    for thread in both:
+        thread.start()
+    for thread in both:
+        thread.join(20)
+    assert len(said) == 2 and said[0] == said[1] and len(trial.kept()) == 1
+
+
+def test_a_result_that_cannot_be_stored_is_not_said(trial):
+    trial.fill(300, by_chance(8, 0.45, 0.75))
+    trial.add("lesson_comparisons", repository=THERE, target="{}")
+    with trial.db.write() as conn:
+        conn.execute("CREATE TRIGGER no_room BEFORE INSERT ON lesson_comparisons BEGIN SELECT RAISE(ABORT, 'full'); END")
+    with pytest.raises(sqlite3.IntegrityError, match="full"):
+        trial.look()
+    assert [row[0] for row in trial.kept()] == [THERE]
+
+
+# ── The rung ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+(BEFORE,) = [n for n, rung in enumerate(rack_db.MIGRATIONS) if "CREATE TABLE lesson_comparisons " in rung]
+
+
+def everything(path: Path) -> tuple[int, dict[str, str], dict[str, list[tuple]]]:
+    """The version of a store, what each of its tables, indexes and triggers was made with, and every row. Opened as a file, so
+    nothing migrates it."""
+    with closing(sqlite3.connect(path)) as conn:
+        made = dict(conn.execute("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"))
+        tables = [name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        rows = {name: conn.execute(f'SELECT * FROM "{name}"').fetchall() for name in tables}
+        return conn.execute("PRAGMA user_version").fetchone()[0], made, rows
+
+
+NEW = {f"lesson_comparisons{name}" for name in ("", "_never_removed", "_fixed_once", "_said_once")}
+
+
+def test_a_store_with_lessons_from_before_the_rung_comes_up_with_every_row_as_it_was(tmp_path, monkeypatch):
+    rack = Rack(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(rack_db, "MIGRATIONS", rack_db.MIGRATIONS[:BEFORE])
+        patch.setattr(rack_db, "SCHEMA_VERSION", BEFORE)
+        store = rack.store()
+        store.note_on()
+        for run, repository in ((RUN, HERE), (NEXT, HERE), (FOREIGN, THERE), ("R0104-ab12", HERE)):
+            rack.ended(run, T0 + 10, repository)
+        rack.clock.now = T0 + 100
+        lesson = full(rack)  # a kept lesson with its history and its attempt, given and read
+        press(store, NEXT)  # an attempt that still runs
+        give(store, lesson, "S2", arm="held_out")
+        give(store, None, "S3", arm="no_match")
+        rack.step(RUN, "S1", "A step", "Count each jar.", T0)
+    version, made, rows = everything(rack.path)
+    assert version == BEFORE == 23 and "lesson_comparisons" not in rows
+    assert {name: len(rows[name]) for name in ("lessons", "lesson_reflections", "lesson_assignments")} == {
+        "lessons": 1,
+        "lesson_reflections": 2,
+        "lesson_assignments": 3,
+    }
+    with rack_db.RackDb(rack.path).read():
+        pass
+    version, made_after, rows_after = everything(rack.path)
+    assert version == rack_db.SCHEMA_VERSION
+    later = made_after.keys() - made.keys()
+    assert later >= NEW and rows_after.pop("lesson_comparisons") == []
+    assert {name: made_after[name] for name in made} == made, "no table, index or trigger that was there is changed"
+    assert {name: rows_after[name] for name in rows} == rows
+    assert look(rack_db.RackDb(rack.path), rack.runs, HERE)["state"] == TOO_FEW
+
+
+def test_the_rung_adds_one_table_and_its_triggers_and_a_fresh_store_has_them(tmp_path, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(rack_db, "MIGRATIONS", rack_db.MIGRATIONS[:BEFORE])
+        patch.setattr(rack_db, "SCHEMA_VERSION", BEFORE)
+        with rack_db.RackDb(tmp_path / "old.sqlite").read():
+            pass
+        patch.undo()
+        patch.setattr(rack_db, "MIGRATIONS", rack_db.MIGRATIONS[: BEFORE + 1])
+        patch.setattr(rack_db, "SCHEMA_VERSION", BEFORE + 1)
+        with rack_db.RackDb(tmp_path / "new.sqlite").read():
+            pass
+    _, old, _ = everything(tmp_path / "old.sqlite")
+    version, new, _ = everything(tmp_path / "new.sqlite")
+    assert version == BEFORE + 1 and new.keys() - old.keys() == NEW and {name: new[name] for name in old} == old
 
 
 def test_the_draws_are_enough_for_a_steady_interval():

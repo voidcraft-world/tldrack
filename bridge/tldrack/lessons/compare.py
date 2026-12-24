@@ -45,8 +45,12 @@ not made from fewer than RUNS_LEAST runs, nor when many draws have an empty arm,
 THE SAME STORE GIVES THE SAME WORDS. Nothing here reads a clock: the pace is that of the last PACE_WEEKS up to the newest
 counted step, and the draws have a fixed seed.
 
-READ ONLY. `compare` only selects, and works on a snapshot (`evidence.open_snapshot`). `look` is the one that stores what a
-look fixed: the number, and later the result. Neither is asked by a lead or a worker: owned by `assign.py` — see the note there.
+WHO STORES. `compare` only selects, and works on a snapshot (`evidence.open_snapshot`). `look` is for the operator's read of the
+comparison, and that read is where the number and the result are fixed: nothing else runs when a step closes, and a timer or a
+press would be one more thing that could be left undone. So that GET writes, at most twice for a repository in its whole life:
+one row, then its result. Any other look only reads, and two at once store one row. When the write fails, `look` raises and says
+nothing, so no result is ever shown that is not stored. Neither function is asked by a lead or a worker: owned by `assign.py` —
+see the note there.
 """
 
 from __future__ import annotations
