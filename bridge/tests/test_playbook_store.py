@@ -105,6 +105,10 @@ def started(store: PlaybookStore, body: dict) -> str:
     return store.start_run({"action": "run", "id": saved(store, body), "if_rev": 1}, directories(body)).run["id"]
 
 
+def undo(playbook: str, if_rev: int, to: int) -> dict:
+    return wire.check_action({"action": "undo", "id": playbook, "if_rev": if_rev, "to": to})
+
+
 def press(action: str, run: str, step: str, if_rev: int, **more) -> dict:
     return {"action": action, "run": run, "step": step, "if_rev": if_rev, **more}
 
@@ -535,6 +539,22 @@ def test_a_run_keeps_the_body_it_ran_after_ten_edits(rack):
     assert store.version({"id": playbook, "rev": 1})["version"]["body"] == body
 
 
+def test_a_run_keeps_its_body_through_edits_far_apart_and_an_undo(rack):
+    store, body = rack.store(), body_of(you("S1"), you("S2", "S1"))
+    run = started(store, body)
+    playbook = store.run(run)["playbook"]
+    for n in range(10):
+        rack.clock.now += wire.PLAYBOOK_FOLD_SECONDS
+        save(store, playbook, n + 1, body_of(you("S1"), title=f"Edit {n}"))
+    assert store.undo(undo(playbook, 11, 1))["body"] == body
+    assert [one["rev"] for one in store.detail({"id": playbook})["versions"]] == list(range(12, 0, -1))
+    for step in ("S1", "S2"):
+        kept = store.run(run)
+        assert (kept["body"], kept["playbook_rev"]) == (body, 1)
+        store.settle(press("done", run, step, 1 if step == "S1" else 2))
+    assert (store.run(run)["state"], store.run(run)["body"]) == ("done", body)
+
+
 def test_a_skipped_chain_ends_the_run_and_a_new_one_can_start(rack):
     store = rack.store()
     run = started(store, body_of(you("S1"), you("S2", "S1"), you("S3", "S2")))
@@ -562,6 +582,109 @@ def test_past_runs_page_without_a_gap(rack):
             break
         read["before"] = page["next_before"]
     assert seen == [7, 6, 5, 4, 3, 2, 1]
+
+
+def test_a_page_of_past_runs_costs_the_same_however_many_there_are(rack):
+    """Counted in the steps SQLite takes, so no clock is asked. A page that read every run would take ten times as many."""
+    store = rack.store()
+    playbook, other = (saved(store, body_of(you("S1"))) for _ in range(2))
+
+    def runs(count: int) -> None:
+        """Runs that are over, one of the other playbook after each: written in one transaction, as RUN and STOP leave them."""
+        with store.db.write() as conn:
+            for _ in range(count):
+                for of in (playbook, other):
+                    seq = conn.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM playbook_runs").fetchone()[0]
+                    conn.execute(
+                        "INSERT INTO playbook_runs (seq, id, playbook, playbook_rev, state, started_at, bytes, body)"
+                        " SELECT ?, ?, p.seq, p.rev, 'open', ?, v.bytes, v.body"
+                        " FROM playbooks p JOIN playbook_revisions v ON v.playbook = p.seq AND v.rev = p.rev WHERE p.id = ?",
+                        (seq, f"RUN-{seq:08x}", T0, of),
+                    )
+                    conn.execute("INSERT INTO playbook_run_steps (run, ord, step, state) VALUES (?, 0, 'S1', 'ready')", (seq,))
+                    conn.execute("UPDATE playbook_runs SET state = 'stopped', ended_at = ? WHERE seq = ?", (T0 + 1, seq))
+
+    def page(**read) -> tuple[dict, int]:
+        taken = []
+        opens = store.db._open
+
+        def counted() -> sqlite3.Connection:
+            conn = opens()
+            conn.set_progress_handler(lambda: taken.append(1) and None, 1)
+            return conn
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(RackDb, "_open", lambda _db: counted())
+            return store.past_runs({"runs": playbook, "limit": 20, **read}), len(taken)
+
+    runs(21)
+    few, cost = page()
+    runs(179)
+    many, cost_of_many = page()
+    deep, cost_of_deep = page(before=many["next_before"])
+    assert [len(one["runs"]) for one in (few, many, deep)] == [20] * 3
+    assert cost > 0 and max(cost_of_many, cost_of_deep) < cost * 1.2
+    seen, before = [], None
+    while before is not None or not seen:
+        read, _ = page(limit=50, **({"before": before} if before else {}))
+        seen += [row["id"] for row in read["runs"]]
+        before = read["next_before"]
+    assert len(seen) == len(set(seen)) == 200
+
+
+# ── Versions, and undo ────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def history(rack: Rack) -> list[tuple]:
+    with RackDb(rack.path).read() as conn:
+        return [tuple(row) for row in conn.execute("SELECT * FROM playbook_revisions ORDER BY playbook, rev")]
+
+
+def test_an_undo_is_undone_and_rewrites_nothing(rack):
+    store = rack.store()
+    first, second = body_of(you("S1"), you("S2")), body_of(you("S1"), agent("S3", rack.directory("a")), title="Other")
+    playbook = saved(store, first)
+    rack.clock.now += wire.PLAYBOOK_FOLD_SECONDS
+    save(store, playbook, 1, second)
+    before = history(rack)
+    back = store.undo(undo(playbook, 2, 1))
+    assert (back["rev"], back["body"]) == (3, first)
+    again = store.undo(undo(playbook, 3, 2))  # at once: an undo is never taken for a quick edit
+    assert (again["rev"], again["body"]) == (4, second)
+    assert history(rack)[:2] == before
+    versions = store.detail({"id": playbook})["versions"]
+    assert [(one["rev"], one["by"], one["back_to"], one["previous"]) for one in versions] == [
+        (4, "operator", 2, 3),
+        (3, "operator", 1, 2),
+        (2, "operator", None, 1),
+        (1, "operator", None, None),
+    ]
+    assert versions[0]["changes"] == versions[2]["changes"]
+    assert [(one["step"], one["change"]) for one in versions[1]["changes"]["steps"]] == [("S2", "added"), ("S3", "removed")]
+
+
+def test_an_undo_at_a_stale_rev_stores_nothing_and_says_what_is_there(rack):
+    store = rack.store()
+    playbook = saved(store, body_of(you("S1")))
+    for rev in (1, 2):
+        rack.clock.now += wire.PLAYBOOK_FOLD_SECONDS
+        save(store, playbook, rev, body_of(you("S1"), title=f"Edit {rev}"))
+    before = rack.rows()
+    refused = refusal(store.undo, undo(playbook, 2, 1))
+    assert (refused.code, refused.status, refused.more["playbook"]["rev"]) == ("stale_rev", 409, 3)
+    assert refused.more["playbook"]["body"]["title"] == "Edit 2" and rack.rows() == before
+
+
+def test_quick_edits_are_one_version_and_leave_an_undo_alone(rack):
+    store = rack.store()
+    playbook = saved(store, body_of(you("S1")))
+    rack.clock.now += wire.PLAYBOOK_FOLD_SECONDS
+    save(store, playbook, 1, body_of(you("S1"), title="More"))
+    store.undo(undo(playbook, 2, 1))
+    for rev in range(3, 8):
+        rack.clock.now += wire.PLAYBOOK_FOLD_SECONDS - 1
+        save(store, playbook, rev, body_of(you("S1"), title=f"Edit {rev}"))
+    assert [one["rev"] for one in store.detail({"id": playbook})["versions"]] == [8, 3, 2, 1]
 
 
 def test_versions_page_without_a_gap(rack, monkeypatch):
