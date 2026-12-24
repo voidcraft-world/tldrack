@@ -173,8 +173,8 @@ export interface PlaybooksDesk {
     save_now: (key?: string) => void;
     /** A change here that the bridge does not have. */
     unsaved: () => boolean;
-    /** Read the skills of a saved directory. */
-    look_up: (directory: string) => Promise<void>;
+    /** Read the skills of a saved directory. Resolves to what is known of them, which is none when no read has worked. */
+    look_up: (directory: string) => Promise<Skills>;
     note: (key: string, notes: RunNotes) => void;
     start: (key: string) => Promise<void>;
     stop: (key: string) => Promise<void>;
@@ -589,13 +589,16 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
 
     // ── skills ───────────────────────────────────────────────────────────────
 
-    async function look_up(directory: string): Promise<void> {
+    async function look_up(directory: string): Promise<Skills> {
         // Not a poll's read (`ask_quiet`): a save that ends meanwhile makes this answer no less true.
-        if (!reads.may_ask()) return;
-        const result = await reads.read(PLAYBOOKS_SKILLS_ROUTE, playbooks_query({ directory }), playbook_skills_reply_schema);
-        if (result.kind !== 'ok' || reads.is_disposed()) return;
-        skills = new Map(skills).set(directory, result.reply.skills);
-        changed();
+        if (reads.may_ask()) {
+            const result = await reads.read(PLAYBOOKS_SKILLS_ROUTE, playbooks_query({ directory }), playbook_skills_reply_schema);
+            if (result.kind === 'ok' && !reads.is_disposed()) {
+                skills = new Map(skills).set(directory, result.reply.skills);
+                changed();
+            }
+        }
+        return skills.get(directory) ?? [];
     }
 
     /** Each step that misses a skill, by its title, in one sentence. */

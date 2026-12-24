@@ -238,6 +238,101 @@ test('a step is offered the skills of the directory that is picked, and RUN says
     expect(page.get('.hint.problem').text()).toContain('/check-deps, /prune (Update the client)');
 });
 
+test('from an empty page a dependency update over two directories is ready to run in four presses', async () => {
+    const { page, flow, button, saved } = await board_page([], () => {
+        bridge.state.skills = { [directories[1]]: [{ name: 'deps-update', about: null, from: 'directory', partial: false }] };
+    });
+    await vi.waitFor(() => expect(page.text()).toContain('No playbooks yet.'));
+    let presses = 0;
+    const press = async (element: { trigger: (name: string) => Promise<void> }) => {
+        presses++;
+        await element.trigger('click');
+        await flushPromises();
+    };
+    const offered = (title: string) => page.findAll('.starter').find((item) => item.text().includes(title))!;
+    await press(offered('Update dependencies'));
+    expect(document.activeElement).toBe(page.get('.offer input').element);
+    const box = (path: string) => page.get(`.offer input[id="${page.findAll('.offer label').find((item) => item.text() === path)!.attributes('for')}"]`);
+    expect(button('Make the playbook').attributes('disabled')).toBeDefined();
+    const pick = async (path: string) => {
+        presses++;
+        await box(path).setValue(true);
+    };
+    await pick(directories[1]);
+    await pick(directories[0]);
+    presses++;
+    await page.get('.offer form').trigger('submit'); // what a press on its button does in a browser
+    await vi.waitFor(() => expect(flow.props('nodes')).toHaveLength(2));
+    expect(presses).toBe(4);
+    expect(flow.props('nodes')!.map(({ data }) => [data.directory, data.skills, data.ask_first])).toEqual([
+        [directories[0], [], true],
+        [directories[1], ['deps-update'], true],
+    ]);
+    expect(page.get<HTMLInputElement>('.title').element.value).toBe('Update dependencies');
+    expect(page.get('.details').text()).toContain('agent step');
+    expect(page.find('.offer').exists()).toBe(false);
+    await saved();
+    expect(bridge.playbooks).toHaveLength(1);
+    await button('RUN').trigger('click');
+    expect(button('START THE RUN').attributes('disabled')).toBeUndefined();
+});
+
+test('+ New makes an empty playbook at once and offers the starters on it: a typed title stays, and Undo brings the offer back', async () => {
+    const { page, flow, button } = await board_page();
+    expect(page.find('.offer').exists()).toBe(false);
+    await button('+ New').trigger('click');
+    expect(page.get('.offer').text()).toContain('Drag a directory here');
+    await page.get('.title').setValue('Monday round');
+    await page.findAll('.starter')[1].trigger('click');
+    await button('Back').trigger('click');
+    await flushPromises();
+    expect(document.activeElement).toBe(page.get('.starter').element);
+    await page.findAll('.starter')[1].trigger('click');
+    await page.get('.offer input').setValue(true);
+    await page.get('.offer form').trigger('submit');
+    await vi.waitFor(() => expect(flow.props('nodes')).toHaveLength(1));
+    expect(flow.props('nodes')![0].data).toMatchObject({ title: 'Sync fern', ask_first: false });
+    expect(page.get<HTMLInputElement>('.title').element.value).toBe('Monday round');
+    await button('Undo').trigger('click');
+    expect(page.find('.offer').exists()).toBe(true);
+});
+
+test('a starter whose skills are still being read makes nothing once another playbook is open', async () => {
+    const { page, flow, button } = await board_page();
+    await button('+ New').trigger('click');
+    await page.get('.starter').trigger('click');
+    await page.get('.offer input').setValue(true);
+    let answer = () => {};
+    const { fetch } = bridge;
+    bridge.fetch = async (input, init) => {
+        if (String(input).includes('/playbooks/skills')) await new Promise<void>((done) => (answer = done));
+        return fetch(input, init);
+    };
+    await page.get('.offer form').trigger('submit');
+    expect(button('Making…').exists()).toBe(true);
+    expect(page.get('.offer fieldset').attributes('disabled')).toBeDefined();
+    await page.findAll('.book')[1].trigger('click');
+    await vi.waitFor(() => expect(flow.props('nodes')!.length).toBeGreaterThan(1));
+    const shown = flow.props('nodes')!.map(({ id }) => id);
+    answer();
+    await flushPromises();
+    expect(flow.props('nodes')!.map(({ id }) => id)).toEqual(shown);
+    await page.findAll('.book')[0].trigger('click');
+    expect(page.find('.offer').exists()).toBe(true);
+});
+
+test('with no saved directory the starters say what they need, and where', async () => {
+    const saved = directories.splice(0);
+    try {
+        const { page } = await board_page([]);
+        await vi.waitFor(() => expect(page.find('.offer').exists()).toBe(true));
+        expect(page.get('.starter').attributes('disabled')).toBeDefined();
+        expect(page.get('.offer a').attributes('href')).toBe(new URL(`${SETTINGS_PAGE}#directories`, location.href).href);
+    } finally {
+        directories.push(...saved);
+    }
+});
+
 test('text that is being typed outlives a poll and a failed save, and is saved with RETRY', async () => {
     const { page, button, reread, saved } = await board_page();
     bridge.state.refuse = { status: 507, body: { ok: false, code: 'full', error: 'the store of playbooks is full' } };
