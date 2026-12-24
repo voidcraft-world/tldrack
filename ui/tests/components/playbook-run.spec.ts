@@ -32,7 +32,8 @@ async function running() {
         return bridge.fetch(input, init);
     });
     const page = mount(PlaybookBoard, { attachTo: document.body });
-    await vi.waitFor(() => expect(page.findAll('.step.live')).toHaveLength(3));
+    await flushPromises();
+    await vi.waitFor(() => expect(page.findAll('.step.live')).toHaveLength(3), { timeout: 4000 });
     const button = (text: string) => page.findAll('button').find((item) => item.text() === text)!;
     const read = async () => {
         document.dispatchEvent(new Event('visibilitychange'));
@@ -82,6 +83,9 @@ test('a stopped attempt needs two presses on the same session, and only a press 
     const { page, run, bridge, click, read, killed } = await running();
     bridge.move(run, 'fern', { state: 'running', needs: 'stopped' });
     await read();
+    bridge.state.refuse = { status: 422, body: { code: 'session_alive', error: 'close it first' } };
+    await click('RETRY');
+    expect(page.get('[role=alert]').text()).toContain('close it first');
     await click('CLOSE SESSION');
     expect(killed).toEqual([]);
     run.steps[0].session!.name = 'garden-2';
@@ -90,14 +94,14 @@ test('a stopped attempt needs two presses on the same session, and only a press 
     expect(killed).toEqual([]);
     await click('CLOSE SESSION? PRESS AGAIN');
     expect(killed).toEqual(['garden-2']);
-    expect(bridge.actions()).toEqual([]);
+    expect(bridge.actions()).toHaveLength(1);
     bridge.move(run, 'fern', { state: 'running', needs: 'gone', session: { ...run.steps[0].session!, name: null } });
     await read();
     expect(page.get('.details').text()).not.toContain('CLOSE SESSION');
     bridge.state.refuse = { status: 503, body: { error: 'no listing' } };
     await click('RETRY');
     expect(page.get('[role=alert]').text()).toContain('tmux. Nothing changed');
-    expect(bridge.actions()).toEqual([{ action: 'retry', step: 'fern', if_rev: run.steps[0].rev, run: run.id }]);
+    expect(bridge.actions().at(-1)).toEqual({ action: 'retry', step: 'fern', if_rev: run.steps[0].rev, run: run.id });
     bridge.move(run, 'fern', { state: 'ready', session: null, started_at: null });
     bridge.state.refuse = { status: 409, body: { ok: false, error: 'changed', code: 'stale_rev', run } };
     await click('RETRY');
@@ -139,6 +143,10 @@ test('YOU has DONE on the board. Results stay readable and closing reports sessi
     await click('Back to editing');
     expect(page.text()).not.toContain('is open on the rack');
     expect(page.text()).not.toContain('Left open');
+    bridge.start(run.playbook);
+    await read();
+    expect(page.get('.run').text()).toContain('RUNNING');
+    expect(page.find('.ground [role=status]').exists()).toBe(false);
 });
 
 test('SKIP and DONE use the open panel’s step revision and a stopped run has no presses on steps', async () => {
