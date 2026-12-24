@@ -85,6 +85,7 @@ export const PLAYBOOK_FOLD_SECONDS = 10 * 60;
  * step or a run ends is never refused for room.
  */
 export const PLAYBOOKS_MAX = 200;
+/** Of each playbook, so that one that is full never stops another from being saved. */
 export const PLAYBOOK_VERSIONS_MAX = 1000;
 export const PLAYBOOK_RUNS_MAX = 2000;
 export const PLAYBOOK_DRAFTS_MAX = 20;

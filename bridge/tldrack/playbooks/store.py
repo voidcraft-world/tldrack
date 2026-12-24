@@ -1,0 +1,888 @@
+"""The playbooks' store: each playbook, its versions, its runs, and what the steps of a run came to. Kept after the
+sessions and the bridge that made them are gone.
+
+THE WIRE is `schemas/src/playbooks.ts`, checked by `wire.py`, which also owns the rules between states. The behavior is
+pinned by replaying `schemas/tests/fixtures/playbooks-exchange.json` against this store. Requests arrive checked
+(`check_action`, `check_verb`, `read_request`). Who asks is the caller's to prove: the operator's secret, a step's pane, the
+switch.
+
+ONE TRANSACTION PER WRITE. Each write reads what it depends on and changes it inside one `RackDb.write()`, so of two presses
+at one rev, in this process or another, the second sees what the first left. A refusal at any point rolls the whole write
+back. The unique indexes and triggers (`rack_db.py` V25) hold the same promises whatever this file does.
+
+A STEP IS STARTED ONCE. `claim_ready` moves a `ready` step to `starting` and commits, with a lineage made here, BEFORE its
+session is started. Only a `ready` step is claimed, and one that is `starting` is `ready` again only through `lost`, which
+names that lineage. So a bridge that stops at any moment leaves a step that says which session to look for (`open_runs`).
+It never leaves one that could be started beside a session that is already there. This file starts nothing.
+
+ONE STEP PER DIRECTORY, across every run. A step at work holds the real path of its directory (`holds`). A real path is
+read off the disk, which can take a while, so it is never read under the write lock: the body it comes from cannot change. A
+run that is stopped lets go of its directories, though its sessions may still be at work: those are among the
+`busy_directories` that the engine brings.
+
+WHAT IS NOT HERE. What a step `needs`, what its session is called and what a run teaches are worked out for each reply and
+never stored, so a run is answered as a `StoredRun`, also in a refusal, and the caller adds them.
+
+FULL IS A REFUSAL, NEVER AN EVICTION. A run counts from its start for the longest results its steps can end with, so an end
+never asks for room.
+
+TEXT STAYS ON ITS ROUTE. Nothing here logs, and no refusal quotes what it refused.
+"""
+
+from __future__ import annotations
+
+import json
+import os.path
+import secrets
+import sqlite3
+import time
+import uuid
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import KW_ONLY, dataclass
+from typing import Any, NamedTuple, TypedDict, cast
+
+from tldrack.findings import compact_json, utf8_bytes
+from tldrack.playbooks.wire import (
+    PLAYBOOK_CAVEATS_MAX,
+    PLAYBOOK_LINE_MAX,
+    PLAYBOOK_REFUSALS,
+    PLAYBOOK_RUNS_MAX,
+    PLAYBOOK_SESSIONS_MAX,
+    PLAYBOOK_SETTLED,
+    PLAYBOOK_STEP_CHANGES,
+    PLAYBOOK_STORE_MAX_BYTES,
+    PLAYBOOK_SUB_STEPS_MAX,
+    PLAYBOOK_VERSIONS_MAX,
+    PLAYBOOK_VERSIONS_PAGE,
+    PLAYBOOKS_MAX,
+    ArchiveAction,
+    Before,
+    Body,
+    Caveat,
+    CaveatVerb,
+    DetailRead,
+    DoneAction,
+    LastRun,
+    LineVerb,
+    ListRead,
+    OpenRunAction,
+    Playbook,
+    PlaybookRow,
+    RunAction,
+    RunRow,
+    RunRowCaveat,
+    RunRowStep,
+    RunsRead,
+    SaveAction,
+    SessionRow,
+    StepAction,
+    SubStep,
+    SubVerb,
+    UndoAction,
+    Verb,
+    Version,
+    VersionRead,
+    changes,
+    folds,
+    freed,
+    next_state,
+    unready,
+)
+from tldrack.rack_db import RackDb
+
+#: The most a step's result can take: a line of characters of four bytes each.
+RESULT_ROOM_BYTES = 4 * PLAYBOOK_LINE_MAX
+
+
+class PlaybookRefused(Exception):
+    """A refused request, which stored nothing: `code` is a key of PLAYBOOK_REFUSALS, `reply()` the body. `more` is what the
+    reader needs to decide again: the playbook, the run as a `StoredRun`, or the steps it is about."""
+
+    def __init__(self, code: str, message: str, more: Mapping[str, Any] | None = None) -> None:
+        if code not in PLAYBOOK_REFUSALS:
+            raise ValueError(f"unknown refusal {code!r}")
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.more = dict(more or {})
+
+    @property
+    def status(self) -> int:
+        return PLAYBOOK_REFUSALS[self.code]
+
+    def reply(self) -> dict[str, Any]:
+        return {"ok": False, "code": self.code, "error": self.message, **self.more}
+
+
+# ── A run as it is stored ─────────────────────────────────────────────────────────────────────────────────────────
+
+
+class StoredStep(TypedDict):
+    """The wire's `RunStep` without `needs`, `line` and the session's name. `lineage` is the session of its newest attempt."""
+
+    step: str
+    state: str
+    rev: int
+    attempt: int
+    note: str | None
+    lineage: str | None
+    result: str | None
+    by: str | None
+    started_at: int | None
+    ended_at: int | None
+    sub_steps: list[SubStep]
+    caveats: list[Caveat]
+
+
+class StoredRun(TypedDict):
+    """The wire's `Run` without `learned`."""
+
+    id: str
+    seq: int
+    playbook: str
+    playbook_rev: int
+    state: str
+    note: str | None
+    started_at: int
+    ended_at: int | None
+    rev: int
+    body: Body
+    steps: list[StoredStep]
+    taught: list[Version]
+
+
+def run_row(run: StoredRun) -> RunRow:
+    """A run as a list has it. Each `needs` is None: for an open run that is the caller's to fill in."""
+    titles = [step["title"] for step in run["body"]["steps"]]
+    return RunRow(
+        id=run["id"],
+        seq=run["seq"],
+        playbook=run["playbook"],
+        playbook_rev=run["playbook_rev"],
+        state=run["state"],
+        note=run["note"],
+        started_at=run["started_at"],
+        ended_at=run["ended_at"],
+        title=run["body"]["title"],
+        steps=[
+            RunRowStep(step=step["step"], title=title, state=step["state"], needs=None)
+            for step, title in zip(run["steps"], titles, strict=True)
+        ],
+        caveats=[RunRowCaveat(step=step["step"], **caveat) for step in run["steps"] for caveat in step["caveats"]],
+    )
+
+
+# ── What a write answers ──────────────────────────────────────────────────────────────────────────────────────────
+
+
+class Started(NamedTuple):
+    """The open run, and whether an earlier press of the same RUN is what started it."""
+
+    run: StoredRun
+    replayed: bool
+
+
+class Claimed(NamedTuple):
+    """A step to start a session for, under this lineage, in this directory. That is its real path as it is now: a link can
+    point elsewhere since RUN, so whoever starts the session asks `LaunchDirectories.resolve` for this very path first, and
+    a directory that is not a saved one gets no session."""
+
+    run: str
+    step: str
+    attempt: int
+    lineage: str
+    directory: str
+
+
+class Arrived(NamedTuple):
+    """The step of a lineage as it stands, and whether this call is what moved it."""
+
+    run: str
+    step: str
+    state: str
+    changed: bool
+
+
+class Made(NamedTuple):
+    """Whose version it is. As it stands: a plain save of the operator's."""
+
+    by: str = "operator"
+    run: str | None = None
+    back_to: int | None = None
+
+
+# ── Rows ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+_HEAD = (
+    "SELECT p.seq, p.id, p.rev, p.archived, v.at AS updated_at, v.body,"
+    " (SELECT id FROM playbook_runs WHERE playbook = p.seq AND state = 'open') AS open_run"
+    " FROM playbooks p JOIN playbook_revisions v ON v.playbook = p.seq AND v.rev = p.rev"
+)
+_RUN = "SELECT r.*, p.id AS playbook_id FROM playbook_runs r JOIN playbooks p ON p.seq = r.playbook"
+_VERSION = "rev, at, made_by, run, back_to, previous, changes"
+#: Everything the store holds, each run at the most its steps' results can take.
+_HELD = " + ".join(
+    f"(SELECT COALESCE(SUM(bytes), 0) FROM {table})"
+    for table in ("playbook_revisions", "playbook_runs", "playbook_sub_steps", "playbook_caveats")
+)
+
+
+class _Held(NamedTuple):
+    """A step with the run it is in, both as they were read under the lock."""
+
+    run: sqlite3.Row
+    step: sqlite3.Row
+
+
+def _playbook(head: sqlite3.Row) -> Playbook:
+    return Playbook(
+        id=head["id"],
+        rev=head["rev"],
+        updated_at=head["updated_at"],
+        archived=bool(head["archived"]),
+        open_run=head["open_run"],
+        body=json.loads(head["body"]),
+    )
+
+
+def _version(row: sqlite3.Row) -> Version:
+    return Version(
+        rev=row["rev"],
+        at=row["at"],
+        by=row["made_by"],
+        run=row["run"],
+        back_to=row["back_to"],
+        previous=row["previous"],
+        changes=json.loads(row["changes"]),
+    )
+
+
+def _head(conn: sqlite3.Connection, playbook_id: str) -> sqlite3.Row:
+    row = conn.execute(f"{_HEAD} WHERE p.id = ?", (playbook_id,)).fetchone()
+    if row is None:
+        raise PlaybookRefused("unknown_playbook", "no such playbook")
+    return row
+
+
+def _run(conn: sqlite3.Connection, run_id: str) -> sqlite3.Row:
+    row = conn.execute(f"{_RUN} WHERE r.id = ?", (run_id,)).fetchone()
+    if row is None:
+        raise PlaybookRefused("unknown_run", "no such playbook run")
+    return row
+
+
+def _steps(conn: sqlite3.Connection, run: sqlite3.Row) -> list[sqlite3.Row]:
+    return conn.execute("SELECT * FROM playbook_run_steps WHERE run = ? ORDER BY ord", (run["seq"],)).fetchall()
+
+
+def _run_rev(run: sqlite3.Row) -> int:
+    """1 while it is open, 2 once it is over: nothing else about a run changes."""
+    return 1 if run["state"] == "open" else 2
+
+
+def _sub_steps(conn: sqlite3.Connection, step: sqlite3.Row) -> list[SubStep]:
+    rows = conn.execute(
+        "SELECT n, text, state FROM playbook_sub_steps WHERE run = ? AND ord = ? ORDER BY n", (step["run"], step["ord"])
+    )
+    return [SubStep(n=row["n"], text=row["text"], state=row["state"]) for row in rows]
+
+
+def _caveats(conn: sqlite3.Connection, step: sqlite3.Row) -> list[Caveat]:
+    rows = conn.execute(
+        "SELECT text, again FROM playbook_caveats WHERE run = ? AND ord = ? ORDER BY n", (step["run"], step["ord"])
+    )
+    return [Caveat(text=row["text"], again=bool(row["again"])) for row in rows]
+
+
+def _whole(conn: sqlite3.Connection, run: sqlite3.Row) -> StoredRun:
+    taught = conn.execute(f"SELECT {_VERSION} FROM playbook_revisions WHERE run = ? ORDER BY rev DESC", (run["id"],))
+    return StoredRun(
+        id=run["id"],
+        seq=run["seq"],
+        playbook=run["playbook_id"],
+        playbook_rev=run["playbook_rev"],
+        state=run["state"],
+        note=run["note"],
+        started_at=run["started_at"],
+        ended_at=run["ended_at"],
+        rev=_run_rev(run),
+        body=json.loads(run["body"]),
+        steps=[
+            StoredStep(
+                step=step["step"],
+                state=step["state"],
+                rev=step["rev"],
+                attempt=step["attempt"],
+                note=step["note"],
+                lineage=step["lineage"],
+                result=step["result"],
+                by=step["settled_by"],
+                started_at=step["started_at"],
+                ended_at=step["ended_at"],
+                sub_steps=_sub_steps(conn, step),
+                caveats=_caveats(conn, step),
+            )
+            for step in _steps(conn, run)
+        ],
+        taught=[_version(row) for row in taught],
+    )
+
+
+def _open_runs(conn: sqlite3.Connection) -> list[StoredRun]:
+    return [_whole(conn, row) for row in conn.execute(f"{_RUN} WHERE r.state = 'open' ORDER BY r.seq DESC").fetchall()]
+
+
+def _held(conn: sqlite3.Connection, lineage: str | None) -> _Held | None:
+    """The step that holds a lineage. A step that was started again holds its newest one only."""
+    step = conn.execute("SELECT * FROM playbook_run_steps WHERE lineage = ? ORDER BY run DESC LIMIT 1", (lineage,)).fetchone()
+    return _Held(conn.execute(f"{_RUN} WHERE r.seq = ?", (step["run"],)).fetchone(), step) if step is not None else None
+
+
+def _step_of(body: Body, step_id: str) -> dict[str, Any]:
+    return next(step for step in body["steps"] if step["id"] == step_id)
+
+
+def _insert(conn: sqlite3.Connection, table: str, **row: object) -> None:
+    conn.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))
+
+
+def _move(conn: sqlite3.Connection, step: sqlite3.Row, event: str, **more: object) -> None:
+    """One change of a step's state, which moves its rev. It holds a directory only while it is at work."""
+    to = PLAYBOOK_STEP_CHANGES[event][step["state"]]  # the caller asked before: a KeyError is a fault of this file
+    columns = {"state": to, "rev": step["rev"] + 1, **({} if event == "up" else {"holds": None}), **more}
+    conn.execute(
+        f"UPDATE playbook_run_steps SET {', '.join(f'{name} = ?' for name in columns)} WHERE run = ? AND ord = ?",
+        (*columns.values(), step["run"], step["ord"]),
+    )
+
+
+def _stale(playbook: Playbook) -> PlaybookRefused:
+    return PlaybookRefused("stale_rev", "the playbook has changed since that rev", {"playbook": playbook})
+
+
+def _new_id(prefix: str) -> str:
+    return f"{prefix}-{secrets.token_hex(4)}"
+
+
+def _new_lineage() -> str:
+    return str(uuid.uuid4())
+
+
+# ── The store ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class PlaybookStore:
+    """Playbooks in rack.sqlite. `new_id` gets the prefix of the id, `new_lineage` makes the lineage of a claimed step."""
+
+    db: RackDb
+    _: KW_ONLY
+    clock: Callable[[], float] = time.time
+    new_id: Callable[[str], str] = _new_id
+    new_lineage: Callable[[], str] = _new_lineage
+
+    def _now(self) -> int:
+        return int(self.clock())
+
+    # ── A playbook and its versions ──
+
+    def save(self, action: SaveAction) -> Playbook:
+        """Write a version, or with no `id` make a playbook. A body that is there already writes nothing."""
+        with self.db.write() as conn:
+            if "id" not in action:
+                return self._create(conn, action["body"], Made())
+            head = _head(conn, action["id"])
+            if head["archived"] or compact_json(action["body"]) != head["body"]:
+                if head["rev"] != action["if_rev"]:
+                    raise _stale(_playbook(head))
+                if head["archived"]:
+                    raise PlaybookRefused("bad_state", "an archived playbook is not edited: bring it back first")
+                self._write(conn, head, action["body"], Made())
+            return _playbook(_head(conn, action["id"]))
+
+    def archive(self, action: ArchiveAction) -> Playbook:
+        with self.db.write() as conn:
+            head = _head(conn, action["id"])
+            if head["rev"] != action["if_rev"]:
+                raise _stale(_playbook(head))
+            if head["archived"]:
+                raise PlaybookRefused("bad_state", "the playbook is archived already")
+            if head["open_run"] is not None:
+                run = _whole(conn, _run(conn, head["open_run"]))
+                raise PlaybookRefused("run_open", "the playbook has an open run", {"run": run})
+            conn.execute("UPDATE playbooks SET archived = 1 WHERE seq = ?", (head["seq"],))
+            return _playbook(_head(conn, action["id"]))
+
+    def undo(self, action: UndoAction) -> Playbook:
+        """Write the body of an earlier version as a new one, and bring an archived playbook back."""
+        with self.db.write() as conn:
+            head = _head(conn, action["id"])
+            back = conn.execute(
+                "SELECT body FROM playbook_revisions WHERE playbook = ? AND rev = ?", (head["seq"], action["to"])
+            ).fetchone()
+            if head["archived"] or back is None or back["body"] != head["body"]:
+                if head["rev"] != action["if_rev"]:
+                    raise _stale(_playbook(head))
+                if back is None:
+                    raise PlaybookRefused("unknown_revision", "there is no version at that rev")
+                conn.execute("UPDATE playbooks SET archived = 0 WHERE seq = ?", (head["seq"],))
+                self._write(conn, head, json.loads(back["body"]), Made(back_to=action["to"]))
+            return _playbook(_head(conn, action["id"]))
+
+    # ── A run, from RUN to its end ──
+
+    def start_run(self, action: RunAction, saved_directories: Iterable[str]) -> Started:
+        """Start a playbook run on a copy of the body: a step that follows nothing is `ready`, the others wait. The same
+        press again, while that run is open, gets that run."""
+        note, notes = action.get("note"), {one["step"]: one["text"] for one in action.get("notes", [])}
+        usable = self._usable(action["id"], action["if_rev"], saved_directories)
+        with self.db.write() as conn:
+            head = _head(conn, action["id"])
+            if head["open_run"] is not None:
+                run = _whole(conn, _run(conn, head["open_run"]))
+                asked = {step["step"]: step["note"] for step in run["steps"] if step["note"] is not None}
+                if (run["playbook_rev"], run["note"], asked) != (action["if_rev"], note, notes):
+                    raise PlaybookRefused("run_open", "the playbook has an open run", {"run": run})
+                return Started(run, replayed=True)
+            if head["rev"] != action["if_rev"]:
+                raise _stale(_playbook(head))
+            if head["archived"]:
+                raise PlaybookRefused("bad_state", "an archived playbook does not run: bring it back first")
+            body: Body = json.loads(head["body"])
+            steps = body["steps"]
+            if not notes.keys() <= {step["id"] for step in steps}:
+                raise PlaybookRefused("unknown_step", "a note names a step the playbook does not have")
+            empty = unready(body)
+            if empty or not steps:
+                raise PlaybookRefused("not_runnable", "each step says what to do, and there is at least one", {"steps": empty})
+            unsaved = [step["id"] for step in steps if step["kind"] == "agent" and step["directory"] not in usable]
+            if unsaved:
+                raise PlaybookRefused("unknown_directory", "a step's directory is not a saved one", {"steps": unsaved})
+            run_id, at = self._fresh_id(conn, "RUN", "playbook_runs"), self._now()
+            said = sum(utf8_bytes(text) for text in (head["body"], note or "", *notes.values()))
+            _insert(
+                conn,
+                "playbook_runs",
+                id=run_id,
+                playbook=head["seq"],
+                playbook_rev=head["rev"],
+                state="open",
+                started_at=at,
+                note=note,
+                bytes=said + len(steps) * RESULT_ROOM_BYTES,
+                body=head["body"],
+            )
+            run_seq = conn.execute("SELECT seq FROM playbook_runs WHERE id = ?", (run_id,)).fetchone()["seq"]
+            first = freed(steps, {step["id"]: "waiting" for step in steps})
+            for place, step in enumerate(steps):
+                # `ready` is where a step with nothing before it begins, not a change it makes: its rev is 1.
+                state = "ready" if step["id"] in first else "waiting"
+                _insert(
+                    conn, "playbook_run_steps", run=run_seq, ord=place, step=step["id"], state=state, note=notes.get(step["id"])
+                )
+            self._hold_room(conn)
+            return Started(_whole(conn, _run(conn, run_id)), replayed=False)
+
+    def claim_ready(self, run_id: str, busy_directories: Iterable[str] = ()) -> Claimed | None:
+        """Take the first `ready` agent step whose directory nobody works in, and move it to `starting`. None: nothing of this
+        run can start now. Start a session only for what this returns, under its lineage."""
+        with self.db.read() as conn:
+            body: Body = json.loads(_run(conn, run_id)["body"])
+        works_in = {step["id"]: os.path.realpath(step["directory"]) for step in body["steps"] if step["kind"] == "agent"}
+        busy = {os.path.realpath(directory) for directory in busy_directories}
+        with self.db.write() as conn:
+            run = _run(conn, run_id)
+            steps = _steps(conn, run)
+            if run["state"] != "open" or sum(step["holds"] is not None for step in steps) >= PLAYBOOK_SESSIONS_MAX:
+                return None
+            busy.update(row["holds"] for row in conn.execute("SELECT holds FROM playbook_run_steps WHERE holds IS NOT NULL"))
+            for step in steps:
+                directory = works_in.get(step["step"])
+                if step["state"] != "ready" or directory is None or directory in busy:
+                    continue
+                lineage, attempt = self.new_lineage(), step["attempt"] + 1
+                _move(conn, step, "claim", lineage=lineage, attempt=attempt, holds=directory, started_at=self._now())
+                return Claimed(run_id, step["step"], attempt, lineage, directory)
+            return None
+
+    def up(self, lineage: str) -> Arrived | None:
+        """The session of this lineage is there. None: no step holds it."""
+        with self.db.write() as conn:
+            return self._arrive(conn, lineage, "up")
+
+    def lost(self, lineage: str) -> Arrived | None:
+        """The session of this lineage never came, so its step can be claimed again. A step whose session was seen is left as it
+        is. Say it only of a session that can no longer appear."""
+        with self.db.write() as conn:
+            return self._arrive(conn, lineage, "lost")
+
+    def settle(self, action: DoneAction | StepAction) -> StoredRun:
+        """The operator's `done` or `skip`. What it freed is `ready`, and with nothing left the run is `done`."""
+        with self.db.write() as conn:
+            held = self._pressed(conn, action)
+            result = cast(DoneAction, action).get("text") if action["action"] == "done" else None
+            self._settle(conn, held, action["action"], "operator", result)
+            return _whole(conn, _run(conn, action["run"]))
+
+    def retry(self, action: StepAction, live: Collection[str]) -> StoredRun:
+        """The operator's `retry`: the step can be claimed again, and keeps what it recorded. `live`: the lineages of the
+        sessions that are there."""
+        with self.db.write() as conn:
+            held = self._pressed(conn, action)
+            if held.step["lineage"] in live:
+                raise PlaybookRefused("session_alive", "the step's session is still there: finish it there, or close it first")
+            _move(conn, held.step, "retry", lineage=None, started_at=None)
+            return _whole(conn, _run(conn, action["run"]))
+
+    def stop(self, action: OpenRunAction) -> StoredRun:
+        """The operator's `stop`: nothing more is claimed. Each step stays as it is, and its session is left alone."""
+        with self.db.write() as conn:
+            run = self._at_rev(conn, action)
+            if run["state"] != "open":
+                raise PlaybookRefused("run_over", "the playbook run is over")
+            conn.execute("UPDATE playbook_run_steps SET holds = NULL WHERE run = ? AND holds IS NOT NULL", (run["seq"],))
+            self._end(conn, run, "stopped")
+            return _whole(conn, _run(conn, action["run"]))
+
+    def sessions_left(self, action: OpenRunAction) -> dict[str, str]:
+        """For `close_sessions`: the lineage each step of a run that is over holds. Which are there, and idle, is the caller's
+        to ask."""
+        with self.db.read() as conn:
+            conn.execute("BEGIN")
+            run = self._at_rev(conn, action)
+            if run["state"] == "open":
+                raise PlaybookRefused("bad_state", "the playbook run is still open")
+            return {step["step"]: step["lineage"] for step in _steps(conn, run) if step["lineage"] is not None}
+
+    # ── A step's agent ──
+
+    def verb(self, lineage: str | None, said: Verb) -> dict[str, Any]:
+        """What the session of this lineage says of the step it holds, and the reply without its `ok`. A verb proves that the
+        session is there. Of `ask` this only says that it may: the question is the caller's to keep."""
+        with self.db.write() as conn:
+            self._arrive(conn, lineage, "up")
+            held = _held(conn, lineage)
+            if held is None:
+                raise PlaybookRefused("no_step", "this session holds no step of a playbook run")
+            run, step = held
+            if said["verb"] == "brief":
+                return self._brief(conn, held)
+            if said["verb"] == "done" and step["state"] == "done":
+                return {"result": step["result"], "open": self._left_open(conn, step), "replayed": True}
+            if run["state"] != "open":
+                raise PlaybookRefused("run_over", "the playbook run is over")
+            if step["state"] != "running":
+                raise PlaybookRefused("bad_state", "the step is settled")
+            if said["verb"] == "sub":
+                return {"sub_step": self._sub_step(conn, step, cast(SubVerb, said))}
+            if said["verb"] == "caveat":
+                return {"caveat": self._caveat(conn, step, cast(CaveatVerb, said))}
+            if said["verb"] == "done":
+                text = cast(LineVerb, said)["text"]
+                self._settle(conn, held, "finish", "agent", text)
+                return {"result": text, "open": self._left_open(conn, step), "replayed": False}
+            return {}
+
+    def session_row(self, lineage: str) -> SessionRow | None:
+        """What the snapshot says of a session that holds a step."""
+        with self.db.read() as conn:
+            conn.execute("BEGIN")
+            held = _held(conn, lineage)
+        if held is None:
+            return None
+        body: Body = json.loads(held.run["body"])
+        return SessionRow(
+            run=held.run["id"],
+            playbook=held.run["playbook_id"],
+            step=held.step["step"],
+            title=body["title"],
+            step_title=_step_of(body, held.step["step"])["title"],
+        )
+
+    # ── Reads ──
+
+    def open_runs(self) -> list[StoredRun]:
+        """Every open run, the newest first: all that a bridge needs to go on after a restart."""
+        with self.db.read() as conn:
+            conn.execute("BEGIN")
+            return _open_runs(conn)
+
+    def listing(self, read: ListRead) -> dict[str, Any]:
+        """The playbooks, `live` or `archived`, how many are archived, and every open run."""
+        with self.db.read() as conn:
+            conn.execute("BEGIN")  # one view of the file: each open run a row names is there
+            rows = conn.execute(
+                "SELECT p.id, p.rev, v.at, p.archived, json_extract(v.body, '$.title') AS title,"
+                " json_extract(v.body, '$.summary') AS summary, json_array_length(v.body, '$.steps') AS steps,"
+                " o.id AS open_run, l.id AS last_run, l.state AS last_state, l.ended_at AS last_at"
+                " FROM playbooks p JOIN playbook_revisions v ON v.playbook = p.seq AND v.rev = p.rev"
+                " LEFT JOIN playbook_runs o ON o.playbook = p.seq AND o.state = 'open'"
+                " LEFT JOIN playbook_runs l"
+                " ON l.seq = (SELECT MAX(seq) FROM playbook_runs WHERE playbook = p.seq AND state <> 'open')"
+                " WHERE p.archived = ? ORDER BY p.seq DESC",
+                (read["show"] == "archived",),
+            ).fetchall()
+            archived = conn.execute("SELECT COUNT(*) FROM playbooks WHERE archived = 1").fetchone()[0]
+            runs = _open_runs(conn)
+        playbooks = [
+            PlaybookRow(
+                id=row["id"],
+                rev=row["rev"],
+                updated_at=row["at"],
+                archived=bool(row["archived"]),
+                open_run=row["open_run"],
+                title=row["title"],
+                summary=row["summary"],
+                steps=row["steps"],
+                last_run=LastRun(id=row["last_run"], state=row["last_state"], ended_at=row["last_at"])
+                if row["last_run"] is not None
+                else None,
+            )
+            for row in rows
+        ]
+        return {"playbooks": playbooks, "archived": archived, "runs": runs}
+
+    def detail(self, read: DetailRead) -> dict[str, Any]:
+        """One playbook with a page of its versions, newest first."""
+        with self.db.read() as conn:
+            conn.execute("BEGIN")
+            try:
+                head = _head(conn, read["id"])
+            except PlaybookRefused:
+                return {"playbook": None, "versions": [], "next_before": None}
+            rows = conn.execute(
+                f"SELECT {_VERSION} FROM playbook_revisions WHERE playbook = ? AND rev < ? ORDER BY rev DESC LIMIT ?",
+                (head["seq"], read.get("before", head["rev"] + 1), PLAYBOOK_VERSIONS_PAGE + 1),
+            ).fetchall()
+        shown = [_version(row) for row in rows[:PLAYBOOK_VERSIONS_PAGE]]
+        return {
+            "playbook": _playbook(head),
+            "versions": shown,
+            "next_before": shown[-1]["rev"] if len(rows) > len(shown) else None,
+        }
+
+    def version(self, read: VersionRead) -> dict[str, Any]:
+        """One version with its body. None when there is none at that rev, or a later save took its place."""
+        with self.db.read() as conn:
+            row = conn.execute(
+                f"SELECT {_VERSION}, body FROM playbook_revisions"
+                " WHERE playbook = (SELECT seq FROM playbooks WHERE id = ?) AND rev = ?",
+                (read["id"], read["rev"]),
+            ).fetchone()
+        return {"version": {**_version(row), "body": json.loads(row["body"])} if row is not None else None}
+
+    def run(self, run_id: str) -> StoredRun | None:
+        with self.db.read() as conn:
+            conn.execute("BEGIN")
+            try:
+                return _whole(conn, _run(conn, run_id))
+            except PlaybookRefused:
+                return None
+
+    def past_runs(self, read: RunsRead) -> dict[str, Any]:
+        """A page of one playbook's runs that are over, newest first."""
+        before = (" AND r.seq < ?", (read["before"],)) if "before" in read else ("", ())
+        with self.db.read() as conn:
+            conn.execute("BEGIN")
+            rows = conn.execute(
+                f"{_RUN} WHERE p.id = ? AND r.state <> 'open'{before[0]} ORDER BY r.seq DESC LIMIT ?",
+                (read["runs"], *before[1], read["limit"] + 1),
+            ).fetchall()
+            runs = [run_row(_whole(conn, row)) for row in rows[: read["limit"]]]
+        return {"runs": runs, "next_before": runs[-1]["seq"] if len(rows) > len(runs) else None}
+
+    # ── Inside the caller's transaction ──
+
+    def _fresh_id(self, conn: sqlite3.Connection, prefix: str, table: str) -> str:
+        found = self.new_id(prefix)
+        while conn.execute(f"SELECT 1 FROM {table} WHERE id = ?", (found,)).fetchone() is not None:
+            found = self.new_id(prefix)
+        return found
+
+    def _create(self, conn: sqlite3.Connection, body: Body, made: Made) -> Playbook:
+        playbook_id = self._fresh_id(conn, "P", "playbooks")
+        _insert(conn, "playbooks", id=playbook_id, rev=1)
+        seq = conn.execute("SELECT seq FROM playbooks WHERE id = ?", (playbook_id,)).fetchone()["seq"]
+        self._add_version(conn, seq, 1, None, body, made)
+        return _playbook(_head(conn, playbook_id))
+
+    def _write(self, conn: sqlite3.Connection, head: sqlite3.Row, body: Body, made: Made) -> None:
+        """A playbook's next version. A plain save can take the place of the one before it (`folds`). A body that is there
+        already writes none."""
+        if compact_json(body) == head["body"]:
+            return
+        newest = f"SELECT {_VERSION}, body FROM playbook_revisions WHERE playbook = ? ORDER BY rev DESC LIMIT 1"
+        last = conn.execute(newest, (head["seq"],)).fetchone()
+        used = "SELECT 1 FROM playbook_runs WHERE playbook = ? AND playbook_rev = ?"
+        pinned = conn.execute(used, (head["seq"], last["rev"])).fetchone() is not None
+        if made == Made() and folds(_version(last), pinned, self._now()):
+            conn.execute("DELETE FROM playbook_revisions WHERE playbook = ? AND rev = ?", (head["seq"], last["rev"]))
+            last = conn.execute(newest, (head["seq"],)).fetchone()
+        conn.execute("UPDATE playbooks SET rev = ? WHERE seq = ?", (head["rev"] + 1, head["seq"]))
+        self._add_version(conn, head["seq"], head["rev"] + 1, last, body, made)
+
+    def _add_version(
+        self, conn: sqlite3.Connection, seq: int, rev: int, before: sqlite3.Row | None, body: Body, made: Made
+    ) -> None:
+        text = compact_json(body)
+        changed = compact_json(changes(json.loads(before["body"]) if before is not None else None, body))
+        _insert(
+            conn,
+            "playbook_revisions",
+            playbook=seq,
+            rev=rev,
+            at=self._now(),
+            made_by=made.by,
+            run=made.run,
+            back_to=made.back_to,
+            previous=before["rev"] if before is not None else None,
+            bytes=utf8_bytes(text) + utf8_bytes(changed),
+            changes=changed,
+            body=text,
+        )
+        self._hold_room(conn, writing=seq)
+
+    def _usable(self, playbook_id: str, rev: int, saved_directories: Iterable[str]) -> set[str]:
+        """The directories of that version that are saved ones, by real path. A version's body never changes, so this holds
+        under the lock that is taken later."""
+        with self.db.read() as conn:
+            row = conn.execute(
+                "SELECT v.body FROM playbooks p JOIN playbook_revisions v ON v.playbook = p.seq WHERE p.id = ? AND v.rev = ?",
+                (playbook_id, rev),
+            ).fetchone()
+        if row is None:
+            return set()
+        named = {step["directory"] for step in json.loads(row["body"])["steps"] if step["kind"] == "agent"}
+        saved = {os.path.realpath(directory) for directory in saved_directories}
+        return {directory for directory in named if os.path.realpath(directory) in saved}
+
+    def _pressed(self, conn: sqlite3.Connection, action: DoneAction | StepAction) -> _Held:
+        """The step of an operator's press that applies to it."""
+        run = _run(conn, action["run"])
+        step = next((one for one in _steps(conn, run) if one["step"] == action["step"]), None)
+        if step is None:
+            raise PlaybookRefused("unknown_step", "the playbook run has no such step")
+        if step["rev"] != action["if_rev"]:
+            raise PlaybookRefused("stale_rev", "the step has changed since that rev", {"run": _whole(conn, run)})
+        if run["state"] != "open":
+            raise PlaybookRefused("run_over", "the playbook run is over")
+        if next_state(step["state"], action["action"]) is None:
+            raise PlaybookRefused("bad_state", "that does not apply to the step as it stands")
+        return _Held(run, step)
+
+    @staticmethod
+    def _at_rev(conn: sqlite3.Connection, action: OpenRunAction) -> sqlite3.Row:
+        run = _run(conn, action["run"])
+        if _run_rev(run) != action["if_rev"]:
+            raise PlaybookRefused("stale_rev", "the playbook run has changed since that rev", {"run": _whole(conn, run)})
+        return run
+
+    @staticmethod
+    def _arrive(conn: sqlite3.Connection, lineage: str | None, event: str) -> Arrived | None:
+        """`up` or `lost`, of a step that is `starting` in an open run. Any other step is left as it is."""
+        held = _held(conn, lineage)
+        if held is None:
+            return None
+        run, step = held
+        to = next_state(step["state"], event) if run["state"] == "open" else None
+        if to is not None:
+            _move(conn, step, event, **({"lineage": None, "started_at": None} if event == "lost" else {}))
+        return Arrived(run["id"], step["step"], to or step["state"], changed=to is not None)
+
+    def _settle(self, conn: sqlite3.Connection, held: _Held, event: str, by: str, result: str | None) -> None:
+        """End a step, free what waited for it, and end the run when nothing is left."""
+        _move(conn, held.step, event, settled_by=by, result=result, ended_at=self._now())
+        body: Body = json.loads(held.run["body"])
+        steps = {step["step"]: step for step in _steps(conn, held.run)}
+        for name in freed(body["steps"], {name: step["state"] for name, step in steps.items()}):
+            _move(conn, steps[name], "free")
+        if all(step["state"] in PLAYBOOK_SETTLED for step in steps.values()):
+            self._end(conn, held.run, "done")
+
+    def _end(self, conn: sqlite3.Connection, run: sqlite3.Row, state: str) -> None:
+        conn.execute("UPDATE playbook_runs SET state = ?, ended_at = ? WHERE seq = ?", (state, self._now(), run["seq"]))
+
+    @staticmethod
+    def _left_open(conn: sqlite3.Connection, step: sqlite3.Row) -> list[SubStep]:
+        return [row for row in _sub_steps(conn, step) if row["state"] != "done"]
+
+    def _sub_step(self, conn: sqlite3.Connection, step: sqlite3.Row, said: SubVerb) -> SubStep:
+        """Add a sub-step, or move one. The same text again is the one that is there."""
+        rows = _sub_steps(conn, step)
+        if "text" not in said:
+            moved = next((row for row in rows if row["n"] == said["n"]), None)
+            if moved is None:
+                raise PlaybookRefused("unknown_sub_step", "the step has no sub-step of that number")
+            conn.execute(
+                "UPDATE playbook_sub_steps SET state = ? WHERE run = ? AND ord = ? AND n = ?",
+                (said["state"], step["run"], step["ord"], said["n"]),
+            )
+            return SubStep(n=moved["n"], text=moved["text"], state=said["state"])
+        known = next((row for row in rows if row["text"] == said["text"]), None)
+        if known is not None:
+            return known
+        added = SubStep(n=len(rows) + 1, text=said["text"], state="todo")
+        self._add_line(conn, "playbook_sub_steps", step, PLAYBOOK_SUB_STEPS_MAX, "sub-steps", **added)
+        return added
+
+    def _caveat(self, conn: sqlite3.Connection, step: sqlite3.Row, said: CaveatVerb) -> Caveat:
+        """Record a caveat. The same text again is one caveat, and `again` stays once it was said."""
+        rows = _caveats(conn, step)
+        known = next((row for row in rows if row["text"] == said["text"]), None)
+        if known is None:
+            line = {"n": len(rows) + 1, "text": said["text"], "again": said["again"]}
+            self._add_line(conn, "playbook_caveats", step, PLAYBOOK_CAVEATS_MAX, "caveats", **line)
+            return Caveat(text=said["text"], again=said["again"])
+        if said["again"] and not known["again"]:
+            conn.execute(
+                "UPDATE playbook_caveats SET again = 1 WHERE run = ? AND ord = ? AND text = ?",
+                (step["run"], step["ord"], said["text"]),
+            )
+        return Caveat(text=known["text"], again=known["again"] or said["again"])
+
+    def _add_line(self, conn: sqlite3.Connection, table: str, step: sqlite3.Row, most: int, called: str, **line: Any) -> None:
+        if line["n"] > most:
+            raise PlaybookRefused("full", f"the step has {most} {called}, the most it may")
+        _insert(conn, table, run=step["run"], ord=step["ord"], bytes=utf8_bytes(line["text"]), **line)
+        self._hold_room(conn)
+
+    @staticmethod
+    def _brief(conn: sqlite3.Connection, held: _Held) -> dict[str, Any]:
+        """The wire's `Brief` without its `ok`."""
+        run, step = held
+        body: Body = json.loads(run["body"])
+        work = _step_of(body, step["step"])
+        by_step = {one["step"]: one for one in _steps(conn, run)}
+        before = [
+            Before(title=_step_of(body, name)["title"], state=by_step[name]["state"], result=by_step[name]["result"])
+            for name in work["after"]
+        ]
+        return {
+            "playbook": body["title"],
+            "step": work["id"],
+            **{name: work[name] for name in ("title", "instruction", "skills", "ask_first", "caveats", "usual")},
+            "run_note": run["note"],
+            "note": step["note"],
+            "before": before,
+            "attempt": step["attempt"],
+            "sub_steps": _sub_steps(conn, step),
+            "met": _caveats(conn, step),
+        }
+
+    @staticmethod
+    def _hold_room(conn: sqlite3.Connection, *, writing: int | None = None) -> None:
+        """Refuse the write just made, and so undo it, when the store holds more with it than it may. `writing`: the `seq` of
+        the playbook that got a version. Versions are counted for each playbook, so a full one never stops another."""
+        versions = conn.execute("SELECT COUNT(*) FROM playbook_revisions WHERE playbook = ?", (writing,)).fetchone()[0]
+        if versions > PLAYBOOK_VERSIONS_MAX:
+            said = f"this playbook has {PLAYBOOK_VERSIONS_MAX} versions, the most it may: nothing was stored"
+            raise PlaybookRefused("full", said)
+        caps: Sequence[tuple[str, int, str]] = (
+            ("(SELECT COUNT(*) FROM playbooks)", PLAYBOOKS_MAX, "playbooks, archived ones too"),
+            ("(SELECT COUNT(*) FROM playbook_runs)", PLAYBOOK_RUNS_MAX, "playbook runs"),
+            (_HELD, PLAYBOOK_STORE_MAX_BYTES, "bytes of playbooks"),
+        )
+        held = conn.execute(f"SELECT {', '.join(count for count, _, _ in caps)}").fetchone()
+        for size, (_, most, called) in zip(held, caps, strict=True):
+            if size > most:
+                raise PlaybookRefused("full", f"the store holds {most} {called}, the most it may: nothing was stored")
