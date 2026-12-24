@@ -104,6 +104,8 @@ export const LESSON_PREVIEW_SHOWN = 20;
 export const LESSONS_ROUTE = '/lessons';
 /** GET: how many wait for the operator, and nothing else. */
 export const LESSONS_COUNTS_ROUTE = '/lessons/counts';
+/** GET: whether lessons helped in one repository. A read that stores, once each: owned by `bridge/tldrack/lessons/compare.py` — see WHO STORES there. */
+export const LESSONS_COMPARISON_ROUTE = '/lessons/comparison';
 /** POST: the operator's reflect, keep, drop, renew and retire, with the decision secret. */
 export const LESSONS_ACTION_ROUTE = '/lessons/action';
 /** POST: a worker's wrong report. A LEAD verb, known by its pane. */
@@ -774,6 +776,96 @@ export type LessonPreviewReply = z.infer<typeof lesson_preview_reply_schema>;
 export function lesson_scope_is_broad({ steps, matched }: Pick<LessonPreviewReply, 'steps' | 'matched'>): boolean {
   return matched * 3 > steps;
 }
+
+// ── The comparison: GET /lessons/comparison ───────────────────────────────────────────────────────────────────
+// Which steps count, how many are needed and what may be said at each point: owned by `bridge/tldrack/lessons/compare.py`
+// — see the note there. A reader draws `words` and the counts, and works nothing out. Null is missing, never zero.
+
+/** No brief has shown a lesson, too few steps, the number they need is out of reach, or it was reached. */
+export const LESSON_COMPARISON_STATES = ['not_started', 'too_few', 'out_of_reach', 'reached'] as const;
+export type LessonComparisonState = (typeof LESSON_COMPARISON_STATES)[number];
+
+/** `?[repo=]`. Without it: the repository whose step was the last to have its lessons chosen. */
+export const lesson_comparison_request_schema = z.strictObject({ repo: repository_schema.optional() });
+export type LessonComparisonRequest = z.infer<typeof lesson_comparison_request_schema>;
+
+/** A `GET /lessons/comparison` request from its query string, and back: owned by shared-memory.ts `query_fields` — see the note there. */
+export function parse_lesson_comparison_query(params: URLSearchParams): z.ZodSafeParseResult<LessonComparisonRequest> {
+  return lesson_comparison_request_schema.safeParse(query_fields(params, []));
+}
+export const lesson_comparison_query = (request: LessonComparisonRequest): string => query_string(request);
+
+/** One arm's steps by how they ended, then what is shown beside them with no claim. */
+export const lesson_compared_arm_schema = z
+  .object({
+    steps: total_schema,
+    clean: total_schema,
+    corrected: total_schema,
+    unknown: total_schema,
+    abandoned: total_schema,
+    /** Not closed yet, or open again. */
+    open: total_schema,
+    questions: total_schema,
+    /** The median of its merged steps. Null: none was merged. */
+    hours_to_merge: z.number().nullable(),
+    /** Its closed steps with a failing check, of the `checked` ones: those whose checks were seen at all. */
+    failing: total_schema,
+    checked: total_schema,
+    /** Reports that a lesson was wrong. Null: this arm was given none to report. */
+    wrong: total_schema.nullable(),
+  })
+  .refine(({ failing, checked }) => failing <= checked, { path: ['failing'], message: 'a failing check was seen' });
+export type LessonComparedArm = z.infer<typeof lesson_compared_arm_schema>;
+
+/** How many steps the comparison takes, fixed once: `steps` decides, `steps_smaller` is for half the difference and does not. */
+export const lesson_comparison_target_schema = z.object({
+  steps: total_schema,
+  steps_smaller: total_schema,
+  held_out: total_schema,
+  held_out_clean: total_schema,
+  /** When the last step it was made from closed. */
+  at: z.number().nonnegative(),
+});
+
+const share_schema = z.number().min(-1).max(1).nullable();
+/** Shares, `given` less `held_out`, with the 95% interval. `by_runs`: the interval from drawing whole runs again. Null: there is none. */
+export const lesson_comparison_result_schema = z.object({
+  difference: share_schema,
+  low: share_schema,
+  high: share_schema,
+  by_runs: z.object({ runs: total_schema, low: share_schema, high: share_schema }),
+});
+
+export const lesson_comparison_schema = z
+  .object({
+    repository: repository_schema,
+    state: z.enum(LESSON_COMPARISON_STATES),
+    /** The whole answer, in plain words. */
+    words: text_schema(LESSON_TEXT_MAX),
+    /** Steps that started from then on are in it. Null: `not_started`. */
+    since: at_schema.nullable(),
+    arms: z.object({ given: lesson_compared_arm_schema, held_out: lesson_compared_arm_schema }),
+    /** Steps with a known outcome, both arms together. */
+    counted: total_schema,
+    target: lesson_comparison_target_schema.nullable(),
+    /** About how many weeks the missing steps take. */
+    weeks: total_schema.nullable(),
+    result: lesson_comparison_result_schema.nullable(),
+    /** Steps that closed after the result's last one, and are not in it. */
+    later: total_schema,
+  })
+  .refine(({ state, result }) => (state === 'reached') === (result !== null), { path: ['result'], message: 'a result is there once it is reached' })
+  .refine(({ state, since }) => (state === 'not_started') === (since === null), { path: ['since'], message: 'a start says when' });
+export type LessonComparison = z.infer<typeof lesson_comparison_schema>;
+
+/**
+ * 200 for the comparison: every repository that has a lesson or a step that lessons were chosen for, and the report of one. A
+ * repository that is not among them has `report: null`, not a 404 (a 404 is a bridge from before the route).
+ */
+export const lesson_comparison_reply_schema = z
+  .object({ repositories: z.array(repository_schema).refine(distinct, 'a repository is there once'), report: lesson_comparison_schema.nullable() })
+  .refine(({ repositories, report }) => report === null || repositories.includes(report.repository), { path: ['report'], message: 'the repository is not there' });
+export type LessonComparisonReply = z.infer<typeof lesson_comparison_reply_schema>;
 
 // ── Refusals ──────────────────────────────────────────────────────────────────────────────────────────────────
 
