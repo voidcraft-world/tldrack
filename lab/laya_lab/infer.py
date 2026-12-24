@@ -115,6 +115,10 @@ class FileLock:
         except (OSError, ValueError, KeyError, TypeError):
             return "another job"
 
+    def fileno(self) -> int:
+        """The lock's open file: a process that inherits it holds the lock too, and the last of them to end frees it."""
+        return self._fd
+
     def release(self) -> bool:
         if self._fd < 0:
             return False
@@ -152,6 +156,19 @@ class GpuGuard:
         except (OSError, files.SourceError) as error:
             raise SystemExit(f"[laya-lab] cannot lock {path.name} in the laya store ({type(error).__name__})") from None
         return cls(lock, LivePressure(base), reentered=False)
+
+    @classmethod
+    def adopt(cls, fd: int) -> GpuGuard:
+        """The slot of the process that started this one, by the lock file it handed down (`FileLock.fileno`). This process
+        pauses for the live rack as the slot's holder does, takes the slot again freely, and never gives it back."""
+        from laya_lab.latency import LivePressure
+        from laya_lab.registry import base_dir
+
+        base = base_dir()
+        path = base / cls.LOCK_NAME
+        cls.TAKEN[path] = lock = FileLock(path, fd)
+        HELD["gpu"] = guard = cls(lock, LivePressure(base), reentered=True)
+        return guard
 
     def release(self) -> bool:
         """Frees the slot. Only the first take owns it: a re-entrant one releases nothing."""

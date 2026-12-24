@@ -35,6 +35,7 @@
     laya-lab study collect --run trial2 --study roster --voter rules   # one voter's answers, resumable (decisions.py)
     laya-lab study report --run trial2 --private   # misses, checked turns, then the rest (decision_report.py)
     laya-lab study export --run trial2             # the public sets' figures as bench/studies/<date>.json (decision_export.py)
+    laya-lab study perf --run trial2 --config finalists.json   # speed, memory and energy of its leading systems (decision_perf.py)
     laya-lab study shadow on           # the nightly pack also asks the study's frozen finalists (decision_shadow.py)
     laya-lab study shadow-report       # each finalist against served Laya on the live turns graded since
     laya-lab claude-vote               # a Claude model's p per bench state, on the subscription (claude_voter.py)
@@ -322,7 +323,8 @@ def build_parser() -> argparse.ArgumentParser:
 def add_study(commands: Any) -> None:
     """Two studies under one word, each verb with its owner: `draw` and `abandon` are the blind study of live turns
     (study_draw.py); `collect`, `report` and `status` put one set of questions to many voters (decisions.py), `export`
-    writes what they found as a public file (decision_export.py), and `shadow` and `shadow-report` are its finalists on the
+    writes what they found as a public file (decision_export.py), `perf` times its leading systems on this machine
+    (decision_perf.py), and `shadow` and `shadow-report` are its finalists on the
     nightly live turns (decision_shadow.py). `status` without a run counts the blind grades and the signed-off batches
     (study_draw.py)."""
     from laya_lab.study_draw import DEFAULT_ID, DEFAULT_N
@@ -381,6 +383,16 @@ def add_study(commands: Any) -> None:
     export.add_argument(
         "--without-near", action="store_true", help="rank without the rows that share a conversation with a voter's training rows"
     )
+    timed = verbs.add_parser(
+        "perf",
+        help="time the leading systems on this machine: start, latency alone and under the rack's own load, memory, energy",
+    )
+    timed.add_argument("--run", required=True, help="the run whose folder gets perf.json and perf-report.json")
+    timed.add_argument("--config", required=True, help="a file that names the voters, question sets and systems")
+    timed.add_argument(
+        "--busy", action="store_true", help="also measure again what was timed on a busy machine, and keep the quieter result"
+    )
+    timed.add_argument("--device", default="auto", help=DEVICE_HELP)
     shadowed = verbs.add_parser("shadow", help="whether the nightly pack also asks the study's frozen finalists (off by default)")
     shadowed.add_argument("switch", choices=("on", "off"))
     judged = verbs.add_parser(
@@ -880,6 +892,10 @@ def cmd_study(args: argparse.Namespace, base: Path | None) -> int:
         from laya_lab.decision_export import command as export
 
         return export(args)
+    if args.study_verb == "perf":
+        from laya_lab.decision_perf import command as perf
+
+        return perf(args)
     counts = args.study_verb == "status" and args.run is None
     if args.study_verb not in ("draw", "abandon", "shadow", "shadow-report") and not counts:
         from laya_lab.decisions import command

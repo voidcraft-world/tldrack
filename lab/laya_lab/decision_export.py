@@ -104,7 +104,7 @@ def machine_label() -> str:
 
 
 def read_perf(folder: Path, hardware: str) -> dict[str, Any]:
-    """What `perf.json` of a run's folder measured, by voter: `{}` without one. No command writes it yet. Its shape:
+    """What `perf.json` of a run's folder measured, by voter: `{}` without one. `study perf` writes it (`decision_perf.py`). Its shape:
     `{"hardware": label, "voters": {name: {"resident_mb", "peak_mb", "cold_start_ms", "latency": {question set:
     {"mean_ms", "p50_ms", "p90_ms", "p99_ms"}}}}}`, every number optional. Another machine's file is a ValueError."""
     raw = files.read_capped(folder / PERF_FILE, PERF_CAP)
