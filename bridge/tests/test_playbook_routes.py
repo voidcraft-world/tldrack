@@ -40,7 +40,7 @@ PAGE = "http://127.0.0.1:7791"
 OPERATOR = {"Origin": PAGE, SECRET_HEADER: "s" * 43}
 ACTION = wire.PLAYBOOKS_ACTION_ROUTE
 #: What the page can do so far. The rest of the wire's actions wait for what carries them out.
-SERVED = ("save", "archive", "run", "done", "skip", "retry", "stop", "close_sessions")
+SERVED = ("save", "archive", "undo", "run", "done", "skip", "retry", "stop", "close_sessions")
 #: In every text a test writes, and in nothing else.
 MARK = "quagga"
 READS = (
@@ -232,6 +232,7 @@ def test_only_the_operators_page_acts(bridge):
         for action in (
             {"action": "run", "id": playbook, "if_rev": 1},
             {"action": "archive", "id": playbook, "if_rev": 1},
+            {"action": "undo", "id": playbook, "if_rev": 1, "to": 1},
             {"action": "save", "if_rev": 0, "body": body_of(you("a"))},
             {"action": "done", "run": "RUN-0000dead", "step": "t", "if_rev": 1},
             {"action": "close_sessions", "run": "RUN-0000dead", "if_rev": 2},
@@ -552,6 +553,52 @@ def test_close_sessions_with_no_tmux_to_read_says_so(bridge):
     bridge.engine.rack = replace(bridge.engine.rack, sessions=lambda: None)
     status, reply = bridge.act(action="close_sessions", run=run, if_rev=2)
     assert status == 503 and "code" not in reply and "tmux did not answer" in reply["error"]
+
+
+# ── What a playbook was, and what its runs came to ────────────────────────────────────────────────────────────────
+
+
+def test_an_earlier_version_comes_back_from_the_page_while_a_run_goes_on(bridge):
+    playbook = bridge.saved(you("look"), you("list"))
+    run = bridge.run(playbook)
+    first = run["body"]
+    fewer = body_of(you("look"), title=f"{MARK} less")
+    assert bridge.act(action="save", id=playbook, if_rev=1, body=fewer)[0] == 200
+    told = len(bridge.told)
+    status, stale = bridge.act(action="undo", id=playbook, if_rev=1, to=1)
+    assert (status, stale["code"], stale["playbook"]["rev"]) == (409, "stale_rev", 2)
+    status, reply = bridge.act(action="undo", id=playbook, if_rev=2, to=1)
+    assert (status, reply["playbook"]["rev"], reply["playbook"]["body"]) == (200, 3, first)
+    assert reply["playbook"]["open_run"] == run["id"] and len(bridge.told) == told  # no run moved
+    versions = bridge.read(f"id={playbook}")[1]["versions"]
+    assert [(one["rev"], one["by"], one["back_to"]) for one in versions] == [
+        (3, "operator", 1),
+        (2, "operator", None),
+        (1, "operator", None),
+    ]
+    assert [(one["step"], one["change"]) for one in versions[1]["changes"]["steps"]] == [("list", "removed")]
+    assert bridge.read(f"id={playbook}&rev=2")[1]["version"]["body"] == fewer
+    assert bridge.read(f"run={run['id']}")[1]["run"]["body"] == first
+
+
+def test_a_past_run_is_listed_and_read_whole_on_the_body_it_ran(bridge):
+    tide = bridge.directory("tide")
+    bridge.saves(tide)
+    playbook = bridge.saved(agent("t", tide), you("look", "t"))
+    run = bridge.run(playbook, note=f"{MARK}: at low tide")
+    assert bridge.read(f"runs={playbook}")[1] == {"runs": [], "next_before": None}  # an open run is not a past one
+    bridge.engine.advance()
+    bridge.says(run["id"], "t", verb="caveat", text=f"{MARK}: the gauge sticks", again=True)
+    bridge.says(run["id"], "t", verb="done", text=f"{MARK}: four boats")
+    assert bridge.press("skip", run["id"], "look")[0] == 200
+    assert bridge.act(action="save", id=playbook, if_rev=1, body=body_of(you("other")))[0] == 200
+    (row,) = bridge.read(f"runs={playbook}")[1]["runs"]
+    assert (row["id"], row["state"], row["note"]) == (run["id"], "done", f"{MARK}: at low tide")
+    assert row["started_at"] <= row["ended_at"]
+    assert [(step["step"], step["state"]) for step in row["steps"]] == [("t", "done"), ("look", "skipped")]
+    assert row["caveats"] == [{"step": "t", "text": f"{MARK}: the gauge sticks", "again": True}]
+    whole = bridge.read(f"run={run['id']}")[1]["run"]
+    assert whole["body"] == run["body"] and whole["steps"][0]["result"] == f"{MARK}: four boats"
 
 
 # ── What a step waits for, and what a page is told ────────────────────────────────────────────────────────────────

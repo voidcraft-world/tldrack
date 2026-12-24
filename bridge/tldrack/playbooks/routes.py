@@ -19,6 +19,10 @@ may still be at work, and a second one beside it is what RETRY must never start.
 SKILLS. Only a saved directory is read. RUN names the skills that its steps' directories do not have, and starts all the same.
 Where they are looked for, and what is not seen: owned by `skills.py`, see the note there.
 
+HISTORY IS READ A PAGE AT A TIME: `?runs=` the runs of a playbook that are over, `?id=` its versions with what each changed,
+`?id=&rev=` one version whole, `?run=` one run whole, on the body it ran. UNDO writes an earlier version's body as a new
+version, and like every edit it moves no run: an open one goes on with the body it has.
+
 NOT HERE YET, and answered as the wire has it: what a run learned (`learned` is empty) and drafts (there are none).
 An action nobody carries out yet is refused as `invalid`.
 """
@@ -53,6 +57,7 @@ from tldrack.playbooks.wire import (
     SaveAction,
     StepAction,
     StepSession,
+    UndoAction,
     VersionRead,
     check_action,
     read_request,
@@ -178,6 +183,8 @@ class PlaybookRoutes:
             return {"playbook": store.save(cast(SaveAction, action))}
         if said == "archive":
             return {"playbook": store.archive(cast(ArchiveAction, action))}
+        if said == "undo":
+            return {"playbook": store.undo(cast(UndoAction, action))}
         if said == "run":
             run, replayed = store.start_run(cast(RunAction, action), [row["path"] for row in self._saved()])
             self._moved()
