@@ -66,8 +66,9 @@ class Node:
 
 
 def strip(text: str) -> str:
-    """A value without its trailing comment or its quotes."""
-    return COMMENT_RE.sub("", text).strip().strip("'\"")
+    """A value without its trailing comment or the pair of quotes around it: a plain value may end in a quote of its own."""
+    value = COMMENT_RE.sub("", text).strip()
+    return value[1:-1] if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"" else value
 
 
 def outline(text: str) -> dict[str, Node]:
@@ -785,6 +786,10 @@ def test_each_break_of_the_timeout_rule_fails_with_its_message(limit, message):
 
 
 # --- the reader itself ---------------------------------------------------------------------------
+
+
+def test_the_reader_takes_off_a_pair_of_quotes_and_no_other():
+    assert [strip(text) for text in ("'a'", '"a"  # why', 'run --shard "$S"', '"')] == ["a", "a", 'run --shard "$S"', '"']
 
 
 def test_the_reader_reads_inline_and_block_lists_and_skips_scalar_blocks():
