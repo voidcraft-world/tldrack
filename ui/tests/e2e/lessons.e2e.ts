@@ -284,11 +284,12 @@ describe('a finished run teaches a lesson', () => {
     test('with the feature off, the worker that had it reads its brief without it', async () => {
         const read = async (): Promise<string> => (await run_in_pane(workers[0]!, ['lead', 'brief'])).stdout;
         const on = await read();
+        // Before the switch: LESSONS is open and polls until the page rereads it, and each of those polls is rightly a 503.
+        assert.deepEqual(problems(page), []);
         await set_feature('lead_lessons', false);
         const without = await read();
         const at = on.indexOf(LESSONS_HEAD);
         assert.ok(at > 0 && on.includes(lesson_line()), 'a paused lesson stays with the step that has it');
         assert.equal(without, on.slice(0, at) + on.slice(on.indexOf(lesson_line()) + lesson_line().length + 1));
-        assert.deepEqual(problems(page), []);
     });
 });
