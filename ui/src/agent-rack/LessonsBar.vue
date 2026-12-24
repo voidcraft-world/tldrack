@@ -36,6 +36,7 @@ import {
     entry_text,
     form_reason,
     form_words,
+    lesson_uses,
     make_decision,
     make_keep,
     make_preview,
@@ -43,6 +44,7 @@ import {
     make_reflect_all,
     match_text,
     nudge,
+    older_reports_text,
     opening_tab,
     outcome_for,
     outcome_text,
@@ -56,6 +58,7 @@ import {
     scope_text,
     standing_text,
     tab_count,
+    unassigned_text,
 } from './lessons-view.ts';
 import { use_section_focus } from './section-focus.ts';
 
@@ -164,6 +167,18 @@ const rows = computed(() =>
         meta: [standing_text(row, now_s()), CONFIDENCE_WORDS[row.confidence], row.repository, ago(row.updated_at)].join(' · '),
     }))
 );
+
+/** Where it went. Only a lesson that was kept can reach a step, and only that has a date. Null until its own read lands. */
+const uses = computed(() => {
+    const steps = detail.value?.steps;
+    return steps && lesson.value && lesson.value.expires_at !== null
+        ? lesson_uses(lesson.value.id, steps, detail.value?.history ?? [])
+        : null;
+});
+const older_reports = computed(() =>
+    lesson.value && uses.value?.length ? older_reports_text(lesson.value, detail.value?.history ?? []) : null
+);
+const unassigned = computed(() => unassigned_text(list.value?.unassigned));
 
 const outcome = computed(() => (lesson.value ? outcome_for(press.value, lesson.value.id) : null));
 const decisions = computed(() => (lesson.value ? decisions_for(lesson.value.state) : []));
@@ -332,6 +347,7 @@ watch(
             <p v-else-if="list.status === 'failed'" class="lessons__note lessons__note--bad" role="status">
                 Could not read them: {{ list.error }}. Trying again.
             </p>
+            <p v-if="unassigned" class="lessons__note lessons__note--warn lessons__unassigned">{{ unassigned }}</p>
 
             <article v-if="detail" class="lessons__detail">
                 <button
@@ -528,6 +544,36 @@ watch(
                                 <span class="lessons__meta">{{ one.run }} {{ one.step }} · {{ match_text(one.match) }}</span>
                             </li>
                         </ul>
+                    </template>
+
+                    <template v-if="uses">
+                        <p v-if="!uses.length" class="lessons__note lessons__unused">No step was given it, and none was held back.</p>
+                        <template v-for="group in uses" :key="group.arm">
+                            <h4 class="lessons__sub">{{ group.heading }}</h4>
+                            <ul class="lessons__list" :data-arm="group.arm">
+                                <li
+                                    v-for="{ step, rev, why, reports } in group.uses"
+                                    :key="`${step.run} ${step.step}`"
+                                    class="lessons__item"
+                                >
+                                    <span class="lessons__text">{{ step.title }}</span>
+                                    <span class="lessons__meta" :title="when(step.at)"
+                                        >{{ step.run }} {{ step.step }} · started {{ ago(step.at) }} · r{{ rev }}</span
+                                    >
+                                    <span class="lessons__meta">Matched: {{ why }}</span>
+                                    <span
+                                        v-if="group.arm === 'given'"
+                                        class="lessons__meta"
+                                        :title="step.read_at === null ? '' : when(step.read_at)"
+                                        >{{ step.read_at === null ? 'Brief not read' : `Brief read ${ago(step.read_at)}` }}</span
+                                    >
+                                    <span v-if="reports.length" class="lessons__note lessons__note--warn"
+                                        >Reported it wrong: {{ reports.map((at) => `r${at}`).join(', ') }}</span
+                                    >
+                                </li>
+                            </ul>
+                        </template>
+                        <p v-if="older_reports" class="lessons__note">{{ older_reports }}</p>
                     </template>
 
                     <h4 class="lessons__sub">HOW SURE</h4>
