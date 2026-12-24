@@ -59,6 +59,7 @@ function note_step(id: string, text: string) {
     </template>
     <button v-else class="board-btn" :aria-expanded="open" :disabled="!!book.acting" @click="show">RUN</button>
     <p v-if="armed" class="hint">STOP starts no more steps. Sessions that are at work go on.</p>
+    <p v-if="book.missing" class="hint problem" role="status">{{ book.missing }}</p>
     <p v-if="book.problem && !open" class="hint problem" role="alert">{{ book.problem }}</p>
 
     <form

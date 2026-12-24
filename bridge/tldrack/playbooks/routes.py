@@ -1,4 +1,5 @@
-"""What `GET /playbooks` and `POST /playbooks/action` answer: the store with what only this bridge can say of a run.
+"""What `GET /playbooks`, `GET /playbooks/skills` and `POST /playbooks/action` answer: the store with what only
+this bridge can say of a run.
 
 THE OPERATOR'S DOOR. An action is asked for the switch, then for the decision secret, and only then is its body read: RUN
 starts agents that may merge and push. No session has a door here, whatever its pane says, and no CLI verb asks for one. The
@@ -15,12 +16,16 @@ waited for a directory which a stopped run let go of. A session that is closed t
 RETRY AND CLOSE SESSIONS ASK WHO IS THERE. When tmux cannot be read they are refused, with no `code`: a session nobody can see
 may still be at work, and a second one beside it is what RETRY must never start.
 
-NOT HERE YET, and answered as the wire has it: what a run learned (`learned` is empty), skills a directory does not have
-(`missing` is empty) and drafts (there are none). An action nobody carries out yet is refused as `invalid`.
+SKILLS. Only a saved directory is read. RUN names the skills that its steps' directories do not have, and starts all the same.
+Where they are looked for, and what is not seen: owned by `skills.py`, see the note there.
+
+NOT HERE YET, and answered as the wire has it: what a run learned (`learned` is empty) and drafts (there are none).
+An action nobody carries out yet is refused as `invalid`.
 """
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -28,6 +33,7 @@ from functools import cache
 from typing import Any, cast
 
 from tldrack.playbooks.engine import LiveSession, PlaybookEngine
+from tldrack.playbooks.skills import Accounts, Skills, skills_of
 from tldrack.playbooks.store import PlaybookRefused, StoredRun, StoredStep, run_row
 from tldrack.playbooks.wire import (
     PLAYBOOKS_FEATURE,
@@ -50,6 +56,7 @@ from tldrack.playbooks.wire import (
     VersionRead,
     check_action,
     read_request,
+    skills_request,
 )
 
 #: The live sessions by lineage, read at the first call of a reply and once at most. None: tmux could not be read.
@@ -64,10 +71,11 @@ class _NoTmux(Exception):
 
 @dataclass(frozen=True)
 class PlaybookRoutes:
-    """Each answer is a status and a body. `directories` is `LaunchDirectories.view`."""
+    """Each answer is a status and a body. `directories` is `LaunchDirectories.view`, `accounts` the Claude ones."""
 
     engine: PlaybookEngine
     directories: Callable[[], Mapping[str, Any]]
+    accounts: Callable[[], Accounts]
 
     def refusal(self, not_operator: str | None = None) -> PlaybookRefused | None:
         """Why a request is refused before it is read: the switch is off, or `not_operator`, why it is not the operator's."""
@@ -82,6 +90,10 @@ class PlaybookRoutes:
     def read(self, query: str) -> tuple[int, dict[str, Any]]:
         """`GET /playbooks`, from its query string. An id that is not there is null."""
         return self._answer(lambda live: self._read(query, live))
+
+    def skills(self, query: str) -> tuple[int, dict[str, Any]]:
+        """`GET /playbooks/skills`, from its query string."""
+        return self._answer(lambda _live: self._skills(query))
 
     def act(self, body: object) -> tuple[int, dict[str, Any]]:
         """`POST /playbooks/action`, once the caller has asked `refusal`."""
@@ -132,6 +144,31 @@ class PlaybookRoutes:
         except ValueError:
             return []
 
+    def _skills(self, query: str) -> dict[str, Any]:
+        directory = skills_request(query)["directory"]
+        there = self._skills_in({directory})
+        if directory not in there:
+            raise PlaybookRefused("unknown_directory", "not a saved launch directory")
+        return {"directory": directory, "skills": there[directory].rows}
+
+    def _skills_in(self, directories: set[str]) -> dict[str, Skills]:
+        """What each of them has. One that is not a saved launch directory is not read, and is not in the answer."""
+        saved = [row["path"] for row in self._saved()]
+        real = {os.path.realpath(path) for path in saved}
+        accounts = self.accounts()
+        return {one: skills_of(one, accounts, saved) for one in directories if os.path.realpath(one) in real}
+
+    def _missing(self, run: StoredRun) -> list[dict[str, str]]:
+        """The skills that steps name and their directories do not have."""
+        named = [step for step in run["body"]["steps"] if step["kind"] == "agent" and step["skills"]]
+        there = self._skills_in({step["directory"] for step in named}) if named else {}
+        return [
+            {"step": step["id"], "skill": skill}
+            for step in named
+            for skill in step["skills"]
+            if step["directory"] in there and skill not in there[step["directory"]].names
+        ]
+
     # ── Actions ──
 
     def _act(self, body: object, live: Live) -> dict[str, Any]:
@@ -144,7 +181,7 @@ class PlaybookRoutes:
         if said == "run":
             run, replayed = store.start_run(cast(RunAction, action), [row["path"] for row in self._saved()])
             self._moved()
-            return {"run": self._run(run, live), "replayed": replayed, "missing": []}
+            return {"run": self._run(run, live), "replayed": replayed, "missing": self._missing(run)}
         if said in ("stop", "done", "skip", "retry"):
             if said == "stop":
                 moved = store.stop(cast(OpenRunAction, action))

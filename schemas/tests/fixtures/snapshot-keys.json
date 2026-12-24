@@ -149,7 +149,8 @@
       "/lessons",
       "/lessons/counts",
       "/lessons/comparison",
-      "/playbooks"
+      "/playbooks",
+      "/playbooks/skills"
     ],
     "POST": [
       "/profile-availability",

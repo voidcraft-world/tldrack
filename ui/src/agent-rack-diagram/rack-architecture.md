@@ -327,6 +327,9 @@ flowchart TD
     sessions["One tmux session per step<br/>on AUTO's account, in the step's directory"]
     page -->|"POST /playbooks/action, with the decision secret"| route
     page -->|"GET /playbooks · one playbook · one run"| route
+    page -->|"GET /playbooks/skills?directory= · a step's directory is picked"| route
+    skills["playbooks/skills.py<br/>the directory's own skills, then those of the Claude<br/>accounts that can launch; read each time, kept nowhere"]
+    route -->|"only for a saved launch directory; RUN names what is missing"| skills
     route <--> store
     route -->|"RUN and STOP wake it"| engine
     route -->|"a run changed: the snapshot event, without its text"| page

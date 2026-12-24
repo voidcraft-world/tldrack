@@ -24,8 +24,9 @@ from tldrack import main as main_module
 from tldrack import paths
 from tldrack.decision_secret import SECRET_HEADER
 from tldrack.features import PLAYBOOKS
-from tldrack.playbooks import wire
+from tldrack.playbooks import routes, wire
 from tldrack.playbooks.engine import HELD_DIRECTORY, LiveSession
+from tldrack.playbooks.skills import Skills
 from tldrack.playbooks.store import PlaybookStore
 from tldrack.session_names import SessionNameStore
 
@@ -172,6 +173,8 @@ class Routed(Replay):
         self.bridge.switch(not step.get("off", False))
         if "read" in step:
             return self.bridge.read(step["read"])
+        if "skills" in step:
+            return self.bridge.ask("GET", f"{wire.PLAYBOOKS_SKILLS_ROUTE}?{step['skills']}")
         if step.get("act", {}).get("action") in SERVED:
             pane = {"X-VC-Pane": next(iter(PANE_OF.values()))}  # a session is no operator, whatever its pane says
             return self.bridge.act(OPERATOR if step["as"] == "operator" else {"Origin": PAGE, **pane}, **step["act"])
@@ -179,24 +182,29 @@ class Routed(Replay):
 
 
 def as_far_as_here(reply: dict) -> dict:
-    """An expected reply without what no route can say yet: the words of a question, what a run learned, and the skills a
-    directory lacks."""
+    """An expected reply without what no route can say yet: the words of a question, and what a run learned."""
     reply = copy.deepcopy(reply)
     if isinstance(reply.get("run"), dict):
         reply["run"]["learned"] = []
         for step in reply["run"]["steps"]:
             step["line"] = None if step["needs"] == "asks" else step["line"]
-    return {**reply, "missing": []} if "missing" in reply else reply
+    return reply
 
 
-@pytest.mark.parametrize("name", [name for name in SCENARIOS if name not in NOT_HERE])
-def test_the_wire_exchange_replays_through_the_routes(bridge, name):
+def invented_skills(directory: str, *_where) -> Skills:
+    rows = EXCHANGE["world"]["skills"].get(directory, [])
+    return Skills(rows, frozenset(row["name"] for row in rows))
+
+
+@pytest.mark.parametrize("name", [name for name in SCENARIOS if name not in NOT_HERE - {"The skills of a directory"}])
+def test_the_wire_exchange_replays_through_the_routes(bridge, name, monkeypatch):
     """Status for status and field for field, but for a refusal's wording."""
+    monkeypatch.setattr(routes, "skills_of", invented_skills)
     replay = Routed(bridge)
     for step in SCENARIOS[name]:
         replay.rack.clock.now = step["at"]
         status, reply = replay.answer(step)
-        if "read" not in step and step.get("act", {}).get("action") not in SERVED:
+        if not {"read", "skills"} & step.keys() and step.get("act", {}).get("action") not in SERVED:
             continue  # the store's part, which its own replay holds to the reply
         expected = as_far_as_here(step["reply"])
         if status != 200:

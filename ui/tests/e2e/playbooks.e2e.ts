@@ -4,7 +4,8 @@
  * session on the rack page that is open. The bridge restarts while one step is done, one is at work and one waits, and each
  * step still starts once. The third gets both result lines. In a second run a session from before the restart holds its
  * directory until it is closed. The switch goes off under that run, which takes the board and the rack's button away, and once
- * it is on again STOP ends the run in two presses.
+ * it is on again STOP ends the run in two presses. At the end one directory gets a skill
+ * of its own: a step there is offered it, one somewhere else is not, and RUN says when a step names it where it is not.
  *
  * THE AGENTS ARE DOUBLES (`scripts/review_double.py`): the bridge's own engine starts a `claude` or a `codex` in each step's
  * directory, and what answers in the pane is the double's: its first turn reads the brief and ends there, and what it says
@@ -17,6 +18,8 @@
  * fails after the restart. Without the note or the earlier results in `brief.py`, it fails at the brief that lacks them.
  */
 import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { Locator, Page } from 'playwright';
 import { PLAYBOOKS_PAGE } from '../../src/config/pages.ts';
@@ -191,7 +194,34 @@ describe('a playbook of two directories and a step after both', { timeout: 240_0
         await run_is('stopped');
         await press('Back to editing');
         await board.getByLabel('Playbook title').waitFor({ timeout: UI_TIMEOUT_MS });
+    });
 
+    test('a step is offered the skills of its own directory, and RUN says when one is not there', async () => {
+        mkdirSync(join(moss, '.claude/skills/mist-well'), { recursive: true });
+        writeFileSync(join(moss, '.claude/skills/mist-well/SKILL.md'), '---\ndescription: Mist it from below.\n---\n');
+        const details = board.getByLabel('Step details');
+        const directory = details.getByLabel('Directory');
+        const offer = details.getByLabel('Add a skill');
+        await step(MOSS).click({ timeout: UI_TIMEOUT_MS });
+        await offer.locator('option', { hasText: 'mist-well · Mist it from below.' }).waitFor({ state: 'attached', timeout: UI_TIMEOUT_MS });
+        const asked = board.waitForResponse((reply) => reply.url().includes('/playbooks/skills'), { timeout: UI_TIMEOUT_MS });
+        await directory.selectOption(diary);
+        assert.deepEqual(((await (await asked).json()) as { skills: unknown[] }).skills, []);
+        await offer.waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
+        await directory.selectOption(moss);
+        await offer.selectOption('mist-well', { timeout: UI_TIMEOUT_MS });
+        assert.equal(await details.getByLabel('Skills').inputValue(), 'mist-well');
+        await directory.selectOption(diary);
+        await press('RUN');
+        await press('START THE RUN');
+        await board.getByText(`/mist-well (${MOSS})`).waitFor({ timeout: UI_TIMEOUT_MS });
+        await run_is('RUNNING');
+        await press('STOP');
+        await press('STOP? PRESS AGAIN');
+        await run_is('stopped');
+    });
+
+    test('neither page met a problem that the journey did not make', () => {
         const refused = watch(board).problems().filter((line) => !NOBODY_THERE.test(line) && !SWITCHED_OFF.test(line));
         assert.equal(refused.length, 2, refused.join('\n')); // the RUN, as an answer and as a console line
         for (const line of refused) assert.match(line, STALE_SECRET);
