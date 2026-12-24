@@ -716,8 +716,10 @@ INJECTED_SCRIPT = (
        starts a run, and nothing is typed. With no playbook yet the board is still a press away, and offers its starters.
        The page's name, its window's and the words of its address: owned by ui/src/playbooks/run-address.ts — see the note there.
 
-       Drawn only while the operator has the `playbooks` switch on (features.py), read again when they come back to this
-       page. A read that fails keeps the last answer. */
+       Drawn only while the operator has the `playbooks` switch on (features.py), read again when this page gets the focus.
+       A read that fails keeps the last answer. Never on `visibilitychange`: a browser fires that at a page it is taking
+       away too, as the rack does with a closed session's. Any listener for it, even an empty one, lets ttyd's cancelled
+       /token fetch run its error handler there, and the console then has an error that nothing is wrong behind. */
     var PLAYBOOK_ID_RE = /^P-[0-9a-f]{8}$/;
     var playbooks_button = null;
     var pane_directory = null;
@@ -800,7 +802,6 @@ INJECTED_SCRIPT = (
             });
         }
         function load_switch() {
-            if (document.hidden) return;
             read_json('/features').then(function (body) {
                 if (!Array.isArray(body.features)) return;
                 var on = body.features.some(function (row) { return row && row.key === 'playbooks' && row.on === true; });
@@ -809,7 +810,6 @@ INJECTED_SCRIPT = (
             }).catch(function () {});
         }
         window.addEventListener('focus', load_switch);
-        document.addEventListener('visibilitychange', load_switch);
         load_switch();
     }
 
