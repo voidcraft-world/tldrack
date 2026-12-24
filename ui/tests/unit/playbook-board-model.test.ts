@@ -1,18 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PLAYBOOK_POSITION_MAX, PLAYBOOK_STEPS_MAX, playbook_body_schema } from '@tldrack/schemas/playbooks';
+import { PLAYBOOK_POSITION_MAX, PLAYBOOK_STEPS_MAX, PLAYBOOK_STEP_RE, playbook_body_schema } from '@tldrack/schemas/playbooks';
 import {
     add_step,
     change_step,
     connect,
+    going_for,
+    needs_text,
+    new_step_id,
     open_book,
     remove,
+    rename,
     to_board,
     to_body,
     undo,
     type Editor,
 } from '../../src/playbooks/board-model.ts';
-import { books, directories } from '../../src/playbooks/sample-playbooks.ts';
+import { SYNC, UPDATE, directories } from '../playbooks-bridge.ts';
 
 function accepted(result: Editor | string) {
     if (typeof result === 'string') assert.fail(result);
@@ -21,7 +25,7 @@ function accepted(result: Editor | string) {
 }
 
 test('the whole wire survives Vue Flow, including order, learned lines and the fields of the playbook', () => {
-    for (const { body } of books) {
+    for (const body of [UPDATE, SYNC]) {
         const original = structuredClone(body);
         original.summary = 'Two lines\nof text';
         original.learn = 'auto';
@@ -41,7 +45,7 @@ test('the whole wire survives Vue Flow, including order, learned lines and the f
 });
 
 test('connections refuse duplicate, missing and cyclic lines in words without modifying the playbook', () => {
-    const original = open_book(books[0]);
+    const original = open_book(UPDATE);
     const connected = accepted(connect(original, 'fern', 'moss'));
     assert.deepEqual(connected.body.steps[1].after, ['fern']);
     assert.match(String(connect(connected, 'fern', 'moss')), /already/);
@@ -52,7 +56,7 @@ test('connections refuse duplicate, missing and cyclic lines in words without mo
 });
 
 test('delete a line or a step with both incoming and outgoing lines, then undo once', () => {
-    const editor = accepted(connect(open_book(books[0]), 'fern', 'moss'));
+    const editor = accepted(connect(open_book(UPDATE), 'fern', 'moss'));
     const cut = remove(editor, 'fern/moss');
     assert.deepEqual(cut.body.steps[1].after, []);
     assert.equal(cut.body.steps.length, 3);
@@ -68,8 +72,8 @@ test('delete a line or a step with both incoming and outgoing lines, then undo o
     }
 });
 
-test('tray clicks find space, drops and moves use bounded whole coordinates, and undo never recycles an id', () => {
-    const editor = open_book(books[0]);
+test('tray clicks find space, drops and moves use bounded whole coordinates, and undo gives no id away', () => {
+    const editor = open_book(UPDATE);
     const added = accepted(add_step(editor, directories[1]));
     const agent = added.body.steps.at(-1)!;
     assert.equal(agent.kind, 'agent');
@@ -84,4 +88,42 @@ test('tray clicks find space, drops and moves use bounded whole coordinates, and
     let full = added;
     while (full.body.steps.length < PLAYBOOK_STEPS_MAX) full = accepted(add_step(full, null));
     assert.match(String(add_step(full, null)), /at most/);
+});
+
+test('a new step never gets an id that was there before, also not after a reload', () => {
+    const ids = Array.from({ length: 200 }, new_step_id);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.ok(ids.every((id) => PLAYBOOK_STEP_RE.test(id)));
+    const added = accepted(add_step(open_book(UPDATE), null));
+    const { id, title } = added.body.steps.at(-1)!;
+    // Deleted and saved: a page that is opened after that knows nothing of the step.
+    const again = accepted(add_step(open_book(remove(added, id).body), null)).body.steps.at(-1)!;
+    assert.notEqual(again.id, id);
+    assert.equal(again.title, title);
+    const twice = accepted(add_step(remove(added, 'fern'), null));
+    assert.equal(new Set(twice.body.steps.map((step) => step.title)).size, twice.body.steps.length);
+});
+
+test('one undo takes back a whole typed text, and nothing before it', () => {
+    const [step] = UPDATE.steps;
+    let editor = rename(open_book(UPDATE), 'Before');
+    for (const title of ['N', 'Ne', 'New']) editor = change_step(editor, { ...step, title }, 'title');
+    assert.equal(editor.body.steps[0].title, 'New');
+    assert.equal(undo(editor).body.steps[0].title, step.title);
+    assert.equal(undo(editor).body.title, 'Before');
+    editor = change_step(editor, { ...editor.body.steps[1], title: 'Other' }, 'title');
+    assert.equal(undo(editor).body.steps[0].title, 'New');
+});
+
+test('a step says what it waits for in its own line, else in words, and how long it has been going', () => {
+    assert.equal(needs_text({ needs: null, line: null }), null);
+    assert.equal(needs_text({ needs: 'held', line: 'Busy' }), 'Busy');
+    assert.match(needs_text({ needs: 'asks', line: null })!, /your answer/);
+    assert.match(needs_text({ needs: 'stopped', line: null })!, /did not say/);
+    assert.match(needs_text({ needs: 'gone', line: null })!, /gone/);
+    assert.match(needs_text({ needs: 'you', line: null })!, /Your turn/);
+    assert.equal(going_for({ started_at: null, ended_at: null }, 100), null);
+    assert.equal(going_for({ started_at: 40, ended_at: null }, 100), '1m');
+    assert.equal(going_for({ started_at: 40, ended_at: 52 }, 100), '12s');
+    assert.equal(going_for({ started_at: 140, ended_at: null }, 100), '0s');
 });

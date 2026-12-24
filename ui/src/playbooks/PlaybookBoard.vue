@@ -1,22 +1,52 @@
 <script setup lang="ts">
-import { computed, ref, nextTick, onBeforeUnmount } from 'vue';
+/**
+ * The board: every playbook of the bridge, the one that is shown as steps and lines, and its run while there is one. What is
+ * read, how an edit is saved, and how RUN and STOP are sent: owned by `playbooks-client.ts` — see the note there.
+ *
+ * A run is drawn on the board it was started from, and nothing can be edited while it is there. A press on one of its steps
+ * opens that step's session on the rack: owned by `agent-rack/rack-focus.ts` — see the note there.
+ */
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { VueFlow, useVueFlow, MarkerType, type NodeDragEvent } from '@vue-flow/core';
 import '@vue-flow/core/dist/style.css';
-import { PLAYBOOK_FORMAT, type PlaybookPosition } from '@tldrack/schemas/playbooks';
+import { PLAYBOOK_NEEDS_OPERATOR, PLAYBOOK_TITLE_MAX, type PlaybookPosition } from '@tldrack/schemas/playbooks';
+import { show_on_rack } from '../agent-rack/rack-focus.ts';
+import { bridge_origin } from '../config/bridge-origin.ts';
+import { local_event_source } from '../engine/terminal/local-network-gate.ts';
 import PlaybookList from './PlaybookList.vue';
 import PlaybookStep from './PlaybookStep.vue';
+import RunBar from './RunBar.vue';
 import StepPanel from './StepPanel.vue';
-import { add_step, change_step, connect, open_book, remove, to_board, undo, type Book, type Editor } from './board-model.ts';
+import { add_step, change_step, connect, remove, rename, to_board, undo, type Editor } from './board-model.ts';
+import { create_playbooks_desk, desk_problem } from './playbooks-client.ts';
 
-const props = defineProps<{ books: Book[]; directories: string[] }>();
-const editors = ref(props.books.map(open_book));
-const active = ref(0);
-const current = computed(() => editors.value[active.value]);
-const steps = computed(() => current.value.body.steps);
-const picked = ref(steps.value[0]?.id);
+const base_url = (path: string): string => `${bridge_origin()}${path}`;
+const desk = create_playbooks_desk({
+    base_url,
+    on_change: () => (view.value = desk.view()),
+    visible: () => !document.hidden,
+    // The page takes the board away when the switch goes off.
+    enabled: () => true,
+    on_failure: () => {},
+    events: (on_event) => {
+        const stream = local_event_source(base_url('/events'));
+        stream?.addEventListener('snapshot', on_event);
+        return stream && (() => stream.close());
+    },
+});
+const view = shallowRef(desk.view());
+const current = computed(() => view.value.shown);
+const run = computed(() => current.value?.run ?? null);
+const editor = computed(() => current.value?.editor ?? null);
+const body = computed(() => run.value?.body ?? editor.value?.body ?? null);
+const locked = computed(() => !!run.value || !!current.value?.acting || !editor.value);
+const steps = computed(() => body.value?.steps ?? []);
+const progress = computed(() => new Map(run.value?.steps.map((one) => [one.step, one])));
+const trouble = computed(() => desk_problem(view.value));
+const picked = ref<string>();
 const step = computed(() => steps.value.find((item) => item.id === picked.value));
 const error = ref('');
-const graph = computed(() => to_board(current.value.body));
+const graph = computed(() => (body.value ? to_board(body.value) : { nodes: [], edges: [] }));
 const line = computed(() => graph.value.edges.find((edge) => edge.id === picked.value));
 const title = (id: string) => steps.value.find((item) => item.id === id)?.title ?? id;
 const edges = computed(() =>
@@ -47,39 +77,65 @@ function select(id: string) {
     error.value = '';
 }
 
-function switch_book(index: number) {
-    active.value = index;
-    const run = current.value.run;
-    select(steps.value.find((item) => run?.[item.id].needs === 'asks')?.id ?? steps.value[0]?.id ?? '');
+// Another playbook, or its run: start at the step that waits for the operator.
+watch([() => current.value?.key, () => body.value === null, () => run.value?.id], () => {
+    const asks = run.value?.steps.find(({ needs }) => (PLAYBOOK_NEEDS_OPERATOR as readonly (string | null)[]).includes(needs));
+    if (asks || !steps.value.some(({ id }) => id === picked.value)) select(asks?.step ?? steps.value[0]?.id ?? '');
     needs_fit = true;
     void nextTick(fit);
+});
+
+/** What came of the last press on a step of a run. */
+const said = ref('');
+const SAID = {
+    shown: (name: string) => `${name} is open on the rack.`,
+    opened: () => '',
+    gone: (name: string) => `${name} is not on the rack any more.`,
+    blocked: (name: string) => `Your browser blocked the rack's window. Allow it for this page, or open ${name} on the rack.`,
+};
+async function press_step(id: string) {
+    select(id);
+    said.value = '';
+    const name = progress.value.get(id)?.session?.name;
+    if (name) said.value = SAID[await show_on_rack(name, { base_url })](name);
 }
 
-function blank() {
-    const title = 'New playbook ' + (editors.value.length - props.books.length + 1);
-    editors.value.push(open_book({ body: { format: PLAYBOOK_FORMAT, title, summary: '', learn: 'ask', steps: [] } }));
-    switch_book(editors.value.length - 1);
-}
-
+const change = (next: Editor) => {
+    if (current.value) desk.edit(current.value.key, next);
+};
 function apply(result: Editor | string) {
     if (typeof result === 'string') {
         error.value = result;
         return false;
     }
-    editors.value[active.value] = result;
+    change(result);
     error.value = '';
     return true;
 }
 
+/** The title as it is typed: owned by `StepPanel.vue` `title` — see the note there. */
+const title_text = ref('');
+watch(
+    () => editor.value?.body.title ?? '',
+    (saved) => {
+        if (title_text.value.trim() !== saved) title_text.value = saved;
+    },
+    { immediate: true }
+);
+function type_title() {
+    const text = title_text.value.trim();
+    if (text && editor.value && text !== editor.value.body.title) change(rename(editor.value, text));
+}
+
 function add(directory: string | null, position?: PlaybookPosition) {
-    if (current.value.run || !apply(add_step(current.value, directory, position))) return;
+    if (locked.value || !editor.value || !apply(add_step(editor.value, directory, position))) return;
     select(steps.value.at(-1)?.id ?? '');
     needs_fit = !position;
 }
 
 function drop(event: DragEvent) {
     const value = event.dataTransfer?.getData('application/x-playbook-step');
-    if (!value || (value !== 'you' && !props.directories.includes(value))) return;
+    if (!value || (value !== 'you' && !view.value.directories.includes(value))) return;
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
     const point = project({ x: event.clientX - rect.left, y: event.clientY - rect.top });
     add(value === 'you' ? null : value, { x: point.x - 120, y: point.y - 48 });
@@ -87,29 +143,29 @@ function drop(event: DragEvent) {
 
 function move({ node }: NodeDragEvent) {
     const original = steps.value.find((item) => item.id === node.id);
-    if (!original || current.value.run) return;
-    apply(change_step(current.value, { ...original, position: node.position }));
+    if (!original || locked.value || !editor.value) return;
+    apply(change_step(editor.value, { ...original, position: node.position }));
     select(node.id);
 }
 
 function link(source: string, target: string) {
-    if (!current.value.run && apply(connect(current.value, source, target))) select(target);
+    if (!locked.value && editor.value && apply(connect(editor.value, source, target))) select(target);
 }
 
 function erase() {
-    if (!picked.value || current.value.run) return;
-    apply(remove(current.value, picked.value));
+    if (!picked.value || locked.value || !editor.value) return;
+    apply(remove(editor.value, picked.value));
     select('');
 }
 
 function restore() {
-    if (!current.value.previous) return;
-    apply(undo(current.value));
+    if (locked.value || !editor.value?.previous) return;
+    apply(undo(editor.value));
     if (!step.value && !line.value) select('');
 }
 
 function shortcut(event: KeyboardEvent) {
-    if (current.value.run || !(event.target instanceof Element) || event.target.matches('input, textarea, select')) return;
+    if (locked.value || !(event.target instanceof Element) || event.target.matches('input, textarea, select')) return;
     const focused = event.target.getAttribute('data-line');
     if (event.key === 'Delete' || event.key === 'Backspace') {
         if (focused) select(focused);
@@ -122,28 +178,96 @@ function shortcut(event: KeyboardEvent) {
 
 // Delete can remove the focused step or line. Its following Undo then arrives on the document body.
 window.addEventListener('keydown', shortcut);
-onBeforeUnmount(() => window.removeEventListener('keydown', shortcut));
+
+const now = ref(Date.now() / 1000);
+const clock = window.setInterval(() => {
+    if (run.value?.state === 'open') now.value = Date.now() / 1000;
+}, 1000);
+watch(run, () => (now.value = Date.now() / 1000));
+
+/** Nothing is read while nobody looks, and what was typed goes out before the page does. */
+function looked_at() {
+    if (document.hidden) desk.save_now();
+    desk.refresh();
+}
+function leaving(event: BeforeUnloadEvent) {
+    if (!desk.unsaved()) return;
+    desk.save_now();
+    event.preventDefault();
+}
+onMounted(() => {
+    document.addEventListener('visibilitychange', looked_at);
+    window.addEventListener('beforeunload', leaving);
+});
+onBeforeUnmount(() => {
+    window.removeEventListener('keydown', shortcut);
+    document.removeEventListener('visibilitychange', looked_at);
+    window.removeEventListener('beforeunload', leaving);
+    window.clearInterval(clock);
+    desk.dispose();
+});
+
+const SAVE_WORDS = { saved: 'Saved', waiting: 'Saving…', saving: 'Saving…', failed: 'Not saved', conflict: 'Not saved' };
+const conflict = computed(() => (current.value?.save.status === 'conflict' ? current.value.save : null));
+const save_error = computed(() => (current.value?.save.status === 'failed' ? current.value.save.error : ''));
+const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
 </script>
 
 <template>
     <div class="workspace">
-        <PlaybookList :books="editors" :active="active" :directories="directories" @select="switch_book" @add="add" @blank="blank" />
+        <PlaybookList
+            :books="view.books"
+            :shown="current"
+            :directories="view.directories"
+            @select="desk.show"
+            @add="add"
+            @blank="desk.blank"
+        />
         <section aria-label="Playbook board">
             <div class="bar">
-                <strong>{{ current.body.title }}</strong>
-                <span v-if="current.run" class="run">SAMPLE RUN</span>
-                <template v-else>
-                    <button class="board-btn" :disabled="!picked" @click="erase">Delete</button>
-                    <button class="board-btn" :disabled="!current.previous" @click="restore">Undo</button>
+                <template v-if="current && body">
+                    <strong v-if="locked">{{ body.title }}</strong>
+                    <input
+                        v-else
+                        v-model="title_text"
+                        class="title"
+                        aria-label="Playbook title"
+                        :maxlength="PLAYBOOK_TITLE_MAX"
+                        @input="type_title"
+                        @change="title_text = body.title"
+                    />
+                    <template v-if="!run">
+                        <span class="saved" :class="current.save.status" role="status">{{ SAVE_WORDS[current.save.status] }}</span>
+                        <button v-if="save_error" class="board-btn" @click="desk.save_now(current.key)">Retry</button>
+                        <button class="board-btn" :disabled="!picked || locked" @click="erase">Delete</button>
+                        <button class="board-btn" :disabled="!editor?.previous || locked" @click="restore">Undo</button>
+                    </template>
+                    <RunBar
+                        :book="current"
+                        :now="now"
+                        @start="desk.start(current.key)"
+                        @stop="desk.stop(current.key)"
+                        @leave="desk.leave_run(current.key)"
+                        @note="desk.note(current.key, $event)"
+                    />
                 </template>
+                <p v-if="save_error" class="wide" role="alert">{{ save_error }} What you wrote is still here.</p>
+                <div v-if="conflict" class="wide" role="alert">
+                    <p>This playbook was also changed somewhere else. Which one do you want to keep?</p>
+                    <button class="board-btn" @click="desk.keep(current!.key, 'mine')">Keep mine, from {{ date(conflict.mine_at) }}</button>
+                    <button class="board-btn" @click="desk.keep(current!.key, 'theirs')">
+                        Keep the other, from {{ date(conflict.theirs.updated_at) }}
+                    </button>
+                </div>
+                <p v-if="trouble" class="wide" role="alert">{{ trouble }}</p>
             </div>
             <div class="ground" :style="dots" @dragover.prevent @drop.prevent="drop">
                 <VueFlow
                     :nodes="graph.nodes"
                     :edges="edges"
                     :delete-key-code="null"
-                    :nodes-draggable="!current.run"
-                    :nodes-connectable="!current.run"
+                    :nodes-draggable="!locked"
+                    :nodes-connectable="!locked"
                     :elements-selectable="false"
                     :nodes-focusable="false"
                     :min-zoom="0.1"
@@ -155,14 +279,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', shortcut));
                     @pane-click="select('')"
                 >
                     <template #node-step="{ id, data }">
-                        <PlaybookStep :step="data" :picked="id === picked" :progress="current.run?.[id]" @select="select(id)" />
+                        <PlaybookStep
+                            :step="data"
+                            :picked="id === picked"
+                            :progress="progress.get(id)"
+                            :now="now"
+                            @select="press_step(id)"
+                        />
                     </template>
                 </VueFlow>
-                <p v-if="!steps.length" class="empty">Drag a directory here to add your first step.</p>
-                <p v-if="error" role="alert">{{ error }}</p>
+                <p v-if="view.listed && !view.books.length" class="empty">No playbooks yet. Press + New to make one.</p>
+                <p v-else-if="editor && !steps.length" class="empty">Drag a directory here to add your first step.</p>
+                <p v-if="error" class="error" role="alert">{{ error }}</p>
+                <p v-else-if="said" class="error" role="status">{{ said }}</p>
             </div>
             <div class="bar foot">
-                <span>{{ current.run ? 'Read-only' : 'Drag between dots to connect steps.' }}</span>
+                <span>{{ run ? 'Read-only' : 'Drag between dots to connect steps.' }}</span>
                 <button class="board-btn" aria-label="Zoom out" @click="zoomOut()">−</button>
                 <button class="board-btn" aria-label="Reset zoom" @click="zoomTo(1)">{{ Math.round(viewport.zoom * 100) }}%</button>
                 <button class="board-btn" aria-label="Zoom in" @click="zoomIn()">+</button>
@@ -170,15 +302,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', shortcut));
             </div>
         </section>
         <StepPanel
-            v-if="step"
-            :key="active + '/' + step.id"
+            v-if="step && current"
+            :key="current.key + '/' + step.id"
             class="details"
             :step="step"
             :steps="steps"
-            :directories="directories"
-            :progress="current.run?.[step.id]"
-            @change="apply(change_step(current, $event))"
-            @after="(source, checked) => (checked ? link(source, picked) : apply(remove(current, source + '/' + picked)))"
+            :directories="view.directories"
+            :progress="progress.get(step.id)"
+            :now="now"
+            @change="(next, typing) => editor && apply(change_step(editor, next, typing))"
+            @after="(source, checked) => (checked ? link(source, picked!) : editor && apply(remove(editor, source + '/' + picked)))"
         />
         <aside v-else class="details">
             <h2>{{ picked ? 'Connection' : 'Step details' }}</h2>
@@ -217,6 +350,7 @@ section {
     grid-template-rows: auto minmax(0, 1fr) auto;
 }
 .bar {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -228,9 +362,41 @@ section {
     font-size: 16px;
     margin-right: auto;
 }
-.run {
-    font: 600 12px var(--fui-mono);
-    color: var(--good);
+.title {
+    flex: 1 1 160px;
+    min-width: 0;
+    margin: 0 auto 0 -7px;
+    padding: 4px 6px;
+    font-family: inherit;
+    font-size: 16px;
+    font-weight: 700;
+    color: inherit;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+}
+.title:hover,
+.title:focus {
+    border-color: var(--line);
+}
+.saved {
+    color: var(--muted);
+    font-size: 13px;
+}
+.failed,
+.conflict,
+.wide {
+    color: var(--warn);
+}
+.wide {
+    flex-basis: 100%;
+    margin: 4px 0 0;
+}
+.wide p {
+    margin: 0 0 8px;
+}
+.wide button {
+    margin-right: 8px;
 }
 .bar button {
     padding: 7px 10px;
@@ -260,7 +426,7 @@ section {
     top: 40%;
     color: var(--muted);
 }
-[role='alert'] {
+.ground .error {
     bottom: 6px;
     background: var(--paper);
     color: var(--warn);

@@ -72,6 +72,7 @@ import { create_closed_list } from './closed-client.ts';
 import { watch_page_return } from './page-return.ts';
 import { create_chat_search } from './chat-search.ts';
 import { create_repo_owner } from './repo-owner.ts';
+import { follow_focus, take_addressed_session } from './rack-focus.ts';
 import { create_lead_poller, handle_lead_action, type LeadActionDeps } from './lead-client.ts';
 import { create_plans_poller, handle_plan_action } from './plan-client.ts';
 import { mounted_plugin_fetch } from './plugin-poller.ts';
@@ -115,6 +116,9 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     const focus_stores = ['sessionStorage', 'localStorage'] as const;
     let last_focus: string | null = null;
     let restored: string | null = null;
+
+    /** The session this page was opened at (`rack-focus.ts`). It outranks the saved one, once. */
+    let addressed = take_addressed_session();
 
     function saved_focus(): string | null {
         for (const store of focus_stores) {
@@ -446,11 +450,12 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             // An offline poll can still contain optimistic rows. Wait for the bridge to answer.
             const eligible = snapshot.reachable ? live.filter((session) => !leaving.has(session)) : [];
             if (focused === null && eligible.length) {
-                const name = last_focus ?? saved_focus();
-                if (name && eligible.includes(name)) {
+                const name = [addressed, last_focus ?? saved_focus()].find((saved) => saved && eligible.includes(saved));
+                if (name) {
                     focused = name;
                     restored = name;
                 }
+                addressed = null;
             }
             focused = adopt_focus(focused, eligible, pending_new, renames);
             renames.observe(live);
@@ -458,6 +463,13 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             if (!document.hidden) mark_answer_read(focused);
             emit();
         },
+        on_command: (command) =>
+            void follow_focus(command, {
+                bridge: config.bridge_origin,
+                live: () => (disposed ? [] : live_sessions(ingestor.last_snapshot()?.sessions ?? []).filter((session) => session !== spawning)),
+                reread: () => ingestor.tick(),
+                select: (session) => transport.send('select', session),
+            }),
     });
 
     /** The operator has `session`'s pane open: read its answer, if its row holds one

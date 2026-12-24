@@ -144,6 +144,27 @@ def test_a_worker_double_runs_the_command_its_first_line_names(workers, tmp_path
     assert ran == {"cli": cli, "command": "tldrack lead brief", "status": 0, "said": "the brief of lead brief\n"}
 
 
+@pytest.mark.parametrize("cli", ["claude", "codex"])
+def test_a_worker_double_runs_what_the_prompt_on_its_command_line_names_then_takes_lines(workers, tmp_path, cli):
+    """A playbook step's session starts with its first prompt, and with nothing before it on a CLI that needs no option."""
+    ran = tmp_path / "ran"
+    review_double.write_program(tmp_path / review_double.FOLDER / "bin" / "tldrack", f'#!/bin/sh\necho "$*" >> {ran}\n')
+    controller, terminal = pty.openpty()
+    prompt = "You are the agent of one step. Run `tldrack playbook brief` and follow what it prints."
+    worker = subprocess.Popen([cli, prompt], env=workers, stdin=terminal, stdout=terminal, stderr=terminal)
+    try:
+        while not ran.exists():
+            drew(controller)
+        os.write(controller, b"tldrack playbook done\r")
+        while ran.read_text(encoding="utf-8") != "playbook brief\nplaybook done\n":
+            drew(controller)
+    finally:
+        worker.kill()
+        worker.wait(timeout=10)
+        os.close(controller)
+        os.close(terminal)
+
+
 def test_the_draw_is_named_before_the_command_alone():
     assert review_double.take_draw(["--lesson-draw", "0.9", "up", "--port", "1"]) == (["up", "--port", "1"], 0.9)
     assert review_double.take_draw(["up", "--lesson-draw", "0.9"]) == (["up", "--lesson-draw", "0.9"], None)

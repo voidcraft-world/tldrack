@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { mdiFolderOutline, mdiRobotOutline, mdiAccountOutline, mdiDragVertical } from '@mdi/js';
 import { computed } from 'vue';
-import type { Book } from './board-model.ts';
+import type { Book } from './playbooks-client.ts';
 
-const props = defineProps<{ books: Book[]; active: number; directories: string[] }>();
-const emit = defineEmits<{ select: [index: number]; add: [directory: string | null]; blank: [] }>();
+const props = defineProps<{ books: readonly Book[]; shown: Book | null; directories: readonly string[] }>();
+const emit = defineEmits<{ select: [key: string]; add: [directory: string | null]; blank: [] }>();
 const tray = computed(() => [
     { label: 'Agent', icon: mdiRobotOutline, directory: props.directories[0] },
     { label: 'You', icon: mdiAccountOutline, directory: null },
@@ -24,14 +24,20 @@ function drag(event: DragEvent, directory: string | null) {
             <h2>Playbooks</h2>
             <button class="board-btn" @click="emit('blank')">+ New</button>
         </div>
-        <button v-for="(book, index) in books" :key="index" class="book" :aria-pressed="index === active" @click="emit('select', index)">
-            <strong>{{ book.body.title }}</strong>
+        <button
+            v-for="book in books"
+            :key="book.key"
+            class="book"
+            :aria-pressed="book.key === shown?.key"
+            @click="emit('select', book.key)"
+        >
+            <strong>{{ book.title }}</strong>
             <span
-                >{{ book.body.steps.length }} {{ book.body.steps.length === 1 ? 'step' : 'steps' }}
-                <b v-if="book.run">· Sample run</b></span
+                >{{ book.steps }} {{ book.steps === 1 ? 'step' : 'steps' }}
+                <b v-if="book.state" :class="{ ask: book.state === 'needs you' }">· {{ book.state }}</b></span
             >
         </button>
-        <template v-if="!books[active].run">
+        <template v-if="shown?.editor && !shown.run">
             <h2 class="add">Add a step</h2>
             <p>Drag onto the board or click to add.</p>
             <template v-for="(item, index) in tray" :key="item.label">
@@ -43,9 +49,9 @@ function drag(event: DragEvent, directory: string | null) {
                 </button>
             </template>
         </template>
-        <template v-else>
-            <h2 class="add">Sample run</h2>
-            <p>Pick a step to see its progress. This example is read-only.</p>
+        <template v-else-if="shown?.run">
+            <h2 class="add">Playbook run</h2>
+            <p>Press a step to open its session on the rack. The steps cannot be edited here.</p>
         </template>
     </aside>
 </template>
@@ -100,6 +106,9 @@ p {
 b {
     color: var(--good);
     font-weight: 500;
+}
+b.ask {
+    color: var(--warn);
 }
 .book[aria-pressed='true'],
 .book:hover,

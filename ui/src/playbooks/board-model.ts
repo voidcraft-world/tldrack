@@ -8,20 +8,18 @@ import {
     type PlaybookRunStep,
     type PlaybookStep,
 } from '@tldrack/schemas/playbooks';
+import { format_age } from '../engine/terminal/rack-board-logic.ts';
 
-export type Progress = Pick<PlaybookRunStep, 'state' | 'needs' | 'line' | 'sub_steps'>;
-export interface Book {
+export interface Editor {
     body: PlaybookBody;
-    run?: Record<string, Progress>;
-}
-
-export interface Editor extends Book {
+    /** What Undo brings back. */
     previous?: PlaybookBody;
-    issued: Set<string>;
+    /** The one text being typed. Its keystrokes are one change, so Undo takes all of it back. */
+    typing?: string;
 }
 
-export function open_book(book: Book): Editor {
-    return { ...book, issued: new Set(book.body.steps.map(({ id }) => id)) };
+export function open_book(body: PlaybookBody): Editor {
+    return { body };
 }
 
 export function to_board({ steps, ...header }: PlaybookBody) {
@@ -54,31 +52,37 @@ export function to_body({ header, nodes, edges }: Board): PlaybookBody {
     };
 }
 
-function edit(editor: Editor, body: PlaybookBody): Editor {
-    return { ...editor, previous: editor.body, body };
+function edit(editor: Editor, body: PlaybookBody, typing?: string): Editor {
+    const goes_on = typing !== undefined && typing === editor.typing;
+    return { body, previous: goes_on ? editor.previous : editor.body, typing };
 }
 
 export function undo(editor: Editor): Editor {
-    return editor.previous ? { ...editor, body: editor.previous, previous: undefined } : editor;
+    return editor.previous ? { body: editor.previous } : editor;
+}
+
+/** A step's id is for good (`schemas/src/playbooks.ts`), and this page cannot know the ids that went with a deleted step.
+ *  So a new one is random, never the next number. */
+export function new_step_id(): string {
+    return 's' + Array.from(crypto.getRandomValues(new Uint8Array(6)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 export function add_step(editor: Editor, directory: string | null, position?: PlaybookPosition): Editor | string {
     const { steps } = editor.body;
     if (steps.length >= PLAYBOOK_STEPS_MAX) return `A playbook can have at most ${PLAYBOOK_STEPS_MAX} steps.`;
-    // A deleted or undone step still owns its id and any history that goes with it.
-    const issued = new Set(editor.issued);
-    let number = issued.size + 1;
-    while (issued.has('S' + number)) number++;
-    const id = 'S' + number;
-    issued.add(id);
+    const taken = new Set(steps.map(({ title }) => title));
+    const words = directory === null ? 'Your step ' : 'New step ';
+    let number = steps.length + 1;
+    while (taken.has(words + number)) number++;
+    const id = new_step_id();
     const base = { id, after: [], position: position && place(position) };
     const added =
         directory === null
-            ? { ...base, kind: 'you' as const, title: 'Your step ' + number }
+            ? { ...base, kind: 'you' as const, title: words + number }
             : {
                   ...base,
                   kind: 'agent' as const,
-                  title: 'New step ' + number,
+                  title: words + number,
                   directory,
                   instruction: '',
                   skills: [],
@@ -86,13 +90,17 @@ export function add_step(editor: Editor, directory: string | null, position?: Pl
                   usual: [],
                   caveats: [],
               };
-    const body = { ...editor.body, steps: playbook_laid_out([...steps, added]) };
-    return { ...edit(editor, body), issued };
+    return edit(editor, { ...editor.body, steps: playbook_laid_out([...steps, added]) });
 }
 
-export function change_step(editor: Editor, step: PlaybookStep): Editor {
+/** `typing` names the field of a keystroke. */
+export function change_step(editor: Editor, step: PlaybookStep, typing?: string): Editor {
     const steps = editor.body.steps.map((old) => (old.id === step.id ? { ...step, position: place(step.position) } : old));
-    return edit(editor, { ...editor.body, steps });
+    return edit(editor, { ...editor.body, steps }, typing && step.id + '/' + typing);
+}
+
+export function rename(editor: Editor, title: string): Editor {
+    return edit(editor, { ...editor.body, title }, 'title');
 }
 
 export function connect(editor: Editor, source: string, target: string): Editor | string {
@@ -111,4 +119,18 @@ export function remove(editor: Editor, id: string): Editor {
     board.nodes = board.nodes.filter((node) => node.id !== id);
     board.edges = board.edges.filter((edge) => edge.id !== id && edge.source !== id && edge.target !== id);
     return edit(editor, to_body(board));
+}
+
+/** What a step of a run waits for, in words. A question and a hold have their own line, but a question can come without one. */
+export function needs_text({ needs, line }: Pick<PlaybookRunStep, 'needs' | 'line'>): string | null {
+    if (line !== null) return line;
+    if (needs === 'asks') return 'It waits for your answer in its session.';
+    if (needs === 'stopped') return 'Its turn ended, and it did not say that it is done.';
+    if (needs === 'gone') return 'Its session is gone.';
+    return needs === 'you' ? 'Your turn.' : null;
+}
+
+/** How long a step or a run has been going, or how long it took. Null before it started. `now` is in seconds. */
+export function going_for({ started_at, ended_at }: Pick<PlaybookRunStep, 'started_at' | 'ended_at'>, now: number): string | null {
+    return started_at === null ? null : format_age(Math.max(0, (ended_at ?? now) - started_at));
 }
