@@ -240,6 +240,7 @@
       "/script-runs/end",
       "/script-runs/trace",
       "/turn/quiet",
+      "/playbook/step",
       "/findings",
       "/findings/action",
       "/reviews/action",
