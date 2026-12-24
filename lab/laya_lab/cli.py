@@ -38,6 +38,8 @@
     laya-lab study perf --run trial2 --config finalists.json   # speed, memory and energy of its leading systems (decision_perf.py)
     laya-lab study shadow on           # the nightly pack also asks the study's frozen finalists (decision_shadow.py)
     laya-lab study shadow-report       # each finalist against served Laya on the live turns graded since
+    laya-lab study final score --sha256 <digest>   # the finalists' final test, on the drawn turns: ask them (study_final.py)
+    laya-lab study final judge --sha256 <digest>   # then read the blind grades and print the test, once
     laya-lab claude-vote               # a Claude model's p per bench state, on the subscription (claude_voter.py)
     laya-lab kev                       # Kev-0.8B from its pinned checkout: start, one invented case, stop (kev_server.py)
     laya-lab kev-train --size 0.8b --arm same-rows   # Kev fine-tuned here on rows the label budget allows (kev_train.py)
@@ -324,9 +326,9 @@ def add_study(commands: Any) -> None:
     """Two studies under one word, each verb with its owner: `draw` and `abandon` are the blind study of live turns
     (study_draw.py); `collect`, `report` and `status` put one set of questions to many voters (decisions.py), `export`
     writes what they found as a public file (decision_export.py), `perf` times its leading systems on this machine
-    (decision_perf.py), and `shadow` and `shadow-report` are its finalists on the
-    nightly live turns (decision_shadow.py). `status` without a run counts the blind grades and the signed-off batches
-    (study_draw.py)."""
+    (decision_perf.py), `shadow` and `shadow-report` are its finalists on the
+    nightly live turns (decision_shadow.py), and `final` is their one test on the drawn turns (study_final.py).
+    `status` without a run counts the blind grades and the signed-off batches (study_draw.py)."""
     from laya_lab.study_draw import DEFAULT_ID, DEFAULT_N
 
     verbs = commands.add_parser(
@@ -401,6 +403,17 @@ def add_study(commands: Any) -> None:
     judged.add_argument("--json", action="store_true", help="the figures as JSON: counts and rates, no row")
     for verb in (shadowed, judged):
         verb.add_argument("--id", help="which finalists-<id>.json (default: the one that is on, else main)")
+    final = verbs.add_parser("final", help="the frozen finalists' one final test, on the blind study's drawn turns")
+    final.add_argument(
+        "part", choices=("score", "judge"), help="score asks the finalists and never opens a grade; judge reads the grades, once"
+    )
+    final.add_argument(
+        "--sha256", required=True, help="the digest of finalists-<id>.json as it was frozen; another file is refused"
+    )
+    final.add_argument("--id", default=DEFAULT_ID, help=f"which finalists-<id>.json (default {DEFAULT_ID})")
+    final.add_argument(
+        "--stopped-early", action="store_true", help="judge what is graded: the operator stopped before the last drawn turn"
+    )
 
 
 def add_nightly_pack(commands: Any) -> None:
@@ -897,17 +910,21 @@ def cmd_study(args: argparse.Namespace, base: Path | None) -> int:
 
         return perf(args)
     counts = args.study_verb == "status" and args.run is None
-    if args.study_verb not in ("draw", "abandon", "shadow", "shadow-report") and not counts:
+    if args.study_verb not in ("draw", "abandon", "shadow", "shadow-report", "final") and not counts:
         from laya_lab.decisions import command
 
         return command(args)
     from laya_lab.study_draw import REFUSED, abandon, draw, status
 
-    shadows = args.study_verb in ("shadow", "shadow-report")
-    if base is None or (shadows and not base.is_dir()):  # a read is given the store's path before there is one
+    frozen = args.study_verb in ("shadow", "shadow-report", "final")
+    if base is None or (frozen and not base.is_dir()):  # a read is given the store's path before there is one
         print("[laya-lab] study: no laya store on this machine yet")
         return REFUSED
-    if shadows:
+    if args.study_verb == "final":
+        from laya_lab.study_final import command as final
+
+        return final(args, base)
+    if frozen:
         from laya_lab.decision_shadow import command as shadowed
 
         return shadowed(args, base)
