@@ -8,7 +8,12 @@ import { tab_hash } from '../settings/settings-tabs.ts';
 import type { Skills } from './playbooks-client.ts';
 import { STARTERS, starter_steps, type Starter } from './starters.ts';
 
-const props = defineProps<{ directories: readonly string[]; look_up: (directory: string) => Promise<Skills> }>();
+const props = defineProps<{
+    directories: readonly string[];
+    /** The one that the pane works in which sent the page here: it is picked from the start. */
+    marked: string | null;
+    look_up: (directory: string) => Promise<Skills>;
+}>();
 const emit = defineEmits<{ make: [starter: Starter, steps: PlaybookStep[]] }>();
 const settings = new URL(SETTINGS_PAGE + tab_hash('directories'), window.location.href).href;
 const id = useId();
@@ -20,7 +25,7 @@ const making = ref(false);
 /** The button that was pressed goes away, so the keyboard goes on at what takes its place. */
 async function turn_to(next: Starter | null) {
     starter.value = next;
-    picked.value = [];
+    picked.value = props.directories.filter((path) => path === props.marked);
     await nextTick();
     root.value?.querySelector<HTMLElement>('input, button')?.focus();
 }
@@ -51,6 +56,7 @@ async function make(chosen: Starter) {
                         :disabled="picked.length >= PLAYBOOK_STEPS_MAX && !picked.includes(path)"
                     />
                     <label :for="`${id}-${at}`">{{ path }}</label>
+                    <span v-if="path === marked" class="your-pane">Your pane</span>
                 </div>
                 <button class="board-btn" type="submit" :disabled="!picked.length">{{ making ? 'Making…' : 'Make the playbook' }}</button>
                 <button class="board-btn" type="button" @click="turn_to(null)">Back</button>

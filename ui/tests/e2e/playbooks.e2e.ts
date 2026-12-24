@@ -1,9 +1,9 @@
 /**
  * Journey: the operator builds a playbook on the board, two directories side by side and a third step after both, presses RUN
  * with a note, and watches the steps move without a reload. One agent asks: its question is on the board, and a press opens its
- * session on the rack page that is open. There its row has the step's title and a mark, which leads back to the run. The bridge
- * restarts while one step is done, one is at work and one waits, and each step still starts once. The third gets both result
- * lines. In a second run a session from before the restart holds its directory until it is closed. The switch goes off under
+ * session on the rack page that is open. There its row has the step's title and a mark, which leads back to the run, and its
+ * terminal lists the playbook, which opens in that same window with the pane's directory marked. The bridge restarts while one
+ * step is done, one is at work and one waits, and each step still starts once. The third gets both result lines. In a second run a session from before the restart holds its directory until it is closed. The switch goes off under
  * that run, which takes the board, the marks and the rack's button away, and once it is on again STOP ends the run in two
  * presses. At the end one directory gets a skill of its own: a step there is offered it, one somewhere else is not, and RUN says
  * when a step names it where it is not.
@@ -27,7 +27,7 @@ import { PLAYBOOKS_PAGE } from '../../src/config/pages.ts';
 import {
     type BoardHands, UI_TIMEOUT_MS, arg_session, board_hands, briefed_sessions, build_playbook, close_session, eventually, open_page, open_rack,
     restart_bridge, review_double, run_in_pane, save_directories, select_row, session_lineage, set_feature, spawn_shell, start_rack,
-    step_says, step_session_in, step_sessions, stop_rack, terminal_arg, watch, worker_brief,
+    step_says, step_session_in, step_sessions, stop_rack, terminal_arg, terminal_ready, watch, worker_brief,
 } from './harness.ts';
 
 const FERN = 'Water the fern';
@@ -126,6 +126,33 @@ describe('a playbook of two directories and a step after both', { timeout: 240_0
         assert.equal(new URL(back.url()).hash, '');
         assert.equal(arg_session(await terminal_arg(rack)), first_run[0]); // the press did not move the rack
         await back.close();
+    });
+
+    test('the terminal lists the playbook as running, and opens it in the one PLAYBOOKS window with its directory marked', async () => {
+        const terminal = await terminal_ready(rack, first_run[0]!);
+        const pick = async (): Promise<void> => {
+            await terminal.getByRole('button', { name: 'PLAYBOOKS', exact: true }).click({ timeout: UI_TIMEOUT_MS });
+            await terminal.getByRole('button', { name: 'Morning round, running' }).click({ timeout: UI_TIMEOUT_MS });
+        };
+        const opened = rack.waitForEvent('popup', { timeout: UI_TIMEOUT_MS });
+        await pick();
+        const sent = await opened;
+        await sent.locator('.run', { hasText: 'RUNNING' }).waitFor({ timeout: UI_TIMEOUT_MS });
+        assert.equal(await sent.locator('.bar strong').innerText(), 'Morning round');
+        await sent.locator('.step', { hasText: FERN }).getByText('Your pane').waitFor({ timeout: UI_TIMEOUT_MS });
+        assert.equal(await sent.locator('.step .your-pane').count(), 1);
+
+        // Again from the terminal, then from the rack's own mark: the same window, which only hears a new hash.
+        await sent.evaluate(() => Object.assign(window, { same_window: true }));
+        const pages = rack.context().pages().length;
+        await pick();
+        const row = rack.locator('.row--session', { has: rack.locator('.row__name', { hasText: MOSS }) });
+        await row.getByRole('button', { name: "Playbook step of 'Morning round'" }).click({ timeout: UI_TIMEOUT_MS });
+        await eventually('the address is taken', async () => new URL(sent.url()).hash === '');
+        assert.equal(await sent.evaluate(() => 'same_window' in window), true);
+        assert.equal(rack.context().pages().length, pages);
+        assert.equal((await step_sessions()).length, 2); // it only showed what runs
+        await sent.close();
     });
 
     test('a restart of the bridge starts nothing twice, and the third step gets both results', async () => {

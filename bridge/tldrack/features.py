@@ -15,7 +15,7 @@ on a timer: a stranger's rack makes no network request they did not ask for) and
 only what has proved itself: `shared_memory` (the `/memory` and `/findings` routes; `shared_memory.py` owns what
 it is), `incident_capture` (owned by `diagnostics.py`), `quiet_turns` (owned by `quiet_turns.py`), `adversarial_review`
 (`/reviews`; owned by `review_service.py`) and `lead_lessons` (`/lessons`; owned by `lessons/service.py`), the two parts that
-can use the operator's Claude plan, each with its own yes, `playbooks` (the PLAYBOOKS page and the canvas button that opens it;
+can use the operator's Claude plan, each with its own yes, `playbooks` (the PLAYBOOKS page and the buttons that open it, above the canvas and in a terminal;
 `ui/src/playbooks/`), and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
 session also opts in at its launch). No code path defaults these on: the `default=False` row
 is the only place their default is said. A build that predates `"on"` reads the file as if that key
@@ -320,11 +320,11 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         PLAYBOOKS,
         BRIDGE,
         "Playbooks",
-        "Experimental. A page for the procedures you repeat, opened with PLAYBOOKS beside PLANS above the canvas. "
-        "The page is empty for now: no playbook can be made or run yet.",
-        "One small read of this switch every 30 s from each open rack and PLAYBOOKS page. While a playbook run is open, a look at "
-        "its sessions every 15 s.",
-        "No PLAYBOOKS button, the page says that playbooks are off, and no step of a run starts.",
+        "Experimental. A page for the procedures you repeat: draw the steps on a board and press RUN. "
+        "Opened with PLAYBOOKS, beside PLANS above the canvas or in a terminal's own row.",
+        "One small read of this switch every 30 s from each open rack and PLAYBOOKS page, and one each time you come back to a "
+        "terminal. While a playbook run is open, a look at its sessions every 15 s.",
+        "No PLAYBOOKS button in the rack or a terminal, the page says that playbooks are off, and no step of a run starts.",
         lite=True,
         default=False,
     ),
@@ -348,7 +348,7 @@ PLUGIN_NOTES: dict[str, tuple[str, str, str]] = {
         "No canvas, no ◧ DRAW, no ◇ SKILLS.",
     ),
     "claude-skills": (
-        "The terminal's skill buttons (SYNC, DEPS, CHECKS) and the skills view.",
+        "The terminal's CHECKS button and the skills view.",
         "One scan when the bridge starts.",
         "Those buttons are not drawn.",
     ),

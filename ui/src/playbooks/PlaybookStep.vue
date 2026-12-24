@@ -17,6 +17,8 @@ const props = defineProps<{
     busy: boolean;
     /** What a draft does to it. */
     draft?: StepView;
+    /** The pane that sent the page here works in its directory. */
+    marked?: boolean;
 }>();
 /** Only a run gives a step a state. */
 const state = computed(() => props.progress && (props.progress.needs ?? props.progress.state));
@@ -49,6 +51,7 @@ const caveats = computed(() => props.progress?.caveats.length ?? 0);
             <strong>{{ step.title }}</strong>
             <span v-if="step.kind === 'agent'" class="meta">
                 <span class="path">{{ step.directory }}</span>
+                <span v-if="marked" class="your-pane">Your pane</span>
                 <span v-if="caveats" class="caveats">⚠ {{ caveats }} {{ caveats === 1 ? 'caveat' : 'caveats' }}</span>
                 <span v-if="!room && subs.length">{{ subs.length }} sub-steps</span>
             </span>

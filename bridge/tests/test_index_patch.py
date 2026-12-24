@@ -30,6 +30,12 @@ def test_realistic_page_shape():
     assert patched.index("app()") < patched.index("tldrack patch")
 
 
+def test_the_script_runs_nothing_while_its_page_is_taken_away():
+    # Why: index_patch.py, the note on PLAYBOOKS. The browser fires each of these at a page it is leaving.
+    for event in ("visibilitychange", "pagehide", "beforeunload", "unload"):
+        assert f"'{event}'" not in INJECTED_SCRIPT, event
+
+
 # ── Copy on select (OSC 52) ──────────────────────────────────────────────
 # The script's decode is an ES5 port of ui/src/engine/terminal/terminal-clipboard.ts.
 # These vectors mirror ui/tests/unit/terminal-clipboard.test.ts and RUN the

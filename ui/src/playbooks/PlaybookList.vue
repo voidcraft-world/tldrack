@@ -8,6 +8,8 @@ const props = defineProps<{
     drafts: readonly Book[];
     shown: Book | null;
     directories: readonly string[];
+    /** The one that the pane works in which sent the page here. */
+    marked: string | null;
     /** DESCRIBE IT is open. */
     describing: boolean;
 }>();
@@ -81,7 +83,10 @@ function drag(event: DragEvent, directory: string | null) {
                     @click="emit('add', item.directory)"
                 >
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="item.icon" /></svg>
-                    {{ item.label }}
+                    <span
+                        >{{ item.label }}
+                        <template v-if="index > 1 && item.directory === marked"><br /><span class="your-pane">Your pane</span></template>
+                    </span>
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiDragVertical" /></svg>
                 </button>
             </template>

@@ -226,6 +226,8 @@ export interface PlaybooksDesk {
     show: (key: string) => void;
     /** Show one run on the board of its playbook, also one that is over. Resolves to why it is not there, or null. */
     show_run: (run: string, past_of?: string) => Promise<string | null>;
+    /** Show the playbook with this id, also before the list was read. Resolves to why it is not there, or null. */
+    show_playbook: (id: string) => Promise<string | null>;
     past_runs: (id: string, before?: number) => Promise<Read<PlaybookRunsReply>>;
     versions: (id: string, before?: number) => Promise<Read<PlaybookDetailReply>>;
     version_body: (id: string, rev: number) => Promise<PlaybookBody | null>;
@@ -277,7 +279,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
     /** Beside `held`, because nothing here is ever saved. */
     let drafted: Held[] = [];
     let shown: Held | null = null;
-    /** The run that is being read to be shown. */
+    /** The run, or the playbook, that is being read to be shown. */
     let sent_to: string | null = null;
     let made = 0;
     let directories: string[] = [];
@@ -913,6 +915,25 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         return null;
     }
 
+    async function show_playbook(id: string): Promise<string | null> {
+        const there = () => held.find((one) => one.id === id);
+        if (!there()) {
+            sent_to = id;
+            const result = await reads.read(PLAYBOOKS_ROUTE, '', playbook_list_reply_schema);
+            // Something else was picked while this was on its way.
+            if (sent_to !== id || reads.is_disposed()) return null;
+            if (result.kind !== 'ok') return `The playbook could not be read: ${result.kind === 'missing' ? NO_ANSWER : result.error}`;
+            take_list(result.reply);
+        }
+        const one = there();
+        if (!one) {
+            changed();
+            return 'That playbook is not on this bridge any more.';
+        }
+        show(one);
+        return null;
+    }
+
     reads.restart();
     return {
         view: () => {
@@ -925,6 +946,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             if (one) show(one);
         },
         show_run,
+        show_playbook,
         past_runs: (runs, before) => reads.read(PLAYBOOKS_ROUTE, playbooks_query({ runs, before }), playbook_runs_reply_schema),
         versions: read_playbook,
         version_body,

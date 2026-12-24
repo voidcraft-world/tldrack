@@ -473,6 +473,41 @@ test('the rack sends the page to a run: at its address, and again while it is op
     window.history.replaceState(null, '', '/');
 });
 
+test('a terminal sends the page to a playbook: its directory is marked on the board and in the RUN sheet, and nothing starts', async () => {
+    window.history.replaceState(null, '', '/playbooks.html');
+    const { page, button } = await board_page([UPDATE, SYNC], () => {
+        // SYNC is listed first, so UPDATE is there because of the address.
+        const { id } = bridge.playbooks.find(({ body }) => body.title === UPDATE.title)!;
+        window.history.replaceState(null, '', `/playbooks.html#playbook=${id}&directory=${encodeURIComponent(directories[1] + '/ui')}`);
+    });
+    await vi.waitFor(() => expect(page.get<HTMLInputElement>('.title').element.value).toBe(UPDATE.title));
+    expect(location.hash).toBe('');
+    const marked = (inside: string) => page.findAll(inside).filter((item) => item.find('.your-pane').exists()).map((item) => item.text());
+    await vi.waitFor(() => expect(marked('.step')).toHaveLength(1));
+    expect(marked('.step')[0]).toContain('Update the server');
+    expect(marked('.tray')).toEqual([expect.stringContaining(directories[1])]);
+    expect(page.find('form.sheet').exists()).toBe(false); // RUN is two presses here, whoever wrote the address
+    await button('RUN').trigger('click');
+    expect(marked('form.sheet .steps label')).toEqual([expect.stringContaining('Update the server')]);
+    window.location.hash = '#playbook=P-0000dead';
+    await vi.waitFor(() => expect(page.get('.ground [role=status]').text()).toBe('That playbook is not on this bridge any more.'));
+    expect(page.find('.your-pane').exists()).toBe(false);
+    expect(bridge.log.some(({ action }) => action)).toBe(false);
+    page.unmount();
+    window.history.replaceState(null, '', '/');
+});
+
+test('a terminal with no playbook yet gets the starters, with its directory picked', async () => {
+    window.history.replaceState(null, '', `/playbooks.html#directory=${encodeURIComponent(directories[1])}`);
+    const { page } = await board_page([]);
+    await vi.waitFor(() => expect(page.find('.starter').exists()).toBe(true));
+    await page.get('.starter').trigger('click');
+    expect(page.findAll<HTMLInputElement>('.offer input').map(({ element }) => element.checked)).toEqual(directories.map((_, at) => at === 1));
+    expect(page.get('.pick:has(.your-pane) label').text()).toBe(directories[1]);
+    page.unmount();
+    window.history.replaceState(null, '', '/');
+});
+
 test('another playbook starts at its first step, and an empty one cannot run', async () => {
     const { page, button } = await board_page();
     await page.findAll('.book').find((book) => book.text().includes(SYNC.title))!.trigger('click');
