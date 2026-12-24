@@ -40,7 +40,7 @@ PAGE = "http://127.0.0.1:7791"
 OPERATOR = {"Origin": PAGE, SECRET_HEADER: "s" * 43}
 ACTION = wire.PLAYBOOKS_ACTION_ROUTE
 #: What the page can do so far. The rest of the wire's actions wait for what carries them out.
-SERVED = ("save", "archive", "undo", "run", "done", "skip", "retry", "stop", "close_sessions")
+SERVED = ("save", "archive", "undo", "run", "done", "skip", "retry", "stop", "close_sessions", "keep")
 #: In every text a test writes, and in nothing else.
 MARK = "quagga"
 READS = (
@@ -182,10 +182,9 @@ class Routed(Replay):
 
 
 def as_far_as_here(reply: dict) -> dict:
-    """An expected reply without what no route can say yet: the words of a question, and what a run learned."""
+    """An expected reply without what this replay cannot say: the words of a question."""
     reply = copy.deepcopy(reply)
     if isinstance(reply.get("run"), dict):
-        reply["run"]["learned"] = []
         for step in reply["run"]["steps"]:
             step["line"] = None if step["needs"] == "asks" else step["line"]
     return reply

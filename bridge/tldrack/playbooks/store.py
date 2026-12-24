@@ -20,11 +20,15 @@ read off the disk, which can take a while, so it is never read under the write l
 run that is stopped lets go of its directories, though its sessions may still be at work: those are among the
 `busy_directories` that the engine brings.
 
-WHAT IS NOT HERE. What a step `needs`, what its session is called and what a run teaches are worked out for each reply and
-never stored, so a run is answered as a `StoredRun`, also in a refusal, and the caller adds them.
+WHAT IS NOT STORED. What a step `needs`, what its session is called and what a run offers are worked out for each reply, so a
+run is answered as a `StoredRun`, also in a refusal, and the caller adds them (the last from `learned`).
+
+WHAT A RUN TEACHES is written in two ways, each as one version that names the run: `keep`, the operator's pick, and `_teach`, by
+itself, in the transaction that ends the run as `done`. A STOP teaches nothing. What may be added: owned by `learned.py`, see
+the note there.
 
 FULL IS A REFUSAL, NEVER AN EVICTION. A run counts from its start for the longest results its steps can end with, so an end
-never asks for room.
+never asks for room. A run that teaches by itself does, and ends all the same: what had no room stays on offer.
 
 TEXT STAYS ON ITS ROUTE. Nothing here logs, and no refusal quotes what it refused.
 """
@@ -42,6 +46,7 @@ from dataclasses import KW_ONLY, dataclass
 from typing import Any, NamedTuple, TypedDict, cast
 
 from tldrack.findings import compact_json, utf8_bytes
+from tldrack.playbooks.learned import apply_learned, learned
 from tldrack.playbooks.wire import (
     PLAYBOOK_CAVEATS_MAX,
     PLAYBOOK_LINE_MAX,
@@ -62,7 +67,9 @@ from tldrack.playbooks.wire import (
     CaveatVerb,
     DetailRead,
     DoneAction,
+    KeepAction,
     LastRun,
+    Learned,
     LineVerb,
     ListRead,
     OpenRunAction,
@@ -332,6 +339,13 @@ def _open_runs(conn: sqlite3.Connection) -> list[StoredRun]:
     return [_whole(conn, row) for row in conn.execute(f"{_RUN} WHERE r.state = 'open' ORDER BY r.seq DESC").fetchall()]
 
 
+def _offers(conn: sqlite3.Connection, run: StoredRun, playbook: Playbook) -> list[Learned]:
+    before = conn.execute(
+        f"{_RUN} WHERE p.id = ? AND r.state = 'done' AND r.seq < ? ORDER BY r.seq DESC LIMIT 1", (run["playbook"], run["seq"])
+    ).fetchone()
+    return learned(run, playbook, _whole(conn, before) if before is not None else None)
+
+
 def _held(conn: sqlite3.Connection, lineage: str | None) -> _Held | None:
     """The step that holds a lineage. A step that was started again holds its newest one only."""
     step = conn.execute("SELECT * FROM playbook_run_steps WHERE lineage = ? ORDER BY run DESC LIMIT 1", (lineage,)).fetchone()
@@ -428,6 +442,27 @@ class PlaybookStore:
                 conn.execute("UPDATE playbooks SET archived = 0 WHERE seq = ?", (head["seq"],))
                 self._write(conn, head, json.loads(back["body"]), Made(back_to=action["to"]))
             return _playbook(_head(conn, action["id"]))
+
+    def keep(self, action: KeepAction) -> Playbook:
+        """Add the lines that the operator picked of what a run offers, all of them or none, as one version."""
+        with self.db.write() as conn:
+            row = _run(conn, action["run"])
+            head = _head(conn, row["playbook_id"])
+            playbook = _playbook(head)
+            if head["rev"] != action["if_rev"]:
+                raise _stale(playbook)
+            if row["state"] == "open":
+                raise PlaybookRefused("bad_state", "the playbook run is still open: it teaches once it is over")
+            if playbook["archived"]:
+                raise PlaybookRefused("bad_state", "an archived playbook is not edited: bring it back first")
+            offered = {(one["step"], one["kind"], one["text"]) for one in _offers(conn, _whole(conn, row), playbook)}
+            if not {(one["step"], one["kind"], one["text"]) for one in action["items"]} <= offered:
+                raise PlaybookRefused("not_offered", "the playbook run does not offer one of these lines")
+            body, left = apply_learned(playbook["body"], action["items"])
+            if left:
+                raise PlaybookRefused("full", f"there is no room for {left} of these lines: nothing was stored")
+            self._write(conn, head, body, Made(run=action["run"]))
+            return _playbook(_head(conn, playbook["id"]))
 
     # ── A run, from RUN to its end ──
 
@@ -686,6 +721,14 @@ class PlaybookStore:
             except PlaybookRefused:
                 return None
 
+    def learned(self, run: StoredRun) -> list[Learned]:
+        """What a run offers its playbook as that is now: the wire's `learned`."""
+        if run["state"] == "open":
+            return []
+        with self.db.read() as conn:
+            conn.execute("BEGIN")
+            return _offers(conn, run, _playbook(_head(conn, run["playbook"])))
+
     def past_runs(self, read: RunsRead) -> dict[str, Any]:
         """A page of one playbook's runs that are over, newest first."""
         before = (" AND r.seq < ?", (read["before"],)) if "before" in read else ("", ())
@@ -805,6 +848,22 @@ class PlaybookStore:
             _move(conn, steps[name], "free")
         if all(step["state"] in PLAYBOOK_SETTLED for step in steps.values()):
             self._end(conn, held.run, "done")
+            self._teach(conn, held.run["id"])
+
+    def _teach(self, conn: sqlite3.Connection, run_id: str) -> None:
+        """`learn: auto`, as the playbook has it now: a run that just ended as `done` adds its own `again` items."""
+        run = _whole(conn, _run(conn, run_id))
+        head = _head(conn, run["playbook"])
+        playbook = _playbook(head)
+        if playbook["body"]["learn"] != "auto":
+            return
+        body, _ = apply_learned(playbook["body"], [one for one in _offers(conn, run, playbook) if one["again"]])
+        conn.execute("SAVEPOINT teach")
+        try:
+            self._write(conn, head, body, Made(by="run", run=run_id))
+        except PlaybookRefused:  # no room for a version: the run ends all the same
+            conn.execute("ROLLBACK TO teach")
+        conn.execute("RELEASE teach")
 
     def _end(self, conn: sqlite3.Connection, run: sqlite3.Row, state: str) -> None:
         conn.execute("UPDATE playbook_runs SET state = ?, ended_at = ? WHERE seq = ?", (state, self._now(), run["seq"]))

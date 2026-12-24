@@ -10,6 +10,7 @@ Who owns what here:
   database, and it starts nothing.
 - `store.py`: the playbooks, their versions, their runs and what each step came to, in rack.sqlite. It owns the claim that
   starts a step once. It starts nothing itself.
+- `learned.py`: what a run that is over offers its playbook, and the one way such a line is added to a body.
 - `engine.py`: the one thing that starts a step's session, when its turn has come, what a step waits for (`needs`), and
   which sessions of a run that is over may be closed.
 - `questions.py`: what the agents of steps ask right now, in memory: who may say it, and when it is over.

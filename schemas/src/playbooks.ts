@@ -516,7 +516,8 @@ const learned_fields = { step: step_id_schema, kind: z.enum(PLAYBOOK_LEARNED_KIN
 /**
  * A line a run that is over offers to its playbook: a caveat it met (`caveat`), or a sub-step (`usual`). It is worked out
  * against the playbook as it is now, and never stored: a text its step has already, or a step that is gone, is not offered.
- * `again`: the agent said so of a caveat, or the finished run before this one had the same sub-step. Those are what
+ * Nor is a text the step had when it was run: it is no news, and the operator may have taken it out since. `again`: the agent
+ * said so of a caveat, or the `done` run before this one offered the same sub-step as news of its own. Those are what
  * `learn: auto` adds, and only when the run is `done`. Nothing learned ever changes anything but `caveats` and `usual`.
  */
 export const playbook_learned_schema = z.object({ ...learned_fields, again: z.boolean() });

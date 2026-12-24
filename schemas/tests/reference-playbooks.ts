@@ -476,10 +476,12 @@ export class ReferencePlaybooks {
     return run.steps.flatMap(({ step, caveats, sub_steps }) => {
       const now = agent_step(record.body, step);
       if (now === null) return [];
-      const earlier = before?.steps.find((one) => one.step === step)?.sub_steps ?? [];
+      const given = agent_step(run.body, step)!;
+      const told = before && agent_step(before.body, step)?.usual;
+      const earlier = before?.steps.find((one) => one.step === step)?.sub_steps.filter(({ text }) => !told?.includes(text)) ?? [];
       return [
-        ...caveats.filter(({ text }) => !now.caveats.includes(text)).map(({ text, again }) => ({ step, kind: 'caveat' as const, text, again })),
-        ...sub_steps.filter(({ text }) => !now.usual.includes(text)).map(({ text }) => ({ step, kind: 'usual' as const, text, again: earlier.some((one) => one.text === text) })),
+        ...caveats.filter(({ text }) => ![...now.caveats, ...given.caveats].includes(text)).map(({ text, again }) => ({ step, kind: 'caveat' as const, text, again })),
+        ...sub_steps.filter(({ text }) => ![...now.usual, ...given.usual].includes(text)).map(({ text }) => ({ step, kind: 'usual' as const, text, again: earlier.some((one) => one.text === text) })),
       ];
     });
   }

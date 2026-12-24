@@ -23,8 +23,11 @@ HISTORY IS READ A PAGE AT A TIME: `?runs=` the runs of a playbook that are over,
 `?id=&rev=` one version whole, `?run=` one run whole, on the body it ran. UNDO writes an earlier version's body as a new
 version, and like every edit it moves no run: an open one goes on with the body it has.
 
-NOT HERE YET, and answered as the wire has it: what a run learned (`learned` is empty) and drafts (there are none).
-An action nobody carries out yet is refused as `invalid`.
+WHAT A RUN LEARNED is offered with each reply that has the run whole, and KEEP adds the lines the operator picked. UNDO of
+the version `previous` names takes them back, also those that a run added by itself. Owned by `learned.py`, see the note there.
+
+NOT HERE YET, and answered as the wire has it: drafts (there are none). An action nobody carries out yet is refused as
+`invalid`.
 """
 
 from __future__ import annotations
@@ -44,6 +47,7 @@ from tldrack.playbooks.wire import (
     ArchiveAction,
     DetailRead,
     DoneAction,
+    KeepAction,
     ListRead,
     OpenRunAction,
     PlaybookInvalid,
@@ -185,6 +189,8 @@ class PlaybookRoutes:
             return {"playbook": store.archive(cast(ArchiveAction, action))}
         if said == "undo":
             return {"playbook": store.undo(cast(UndoAction, action))}
+        if said == "keep":
+            return {"playbook": store.keep(cast(KeepAction, action))}
         if said == "run":
             run, replayed = store.start_run(cast(RunAction, action), [row["path"] for row in self._saved()])
             self._moved()
@@ -219,7 +225,8 @@ class PlaybookRoutes:
     # ── A run, as the wire has it ──
 
     def _run(self, run: StoredRun, live: Live) -> Run:
-        return cast(Run, {**run, "steps": [self._step(run, step, live) for step in run["steps"]], "learned": []})
+        steps = [self._step(run, step, live) for step in run["steps"]]
+        return cast(Run, {**run, "steps": steps, "learned": self.engine.store.learned(run)})
 
     def _step(self, run: StoredRun, step: StoredStep, live: Live) -> RunStep:
         needs, line = self._needs(run, step, live)
