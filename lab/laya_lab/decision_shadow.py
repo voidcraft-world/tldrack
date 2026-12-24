@@ -120,6 +120,12 @@ class FrozenVoter:
         known = decisions.known_questions(DATASET)
         return {name: known[name] for name in self.asked}
 
+    def require_same(self, found: Mapping[str, Any]) -> None:
+        """ValueError unless what answers now, `found`, is what was frozen."""
+        moved = [key for key in voters.IDENTITY if found[key] != self.identity[key]]
+        if moved:
+            raise ValueError(f"it answers with another {', '.join(moved)} than when it was frozen")
+
 
 @dataclass(frozen=True)
 class Finalist:
@@ -302,10 +308,7 @@ def ask(voter: FrozenVoter, lives: Sequence[shadow.LiveState], base: Path, devic
     try:
         client = voters.voter_of(voter.entry, device=device, base=base)
         try:
-            found = client.identity(DATASET, asked)
-            moved = [key for key in voters.IDENTITY if found[key] != voter.identity[key]]
-            if moved:
-                raise ValueError(f"it answers with another {', '.join(moved)} than when it was frozen")
+            voter.require_same(client.identity(DATASET, asked))
             for live in lives:
                 infer.yield_point()
                 try:

@@ -33,6 +33,8 @@ uv run laya-lab study status               # the blind grades given, and every b
 uv run laya-lab study abandon main         # gives a draw up whose file is lost; asks for the name, its turns stay held
 uv run laya-lab study shadow on             # the nightly pack also asks the study's frozen finalists; off by default
 uv run laya-lab study shadow-report         # each finalist against served Laya on the live turns graded since (decision_shadow.py)
+uv run laya-lab study final score --sha256 <digest>   # the finalists' one final test: ask them about the drawn turns (study_final.py)
+uv run laya-lab study final judge --sha256 <digest>   # then read the blind grades and print the test, once
 uv run laya-lab teacher-kappa               # gpt-oss:20b as a local teacher: κ vs Sonnet and the operator
 uv run laya-lab kev                         # Kev-0.8B from its pinned checkout: start, one invented case, stop
 uv run laya-lab kev-train --size 0.8b --arm same-rows --dry-run   # Kev fine-tuned on this Mac: count its rows first
@@ -435,6 +437,14 @@ uv run laya-lab study report --run bank1 --private --no-ranking     # a line per
   that fails costs its own rows, and the next night asks again. `study shadow-report` compares each with served Laya on the
   same turns by the win rule, and until enough are graded it says "not enough grades" and how many more it needs. The
   drawn turns of the blind study are in neither. Owned by `laya_lab/decision_shadow.py` — see the note there.
+- **The final test.** The finalists file also states, in its `test` block, how they are judged on the blind study's drawn
+  turns: once. `study final score` asks each frozen voter about every drawn turn, one model at a time, and never opens the
+  operator log, so it can run while the grading goes on. `study final judge` asks no model: it reads the blind grades and
+  prints the win rule's table, Holm over the frozen comparisons and the frozen sentence for the outcome. Both take the
+  file's sha256 as it was frozen and refuse another file, another draw, and a voter that answers as another version. Judging
+  refuses while a drawn turn is neither graded nor skipped; `--stopped-early` says the operator stopped there. The first
+  judging is kept, and every later one prints its figures again and says so. Owned by `laya_lab/study_final.py` — see the
+  note there.
 
 The file formats: owned by `laya_lab/decisions.py` — see the note there. The first study's command,
 `python -m laya_lab.decisions <voter> | report`, still works and its files are still read.
