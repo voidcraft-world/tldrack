@@ -5,10 +5,8 @@ import {
     PLAYBOOK_INSTRUCTION_MAX,
     PLAYBOOK_SKILLS_MAX,
     PLAYBOOK_SKILL_RE,
-    type PlaybookRunStep,
     type PlaybookStep,
 } from '@tldrack/schemas/playbooks';
-import { going_for, needs_text } from './board-model.ts';
 import type { Skills } from './playbooks-client.ts';
 
 const props = defineProps<{
@@ -17,8 +15,6 @@ const props = defineProps<{
     directories: readonly string[];
     /** The skills its directory has. Undefined: they were not read. */
     offered?: Skills;
-    progress?: PlaybookRunStep;
-    now: number;
 }>();
 /** `typing`: the field a keystroke is in. */
 const emit = defineEmits<{
@@ -59,7 +55,7 @@ function change_skills() {
 }
 
 watch(
-    () => (props.step.kind === 'agent' && !props.progress ? props.step.directory : null),
+    () => (props.step.kind === 'agent' ? props.step.directory : null),
     (directory) => directory !== null && emit('look_up', directory),
     { immediate: true }
 );
@@ -104,75 +100,50 @@ function type_title() {
 <template>
     <aside aria-label="Step details">
         <h2>{{ step.kind }} step</h2>
-        <template v-if="progress">
-            <h3>{{ step.title }}</h3>
-            <p v-if="step.kind === 'agent'">{{ step.directory }}</p>
-            <p class="state">{{ progress.state }} {{ going_for(progress, now) }}</p>
-            <p v-if="needs_text(progress)" class="question">{{ needs_text(progress) }}</p>
-            <p v-for="sub in progress.sub_steps" :key="sub.n">{{ sub.text }} · {{ sub.state }}</p>
-            <p v-for="caveat in progress.caveats" :key="caveat.text" class="question">{{ caveat.text }}</p>
-            <template v-if="progress.result">
-                <h2>Result</h2>
-                <p>{{ progress.result }}</p>
-            </template>
-            <template v-if="progress.note">
-                <h2>Your note</h2>
-                <p class="lines">{{ progress.note }}</p>
-            </template>
-            <template v-if="step.kind === 'agent' && step.instruction">
-                <h2>Instruction</h2>
-                <p class="lines">{{ step.instruction }}</p>
-            </template>
-        </template>
-        <template v-else>
+        <label
+            >Title
+            <input v-model="title" :maxlength="PLAYBOOK_TITLE_MAX" @input="type_title" @change="title = step.title" />
+        </label>
+        <template v-if="step.kind === 'agent'">
             <label
-                >Title
-                <input v-model="title" :maxlength="PLAYBOOK_TITLE_MAX" @input="type_title" @change="title = step.title" />
-            </label>
-            <template v-if="step.kind === 'agent'">
-                <label
-                    >Directory
-                    <select
-                        :value="step.directory"
-                        @change="emit('change', { ...step, directory: ($event.target as HTMLSelectElement).value })"
-                    >
-                        <option v-for="path in places" :key="path">{{ path }}</option>
-                    </select>
-                </label>
-                <label
-                    >Instruction
-                    <textarea
-                        rows="5"
-                        :maxlength="PLAYBOOK_INSTRUCTION_MAX"
-                        :value="step.instruction"
-                        @input="emit('change', { ...step, instruction: ($event.target as HTMLTextAreaElement).value }, 'instruction')"
-                    ></textarea>
-                </label>
-                <label
-                    >Skills
-                    <input v-model="skills" placeholder="Comma-separated names" :aria-invalid="!!error" @change="change_skills" />
-                </label>
-                <p v-if="error" role="alert">{{ error }}</p>
-                <select v-if="groups.length" aria-label="Add a skill" @change="add_skill($event.target as HTMLSelectElement)">
-                    <option value="">Add a skill…</option>
-                    <optgroup v-for="group in groups" :key="group.label" :label="group.label">
-                        <option v-for="skill in group.skills" :key="skill.name" :value="skill.name" :title="skill.about ?? undefined">
-                            {{ skill.name }}{{ skill.partial ? ' (only on some accounts)' : ''
-                            }}{{ skill.about ? ` · ${skill.about.slice(0, 80)}` : '' }}
-                        </option>
-                    </optgroup>
-                </select>
-                <label class="check"
-                    ><input
-                        type="checkbox"
-                        :checked="step.ask_first"
-                        @change="emit('change', { ...step, ask_first: !step.ask_first })"
-                    />ASK FIRST</label
+                >Directory
+                <select
+                    :value="step.directory"
+                    @change="emit('change', { ...step, directory: ($event.target as HTMLSelectElement).value })"
                 >
-            </template>
-            <p v-else>You do this step yourself.</p>
+                    <option v-for="path in places" :key="path">{{ path }}</option>
+                </select>
+            </label>
+            <label
+                >Instruction
+                <textarea
+                    rows="5"
+                    :maxlength="PLAYBOOK_INSTRUCTION_MAX"
+                    :value="step.instruction"
+                    @input="emit('change', { ...step, instruction: ($event.target as HTMLTextAreaElement).value }, 'instruction')"
+                ></textarea>
+            </label>
+            <label
+                >Skills
+                <input v-model="skills" placeholder="Comma-separated names" :aria-invalid="!!error" @change="change_skills" />
+            </label>
+            <p v-if="error" role="alert">{{ error }}</p>
+            <select v-if="groups.length" aria-label="Add a skill" @change="add_skill($event.target as HTMLSelectElement)">
+                <option value="">Add a skill…</option>
+                <optgroup v-for="group in groups" :key="group.label" :label="group.label">
+                    <option v-for="skill in group.skills" :key="skill.name" :value="skill.name" :title="skill.about ?? undefined">
+                        {{ skill.name }}{{ skill.partial ? ' (only on some accounts)' : ''
+                        }}{{ skill.about ? ` · ${skill.about.slice(0, 80)}` : '' }}
+                    </option>
+                </optgroup>
+            </select>
+            <label class="check"
+                ><input type="checkbox" :checked="step.ask_first" @change="emit('change', { ...step, ask_first: !step.ask_first })" />ASK
+                FIRST</label
+            >
         </template>
-        <fieldset v-if="steps.length > 1 && !progress">
+        <p v-else>You do this step yourself.</p>
+        <fieldset v-if="steps.length > 1">
             <legend>Runs after</legend>
             <template v-for="other in steps" :key="other.id">
                 <label v-if="other.id !== step.id" class="check">
@@ -243,14 +214,6 @@ p {
     line-height: 1.5;
     color: var(--muted);
 }
-.lines {
-    white-space: pre-line;
-}
-.state {
-    text-transform: uppercase;
-    color: var(--accent);
-}
-.question,
 [role='alert'] {
     color: var(--warn);
 }
