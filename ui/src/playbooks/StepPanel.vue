@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, useId, watch } from 'vue';
 import {
     PLAYBOOK_TITLE_MAX,
     PLAYBOOK_INSTRUCTION_MAX,
@@ -25,6 +25,9 @@ const emit = defineEmits<{
     look_up: [directory: string];
     repeat: [directory: string];
 }>();
+const directory_id = useId();
+const copy_id = useId();
+
 /** A saved directory that was removed from the list is still this step's. */
 const places = computed(() => {
     const { step, directories } = props;
@@ -99,15 +102,14 @@ function type_title() {
             <input v-model="title" :maxlength="PLAYBOOK_TITLE_MAX" @input="type_title" @change="title = step.title" />
         </label>
         <template v-if="step.kind === 'agent'">
-            <label
-                >Directory
-                <select
-                    :value="step.directory"
-                    @change="emit('change', { ...step, directory: ($event.target as HTMLSelectElement).value })"
-                >
-                    <option v-for="path in places" :key="path">{{ path }}</option>
-                </select>
-            </label>
+            <label :for="directory_id">Directory</label>
+            <select
+                :id="directory_id"
+                :value="step.directory"
+                @change="emit('change', { ...step, directory: ($event.target as HTMLSelectElement).value })"
+            >
+                <option v-for="path in places" :key="path">{{ path }}</option>
+            </select>
             <label
                 >Instruction
                 <textarea
@@ -140,13 +142,13 @@ function type_title() {
                 </label>
                 <p v-if="errors[field]" role="alert">{{ errors[field] }}</p>
             </template>
-            <label v-if="directories.length"
-                >Copy step to
-                <select @change="repeat($event.target as HTMLSelectElement)">
+            <template v-if="directories.length">
+                <label :for="copy_id">Copy step to</label>
+                <select :id="copy_id" @change="repeat($event.target as HTMLSelectElement)">
                     <option value="">Choose a directory…</option>
                     <option v-for="path in directories" :key="path">{{ path }}</option>
                 </select>
-            </label>
+            </template>
         </template>
         <p v-else>You do this step yourself.</p>
         <fieldset v-if="steps.length > 1">
