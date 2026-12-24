@@ -52,6 +52,7 @@ LESSON_PREVIEW_SHOWN = 20
 
 LESSONS_ROUTE = "/lessons"
 LESSONS_COUNTS_ROUTE = "/lessons/counts"
+LESSONS_COMPARISON_ROUTE = "/lessons/comparison"
 LESSONS_ACTION_ROUTE = "/lessons/action"
 LESSON_WRONG_ROUTE = "/lead/lesson"
 LESSONS_FEATURE = "lead_lessons"
@@ -120,6 +121,8 @@ LESSON_TRANSITIONS: Mapping[str, Mapping[str, str]] = MappingProxyType(
     }
 )
 LESSON_ARMS = ("given", "held_out", "no_match")
+#: What a comparison is at. What each one means, and what may be said at it: owned by `compare.py`, see the note there.
+LESSON_COMPARISON_STATES = ("not_started", "too_few", "out_of_reach", "reached")
 LESSON_REFUSALS: Mapping[str, int] = MappingProxyType(
     {
         "invalid": 400,
@@ -381,6 +384,10 @@ class PreviewRead(TypedDict, total=False):
     scope: Scope
 
 
+class ComparisonRead(TypedDict, total=False):
+    repo: str
+
+
 class LessonInvalid(ValueError):
     """Not what the wire takes. `at` is the place, such as `answer.lesson.cue`. The message adds the rule, and never
     quotes the value: it is a run's text, or a model's."""
@@ -516,6 +523,18 @@ def read_request(query: str) -> PageRead | RunsRead | DetailRead | PreviewRead:
             _whole("read.before", read["before"], 1, MEMORY_REV_MAX)
     _whole("read.limit", read["limit"], 1, LESSONS_PAGE_MAX)
     return cast("PageRead | RunsRead", read)
+
+
+def comparison_request(query: str) -> ComparisonRead:
+    """A `GET /lessons/comparison` from its query string (no `?`)."""
+    try:
+        raw = query_fields(query)
+    except ValueError:
+        raise LessonInvalid("read", "names each parameter once") from None
+    read = _fields("read", raw, ComparisonRead, optional=("repo",))
+    if "repo" in read:
+        _match("read.repo", read["repo"], LESSON_REPOSITORY_RE)
+    return cast(ComparisonRead, read)
 
 
 # ── The rules ─────────────────────────────────────────────────────────────────────────────────────────────────────

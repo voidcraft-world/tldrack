@@ -22,6 +22,7 @@ import { LESSON_DRAFT_MAX, lesson_run_waits, type LessonDecision, type LessonRun
 
 import { closed_ago } from './closed-client.ts';
 import ExpandableText from './ExpandableText.vue';
+import LessonsComparison from './LessonsComparison.vue';
 // Types only: owned by `shared-memory-client.ts` — see OFF THE FIRST PAINT there.
 import type { LessonsCommand, LessonsTab, LessonsView } from './lessons-client.ts';
 import {
@@ -638,6 +639,12 @@ watch(
             </article>
 
             <template v-else>
+                <LessonsComparison
+                    v-if="list.status !== 'missing'"
+                    :comparison="list.comparison"
+                    :disabled="disabled"
+                    @act="emit('act', $event)"
+                />
                 <div v-if="run_press" class="lessons__said lessons__note" role="status" tabindex="-1">
                     <p v-if="run_press.text" class="lessons__text">{{ run_press.text }}</p>
                     <p v-for="line in run_press.lines" :key="line.id" :class="['lessons__text', { 'lessons__note--warn': line.warn }]">

@@ -323,8 +323,19 @@ describe('the Python twins', () => {
       RunsRead: lessons.lesson_runs_request_schema,
       DetailRead: lessons.lesson_detail_request_schema,
       PreviewRead: lessons.lesson_preview_request_schema,
+      ComparisonRead: lessons.lesson_comparison_request_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
+    // The comparison's own shapes are where its protocol is.
+    const compare = python('bridge/tldrack/lessons/compare.py');
+    const compared = {
+      Arm: lessons.lesson_compared_arm_schema,
+      Target: lessons.lesson_comparison_target_schema,
+      ByRuns: lessons.lesson_comparison_result_schema.shape.by_runs,
+      Result: lessons.lesson_comparison_result_schema,
+      Report: lessons.lesson_comparison_schema,
+    };
+    for (const [name, { shape }] of Object.entries(compared)) assert.deepEqual(fields(compare, name), Object.keys(shape), name);
   });
 
   it('playbooks: bridge/tldrack/playbooks/wire.py bounds, patterns, words, tables and fields', () => {

@@ -253,13 +253,13 @@ def test_the_pace_is_that_of_the_last_weeks():
 
 
 class Trial(Rack):
-    """An invented rack whose first brief with a lesson was read at T0."""
+    """An invented rack whose first brief with a lesson was read at T0, or, not `read`, by nobody yet."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, read: bool = True) -> None:
         super().__init__(root)
         self.db = compare.RackDb(self.path)
         self.placed = 0
-        self.place("R0001-ab12", "S1", GIVEN, CLEAN, at=T0 - 600, read_at=T0)
+        self.place("R0001-ab12", "S1", GIVEN, CLEAN, at=T0 - 600, read_at=T0 if read else None)
 
     def place(
         self, run: str, step: str, arm: str, end: str = CLEAN, *, at: float, repository: str = HERE, read_at: int | None = None
@@ -267,11 +267,13 @@ class Trial(Rack):
         with self.db.write() as conn:
             self._place(conn, run, step, arm, end, at, repository, read_at)
 
-    def fill(self, n: int, ends: Callable[[int, str], str], start: float = T0 + 60) -> None:
+    def fill(self, n: int, ends: Callable[[int, str], str], *, after: int = 0, a_day: float = 20) -> None:
+        """The first `n` steps of one draw, but for the first `after`, which are there."""
         with self.db.write() as conn:
             for i, step in enumerate(steps(n, ends)):
                 run = f"R{1000 + i // 8}-ab12"
-                self._place(conn, run, f"S{i}", step.arm, step.end, start + i * DAY / 20, HERE, None)
+                if i >= after:
+                    self._place(conn, run, f"S{i}", step.arm, step.end, T0 + 60 + i * DAY / a_day, HERE, None)
 
     def _place(self, conn, run: str, step: str, arm: str, end: str, at: float, repository: str, read_at: int | None) -> None:
         def add(table: str, **row) -> None:
@@ -394,6 +396,22 @@ def test_the_result_is_said_once_with_the_same_words_after(trial):
     with trial.db.write() as conn:
         conn.execute("DELETE FROM lead_events")
     assert trial.look()["words"] == first["words"]
+
+
+def test_what_is_stored_does_not_depend_on_who_looked_or_when(tmp_path):
+    """Two racks that come to hold the same steps: one is looked at every few days and long after, the other once at the end."""
+    often, once = (Trial(tmp_path / name) for name in ("often", "once"))
+    there, looks = 0, []
+    for n in (20, 80, 95, 140, 200, 230, 260, 300):
+        often.fill(n, by_chance(8, 0.45, 0.75), after=there)
+        there = n
+        looks.append((often.look()["state"], often.kept()))
+    once.fill(300, by_chance(8, 0.45, 0.75))
+    said = once.look()
+    assert said["state"] == REACHED and said["later"] > 0
+    assert often.look() == said and often.kept() == once.kept()
+    assert [state for state, _ in looks].index(REACHED) < len(looks) - 1, "it was reached before the last look"
+    assert looks[0] == (TOO_FEW, []) and len({row[1] for _, kept in looks for row in kept}) == 1, "one number all the way"
 
 
 @pytest.mark.parametrize(

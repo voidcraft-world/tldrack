@@ -163,6 +163,10 @@ A lesson you retire leaves every brief at once. One that is paused or expired st
 Open a lesson in the LESSONS section to see the steps that got it and those that went without, what matched, whether the brief
 was read, and who reported it wrong.
 
+**DO LESSONS HELP?** in the same section puts the two groups side by side: how many steps finished with no correction, how many
+were corrected, and how many are unknown or were abandoned. It says how many steps are still needed and about when, or the one
+result with its interval, or that the number is out of reach. Until the number is reached it claims nothing.
+
 Switch on **LEAD lessons** in Settings → Features. It uses the login, the proven Claude Code release and the plan limits
 of [reviews](#adversarial-review-and-your-claude-plan), so do step 2 there first; Adversarial review itself can stay off.
 Nothing is sent until you press **REFLECT** on a run:

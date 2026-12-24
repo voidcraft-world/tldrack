@@ -29,6 +29,8 @@ import {
     type LessonAction,
     type LessonArm,
     type LessonAssignment,
+    type LessonComparedArm,
+    type LessonComparison,
     type LessonConfidence,
     type LessonDecision,
     type LessonEntry,
@@ -335,6 +337,71 @@ export function older_reports_text({ reports }: Pick<LessonRecord, 'reports'>, h
 export function unassigned_text(unassigned: number | undefined): string | null {
     if (!unassigned) return null;
     return `${plural(unassigned, 'step')} started with no choice of lessons, because making it failed. No lesson lists ${unassigned === 1 ? 'it' : 'them'}.`;
+}
+
+// ── do lessons help? ─────────────────────────────────────────────────────────
+
+/** One arm's figure. `missing`: the bridge has none, so it is drawn as MISSING_FIGURE, and `note` says why. */
+interface ComparisonCell {
+    figure: string;
+    note?: string;
+    missing: boolean;
+}
+export interface ComparisonRow {
+    label: string;
+    title: string;
+    /** With lessons, then without. */
+    cells: [ComparisonCell, ComparisonCell];
+}
+
+const MISSING_FIGURE = '—';
+const figure = (value: number, note?: string): ComparisonCell => ({ figure: String(value), note, missing: false });
+const no_figure = (note: string): ComparisonCell => ({ figure: MISSING_FIGURE, note, missing: true });
+
+type ArmRow = [label: string, title: string, cell: (arm: LessonComparedArm) => ComparisonCell];
+const END_ROWS: ArmRow[] = [
+    ['Steps', 'Steps that a lesson fits: two of every three are given it, one goes without', ({ steps }) => figure(steps)],
+    ['Clean', 'Finished with no correction after the first time the worker called it ready', ({ clean }) => figure(clean)],
+    ['Corrected', 'Finished after at least one correction', ({ corrected }) => figure(corrected)],
+    ['Unknown', 'Finished, but the record does not say whether it was corrected. In no share', ({ unknown }) => figure(unknown)],
+    ['Abandoned', 'Given up. In no share', ({ abandoned }) => figure(abandoned)],
+];
+/** A result has only steps that ended, so there it says nothing. */
+const OPEN_ROW: ArmRow = ['Still open', 'Not finished yet', ({ open }) => figure(open)];
+const BESIDE_ROWS: ArmRow[] = [
+    ['Questions', 'Questions its finished steps asked', ({ questions }) => figure(questions)],
+    [
+        'Hours to merge',
+        'From the first start of a step to its merge: the median',
+        ({ hours_to_merge }) => (hours_to_merge === null ? no_figure('none merged') : figure(hours_to_merge)),
+    ],
+    [
+        'Failing checks',
+        'Finished steps with a failing check, of those whose checks were seen',
+        ({ failing, checked }) => (checked === 0 ? no_figure('no checks seen') : figure(failing, `of ${plural(checked, 'step')}`)),
+    ],
+    [
+        'Reported wrong',
+        'Times a worker reported that a lesson it was given is wrong',
+        ({ wrong }) => (wrong === null ? no_figure('had none to report') : figure(wrong)),
+    ],
+];
+
+/**
+ * The two arms side by side: how their steps ended, which the bridge's words are about, and `beside` it what nothing is
+ * claimed of. Every figure is the bridge's own. Null before a worker has read a lesson: no step counts yet, so a 0 would
+ * say that none was assigned.
+ */
+export function comparison_rows({ state, arms }: LessonComparison): { ends: ComparisonRow[]; beside: ComparisonRow[] } | null {
+    if (state === 'not_started') return null;
+    const draw = ([label, title, cell]: ArmRow): ComparisonRow => ({ label, title, cells: [cell(arms.given), cell(arms.held_out)] });
+    return { ends: [...END_ROWS, ...(state === 'reached' ? [] : [OPEN_ROW])].map(draw), beside: BESIDE_ROWS.map(draw) };
+}
+
+/** Steps that finished once the result was fixed, or null with none. */
+export function later_text({ later }: Pick<LessonComparison, 'later'>): string | null {
+    if (later === 0) return null;
+    return `${plural(later, 'step')} finished after this result was reached and ${later === 1 ? 'is' : 'are'} not in it.`;
 }
 
 /** What a scope preview found, and `broad` when it fits so many steps that it says little about any. */

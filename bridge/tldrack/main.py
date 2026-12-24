@@ -2909,9 +2909,11 @@ def build_status_handler(
             "/reviews/capability": "_handle_get_reviews",
             "/reviews/offer": "_handle_get_reviews",
             "/reviews/status": "_handle_get_reviews",
-            # Lessons from finished LEAD runs (lessons/service.py): what is stored, and how many wait for the operator.
+            # Lessons from finished LEAD runs (lessons/service.py): what is stored, how many wait for the operator, and
+            # whether they helped.
             "/lessons": "_handle_get_lessons",
             "/lessons/counts": "_handle_get_lessons",
+            "/lessons/comparison": "_handle_get_lessons",
             # The script runner's recent runs, metadata only, behind its switch (rack_script/script_runs.py).
             "/script-runs": "_handle_script_runs",
             # May the calling pane run a script now: `tldrack run` asks before it prints or runs anything.
@@ -3081,6 +3083,7 @@ def build_status_handler(
                 "/reviews/action",
                 "/lessons",
                 "/lessons/counts",
+                "/lessons/comparison",
                 "/lessons/action",
                 LESSON_WRONG_ROUTE,
                 "/script-runs",
@@ -5292,7 +5295,10 @@ def build_status_handler(
         def _handle_get_lessons(self) -> None:
             """GET /lessons?[state=][&limit=][&before=] (a page, newest first), ?runs=waiting|all[&limit=][&before_run=] (finished
             runs), ?id=[&before=] (one, with its history) or ?preview=[&scope=] (the past steps a scope fits) ·
-            /lessons/counts. An id that is not there is null."""
+            /lessons/counts · /lessons/comparison[?repo=]. An id that is not there is null.
+
+            The comparison is a GET THAT STORES, once each: the number of steps it needs, then its one result (lessons/compare.py
+            § WHO STORES). So the guard here is what keeps another site from fixing either, and no CLI verb asks for it."""
             lessons = self._lessons_ready() if self._expensive_route_guard() else None
             if lessons is not None:
                 asked = urlsplit(self.path)

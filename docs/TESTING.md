@@ -278,6 +278,9 @@ Whether lessons help is decided by a rule that was written before any real resul
 needed, and what may be said at each point. The docstring of `bridge/tldrack/lessons/compare.py` is that protocol and owns it.
 See the note there. Do not change it because of a result you have seen.
 
+`schemas/tests/fixtures/lesson-comparisons.json` holds what `GET /lessons/comparison` answers for each state, from invented racks.
+`bridge/tests/test_lesson_routes.py` builds each rack and gets that reply over HTTP, and the page's tests draw it.
+
 `bridge/tests/test_lesson_compare.py` holds the rule to its promises with fixed seeds. With no effect it claims one in about 5%
 of 1,000 invented comparisons. With a planted effect of 20 points it finds one in about 80%. Each try runs the whole rule, the
 number of steps included. A change to the arithmetic that leaves those two ranges is a wrong change: do not widen them. No test

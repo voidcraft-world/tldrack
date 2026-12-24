@@ -51,6 +51,10 @@ press would be one more thing that could be left undone. So that GET writes, at 
 one row, then its result. Any other look only reads, and two at once store one row. When the write fails, `look` raises and says
 nothing, so no result is ever shown that is not stored. Neither function is asked by a lead or a worker: owned by `assign.py` —
 see the note there.
+
+WHAT IS STORED IS THE SAME WHOEVER LOOKED, AND WHENEVER. The number comes from the steps up to the last of the first held-out
+ones, the result from the steps up to that number. How many finished `later` is of the moment, so it is counted at each look and
+never stored.
 """
 
 from __future__ import annotations
@@ -71,6 +75,7 @@ from tldrack.lead.close import merge_proof
 from tldrack.lessons import outcome
 from tldrack.lessons.assign import HELD_OUT_OF
 from tldrack.lessons.evidence import select
+from tldrack.lessons.wire import LESSON_COMPARISON_STATES
 from tldrack.rack_db import RackDb
 
 GIVEN, HELD_OUT = ARMS = ("given", "held_out")
@@ -90,7 +95,7 @@ DRAWS, RUNS_LEAST, EMPTY_DRAWS_MOST = 2000, 10, 0.05
 SEED = 20261223
 
 #: What a comparison is at: no brief has shown a lesson, too few steps, the number is out of reach, or it was reached.
-NOT_STARTED, TOO_FEW, OUT_OF_REACH, REACHED = STATES = ("not_started", "too_few", "out_of_reach", "reached")
+NOT_STARTED, TOO_FEW, OUT_OF_REACH, REACHED = STATES = LESSON_COMPARISON_STATES
 
 
 class Arm(TypedDict):
@@ -154,7 +159,7 @@ class Report(TypedDict):
     #: About how many weeks the missing steps take at the current pace.
     weeks: int | None
     result: Result | None
-    #: Steps of either arm that closed after the result's last one, and are not in it.
+    #: Steps of either arm that closed after the result's last one, and are not in it. Counted at each look: 0 as stored.
     later: int
 
 
@@ -501,7 +506,7 @@ def look(db: RackDb, run_root: Path, repository: str) -> Report:
         if reached:
             conn.execute(
                 "UPDATE lesson_comparisons SET result = ? WHERE repository = ? AND result IS NULL AND target = ?",
-                (compact_json(report), repository, compact_json(target)),
+                (compact_json({**report, "later": 0}), repository, compact_json(target)),
             )
     with db.read() as conn:
         conn.execute("BEGIN")

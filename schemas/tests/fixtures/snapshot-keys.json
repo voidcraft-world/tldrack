@@ -147,7 +147,8 @@
       "/reviews/offer",
       "/reviews/status",
       "/lessons",
-      "/lessons/counts"
+      "/lessons/counts",
+      "/lessons/comparison"
     ],
     "POST": [
       "/profile-availability",

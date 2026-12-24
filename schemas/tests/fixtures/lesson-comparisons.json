@@ -1,0 +1,283 @@
+{
+  "about": "What `GET /lessons/comparison` answers for each state, from invented racks. `bridge/tests/test_lesson_routes.py` builds each rack and gets the same reply over HTTP, so the page is tested on the bridge's own words. `invalid`: queries that both parsers refuse. Owner: schemas/src/lessons.ts. No figure here was measured.",
+  "replies": {
+    "none": {
+      "repositories": [],
+      "report": null
+    },
+    "not_started": {
+      "repositories": [
+        "sample-app-0a1b2c3d"
+      ],
+      "report": {
+        "repository": "sample-app-0a1b2c3d",
+        "state": "not_started",
+        "words": "No worker has read a lesson yet, so there is nothing to compare.",
+        "since": null,
+        "arms": {
+          "given": {
+            "steps": 0,
+            "clean": 0,
+            "corrected": 0,
+            "unknown": 0,
+            "abandoned": 0,
+            "open": 0,
+            "questions": 0,
+            "hours_to_merge": null,
+            "failing": 0,
+            "checked": 0,
+            "wrong": 0
+          },
+          "held_out": {
+            "steps": 0,
+            "clean": 0,
+            "corrected": 0,
+            "unknown": 0,
+            "abandoned": 0,
+            "open": 0,
+            "questions": 0,
+            "hours_to_merge": null,
+            "failing": 0,
+            "checked": 0,
+            "wrong": null
+          }
+        },
+        "counted": 0,
+        "target": null,
+        "weeks": null,
+        "result": null,
+        "later": 0
+      }
+    },
+    "first_steps": {
+      "repositories": [
+        "sample-app-0a1b2c3d"
+      ],
+      "report": {
+        "repository": "sample-app-0a1b2c3d",
+        "state": "too_few",
+        "words": "Not enough steps yet: 0 of the first 30 steps without lessons have a known outcome. They set how many steps the comparison needs.",
+        "since": 1900000000,
+        "arms": {
+          "given": {
+            "steps": 2,
+            "clean": 0,
+            "corrected": 1,
+            "unknown": 0,
+            "abandoned": 0,
+            "open": 1,
+            "questions": 0,
+            "hours_to_merge": 1.5,
+            "failing": 1,
+            "checked": 1,
+            "wrong": 0
+          },
+          "held_out": {
+            "steps": 0,
+            "clean": 0,
+            "corrected": 0,
+            "unknown": 0,
+            "abandoned": 0,
+            "open": 0,
+            "questions": 0,
+            "hours_to_merge": null,
+            "failing": 0,
+            "checked": 0,
+            "wrong": null
+          }
+        },
+        "counted": 1,
+        "target": null,
+        "weeks": null,
+        "result": null,
+        "later": 0
+      }
+    },
+    "too_few": {
+      "repositories": [
+        "sample-app-0a1b2c3d",
+        "other-app-0a1b2c3d"
+      ],
+      "report": {
+        "repository": "sample-app-0a1b2c3d",
+        "state": "too_few",
+        "words": "Not enough steps yet: 100 of the 220 steps that a difference of 20 points needs have a known outcome. At the current pace the rest take about 2 weeks.",
+        "since": 1900000000,
+        "arms": {
+          "given": {
+            "steps": 67,
+            "clean": 36,
+            "corrected": 31,
+            "unknown": 0,
+            "abandoned": 0,
+            "open": 0,
+            "questions": 0,
+            "hours_to_merge": 1.5,
+            "failing": 31,
+            "checked": 67,
+            "wrong": 0
+          },
+          "held_out": {
+            "steps": 33,
+            "clean": 18,
+            "corrected": 15,
+            "unknown": 0,
+            "abandoned": 0,
+            "open": 0,
+            "questions": 0,
+            "hours_to_merge": 1.5,
+            "failing": 15,
+            "checked": 33,
+            "wrong": null
+          }
+        },
+        "counted": 100,
+        "target": {
+          "steps": 220,
+          "steps_smaller": 880,
+          "held_out": 30,
+          "held_out_clean": 16,
+          "at": 1900391740.0
+        },
+        "weeks": 2,
+        "result": null,
+        "later": 0
+      }
+    },
+    "out_of_reach": {
+      "repositories": [
+        "sample-app-0a1b2c3d"
+      ],
+      "report": {
+        "repository": "sample-app-0a1b2c3d",
+        "state": "out_of_reach",
+        "words": "Out of reach: 110 of the 220 steps that a difference of 20 points needs have a known outcome, and at the current pace the rest take more than 26 weeks. Only counts are shown.",
+        "since": 1900000000,
+        "arms": {
+          "given": {
+            "steps": 73,
+            "clean": 68,
+            "corrected": 5,
+            "unknown": 0,
+            "abandoned": 0,
+            "open": 0,
+            "questions": 0,
+            "hours_to_merge": 1.5,
+            "failing": 5,
+            "checked": 73,
+            "wrong": 0
+          },
+          "held_out": {
+            "steps": 37,
+            "clean": 20,
+            "corrected": 17,
+            "unknown": 0,
+            "abandoned": 0,
+            "open": 0,
+            "questions": 0,
+            "hours_to_merge": 1.5,
+            "failing": 17,
+            "checked": 37,
+            "wrong": null
+          }
+        },
+        "counted": 110,
+        "target": {
+          "steps": 220,
+          "steps_smaller": 880,
+          "held_out": 30,
+          "held_out_clean": 14,
+          "at": 1917949660.0
+        },
+        "weeks": 37,
+        "result": null,
+        "later": 0
+      }
+    },
+    "reached": {
+      "repositories": [
+        "sample-app-0a1b2c3d"
+      ],
+      "report": {
+        "repository": "sample-app-0a1b2c3d",
+        "state": "reached",
+        "words": "With lessons 115 of 144 steps (80%) finished with no correction, without them 26 of 73 steps (36%). The difference is +44.2 points, 95% interval +30.7 to +55.8. Lessons helped. Drawing the 28 runs again as wholes gives +30.7 to +56.4.",
+        "since": 1900000000,
+        "arms": {
+          "given": {
+            "steps": 144,
+            "clean": 115,
+            "corrected": 29,
+            "unknown": 0,
+            "abandoned": 0,
+            "open": 0,
+            "questions": 0,
+            "hours_to_merge": 1.5,
+            "failing": 29,
+            "checked": 144,
+            "wrong": 0
+          },
+          "held_out": {
+            "steps": 73,
+            "clean": 26,
+            "corrected": 47,
+            "unknown": 0,
+            "abandoned": 0,
+            "open": 0,
+            "questions": 0,
+            "hours_to_merge": 1.5,
+            "failing": 47,
+            "checked": 73,
+            "wrong": null
+          }
+        },
+        "counted": 217,
+        "target": {
+          "steps": 217,
+          "steps_smaller": 880,
+          "held_out": 30,
+          "held_out_clean": 11,
+          "at": 1900391740.0
+        },
+        "weeks": null,
+        "result": {
+          "difference": 0.44244672754946734,
+          "low": 0.30672588014104485,
+          "high": 0.5578283409070666,
+          "by_runs": {
+            "runs": 28,
+            "low": 0.3070692930706929,
+            "high": 0.5642857142857143
+          }
+        },
+        "later": 83
+      }
+    }
+  },
+  "invalid": [
+    {
+      "why": "a repository that is no key",
+      "query": "repo=quagga"
+    },
+    {
+      "why": "a path",
+      "query": "repo=%2Fsrc%2Fquagga"
+    },
+    {
+      "why": "an empty key",
+      "query": "repo="
+    },
+    {
+      "why": "a key named twice",
+      "query": "repo=sample-app-0a1b2c3d&repo=sample-app-0a1b2c3d"
+    },
+    {
+      "why": "a start: the one who looks does not choose which steps count",
+      "query": "repo=sample-app-0a1b2c3d&since=1"
+    },
+    {
+      "why": "the other name of a repository",
+      "query": "repository=sample-app-0a1b2c3d"
+    }
+  ]
+}

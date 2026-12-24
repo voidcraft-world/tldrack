@@ -293,7 +293,7 @@ flowchart TD
     store["LessonStore (rack.sqlite)<br/>attempts, lessons and their history"]
     runs["LEAD runs (rack.sqlite)<br/>and each run's folder"]
     page -->|"POST /lessons/action, with the decision secret"| route
-    page -->|"GET /lessons · counts"| route
+    page -->|"GET /lessons · counts · comparison"| route
     route --> service
     worker["A worker that was given a lesson<br/>tldrack lead lesson L-… --wrong"]
     worker -->|"POST /lead/lesson, known by its pane: pauses it"| service
@@ -303,6 +303,9 @@ flowchart TD
     service -->|"a draft, none, or why it failed"| store
     runs -->|"a step's first spawn"| assign["StepLessons<br/>which kept lessons fit; one step of three goes without"]
     assign <--> store
+    service --> compare["Do lessons help?<br/>the steps given one, beside those that went without"]
+    runs -->|"how each step ended"| compare
+    compare <-->|"the number of steps, then the one result: stored once each, by the look that reaches it"| store
     assign -->|"at most two, one line each"| brief["The worker's own tldrack lead brief"]
     service -->|"how many stopped at their cap, once the queue is empty"| notice["The operator's push notice<br/>only with notices on"]
 ```
