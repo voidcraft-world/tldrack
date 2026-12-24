@@ -1973,6 +1973,14 @@
           "reply": {"draft":{"id":"DRAFT-00000001","at":1770000030,"by":{"lineage":"a0a0a0a0-0000-4000-8000-000000000099","name":"vc-99"},"playbook":null,"rev":0,"body":{"$":"proposed"}}}
         },
         {
+          "note": "The same draft again is the one that waits",
+          "at": 1770000055,
+          "as": "other",
+          "propose": {"if_rev":0,"body":{"$":"proposed"}},
+          "status": 200,
+          "reply": {"ok":true,"draft":"DRAFT-00000001"}
+        },
+        {
           "note": "A draft that is not there is null",
           "at": 1770000060,
           "read": "draft=DRAFT-0000dead",

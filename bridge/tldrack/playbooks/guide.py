@@ -1,0 +1,90 @@
+"""`tldrack playbook guide`: the format of a playbook, for the agent that writes one as a draft.
+
+Printed by the CLI, so a session in any repository has it. It describes the format and decides nothing: every bound and rule
+is `wire.py`'s, whose numbers are filled in here, and `tests/test_playbook_drafts.py` fails when a field that the wire takes is
+missing from this text, or when its example is one the wire refuses.
+
+RUN APPROVES ONLY WHAT IS WRITTEN (`brief.py`), and the operator reads a draft before they accept it. So the guide asks for
+instructions that name each change made outside the directory. That is advice to a writer, and nothing checks it.
+
+Its size is held by `scripts/context_budget.py` (`cli.playbook-guide`), so keep each sentence short.
+"""
+
+from __future__ import annotations
+
+from tldrack.playbooks.wire import (
+    PLAYBOOK_FORMAT,
+    PLAYBOOK_INSTRUCTION_MAX,
+    PLAYBOOK_LINE_MAX,
+    PLAYBOOK_LINES_MAX,
+    PLAYBOOK_SKILLS_MAX,
+    PLAYBOOK_STEPS_MAX,
+    PLAYBOOK_SUMMARY_MAX,
+    PLAYBOOK_TITLE_MAX,
+)
+
+EXAMPLE = f"""\
+{{
+  "format": "{PLAYBOOK_FORMAT}",
+  "title": "Update the recipe box",
+  "steps": [
+    {{
+      "id": "update",
+      "kind": "agent",
+      "title": "Update what is behind",
+      "directory": "/srv/projects/recipe-box",
+      "instruction": "List what is behind, update it, run the tests. Commit on a branch and push nothing."
+    }},
+    {{ "id": "look", "kind": "you", "title": "Read the branch", "after": ["update"] }}
+  ]
+}}
+"""
+
+GUIDE = f"""\
+A TLDRACK PLAYBOOK
+
+A procedure the operator repeats: steps on a board, each done by an agent session or by the operator. You write one as a
+JSON file and propose it. It waits as a draft on the operator's PLAYBOOKS page. It cannot run, and only their ACCEPT makes
+it a playbook.
+
+A NEW ONE
+    … ask the operator what only they know: the order, the directories, what needs a yes …
+    tldrack playbook check FILE      every problem, with its place in the file; sends nothing
+    tldrack playbook propose FILE    checks it, then sends the draft
+
+A CHANGE TO ONE THAT EXISTS
+    tldrack playbook show            every playbook with its id
+    tldrack playbook show ID > FILE  {{ "id", "if_rev", "body" }}: edit "body" and leave the other two as they are
+    tldrack playbook propose FILE    refused when the playbook was edited since: show it again and redo the change
+
+EXAMPLE
+{EXAMPLE}
+THE PLAYBOOK
+    format       "{PLAYBOOK_FORMAT}"
+    title        one line, at most {PLAYBOOK_TITLE_MAX} characters
+    summary      optional, at most {PLAYBOOK_SUMMARY_MAX} characters
+    learn        "ask" (the default): the operator picks what a run adds to the playbook. "auto": a finished run adds the
+                 caveats marked for the next run by itself. Choose "auto" only when the operator asked for it
+    steps        at most {PLAYBOOK_STEPS_MAX}
+
+EVERY STEP
+    id           a letter, then letters, digits, - or _; at most 16. Keep the id of a step you change
+    kind         "agent": a session does it. "you": the operator does it, and it has no field but these five
+    title        one line, at most {PLAYBOOK_TITLE_MAX} characters
+    after        optional: the ids of the steps that must be settled first. Steps that wait for nothing run side by side
+    position     leave it out for a new step: the rack lays it out in columns
+
+AN AGENT STEP
+    directory    a saved launch directory, as an absolute path. `check` names the saved ones when it is none of them.
+                 Two steps never work in one directory at once
+    instruction  the whole job, at most {PLAYBOOK_INSTRUCTION_MAX} characters. The agent reads this step and the result lines
+                 of the steps in its `after`, and nothing else. Name each change it makes outside its directory, such as a
+                 push or a merge: RUN approves what is written here and nothing more
+    skills       optional: at most {PLAYBOOK_SKILLS_MAX} skill names, without the slash. A step has an instruction, a skill or both
+    ask_first    optional: true when the agent shows what it is about to do and waits for a yes
+    caveats      optional: known traps, at most {PLAYBOOK_LINES_MAX} lines of {PLAYBOOK_LINE_MAX} characters
+    usual        optional: the usual sub-steps, as many
+
+Any other field is refused. Propose once: a session cannot change, accept or run a draft. Then tell the operator that it
+waits, and stop.
+"""

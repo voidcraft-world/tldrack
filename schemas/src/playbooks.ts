@@ -754,7 +754,8 @@ export type PlaybookFinishReply = z.infer<typeof playbook_finish_reply_schema>;
 
 // ── A draft: POST /playbook/draft ─────────────────────────────────────────────────────────────────────────────
 
-/** Propose a playbook, or with `id` a change to one. `if_rev` is the rev it was written against, 0 for a new one. */
+/** Propose a playbook, or with `id` a change to one. `if_rev` is the rev it was written against, 0 for a new one. The same
+ *  one again from the same session, while it waits, is the draft that is there: an answer that was lost can be asked for again. */
 export const playbook_propose_schema = z.strictObject({ id: playbook_id_schema.optional(), if_rev: from_rev_schema, body: playbook_written_schema }).refine(...names_its_rev);
 export type PlaybookPropose = z.infer<typeof playbook_propose_schema>;
 export const playbook_propose_reply_schema = z.object({ ok: z.literal(true), draft: playbook_draft_id_schema });

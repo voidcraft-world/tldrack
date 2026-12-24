@@ -817,6 +817,26 @@ WHEN (SELECT state FROM playbook_runs WHERE seq = OLD.run) <> 'open'
 BEGIN SELECT RAISE(ABORT, 'a playbook run that is over never changes'); END;
 """
 
+#: Drafts of playbooks, from any rack session. Owned by playbooks/store.py, see the note there. A table of their own, so that
+#: nothing which runs a playbook can reach one. `rev` is no foreign key: a plain save may take the place of the version that a
+#: draft was written against, and that draft is stale then, never in the way of the save.
+_SCHEMA_V26 = """
+CREATE TABLE playbook_drafts (
+    seq INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    at INTEGER NOT NULL,
+    lineage TEXT NOT NULL,
+    name TEXT NOT NULL,
+    playbook INTEGER REFERENCES playbooks(seq),
+    rev INTEGER NOT NULL CHECK (rev >= 0),
+    bytes INTEGER NOT NULL CHECK (bytes > 0),
+    body TEXT NOT NULL,
+    CHECK ((playbook IS NULL) = (rev = 0))
+);
+CREATE TRIGGER playbook_drafts_never_edited BEFORE UPDATE ON playbook_drafts
+BEGIN SELECT RAISE(ABORT, 'a draft never changes'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -843,6 +863,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V23,
     _SCHEMA_V24,
     _SCHEMA_V25,
+    _SCHEMA_V26,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

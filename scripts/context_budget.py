@@ -136,6 +136,7 @@ RENDERED: dict[str, Callable[[Mapping[str, Any]], str]] = {
     "prompt.canvas-draw": lambda f: _of("agent_canvas.draw").draw_request(f["canvas"]),
     "cli.brief-lessons": lambda f: _of("tldrack.lead.brief").LESSONS_HEAD,
     "cli.playbook-brief": lambda f: _of("tldrack.playbooks.brief").brief_text(f["playbook"]),
+    "cli.playbook-guide": lambda f: _of("tldrack.playbooks.guide").GUIDE,
     "cli.plan-guide": lambda f: _of("tldrack.plan_guide").GUIDE,
 }
 

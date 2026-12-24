@@ -917,6 +917,13 @@ def check_verb(value: object) -> Verb:
     return cast(Verb, {**verb, "again": verb.get("again", False)} if verb["verb"] == "caveat" else verb)
 
 
+def propose_problems(value: object, at: str = "draft") -> list[PlaybookInvalid]:
+    """Everything that is wrong with a draft's request as it is written. Empty: `check_propose` takes it."""
+    found: Found = []
+    _propose(at, value, found)
+    return found
+
+
 def check_propose(value: object) -> Propose:
     """A draft from a session. Who wrote it is its pane's to tell."""
     return cast(Propose, _with_whole_body(_held(_propose, "draft", value)))

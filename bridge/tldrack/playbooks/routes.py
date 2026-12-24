@@ -26,8 +26,10 @@ version, and like every edit it moves no run: an open one goes on with the body 
 WHAT A RUN LEARNED is offered with each reply that has the run whole, and KEEP adds the lines the operator picked. UNDO of
 the version `previous` names takes them back, also those that a run added by itself. Owned by `learned.py`, see the note there.
 
-NOT HERE YET, and answered as the wire has it: drafts (there are none). An action nobody carries out yet is refused as
-`invalid`.
+DRAFTS are listed beside the playbooks, `?draft=` is one whole, and ACCEPT or DISCARD ends one. A session's way in is a route
+of its own (`step_routes.py`), and nothing here runs one: RUN takes a playbook's id. Owned by `store.py`, see the note there.
+
+NOT HERE YET: DESCRIBE IT, which is refused as `invalid`.
 """
 
 from __future__ import annotations
@@ -44,9 +46,12 @@ from tldrack.playbooks.skills import Accounts, Skills, skills_of
 from tldrack.playbooks.store import PlaybookRefused, StoredRun, StoredStep, run_row
 from tldrack.playbooks.wire import (
     PLAYBOOKS_FEATURE,
+    AcceptAction,
     ArchiveAction,
     DetailRead,
+    DiscardAction,
     DoneAction,
+    DraftRead,
     KeepAction,
     ListRead,
     OpenRunAction,
@@ -139,12 +144,16 @@ class PlaybookRoutes:
         if "runs" in read:
             return store.past_runs(cast(RunsRead, read))
         if "draft" in read:
-            return {"draft": None}
+            return {"draft": store.draft(cast(DraftRead, read)["draft"])}
         if "id" in read:
             return store.version(cast(VersionRead, read)) if "rev" in read else store.detail(cast(DetailRead, read))
         listed = store.listing(cast(ListRead, read))
         runs = [self._row(run, live) for run in listed["runs"]]
-        return {**listed, "runs": runs, "drafts": [], "directories": self._saved()}
+        return {**listed, "runs": runs, "directories": self._saved()}
+
+    def saved_directories(self) -> list[str]:
+        """The paths a step may work in."""
+        return [row["path"] for row in self._saved()]
 
     def _saved(self) -> list[dict[str, str]]:
         """The saved launch directories. A file that cannot be read has none to run in, and Settings says what is wrong."""
@@ -162,7 +171,7 @@ class PlaybookRoutes:
 
     def _skills_in(self, directories: set[str]) -> dict[str, Skills]:
         """What each of them has. One that is not a saved launch directory is not read, and is not in the answer."""
-        saved = [row["path"] for row in self._saved()]
+        saved = self.saved_directories()
         real = {os.path.realpath(path) for path in saved}
         accounts = self.accounts()
         return {one: skills_of(one, accounts, saved) for one in directories if os.path.realpath(one) in real}
@@ -191,8 +200,13 @@ class PlaybookRoutes:
             return {"playbook": store.undo(cast(UndoAction, action))}
         if said == "keep":
             return {"playbook": store.keep(cast(KeepAction, action))}
+        if said == "accept":
+            return {"playbook": store.accept(cast(AcceptAction, action))}
+        if said == "discard":
+            store.discard(cast(DiscardAction, action))
+            return {}
         if said == "run":
-            run, replayed = store.start_run(cast(RunAction, action), [row["path"] for row in self._saved()])
+            run, replayed = store.start_run(cast(RunAction, action), self.saved_directories())
             self._moved()
             return {"run": self._run(run, live), "replayed": replayed, "missing": self._missing(run)}
         if said in ("stop", "done", "skip", "retry"):
