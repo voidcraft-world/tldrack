@@ -15,7 +15,8 @@ on a timer: a stranger's rack makes no network request they did not ask for) and
 only what has proved itself: `shared_memory` (the `/memory` and `/findings` routes; `shared_memory.py` owns what
 it is), `incident_capture` (owned by `diagnostics.py`), `quiet_turns` (owned by `quiet_turns.py`), `adversarial_review`
 (`/reviews`; owned by `review_service.py`) and `lead_lessons` (`/lessons`; owned by `lessons/service.py`), the two parts that
-can use the operator's Claude plan, each with its own yes, and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
+can use the operator's Claude plan, each with its own yes, `playbooks` (the PLAYBOOKS page and the canvas button that opens it;
+`ui/src/playbooks/`), and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
 session also opts in at its launch). No code path defaults these on: the `default=False` row
 is the only place their default is said. A build that predates `"on"` reads the file as if that key
 were absent.
@@ -143,6 +144,7 @@ SESSION_INSPECTOR = "session_inspector"
 INCIDENT_CAPTURE = "incident_capture"
 ADVERSARIAL_REVIEW = "adversarial_review"
 LEAD_LESSONS = "lead_lessons"
+PLAYBOOKS = "playbooks"
 
 
 @dataclass(frozen=True)
@@ -310,6 +312,17 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "sure way.",
         "No LESSONS section, and nothing can start a reflection. One that is running is cancelled. Lessons already stored stay "
         "on disk for when it is back on. A run that ended before the first time this was on is never offered.",
+        lite=True,
+        default=False,
+    ),
+    Feature(
+        PLAYBOOKS,
+        BRIDGE,
+        "Playbooks",
+        "Experimental. A page for the procedures you repeat, opened with PLAYBOOKS beside PLANS above the canvas. "
+        "The page is empty for now: no playbook can be made or run yet.",
+        "One small read of this switch every 30 s from each open rack and PLAYBOOKS page.",
+        "No PLAYBOOKS button, and the page says that playbooks are off.",
         lite=True,
         default=False,
     ),

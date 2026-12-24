@@ -3,7 +3,7 @@
  * The agent canvas pane: frames the `agent-canvas` bridge plugin's page for the
  * focused session. Feature owner: `plugins/agent-canvas/README.md`.
  *
- * THIS PANE FETCHES NOTHING. The page it frames polls its own bridge, and tells
+ * THIS PANE FETCHES NOTHING of the canvas. The page it frames polls its own bridge, and tells
  * the rack what it holds over `postMessage` (`kit.js` `hello`). That hello is
  * also the plugin's liveness signal — no hello within `HELLO_TIMEOUT_MS` reads
  * as "plugin not running", which is the structural gate: no plugin, no canvas,
@@ -16,6 +16,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch 
 import ForYouCard from './ForYouCard.vue';
 import LeadMerges from './LeadMerges.vue';
 import type { LeadRun } from './lead-client.ts';
+import { PLAYBOOKS_FEATURE, use_feature_switch } from './use-feature-switch.ts';
 import AgentArtifactShelf from './AgentArtifactShelf.vue';
 import CanvasResizableSection from './CanvasResizableSection.vue';
 import CanvasDetailsRow from './CanvasDetailsRow.vue';
@@ -24,7 +25,7 @@ import type { OfficeAction, OfficeRack } from '../engine/terminal/agent-office-l
 import type { RackSession } from '../engine/terminal/multi-terminal-layout.ts';
 import { is_service_row } from '../engine/terminal/service-sessions.ts';
 import { set_office_enabled, useRackPrefs } from '../composables/useRackPrefs.ts';
-import { PLANS_PAGE, TRAINING_PAGE } from '../config/pages.ts';
+import { PLANS_PAGE, PLAYBOOKS_PAGE, TRAINING_PAGE } from '../config/pages.ts';
 import { show_laya_review } from '../laya-review/open.ts';
 import {
     LEAD_DECISIONS_SLOT_ID,
@@ -61,6 +62,10 @@ function open_training(): void {
 function open_plans(): void {
     window.open(new URL(PLANS_PAGE, window.location.href).href, 'tldrack-plans');
 }
+/** PLAYBOOKS: the procedures the operator repeats, in its own window like PLANS. */
+function open_playbooks(): void {
+    window.open(new URL(PLAYBOOKS_PAGE, window.location.href).href, 'tldrack-playbooks');
+}
 /** REVIEW: Laya's verdicts to grade, in the one REVIEW window the rack's LABEL buttons also use. The address, and why
  *  a window already open is not moved: owned by `laya-review/open.ts` — see the note there. A blocked popup is the one
  *  way a press fails, so the button says so until the next press. */
@@ -82,6 +87,9 @@ const props = defineProps<{
      *  messages are believed, alongside the source-window check. */
     bridge_origin: string;
 }>();
+
+/** The PLAYBOOKS button is drawn only while the operator has the switch on. */
+const { on: playbooks_on } = use_feature_switch((path) => `${props.bridge_origin}${path}`, PLAYBOOKS_FEATURE);
 
 const emit = defineEmits<{
     (event: 'select', session: string): void;
@@ -302,6 +310,16 @@ function nudge(delta: number): void {
                     >
                         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 4H5v17h14V4h-4M9 2h6v5H9zM9 12h6M9 16h4" /></svg>
                         PLANS
+                    </button>
+                    <button
+                        v-if="playbooks_on"
+                        class="fui-control canvas__view-toggle"
+                        type="button"
+                        title="Playbooks: the procedures you repeat (opens a window)"
+                        @click="open_playbooks"
+                    >
+                        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h8v6H3zM13 14h8v6h-8zM7 10v7h6" /></svg>
+                        PLAYBOOKS
                     </button>
                     <button
                         class="fui-control canvas__view-toggle"
