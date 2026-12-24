@@ -83,7 +83,10 @@ function drag(event: DragEvent, directory: string | null) {
                     @click="emit('add', item.directory)"
                 >
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="item.icon" /></svg>
-                    <span>{{ item.label }} <span v-if="index > 1 && item.directory === marked" class="your-pane">Your pane</span></span>
+                    <span
+                        >{{ item.label }}
+                        <template v-if="index > 1 && item.directory === marked"><br /><span class="your-pane">Your pane</span></template>
+                    </span>
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiDragVertical" /></svg>
                 </button>
             </template>
