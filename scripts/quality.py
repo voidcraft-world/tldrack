@@ -309,8 +309,8 @@ def ui_check(coverage, *, run=True):
     if run:
         command(["npm", "run", "test:accessibility"], ui, timeout=300)
     screens = json.loads((ui / "output/accessibility.json").read_text())
-    if not isinstance(screens, list) or len(screens) != 4:
-        raise RuntimeError("Expected four accessibility screens")
+    if not isinstance(screens, list) or len(screens) != 6:
+        raise RuntimeError("Expected six accessibility screens")
     rows = [
         (screen["screen"], f"{v['impact']} · {v['rule']} × {v['count']} · {v['help']}")
         for screen in screens

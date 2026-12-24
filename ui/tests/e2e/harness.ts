@@ -32,6 +32,7 @@
  * WORKERS THE BRIDGE SPAWNS (`start_rack({ lesson_draw })`, `origin_repository`, `worker_brief`). That adds a Codex account,
  * and says which matching step goes without its lessons. The `claude` and `codex` of such a rack are the double's own, so
  * `POST /lead/spawn` starts one of those in a worktree and the bridge types its brief: owned by `scripts/review_double.py`.
+ * The steps of a playbook run (`build_playbook`) are the same doubles, started by the bridge's own engine.
  *
  * THE BROWSER (`open_rack`, `open_phone`, `open_page`, `open_blank`). Playwright's Chromium, or the executable
  * `TLDRACK_E2E_BROWSER` names (a host with its own browser, or a Playwright cache older than the
@@ -361,7 +362,7 @@ export function origin_repository(): void {
     git_in(root, 'remote', 'add', 'origin', origin);
 }
 
-/** What one worker of `POST /lead/spawn` did with the first line it was typed. */
+/** What one worker of `POST /lead/spawn`, or the agent of a playbook step, did with the first words it was given. */
 export interface WorkerBrief {
     /** The program that ran in its pane. */
     cli: 'claude' | 'codex';
@@ -375,6 +376,11 @@ const brief_path = (session: string): string => double_file(join('workers', `${s
 
 /** Whether `session`'s worker has read its brief. */
 export const has_brief = (session: string): boolean => existsSync(brief_path(session));
+
+/** Every session whose agent has read its brief, those that are closed too: until a name is used again, one more of them is one more
+ *  agent that was started. */
+export const briefed_sessions = (): string[] =>
+    readdirSync(double_file('workers')).filter((name) => name.endsWith('.json')).map((name) => basename(name, '.json')).sort();
 
 /** The brief `session`'s worker read, once the bridge typed its first line: its watcher looks every five seconds. */
 export async function worker_brief(session: string): Promise<WorkerBrief> {
@@ -727,6 +733,31 @@ export async function open_blank(): Promise<Page> {
     const purify = createRequire(import.meta.url).resolve('dompurify').replace(/purify\.cjs\.js$/, 'purify.js');
     await page.addScriptTag({ path: purify });
     return page;
+}
+
+// -- the PLAYBOOKS board --------------------------------------------------------------------------
+
+/** One agent step for `build_playbook`. `after`: titles of steps before it in the list. */
+export interface BoardStep {
+    directory: string;
+    title: string;
+    instruction: string;
+    after?: readonly string[];
+}
+
+/** Build a playbook on the PLAYBOOKS page `board` as the operator does, and wait until it has saved itself. */
+export async function build_playbook(board: Page, title: string, steps: readonly BoardStep[]): Promise<void> {
+    const press = (name: string): Promise<void> => board.getByRole('button', { name, exact: true }).click({ timeout: UI_TIMEOUT_MS });
+    await press('+ New');
+    await board.getByLabel('Playbook title').fill(title);
+    const details = board.getByLabel('Step details');
+    for (const step of steps) {
+        await press(step.directory);
+        await details.getByLabel('Title').fill(step.title);
+        await details.getByLabel('Instruction').fill(step.instruction);
+        for (const other of step.after ?? []) await details.getByRole('checkbox', { name: other }).check();
+    }
+    await board.locator('.saved', { hasText: 'Saved' }).waitFor({ timeout: UI_TIMEOUT_MS });
 }
 
 // -- polling --------------------------------------------------------------------------------------

@@ -34,7 +34,8 @@ WHAT A TEST CONTROLS, in `<root>/review-double/`:
 - `answer.json` is the answer (`review_answer_schema` of schemas/src/reviews.ts, `lesson_answer_schema` of
   schemas/src/lessons.ts, or anything a test wants refused). Absent, a review is clean, every claim held by the first piece
   of evidence, and a run teaches nothing (`none`);
-- `workers/<session>.json` appears once a worker ran the command its first line named: `cli`, `command`, `status`, `said`;
+- `workers/<session>.json` appears once a worker ran the command its first line or its first prompt named: `cli`, `command`,
+  `status`, `said`. So the files are also the count of the agents that were started;
 - `unavailable`, while it exists, takes the login away: the capability is `no_login`, as on a normal bridge.
 """
 
@@ -144,6 +145,20 @@ def typed_line():
     return typed.decode("utf-8").rstrip("\r")
 
 
+def run(command):
+    return subprocess.run(command, shell=True, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+
+
+def run_named(command):  # what the first words to this agent name: a test reads what came of it
+    ran = run(command)
+    name_of = ["tmux", "display-message", "-p", "-t", pane, "#S"]
+    session = subprocess.run(name_of, capture_output=True, text=True, check=True).stdout.strip()
+    name = os.path.join(here, "workers", session + ".json")
+    with open(name + ".part", "w", encoding="utf-8") as file:
+        json.dump(dict(cli=cli, command=command, status=ran.returncode, said=ran.stdout + ran.stderr), file)
+    os.replace(name + ".part", name)
+
+
 while os.path.exists(os.path.join(here, "hold")):
     time.sleep(0.02)
 tty.setraw(0)
@@ -151,22 +166,17 @@ if prompted:
     draw("")
     time.sleep(1)  # the bridge looks for a pane it does not know every half second, and a model takes longer to say a word
     hook("UserPromptSubmit", prompt=sys.argv[-1])
-    subprocess.run(prompted.group(1), shell=True, stdin=subprocess.DEVNULL, capture_output=True)
+    run_named(prompted.group(1))
     hook("Stop", last_assistant_message="I read it.")
 while True:
     line = typed_line()
     draw("")
     hook("UserPromptSubmit", prompt=line)
     named = re.search("Your brief: run `([^`]+)`", line) if line.startswith("<lead-message") else None
-    command = named.group(1) if named else line
-    ran = subprocess.run(command, shell=True, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     if named:
-        name_of = ["tmux", "display-message", "-p", "-t", pane, "#S"]
-        session = subprocess.run(name_of, capture_output=True, text=True, check=True).stdout.strip()
-        name = os.path.join(here, "workers", session + ".json")
-        with open(name + ".part", "w", encoding="utf-8") as file:
-            json.dump(dict(cli=cli, command=command, status=ran.returncode, said=ran.stdout + ran.stderr), file)
-        os.replace(name + ".part", name)
+        run_named(named.group(1))
+    else:
+        run(line)
     hook("Stop", last_assistant_message="Done.")
 """
 
