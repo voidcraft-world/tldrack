@@ -106,12 +106,13 @@ quota floors still take precedence over AUTO.
 | Incident capture | collection stops and retained incidents are cleared | at once |
 | Adversarial review | no REVIEW, and no review can start; one that is running is cancelled. Stored reports stay | at once |
 | LEAD lessons | no LESSONS section, no lesson in a worker's brief, and no reflection can start; one that is running is cancelled. Stored lessons stay | at once |
+| Playbooks | no PLAYBOOKS button; the page says it is off | at once |
 | A plugin, by name | it is not mounted: its routes and its part of the page are gone | at the next start |
 | 3D office, office quality, motion | this browser stops drawing them | at once, per browser |
 
 The bridge stores changes to built-in and plugin switches in `features.json` in the config directory. They
 apply across devices. Update check, Auto-update, Shared memory, Incident capture, Script runner,
-Adversarial review and LEAD lessons start off. The [plugin list](../plugins/README.md) shows which plugins mount on a fresh checkout.
+Adversarial review, LEAD lessons and Playbooks start off. The [plugin list](../plugins/README.md) shows which plugins mount on a fresh checkout.
 Each browser keeps its own display preferences. Rack metrics start on and store their recording
 preference in the [metrics database](#individual-path-overrides).
 

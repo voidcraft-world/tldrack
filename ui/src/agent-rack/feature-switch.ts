@@ -12,7 +12,8 @@
  * holds the two readings together (`tests/unit/shared-memory.test.ts`).
  *
  * Users: the MEMORY section (`shared-memory-client.ts`, key `shared_memory`), SCRIPT RUNS with the launch's
- * RUNNER choice (`script-runs-client.ts`, key `script_runner`), and the PLANS page's LEAD+RUNNER, which reads that
+ * RUNNER choice (`script-runs-client.ts`, key `script_runner`), the PLAYBOOKS button and page (`use-feature-switch.ts`,
+ * key `playbooks`), and the PLANS page's LEAD+RUNNER, which reads that
  * same key on its own poll (`read_feature_switch`).
  *
  * Free of the DOM, like `devices-client.ts`: it runs under bare `node --test`.
@@ -66,7 +67,8 @@ export function create_feature_switch(deps: FeatureSwitchDeps): FeatureSwitch {
     const poller: FeatureSwitch = create_plugin_poller<boolean>({
         ...deps,
         fetch: async (do_fetch) => (await read_feature_switch(deps.base_url, deps.key, do_fetch)) ?? poller.state(),
-        signature: (on) => (on === true ? 'on' : 'off'),
+        // Unread is not off: a page that says "off" must hear the first real answer after a failed read.
+        signature: (on) => (on === null ? 'unread' : on ? 'on' : 'off'),
         poll_interval_ms: deps.poll_interval_ms ?? FEATURE_SWITCH_POLL_MS,
     });
     return poller;

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { DECISIONS_PAGE, DIAGRAM_PAGE, EVALS_PAGE, OFFICE_PAGE, PLANS_PAGE, RACK_PAGE, REVIEW_PAGE, SETTINGS_PAGE, TRAINING_PAGE } from '../../src/config/pages.ts';
+import { DECISIONS_PAGE, DIAGRAM_PAGE, EVALS_PAGE, OFFICE_PAGE, PLANS_PAGE, PLAYBOOKS_PAGE, RACK_PAGE, REVIEW_PAGE, SETTINGS_PAGE, TRAINING_PAGE } from '../../src/config/pages.ts';
 import { DEFAULT_TAB, SETTINGS_TABS, matching_tabs, page_links, tab_for_key, tab_from_hash, tab_hash } from '../../src/settings/settings-tabs.ts';
 
 test('the page has its ten sections, in order, and opens on the first', () => {
@@ -39,7 +39,7 @@ test('search matches keywords and arrow keys stay within visible sections', () =
     assert.equal(matching_tabs('shader effects')[0]?.id, 'features');
     assert.equal(matching_tabs('terminal fx')[0]?.id, 'terminal-fx');
     assert.equal(matching_tabs('font')[0]?.id, 'appearance');
-    for (const page of ['Training', 'Plans', 'Decisions']) assert.equal(matching_tabs(page)[0]?.id, 'help');
+    for (const page of ['Training', 'Plans', 'Playbooks', 'Decisions']) assert.equal(matching_tabs(page)[0]?.id, 'help');
     assert.equal(matching_tabs('anything else').length, 0);
     const tabs = matching_tabs('launch');
     assert.equal(tab_for_key('models', 'ArrowDown', tabs), 'directories');
@@ -48,7 +48,7 @@ test('search matches keywords and arrow keys stay within visible sections', () =
 
 test('the other pages are resolved beside this one, wherever it was served from', () => {
     const at_root = page_links(`http://127.0.0.1:7682/${SETTINGS_PAGE}#features`);
-    const pages = [RACK_PAGE, OFFICE_PAGE, REVIEW_PAGE, DIAGRAM_PAGE, EVALS_PAGE, TRAINING_PAGE, PLANS_PAGE, DECISIONS_PAGE];
+    const pages = [RACK_PAGE, OFFICE_PAGE, REVIEW_PAGE, DIAGRAM_PAGE, EVALS_PAGE, TRAINING_PAGE, PLANS_PAGE, PLAYBOOKS_PAGE, DECISIONS_PAGE];
     assert.deepEqual(
         at_root.map((link) => link.href),
         pages.map((page) => `http://127.0.0.1:7682/${page}`),

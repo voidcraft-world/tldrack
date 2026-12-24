@@ -13,6 +13,7 @@ can import the same modules as a package.
 | `settings.html` | The rack's settings: setup, features, plugins, the terminal's appearance, launch directories (the rack's ALL SETTINGS button) |
 | `training.html` | Compare local Laya snapshots and benchmark models, and review retraining results |
 | `plans.html` | Find active and completed plans, create a plan or import one |
+| `playbooks.html` | The procedures you repeat. Experimental: off until you switch on Playbooks in Settings → Features, and empty for now |
 | `decisions.html` | Every decision a lead has waiting on you, whole and at reading size (POP OUT on a lead's DECISIONS card) |
 
 ## Build and run
