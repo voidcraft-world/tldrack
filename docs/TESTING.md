@@ -247,7 +247,8 @@ a session on the default tmux server, where it would be a row on the operator's 
 A rack whose reviewer is a test double: `--tldrack "uv run --project bridge python scripts/review_double.py"`. The same
 double reads finished LEAD runs for their lessons. What a test controls, and why no other bridge can do it: owned by
 `scripts/review_double.py`. A journey takes one with `start_rack({ reviewer: 'double' })` and switches
-`adversarial_review` or `lead_lessons` on itself: `reviews.e2e.ts`, `lead-review.e2e.ts` and `lessons.e2e.ts` do. A
+`adversarial_review` or `lead_lessons` on itself: `reviews.e2e.ts`, `lead-review.e2e.ts` and `lessons.e2e.ts` do. With
+`lesson_draw` too, `POST /lead/spawn` starts a double of `claude` or `codex` and the bridge types it its brief. A
 double proves the transport and never what a model finds, nor whether a lesson is any good. The invented cases and the
 score to hold a real answer to: `scripts/review_cases.py`. Two scripts ask a real model, only with `--send`, and no test
 runs either with a login: `scripts/review_trial.py`, now at its second round of at most two calls, and

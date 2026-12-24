@@ -5,14 +5,21 @@
  * lesson is there as it was kept. The next run's first reading fails with its reason, its second drafts a lesson that is
  * dropped, and a third run teaches nothing.
  *
+ * Then the kept lesson reaches the workers of a later run: one Claude and one Codex, spawned before a restart of the bridge and
+ * briefed after it. A third step it fits goes without, and the page alone says so. The Codex worker reports the lesson wrong,
+ * and no step after that gets it. With the feature off a brief is the one with no lesson in it.
+ *
  * THE REFLECTOR IS A DOUBLE (`scripts/review_double.py`), and so are the launch and the spawn (`lead_double.py` says what they
- * leave out). Every route, the packet, the launch, the answer's check and the store are the bridge's own. It proves the path,
- * and says nothing of whether a model would find a lesson worth keeping. Each way an attempt can fail, and the races:
- * `bridge/tests/test_lesson_routes.py`. Every state of the section: `ui/tests/components/lessons.spec.ts`.
+ * leave out). Every route, the packet, the launch, the answer's check and the store are the bridge's own. The workers of the
+ * later run are the bridge's own spawns too: only the `claude` and `codex` in their panes are the double's. It proves the path,
+ * and says nothing of whether a model would find a lesson worth keeping, or heed one. Each way an attempt can fail, and the races:
+ * `bridge/tests/test_lesson_routes.py`. The briefs byte for byte: `bridge/tests/test_lesson_delivery.py`. Every state of the section: `ui/tests/components/lessons.spec.ts`.
  *
  * Planted breaks: `enabled: () => true` in `switched-section.ts` fails this at "asks nothing"; `v-html` for the lesson's words in
  * `LessonsBar.vue` fails it at "drawn as text"; `UPDATE lessons SET state = 'retired'` in `recover` of
- * `bridge/tldrack/lessons/service.py` fails it at the restart. The store refuses a break that deletes a lesson.
+ * `bridge/tldrack/lessons/service.py` fails it at the restart. The store refuses a break that deletes a lesson. `[]` for
+ * `self._lessons_for(run, step)` in `verb_brief` of `bridge/tldrack/lead/service.py` fails it at "reaches a Claude and a Codex
+ * worker", and so does `return 'given'` in `_arm` of `bridge/tldrack/lessons/assign.py`, at the step that goes without.
  */
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
@@ -22,8 +29,8 @@ import {
     type LessonRunsReply,
 } from '@tldrack/schemas/lessons.ts';
 import {
-    UI_TIMEOUT_MS, close_step, eventually, launched_lead, open_rack, read_lessons, restart_bridge, review_double, set_feature, spawned_worker,
-    start_rack, stop_rack, watch,
+    UI_TIMEOUT_MS, close_session, close_step, eventually, has_brief, launched_lead, open_rack, origin_repository, read_lessons, restart_bridge,
+    review_double, run_in_pane, set_feature, spawned_worker, start_rack, stop_rack, watch, worker_brief, type RunSession,
 } from './harness.ts';
 
 const HOSTILE = '<img src=x onerror="alert(1)">';
@@ -54,6 +61,22 @@ async function ended_run(name: string): Promise<{ run: string; told: object }> {
     assert.equal(ended, run);
     return { run, told };
 }
+
+/** The steps of the run that lessons are handed to, in the order they start: three that the lesson fits, of which the draw holds
+ *  back the last, and one it does not. S5 starts once the lesson was reported wrong. */
+const SHELVES = 'Files:\n  store/shelves.sql\n\nChange: Count each shelf.';
+const STEPS = [
+    { id: 'S1', title: 'Count the shelves', brief: SHELVES, lane: 'claude' },
+    { id: 'S2', title: 'Name the shelves', brief: SHELVES, lane: 'codex' },
+    { id: 'S3', title: 'Sort the shelves', brief: SHELVES, lane: 'claude' },
+    { id: 'S4', title: 'Water the fern', brief: 'Change: Water the fern.', lane: 'claude' },
+    { id: 'S5', title: 'Dust the shelves', brief: SHELVES, lane: 'codex' },
+];
+const LAST_DRAW = 0.9;
+const LESSONS_HEAD = 'Lessons from earlier runs in this repository.';
+
+/** `lead` starts the worker of `step`, and the session it is in. */
+const spawned = async (lead: RunSession, step: string): Promise<string> => (await lead.lead<{ session: string }>('spawn', { step })).session;
 
 /** What the client of launch `count` was sent, once it is there; no other launch may be. */
 async function sent(count: number): Promise<LessonPacket> {
@@ -90,7 +113,7 @@ describe('a finished run teaches a lesson', () => {
     let menu: { run: string; told: object };
     let kept: LessonDetailReply;
 
-    before(() => start_rack({ reviewer: 'double' }));
+    before(() => start_rack({ reviewer: 'double', lesson_draw: LAST_DRAW }));
     after(stop_rack);
 
     // Each step goes on from the one before. Once one failed, the rest fail here by its name, not after a page timeout each.
@@ -206,6 +229,66 @@ describe('a finished run teaches a lesson', () => {
         assert.deepEqual(runs.map(({ reflection }) => [reflection!.attempt, reflection!.state]), [[1, 'none'], [2, 'lesson'], [1, 'lesson']]);
         const { lessons } = await read_lessons<LessonPageReply>();
         assert.deepEqual(lessons.map(({ state }) => state), ['dropped', 'kept']);
+        assert.deepEqual(problems(page), []);
+    });
+
+    let lead: RunSession;
+    let workers: string[];
+    const lesson_line = (): string => `  ${kept.lesson!.id} When ${CUE}: ${EDITED}\n`;
+
+    test('it reaches a Claude and a Codex worker spawned before a restart, and not the step that goes without', async () => {
+        origin_repository();
+        lead = await launched_lead('shelves');
+        const { run } = await lead.lead<{ run: string }>('start', { title: 'The shelves run', plan_text: '# shelves' });
+        await lead.lead('step', { steps: STEPS });
+        review_double.hold(true); // no worker draws its input yet, so no first line is typed
+        workers = [await spawned(lead, 'S1'), await spawned(lead, 'S2'), await spawned(lead, 'S3')];
+        await page.close();
+        await restart_bridge();
+        assert.deepEqual(workers.map(has_brief), [false, false, false]);
+        review_double.hold(false);
+        const briefs = await Promise.all(workers.map(worker_brief));
+        assert.deepEqual(briefs.map(({ cli, command, status }) => [cli, command, status]), [
+            ['claude', 'tldrack lead brief', 0],
+            ['codex', 'tldrack lead brief', 0],
+            ['claude', 'tldrack lead brief', 0],
+        ]);
+        briefs.forEach(({ said }, at) => assert.ok(said.includes(`${run} · The shelves run · your step S${at + 1} (change)`), said));
+        assert.deepEqual(briefs.map(({ said }) => [said.includes(LESSONS_HEAD), said.includes(lesson_line())]), [[true, true], [true, true], [false, false]]);
+        assert.ok(!briefs[2]!.said.includes(kept.lesson!.id), 'nor is it named to the step that goes without');
+
+        page = await open_rack();
+        const section = await open_lessons(page, /nothing to decide/);
+        await section.locator('.lessons__tab', { hasText: 'Kept' }).click({ timeout: UI_TIMEOUT_MS });
+        await section.locator(`[data-lesson="${kept.lesson!.id}"]`).click({ timeout: UI_TIMEOUT_MS });
+        await shows(section.locator('[data-arm="given"]'), /S1/);
+        await shows(section.locator('[data-arm="given"]'), /S2/);
+        await shows(section.locator('[data-arm="held_out"]'), /S3/);
+    });
+
+    test('reported wrong by the Codex worker, it is given to no later step', async () => {
+        const id = kept.lesson!.id;
+        const reported = await run_in_pane(workers[1]!, ['lead', 'lesson', id, '--wrong', 'The view is gone.']);
+        assert.equal(reported.status, 0, reported.stderr);
+        const { lesson } = await read_lessons<LessonDetailReply>({ id });
+        assert.deepEqual([lesson!.state, lesson!.wrong!.step, lesson!.wrong!.reason], ['paused', 'S2', 'The view is gone.']);
+        await close_session(workers[1]!); // three workers at once is the most a run has
+        await close_session(workers[2]!);
+        const later = [await spawned(lead, 'S4'), await spawned(lead, 'S5')];
+        const briefs = await Promise.all(later.map(worker_brief));
+        assert.deepEqual(briefs.map(({ cli, status, said }) => [cli, status, said.includes(LESSONS_HEAD)]), [['claude', 0, false], ['codex', 0, false]]);
+        const { given, held_out } = await read_lessons<LessonDetailReply>({ id });
+        assert.deepEqual([given, held_out], [2, 1], 'and neither was stored as one that had it');
+    });
+
+    test('with the feature off, the worker that had it reads its brief without it', async () => {
+        const read = async (): Promise<string> => (await run_in_pane(workers[0]!, ['lead', 'brief'])).stdout;
+        const on = await read();
+        await set_feature('lead_lessons', false);
+        const without = await read();
+        const at = on.indexOf(LESSONS_HEAD);
+        assert.ok(at > 0 && on.includes(lesson_line()), 'a paused lesson stays with the step that has it');
+        assert.equal(without, on.slice(0, at) + on.slice(on.indexOf(lesson_line()) + lesson_line().length + 1));
         assert.deepEqual(problems(page), []);
     });
 });

@@ -11,24 +11,37 @@ and opens no connection. **It proves the transport, never what a model would fin
 
 WHY A NORMAL BRIDGE CANNOT DO THIS. The package holds no switch for it: no flag, no setting, no variable, no test client.
 `tldrack.main.bridge_review_setup` hands over the operator's own login or none, and only this file replaces it, in its own
-process. The switches stay the rack's: a test sets `adversarial_review` or `lead_lessons` on, as an operator does. And this
-file runs only inside the seal (`sealed_root`): the bridge directories in its environment are the ones of a rack that
+process, and the draw below the same way. The switches stay the rack's: a test sets `adversarial_review` or `lead_lessons`
+on, as an operator does. And this file runs only inside the seal (`sealed_root`): the bridge directories in its environment are the ones of a rack that
 `scripts/dev_rack.py` recorded, on the ports of that record, which are never the live ones.
+
+A LEAD'S WORKERS ARE DOUBLES TOO (`WORKER`): a `claude` and a `codex` that draw the empty input the bridge looks for, take the
+line it types, send the hooks of a turn, and run the command that a worker's first line names. Anything else typed there is run
+as a shell would. So `POST /lead/spawn` is real from the route to the brief on the worker's screen, and no model is asked. The
+bridge finds them first on its PATH, and each pane's shell reads its profile from the double's own directory (`ZDOTDIR`), which
+puts them first again: on this rack neither name reaches a program of the operator's.
+
+`--lesson-draw <0 up to 1>`, before the command, is what every draw of a held-out step gives (`lessons/assign.py` `_arm`), so a
+journey knows which of three matching steps goes without: 0 the first, 0.4 the second, 0.9 the third. A restart keeps it.
 
 WHAT A TEST CONTROLS, in `<root>/review-double/`:
 
 - `packets/<session id>.json` appears with exactly what the client was sent, once per launch;
 - `hold`, while it exists, keeps the client waiting after that: time for a cancel, a close or a restart, or for the
-  test to read the packet and write its answer with the packet's own ids;
+  test to read the packet and write its answer with the packet's own ids. A worker that starts meanwhile draws no input, so
+  its first line waits in the bridge;
 - `answer.json` is the answer (`review_answer_schema` of schemas/src/reviews.ts, `lesson_answer_schema` of
   schemas/src/lessons.ts, or anything a test wants refused). Absent, a review is clean, every claim held by the first piece
   of evidence, and a run teaches nothing (`none`);
+- `workers/<session>.json` appears once a worker ran the command its first line named: `cli`, `command`, `status`, `said`;
 - `unavailable`, while it exists, takes the login away: the capability is `no_login`, as on a normal bridge.
 """
 
 from __future__ import annotations
 
+import functools
 import os
+import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -79,6 +92,82 @@ for event in (
     print(json.dumps(event), flush=True)
 """
 
+#: An agent CLI in a worker's pane, `claude` or `codex` by the name it is run by. What of a screen the bridge reads before it
+#: types: owned by `bridge/tldrack/pane_typist.py` — see the note there.
+WORKER = r"""#!{python}
+import json, os, re, subprocess, sys, time, tty, urllib.request, uuid
+
+asked = " ".join(sys.argv[1:])
+answers = {{  # what the bridge asks of a CLI before it starts a worker on it
+    "--help": '--permission-mode <mode>  (choices: "auto")\n--approve-for-me\n--no-daemon',
+    "auth status": json.dumps(dict(loggedIn=True, authMethod="claude.ai", apiProvider="firstParty")),
+    "login status": "Logged in using ChatGPT",
+}}
+if asked in answers or (asked and not asked.startswith("-")) or not sys.stdin.isatty():
+    print(answers.get(asked, ""))
+    sys.exit()
+here, cli = {here!r}, os.path.basename(sys.argv[0])
+conversation, pane = str(uuid.uuid4()), os.environ["TMUX_PANE"]
+rule = "\u2500" * 40
+
+
+def hook(event, **more):
+    url = "http://127.0.0.1:" + os.environ["TLDRACK_STATUS_PORT"] + "/hook?event=" + event
+    body = json.dumps(dict(session_id=conversation, cwd=os.getcwd(), **more)).encode()
+    headers = dict({{"Content-Type": "application/json", "X-VC-Pane": pane}})
+    try:
+        urllib.request.urlopen(urllib.request.Request(url, body, headers), timeout=5).read()
+    except OSError:
+        pass  # a hook that fails never stops an agent
+
+
+def draw(typed):
+    if cli == "claude":
+        box = [rule, "\u276f " + typed, rule]
+    else:
+        box = ["\u203a " + (typed or "Ask Codex to do anything"), "", "  ? for shortcuts"]
+    sys.stdout.write("\x1b[2J\x1b[H" + "\r\n".join(box))
+    sys.stdout.flush()
+
+
+def typed_line():
+    typed = b""
+    draw("")
+    while not typed.endswith(b"\r"):
+        got = os.read(0, 4096)
+        if not got:
+            sys.exit()
+        typed += got
+        draw(typed.decode("utf-8", "ignore").rstrip("\r"))
+    return typed.decode("utf-8").rstrip("\r")
+
+
+while os.path.exists(os.path.join(here, "hold")):
+    time.sleep(0.02)
+tty.setraw(0)
+while True:
+    line = typed_line()
+    draw("")
+    hook("UserPromptSubmit", prompt=line)
+    named = re.search("Your brief: run `([^`]+)`", line) if line.startswith("<lead-message") else None
+    command = named.group(1) if named else line
+    ran = subprocess.run(command, shell=True, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if named:
+        name_of = ["tmux", "display-message", "-p", "-t", pane, "#S"]
+        session = subprocess.run(name_of, capture_output=True, text=True, check=True).stdout.strip()
+        name = os.path.join(here, "workers", session + ".json")
+        with open(name + ".part", "w", encoding="utf-8") as file:
+            json.dump(dict(cli=cli, command=command, status=ran.returncode, said=ran.stdout + ran.stderr), file)
+        os.replace(name + ".part", name)
+    hook("Stop", last_assistant_message="Done.")
+"""
+
+#: `tldrack` as a worker types it: this checkout's, whatever the machine has installed.
+TLDRACK = """\
+#!/bin/sh
+exec {python} -m tldrack.main "$@"
+"""
+
 
 def sealed_root(environ: dict[str, str]) -> Path:
     """The root of the sealed rack this environment is inside, or RackError. The record is dev_rack.py's, and every
@@ -117,6 +206,44 @@ class NoSandbox:
         return [client]
 
 
+def write_program(path: Path, text: str) -> None:
+    """`text` as an executable at `path`, whole at every moment; left alone when it is there already."""
+    if path.exists() and path.read_text(encoding="utf-8") == text:
+        return
+    part = path.with_suffix(".part")
+    part.write_text(text, encoding="utf-8")
+    part.chmod(0o700)
+    part.replace(path)
+
+
+def double_workers(root: Path, environ: dict[str, str]) -> dict[str, str]:
+    """The variables that make every `claude`, `codex` and `tldrack` of the rack at `root` the double's, its programs written
+    on the way."""
+    here = root / FOLDER
+    programs, profile = here / "bin", here / "zsh"
+    for folder in (programs, profile, here / "workers"):
+        folder.mkdir(parents=True, exist_ok=True)
+    for cli in ("claude", "codex"):
+        write_program(programs / cli, WORKER.format(python=sys.executable, here=str(here)))
+    write_program(programs / "tldrack", TLDRACK.format(python=shlex.quote(sys.executable)))
+    # `.zlogin` is read last, after a system file that puts its own directories first (macOS's `path_helper`).
+    (profile / ".zlogin").write_text(f"export PATH={shlex.quote(str(programs))}:$PATH\n", encoding="utf-8")
+    return {"PATH": f"{programs}{os.pathsep}{environ.get('PATH', os.defpath)}", "ZDOTDIR": str(profile)}
+
+
+def take_draw(argv: list[str]) -> tuple[list[str], float | None]:
+    """`argv` without a leading `--lesson-draw <number>`, and the number."""
+    if argv[:1] != ["--lesson-draw"]:
+        return argv, None
+    try:
+        draw = float(argv[1])
+    except (IndexError, ValueError):
+        draw = -1.0
+    if not 0 <= draw < 1:
+        raise dev_rack.RackError("--lesson-draw takes a number from 0 up to 1, 1 left out")
+    return argv[2:], draw
+
+
 def double_setup(root: Path, plans: Any) -> Any:
     """The `ReviewSetup` of the double at `root`, its client written on the way."""
     from tldrack.reviewer import PROVEN_CLIENTS, ReviewLogin, ReviewSetup
@@ -125,12 +252,7 @@ def double_setup(root: Path, plans: Any) -> Any:
     here = root / FOLDER
     (here / "packets").mkdir(parents=True, exist_ok=True)
     client = here / "claude"
-    text = CLIENT.format(python=sys.executable, version=PROVEN_CLIENTS[0], here=str(here))
-    if not client.exists() or client.read_text(encoding="utf-8") != text:
-        part = client.with_suffix(".part")
-        part.write_text(text, encoding="utf-8")
-        part.chmod(0o700)
-        part.replace(client)
+    write_program(client, CLIENT.format(python=sys.executable, version=PROVEN_CLIENTS[0], here=str(here)))
     return ReviewSetup(
         client=str(client),
         login=None if (here / "unavailable").exists() else ReviewLogin("review-double", INVENTED_TOKEN),
@@ -145,22 +267,28 @@ def main() -> None:
     environ = dict(os.environ)
     try:
         root = sealed_root(environ)
-        refuse_other_ports(sys.argv[1:], environ)
+        argv, draw = take_draw(sys.argv[1:])
+        refuse_other_ports(argv, environ)
     except dev_rack.RackError as refused:
         sys.exit(f"review-double: {refused}")
     from tldrack import ensure
     from tldrack import main as bridge
 
+    mine = sys.argv[1 : len(sys.argv) - len(argv)]
+    sys.argv[1:] = argv
     real_argv = ensure.bridge_argv
 
     def bridge_argv(python: str, *rest: Any) -> list[str]:
         """`up` starts the bridge through this file, with the arguments it would have had."""
         _python, _dash_m, _module, *given = real_argv(python, *rest)
-        return [python, str(Path(__file__).resolve()), *given]
+        return [python, str(Path(__file__).resolve()), *mine, *given]
 
     ensure.bridge_argv = bridge_argv
     # The worktree plugin lists the trees under its own root alone, and that is in the operator's home unless it is named.
     os.environ["WORKTREE_ROOT"] = str(root / "trees")
+    os.environ.update(double_workers(root, environ))
+    if draw is not None:
+        bridge.StepLessons = functools.partial(bridge.StepLessons, chance=lambda: draw)
     bridge.bridge_review_setup = lambda _profiles, plans, _usage: double_setup(root, plans)
     bridge.main()
 

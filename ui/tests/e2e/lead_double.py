@@ -7,8 +7,9 @@ A worker's branch has its session's name.
 
 WHY. A sealed rack has no account to launch a coordinator or a worker on, so `POST /lead/launch` and `/lead/spawn` start
 nothing there, and no journey may start a real agent. Everything after those two is the bridge's own: a journey calls its
-routes from the shell's pane with the key `launched` prints. What a launch refuses and what it stores is held by
-`bridge/tests/test_lead_review_policy.py`, not here.
+routes from the shell's pane with the key `launched` prints. On a rack whose agent CLIs are doubles (`scripts/review_double.py`)
+`/lead/spawn` is the bridge's own too, and a journey that takes one needs `launched` alone. What a launch refuses and what it
+stores is held by `bridge/tests/test_lead_review_policy.py`, not here.
 
 IT WRITES ONLY INSIDE A SEAL: the root is one `scripts/dev_rack.py` recorded, and every directory comes from that record.
 """
