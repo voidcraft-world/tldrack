@@ -33,13 +33,12 @@ const NO_REPORT = {
 
 <template>
     <!-- Its look is LESSONS' own: owned by `LessonsBar.vue` — see `:deep` there. -->
-    <section class="compared lessons__detail" aria-label="Do lessons help?">
+    <div class="compared lessons__detail">
         <button
             type="button"
             class="compared__head lessons__press lessons__back rack-panel-action"
             :aria-expanded="comparison !== null"
             :disabled="disabled"
-            title="Steps given lessons, beside those that went without"
             @click="emit('act', { do: comparison ? 'uncompare' : 'compare' })"
         >
             DO LESSONS HELP? <span aria-hidden="true">{{ comparison ? '▾' : '▸' }}</span>
@@ -103,7 +102,7 @@ const NO_REPORT = {
                 </p>
             </template>
         </template>
-    </section>
+    </div>
 </template>
 
 <style scoped>

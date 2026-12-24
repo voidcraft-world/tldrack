@@ -854,8 +854,8 @@ export const lesson_comparison_schema = z
     /** Steps that closed after the result's last one, and are not in it. */
     later: total_schema,
   })
-  .refine(({ state, result }) => (state === 'reached') === (result !== null), { path: ['result'], message: 'there is a result once the number is reached, and not before' })
-  .refine(({ state, since }) => (state === 'not_started') === (since === null), { path: ['since'], message: 'a comparison that started says when' });
+  .refine(({ state, result }) => (state === 'reached') === (result !== null), { path: ['result'], message: 'a result is there once it is reached' })
+  .refine(({ state, since }) => (state === 'not_started') === (since === null), { path: ['since'], message: 'a start says when' });
 export type LessonComparison = z.infer<typeof lesson_comparison_schema>;
 
 /**
@@ -864,7 +864,7 @@ export type LessonComparison = z.infer<typeof lesson_comparison_schema>;
  */
 export const lesson_comparison_reply_schema = z
   .object({ repositories: z.array(repository_schema).refine(distinct, 'a repository is there once'), report: lesson_comparison_schema.nullable() })
-  .refine(({ repositories, report }) => report === null || repositories.includes(report.repository), { path: ['report'], message: 'a report is of a repository that is there' });
+  .refine(({ repositories, report }) => report === null || repositories.includes(report.repository), { path: ['report'], message: 'the repository is not there' });
 export type LessonComparisonReply = z.infer<typeof lesson_comparison_reply_schema>;
 
 // ── Refusals ──────────────────────────────────────────────────────────────────────────────────────────────────

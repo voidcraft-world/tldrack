@@ -366,8 +366,8 @@ const ENDS: ArmRow[] = [
 ];
 const BESIDE: ArmRow[] = [
     ['questions', 'Questions', 'Questions its finished steps asked'],
-    ['hours_to_merge', 'Hours to merge', 'From the first start of a step to its merge: the median', 'none merged'],
-    ['failing', 'Failing checks', 'Finished steps with a failing check, of those whose checks were seen', 'no checks seen'],
+    ['hours_to_merge', 'Hours to merge', 'Median, from the first start of a step to its merge', 'none merged'],
+    ['failing', 'Failing checks', 'Finished steps with a failing check, of those with checks seen', 'no checks seen'],
     ['wrong', 'Reported wrong', 'Times a worker reported that a lesson it was given is wrong', 'had none to report'],
 ];
 
@@ -393,8 +393,7 @@ export function comparison_rows({ state, arms }: LessonComparison): { ends: Comp
 
 /** Steps that finished once the result was fixed, or null with none. */
 export function later_text({ later }: Pick<LessonComparison, 'later'>): string | null {
-    if (later === 0) return null;
-    return `${plural(later, 'step')} finished after this result was reached and ${later === 1 ? 'is' : 'are'} not in it.`;
+    return later ? `${plural(later, 'step')} finished later: not in this result.` : null;
 }
 
 /** What a scope preview found, and `broad` when it fits so many steps that it says little about any. */

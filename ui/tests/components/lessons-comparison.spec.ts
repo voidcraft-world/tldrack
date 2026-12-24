@@ -37,7 +37,7 @@ test('still needed, out of reach and the result are each said in the bridge’s 
         expect(view.text().includes('%')).toBe(name === 'reached');
     }
     expect(words(view)).toContain('95% interval');
-    expect(view.text()).toContain(`${report_of('reached').later} steps finished after this result`);
+    expect(view.text()).toContain(`${report_of('reached').later} steps finished later: not in this result.`);
 });
 
 test('an empty arm has its counts, and a figure that is missing is a dash with the reason', () => {

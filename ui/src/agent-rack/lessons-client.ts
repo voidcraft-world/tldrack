@@ -474,11 +474,10 @@ function create_lessons_browser(deps: SectionBrowserDeps): SectionBrowser<Lesson
         );
         // Another repository, a fold and the switch each took it away.
         if (reads.is_disposed() || list?.comparison !== mine) return;
-        if (result.kind === 'missing') list.comparison = { ...mine, status: 'missing' };
-        else if (!settle_closed([result])) {
-            if (result.kind === 'ok') list.comparison = { ...mine, status: 'ready', ...result.reply };
-            else if (result.kind === 'failed') list.comparison = { ...mine, status: 'failed', error: result.error };
-        }
+        if (result.kind === 'ok') list.comparison = { ...mine, status: 'ready', ...result.reply };
+        else if (result.kind === 'failed') list.comparison = { ...mine, status: 'failed', error: result.error };
+        else if (result.kind === 'missing') list.comparison = { ...mine, status: 'missing' };
+        else settle_closed([result]);
         deps.on_change();
     }
 

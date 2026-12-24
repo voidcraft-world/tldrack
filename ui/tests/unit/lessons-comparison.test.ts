@@ -185,8 +185,8 @@ describe('what it draws', () => {
 
     test('steps that finished after the result are said beside it', () => {
         assert.equal(later_text({ later: 0 }), null);
-        assert.equal(later_text({ later: 1 }), '1 step finished after this result was reached and is not in it.');
+        assert.equal(later_text({ later: 1 }), '1 step finished later: not in this result.');
         const reached: LessonComparisonReply = COMPARED.reached;
-        assert.equal(later_text(reached.report!), `${reached.report!.later} steps finished after this result was reached and are not in it.`);
+        assert.equal(later_text(reached.report!), `${reached.report!.later} steps finished later: not in this result.`);
     });
 });
