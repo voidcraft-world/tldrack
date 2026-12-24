@@ -264,12 +264,13 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
     }
 
     function take_run(one: Held, run: PlaybookRun): void {
-        if (one.run?.id !== run.id) {
+        // The same body object while it is the same run: the board is drawn again only when it changes.
+        if (one.run?.id === run.id) one.run = { ...run, body: one.run.body };
+        else {
             one.notice = null;
             one.problem = null;
+            one.run = run;
         }
-        // The same body object while it is the same run: the board is drawn again only when it changes.
-        one.run = one.run?.id === run.id ? { ...run, body: one.run.body } : run;
     }
 
     // ── reads ────────────────────────────────────────────────────────────────
@@ -324,10 +325,10 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
                 }
             );
         }
-        // The action answers with a newer run. A fresh read follows even when the answer was lost.
-        if (one.acting) return;
         const run = row.open_run ?? (is_open(one.run) ? one.run.id : null);
         if (run === null) return;
+        // The action answers with a newer run. A fresh read follows even when the answer was lost.
+        if (one.acting) return;
         const get = () => reads.read(PLAYBOOKS_ROUTE, playbooks_query({ run }), playbook_run_reply_schema);
         void reads.ask_quiet('run', get, (result) => {
             if (one.acting || failed(result) || result.kind !== 'ok' || result.reply.run?.id !== run) return;
@@ -534,6 +535,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
                 const name = step.session?.name;
                 if (!name) return null;
                 const reply = await reads.post('/kill-session?session=' + encodeURIComponent(name), {});
+                if (one.run?.id !== run.id) return null;
                 if (!reply || 'unsent' in reply) return reply?.unsent ?? 'Playbooks are off.';
                 if (reply.status !== 200 || !z.object({ ok: z.literal(true), killed: z.boolean() }).safeParse(reply.body).success)
                     return 'Could not confirm the close. Check the session on the rack.';
@@ -542,6 +544,8 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             }
             posted = await post({ action, run: run.id, step: step.step, if_rev: step.rev, ...(action === 'done' && text ? { text } : {}) });
         }
+        // The rack can send this page to another run of the same playbook while the press is out.
+        if (one.run?.id !== run.id) return null;
         if ('unsent' in posted) return posted.unsent;
         const { status, body } = posted;
         if (status === 200 && action === 'close_sessions') {
@@ -680,8 +684,8 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         leave_run: (key) => {
             const one = by_key(key);
             if (!one || one.acting || is_open(one.run)) return;
-            one.run = null;
             one.notice = null;
+            one.run = null;
             one.problem = null;
             changed();
         },

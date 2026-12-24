@@ -208,3 +208,19 @@ test('DONE omits blank results and rejects invalid lines without sending a press
     expect(bridge.actions()).toHaveLength(1);
     expect(bridge.actions()[0]).not.toHaveProperty('text');
 });
+
+test('a new run clears the last step error even if the operator never left the board', async () => {
+    const { page, bridge, run, click, read } = await running();
+    await page.get('.details input').setValue('First run only');
+    bridge.state.refuse = { status: 422, body: { code: 'bad_state', error: 'cannot settle this step' } };
+    await click('DONE');
+    await read();
+    expect(page.get('[role=alert]').text()).toContain('cannot settle this step');
+    bridge.move(run, 'fern', { state: 'done' });
+    bridge.move(run, 'moss', { state: 'done' });
+    bridge.move(run, 'review', { state: 'done', by: 'operator', result: null });
+    bridge.start(run.playbook);
+    await read();
+    expect(page.find('[role=alert]').exists()).toBe(false);
+    expect(page.get<HTMLInputElement>('.details input').element.value).toBe('');
+});
