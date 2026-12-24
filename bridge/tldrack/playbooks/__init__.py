@@ -14,7 +14,9 @@ Who owns what here:
 - `questions.py`: what the agents of steps ask right now, in memory: who may say it, and when it is over.
 - `step_routes.py`: what a step's agent is answered, known by its pane. `tldrack playbook` (`playbook_cli.py`) is its door.
 - `brief.py`: the words of a step's brief, and the rules in it. They are words, not a lock.
-- `routes.py`: what the operator's page reads and does, `GET /playbooks` and `POST /playbooks/action`. It starts no session.
+- `skills.py`: the skills a session in a saved directory would have, read from disk: the directory's own and the accounts'.
+- `routes.py`: what the operator's page reads and does, `GET /playbooks`, `GET /playbooks/skills` and `POST /playbooks/action`.
+  It starts no session.
 
 A new module adds its line here.
 """

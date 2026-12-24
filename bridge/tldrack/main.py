@@ -116,6 +116,7 @@ from tldrack.playbooks.engine import LiveSession, PlaybookEngine
 from tldrack.playbooks.engine import Rack as PlaybookRack
 from tldrack.playbooks.engine import Start as PlaybookStart
 from tldrack.playbooks.routes import PlaybookRoutes
+from tldrack.playbooks.skills import Accounts as SkillAccounts
 from tldrack.playbooks.step_routes import answer_verb as answer_step_verb
 from tldrack.playbooks.store import PlaybookStore
 from tldrack.playbooks.wire import PLAYBOOK_POST_MAX_BYTES, PLAYBOOKS_ACTION_ROUTE
@@ -1498,6 +1499,7 @@ def build_status_handler(
     # snapshot (rows' `lead` / `worker`) and the hook.
     lead_service: LeadService | None = None
     playbook_engine: PlaybookEngine | None = None
+    playbook_routes: PlaybookRoutes | None = None
     # A session's own synced checklist (checklists.py), in the same rack.sqlite; absent with no `rack_db`, so the
     # checklist routes answer 503 and no row grows a checklist `plan`.
     checklists = ChecklistStore(rack_db) if rack_db is not None else None
@@ -2731,6 +2733,17 @@ def build_status_handler(
             ranking = (snapshot_payload().get("launch_pick") or {}).get("ranking") or []
             return None if any(row.get("id") == chosen and row.get("spent") for row in ranking) else chosen
 
+        def claude_accounts() -> SkillAccounts:
+            """Whose skills a step can have: an account that is paused, or that cannot run a turn, starts none."""
+            out = account_standing.by_profile()
+            able = [
+                launch_profiles.describe(one) or {}
+                for one in launch_profiles.ids()
+                if one not in out and launch_profiles.cli_found(one) and not launch_profiles.launch_refusal(one)
+            ]
+            roots = [one["config_dir"] for one in able if one.get("kind") == "claude" and one["config_dir"]]
+            return SkillAccounts(launch=roots, known=launch_profiles.claude_roots())
+
         def start_playbook_session(start: PlaybookStart) -> tuple[int, dict]:
             by = "playbook run"
             return start_generated_session(start.profile, start.prompt, lambda: start.lineage, by, start.directory, start.title)
@@ -2747,7 +2760,7 @@ def build_status_handler(
                 log=lambda message: click.echo(message, err=True),
             ),
         )
-    playbook_routes = PlaybookRoutes(playbook_engine, launch_directories.view) if playbook_engine is not None else None
+        playbook_routes = PlaybookRoutes(playbook_engine, launch_directories.view, claude_accounts)
 
     if decision_inbox is not None and decisions is not None:
         decision_inbox.on_resolved(decisions.record_inbox)
@@ -2923,6 +2936,8 @@ def build_status_handler(
             "/lessons/comparison": "_handle_get_lessons",
             # Playbooks (playbooks/routes.py): the list with every open run, one playbook, or one run.
             "/playbooks": "_handle_get_playbooks",
+            # The skills a Claude session started in one saved directory would have (playbooks/skills.py).
+            "/playbooks/skills": "_handle_get_playbook_skills",
             # The script runner's recent runs, metadata only, behind its switch (rack_script/script_runs.py).
             "/script-runs": "_handle_script_runs",
             # May the calling pane run a script now: `tldrack run` asks before it prints or runs anything.
@@ -3100,6 +3115,7 @@ def build_status_handler(
                 "/lessons/action",
                 LESSON_WRONG_ROUTE,
                 "/playbooks",
+                "/playbooks/skills",
                 "/playbooks/action",
                 "/playbook/step",
                 "/script-runs",
@@ -5346,13 +5362,20 @@ def build_status_handler(
         def _handle_get_playbooks(self) -> None:
             """GET /playbooks?[show=archived] (the list, every open run and the saved launch directories), ?id=[&before=] (one
             playbook and its versions), ?id=&rev= (one version), ?run= (one run) or ?runs=[&limit=][&before=] (its past runs)."""
+            self._answer_playbooks(PlaybookRoutes.read)
+
+        def _handle_get_playbook_skills(self) -> None:
+            """GET /playbooks/skills?directory=: a saved launch directory's own skills, then the Claude accounts'."""
+            self._answer_playbooks(PlaybookRoutes.skills)
+
+        def _answer_playbooks(self, read: Callable[[PlaybookRoutes, str], tuple[int, dict]]) -> None:
             if (
                 not self._expensive_route_guard()
                 or self._unavailable(playbook_routes, "playbook store")
                 or playbook_routes is None
             ):
                 return
-            self._send_json(*playbook_routes.read(urlsplit(self.path).query))
+            self._send_json(*read(playbook_routes, urlsplit(self.path).query))
 
         def _handle_playbook_action(self) -> None:
             """POST /playbooks/action {action: save|archive|run|stop, …}: the operator's, and no session's."""

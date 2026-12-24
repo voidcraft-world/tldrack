@@ -308,8 +308,10 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
             :step="step"
             :steps="steps"
             :directories="view.directories"
+            :offered="step.kind === 'agent' ? view.skills.get(step.directory) : undefined"
             :progress="progress.get(step.id)"
             :now="now"
+            @look_up="desk.look_up"
             @change="(next, typing) => editor && apply(change_step(editor, next, typing))"
             @after="(source, checked) => (checked ? link(source, picked!) : editor && apply(remove(editor, source + '/' + picked)))"
         />

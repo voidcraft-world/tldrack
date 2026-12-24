@@ -17,6 +17,9 @@
  *   stale rev   the playbook was also changed somewhere else. Nothing is saved until the operator keeps one of the two. The
  *               other version, when it is kept, comes with an Undo back to what was here.
  *
+ * SKILLS are read for one directory when a step in it is shown, and again each time: a skill may have been written since. A read
+ * that fails leaves what was read before. Only RUN says what a step will miss (`missing`), and that stays with the run.
+ *
  * RUN APPROVES WHAT IS ON SCREEN. The last change is saved first, and the run names that rev, so the bridge refuses it when
  * the playbook has moved on. Nothing can be edited while it is on its way, and the desk never sends a RUN again by itself.
  *
@@ -29,6 +32,7 @@
 import {
     PLAYBOOKS_ACTION_ROUTE,
     PLAYBOOKS_ROUTE,
+    PLAYBOOKS_SKILLS_ROUTE,
     PLAYBOOK_FORMAT,
     PLAYBOOK_NEEDS_OPERATOR,
     playbook_changes,
@@ -39,6 +43,7 @@ import {
     playbook_run_action_reply_schema,
     playbook_run_reply_schema,
     playbook_saved_reply_schema,
+    playbook_skills_reply_schema,
     playbook_start_reply_schema,
     playbooks_query,
     type Playbook,
@@ -48,6 +53,8 @@ import {
     type PlaybookNeed,
     type PlaybookRow,
     type PlaybookRun,
+    type PlaybookSkillsReply,
+    type PlaybookStartReply,
 } from '@tldrack/schemas/playbooks';
 import { create_section_reads, error_text, read_failure, settle_status, type Read } from '../agent-rack/section-reads.ts';
 import type { SectionBrowserDeps } from '../agent-rack/switched-section.ts';
@@ -76,6 +83,8 @@ export interface RunNotes {
     steps: Readonly<Record<string, string>>;
 }
 
+export type Skills = PlaybookSkillsReply['skills'];
+
 /** One playbook as the page has it. */
 export interface Book {
     /** The page's own name for it: a new playbook has no id yet. */
@@ -90,6 +99,8 @@ export interface Book {
     readonly save: SaveState;
     /** Its open run, or the one that was watched until its end. */
     readonly run: PlaybookRun | null;
+    /** What RUN did not find where its steps run, for `run` as long as it is here. Null: nothing. */
+    readonly missing: string | null;
     readonly notes: RunNotes;
     /** The press that is out. */
     readonly acting: 'run' | 'stop' | null;
@@ -105,6 +116,8 @@ export interface Desk {
     books: readonly Book[];
     shown: Book | null;
     directories: readonly string[];
+    /** By directory: the skills a session there would have, once they were read. */
+    skills: ReadonlyMap<string, Skills>;
 }
 
 interface Held {
@@ -123,6 +136,7 @@ interface Held {
     /** A create that got no answer: what was sent, and the playbooks that were there before it. */
     lost: { body: PlaybookBody; before: ReadonlySet<string> } | null;
     run: PlaybookRun | null;
+    missing: { run: string; skills: PlaybookStartReply['missing'] } | null;
     needs: readonly (PlaybookNeed | null)[];
     notes: RunNotes;
     acting: 'run' | 'stop' | null;
@@ -150,6 +164,8 @@ export interface PlaybooksDesk {
     save_now: (key?: string) => void;
     /** A change here that the bridge does not have. */
     unsaved: () => boolean;
+    /** Read the skills of a saved directory. */
+    look_up: (directory: string) => Promise<void>;
     note: (key: string, notes: RunNotes) => void;
     start: (key: string) => Promise<void>;
     stop: (key: string) => Promise<void>;
@@ -177,6 +193,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
     let shown: Held | null = null;
     let made = 0;
     let directories: string[] = [];
+    let skills: ReadonlyMap<string, Skills> = new Map();
     const list: Pick<Desk, 'status' | 'error' | 'listed'> = { status: 'loading', listed: false };
     let save_timer: unknown = null;
     let event_timer: unknown = null;
@@ -207,6 +224,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             out: null,
             lost: null,
             run: null,
+            missing: null,
             needs: [],
             notes: NO_NOTES,
             acting: null,
@@ -463,6 +481,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         const started = status === 200 ? playbook_start_reply_schema.safeParse(body).data : undefined;
         if (started) {
             take_run(one, started.run);
+            one.missing = { run: started.run.id, skills: started.missing };
             one.notes = NO_NOTES;
             return null;
         }
@@ -499,9 +518,31 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         return failure.code === 'run_over' ? null : `Not stopped: ${failure.error}`;
     }
 
+    // ── skills ───────────────────────────────────────────────────────────────
+
+    async function look_up(directory: string): Promise<void> {
+        // Not a poll's read (`ask_quiet`): a save that ends meanwhile makes this answer no less true.
+        if (!reads.may_ask()) return;
+        const result = await reads.read(PLAYBOOKS_SKILLS_ROUTE, playbooks_query({ directory }), playbook_skills_reply_schema);
+        if (result.kind !== 'ok' || reads.is_disposed()) return;
+        skills = new Map(skills).set(directory, result.reply.skills);
+        changed();
+    }
+
+    /** Each step that misses a skill, by its title, in one sentence. */
+    function said_missing({ run, missing }: Held): string | null {
+        if (!run || missing?.run !== run.id || !missing.skills.length) return null;
+        const steps = run.body.steps.flatMap(({ id, title }) => {
+            const names = missing.skills.flatMap(({ step, skill }) => (step === id ? [`/${skill}`] : []));
+            return names.length ? [`${names.join(', ')} (${title})`] : [];
+        });
+        return `The run started, but these skills were not found where their steps run: ${steps.join('; ')}`;
+    }
+
     // ── the page ─────────────────────────────────────────────────────────────
 
-    function book({ key, id, row, editor, save: saving, run, needs, notes, acting, problem }: Held): Book {
+    function book(one: Held): Book {
+        const { key, id, row, editor, save: saving, run, needs, notes, acting, problem } = one;
         const ours = needs.some((need) => (PLAYBOOK_NEEDS_OPERATOR as readonly (string | null)[]).includes(need));
         return {
             key,
@@ -512,6 +553,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             editor,
             save: saving,
             run,
+            missing: said_missing(one),
             notes,
             acting,
             problem,
@@ -528,7 +570,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
     return {
         view: () => {
             const books = held.map(book);
-            return { ...list, books, shown: books.find(({ key }) => key === shown?.key) ?? null, directories };
+            return { ...list, books, shown: books.find(({ key }) => key === shown?.key) ?? null, directories, skills };
         },
         show: (key) => {
             const one = by_key(key);
@@ -568,6 +610,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             else save_all();
         },
         unsaved: () => held.some(is_dirty),
+        look_up,
         note: (key, notes) => {
             const one = by_key(key);
             if (!one || one.acting) return;

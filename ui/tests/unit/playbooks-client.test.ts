@@ -230,6 +230,23 @@ describe('a run', () => {
         assert.equal(d.shown().state, 'running');
     });
 
+    test('RUN says which skills were not found, by their steps, until the run is put away', async () => {
+        const d = await desk_on();
+        const { key } = d.shown();
+        await d.desk.start(key);
+        await settle();
+        assert.match(d.shown().missing!, /started.*: \/check-deps \(Update the client\)$/);
+        assert.equal(d.shown().problem, null);
+        await d.poll();
+        assert.ok(d.shown().missing, 'a poll does not take it away');
+        await d.desk.stop(key);
+        d.desk.leave_run(key);
+        assert.equal(d.shown().missing, null);
+        d.bridge.state.skills = { [FERN]: [{ name: 'check-deps', about: null, from: 'directory', partial: false }] };
+        await d.desk.start(key);
+        assert.equal(d.shown().missing, null);
+    });
+
     test('nothing can be edited while a RUN is out, and a second press sends nothing', async () => {
         const d = await desk_on();
         const { key } = d.shown();
@@ -364,6 +381,27 @@ describe('a run', () => {
         await d.desk.start(d.shown().key);
         assert.equal(d.shown().problem, 'Nothing was started: not a saved launch directory (Update the server)');
     });
+});
+
+test('the skills of a directory are read when asked, also while a save ends, and a failed read keeps what was there', async () => {
+    const d = await desk_on();
+    const tidy = { name: 'tidy', about: 'Tidy up.', from: 'directory', partial: false } as const;
+    d.bridge.state.skills = { [FERN]: [tidy] };
+    assert.equal(d.desk.view().skills.size, 0);
+    d.type('Update now');
+    d.desk.save_now();
+    await Promise.all([d.desk.look_up(FERN), d.desk.look_up(MOSS), settle()]);
+    assert.deepEqual([...d.desk.view().skills], [[FERN, [tidy]], [MOSS, []]]);
+    d.bridge.state.down = true;
+    await d.desk.look_up(FERN);
+    d.bridge.state.down = false;
+    await d.desk.look_up('/garden/unsaved');
+    assert.deepEqual([...d.desk.view().skills.keys()], [FERN, MOSS]);
+    assert.equal(d.desk.view().status, 'ready');
+    d.page.visible = false;
+    const asked = d.bridge.log.length;
+    await d.desk.look_up(FERN);
+    assert.equal(d.bridge.log.length, asked);
 });
 
 test('a hidden page reads nothing and holds no stream', async () => {

@@ -360,6 +360,7 @@ A procedure the operator repeats, as steps on a board, and its runs (wire: `sche
 
 - **Only the operator's RUN starts a playbook run, and only the engine starts its steps**: no timer, no CLI verb, no session's door. STOP starts no more steps and leaves the sessions at work alone. Owned by `tldrack/playbooks/engine.py` — see the note there.
 - **A step's agent** has `tldrack playbook brief`, `ask` and `done`, over `POST /playbook/step {verb}`: its pane says which step it is, never the request. Owned by `tldrack/playbooks/step_routes.py` — see the note there; the brief's words: `playbooks/brief.py`.
+- **`GET /playbooks/skills?directory=`**: the skills a session there would have. RUN names those that are `missing`. Owned by `tldrack/playbooks/skills.py` — see the note there.
 - **A step's question** (`needs: asks` with its `line`) comes from `/hook`, for a Claude dialog, or from `ask`. It is in memory only, and the answer is given in the session, never on the board. Owned by `tldrack/playbooks/questions.py` — see the note there.
 - **RUN approves what the steps say.** That is an instruction to their agents, not a lock: never write that the rack enforces it.
 - **A run's text stays on these routes**: never in a log, push, snapshot, event or hook reply.

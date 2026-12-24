@@ -209,6 +209,35 @@ test('the selected agent edits its own fields and displays literal text', async 
     expect(page.find('.step b').exists()).toBe(false);
 });
 
+test('a step is offered the skills of the directory that is picked, and RUN says which one is not there', async () => {
+    const skill = (name: string, from: 'directory' | 'account', partial = false) => ({ name, about: `<i>${name}</i>`, from, partial });
+    const { page, flow, button } = await board_page([SYNC, UPDATE], () => {
+        bridge.state.skills = {
+            [directories[0]]: [skill('check-deps', 'directory'), skill('prune', 'directory'), skill('tidy', 'account', true)],
+            [directories[1]]: [skill('mist', 'directory')],
+        };
+    });
+    const offer = () => page.find('select[aria-label="Add a skill"]');
+    const offered = () => offer().findAll('option').slice(1).map((option) => (option.element as HTMLOptionElement).value);
+    await vi.waitFor(() => expect(offered()).toEqual(['prune', 'tidy'])); // check-deps is named already
+    expect(offer().text()).toContain('only on some accounts');
+    expect(offer().find('i').exists()).toBe(false);
+    await offer().setValue('prune');
+    expect(flow.props('nodes')![0].data.skills).toEqual(['check-deps', 'prune']);
+    expect(offered()).toEqual(['tidy']);
+    expect((offer().element as HTMLSelectElement).value).toBe('');
+    await page.get('.details select').setValue(directories[1]);
+    await vi.waitFor(() => expect(offered()).toEqual(['mist']));
+    await page.get('.details select').setValue(directories[2]);
+    await vi.waitFor(() => expect(bridge.log.at(-1)?.query.directory).toBe(directories[2]));
+    await flushPromises();
+    expect(offer().exists()).toBe(false);
+    await button('RUN').trigger('click');
+    await page.get('form.sheet').trigger('submit');
+    await vi.waitFor(() => expect(page.get('.run').text()).toContain('RUNNING'));
+    expect(page.get('.hint.problem').text()).toContain('/check-deps, /prune (Update the client)');
+});
+
 test('text that is being typed outlives a poll and a failed save, and is saved with RETRY', async () => {
     const { page, button, reread, saved } = await board_page();
     bridge.state.refuse = { status: 507, body: { ok: false, code: 'full', error: 'the store of playbooks is full' } };

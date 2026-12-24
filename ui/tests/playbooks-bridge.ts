@@ -13,6 +13,7 @@ import {
     type PlaybookBody,
     type PlaybookRun,
     type PlaybookRunStep,
+    type PlaybookSkillsReply,
     type PlaybookWritten,
 } from '@tldrack/schemas/playbooks';
 
@@ -56,6 +57,8 @@ export function playbooks_bridge() {
         hold: null as Promise<void> | null,
         on: true as boolean | null,
         delivered: 0,
+        /** What each directory has. */
+        skills: {} as Record<string, PlaybookSkillsReply['skills']>,
     };
 
     const find = (id: string) => playbooks.find((one) => one.id === id)!;
@@ -111,7 +114,12 @@ export function playbooks_bridge() {
         if (action.action === 'run' && playbook) {
             if (playbook.open_run) return refused(409, 'run_open', { run: find_run(playbook.open_run) });
             if (playbook.rev !== action.if_rev) return refused(409, 'stale_rev', { playbook });
-            return { status: 200, body: { ok: true, run: start(playbook, action.note, action.notes), replayed: false, missing: [] } };
+            const missing = playbook.body.steps.flatMap((step) =>
+                step.kind === 'agent'
+                    ? step.skills.flatMap((skill) => ((state.skills[step.directory] ?? []).some(({ name }) => name === skill) ? [] : [{ step: step.id, skill }]))
+                    : []
+            );
+            return { status: 200, body: { ok: true, run: start(playbook, action.note, action.notes), replayed: false, missing } };
         }
         if (action.action === 'stop') {
             const run = find_run(action.run);
@@ -147,6 +155,10 @@ export function playbooks_bridge() {
         if (url.pathname === '/decision-secret') return { status: 200, body: { secret: 'a'.repeat(64) } };
         if (url.pathname === '/focus') return { status: 200, body: { ok: true, delivered: state.delivered } };
         if (url.pathname === '/playbooks') return read(query);
+        if (url.pathname === '/playbooks/skills') {
+            const { directory } = query;
+            return directories.includes(directory!) ? { status: 200, body: { directory, skills: state.skills[directory!] ?? [] } } : refused(422, 'unknown_directory');
+        }
         if (secret === null) return refused(403, 'not_operator');
         const action = playbook_action_schema.parse(JSON.parse(String(init?.body)));
         entry.action = action;

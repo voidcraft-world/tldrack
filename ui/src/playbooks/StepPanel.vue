@@ -9,16 +9,23 @@ import {
     type PlaybookStep,
 } from '@tldrack/schemas/playbooks';
 import { going_for, needs_text } from './board-model.ts';
+import type { Skills } from './playbooks-client.ts';
 
 const props = defineProps<{
     step: PlaybookStep;
     steps: PlaybookStep[];
     directories: readonly string[];
+    /** The skills its directory has. Undefined: they were not read. */
+    offered?: Skills;
     progress?: PlaybookRunStep;
     now: number;
 }>();
 /** `typing`: the field a keystroke is in. */
-const emit = defineEmits<{ change: [step: PlaybookStep, typing?: string]; after: [source: string, checked: boolean] }>();
+const emit = defineEmits<{
+    change: [step: PlaybookStep, typing?: string];
+    after: [source: string, checked: boolean];
+    look_up: [directory: string];
+}>();
 const skills = ref('');
 const error = ref('');
 watch(
@@ -49,6 +56,27 @@ function change_skills() {
         return;
     }
     emit('change', { ...step, skills: names });
+}
+
+watch(
+    () => (props.step.kind === 'agent' && !props.progress ? props.step.directory : null),
+    (directory) => directory !== null && emit('look_up', directory),
+    { immediate: true }
+);
+/** What can still be added, the directory's own first. */
+const groups = computed(() => {
+    const { step, offered = [] } = props;
+    if (step.kind !== 'agent' || step.skills.length >= PLAYBOOK_SKILLS_MAX) return [];
+    const more = offered.filter(({ name }) => !step.skills.includes(name));
+    return [
+        { label: 'In this directory', skills: more.filter(({ from }) => from === 'directory') },
+        { label: 'From your Claude accounts', skills: more.filter(({ from }) => from === 'account') },
+    ].filter(({ skills: some }) => some.length);
+});
+function add_skill(select: HTMLSelectElement) {
+    const name = select.value;
+    select.value = '';
+    if (props.step.kind === 'agent' && name) emit('change', { ...props.step, skills: [...props.step.skills, name] });
 }
 
 function toggle_after(id: string, input: HTMLInputElement) {
@@ -125,6 +153,15 @@ function type_title() {
                     <input v-model="skills" placeholder="Comma-separated names" :aria-invalid="!!error" @change="change_skills" />
                 </label>
                 <p v-if="error" role="alert">{{ error }}</p>
+                <select v-if="groups.length" aria-label="Add a skill" @change="add_skill($event.target as HTMLSelectElement)">
+                    <option value="">Add a skill…</option>
+                    <optgroup v-for="group in groups" :key="group.label" :label="group.label">
+                        <option v-for="skill in group.skills" :key="skill.name" :value="skill.name" :title="skill.about ?? undefined">
+                            {{ skill.name }}{{ skill.partial ? ' (only on some accounts)' : ''
+                            }}{{ skill.about ? ` · ${skill.about.slice(0, 80)}` : '' }}
+                        </option>
+                    </optgroup>
+                </select>
                 <label class="check"
                     ><input
                         type="checkbox"
