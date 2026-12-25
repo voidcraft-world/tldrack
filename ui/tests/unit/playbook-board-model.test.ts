@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { PLAYBOOK_POSITION_MAX, PLAYBOOK_STEPS_MAX, PLAYBOOK_STEP_RE, playbook_body_schema } from '@tldrack/schemas/playbooks';
 import {
     add_step,
+    board_axis,
+    step_width,
     can_redo,
     change_step,
     duplicate,
@@ -24,6 +26,20 @@ import {
     type Editor,
 } from '../../src/playbooks/board-model.ts';
 import { SYNC, UPDATE, directories } from '../playbooks-bridge.ts';
+
+test('wider rows share horizontal space and map drops back to saved positions', () => {
+    const steps = structuredClone(UPDATE.steps);
+    steps[0].position.x = -40;
+    const axis = board_axis(steps, new Map([['fern', 480], ['moss', 360], ['review', 600]]));
+    assert.equal(axis.display(-40), -40);
+    assert.equal(axis.display(360), 620);
+    for (const x of [-70, -40, -10, 0, 20, 200, 240, 350, 360, 560, 640, 900]) {
+        assert.ok(Math.abs(axis.saved(axis.display(x)) - x) < 0.001);
+    }
+    assert.equal(step_width(NaN), 240);
+    assert.equal(step_width(-1), 240);
+    assert.equal(step_width(1200), 960);
+});
 
 function accepted(result: Editor | string) {
     if (typeof result === 'string') assert.fail(result);
