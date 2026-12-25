@@ -29,8 +29,8 @@ the version `previous` names takes them back, also those that a run added by its
 DRAFTS are listed beside the playbooks, `?draft=` is one whole, and ACCEPT or DISCARD ends one. A session's way in is a route
 of its own (`step_routes.py`), and nothing here runs one: RUN takes a playbook's id. Owned by `store.py`, see the note there.
 
-DESCRIBE IT starts one session that writes a draft. It holds no step, so the engine knows nothing of it, and nothing of the
-request is stored but a long description's file, once the request itself was not refused. The words of its first prompt: owned by `ask.py`, see the note there.
+DESCRIBE IT starts one session that writes a draft. The list names it until the draft comes: owned by `writers.py`, see the
+note there. It holds no step, so the engine knows nothing of it, and nothing of the request is stored but a long description's file, once the request itself was not refused. The words of its first prompt: owned by `ask.py`, see the note there.
 """
 
 from __future__ import annotations
@@ -90,12 +90,14 @@ class _NoTmux(Exception):
 @dataclass(frozen=True)
 class PlaybookRoutes:
     """Each answer is a status and a body. `directories` is `LaunchDirectories.view`, `accounts` the Claude ones, and
-    `describe` starts a session with a first prompt in a saved directory: `main.py` `start_asked_session`."""
+    `describe` starts a session with a first prompt in a saved directory: `main.py` `start_asked_session`. `writers` are those
+    sessions while no draft of theirs has come (`writers.py`)."""
 
     engine: PlaybookEngine
     directories: Callable[[], Mapping[str, Any]]
     accounts: Callable[[], Accounts]
     describe: Callable[[str, str], tuple[int, dict[str, Any]]]
+    writers: Callable[[], list[dict[str, Any]]] = list
 
     def refusal(self, not_operator: str | None = None) -> PlaybookRefused | None:
         """Why a request is refused before it is read: the switch is off, or `not_operator`, why it is not the operator's."""
@@ -155,7 +157,7 @@ class PlaybookRoutes:
             return store.version(cast(VersionRead, read)) if "rev" in read else store.detail(cast(DetailRead, read))
         listed = store.listing(cast(ListRead, read))
         runs = [self._row(run, live) for run in listed["runs"]]
-        return {**listed, "runs": runs, "directories": self._saved()}
+        return {**listed, "runs": runs, "writers": self.writers(), "directories": self._saved()}
 
     def saved_directories(self) -> list[str]:
         """The paths a step may work in."""

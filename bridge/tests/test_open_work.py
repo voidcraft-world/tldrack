@@ -2252,6 +2252,17 @@ def test_a_restart_brings_back_the_done_mark_of_the_same_turn(bridge, monkeypatc
     assert len(bridge.laya.decides) == decides  # restored, never re-asked
 
 
+def test_a_restart_brings_back_the_question_a_turn_ended_on_whatever_the_judge_said(bridge, monkeypatch):
+    end_turn(bridge, "Both beds are watered.\n\nWhich one do you want planted first?", "msg_1")
+    assert bridge.wait_for(False)["work_done"] is True
+    store, _ = restart(bridge, monkeypatch)
+    row = store.get("vc-1")
+    assert (row["state"], row["asking"]) == ("attention", {"by": "closing", "turn": "free"})
+    end_turn(bridge, "Both beds are watered.", "msg_2")
+    store, _ = restart(bridge, monkeypatch)
+    assert store.get("vc-1")["state"] == "free" and store.get("vc-1")["asking"] is None
+
+
 def test_a_restored_warning_is_not_shown_twice_and_its_dismiss_still_reaches_the_ledger(bridge, monkeypatch):
     end_turn(bridge, "Phase C is not started.", "msg_1")
     assert bridge.wait_for(True)["open_work"] is True

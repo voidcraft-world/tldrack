@@ -397,11 +397,13 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
         <PlaybookList
             :books="view.books"
             :drafts="view.drafts"
+            :writers="view.writers"
             :shown="current"
             :directories="view.directories"
             :marked="marked"
             :describing="describing"
             @describe="describing = !describing"
+            @open="open_session"
             @select="desk.show"
             @add="add"
             @blank="desk.blank"

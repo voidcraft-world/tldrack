@@ -93,7 +93,7 @@ Hover a row’s mark for its meaning.
 
 | Mark | The row | Set by |
 |:---:|---|---|
-| 🙋 | **Needs you.** The agent asked a question, or wants a permission or a plan approved | the agent's hooks |
+| 🙋 | **Needs you.** The agent asked a question, or wants a permission or a plan approved. A question stays marked until you answer, also while the agent waits in a loop, after its turn ended on it and once you opened the row | the agent's hooks, and the end of its last message |
 | 📖 | **Answer to read.** You asked a question and the turn looks done. Open the row to read it | Laya, and your prompt ending in `?` |
 | ☑️📖 &nbsp; ✅📖 | **Answer read.** The same answer once you opened the row: the 📖 stays beside the check | Laya, once you open it |
 | ✅ | **Work looks done**, reply not opened yet | Laya |
@@ -201,6 +201,7 @@ To add a step like the integration test, drag a saved directory onto the board w
 **Runs after**, select both updates. The new agent gets their one-line results in its brief.
 
 For a custom procedure, choose **DESCRIBE IT**, describe the work, pick a directory and confirm **START A SESSION**.
+**Being written** keeps that session on the page, says when it waits for your answers and opens it.
 An agent asks questions in that session and proposes a draft. Review it under **Drafts**. Only **ACCEPT** makes
 it a playbook. You still choose when to run it.
 

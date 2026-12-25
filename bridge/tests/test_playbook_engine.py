@@ -687,6 +687,8 @@ class Tmux:
         if "new-session" in argv:
             self.spawned.append(argv)
             self.panes[argv[argv.index("-s") + 1]] = json.loads(argv[-1])
+        elif "@vc_lineage" in argv:
+            self.panes[argv[argv.index("-t") + 1].strip("=:")] = json.loads(argv[-1])
         if "kill-session" in argv and self.panes.pop(argv[-1].removeprefix("="), None) is None:
             return subprocess.CompletedProcess(argv, 1, "", f"can't find session: {argv[-1]}")
         return subprocess.CompletedProcess(argv, 0, "", "")

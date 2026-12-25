@@ -69,7 +69,7 @@ def test_records_keep_ancestry_across_rename_and_restart(tmp_path):
     assert json.loads(lineage_args("renamed", lineage)[-1]) == lineage
 
 
-@pytest.mark.parametrize("purpose", ["plan", "fix", "skill", "playbook"])
+@pytest.mark.parametrize("purpose", ["plan", "fix", "skill", "playbook", "describe"])
 def test_a_known_purpose_is_kept(purpose):
     assert clean_lineage({"id": CHILD, "purpose": purpose}) == {"id": CHILD, "purpose": purpose}
     assert clean_lineage({"id": CHILD, "purpose": f"{purpose}s"}) == {"id": CHILD}

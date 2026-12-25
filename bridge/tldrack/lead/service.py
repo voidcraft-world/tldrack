@@ -3576,6 +3576,14 @@ class LeadService:
         with self._lock:
             return self._roles.get(session)
 
+    def is_worker(self, session: str, lineage: str | None) -> bool:
+        """`role_of`, for a row rebuilt after a restart: no tick has read the roles yet, so the runs are asked."""
+        role = self.role_of(session)
+        if role is not None or lineage is None:
+            return role is not None and role[0] == "worker"
+        steps = (step for run in self.runs.runs() for step in self.runs.steps(run["id"]))
+        return any(step.get("worker_lineage") == lineage and step["state"] not in FINAL for step in steps)
+
     def plan_path_of(self, session: str) -> str | None:
         """The plan document of the run `session` leads or works in, or None for any other session."""
         role = self.role_of(session)

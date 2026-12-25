@@ -17,6 +17,7 @@ import {
     type PlaybookSkillsReply,
     type PlaybookWritten,
     type PlaybookVersion,
+    type PlaybookWriter,
 } from '@tldrack/schemas/playbooks';
 
 export const FERN = '/garden/fern';
@@ -66,6 +67,8 @@ export function playbooks_bridge() {
         delivered: 0,
         /** The session DESCRIBE IT gets. Null: no account can start one. */
         starts: 'vc-7' as string | null,
+        /** Those it started whose draft has not come. */
+        writers: [] as PlaybookWriter[],
         versions: [] as PlaybookVersion[],
         page_size: 10,
         /** What each directory has. */
@@ -154,6 +157,7 @@ export function playbooks_bridge() {
         if (action.action === 'describe') {
             if (playbook && playbook.rev !== action.if_rev) return refused(409, 'stale_rev', { playbook });
             if (!directories.includes(action.directory)) return refused(422, 'unknown_directory');
+            if (state.starts !== null) state.writers.push({ session: state.starts, label: 'playbook-draft', state: 'writing' });
             return state.starts === null ? refused(503, 'cannot_start') : { status: 200, body: { ok: true, session: state.starts, directory: action.directory } };
         }
         if (action.action === 'stop') {
@@ -197,7 +201,7 @@ export function playbooks_bridge() {
             return { status: 200, body: { runs: past, next_before: listed.length > past.length ? past.at(-1)!.seq : null } };
         }
         const places = directories.map((path) => ({ label: path.slice(8), path }));
-        return { status: 200, body: { playbooks: rows, archived: 0, runs: listed, drafts: drafts.map(({ body, ...row }) => ({ ...row, title: body.title })), directories: places } };
+        return { status: 200, body: { playbooks: rows, archived: 0, runs: listed, drafts: drafts.map(({ body, ...row }) => ({ ...row, title: body.title })), writers: state.writers, directories: places } };
     }
 
     async function answer(url: URL, init?: RequestInit): Promise<Answer> {

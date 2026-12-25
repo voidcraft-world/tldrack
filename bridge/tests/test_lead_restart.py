@@ -79,6 +79,11 @@ def test_a_fresh_lead_resumes_without_respawning_finished_steps(tmp_path):
     status, body = service.handle("spawn", {"step": "S4"}, new_lead)
     assert status == 409, "a spawn in flight cannot be claimed twice"
     assert service.role_of(s3_worker) == ("worker", run_id, "S3")
+    # Before the first tick of a restarted bridge the runs alone say who is a worker.
+    lineage = service.runs.step(run_id, "S3")["worker_lineage"]
+    service._roles = {}
+    assert service.is_worker(s3_worker, lineage) and not service.is_worker(new_lead, identity)
+    assert not service.is_worker(s3_worker, None)
 
 
 def test_adopt_lets_a_fresh_lead_take_an_orphaned_run(tmp_path):

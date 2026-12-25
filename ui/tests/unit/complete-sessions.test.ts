@@ -51,6 +51,17 @@ describe('is_complete_session', () => {
         assert.equal(is_complete_session(done({ session: 'a', open_work: { p: 0.9 } })), false);
     });
 
+    test('a row whose turn ended on a question for the operator is never complete, seen or unseen, whatever Laya says', () => {
+        const asks: Partial<RackSession>[] = [{}, { work_done: { p: 0.01, answer: true } }, { work_done: { p: 0.01 }, open_work: undefined }];
+        for (const more of asks) {
+            const entry = done({ session: 'asks', ...more, state: 'attention' });
+            assert.equal(is_complete_session(entry), false);
+            const rows = rows_of([entry, done({ session: 'seen' })]);
+            const band = rows.findIndex((row) => row.kind === 'cohort' && row.text.startsWith(COMPLETE_COHORT_LABEL));
+            assert.ok(rows.findIndex((row) => row.session === 'asks') < band, 'above the band, in its project');
+        }
+    });
+
     test('a turn that is not over, was cut off, or whose session is gone is not complete', () => {
         for (const state of ['busy', 'attention', 'background', 'unknown'] as const) {
             assert.equal(is_complete_session(done({ session: 'a', state })), false, state);

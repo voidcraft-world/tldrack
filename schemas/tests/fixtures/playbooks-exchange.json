@@ -87,7 +87,7 @@
           "at": 1770000010,
           "read": "",
           "status": 200,
-          "reply": {"playbooks":[],"archived":0,"runs":[],"drafts":[],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
+          "reply": {"playbooks":[],"archived":0,"runs":[],"drafts":[],"writers":[],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
         },
         {
           "note": "A new playbook, written short: it gets an id, its defaults, and a place for the steps that have none",
@@ -110,7 +110,7 @@
           "at": 1770000040,
           "read": "",
           "status": 200,
-          "reply": {"playbooks":[{"id":"P-00000002","rev":1,"updated_at":1770000030,"archived":false,"open_run":null,"title":"Sort the garden map","summary":"","steps":0,"last_run":null},{"id":"P-00000001","rev":1,"updated_at":1770000020,"archived":false,"open_run":null,"title":"Update the packages","summary":"Both projects, then the notes.","steps":4,"last_run":null}],"archived":0,"runs":[],"drafts":[],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
+          "reply": {"playbooks":[{"id":"P-00000002","rev":1,"updated_at":1770000030,"archived":false,"open_run":null,"title":"Sort the garden map","summary":"","steps":0,"last_run":null},{"id":"P-00000001","rev":1,"updated_at":1770000020,"archived":false,"open_run":null,"title":"Update the packages","summary":"Both projects, then the notes.","steps":4,"last_run":null}],"archived":0,"runs":[],"drafts":[],"writers":[],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
         },
         {
           "note": "A save at the rev that was read",
@@ -205,14 +205,14 @@
           "at": 1770000860,
           "read": "",
           "status": 200,
-          "reply": {"playbooks":[{"id":"P-00000001","rev":1,"updated_at":1770000020,"archived":false,"open_run":null,"title":"Update the packages","summary":"Both projects, then the notes.","steps":4,"last_run":null}],"archived":1,"runs":[],"drafts":[],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
+          "reply": {"playbooks":[{"id":"P-00000001","rev":1,"updated_at":1770000020,"archived":false,"open_run":null,"title":"Update the packages","summary":"Both projects, then the notes.","steps":4,"last_run":null}],"archived":1,"runs":[],"drafts":[],"writers":[],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
         },
         {
           "note": "The archived ones",
           "at": 1770000870,
           "read": "show=archived",
           "status": 200,
-          "reply": {"playbooks":[{"id":"P-00000002","rev":2,"updated_at":1770000750,"archived":true,"open_run":null,"title":"Tidy two projects","summary":"","steps":2,"last_run":null}],"archived":1,"runs":[],"drafts":[],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
+          "reply": {"playbooks":[{"id":"P-00000002","rev":2,"updated_at":1770000750,"archived":true,"open_run":null,"title":"Tidy two projects","summary":"","steps":2,"last_run":null}],"archived":1,"runs":[],"drafts":[],"writers":[],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
         },
         {
           "note": "An undo to the version it has brings it back, and writes none",
@@ -479,7 +479,7 @@
           "at": 1770000300,
           "read": "",
           "status": 200,
-          "reply": {"playbooks":[{"id":"P-00000001","rev":1,"updated_at":1770000010,"archived":false,"open_run":"RUN-00000001","title":"Update the packages","summary":"Both projects, then the notes.","steps":4,"last_run":null}],"archived":0,"runs":[{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":"Leave the icons alone.\nThey move next week.","started_at":1770000030,"ended_at":null,"title":"Update the packages","steps":[{"step":"recipes","title":"Update the recipe box","state":"running","needs":"asks"},{"step":"tides","title":"Update the tide table","state":"ready","needs":"held"},{"step":"look","title":"Look at both pages","state":"waiting","needs":null},{"step":"notes","title":"Write the release notes","state":"waiting","needs":null}],"caveats":[{"step":"recipes","text":"The oven package needs a new login","again":true}]}],"drafts":[],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
+          "reply": {"playbooks":[{"id":"P-00000001","rev":1,"updated_at":1770000010,"archived":false,"open_run":"RUN-00000001","title":"Update the packages","summary":"Both projects, then the notes.","steps":4,"last_run":null}],"archived":0,"runs":[{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":"Leave the icons alone.\nThey move next week.","started_at":1770000030,"ended_at":null,"title":"Update the packages","steps":[{"step":"recipes","title":"Update the recipe box","state":"running","needs":"asks"},{"step":"tides","title":"Update the tide table","state":"ready","needs":"held"},{"step":"look","title":"Look at both pages","state":"waiting","needs":null},{"step":"notes","title":"Write the release notes","state":"waiting","needs":null}],"caveats":[{"step":"recipes","text":"The oven package needs a new login","again":true}]}],"drafts":[],"writers":[],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
         },
         {
           "note": "The operator answers there, and it works again",
@@ -660,7 +660,7 @@
           "at": 1770000560,
           "read": "",
           "status": 200,
-          "reply": {"playbooks":[{"id":"P-00000001","rev":1,"updated_at":1770000010,"archived":false,"open_run":null,"title":"Update the packages","summary":"Both projects, then the notes.","steps":4,"last_run":{"id":"RUN-00000001","state":"done","ended_at":1770000510}}],"archived":0,"runs":[],"drafts":[],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
+          "reply": {"playbooks":[{"id":"P-00000001","rev":1,"updated_at":1770000010,"archived":false,"open_run":null,"title":"Update the packages","summary":"Both projects, then the notes.","steps":4,"last_run":{"id":"RUN-00000001","state":"done","ended_at":1770000510}}],"archived":0,"runs":[],"drafts":[],"writers":[],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
         },
         {
           "note": "Its past runs",
@@ -1963,7 +1963,7 @@
           "at": 1770000040,
           "read": "",
           "status": 200,
-          "reply": {"playbooks":[],"archived":0,"runs":[],"drafts":[{"id":"DRAFT-00000001","at":1770000030,"by":{"lineage":"a0a0a0a0-0000-4000-8000-000000000099","name":"vc-99"},"playbook":null,"rev":0,"title":"Press the flowers"}],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
+          "reply": {"playbooks":[],"archived":0,"runs":[],"drafts":[{"id":"DRAFT-00000001","at":1770000030,"by":{"lineage":"a0a0a0a0-0000-4000-8000-000000000099","name":"vc-99"},"playbook":null,"rev":0,"title":"Press the flowers"}],"writers":[],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
         },
         {
           "note": "The draft, its steps laid out in columns",
@@ -2048,7 +2048,7 @@
           "at": 1770000140,
           "read": "",
           "status": 200,
-          "reply": {"playbooks":[{"id":"P-00000001","rev":1,"updated_at":1770000090,"archived":false,"open_run":null,"title":"Press the flowers","summary":"","steps":2,"last_run":null}],"archived":0,"runs":[],"drafts":[{"id":"DRAFT-00000003","at":1770000130,"by":{"lineage":"a0a0a0a0-0000-4000-8000-000000000099","name":"vc-99"},"playbook":"P-00000001","rev":1,"title":"Press the flowers"},{"id":"DRAFT-00000002","at":1770000120,"by":{"lineage":"a0a0a0a0-0000-4000-8000-000000000099","name":"vc-99"},"playbook":"P-00000001","rev":1,"title":"Press the flowers"}],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
+          "reply": {"playbooks":[{"id":"P-00000001","rev":1,"updated_at":1770000090,"archived":false,"open_run":null,"title":"Press the flowers","summary":"","steps":2,"last_run":null}],"archived":0,"runs":[],"drafts":[{"id":"DRAFT-00000003","at":1770000130,"by":{"lineage":"a0a0a0a0-0000-4000-8000-000000000099","name":"vc-99"},"playbook":"P-00000001","rev":1,"title":"Press the flowers"},{"id":"DRAFT-00000002","at":1770000120,"by":{"lineage":"a0a0a0a0-0000-4000-8000-000000000099","name":"vc-99"},"playbook":"P-00000001","rev":1,"title":"Press the flowers"}],"writers":[],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
         },
         {
           "note": "The first is accepted as it was shown",

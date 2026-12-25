@@ -17,6 +17,8 @@
  *     reply mark alone never certifies completion, so with no Laya verdict a
  *     session never lands here. Planned work still open (⚠️) or a turn an API
  *     error cut off (🪫🔋🛑) is not done.
+ *     Nor is one that waits for the operator's answer: it is `attention`, whatever
+ *     Laya says of its work (`bridge/tldrack/asks.py`).
  *  2. **The operator has SEEN it** (☑️, state `free`), never an unread ✅
  *     (`done`). HIDE-FIRST, AND ONLY AFTER A LOOK: Laya's ✅ alone never moves a
  *     row out of sight. An unread ✅ stays in its project at its urgency rung

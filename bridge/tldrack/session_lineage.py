@@ -18,7 +18,8 @@ import uuid
 
 LINEAGE_OPTION = "@vc_lineage"
 #: `playbook`: the session of one step of a playbook run (playbooks/engine.py). The step holds this lineage's id.
-PURPOSES = ("plan", "fix", "skill", "playbook")
+#: `describe`: the session DESCRIBE IT started, until its draft arrives (playbooks/writers.py).
+PURPOSES = ("plan", "fix", "skill", "playbook", "describe")
 _lock = threading.Lock()
 _name = re.compile(r"[A-Za-z0-9_-]{1,200}")
 

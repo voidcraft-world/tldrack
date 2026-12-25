@@ -757,6 +757,31 @@ test('a draft whose playbook moved on says so, stays, and only DISCARD is left, 
     expect(bridge.playbooks[0].rev).toBe(2);
 });
 
+test('a session that writes a playbook is on the page with no form open, says who waits, and opens in one press', async () => {
+    observe_board();
+    on = true;
+    bridge.state.delivered = 1;
+    bridge.state.writers = [
+        { session: 'vc-7', label: 'playbook-draft', state: 'asks' },
+        { session: 'vc-8', label: null, state: 'writing' },
+        { session: 'vc-9', label: 'playbook-draft', state: 'idle' },
+    ];
+    const page = mount(PlaybooksPage);
+    await vi.waitFor(() => expect(page.findAll('.writer')).toHaveLength(3));
+    expect(page.find('form.describe').exists()).toBe(false);
+    const lines = page.findAll('.writer').map((line) => line.text());
+    expect(lines[0]).toContain('waits for your answers');
+    expect(lines[1]).toMatch(/^vc-8\s*is writing/);
+    expect(lines[2]).toContain('has no draft yet');
+    await page.findAll('.writer button')[0]!.trigger('click');
+    await flushPromises();
+    expect(bridge.log.filter(({ path }) => path === '/focus').map(({ query }) => query)).toEqual([{ session: 'vc-7', target: 'rack' }]);
+    bridge.state.writers = [];
+    await next_read();
+    await vi.waitFor(() => expect(page.find('.writers').exists()).toBe(false));
+    page.unmount();
+});
+
 test('DESCRIBE IT sends a long text whole in two presses, and a refused launch keeps it, also while it is closed', async () => {
     const { page, button } = await board_page();
     const actions = () => bridge.actions();

@@ -402,6 +402,7 @@ export class ReferencePlaybooks {
       archived: all.filter(({ record }) => record.archived).length,
       runs: this.newest_runs().filter(({ state }) => state === 'open').map((run) => this.run_row(run)),
       drafts: [...this.drafts.values()].reverse().map(({ body, ...draft }) => ({ ...draft, title: body.title })),
+      writers: [],
       directories: this.world.directories,
     });
   }

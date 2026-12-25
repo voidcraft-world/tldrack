@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { mdiFolderOutline, mdiRobotOutline, mdiAccountOutline, mdiDragVertical } from '@mdi/js';
 import { computed } from 'vue';
-import type { Book } from './playbooks-client.ts';
+import type { Book, Desk } from './playbooks-client.ts';
 
 const props = defineProps<{
     books: readonly Book[];
     drafts: readonly Book[];
+    writers: Desk['writers'];
     shown: Book | null;
     directories: readonly string[];
     /** The one that the pane works in which sent the page here. */
@@ -13,7 +14,15 @@ const props = defineProps<{
     /** DESCRIBE IT is open. */
     describing: boolean;
 }>();
-const emit = defineEmits<{ select: [key: string]; add: [directory: string | null]; blank: []; describe: []; duplicate: [] }>();
+const emit = defineEmits<{
+    select: [key: string];
+    add: [directory: string | null];
+    blank: [];
+    describe: [];
+    duplicate: [];
+    open: [session: string];
+}>();
+const WRITER_WORDS = { asks: 'waits for your answers', writing: 'is writing', idle: 'has no draft yet' } as const;
 /** A draft can be built on once EDIT FIRST was pressed, and a run not at all. */
 const building = computed(() => !!props.shown?.editor && !props.shown.run && (props.shown.draft?.editing ?? true));
 const tray = computed(() => [
@@ -36,6 +45,16 @@ function drag(event: DragEvent, directory: string | null) {
             <button class="board-btn" @click="emit('blank')">+ New</button>
             <button class="board-btn" :aria-expanded="describing" @click="emit('describe')">DESCRIBE IT</button>
         </div>
+        <section v-if="writers.length" class="writers" aria-label="Being written">
+            <h2>Being written · {{ writers.length }}</h2>
+            <div v-for="writer in writers" :key="writer.session" class="writer">
+                <span
+                    ><strong>{{ writer.label ?? writer.session }}</strong>
+                    <b :class="{ ask: writer.state === 'asks', idle: writer.state === 'idle' }">{{ WRITER_WORDS[writer.state] }}</b></span
+                >
+                <button class="board-btn" @click="emit('open', writer.session)">Open {{ writer.session }}</button>
+            </div>
+        </section>
         <template v-if="drafts.length">
             <h2>Drafts · {{ drafts.length }}</h2>
             <button
@@ -115,6 +134,28 @@ h2 {
 }
 .heading h2 {
     flex-basis: 100%;
+}
+.writers {
+    margin-bottom: 18px;
+}
+.writer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 10px;
+    padding: 9px 10px;
+    margin: 6px 0;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    overflow-wrap: anywhere;
+}
+.writer b {
+    display: block;
+    font-size: 13px;
+}
+.writer b.idle {
+    color: var(--muted);
 }
 .draft {
     border: 1px dashed var(--you);
