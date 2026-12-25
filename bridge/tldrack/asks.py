@@ -21,7 +21,8 @@ hooks say it is. Written into the state it would be overwritten: by the next sle
   while a question is open (`seen_title`).
 
 **With its last message** (`CLOSING`): a turn that ends on a question, as `closing_ask.py` reads it. It stays until the operator
-writes, also through a turn that the session's own background task started. An ask with a tool that the turn ended on, with no
+writes, also through a turn that a background task, a rack wake or another session started (`attention.py` `prompt_origin`).
+Claude hands its hook a background task's prompt as the bare `<task-notification>`, with no line before it (2.1.358). An ask with a tool that the turn ended on, with no
 work after it, becomes one: Codex drops its panel and the agent still waits. With work after it, the agent went on without the
 answer, and the turn's end is an ordinary one.
 
@@ -48,6 +49,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
+from tldrack.attention import prompt_origin
 from tldrack.closing_ask import closing_asks
 
 TOOL, CLOSING = "tool", "closing"
@@ -120,9 +122,9 @@ def _used_tool(ask: Ask | None, tool: str) -> Ask | None:
     return replace(ask, worked=True)
 
 
-def _prompted(ask: Ask | None, prompt: object, *, own: bool) -> Ask | None:
-    if ask is None or (own and ask.by == CLOSING):
-        return ask
+def _prompted(ask: Ask | None, prompt: object) -> Ask | None:
+    if ask is None or (ask.by == CLOSING and prompt_origin(prompt) != "human"):
+        return ask  # a background task, a wake or another session wrote it: the operator has not answered
     answered = _answered(prompt)
     if ask.by == TOOL and answered:
         left = ask.questions - answered
@@ -146,19 +148,17 @@ def after(
     state: str,
     now: float,
     *,
-    own_prompt: bool = False,
     reads_closing: bool = True,
 ) -> Ask | None:
     """The session's ask after one main-thread hook. Pure.
 
-    `state` is what the hook makes of the session: a `Stop` that is answered with more work is `busy` and ends no turn.
-    `own_prompt`: a `UserPromptSubmit` that the session's own background task wrote."""
+    `state` is what the hook makes of the session: a `Stop` that is answered with more work is `busy` and ends no turn."""
     if event in _ENDS:
         return None
     if event == "SessionStart":
         return ask if payload.get("source") == "compact" else None
     if event == "UserPromptSubmit":
-        return _prompted(ask, payload.get("prompt"), own=own_prompt)
+        return _prompted(ask, payload.get("prompt"))
     if event == "Stop":
         if state == "busy":
             return ask
@@ -246,7 +246,7 @@ def codex_ask(
                 ask = _turn_over(ask, payload.get("last_agent_message"), at, reads_closing=reads_closing)
                 running = False
             elif kind == "item_completed" and (text := _user_text(payload.get("item"))) is not None:
-                ask = _prompted(ask, text, own=False)
+                ask = _prompted(ask, text)
         elif record.get("type") == "response_item" and kind in ("function_call", "custom_tool_call", "local_shell_call"):
             tool, call = _name(payload.get("name")), payload.get("call_id")
             if tool in ASK_TOOLS:
@@ -261,8 +261,10 @@ def codex_ask(
             and calls.get(str(payload.get("call_id"))) == BLOCKING_TOOL
         ):
             ask = after(ask, "PostToolUse", {"tool_name": BLOCKING_TOOL, "tool_use_id": payload.get("call_id")}, "busy", at)
-    if ask is None or (running and isinstance(title, str) and _TITLE_WORKS.match(title) and TITLE_ASKS not in title):
-        return None  # none, or one that was skipped: the title says the agent works and asks nothing
+    if ask is None:
+        return None
+    if ask.by == TOOL and running and isinstance(title, str) and _TITLE_WORKS.match(title) and TITLE_ASKS not in title:
+        return None  # it was skipped: the title says the agent works and asks nothing
     return CodexAsk(running, ask)
 
 

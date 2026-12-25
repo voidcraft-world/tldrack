@@ -30,6 +30,8 @@ QUESTIONS = {
     "questions": [{"title": "Fern or moss?", "options": ["Fern", "Moss"]}, {"title": "One cup or two?", "options": ["1", "2"]}]
 }
 TASK = "<task-notification><task-id>b1</task-id><status>completed</status></task-notification>"
+WAKE = '<rack-wake run="R1221-0a0a" events="2"/> Run `tldrack lead status`.'
+PEER = 'Another Claude session sent a message: <teammate-message from="rs-dev-b">Both beds are free.</teammate-message>'
 QUESTION = "The bed has room for one more plant. Which one do you want there?"
 REPORT = "Watered both beds. All 12 plants are upright."
 
@@ -131,7 +133,7 @@ def test_only_the_title_tells_of_a_skipped_question():
 def test_a_closing_question_waits_for_the_operator_and_for_nobody_else():
     ask = folded(stop(QUESTION))
     assert ask == Ask(CLOSING, 100.0)
-    assert folded(prompt(TASK), WORK, stop(REPORT), ask=ask, own_prompt=True) == ask, "its own background task came back"
+    assert folded(prompt(TASK), WORK, stop(REPORT), ask=ask) == ask, "its own background task came back"
     assert folded(prompt("the fern"), ask=ask) is None
 
 
@@ -201,6 +203,9 @@ def test_a_restart_finds_a_turn_that_ended_on_a_question():
     found = read(STARTED, says("plant one"), over(QUESTION, ago=900.0))
     assert found is not None and not found.running and found.ask == Ask(CLOSING, NOW - 900.0)
     assert read(STARTED, over(QUESTION), STARTED, says("the fern")) is None
+    woken = (STARTED, over(QUESTION, ago=900.0), STARTED, says(WAKE))
+    assert read(*woken, over(REPORT)) == found, "only the operator's prompt ends it"
+    assert read(*woken, title="⠸ garden").running, "a title that shows work skips a tool's question, never a closing's"
     assert read({"type": "event_msg"}, record("response_item", {"type": "function_call", "name": []}), over(REPORT)) is None
 
 
@@ -272,6 +277,17 @@ def test_a_finished_turn_that_asks_is_never_a_finished_row(rack):
     assert row_of(rack)["state"] == "attention", "the pane was opened, and the question still waits"
     assert hook(rack, prompt("the fern"))["state"] == "busy"
     assert hook(rack, stop("Planted. Want me to also water it?"))["state"] == "free"
+
+
+@pytest.mark.parametrize("other", [WAKE, PEER, TASK], ids=["a wake", "another session", "a background task"])
+def test_only_the_operator_s_prompt_ends_a_closing_question(rack, other):
+    hook(rack, prompt("plant one"), stop(QUESTION))
+    hook(rack, prompt(other), WORK)
+    row = hook(rack, stop(REPORT))
+    assert (row["state"], row["asking"]) == ("attention", {"by": CLOSING, "turn": "free"}), "the operator has not answered"
+    assert moves(rack).count("attention") == 1, "and is not told of it again"
+    assert hook(rack, prompt("the fern"))["state"] == "busy"
+    assert hook(rack, stop(REPORT))["state"] == "free"
 
 
 def test_a_worker_s_closing_question_is_its_lead_s(rack, monkeypatch):

@@ -2140,10 +2140,9 @@ def build_status_handler(
         return lead_service is None or not lead_service.is_worker(session, lineage)
 
     def fold_ask_event(session: str, event: str, payload: dict, state: str, ask: asks.Ask | None) -> asks.Ask | None:
-        """asks.py `after` for one main-thread hook. A prompt that a background task of the session wrote answers nothing."""
-        own = event == "UserPromptSubmit" and prompt_origin(payload.get("prompt")) == "task"
+        """asks.py `after` for one main-thread hook."""
         reads = event == "Stop" and reads_closing(session)
-        return asks.after(ask, event, payload, state, time.monotonic(), own_prompt=own, reads_closing=reads)
+        return asks.after(ask, event, payload, state, time.monotonic(), reads_closing=reads)
 
     def recover_codex_asks(panes: dict) -> None:
         """One bounded read of each live Codex session's rollout, at the first listing after a start."""

@@ -1,5 +1,7 @@
 """The rule that says whether a turn's last message asks the operator something (`closing_ask.py`). Every text is invented."""
 
+import time
+
 import pytest
 
 from tldrack.closing_ask import READ_CHARS, closing_asks
@@ -80,3 +82,11 @@ def test_an_odd_text_is_read_at_once(text):
     started = time.monotonic()
     closing_asks(text)
     assert time.monotonic() - started < 1
+
+
+@pytest.mark.parametrize("again", ["if it ", "if you, ", "still now ", "and so then ", "- ", "want me to ", "`", "[", '"a '])
+def test_a_text_that_repeats_itself_is_read_at_once(again):
+    started = time.perf_counter()
+    closing_asks(again * 6000 + "?")
+    closing_asks((again * 6000)[:5990] + " x")
+    assert time.perf_counter() - started < 1

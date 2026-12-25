@@ -66,13 +66,13 @@ _INSTRUCTION = re.compile(
 #: The agent's OWN wait, so it opens the sentence. "The change request is filed, waiting for your approval" is approved
 #: somewhere else, with no reply that would end the ask.
 _WAIT = re.compile(
-    r"^(?:(?:so|and|then|for now|until then|meanwhile),? )*(?:(?:i(?:'ll| will|'m| am)|still|now) )*(?:now |still |then |here )*"
+    r"^(?:(?:so|and|then|for now|until then|meanwhile|i(?:'ll| will|'m| am)|still|now|here),? )*"
     rf"(?:wait(?:ing)?|hold(?:ing)?|paus(?:ed|ing)|blocked|awaiting)(?: here)?(?: (?:for|on|until))? (?:you\b|your (?:\w+ )?{_REPLY_NOUN}\b)",
     re.IGNORECASE,
 )
 #: A question or an instruction that is a courtesy, by how it begins or by its condition.
 _OFFER = re.compile(
-    r"^(?:(?:and|or|also|so|otherwise|then|finally|if (?:you|it)[^,]*),? )*"
+    r"^(?:(?:and|or|also|so|otherwise|then|finally|if (?:you|it)\b[^,]*(?=,)),? )*"
     r"(?:(?:do|would|did) you (?:also )?(?:want|like|prefer|need)(?: me)?(?: to|\b)(?= ?(?:me|to|also|any|anything|help|a |an |the |more)\b)"
     r"|(?:want|need|like|care for) (?:me|to|a|an|the|any|anything|help|more)\b"
     r"|(?:shall|should|can|could|may) i (?:also|additionally|help|do anything)\b"
