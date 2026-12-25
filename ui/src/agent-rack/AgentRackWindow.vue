@@ -54,6 +54,7 @@ import { COMPANION_BUS, type SatelliteMode } from '../companion/companion-bus.ts
 import { MESSAGE_TERMINAL_KEY, type TerminalSoftKey } from '../events/messages.ts';
 import { useTtydFontStep } from '../composables/useTtydFontStep.ts';
 import { useDevicePixelRail } from '../composables/useDevicePixelRail.ts';
+import { show_band } from './section-band.ts';
 import { SPLIT_STORAGE_KEY, TERM_MIN_PX, clamp_split_px, parse_split_px } from './rack-window-geometry.ts';
 import AgentCanvasPane from './AgentCanvasPane.vue';
 import { office_action_allowed, office_rack, type OfficeAction } from '../engine/terminal/agent-office-link.ts';
@@ -213,6 +214,7 @@ watch(
 /** REVIEW on the focused session's band and in Inspect: owned by engine/terminal/rack-view.ts `request_review` — see the
  *  note there. What it opens is in the list, so Inspect and a phone's terminal make way for it. */
 function show_reviews(): void {
+    show_band();
     inspect_session.value = null;
     mobile_pane.value = 'list';
 }

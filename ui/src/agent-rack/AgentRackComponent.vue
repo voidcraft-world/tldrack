@@ -153,6 +153,8 @@ import {
     type FamilyFoldReadout,
 } from './family-fold.ts';
 import IslandGlyph from './IslandGlyph.vue';
+import SectionBand from './SectionBand.vue';
+import { show_band } from './section-band.ts';
 import { use_rack_layout } from './use-rack-layout.ts';
 const QuickTerminal = defineAsyncComponent(() => import('./QuickTerminal.vue'));
 const LaunchDirectorySettings = defineAsyncComponent(() => import('./LaunchDirectorySettings.vue'));
@@ -1289,6 +1291,20 @@ const worktrees_available = computed<boolean>(() => payload.value?.worktrees !==
 const device_rows = computed<DeviceRow[] | null>(() => payload.value?.devices ?? null);
 // A closed section's alarm, in its head: owned by `rack-view.ts` `RackPayload.devices_flag` — see the note there.
 const devices_flag = computed(() => payload.value?.devices_flag ?? null);
+/** The sections under the list that are drawn now, in their order, for the band's one line. */
+const band_names = computed(() => {
+    const data = payload.value;
+    const drawn: [string, unknown][] = [
+        ['MEMORY', data?.memory],
+        ['FINDINGS', data?.findings],
+        ['LESSONS', data?.lessons],
+        ['REVIEWS', data?.reviews],
+        ['TRIAL', data?.trial_arms],
+        ['SCRIPT RUNS', data?.script_runs],
+        ['DEVICES', device_rows.value],
+    ];
+    return drawn.flatMap(([name, view]) => (view ? [name] : []));
+});
 // Absent `missions` grows no section. Computed like `device_rows`: the section sits outside the
 // template's payload branch, so it renders before a first payload exists.
 const missions = computed(() => payload.value?.missions ?? null);
@@ -1338,6 +1354,7 @@ function send_lessons(command: LessonsCommand): void {
 // What REVIEW does, and which sessions have it: owned by `engine/terminal/rack-view.ts` `request_review` — see the note
 // there. A report and its progress: owned by `ReviewPanel.vue`, which stays when the row goes.
 function send_review(command: ReviewsCommand): void {
+    if (command.do === 'open' || command.do === 'read') show_band();
     send('reviews', undefined, JSON.stringify(command));
 }
 /** The report this page's address names (`review-basics.ts` `review_address`): a PLAN card's link, here or from the PLANS
@@ -3476,197 +3493,201 @@ onUnmounted(() => {
                 @act="send_mission"
             />
         </div>
-        <!-- Absent while the bridge's `shared_memory` switch is not on: owned by `shared-memory-client.ts`. -->
-        <SharedMemoryBar
-            v-if="payload?.memory"
-            :memory="payload.memory"
-            :disabled="frozen"
-            :reveal="memory_reveal"
-            :findings="payload.findings"
-            @act="(press) => send('memory', undefined, press)"
-            @promote="(key, rev) => send_findings({ do: 'send', action: { action: 'promote', scope: 'rack', key, rev } })"
-            @show_finding="show_finding"
-        />
-        <!-- Absent on the same switch: owned by `findings-client.ts`. -->
-        <FindingsBar
-            v-if="payload?.findings"
-            :findings="payload.findings"
-            :sources="lineage_sources"
-            :disabled="frozen"
-            @act="send_findings"
-            @select="(session) => send('select', session)"
-        />
-        <!-- Absent while the bridge's `lead_lessons` switch is not on: owned by `lessons-client.ts`. -->
-        <LessonsBar v-if="payload?.lessons" :lessons="payload.lessons" :disabled="frozen" @act="send_lessons" />
-        <!-- Absent while reviews are off, and on a bridge without the routes: owned by `review-client.ts`. -->
-        <ReviewPanel
-            v-if="payload?.reviews"
-            :reviews="payload.reviews"
-            :sources="lineage_sources"
-            :has_findings="!!payload.findings"
-            :disabled="frozen"
-            @act="send_review"
-            @select="(session) => send('select', session)"
-            @show_finding="show_finding"
-        />
-        <!-- Absent while the script runner is off for this rack: owned by `trial-arms-client.ts`. -->
-        <TrialArmsBar
-            v-if="payload?.trial_arms"
-            :trial="payload.trial_arms"
-            :disabled="frozen"
-            @act="(press) => send('trial', undefined, press)"
-        />
-        <!-- Absent while the script runner is off for this rack: owned by `script-runs-client.ts`. -->
-        <ScriptRunsBar
-            v-if="payload?.script_runs"
-            :runs="payload.script_runs"
-            :labels="script_run_labels"
-            :memory_drawn="!!payload.memory"
-            :disabled="frozen"
-            @act="(press) => send('script_runs', undefined, press)"
-            @select="(session) => send('select', session)"
-            @open_key="reveal_memory_key"
-        />
-        <section v-if="device_rows" class="rack__devices">
-            <button
-                type="button"
-                class="rack__devices-head"
-                :aria-expanded="devices_open"
+        <SectionBand :names="band_names" :flag="devices_flag">
+            <!-- Absent while the bridge's `shared_memory` switch is not on: owned by `shared-memory-client.ts`. -->
+            <SharedMemoryBar
+                v-if="payload?.memory"
+                :memory="payload.memory"
                 :disabled="frozen"
-                :title="devices_open ? 'Hide CPU and memory per machine (stops sampling them)' : 'Show CPU and memory per machine'"
-                @click="send('devices')"
-            >
-                <span
-                    >DEVICES<template v-if="device_rows.length"> · {{ device_rows.length }}</template></span
+                :reveal="memory_reveal"
+                :findings="payload.findings"
+                @act="(press) => send('memory', undefined, press)"
+                @promote="(key, rev) => send_findings({ do: 'send', action: { action: 'promote', scope: 'rack', key, rev } })"
+                @show_finding="show_finding"
+            />
+            <!-- Absent on the same switch: owned by `findings-client.ts`. -->
+            <FindingsBar
+                v-if="payload?.findings"
+                :findings="payload.findings"
+                :sources="lineage_sources"
+                :disabled="frozen"
+                @act="send_findings"
+                @select="(session) => send('select', session)"
+            />
+            <!-- Absent while the bridge's `lead_lessons` switch is not on: owned by `lessons-client.ts`. -->
+            <LessonsBar v-if="payload?.lessons" :lessons="payload.lessons" :disabled="frozen" @act="send_lessons" />
+            <!-- Absent while reviews are off, and on a bridge without the routes: owned by `review-client.ts`. -->
+            <ReviewPanel
+                v-if="payload?.reviews"
+                :reviews="payload.reviews"
+                :sources="lineage_sources"
+                :has_findings="!!payload.findings"
+                :disabled="frozen"
+                @act="send_review"
+                @select="(session) => send('select', session)"
+                @show_finding="show_finding"
+            />
+            <!-- Absent while the script runner is off for this rack: owned by `trial-arms-client.ts`. -->
+            <TrialArmsBar
+                v-if="payload?.trial_arms"
+                :trial="payload.trial_arms"
+                :disabled="frozen"
+                @act="(press) => send('trial', undefined, press)"
+            />
+            <!-- Absent while the script runner is off for this rack: owned by `script-runs-client.ts`. -->
+            <ScriptRunsBar
+                v-if="payload?.script_runs"
+                :runs="payload.script_runs"
+                :labels="script_run_labels"
+                :memory_drawn="!!payload.memory"
+                :disabled="frozen"
+                @act="(press) => send('script_runs', undefined, press)"
+                @select="(session) => send('select', session)"
+                @open_key="reveal_memory_key"
+            />
+            <section v-if="device_rows" class="rack__devices">
+                <button
+                    type="button"
+                    class="rack__devices-head"
+                    :aria-expanded="devices_open"
+                    :disabled="frozen"
+                    :title="devices_open ? 'Hide CPU and memory per machine (stops sampling them)' : 'Show CPU and memory per machine'"
+                    @click="send('devices')"
                 >
-                <span
-                    v-if="devices_flag"
-                    :class="['rack__devices-flag', { 'rack__devices-flag--bad': devices_flag.bad }]"
-                    :title="devices_flag.title"
-                    >{{ devices_flag.text }}</span
-                >
-                <span aria-hidden="true">{{ devices_open ? '▾' : '▸' }}</span>
-            </button>
-            <!-- Open with nothing read yet: owned by `rack-view.ts` `RackPayload.devices` — see the note there. -->
-            <p v-if="devices_open && !device_rows.length" class="rack__devices-wait">waiting for the first sample…</p>
-            <ul v-if="devices_open && device_rows.length" class="rack__devices-list">
-                <li
-                    v-for="device in device_rows"
-                    :key="device.key"
-                    :class="['device', `device--${device.tone}`, { 'device--has-memory': device.memory }]"
-                    :title="device.title"
-                    :aria-label="device.title"
-                >
-                    <span class="device__name" :style="{ gridRow: `span ${Math.max(device.meters.length, 1)}` }">
-                        <i class="device__dot" aria-hidden="true" />
-                        <span class="device__label">{{ device.label }}</span>
-                        <span v-if="device.status" class="device__status">{{ device.status }}</span>
-                    </span>
-                    <template v-for="meter in device.meters" :key="meter.label">
-                        <span class="device__kind">{{ meter.label }}</span>
-                        <span class="device__value">{{ meter.text }}</span>
-                        <span :class="['device__pct', { 'device__pct--warn': meter.warn, 'device__pct--bad': meter.bad }]">{{
-                            meter.pct_text ?? (meter.pct === null ? '—' : `${meter.pct}%`)
-                        }}</span>
-                        <span
-                            :class="['fui-meter', 'device__meter', { 'fui-meter--warn': meter.warn, 'fui-meter--bad': meter.bad }]"
-                            aria-hidden="true"
-                        >
-                            <i class="fui-meter__fill" :style="{ width: `${meter.pct ?? 0}%` }" />
-                        </span>
-                        <!-- Always a cell, empty without a readout: the grid places a meter's cells by count. -->
-                        <span :class="['device__side', { 'device__side--warn': meter.side?.warn, 'device__side--bad': meter.side?.bad }]">
-                            <template v-if="meter.side"
-                                ><span class="device__kind">{{ meter.side.label }}</span> {{ meter.side.text }}</template
-                            >
-                        </span>
-                    </template>
-                    <button
-                        v-if="device.memory"
-                        type="button"
-                        class="device__memory-toggle"
-                        :style="{ gridRow: `1 / span ${Math.max(device.meters.length, 1)}` }"
-                        :aria-expanded="memory_open"
-                        :aria-label="memory_open ? 'Hide memory breakdown by agent' : 'Show memory breakdown by agent'"
-                        :title="memory_open ? 'Hide memory breakdown by agent' : 'Show memory breakdown by agent'"
-                        @click="toggle_memory"
+                    <span
+                        >DEVICES<template v-if="device_rows.length"> · {{ device_rows.length }}</template></span
                     >
-                        <span aria-hidden="true">{{ memory_open ? '▾' : '▸' }}</span>
-                    </button>
-                    <ul v-if="device.memory && memory_open" class="device__memory">
-                        <li v-for="row in device.memory.rows" :key="row.key" :title="row.title" :aria-label="row.title">
-                            <span class="device__memory-name">{{ row.label }}</span>
-                            <span>{{ row.text }}</span>
-                        </li>
-                        <li v-if="device.memory.more" class="device__memory-more">+{{ device.memory.more }} MORE</li>
-                        <li
-                            v-if="device.memory.orphans"
-                            class="device__memory-orphans"
-                            :title="device.memory.orphans.title"
-                            :aria-label="device.memory.orphans.title"
-                        >
-                            <span>ORPHANS</span>
-                            <span>{{ device.memory.orphans.text }}</span>
-                        </li>
-                    </ul>
-                    <template v-if="device.jobs">
-                        <button
-                            type="button"
-                            class="device__jobs-head"
-                            :aria-expanded="jobs_open"
-                            :title="device.jobs.title"
-                            :aria-label="`${jobs_open ? 'Hide' : 'Show'} what ${device.label} runs. ${device.jobs.title}`"
-                            @click="toggle_jobs"
-                        >
-                            <span aria-hidden="true">{{ jobs_open ? '▾' : '▸' }}</span>
-                            <span class="device__jobs-kind">PROCESSES</span>
-                            <span :class="['device__jobs-summary', { 'device__jobs-summary--failed': device.jobs.failed }]">{{
-                                device.jobs.summary
+                    <span
+                        v-if="devices_flag"
+                        :class="['rack__devices-flag', { 'rack__devices-flag--bad': devices_flag.bad }]"
+                        :title="devices_flag.title"
+                        >{{ devices_flag.text }}</span
+                    >
+                    <span aria-hidden="true">{{ devices_open ? '▾' : '▸' }}</span>
+                </button>
+                <!-- Open with nothing read yet: owned by `rack-view.ts` `RackPayload.devices` — see the note there. -->
+                <p v-if="devices_open && !device_rows.length" class="rack__devices-wait">waiting for the first sample…</p>
+                <ul v-if="devices_open && device_rows.length" class="rack__devices-list">
+                    <li
+                        v-for="device in device_rows"
+                        :key="device.key"
+                        :class="['device', `device--${device.tone}`, { 'device--has-memory': device.memory }]"
+                        :title="device.title"
+                        :aria-label="device.title"
+                    >
+                        <span class="device__name" :style="{ gridRow: `span ${Math.max(device.meters.length, 1)}` }">
+                            <i class="device__dot" aria-hidden="true" />
+                            <span class="device__label">{{ device.label }}</span>
+                            <span v-if="device.status" class="device__status">{{ device.status }}</span>
+                        </span>
+                        <template v-for="meter in device.meters" :key="meter.label">
+                            <span class="device__kind">{{ meter.label }}</span>
+                            <span class="device__value">{{ meter.text }}</span>
+                            <span :class="['device__pct', { 'device__pct--warn': meter.warn, 'device__pct--bad': meter.bad }]">{{
+                                meter.pct_text ?? (meter.pct === null ? '—' : `${meter.pct}%`)
                             }}</span>
-                        </button>
-                        <p v-if="jobs_open && !device.jobs.failed" class="device__jobs-note">
-                            Live processes grouped by task; queued work is not shown.
-                        </p>
-                        <ul v-if="jobs_open && device.jobs.rows.length" class="device__jobs">
-                            <li v-for="job in device.jobs.rows" :key="job.key" :class="['job', `job--${job.tone}`]">
-                                <button
-                                    type="button"
-                                    class="job__head"
-                                    :aria-expanded="expanded_jobs.has(job.key)"
-                                    :title="job.title"
-                                    :aria-label="job.title"
-                                    @click="toggle_job(job.key)"
+                            <span
+                                :class="['fui-meter', 'device__meter', { 'fui-meter--warn': meter.warn, 'fui-meter--bad': meter.bad }]"
+                                aria-hidden="true"
+                            >
+                                <i class="fui-meter__fill" :style="{ width: `${meter.pct ?? 0}%` }" />
+                            </span>
+                            <!-- Always a cell, empty without a readout: the grid places a meter's cells by count. -->
+                            <span
+                                :class="['device__side', { 'device__side--warn': meter.side?.warn, 'device__side--bad': meter.side?.bad }]"
+                            >
+                                <template v-if="meter.side"
+                                    ><span class="device__kind">{{ meter.side.label }}</span> {{ meter.side.text }}</template
                                 >
-                                    <span class="job__status">{{ job.status }}</span>
-                                    <span class="job__label">{{ job.label }}</span>
-                                    <span class="job__text">{{ job.text }}</span>
-                                    <span class="job__chev" aria-hidden="true">{{ expanded_jobs.has(job.key) ? '▾' : '▸' }}</span>
-                                </button>
-                                <ul v-if="expanded_jobs.has(job.key)" class="job__groups">
-                                    <li
-                                        v-for="group in job.groups"
-                                        :key="group.key"
-                                        :class="{ 'job__group--held': group.held }"
-                                        :title="group.title"
-                                        :aria-label="group.title"
-                                    >
-                                        <span class="job__group-name">{{ group.name }}</span>
-                                        <span>{{ group.text }}</span>
-                                    </li>
-                                </ul>
+                            </span>
+                        </template>
+                        <button
+                            v-if="device.memory"
+                            type="button"
+                            class="device__memory-toggle"
+                            :style="{ gridRow: `1 / span ${Math.max(device.meters.length, 1)}` }"
+                            :aria-expanded="memory_open"
+                            :aria-label="memory_open ? 'Hide memory breakdown by agent' : 'Show memory breakdown by agent'"
+                            :title="memory_open ? 'Hide memory breakdown by agent' : 'Show memory breakdown by agent'"
+                            @click="toggle_memory"
+                        >
+                            <span aria-hidden="true">{{ memory_open ? '▾' : '▸' }}</span>
+                        </button>
+                        <ul v-if="device.memory && memory_open" class="device__memory">
+                            <li v-for="row in device.memory.rows" :key="row.key" :title="row.title" :aria-label="row.title">
+                                <span class="device__memory-name">{{ row.label }}</span>
+                                <span>{{ row.text }}</span>
                             </li>
-                            <li v-if="device.jobs.more" class="device__memory-more">+{{ device.jobs.more }} MORE</li>
+                            <li v-if="device.memory.more" class="device__memory-more">+{{ device.memory.more }} MORE</li>
+                            <li
+                                v-if="device.memory.orphans"
+                                class="device__memory-orphans"
+                                :title="device.memory.orphans.title"
+                                :aria-label="device.memory.orphans.title"
+                            >
+                                <span>ORPHANS</span>
+                                <span>{{ device.memory.orphans.text }}</span>
+                            </li>
                         </ul>
-                    </template>
-                    <p v-if="device.lease" class="device__lease" :title="device.lease.title" :aria-label="device.lease.title">
-                        <span class="device__jobs-kind">LEASE</span>
-                        <span :class="['device__jobs-summary', { 'device__jobs-summary--failed': device.lease.warn }]">{{
-                            device.lease.summary
-                        }}</span>
-                    </p>
-                </li>
-            </ul>
-        </section>
+                        <template v-if="device.jobs">
+                            <button
+                                type="button"
+                                class="device__jobs-head"
+                                :aria-expanded="jobs_open"
+                                :title="device.jobs.title"
+                                :aria-label="`${jobs_open ? 'Hide' : 'Show'} what ${device.label} runs. ${device.jobs.title}`"
+                                @click="toggle_jobs"
+                            >
+                                <span aria-hidden="true">{{ jobs_open ? '▾' : '▸' }}</span>
+                                <span class="device__jobs-kind">PROCESSES</span>
+                                <span :class="['device__jobs-summary', { 'device__jobs-summary--failed': device.jobs.failed }]">{{
+                                    device.jobs.summary
+                                }}</span>
+                            </button>
+                            <p v-if="jobs_open && !device.jobs.failed" class="device__jobs-note">
+                                Live processes grouped by task; queued work is not shown.
+                            </p>
+                            <ul v-if="jobs_open && device.jobs.rows.length" class="device__jobs">
+                                <li v-for="job in device.jobs.rows" :key="job.key" :class="['job', `job--${job.tone}`]">
+                                    <button
+                                        type="button"
+                                        class="job__head"
+                                        :aria-expanded="expanded_jobs.has(job.key)"
+                                        :title="job.title"
+                                        :aria-label="job.title"
+                                        @click="toggle_job(job.key)"
+                                    >
+                                        <span class="job__status">{{ job.status }}</span>
+                                        <span class="job__label">{{ job.label }}</span>
+                                        <span class="job__text">{{ job.text }}</span>
+                                        <span class="job__chev" aria-hidden="true">{{ expanded_jobs.has(job.key) ? '▾' : '▸' }}</span>
+                                    </button>
+                                    <ul v-if="expanded_jobs.has(job.key)" class="job__groups">
+                                        <li
+                                            v-for="group in job.groups"
+                                            :key="group.key"
+                                            :class="{ 'job__group--held': group.held }"
+                                            :title="group.title"
+                                            :aria-label="group.title"
+                                        >
+                                            <span class="job__group-name">{{ group.name }}</span>
+                                            <span>{{ group.text }}</span>
+                                        </li>
+                                    </ul>
+                                </li>
+                                <li v-if="device.jobs.more" class="device__memory-more">+{{ device.jobs.more }} MORE</li>
+                            </ul>
+                        </template>
+                        <p v-if="device.lease" class="device__lease" :title="device.lease.title" :aria-label="device.lease.title">
+                            <span class="device__jobs-kind">LEASE</span>
+                            <span :class="['device__jobs-summary', { 'device__jobs-summary--failed': device.lease.warn }]">{{
+                                device.lease.summary
+                            }}</span>
+                        </p>
+                    </li>
+                </ul>
+            </section>
+        </SectionBand>
     </div>
 </template>
 
@@ -4159,16 +4180,9 @@ onUnmounted(() => {
     gap: 2px;
 }
 
-/* DEVICES: pinned under the list (the list is the flex-grow item), so it sits
-   in the space a short rack leaves empty and is on screen however long the list is.
-   Capped, with its own scroll: an open JOBS or memory breakdown is taller than the rack on a
-   small window, and uncapped it took the list's whole height (the list shrinks to nothing
-   before a `flex: 0 0 auto` neighbour gives up a pixel). Never `flex-shrink`: against a long
-   list the section would give up its own rows first. The head stays put while it scrolls. */
+/* DEVICES: in the band pinned under the list, so it is on screen however long the list is. The band's limit and its one
+   scroll: owned by `section-band.ts` — see the note there. The head stays put while the band scrolls. */
 .rack__devices {
-    flex: 0 0 auto;
-    max-height: 45%;
-    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -5403,13 +5417,14 @@ span.mark__open-work {
     border-radius: 5px;
     min-height: 36px;
 }
-/* Settings and launch choices may grow; the device readout owns a separate visible region. */
+/* Settings and launch choices may grow; the section band owns a separate visible region. From a basis of 0, so a long list
+   takes no height from the band, and never under a quarter: a short window squeezes the band, not the agents. */
 .rack__body {
     display: flex;
     flex-direction: column;
     gap: 12px;
-    flex: 1 1 auto;
-    min-height: 0;
+    flex: 1 1 0;
+    min-height: 25%;
     overflow-y: auto;
     overflow-x: hidden;
 }

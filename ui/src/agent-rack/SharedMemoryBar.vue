@@ -206,11 +206,8 @@ function toggle_row(key: string): void {
 </template>
 
 <style scoped>
-/* Capped, with its own scroll, like DEVICES: open values can be taller than the rack. */
+/* Its limit and its scroll are the band's: owned by `section-band.ts` — see the note there. */
 .memory {
-    flex: 0 0 auto;
-    max-height: 45%;
-    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 4px;

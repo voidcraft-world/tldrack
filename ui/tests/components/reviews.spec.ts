@@ -8,6 +8,7 @@ import ReviewLine from '../../src/agent-rack/ReviewLine.vue';
 import ReviewPanel from '../../src/agent-rack/ReviewPanel.vue';
 import SessionInspector from '../../src/agent-rack/SessionInspector.vue';
 import type { OfferedTarget, ReviewsPanel, ReviewsSource, ReviewsView } from '../../src/agent-rack/review-client.ts';
+import { band_folded, fold_band } from '../../src/agent-rack/section-band.ts';
 import type { RackPayload, RackTransport } from '../../src/agent-rack/rack-transport.ts';
 import { set_office_enabled } from '../../src/composables/useRackPrefs.ts';
 
@@ -381,9 +382,11 @@ test('a report’s address opens it once reviews can be read, once, and the same
     expect(view.emitted('show_reviews')).toHaveLength(1);
     expect(window.location.hash).toBe('');
 
+    fold_band(true); // the report would be drawn in a folded band, out of sight
     window.history.replaceState(null, '', `#review=${id}`);
     window.dispatchEvent(new Event('hashchange'));
     expect(sent()).toEqual([read, read]);
+    expect(band_folded.value).toBe(false);
     window.history.replaceState(null, '', '#elsewhere');
     window.dispatchEvent(new Event('hashchange'));
     expect(sent()).toHaveLength(2);
