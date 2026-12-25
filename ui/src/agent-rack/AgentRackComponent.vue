@@ -4258,7 +4258,8 @@ onUnmounted(() => {
 .rack__devices-head > span {
     flex: 0 0 auto;
 }
-.rack__devices-head > .rack__devices-flag {
+.rack__devices-head > .rack__devices-flag,
+.rack :deep(.section-band__flag) {
     flex: 0 1 auto;
     min-width: 0;
     margin-left: auto;
@@ -4268,7 +4269,8 @@ onUnmounted(() => {
     white-space: nowrap;
     color: var(--fui-warn, #f8c146);
 }
-.rack__devices-head > .rack__devices-flag--bad {
+.rack__devices-head > .rack__devices-flag--bad,
+.rack :deep(.section-band__flag--bad) {
     color: var(--fui-bad, #ff7b72);
 }
 .rack__devices-list {

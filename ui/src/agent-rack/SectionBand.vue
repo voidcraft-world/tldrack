@@ -17,6 +17,7 @@ import {
     save_band_share,
 } from './section-band.ts';
 import { use_canvas_pointer_drag } from './useCanvasPointerDrag.ts';
+import './rack-grip.css';
 
 const props = defineProps<{
     /** The sections drawn now, by name. One alone has its own head and needs no second one over it. */
@@ -46,8 +47,9 @@ const { begin, move, end } = use_canvas_pointer_drag(
     'y',
     () => {
         const rack = rack_height();
+        if (!root.value || rack <= 0) return null;
         // From the height on screen, which can be under the limit. Up is more.
-        return rack > 0 ? { value: (root.value!.getBoundingClientRect().height / rack) * 100, scale: -100 / rack } : null;
+        return { value: (root.value.getBoundingClientRect().height / rack) * 100, scale: -100 / rack };
     },
     resize,
     save_band_share,
@@ -95,7 +97,7 @@ onBeforeUnmount(unfollow);
     >
         <button
             v-if="!folded"
-            class="section-band__grip"
+            class="section-band__grip rack-grip"
             type="button"
             role="separator"
             aria-orientation="horizontal"
@@ -163,21 +165,6 @@ onBeforeUnmount(unfollow);
     cursor: row-resize;
     touch-action: none;
 }
-.section-band__grip::after {
-    content: '';
-    display: block;
-    width: 36px;
-    height: 3px;
-    margin: auto;
-    border-radius: 2px;
-    background: var(--rack-muted);
-    opacity: 0.6;
-}
-.section-band__grip:hover::after,
-.section-band__grip:focus-visible::after {
-    opacity: 1;
-    background: var(--color-accent-green, #93ffd4);
-}
 .section-band__grip:focus-visible,
 .section-band__head:focus-visible {
     outline: 1px solid var(--color-accent-green, #93ffd4);
@@ -197,19 +184,6 @@ onBeforeUnmount(unfollow);
     font-size: 11.5px;
     letter-spacing: 0.08em;
     cursor: pointer;
-}
-.section-band__flag {
-    flex: 0 1 auto;
-    min-width: 0;
-    margin-left: auto;
-    margin-right: 10px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--fui-warn, #f8c146);
-}
-.section-band__flag--bad {
-    color: var(--fui-bad, #ff7b72);
 }
 @media (pointer: coarse) {
     .section-band__grip {

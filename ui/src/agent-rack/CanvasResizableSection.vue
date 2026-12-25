@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { CANVAS_SECTION_LIMITS, clamp_section_height, parse_section_height, type CanvasSection } from './canvas-sections.ts';
 import { use_canvas_pointer_drag } from './useCanvasPointerDrag.ts';
+import './rack-grip.css';
 
 const props = defineProps<{ section: CanvasSection; label: string; default_height: string }>();
 const emit = defineEmits<{ (event: 'dragging', active: boolean): void }>();
@@ -63,7 +64,7 @@ onBeforeUnmount(() => observer?.disconnect());
     >
         <div class="canvas-section__body"><slot :resized="height !== null" /></div>
         <button
-            class="canvas-section__grip"
+            class="canvas-section__grip rack-grip"
             type="button"
             role="separator"
             aria-orientation="horizontal"
@@ -108,21 +109,6 @@ onBeforeUnmount(() => observer?.disconnect());
     background: var(--rack-base);
     cursor: row-resize;
     touch-action: none;
-}
-.canvas-section__grip::after {
-    content: '';
-    display: block;
-    width: 36px;
-    height: 3px;
-    margin: auto;
-    border-radius: 2px;
-    background: var(--rack-muted);
-    opacity: 0.6;
-}
-.canvas-section__grip:hover::after,
-.canvas-section__grip:focus-visible::after {
-    opacity: 1;
-    background: var(--color-accent-green);
 }
 .canvas-section__grip:focus-visible {
     outline: 1px solid var(--color-accent-green);
