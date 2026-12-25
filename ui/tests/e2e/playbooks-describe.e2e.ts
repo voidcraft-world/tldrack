@@ -1,7 +1,8 @@
 /**
  * Journey: the operator describes a procedure in their own words, in several lines. Two presses start one session, whose first
  * prompt names the file that keeps those words. It proposes a playbook, which opens on the board as a draft; ACCEPT makes that
- * very text a playbook. A second session proposes a change that takes ASK FIRST off. The board marks it, EDIT FIRST puts it back,
+ * very text a playbook. Until the draft comes the page names the session and says that it waits for answers, also after a reload.
+ * A second session proposes a change that takes ASK FIRST off. The board marks it, EDIT FIRST puts it back,
  * and the version that is kept is the operator's. Nothing but the two sessions was started.
  *
  * THE AGENT IS A DOUBLE (`scripts/review_double.py`): the bridge starts it with the request it wrote, and it runs the first command
@@ -18,8 +19,8 @@ import { after, before, describe, test } from 'node:test';
 import type { Page } from 'playwright';
 import { PLAYBOOKS_PAGE } from '../../src/config/pages.ts';
 import {
-    type BoardHands, UI_TIMEOUT_MS, board_hands, bridge_json, briefed_sessions, current_rack, open_page, run_in_pane, save_directories,
-    set_feature, start_rack, step_sessions, stop_rack, watch, worker_brief,
+    type BoardHands, UI_TIMEOUT_MS, board_hands, bridge_json, briefed_sessions, current_rack, eventually, finish_turn, open_page, run_in_pane,
+    save_directories, set_feature, snapshot, start_rack, step_sessions, stop_rack, watch, worker_brief,
 } from './harness.ts';
 
 const WORDS = 'Every Friday I do the pots.\n\n- first the fern gets water\n- then I look at it myself';
@@ -68,8 +69,17 @@ describe('a playbook that is described, proposed and accepted', { timeout: 150_0
 
     test('two presses start a session that is told to read the guide, and names the file with every word', async () => {
         const session = await describe_it(WORDS);
+        // The form is closed, and the page still says who writes: also when it is opened again, and until the draft comes.
+        const writer = board.locator('.writer', { hasText: session });
+        await writer.getByRole('button', { name: `Open ${session}` }).waitFor({ timeout: UI_TIMEOUT_MS });
+        // Once the double has said that its own turn is over.
         const { command, status } = await worker_brief(session);
         assert.deepEqual([command, status], ['tldrack playbook guide', 0]);
+        await eventually('the double ended its turn', async () => (await snapshot()).sessions.some((row) => row.session === session && row.state === 'free'));
+        await finish_turn(session, 'Two are yours:\n\n- [ ] Which pot comes first?\n- [ ] How much water does it get?');
+        await writer.getByText('waits for your answers').waitFor({ timeout: UI_TIMEOUT_MS });
+        await board.reload();
+        await writer.getByText('waits for your answers').waitFor({ timeout: UI_TIMEOUT_MS });
         const kept = join(current_rack().root, 'state', 'plan-asks');
         assert.deepEqual(readdirSync(kept).map((name) => readFileSync(join(kept, name), 'utf8')), [`${WORDS}\n`]);
 
@@ -81,6 +91,7 @@ describe('a playbook that is described, proposed and accepted', { timeout: 150_0
                 { id: 'look', kind: 'you', title: LOOK, after: ['fern'] },
             ],
         });
+        await writer.waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
         const shown = JSON.stringify(await body_now(`draft=${draft}`));
         await step(LOOK).waitFor({ timeout: UI_TIMEOUT_MS });
         assert.equal(await board.getByRole('button', { name: 'RUN', exact: true }).count(), 0);

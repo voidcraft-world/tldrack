@@ -11,6 +11,7 @@ from agent_canvas.delivery import (
     input_box_draft,
     pending_question,
 )
+from agent_canvas.host import turn_row
 
 RULE = "─" * 40
 IDLE = f"some output\n{RULE}\n❯ \n{RULE}\n  92% left · 5h 53%\n"
@@ -144,3 +145,10 @@ def test_a_vouched_line_needs_a_state_a_hook_reported():
 def test_a_trust_prompt_and_an_unvouched_running_turn_hold():
     assert decide_delivery("free", None, f"Do you trust the files here?\n{IDLE}") == ("queue", "a trust prompt is on screen")
     assert decide_delivery(None, None, f"• Working (3s • esc to interrupt)\n{IDLE}") == ("queue", "agent is working")
+
+
+def test_an_answer_reaches_a_session_whose_turn_ended_on_a_question_and_waits_for_one_that_runs():
+    ended = turn_row({"state": "attention", "asking": {"by": "closing", "turn": "free"}})
+    assert decide_delivery(ended["state"], ended.get("message"), IDLE)[0] == decide_delivery("free", None, IDLE)[0]
+    for asking in ({"by": "tool", "turn": "busy"}, None, "odd"):
+        assert turn_row({"state": "attention", "asking": asking})["state"] == "attention"

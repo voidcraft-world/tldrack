@@ -19,6 +19,13 @@ import urllib.request
 HOST_TIMEOUT_SECONDS = 2
 
 
+def turn_row(row: dict) -> dict:
+    """The row of a session whose last message asks the operator something, with the state of its turn. The turn is over, so an
+    answer from the canvas can be typed: owned by bridge/tldrack/asks.py (`turn_state`) — see the note there."""
+    asking = row.get("asking")
+    return {**row, "state": asking.get("turn")} if isinstance(asking, dict) and asking.get("by") == "closing" else row
+
+
 class HostClient:
     def __init__(self, status_port: int) -> None:
         self._base = f"http://127.0.0.1:{int(status_port)}"
@@ -33,7 +40,7 @@ class HostClient:
         rows = payload.get("sessions") if isinstance(payload, dict) else None
         if not isinstance(rows, list):
             return {}
-        return {row["session"]: row for row in rows if isinstance(row, dict) and isinstance(row.get("session"), str)}
+        return {row["session"]: turn_row(row) for row in rows if isinstance(row, dict) and isinstance(row.get("session"), str)}
 
     def raise_attention(self, session: str, message: str) -> bool:
         body = json.dumps({"session": session, "state": "attention", "message": message}).encode()

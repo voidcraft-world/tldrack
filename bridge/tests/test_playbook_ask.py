@@ -15,6 +15,7 @@ from tldrack.playbooks import ask, wire
 from tldrack.playbooks.store import PlaybookStore
 from tldrack.profiles import ProfileRegistry
 
+from test_memory_routes import LINEAGES, PANE_OF
 from test_plan_access import kept_file
 from test_playbook_routes import MARK, bridge  # noqa: F401  (the fixture)
 from test_playbook_store import agent
@@ -72,7 +73,7 @@ def test_a_press_starts_one_session_there_with_the_request_and_stores_nothing(br
     assert (status, reply) == (200, {"ok": True, "session": argv[argv.index("-s") + 1], "directory": moss})
     assert argv[argv.index("-c") + 1] == moss
     assert any(shlex.quote(ask.describe_text(about, None)) in part for part in argv)
-    assert "purpose" not in json.loads(argv[-1])  # it holds no step of a run
+    assert json.loads(argv[-1])["purpose"] == "describe"  # it holds no step of a run
     assert bridge.rows() == before
 
 
@@ -96,6 +97,50 @@ def test_the_words_are_in_no_log_and_no_label(bridge, capsys):  # noqa: F811
     assert row["auto_name"] == "playbook-draft"
     said = capsys.readouterr()
     assert MARK not in snapshot and MARK not in said.out + said.err
+
+
+def writers(bridge) -> list[dict]:  # noqa: F811
+    return bridge.read()[1]["writers"]
+
+
+def hook(bridge, session: str, event: str, **payload) -> None:  # noqa: F811
+    response, text = bridge.rack.call("POST", f"/hook?session={session}&event={event}", payload)
+    assert response.status == 200, text
+
+
+def test_the_list_says_who_writes_and_who_waits_until_the_session_is_gone(bridge):  # noqa: F811
+    tide = bridge.directory("tide")
+    bridge.saves(tide)
+    assert writers(bridge) == []
+    session = bridge.act(action="describe", about="Water the fern.", directory=tide, if_rev=0)[1]["session"]
+    line = {"session": session, "label": "playbook-draft"}
+    assert writers(bridge) == [{**line, "state": "idle"}]  # it has not reported yet
+    hook(bridge, session, "UserPromptSubmit", prompt="go")
+    assert writers(bridge) == [{**line, "state": "writing"}]
+    asked = {"tool_name": "request_user_input_async", "tool_use_id": "call_1", "tool_input": {"questions": [{"title": "Which?"}]}}
+    hook(bridge, session, "PreToolUse", **asked)
+    hook(bridge, session, "PreToolUse", tool_name="clocksleep")
+    assert writers(bridge) == [{**line, "state": "asks"}]
+    hook(bridge, session, "UserPromptSubmit", prompt="the fern")
+    hook(bridge, session, "Stop", last_assistant_message="Two are yours:\n\n- [ ] Which bed is first?\n- [ ] How much water?")
+    assert writers(bridge) == [{**line, "state": "asks"}]
+    bridge.tmux.panes.pop(session)
+    assert writers(bridge) == []
+
+
+def test_the_draft_takes_the_line_away_for_good(bridge):  # noqa: F811
+    tide, author = bridge.directory("tide"), "rs-dev-a"
+    bridge.saves(tide)
+    stamp = {"id": LINEAGES[author], "parent_id": LINEAGES["rs-dev-b"]}
+    bridge.tmux.panes[author] = {**stamp, "purpose": "describe"}
+    said = {"if_rev": 0, "body": {"format": wire.PLAYBOOK_FORMAT, "title": "Garden", "steps": [agent("t", tide)]}}
+    assert bridge.ask("POST", wire.PLAYBOOK_DRAFT_ROUTE, {**said, "if_rev": 3}, pane=PANE_OF[author])[0] >= 400
+    assert [one["session"] for one in writers(bridge)] == [author]  # a refused one is no draft
+    status, reply = bridge.ask("POST", wire.PLAYBOOK_DRAFT_ROUTE, said, pane=PANE_OF[author])
+    assert status == 200, reply
+    assert writers(bridge) == [] and bridge.tmux.panes[author] == stamp
+    assert bridge.act(action="discard", draft=reply["draft"])[0] == 200
+    assert writers(bridge) == []
 
 
 def refused(bridge, **more):  # noqa: F811

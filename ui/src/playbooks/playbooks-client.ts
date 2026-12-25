@@ -72,6 +72,7 @@ import {
     type PlaybookRun,
     type PlaybookSkillsReply,
     type PlaybookStartReply,
+    type PlaybookWriter,
 } from '@tldrack/schemas/playbooks';
 import { z } from 'zod';
 import { controls, needs_operator, type StepPress } from './run-view.ts';
@@ -165,6 +166,8 @@ export interface Desk {
     books: readonly Book[];
     /** The drafts that wait, the newest first. */
     drafts: readonly Book[];
+    /** The sessions DESCRIBE IT started that have proposed no draft yet: owned by `bridge/tldrack/playbooks/writers.py`. */
+    writers: readonly PlaybookWriter[];
     shown: Book | null;
     directories: readonly string[];
     /** By directory: the skills a session there would have, once they were read. */
@@ -283,6 +286,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
     let sent_to: string | null = null;
     let made = 0;
     let directories: string[] = [];
+    let writers: readonly PlaybookWriter[] = [];
     let skills: ReadonlyMap<string, Skills> = new Map();
     const list: Pick<Desk, 'status' | 'error' | 'listed'> = { status: 'loading', listed: false };
     let save_timer: unknown = null;
@@ -295,7 +299,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         refusals: playbook_error_reply_schema,
         pace: () => POLL_MS,
         poll: () => void poll(),
-        signature: () => JSON.stringify([list, directories, held, drafted]),
+        signature: () => JSON.stringify([list, directories, writers, held, drafted]),
         forget: () => {},
         forget_count: () => {},
     });
@@ -387,9 +391,10 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         drafted = [...gone, ...waiting];
     }
 
-    function take_list({ playbooks, runs, drafts, directories: saved }: PlaybookListReply): void {
+    function take_list({ playbooks, runs, drafts, writers: writing, directories: saved }: PlaybookListReply): void {
         list.listed = true;
         directories = saved.map(({ path }) => path);
+        writers = writing;
         const creating = held.some(({ id, out }) => id === null && out !== null);
         const listed = playbooks.flatMap((row) => {
             const one = held.find(({ id }) => id === row.id) ?? (creating ? null : hold({ key: row.id, id: row.id }));
@@ -939,7 +944,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         view: () => {
             const [books, drafts] = [held.map(book), drafted.map(book)];
             const on_board = [...books, ...drafts].find(({ key }) => key === shown?.key) ?? null;
-            return { ...list, books, drafts, shown: on_board, directories, skills };
+            return { ...list, books, drafts, writers, shown: on_board, directories, skills };
         },
         show: (key) => {
             const one = by_key(key);

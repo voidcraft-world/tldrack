@@ -52,6 +52,7 @@ from urllib.parse import parse_qs, urlencode, urlparse, urlsplit
 import click
 
 from tldrack import antigravity_hooks
+from tldrack import asks
 from tldrack import own_page
 from tldrack import page_origins
 from tldrack.activity import KEEP_ACTIVITY, activity_update_for_event
@@ -117,6 +118,7 @@ from tldrack.playbooks.engine import Rack as PlaybookRack
 from tldrack.playbooks.engine import Start as PlaybookStart
 from tldrack.playbooks.routes import PlaybookRoutes
 from tldrack.playbooks.skills import Accounts as SkillAccounts
+from tldrack.playbooks import writers as playbook_writers
 from tldrack.playbooks.step_routes import answer_draft as answer_playbook_draft
 from tldrack.playbooks.step_routes import answer_verb as answer_step_verb
 from tldrack.playbooks.store import PlaybookStore
@@ -180,7 +182,8 @@ from tldrack import next_step as next_step_mod
 from tldrack import doctor as doctor_mod
 from tldrack import update as update_mod
 from tldrack.codex_closing import read_codex_turn
-from tldrack.codex_rollout import codex_uses_auto_review
+from tldrack.closing_ask import closing_asks
+from tldrack.codex_rollout import codex_uses_auto_review, read_codex_records
 from tldrack.sinks import PRIORITY_HIGH
 from tldrack.notify import (
     EVENT_DOORS,
@@ -617,9 +620,8 @@ def _session_row(session: str, entry: dict, now: float) -> dict:
     """
     return {
         "session": session,
-        "state": entry["state"],
-        "age_seconds": round(now - entry["at"], 1),
-        "message": entry["message"],
+        # `state`, `age_seconds`, `message`, and `asking` while a question waits for the operator (asks.py).
+        **asks.row_fields(entry["state"], entry["at"], entry["message"], entry.get("ask"), now),
         "activity": entry["activity"],
         # Step progress from the agent's task-list tool calls (tasks.py).
         "tasks": task_progress(entry.get("tasks")),
@@ -685,8 +687,12 @@ class StatusStore:
         event: str | None = None,
         reported: str | None = None,
         origin: str | None = None,
+        fold_ask: Callable[[asks.Ask | None], asks.Ask | None] | None = None,
     ) -> dict:
         """Record a report; returns the previous entry ({} on first report).
+
+        `fold_ask` maps the question that waits for the operator to the next one (asks.py `after`), under the lock as
+        `fold_tasks` is. None carries it forward.
 
         `origin` is who wrote a `UserPromptSubmit`'s prompt (`attention.prompt_origin`): with `event`
         and `state` it moves the turn's `quiet` value (quiet_turns.py `after`).
@@ -735,6 +741,7 @@ class StatusStore:
                 "fresh": state == "free" and was_fresh,
                 "prompted": prompted_after(previous, state, fresh),
                 "quiet": quiet_turns.after(previous.get("quiet"), event, state, origin),
+                "ask": previous.get("ask") if fold_ask is None else fold_ask(previous.get("ask")),
                 **_open_work_fields(previous, clear=open_work is None),
                 "at": time.monotonic(),
                 **self._stamp_locked("hook"),
@@ -835,6 +842,8 @@ class StatusStore:
                 "fresh": state == "free" and previous.get("fresh", False),
                 "prompted": prompted_after(previous, state, KEEP),
                 "quiet": quiet_turns.after(previous.get("quiet"), None, state),
+                # A turn the hooks missed was started by a prompt they missed, which is what ends a closing's question.
+                "ask": None if state == "busy" and previous.get("state") != "busy" else previous.get("ask"),
                 "at": time.monotonic(),
                 **self._stamp_locked("index"),
                 "reason": reason,
@@ -860,6 +869,56 @@ class StatusStore:
                 "wall_at": 0.0,  # any live index report outranks a pre-restart Stop
             }
             return True
+
+    def ask_of(self, session: str) -> asks.Ask | None:
+        with self._lock:
+            return self._sessions.get(session, {}).get("ask")
+
+    def set_closing_ask(self, session: str, at: float) -> None:
+        """The turn-over row a restart lost and the index rebuilt had ended on a question (`recover_turn_end`)."""
+        with self._lock:
+            entry = self._sessions.get(session)
+            if entry is not None and entry["state"] in TURN_OVER_STATES and entry.get("ask") is None:
+                entry["ask"] = asks.Ask(asks.CLOSING, at)
+
+    def restore_codex_ask(self, session: str, profile: str, found: asks.CodexAsk, pane: dict) -> bool:
+        """Install the row of a Codex session whose rollout left a question open, or lay it on the row its verdict restored.
+        Any hook during the read wins, as in `restore_codex`."""
+        with self._lock:
+            entry = self._sessions.get(session)
+            if entry is not None:
+                if entry["source"] != "rollout" or found.running or entry.get("ask") is not None:
+                    return False
+                entry["ask"] = found.ask
+                return True
+            self._sessions[session] = {
+                "state": "busy" if found.running else "free",
+                "message": None,
+                "activity": None,
+                "profile": profile,
+                "codex_owner": codex_owner(pane),
+                "prompted": True,
+                "ask": found.ask,
+                "turn": next(_TURN_TOKENS),
+                "at": time.monotonic(),
+                **self._stamp_locked("rollout"),
+                "wall_at": 0.0,
+            }
+            return True
+
+    def tool_asks(self) -> list[str]:
+        with self._lock:
+            return [name for name, entry in self._sessions.items() if (ask := entry.get("ask")) and ask.by == asks.TOOL]
+
+    def see_title(self, session: str, title: object) -> bool:
+        """A pane's title, read for the question it may no longer show (asks.py `seen_title`). True when that ended the ask."""
+        with self._lock:
+            entry = self._sessions.get(session)
+            ask = entry.get("ask") if entry is not None else None
+            if entry is None or ask is None:
+                return False
+            entry["ask"] = asks.seen_title(ask, title)
+            return entry["ask"] is None
 
     def drop_reused_codex(self, panes: dict) -> list[str]:
         """A live name changed owners without a hook or a bridge spawn."""
@@ -1046,6 +1105,7 @@ class StatusStore:
                 "cwd": None,
                 "profile": None,
                 "state_source": None,
+                "asking": None,
                 "fresh": False,
                 "prompted": False,
                 **verdict_row_fields(None),
@@ -1397,6 +1457,7 @@ def build_status_handler(
         """What the phone policy reads: the store's rows for LIVE sessions, each carrying `stuck`. A
         dead row's last state describes nobody, and a stale `busy` on one would read as stuck."""
         live = list_tmux_sessions()
+        recover_codex_asks(live)
         rows = [dict(row) for row in store.list() if row["session"] in live]
         labels = auto_names.get_all() if auto_names is not None else {}
         for row in rows:
@@ -1521,6 +1582,7 @@ def build_status_handler(
         for name in store.drop_reused_codex(panes):
             verdict_left_row(name, "expired")
         recover_codex(panes)
+        recover_codex_asks(panes)
         store_rows = store.list()
         # A hook-reported cwd (where Claude is) overrides the pane's (where the
         # shell is) BEFORE merge and repo resolution, so `cwd` and `repo` move
@@ -1630,6 +1692,11 @@ def build_status_handler(
         for row in sessions:
             if row.get("live") and row.get("state") in TURN_OVER_STATES and row["session"] in quiet:
                 row["quiet"] = True
+        # Additive per-row `asking` `{by, turn}` on a live row with a question open for the operator (asks.py).
+        asking = {entry["session"]: entry["asking"] for entry in store_rows if entry.get("asking")}
+        for row in sessions:
+            if row.get("live") and row["session"] in asking:
+                row["asking"] = asking[row["session"]]
         # Additive per-row `prompted: true` on a live row whose conversation ran a turn (§ Prompted sessions).
         prompted = {entry["session"] for entry in store_rows if entry.get("prompted")}
         for row in sessions:
@@ -1848,6 +1915,10 @@ def build_status_handler(
                 plans.append((closed_id, entry, plan))
         return plans
 
+    def turn_rows_now() -> list[dict]:
+        """The snapshot's rows for a reader that acts on a turn's end (asks.py § WHO READS WHICH)."""
+        return asks.turn_rows(snapshot_payload().get("sessions") or [])
+
     def notify_snapshot() -> None:
         """Push the current snapshot to SSE clients. Skips the tmux subprocess
         entirely when nobody is listening."""
@@ -1857,10 +1928,13 @@ def build_status_handler(
     def record_transition(session: str, event: str, previous: dict, state: str, activity: object) -> None:
         """Ring-buffer + push a ticker entry when the report changed something
         user-visible (see history.py)."""
-        if state == "attention" and previous.get("state") != "attention":
-            signals.put("wait_started", session)  # the denominator for every ping (rack_metrics.py)
         if state == "free" and playbook_engine is not None:  # a turn's end can be what a step waits for
             playbook_engine.session_moved()
+        # From here on, what the operator saw and sees (asks.py `shown_state`).
+        state = asks.shown_state(state, store.ask_of(session)) or state
+        previous = {**previous, "state": asks.shown_state(previous.get("state"), previous.get("ask"))}
+        if state == "attention" and previous.get("state") != "attention":
+            signals.put("wait_started", session)  # the denominator for every ping (rack_metrics.py)
         entry = transition_entry(session, event, previous, state, activity)
         if entry is not None:
             transitions.append(entry)
@@ -1898,12 +1972,19 @@ def build_status_handler(
         table = read_process_table()
         return work_children(parse_ps_table(table), [entry.pid])[entry.pid] if table else 0
 
+    def drop_skipped_asks() -> bool:
+        """A question the operator skipped in the pane, which only its title tells (asks.py `seen_title`)."""
+        asked = store.tool_asks()
+        panes = list_tmux_sessions() if asked else {}
+        skipped = [name for name in asked if name in panes and store.see_title(name, panes[name].get("title"))]
+        return bool(skipped)
+
     def refresh_turn_over_transcripts() -> bool:
         """Re-tail each turn-over row's transcript, every arbiter tick; True when a
         stop failure moved. A cut-off turn can land with no hook at all
         (TranscriptTracker.refresh owns why) — and is then free only because the
         arbiter corrected it, which is exactly the tick this runs at the end of."""
-        changed = False
+        changed = drop_skipped_asks()
         for session, version in store.versions().items():
             if version["state"] in TURN_OVER_STATES:
                 changed |= transcripts.refresh(session)
@@ -1996,7 +2077,7 @@ def build_status_handler(
         index = index_after_write(session)
         entry = index.get(session)
         shells_now = functools.cache(lambda: shells_of(entry) if entry is not None else arbiter.last_work().get(session, 0))
-        state = settled_state(store.get(session)["state"], entry, shells_now, session in arbiter.unbacked_shells())
+        state = settled_state(asks.turn_state(store.get(session)), entry, shells_now, session in arbiter.unbacked_shells())
         descendants = children_now().get(session, 0)
         agents, workflows = in_process_now(session, index)
         reason = held_reason(state, descendants, agents + workflows)
@@ -2046,7 +2127,45 @@ def build_status_handler(
     pending_codex: set[str] = set()
     if records is not None and profiles is not None and verdicts is not None:
         pending_codex = {name for name in verdicts.sessions() if record_kind(records.get(name), profiles) == "codex"}
+    # The Codex sessions whose question a restart lost from memory (asks.py § A RESTART), each looked at once.
+    pending_asks: set[str] = set()
+    if records is not None and profiles is not None:
+        pending_asks = {name for name in records.not_live(()) if record_kind(records.get(name), profiles) == "codex"}
     recovery_lock = threading.Lock()
+
+    def reads_closing(session: str, pane: dict | None = None) -> bool:
+        """Whether a turn's last message is the operator's to answer. A LEAD's worker writes it to its lead. `pane`: the
+        session's, when its row is only now rebuilt."""
+        lineage = ((pane or {}).get("lineage") or {}).get("id")
+        return lead_service is None or not lead_service.is_worker(session, lineage)
+
+    def fold_ask_event(session: str, event: str, payload: dict, state: str, ask: asks.Ask | None) -> asks.Ask | None:
+        """asks.py `after` for one main-thread hook. A prompt that a background task of the session wrote answers nothing."""
+        own = event == "UserPromptSubmit" and prompt_origin(payload.get("prompt")) == "task"
+        reads = event == "Stop" and reads_closing(session)
+        return asks.after(ask, event, payload, state, time.monotonic(), own_prompt=own, reads_closing=reads)
+
+    def recover_codex_asks(panes: dict) -> None:
+        """One bounded read of each live Codex session's rollout, at the first listing after a start."""
+        if records is None or profiles is None:
+            return
+        with recovery_lock:
+            for session in pending_asks.intersection(panes):
+                pending_asks.remove(session)
+                record, pane = records.get(session), panes[session]
+                conversation = record.get("agent_session_id") if record is not None else None
+                account = profiles.describe(record.get("profile")) if record is not None else None
+                path = find_transcript(account["config_dir"], conversation, "codex") if account and conversation else None
+                if record is None or account is None or path is None:
+                    continue
+                profile = codex_profile(pane, record, {"agent_session_id": conversation, "transcript_path": path}, profiles)
+                if profile is None:
+                    continue
+                turn = read_codex_records(path, account["config_dir"], conversation, asks.ROLLOUT_TAIL_BYTES)
+                now, wall = time.monotonic(), time.time()
+                found = asks.codex_ask(turn, pane.get("title"), now=now, wall=wall, reads_closing=reads_closing(session, pane))
+                if found is not None:
+                    store.restore_codex_ask(session, profile, found, pane)
 
     def recover_codex(panes: dict | None = None) -> None:
         """One bounded check per live candidate, shared by snapshots and a review arriving first."""
@@ -2099,6 +2218,18 @@ def build_status_handler(
         if repainted:
             notify_snapshot()
 
+    def recover_closing_ask(session: str, entry: IndexEntry) -> None:
+        """The question a restart lost with the row, read again from the turn's last message (asks.py § A RESTART)."""
+        path = find_transcript(entry.root, entry.agent_session_id) if entry.agent_session_id else None
+        reading = (
+            turn_reading(session, path, entry.agent_session_id)
+            if path and reads_closing(session, list_tmux_sessions().get(session))
+            else None
+        )
+        if reading is not None and closing_asks(reading.closing.tail):
+            since = max(0.0, time.time() - entry.status_at) if entry.status_at else 0.0
+            store.set_closing_ask(session, time.monotonic() - since)
+
     def recover_turn_end(session: str) -> None:
         """A row the index just rebuilt after a restart: its kept verdict comes back when it is
         provably the same turn (verdicts.py § WHY A RESTORE CANNOT LIE); otherwise a turn end whose
@@ -2106,6 +2237,7 @@ def build_status_handler(
         entry = arbiter.last_index().get(session)
         if entry is None:
             return
+        recover_closing_ask(session, entry)
         kept = verdicts.get(session) if verdicts is not None else None
         if kept is not None:
             reading = turn_reading(session, kept["transcript_path"], kept["agent_session_id"])
@@ -2630,7 +2762,14 @@ def build_status_handler(
 
     def start_describe_session(text: str, directory: str) -> tuple[int, dict]:
         """DESCRIBE IT (playbooks/ask.py). Named by a fixed title: no model reads the operator's words for a label."""
-        return start_asked_session(text, directory, "PLAYBOOKS page", title="playbook draft")
+        stamp = {"purpose": playbook_writers.PURPOSE}
+        return start_asked_session(text, directory, "PLAYBOOKS page", stamp=stamp, title="playbook draft")
+
+    def describing_now() -> list[dict]:
+        labels = auto_names.get_all() if auto_names is not None else {}
+        panes = list_tmux_sessions()
+        recover_codex_asks(panes)  # the page may be the first to look after a restart
+        return playbook_writers.writers(panes, store.list(), labels)
 
     def restamp_lineage(session: str, stamp: dict) -> bool:
         """Set a live session's `@vc_lineage` (lead adopt: the fresh lead wears its run's identity)."""
@@ -2654,7 +2793,7 @@ def build_status_handler(
         """The id of the entry that opened the turn `session` is in now, or None when the bridge cannot be sure: the
         turn is over, or the last transcript read is not of the conversation its hooks name (a CLI whose transcript is
         not read, Codex today, started where Claude ran)."""
-        if store.get(session).get("state") not in ("busy", "attention"):
+        if asks.turn_state(store.get(session)) not in ("busy", "attention"):
             return None
         opening = transcripts.turn_opening(session) or {}
         conversation = hooked_conversation(session)
@@ -2678,7 +2817,7 @@ def build_status_handler(
     # A finished turn's reviews (review_service.py), in the same file, on a switch of their own. Shared memory's holds back
     # only their findings.
     review_sources = ReviewSources(
-        rows=lambda: snapshot_payload().get("sessions") or [],
+        rows=turn_rows_now,
         conversation_of=hooked_conversation,
         transcripts=transcripts,
         checklists=checklists,
@@ -2733,7 +2872,7 @@ def build_status_handler(
             panes = read_tmux_sessions()
             if panes is None:
                 return None
-            reported = {row["session"]: row for row in store.list()}
+            reported = {row["session"]: row for row in asks.turn_rows(store.list())}
             live = {}
             for name, pane in panes.items():
                 stamp, row = pane.get("lineage") or {}, reported.get(name) or {}
@@ -2779,7 +2918,9 @@ def build_status_handler(
                 log=lambda message: click.echo(message, err=True),
             ),
         )
-        playbook_routes = PlaybookRoutes(playbook_engine, launch_directories.view, claude_accounts, start_describe_session)
+        playbook_routes = PlaybookRoutes(
+            playbook_engine, launch_directories.view, claude_accounts, start_describe_session, describing_now
+        )
 
     if decision_inbox is not None and decisions is not None:
         decision_inbox.on_resolved(decisions.record_inbox)
@@ -2808,7 +2949,7 @@ def build_status_handler(
             # LEAD STALLED's threshold: lead/stall.py `STALL_ENV`, five minutes unless the operator says otherwise.
             stall_seconds=lead_stall.environ_threshold(lambda message: click.echo(message, err=True)),
             bridge=LeadBridge(
-                rows=lambda: snapshot_payload().get("sessions") or [],
+                rows=turn_rows_now,
                 summaries=lambda: snapshot_payload().get("profiles") or [],
                 ranked=ranked_profiles,
                 accounts=lambda: account_lines(snapshot_payload(), time.time()),
@@ -3990,7 +4131,7 @@ def build_status_handler(
                     names,
                     wanted,
                     timeout_ms,
-                    read_state=lambda name: store.get(name)["state"],
+                    read_state=lambda name: asks.turn_state(store.get(name)),
                     list_ids=list_session_ids,
                     client_gone=lambda: peer_closed(self.connection),
                 )
@@ -5118,7 +5259,7 @@ def build_status_handler(
                 self._send_json(status, body)
                 return
             session = payload.get("session")
-            row = next((row for row in snapshot_payload().get("sessions") or [] if row.get("session") == session), None)
+            row = next((row for row in turn_rows_now() if row.get("session") == session), None)
             if row is None or not isinstance(session, str):
                 self._send_json(404, {"ok": False, "error": "no such live session", "text": text})
                 return
@@ -5474,7 +5615,11 @@ def build_status_handler(
                     return None
                 return DraftAuthor(lineage=by.lineage, name=by.name) if by is not None else None
 
-            self._send_json(*answer_playbook_draft(playbook_routes.engine, body, author, playbook_routes.saved_directories))
+            by = author()
+            status, reply = answer_playbook_draft(playbook_routes.engine, body, lambda: by, playbook_routes.saved_directories)
+            if status == 200 and by is not None and (done := playbook_writers.written(list_tmux_sessions(), by["lineage"])):
+                restamp_lineage(*done)
+            self._send_json(status, reply)
 
         def _handle_inbox_verb(self) -> None:
             """POST /inbox/answer|defer|dismiss|tasks — the operator's, from a browser page holding the secret."""
@@ -5845,6 +5990,7 @@ def build_status_handler(
                 event=event,
                 reported=reported,
                 origin=prompt_origin(payload.get("prompt")) if event == "UserPromptSubmit" else None,
+                fold_ask=None if is_subagent_hook(payload) else lambda ask: fold_ask_event(session, event, payload, state, ask),
             )
             if permissions is not None:
                 self._note_permission(session, event, payload, profile_hint, transcript_path)

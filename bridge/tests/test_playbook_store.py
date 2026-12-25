@@ -234,7 +234,7 @@ class Replay:
             return self.store.version(read) if "rev" in read else self.store.detail(read)
         listed = self.store.listing(read)
         rows = [self.row(run) for run in listed["runs"]]
-        return {**listed, "runs": rows, "directories": EXCHANGE["world"]["directories"]}
+        return {**listed, "runs": rows, "writers": [], "directories": EXCHANGE["world"]["directories"]}
 
     def verb(self, step: dict) -> dict:
         lineage = EXCHANGE["sessions"].get(step["as"], {}).get("lineage")

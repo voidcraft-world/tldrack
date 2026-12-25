@@ -817,6 +817,15 @@ export const playbook_row_schema = z
   .refine(...archive_is_idle);
 export type PlaybookRow = z.infer<typeof playbook_row_schema>;
 
+/** A session that DESCRIBE IT started, while no draft of it has come. `asks` waits for the operator's answers, `writing` works, and
+ *  `idle` does neither. `label` is the rack's name for it. */
+export const playbook_writer_schema = z.object({
+  session: z.string().min(1),
+  label: z.string().nullable(),
+  state: z.enum(['writing', 'asks', 'idle']),
+});
+export type PlaybookWriter = z.infer<typeof playbook_writer_schema>;
+
 /** 200 for the list, the newest playbook, run and draft first. `directories` are the saved launch directories a step can name. */
 export const playbook_list_reply_schema = z
   .object({
@@ -825,6 +834,8 @@ export const playbook_list_reply_schema = z
     archived: z.int().min(0).max(PLAYBOOKS_MAX),
     runs: z.array(playbook_run_row_schema).max(PLAYBOOKS_MAX),
     drafts: z.array(playbook_draft_row_schema).max(PLAYBOOK_DRAFTS_MAX),
+    /** The oldest first. None from a bridge that predates them. */
+    writers: z.array(playbook_writer_schema).default([]),
     directories: z.array(launch_directory_schema),
   })
   .refine(({ runs }) => runs.every(({ state }) => state === 'open'), { path: ['runs'], message: 'are open' });

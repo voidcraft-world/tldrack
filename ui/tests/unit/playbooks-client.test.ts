@@ -657,6 +657,20 @@ describe('DESCRIBE IT', () => {
         assert.deepEqual(d.bridge.actions().at(-1), { action: 'describe', about: 'Water it.', directory: MOSS, if_rev: 0 });
     });
 
+    test('its session is listed until its draft comes, on a page that was opened since as well', async () => {
+        const d = await desk_on();
+        assert.deepEqual(d.desk.view().writers, []);
+        await d.desk.describe('Water it.', MOSS, null);
+        await d.poll();
+        assert.deepEqual(d.desk.view().writers, [{ session: 'vc-7', label: 'playbook-draft', state: 'writing' }]);
+        d.bridge.state.writers[0]!.state = 'asks';
+        await d.poll();
+        assert.equal(d.desk.view().writers[0]!.state, 'asks');
+        d.bridge.state.writers = [];
+        await d.poll();
+        assert.deepEqual(d.desk.view().writers, []);
+    });
+
     test('every failure says whether something may have started, and nothing is sent twice', async () => {
         const d = await desk_on();
         const sent = () => d.bridge.actions().filter(({ action }) => action === 'describe').length;

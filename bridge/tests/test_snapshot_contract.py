@@ -272,6 +272,8 @@ def primed_snapshot(tmp_path_factory) -> dict:
         hook("vc-4", "SessionStart", {"source": "startup"})
         # A subagent's hook after the main thread's Stop turns the finished turn into `background`.
         hook("vc-5", "Stop", {})
+        # vc-7's turn ended on a question: `asking` (asks.py).
+        hook("vc-7", "Stop", {"last_assistant_message": "Which shelf comes first?"})
         hook("vc-5", "PreToolUse", {"agent_id": "fixture-agent", "tool_name": "Read", "tool_input": {"file_path": "/fixture/a"}})
         # vc-6's turn was cut off by a limit, and its statusline reports the context left.
         hook("vc-6", "Stop", {"transcript_path": str(transcripts["cut_off"])})

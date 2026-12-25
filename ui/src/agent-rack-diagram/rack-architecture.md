@@ -77,6 +77,7 @@ flowchart TD
     judge["turn end: refine_turn_end<br/>+ open-work judge (laya plugin)"]
     next["next step (next_step.py)<br/>rules first, else a local model when one is configured<br/>a SUGGESTION: rows carry it in live mode only"]
     attention["attention policy<br/>attention.py: ⚠️ new · repeat · parked · ⏳ while children run<br/>stuck.py: same command failed 4× · 20 min silent"]
+    asks["open question<br/>asks.py: asked with a tool · or by the last message<br/>shown as attention until answered"]
     out["/snapshot + SSE /events"]
     consumers["rack rows · the office"]
     presses["rack reports fired presses<br/>POST /next-step/event<br/>scored in next-step-log.jsonl"]
@@ -99,6 +100,7 @@ flowchart TD
     drift -->|"yes: 2 ticks running"| fallback --> store
     store --> judge --> store
     store --> attention --> out
+    relay --> asks --> store
     out -->|"observe, O(1)"| next -->|"live: row next_step"| out
     store --> out --> consumers
     consumers --> presses --> next
