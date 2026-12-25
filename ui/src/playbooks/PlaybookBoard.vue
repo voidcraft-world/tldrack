@@ -29,6 +29,9 @@ import { starter_title, type Starter } from './starters.ts';
 import StepPanel from './StepPanel.vue';
 import {
     add_step,
+    board_axis,
+    STEP_WIDTH,
+    step_width,
     after_run,
     change_step,
     connect,
@@ -91,7 +94,7 @@ const error = ref('');
 const graph = computed(() => (body.value ? to_board(body.value) : { nodes: [], edges: [] }));
 /** By step, what the draft does to it. */
 const marks = computed(() => new Map(draft_marks.value?.steps.map((one) => [one.step.id, one])));
-const nodes = computed(() => [
+const cards = computed(() => [
     ...graph.value.nodes.map((node) => ({ ...node, selected: !locked.value && selection.value.includes(node.id) })),
     // What it removes is on the board while it is only looked at: there is nothing in it to edit.
     ...(reading.value && draft_marks.value ? removed_steps(draft_marks.value) : []).map((data) => ({
@@ -102,6 +105,44 @@ const nodes = computed(() => [
         selected: false,
     })),
 ]);
+const widths = ref(new Map<string, number>());
+const width_key = computed(() => 'tldrack:playbook-widths:' + (current.value?.id ?? current.value?.key));
+watch(
+    width_key,
+    (key) => {
+        widths.value = new Map();
+        try {
+            const entries = Object.entries(JSON.parse(localStorage.getItem(key) ?? '{}'));
+            for (const [id, value] of entries) {
+                if (typeof value === 'number') widths.value.set(id, step_width(value));
+            }
+        } catch {
+            // The board also works without browser storage.
+        }
+    },
+    { immediate: true }
+);
+function resize(id: string, width: number) {
+    if (width === STEP_WIDTH) widths.value.delete(id);
+    else widths.value.set(id, width);
+}
+function save_widths() {
+    if (!current.value?.id && !draft.value) return;
+    try {
+        localStorage.setItem(width_key.value, JSON.stringify(Object.fromEntries(widths.value)));
+    } catch {
+        // Keep the current view.
+    }
+}
+const axis = computed(() =>
+    board_axis(
+        cards.value.map(({ data }) => data),
+        widths.value
+    )
+);
+const nodes = computed(() =>
+    cards.value.map((card) => ({ ...card, position: { x: axis.value.display(card.position.x), y: card.position.y } }))
+);
 const line = computed(() => graph.value.edges.find((edge) => edge.id === picked.value));
 const title = (id: string) => steps.value.find((item) => item.id === id)?.title ?? id;
 const edges = computed(() =>
@@ -273,15 +314,23 @@ function drop(event: DragEvent, id?: string) {
     }
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
     const point = project({ x: event.clientX - rect.left, y: event.clientY - rect.top });
-    add(value === 'you' ? null : value, { x: point.x - 120, y: point.y - 48 });
+    add(value === 'you' ? null : value, { x: axis.value.saved(point.x - STEP_WIDTH / 2), y: point.y - 48 });
 }
 
 function move({ node }: NodeDragEvent) {
     const original = steps.value.find((item) => item.id === node.id);
     if (!original || locked.value || !editor.value) return;
     if (!selection.value.includes(node.id)) select(node.id);
+    // The moving card takes its extra width along with it.
+    const stationary = board_axis(
+        steps.value.filter(({ id }) => id !== node.id),
+        widths.value
+    );
     apply(
-        move_steps(editor.value, selection.value, { x: node.position.x - original.position.x, y: node.position.y - original.position.y })
+        move_steps(editor.value, selection.value, {
+            x: stationary.saved(node.position.x) - original.position.x,
+            y: node.position.y - original.position.y,
+        })
     );
 }
 
@@ -331,7 +380,7 @@ function shortcut(event: KeyboardEvent) {
         locked.value ||
         !editor.value ||
         !(event.target instanceof Element) ||
-        event.target.closest('input, textarea, select, form, .history, [contenteditable]')
+        event.target.closest('input, textarea, select, form, .history, [role=separator], [contenteditable]')
     )
         return;
     const focused = event.target.getAttribute('data-line') ?? event.target.closest('[data-step]')?.getAttribute('data-step');
@@ -533,6 +582,10 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                         <div :data-step="id" @drop.stop.prevent="drop($event, id)">
                             <PlaybookStep
                                 :step="data"
+                                :width="widths.get(id) ?? STEP_WIDTH"
+                                :zoom="viewport.zoom"
+                                @resize="resize(id, $event)"
+                                @resized="save_widths"
                                 :picked="selection.includes(id)"
                                 :progress="progress.get(id)"
                                 :now="run?.ended_at ?? now"

@@ -3,14 +3,17 @@ import { Handle, Position } from '@vue-flow/core';
 import { mdiRobotOutline, mdiAccountOutline } from '@mdi/js';
 import { computed } from 'vue';
 import type { PlaybookRunStep, PlaybookStep } from '@tldrack/schemas/playbooks';
-import { going_for, needs_text } from './board-model.ts';
+import { use_canvas_pointer_drag } from '../agent-rack/useCanvasPointerDrag.ts';
+import { going_for, needs_text, MAX_STEP_WIDTH, STEP_WIDTH, step_width } from './board-model.ts';
 import type { StepView } from './draft-view.ts';
 import { needs_operator } from './run-view.ts';
 
-defineEmits<{ select: [event: MouseEvent]; done: [] }>();
+const emit = defineEmits<{ select: [event: MouseEvent]; done: []; resize: [width: number]; resized: [] }>();
 const props = defineProps<{
     step: PlaybookStep;
     picked: boolean;
+    width: number;
+    zoom: number;
     progress?: PlaybookRunStep;
     now: number;
     room: number;
@@ -20,6 +23,20 @@ const props = defineProps<{
     /** The pane that sent the page here works in its directory. */
     marked?: boolean;
 }>();
+function resize(width: number) {
+    emit('resize', step_width(width));
+}
+function set_width(width: number) {
+    resize(width);
+    emit('resized');
+}
+const { begin, move, end } = use_canvas_pointer_drag(
+    'x',
+    () => ({ value: props.width, scale: 1 / props.zoom }),
+    resize,
+    () => emit('resized'),
+    () => {}
+);
 /** Only a run gives a step a state. */
 const state = computed(() => props.progress && (props.progress.needs ?? props.progress.state));
 const needs = computed(() => props.progress && needs_text(props.progress));
@@ -36,6 +53,7 @@ const caveats = computed(() => props.progress?.caveats.length ?? 0);
     <Handle :style="progress ? { top: '42px' } : undefined" type="target" :position="Position.Left" />
     <button
         class="step"
+        :style="{ width: width + 'px' }"
         :class="[step.kind, draft?.change, { urgent, live: progress }]"
         :aria-pressed="picked"
         :title="session ? 'Open ' + session + ' on the rack' : undefined"
@@ -50,7 +68,7 @@ const caveats = computed(() => props.progress?.caveats.length ?? 0);
             </span>
             <strong>{{ step.title }}</strong>
             <span v-if="step.kind === 'agent'" class="meta">
-                <span class="path">{{ step.directory }}</span>
+                <span class="path" :title="step.directory">{{ step.directory }}</span>
                 <span v-if="marked" class="your-pane">Your pane</span>
                 <span v-if="caveats" class="caveats">⚠ {{ caveats }} {{ caveats === 1 ? 'caveat' : 'caveats' }}</span>
                 <span v-if="!room && subs.length">{{ subs.length }} sub-steps</span>
@@ -72,6 +90,29 @@ const caveats = computed(() => props.progress?.caveats.length ?? 0);
     >
         DONE
     </button>
+    <button
+        type="button"
+        class="grip nodrag nopan"
+        role="separator"
+        aria-orientation="vertical"
+        :aria-label="'Resize ' + step.title"
+        :aria-valuenow="width"
+        :aria-valuemin="STEP_WIDTH"
+        :aria-valuemax="MAX_STEP_WIDTH"
+        :aria-valuetext="width + ' pixels'"
+        title="Drag to resize · Left and Right adjust width · Double-click or Home to reset"
+        @pointerdown.stop="begin"
+        @pointermove="move"
+        @pointerup="end"
+        @pointercancel="end"
+        @lostpointercapture="end"
+        @click.stop
+        @dblclick.stop.prevent="set_width(STEP_WIDTH)"
+        @keydown.left.stop.prevent="set_width(width - 24)"
+        @keydown.right.stop.prevent="set_width(width + 24)"
+        @keydown.home.stop.prevent="set_width(STEP_WIDTH)"
+        @keydown.end.stop.prevent="set_width(MAX_STEP_WIDTH)"
+    />
     <Handle :style="progress ? { top: '42px' } : undefined" type="source" :position="Position.Right" />
 </template>
 
@@ -89,7 +130,8 @@ const caveats = computed(() => props.progress?.caveats.length ?? 0);
 }
 .card {
     box-sizing: border-box;
-    width: 240px;
+    width: 100%;
+    grid-template-columns: minmax(0, 1fr);
     display: grid;
     gap: 6px;
     padding: 14px 18px;
@@ -157,7 +199,37 @@ strong {
 .removed strong {
     text-decoration: line-through;
 }
+.grip {
+    pointer-events: all;
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 26px;
+    height: 26px;
+    cursor: ew-resize;
+    touch-action: none;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+}
+.grip::after {
+    content: '';
+    position: absolute;
+    right: 5px;
+    bottom: 6px;
+    width: 3px;
+    height: 12px;
+    border-inline: 2px solid currentColor;
+}
+.grip:hover,
+.grip:focus-visible {
+    color: var(--accent);
+}
 .path {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
     color: var(--muted);
     font: 13px var(--fui-mono);
 }
@@ -187,8 +259,7 @@ strong {
 .live .card {
     cursor: pointer;
     gap: 4px;
-    padding: 9px 12px;
-    grid-template-columns: minmax(0, 1fr);
+    padding: 9px 18px 9px 12px;
 }
 .live.you .card {
     padding: 14px 22px;
@@ -197,7 +268,6 @@ strong {
     margin: 10px 68px 0 0;
 }
 .live strong,
-.live .path,
 .question,
 .sub {
     overflow: hidden;
@@ -206,6 +276,7 @@ strong {
     line-height: 18px;
 }
 .meta {
+    flex-wrap: wrap;
     white-space: nowrap;
     display: flex;
     align-items: center;
@@ -274,12 +345,12 @@ strong {
 }
 .sub {
     display: block;
-    width: 222px;
+    width: 100%;
     box-sizing: border-box;
     background: var(--paper);
     border: 1px solid var(--line);
     border-radius: 5px;
-    padding: 3px 7px;
+    padding: 3px 18px 3px 7px;
     font-size: 13px;
     color: var(--ink);
 }
