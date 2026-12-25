@@ -164,6 +164,13 @@ class SessionCostStore:
             for sid, _ in sorted(self._sessions.items(), key=lambda kv: kv[1]["seen"])[: len(self._sessions) - MAX_SESSIONS]:
                 del self._sessions[sid]
 
+    def risen_since(self, session_id: str, total_usd: float) -> float | None:
+        """When this conversation was last seen at a lower total: it has had a response since. None when it has not, or was
+        never seen, so nothing says when its spend was. Ask before `record`, which makes `total_usd` the last total."""
+        with self._lock:
+            row = self._sessions.get(session_id)
+            return row["seen"] if row is not None and total_usd > row["usd"] else None
+
     def record(self, session_id: str, total_usd: float, tmux_session: str | None) -> bool:
         """Book the increase since the last total seen. True when anything was written."""
         if tmux_session is not None and not TMUX_NAME_RE.match(tmux_session):

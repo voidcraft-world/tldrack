@@ -5953,7 +5953,9 @@ def build_status_handler(
             # The conversation's running cost (session_costs.py) — read before the rate-limit exits
             # for the same reason as the model below, and never a reason to fail the post.
             cost = parse_statusline_cost(payload) if costs is not None else None
-            if cost is not None:
+            answered_since: float | None = None  # what it says of the windows below: usage.py § THE LATEST REPORT
+            if costs is not None and cost is not None:
+                answered_since = costs.risen_since(*cost)
                 tmux_name = resolve_tmux_session(payload.get("transcript_path"), transcripts.paths(), normalize_transcript_path)
                 costs.record(cost[0], cost[1], tmux_name)
             path = normalize_transcript_path(payload.get("transcript_path"))
@@ -5977,7 +5979,8 @@ def build_status_handler(
                 return
             # Keyed by the account whose transcript this statusline describes,
             # so two accounts stop overwriting each other (usage.py).
-            usage_limits.set(windows, profiles.profile_for_path(payload.get("transcript_path")) if profiles is not None else None)
+            account = profiles.profile_for_path(payload.get("transcript_path")) if profiles is not None else None
+            usage_limits.set(windows, account, answered_since=answered_since)
             notify_snapshot()
             self._send_json(200, {"ok": True})
 

@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from tldrack.usage import UsageLimitsStore, parse_usage_limits
+from tldrack.usage import CONFIRMED_WRITE_SECONDS, UsageLimitsStore, parse_usage_limits
 
 
 # ── parse_usage_limits ──────────────────────────────────────────────────
@@ -251,6 +251,54 @@ def test_the_highest_reading_starts_again_with_each_window(tmp_path):
     store.set(_windows(3.0, 21.0, resets_at=27_000.0), "one")
     assert _used(store.highest("one")) == (3.0, 21.0, 0.0)
     assert store.highest("two") is None
+
+
+def test_a_new_response_at_the_same_percentage_makes_the_highest_reading_young(tmp_path):
+    """A plan in steady use stays at one percentage for hours, and its reading is no older for it."""
+    now = [1_000.0]
+    store = UsageLimitsStore(tmp_path / "usage.json", clock=lambda: now[0])
+    store.set(_windows(40.0, 12.0), "one")
+    now[0] = 6_000.0
+    store.set(_windows(40.0, 12.0), "one")
+    assert _used(store.highest("one")) == (40.0, 12.0, 5_000.0), "nothing says the report is of a new response"
+    store.set(_windows(40.0, 12.0, resets_at=9_001.0), "one", answered_since=5_990.0)
+    assert _used(store.highest("one")) == (40.0, 12.0, 10.0), "the response is at most as old as the last word before it"
+    again = UsageLimitsStore(tmp_path / "usage.json", clock=lambda: now[0])
+    assert _used(again.highest("one")) == (40.0, 12.0, 10.0), "another process reads the same"
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        _windows(39.0, 12.0),
+        _windows(40.0, 11.0),
+        _windows(40.0, 12.0, resets_at=8_000.0),
+        {"seven_day": _windows(40.0, 12.0)["seven_day"]},
+        {"five_hour": {"used_percentage": 40.0}, "seven_day": _windows(40.0, 12.0)["seven_day"]},
+    ],
+    ids=["a lower five-hour", "a lower week", "another window", "a window left out", "a window with no reset"],
+)
+def test_a_response_that_does_not_repeat_every_window_confirms_nothing(report):
+    now = [1_000.0]
+    store = UsageLimitsStore(clock=lambda: now[0])
+    store.set(_windows(40.0, 12.0), "one")
+    now[0] = 6_000.0
+    store.set(report, "one", answered_since=5_990.0)
+    assert _used(store.highest("one")) == (40.0, 12.0, 5_000.0)
+
+
+def test_a_session_at_work_does_not_write_the_file_at_each_response(tmp_path):
+    path, now = tmp_path / "usage.json", [1_000.0]
+    store = UsageLimitsStore(path, clock=lambda: now[0])
+    store.set(_windows(40.0, 12.0), "one")
+    written = path.read_text()
+    now[0] = 1_000.0 + CONFIRMED_WRITE_SECONDS - 1
+    store.set(_windows(40.0, 12.0), "one", answered_since=now[0])
+    assert path.read_text() == written and _used(store.highest("one"))[-1] == 0.0
+    now[0] += 1
+    store.set(_windows(40.0, 12.0), "one", answered_since=now[0])
+    assert path.read_text() != written
+    assert store.get("one")["age_seconds"] == CONFIRMED_WRITE_SECONDS, "the latest report's age is still since it moved"
 
 
 def test_a_window_with_no_reset_is_not_in_the_highest_reading():
