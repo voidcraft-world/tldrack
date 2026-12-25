@@ -763,6 +763,48 @@ def test_a_backlog_with_no_whole_line_archives_nothing(tmp_path: Path):
     assert archive.read_archive(dest) == src.read_bytes()
 
 
+@pytest.mark.parametrize("frame_max", [1, 7, 8, 9, 20, 4096])
+def test_a_line_cut_by_a_read_is_archived_whole(tmp_path: Path, monkeypatch, frame_max):
+    """A backlog longer than one read stopped at the first read's last newline, and a line longer than a read stopped
+    it for good: the archive of a 130 MB conversation held its first 32 MB. The unfinished last line still waits."""
+    monkeypatch.setattr(archive, "FRAME_MAX", frame_max)
+    src, dest = tmp_path / "t.jsonl", tmp_path / "raw" / "t.jsonl.zst"
+    whole = b'{"a":1}\n{"b":"' + b"x" * 50 + b'"}\n{"c":3}\n'
+    src.write_bytes(whole + b'{"half": "of a line')
+    assert archive.append_lines(src, dest, 0, src.stat().st_size) == len(whole)
+    assert archive.read_archive(dest) == whole
+
+
+def test_an_unchanged_transcript_with_a_short_archive_is_completed(tmp_path: Path, monkeypatch):
+    """A finished conversation never changes again, so an archive an earlier run left short was skipped on every pass
+    until the reaper deleted the only whole copy."""
+    root, short, _folding = two_transcripts(tmp_path)
+    short.write_bytes(short.read_bytes() + line(user(5, "what the first run missed")))
+    first_line = short.read_bytes().index(b"\n") + 1
+    ledger = tmp_path / "ledger"
+    real = archive.append_lines
+    monkeypatch.setattr(archive, "append_lines", lambda src, dest, start, size: real(src, dest, start, min(size, first_line)))
+    ingest(ledger, roots=[root], side=[])
+    dest = archive_of(ledger, root, short)
+    assert archive.read_archive(dest) == short.read_bytes()[:first_line]
+    monkeypatch.setattr(archive, "append_lines", real)
+    assert ingest(ledger, roots=[root], side=[])["files_changed"] == 1
+    assert archive.read_archive(dest) == short.read_bytes()
+    assert ingest(ledger, roots=[root], side=[])["files_changed"] == 0
+
+
+def test_an_unchanged_transcript_ending_mid_line_is_not_folded_every_pass(tmp_path: Path):
+    """A session killed mid-write leaves a last line with no newline for good: its archive stays short of the file, and
+    that alone is not a change."""
+    root, killed, _folding = two_transcripts(tmp_path)
+    whole = killed.read_bytes()
+    killed.write_bytes(whole + b'{"half": "of a line')
+    ledger = tmp_path / "ledger"
+    ingest(ledger, roots=[root], side=[])
+    assert ingest(ledger, roots=[root], side=[])["files_changed"] == 0
+    assert archive.read_archive(archive_of(ledger, root, killed)) == whole
+
+
 def test_a_gzip_archive_round_trips_and_reads_by_its_extension(tmp_path: Path):
     """The codec is the extension's, not the interpreter's: a ledger written as `.gz` (an interpreter with no zstd)
     still reads after a move to one with it, frames joined the same way."""

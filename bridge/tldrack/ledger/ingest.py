@@ -27,10 +27,14 @@ ledger's own stamps); a file born in the future reads as new. Side ledgers are t
 and are not held.
 
 ── PER FILE ────────────────────────────────────────────────────────────────────
-Unchanged size + mtime → nothing. A transcript that grew → its new lines go to the archive
+Unchanged size + mtime, and an archive that covers them → nothing. A transcript that grew → its new lines go to the archive
 (`archive.append_lines`) and the WHOLE file is re-folded into its rows (one transaction per file;
 re-deriving whole is what keeps a turn that spans two runs correct). A file that is gone keeps its
 rows and archive and gets `gone_at` — that is the reaper, and outliving it is the point.
+An unchanged transcript whose archive is SHORT of it is offered to the archive again on every pass: a
+finished conversation never changes, so skipping it on size and mtime alone left what an earlier run
+missed to the reaper (`append_lines` once stopped at the first 32 MB of a backlog). When all that is
+missing is a last line with no newline, nothing is appended and nothing is folded again.
 
 ── THE ARCHIVE'S COMMIT POINT ──────────────────────────────────────────────────
 A file is two steps, each its own commit, in this order: the ARCHIVE step appends the new lines to
@@ -374,11 +378,12 @@ def _same_head(path: Path, head: str | None, covered: int) -> bool:
 def ingest_conversation_file(
     conn: sqlite3.Connection, raw_root: Path, root: Root, path: Path, rel: str, role: str, now: float
 ) -> Archived | None:
-    """The archive step for one file: None when its size and mtime did not move, else the new bytes are in
-    its archive and the row columns that measure the archive are COMMITTED (§ THE ARCHIVE'S COMMIT POINT)."""
+    """The archive step for one file: None when there is nothing new to keep (§ PER FILE), else the new bytes are
+    in its archive and the row columns that measure the archive are COMMITTED (§ THE ARCHIVE'S COMMIT POINT)."""
     st = path.stat()
     row = _upsert_file(conn, path, root.source, root.profile, role, now)
-    if row["size"] == st.st_size and row["mtime_ns"] == st.st_mtime_ns and row["last_ingest"] is not None:
+    unchanged = row["size"] == st.st_size and row["mtime_ns"] == st.st_mtime_ns and row["last_ingest"] is not None
+    if unchanged and (role != "transcript" or row["archived_bytes"] >= st.st_size):
         return None
     dest = archive.archive_path_for(raw_root, root.source, root.profile, rel)
     generation, archived = row["archive_generation"], row["archived_bytes"]
@@ -418,6 +423,8 @@ def ingest_conversation_file(
         ),
     )
     conn.commit()
+    if unchanged and not appended:
+        return None
     return Archived(row["id"], st.st_size, st.st_mtime_ns, appended)
 
 

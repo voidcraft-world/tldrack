@@ -35,8 +35,9 @@ CODEC = "zst" if _zstd is not None else "gz"
 ZSTD_LEVEL = 9
 GZIP_LEVEL = 6
 HEAD_BYTES = 4096
-#: One frame holds at most this much source; a bigger backlog becomes several frames, so a first
-#: backfill never holds a whole 200 MB file in memory twice.
+#: The source is read this much at a time and each read becomes a frame, so a first backfill never holds a
+#: whole 200 MB file in memory twice. A read ends anywhere, so the line it cuts is carried into the next
+#: frame: only a frame that ends such a line is longer than this, by that line's length.
 FRAME_MAX = 32 * 1024 * 1024
 
 
@@ -93,13 +94,15 @@ def _open_append(path: Path):
 
 
 def append_lines(source: Path, dest: Path, start: int, size: int) -> int:
-    """Append source[start:size], cut back to the last newline, as frames. Returns bytes consumed."""
+    """Append source[start:size], cut back to the last newline, as frames. Returns bytes consumed.
+    Only the end of the source is a half-written line: one cut by the end of a READ is carried into the next."""
     if size <= start:
         return 0
     consumed = 0
     with source.open("rb") as handle, _open_append(dest) as out:
         handle.seek(start)
         remaining = size - start
+        carried: list[bytes] = []
         while remaining > 0:
             chunk = handle.read(min(FRAME_MAX, remaining))
             if not chunk:
@@ -107,12 +110,12 @@ def append_lines(source: Path, dest: Path, start: int, size: int) -> int:
             remaining -= len(chunk)
             cut = chunk.rfind(b"\n")
             if cut < 0:
-                break
-            whole = chunk[: cut + 1]
+                carried.append(chunk)
+                continue
+            whole = b"".join([*carried, chunk[: cut + 1]])
             out.write(compress(whole))
             consumed += len(whole)
-            if cut + 1 < len(chunk):
-                break  # the tail of a half-written line: the next run starts there
+            carried = [chunk[cut + 1 :]]
     return consumed
 
 
