@@ -218,11 +218,8 @@ const read_text = computed(() => {
 </template>
 
 <style scoped>
-/* MEMORY's shape: owned by SharedMemoryBar.vue. Capped, with its own scroll. */
+/* Its limit and its scroll are the band's: owned by `section-band.ts` — see the note there. */
 .trial {
-    flex: 0 0 auto;
-    max-height: 45%;
-    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 4px;

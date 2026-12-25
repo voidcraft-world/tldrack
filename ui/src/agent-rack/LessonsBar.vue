@@ -736,11 +736,8 @@ watch(
 
 <style scoped>
 /* `:deep` marks what LessonsComparison.vue draws with too: a scoped rule stops at a child's own elements. */
-/* FINDINGS' shape: owned by FindingsBar.vue. Capped, with its own scroll. */
+/* Its limit and its scroll are the band's: owned by `section-band.ts` — see the note there. */
 .lessons {
-    flex: 0 0 auto;
-    max-height: 60%;
-    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -750,8 +747,7 @@ watch(
 /* `.lessons__head`'s look: owned by AgentRackComponent.vue — see the DEVICES head there. */
 .lessons > .lessons__head {
     position: sticky;
-    /* Over the section's own top padding, or the rows scroll past above it. */
-    top: -8px;
+    top: 0;
     z-index: 1;
     flex: 0 0 auto;
     background: var(--rack-surface);
@@ -913,7 +909,7 @@ watch(
     outline: 1px solid var(--color-accent-green, #93ffd4);
     outline-offset: 1px;
 }
-/* The section scrolls, so an outline outside a full-width control is cut. */
+/* The band scrolls, so an outline outside a full-width control is cut. */
 .lessons__head:focus-visible,
 .lessons__open:focus-visible,
 .lessons__input:focus-visible {

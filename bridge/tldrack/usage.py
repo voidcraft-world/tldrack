@@ -36,9 +36,17 @@ Each pane posts the windows of its own last response, so an idle one brings back
 an old, lower percentage, and it lands as the latest with a fresh age. That is
 harmless on a chip and not where money hangs on it. `highest` is for that: per
 account, the most a window was seen used, since inside one window usage only
-rises. Its age restarts only when a report raises something, which no old one
-can. A window that says no `resets_at` is left out: nothing tells it from the
-next. Kept in the same file, so another process (`scripts/review_trial.py`) reads it.
+rises. Its age restarts when a report raises something, which no old one can.
+
+A plan in steady use can stay at one percentage for hours, though, so a report that
+only REPEATS the reading makes it young too, when it is known to be new: its
+conversation has spent since the bridge last heard from it, so it carries the windows
+of a response made after that (`SessionCostStore.risen_since`). The age then runs from
+that last word, the earliest the response can be. An idle pane spends nothing, so it
+still confirms nothing.
+
+A window that says no `resets_at` is left out: nothing tells it from the next. Kept in
+the same file, so another process (`scripts/review_trial.py`) reads it.
 """
 
 from __future__ import annotations
@@ -62,6 +70,10 @@ USAGE_FILE_VERSION = 1
 USAGE_FILE = "usage-limits.json"
 
 _SAME_WINDOW_SECONDS = 60.0
+
+#: How much older than the real one the kept file's confirmed reading may be. A session at work confirms one every few
+#: seconds, and the file is not written that often.
+CONFIRMED_WRITE_SECONDS = 300.0
 
 
 def resolve_usage_path() -> Path:
@@ -169,6 +181,21 @@ def _raised(highest: dict | None, windows: dict[str, dict], now: float) -> dict:
     return {"windows": kept, "at": now} if rose or highest is None else highest
 
 
+def _confirmed(highest: dict, windows: dict[str, dict], since: float, now: float) -> dict:
+    """`highest` as young as `since`, when a report made after it says the same of every window that still runs. The same
+    object when it does not: a lower number is another response's, and a window left out is not confirmed."""
+    running = {name: entry for name, entry in highest["windows"].items() if entry["resets_at"] > now}
+    if not running or since <= highest["at"]:
+        return highest
+    for name, kept in running.items():
+        said = windows.get(name)
+        if said is None or said["used_percentage"] != kept["used_percentage"]:
+            return highest
+        if abs(said.get("resets_at", math.inf) - kept["resets_at"]) > _SAME_WINDOW_SECONDS:
+            return highest
+    return {**highest, "at": since}
+
+
 def serialize_usage_file(profiles: dict[str, dict]) -> str:
     return serialize_profiles(profiles, USAGE_FILE_VERSION)
 
@@ -190,6 +217,12 @@ class _UsageFile(SessionStateFile[dict]):
     def entries(self) -> dict[str, dict]:
         with self._lock:
             return dict(self._entries)
+
+    def highest_at(self, profile: str) -> float:
+        """When the kept `highest` is of; -inf before there is one."""
+        with self._lock:
+            entry = self._entries.get(profile)
+            return entry["highest"]["at"] if entry is not None else -math.inf
 
     def put(self, profile: str, entry: dict) -> None:
         with self._lock:
@@ -215,7 +248,8 @@ class UsageLimitsStore:
                 self._slots[profile] = (entry["windows"], entry["at"])
                 self._highest[profile] = entry["highest"]
 
-    def set(self, windows: dict, profile: str | None = None) -> None:
+    def set(self, windows: dict, profile: str | None = None, *, answered_since: float | None = None) -> None:
+        """Keep one report. `answered_since`: it is of a response made after this time; None when that is not known."""
         copy = {name: entry.copy() for name, entry in windows.items()}
         now = self._clock()
         with self._lock:
@@ -225,10 +259,16 @@ class UsageLimitsStore:
             self._slots[profile] = (copy, now if changed else previous[1])
             highest = None
             if profile is not None:
-                highest = self._highest[profile] = _raised(self._highest.get(profile), copy, now)
+                highest = _raised(self._highest.get(profile), copy, now)
+                if answered_since is not None:
+                    highest = _confirmed(highest, copy, min(answered_since, now), now)
+                self._highest[profile] = highest
+            at = self._slots[profile][1]
+        if profile is None or highest is None or self._file is None:
+            return
         # What raises `highest` differs from the latest report, or is the first: a change either way.
-        if changed and profile is not None and self._file is not None:
-            self._file.put(profile, {"windows": copy, "at": now, "highest": highest})
+        if changed or highest["at"] - self._file.highest_at(profile) >= CONFIRMED_WRITE_SECONDS:
+            self._file.put(profile, {"windows": copy, "at": at, "highest": highest})
 
     def _view(self, slot: tuple[dict[str, dict], float]) -> dict | None:
         windows, at = slot

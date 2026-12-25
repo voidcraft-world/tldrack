@@ -1,0 +1,16 @@
+/* The bar a person drags to resize what is above or below it, inside the button that takes the press. */
+.rack-grip::after {
+    content: '';
+    display: block;
+    width: 36px;
+    height: 3px;
+    margin: auto;
+    border-radius: 2px;
+    background: var(--rack-muted);
+    opacity: 0.6;
+}
+.rack-grip:hover::after,
+.rack-grip:focus-visible::after {
+    opacity: 1;
+    background: var(--color-accent-green, #93ffd4);
+}

@@ -87,6 +87,15 @@ function list() {
     return { view, names, open_history };
 }
 
+test('the sections under the list share one band, which names what it holds', async () => {
+    const { view } = list();
+    await update({ devices: [], devices_open: true });
+    expect(view.find('.section-band__head').exists()).toBe(false);
+    await update({ devices: [], memory: { open: false, listing: 'all', status: 'ready', rows: [] } as unknown as RackPayload['memory'] });
+    expect(view.get('.section-band__head').attributes('title')).toBe('Hide MEMORY, DEVICES');
+    expect(view.get('.section-band__body').find('.rack__devices').exists()).toBe(true);
+});
+
 test('dedicated launches have searchable role marks alongside status, with the crown taking priority', async () => {
     const { view, names } = list();
     const session = (name: string, purpose: 'plan' | 'fix' | 'skill') => ({

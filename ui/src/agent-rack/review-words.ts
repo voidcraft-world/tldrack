@@ -13,7 +13,7 @@ export const UNAVAILABLE_WORDS: Readonly<Record<ReviewUnavailableReason, string>
     not_subscription: 'the login for reviews would be billed outside its subscription',
     canary_failed: 'the sandbox failed its safety check',
     plan_unknown:
-        'how full the plan is, is not known. Use that Claude profile in the rack, then try again. If its plan has no five-hour window, say so with `"five_hour_limit": false` on the profile in profiles.json and restart the bridge',
+        'there is no recent reading of the plan, as right after its five-hour window resets. Send a message in a rack session on the Claude profile reviews are logged in with (`tldrack review status` names it), then try again. If its plan has no five-hour window at all, say so with `"five_hour_limit": false` on the profile in profiles.json and restart the bridge',
     plan_window: 'the plan is close to its usage limit, or past it',
 };
 

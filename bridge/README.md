@@ -148,9 +148,10 @@ A review past the plan's limit would be billed if extra usage is on in your Clau
 limit, and switching extra usage off there is the sure way. The rack refuses at 98% of either window, and also when it
 does not know: it needs a reading of both windows from the last hour, or of the weekly one alone when the profile says
 its plan has no five-hour window ([`"five_hour_limit": false`](#which-account-gets-the-next-session) in `profiles.json`).
-A reading comes from the profile's sessions in the rack, and its hour starts when a percentage last rose. If a review says
-the plan's use is not known, use that Claude profile in the rack and try again. For a plan with no five-hour window, add
-that setting first.
+A reading comes from the profile's sessions in the rack. Each new response there starts its hour again, and an idle session
+does not. Right after the five-hour window resets there is no reading until the next response. If a review says the plan's use
+is not known, send a message in a rack session on the profile reviews are logged in with (`tldrack review status` names it),
+then try again. For a plan with no five-hour window, add that setting first.
 
 Reviews start only a Claude Code release that is proven to stay inside the sandbox. Claude Code updates itself, so after an
 update `tldrack review status` may say **not proven**. Then run `tldrack review prove`. It names the release and asks first,

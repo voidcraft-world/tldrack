@@ -291,12 +291,9 @@ function toggle_row(id: string): void {
 </template>
 
 <style scoped>
-/* Capped, with its own scroll, like MEMORY and DEVICES: an open timeline can be taller than the rack. Sized by the
+/* Its limit and its scroll are the band's: owned by `section-band.ts` — see the note there. Sized by the
    space it is given, so the timeline and its TOUCHED column reflow on a phone and in a narrow rack alike. */
 .script-runs {
-    flex: 0 0 auto;
-    max-height: 55%;
-    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 4px;

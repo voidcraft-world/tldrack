@@ -464,11 +464,8 @@ watch(
 </template>
 
 <style scoped>
-/* MEMORY's shape: owned by SharedMemoryBar.vue. Capped, with its own scroll. */
+/* Its limit and its scroll are the band's: owned by `section-band.ts` — see the note there. */
 .findings {
-    flex: 0 0 auto;
-    max-height: 60%;
-    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -621,7 +618,7 @@ watch(
     outline: 1px solid var(--color-accent-green, #93ffd4);
     outline-offset: 1px;
 }
-/* The section scrolls, so an outline outside a full-width control is cut. */
+/* The band scrolls, so an outline outside a full-width control is cut. */
 .findings__head:focus-visible,
 .findings__input:focus-visible {
     outline-offset: -1px;

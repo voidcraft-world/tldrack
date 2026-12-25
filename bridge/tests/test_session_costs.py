@@ -59,6 +59,21 @@ def test_a_falling_total_is_booked_whole(tmp_path):
     assert store.summary()["today_usd"] == 5.5
 
 
+def test_only_a_risen_total_says_when_the_response_was(tmp_path):
+    clock = Clock(DAY1)
+    store = SessionCostStore(tmp_path / "costs.json", clock=clock)
+    assert store.risen_since(SID, 1.0) is None, "never seen: its spend can be of any age"
+    store.record(SID, 1.0, None)
+    clock.now += 60
+    store.record(SID, 1.0, None)  # an idle pane, posted again
+    assert store.risen_since(SID, 1.0) is None and store.risen_since(SID, 0.5) is None
+    clock.now += 600
+    assert store.risen_since(SID, 1.1) == DAY1 + 60
+    assert SessionCostStore(tmp_path / "costs.json", clock=clock).risen_since(SID, 1.1) == DAY1, (
+        "a restart can only make it older"
+    )
+
+
 def test_fixers_and_the_cap(tmp_path, monkeypatch):
     store = SessionCostStore(tmp_path / "c.json", clock=Clock(DAY1))
     store.record(SID, 2.0, "deploy-fix-2")

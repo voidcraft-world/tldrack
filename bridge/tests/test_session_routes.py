@@ -1661,6 +1661,56 @@ def test_usage_books_cost_against_the_bound_session(tmp_path):
     assert rec.body["fixers"]["today_usd"] == 1.25
 
 
+def test_a_session_at_work_keeps_a_steady_plan_reading_young(tmp_path):
+    """The reading a review is let go on: a post that spent since the last one is of a new response, an idle one is not."""
+    from tldrack import transcript
+    from tldrack.session_costs import SessionCostStore
+    from tldrack.usage import UsageLimitsStore
+
+    now = [1_000_000.0]
+    root = tmp_path / ".claude"
+    (root / "projects" / "p").mkdir(parents=True)
+    path = root / "projects" / "p" / "plan.jsonl"
+    path.write_text("")
+    usage = UsageLimitsStore(clock=lambda: now[0])
+    account = Profile("one", "One", "claude", str(root), True)
+    cls = build_status_handler(
+        store=StatusStore(),
+        icon_store=SessionIconStore(tmp_path / "icons.json"),
+        model_store=SessionModelStore(tmp_path / "models.json"),
+        default_session="tldrack",
+        bridge_info={"pid": 1, "started_at": 0},
+        control=ShutdownControl("status-only"),
+        costs=SessionCostStore(tmp_path / "costs.json", clock=lambda: now[0]),
+        usage_limits=usage,
+        profiles=ProfileRegistry([account], "one", home=tmp_path, source="file", which=lambda _name: None),
+        settings=DEV_SETTINGS,
+    )
+    h = object.__new__(cls)
+    h.recorded = Recorder()
+    h._send_json = lambda status, body: setattr(h.recorded, "status", status)
+    h.headers = {"Origin": "http://127.0.0.1:5173"}
+    windows = {
+        "five_hour": {"used_percentage": 1, "resets_at": now[0] + 17_000},
+        "seven_day": {"used_percentage": 70, "resets_at": now[0] + 90_000},
+    }
+
+    def post(total: float) -> float:
+        said = {"session_id": "0123abcd-4567-89ef-0123-456789abcdef", "cost": {"total_cost_usd": total}}
+        assert _usage(h, {"transcript_path": str(path), "rate_limits": windows, **said}) == 200
+        return usage.highest("one")["age_seconds"]
+
+    transcript.configure_transcript_roots([str(root)])
+    try:
+        assert post(1.0) == 0.0
+        now[0] += 7_200
+        assert post(1.0) == 7_200.0, "an idle pane"
+        now[0] += 5
+        assert post(1.1) == 5.0, "a new response, no older than the post before it"
+    finally:
+        transcript.configure_transcript_roots(())
+
+
 def test_costs_without_a_store_is_503(handler):
     handler.path = "/costs"
     handler._handle_get_costs()
