@@ -16,6 +16,7 @@ import {
     parse_devices,
     parse_power,
     parse_thermal,
+    parse_vitals,
     vitals_flag,
     type DevicePower,
     type DeviceSample,
@@ -94,10 +95,18 @@ describe('a battery is drawn only while worth a look', () => {
             /battery 40%, draining on AC at 9\.5 W, about 2h 30m left at 16% an hour$/);
     });
 
-    test('a flat battery outlives its device going down: the laptop that died still says why', () => {
-        const down = row(device({ state: 'down', error: 'ssh: no route to host', power: power({ status: 'discharging', ac: false, pct: 3 }) }));
+    test('offline readings are dated in the title without live meters or a battery forecast', () => {
+        const down = row(device({
+            state: 'down', error: 'ssh: no route to host',
+            power: power({ status: 'discharging', ac: false, pct: 3, pct_per_h: -12, age_s: 3600 }),
+            thermal: { ...thermal(98), age_s: 1800 },
+        }));
         assert.equal(down.status, 'OFFLINE');
-        assert.deepEqual(down.meters.map((meter) => meter.label), ['BATT']);
+        assert.deepEqual(down.meters, []);
+        assert.match(down.title, /last known battery 3%.*checked 1h ago/);
+        assert.match(down.title, /last known CPU 98°C, checked 30m ago/);
+        assert.doesNotMatch(down.title, /left/);
+        assert.match(down.title, /offline · ssh: no route to host/);
     });
 });
 
@@ -155,6 +164,19 @@ describe('a closed section names the worst of every device', () => {
 
     test('nothing worth a look: no flag', () => {
         assert.equal(vitals_flag(vitals({ name: 'box-2', disk: disk_of(10, 100), power: power(), thermal: thermal(60) })), null);
+    });
+
+    test('failed checks cannot displace live warnings or reappear when the CPU stream reconnects first', () => {
+        const host = { name: 'box-2', state: 'up', cores: 8, disk: disk_of(98, 100), power: power({ pct: 8 }), thermal: thermal(98) };
+        const local = { name: 'local', disk: disk_of(80, 100) };
+        const failed = { ...host, disk: { ...host.disk, error: 'no route' } };
+        const flag = (entry: unknown) => vitals_flag(parse_vitals({ devices: [local, entry] })!)?.text;
+        assert.equal(flag({ ...host, error: 'no route' }), 'DISK 80% · LOCAL');
+        assert.equal(flag(failed), 'DISK 80% · LOCAL');
+        assert.equal(flag(host), 'TEMP 98°C · BOX-2 +3');
+        const labels = (entry: unknown) => device_rows(parse_devices({ devices: [entry] })!)[0].meters.map((meter) => meter.label);
+        assert.deepEqual(labels(failed), ['CPU']);
+        assert.deepEqual(labels(host), ['CPU', 'DISK', 'BATT', 'TEMP']);
     });
 
     test('red outranks amber, and among reds a battery outranks a temperature and a disk', () => {
