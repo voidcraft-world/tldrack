@@ -227,9 +227,7 @@ function on_review_command(command: ReviewsCommand): void {
 }
 const review_label = computed<string>(() => {
     const capability = payload.value?.reviews?.capability;
-    return capability?.status === 'ready' && capability.capability.state === 'unavailable'
-        ? 'Review: cannot run yet'
-        : 'Review';
+    return capability?.status === 'ready' && capability.capability.state === 'unavailable' ? 'Review: cannot run yet' : 'Review';
 });
 /** The focused session as its row names it. The tmux name stays what every request carries. */
 const focused_name = computed<string>(() => {
