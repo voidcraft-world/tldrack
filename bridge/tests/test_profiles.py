@@ -1040,7 +1040,32 @@ def test_relay_marker_matches_the_real_hook_command():
 # ── the wire ─────────────────────────────────────────────────────────────
 
 
+def test_subscription_warmup_skips_uninitialized_accounts(tmp_path, monkeypatch):
+    probes = []
+
+    def probe(profile, _cli):
+        probes.append(profile.id)
+        return None, None
+
+    monkeypatch.setattr("tldrack.profiles.auth_probe", probe)
+    other = tmp_path / "other"
+    other.mkdir()
+    registry = _registry(
+        [Profile("default", "D", "claude", str(tmp_path / ".claude"), False), Profile("other", "O", "claude", str(other), True)],
+        home=tmp_path,
+    )
+    registry.probe_subscriptions()
+    assert probes == []
+    (other / ".claude.json").write_text("{}")
+    registry.probe_subscriptions()
+    assert probes == ["other"]
+    (tmp_path / ".claude.json").write_text("{}")
+    registry.probe_subscriptions()
+    assert probes == ["other", "default"]
+
+
 def test_plan_labels_are_per_login_and_never_probed_by_snapshot(tmp_path, monkeypatch):
+    (tmp_path / ".claude.json").write_text("{}")
     probes = []
 
     def probe(profile, _cli):
@@ -1071,6 +1096,8 @@ def test_plan_labels_are_per_login_and_never_probed_by_snapshot(tmp_path, monkey
 
 @pytest.mark.parametrize(("subscription", "tier"), [("max", "max_20x"), ("max", "max_10x"), ("ultra", None)])
 def test_weekly_tiers_supply_only_missing_weights(tmp_path, monkeypatch, subscription, tier):
+    (tmp_path / ".claude.json").write_text("{}")
+
     def probe(profile, _cli):
         return True, {
             "logged_in": True,
@@ -1102,6 +1129,10 @@ def test_weekly_tiers_supply_only_missing_weights(tmp_path, monkeypatch, subscri
 
 def test_same_legacy_tier_can_have_different_five_hour_limits(tmp_path, monkeypatch):
     from tldrack.launch_pick import pick_launch_profile
+
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / ".claude.json").write_text("{}")
 
     def probe(_profile, _cli):
         return True, {
