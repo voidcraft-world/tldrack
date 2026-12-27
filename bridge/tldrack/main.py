@@ -3080,7 +3080,7 @@ def build_status_handler(
             "/session-images/file": "_handle_session_image_file",
             # Shared memory (shared_memory.py): one key, or a page of a scope. Values are served here and nowhere else.
             "/memory": "_handle_get_memory",
-            # Findings (findings.py): a page or one with its history, and the four counts a folded section shows.
+            # Findings (findings.py): a page or one with its history, and the counts a folded section shows.
             "/findings": "_handle_get_findings",
             "/findings/counts": "_handle_finding_counts",
             # Reviews of a finished turn (review_service.py). Only `/reviews?id=` serves a report.
@@ -3158,8 +3158,9 @@ def build_status_handler(
             "/checklist/mine": "_handle_checklist_mine",
             # Shared memory's compare-and-set writes (shared_memory.py).
             "/memory": "_handle_post_memory",
-            # A session's finding, from its pane; the operator's promote, link and decisions, behind the secret.
+            # A session's finding and its fix claim, from its pane; the operator's grouping and decisions, behind the secret.
             "/findings": "_handle_post_finding",
+            "/findings/fix": "_handle_finding_fix",
             "/findings/action": "_handle_finding_action",
             # The operator's start, cancel, rerun and save retry of a review, behind the secret.
             "/reviews/action": "_handle_review_action",
@@ -3265,6 +3266,7 @@ def build_status_handler(
                 "/findings",
                 "/findings/counts",
                 "/findings/action",
+                "/findings/fix",
                 "/reviews",
                 "/reviews/capability",
                 "/reviews/offer",
@@ -5406,13 +5408,20 @@ def build_status_handler(
                 self._read_findings(routes.read)
 
         def _handle_finding_counts(self) -> None:
-            """GET /findings/counts[?lineage=]: how many are in each state, and nothing else."""
+            """GET /findings/counts[?lineage=]: how many are in each state, how many problems wait, and nothing else."""
             routes = self._findings_ready()
             if routes is not None:
                 self._read_findings(routes.counts)
 
         def _handle_post_finding(self) -> None:
             """POST /findings: a session's submission, stamped with the session its pane (X-VC-Pane) names."""
+            self._store_from_pane(lambda routes: routes.submit)
+
+        def _handle_finding_fix(self) -> None:
+            """POST /findings/fix: a session's claim that a pull request fixes a finding, stamped the same way."""
+            self._store_from_pane(lambda routes: routes.claim)
+
+        def _store_from_pane(self, door: Callable[[FindingRoutes], Callable[[MemoryAuthor, object], dict]]) -> None:
             if not self._origin_allowed():
                 return
             routes = self._findings_ready()
@@ -5424,12 +5433,12 @@ def build_status_handler(
                 _scope, author = self._memory_scope("rack", write=True)
                 if author is None:  # as in _handle_post_memory
                     raise FindingRefused("no_writer", "a submission needs its author")
-                return routes.submit(author, body)
+                return door(routes)(author, body)
 
             self._answer_finding(answer)
 
         def _handle_finding_action(self) -> None:
-            """POST /findings/action: the operator's promote, link, defer, resolve, dismiss or reopen."""
+            """POST /findings/action: the operator's promote, link, ungroup, defer, resolve, dismiss or reopen."""
             if not self._origin_allowed():
                 return
             routes = self._findings_ready()

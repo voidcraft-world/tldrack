@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 import pytest
-from test_findings import LINEAGE_A, LINEAGE_B, MISSING, NOTE, producer_of
+from test_findings import LINEAGE_A, LINEAGE_B, MISSING, NOTE, from_before_problems, producer_of
 from test_memory_routes import EVIL, LINEAGES, PANE_OF, Rack, bare, build_rack, live_rows, setv  # noqa: F401 — `bare` is a fixture
 
 from tldrack import main as main_module
@@ -50,6 +50,14 @@ def decide(action: str, finding: str, if_rev: int, reason: str = "Because") -> d
     return {"action": action, "id": finding, "if_rev": if_rev, "reason": reason}
 
 
+def claim(finding: str, submission_id: str = "fix-label-01", ref: str = "https://example.com/pull/7") -> dict:
+    return {"submission_id": submission_id, "id": finding, "ref": ref}
+
+
+def repeat(finding: str, if_rev: int, other: str) -> dict:
+    return {"action": "link", "id": finding, "if_rev": if_rev, "link": {"kind": "repeat", "finding": other}}
+
+
 class Findings:
     """The three doors, and the store behind them."""
 
@@ -64,6 +72,9 @@ class Findings:
 
     def submit(self, body: object, session: str = "rs-dev-a", **kwargs) -> tuple[int, dict]:
         return self.ask("POST", "/findings", body, pane=PANE_OF[session], **kwargs)
+
+    def fix(self, body: object, session: str | None = "rs-dev-a", **kwargs) -> tuple[int, dict]:
+        return self.ask("POST", "/findings/fix", body, pane=PANE_OF[session] if session else None, **kwargs)
 
     def act(self, body: object, headers: dict | None = None, **kwargs) -> tuple[int, dict]:
         return self.ask("POST", "/findings/action", body, headers=OPERATOR if headers is None else headers, **kwargs)
@@ -139,24 +150,33 @@ def without_note_times(reply: dict) -> dict:
     return reply
 
 
-def test_the_exchange_replays_over_http(build, tmp_path):
+@pytest.mark.parametrize(
+    "steps, as_said",
+    [(EXCHANGE["steps"], from_before_problems), (EXCHANGE["problems"]["steps"], dict)],
+    ids=["from before problems", "problems"],
+)
+def test_the_exchange_replays_over_http(build, tmp_path, steps, as_said):
     """schemas/tests/fixtures/findings-exchange.json: every status and every reply. The reviewer's step has no route: it
-    is stored inside the bridge, and the operator then reads it like any other."""
+    is stored inside the bridge, and the operator then reads it like any other. An act as a session is one from its pane,
+    with no secret; a fix as the operator is one with the secret, from no pane."""
     findings = build(records=SessionRecordStore(tmp_path / "records.json"))
     store, ids = findings.store, count(1)
     store.new_id = lambda: f"f-{next(ids):012d}"
     start_turn(findings, tmp_path, EXCHANGE["producers"]["rs-dev-a"]["place"]["turn"])
-    for step in EXCHANGE["steps"]:
+    for step in steps:
         store.clock = lambda at=step["at"]: at
-        want = step["reply"]
-        if step.get("as") == "audit-1":
+        want, who = step["reply"], step.get("as")
+        session = who if who in PANE_OF else None
+        if who == "audit-1":
             got = 200, store.capture(submission_request(step["submit"]), producer_of(EXCHANGE["producers"]["audit-1"])).wire()
         elif "submit" in step:
-            got = findings.submit(step["submit"], step["as"])
+            got = findings.submit(step["submit"], who)
+        elif "fix" in step:
+            got = findings.fix(step["fix"], session, headers={} if session else OPERATOR)
         elif "act" in step:
-            got = findings.act(step["act"])
+            got = findings.act(step["act"], {} if session else None, pane=PANE_OF[session] if session else None)
         elif "memory" in step:
-            got = findings.rack.post(step["memory"], step["as"])
+            got = findings.rack.post(step["memory"], who)
         elif "count" in step:
             got = findings.counts(step["count"])
         else:
@@ -164,12 +184,18 @@ def test_the_exchange_replays_over_http(build, tmp_path):
             if "history" in want or "lineage=" in step["read"]:
                 want = {**want, "progress": None}  # the route's own: no session here keeps a checklist
         assert got[0] == step["status"], (step["note"], got)
-        assert without_note_times(got[1]) == without_note_times(want), step["note"]
+        assert as_said(without_note_times(got[1])) == without_note_times(want), step["note"]
 
 
-@pytest.mark.parametrize("case", EXCHANGE["invalid"], ids=lambda case: case["why"])
+INVALID = [case for case in EXCHANGE["invalid"] + EXCHANGE["problems"]["invalid"] if "match" not in case]
+
+
+@pytest.mark.parametrize("case", INVALID, ids=lambda case: case["why"])
 def test_what_the_wire_refuses_is_a_400_that_stores_nothing(rack, case):
-    status, reply = rack.submit(case["submit"]) if "submit" in case else rack.act(case["act"])
+    if "submit" in case:
+        status, reply = rack.submit(case["submit"])
+    else:
+        status, reply = rack.fix(case["fix"]) if "fix" in case else rack.act(case["act"])
     assert (status, reply["code"]) == (400, "invalid") and rack.everything() == []
 
 
@@ -193,8 +219,24 @@ def test_a_submission_is_stamped_with_the_session_of_its_pane(rack):
 def test_a_submission_with_no_provable_session_is_no_writer(rack, pane):
     """No pane, one that names no live session, and `%5`, whose session has no lineage. The secret does not help."""
     named = {"X-VC-Session": "rs-dev-a", **OPERATOR}
-    status, reply = rack.ask("POST", "/findings", report(), pane=pane, headers=named)
-    assert (status, reply["code"]) == (403, "no_writer") and rack.everything() == []
+    finding = rack.made()
+    before = rack.everything()
+    for path, body in (("/findings", report("sub-label-02")), ("/findings/fix", claim(finding))):
+        status, reply = rack.ask("POST", path, body, pane=pane, headers=named)
+        assert (status, reply["code"]) == (403, "no_writer") and rack.everything() == before
+
+
+def test_a_fix_claim_is_stamped_with_the_session_of_its_pane_and_decides_nothing(rack):
+    finding = rack.made()
+    receipt = {"ok": True, "id": finding, "rev": 2, "replayed": False}
+    assert rack.fix(claim(finding), "rs-dev-b") == (200, receipt)
+    assert rack.fix(claim(finding), "rs-dev-b") == (200, {**receipt, "replayed": True})
+    detail = rack.read(f"id={finding}")[1]
+    entry = detail["history"][0]
+    assert entry["kind"] == "claimed" and entry["actor"] == {"kind": "agent", "lineage": LINEAGE_B, "name": "rs-dev-b"}
+    assert (entry["source"]["lineage"], entry["run"]) == (LINEAGE_B, {"id": "R1221-0a0a", "step": "S2"})
+    assert (detail["finding"]["state"], detail["finding"]["decided_at"]) == ("open", None)
+    assert rack.counts()[1]["problems"] == {"open": 0, "fix_waits": 1, "came_back": 0}
 
 
 def test_the_turn_is_the_one_the_agent_is_in(build, tmp_path):
@@ -249,6 +291,9 @@ def test_the_operator_decides_with_no_pane(rack):
 ACTIONS = {
     "promote": {"action": "promote", "scope": "rack", "key": NOTE, "rev": 1},
     "link": {"action": "link", "id": MISSING, "if_rev": 1, "link": {"kind": "fix", "ref": "https://example.com/12"}},
+    "group": repeat(MISSING, 1, "f-eeeeeeeeeeee"),
+    "ungroup": {"action": "ungroup", "id": MISSING, "if_rev": 1},
+    "resolve a problem": {**decide("resolve", MISSING, 1), "group": True, "members": []},
     **{action: decide(action, MISSING, 1) for action in ("defer", "resolve", "dismiss", "reopen")},
 }
 
@@ -339,7 +384,7 @@ def test_a_read_that_does_not_parse_is_a_400(rack, path):
 
 
 def test_a_folded_count_opens_no_finding(build, tmp_path):
-    """Every column SQLite reads to answer `/findings/counts` is seen: none holds what anyone wrote."""
+    """Every column SQLite reads to answer `/findings/counts` is seen: no report is."""
     columns: set[tuple[str, str]] = set()
 
     class Watched(RackDb):
@@ -357,10 +402,10 @@ def test_a_folded_count_opens_no_finding(build, tmp_path):
     findings = build(db=Watched(tmp_path / "rack.sqlite"))
     findings.made()
     columns.clear()
-    assert findings.counts() == (200, {"open": 1, "deferred": 0, "resolved": 0, "dismissed": 0})
+    waits = {"open": 1, "fix_waits": 0, "came_back": 0}
+    assert findings.counts() == (200, {"open": 1, "deferred": 0, "resolved": 0, "dismissed": 0, "problems": waits})
     assert findings.counts(f"lineage={LINEAGE_B}")[1]["open"] == 0
-    assert {column for _, column in columns if column} == {"state", "source_lineage"}
-    assert {table for table, _ in columns} == {"findings"}
+    assert ("findings", "made") not in columns and {table for table, _ in columns} == {"findings", "finding_entries"}
 
 
 # ── the source session's progress ───────────────────────────────────────────────────────────────────────────────
@@ -393,7 +438,9 @@ def test_a_page_of_one_session_says_that_sessions_progress_even_after_it_closed(
         for more, held in (("", 2), ("&state=open&limit=1", 1), ("&state=resolved", 0)):
             page = rack.read(f"lineage={LINEAGE_A}{more}")[1]
             assert (len(page["findings"]), page["progress"]) == (held, done), (closed, more)
-        assert rack.counts(f"lineage={LINEAGE_A}")[1] == {"open": 2, "deferred": 0, "resolved": 0, "dismissed": 0}
+        waits = {"open": 2, "fix_waits": 0, "came_back": 0}
+        none = {"deferred": 0, "resolved": 0, "dismissed": 0}
+        assert rack.counts(f"lineage={LINEAGE_A}")[1] == {"open": 2, **none, "problems": waits}
     page = rack.read(f"lineage={LINEAGE_B}")[1]
     assert len(page["findings"]) == 1 and page["progress"] is None, "a session with no checklist: unknown, not zero"
     for query in ("", "state=open"):
@@ -426,6 +473,7 @@ def test_another_site_reaches_no_route(rack, wrong):
         ("GET", f"/findings?id={finding}", None),
         ("GET", "/findings/counts", None),
         ("POST", "/findings", report("sub-label-02")),
+        ("POST", "/findings/fix", claim(finding)),
         ("POST", "/findings/action", decide("resolve", finding, 1)),
     ):
         status, reply = rack.ask(method, path, body, pane="%1", headers={**OPERATOR, **wrong})
@@ -440,7 +488,7 @@ def test_only_the_action_routes_preflight_allows_the_secret(rack):
         return response.status, response.getheader("Access-Control-Allow-Headers")
 
     assert allowed("/findings/action", PAGE) == (204, f"Content-Type, {SECRET_HEADER}")
-    for path in (*READS, "/findings/action/x"):
+    for path in (*READS, "/findings/fix", "/findings/action/x"):
         assert allowed(path, PAGE) == (204, "Content-Type"), path
     assert allowed("/findings/action", EVIL["Origin"]) == (403, None)
 
@@ -449,7 +497,8 @@ def test_a_body_past_the_cap_or_that_is_no_object_is_refused(rack):
     """Refused by the core before any parser of ours, so with no `code` (the wire allows it)."""
     huge = json.dumps(report()) + " " * FINDING_BODY_MAX_BYTES
     for raw in (huge, "{nope", "[]", '"open"'):
-        for path, sent in (("/findings", {"pane": "%1"}), ("/findings/action", {"headers": OPERATOR})):
+        doors = (("/findings", {"pane": "%1"}), ("/findings/fix", {"pane": "%1"}), ("/findings/action", {"headers": OPERATOR}))
+        for path, sent in doors:
             status, reply = rack.ask("POST", path, raw=raw, **sent)
             assert status == 400 and reply["error"], (path, raw[:8])
     assert rack.everything() == []
@@ -458,6 +507,7 @@ def test_a_body_past_the_cap_or_that_is_no_object_is_refused(rack):
 def every_door(rack: Findings, finding: str = MISSING) -> list[tuple[int, dict]]:
     return [
         rack.submit(report("sub-label-09")),
+        rack.fix(claim(finding)),
         rack.act(decide("resolve", finding, 1)),
         rack.read(),
         rack.read(f"id={finding}"),
@@ -483,7 +533,13 @@ def test_off_is_the_default(build):
 
 def test_a_bridge_with_no_rack_database_answers_503(bare):
     assert bare.handler.findings is None
-    for method, path in (("GET", "/findings"), ("GET", "/findings/counts"), ("POST", "/findings"), ("POST", "/findings/action")):
+    for method, path in (
+        ("GET", "/findings"),
+        ("GET", "/findings/counts"),
+        ("POST", "/findings"),
+        ("POST", "/findings/fix"),
+        ("POST", "/findings/action"),
+    ):
         response, text = bare.call(method, path, {} if method == "POST" else None)
         assert response.status == 503 and "code" not in json.loads(text), (method, path)
 
@@ -493,6 +549,8 @@ def test_a_full_store_refuses_the_agent_and_still_takes_the_decision(rack, monke
     monkeypatch.setattr("tldrack.findings.FINDING_STORE_MAX", 1)
     status, reply = rack.submit(report("sub-label-02"))
     assert (status, reply["code"]) == (507, "full") and len(rack.everything()) == 2
+    monkeypatch.setattr("tldrack.findings.FINDING_CLAIMS_MAX", 0)
+    assert rack.fix(claim(finding))[1]["code"] == "full"
     assert rack.act(decide("resolve", finding, 1))[0] == 200
 
 
@@ -520,7 +578,14 @@ def test_a_sentinel_is_served_by_the_findings_routes_and_by_nothing_else(rack, c
     said = {name: f"{canary} {name}" for name in ("description", "impact", "next_check")}
     finding = rack.submit(report(**said, evidence=[{"text": f"{canary} seen", "link": f"https://example.com/{canary}"}]))[1]["id"]
     rack.submit(report("sub-label-02", **said, repeats=finding), "rs-dev-b")
+    other = rack.submit(report("sub-label-04", **said))[1]["id"]
+    ref = f"https://example.com/{canary}/7"
+    assert rack.fix(claim(other, ref=ref), "rs-dev-b")[0] == rack.act(repeat(other, 2, finding))[0] == 200
     refused = [
+        rack.fix(claim(other, ref=f"{ref}1"), "rs-dev-b"),  # a conflict, and one that does not parse
+        rack.fix({**claim(other, "fix-label-02"), "note": canary}),
+        rack.act({**decide("resolve", finding, 2, canary), "group": True, "members": [{"id": canary, "if_rev": 1}]}),
+        rack.act({**decide("reopen", finding, 2, canary), "group": True, "members": [{"id": other, "if_rev": 3}]}),
         rack.submit(report(impact=canary)),  # a conflict
         rack.submit(report("sub-label-03", description=canary, author=canary)),
         rack.act({**decide("resolve", finding, 2, canary), "state": canary}),
@@ -529,7 +594,9 @@ def test_a_sentinel_is_served_by_the_findings_routes_and_by_nothing_else(rack, c
         rack.counts(urlencode({canary: "1"})),
     ]
     assert all(status >= 400 and canary not in json.dumps(reply) for status, reply in refused)
-    assert rack.act(decide("defer", finding, 2, f"{canary} reason"))[0] == 200
+    both = {"group": True, "members": [{"id": other, "if_rev": 3}]}
+    assert rack.act({**decide("defer", finding, 2, f"{canary} reason"), **both})[0] == 200
+    assert ref in json.dumps(rack.read(f"id={other}")[1])
     detail = json.dumps(rack.read(f"id={finding}")[1])
     assert all(f"{canary} {part}" in detail for part in ("description", "impact", "next_check", "seen", "reason"))
     assert canary not in json.dumps(rack.counts()[1])

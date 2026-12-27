@@ -1,6 +1,6 @@
 """What `/findings` answers: the store (findings.py) with what only this bridge can say about a request.
 
-THREE DOORS. A submission comes from a session's pane and is stamped with that session: the caller hands over the author
+THREE DOORS. A submission, or a fix claim, comes from a session's pane and is stamped with that session: the caller hands over the author
 it resolved, and a request that says who or where is refused by its parser. An action is the operator's: the caller
 checks the decision secret first (decision_secret.py) and no pane is asked for. A read is the operator's page, or a pane,
 as a read of the rack's notes is. The guards that need the request itself (Host, Origin, the switch, the pane, the
@@ -31,7 +31,9 @@ from tldrack.findings import (
     FindingProducer,
     FindingPromotion,
     FindingStore,
+    FindingUngroup,
     action_request,
+    claim_request,
     counts_request,
     read_request,
     submission_request,
@@ -61,6 +63,10 @@ class FindingRoutes:
         """`POST /findings`: a receipt. `author` is the session the caller's pane resolved to."""
         return self.store.capture(submission_request(body), self._producer(author)).wire()
 
+    def claim(self, author: MemoryAuthor, body: object) -> dict[str, Any]:
+        """`POST /findings/fix`: a receipt, stamped as a submission is. It moves no state."""
+        return self.store.claim(claim_request(body), self._producer(author)).wire()
+
     def act(self, body: object) -> dict[str, Any]:
         """`POST /findings/action`, once the caller has checked the decision secret."""
         action = action_request(body)
@@ -68,6 +74,11 @@ class FindingRoutes:
             finding = self.store.promote(action)
         elif isinstance(action, FindingLink):
             finding = self.store.link(action)
+        elif isinstance(action, FindingUngroup):
+            finding = self.store.ungroup(action)
+        elif action.members is not None:
+            finding, *members = self.store.decide_problem(action)
+            return {"ok": True, "finding": finding.wire(), "members": [member.wire() for member in members]}
         else:
             finding = self.store.transition(action)
         return {"ok": True, "finding": finding.wire()}
@@ -83,8 +94,8 @@ class FindingRoutes:
         source = detail.finding.made["source"]["lineage"] if detail.finding is not None else None
         return {**detail.wire(), "progress": self._progress(source) if source is not None else None}
 
-    def counts(self, query: str) -> dict[str, int]:
-        """`GET /findings/counts`: four numbers, and no finding is opened to say them."""
+    def counts(self, query: str) -> dict[str, Any]:
+        """`GET /findings/counts`: numbers only, and no report is opened to say them."""
         return self.store.counts(counts_request(query))
 
     def _producer(self, author: MemoryAuthor) -> FindingProducer:

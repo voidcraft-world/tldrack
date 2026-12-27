@@ -44,7 +44,7 @@ from typing import Any
 
 from tldrack.claude_cli import MODEL_ALIASES
 from tldrack.findings import FINDING_HISTORY_MAX, FINDING_ID_RE, compact_json, utf8_bytes
-from tldrack.rack_db import RackDb
+from tldrack.rack_db import RackDb, where
 from tldrack.review_wire import (
     REVIEW_CONCERNS_MAX,
     REVIEW_DIGEST_RE,
@@ -447,12 +447,11 @@ class ReviewStore:
         """Audits newest first by `seq`, which one keeps for good, so nothing written between two pages moves a row. `before`
         is the last page's `next_before`. No report is read."""
         _need(_is_count(limit, 1, REVIEWS_PAGE_MAX), f"a page is 1 to {REVIEWS_PAGE_MAX} reviews")
-        held = [(clause, value) for clause, value in (("lineage = ?", lineage), ("seq < ?", before)) if value is not None]
-        where = f" WHERE {' AND '.join(clause for clause, _ in held)}" if held else ""
+        among, held = where(("lineage = ?", lineage), ("seq < ?", before))
         with self.db.read() as conn:
             rows = conn.execute(
-                f"SELECT {_COLUMNS} FROM review_audits{where} ORDER BY seq DESC LIMIT ?",
-                (*(value for _, value in held), limit + 1),
+                f"SELECT {_COLUMNS} FROM review_audits{among} ORDER BY seq DESC LIMIT ?",
+                (*held, limit + 1),
             ).fetchall()
         reviews = tuple(_status(row) for row in rows[:limit])
         return ReviewPage(reviews, reviews[-1].seq if len(rows) > limit else None)

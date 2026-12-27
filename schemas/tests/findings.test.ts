@@ -28,6 +28,7 @@ const exchange = JSON.parse(fixture_text) as {
   problems: {
     steps: Step[];
     matches: Array<{ note: string; match: unknown; status: number; reply: Record<string, unknown> }>;
+    standings: Array<{ why: string; findings: Parameters<typeof findings.finding_problem>[0] } & findings.FindingProblem>;
     invalid: Array<{ why: string; act?: unknown; fix?: unknown; match?: unknown }>;
   };
 };
@@ -188,40 +189,13 @@ describe('the exchange: problems, fix claims, whole decisions, what comes back a
 });
 
 describe('where a problem stands', () => {
-  const facts = (state: findings.FindingState, decided_at: number | null, more: Partial<findings.FindingStandingFacts> = {}) => ({ state, created_at: 1, seen_at: 1, fix: null, decided_at, ...more });
-  const fix = (at: number) => ({ ref: 'https://example.com/pull/1', at, by: 'agent' as const });
-  type Case = [string, Parameters<typeof findings.finding_problem>[0], findings.FindingState, findings.FindingStanding];
-  const cases: Case[] = [
-    ['new', [facts('open', null)], 'open', 'open'],
-    ['a fix on a member', [facts('open', null), facts('open', null, { fix: fix(3) })], 'open', 'fix_waits'],
-    ['a fix newer than the defer', [facts('deferred', 2, { fix: fix(3) })], 'deferred', 'fix_waits'],
-    ['deferred with the fix in sight', [facts('deferred', 4, { fix: fix(3) })], 'deferred', 'deferred'],
-    ['reopened after the fix', [facts('open', 5, { fix: fix(3) }), facts('open', null)], 'open', 'open'],
-    ['one member dismissed after the fix', [facts('open', null, { fix: fix(3) }), facts('dismissed', 4)], 'open', 'fix_waits'],
-    ['a fix claimed on a resolved one', [facts('resolved', 2, { fix: fix(3) })], 'resolved', 'resolved'],
-    ['repeated after the resolve', [facts('resolved', 2, { seen_at: 3 })], 'resolved', 'came_back'],
-    ['repeated at the moment of the resolve', [facts('resolved', 3, { seen_at: 3 })], 'resolved', 'resolved'],
-    ['an old report grouped late', [facts('resolved', 2), facts('open', null)], 'open', 'open'],
-    ['a new report', [facts('resolved', 2), facts('open', null, { created_at: 3, seen_at: 3 })], 'open', 'came_back'],
-    ['a new report with a fix', [facts('resolved', 2), facts('open', null, { created_at: 3, seen_at: 3, fix: fix(4) })], 'open', 'came_back'],
-    ['a new report that was then dismissed', [facts('resolved', 2), facts('dismissed', 4, { created_at: 3, seen_at: 3 })], 'resolved', 'resolved'],
-    ['repeated, then reopened', [facts('open', 4, { seen_at: 3 })], 'open', 'open'],
-    ['repeated on a dismissed one', [facts('dismissed', 2, { seen_at: 3 })], 'dismissed', 'dismissed'],
-    ['settled two ways: the head says', [facts('dismissed', 2), facts('resolved', 2)], 'dismissed', 'dismissed'],
-    ['a resolve from a bridge that does not say when', [{ state: 'resolved', created_at: 1 }], 'resolved', 'resolved'],
-  ];
-
-  it('says one word for each, in the order the operator reviews them', () => {
-    for (const [why, problem, state, standing] of cases) {
-      const said = findings.finding_problem(problem);
-      assert.deepEqual([said.state, said.standing], [state, standing], why);
-    }
-    assert.deepEqual(new Set(cases.map(([, , , standing]) => standing)), new Set(findings.FINDING_STANDINGS));
+  it('says one word for each, in the order the operator reviews them, and the newest fix of any of its findings', () => {
+    for (const { why, findings: said, ...expected } of problems.standings) assert.deepEqual(findings.finding_problem(said), expected, why);
+    assert.deepEqual(new Set(problems.standings.map(({ standing }) => standing)), new Set(findings.FINDING_STANDINGS));
   });
 
-  it('carries the newest fix of any of its findings', () => {
-    assert.deepEqual(findings.finding_problem([facts('open', null, { fix: fix(2) }), facts('open', null, { fix: fix(5) }), facts('open', null)]).fix, fix(5));
-    assert.equal(findings.finding_problem([facts('open', null)]).fix, null);
+  it('takes a resolve whose time an older bridge does not say as newer than everything', () => {
+    assert.equal(findings.finding_problem([{ state: 'resolved', created_at: 1 }]).standing, 'resolved');
   });
 });
 

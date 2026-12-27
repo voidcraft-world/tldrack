@@ -248,6 +248,7 @@
       "/playbook/step",
       "/findings",
       "/findings/action",
+      "/findings/fix",
       "/reviews/action",
       "/lessons/action",
       "/lead/lesson",

@@ -24,6 +24,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from tldrack import paths
 
@@ -931,6 +932,14 @@ def migrate(conn: sqlite3.Connection) -> None:
     except BaseException:
         conn.execute("ROLLBACK")
         raise
+
+
+def where(*wanted: tuple[str, Any]) -> tuple[str, tuple[Any, ...]]:
+    """A paged read's WHERE, with its leading space, and its arguments. Each clause holds one `?`; one whose value is None is
+    left out. The clauses are the caller's own SQL, never a request's."""
+    held = [(clause, value) for clause, value in wanted if value is not None]
+    text = f" WHERE {' AND '.join(clause for clause, _ in held)}" if held else ""
+    return text, tuple(value for _, value in held)
 
 
 class RackDb:
