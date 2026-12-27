@@ -51,6 +51,7 @@ _NOTE, _WORD = "The green kettle is on the shelf.", "kettle"
 PROVE_CALL = CallKind(
     "The input is a JSON object with one note. Give the thing the note is about, in one lowercase word without its color.",
     {"type": "object", "properties": {"word": {"type": "string"}}, "required": ["word"], "additionalProperties": False},
+    "reviews",
 )
 
 #: Why a release was not proven, by a call's reason. `sandboxed_call.py` owns when each is given.

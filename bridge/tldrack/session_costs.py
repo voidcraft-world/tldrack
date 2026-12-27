@@ -236,6 +236,11 @@ class SessionCostStore:
                         row["today"] += usd
         return per_session
 
+    def daily(self) -> list[dict[str, Any]]:
+        """Every day the store still holds (`KEEP_DAYS`), oldest first: `{day, list_usd}` over all conversations."""
+        with self._lock:
+            return [{"day": day, "list_usd": round(sum(bucket.values()), 4)} for day, bucket in sorted(self._days.items())]
+
     def summary(self, mission_of: Callable[[str], str | None] | None = None, *, week_days: int = 7) -> dict:
         """Today and the last `week_days` days: totals, per rack session, per mission, and fixers vs the cap."""
         now = self._clock()

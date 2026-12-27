@@ -380,6 +380,7 @@ A procedure the operator repeats, as steps on a board, and its runs (wire: `sche
 
 - **Attention metrics** (`rack_metrics.py`): a local SQLite file, `GET /rack-metrics`, `POST /rack-metrics/event|settings`. The bridge writes its own attention signals there through `SignalQueue`, so no hook waits on SQLite.
 - **Costs** (`session_costs.py`): `POST /usage` also books each conversation's cost per day; `GET /costs` rolls it up per session, mission and fixer against `TLDRACK_FIX_CAP_USD`.
+- **Rack stats** (`rack_stats.py`, `rack_load.py`): the bridge's OWN model calls, CPU and memory, behind `GET /stats`. A new headless call names its `feature` there.
 - **Error fixers** (`error_fix.py`): `POST /errors/fix` takes one reported error row, writes a brief that fences the row as data, and starts a fixer through the `worktree` plugin; 429 past the budget.
 - **Decisions** (`decisions.py`): `PostToolUse` is relayed for `AskUserQuestion` ONLY (`CLAUDE_MATCHED_HOOKS`), so each answer is recorded in the `decisions` store. `GET /decisions`, `POST /decisions/import`, `tldrack decisions import|status`. The import reads only the globs in settings `decision_docs`.
 - **Session ledger** (`tldrack/ledger/`; why: its `__init__.py`): every agent conversation on this machine, kept past the CLI's own transcript cleanup. The bridge runs `ingest` on a timer in a `nice`d child (`ledger/scheduler.py`). It writes the `ledger` store only; it reads transcripts and rollouts and never changes their writers' retention.

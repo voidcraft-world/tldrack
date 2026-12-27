@@ -483,7 +483,7 @@ reads the transcripts on this machine into the bridge's data directory. Nothing 
 flowchart LR
     claude["Claude transcripts<br/>every account, subagents"]
     codex["Codex rollouts<br/>and auto-review threads"]
-    side["side ledgers<br/>permissions · Laya · rack activity · pushes<br/>trial arms · session costs"]
+    side["side ledgers<br/>permissions · Laya · rack activity · pushes<br/>trial arms · session costs · rack stats"]
     timer["bridge timer, 15 min<br/>nice'd child process"]
     ingest["ledger ingest<br/>incremental, one at a time"]
     raw["raw archive<br/>zstd frames, never deleted"]

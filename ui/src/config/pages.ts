@@ -14,3 +14,4 @@ export const PLANS_PAGE = 'plans.html';
 export const PLAYBOOKS_PAGE = 'playbooks.html';
 export const FINDINGS_PAGE = 'findings.html';
 export const DECISIONS_PAGE = 'decisions.html';
+export const STATS_PAGE = 'stats.html';
