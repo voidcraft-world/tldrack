@@ -1,7 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { expect, test } from 'vitest';
 import {
-    LESSON_CALL_LIST_USD_MAX,
     LESSON_DRAFT_MAX,
     type LessonAction,
     type LessonCounts,
@@ -73,14 +72,14 @@ const focused = () => document.activeElement as HTMLElement;
 test('folded, it draws counts and no text; the nudge changes its colour and says why in words', async () => {
     const view = bar({ ...folded, count: ready({ waiting: 2, oldest_waiting_at: now() - DAY, drafts: 1 }) });
     const head = view.get('.lessons__head');
-    expect(head.text()).toContain('LESSONS · 1 draft to decide · 2 runs waiting');
+    expect(head.text()).toContain('LESSONS · 1 draft to decide · 2 runs to reflect on');
     expect(head.classes()).not.toContain('lessons__head--nudge');
     expect(view.text()).not.toContain(DRAFT.cue);
     await view.setProps({ lessons: { ...folded, count: ready({ waiting: 4, oldest_waiting_at: now() - 9 * DAY - 60 }) } });
-    expect(head.text()).toContain('4 runs waiting · oldest 9 days');
+    expect(head.text()).toContain('4 runs to reflect on · oldest 9 days');
     expect(head.classes()).toContain('lessons__head--nudge');
     await view.setProps({ lessons: { ...folded, count: ready({ waiting: 1, oldest_waiting_at: now() - 60, stopped: 1 }) } });
-    expect(head.text()).toContain('1 run waiting · 1 stopped at its cap');
+    expect(head.text()).toContain('1 run to reflect on · 1 stopped at its cap');
     for (const count of [{ status: 'loading' }, { status: 'missing' }, { status: 'failed', error: '9' }] as LessonsCount[]) {
         await view.setProps({ lessons: { ...folded, count } });
         expect(head.text()).not.toMatch(/\d/);
@@ -125,14 +124,14 @@ test('empty, reading, missing and failed say which they are, and a failure keeps
 
 // ── runs ────────────────────────────────────────────────────────────────────
 
-test('a waiting run says when it ended and what a press may use, and REFLECT sends the rev that was read', async () => {
+test('a waiting run says when it ended and what a press starts, and REFLECT sends the rev that was read', async () => {
     const quiet = run_of(2, { friction: false });
     const view = bar(listed({ tab: 'waiting', lessons: [], runs: [run_of(1, { ended_at: now() - 2 * DAY }), quiet] }));
     const [first, second] = view.findAll('[data-run]');
     expect(first!.text()).toContain('Run 1');
     expect(first!.text()).toContain('ended 2d');
-    expect(first!.text()).toContain('1 call, at most $2.00 at list price');
-    expect(second!.text()).toContain('no call');
+    expect(first!.text()).toContain('Starts one session, on your plan');
+    expect(second!.text()).toContain('starts no session');
     await first!.get('[data-act=reflect]').trigger('click');
     const action: LessonAction = { action: 'reflect', run: 'R0500-0001', if_rev: 0 };
     expect(sent(view)).toEqual([{ do: 'send', action }]);
@@ -144,14 +143,14 @@ test('a waiting run says when it ended and what a press may use, and REFLECT sen
     await view.setProps({ lessons: listed({ tab: 'waiting', lessons: [], runs: [quiet] }, outcome_of(started)) });
     await settle();
     expect(focused().className).toContain('lessons__said');
-    expect(focused().textContent).toContain('Run 1: Started reading the run.');
+    expect(focused().textContent).toContain('Run 1: Pressed.');
     await press(view, 'see how it goes');
     expect(sent(view).at(-1)).toEqual({ do: 'open', tab: 'runs' });
     await view.setProps({ lessons: listed({ tab: 'waiting', lessons: [], runs: [quiet] }, outcome_of({ sent: action, status: 'unknown', error: 'no answer' })) });
     expect(view.get('.lessons__said').text()).toContain('R0500-0001: Not confirmed: no answer');
 });
 
-test('REFLECT ALL shows the calls and the most they can use, and only the second press sends', async () => {
+test('REFLECT ALL shows how many sessions it starts, and only the second press sends', async () => {
     const runs = [run_of(3), run_of(2), run_of(1, { friction: false })];
     const waiting = (more: Partial<LessonsList> = {}) => listed({ tab: 'waiting', lessons: [], runs, ...more });
     const view = bar(waiting({ more: true }));
@@ -159,12 +158,12 @@ test('REFLECT ALL shows the calls and the most they can use, and only the second
     await all.trigger('click');
     expect(sent(view)).toEqual([]);
     const cost = view.get('.lessons__cost');
-    expect(cost.text()).toBe(`Press again to read 3 runs: 2 calls, at most $${(2 * LESSON_CALL_LIST_USD_MAX).toFixed(2)} at list price. Older runs are not among them.`);
+    expect(cost.text()).toBe('Press again to read 3 runs: 2 sessions on your plan, one after another. Older runs are not among them.');
     // What was counted changed, so the next press is a first one again.
     await view.setProps({ lessons: waiting({ runs: [run_of(4), ...runs] }) });
     expect(cost.text()).toBe('');
     await all.trigger('click');
-    expect(cost.text()).toContain('4 runs: 3 calls');
+    expect(cost.text()).toContain('4 runs: 3 sessions');
     await all.trigger('blur');
     expect(cost.text()).toBe('');
     await all.trigger('click');
@@ -465,8 +464,11 @@ test('markup in any text stays text', async () => {
 // ── the whole way ───────────────────────────────────────────────────────────
 
 test('from a finished run to a kept lesson on the page alone, over a scripted bridge', async () => {
-    const running = reply<{ run: LessonRun }>('The operator presses REFLECT: the first');
-    const drafted = { ...running.run, rev: 3, reflection: reply<LessonReflection>('It drafts a lesson') };
+    const pressed = reply<{ run: LessonRun }>('The operator presses REFLECT: the first');
+    const { reflection } = pressed.run;
+    const read = { ...reflection!, sent_at: reflection!.started_at, packet_digest: reply<LessonReflection>('It drafts a lesson').packet_digest };
+    const running = { ...pressed, run: { ...pressed.run, session: 'vc-3', reflection: read } };
+    const drafted = { ...pressed.run, rev: 3, reflection: reply<LessonReflection>('It drafts a lesson') };
     let stage: 'waiting' | 'running' | 'draft' | 'kept' = 'waiting';
     const posts: { action: LessonAction; secret: string | null }[] = [];
     const runs = (): LessonRunsReply => ({ runs: [stage === 'waiting' ? WAITING_RUN : stage === 'running' ? running.run : drafted], next_before_run: null });
@@ -483,7 +485,7 @@ test('from a finished run to a kept lesson on the page alone, over a scripted br
         }
         if (query.has('preview')) return OWN_FIT;
         if (query.has('id')) return stage === 'kept' ? { ...DETAIL, lesson: KEPT } : DETAIL;
-        if (query.has('runs')) return query.get('runs') === 'waiting' && stage !== 'waiting' ? { runs: [], next_before_run: null } : runs();
+        if (query.has('runs')) return query.get('runs') === 'waiting' && stage === 'draft' ? { runs: [], next_before_run: null } : runs();
         return { lessons: stage === 'draft' ? [DRAFT] : [], next_before: null, unassigned: 0 };
     };
     const timers = new Map<number, () => void>();
@@ -515,10 +517,13 @@ test('from a finished run to a kept lesson on the page alone, over a scripted br
         await turn();
         await act(page, 'reflect').trigger('click');
         await turn();
-        expect(page.get('.lessons__said').text()).toContain('Started reading the run.');
+        expect(page.get('.lessons__said').text()).toContain('Pressed.');
+        // It stays where it was pressed, and says who reads it.
+        expect(page.get('[data-run]').text()).toContain('Being read in vc-3');
+        await act(page, 'session').trigger('click');
+        expect(page.emitted('select')).toEqual([['vc-3']]);
         await press(page, 'see how it goes');
         await turn();
-        expect(page.get('[data-run]').text()).toContain('Reading the run…');
         stage = 'draft';
         await poll();
         expect(page.get('.lessons__head').text()).toContain('1 draft to decide');

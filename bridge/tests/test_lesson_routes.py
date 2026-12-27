@@ -1,42 +1,40 @@
 """`/lessons` over real HTTP: a press ends in a draft, in `none` or in a reason, and the end of a run never touches any of it.
 
-The rack is `test_memory_routes.py`'s, the runs in it are invented rows as `test_lesson_store.py` writes them, and the client is
-a script made here, on the bench of `test_lesson_reflector.py`: no model, no login and no other host.
+The rack is `test_memory_routes.py`'s, the runs in it are invented rows as `test_lesson_store.py` writes them, and the session
+that reads one is a thread made here, which asks and answers over the same HTTP from a pane: no tmux, no model and no login.
 
-The parts have their own tests: the packet, the call, the store. Here is what joins them.
+The parts have their own tests: the packet, the session (`test_lesson_session.py`), the store. Here is what joins them.
 """
 
 from __future__ import annotations
 
 import copy
 import json
+import re
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterator
-from dataclasses import replace
+from collections.abc import Callable, Iterator, Mapping
 from http.client import HTTPConnection
 from itertools import count
 from pathlib import Path
 
 import pytest
 from test_lesson_compare import CORRECTED, Trial, by_chance
-from test_lesson_reflector import ANSWERS, Reflector
+from test_lesson_reflector import ANSWERS
 from test_lesson_store import EXCHANGE, FIXTURES, HERE, T0, THERE, exchange_rack, settle
 from test_lesson_store import Rack as Rows
 from test_memory_routes import EVIL, LINEAGES, PANE_OF, Rack, bare, build_rack  # noqa: F401 — `bare` is a fixture
-from test_reviewer import TOKEN, reported, stream
+from test_reviewer import TOKEN
 
 from tldrack import main as main_module
-from tldrack import sandboxed_call
 from tldrack.decision_secret import SECRET_HEADER
 from tldrack.features import ADVERSARIAL_REVIEW, LEAD_LESSONS, SHARED_MEMORY
 from tldrack.lead.keys import KEY_HEADER
 from tldrack.lessons import evidence, service, wire
-from tldrack.lessons.reflector import REFLECTOR_LIMITS, ReflectorSetup
 from tldrack.lessons.service import LessonService
+from tldrack.lessons.session import SessionReader
 from tldrack.lessons.store import LessonStore
-from tldrack.sandboxed_call import CallLimits, CallLogin
 
 PAGE = "http://127.0.0.1:7791"
 OPERATOR = {"Origin": PAGE, SECRET_HEADER: "s" * 43}
@@ -55,20 +53,13 @@ READS = (
 COMPARISONS = json.loads((FIXTURES / "lesson-comparisons.json").read_text(encoding="utf-8"))
 TABLES = ("lessons", "lesson_entries", "lesson_reflections")
 WAIT = 20.0
+#: The counts of a page on which nothing is under way.
+OVER = {"stopped": 0, "queued": 0, "reading": 0}
 #: In every text a run or a model wrote here, and in nothing else.
 MARK = "quagga"
 
-#: The client: it keeps what it was sent, may wait to be let go, and prints what the test left for it.
-CLIENT = """
-here = {here!r}
-name = sys.argv[sys.argv.index("--session-id") + 1]
-json.dump(packet, open(here + "/packet-" + name + ".part", "w"))
-os.replace(here + "/packet-" + name + ".part", here + "/packet-" + name)
-open(here + "/launches", "a").write(name + "\\n")
-while os.path.exists(here + "/hold"):
-    time.sleep(0.01)
-out(open(here + "/printed").read())
-"""
+#: The session that reads: the pane it is in is one of the rack's, and wears the lineage it was started with.
+READER = "rs-dev-e"
 
 
 def answer(outcome: str = "lesson") -> dict:
@@ -83,21 +74,67 @@ def answer(outcome: str = "lesson") -> dict:
     return said
 
 
-class Lessons:
-    """The rack, the runs that ended on it, the client, and the operator's page."""
+class Sessions:
+    """Stands where the bridge starts a session: each one reads its brief, may wait to be let go, and says what the test left."""
 
-    def __init__(self, root: Path, build: Callable, bench: Reflector) -> None:
-        self.root, self.build, self.bench = root, build, bench
-        self.setup: Callable[[], ReflectorSetup] = bench.setup
+    def __init__(self) -> None:
+        self.call: Callable[..., tuple[int, dict]]
+        #: The lineages that were started, in order, and what each one's brief led it to.
+        self.launches: list[str] = []
+        self.packets: list[dict] = []
+        self.asked: list[tuple[str, str]] = []
+        #: What was answered to each answer it sent.
+        self.heard: list[tuple[int, dict]] = []
+        self.open: set[str] = set()
+        self.go = threading.Event()
+        self.go.set()
+        self.says: list[object] = []
+        self.on_start: Callable[[], None] = lambda: None
+        self.refuses = False
+
+    def start(self, text: str, lineage: Mapping[str, str], repository: str) -> tuple[int, dict]:
+        self.on_start()
+        if self.refuses:
+            return 503, {"ok": False, "error": MARK}
+        self.launches.append(lineage["id"])
+        self.asked.append((text, repository))
+        self.open.add(lineage["id"])
+        threading.Thread(target=self._agent, args=(lineage["id"],), daemon=True).start()
+        return 201, {"ok": True, "session": READER}
+
+    def live(self) -> dict[str, str]:
+        return dict.fromkeys(self.open, READER)
+
+    def _agent(self, lineage: str) -> None:
+        status, brief = self.call({"verb": "brief"})
+        if status != 200:
+            return
+        path = re.search(r"JSON file '([^']+)'", brief["text"])
+        assert path is not None
+        try:
+            self.packets.append(json.loads(Path(path[1]).read_text(encoding="utf-8")))
+        except FileNotFoundError:  # its attempt ended meanwhile
+            return
+        self.go.wait(WAIT)
+        for said in self.says:
+            self.heard.append(self.call({"verb": "answer", "answer": said}))
+        if not self.says:
+            self.open.discard(lineage)
+
+
+class Lessons:
+    """The rack, the runs that ended on it, the sessions that read them, and the operator's page."""
+
+    def __init__(self, root: Path, build: Callable, sessions: Sessions) -> None:
+        self.root, self.build, self.sessions = root, build, sessions
         self.rows = Rows(root)
-        self.rack: Rack = build(lambda: self.setup())
-        (bench.tmp_path / "launches").write_text("")
-        bench.does(CLIENT.format(here=str(bench.tmp_path)))
+        self.rack: Rack = build()
+        sessions.call = lambda body: self.ask("POST", wire.LESSON_SESSION_ROUTE, body, pane=PANE_OF[READER])
         self.says(answer())
 
     def open(self) -> None:
         """The next bridge on this rack's files."""
-        self.rack = self.build(lambda: self.setup())
+        self.rack = self.build()
 
     @property
     def service(self) -> LessonService:
@@ -112,23 +149,18 @@ class Lessons:
         self.rows.ended(run, at, HERE, f"{MARK} run", friction)
         return run
 
-    # ── The client ──
+    # ── The session ──
 
-    def says(self, said: object, **more) -> None:
-        self.prints(stream(said, **more))
-
-    def prints(self, text: str) -> None:
-        (self.bench.tmp_path / "printed").write_text(text, encoding="utf-8")
+    def says(self, *said: object) -> None:
+        """What each session answers from now on, one after another. Nothing: it closes."""
+        self.sessions.says = list(said)
 
     @property
     def launches(self) -> list[str]:
-        return (self.bench.tmp_path / "launches").read_text().split()
-
-    def packets(self) -> list[dict]:
-        return [json.loads((self.bench.tmp_path / f"packet-{name}").read_text()) for name in self.launches]
+        return self.sessions.launches
 
     def hold(self, held: bool = True) -> None:
-        (self.bench.tmp_path / "hold").touch() if held else (self.bench.tmp_path / "hold").unlink()
+        self.sessions.go.clear() if held else self.sessions.go.set()
 
     # ── The page ──
 
@@ -160,11 +192,11 @@ class Lessons:
         return self.reflection(run)
 
     def running(self, run: str = RUN) -> None:
-        """A held client: it was sent the run, and it is up."""
+        """A held session: it is up, and it has its packet."""
         self.hold()
-        before = len(self.launches)
+        before = len(self.sessions.packets)
         self.press(run)
-        until(lambda: len(self.launches) > before)
+        until(lambda: len(self.sessions.packets) > before and self.run(run)["reflection"]["sent_at"])
 
     def lessons(self) -> list[dict]:
         return self.ask("GET", "/lessons")[1]["lessons"]
@@ -189,16 +221,26 @@ def until(holds: Callable[[], object]) -> None:
 def fresh(tmp_path: Path, monkeypatch) -> Iterator[Lessons]:
     """A new rack: everything as it is before the operator touched a switch."""
     root = tmp_path.resolve()
-    (root / "bench").mkdir()
     opened: list[tuple[Rack, object]] = []
+    sessions = Sessions()
 
-    def build(setup: Callable) -> Rack:
-        rack, httpd = build_rack(root, monkeypatch, on=False, lesson_setup=setup)
+    def build() -> Rack:
+        reader = SessionReader(sessions, root / "reflections", look_seconds=0.01)
+        rack, httpd = build_rack(root, monkeypatch, on=False, lesson_reader=lambda _rack: reader)
+        rows = main_module.list_tmux_sessions
+
+        def listed() -> dict[str, dict]:
+            panes = rows()
+            if sessions.launches:
+                panes[READER]["lineage"] = {"id": sessions.launches[-1]}
+            return panes
+
+        monkeypatch.setattr(main_module, "list_tmux_sessions", listed)
         opened.append((rack, httpd))
         return rack
 
-    yield Lessons(root, build, Reflector(root / "bench"))
-    (root / "bench" / "hold").unlink(missing_ok=True)
+    yield Lessons(root, build, sessions)
+    sessions.go.set()
     for rack, httpd in opened:
         if rack.handler.lessons is not None:
             rack.handler.lessons.stop()
@@ -224,8 +266,10 @@ def test_a_press_gives_a_draft_that_the_operator_keeps(lessons: Lessons) -> None
     assert (reply["replayed"], reply["run"]["rev"], reply["run"]["reflection"]["state"]) == (False, 1, "running")
     lessons.hold(False)
     reflection = lessons.reflection()
-    assert (reflection["state"], reflection["reason"], reflection["usage"]["list_usd"]) == ("lesson", None, 0.09)
-    (packet,) = lessons.packets()
+    assert (reflection["state"], reflection["reason"], reflection["usage"]) == ("lesson", None, None)
+    (packet,) = lessons.sessions.packets
+    ((prompt, repository),) = lessons.sessions.asked
+    assert repository == HERE and MARK not in prompt and RUN not in prompt, "a command line is no place for its text"
     assert packet["run"] == RUN and reflection["packet_digest"] == wire.digest_of(wire.compact_json(packet))
 
     (draft,) = lessons.lessons()
@@ -237,31 +281,24 @@ def test_a_press_gives_a_draft_that_the_operator_keeps(lessons: Lessons) -> None
     status, reply = lessons.act(action="drop", id=draft["id"], if_rev=1)
     assert (status, reply["code"], reply["lesson"]["state"]) == (409, "stale_rev", "kept")
     counts = lessons.ask("GET", "/lessons/counts")[1]
-    assert counts == {"waiting": 0, "oldest_waiting_at": None, "drafts": 0, "paused": 0, "expired": 0, "stopped": 0}
+    assert counts == {"waiting": 0, "oldest_waiting_at": None, "drafts": 0, "paused": 0, "expired": 0, **OVER}
 
 
 def test_a_run_that_teaches_nothing_ends_as_none_in_the_models_words(lessons: Lessons) -> None:
-    phone = Phone(lessons)
     lessons.says(answer("none"))
     reflection = lessons.reflected()
     assert (reflection["state"], reflection["reason"], reflection["said"]) == ("none", "nothing_new", f"{MARK}: nothing new.")
     assert lessons.lessons() == []
-    settled_down(lessons)
-    assert phone.published == []
 
 
-def test_a_run_with_no_friction_ends_as_none_and_nothing_is_asked_of_a_login(lessons: Lessons) -> None:
-    def touched() -> ReflectorSetup:
-        raise AssertionError("nobody looks for a client or a login")
-
-    lessons.setup = touched
+def test_a_run_with_no_friction_ends_as_none_and_starts_no_session(lessons: Lessons) -> None:
     lessons.ended(NEXT, friction=False)
     reflection = lessons.reflected(NEXT)
     assert (reflection["state"], reflection["reason"], reflection["sent_at"]) == ("none", "no_friction", None)
     assert lessons.launches == []
 
 
-def test_many_presses_at_once_start_one_client_and_all_get_its_attempt(lessons: Lessons) -> None:
+def test_many_presses_at_once_start_one_session_and_all_get_its_attempt(lessons: Lessons) -> None:
     lessons.hold()
     replies: list[dict] = []
     gate = threading.Barrier(6)
@@ -290,45 +327,45 @@ def test_runs_are_read_one_at_a_time_and_a_later_one_hears_what_an_earlier_one_t
     assert not reply["replayed"] and reply["run"]["reflection"]["state"] == "running"
     time.sleep(0.1)
     assert len(lessons.launches) == 1 and lessons.run(NEXT)["reflection"]["sent_at"] is None
+    counts = lessons.ask("GET", "/lessons/counts")[1]
+    assert (counts["waiting"], counts["queued"], counts["reading"]) == (0, 1, 1)
+    page = lessons.ask("GET", "/lessons?runs=waiting")[1]["runs"]
+    assert {run["run"]: run.get("session") for run in page} == {RUN: READER, NEXT: None}, "what was pressed stays in sight"
     lessons.hold(False)
     assert (lessons.reflection(RUN)["state"], lessons.reflection(NEXT)["state"]) == ("lesson", "lesson")
-    first, second = lessons.packets()
+    first, second = lessons.sessions.packets
     drafted = lessons.run(RUN)["reflection"]["lesson"]
     assert (first["run"], first["known"], second["run"]) == (RUN, [], NEXT)
     assert [known["id"] for known in second["known"]] == [drafted]
 
 
-def test_a_call_is_held_to_the_reflectors_own_limit() -> None:
-    """The most the page says one press may use is the most a call gets: no other limit is named on the way."""
-    assert ReflectorSetup(sandboxed_call.CallSetup(client=None)).limits is REFLECTOR_LIMITS
-    cost = next(row.cost for row in main_module.FeatureSwitches().known() if row.key == LEAD_LESSONS)
-    assert f"at most {REFLECTOR_LIMITS.list_usd:.2f} USD" in cost
+def test_an_answer_that_is_refused_ends_nothing_and_the_next_one_that_holds_counts(lessons: Lessons) -> None:
+    lessons.says({**answer(), "same_as": MISSING}, {"lesson": MARK}, answer(), answer("none"))
+    assert lessons.reflected()["state"] == "lesson"
+    until(lambda: len(lessons.sessions.heard) == 4)
+    first, second, third, fourth = lessons.sessions.heard
+    assert (first[0], first[1]["code"], second[0], second[1]["code"]) == (400, "invalid", 400, "invalid")
+    assert MARK not in second[1]["error"] and (third[0], fourth[0], fourth[1]["code"]) == (200, 403, "no_reflection")
+
+
+def test_only_the_session_that_was_started_may_ask_or_answer(lessons: Lessons) -> None:
+    lessons.running()
+    before = lessons.stored()
+    for pane in (None, "%99", *(PANE_OF[session] for session in ("rs-dev-a", "rs-dev-b", "rs-dev-d"))):
+        for body in ({"verb": "brief"}, {"verb": "answer", "answer": answer()}):
+            status, reply = lessons.ask("POST", wire.LESSON_SESSION_ROUTE, body, pane=pane)
+            assert (status, reply["code"]) == (403, "no_reflection"), (pane, body["verb"])
+    mine = PANE_OF[READER]
+    assert lessons.ask("POST", wire.LESSON_SESSION_ROUTE, {"verb": "brief"}, pane=mine, headers=EVIL)[0] == 403
+    for body in ({}, {"verb": "keep"}, {"verb": "brief", "run": RUN}, {"verb": "answer"}):
+        status, reply = lessons.ask("POST", wire.LESSON_SESSION_ROUTE, body, pane=mine)
+        assert (status, reply["code"]) == (400, "invalid"), body
+    assert lessons.stored() == before
+    lessons.hold(False)
+    assert lessons.reflection()["state"] == "lesson"
 
 
 # ── Each way it can fail ──────────────────────────────────────────────────────────────────────────────────────────
-
-
-class NoSandbox:
-    def available(self) -> bool:
-        return False
-
-
-def with_call(**changed) -> Callable[[Lessons], None]:
-    """The machine lacks something."""
-
-    def change(lessons: Lessons) -> None:
-        setup = lessons.bench.setup()
-        lessons.setup = lambda: replace(setup, call=replace(setup.call, **changed))
-
-    return change
-
-
-def with_limits(**limits) -> Callable[[Lessons], None]:
-    return lambda lessons: setattr(lessons, "setup", lambda: lessons.bench.setup(limits=CallLimits(**limits)))
-
-
-def with_answer(said: object, **more) -> Callable[[Lessons], None]:
-    return lambda lessons: lessons.says(said, **more)
 
 
 def with_packet(error: Exception) -> Callable[[Lessons], None]:
@@ -338,51 +375,34 @@ def with_packet(error: Exception) -> Callable[[Lessons], None]:
     return lambda lessons: lessons.patch.setattr(service, "collect_run", refuse)  # type: ignore[attr-defined]
 
 
-def slow(lessons: Lessons) -> None:
-    lessons.hold()
-    with_limits(seconds=1)(lessons)
-
-
 def broken(lessons: Lessons) -> None:
-    def setup() -> ReflectorSetup:
-        raise RuntimeError(MARK)
-
-    lessons.setup = setup
+    lessons.sessions.on_start = lambda: 1 / 0  # type: ignore[assignment, return-value]
 
 
 #: Every reason an attempt can fail for, and what brings it about here.
 FAILURES: dict[str, Callable[[Lessons], None]] = {
-    "platform": with_call(isolation=NoSandbox()),
-    "client_version": with_call(client=None),
-    "no_login": with_call(login=None),
-    "login_refused": with_call(login=None, login_refused=True),
-    "not_subscription": with_call(login=CallLogin("one", "sk-" + "ant-api03-" + "invented" * 4)),
-    "canary_failed": with_call(canary=lambda _isolation: False),
-    "plan_unknown": with_call(usage=lambda _account: None),
-    "plan_window": with_call(usage=lambda _account: reported(99.0, 5.0)),
     "no_steps": with_packet(evidence.NoPacket("no_steps")),
     "too_large": with_packet(evidence.NoPacket("too_large")),
     "invalid_packet": with_packet(wire.LessonInvalid("packet", "is not one")),
-    "timeout": slow,
-    "limit_reached": with_answer(None, result={"subtype": "error_max_budget_usd", "is_error": True}),
-    "output_too_large": with_limits(seconds=20, stdout_bytes=64),
-    "client_error": lambda lessons: lessons.prints("<html>Bad gateway</html>"),
-    "no_answer": with_answer(None, result={"result": "Keep this lesson."}),
-    "invalid_answer": with_answer({**answer(), "same_as": MISSING}),
+    "no_session": lambda lessons: setattr(lessons.sessions, "refuses", True),
+    "session_closed": lambda lessons: lessons.says(),
     "bridge_error": broken,
+}
+#: What only the call that read a run before sessions did could end with. Attempts of then still say so.
+OF_THE_CALL = {
+    *("platform", "client_version", "no_login", "login_refused", "not_subscription", "canary_failed", "plan_unknown"),
+    *("plan_window", "timeout", "limit_reached", "output_too_large", "client_error", "no_answer", "invalid_answer"),
 }
 #: Those somebody asked for. Each has a test of its own below.
 STOPPED = {"off", "cancelled", "interrupted"}
 
 
 def test_every_reason_of_the_wire_is_brought_about_here() -> None:
-    assert FAILURES.keys() | STOPPED == wire.LESSON_FAILED_REASONS.keys()
+    assert FAILURES.keys() | STOPPED | OF_THE_CALL == wire.LESSON_FAILED_REASONS.keys()
 
 
 @pytest.mark.parametrize("reason", FAILURES)
 def test_a_failure_is_stored_with_its_reason_and_can_be_pressed_again(lessons: Lessons, monkeypatch, reason: str) -> None:
-    phone = Phone(lessons)
-    lessons.patch = monkeypatch  # type: ignore[attr-defined]
     with monkeypatch.context() as patched:
         lessons.patch = patched  # type: ignore[attr-defined]
         FAILURES[reason](lessons)
@@ -390,15 +410,11 @@ def test_a_failure_is_stored_with_its_reason_and_can_be_pressed_again(lessons: L
     assert (failed["state"], failed["reason"], failed["attempt"]) == ("failed", reason, 1)
     sent = failed["sent_at"] is not None
     assert (sent, len(lessons.launches)) == ((True, 1) if wire.LESSON_FAILED_REASONS[reason] == "after" else (False, 0))
-    if reason == "limit_reached":
-        assert failed["usage"]["list_usd"] == 0.09, "what it used is said"
     waiting = lessons.ask("GET", "/lessons/counts")[1]["waiting"]
     assert waiting == (0 if reason in wire.LESSON_NO_PACKET_REASONS else 1)
-    settled_down(lessons)
-    assert len(phone.published) == (reason == "limit_reached"), "no other end is a notice"
+    assert not list((lessons.root / "reflections").glob("*")), "its packet is gone with it"
 
-    (lessons.bench.tmp_path / "hold").unlink(missing_ok=True)
-    lessons.setup = lessons.bench.setup
+    lessons.sessions.refuses, lessons.sessions.on_start = False, lambda: None
     lessons.says(answer())
     again = lessons.reflected(if_rev=1)
     assert (again["state"], again["attempt"]) == ("lesson", 2)
@@ -409,11 +425,10 @@ def test_a_run_with_no_steps_is_no_packet(lessons: Lessons) -> None:
     assert lessons.reflected(NEXT)["reason"] == "no_steps"
 
 
-def test_an_end_the_store_refuses_ends_as_a_fault_of_the_bridge_with_what_it_used(lessons: Lessons, monkeypatch) -> None:
+def test_an_end_the_store_refuses_ends_as_a_fault_of_the_bridge(lessons: Lessons, monkeypatch) -> None:
     """The store holds an answer to the run once more. What it cannot take must not leave the attempt running."""
     monkeypatch.setattr(service, "Answered", lambda said, held, usage: service.Unanswered("no_login", usage))
-    failed = lessons.reflected()
-    assert (failed["reason"], failed["usage"]["list_usd"]) == ("bridge_error", 0.09)
+    assert lessons.reflected()["reason"] == "bridge_error"
 
 
 @pytest.mark.parametrize(("tries", "state"), [(1, "lesson"), (9, "running")], ids=["for a moment", "for good"])
@@ -443,142 +458,10 @@ def test_a_thread_that_cannot_start_ends_the_attempt_at_once(lessons: Lessons, m
                 raise RuntimeError("can't start new thread")
             super().start()
 
-    monkeypatch.setattr(service.threading, "Thread", NoThread)
-    assert lessons.press()["run"]["reflection"]["reason"] == "bridge_error"
-    monkeypatch.undo()
+    with monkeypatch.context() as patched:
+        patched.setattr(service.threading, "Thread", NoThread)
+        assert lessons.press()["run"]["reflection"]["reason"] == "bridge_error"
     assert lessons.reflected(if_rev=1)["state"] == "lesson"
-
-
-# ── The one notice, when a reflection stops at its cap ────────────────────────────────────────────────────────────────
-
-
-class Phone:
-    """The operator's push channel, with notices on. Nothing leaves this machine: `does` stands where the publish would be."""
-
-    name = "invented"
-
-    def __init__(self, lessons: Lessons, *, on: bool = True, does: Callable[[], bool] = lambda: True) -> None:
-        self.published: list[dict] = []
-        self.does = does
-        self.notifier = lessons.rack.handler.phone
-        self.notifier._config_store.set_topic("t" * 32)
-        self.notifier._config_store.set_enabled(on)
-        self.notifier._sink_factory = lambda _config: self
-
-    def publish(self, **notice) -> bool:
-        self.published.append(notice)
-        return self.does()
-
-
-def settled_down(lessons: Lessons) -> None:
-    """Every attempt is over, and the thread that would tell of it is gone too."""
-    assert lessons.service.wait(WAIT)
-    until(lambda: not [thread for thread in threading.enumerate() if thread.name == "lessons-reflect"])
-
-
-CAPPED = FAILURES["limit_reached"]
-
-
-def test_one_that_stops_at_its_cap_is_one_notice_with_the_cap_and_no_word_of_the_run(lessons: Lessons) -> None:
-    phone = Phone(lessons)
-    CAPPED(lessons)
-    assert lessons.reflected()["reason"] == "limit_reached"
-    settled_down(lessons)
-    (notice,) = phone.published
-    assert notice["title"] == "1 reflection stopped at its cap"
-    assert notice["body"] == "One may use at most 2.00 USD at list price. Press REFLECT under LESSONS to try again."
-    assert MARK not in str(notice) and RUN not in str(notice) and HERE not in str(notice)
-    counts = lessons.ask("GET", "/lessons/counts")[1]
-    assert (counts["waiting"], counts["stopped"]) == (1, 1)
-    lessons.says(answer())
-    assert lessons.reflected(if_rev=1)["state"] == "lesson"
-    settled_down(lessons)
-    assert lessons.ask("GET", "/lessons/counts")[1]["stopped"] == 0 and len(phone.published) == 1
-
-
-def test_three_of_one_reflect_all_are_one_notice_that_says_three(lessons: Lessons) -> None:
-    phone = Phone(lessons)
-    CAPPED(lessons)
-    lessons.ended(NEXT)
-    lessons.ended(LAST)
-    lessons.running(RUN)
-    lessons.press(NEXT)
-    lessons.press(LAST)
-    lessons.hold(False)
-    settled_down(lessons)
-    assert [notice["title"] for notice in phone.published] == ["3 reflections stopped at their cap"]
-    assert lessons.ask("GET", "/lessons/counts")[1]["stopped"] == 3
-
-
-def test_a_run_pressed_again_before_the_rest_are_read_counts_by_its_last_end(lessons: Lessons) -> None:
-    phone = Phone(lessons)
-    CAPPED(lessons)
-    lessons.ended(NEXT)
-    lessons.running(RUN)
-    lessons.press(NEXT)
-    real, held = lessons.setup, []
-
-    def setup() -> ReflectorSetup:
-        """As the second run's turn comes, the first is pressed again, and its next answer is a draft."""
-        if not held:
-            held.append(lessons.press(RUN, 1))
-        elif len(held) == 1:
-            held.append(lessons.says(answer()))
-        return real()
-
-    lessons.setup = setup
-    lessons.hold(False)
-    settled_down(lessons)
-    assert (lessons.run(RUN)["reflection"]["state"], lessons.run(NEXT)["reflection"]["reason"]) == ("lesson", "limit_reached")
-    assert [notice["title"] for notice in phone.published] == ["1 reflection stopped at its cap"]
-
-
-def explode() -> bool:
-    raise RuntimeError("the network is on fire")
-
-
-@pytest.mark.parametrize(
-    ("on", "does", "tries"),
-    [(False, lambda: True, 0), (True, lambda: False, 1), (True, explode, 1)],
-    ids=["off", "refused", "raises"],
-)
-def test_a_notice_that_does_not_go_out_changes_no_end_and_is_not_tried_again(
-    lessons: Lessons, on: bool, does, tries: int
-) -> None:
-    phone = Phone(lessons, on=on, does=does)
-    CAPPED(lessons)
-    assert lessons.reflected()["reason"] == "limit_reached"
-    settled_down(lessons)
-    lessons.says(answer())
-    lessons.ended(NEXT)
-    assert lessons.reflected(NEXT)["state"] == "lesson"
-    settled_down(lessons)
-    assert len(phone.published) == tries and lessons.run()["reflection"]["reason"] == "limit_reached"
-
-
-def test_a_notifier_that_raises_itself_changes_nothing_either(lessons: Lessons, monkeypatch) -> None:
-    monkeypatch.setattr(lessons.service, "_tell", lambda *_said: 1 / 0)
-    CAPPED(lessons)
-    assert lessons.reflected()["reason"] == "limit_reached"
-    lessons.says(answer())
-    assert lessons.reflected(if_rev=1)["state"] == "lesson"
-
-
-def test_a_notice_that_hangs_holds_no_run_back(lessons: Lessons) -> None:
-    let_go = threading.Event()
-    phone = Phone(lessons, does=lambda: let_go.wait(WAIT))
-    try:
-        CAPPED(lessons)
-        lessons.press()
-        until(lambda: phone.published)
-        assert lessons.run()["reflection"]["reason"] == "limit_reached", "its end was stored first"
-        lessons.says(answer())
-        lessons.ended(NEXT)
-        assert lessons.reflected(NEXT)["state"] == "lesson" and not let_go.is_set()
-    finally:
-        let_go.set()
-    settled_down(lessons)
-    assert len(phone.published) == 1
 
 
 # ── Who may ask, and what for ─────────────────────────────────────────────────────────────────────────────────────
@@ -805,13 +688,10 @@ def test_no_other_route_looks_and_no_agents_door_knows_of_it(due: Lessons) -> No
 
 
 def test_a_new_rack_starts_with_lessons_off_and_every_route_says_so(fresh: Lessons) -> None:
-    def touched() -> ReflectorSetup:
-        raise AssertionError("off, so nobody looks for a client or a login")
-
-    fresh.setup = touched
     fresh.ended()
     answers = [fresh.ask("GET", path) for path in READS]
     answers += [fresh.act(action="reflect", run=RUN, if_rev=0), fresh.act({"Origin": PAGE}, action="reflect")]
+    answers += [fresh.ask("POST", wire.LESSON_SESSION_ROUTE, {"verb": "brief"}, pane=PANE_OF[READER])]
     for status, reply in answers:
         assert (status, reply) == (503, {"ok": False, "code": "off", "feature": LEAD_LESSONS, "error": service.OFF})
     with fresh.service.store.db.read() as conn:
@@ -842,13 +722,15 @@ def test_switching_off_cancels_what_runs_and_what_waits(lessons: Lessons) -> Non
     lessons.running(RUN)
     lessons.press(NEXT)
     lessons.switch(False)
-    assert lessons.service.wait(WAIT), "the client is gone, though nobody let it go"
+    assert lessons.service.wait(WAIT), "nobody waits for the session any more, though it was not let go"
     lessons.switch(True)
     first, second = lessons.run(RUN)["reflection"], lessons.run(NEXT)["reflection"]
     assert (first["reason"], second["reason"], second["sent_at"]) == ("cancelled", "cancelled", None)
-    assert first["sent_at"] is not None and first["usage"] is None, "it may have been charged, and nobody knows"
+    assert first["sent_at"] is not None and first["usage"] is None, "what its session used is on its own row"
     assert len(lessons.launches) == 1 and lessons.lessons() == []
     lessons.hold(False)
+    until(lambda: lessons.sessions.heard)
+    assert lessons.sessions.heard[0][1]["code"] == "no_reflection" and lessons.lessons() == [], "it answers too late"
     assert lessons.reflected(if_rev=1)["state"] == "lesson"
 
 
@@ -859,20 +741,16 @@ def test_another_switch_leaves_a_reflection_alone(lessons: Lessons) -> None:
     assert lessons.reflection()["state"] == "lesson"
 
 
-@pytest.mark.parametrize("moment", ["before the packet", "during the canary"])
-def test_a_switch_that_goes_off_before_the_launch_sends_nothing(lessons: Lessons, monkeypatch, moment: str) -> None:
-    """The file alone is written here, so what is tested is the last reading before the client starts, and not the cancel that
+def test_a_switch_that_goes_off_before_the_launch_starts_nothing(lessons: Lessons, monkeypatch) -> None:
+    """The file alone is written here, so what is tested is the last reading before the session starts, and not the cancel that
     comes with the page's switch."""
+    real = service.collect_run
 
-    def off(*_args: object) -> bool:
+    def off(*args: object) -> object:
         lessons.rack.switches.save({"set": {LEAD_LESSONS: False}})
-        return True
+        return real(*args)
 
-    if moment == "during the canary":
-        with_call(canary=off)(lessons)
-    else:
-        real = service.collect_run
-        monkeypatch.setattr(service, "collect_run", lambda *args: off() and real(*args))
+    monkeypatch.setattr(service, "collect_run", off)
     lessons.press()
     assert lessons.service.wait(WAIT)
     lessons.switch(True)
@@ -880,20 +758,20 @@ def test_a_switch_that_goes_off_before_the_launch_sends_nothing(lessons: Lessons
     assert (reflection["reason"], reflection["sent_at"], lessons.launches) == ("off", None, [])
 
 
-def test_an_attempt_that_ended_during_the_checks_is_not_sent(lessons: Lessons) -> None:
-    def canary(_isolation: object) -> bool:
-        lessons.service.store.settle(RUN, 1, service.Unanswered("cancelled"))
-        return True
-
-    with_call(canary=canary)(lessons)
-    assert (lessons.reflected()["reason"], lessons.launches) == ("cancelled", [])
+def test_an_attempt_that_ended_while_its_session_started_is_not_read(lessons: Lessons) -> None:
+    lessons.sessions.on_start = lambda: lessons.service.store.settle(RUN, 1, service.Unanswered("cancelled")) and None
+    lessons.hold()
+    reflection = lessons.reflected()
+    assert (reflection["reason"], reflection["sent_at"], lessons.lessons()) == ("cancelled", None, [])
 
 
 # ── A restart ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize("ending", ["stopped", "killed"])
-def test_a_restart_during_a_call_ends_it_and_sends_nothing(lessons: Lessons, monkeypatch, capsys, ending: str) -> None:
+def test_a_restart_ends_what_was_read_and_what_waited_and_starts_nothing(
+    lessons: Lessons, monkeypatch, capsys, ending: str
+) -> None:
     at_exit: list[Callable] = []
     monkeypatch.setattr(main_module.atexit, "register", at_exit.append)
     main_module.open_lessons(lessons.service)
@@ -904,7 +782,7 @@ def test_a_restart_during_a_call_ends_it_and_sends_nothing(lessons: Lessons, mon
     if ending == "stopped":
         (stop,) = at_exit
         stop()
-        assert last.wait(0), "its client is gone with it"
+        assert last.wait(0), "and nothing waits for its session"
         assert lessons.press(LAST if lessons.ended(LAST) else LAST)["run"]["reflection"]["reason"] == "interrupted"
     capsys.readouterr()
     lessons.open()
@@ -914,8 +792,11 @@ def test_a_restart_during_a_call_ends_it_and_sends_nothing(lessons: Lessons, mon
     first, second = lessons.run(RUN)["reflection"], lessons.run(NEXT)["reflection"]
     assert (first["reason"], second["reason"], second["sent_at"]) == ("interrupted", "interrupted", None)
     lessons.hold(False)
-    assert last.wait(WAIT)
-    assert lessons.lessons() == [] and len(lessons.launches) == 1, "a late answer matches nothing, and nothing was sent again"
+    until(lambda: lessons.sessions.heard)
+    assert lessons.sessions.heard[0][1]["code"] == "no_reflection", "a late answer matches nothing"
+    assert lessons.lessons() == [] and len(lessons.launches) == 1, "and nothing was started again"
+    if ending == "killed":
+        last.stop()
     assert lessons.reflected(if_rev=1)["state"] == "lesson"
 
 
@@ -997,25 +878,13 @@ def test_ending_a_run_never_touches_a_reflector(fresh: Lessons, monkeypatch, ref
     status, body, left = end_of_a_run(fresh)
     assert (status, body) == (200, b'{"ok": true, "run": "RUN", "state": "ended"}')
     assert ("state", "ended") in left and ("report", "done") in left and not [row for row in left if "lesson" in str(row)]
-    assert fresh.launches == before, "nothing is sent because a run ended"
+    assert fresh.launches == before, "nothing is started because a run ended"
     if reflector == "on":
         assert fresh.ask("GET", "/lessons/counts")[1]["waiting"] == 1, "it is there to be pressed, read from its own row"
         assert fresh.stored() == []
 
 
 # ── Where its text goes, and where it does not ────────────────────────────────────────────────────────────────────
-
-
-def test_a_reflectors_hook_is_no_sessions(lessons: Lessons) -> None:
-    lessons.running()
-    (conversation,) = lessons.launches
-    before = json.loads(lessons.rack.call("GET", "/snapshot")[1])["sessions"]
-    for event in ("SessionStart", "UserPromptSubmit", "Stop"):
-        payload = {"session_id": conversation, "prompt": MARK}
-        response, text = lessons.rack.call("POST", f"/hook?event={event}", payload, pane=PANE_OF["rs-dev-d"])
-        assert response.status == 200 and json.loads(text) == {"ok": True, "ignored": "a reflection's own client"}
-    assert json.loads(lessons.rack.call("GET", "/snapshot")[1])["sessions"] == before
-    assert not lessons.service.is_reflector(None) and not lessons.service.is_reflector("another")
 
 
 def test_its_text_is_on_its_own_routes_and_nowhere_else(lessons: Lessons, capfd) -> None:
@@ -1040,8 +909,15 @@ def test_its_text_is_on_its_own_routes_and_nowhere_else(lessons: Lessons, capfd)
     lesson = lessons.reflected()["lesson"]
     lessons.act(action="keep", id=lesson, if_rev=1)
     lessons.ended(NEXT)
-    lessons.prints(f"{MARK} {TOKEN}")
-    lessons.reflected(NEXT)
+    bad = answer()
+    bad["lesson"]["why"] = f"{MARK} {TOKEN}"
+    lessons.says(bad)
+    lessons.press(NEXT)
+    until(lambda: len(lessons.sessions.heard) == 2)
+    status, refused = lessons.sessions.heard[1]
+    assert status == 400 and MARK not in refused["error"] and TOKEN not in refused["error"]
+    lessons.sessions.open.clear()
+    assert lessons.reflection(NEXT)["reason"] == "session_closed"
     status, reply = lessons.act(action="drop", id=lesson, if_rev=2)
     assert status == 422 and MARK not in json.dumps(reply), "a refusal quotes nothing"
     hooks = [

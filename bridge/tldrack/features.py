@@ -304,15 +304,13 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         LEAD_LESSONS,
         BRIDGE,
         "LEAD lessons",
-        "Experimental. REFLECT on a finished LEAD run has a model read its record and draft at most one lesson, which you keep "
-        "or drop. A new worker reads the kept lessons that fit its step, at most two, in its brief. One of every three such "
+        "Experimental. REFLECT on a finished LEAD run starts a session that reads its record and drafts at most one lesson, which "
+        "you keep or drop. A new worker reads the kept lessons that fit its step, at most two, in its brief. One of every three such "
         "steps goes without, for comparison.",
-        "Each reflection is one call to Anthropic on your own Claude login, the one reviews use: it counts against your plan, at "
-        "most 2.00 USD at list price. Nothing is sent until you add that login (`tldrack review login`) and press REFLECT, and "
-        "a run with no question, correction or failing check is never sent. A call past the plan's limit would be billed if "
-        "extra usage is on in your Claude account: the rack refuses near the limit, and switching extra usage off there is the "
-        "sure way.",
-        "No LESSONS on the findings page, no lesson in a worker's brief, and nothing can start a reflection. One that is running is cancelled. "
+        "Each reflection is one session on an account that AUTO picks, with no cap of its own: it counts against that plan like "
+        "any session, and closing it ends the reflection. Nothing starts until you press REFLECT, runs are read one at a time, "
+        "and a run with no question, correction or failing check starts none. The session stays open until you close it.",
+        "No LESSONS on the findings page, no lesson in a worker's brief, and nothing can start a reflection. One that is running is cancelled; its session stays open. "
         "Lessons already stored stay on disk for when it is back on. A run that ended before the first time this was on is never offered.",
         lite=True,
         default=False,

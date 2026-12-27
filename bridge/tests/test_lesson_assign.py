@@ -15,6 +15,8 @@ from collections.abc import Callable, Iterator
 from itertools import count
 from pathlib import Path
 
+from unittest.mock import Mock
+
 import pytest
 from held_db import HeldRackDb
 from lead_fakes import H1, build, launch_and_start, ok, publish, repo_row, worker_appears
@@ -426,8 +428,9 @@ def told(root: Path, patch, mode: str) -> tuple[str, list[str], list[str]]:
     say("spawn", {"step": "S3"}, lead)
     say("abandon", {"step": "S3", "reason": "not now"}, lead)
     # A worker says its lesson is wrong. Its own answer may differ from mode to mode, and nothing else may.
-    nothing = {"setup": lambda: pytest.fail("nothing is sent"), "tell": lambda *_: None}
-    lessons = LessonService(field.lessons, on=lambda: field.on and mode != "no feature", **nothing)
+    lessons = LessonService(
+        field.lessons, Mock(side_effect=AssertionError("nothing is read")), on=lambda: field.on and mode != "no feature"
+    )
     wrong = {"lesson": lesson, "reason": "The jar is gone."}
 
     def reported(sent, worker: tuple[str, str] | None) -> tuple[int, dict]:

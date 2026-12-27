@@ -283,18 +283,17 @@ flowchart TD
 
 ## Lessons
 
-The operator has a model read one finished LEAD run and draft at most one lesson, then keeps or drops it. Nothing else
+The operator has a rack session read one finished LEAD run and draft at most one lesson, then keeps or drops it. Nothing else
 starts one: the end of a run knows nothing of this, and the runs that wait are read from the store. A kept lesson reaches
-a worker only in its own brief, and its lead is not told. Off until the operator switches it on, with a switch of its own
-beside the one of reviews.
+a worker only in its own brief, and its lead is not told. Off until the operator switches it on.
 
 ```mermaid
 flowchart TD
     page["The operator's page<br/>reflect · keep · drop · renew · retire"]
-    route["/lessons (bridge)<br/>loopback, no-store, no session's door"]
+    route["/lessons (bridge)<br/>loopback, no-store"]
     service["LessonService<br/>one thread, one run at a time"]
     evidence["The run's packet<br/>steps, questions, corrections, failing checks<br/>and the lessons the repository has"]
-    reflector["The reflector<br/>the sandboxed client of reviews<br/>its hooks are ignored"]
+    reflector["A rack session, started for one run<br/>tldrack lesson brief · answer<br/>the operator can watch it and close it"]
     store["LessonStore (rack.sqlite)<br/>attempts, lessons and their history"]
     runs["LEAD runs (rack.sqlite)<br/>and each run's folder"]
     page -->|"POST /lessons/action, with the decision secret"| route
@@ -303,8 +302,8 @@ flowchart TD
     worker["A worker that was given a lesson<br/>tldrack lead lesson L-… --wrong"]
     worker -->|"POST /lead/lesson, known by its pane: pauses it"| service
     runs -->|"read only"| evidence
-    service --> evidence -->|"the packet, on stdin"| reflector
-    reflector -->|"a strict answer, on stdout"| service
+    service --> evidence -->|"the packet, as a private file"| reflector
+    reflector -->|"POST /lessons/session, known by its pane: an answer that is checked"| service
     service -->|"a draft, none, or why it failed"| store
     runs -->|"a step's first spawn"| assign["StepLessons<br/>which kept lessons fit; one step of three goes without"]
     assign <--> store
@@ -312,7 +311,6 @@ flowchart TD
     runs --> compare
     compare <-->|"the result, stored once"| store
     assign -->|"at most two, one line each"| brief["The worker's own tldrack lead brief"]
-    service -->|"how many stopped at their cap, once the queue is empty"| notice["The operator's push notice<br/>only with notices on"]
 ```
 
 ## Playbooks

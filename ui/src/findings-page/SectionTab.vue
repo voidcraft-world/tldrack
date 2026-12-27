@@ -110,6 +110,7 @@ const promote = (key: string, rev: number): void =>
             :lessons="lessons.view.value"
             always_open
             @act="(command) => lessons?.act(JSON.stringify(command))"
+            @select="select"
         />
         <ReviewPanel
             v-else-if="reviews?.view.value"

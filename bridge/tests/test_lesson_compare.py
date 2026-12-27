@@ -501,7 +501,10 @@ def test_a_store_with_lessons_from_before_the_rung_comes_up_with_every_row_as_it
     assert version == rack_db.SCHEMA_VERSION
     later = made_after.keys() - made.keys()
     assert later >= NEW and rows_after.pop("lesson_comparisons") == []
-    assert {name: made_after[name] for name in made} == made, "no table, index or trigger that was there is changed"
+    changed = {name for name in made if made_after[name] != made[name]}
+    assert changed == {"lesson_reflections"}, (
+        "one table is made again, for a rack session's answer (rack_db.py V27), and no other"
+    )
     assert {name: rows_after[name] for name in rows} == rows
     assert look(rack_db.RackDb(rack.path), rack.runs, HERE)["state"] == TOO_FEW
 

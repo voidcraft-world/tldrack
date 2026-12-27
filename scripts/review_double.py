@@ -1,10 +1,9 @@
-"""The `tldrack` CLI of a sealed dev rack whose reviewer and reflector are a test double, behind the bridge's real routes.
+"""The `tldrack` CLI of a sealed dev rack whose reviewer is a test double, behind the bridge's real routes.
 
     python3 scripts/dev_rack.py start --tldrack "uv run --project bridge python scripts/review_double.py"
 
 (from the root of the checkout). `tldrack up` in that rack starts its bridge through this file too, and so does a
-restart of it. One client answers a review and a lesson's reflection: the bridge launches both the same way, with the same
-login (`main.py` `lesson_setup`), and the packet says which it is. What is real: the routes and their guards, the evidence, the store, the findings, the launch in its own
+restart of it. What is real: the routes and their guards, the evidence, the store, the findings, the launch in its own
 process with a deadline and a cancel, the answer's validation. What is not: the client is the script this file writes, its
 login and its plan's use are invented, and it runs with no sandbox and no canary, because it is not the program those hold. It starts no model
 and opens no connection. **It proves the transport, never what a model would find.**
@@ -18,7 +17,8 @@ on, as an operator does. And this file runs only inside the seal (`sealed_root`)
 A LEAD'S WORKERS ARE DOUBLES TOO (`WORKER`): a `claude` and a `codex` that draw the empty input the bridge looks for, take the
 line it types, send the hooks of a turn, and run the command that a worker's first line names. Anything else typed there is run
 as a shell would. A first prompt on the command line that names a `tldrack` command, as a playbook step's does, is a turn that runs
-it before anything is typed. So `POST /lead/spawn` is real from the route to the brief on the worker's screen, and no model is asked. The
+it before anything is typed. One that names `tldrack lesson brief` is the session that reads a finished run: it also sends the
+answer below with `tldrack lesson answer`, once. So `POST /lead/spawn` is real from the route to the brief on the worker's screen, and no model is asked. The
 bridge finds them first on its PATH, and each pane's shell reads its profile from the double's own directory (`ZDOTDIR`), which
 puts them first again: on this rack neither name reaches a program of the operator's.
 
@@ -27,7 +27,8 @@ journey knows which of three matching steps goes without: 0 the first, 0.4 the s
 
 WHAT A TEST CONTROLS, in `<root>/review-double/`:
 
-- `packets/<session id>.json` appears with exactly what the client was sent, once per launch;
+- `packets/<session id>.json` appears with exactly what the client was sent, once per launch, and with the record that a
+  session was given to read;
 - `hold`, while it exists, keeps the client waiting after that: time for a cancel, a close or a restart, or for the
   test to read the packet and write its answer with the packet's own ids. A worker that starts meanwhile draws no input, so
   its first line waits in the bridge;
@@ -35,7 +36,7 @@ WHAT A TEST CONTROLS, in `<root>/review-double/`:
   schemas/src/lessons.ts, or anything a test wants refused). Absent, a review is clean, every claim held by the first piece
   of evidence, and a run teaches nothing (`none`);
 - `workers/<session>.json` appears once a worker ran the command its first line or its first prompt named: `cli`, `command`,
-  `status`, `said`. So the files are also the count of the agents that were started;
+  `status`, `said`, which for a reflection are those of its answer. So the files are also the count of the agents that were started;
 - `unavailable`, while it exists, takes the login away: the capability is `no_login`, as on a normal bridge.
 """
 
@@ -77,12 +78,8 @@ try:
 except FileNotFoundError:
     read = [packet["evidence"][0]["id"]]
     looked = "A test double looked"
-    if "tasks" in packet:
-        held = [dict(task=task["id"], verdict="held", checked=looked, evidence=read) for task in packet["tasks"]]
-        answer = dict(coverage=held, concerns=[])
-    else:
-        tried = [dict(what="What the run did", verdict="no_effect", why=looked, evidence=read)]
-        answer = dict(tried=tried, none=dict(reason=looked + " and found nothing new"))
+    held = [dict(task=task["id"], verdict="held", checked=looked, evidence=read) for task in packet["tasks"]]
+    answer = dict(coverage=held, concerns=[])
 plan = dict(status="allowed", isUsingOverage=False, unifiedWindows=dict())
 usage = dict(input_tokens=1, cache_read_input_tokens=0, output_tokens=1)
 for event in (
@@ -97,7 +94,9 @@ for event in (
 #: An agent CLI in a worker's pane, `claude` or `codex` by the name it is run by. What of a screen the bridge reads before it
 #: types: owned by `bridge/tldrack/pane_typist.py` — see the note there.
 WORKER = r"""#!{python}
-import json, os, re, subprocess, sys, time, tty, urllib.request, uuid
+import json, os, re, shlex, subprocess, sys, time, tty, urllib.request, uuid
+
+READS_A_RUN = "tldrack lesson brief"
 
 asked = " ".join(sys.argv[1:])
 answers = {{  # what the bridge asks of a CLI before it starts a worker on it
@@ -145,12 +144,38 @@ def typed_line():
     return typed.decode("utf-8").rstrip("\r")
 
 
+def held():
+    while os.path.exists(os.path.join(here, "hold")):
+        time.sleep(0.02)
+
+
 def run(command):
     return subprocess.run(command, shell=True, stdin=subprocess.DEVNULL, capture_output=True, text=True)
 
 
-def run_named(command):  # what the first words to this agent name: a test reads what came of it
+def reflect(command):  # the record, then the test's answer to it, or that it teaches nothing
     ran = run(command)
+    told = re.search("JSON file '([^']+)'", ran.stdout)
+    if not told:
+        return ran
+    with open(told.group(1), encoding="utf-8") as file:
+        packet = json.load(file)
+    name, wanted = os.path.join(here, "packets", conversation + ".json"), os.path.join(here, "answer.json")
+    os.makedirs(os.path.dirname(name), exist_ok=True)
+    with open(name + ".part", "w", encoding="utf-8") as file:
+        json.dump(packet, file)
+    os.replace(name + ".part", name)
+    held()
+    if os.path.exists(wanted):
+        return run("tldrack lesson answer " + shlex.quote(wanted))
+    looked = "A test double looked"
+    tried = [dict(what="What the run did", verdict="no_effect", why=looked, evidence=[packet["evidence"][0]["id"]])]
+    answer = json.dumps(dict(tried=tried, none=dict(reason=looked + " and found nothing new")))
+    return run("printf %s " + shlex.quote(answer) + " | tldrack lesson answer -")
+
+
+def run_named(command):  # what the first words to this agent name: a test reads what came of it
+    ran = reflect(command) if command == READS_A_RUN else run(command)
     name_of = ["tmux", "display-message", "-p", "-t", pane, "#S"]
     session = subprocess.run(name_of, capture_output=True, text=True, check=True).stdout.strip()
     name = os.path.join(here, "workers", session + ".json")
@@ -159,8 +184,8 @@ def run_named(command):  # what the first words to this agent name: a test reads
     os.replace(name + ".part", name)
 
 
-while os.path.exists(os.path.join(here, "hold")):
-    time.sleep(0.02)
+if not prompted or prompted.group(1) != READS_A_RUN:  # that one waits with its record in hand
+    held()
 tty.setraw(0)
 if prompted:
     draw("")

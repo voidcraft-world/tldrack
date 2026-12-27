@@ -838,6 +838,49 @@ CREATE TRIGGER playbook_drafts_never_edited BEFORE UPDATE ON playbook_drafts
 BEGIN SELECT RAISE(ABORT, 'a draft never changes'); END;
 """
 
+#: An answer may not say what it used: a reflection is read by a rack session now (lessons/session.py), and what that costs is
+#: the session's own. SQLite cannot drop a CHECK, so V23's table is made again without that one, with the same rows, indexes
+#: and triggers. No table refers to it.
+_SCHEMA_V27 = """
+CREATE TABLE lesson_reflections_v27 (
+    seq INTEGER PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    attempt INTEGER NOT NULL CHECK (attempt > 0),
+    state TEXT NOT NULL CHECK (state IN ('running', 'lesson', 'same_as', 'none', 'failed')),
+    reason TEXT,
+    said TEXT,
+    lesson TEXT REFERENCES lessons(id),
+    packet_digest TEXT,
+    started_at INTEGER NOT NULL,
+    sent_at INTEGER,
+    ended_at INTEGER,
+    usage TEXT,
+    bytes INTEGER NOT NULL CHECK (bytes > 0),
+    CHECK ((state = 'running') = (ended_at IS NULL)),
+    CHECK ((state IN ('lesson', 'same_as')) = (lesson IS NOT NULL)),
+    CHECK ((state IN ('none', 'failed')) = (reason IS NOT NULL)),
+    CHECK ((reason IS 'nothing_new') = (said IS NOT NULL)),
+    CHECK (sent_at IS NULL OR packet_digest IS NOT NULL),
+    CHECK (usage IS NULL OR sent_at IS NOT NULL)
+);
+INSERT INTO lesson_reflections_v27 SELECT * FROM lesson_reflections;
+DROP TABLE lesson_reflections;
+ALTER TABLE lesson_reflections_v27 RENAME TO lesson_reflections;
+CREATE UNIQUE INDEX lesson_reflections_attempt ON lesson_reflections(run_id, attempt);
+CREATE UNIQUE INDEX lesson_reflections_running ON lesson_reflections(run_id) WHERE state = 'running';
+CREATE UNIQUE INDEX lesson_reflections_read ON lesson_reflections(run_id) WHERE state IN ('lesson', 'same_as', 'none');
+CREATE INDEX lesson_reflections_bytes ON lesson_reflections(bytes);
+CREATE TRIGGER lesson_reflections_never_removed BEFORE DELETE ON lesson_reflections
+BEGIN SELECT RAISE(ABORT, 'an attempt is never removed'); END;
+CREATE TRIGGER lesson_reflections_asked_once BEFORE UPDATE OF seq, run_id, attempt, started_at ON lesson_reflections
+BEGIN SELECT RAISE(ABORT, 'what an attempt was asked never changes'); END;
+CREATE TRIGGER lesson_reflections_sent_once BEFORE UPDATE OF packet_digest, sent_at ON lesson_reflections
+WHEN OLD.sent_at IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'an attempt is sent once'); END;
+CREATE TRIGGER lesson_reflections_end_once BEFORE UPDATE ON lesson_reflections WHEN OLD.state <> 'running'
+BEGIN SELECT RAISE(ABORT, 'an attempt that is over never changes'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -865,6 +908,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V24,
     _SCHEMA_V25,
     _SCHEMA_V26,
+    _SCHEMA_V27,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 
 import {
     LESSONS_PAGE_MAX,
-    LESSON_CALL_LIST_USD_MAX,
     LESSON_DRAFT_MAX,
     LESSON_FAILED_REASONS,
     LESSON_KEEP_SECONDS,
@@ -70,28 +69,33 @@ const UNKNOWN_COUNTS: LessonsCount[] = [{ status: 'loading' }, { status: 'missin
 describe('the head', () => {
     test('the nudge is on from 3 runs that wait, or from 7 days for the oldest', () => {
         assert.equal(nudge(waiting(2, DAY), NOW), null);
-        assert.equal(nudge(waiting(3, DAY), NOW), '3 runs waiting · oldest 1 day');
-        assert.equal(nudge(waiting(3, 60), NOW), '3 runs waiting · oldest under a day');
+        assert.equal(nudge(waiting(3, DAY), NOW), '3 runs to reflect on · oldest 1 day');
+        assert.equal(nudge(waiting(3, 60), NOW), '3 runs to reflect on · oldest under a day');
         assert.equal(nudge(waiting(1, NUDGE_SECONDS - 1), NOW), null);
-        assert.equal(nudge(waiting(1, NUDGE_SECONDS), NOW), '1 run waiting · oldest 7 days');
-        assert.equal(nudge(waiting(4, 9 * DAY + 5), NOW), '4 runs waiting · oldest 9 days');
+        assert.equal(nudge(waiting(1, NUDGE_SECONDS), NOW), '1 run to reflect on · oldest 7 days');
+        assert.equal(nudge(waiting(4, 9 * DAY + 5), NOW), '4 runs to reflect on · oldest 9 days');
         assert.equal(nudge(ready({ drafts: 9 }), NOW), null, 'none waits');
-        assert.equal(nudge(waiting(3, -60), NOW), '3 runs waiting · oldest under a day', 'a clock that runs behind the bridge');
+        assert.equal(nudge(waiting(3, -60), NOW), '3 runs to reflect on · oldest under a day', 'a clock that runs behind the bridge');
         for (const count of UNKNOWN_COUNTS) assert.equal(nudge(count, NOW), null);
     });
 
     test('says what waits for the operator, and the nudge in its place', () => {
         assert.equal(count_text(ready({}), NOW), 'nothing to decide');
-        assert.equal(count_text(waiting(2, DAY), NOW), '2 runs waiting');
+        assert.equal(count_text(waiting(2, DAY), NOW), '2 runs to reflect on');
         const both = ready({ waiting: 4, oldest_waiting_at: NOW - 9 * DAY, drafts: 1, paused: 2, expired: 1 });
-        assert.equal(count_text(both, NOW), '1 draft to decide · 2 paused · 1 expired · 4 runs waiting · oldest 9 days');
+        assert.equal(count_text(both, NOW), '1 draft to decide · 2 paused · 1 expired · 4 runs to reflect on · oldest 9 days');
+    });
+
+    test('says what was pressed and is not over, apart from what waits for a press', () => {
+        assert.equal(count_text(ready({ queued: 2, reading: 1 }), NOW), '1 being read · 2 queued');
+        assert.equal(count_text(ready({ waiting: 1, oldest_waiting_at: NOW - 60, queued: 0, reading: 1 }), NOW), '1 being read · 1 run to reflect on');
     });
 
     test('says which runs stopped at their cap, until none is left', () => {
-        assert.equal(count_text(ready({ waiting: 1, oldest_waiting_at: NOW - 60, stopped: 1 }), NOW), '1 run waiting · 1 stopped at its cap');
+        assert.equal(count_text(ready({ waiting: 1, oldest_waiting_at: NOW - 60, stopped: 1 }), NOW), '1 run to reflect on · 1 stopped at its cap');
         const many = ready({ waiting: 4, oldest_waiting_at: NOW - 9 * DAY, drafts: 1, stopped: 3 });
-        assert.equal(count_text(many, NOW), '1 draft to decide · 4 runs waiting · oldest 9 days · 3 stopped at their cap');
-        assert.equal(count_text(ready({ waiting: 1, oldest_waiting_at: NOW - 60, stopped: 0 }), NOW), '1 run waiting');
+        assert.equal(count_text(many, NOW), '1 draft to decide · 4 runs to reflect on · oldest 9 days · 3 stopped at their cap');
+        assert.equal(count_text(ready({ waiting: 1, oldest_waiting_at: NOW - 60, stopped: 0 }), NOW), '1 run to reflect on');
         for (const [note, said] of [
             ['It waits again, and is counted as stopped at its cap', true],
             ['Pressed again, it is not counted as stopped any more', false],
@@ -138,11 +142,15 @@ describe('a run', () => {
 
     test('is said by its newest attempt', () => {
         assert.deepEqual(run_reading({ reflection: null }), { tone: 'waiting', text: 'Not read yet', fix: null });
-        assert.equal(run_reading(reply<{ run: LessonRun }>('The operator presses REFLECT: the first').run).tone, 'running');
+        const { run } = reply<{ run: LessonRun }>('The operator presses REFLECT: the first');
+        assert.deepEqual(run_reading(run), { tone: 'running', text: 'Queued: runs are read one at a time', fix: null });
+        const read = { ...run, reflection: { ...run.reflection!, sent_at: run.reflection!.started_at } };
+        assert.equal(run_reading(read).text, 'Being read…');
+        assert.equal(run_reading({ ...read, session: 'vc-3' }).text, 'Being read in vc-3');
         assert.deepEqual(reading('It drafts a lesson'), { tone: 'read', text: 'Gave the lesson L-00000001', fix: null });
         assert.equal(reading('It names the known lesson').text, 'Showed the lesson L-00000001 again');
         assert.match(reading('The model says why').text, /nothing new/);
-        assert.match(reading('No call was made').text, /no model was called/);
+        assert.match(reading('No call was made').text, /no session was started/);
         assert.deepEqual([reading('There is no login').tone, reading('There is no login').fix], ['failed', 'Then press REFLECT again.']);
     });
 
@@ -164,27 +172,27 @@ describe('a run', () => {
         assert.match(FAILED_WORDS.no_login.why, /tldrack review login/);
     });
 
-    test('REFLECT names the rev that was read; REFLECT ALL takes what can start and counts the calls', () => {
+    test('REFLECT names the rev that was read; REFLECT ALL takes what can start and counts the sessions', () => {
         assert.deepEqual(make_reflect(WAITING_RUN), { action: 'reflect', run: WAITING_RUN.run, if_rev: 0 });
         const { runs } = reply<{ runs: LessonRun[] }>('The newest two runs');
         const read = reply<{ runs: LessonRun[] }>('The last run').runs;
-        assert.deepEqual(make_reflect_all([...runs, ...read]), { runs: runs.map(({ run }) => ({ run, if_rev: 0 })), calls: 1 });
+        assert.deepEqual(make_reflect_all([...runs, ...read]), { runs: runs.map(({ run }) => ({ run, if_rev: 0 })), sessions: 1 });
     });
 });
 
-describe('what a press may use', () => {
-    test('one run is one call at the cap, and one with nothing on record is none', () => {
-        const cap = `$${LESSON_CALL_LIST_USD_MAX.toFixed(2)} at list price`;
-        assert.equal(reflect_cost({ friction: true }), `1 call, at most ${cap}`);
-        assert.match(reflect_cost({ friction: false }), /no call$/);
+describe('what a press starts', () => {
+    test('one run is one session, and one with nothing on record is none', () => {
+        assert.equal(reflect_cost({ friction: true }), 'Starts one session, on your plan');
+        assert.match(reflect_cost({ friction: false }), /starts no session$/);
     });
 
-    test('REFLECT ALL multiplies it, and never names more runs than one press takes', () => {
+    test('REFLECT ALL counts them, and never names more runs than one press takes', () => {
         const runs = Array.from({ length: LESSONS_PAGE_MAX + 5 }, () => WAITING_RUN);
         const all = make_reflect_all(runs);
         assert.equal(all.runs.length, LESSONS_PAGE_MAX);
-        assert.match(reflect_all_text(all, true), /100 runs: 100 calls, at most \$200\.00 at list price\. Older runs are not among them\.$/);
-        assert.equal(reflect_all_text({ runs: all.runs.slice(0, 2), calls: 0 }, false), 'Press again to read 2 runs: no call.');
+        assert.match(reflect_all_text(all, true), /100 runs: 100 sessions on your plan, one after another\. Older runs are not among them\.$/);
+        assert.equal(reflect_all_text({ runs: all.runs.slice(0, 2), sessions: 0 }, false), 'Press again to read 2 runs: no session.');
+        assert.match(reflect_all_text({ runs: all.runs.slice(0, 2), sessions: 1 }, false), /2 runs: 1 session, on your plan\.$/);
     });
 });
 
@@ -340,7 +348,7 @@ describe('what came of it', () => {
         assert.equal(outcome_for(press, WAITING_RUN.run), run);
         assert.equal(outcome_for(press, 'L-0000eeee'), null);
         assert.equal(outcome_for(null, DRAFT.id), null);
-        assert.equal(outcome_text(run), 'It was being read already.');
+        assert.equal(outcome_text(run), 'It was pressed already.');
         assert.equal(outcome_text({ sent: typed, status: 'done', current: { kind: 'lesson', lesson: KEPT }, replayed: false }), 'Recorded: Kept.');
         assert.match(outcome_text({ sent: typed, status: 'unknown', error: 'no answer' }), /^Not confirmed/);
         assert.match(outcome_text({ sent: typed, status: 'refused', error: 'full' }), /^Not recorded: full/);

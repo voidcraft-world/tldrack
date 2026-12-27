@@ -14,9 +14,9 @@ A RUN IS READ FROM ITS OWN TABLE. Nothing is written when a run ends: a run is t
 after `first_on` with a repository key (`_ended_runs`). What it had of friction is read from its record when asked. That
 reads files, so it is never done under the write lock.
 
-NOTHING IS SENT TWICE. `reflect` stores the attempt, `sending` commits before the client is started, and one `settle` closes
-it. Each names the run and the attempt, and changes nothing once that attempt is over (`changed: False`), so a late answer
-to a cancelled call is dropped whole. `recover` ends what a stopped bridge left running, and starts nothing.
+NOTHING IS READ TWICE. `reflect` stores the attempt, `sending` says that its reader is up, and one `settle` closes it.
+Each names the run and the attempt, and changes nothing once that attempt is over (`changed: False`), so a late answer to a
+cancelled one is dropped whole. `recover` ends what a stopped bridge left running, and starts nothing.
 
 FULL IS A REFUSAL, NEVER AN EVICTION. A running attempt counts for the most it can end with (`ATTEMPT_ROOM_BYTES`) and for
 the lesson it may draft. A press with no room for that is refused before anything is sent, and an end never asks for room,
@@ -87,6 +87,7 @@ from tldrack.lessons.wire import (
     date_after,
     edited,
     next_state,
+    run_listed,
     run_stopped,
     run_waits,
     standing,
@@ -130,11 +131,11 @@ def _need(holds: bool, message: str) -> None:
 
 @dataclass(frozen=True)
 class Answered:
-    """An attempt ends with an answer to a packet that held `evidence`. An answer always says what it used."""
+    """An attempt ends with an answer to a packet that held `evidence`. `usage` is None when it is not known, as of a session."""
 
     answer: Answer
     evidence: Sequence[Evidence]
-    usage: Mapping[str, Any]
+    usage: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -409,7 +410,7 @@ class LessonStore:
             return Pressed(_ended_run(conn, run["run"]).wire(friction), replayed=False)
 
     def sending(self, run_id: str, attempt: int, packet_digest: str) -> Attempt:
-        """The client is about to get the packet of this digest. Start it only on `changed: True`: anything else is an attempt
+        """Its reader is up, and may read the packet of this digest. Go on only on `changed: True`: anything else is an attempt
         that is over, or one that somebody already sent."""
         _need(REVIEW_DIGEST_RE.fullmatch(packet_digest) is not None, "a packet is named by its sha256 digest")
         with self.db.write() as conn:
@@ -634,7 +635,7 @@ class LessonStore:
                     raise LessonRefused("unknown_run", "no finished run that lessons can be read from")
                 runs = runs[at + 1 :]
             if read["runs"] == "waiting":
-                runs = [run for run in runs if run_waits(run.reflection)]
+                runs = [run for run in runs if run_listed(run.reflection)]
             shown = runs[: read["limit"]]
             page = [run.wire(self._friction(conn, run)) for run in shown]
         return {"runs": page, "next_before_run": shown[-1].run if len(runs) > len(shown) else None}
@@ -700,16 +701,18 @@ class LessonStore:
         return {"steps": len(steps), "matched": len(fits), "shown": fits[:LESSON_PREVIEW_SHOWN]}
 
     def counts(self) -> Counts:
-        """How many wait for the operator."""
+        """How many wait for the operator, and how many of those pressed are not over."""
         now = self._now()
         with self.db.read() as conn:
             conn.execute("BEGIN")
-            waiting = [run for run in _ended_runs(conn) if run_waits(run.reflection)]
+            runs = _ended_runs(conn)
             drafts, paused, expired = conn.execute(
                 "SELECT COALESCE(SUM(state = 'draft'), 0), COALESCE(SUM(state = 'paused'), 0),"
                 " COALESCE(SUM(state = 'kept' AND expires_at <= ?), 0) FROM lessons",
                 (now,),
             ).fetchone()
+        waiting = [run for run in runs if run_waits(run.reflection)]
+        pressed = [run.reflection for run in runs if run.reflection is not None and run.reflection["state"] == "running"]
         oldest = waiting[-1].ended_at if waiting else None
         return Counts(
             waiting=len(waiting),
@@ -718,6 +721,8 @@ class LessonStore:
             paused=paused,
             expired=expired,
             stopped=sum(run_stopped(run.reflection) for run in waiting),
+            queued=sum(attempt["sent_at"] is None for attempt in pressed),
+            reading=sum(attempt["sent_at"] is not None for attempt in pressed),
         )
 
     # ── Inside the caller's transaction ──

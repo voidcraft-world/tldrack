@@ -13,6 +13,8 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
+from unittest.mock import Mock
+
 import pytest
 from lead_fakes import CLAUDE_BOX, build, launch_and_start, ok, repo_row
 from lead_fakes import Clock as LeadClock
@@ -86,8 +88,7 @@ class Delivery(Field):
         self.service, self.fake, _ = build(self.root, self.clock, fake=self.fake, db=self.db)
         hook = self.hook()
         self.service.runs.first_spawn, self.service.bridge.lessons_for = hook, hook.shown
-        nothing = {"setup": lambda: pytest.fail("nothing is sent"), "tell": lambda *_: None}
-        lessons = LessonService(self.lessons, on=lambda: self.on, **nothing)
+        lessons = LessonService(self.lessons, Mock(side_effect=AssertionError("nothing is read")), on=lambda: self.on)
         self.service.bridge.lesson_wrong = lambda sent, worker: (200, lessons.wrong(sent, worker))
 
     def spawned(self, step: str) -> str:
