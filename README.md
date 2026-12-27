@@ -155,6 +155,10 @@ process count means the rack could not check.
   The bridge holds the latest 16 incidents across the rack in memory. Switching capture off or
   restarting the bridge clears them. The records exclude prompts, command lines and terminal text.
 
+**Shared memory**, also off by default, lets agents record a bug they notice outside their task. **TO REVIEW** in the rack counts
+what waits for you, and opens the findings page: there you group reports of one bug, confirm a fix and see when a solved
+problem comes back. [How findings work](bridge/README.md#findings).
+
 **Adversarial review**, also off by default, has a second model challenge what a session did: its whole branch, as a pull
 request would show it, or its last finished turn. **LEAD lessons**, off by default too, has a model read a finished LEAD run
 and draft at most one lesson from it, which you keep or drop. They are the two parts that can use your Claude plan, and each

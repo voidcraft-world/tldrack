@@ -1,6 +1,8 @@
 # Feature to-dos for findings and independent review
 
-**Status** — Proposals for discussion. Nothing here changes session behavior or authorizes a run.
+**Status** — Sections 1 to 4 are the proposal that [findings](../bridge/README.md#findings) and
+[adversarial review](../bridge/README.md#adversarial-review-and-your-claude-plan) were built from, kept as it was argued.
+Those two pages say what the rack does today. The ideas at the end are open. Nothing here authorizes a run.
 
 An operator asks for four changes. The agent finishes all four and notices two unrelated bugs.
 The operator sees the completed work and closes the session without reading its last reply.
@@ -56,7 +58,7 @@ in one rack-wide **Findings** view. A reviewer uses the same path as the origina
 - [ ] Keep a stable ID, original author and session lineage, optional run and step, short
   description, impact, supporting evidence and suggested next check. Link repeat reports
   without erasing who saw what. A retry of the same submission should create one item.
-- [ ] Show an open count when the list is folded and a link from the source session. Use
+- [ ] Show an open count in the rack and a link from the source session. Use
   counts only outside the authorized view. Keep values out of snapshots, logs and hook replies.
   Handle old pages, concurrent edits, full storage and an unavailable bridge explicitly.
 - [ ] Allow **Open**, **Deferred**, **Resolved** and **Dismissed**. Preserve the decision,

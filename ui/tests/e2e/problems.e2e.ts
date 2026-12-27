@@ -44,9 +44,6 @@ describe('one bug, reported 25 times', () => {
         await eventually(what, async () => (await page.locator('.problems__row').count()) === count);
     };
 
-    /** What went wrong on a page, without the match route: a bridge that does not have it yet answers 404, once. */
-    const problems = (open: Page): string[] => watch(open).problems().filter((line) => !line.includes('/findings/match'));
-
     before(async () => {
         await start_rack();
         await set_feature('shared_memory', true);
@@ -83,7 +80,7 @@ describe('one bug, reported 25 times', () => {
         await says('SOLVED · 1');
         assert.match(await row(BUG).innerText(), /resolved .*by example\/shop#12/s);
         assert.equal(await page.locator('.pane').getByRole('link', { name: 'example/shop#12' }).getAttribute('href'), PULL);
-        assert.deepEqual(problems(page), []);
+        assert.deepEqual(watch(page).problems(), []);
     });
 
     test('a page that has not heard of a new report is refused, and keeps what was typed', async () => {
@@ -101,7 +98,7 @@ describe('one bug, reported 25 times', () => {
         await other.locator('.problems__under select').selectOption(ids[0]!);
         await other.locator('[data-act="group"]').click({ timeout });
         await other.getByText('Grouped: 1 joined it.').waitFor({ timeout });
-        assert.deepEqual(problems(other), []);
+        assert.deepEqual(watch(other).problems(), []);
         await other.close();
 
         await press('dismiss');
@@ -115,7 +112,7 @@ describe('one bug, reported 25 times', () => {
         await press('dismiss');
         await says('Recorded: Dismissed.');
         assert.deepEqual(await states(), { dismissed: 2, resolved: REPORTS });
-        const refused = problems(page);
+        const refused = watch(page).problems();
         assert.ok(refused.length > 0 && refused.every((line) => /409/.test(line) && line.includes('/findings/action')), refused.join('\n'));
     });
 });

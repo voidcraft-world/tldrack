@@ -237,11 +237,10 @@ function toggle_row(key: string): void {
     margin: 0;
     padding: 0 6px;
     font-size: 11.5px;
-    opacity: 0.6;
+    color: var(--rack-muted);
 }
 .memory__note--bad {
     color: var(--fui-bad, #ff7b72);
-    opacity: 1;
 }
 .memory__list {
     list-style: none;
@@ -272,7 +271,7 @@ function toggle_row(key: string): void {
     color: var(--color-accent-green, #93ffd4);
 }
 .memory__meta {
-    opacity: 0.55;
+    color: var(--rack-muted);
     font-size: 11.5px;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;

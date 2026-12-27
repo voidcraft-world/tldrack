@@ -27,7 +27,7 @@ import { review_answer_schema, review_packet_schema, type ReviewPacket, type Rev
 import { report_hash } from '../../src/agent-rack/findings-window.ts';
 import { FINDINGS_PAGE, RACK_PAGE } from '../../src/config/pages.ts';
 import {
-    UI_TIMEOUT_MS, agent_session, capture_pane, close_session, current_rack, digests_of, eventually, git_in, open_phone, open_page, open_rack,
+    UI_TIMEOUT_MS, agent_session, capture_pane, close_session, come_back, current_rack, digests_of, eventually, git_in, open_phone, open_page, open_rack,
     read_findings, read_reviews, restart_bridge, review_double, run_in_pane, session_row, set_feature, snapshot, spawn_shell, start_rack,
     stop_rack, watch, type AgentSession,
 } from './harness.ts';
@@ -87,6 +87,12 @@ async function shows(within: Locator, text: string | RegExp): Promise<void> {
 }
 
 const row_line = (page: Page, session: string): Locator => session_row(page, session).locator('.review-line');
+
+/** What the row says of its review, once the operator is back from the page that started it. */
+async function row_says(page: Page, session: string, text: string | RegExp): Promise<void> {
+    await come_back(page);
+    await shows(row_line(page, session), text);
+}
 
 const findings_pages = new Map<Page, Page>();
 /** REVIEWS on the findings page, after a press on `page`: its first press opens the window, and each later one brings the
@@ -236,7 +242,7 @@ describe('a finished change is challenged', () => {
         await keyboard.press('Enter');
         await section.getByRole('button', { name: 'CANCEL' }).waitFor({ timeout: UI_TIMEOUT_MS });
         assert.deepEqual([actions, (await reviews()).length], [['start'], 1], 'one review');
-        await shows(row_line(desk, SESSION), /Running · 0:/);
+        await row_says(desk, SESSION, /Running · 0:/);
     });
 
     test('its packet can prove both defects, and holds nothing of the other session', async () => {
@@ -252,7 +258,7 @@ describe('a finished change is challenged', () => {
 
     test('CANCEL on its row ends it with no report', async () => {
         await row_line(desk, SESSION).getByRole('button', { name: 'CANCEL' }).click({ timeout: UI_TIMEOUT_MS });
-        await shows(row_line(desk, SESSION), 'Incomplete: you cancelled it');
+        await row_says(desk, SESSION, 'Incomplete: you cancelled it');
         const [cancelled] = await reviews();
         assert.equal((await read_reviews<{ report: unknown }>({ id: cancelled!.id })).report, null);
     });
@@ -275,7 +281,7 @@ describe('a finished change is challenged', () => {
         assert.deepEqual((await reviews()).map(({ attempt, state }) => [attempt, state]), [[2, 'running'], [1, 'incomplete']]);
         review_double.answers(answer_to(packet));
         review_double.hold(false);
-        await shows(row_line(desk, SESSION), '2 confirmed defects');
+        await row_says(desk, SESSION, '2 confirmed defects');
         await phone.close();
     });
 
@@ -325,7 +331,7 @@ describe('a finished change is challenged', () => {
         await shows(section, /^Not started: .* What can be reviewed now is shown instead\.$/);
         assert.equal(review_double.packets().length, 2, 'the older work is not sent');
         await start.click({ timeout: UI_TIMEOUT_MS });
-        await shows(row_line(desk, WRITER), 'Clean: every claim held against its evidence');
+        await row_says(desk, WRITER, 'Clean: every claim held against its evidence');
         const packet = await sent(3);
         assert.deepEqual([packet.tasks.length, packet.omissions], [1, []]);
         assert.deepEqual(await read_findings({}), held, 'a clean review adds no finding and settles none');
@@ -339,7 +345,7 @@ describe('a finished change is challenged', () => {
         assert.deepEqual(await typed_now(), typed, 'nothing was typed into a terminal');
         assert.deepEqual(source_now(), source, 'no byte of the reviewed work moved');
         await restart_bridge();
-        await shows(row_line(desk, WRITER), 'Incomplete: the bridge stopped while it ran');
+        await row_says(desk, WRITER, 'Incomplete: the bridge stopped while it ran');
         review_double.hold(false);
         assert.deepEqual((await reviews()).map(({ state, reason }) => reason ?? state), ['interrupted', 'complete', 'complete', 'cancelled']);
         assert.equal(review_double.packets().length, 4);
@@ -382,7 +388,7 @@ describe('a finished change is challenged', () => {
         const evidence = JSON.stringify(packet.evidence);
         for (const both of ['Keep the label when', 'Also fix the typo', 'move_label', 'Keeps the labels.']) assert.ok(evidence.includes(both), both);
         assert.equal(JSON.stringify(packet).includes('nobody said'), false, 'a file nothing explains is named, and its text is not sent');
-        await shows(row_line(desk, BRANCHED), 'Clean: every claim held against its evidence');
+        await row_says(desk, BRANCHED, 'Clean: every claim held against its evidence');
     });
 
     test('on a phone: only the last turn is there to pick, and sends the second alone', async () => {

@@ -56,6 +56,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { after, afterEach } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type ConsoleMessage, type Frame, type Locator, type Page } from 'playwright';
+import { REVIEW_COUNTS_POLL_MS } from '../../src/agent-rack/review-counts.ts';
 
 const UI_DIR = fileURLToPath(new URL('../../', import.meta.url));
 const REPO_DIR = resolve(UI_DIR, '..');
@@ -77,6 +78,9 @@ const SHELL_PROFILE_ID = 'shell';
 export const UI_TIMEOUT_MS = 15_000;
 /** What the start of a playbook step's session and its first turn may take on a busy runner. */
 const STEP_START_MS = 45_000;
+
+/** How long a line typed in a pane may take to start before it is typed again. */
+const RETYPE_MS = 2_000;
 
 /** A rack `start_rack` started, as dev_rack.py recorded it in `<root>/rack.json`. */
 export interface Rack {
@@ -442,6 +446,9 @@ export interface PaneCommand {
  * The bridge knows an agent by its pane, so a command run anywhere else is nobody's. It is typed through tmux and not
  * through the page: nobody has to open a session for its agent to work. `status_port` points it at another port
  * (`lose_answers`).
+ *
+ * A shell that is still starting drops what is typed at it, so the line is typed again until its script says that it began.
+ * Only the first of them runs: `mkdir` lets one in.
  */
 export async function run_in_pane(session: string, args: string[], { stdin = '', status_port = current_rack().status_port } = {}): Promise<PaneCommand> {
     const { root } = current_rack();
@@ -449,11 +456,24 @@ export async function run_in_pane(session: string, args: string[], { stdin = '',
     writeFileSync(join(at, 'in'), stdin);
     // The exit is written last and moved into place, so whoever sees it can read the rest.
     const line = `${cli_line({ TLDRACK_STATUS_PORT: status_port })} ${args.map(quote).join(' ')} < in > out 2> err`;
-    writeFileSync(join(at, 'run.sh'), `cd ${quote(at)} || exit 1\n${line}\necho $? > exit.part\nmv exit.part exit\n`);
+    writeFileSync(join(at, 'run.sh'), `cd ${quote(at)} && mkdir began || exit 1\n${line}\necho $? > exit.part\nmv exit.part exit\n`);
     // The rack's own tmux server: scripts/dev_rack.py `SEALED_DIRS` owns the directory.
     const { TMUX: _live, ...env } = process.env;
-    const typed = ['send-keys', '-t', `=${session}:`, `sh ${quote(join(at, 'run.sh'))}`, 'Enter'];
-    ran_ok(`tmux send-keys to ${session}`, spawnSync('tmux', typed, { encoding: 'utf8', timeout: 10_000, env: { ...env, TMUX_TMPDIR: join(root, 'tmux') } }));
+    const tmux_env = { ...env, TMUX_TMPDIR: join(root, 'tmux') };
+    let typed_at = 0;
+    const type_line = (): void => {
+        // C-u before a second try alone: what is left of a line that was dropped in part. An agent's double is no shell, and reads it as text.
+        const keys = ['send-keys', '-t', `=${session}:`, ...(typed_at ? ['C-u'] : []), `sh ${quote(join(at, 'run.sh'))}`, 'Enter'];
+        ran_ok(`tmux send-keys to ${session}`, spawnSync('tmux', keys, { encoding: 'utf8', timeout: 10_000, env: tmux_env }));
+    };
+    await eventually(`tldrack ${args.join(' ')} started in ${session}`, async () => {
+        if (existsSync(join(at, 'began'))) return true;
+        if (Date.now() - typed_at > RETYPE_MS) {
+            type_line();
+            typed_at = Date.now();
+        }
+        return false;
+    }, { timeout_ms: 30_000 });
     const read = (name: string): string => readFileSync(join(at, name), 'utf8');
     await eventually(`tldrack ${args.join(' ')} done in ${session}`, async () => existsSync(join(at, 'exit')), { timeout_ms: 60_000 });
     return { status: Number(read('exit')), stdout: read('out'), stderr: read('err') };
@@ -716,10 +736,31 @@ export async function open_phone(): Promise<Page> {
     return open_watched(current_rack().url, 'phone');
 }
 
+/** One count of the rack's TO REVIEW panel, by its `data-count`, once it says `text`. One read that a busy machine let time
+ *  out is made up for by the next. */
+export async function waiting_count(rack: Page, id: string, text: string | RegExp): Promise<Locator> {
+    const count = rack.locator(`.review-counts [data-count="${id}"]`, { hasText: text });
+    await count.waitFor({ timeout: 3 * REVIEW_COUNTS_POLL_MS });
+    return count;
+}
+
+/** The findings page that a press on `count` opens, watched. The rack keeps one: with it open already, a press opens none. */
+export async function open_from_count(count: Locator): Promise<Page> {
+    const [opened] = await Promise.all([count.page().waitForEvent('popup', { timeout: UI_TIMEOUT_MS }), count.click({ timeout: UI_TIMEOUT_MS })]);
+    watch(opened);
+    return opened;
+}
+
 /** Another of the app's pages, by its file name (`src/config/pages.ts` owns them), beside the rack and watched the
  *  same way. */
 export async function open_page(name: string): Promise<Page> {
     return open_watched(new URL(name, current_rack().url).href);
+}
+
+/** The operator comes back to `page` from another tab: what rested meanwhile is read at once, and not at its next poll
+ *  (`src/agent-rack/page-return.ts`). */
+export async function come_back(page: Page): Promise<void> {
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 }
 
 /** Leave every read `page` makes of `path` unanswered until the returned function is called: the page keeps what it last

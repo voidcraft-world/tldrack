@@ -2,10 +2,10 @@ import { AxeBuilder } from '@axe-core/playwright';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { after, before, describe, test } from 'node:test';
 import type { Page } from 'playwright';
-import { PLAYBOOKS_PAGE, REVIEW_PAGE, SETTINGS_PAGE } from '../../src/config/pages.ts';
+import { FINDINGS_PAGE, PLAYBOOKS_PAGE, REVIEW_PAGE, SETTINGS_PAGE } from '../../src/config/pages.ts';
 import { report_table } from '../report-table.ts';
 import {
-    UI_TIMEOUT_MS, board_hands, build_playbook, open_page, open_rack, save_directories, select_row, set_feature, spawn_shell, start_rack,
+    UI_TIMEOUT_MS, board_hands, build_playbook, open_page, open_rack, post_from_pane, save_directories, select_row, set_feature, spawn_shell, start_rack,
     step_says, step_session_in, stop_rack,
 } from './harness.ts';
 
@@ -29,10 +29,12 @@ describe('accessibility on the sealed rack', () => {
         await stop_rack();
     });
 
-    test('all eight screens can be inspected, violations are advisory', async () => {
-        const rack = await open_rack();
+    test('all twelve screens can be inspected, violations are advisory', async () => {
         const timeout = UI_TIMEOUT_MS;
+        for (const key of ['shared_memory', 'lead_lessons', 'adversarial_review']) await set_feature(key, true);
+        const rack = await open_rack();
         await rack.getByText('No tmux sessions').waitFor({ timeout });
+        await rack.locator('.review-counts').getByText('Nothing waits for you.').waitFor({ timeout });
         const results = [await scan('Rack', rack)];
 
         const session = 'journey-accessibility';
@@ -41,6 +43,23 @@ describe('accessibility on the sealed rack', () => {
         await rack.getByRole('group', { name: 'View controls' }).waitFor({ timeout });
         results.push(await scan('Session and canvas', rack));
         await rack.close();
+
+        const bug = { description: 'Renaming a board drops its label', impact: 'It reads wrong until a reload', evidence: [{ text: 'Seen in the preview' }] };
+        await post_from_pane(session, '/findings', [{ ...bug, submission_id: 'journey-label-0001', next_check: 'Rename any board' }]);
+        await post_from_pane(session, '/memory', [{ op: 'set', scope: 'rack', key: 'observations/labels', if_rev: 0, value: 'A label can be empty' }]);
+        const findings = await open_page(`${FINDINGS_PAGE}#findings`);
+        await findings.locator('.problems__open', { hasText: bug.description }).click({ timeout });
+        await findings.locator('.pane').getByText(bug.impact).waitFor({ timeout });
+        results.push(await scan('Findings', findings));
+        for (const [tab, words] of [
+            ['LESSONS', 'No finished run waits to be read.'],
+            ['REVIEWS', 'None yet. Start one with REVIEW'],
+            ['MEMORY', 'A label can be empty'],
+        ] as const) {
+            await findings.getByRole('tab', { name: tab }).click({ timeout });
+            await findings.getByText(words).waitFor({ timeout });
+            results.push(await scan(`Findings page · ${tab}`, findings));
+        }
 
         const settings = await open_page(SETTINGS_PAGE);
         await settings.getByRole('heading', { name: 'Directories' }).waitFor({ timeout });
