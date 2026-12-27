@@ -245,8 +245,10 @@ flowchart TD
     findings["FindingStore (rack.sqlite)<br/>append-only: reports, fix claims, groups, decisions<br/>no memory key reaches it"]
     switch -->|"off: 503"| findingroute
     pane -->|"tldrack memory finding, a JSON report on stdin"| cli
+    cli -->|"POST /findings/match first: is it known?"| findingroute
     cli -->|"POST /findings, safe to send again"| findingroute
-    pane -->|"POST /findings/fix, a pull request's link"| findingroute
+    pane -->|"tldrack memory fixed, a pull request's link"| cli
+    cli -->|"POST /findings/fix"| findingroute
     page -->|"POST /findings/action, with the decision secret"| findingroute
     page -->|"GET /findings/counts · GET /findings"| findingroute
     findingroute --> findings

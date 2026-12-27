@@ -27,7 +27,7 @@ const exchange = JSON.parse(fixture_text) as {
   descriptions: Array<{ unit: string; times: number; keeps: number }>;
   problems: {
     steps: Step[];
-    matches: Array<{ note: string; match: unknown; status: number; reply: Record<string, unknown> }>;
+    matches: Array<{ note: string; as: string; match: unknown; status: number; reply: Record<string, unknown> }>;
     standings: Array<{ why: string; findings: Parameters<typeof findings.finding_problem>[0] } & findings.FindingProblem>;
     invalid: Array<{ why: string; act?: unknown; fix?: unknown; match?: unknown }>;
   };
@@ -132,9 +132,9 @@ describe('the exchange: problems, fix claims, whole decisions, what comes back a
       assert.equal(got.status, each.status, each.note);
       assert.deepEqual(got.reply, expected, each.note);
     }
-    for (const { note, match, status, reply } of problems.matches) {
+    for (const { note, as, match, status, reply } of problems.matches) {
       assert.deepEqual(findings.finding_match_reply_schema.parse(reply), reply, note);
-      assert.deepEqual(store.match(findings.finding_match_request_schema.parse(match)), { status, reply }, note);
+      assert.deepEqual(store.match(findings.finding_match_request_schema.parse(match), exchange.producers[as]!), { status, reply }, note);
     }
   });
 

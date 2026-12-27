@@ -40,6 +40,7 @@ from tldrack.findings import (
     finding_next_state,
     finding_note_description,
     finding_problem,
+    match_request,
     read_request,
     submission_request,
 )
@@ -193,12 +194,12 @@ def test_the_wire_exchange_replays_against_the_store(path, reopened, steps, as_s
         assert len(error or "") <= findings.FINDING_ERROR_MAX
 
 
-PARSERS = {"submit": submission_request, "act": action_request, "fix": claim_request}
+PARSERS = {"submit": submission_request, "act": action_request, "fix": claim_request, "match": match_request}
 INVALID = [
     (each["why"], door, each[door])
     for each in EXCHANGE["invalid"] + EXCHANGE["problems"]["invalid"]
     for door in PARSERS
-    if door in each  # a `match` is asked of a route this bridge does not have yet
+    if door in each
 ]
 
 

@@ -604,8 +604,15 @@ export type FindingActionReply = z.infer<typeof finding_action_reply_schema>;
  * Which known problems a description looks like. It stores nothing. Problems in every state answer, the resolved
  * and the dismissed too, so that one that came back is recognised. Asked by a pane before it files, or by the
  * operator's page, as GET FINDINGS_ROUTE is; a pane that names no live session is `no_writer`.
+ *
+ * `submission_id` is the one the asker is about to send, so a request that names it needs a session, as a submission does. A
+ * submission that this session has sent already matches nothing: its own report is not a known problem that should stop it,
+ * and sending it again answers with the first receipt.
  */
-export const finding_match_request_schema = z.strictObject({ description: report_fields.description });
+export const finding_match_request_schema = z.strictObject({
+  description: report_fields.description,
+  submission_id: finding_submission_id_schema.optional(),
+});
 export type FindingMatchRequest = z.infer<typeof finding_match_request_schema>;
 
 /** `strong`: likely the same bug, so an agent is stopped before it files. `weak`: worth a look. The cut is the bridge's. */

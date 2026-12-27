@@ -55,6 +55,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
+from tldrack.finding_match import closest
 from tldrack.plans import LINEAGE
 from tldrack.rack_db import RackDb, where
 from tldrack.shared_memory import (
@@ -392,6 +393,19 @@ class FindingFixClaim:
 
 
 @dataclass(frozen=True)
+class FindingMatchRequest:
+    """Which known problems does this description look like? `submission_id` is the one the asker is about to send."""
+
+    description: str
+    submission_id: str | None = None
+
+    def __post_init__(self) -> None:
+        _text("description", self.description, FINDING_DESCRIPTION_MAX_BYTES)
+        if self.submission_id is not None and not _matches(FINDING_SUBMISSION_ID_RE, self.submission_id):
+            raise _invalid(_SUBMISSION_ID_RULE)
+
+
+@dataclass(frozen=True)
 class FindingPromotion:
     """Keep the rack note at `key` as a finding, as it stood at `rev`. The scope is always `rack`."""
 
@@ -587,6 +601,20 @@ class FindingReceipt:
 
 
 @dataclass(frozen=True)
+class FindingMatch:
+    """A known problem that a description looks like, by its head."""
+
+    id: str
+    description: str
+    problem: FindingProblem
+    strength: str
+
+    def wire(self) -> dict[str, Any]:
+        said = {"id": self.id, "description": self.description, "state": self.problem.state, "fix": self.problem.fix}
+        return {**said, "strength": self.strength}
+
+
+@dataclass(frozen=True)
 class FindingPage:
     findings: tuple[FindingRecord, ...]
     next_before: int | None
@@ -745,6 +773,12 @@ def _trails(conn: sqlite3.Connection, seqs: Collection[int] | None = None) -> di
         elif ref is not None:
             trail.fix = {"ref": ref, "at": at, "by": "agent" if kind == "claimed" else "operator"}
     return trails
+
+
+def _facts(row: sqlite3.Row, trails: Mapping[int, _Trail]) -> FindingFacts:
+    """What a finding says to its problem, from its row's `seq`, `state` and `created_at`."""
+    created_at = row["created_at"]
+    return FindingFacts(state=row["state"], created_at=created_at, **trails.get(row["seq"], _NO_TRAIL).facts(created_at))
 
 
 def _dressed(rows: Sequence[sqlite3.Row], groups: _Groups, trails: Mapping[int, _Trail]) -> tuple[FindingRecord, ...]:
@@ -986,6 +1020,40 @@ class FindingStore:
         history = tuple({**json.loads(row["entry"]), "rev": row["rev"], "at": row["at"]} for row in rows[:FINDING_HISTORY_PAGE])
         return FindingDetail(finding, history, history[-1]["rev"] if len(rows) > FINDING_HISTORY_PAGE else None)
 
+    def match(self, asked: FindingMatchRequest, lineage: str | None = None) -> tuple[FindingMatch, ...]:
+        """The known problems that a description looks like, in every state, the closest first (finding_match.py). Each is
+        said by its head, whichever of its findings is alike. A repeat's words are not compared: an agent put them there, and
+        a wrong one would draw more reports to the same problem.
+
+        A submission that the session `lineage` has sent already matches nothing. Its report is one of those held, and its
+        sender needs the receipt, which sending it again gives."""
+        with self.db.read() as conn:
+            conn.execute("BEGIN")  # as in `page`
+            sent = conn.execute(
+                "SELECT 1 FROM finding_entries WHERE producer_kind = 'agent' AND producer = ? AND submission_id = ?",
+                (lineage, asked.submission_id),
+            ).fetchone()
+            if sent is not None:
+                return ()
+            rows = conn.execute(
+                "SELECT id, seq, state, created_at, json_extract(made, '$.description') AS description FROM findings"
+            ).fetchall()
+            groups = _groups(conn)
+            by_id = {row["id"]: row for row in rows}
+            known = [(groups.head(row["id"]), row["description"]) for row in rows]
+            alike = closest(asked.description, known, FINDING_MATCHES_MAX)
+            problems = {found.problem: [by_id[each] for each in groups.tree(found.problem)] for found in alike}
+            trails = _trails(conn, [row["seq"] for problem in problems.values() for row in problem])
+        return tuple(
+            FindingMatch(
+                found.problem,
+                by_id[found.problem]["description"],
+                finding_problem([_facts(row, trails) for row in problems[found.problem]]),
+                "strong" if found.strong else "weak",
+            )
+            for found in alike
+        )
+
     def counts(self, lineage: str | None = None) -> dict[str, Any]:
         """How many findings are in each state, and how many problems wait for the operator, of one source session or of all.
         A problem is that session's when any finding of it is."""
@@ -1005,15 +1073,7 @@ class FindingStore:
             problem = [by_id[finding] for finding in groups.tree(row["id"])]
             if lineage is not None and all(each["source_lineage"] != lineage for each in problem):
                 continue
-            facts = [
-                FindingFacts(
-                    state=each["state"],
-                    created_at=each["created_at"],
-                    **trails.get(each["seq"], _NO_TRAIL).facts(each["created_at"]),
-                )
-                for each in problem
-            ]
-            standing = finding_problem(facts).standing
+            standing = finding_problem([_facts(each, trails) for each in problem]).standing
             if standing in waiting:
                 waiting[standing] += 1
         return {**states, "problems": waiting}
@@ -1144,6 +1204,11 @@ def submission_request(body: object) -> FindingSubmission:
 def claim_request(body: object) -> FindingFixClaim:
     """`POST /findings/fix` from its parsed JSON body."""
     return FindingFixClaim(**_fields("a fix claim", body, ("submission_id", "id", "ref")))
+
+
+def match_request(body: object) -> FindingMatchRequest:
+    """`POST /findings/match` from its parsed JSON body."""
+    return FindingMatchRequest(**_fields("a match", body, ("description",), ("submission_id",)))
 
 
 def _members(fields: Mapping[str, Any]) -> tuple[FindingMember, ...] | None:

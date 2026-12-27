@@ -47,6 +47,10 @@ type NewEntry = FindingEntry extends infer E ? (E extends FindingEntry ? Omit<E,
 const ok = (reply: Record<string, unknown>): Answer => ({ status: 200, reply });
 const refuse = (code: FindingRefusal, more: Record<string, unknown> = {}): Answer => ({ status: FINDING_REFUSALS[code], reply: { ok: false, code, ...more } });
 
+/** A submission id belongs to its producer. */
+const sender_key = ({ observer }: Producer, submission_id: string) =>
+  JSON.stringify([observer.kind, observer.kind === 'agent' ? observer.lineage : observer.audit_id, submission_id]);
+
 export class ReferenceFindings {
   private readonly held = new Map<string, Held>();
   private readonly submissions = new Map<string, { body: FindingSubmission | FindingFixClaim; id: string; rev: number }>();
@@ -115,7 +119,8 @@ export class ReferenceFindings {
   }
 
   /** Same words, ignoring case, is strong; nothing else matches. The real matcher is the bridge's. */
-  match({ description }: FindingMatchRequest): Answer {
+  match({ description, submission_id }: FindingMatchRequest, producer: Producer): Answer {
+    if (submission_id !== undefined && this.submissions.has(sender_key(producer, submission_id))) return ok({ matches: [] });
     const said = description.toLowerCase();
     const matches = this.problems()
       .filter((problem) => problem.some(({ record }) => record.description.toLowerCase() === said))
@@ -156,8 +161,8 @@ export class ReferenceFindings {
   }
 
   /** The receipt of a request that a producer sends once: `store` runs only for an id it has not used. */
-  private once(body: FindingSubmission | FindingFixClaim, { observer }: Producer, store: () => FindingRecord | undefined): Answer {
-    const key = JSON.stringify([observer.kind, observer.kind === 'agent' ? observer.lineage : observer.audit_id, body.submission_id]);
+  private once(body: FindingSubmission | FindingFixClaim, producer: Producer, store: () => FindingRecord | undefined): Answer {
+    const key = sender_key(producer, body.submission_id);
     const before = this.submissions.get(key);
     if (before !== undefined) {
       if (!isDeepStrictEqual(before.body, body)) return refuse('submission_conflict', { id: before.id });
