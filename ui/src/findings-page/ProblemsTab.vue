@@ -4,16 +4,17 @@
  * (`ProblemPane.vue`). When the bridge is asked, and what an outcome is worth: owned by `agent-rack/findings-client.ts` — see
  * the note there. What is a problem, the order and the search: owned by `problems-view.ts` — see the notes there.
  *
- * NOTHING IS GROUPED BY ITSELF. The operator selects rows and presses GROUP. What looks alike is only offered.
+ * NOTHING IS GROUPED BY ITSELF. The operator selects rows and presses GROUP, or picks a file of groups and presses APPLY
+ * (`GroupingFile.vue`). What looks alike is only offered.
  *
  * A LIST THAT WAS NOT READ TO ITS END SAYS SO, above the rows and in every count. So does a list too long to draw at once.
  *
  * Every text here is whatever some session wrote: interpolated, never bound as HTML.
  */
 import '../agent-rack/rack-panel-action.css';
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, reactive, ref, shallowRef, watch } from 'vue';
 
-import type { FindingsCommand } from '../agent-rack/findings-client.ts';
+import type { FindingsCommand, FindingsOutcome } from '../agent-rack/findings-client.ts';
 import { focus_text, show_on_rack } from '../agent-rack/rack-focus-ask.ts';
 import { create_findings_owner } from '../agent-rack/rack-section-clients.ts';
 import { use_section_focus } from '../agent-rack/section-focus.ts';
@@ -38,6 +39,9 @@ import {
 } from './problems-view.ts';
 import { base_url, use_late, use_live_rows, use_section } from './use-section.ts';
 
+// Read once a file is picked, which most visits never do.
+const GroupingFile = defineAsyncComponent(() => import('./GroupingFile.vue'));
+
 /** Rows drawn at once: a store holds up to ten thousand findings. */
 const ROWS_STEP = 100;
 
@@ -48,7 +52,12 @@ const props = defineProps<{
 const emit = defineEmits<{ gone: [] }>();
 
 const section = use_section(create_findings_owner, () => emit('gone'));
-const act = (command: FindingsCommand): void => section.act(JSON.stringify(command));
+/** The last press came from a grouping file, which says itself what came of it. */
+const by_file = ref(false);
+function act(command: FindingsCommand): void {
+    if (command.do === 'send' || command.do === 'group') by_file.value = false;
+    section.act(JSON.stringify(command));
+}
 
 const list = computed(() => section.view.value?.list ?? null);
 const outcome = computed(() => section.view.value?.outcome ?? null);
@@ -196,6 +205,41 @@ function group(): void {
     if (made.ok) act(made.command);
 }
 
+/** The file of groups that was picked, and which pick it was: the same file picked again is read again. */
+const picked_file = shallowRef<{ file: File; pick: number } | null>(null);
+const file_input = ref<HTMLInputElement | null>(null);
+const file_button = ref<HTMLButtonElement | null>(null);
+function pick_file(): void {
+    const input = file_input.value;
+    const file = input?.files?.[0];
+    if (!input || !file) return;
+    picked_file.value = { file, pick: (picked_file.value?.pick ?? 0) + 1 };
+    input.value = '';
+}
+function close_file(): void {
+    picked_file.value = null;
+    file_button.value?.focus();
+}
+/** One press of the file, until it is settled; null when it was not sent. */
+async function send_settled(command: FindingsCommand): Promise<FindingsOutcome | null> {
+    if (sending.value) return null;
+    act(command);
+    // A press that went out is drawn as sending at once.
+    if (!sending.value) return null;
+    by_file.value = true;
+    return new Promise((resolve) => {
+        const settled = watch(
+            outcome,
+            (now) => {
+                if (now?.status === 'sending') return;
+                settled();
+                resolve(now);
+            },
+            { flush: 'sync' }
+        );
+    });
+}
+
 // ── what is said, and the rack ───────────────────────────────────────────────
 
 /** An outcome is said in the pane when it is about the open problem, else here. */
@@ -203,7 +247,9 @@ const in_pane = computed(() => {
     const target = outcome.value?.target;
     return open.value?.findings.some(({ id }) => id === target) === true;
 });
-const said = computed(() => (outcome.value && (outcome.value.batch || !in_pane.value) ? outcome_line(outcome.value) : ''));
+const said = computed(() =>
+    outcome.value && !by_file.value && (outcome.value.batch || !in_pane.value) ? outcome_line(outcome.value) : ''
+);
 
 const live = use_live_rows();
 const focused = ref('');
@@ -245,6 +291,17 @@ async function show_session(session: string, label: string): Promise<void> {
                     autocomplete="off"
                     spellcheck="false"
                 />
+                <button
+                    ref="file_button"
+                    type="button"
+                    class="rack-panel-action"
+                    title="A JSON file that says which findings are one bug. It is read in this page, and joins nothing until APPLY."
+                    :disabled="sending"
+                    @click="file_input?.click()"
+                >
+                    GROUP FROM A FILE
+                </button>
+                <input ref="file_input" type="file" accept=".json,application/json" aria-label="Grouping file" hidden @change="pick_file" />
             </div>
             <p v-if="focused" class="problems__note" role="status">{{ focused }}</p>
             <p v-if="list.status === 'failed'" class="problems__note problems__note--bad" role="alert">
@@ -253,6 +310,16 @@ async function show_session(session: string, label: string): Promise<void> {
                 Trying again.
             </p>
 
+            <GroupingFile
+                v-if="picked_file"
+                :key="picked_file.pick"
+                :file="picked_file.file"
+                :problems="problems"
+                :whole="whole"
+                :sending="sending"
+                :send="send_settled"
+                @close="close_file"
+            />
             <div v-if="selected.length" class="problems__group" role="group" aria-label="Group problems">
                 <b>{{ counted(chosen.length, 'problem') }} selected</b>
                 <label v-if="chosen.length > 1" class="problems__under">
@@ -392,7 +459,13 @@ async function show_session(session: string, label: string): Promise<void> {
 }
 .problems__search {
     flex: 0 1 320px;
+    margin-left: auto;
     min-height: 30px;
+}
+@media (max-width: 599.98px) {
+    .problems__search {
+        margin-left: 0;
+    }
 }
 .problems__view[aria-pressed='true'] {
     background: var(--rack-raised);

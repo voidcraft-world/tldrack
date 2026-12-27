@@ -298,6 +298,106 @@ test('what looks alike is offered by the open problem, and joins nothing by itse
     expect(page.get('.problems__group').text()).toContain('2 problems selected');
 });
 
+// ── a grouping file (`GroupingFile.vue`): what is refused, and what is sent, is in `unit/grouping-file.test.ts` ──
+
+/** Pick a file as the operator does, and wait until it is drawn. */
+async function pick(content: string, name = 'groups.json', drawn = '.grouping__groups, .grouping [role=alert]'): Promise<void> {
+    const input = page.get<HTMLInputElement>('input[type=file]');
+    let files = [new File([content], name)];
+    Object.defineProperty(input.element, 'files', { configurable: true, get: () => files });
+    // A browser empties the list when the page clears the value, so that the same file can be picked again.
+    Object.defineProperty(input.element, 'value', { configurable: true, get: () => '', set: () => { files = []; } });
+    await input.trigger('change');
+    await vi.waitFor(() => page.get(drawn), { timeout: 5_000, interval: 10 });
+    await settle();
+}
+const group_text = (number: number) => page.get(`[data-group="${number}"]`).text();
+/** 40 reports of 12 bugs, the first 12 of them the heads. */
+const twelve = (): string =>
+    JSON.stringify({
+        groups: Array.from({ length: 12 }, (_, i) => ({
+            head: id_of(i + 1),
+            members: Array.from({ length: 28 }, (_unused, at) => at).filter((at) => at % 12 === i).map((at) => id_of(13 + at)),
+            ...(i === 0 ? { fix: PULL } : {}),
+        })),
+    });
+async function until_applied(): Promise<void> {
+    await vi.waitFor(() => page.get('.grouping__said'), { timeout: 5_000, interval: 5 });
+    await settle();
+}
+
+test('a file of 12 groups turns 40 rows into 12 with one press, and picked again it has nothing to send', async () => {
+    store = Array.from({ length: 40 }, (_, i) => report(i + 1));
+    await open();
+    expect(rows()).toHaveLength(40);
+    await pick(twelve());
+    expect(actions).toEqual([]);
+    expect(page.get('.grouping__sum').text()).toBe('40 rows would become 12.');
+    expect(group_text(1)).toMatch(/Not applied · 4 rows become one.*Bug 1.*is the main report.*Bug 13.*will join.*The fix example\/shop#12 will be linked/s);
+    await click('.grouping [data-act="apply"]');
+    await until_applied();
+    expect(page.get('.grouping__said').text()).toBe('Applied 12 of 12 groups.');
+    expect(page.findAll('.grouping details[open]')).toHaveLength(0);
+    expect(rows()).toHaveLength(12);
+    expect(actions).toHaveLength(29);
+    expect(page.find('.problems__said').exists()).toBe(false);
+    expect(page.find('.grouping [data-act="apply"]').exists()).toBe(false);
+
+    await click('[data-act="close-file"]');
+    expect(page.find('.grouping').exists()).toBe(false);
+    expect(document.activeElement?.textContent).toContain('GROUP FROM A FILE');
+    await pick(twelve());
+    expect(page.get('.grouping__sum').text()).toBe('12 groups applied.');
+    expect(actions).toHaveLength(29);
+});
+
+test('a stop halfway says which groups are applied, and APPLY goes on from there', async () => {
+    store = [1, 2, 3, 4, 5].map((seq) => report(seq));
+    await open();
+    await pick(JSON.stringify({ groups: [{ head: HEAD, members: [id_of(2)] }, { head: id_of(3), members: [id_of(4), id_of(5)] }] }));
+    change(id_of(5), { repeats: 1 }); // reported again, and this page has not polled since
+    await click('.grouping [data-act="apply"]');
+    await until_applied();
+    expect(page.get('.grouping__said').text()).toBe(
+        'Applied 1 of 2 groups (1), then stopped at group 2. 1 of 2 joined, then it stopped. Not recorded: it has changed. APPLY goes on from there.'
+    );
+    expect([group_text(1), group_text(2)]).toEqual([expect.stringContaining('GROUP 1 · Applied'), expect.stringContaining('GROUP 2 · Not applied · 2 rows become one')]);
+    await click('.grouping [data-act="apply"]');
+    await vi.waitFor(() => expect(page.get('.grouping__said').text()).toBe('Applied 1 of 1 group.'));
+    expect(actions.map((action) => 'id' in action && action.id)).toEqual([2, 4, 5, 5].map(id_of));
+    expect(rows()).toEqual([[id_of(3), '4'], [HEAD, '2']]);
+});
+
+test('what is refused is named beside what can be applied, and a file that is not JSON changes nothing', async () => {
+    const bad = '<img src=x onerror="alert(1)">';
+    store = [report(1), report(2, { description: bad }), report(3), report(4)];
+    await open();
+    await pick('groups: none', bad);
+    expect(page.get('.grouping [role=alert]').text()).toBe('This file is not JSON.');
+    await pick(JSON.stringify({ groups: [{ head: HEAD, members: [id_of(99)] }, { head: id_of(2), members: [id_of(3)] }, { head: 7, members: [bad] }] }));
+    expect(page.get('.grouping__sum').text()).toMatch(/^2 rows would become 1\.\s+2 groups will not be applied:\s+1, 3\.$/);
+    expect(group_text(1)).toContain(`${id_of(99)} is unknown`);
+    expect(group_text(3)).toContain('could not be read');
+    expect(page.find('main img').exists()).toBe(false);
+    await click('.grouping [data-act="apply"]');
+    await until_applied();
+    expect(actions).toEqual([{ action: 'link', id: id_of(3), if_rev: 1, link: { kind: 'repeat', finding: id_of(2) } }]);
+});
+
+test('a file is checked only against every finding, and one that is too long is not read', async () => {
+    store = Array.from({ length: 150 }, (_, i) => report(i + 1));
+    broken_before = 51;
+    await open();
+    const file = JSON.stringify({ groups: [{ head: HEAD, members: [id_of(2)] }] });
+    await pick(file, 'groups.json', '.grouping [role=status]');
+    expect(page.get('.grouping [role=status]').text()).toContain('Every finding has to be read');
+    broken_before = null;
+    await poll();
+    expect(page.get('.grouping__sum').text()).toBe('2 rows would become 1.');
+    await pick(' '.repeat(1024 * 1024 + 1));
+    expect(page.get('.grouping [role=alert]').text()).toContain('over 1 MB');
+});
+
 // ── the list ─────────────────────────────────────────────────────────────────
 
 test('a search finds a report under its problem, and says when nothing has the words', async () => {
