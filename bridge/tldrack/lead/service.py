@@ -1098,7 +1098,7 @@ class LeadService:
                 orphans=orphans,
             )
             return 200, {"ok": True, "run": None, "text": text, "orphans": [o["id"] for o in orphans]}
-        # A merge verified now is proof the CLI's reconcile, right after this, ticks the plan on.
+        # The CLI reconciles this proof after status (lead/plan_link.py).
         self._settle_merges(run, self._workers(run))
         if run.get("scope") is None:  # a run with no recorded scope learns it from the operator, once
             self._ask_scope(run)
@@ -1107,11 +1107,10 @@ class LeadService:
         wake = self._wake_of(run, live)  # before the read below marks the events shown
         events = self.runs.take_undelivered(run["id"])
         wait = self.wait_view(run["id"])
-        limit = step_limit(run, self._mirrored_steps(run))
         text = brief.status_text(
             run,
             accounts=self.bridge.accounts(),
-            step_limit=limit,
+            step_limit=view["step_limit"],
             merge=view["merge"],
             ceiling=self.runs.ceiling(run["lead_identity"]),
             steps=view["steps"],
@@ -1138,7 +1137,7 @@ class LeadService:
             "run": run["id"],
             "text": text,
             "next": view["next"],
-            "step_limit": limit,
+            "step_limit": view["step_limit"],
             # Whole, never cut: `--json` is what a lead reads when the text above shortened one.
             "questions": [
                 {key: q[key] for key in ("id", "step_id", "blocking", "assumption", "text")} for q in view["questions"]
@@ -1180,12 +1179,25 @@ class LeadService:
         ]
         questions = self.runs.questions(run["id"])
         merge = self.runs.merge_mode(run["lead_identity"])
-        actions = next_actions(run, steps, live=worker_rows, workers=workers, parked=parked, questions=questions, merge=merge)
+        found = self.bridge.plan_for_path(run.get("plan_path"))
+        plan = found["plan"] if found else None
+        holds = plan_link.operator_holds(steps, plan)
+
+        suggestions = functools.partial(
+            next_actions,
+            run,
+            steps,
+            live=worker_rows,
+            workers=workers,
+            parked=parked,
+            questions=questions,
+            merge=merge,
+            operator_holds=holds,
+        )
+        actions = suggestions()
         dirty = self._dirty_closes(run, actions, {s["step_id"]: s for s in steps})
         if dirty:
-            actions = next_actions(
-                run, steps, live=worker_rows, workers=workers, parked=parked, questions=questions, merge=merge, dirty=dirty
-            )
+            actions = suggestions(dirty=dirty)
         worker_live = sum(1 for s in steps if worker_rows[s["step_id"]] is not None or s["state"] == "spawning")
         return {
             "steps": steps,
@@ -1195,6 +1207,7 @@ class LeadService:
             "decisions": decisions,
             "resolved": self.inbox.resolved_rows(run["id"]),
             "next": actions,
+            "step_limit": step_limit(run, len(plan["steps"]) if plan else 0),
             "worker_live": worker_live,
             "worker_rows": worker_rows,
             "parked": parked,

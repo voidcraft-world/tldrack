@@ -17,6 +17,7 @@ from click.testing import CliRunner
 
 from lead_fakes import H1, build, launch_and_start, ok, publish, worker_appears
 from test_plan_cli import linked_tree
+from test_plan_page import drawn
 from tldrack import mission_cli, plan_cli, plan_doc, plan_page, rack_db
 from tldrack.lead import cli as lead_cli
 from tldrack.lead import plan_link
@@ -119,6 +120,7 @@ def test_a_closed_report_is_proved_by_its_branch_and_a_new_worker_takes_the_clai
 
 def test_a_closed_step_whose_plan_step_still_waits_is_left_and_said_then_heals():
     plan = base()
+    plan_doc.step_of(plan, "2.2").pop("gate")
     late = [run_step("S4", "2.2 Pick the default", "closed", **merged(9))]
     (line,) = plan_link.reconcile(plan, late, now=NOW, today=TODAY)
     assert line.startswith("plan: 2.2 not ticked (2.2 follows 1.2, 2.1")
@@ -441,6 +443,9 @@ class Rack:
             plan = plan_doc.read_island(self.plan_path.read_text(encoding="utf-8")) if self.plan_path else None
             steps = [{**step, "plan_step": plan_link.plan_step_of(step, plan) if plan else None} for step in self.steps]
             return {"runs": [{"id": "R1", "lead_session": "lead-one", "state": "open", "steps": steps}]}
+        if path == "/plan/led":
+            step = plan_link.led_step(self.steps, on_disk(self.plan_path), body["step"])
+            return {"led": bool(step), "run": "R1", "run_step": step and step["step_id"]}
         if path == "/plan/mine":
             return {"path": str(self.plan_path) if self.plan_path else None}
         if path == "/lead/whoami":
@@ -581,3 +586,105 @@ def test_a_bridge_without_the_plan_routes_never_breaks_a_lead_verb(plan_path, ra
     monkeypatch.setattr(lead_cli, "bridge_call", older)
     result = lead("status")
     assert result.exit_code == 0 and result.output.strip() == "/lead/status ok"
+
+
+# ── operator gates ──────────────────────────────────────────────────────────
+
+
+def gated_plan() -> dict:
+    plan = base()
+    plan_doc.mark_done(plan, "1.2", "PR #2", TODAY)
+    plan_doc.step_of(plan, "2.1")["gate"] = "operator"
+    plan_doc.step_of(plan, "2.2").pop("gate")
+    return plan
+
+
+@pytest.mark.parametrize("kind, proof", [("change", "https://github.com/o/r/pull/7"), ("report", "lead/r1-s3")])
+def test_only_the_operators_verdict_releases_a_gate(plan_path, rack, kind, proof):
+    plan = gated_plan()
+    plan_doc.add_note(plan, "2.1", "Keep the measurements.")
+    plan_path.write_text(plan_page.new_page(plan), encoding="utf-8")
+    step = run_step("S3", "2.1 Move parsing", "working", kind=kind, branch="lead/r1-s3", worker_session="wt-parser")
+    rack.steps = [step]
+    assert lead("spawn", "S3").exit_code == 0
+
+    def verdict():
+        return CliRunner().invoke(
+            plan_cli.plan, ["done", "2.1", "Use the worker", "--plan", str(plan_path)], catch_exceptions=False
+        )
+
+    refused = verdict()
+    assert refused.exit_code == 1 and "step S3 of LEAD run R1" in refused.output
+    step["state"] = "closed"
+    if kind == "change":
+        assert "step S3 of LEAD run R1" in verdict().output
+        step.update(merged(7))
+    closed = lead("close", "S3")
+    after = on_disk(plan_path)
+    gate = plan_doc.step_of(after, "2.1")
+    assert gate["state"] == "todo" and "claim" not in gate and "done" not in gate
+    assert gate["notes"].startswith("Keep the measurements.") and gate["notes"].count(proof) == 1
+    assert closed.exit_code == 0
+    assert [line for line in closed.output.splitlines() if line.startswith("plan:")] == [
+        f"plan: 2.1 work is in · {proof} · awaiting the operator's verdict"
+    ]
+    assert plan_doc.view(after)["status"]["2.2"] == "waiting"
+    assert plan_doc.next_text(after, "plan.html").startswith("WITH THE OPERATOR · 2.1")
+    assert "with the operator" in plan_doc.status_text(after)
+    assert proof in plan_doc.brief_text(after, "2.1", "plan.html")
+    assert "plan:" not in lead("status").output and on_disk(plan_path) == after
+    assert verdict().exit_code == 0
+    settled = on_disk(plan_path)
+    assert plan_doc.step_of(settled, "2.1")["done"]["note"] == "Use the worker"
+    assert plan_doc.view(settled)["status"]["2.2"] == "ready"
+    assert "plan:" not in lead("status").output and on_disk(plan_path) == settled
+    assert CliRunner().invoke(plan_cli.plan, ["reopen", "2.1", "--plan", str(plan_path)]).exit_code == 0
+    for args in [("status",), ("spawn", "S4"), ("close", "S4"), ("abandon", "S5", "--reason", "unused"), ("status",)]:
+        result = lead(*args)
+        assert result.exit_code == 0 and "plan:" not in result.output
+        assert on_disk(plan_path) == after
+
+
+def test_next_leaves_the_operator_gate_to_the_operator_without_spending_a_worker_slot(tmp_path):
+    service, fake, _ = build(tmp_path)
+    plan = gated_plan()
+    path = str(tmp_path / "plan.html")
+    mirror = PlanStore(tmp_path / "plans")
+    mirror.put(path, plan)
+    service.bridge.plan_for_path = mirror.plan_for_path
+    lead = ok(service.handle("launch", {"profile": "auto"}, None))["session"]
+    run_id = ok(service.handle("start", {"title": "T", "plan_text": "x", "plan_path": path, "parallel": 1}, lead))["run"]
+    ok(service.handle("step", {"id": "S1", "title": "Evidence", "brief": "measure", "plan_step": "2.1", "kind": "report"}, lead))
+    ok(service.handle("step", {"id": "S2", "title": "Tidy", "brief": "tidy"}, lead))
+    status = ok(service.handle("status", {}, lead))
+    assert "S1 is with the operator" in status["text"] and "spawn S1" not in status["text"]
+    assert [(a["verb"], a["step"]) for a in status["next"]] == [("hold", "S1"), ("spawn", "S2")]
+    ok(service.handle("spawn", {"step": "S1"}, lead))
+    worker_appears(service, fake, lead, "S1", run_id)
+    service.runs.save_report(run_id, "S1", "measurements", tmp_path / "reports")
+    ok(service.handle("close", {"step": "S1"}, lead))
+    ok(service.handle("step", {"id": "S3", "title": "2.2 Pick the default", "brief": "choose", "after": ["S1"]}, lead))
+    assert "S3 waits for the operator's verdict on 2.1" in ok(service.handle("status", {}, lead))["text"]
+    plan_doc.mark_done(plan, "2.1", "Proceed", TODAY)
+    mirror.put(path, plan)
+    ok(service.handle("abandon", {"step": "S2", "reason": "unused"}, lead))
+    assert "spawn S3" in ok(service.handle("status", {}, lead))["text"]
+
+
+def test_reopen_repairs_a_gate_ticked_by_an_earlier_merge(plan_path, rack, tmp_path):
+    plan = gated_plan()
+    proof = merged(7)
+    plan_doc.mark_done(plan, "2.1", proof["pr_url"], TODAY)
+    plan_path.write_text(plan_page.new_page(plan), encoding="utf-8")
+    rack.steps = [run_step("S3", "2.1 Move parsing", "closed", **proof)]
+    assert "plan:" not in lead("status").output and on_disk(plan_path) == plan
+
+    assert CliRunner().invoke(plan_cli.plan, ["reopen", "2.1", "--plan", str(plan_path)]).exit_code == 0
+    assert "awaiting the operator" in lead("status").output
+    before = plan_path.read_bytes()
+    assert "plan:" not in lead("status").output and plan_path.read_bytes() == before
+    (tmp_path / "page").mkdir()
+    page = drawn(tmp_path / "page", rack.sent("/plan")[-1]["page"])
+    gate = page["cards"][2]["text"]
+    assert "with the operator" in gate and proof["pr_url"] in gate
+    assert page["chart"][3]["status"] == "waiting"

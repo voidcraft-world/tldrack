@@ -63,7 +63,7 @@ may run somewhere else (a background host, a terminal) where nothing can be type
    it is clamped. Give a lower one when the plan's widest wave is narrower.
    The run leads the repository you work in (else the worktree plugin's first); `--repo` names another the plugin serves, and `lead status` prints which.
    A **tldrack plan** (an `.html` file with a `tldrack-plan` block, `tldrack plan guide`) is checked and shown on the
-   rack as the run starts, and the run then ticks it for you: see "A tldrack plan" below.
+   rack as the run starts. See "A tldrack plan" below.
 3. Split the plan into steps. Prefer independent steps: each one is its own PR. Per step:
    `tldrack lead step add S1 --title "…" --brief-file <file> [--kind report] [--lane claude|codex|any] [--after S0]`.
    - The brief is the worker's whole world: the slice of the plan, the files it owns, what it must
@@ -89,11 +89,11 @@ When the run's plan is a tldrack plan, the steps are already written. Do not rew
 - `tldrack lead step add S1 --plan-step 1.2` adds that plan step: its title, its brief (the step and the
   plan's rules) and its `--after` come from the plan. Give `--title`, `--brief-file` or `--after` only to
   override one.
-- You never tick the plan. `lead status`, `spawn`, `close` and `abandon` each bring it in line with the
-  run: a spawned step reads doing, a closed step reads done with its PR. A `plan: …` line says what moved.
-- A worker does not tick it either; `tldrack plan done` on a step of your run is refused. The close is the tick.
-- `plan: 2.2 not ticked (…)` means the plan step still follows something unfinished. It lands by itself
-  once that does.
+- `lead status`, `spawn`, `close` and `abandon` update the plan. Workers never tick it. A closed
+  report or verified merge ticks an ungated step once its dependencies settle.
+- **With the operator** means you may spawn for evidence. After close with proof, run
+  `tldrack plan done <id> "<verdict>"` only on the operator's own words, never because a PR
+  merged. If they say to wait, leave it open. Repair a mistaken tick with `tldrack plan reopen <id>`.
 
 ## While it runs
 
