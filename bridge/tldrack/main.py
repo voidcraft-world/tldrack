@@ -240,7 +240,7 @@ from tldrack.state_arbiter import StateArbiter, refine_turn_end, settled_state
 from tldrack.launch_pick import account_lines, pick_launch_profile, ranked_accounts
 from tldrack.launch_directories import LaunchDirectories
 from tldrack.finding_routes import FindingRoutes
-from tldrack.findings import FINDING_BODY_MAX_BYTES, FINDINGS_ACTION_ROUTE, FINDINGS_FIX_ROUTE, FindingRefused, FindingStore
+from tldrack.findings import FINDING_BODY_MAX_BYTES, FINDINGS_ACTION_ROUTE, FindingRefused, FindingStore
 from tldrack.features import (
     CODE_WATCH,
     LEDGER_INGEST,
@@ -3160,7 +3160,7 @@ def build_status_handler(
             "/memory": "_handle_post_memory",
             # A session's finding and its fix claim, from its pane; the operator's grouping and decisions, behind the secret.
             "/findings": "_handle_post_finding",
-            FINDINGS_FIX_ROUTE: "_handle_finding_fix",
+            "/findings/fix": "_handle_finding_fix",
             "/findings/action": "_handle_finding_action",
             # The operator's start, cancel, rerun and save retry of a review, behind the secret.
             "/reviews/action": "_handle_review_action",
@@ -3266,7 +3266,7 @@ def build_status_handler(
                 "/findings",
                 "/findings/counts",
                 "/findings/action",
-                FINDINGS_FIX_ROUTE,
+                "/findings/fix",
                 "/reviews",
                 "/reviews/capability",
                 "/reviews/offer",
