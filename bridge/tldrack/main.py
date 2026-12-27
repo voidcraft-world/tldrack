@@ -207,6 +207,7 @@ from tldrack.closed_sessions import ClosedSessionStore, is_closed_id, reopen_nam
 from tldrack.restore import find_transcript, open_conversations, plan_restore, restore_argv
 from tldrack.session_lineage import lineage_args
 from tldrack.decision_secret import SECRET_HEADER, DecisionSecret, answer_refusal, browser_origin, secret_refusal
+from tldrack import decision_files
 from tldrack.inbox import Inbox, InboxError
 from tldrack.for_you import OperatorTasks
 from tldrack.lead.close import run_git
@@ -3400,7 +3401,7 @@ def build_status_handler(
             **{f"/lead/{verb}": "_handle_lead_verb" for verb in LEAD_VERBS},
             # The operator's decision verbs, behind the per-launch secret (decision_secret.py).
             "/inbox/tasks": "_handle_inbox_verb",
-            **{f"/inbox/{verb}": "_handle_inbox_verb" for verb in ("answer", "defer", "dismiss")},
+            **{f"/inbox/{verb}": "_handle_inbox_verb" for verb in ("answer", "defer", "dismiss", "reveal")},
             # `tldrack run` asks to start and says how it ended (rack_script/script_runs.py).
             "/script-runs/start": "_handle_script_run_verb",
             "/script-runs/end": "_handle_script_run_verb",
@@ -5958,8 +5959,8 @@ def build_status_handler(
             self._send_json(status, reply)
 
         def _handle_inbox_verb(self) -> None:
-            """POST /inbox/answer|defer|dismiss|tasks — the operator's, from a browser page holding the secret."""
-            if not self._origin_allowed() or self._unavailable(decision_inbox, "decision inbox"):
+            """POST /inbox/answer|defer|dismiss|reveal|tasks — the operator's, from a browser page holding the secret."""
+            if not self._origin_allowed() or self._unavailable(decision_inbox, "decision inbox") or decision_inbox is None:
                 return
             why = answer_refusal(self.headers, secret, self._allows_origin)
             if why is not None:
@@ -5987,6 +5988,12 @@ def build_status_handler(
                 self._send_json(200, {"ok": True, "changed": changed})
                 return
             try:
+                if verb == "reveal":
+                    decision_files.reveal(
+                        inbox, lead_service, typed(payload.get("key"), str, ""), typed(payload.get("path"), str, "")
+                    )
+                    self._send_json(200, {"ok": True})
+                    return
                 if verb == "answer":
                     result = inbox.answer(payload.get("key"), payload.get("kind"), payload.get("answer"), via=via)
                 elif verb == "defer":
