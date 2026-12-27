@@ -2,16 +2,16 @@
  * Journey: a finished LEAD run teaches one lesson, from the switch to a KEEP that a restart does not lose. With the feature
  * off the rack counts nothing and asks no `/lessons` route, and a run ends in the same words as with it on. Then a run ends,
  * the rack counts it and opens the findings page on it, it is read while the page says so, and drafts a lesson that the operator edits and keeps. The bridge restarts, and the
- * lesson is there as it was kept. The next run's first reading fails with its reason, its second drafts a lesson that is
+ * lesson is there as it was kept. The next run's first answer is refused and its session is closed, so that reading fails with its reason; its second drafts a lesson that is
  * dropped, and a third run, read in a second window, teaches nothing.
  *
  * Then the kept lesson reaches the workers of a later run: one Claude and one Codex, spawned before a restart of the bridge and
  * briefed after it. A third step it fits goes without, and the page alone says so. The Codex worker reports the lesson wrong,
  * and no step after that gets it. With the feature off a brief is the one with no lesson in it.
  *
- * THE REFLECTOR IS A DOUBLE (`scripts/review_double.py`), and so are the launch and the spawn (`lead_double.py` says what they
- * leave out). Every route, the packet, the launch, the answer's check and the store are the bridge's own. The workers of the
- * later run are the bridge's own spawns too: only the `claude` and `codex` in their panes are the double's. It proves the path,
+ * THE AGENTS ARE DOUBLES (`scripts/review_double.py`), and so are the first runs' launch and spawn (`lead_double.py` says what
+ * they leave out). Every route, the packet, the session that REFLECT starts, the answer's check and the store are the bridge's
+ * own, and so are the spawns of the later run: only the `claude` and `codex` in their panes are the double's. It proves the path,
  * and says nothing of whether a model would find a lesson worth keeping, or heed one. Each way an attempt can fail, and the races:
  * `bridge/tests/test_lesson_routes.py`. The briefs byte for byte: `bridge/tests/test_lesson_delivery.py`. Every state of the section: `ui/tests/components/lessons.spec.ts`.
  *
@@ -48,7 +48,7 @@ const drafts = (evidence: string): LessonAnswer =>
     });
 
 /** An invented run of one report step, from its launch to its end: its id, and what its lead was told at the end. The worker's
- *  question is what makes it worth a call: a run with no question, correction or failing check ends as `none` without one. */
+ *  question is what makes it worth a session: a run with no question, correction or failing check ends as `none` without one. */
 async function ended_run(name: string): Promise<{ run: string; told: object }> {
     const lead = await launched_lead(name);
     const { run } = await lead.lead<{ run: string }>('start', { title: `The ${name} run`, plan_text: `# ${name}\n\nRename the column.` });
@@ -79,11 +79,22 @@ const LESSONS_HEAD = 'Lessons from earlier runs in this repository.';
 /** `lead` starts the worker of `step`, and the session it is in. */
 const spawned = async (lead: RunSession, step: string): Promise<string> => (await lead.lead<{ session: string }>('spawn', { step })).session;
 
-/** What the client of launch `count` was sent, once it is there; no other launch may be. */
+/** What the session of press `count` was given to read, once it is there; no other session may be. */
 async function sent(count: number): Promise<LessonPacket> {
-    await eventually(`launch ${count} has its packet`, async () => review_double.packets().length >= count);
-    assert.equal(review_double.packets().length, count, 'one call for one press');
+    await eventually(`session ${count} has its packet`, async () => review_double.packets().length >= count);
+    assert.equal(review_double.packets().length, count, 'one session for one press');
     return lesson_packet_schema.parse(review_double.packets().at(-1));
+}
+
+/** The session that reads `run` now, once the bridge names one. */
+async function reading(run: string): Promise<string> {
+    let session: string | undefined;
+    await eventually(`${run} is being read`, async () => {
+        const { runs } = await read_lessons<LessonRunsReply>({ runs: 'waiting' });
+        session = runs.find((row) => row.run === run)?.session;
+        return session !== undefined;
+    });
+    return session!;
 }
 
 const shows = (within: Locator, text: string | RegExp): Promise<void> => within.getByText(text).first().waitFor({ timeout: UI_TIMEOUT_MS });
@@ -149,7 +160,7 @@ describe('a finished run teaches a lesson', () => {
         page = await open_from_count(await waiting_count(rack, 'runs', '1 run waits for a reflection'));
         assert.deepEqual(problems(rack), []);
         await rack.close();
-        const section = await open_lessons(page, /1 run waiting/);
+        const section = await open_lessons(page, /1 run to reflect on/);
         await shows(section, 'Not read yet');
         assert.deepEqual(await section.locator('[data-run]').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-run'))), [menu.run]);
         assert.deepEqual(review_double.packets(), [], 'nothing is read until the operator presses');
@@ -163,8 +174,9 @@ describe('a finished run teaches a lesson', () => {
         assert.deepEqual([packet.run, packet.known], [menu.run, []]);
         const asked = packet.evidence.find((item) => item.kind === 'question')!;
         assert.ok(asked.text.includes(QUESTION));
+        const session = await reading(menu.run);
+        await shows(section.locator(`[data-run="${menu.run}"]`), `Being read in ${session}`);
         await press(section, 'SEE HOW IT GOES');
-        await shows(section, 'Reading the run…');
         review_double.answers(drafts(asked.id));
         review_double.hold(false);
         await section.getByRole('button', { name: 'OPEN LESSON' }).click({ timeout: UI_TIMEOUT_MS });
@@ -203,14 +215,19 @@ describe('a finished run teaches a lesson', () => {
     test('a reading that fails says why and waits, and the draft of the next one is dropped', async () => {
         const { run, told } = await ended_run('pantry');
         assert.deepEqual(told, off.told);
-        const section = await open_lessons(page, /1 run waiting/);
+        const section = await open_lessons(page, /1 run to reflect on/);
         const nowhere = drafts('e999');
         review_double.answers(nowhere);
         await press(section, 'REFLECT');
         const packet = await sent(2);
         assert.deepEqual([packet.run, packet.known.map(({ id, lesson }) => [id, lesson])], [run, [[kept.lesson!.id, EDITED]]], 'it hears what was kept');
         assert.ok(lesson_answer_issue(packet, nowhere), 'the answer cites evidence that is not there');
-        await shows(section.locator(`[data-run="${run}"]`), 'Not read: the answer failed a check, and nothing of it was kept');
+        const session = await reading(run);
+        const refused = await worker_brief(session);
+        assert.ok(refused.status !== 0 && refused.said.includes('evidence'), refused.said);
+        assert.equal((await reading(run)), session, 'a refused answer ends nothing');
+        await close_session(session);
+        await shows(section.locator(`[data-run="${run}"]`), 'Not read: its session closed before it answered');
         await shows(section.locator(`[data-run="${run}"]`), 'Press REFLECT to try again.');
         review_double.answers(drafts('e1'));
         await press(section, 'REFLECT');
@@ -227,7 +244,7 @@ describe('a finished run teaches a lesson', () => {
         review_double.answers(null);
         const findings = await open_page(`${FINDINGS_PAGE}#lessons`);
         const section = findings.locator('.lessons');
-        await shows(section, '1 run waiting');
+        await shows(section, '1 run to reflect on');
         await section.locator(`[data-run="${run}"]`).waitFor({ timeout: UI_TIMEOUT_MS });
         assert.equal(review_double.packets().length, 3, 'it opens by itself, and reads no run by itself');
         await press(section, 'REFLECT');

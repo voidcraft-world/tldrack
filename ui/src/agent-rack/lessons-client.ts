@@ -54,7 +54,7 @@ import {
     lesson_preview_reply_schema,
     lesson_reflect_reply_schema,
     lesson_reflect_schema,
-    lesson_run_waits,
+    lesson_run_listed,
     lesson_runs_reply_schema,
     lesson_scope_schema,
     lessons_query,
@@ -332,7 +332,7 @@ function create_lessons_browser(deps: SectionBrowserDeps): SectionBrowser<Lesson
             const request = { runs: tab === 'waiting' ? 'waiting' : 'all', limit, before_run } as const;
             const result = only(
                 await read_lessons(request, lesson_runs_reply_schema),
-                (reply) => tab === 'runs' || reply.runs.every(lesson_run_waits),
+                (reply) => tab === 'runs' || reply.runs.every(lesson_run_listed),
                 OTHER_ANSWER
             );
             return result.kind === 'ok' ? { kind: 'ok', reply: { runs: result.reply } } : result;
@@ -489,7 +489,7 @@ function create_lessons_browser(deps: SectionBrowserDeps): SectionBrowser<Lesson
         if (current.kind === 'run') {
             const { run } = current;
             const items = runs.items.map((held) => (held.run === run.run ? run : held));
-            list.runs = { ...runs, items: tab === 'waiting' ? items.filter(lesson_run_waits) : items };
+            list.runs = { ...runs, items: tab === 'waiting' ? items.filter(lesson_run_listed) : items };
             return;
         }
         const { lesson } = current;

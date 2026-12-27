@@ -700,7 +700,8 @@ def test_a_rack_db_from_before_the_store_is_migrated_in_place_and_reopens(tmp_pa
     conn.close()
 
     store = rack.store()
-    assert store.counts() == {"waiting": 0, "oldest_waiting_at": None, "drafts": 0, "paused": 0, "expired": 0, "stopped": 0}
+    nothing = {"drafts": 0, "paused": 0, "expired": 0, "stopped": 0, "queued": 0, "reading": 0}
+    assert store.counts() == {"waiting": 0, "oldest_waiting_at": None, **nothing}
     store.note_on()
     assert store.runs({"runs": "all", "limit": 25})["runs"] == [], "no run from before waits"
     kept = store.import_kept(kept_before())

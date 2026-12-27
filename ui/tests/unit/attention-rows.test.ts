@@ -151,11 +151,10 @@ test('a paused, quiet family trails Completed in its own band, folded until open
     assert.ok(rows.some((row) => row.session === 'kernel'));
 });
 
-test('a pause never hides an ask, work in flight, or a session that is gone', () => {
+test('a pause never hides a new ask, a running turn, or a session that is gone', () => {
     const rows = attention_rows(rows_for([
         { session: 'asking', live: true, state: 'attention', paused: true },
         { session: 'running', live: true, state: 'busy', paused: true },
-        { session: 'background', live: true, state: 'background', paused: true },
         { session: 'warned', live: true, state: 'done', paused: true, open_work: { p: 0.9 } },
         { session: 'gone', live: false, state: 'free', paused: true },
     ]), asks);
@@ -181,6 +180,17 @@ test('a paused head sets its family aside, a busy worker keeps it in progress, a
         { session: 'worker', live: true, state: 'free', paused: true, lineage: { id: id(2), parent_id: id(1) } },
     ]), asks);
     assert.ok(!worker_only.some((row) => row.cohort === 'Paused'));
+});
+
+test('a LEAD paused right after its turn leaves the list, with its watcher running and its worker still asking', () => {
+    const family = (worker: Partial<RackSession>): RackSession[] => [
+        { session: 'lead', live: true, state: 'background', background_jobs: 1, paused: true, pause_seen: true, open_work: { p: 0.72 }, lineage: { id: id(1) } },
+        { session: 'worker', live: true, state: 'free', open_work: { p: 0.9 }, lineage: { id: id(2), parent_id: id(1) }, ...worker },
+    ];
+    const aside = attention_rows(rows_for(family({ pause_seen: true })), asks, undefined, { paused: true });
+    assert.deepEqual(aside.map((row) => row.text), ['Paused · 2'], 'only the folded header is left');
+    const asked_again = attention_rows(rows_for(family({})), asks);
+    assert.ok(is_directory_heading(asked_again[0]), 'an ask made after the press brings the family back');
 });
 
 test('a paused family is among the first behind +N MORE, and keeps its own state', () => {

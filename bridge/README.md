@@ -106,7 +106,7 @@ quota floors still take precedence over AUTO.
 | Incident capture | collection stops and retained incidents are cleared | at once |
 | Shared memory | no FINDINGS and no MEMORY on the findings page, and agents can record nothing. What is stored stays | at once |
 | Adversarial review | no REVIEW, and no review can start; one that is running is cancelled. Stored reports stay | at once |
-| LEAD lessons | no LESSONS on the findings page, no lesson in a worker's brief, and no reflection can start; one that is running is cancelled. Stored lessons stay | at once |
+| LEAD lessons | no LESSONS on the findings page, no lesson in a worker's brief, and no reflection can start; one that is running is cancelled, and its session stays open. Stored lessons stay | at once |
 | [Playbooks](../README.md#playbooks) | hides the board and refuses playbook requests. Open runs wait, existing sessions continue | at once |
 | A plugin, by name | it is not mounted: its routes and its part of the page are gone | at the next start |
 | 3D office, office quality, motion | this browser stops drawing them | at once, per browser |
@@ -156,8 +156,7 @@ APPLY again: what is grouped already is left as it is. The format: [`grouping-fi
 
 ### Adversarial review and your Claude plan
 
-Off by default. This and [LEAD lessons](#lead-lessons) are the two parts that can use your Claude plan, each with its own
-switch. Each review is one call to Anthropic on your own Claude login: it counts against your plan, at most 2.00 USD at list price. Nothing is sent until you have done all three:
+Off by default. Each review is one call to Anthropic on your own Claude login: it counts against your plan, at most 2.00 USD at list price. Nothing is sent until you have done all three:
 
 1. Switch on **Adversarial review** in Settings → Features.
 2. Run `claude setup-token`, then `tldrack review login`, and paste the token when asked. `tldrack review status`
@@ -170,6 +169,7 @@ everything you asked for in that conversation. It names the branch, its commits 
 start. Pick **Only the last turn** to review that alone. A session on `main` or another base branch, with no work of its own on
 its branch, or in a checkout it shares with another live session has only its last turn to review. Only the local git is read:
 nothing is fetched. Files that keep secrets are never sent, and text that looks like a secret is removed.
+Only Claude Code sessions can be reviewed: the rack does not read the conversation of a Codex or Antigravity session as evidence.
 
 A review past the plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near the
 limit, and switching extra usage off there is the sure way. The rack refuses at 98% of either window, and also when it
@@ -192,7 +192,7 @@ Any program you run as that user can read it too.
 
 ### LEAD lessons
 
-Experimental, and off by default. A model reads the record of one finished LEAD run (its steps, questions, corrections and
+Experimental, and off by default. A session reads the record of one finished LEAD run (its steps, questions, corrections and
 failing checks) and drafts at most one lesson. You keep it or drop it.
 
 A change step that starts later in the same repository is given the kept lessons that fit it, at most two. Its worker reads
@@ -206,16 +206,17 @@ was read, and who reported it wrong.
 were corrected, and how many are unknown or were abandoned. It says how many steps are still needed and about when, or the one
 result with its interval, or that the number is out of reach. Until the number is reached it claims nothing.
 
-Switch on **LEAD lessons** in Settings → Features. It uses the login, the proven Claude Code release and the plan limits
-of [reviews](#adversarial-review-and-your-claude-plan), so do step 2 there first; Adversarial review itself can stay off.
-Nothing is sent until you press **REFLECT** on a run:
+Switch on **LEAD lessons** in Settings → Features. It needs no login of its own. Nothing starts until you press **REFLECT**
+on a run:
 
-- One press is one call, at most 2.00 USD at list price. Presses are worked off one at a time.
-- A run with no question, correction or failing check is never sent: it says there is nothing to learn from.
-- A reflection that fails says why, and you can press again. A restart ends one that was running and sends nothing.
-- One that stops at that cap is named under LESSONS until you press its run again. With
-  phone notices on (`tldrack notify --init`) you also get one notice for all that were pressed together: how many stopped, and
-  the cap.
+- One press starts one session in the rack, on the account AUTO picks and in the run's repository. It has no cap of its own:
+  it counts against that account's plan like any session.
+- Runs are read one at a time. LESSONS says which are queued and which session reads one, and **SHOW SESSION** opens it.
+- The session answers with `tldrack lesson answer`. The bridge checks the answer, and one that breaks a rule is sent back to it.
+- It is a normal session with normal tools, told to change nothing. Closing it ends the reflection. Once it has answered it
+  stays open until you close it.
+- A run with no question, correction or failing check starts no session: it says there is nothing to learn from.
+- A reflection that fails says why, and you can press again. A restart ends one that was running or queued and starts nothing.
 - Runs that ended before you first switched this on are not offered.
 
 A reflection never holds up or changes how a run ends.

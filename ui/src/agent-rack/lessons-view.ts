@@ -6,7 +6,7 @@
  * A COUNT THAT IS NOT KNOWN IS NEVER DRAWN AS A NUMBER, and never nudges.
  *
  * EVERY FAILURE SAYS WHAT TO DO ABOUT IT. A reflection that reached its cap is not one of them: it says nothing about the
- * run, so it reads as stopped, with what it used.
+ * run, so it reads as stopped, with what it used. Only the capped call from before rack sessions could end so.
  *
  * `now` is this browser's clock in whole seconds. It only words a time; which lessons are expired is the bridge's answer.
  *
@@ -14,7 +14,6 @@
  */
 import {
     LESSONS_PAGE_MAX,
-    LESSON_CALL_LIST_USD_MAX,
     LESSON_DECISIONS,
     LESSON_DRAFT_MAX,
     lesson_can_reflect,
@@ -49,7 +48,7 @@ import {
 } from '@tldrack/schemas/lessons.ts';
 
 import type { LessonsCommand, LessonsCount, LessonsDetail, LessonsOutcome, LessonsPress, LessonsTab } from './lessons-client.ts';
-import { plural, usd } from './review-basics.ts';
+import { plural } from './review-basics.ts';
 import { usage_text } from './review-view.ts';
 import { INCOMPLETE_WORDS, UNAVAILABLE_WORDS } from './review-words.ts';
 
@@ -62,9 +61,10 @@ export const NUDGE_SECONDS = 7 * DAY_SECONDS;
 // ── the head ─────────────────────────────────────────────────────────────────
 
 const days = (seconds: number): number => Math.max(0, Math.floor(seconds / DAY_SECONDS));
-const waiting_text = (waiting: number): string => `${plural(waiting, 'run')} waiting`;
+/** Not "waiting": nothing happens to these until the operator presses, and what was pressed is said on its own. */
+const waiting_text = (waiting: number): string => `${plural(waiting, 'run')} to reflect on`;
 
-/** Why to press REFLECT now, as `4 runs waiting · oldest 9 days`, or null while there is no need, or no count. */
+/** Why to press REFLECT now, as `4 runs to reflect on · oldest 9 days`, or null while there is no need, or no count. */
 export function nudge(count: LessonsCount, now: number): string | null {
     if (count.status !== 'ready') return null;
     const { waiting, oldest_waiting_at } = count.counts;
@@ -75,7 +75,7 @@ export function nudge(count: LessonsCount, now: number): string | null {
 }
 
 /**
- * The head's readout, folded or open: what waits for the operator. With the nudge on it is in here, in its words. Runs that
+ * The head's readout, folded or open: what was pressed and is not over, then what waits for the operator. With the nudge on it is in here, in its words. Runs that
  * stopped at their cap are among those that wait, and are named until each is pressed again.
  */
 export function count_text(count: LessonsCount, now: number): string {
@@ -87,8 +87,10 @@ export function count_text(count: LessonsCount, now: number): string {
         case 'failed':
             return 'count unavailable';
         case 'ready': {
-            const { waiting, drafts, paused, expired, stopped = 0 } = count.counts;
+            const { waiting, drafts, paused, expired, stopped = 0, queued = 0, reading = 0 } = count.counts;
             const parts = [
+                reading > 0 ? `${reading} being read` : '',
+                queued > 0 ? `${queued} queued` : '',
                 drafts > 0 ? `${plural(drafts, 'draft')} to decide` : '',
                 paused > 0 ? `${paused} paused` : '',
                 expired > 0 ? `${expired} expired` : '',
@@ -111,7 +113,7 @@ export const STANDING_WORDS: Readonly<Record<LessonStanding, string>> = {
 
 export const TAB_WORDS: Readonly<Record<LessonsTab, string>> = {
     ...STANDING_WORDS,
-    waiting: 'Waiting runs',
+    waiting: 'To reflect on',
     runs: 'All runs',
     lessons: 'All lessons',
     draft: 'Drafts',
@@ -137,7 +139,7 @@ export function opening_tab(count: LessonsCount): LessonsTab {
 }
 
 const EMPTY_WORDS: Readonly<Partial<Record<LessonsTab, string>>> = {
-    waiting: 'No finished run waits to be read.',
+    waiting: 'Every finished run was read.',
     runs: 'No LEAD run has ended since lessons were switched on.',
     lessons: 'No lessons yet. REFLECT on a finished run drafts one, when it has something to teach.',
     draft: 'No draft waits for a decision.',
@@ -152,7 +154,7 @@ const THEN_AGAIN = 'Then press REFLECT again.';
 const SAME_AGAIN = 'Nothing to do: another try would give the same.';
 const FAULT = 'Press REFLECT again. If it stays so, this is a fault in the bridge: update tldrack and restart it.';
 
-/** Why an attempt failed, and what to do about it. A reflection runs as a review does, so it shares the words of its setup. */
+/** Why an attempt failed, and what to do about it. Those of the call that read runs before rack sessions did share a review's words. */
 export const FAILED_WORDS: Readonly<Record<LessonFailedReason, { why: string; fix: string }>> = {
     off: { why: 'lessons were switched off', fix: `Switch them on in Settings → FEATURES. ${THEN_AGAIN}` },
     platform: { why: 'this machine has no sandbox the bridge trusts to hold the call in', fix: SAME_AGAIN },
@@ -169,6 +171,8 @@ export const FAILED_WORDS: Readonly<Record<LessonFailedReason, { why: string; fi
     no_steps: { why: 'the run has no steps to read', fix: SAME_AGAIN },
     too_large: { why: 'the run is too large to send, even with its longest texts left out', fix: SAME_AGAIN },
     invalid_packet: { why: 'the bridge made a summary of the run that it may not send', fix: FAULT },
+    no_session: { why: 'no rack session could be started', fix: `Check that an account can start one with + NEW. ${THEN_AGAIN}` },
+    session_closed: { why: 'its session closed before it answered', fix: TRY_AGAIN },
     cancelled: { why: 'it was cancelled, as when lessons are switched off', fix: TRY_AGAIN },
     interrupted: { why: INCOMPLETE_WORDS.interrupted, fix: TRY_AGAIN },
     timeout: { why: 'it ran out of time', fix: TRY_AGAIN },
@@ -181,7 +185,7 @@ export const FAILED_WORDS: Readonly<Record<LessonFailedReason, { why: string; fi
 };
 
 const NONE_WORDS: Readonly<Record<LessonNoneReason, string>> = {
-    no_friction: 'No lesson: no question, no correction and no failing check, so no model was called',
+    no_friction: 'No lesson: no question, no correction and no failing check, so no session was started',
     nothing_new: 'No lesson: nothing new',
 };
 
@@ -192,12 +196,13 @@ export interface RunReading {
     fix: string | null;
 }
 
-export function run_reading({ reflection }: Pick<LessonRun, 'reflection'>): RunReading {
+export function run_reading({ reflection, session }: Pick<LessonRun, 'reflection' | 'session'>): RunReading {
     if (reflection === null) return { tone: 'waiting', text: 'Not read yet', fix: null };
     const { state, reason, lesson } = reflection;
     switch (state) {
         case 'running':
-            return { tone: 'running', text: 'Reading the run…', fix: null };
+            if (reflection.sent_at === null) return { tone: 'running', text: 'Queued: runs are read one at a time', fix: null };
+            return { tone: 'running', text: session ? `Being read in ${session}` : 'Being read…', fix: null };
         case 'lesson':
             return { tone: 'read', text: `Gave the lesson ${lesson}`, fix: null };
         case 'same_as':
@@ -223,23 +228,21 @@ export function make_reflect({ run, rev }: Pick<LessonRun, 'run' | 'rev'>): Less
     return { action: 'reflect', run, if_rev: rev };
 }
 
-const at_most = (calls: number): string => `at most ${usd(calls * LESSON_CALL_LIST_USD_MAX)} at list price`;
-
-/** What REFLECT on one run may use. */
+/** What REFLECT on one run starts. */
 export function reflect_cost({ friction }: Pick<LessonRun, 'friction'>): string {
-    return friction ? `1 call, ${at_most(1)}` : 'No question, correction or failing check on record: no call';
+    return friction ? 'Starts one session, on your plan' : 'No question, correction or failing check on record: starts no session';
 }
 
-/** What the second press of REFLECT ALL does, and the most it can use. `older`: runs that are not on this page yet. */
-export function reflect_all_text({ runs, calls }: ReturnType<typeof make_reflect_all>, older: boolean): string {
-    const cost = calls === 0 ? 'no call' : `${plural(calls, 'call')}, ${at_most(calls)}`;
+/** What the second press of REFLECT ALL does. `older`: runs that are not on this page yet. */
+export function reflect_all_text({ runs, sessions }: ReturnType<typeof make_reflect_all>, older: boolean): string {
+    const cost = sessions === 0 ? 'no session' : sessions === 1 ? '1 session, on your plan' : `${sessions} sessions on your plan, one after another`;
     return `Press again to read ${plural(runs.length, 'run')}: ${cost}.${older ? ' Older runs are not among them.' : ''}`;
 }
 
-/** REFLECT ALL on these: the runs a press can start, as many as one press takes, and how many of them call a model. */
-export function make_reflect_all(runs: readonly LessonRun[]): { runs: { run: string; if_rev: number }[]; calls: number } {
+/** REFLECT ALL on these: the runs a press can start, as many as one press takes, and how many of them start a session. */
+export function make_reflect_all(runs: readonly LessonRun[]): { runs: { run: string; if_rev: number }[]; sessions: number } {
     const ready = runs.filter(lesson_can_reflect).slice(0, LESSONS_PAGE_MAX);
-    return { runs: ready.map(({ run, rev }) => ({ run, if_rev: rev })), calls: ready.filter(({ friction }) => friction).length };
+    return { runs: ready.map(({ run, rev }) => ({ run, if_rev: rev })), sessions: ready.filter(({ friction }) => friction).length };
 }
 
 // ── a lesson ─────────────────────────────────────────────────────────────────
@@ -506,7 +509,7 @@ export function outcome_text(outcome: LessonsOutcome): string {
             return 'Sending…';
         case 'done': {
             const { current, replayed } = outcome;
-            if (current.kind === 'run') return replayed ? 'It was being read already.' : 'Started reading the run.';
+            if (current.kind === 'run') return replayed ? 'It was pressed already.' : 'Pressed. It is read as soon as the runs before it are.';
             return outcome.sent.action === 'renew' ? 'Recorded: Renewed.' : `Recorded: ${STANDING_WORDS[current.lesson.state]}.`;
         }
         case 'conflict':

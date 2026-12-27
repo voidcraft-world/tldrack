@@ -52,7 +52,7 @@ describe('accessibility on the sealed rack', () => {
         await findings.locator('.pane').getByText(bug.impact).waitFor({ timeout });
         results.push(await scan('Findings', findings));
         for (const [tab, words] of [
-            ['LESSONS', 'No finished run waits to be read.'],
+            ['LESSONS', 'Every finished run was read.'],
             ['REVIEWS', 'None yet. Start one with REVIEW'],
             ['MEMORY', 'A label can be empty'],
         ] as const) {

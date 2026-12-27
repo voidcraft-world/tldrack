@@ -29,8 +29,8 @@
  * - **Words belong to a rev.** An entry that sets them carries them, so the words at any rev are those of the newest entry
  *   up to it. An assignment names the rev it gave, and a later edit does not change what that step reads.
  * - **`expired` is never stored.** It is read from a kept lesson's date (`lesson_standing`).
- * - **Three doors.** The operator's page POSTs an *action* to LESSONS_ACTION_ROUTE. A worker's pane POSTs a *wrong report*
- *   to LESSON_WRONG_ROUTE. The rest happens inside the bridge: a run ends, an attempt ends, a step gets its arm.
+ * - **Four doors.** The operator's page POSTs an *action* to LESSONS_ACTION_ROUTE. A worker's pane POSTs a *wrong report*
+ *   to LESSON_WRONG_ROUTE. The session that reads a run asks and answers at LESSON_SESSION_ROUTE. The rest happens inside the bridge: a run ends, an attempt ends, a step gets its arm.
  * - **Who is never in a request.** Requests are strict. The bridge knows the operator by the decision secret and a worker
  *   by its pane, so a request that names a session, an author or a state is refused.
  * - **An arm is no news to a worker or its lead.** The refusal to a held-out step is the one any other step gets.
@@ -86,8 +86,8 @@ export const LESSON_STORE_MAX_BYTES = 32 * 1024 * 1024;
 export const LESSON_STORE_DECISION_BYTES = 2 * 1024 * 1024;
 /** A `POST` body, with room for a client that escapes every character. */
 export const LESSON_BODY_MAX_BYTES = 32 * 1024;
-/** The most one reflection may use, in USD at list price. The bridge stops the call there (`limit_reached`): owned by `bridge/tldrack/lessons/reflector.py`. */
-export const LESSON_CALL_LIST_USD_MAX = 2;
+/** An answer, as the session of a reflection sends it. */
+export const LESSON_ANSWER_MAX_BYTES = 256 * 1024;
 export const LESSONS_PAGE_DEFAULT = 25;
 export const LESSONS_PAGE_MAX = 100;
 /** History entries in one detail reply; `before` reads further back. */
@@ -102,7 +102,7 @@ export const LESSON_PREVIEW_SHOWN = 20;
 
 /** GET: a page of lessons, a page of runs, one lesson with its history, or what a scope matches. */
 export const LESSONS_ROUTE = '/lessons';
-/** GET: how many wait for the operator, and nothing else. */
+/** GET: how many wait for the operator or are being read, and nothing else. */
 export const LESSONS_COUNTS_ROUTE = '/lessons/counts';
 /** GET: whether lessons helped in one repository. A read that stores, once each: owned by `bridge/tldrack/lessons/compare.py` — see WHO STORES there. */
 export const LESSONS_COMPARISON_ROUTE = '/lessons/comparison';
@@ -110,6 +110,8 @@ export const LESSONS_COMPARISON_ROUTE = '/lessons/comparison';
 export const LESSONS_ACTION_ROUTE = '/lessons/action';
 /** POST: a worker's wrong report. A LEAD verb, known by its pane. */
 export const LESSON_WRONG_ROUTE = '/lead/lesson';
+/** Not the page's: the session that reads a run asks here (`bridge/tldrack/lessons/session.py`). */
+export const LESSON_SESSION_ROUTE = '/lessons/session';
 /** The switch, by the name `features.py` gives it. A 503 `off` names it. */
 export const LESSONS_FEATURE = 'lead_lessons';
 
@@ -308,16 +310,17 @@ export const LESSON_REFLECTION_CHANGES: Readonly<Record<'new' | LessonReflection
   failed: ['running'],
 };
 
-/** `no_friction`: no question, no correction and no failing check, so no call was made. `nothing_new`: the model's answer. */
+/** `no_friction`: no question, no correction and no failing check, so nothing was read. `nothing_new`: the model's answer. */
 export const LESSON_NONE_REASONS = ['no_friction', 'nothing_new'] as const;
 export type LessonNoneReason = (typeof LESSON_NONE_REASONS)[number];
 
 /**
- * Every reason an attempt failed, and whether the packet had been sent by then: `before` used nothing, `after` may have.
+ * Every reason an attempt failed, and whether a session was reading by then: `before` used nothing, `after` may have.
  * Those a review has too mean the same here: owned by review-summary.ts — see the notes there. `no_steps` and
  * `too_large`: there is no packet of this run (`bridge/tldrack/lessons/evidence.py`). `invalid_packet`: the bridge built
- * one it may not send. `limit_reached`: the call was stopped at its cap, which says nothing about the run. `bridge_error`:
- * anything else that broke on this side.
+ * one it may not send. `no_session`: none could be started. `session_closed`: it was gone before it answered. `bridge_error`:
+ * anything else that broke on this side. A rack session has read every run since those two are there. What only the call
+ * before it could end with (a login, a client, a limit) stays, because an attempt that is over never changes.
  */
 export const LESSON_FAILED_REASONS = {
   off: 'before',
@@ -332,6 +335,8 @@ export const LESSON_FAILED_REASONS = {
   no_steps: 'before',
   too_large: 'before',
   invalid_packet: 'before',
+  no_session: 'before',
+  session_closed: 'after',
   cancelled: 'either',
   interrupted: 'either',
   timeout: 'after',
@@ -374,10 +379,10 @@ export const lesson_reflection_schema = z
     /** sha256 of the packet's compact JSON. Null until there is one. */
     packet_digest: z.string().regex(REVIEW_DIGEST_RE).nullable(),
     started_at: at_schema,
-    /** Null: nothing was sent, so nothing was used. */
+    /** When its session started. Null: none has, so nothing was used, and one that is `running` waits its turn. */
     sent_at: at_schema.nullable(),
     ended_at: at_schema.nullable(),
-    /** As a review's. Null after `sent_at` is set: not known, and it may have been charged. */
+    /** As a review's. Null after `sent_at` is set: not known, as of every rack session. */
     usage: review_usage_schema.nullable(),
   })
   .superRefine((attempt, ctx) => {
@@ -396,7 +401,6 @@ export const lesson_reflection_schema = z
     if (when === (sent ? 'before' : 'after')) issue('sent_at', `this end is known ${when} sending`);
     if (sent && attempt.packet_digest === null) issue('packet_digest', 'a packet is pinned before it is sent');
     if (attempt.usage !== null && !sent) issue('usage', 'what was never sent used nothing');
-    if (answered && attempt.usage === null) issue('usage', 'an answer says what it used');
   });
 export type LessonReflection = z.infer<typeof lesson_reflection_schema>;
 
@@ -407,11 +411,13 @@ export const lesson_run_schema = z
     title: line_schema(LESSON_TITLE_MAX),
     repository: repository_schema,
     ended_at: at_schema,
-    /** Whether a question, a correction or a failing check is on record. Without one a press makes no call. */
+    /** Whether a question, a correction or a failing check is on record. Without one a press starts no session. */
     friction: z.boolean(),
     /** How many attempts it had: what `if_rev` names. */
     rev: total_schema,
     reflection: lesson_reflection_schema.nullable(),
+    /** The rack session that reads it now. Absent: none does, or its name cannot be told. */
+    session: z.string().min(1).max(200).optional(),
   })
   .refine(({ rev, reflection }) => rev === (reflection?.attempt ?? 0), { path: ['rev'], message: 'a run is at its newest attempt' })
   .refine(({ run, reflection }) => reflection === null || reflection.run === run, { path: ['reflection'], message: 'an attempt to read this run' });
@@ -425,6 +431,11 @@ export function lesson_can_reflect({ reflection }: Pick<LessonRun, 'reflection'>
 /** Whether a run counts as waiting: it can be read, and another try could give something. */
 export function lesson_run_waits(run: Pick<LessonRun, 'reflection'>): boolean {
   return lesson_can_reflect(run) && !is_one_of(LESSON_NO_PACKET_REASONS, run.reflection?.reason ?? null);
+}
+
+/** Whether `?runs=waiting` lists a run: it waits, or it was pressed and is not over, so it is seen in the queue. The counts keep those apart. */
+export function lesson_run_listed(run: Pick<LessonRun, 'reflection'>): boolean {
+  return lesson_run_waits(run) || run.reflection?.state === 'running';
 }
 
 /** Whether a run's newest attempt stopped at its cap. So it is said until the run is pressed again, which is what makes it seen. */
@@ -682,6 +693,9 @@ export const lesson_counts_reply_schema = z
     expired: total_schema,
     /** Those of `waiting` that stopped at their cap (`lesson_run_stopped`). Absent from an older bridge: not known, so never zero. */
     stopped: total_schema.optional(),
+    /** Runs that were pressed and are not over: in the queue, and being read. Absent from an older bridge. */
+    queued: total_schema.optional(),
+    reading: total_schema.optional(),
   })
   .refine(({ waiting, stopped = 0 }) => stopped <= waiting, { path: ['stopped'], message: 'a run that stopped at its cap waits' })
   .refine(({ waiting, oldest_waiting_at }) => (waiting === 0) === (oldest_waiting_at === null), { path: ['oldest_waiting_at'], message: 'the oldest of those that wait' });
@@ -691,7 +705,7 @@ const limit_schema = z.int().min(1).max(LESSONS_PAGE_MAX).default(LESSONS_PAGE_D
 
 /** `?[state=][&limit=][&before=]`: newest first. `state` is a standing, so `kept` leaves the expired ones out. `before` is the last reply's `next_before`, a `seq`. */
 export const lesson_page_request_schema = z.strictObject({ state: z.enum(LESSON_STANDINGS).optional(), limit: limit_schema, before: seq_schema.optional() });
-/** `?runs=[&limit=][&before_run=]`: newest first by when they ended, then by id. `before_run` is the last reply's `next_before_run`. */
+/** `?runs=[&limit=][&before_run=]`: `waiting` is `lesson_run_listed`. Newest first by when they ended, then by id. `before_run` is the last reply's `next_before_run`. */
 export const lesson_runs_request_schema = z.strictObject({ runs: z.enum(['waiting', 'all']), limit: limit_schema, before_run: run_id_schema.optional() });
 /** `?id=[&before=]`: one lesson and its newest history; `before` is a `rev`. */
 export const lesson_detail_request_schema = z.strictObject({ id: lesson_id_schema, before: entry_fields.rev.optional() });
@@ -873,7 +887,7 @@ export type LessonComparisonReply = z.infer<typeof lesson_comparison_reply_schem
  * Every refusal, with its status; each one stored nothing and sent nothing. A request that parses is asked in this order:
  * what it is about, its rev, its state, its edit, the room. `invalid`: the request does not parse, or an edit no longer
  * fits a brief with the words it leaves. `not_operator`: an action without the decision secret. `no_worker`: a wrong report
- * from no pane of a worker in an open run. `stale_rev`: the lesson or the run has moved past `if_rev`. `unknown_run`: no
+ * from no pane of a worker in an open run. `no_reflection`: a session that reads no run, or no longer. `stale_rev`: the lesson or the run has moved past `if_rev`. `unknown_run`: no
  * finished run that lessons can be read from. `unknown_lesson`: no such lesson. `not_assigned`: this step was given no such
  * lesson, whether it exists or not. `bad_transition`: the action does not apply to the state. `off`: the switch
  * LESSONS_FEATURE. `full`: a cap would be passed.
@@ -882,6 +896,7 @@ export const LESSON_REFUSALS = {
   invalid: 400,
   not_operator: 403,
   no_worker: 403,
+  no_reflection: 403,
   stale_rev: 409,
   unknown_run: 422,
   unknown_lesson: 422,

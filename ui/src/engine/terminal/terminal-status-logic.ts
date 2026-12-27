@@ -164,6 +164,9 @@ export interface SessionStatus {
     paused?: boolean;
     /** When that pause ends by itself, epoch seconds. Absent on a pause that holds until resumed. */
     paused_until?: number;
+    /** What this row asks was on screen when the operator paused it or its head, and nothing new has
+     *  been asked since. Absent otherwise and on older bridges. Owned by `bridge/tldrack/pauses.py`. */
+    pause_seen?: boolean;
     /** How many of this session's live descendants (lineage) are still working, in the
      *  background or at a prompt: its ⚠️ draws as ⏳. Owner: `tldrack/attention.py`
      *  § 1. Absent at 0 and on older bridges. */
@@ -452,6 +455,7 @@ export function parse_session_row(value: unknown): SessionStatus | null {
         !(typeof raw.paused_until === 'number' && Number.isFinite(raw.paused_until) && raw.paused_until > 0)
     )
         delete row.paused_until;
+    if (raw.pause_seen !== undefined && raw.pause_seen !== true) delete row.pause_seen;
     if (raw.open_work_p !== undefined) {
         const p = raw.open_work_p;
         row.open_work_p = typeof p === 'number' && Number.isFinite(p) && p >= 0 && p <= 1 ? p : null;

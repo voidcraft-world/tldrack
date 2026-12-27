@@ -160,12 +160,12 @@ what waits for you, and opens the findings page: there you group reports of one 
 problem comes back. [How findings work](bridge/README.md#findings).
 
 **Adversarial review**, also off by default, has a second model challenge what a session did: its whole branch, as a pull
-request would show it, or its last finished turn. **LEAD lessons**, off by default too, has a model read a finished LEAD run
-and draft at most one lesson from it, which you keep or drop. They are the two parts that can use your Claude plan, and each
-has its own switch. A review or a reflection is one call on your own login, at
-most 2.00 USD at list price, and nothing is sent until you switch that part on, add a login and press REVIEW or REFLECT. A
+request would show it, or its last finished turn. A review is one call on your own login, at
+most 2.00 USD at list price, and nothing is sent until you switch it on, add a login and press REVIEW. A
 call past the plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near the limit, and
-switching extra usage off there is the sure way. [How reviews are set up](bridge/README.md#adversarial-review-and-your-claude-plan) ·
+switching extra usage off there is the sure way. **LEAD lessons**, off by default too, starts a session that reads a finished
+LEAD run and drafts at most one lesson from it, which you keep or drop. It is a session like any other, on your own plan, and
+only your press on REFLECT starts one. [How reviews are set up](bridge/README.md#adversarial-review-and-your-claude-plan) ·
 [How lessons work](bridge/README.md#lead-lessons).
 
 Choose **Replay** on an incident, or run `tldrack replay ID` using an ID from `tldrack inspect SESSION`.

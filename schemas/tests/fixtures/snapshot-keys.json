@@ -90,6 +90,7 @@
     "prompted": "on a live row whose conversation has run a turn (main.py § Prompted sessions)",
     "paused": "on every row of a bridge that keeps pauses (pauses.py)",
     "paused_until": "on a paused row whose pause ends by itself (pauses.py)",
+    "pause_seen": "on a live row whose ask the operator had seen when they paused it or its head (pauses.py)",
     "plan": "on a row following a plan: a LEAD's closed steps of its active run (lead/service.py), or the session's synced checklist",
     "asking": "on a live row with a question open for the operator, `{by: tool|closing, turn}`: `turn` is the state under its `attention` (asks.py)",
     "quiet": "on a live turn-over row whose agent declared the turn has nothing for the operator (quiet_turns.py)",
@@ -252,6 +253,7 @@
       "/findings/match",
       "/reviews/action",
       "/lessons/action",
+      "/lessons/session",
       "/lead/lesson",
       "/playbooks/action"
     ]
