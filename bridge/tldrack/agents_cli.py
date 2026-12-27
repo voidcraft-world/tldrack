@@ -57,7 +57,7 @@ from tldrack.agent_index import (
     process_started,
     read_process_table,
 )
-from tldrack.profiles import AGENT_SESSION_ID_RE
+from tldrack.profiles import AGENT_SESSION_ID_RE, claude_configured
 from tldrack.snapshot import PANE_ID_RE
 
 #: Claude's public status word → the bridge's state vocabulary. Anything else
@@ -165,8 +165,11 @@ def public_env(root: str, default_root: str, base: Mapping[str, str] | None = No
 
 
 def read_public(cli: str, root: str, default_root: str) -> list[PublicEntry] | None:
-    """One root through the CLI; None when the call failed (missing, timed out,
-    not JSON) — a failure is "no evidence", never "no sessions"."""
+    """One root through the CLI. An unconfigured account or failed call gives
+    None ("no evidence"), never "no sessions"."""
+    env = public_env(root, default_root)
+    if not claude_configured(env.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~")):
+        return None
     try:
         result = subprocess.run(
             [cli, "agents", "--json"],
@@ -174,7 +177,7 @@ def read_public(cli: str, root: str, default_root: str) -> list[PublicEntry] | N
             text=True,
             check=False,
             timeout=CLI_TIMEOUT_SECONDS,
-            env=public_env(root, default_root),
+            env=env,
             stdin=subprocess.DEVNULL,
         )
     except (OSError, subprocess.SubprocessError):
