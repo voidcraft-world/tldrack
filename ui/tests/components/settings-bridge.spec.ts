@@ -32,6 +32,7 @@ function open_tab(component: Component, routes: Record<string, () => Response | 
         const { pathname, search } = new URL(url);
         const method = options.method ?? 'GET';
         if (method === 'POST') writes.push([pathname, JSON.parse(String(options.body))]);
+        if (pathname === '/decision-secret') return Response.json({ secret: 's'.repeat(32) });
         const handler = routes[method + ' ' + pathname + search];
         return handler ? handler() : Response.json({ error: 'Route missing' }, { status: 404 });
     });

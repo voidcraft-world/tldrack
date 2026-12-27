@@ -65,6 +65,19 @@ def test_the_secret_goes_to_a_browser_fetch_only(server):
     assert status == 200 and body["secret"] == SECRET
 
 
+def test_the_page_served_under_the_tailnet_name_gets_the_secret_and_its_press_passes(server, monkeypatch):
+    """`tailscale serve` in front of the bridge: the page's own GET carries no Origin, only what the browser says of it."""
+    port, _ = server
+    host = "mymac.tail1234.ts.net:8443"
+    monkeypatch.setenv("VOIDCRAFT_BRIDGE_ALLOWED_HOSTS", "mymac.tail1234.ts.net")
+    status, body = call(port, "GET", "/decision-secret", headers={"Host": host, "Sec-Fetch-Site": "same-origin"})
+    assert status == 200 and body["secret"] == SECRET
+    for site in ("cross-site", "same-site", "none", ""):
+        assert call(port, "GET", "/decision-secret", headers={"Host": host, "Sec-Fetch-Site": site})[0] == 403, site
+    evil = {"Host": "evil.example", "Sec-Fetch-Site": "same-origin"}
+    assert call(port, "GET", "/decision-secret", headers=evil)[0] == 403, "a name nobody listed for this bridge"
+
+
 def test_every_operator_verb_needs_the_secret_and_a_browser_origin(server):
     port, inbox = server
     key = inbox.ask(source="lead", title="Q", detail="", blocking=True)["key"]

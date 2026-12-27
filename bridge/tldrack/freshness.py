@@ -493,20 +493,22 @@ class FreshnessMonitor:
         with self._lock:
             return bool(self._changed)
 
-    def preflight_now(self) -> tuple[bool, str | None, str | None]:
-        """`(stale, preflight status, error)` for the tree as it is this instant.
+    def preflight_now(self, always: bool = False) -> tuple[bool, str | None, str | None]:
+        """`(stale, preflight status, error)` for the tree as it is this instant. `always` runs the check on a tree
+        that has not changed too: what it imports may have (update.py § The dependencies).
 
         For a caller that just wrote the tree itself and is about to restart into it: there is no
         edit in flight to wait out, so no quiet period, and the operator's switch does not apply
         (it stops the timed hashing, not a check somebody asked for). Blocks for the preflight."""
         current = Fingerprinter().fingerprint(watched_paths(self._spec))
-        if not diff_fingerprints(self._baseline, current):
+        stale = bool(diff_fingerprints(self._baseline, current))
+        if not stale and not always:
             return False, None, None
         status, error = self._preflight_fn(self._spec, sorted(p for p in current if p.endswith(".py")))
         # The same re-read the timed preflight makes: a verdict is for the tree it ran against.
         if fingerprint_key(Fingerprinter().fingerprint(watched_paths(self._spec))) != fingerprint_key(current):
             return True, "failed", "the code changed again while it was being checked"
-        return True, status, error
+        return stale, status, error
 
     def busy_now(self) -> list[str]:
         """Every plugin's `busy_reasons()`, asked live."""

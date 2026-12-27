@@ -23,6 +23,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from tldrack.own_python import own_python
+
 INTERVAL_SECONDS = 15 * 60
 FIRST_DELAY_SECONDS = 90
 #: A first backfill of a heavy month measured ~5 min on a laptop; the cap only stops a wedged child.
@@ -31,7 +33,8 @@ NICE = "10"
 
 
 def ingest_argv(python: str = sys.executable) -> list[str]:
-    return ["nice", "-n", NICE, python, "-m", "tldrack.ledger.cli", "ingest", "--quiet"]
+    """Isolated from the bridge's working directory, which the child inherits: owned by own_python.py."""
+    return ["nice", "-n", NICE, *own_python("tldrack.ledger.cli", "ingest", "--quiet", python=python)]
 
 
 class LedgerScheduler:

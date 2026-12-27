@@ -27,7 +27,7 @@ and on-disk rows are strict.
 | `script-runs` | Recent script runs, call traces and source replies |
 | `agent-history` | The session ledger's search, conversations and REVIEW thread join |
 | `lead` | LEAD runs, steps, the reviews a run may use, and the decision inbox |
-| `lessons` | What a reflection on one finished LEAD run reads and answers, and the wire of `/lessons`: stored lessons and their states, the operator's actions, what a step was given, wrong reports, counts and pages. The bridge serves the reads and the operator's actions; a kept lesson reaches a step in its worker's brief |
+| `lessons` | What a reflection on one finished LEAD run reads and answers, and the wire of `/lessons`: stored lessons and their states, the operator's actions, what a step was given, wrong reports, counts and pages. It also says when a lesson became code (`applied`), whether it came back, and whether it keeps recurring, which no bridge sends yet. The bridge serves the reads and the operator's actions; a kept lesson reaches a step in its worker's brief |
 | `next-step` | The suggested next step on a finished turn |
 | `resource-lease` | The lease on a machine's GPU memory, Claude login and CPU |
 | `closed-sessions` | Recent closes the rack can reopen |
@@ -37,6 +37,7 @@ and on-disk rows are strict.
 | `shared-memory` | Scoped, revisioned values the rack's sessions share (`/memory`), and how the browser pages them |
 | `stats` | What TLDRack itself uses (`/stats`): its model calls, Laya's calls, CPU and memory |
 | `findings` | Bugs kept until the operator decides (`/findings`): submissions, promoted notes, problems (findings grouped under one head), fix claims, decisions, matches, history and counts |
+| `fixes` | One agent's job on one problem or lesson (`/fixes`), and whether a fix has landed: the job and its states, the operator's start, stop and limit, the verbs of a job's session with its brief, the suggested repository, pages and counts. No route serves it yet |
 | `reviews` | Reviews of a finished turn (`/reviews`): the pinned target and packet with what its list of changed files is worth, the reviewer's strict answer, the report, its status, freshness and saves |
 | `review-summary` | The part of `reviews` a LEAD run's wire shares: ids, limits, counts and reasons. `reviews` exports it too |
 | `task-groups` | Worktree task groups |

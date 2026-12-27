@@ -80,7 +80,7 @@
     "pr_links": "on a live row whose conversation linked two or more pull requests (transcript.py fold_pr_links)",
     "work_tree": "on a live row that works in a linked worktree (work_trees.py); omitted on main",
     "stuck": "on a live busy row circling or silent (stuck.py)",
-    "lead": "on a live LEAD row (lead/service.py)",
+    "lead": "on a live LEAD row (lead/service.py), with optional wait_only when its armed wait is the only background job",
     "worker": "on a live worker row (lead/service.py)",
     "crew": "beside `worker`, its name before step 6.8, for one release",
     "fresh": "on a live `free` row nobody has prompted yet (main.py § Fresh sessions)",
@@ -146,6 +146,8 @@
       "/ledger/trial-arms",
       "/findings",
       "/findings/counts",
+      "/fixes",
+      "/fixes/counts",
       "/reviews",
       "/reviews/capability",
       "/reviews/offer",
@@ -256,7 +258,10 @@
       "/lessons/action",
       "/lessons/session",
       "/lead/lesson",
-      "/playbooks/action"
+      "/playbooks/action",
+      "/fixes/landed",
+      "/fixes/action",
+      "/fixes/session"
     ]
   }
 }

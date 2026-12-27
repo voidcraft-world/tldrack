@@ -41,6 +41,7 @@ async function plans(success = true, mirrored: unknown[] = []) {
                 bridge_path: '/first',
             });
         if (path === '/lead/state') return Response.json(LEAD_STATE);
+        if (path === '/decision-secret') return Response.json({ secret: 's'.repeat(32) });
         if (path === '/lead/launch') {
             requests.push(JSON.parse(String(init?.body)));
             return success
@@ -304,7 +305,7 @@ test('nothing is ticked at first, and a launch with nothing ticked starts at onc
         await as('Auto').trigger('click');
         await flushPromises();
         expect(bridge.launches).toEqual([
-            { body: { profile: 'auto', plan: REVIEWED_PLAN.key, ...(runner ? { runner_trial: true } : {}) }, secret: null },
+            { body: { profile: 'auto', plan: REVIEWED_PLAN.key, ...(runner ? { runner_trial: true } : {}) }, secret: 's'.repeat(32) },
         ]);
     }
 });

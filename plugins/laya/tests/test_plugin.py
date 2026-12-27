@@ -524,7 +524,8 @@ def test_install_syncs_then_fetches_the_base_model_and_a_failed_fetch_is_not_a_f
     said: list[str] = []
     assert install.run("uv", tmp_path, None, said.append) == (0, "fetch")
     assert ran[0] == ["uv", "sync", "--project", str(tmp_path)]
-    assert ran[1][0] == str(tmp_path / ".venv" / "bin" / "python") and ran[1][3:5] == [install.BASE_REPO, "reviewed"]
+    assert ran[1][0] == str(tmp_path / ".venv" / "bin" / "python") and ran[1][1:3] == ["-I", "-c"]
+    assert ran[1][4:6] == [install.BASE_REPO, "reviewed"]
     assert any("first start will fetch it" in line for line in said)
     ran.clear()
     monkeypatch.setattr(install, "_call", lambda argv, out, timeout: (ran.append(list(argv)), 2)[1])

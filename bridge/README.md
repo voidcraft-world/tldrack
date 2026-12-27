@@ -39,7 +39,9 @@ When the remote's main branch has moved, the bridge takes these actions.
 
 1. fast-forwards the checkout (`git merge --ff-only`);
 2. rebuilds `ui/dist` beside the old one and swaps it in only if the build finished;
-3. runs `uv sync --locked` if the lockfile changed;
+3. installs the Python packages `bridge/uv.lock` pins, by hash, into the environment the bridge runs
+   in, when one is missing or older or the pull changed the lock (`uv` must be on the bridge's PATH;
+   without it, or if the install fails, the bridge is not restarted and the card says why);
 4. imports the new code in a child process, and only if that works, restarts the bridge in place: the
    same process becomes the new code, so whatever started it (your terminal, tmux, a supervisor app)
    never sees it exit. tmux sessions and their agents are untouched.
@@ -56,9 +58,10 @@ network request you did not press a button for. Two switches, both off to start:
   never acts on a checkout with an uncommitted change, and does not retry a failed run until the
   checkout or the remote moves.
 
-`GET /update` is what the card reads; `POST /update {"action": "check" | "apply"}` is its two buttons.
-`"restart"` is the same route's third action: the PLUGINS tab's RESTART BRIDGE, the update's last step
-alone. The view's `last_run` says which kind of run wrote its `error` and `waiting`.
+`GET /update` is what the card reads; `POST /update {"action": "check" | "apply"}` is its two buttons,
+and takes a press from the rack's own page only (`tldrack/decision_secret.py`).
+`"restart"` is the same route's third action: the PLUGINS tab's RESTART BRIDGE, the end of an update
+alone (step 3 when packages are behind, then the restart). The view's `last_run` says which kind of run wrote its `error` and `waiting`.
 
 The page does the rest. **Settings** (the ⚙ in the rack, or `/settings.html`) shows the same checks
 as `tldrack doctor` with a button beside each one a request can fix, installs the hooks and Laya,
@@ -104,7 +107,7 @@ quota floors still take precedence over AUTO.
 | Session ledger ingest | no timed ingest; INGEST NOW still works | at once |
 | Session inspector | live explanations and execution chains are hidden | at once |
 | Incident capture | collection stops and retained incidents are cleared | at once |
-| Shared memory | no FINDINGS and no MEMORY on the findings page, and agents can record nothing. What is stored stays | at once |
+| Shared memory | no FINDINGS and no MEMORY on the findings page, agents can record nothing, and no fix job starts or answers. What is stored stays | at once |
 | Adversarial review | no REVIEW, and no review can start; one that is running is cancelled. Stored reports stay | at once |
 | LEAD lessons | no LESSONS on the findings page, no lesson in a worker's brief, and no reflection can start; one that is running is cancelled, and its session stays open. Stored lessons stay | at once |
 | [Playbooks](../README.md#playbooks) | hides the board and refuses playbook requests. Open runs wait, existing sessions continue | at once |
@@ -149,6 +152,17 @@ the page. Its tabs are FINDINGS, LESSONS, REVIEWS, MEMORY, TRIAL and SCRIPT RUNS
    resolved until you press **REOPEN**.
 
 Every decision needs a reason, except a RESOLVE that names a waiting fix. It stays in the problem's history.
+
+**A fix job** is one agent on one problem. The bridge has the jobs and their commands; the FIX button on the findings page comes
+with a later change. Only you start one, and it uses your plan as any other session does.
+
+- The job gets a worktree of its own, in the repository you confirm. The rack suggests one only when every report points at the
+  same repository, and leaves it empty otherwise.
+- Its agent reads the reports with `tldrack fix brief`. They reach it as quoted data, with the rules after them.
+- It ends with `tldrack fix ready --pr <url>`, and the problem says **Fix waits**, or with `tldrack fix cannot "<why>"`, which
+  leaves the problem as it was. Neither merges anything or resolves the problem: that stays yours.
+- The agent works with your own `git` and `gh`. The brief tells it never to merge or deploy, and to keep the words of a report
+  out of a public repository. That is an instruction, not a lock, so read the pull request before you merge it.
 
 **GROUP FROM A FILE** groups many reports at once from a JSON file that you or an agent prepared. The page shows each group
 before anything is stored, and **APPLY** stores them. A group that is refused says why and blocks no other, and you can press

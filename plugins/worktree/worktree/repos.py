@@ -186,6 +186,16 @@ class RepoRouter:
         unit, _refusal = self._pick({"repo": [path]}, None)
         return unit.pull_request_view(Path(path)) if unit is not None else None
 
+    def create_session(self, body: dict, lineage: dict) -> tuple:
+        """`WorktreePlugin.create_session` of the repository that `body` names by its key."""
+        unit, refusal = self._pick({}, body)
+        return unit.create_session(body, lineage) if unit is not None else (refusal or (404, {}))
+
+    def create_status(self, repo: str, branch: str) -> str | None:
+        """`WorktreePlugin.create_status` of the repository with this key."""
+        unit, _refusal = self._pick({"repo": [repo]}, None)
+        return unit.create_status(branch) if unit is not None else None
+
     def _repos_view(self) -> dict:
         found = gh_found()
         return {

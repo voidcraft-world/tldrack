@@ -128,6 +128,8 @@ class FakeRunner:
         if verb[:1] == ["reverse"] and len(verb) == 3:
             phone.reverses[verb[1]] = verb[2]
             return Result(0, "", "")
+        if verb == ["get-devpath"]:
+            return Result(0, ("usb:1-1" if phone.usb else "unknown") + "\n", "")
         asked = verb[2].split(" ")[1] if verb[:2] == ["shell", "-T"] and verb[2].startswith("run-as ") else None
         if asked is not None and verb[2] == read_command(asked):
             return self._read(phone, asked)

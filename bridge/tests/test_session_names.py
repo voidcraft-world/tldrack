@@ -1,6 +1,14 @@
 import pytest
 
-from tldrack.session_names import MAX_GENERATED, SessionNameStore, is_generated, next_generated_name, parse_names, prompt_name
+from tldrack.session_names import (
+    MAX_GENERATED,
+    MAX_TOPIC_ATTEMPTS,
+    SessionNameStore,
+    is_generated,
+    next_generated_name,
+    parse_names,
+    prompt_name,
+)
 
 
 @pytest.mark.parametrize(
@@ -122,7 +130,7 @@ def test_settle_refuses_a_bad_label(tmp_path):
 def test_adopt_restores_a_final_label(tmp_path):
     names = SessionNameStore(tmp_path / "names.json")
     epoch = names.note_prompt("vc-1", "hi")
-    names.adopt("vc-1", "rack-names")
+    names.adopt("vc-1", "rack-names", named=True)
     assert not names.settle_topic("vc-1", epoch, "other")
     assert names.note_prompt("vc-1", "more") is None
     assert names.get_all() == {"vc-1": "rack-names"}
@@ -173,7 +181,7 @@ def test_a_title_is_final_supersedes_a_topic_and_never_a_rename(tmp_path):
 
 def test_a_reopened_lead_takes_its_label_back(tmp_path):
     names = SessionNameStore(tmp_path / "names.json")
-    names.adopt(f"{LEAD}-2", "laya-data")
+    names.adopt(f"{LEAD}-2", "laya-data", named=True)
     assert names.get_all() == {f"{LEAD}-2": "laya-data"}
 
 
@@ -182,3 +190,43 @@ def test_a_bridge_minted_name_is_the_lowest_free_generated_one():
     assert next_generated_name(["vc-1", "vc-3", "notes", None]) == "vc-2"
     assert is_generated(next_generated_name(["vc-1"]))
     assert next_generated_name(f"vc-{n}" for n in range(1, MAX_GENERATED + 1)) is None
+
+
+# ── what may leave this machine ─────────────────────────────────────────────
+
+
+def test_only_a_label_something_named_leaves_this_machine(tmp_path):
+    path = tmp_path / "names.json"
+    names = SessionNameStore(path)
+    epochs = {name: names.note_prompt(name, f"draft the merger memo {name}") for name in ("vc-1", "vc-2", "vc-3", "vc-4", "vc-5")}
+    assert names.named_labels() == {}, "a first prompt is the operator's words"
+    assert names.settle_topic("vc-1", epochs["vc-1"], "memo-draft")
+    assert names.title("vc-2", "quarter-plan")
+    assert names.adopt("vc-3", "legal", named=True)
+    assert names.adopt("vc-4", "draft the merger memo", named=False), "a reopened session's label may be its prompt"
+    for attempt in range(MAX_TOPIC_ATTEMPTS + 1):
+        names.note_prompt("vc-5", f"another line {attempt}")
+    assert names.final_label("vc-5") == "draft the merger memo vc-5", "final, and still the prompt"
+    named = {"vc-1": "memo-draft", "vc-2": "quarter-plan", "vc-3": "legal"}
+    assert names.named_labels() == named and SessionNameStore(path).named_labels() == named
+    assert set(names.get_all()) == set(epochs), "the rack on this machine shows every label"
+    names.forget("vc-1")
+    names.manual("vc-2", "vc-9")
+    names.note_prompt("vc-1", "somebody else's words")
+    assert SessionNameStore(path).named_labels() == {"vc-3": "legal"}, "a name's next occupant is not named by its last"
+
+
+def test_a_name_that_is_the_prompts_own_words_is_a_name_once_someone_gives_it(tmp_path):
+    names = SessionNameStore(tmp_path / "names.json")
+    names.adopt("vc-1", "billing", named=False)
+    assert names.title("vc-1", "billing") and names.named_labels() == {"vc-1": "billing"}
+    names.adopt("vc-2", "billing", named=False)
+    assert names.adopt("vc-2", "billing", named=True) and set(names.named_labels()) == {"vc-1", "vc-2"}
+
+
+@pytest.mark.parametrize("named", ["", ', "named": "vc-1"', ', "named": [7, "vc-2", "vc-3"]'])
+def test_a_file_that_does_not_say_what_named_a_label_names_none(tmp_path, named):
+    path = tmp_path / "names.json"
+    path.write_text('{"names": {"vc-1": "draft the merger memo", "vc-2": ""}' + named + "}")
+    names = SessionNameStore(path)
+    assert names.get_all() == {"vc-1": "draft the merger memo"} and names.named_labels() == {}

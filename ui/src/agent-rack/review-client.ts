@@ -24,7 +24,7 @@
  *
  * ONE PRESS, ONE REVIEW. One action is out at a time, and a target that already has a review is never started again:
  * the review it has is shown instead. A 403, which stored nothing, is sent again once with a fresh secret
- * (`lead-client.ts` `with_decision_secret`). No answer means nobody knows whether it landed (`unknown`), and the reread
+ * (`decision-secret.ts` `with_decision_secret`). No answer means nobody knows whether it landed (`unknown`), and the reread
  * says; starting again is safe, since the bridge answers with the attempt that exists.
  *
  * A LATE ANSWER IS DROPPED, NEVER MERGED: `findings-client.ts` has the same rule — see the note there.
@@ -74,7 +74,8 @@ import {
     type ReviewUnavailableReason,
 } from '@tldrack/schemas/reviews.ts';
 
-import { decision_secret_cache, post_with_secret, with_decision_secret } from './lead-client.ts';
+import { decision_secret_cache, with_decision_secret } from './decision-secret.ts';
+import { post_with_secret } from './lead-client.ts';
 import { watch_page_return } from './page-return.ts';
 import { NO_PAGES, fold_head, fold_tail, parse_command, read_checked, type Pages } from './paged-reads.ts';
 import { poller_io, type PollerIoDeps } from './plugin-poller.ts';

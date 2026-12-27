@@ -142,7 +142,7 @@ test('a paused, quiet family trails Completed in its own band, folded until open
         { session: 'finished', live: true, state: 'free', work_done: { p: 0.1 } },
     ]);
     const rows = attention_rows(original, asks);
-    assert.deepEqual(rows.filter((row) => row.kind === 'cohort').map((row) => row.text), ['No directory', 'Completed · 1', 'Paused · 1']);
+    assert.deepEqual(rows.filter((row) => row.kind === 'cohort').map((row) => row.text), ['No directory', 'Completed · 1', 'Paused (1)']);
     assert.equal(rows.at(-1)?.session, 'kernel');
     assert.ok(!rows.find((row) => row.session === 'kernel')?.complete);
     const folded = attention_rows(original, asks, undefined, { paused: true });
@@ -188,7 +188,7 @@ test('a LEAD paused right after its turn leaves the list, with its watcher runni
         { session: 'worker', live: true, state: 'free', open_work: { p: 0.9 }, lineage: { id: id(2), parent_id: id(1) }, ...worker },
     ];
     const aside = attention_rows(rows_for(family({ pause_seen: true })), asks, undefined, { paused: true });
-    assert.deepEqual(aside.map((row) => row.text), ['Paused · 2'], 'only the folded header is left');
+    assert.deepEqual(aside.map((row) => row.text), ['Paused (2)'], 'only the folded header is left');
     const asked_again = attention_rows(rows_for(family({})), asks);
     assert.ok(is_directory_heading(asked_again[0]), 'an ask made after the press brings the family back');
 });

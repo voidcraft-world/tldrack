@@ -7,6 +7,8 @@
  * NOTHING IS GROUPED BY ITSELF. The operator selects rows and presses GROUP, or picks a file of groups and presses APPLY
  * (`GroupingFile.vue`). What looks alike is only offered.
  *
+ * NOTHING IS RESOLVED BY ITSELF EITHER, also when its fix has landed: RESOLVE ALL FIXED takes two presses (`ResolveFixed.vue`).
+ *
  * A LIST THAT WAS NOT READ TO ITS END SAYS SO, above the rows and in every count. So does a list too long to draw at once.
  *
  * Every text here is whatever some session wrote: interpolated, never bound as HTML.
@@ -14,7 +16,7 @@
 import '../agent-rack/rack-panel-action.css';
 import { computed, defineAsyncComponent, reactive, ref, shallowRef, watch } from 'vue';
 
-import { create_findings_owner, type FindingsCommand, type FindingsOutcome } from '../agent-rack/findings-client.ts';
+import { create_findings_owner, type FindingsCommand } from '../agent-rack/findings-client.ts';
 import { focus_text, show_on_rack } from '../agent-rack/rack-focus-ask.ts';
 import { use_section_focus } from '../agent-rack/section-focus.ts';
 import ProblemPane from './ProblemPane.vue';
@@ -27,6 +29,7 @@ import {
     fix_text,
     group_problems,
     in_view,
+    one_line,
     outcome_line,
     problem_with,
     problems_in,
@@ -36,10 +39,13 @@ import {
     type ProblemDraft,
     type ProblemViewId,
 } from './problems-view.ts';
+import type { SendSettled } from './send-in-turn.ts';
 import { base_url, use_late, use_live_rows, use_section } from './use-section.ts';
 
 // Read once a file is picked, which most visits never do.
 const GroupingFile = defineAsyncComponent(() => import('./GroupingFile.vue'));
+// Read once a problem has a fix.
+const ResolveFixed = defineAsyncComponent(() => import('./ResolveFixed.vue'));
 
 /** Rows drawn at once: a store holds up to ten thousand findings. */
 const ROWS_STEP = 100;
@@ -51,10 +57,10 @@ const props = defineProps<{
 const emit = defineEmits<{ gone: [] }>();
 
 const section = use_section(create_findings_owner, () => emit('gone'));
-/** The last press came from a grouping file, which says itself what came of it. */
-const by_file = ref(false);
+/** The last press was one of many from one box above the list, which says itself what came of it. */
+const by_many = ref(false);
 function act(command: FindingsCommand): void {
-    if (command.do === 'send' || command.do === 'group') by_file.value = false;
+    if (command.do === 'send' || command.do === 'group') by_many.value = false;
     section.act(JSON.stringify(command));
 }
 
@@ -95,11 +101,19 @@ const most = ref(ROWS_STEP);
 watch([view_id, query], () => (most.value = ROWS_STEP));
 
 const day = (at: number): string => new Date(at * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' });
-const one_line = (text: string): string => text.replace(/\s+/g, ' ').slice(0, 300);
 function days(problem: Problem): string {
     const [first, last] = [day(problem.first), day(problem.last)];
     return first === last ? first : `${first} to ${last}`;
 }
+/** What is said beside a fix, by its `ref`. Empty while it is not known, and with a bridge that cannot tell. */
+const landed_words = shallowRef<ReadonlyMap<string, string>>(new Map());
+/** Some problem had a fix. It stays, so that the box can say what came of the last one. */
+const has_fixes = ref(false);
+watch(
+    () => problems.value.some(({ fix }) => fix !== null),
+    (some) => (has_fixes.value ||= some),
+    { immediate: true }
+);
 const rows = computed(() =>
     listed.value.slice(0, most.value).map((problem) => ({
         id: problem.id,
@@ -107,6 +121,7 @@ const rows = computed(() =>
         line: one_line(problem.findings[0].description),
         standing: problem.standing,
         fix: problem.fix && fix_text(problem.fix.ref),
+        landed: (problem.fix && landed_words.value.get(problem.fix.ref)) ?? null,
         places: problem.places.slice(0, 2).map(({ label }) => label),
         more_places: Math.max(0, problem.places.length - 2),
         days: days(problem),
@@ -219,13 +234,12 @@ function close_file(): void {
     picked_file.value = null;
     file_button.value?.focus();
 }
-/** One press of the file, until it is settled; null when it was not sent. */
-async function send_settled(command: FindingsCommand): Promise<FindingsOutcome | null> {
+const send_settled: SendSettled = async (command) => {
     if (sending.value) return null;
     act(command);
     // A press that went out is drawn as sending at once.
     if (!sending.value) return null;
-    by_file.value = true;
+    by_many.value = true;
     return new Promise((resolve) => {
         const settled = watch(
             outcome,
@@ -237,7 +251,7 @@ async function send_settled(command: FindingsCommand): Promise<FindingsOutcome |
             { flush: 'sync' }
         );
     });
-}
+};
 
 // ── what is said, and the rack ───────────────────────────────────────────────
 
@@ -247,7 +261,7 @@ const in_pane = computed(() => {
     return open.value?.findings.some(({ id }) => id === target) === true;
 });
 const said = computed(() =>
-    outcome.value && !by_file.value && (outcome.value.batch || !in_pane.value) ? outcome_line(outcome.value) : ''
+    outcome.value && !by_many.value && (outcome.value.batch || !in_pane.value) ? outcome_line(outcome.value) : ''
 );
 
 const live = use_live_rows();
@@ -309,6 +323,14 @@ async function show_session(session: string, label: string): Promise<void> {
                 Trying again.
             </p>
 
+            <ResolveFixed
+                v-if="has_fixes"
+                :problems="problems"
+                :whole="whole"
+                :sending="sending"
+                :send="send_settled"
+                @landed="landed_words = $event"
+            />
             <GroupingFile
                 v-if="picked_file"
                 :key="picked_file.pick"
@@ -325,7 +347,7 @@ async function show_session(session: string, label: string): Promise<void> {
                     Join them under
                     <select v-model="under" class="rack-panel-input">
                         <option v-for="problem in chosen" :key="problem.id" :value="problem.id">
-                            {{ one_line(problem.findings[0].description).slice(0, 120) }}
+                            {{ one_line(problem.findings[0].description, 120) }}
                         </option>
                     </select>
                 </label>
@@ -379,7 +401,7 @@ async function show_session(session: string, label: string): Promise<void> {
                                         · resolved {{ row.settled ?? 'on an unknown day' }} ·
                                         {{ row.fix ? `by ${row.fix}` : 'no fix recorded' }}
                                     </template>
-                                    <template v-else-if="row.fix"> · fix {{ row.fix }}</template>
+                                    <template v-else-if="row.fix"> · fix {{ row.fix }}{{ row.landed ? ` · ${row.landed}` : '' }}</template>
                                 </span>
                             </button>
                         </li>
@@ -470,12 +492,24 @@ async function show_session(session: string, label: string): Promise<void> {
     background: var(--rack-raised);
     color: var(--rack-text);
 }
-.problems__group {
+/* A box above the list that a press is made from: this one, a grouping file and RESOLVE ALL FIXED. */
+.problems__group,
+.problems :deep(.problems__box) {
     margin: 8px 0;
     padding: 8px 10px;
     border: 1px solid color-mix(in srgb, var(--fui-accent) 55%, transparent);
     border-radius: 4px;
     background: var(--rack-surface);
+}
+.problems :deep(.problems__box) {
+    margin-bottom: 14px;
+    padding: 10px 14px;
+}
+.problems :deep(.problems__acts) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
 }
 .problems__under {
     display: flex;

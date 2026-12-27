@@ -1,13 +1,13 @@
-"""`wt` — the ONE command every worktree door calls.
+"""`wt` (`scripts/wt`) — the ONE command every worktree door calls.
 
-    python -m worktree.cli create <branch>      # `git worktree add` + bootstrap → prints the path
-    python -m worktree.cli remove <branch> [--force]
-    python -m worktree.cli sync <branch>        # merge main in + bootstrap again → one JSON line (sync.py)
-    python -m worktree.cli path <branch>        # where it lives     (names.worktree_path_for)
-    python -m worktree.cli session <branch>     # its tmux session   (names.session_name_for)
-    python -m worktree.cli trust [<pin>]        # show the repository's bootstrap hook, or pin it (hook_trust.py)
-    python -m worktree.cli hook-create          # Claude Code's WorktreeCreate hook (stdin JSON)
-    python -m worktree.cli hook-remove          # Claude Code's WorktreeRemove hook (stdin JSON)
+    wt create <branch>      # `git worktree add` + bootstrap → prints the path
+    wt remove <branch> [--force]
+    wt sync <branch>        # merge main in + bootstrap again → one JSON line (sync.py)
+    wt path <branch>        # where it lives     (names.worktree_path_for)
+    wt session <branch>     # its tmux session   (names.session_name_for)
+    wt trust [<pin>]        # show the repository's bootstrap hook, or pin it (hook_trust.py)
+    wt hook-create          # Claude Code's WorktreeCreate hook (stdin JSON)
+    wt hook-remove          # Claude Code's WorktreeRemove hook (stdin JSON)
 
 Four doors open a worktree: the rack's `+ WORKTREE`, a shell function, Claude
 Code's own `claude -w` / `EnterWorktree` / `isolation: "worktree"`, and the

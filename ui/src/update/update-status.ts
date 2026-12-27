@@ -261,7 +261,8 @@ export function plan_steps(view: UpdateView): string[] {
     if (pulls) steps.push(`pull ${commits(view.behind)}`);
     if (view.page.source === 'stale') steps.push('rebuild the page');
     else if (pulls) steps.push('rebuild the page, if its source changed');
-    if (view.code === 'stale') steps.push('restart the bridge');
+    if (view.packages === 'stale') steps.push("install the bridge's packages");
+    if (view.code === 'stale' || view.packages === 'stale') steps.push('restart the bridge');
     else if (pulls) steps.push('restart the bridge, if its code changed');
     return steps;
 }
@@ -403,6 +404,7 @@ function stale_words(view: UpdateView): string {
     const parts: string[] = [];
     if (view.page.source === 'stale') parts.push('the served page is older than its source');
     if (view.code === 'stale') parts.push('the running bridge is older than the code on disk');
+    if (view.packages === 'stale') parts.push('the bridge runs on older packages than its lock pins');
     return parts.join(', and ') || 'there is work to do';
 }
 

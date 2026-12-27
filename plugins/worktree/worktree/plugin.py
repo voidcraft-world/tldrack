@@ -804,7 +804,17 @@ class WorktreePlugin:
         self._harbor.invalidate()
 
     # -- create -------------------------------------------------------------
-    def _handle_create(self, query: dict[str, list[str]], body: dict) -> tuple:
+    # The bridge calls these two in process, for a session it must know by its lineage before it is there (tldrack
+    # `fixes/worktrees.py`). They are no routes: a request that could bring a lineage could pass for another session.
+    def create_session(self, body: dict, lineage: dict) -> tuple:
+        """`POST /create` with a lineage the bridge made, which the session wears from its first moment."""
+        return self._handle_create({}, body, lineage)
+
+    def create_status(self, branch: str) -> str | None:
+        """`creating` while a create of this branch is under way, `error` for a while after one failed, else None. No git."""
+        return (self._creates.get(branch) or {}).get("status")
+
+    def _handle_create(self, query: dict[str, list[str]], body: dict, lineage: dict | None = None) -> tuple:
         branch = _text(query, body, "branch")
         prompt = create_mod.normalize_prompt(_raw(query, body, "prompt"))
         # `existing`: check out a branch that is already there (a harbor
@@ -832,7 +842,6 @@ class WorktreePlugin:
         model, model_error = self._model_for(_raw(query, body, "model"), launch)
         if model_error is not None:
             return model_error
-        lineage = None
         parent_session = _raw(query, body, "parent_session")
         if parent_session is not None:
             profiles = getattr(self._context, "profiles", None)

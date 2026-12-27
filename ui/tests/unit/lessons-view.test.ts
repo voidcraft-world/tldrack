@@ -219,6 +219,8 @@ describe('a lesson', () => {
         assert.ok(said.includes('Draft → Kept'));
         assert.ok(said.includes('Renewed'));
         assert.ok(said.includes('Reported wrong by R0414-1a1a S1'));
+        const by = { lineage: 'a0a0a0a0-0000-4000-8000-000000000001', name: 'sample-1' };
+        assert.equal(entry_text({ kind: 'claimed', rev: 3, at: 5, by, link: 'https://github.com/sample-org/recipe-box/pull/31' }), 'Pull request opened');
         const match = { paths: [{ glob: 'store/**', path: 'store/schema.sql' }], terms: ['column'] };
         assert.equal(match_text(match), 'store/** fits store/schema.sql · says “column”');
         assert.deepEqual(preview_text({ steps: 3, matched: 1 }), { text: 'Fits 1 of 3 past steps', broad: false });

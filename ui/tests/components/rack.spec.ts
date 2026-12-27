@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AgentRackComponent from '../../src/agent-rack/AgentRackComponent.vue';
 import { CANVAS_LAYOUT_KEY, CANVAS_SIZE_KEY, LEAD_DECISIONS_SLOT_ID, PLAN_SLOT_ID } from '../../src/agent-rack/agent-canvas.ts';
 import { SPLIT_STORAGE_KEY } from '../../src/agent-rack/rack-window-geometry.ts';
+import { REMOTE_STORAGE_KEY } from '../../src/agent-rack/rack-remote.ts';
 import { set_office_enabled } from '../../src/composables/useRackPrefs.ts';
 import AgentRackWindow from '../../src/agent-rack/AgentRackWindow.vue';
 import { to_rack_session } from '../../src/engine/terminal/rack-view.ts';
@@ -24,6 +25,14 @@ const transport = {
     },
 };
 vi.mock('../../src/agent-rack/rack-http-transport.ts', () => ({ create_http_transport: () => transport }));
+
+const page_env = vi.hoisted(() => ({ dev: true }));
+vi.mock('../../src/global/environment.ts', async (original) => ({
+    ...(await original<typeof import('../../src/global/environment.ts')>()),
+    get DEV_SERVER() {
+        return page_env.dev;
+    },
+}));
 
 const rows: RackPayload = {
     focused: 'alpha',
@@ -170,6 +179,43 @@ test('an inferred job stays in Services while focused and leaves when an agent r
     await update({ sessions: [...rows.sessions, { session: job.session, live: true, state: 'attention', repo: 'project' }] });
     expect(names()).toContain(job.session);
     expect(view.find('.row--service').exists()).toBe(false);
+    view.unmount();
+});
+
+test.each(['off', 'on'])('Paused counts sessions folded and open with stats %s', async (stats) => {
+    localStorage.setItem('tldrack:rack-session-stats', stats);
+    const { view, names } = list();
+    const sessions = rows.sessions.map((s) => ({ ...s, paused: true, state: 'free' as const }));
+    await update({ sessions });
+    const fold = view.get('.row__fold');
+    expect(fold.text()).toContain('Paused (2)');
+    expect(names()).toHaveLength(0);
+    await fold.trigger('click');
+    expect(fold.text()).toContain('Paused (2)');
+    expect(names()).toHaveLength(2);
+    await update({ sessions: [sessions[0]] });
+    expect(view.get('.row__fold').text()).toContain('Paused (1)');
+    view.unmount();
+});
+
+test('the lead mark and accessible title distinguish listening, a held run and other jobs', async () => {
+    const { view } = list();
+    const lead = { run: 'R1', open_decisions: 0, wait_only: true as const };
+    const hold = { at: 100, by: 'alpha', reason: 'break', waiting: { events: 0, questions: 0, blocking: 0, decisions: 0 } };
+    const session = { session: 'alpha', live: true, state: 'background' as const, background_jobs: 1, lead };
+    const glyph = () => view.get('.mark .glyph');
+    await update({ sessions: [session] });
+    expect(glyph().text()).toBe('👂');
+    expect(glyph().attributes('aria-label')).toContain('Listening for worker updates');
+    expect(view.text()).toContain('listening for updates');
+    const held = { ...session, lead: { ...lead, hold } };
+    await update({ sessions: [held] });
+    expect(glyph().text()).toBe('💤');
+    expect(glyph().attributes('title')).toContain('Run paused. Safe to close');
+    expect(view.text()).toContain('run paused');
+    await update({ sessions: [{ ...held, background_jobs: 2 }] });
+    expect(glyph().text()).toBe('⏳');
+    expect(glyph().attributes('aria-label')).toContain('2 background jobs');
     view.unmount();
 });
 
@@ -346,6 +392,24 @@ test('the window keeps a single live frame, follows focus and persists split cho
     view.unmount();
     expect(dispose).toHaveBeenCalledOnce();
     expect(listeners.size).toBe(0);
+});
+
+test('a bridge that did not serve the page is named with its port, and a built page takes no other from a link', async () => {
+    const link = `?remote=${encodeURIComponent('http://127.0.0.1:7781')}&bridge=${encodeURIComponent('http://127.0.0.1:7791')}`;
+    window.history.replaceState(null, '', link);
+    page_env.dev = true;
+    const dev = mount(AgentRackWindow);
+    await update();
+    expect(dev.get('.rack-window__tag--remote').text()).toBe('127.0.0.1:7791');
+    expect(dev.text()).toContain('SWITCH MACHINE');
+    dev.unmount();
+    page_env.dev = false; // the bridge serves this page: the link, and the machine an earlier link left stored
+    const built = mount(AgentRackWindow);
+    await update();
+    expect(built.find('.rack-window__tag--remote').exists()).toBe(false);
+    expect(localStorage.getItem(REMOTE_STORAGE_KEY)).toBeNull();
+    built.unmount();
+    window.history.replaceState(null, '', window.location.pathname);
 });
 
 test('a narrow rack exposes soft keys only on the terminal pane', async () => {
@@ -661,6 +725,8 @@ test('density changes spacing while keeping session emojis and worktree status w
             expect(row.get('.mark .glyph').text()).toBe(emoji);
             expect(row.get('.island__status').text()).toBe(status);
             expect(row.get('.island').attributes('aria-label')).toContain('Worktree ' + i);
+            // In the name's own cell, so the two share a line wherever both fit.
+            expect(row.find('.row__title > .island').exists()).toBe(true);
             if (i) expect(row.get('.island__label').text()).toBe('feat/test-' + i);
         }
     }

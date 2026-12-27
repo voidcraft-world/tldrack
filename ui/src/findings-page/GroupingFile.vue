@@ -12,7 +12,6 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 
-import type { FindingsCommand, FindingsOutcome } from '../agent-rack/findings-client.ts';
 import { STATE_WORDS } from '../agent-rack/findings-view.ts';
 import {
     GROUPING_FILE_MAX_BYTES,
@@ -24,8 +23,9 @@ import {
     type CheckedGroup,
     type ReadGrouping,
 } from './grouping-file.ts';
-import { counted, fix_text, type Problem } from './problems-view.ts';
+import { counted, fix_text, one_line, type Problem } from './problems-view.ts';
 import SafeLink from './SafeLink.vue';
+import type { SendSettled } from './send-in-turn.ts';
 
 const props = defineProps<{
     file: File;
@@ -34,8 +34,7 @@ const props = defineProps<{
     whole: boolean;
     /** A press is out, from here or from elsewhere on the page. */
     sending: boolean;
-    /** One press, until it is settled; null when it was not sent. */
-    send: (command: FindingsCommand) => Promise<FindingsOutcome | null>;
+    send: SendSettled;
 }>();
 const emit = defineEmits<{ close: [] }>();
 
@@ -69,18 +68,17 @@ const result = shallowRef<Applied | null>(null);
 async function apply(): Promise<void> {
     if (at.value !== null || props.sending || groups.value === null) return;
     result.value = null;
-    const send = async (command: FindingsCommand): Promise<FindingsOutcome | null> => (gone ? null : props.send(command));
+    const send: SendSettled = async (command) => (gone ? null : props.send(command));
     result.value = await apply_groups(groups.value, send, (number) => (at.value = number));
     at.value = null;
 }
 
 const STANDING = { ready: 'Not applied', applied: 'Applied', refused: 'Will not be applied' } as const;
-const one_line = (text: string): string => text.replace(/\s+/g, ' ').slice(0, 300);
 </script>
 
 <template>
-    <section class="grouping" aria-label="Grouping file">
-        <header class="grouping__head">
+    <section class="grouping problems__box" aria-label="Grouping file">
+        <header class="grouping__head problems__acts">
             <h3 class="grouping__title">GROUPING FILE · {{ file.name }}</h3>
             <button type="button" class="rack-panel-action" data-act="close-file" :disabled="at !== null" @click="emit('close')">
                 CLOSE
@@ -98,7 +96,7 @@ const one_line = (text: string): string => text.replace(/\s+/g, ' ').slice(0, 30
             {{ read ? 'Every finding has to be read before this file can be checked…' : 'reading the file…' }}
         </p>
         <template v-else>
-            <div class="grouping__acts">
+            <div class="problems__acts">
                 <button
                     v-if="ready.length || at !== null"
                     type="button"
@@ -153,20 +151,6 @@ const one_line = (text: string): string => text.replace(/\s+/g, ' ').slice(0, 30
 </template>
 
 <style scoped>
-.grouping {
-    margin: 8px 0 14px;
-    padding: 10px 14px;
-    border: 1px solid color-mix(in srgb, var(--fui-accent) 55%, transparent);
-    border-radius: 4px;
-    background: var(--rack-surface);
-}
-.grouping__head,
-.grouping__acts {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 12px;
-}
 .grouping__head {
     justify-content: space-between;
 }

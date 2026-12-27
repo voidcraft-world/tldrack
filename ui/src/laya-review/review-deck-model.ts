@@ -261,8 +261,6 @@ export function kappa_progress(stats: ReviewStats): { n: number; min: number; le
 }
 
 // ── EXPLAIN: the sentence version of every mark on the deck ─────────────────
-// The decision since 2026-11-04: this page has one reader, the operator, so it spells everything out. EXPLAIN is ON
-// by default (`review-prefs.ts`). Elsewhere a second telling of a mark is off by default; here it is the point.
 
 /** What the two answers MEAN, under the question. */
 export function explain_verdicts(surface: string): string {

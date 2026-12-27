@@ -39,6 +39,7 @@ from tldrack.findings import (
     read_request,
     submission_request,
 )
+from tldrack.fixes.landed import LandedFixes
 from tldrack.shared_memory import MemoryAuthor
 
 
@@ -52,13 +53,15 @@ class FindingRoutes:
         role_of: Callable[[str], tuple | None],
         turn_of: Callable[[str], object],
         summaries: Callable[[], Mapping[str, Mapping[str, Any]]],
+        landed: LandedFixes,
     ) -> None:
         """`role_of` is a session's place in a LEAD run (lead/service.py), `turn_of` the id of the turn it is in, and
-        `summaries` each checklist's progress by lineage (checklists.py)."""
+        `summaries` each checklist's progress by lineage (checklists.py). `landed` asks GitHub (fixes/landed.py)."""
         self.store = store
         self._role_of = role_of
         self._turn_of = turn_of
         self._summaries = summaries
+        self.landed = landed
 
     def submit(self, author: MemoryAuthor, body: object) -> dict[str, Any]:
         """`POST /findings`: a receipt. `author` is the session the caller's pane resolved to."""

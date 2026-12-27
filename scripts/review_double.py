@@ -15,7 +15,7 @@ on, as an operator does. And this file runs only inside the seal (`sealed_root`)
 `scripts/dev_rack.py` recorded, on the ports of that record, which are never the live ones.
 
 A LEAD'S WORKERS ARE DOUBLES TOO (`WORKER`): a `claude` and a `codex` that draw the empty input the bridge looks for, take the
-line it types, send the hooks of a turn, and run the command that a worker's first line names. Anything else typed there is run
+line it types, send the hooks of a turn, and run the command that the first line of a worker, or of a fix job's session, names. Anything else typed there is run
 as a shell would. A first prompt on the command line that names a `tldrack` command, as a playbook step's does, is a turn that runs
 it before anything is typed. One that names `tldrack lesson brief` is the session that reads a finished run: it also sends the
 answer below with `tldrack lesson answer`, once. So `POST /lead/spawn` is real from the route to the brief on the worker's screen, and no model is asked. The
@@ -197,7 +197,7 @@ while True:
     line = typed_line()
     draw("")
     hook("UserPromptSubmit", prompt=line)
-    named = re.search("Your brief: run `([^`]+)`", line) if line.startswith("<lead-message") else None
+    named = re.search("[Rr]un `(tldrack [^`]+)`", line) if line.startswith(("<lead-message", "<rack-fix")) else None
     if named:
         run_named(named.group(1))
     else:
@@ -205,10 +205,11 @@ while True:
     hook("Stop", last_assistant_message="Done.")
 """
 
-#: `tldrack` as a worker types it: this checkout's, whatever the machine has installed.
+#: `tldrack` as a worker types it: this checkout's, whatever the machine has installed and whatever folder the worker is
+#: in (`-I`: owned by bridge/tldrack/own_python.py — see the note there).
 TLDRACK = """\
 #!/bin/sh
-exec {python} -m tldrack.main "$@"
+exec {python} -I -m tldrack.main "$@"
 """
 
 
@@ -326,7 +327,8 @@ def main() -> None:
 
     def bridge_argv(python: str, *rest: Any) -> list[str]:
         """`up` starts the bridge through this file, with the arguments it would have had."""
-        _python, _dash_m, _module, *given = real_argv(python, *rest)
+        argv = real_argv(python, *rest)
+        given = argv[argv.index("tldrack.main") + 1 :]
         return [python, str(Path(__file__).resolve()), *mine, *given]
 
     ensure.bridge_argv = bridge_argv

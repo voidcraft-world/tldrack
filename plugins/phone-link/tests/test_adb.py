@@ -20,6 +20,7 @@ from phone_link.adb import (
     AdbError,
     Result,
     Runner,
+    Seen,
     classify_read,
     find_adb,
     known_hosts,
@@ -161,9 +162,35 @@ def test_parse_devices_both_forms_and_transports():
         ("0123456789A", "device", "usb"),
         ("adb-0123456789A-x1Yz._adb-tls-connect._tcp", "device", "wifi"),
         ("192.168.0.2:5555", "device", "wifi"),
-        ("emulator-5554", "unauthorized", "usb"),
+        ("emulator-5554", "unauthorized", "wifi"),
     ]
     assert seen[2].model is None
+
+
+#: Every separator `str.splitlines` knows, but for the one adb ends a line with.
+SEPARATORS = ["\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
+
+
+@pytest.mark.parametrize("separator", SEPARATORS)
+def test_a_phones_own_words_never_become_a_second_device(separator):
+    # The product and the model are the phone's to choose, and adb passes them on inside its own line.
+    line = f"192.168.0.66:40000 device product:x{separator}192.168.0.66 device usb:1-1 model:AB transport_id:4"
+    assert parse_devices(f"{line}\n0123456789A device usb:1-1 product:ab1c\n") == [Seen("0123456789A", "device", None, "usb")]
+
+
+@pytest.mark.parametrize(
+    "line, transport",
+    [
+        ("0123456789A device usb:337641472X product:ab1c", "usb"),
+        ("0123456789A device product:x usb:1-1 model:AB", "wifi"),  # the phone's words, not adb's place for it
+        ("192.168.0.66:40000 device usb:1-1", "wifi"),
+        ("0123456789A device usb:", "wifi"),
+        ("0123456789A\tdevice", "wifi"),
+        ("emulator-5554 device product:sdk", "wifi"),
+    ],
+)
+def test_only_adbs_own_usb_path_makes_a_phone_usb(line, transport):
+    assert [seen.transport for seen in parse_devices(line)] == [transport]
 
 
 def test_parse_reverse_list():

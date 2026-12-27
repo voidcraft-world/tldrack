@@ -35,7 +35,9 @@
  *   the rev that was read. One that has moved, joined or left since makes it stale (`stale_group`), and the 409 carries
  *   the problem as it stands. In one transaction the decision then enters every finding whose state it applies to; one
  *   that is settled already keeps its own decision, and gets no entry. When it applies to none it is `bad_transition`.
- * - **A fix claim** is a session's word that a pull request fixes a finding. It adds an entry and changes no state.
+ * - **A fix claim** is a session's word that a pull request fixes a finding. It adds an entry and changes no state. The one
+ *   that a fix job makes has the job's id as its `submission_id`. A job, and whether a fix has landed: owned by fixes.ts —
+ *   see the note there.
  * - **Came back** is derived, never stored, and changes no state: `finding_problem` owns it.
  * - **Text stays on its routes.** The counts read holds numbers only. A finding's text is read only from FINDINGS_ROUTE
  *   and FINDINGS_MATCH_ROUTE: never in a URL, a refusal's message, a hook reply, the snapshot, an event or a log line.

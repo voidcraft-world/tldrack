@@ -18,6 +18,7 @@ import type { SessionLineage } from '@tldrack/schemas/session-lineage.ts';
 import type { NextStep } from '@tldrack/schemas/next-step.ts';
 import type { SessionLead, SessionWorker } from '@tldrack/schemas/lead.ts';
 import type { PlaybookSession } from '@tldrack/schemas/playbook-session.ts';
+import { lead_wait_mark } from './session-status-emoji.ts';
 import { session_families, flatten_family, visible_families } from './session-families.ts';
 import { render_query, type TerminalRenderOptions } from './terminal-render-options.ts';
 import type { PrStage } from './pr-stage.ts';
@@ -925,7 +926,8 @@ function session_row_text(entry: RackSession, is_focused: boolean, usual_model: 
     // Only surface the message when it's the reason you're being summoned;
     // otherwise it's stale narration of whatever last happened.
     if (entry.state === 'attention' && entry.message) segments.push({ text: entry.message, role: 'message' });
-    // A background row's reason to look twice: work you would kill by closing it.
-    if (entry.live && entry.state === 'background') segments.push({ text: background_jobs_label(entry.background_jobs) });
+    if (entry.live && entry.state === 'background') {
+        segments.push({ text: lead_wait_mark(entry)?.label ?? background_jobs_label(entry.background_jobs) });
+    }
     return { text: segments.map((segment) => segment.text).join(' · '), segments };
 }

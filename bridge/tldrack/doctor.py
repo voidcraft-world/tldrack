@@ -130,6 +130,8 @@ class Facts:
     #: The running bridge's `/snapshot`, or None when it does not answer.
     snapshot: Mapping[str, Any] | None = None
     ui_dist: Path | None = None
+    #: The packages behind the checkout's lock, in words (locked_deps.py); None when there is no checkout to ask.
+    packages_behind: tuple[str, ...] | None = None
     #: Whether phone pushes have a topic (notify.json), and the suggester's stored mode.
     notify_on: bool = False
     next_step_mode: str = "off"
@@ -420,6 +422,15 @@ def ui_check(ui_dist: Path | None) -> Check:
     )
 
 
+def package_checks(behind: tuple[str, ...] | None) -> list[Check]:
+    if behind is None:
+        return []
+    if not behind:
+        return [Check("packages", OK, "as bridge/uv.lock pins them, or later")]
+    fix = "RESTART BRIDGE or UPDATE on the Settings page installs them (needs uv)"
+    return [Check("packages", WARN, f"behind the checkout: {'; '.join(behind)}", fix)]
+
+
 def run_checks(facts: Facts) -> list[tuple[str, list[Check]]]:
     """Every section and its checks, in the order `doctor` prints them. Pure."""
     bridge = (
@@ -428,7 +439,7 @@ def run_checks(facts: Facts) -> list[tuple[str, list[Check]]]:
         else Check("bridge", OFF, f"not running on :{facts.status_port}  (start: tldrack up)")
     )
     return [
-        ("tools", tool_checks(facts.tools, facts.system)),
+        ("tools", [*tool_checks(facts.tools, facts.system), *package_checks(facts.packages_behind)]),
         ("directories", path_checks(facts.paths)),
         ("ports", [*port_checks(facts.ports, facts.status_port, facts.snapshot), bridge]),
         ("hooks", hook_checks(facts.profiles)),

@@ -102,6 +102,8 @@ Hover a row’s mark for its meaning.
 | ○ | **Idle.** You have seen the reply | the agent's hooks |
 | 🆕 | **New session**, no prompt yet | the agent's hooks |
 | ⏳ | **Background jobs still run** after the turn ended. Closing the session stops them | the bridge |
+| 👂 | **Listening for worker updates**. Only `tldrack lead wait` is running. Safe to close. The lead catches up when you resume it | the bridge |
+| 💤 | **Run paused**. Only the listener remains. Safe to close. The pause is saved | the bridge |
 | 🤔 | **Working** | the agent's hooks |
 | ◌ | **No status**: a plain shell, or an agent without hooks | — |
 | 🖥️ | **Service**: a server you started from the rack, or a job that has ended | the rack |

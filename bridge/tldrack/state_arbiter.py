@@ -81,7 +81,8 @@ from tldrack.agent_index import (
     IndexEntry,
     parse_ps_table,
     read_process_table,
-    work_children,
+    lone_wait_shells,
+    work_shells,
 )
 
 #: How long the index must hold a status before it overrules the store. The
@@ -271,6 +272,7 @@ class StateArbiter:
         self._lock = threading.Lock()
         self._last_index: dict[str, IndexEntry] = {}
         self._last_work: dict[str, int] = {}
+        self._wait_shells: frozenset[str] = frozenset()
         self._backing = ShellBacking()
         self._last_unbacked: frozenset[str] = frozenset()
         # When the last tick's index read BEGAN (the `clock`, epoch s); None until the first tick.
@@ -280,7 +282,7 @@ class StateArbiter:
         self._seen: dict[str, IndexEntry] = {}
         # The work counts clients can see (background rows only), so a 2 → 1
         # job change pushes a snapshot while a busy row's churn does not.
-        self._visible_work: dict[str, int] = {}
+        self._visible_work: dict[str, tuple[int, bool]] = {}
 
     def start(self) -> None:
         if self._thread is not None:
@@ -331,8 +333,12 @@ class StateArbiter:
     def last_work(self) -> dict[str, int]:
         """session → work children of its Claude, as of the last tick. The
         `background_jobs` overlay reads it; meaningful on background rows only."""
+        return self.background_work()[0]
+
+    def background_work(self) -> tuple[dict[str, int], frozenset[str]]:
+        """Counts and sessions whose sole shell is a lead wait, from one tick."""
         with self._lock:
-            return dict(self._last_work)
+            return dict(self._last_work), self._wait_shells
 
     def unbacked_shells(self) -> frozenset[str]:
         """The sessions whose index `shell` the last tick did not believe (rule 6)."""
@@ -346,27 +352,31 @@ class StateArbiter:
             except Exception as err:  # noqa: BLE001 — the timer may never die
                 print(f"tldrack: state arbiter tick failed ({err})")
 
-    def _read_work(self, index: Mapping[str, IndexEntry]) -> dict[str, int] | None:
+    def _read_work(self, index: Mapping[str, IndexEntry]) -> tuple[dict[str, int] | None, frozenset[str]]:
         """ONE process-table read for every believable entry this tick; None when
         the table could not be read, which is not the same as nobody working."""
         if not index:
-            return {}
+            return {}, frozenset()
         text = self._process_table()
         if text is None:
-            return None
-        by_pid = work_children(parse_ps_table(text), (entry.pid for entry in index.values()))
-        return {session: by_pid.get(entry.pid, 0) for session, entry in index.items()}
+            return None, frozenset()
+        rows = parse_ps_table(text)
+        shells = work_shells(rows, (entry.pid for entry in index.values()))
+        waits = lone_wait_shells(rows, shells)
+        jobs = {session: shells[entry.pid] for session, entry in index.items()}
+        return {s: len(ids) for s, ids in jobs.items()}, frozenset(s for s, ids in jobs.items() if ids and ids[0] in waits)
 
     def tick(self) -> list[tuple[str, str]]:
         """One pass. Returns `(session, new_state)` for every correction written."""
         read_at = self._clock()
         index = self._reader.read()
-        read = self._read_work(index)
+        read, wait_shells = self._read_work(index)
         unbacked = self._backing.observe(index, read, read_at)
         work = read or {}
         with self._lock:
             self._last_index = dict(index)
             self._last_work = dict(work)
+            self._wait_shells = wait_shells
             self._last_unbacked = unbacked
             self._last_read_at = read_at
         if self._on_index is not None:
@@ -382,7 +392,7 @@ class StateArbiter:
             if state is not None and self._write(session, current, state, message_for(entry, state), reason):
                 written.append((session, state))
         written.extend(self._release_departed(index, versions))
-        changed = self._note_visible_work(work)
+        changed = self._note_visible_work(work, wait_shells)
         if self._settle() or written or changed:
             self._on_changed()
         return written
@@ -439,10 +449,14 @@ class StateArbiter:
                     released.append((session, "free"))
         return released
 
-    def _note_visible_work(self, work: Mapping[str, int]) -> bool:
-        """Whether a background row's job count moved since the last tick."""
+    def _note_visible_work(self, work: Mapping[str, int], wait_shells: frozenset[str]) -> bool:
+        """Whether a background row's job count or wait mark moved since the last tick."""
         states = self._store.versions()
-        visible = {session: count for session, count in work.items() if states.get(session, {}).get("state") == "background"}
+        visible = {
+            session: (count, session in wait_shells)
+            for session, count in work.items()
+            if states.get(session, {}).get("state") == "background"
+        }
         changed = visible != self._visible_work
         self._visible_work = visible
         return changed

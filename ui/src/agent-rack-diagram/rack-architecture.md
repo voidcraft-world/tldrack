@@ -217,7 +217,8 @@ name in the request, and every write names the revision it read, so a stale one 
 it, each session's own checklist: synced from its Markdown, ticked by it or a verified child, drawn as its row's
 progress. And findings, behind the same switch: a session reports a bug, or claims that a pull request fixes one, from its
 pane. The rack only counts what waits. On the findings page the operator groups reports of one
-problem and decides about them.
+problem and decides about them. A fix job is one agent on one problem: only the operator starts it, and it ends in a pull
+request that waits, or in why there is none.
 
 ```mermaid
 flowchart TD
@@ -242,7 +243,7 @@ flowchart TD
     checklists -->|"summaries in memory"| row
     pane["An agent in its own pane<br/>what it saw, its impact, evidence, the next check"]
     waits["Rack › TO REVIEW<br/>numbers only, every 15 s<br/>each opens its tab of the findings page"]
-    page["Findings page › FINDINGS<br/>group · link · ungroup · defer · resolve · dismiss · reopen"]
+    page["Findings page › FINDINGS<br/>group · link · ungroup · defer · resolve · dismiss · reopen<br/>RESOLVE ALL FIXED: two presses, one decision each"]
     findingroute["/findings (bridge)<br/>author, source and run from the pane"]
     findings["FindingStore (rack.sqlite)<br/>append-only: reports, fix claims, groups, decisions<br/>no memory key reaches it"]
     switch -->|"off: 503"| findingroute
@@ -254,7 +255,22 @@ flowchart TD
     page -->|"POST /findings/action, with the decision secret"| findingroute
     page -->|"GET /findings · counts · POST /findings/match"| findingroute
     waits -->|"GET /findings/counts"| findingroute
+    landed["POST /fixes/landed (bridge)<br/>is the fix on its default branch?<br/>landed is kept, the rest is asked again after a pause"]
+    github["GitHub<br/>the operator's own gh, reads only"]
+    switch -->|"off: 503"| landed
+    page -->|"POST /fixes/landed, for the fixes it draws"| landed
+    landed -->|"only while a page asks, bounded"| github
     findingroute --> findings
+    fixroute["/fixes · /fixes/counts · /fixes/action · /fixes/session (bridge)<br/>which job is its agent's pane's to tell"]
+    fixjobs["FixStore and FixEngine (rack.sqlite)<br/>at most the limit at once, one worktree and session each"]
+    fixer["A fix job's agent<br/>tldrack fix brief · ready · cannot"]
+    switch -->|"off: 503"| fixroute
+    operator["The operator<br/>start · stop · limit · close, with the decision secret"]
+    operator -->|"POST /fixes/action"| fixroute
+    fixer -->|"POST /fixes/session"| fixroute
+    fixroute --> fixjobs
+    fixjobs -->|"starts it, through the worktree plugin"| fixer
+    fixjobs -->|"ready: the fix claim, in the same transaction"| findings
     checklists -->|"the source session's progress, by lineage"| findingroute
 ```
 
@@ -406,7 +422,7 @@ decision, from the rack's DECISIONS card.
 ```mermaid
 flowchart TD
     fork["LAUNCH fork › COORDINATOR<br/>AUTO, Claude or Codex"]
-    launch["POST /lead/launch<br/>profile, resume?"]
+    launch["POST /lead/launch<br/>profile, resume?<br/>decision secret"]
     lead["Coordinator session<br/>main checkout, edits and forks refused"]
     store["rack.sqlite (bridge core)<br/>runs · steps · decisions"]
     worker["Worker sessions<br/>one worktree per step, on the worker model"]
@@ -451,7 +467,7 @@ flowchart TD
     mirror -->|"GET /plans poll"| plans
     plans -->|"POST /plan/ask: a kind and one field"| draft
     plans -->|"POST /plan/ask new_session: armed, two presses"| fresh
-    plans -->|"POST /lead/launch: a plan's key, a model pair?, runner_trial?<br/>reviews? confirmed, with the decision secret"| lead
+    plans -->|"POST /lead/launch: a plan's key, a model pair?, runner_trial?, reviews?<br/>with the decision secret"| lead
     mirror --> page --> card
     runs -->|"GET /lead/state: plan_key, plan_step"| card
     runs --> lead -->|"claims and ticks through the same lock"| file
@@ -506,7 +522,7 @@ arm and refusals still run. `GET /next-step` reads the state and `POST /next-ste
 the mode.
 
 Settings: `settings.html` reads `GET /doctor` (the checks `tldrack doctor` prints, as JSON) and
-`GET /features`, and writes guarded `POST /features` → `features.json`. A switch can only turn a part of
+`GET /features`, and writes `POST /features` → `features.json` with the decision secret. A switch can only turn a part of
 this bridge off or back on, never name a path or load code: `bridge/tldrack/features.py`. Its PLUGINS tab
 is the same read and the same write for the plugin switches (every plugin of the checkout's `plugins/` has
 one, named in the operator's list or not), with how each plugin fared at this start
@@ -517,9 +533,9 @@ draws (the 3D office, motion) stays in that browser: `ui/src/config/rack-prefs.t
 Launch defaults: `GET/POST /profile-launch-settings`, owned by `bridge/tldrack/profile_launch_settings.py` — see the note there.
 
 Update: the rack's ⚙ dot and the Settings UPDATE card read `GET /update` (the checkout against its
-remote, the page against the checkout, the running code against the disk). Guarded
-`POST /update {"action"}` fetches, or fast-forwards the checkout, rebuilds `ui/dist` and restarts the
-bridge in place, or (`restart`, the PLUGINS tab's button) only restarts it in place. The request names
+remote, the page against the checkout, the running code against the disk). With the
+decision secret, `POST /update {"action"}` fetches, or fast-forwards the checkout, rebuilds `ui/dist` and restarts the
+bridge in place, or (`restart`, the PLUGINS tab's button) only installs packages that are behind and restarts it in place. The request names
 an action and nothing else: `bridge/tldrack/update.py`.
 
 What is guarded, and where. Hooks only report; deciding stays with you or a deterministic rule.

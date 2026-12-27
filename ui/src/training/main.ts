@@ -11,10 +11,10 @@ import TrainingPage from './TrainingPage.vue';
 import { parse_host_list, resolve_page_bridge } from '../agent-rack/rack-remote.ts';
 import { set_bridge_origin } from '../config/bridge-origin.ts';
 import { load_results } from '../evals/results-source.ts';
-import { ALLOWED_REMOTE_HOSTS } from '../global/environment.ts';
+import { ALLOWED_REMOTE_HOSTS, DEV_SERVER } from '../global/environment.ts';
 
 // Before mount: every client reads it (`config/bridge-origin.ts`).
-const bridge = resolve_page_bridge(window.location, parse_host_list(ALLOWED_REMOTE_HOSTS));
+const bridge = resolve_page_bridge(window.location, parse_host_list(ALLOWED_REMOTE_HOSTS), DEV_SERVER);
 if (bridge !== null) set_bridge_origin(bridge);
 
 createApp(TrainingPage, { bench: load_results().raw }).mount('#app');

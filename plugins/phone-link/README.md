@@ -18,9 +18,10 @@ build against it.
   it advertises on mDNS, and that name is broadcast in the clear. The phone authenticates this Mac's key; as far as
   is known, adb does not pin the phone's TLS certificate in return. A device on the same Wi-Fi that copies the name
   and answers as adbd would be handed whatever adb is told to send that "phone". So over Wi-Fi the keeper only
-  reads the token back and arms the tunnel; it writes the token to a phone attached by USB and to no other
-  (`keeper.py` `_ensure_token`). An impersonator therefore gets a tunnel to a listener that still wants the
-  token's proof: the same nothing any app on the phone gets (§ What this does not stop). The cost: a phone links
+  reads the token back, and arms the tunnel once it matches; it writes the token to a phone attached by USB and to
+  no other (`keeper.py` `_ensure_token`). Which phone that is, adb says and never the phone: `usb` is adb's own USB
+  path in its own place in the device list, asked again right before the write (`adb.py` `transport_of`). An
+  emulator has no USB path, so it is not given the token either. The cost: a phone links
   the first time, and after a token rotation, only once it has been plugged in. Until then its row reads
   `plug in over USB once: the token is only written over USB`.
 
@@ -196,7 +197,7 @@ Two daemon threads in the bridge's process. The why of each rule: `phone_link/ke
   not TCP (`localfilesystem:` and friends are unix sockets, and tmux's server socket is one). 2. The phone's
   `tcp:7683` belongs to the one bridge on this Mac that holds the link's lock (`link.lock` in the state folder;
   owner: `phone_link/link_server.py`). While that bridge also holds the port, `reverse tcp:7683 tcp:7683` is
-  armed. While a stranger holds the port, the tunnel is removed. A bridge without the lock, a second one or one
+  armed, for a phone on Wi-Fi only once step 3 has read the token back. While a stranger holds the port, the tunnel is removed. A bridge without the lock, a second one or one
   still starting, leaves the tunnel alone. 3. The lock's holder reads the token back, and pushes it when it is
   missing or stale, to a phone on USB only (§ Two limits).
 - No app installed: the token field reads `no_app`, and the next check tries again. A phone that is
@@ -233,9 +234,6 @@ makes. A substring would not do: every GUID starts with `adb-`.
 
 ## What this does not stop
 
-- **A device that impersonates a paired phone on the same Wi-Fi** still gets a tunnel, and with it what any app
-  on the phone has: the `/nonce` step, 401s, and a share of the 16 slots. It does not get the token (§ Two limits),
-  so it gets no route and no signature on anything it did not choose.
 - **Root on the phone** reads the app's private storage, and the token with it.
 - **A local app denying service.** Any app on the phone, or any process on this Mac, can keep the 16 slots
   busy by reconnecting, or churn `/nonce` until the app's nonce is evicted. The deadlines make it keep working at
