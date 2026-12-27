@@ -126,7 +126,9 @@ function worker_blocked(row: Pick<RackRow, 'session'>, groups: readonly TaskGrou
 
 /** Which rows a fold must not hide (rule 1): `row_asks`, less the ended turns a live coordinator answers. */
 export function fold_asks(rows: readonly RackRow[], groups: readonly TaskGroup[] | undefined): (row: RackRow) => boolean {
-    const coordinators = new Set(rows.flatMap((row) => (row.kind === 'session' && row.lead && !row.dim && row.node_id ? [row.node_id] : [])));
+    const coordinators = new Set(
+        rows.flatMap((row) => (row.kind === 'session' && row.lead && !row.dim && row.node_id ? [row.node_id] : []))
+    );
     return (row) =>
         row_asks(row, groups) &&
         (row.state === 'attention' || worker_blocked(row, groups) || !row.ancestors?.some((id) => coordinators.has(id)));

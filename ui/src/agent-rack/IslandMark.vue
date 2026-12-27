@@ -17,7 +17,13 @@ const status = computed(() => island_status(props.island));
 </script>
 
 <template>
-    <span :class="['island', { 'island--fit': fit }]" :style="{ color: status.color }" role="img" :title="island.title" :aria-label="island.title">
+    <span
+        :class="['island', { 'island--fit': fit }]"
+        :style="{ color: status.color }"
+        role="img"
+        :title="island.title"
+        :aria-label="island.title"
+    >
         <IslandGlyph />
         <span class="island__status"><span v-if="status.merged" aria-hidden="true">✓ </span>{{ status.label }}</span>
         <span v-if="island.label" class="island__slot"
