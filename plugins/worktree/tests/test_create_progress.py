@@ -428,6 +428,19 @@ class TestLaunchProfiles:
         worker.target(*worker.args)
         assert seen == [lineage]
 
+    def test_the_bridge_brings_its_own_lineage_and_a_request_cannot(self, profiled):
+        plugin, _profiles = profiled
+        lineage = {"id": "job-id", "purpose": "fix"}
+        assert plugin.create_status("FIX-0a1b2c3d") is None
+        status, body = plugin.create_session({"branch": "FIX-0a1b2c3d", "profile": "claude-a"}, lineage)
+        assert status == 202 and body["created"] is True and body["session"] == "wt-fix-0a1b2c3d"
+        assert plugin.started[-1].target.keywords["lineage"] == lineage
+        assert plugin.create_status("FIX-0a1b2c3d") == "creating"
+        plugin._creates.fail("FIX-0a1b2c3d", "git worktree add failed")
+        assert plugin.create_status("FIX-0a1b2c3d") == "error"
+        status, _body = plugin.handle_post("/create", {}, {"branch": "other", "lineage": lineage})
+        assert status == 202 and plugin.started[-1].target.keywords["lineage"] is None
+
     def test_parent_request_on_an_old_host_refuses_before_creating(self, profiled):
         plugin, _profiles = profiled
         status, body = plugin._handle_create({}, {"branch": "feature", "parent_session": "parent"})

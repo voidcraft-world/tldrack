@@ -1,4 +1,5 @@
-"""rack.sqlite — the decision inbox, the LEAD runs, shared memory, findings, reviews, lessons and playbooks, in one file.
+"""rack.sqlite — the decision inbox, the LEAD runs, shared memory, findings, fix jobs, reviews, lessons and playbooks, in one
+file.
 
 ONE FILE ON PURPOSE. Answering a decision and reopening the steps built on its assumption must
 commit together (inbox.py `answer`): two files would leave a window where the operator's answer is
@@ -884,6 +885,80 @@ BEGIN SELECT RAISE(ABORT, 'an attempt that is over never changes'); END;
 -- jscpd:ignore-end
 """
 
+#: Fix jobs, their moves and the operator's presses (fixes/store.py), which owns what each column says. The CHECKs are the wire's
+#: rules between a job's fields, and the triggers its rules of what may change: whatever a later bug here does, one session holds
+#: one job, a subject has one job that is not settled, and what was asked, moved or pressed is never rewritten.
+_SCHEMA_V28 = """
+CREATE TABLE fix_jobs (
+    seq INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    subject TEXT NOT NULL,
+    repository TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('queued', 'starting', 'working', 'ready', 'cannot', 'ended', 'stopped')),
+    held TEXT CHECK (held IN ('no_account', 'no_worktrees', 'not_served', 'failed')),
+    lineage TEXT UNIQUE,
+    session TEXT,
+    pr TEXT,
+    reason TEXT,
+    at INTEGER NOT NULL,
+    started_at INTEGER,
+    settled_at INTEGER,
+    CHECK (held IS NULL OR state = 'queued'),
+    CHECK ((lineage IS NULL) = (session IS NULL)),
+    CHECK ((lineage IS NULL) = (started_at IS NULL)),
+    CHECK (state <> 'queued' OR lineage IS NULL),
+    CHECK (state IN ('queued', 'stopped') OR lineage IS NOT NULL),
+    CHECK ((state IN ('queued', 'starting', 'working')) = (settled_at IS NULL)),
+    CHECK (state <> 'ready' OR pr IS NOT NULL),
+    CHECK (pr IS NULL OR state IN ('ready', 'stopped')),
+    CHECK ((state = 'cannot') = (reason IS NOT NULL))
+);
+CREATE UNIQUE INDEX fix_jobs_unsettled ON fix_jobs(subject) WHERE state IN ('queued', 'starting', 'working');
+CREATE INDEX fix_jobs_state ON fix_jobs(state, seq);
+CREATE INDEX fix_jobs_subject ON fix_jobs(subject, seq);
+CREATE TABLE fix_job_moves (
+    job INTEGER NOT NULL REFERENCES fix_jobs(seq),
+    n INTEGER NOT NULL CHECK (n > 0),
+    event TEXT NOT NULL CHECK (event IN ('start', 'claim', 'up', 'lost', 'gone', 'ready', 'cannot', 'stop')),
+    state TEXT NOT NULL,
+    lineage TEXT,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (job, n),
+    CHECK ((event = 'start') = (n = 1))
+);
+CREATE TABLE fix_presses (
+    press TEXT PRIMARY KEY,
+    at INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    made TEXT NOT NULL
+);
+CREATE TABLE fix_limit (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    at_once INTEGER NOT NULL CHECK (at_once BETWEEN 1 AND 6)
+);
+CREATE TRIGGER fix_jobs_never_removed BEFORE DELETE ON fix_jobs
+BEGIN SELECT RAISE(ABORT, 'a fix job is never removed'); END;
+CREATE TRIGGER fix_jobs_asked_once BEFORE UPDATE OF seq, id, subject, repository, at ON fix_jobs
+BEGIN SELECT RAISE(ABORT, 'what a fix job was asked never changes'); END;
+CREATE TRIGGER fix_jobs_move BEFORE UPDATE OF state ON fix_jobs
+WHEN OLD.state <> NEW.state AND (OLD.state || '>' || NEW.state) NOT IN (
+    'queued>starting', 'starting>working', 'starting>queued', 'working>ended', 'working>ready', 'working>cannot',
+    'queued>stopped', 'starting>stopped', 'working>stopped', 'ready>stopped'
+)
+BEGIN SELECT RAISE(ABORT, 'a fix job does not move that way'); END;
+CREATE TRIGGER fix_jobs_said_once BEFORE UPDATE OF pr, reason ON fix_jobs
+WHEN (OLD.pr IS NOT NULL AND NEW.pr IS NOT OLD.pr) OR (OLD.reason IS NOT NULL AND NEW.reason IS NOT OLD.reason)
+BEGIN SELECT RAISE(ABORT, 'what an agent said of its fix job never changes'); END;
+CREATE TRIGGER fix_job_moves_never_edited BEFORE UPDATE ON fix_job_moves
+BEGIN SELECT RAISE(ABORT, 'a move of a fix job is never edited'); END;
+CREATE TRIGGER fix_job_moves_never_removed BEFORE DELETE ON fix_job_moves
+BEGIN SELECT RAISE(ABORT, 'a move of a fix job is never removed'); END;
+CREATE TRIGGER fix_presses_never_edited BEFORE UPDATE ON fix_presses
+BEGIN SELECT RAISE(ABORT, 'a press is never edited'); END;
+CREATE TRIGGER fix_presses_never_removed BEFORE DELETE ON fix_presses
+BEGIN SELECT RAISE(ABORT, 'a press is never removed'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -912,6 +987,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V25,
     _SCHEMA_V26,
     _SCHEMA_V27,
+    _SCHEMA_V28,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

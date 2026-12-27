@@ -849,6 +849,55 @@ def _decided(found: _Head, decision: FindingDecision, more: Mapping[str, Any] = 
     return _Change(found, entry, state=state)
 
 
+def _claims(conn: sqlite3.Connection, seq: int) -> int:
+    """How many fix claims a finding holds."""
+    held = "SELECT COUNT(*) FROM finding_entries WHERE finding = ? AND substr(digest, 1, ?) = ?"
+    return int(conn.execute(held, (seq, len(_CLAIM), _CLAIM)).fetchone()[0])
+
+
+class FindingProblems:
+    """The problems as they stand on a caller's connection, for what is stored beside them (fixes/store.py). It reads the
+    groups and the trails once, and no text."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn, self._groups, self._trails = conn, _groups(conn), _trails(conn)
+
+    def head(self, finding_id: str) -> str:
+        """The head of the problem a finding is in: itself, when it is under no other."""
+        return self._groups.head(finding_id)
+
+    def ids(self, finding_id: str) -> list[str]:
+        """Every finding of the problem that `finding_id` is in, its head first."""
+        return self._groups.tree(self.head(finding_id))
+
+    def rev(self, finding_id: str) -> int | None:
+        """None: there is no such finding."""
+        found = _find(self._conn, finding_id)
+        return found.rev if found is not None else None
+
+    def standing(self, finding_id: str) -> str:
+        """Where the problem of a known finding stands."""
+        ids = self.ids(finding_id)
+        rows = {
+            row["id"]: row
+            for row in self._conn.execute(
+                f"SELECT id, seq, state, created_at FROM findings WHERE id IN ({', '.join('?' * len(ids))})", ids
+            )
+        }
+        return finding_problem([_facts(rows[each], self._trails) for each in ids]).standing
+
+    def takes_a_claim(self, finding_id: str) -> bool:
+        """Whether a known finding, and the store, have room for one more fix claim now."""
+        found = _known(self._conn, finding_id)
+        if found.rev >= FINDING_HISTORY_MAX or _claims(self._conn, found.seq) >= FINDING_CLAIMS_MAX:
+            return False
+        try:
+            FindingStore._room(self._conn, "claimed", 2 * FINDING_LINK_MAX)
+        except FindingRefused:
+            return False
+        return True
+
+
 def _new_id() -> str:
     return f"f-{secrets.token_hex(6)}"
 
@@ -892,24 +941,25 @@ class FindingStore:
 
     def claim(self, claim: FindingFixClaim, producer: FindingProducer) -> FindingReceipt:
         """Store a session's claim that a pull request fixes a finding. It moves no state. Sent again, the first receipt."""
+        with self.db.write() as conn:
+            return self.claim_in(conn, claim, producer)
+
+    def claim_in(self, conn: sqlite3.Connection, claim: FindingFixClaim, producer: FindingProducer) -> FindingReceipt:
+        """`claim`, inside the caller's transaction: a fix job's pull request and its claim are stored together
+        (fixes/store.py)."""
         observer = producer.observer
         if observer.kind != "agent":
             raise FindingRefused("no_writer", "a fix is claimed by a session")
         retry = _Retry(observer.kind, observer.id, claim.submission_id, claim.digest())
-        with self.db.write() as conn:
-            before = self._sent(conn, retry)
-            if before is not None:
-                return before
-            found = _known(conn, claim.id)
-            held = conn.execute(
-                "SELECT COUNT(*) FROM finding_entries WHERE finding = ? AND substr(digest, 1, ?) = ?",
-                (found.seq, len(_CLAIM), _CLAIM),
-            ).fetchone()[0]
-            if held >= FINDING_CLAIMS_MAX:
-                raise _full(f"this finding holds {FINDING_CLAIMS_MAX} fix claims, the most it may")
-            said = {"submission_id": claim.submission_id, **producer.place(), "ref": claim.ref}
-            self._append(conn, _Change(found, {"kind": "claimed", "actor": observer.wire(), **said}, retry=retry))
-            return FindingReceipt(found.id, found.rev + 1, replayed=False)
+        before = self._sent(conn, retry)
+        if before is not None:
+            return before
+        found = _known(conn, claim.id)
+        if _claims(conn, found.seq) >= FINDING_CLAIMS_MAX:
+            raise _full(f"this finding holds {FINDING_CLAIMS_MAX} fix claims, the most it may")
+        said = {"submission_id": claim.submission_id, **producer.place(), "ref": claim.ref}
+        self._append(conn, _Change(found, {"kind": "claimed", "actor": observer.wire(), **said}, retry=retry))
+        return FindingReceipt(found.id, found.rev + 1, replayed=False)
 
     def promote(self, promotion: FindingPromotion) -> FindingRecord:
         """Copy a rack note, as it stands at that rev, into a finding whose author is the note's. Promoted before: the

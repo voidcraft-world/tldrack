@@ -59,6 +59,13 @@ class StubUnit:
     def busy_reasons(self):
         return ["creating worktree x"]
 
+    def create_session(self, body, lineage):
+        self.asked.append(("create_session", body, lineage))
+        return 202, {"repo_key": self.spec.key}
+
+    def create_status(self, branch):
+        return f"{branch} in {self.spec.key}"
+
     def handle_get(self, subpath, query):
         self.asked.append(("GET", subpath))
         return 200, {"repo_key": self.spec.key}
@@ -438,6 +445,14 @@ class TestRouter:
         assert router.handle_post("/pr", {}, {"repo": str(spike / "a.py"), "branch": "spike"})[1]["repo_key"] == key_two
         stranger = git_repo(tmp_path / "three")
         assert router.handle_get("/state", {"repo": [str(stranger)]})[0] == 404, "a repository nobody configured"
+
+    def test_a_session_the_bridge_starts_goes_to_the_repository_it_names(self, tmp_path):
+        router, _context = self.router(tmp_path, {"repos": [str(tmp_path / "one"), str(tmp_path / "two")]})
+        key, body, lineage = repo_key(self.two), {"repo": repo_key(self.two), "branch": "x"}, {"id": "job-id"}
+        assert router.create_session(body, lineage) == (202, {"repo_key": key})
+        assert router.create_status(key, "x") == f"x in {key}"
+        assert router.create_session({**body, "repo": "nope"}, lineage)[0] == 404
+        assert router.create_status("nope", "x") is None
 
     def test_an_unknown_repository_is_a_404_that_lists_the_keys(self, tmp_path):
         router, _context = self.router(tmp_path)

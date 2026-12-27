@@ -1,8 +1,8 @@
 """Typing one line into an agent's pane, only when that is safe — the bridge's own typist.
 
-Who uses it: the LEAD's wake (lead/service.py § THE WAKE), `lead tell` from a lead to its worker, and the brief
+Who uses it: the LEAD's wake (lead/service.py § THE WAKE), `lead tell` from a lead to its worker, the brief
 every LEAD worker gets, Claude or Codex (lead/service.py `verb_spawn` owns why the worktree plugin types
-none of them). Nothing else should grow a fourth copy of this.
+none of them), and the one line a fix job's session gets (fixes/engine.py). Nothing else should grow a fourth copy of this.
 
 One more caller puts a line in the input and STOPS (`draft_line`): a request the operator asked
 for with a button (plan_ask.py). It passes every check below and presses no Enter, so the operator
@@ -146,7 +146,8 @@ from contextlib import AbstractContextManager, contextmanager, nullcontext
 
 from tldrack.rack_db import RackDb
 
-RACK_TAGS = ("<rack-wake", "<lead-message")
+#: A LEAD's lines, those to its worker, and the first line of a fix job's session (fixes/engine.py).
+RACK_TAGS = ("<rack-wake", "<lead-message", "<rack-fix")
 LINE_MAX = 2000
 MAX_AGE_SECONDS = 24 * 3600
 #: The age at which a waiting line of a kind is dropped as stale instead (§ QUEUED).
