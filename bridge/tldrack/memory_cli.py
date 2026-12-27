@@ -81,7 +81,7 @@ OBSERVATIONS_PREFIX = "observations/"
 #: Fresh ids `observe` tries before giving up. A collision is a refused create (`if_rev: 0`), never an overwrite.
 OBSERVE_ATTEMPTS = 3
 MISSING_ROUTE = "this bridge has no shared memory yet: restart it"
-MISSING_FINDINGS_ROUTE = "this bridge is older than findings: it takes them once the operator restarts it"
+MISSING_FINDINGS_ROUTE = "this bridge is older than findings: it takes them after a restart"
 
 #: What a session hears once per conversation while Shared memory is on (`main.py` `_handle_hook`, `finding_context`).
 #: The report's form is the command's own help, read only by an agent that has something to report.

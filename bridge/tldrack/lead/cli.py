@@ -727,7 +727,7 @@ def wait(after: int | None, timeout: float, as_json: bool) -> None:
             answer = lead_call("/lead/wait", body, missing=MISSING, timeout=WAIT_SLICE + WAIT_MARGIN)
         except (BridgeUnreachable, BridgeRefused) as err:
             if isinstance(err, BridgeRefused) and verb_unknown(err):
-                raise click.ClickException("this bridge has no `lead wait` yet: the operator restarts it") from err
+                raise click.ClickException("this bridge has no `lead wait` yet: a restart adds it") from err
             if isinstance(err, BridgeRefused) and err.status < 500:
                 raise  # refused for good: no key (the run was resumed elsewhere), a bad cursor
             if deadline is not None and time.monotonic() >= deadline:
@@ -854,7 +854,7 @@ def lesson(lesson_id: str, why: str) -> None:
     said = bridge_call(
         "/lead/lesson",
         {"lesson": lesson_id, "reason": why},
-        missing="this bridge has no `lead lesson` yet: the operator restarts it",
+        missing="this bridge has no `lead lesson` yet: a restart adds it",
         timeout=TIMEOUT,
     )
     heard = "you had reported this already" if said["replayed"] else "reported wrong"
