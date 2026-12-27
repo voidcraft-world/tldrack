@@ -256,6 +256,25 @@ def test_a_job_merges_resolves_and_closes_by_itself(world):
     assert world.changed and world.logged == []
 
 
+def test_ready_said_after_the_merge_moves_nothing(world):
+    job = world.ready()
+    world.looks()
+    before, events = world.job(job)["finish"], world.events(job)
+    world.pull(12, job, head=TWO)
+    world.says_ready(job)
+    assert (world.job(job)["finish"], world.events(job)) == (before, events)
+    finished(world, job)
+
+
+def test_a_problem_that_is_resolved_is_not_resolved_again(world):
+    job = world.ready()
+    world.looks()
+    subject = world.job(job)["subject"]
+    with pytest.raises(FindingRefused, match="does not apply") as refused, RackDb(world.path).write() as conn:
+        FindingStore(RackDb(world.path)).resolve_in(conn, subject, PULL, {"job": job, "asked_at": 1})
+    assert refused.value.code == "bad_transition" and len(world.decided(job)) == 1
+
+
 def test_a_job_that_nobody_asked_to_finish_ends_in_its_pull_request(world):
     job = world.ready(finish=False)
     world.gh_calls.clear()

@@ -160,7 +160,7 @@ APPLY again: what is grouped already is left as it is. The format: [`grouping-fi
 #### What FIX does
 
 **FIX** has an agent fix one problem and open a pull request. You read that and merge it, and then you resolve the problem.
-Nothing starts, lands or is resolved by itself.
+Nothing starts, lands or is resolved by itself, unless [the START asked for it](#a-fix-that-finishes-by-itself).
 
 | Button | A press starts | What it costs | What it never does |
 |---|---|---|---|
@@ -194,6 +194,31 @@ two commands, and neither resolves the problem:
 
 The agent works with your own `git` and `gh`. The brief tells it never to merge or deploy, and to keep the words of a report out
 of a public repository. That is an instruction, not a lock, so read the pull request before you merge it.
+
+##### A fix that finishes by itself
+
+A START can also ask that its jobs finish by themselves. Then the bridge merges the pull request, resolves the problem and
+closes the session, and you press nothing more. The bridge can do this now, and the findings page does not offer it yet. It is
+for problems and not for lessons. You can ask for it later on a job, or take it away until its pull request has merged. An
+agent can do neither, and is still told never to merge.
+
+The bridge merges only when all of this holds at that moment:
+
+- the job is ready, and its problem still waits with this pull request;
+- the pull request comes from the job's own branch, into the default branch, and has had no push since the agent said it was ready;
+- the session's latest turn has the ✅, which needs the `laya` plugin or your own label;
+- its checks pass. In a repository whose pull requests get no checks, the ✅ is all there is;
+- it changes nothing that its checks take their verdict from: a workflow, a script that one runs, a linter's or a test runner's
+  settings, a recorded baseline, or a test that it removes;
+- it is open, is no draft and merges cleanly, and its session is idle or closed.
+
+When checks fail or there is a conflict, the bridge types one line to the agent that asks it to repair that, at most twice for
+one job. When something else is missing, the job stays **Ready for you** and says why. You can then merge it yourself, as ever.
+
+After the merge the bridge asks GitHub whether it is on the default branch, and only then resolves the problem. If the problem
+was reported again since the agent was first ready, or was grouped or decided, it stays open for you. The history says that it
+was resolved by itself and when you asked for that. The worktree and the branch stay for the rack's CLEANUP. Switching
+**Shared memory** off stops all of it.
 
 ### Adversarial review and your Claude plan
 

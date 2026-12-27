@@ -120,7 +120,7 @@ export function fixes_bridge(stands: Stands): FixesBridge {
                 const suggested = asked.suggest.map((subject) => ({ subject, repository: subject in bridge.suggests ? bridge.suggests[subject]! : (bridge.repositories[0] ?? null) }));
                 return fix_suggest_reply_schema.parse({ suggested, repositories: bridge.repositories });
             }
-            if ('subjects' in asked) throw new Error('this page reads whole pages');
+            if ('subjects' in asked || 'checks' in asked) throw new Error('this page reads whole pages');
             const { limit, before = Number.MAX_SAFE_INTEGER } = asked;
             const rest = bridge.jobs.filter(({ seq }) => seq < before).sort((a, b) => b.seq - a.seq);
             return fix_page_reply_schema.parse({ jobs: rest.slice(0, limit), next_before: rest.length > limit ? rest[limit - 1]!.seq : null });

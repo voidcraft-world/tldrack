@@ -219,7 +219,9 @@ progress. And findings, behind the same switch: a session reports a bug, or clai
 pane. The rack only counts what waits. On the findings page the operator groups reports of one
 problem and decides about them. A fix job is one agent on one problem, or on one kept lesson: only the operator starts it, and it
 ends in a pull request that waits, or in why there is none. It settles nothing: the operator resolves the problem, or marks the
-lesson applied, once GitHub says that the change has landed.
+lesson applied, once GitHub says that the change has landed. Only when the START of a problem's job asked for it, the bridge does the
+rest: it merges that job's own pull request once the checkmark, the checks and the commit all hold, proves that it landed, and then
+resolves the problem and closes the session.
 
 ```mermaid
 flowchart TD
@@ -257,7 +259,7 @@ flowchart TD
     page -->|"GET /findings · counts · POST /findings/match"| findingroute
     waits -->|"GET /findings/counts"| findingroute
     landed["POST /fixes/landed (bridge)<br/>is the fix on its default branch?<br/>landed is kept, the rest is asked again after a pause"]
-    github["GitHub<br/>the operator's own gh, reads only"]
+    github["GitHub<br/>the operator's own gh, reads but for one merge"]
     switch -->|"off: 503"| landed
     page -->|"POST /fixes/landed, for the fixes it draws"| landed
     landed -->|"only while a page asks, bounded"| github
@@ -266,12 +268,18 @@ flowchart TD
     fixjobs["FixStore and FixEngine (rack.sqlite)<br/>at most the limit at once, one worktree and session each"]
     fixer["A fix job's agent<br/>tldrack fix brief · ready · cannot"]
     switch -->|"off: 503"| fixroute
-    page -->|"POST /fixes/action: start · stop · limit · close, with the decision secret"| fixroute
+    page -->|"POST /fixes/action: start · stop · limit · close · finish, with the decision secret"| fixroute
     page -->|"GET /fixes · counts, every 5 s on screen"| fixroute
     fixer -->|"POST /fixes/session"| fixroute
     fixroute --> fixjobs
     fixjobs -->|"starts it, through the worktree plugin"| fixer
     fixjobs -->|"ready: the fix claim, in the same transaction"| findings
+    finisher["FixFinisher (bridge)<br/>only a job whose START asked for it<br/>checkmark, green checks, its own unchanged pull request"]
+    fixjobs -->|"a ready job that finishes by itself"| finisher
+    finisher -->|"gh pr merge, at the commit that was ready"| github
+    finisher -->|"is the merge on the default branch?"| landed
+    finisher -->|"then: resolved, by itself"| findings
+    finisher -->|"a repair, twice at most; closed when resolved"| fixer
     lessonstore["LessonStore (rack.sqlite)<br/>APPLY: a kept lesson that becomes code"]
     fixjobs -->|"ready: the lesson's claim, the same way"| lessonstore
     checklists -->|"the source session's progress, by lineage"| findingroute

@@ -234,8 +234,7 @@ class FixFinisher(SessionEngine):
         moved_on = self.finishes.problem_waits(one)
         if moved_on is not None:
             return self.finishes.wait(one, moved_on, over=True)
-        session = live.get(one.job["lineage"] or "")
-        turn = self.rack.turn(session.name if session is not None else one.job["session"] or "")
+        session, turn = self._session_of(one, live)
         why = self._session_waits(one, session, turn)
         if why is not None:
             return self.finishes.wait(one, why)
@@ -246,6 +245,11 @@ class FixFinisher(SessionEngine):
             return self._ask_github(one, session, about)
         except (ValueError, KeyError, TypeError, AttributeError):  # an answer that `gh` does not give
             return self._said(one, about, "github")
+
+    def _session_of(self, one: Finish, live: Mapping[str, LiveSession]) -> tuple[LiveSession | None, Turn]:
+        """The job's session, or None once it is gone, and its latest turn."""
+        session = live.get(one.job["lineage"] or "")
+        return session, self.rack.turn(session.name if session is not None else one.job["session"] or "")
 
     def _session_waits(self, one: Finish, session: LiveSession | None, turn: Turn) -> str | None:
         """Why a job waits by what the bridge knows without GitHub, or None."""
@@ -342,8 +346,7 @@ class FixFinisher(SessionEngine):
         live = self.rack.sessions()
         if live is None or not self._may():
             return False
-        session = live.get(one.job["lineage"] or "")
-        turn = self.rack.turn(session.name if session is not None else one.job["session"] or "")
+        session, turn = self._session_of(one, live)
         why = self._session_waits(one, session, turn)
         if why is not None:
             return self.finishes.wait(one, why)
