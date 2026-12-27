@@ -1,0 +1,1382 @@
+{
+  "about": "Every request, reply, refusal and state change of fix jobs, and of a lesson that is applied. Owner: schemas/src/fixes.ts, and schemas/src/lessons.ts for the lesson. `scenarios`: each starts from an empty store and is replayed in order; every status and reply must match (a refusal’s wording is the bridge’s own). A step is one request, or one thing the bridge does itself: act (POST /fixes/action), verb (POST /fixes/session), read (GET /fixes?), count (GET /fixes/counts), claim (the engine asks for the next job, with the session it would start; the reply is the job, or null for none), came (that session is there: `up`, or never came: `lost`, no reply), hold (why a queued job did not start, no reply), now (what a session does from now on, null when the live sessions cannot be read, no reply), lessons (their switch, no reply). `finding` and `lesson` are steps of findings-exchange.json (submit, act, read, count) and of lessons-exchange.json (end, act, settle, assign, read), on the stores that the jobs are about. `as` is whose pane or page asks: `operator` has the decision secret, any other is a session of `sessions`. `off` means that shared memory is switched off. `world`: the repositories that the worktree plugin serves, and the one each reporting session worked in, by lineage. A new job is numbered from FIX-00000001, a finding from f-000000000001 and a lesson from L-00000001: a store whose ids are random maps them. `invalid`: requests that no parser takes. `links`: what a fix’s `ref` names, and the one way its pull request is written. `landed`: POST /fixes/landed, as a bridge would answer that was told so by GitHub. `others`: refusals that no scenario can reach.",
+  "world": {
+    "repositories": ["recipe-box-0123abcd","tide-table-4567cdef"],
+    "places": {"a0a0a0a0-0000-4000-8000-0000000000a0":"recipe-box-0123abcd","b0b0b0b0-0000-4000-8000-0000000000b0":"tide-table-4567cdef","c0c0c0c0-0000-4000-8000-0000000000c0":"garden-map-89ab0123"}
+  },
+  "sessions": {
+    "rs-dev-a": {"lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","name":"rs-dev-a"},
+    "rs-dev-b": {"lineage":"b0b0b0b0-0000-4000-8000-0000000000b0","name":"rs-dev-b"},
+    "rs-dev-c": {"lineage":"c0c0c0c0-0000-4000-8000-0000000000c0","name":"rs-dev-c"},
+    "fixer-1": {"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001"},
+    "fixer-2": {"lineage":"d2d2d2d2-0000-4000-8000-0000000000d2","name":"FIX-00000002"},
+    "fixer-3": {"lineage":"d3d3d3d3-0000-4000-8000-0000000000d3","name":"FIX-00000003"},
+    "fixer-4": {"lineage":"d4d4d4d4-0000-4000-8000-0000000000d4","name":"FIX-00000004"},
+    "fixer-5": {"lineage":"d5d5d5d5-0000-4000-8000-0000000000d5","name":"FIX-00000005"},
+    "fixer-6": {"lineage":"d6d6d6d6-0000-4000-8000-0000000000d6","name":"FIX-00000006"},
+    "fixer-1-again": {"lineage":"e1e1e1e1-0000-4000-8000-0000000000e1","name":"FIX-00000001"}
+  },
+  "scenarios": [
+    {
+      "name": "A press is answered for each subject, and starts nothing twice",
+      "steps": [
+        {
+          "note": "Nothing is there, and three may work at once",
+          "at": 1770000010,
+          "count": "",
+          "status": 200,
+          "reply": {"queued":0,"working":0,"ready":0,"short":0,"limit":3}
+        },
+        {
+          "note": "A session reports a bug",
+          "at": 1770000020,
+          "as": "rs-dev-a",
+          "finding": {"submit":{"submission_id":"sub-report-01","description":"Renaming a recipe drops its servings","impact":"The card shows an empty number","evidence":[{"text":"Renamed Soup to Stew: servings was empty after a reload"}],"next_check":"Rename a recipe and read its servings back"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000001","rev":1,"replayed":false}
+        },
+        {
+          "note": "Another session reports it in other words",
+          "at": 1770000030,
+          "as": "rs-dev-a",
+          "finding": {"submit":{"submission_id":"sub-report-02","description":"Servings are gone after a new name","impact":"The number has to be typed again","evidence":[{"text":"Renamed Salad: the field was empty"}],"next_check":"Rename one and look"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000002","rev":1,"replayed":false}
+        },
+        {
+          "note": "The operator groups the second under the first",
+          "at": 1770000040,
+          "as": "operator",
+          "finding": {"act":{"action":"link","id":"f-000000000002","if_rev":1,"link":{"kind":"repeat","finding":"f-000000000001"}}},
+          "status": 200,
+          "reply": {"ok":true,"finding":{"id":"f-000000000002","seq":2,"rev":2,"state":"open","submission_id":"sub-report-02","description":"Servings are gone after a new name","impact":"The number has to be typed again","evidence":[{"text":"Renamed Salad: the field was empty"}],"next_check":"Rename one and look","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","label":"rs-dev-a"},"run":null,"turn":null,"revision":null,"repeats":0,"created_at":1770000030,"updated_at":1770000040,"same_as":"f-000000000001","fix":null,"decided_at":null,"seen_at":1770000030}}
+        },
+        {
+          "note": "A bug that two sessions report from two repositories",
+          "at": 1770000050,
+          "as": "rs-dev-b",
+          "finding": {"submit":{"submission_id":"sub-report-03","description":"The tide table skips the last day of a month","impact":"A reader plans for the wrong day","evidence":[{"text":"January has 30 rows"}],"next_check":"Count the rows of January"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000003","rev":1,"replayed":false}
+        },
+        {
+          "note": "The other session",
+          "at": 1770000060,
+          "as": "rs-dev-a",
+          "finding": {"submit":{"submission_id":"sub-report-04","description":"The tide table skips the last day of a month","impact":"A reader plans for the wrong day","evidence":[{"text":"January has 30 rows"}],"next_check":"Count the rows of January","repeats":"f-000000000003"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000003","rev":2,"replayed":false}
+        },
+        {
+          "note": "A bug in a repository that is not served",
+          "at": 1770000070,
+          "as": "rs-dev-c",
+          "finding": {"submit":{"submission_id":"sub-report-05","description":"The map draws the pond twice","impact":"The plan is hard to read","evidence":[{"text":"Opened the plan: two ponds"}],"next_check":"Open the plan"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000004","rev":1,"replayed":false}
+        },
+        {
+          "note": "A bug that is none",
+          "at": 1770000080,
+          "as": "rs-dev-a",
+          "finding": {"submit":{"submission_id":"sub-report-06","description":"The recipe list is not sorted after an import","impact":"A new recipe is hard to find","evidence":[{"text":"Imported Apple pie: it was the last row"}],"next_check":"Import one recipe and read the order"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000005","rev":1,"replayed":false}
+        },
+        {
+          "note": "The operator dismisses it",
+          "at": 1770000090,
+          "as": "operator",
+          "finding": {"act":{"action":"dismiss","id":"f-000000000005","if_rev":1,"reason":"The order is by date on purpose"}},
+          "status": 200,
+          "reply": {"ok":true,"finding":{"id":"f-000000000005","seq":5,"rev":2,"state":"dismissed","submission_id":"sub-report-06","description":"The recipe list is not sorted after an import","impact":"A new recipe is hard to find","evidence":[{"text":"Imported Apple pie: it was the last row"}],"next_check":"Import one recipe and read the order","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","label":"rs-dev-a"},"run":null,"turn":null,"revision":null,"repeats":0,"created_at":1770000080,"updated_at":1770000090,"same_as":null,"fix":null,"decided_at":1770000090,"seen_at":1770000080}}
+        },
+        {
+          "note": "Which repository each is about: where all its sessions worked, or null. A finding that is not there is null too",
+          "at": 1770000100,
+          "read": "suggest=f-000000000001,f-000000000003,f-000000000004,f-000000000005,f-000000000099",
+          "status": 200,
+          "reply": {"suggested":[{"subject":"f-000000000001","repository":"recipe-box-0123abcd"},{"subject":"f-000000000003","repository":null},{"subject":"f-000000000004","repository":null},{"subject":"f-000000000005","repository":"recipe-box-0123abcd"},{"subject":"f-000000000099","repository":null}],"repositories":["recipe-box-0123abcd","tide-table-4567cdef"]}
+        },
+        {
+          "note": "A press without the decision secret",
+          "at": 1770000110,
+          "as": "rs-dev-a",
+          "act": {"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"}]},
+          "status": 403,
+          "reply": {"ok":false,"code":"not_operator","error":"only the operator may do this"}
+        },
+        {
+          "note": "One press for six: only the first can start",
+          "at": 1770000120,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000002","if_rev":2,"repository":"recipe-box-0123abcd"},{"id":"f-000000000003","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000004","if_rev":1,"repository":"garden-map-89ab0123"},{"id":"f-000000000005","if_rev":2,"repository":"recipe-box-0123abcd"},{"id":"f-000000000099","if_rev":1,"repository":"recipe-box-0123abcd"}]},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":null}},{"subject":"f-000000000002","outcome":"bad_state","job":null},{"subject":"f-000000000003","outcome":"stale_rev","job":null},{"subject":"f-000000000004","outcome":"unknown_repository","job":null},{"subject":"f-000000000005","outcome":"bad_state","job":null},{"subject":"f-000000000099","outcome":"unknown_subject","job":null}],"replayed":false}
+        },
+        {
+          "note": "The answer was lost and the page sends the same press again",
+          "at": 1770000130,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000002","if_rev":2,"repository":"recipe-box-0123abcd"},{"id":"f-000000000003","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000004","if_rev":1,"repository":"garden-map-89ab0123"},{"id":"f-000000000005","if_rev":2,"repository":"recipe-box-0123abcd"},{"id":"f-000000000099","if_rev":1,"repository":"recipe-box-0123abcd"}]},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":null}},{"subject":"f-000000000002","outcome":"bad_state","job":null},{"subject":"f-000000000003","outcome":"stale_rev","job":null},{"subject":"f-000000000004","outcome":"unknown_repository","job":null},{"subject":"f-000000000005","outcome":"bad_state","job":null},{"subject":"f-000000000099","outcome":"unknown_subject","job":null}],"replayed":true}
+        },
+        {
+          "note": "The same press for something else",
+          "at": 1770000140,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000001","subjects":[{"id":"f-000000000003","if_rev":2,"repository":"tide-table-4567cdef"}]},
+          "status": 409,
+          "reply": {"ok":false,"code":"press_conflict","error":"this press was used for other subjects"}
+        },
+        {
+          "note": "Another page presses on the same problem: it gets the job that is there",
+          "at": 1770000150,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000002","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"}]},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"has_job","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":null}}],"replayed":false}
+        },
+        {
+          "note": "The newest job of each problem on the page. One without a job is left out",
+          "at": 1770000160,
+          "read": "subjects=f-000000000001,f-000000000003",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":null}}]}
+        },
+        {
+          "note": "One waits its turn",
+          "at": 1770000170,
+          "count": "",
+          "status": 200,
+          "reply": {"queued":1,"working":0,"ready":0,"short":0,"limit":3}
+        },
+        {
+          "note": "STOP takes it out of the queue",
+          "at": 1770000180,
+          "as": "operator",
+          "act": {"action":"stop","job":"FIX-00000001"},
+          "status": 200,
+          "reply": {"ok":true,"job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":1770000180}}
+        },
+        {
+          "note": "The first press again: its job as it stands, and no new one",
+          "at": 1770000190,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000002","if_rev":2,"repository":"recipe-box-0123abcd"},{"id":"f-000000000003","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000004","if_rev":1,"repository":"garden-map-89ab0123"},{"id":"f-000000000005","if_rev":2,"repository":"recipe-box-0123abcd"},{"id":"f-000000000099","if_rev":1,"repository":"recipe-box-0123abcd"}]},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":1770000180}},{"subject":"f-000000000002","outcome":"bad_state","job":null},{"subject":"f-000000000003","outcome":"stale_rev","job":null},{"subject":"f-000000000004","outcome":"unknown_repository","job":null},{"subject":"f-000000000005","outcome":"bad_state","job":null},{"subject":"f-000000000099","outcome":"unknown_subject","job":null}],"replayed":true}
+        },
+        {
+          "note": "The second press made no job, so it was not kept: sent again it makes one",
+          "at": 1770000200,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000002","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"}]},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000200,"started_at":null,"settled_at":null}}],"replayed":false}
+        },
+        {
+          "note": "Both jobs of the problem, the newest first",
+          "at": 1770000210,
+          "read": "subject=f-000000000001",
+          "status": 200,
+          "reply": {"jobs":[{"id":"FIX-00000002","seq":2,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000200,"started_at":null,"settled_at":null},{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":1770000180}],"next_before":null}
+        },
+        {
+          "note": "Those that were stopped",
+          "at": 1770000220,
+          "read": "state=stopped",
+          "status": 200,
+          "reply": {"jobs":[{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":1770000180}],"next_before":null}
+        },
+        {
+          "note": "A page of one",
+          "at": 1770000230,
+          "read": "limit=1",
+          "status": 200,
+          "reply": {"jobs":[{"id":"FIX-00000002","seq":2,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000200,"started_at":null,"settled_at":null}],"next_before":2}
+        },
+        {
+          "note": "And the one after it",
+          "at": 1770000240,
+          "read": "limit=1&before=2",
+          "status": 200,
+          "reply": {"jobs":[{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":1770000180}],"next_before":null}
+        }
+      ]
+    },
+    {
+      "name": "Jobs start in turn, and stop",
+      "steps": [
+        {
+          "note": "Bug 1",
+          "at": 1770100010,
+          "as": "rs-dev-a",
+          "finding": {"submit":{"submission_id":"sub-report-07","description":"Page 1 of the book is blank","impact":"Nobody can read it","evidence":[{"text":"Opened page 1"}],"next_check":"Open page 1"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000001","rev":1,"replayed":false}
+        },
+        {
+          "note": "Bug 2",
+          "at": 1770100020,
+          "as": "rs-dev-a",
+          "finding": {"submit":{"submission_id":"sub-report-08","description":"Page 2 of the book is blank","impact":"Nobody can read it","evidence":[{"text":"Opened page 2"}],"next_check":"Open page 2"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000002","rev":1,"replayed":false}
+        },
+        {
+          "note": "Bug 3",
+          "at": 1770100030,
+          "as": "rs-dev-a",
+          "finding": {"submit":{"submission_id":"sub-report-09","description":"Page 3 of the book is blank","impact":"Nobody can read it","evidence":[{"text":"Opened page 3"}],"next_check":"Open page 3"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000003","rev":1,"replayed":false}
+        },
+        {
+          "note": "Bug 4",
+          "at": 1770100040,
+          "as": "rs-dev-a",
+          "finding": {"submit":{"submission_id":"sub-report-10","description":"Page 4 of the book is blank","impact":"Nobody can read it","evidence":[{"text":"Opened page 4"}],"next_check":"Open page 4"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000004","rev":1,"replayed":false}
+        },
+        {
+          "note": "Bug 5",
+          "at": 1770100050,
+          "as": "rs-dev-a",
+          "finding": {"submit":{"submission_id":"sub-report-11","description":"Page 5 of the book is blank","impact":"Nobody can read it","evidence":[{"text":"Opened page 5"}],"next_check":"Open page 5"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000005","rev":1,"replayed":false}
+        },
+        {
+          "note": "All five are queued, oldest first",
+          "at": 1770100060,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000010","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000002","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000003","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000004","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000005","if_rev":1,"repository":"recipe-box-0123abcd"}]},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null}},{"subject":"f-000000000002","outcome":"queued","job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null}},{"subject":"f-000000000003","outcome":"queued","job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000003","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null}},{"subject":"f-000000000004","outcome":"queued","job":{"id":"FIX-00000004","seq":4,"subject":"f-000000000004","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null}},{"subject":"f-000000000005","outcome":"queued","job":{"id":"FIX-00000005","seq":5,"subject":"f-000000000005","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null}}],"replayed":false}
+        },
+        {
+          "note": "Two at once",
+          "at": 1770100070,
+          "as": "operator",
+          "act": {"action":"limit","limit":2},
+          "status": 200,
+          "reply": {"ok":true,"limit":2}
+        },
+        {
+          "note": "The first job takes a session, on disk before that is started",
+          "at": 1770100080,
+          "claim": "fixer-1",
+          "status": 200,
+          "reply": {"job":"FIX-00000001"}
+        },
+        {
+          "note": "It starts",
+          "at": 1770100090,
+          "read": "subjects=f-000000000001",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"starting","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":null},"pr":null,"reason":null,"at":1770100060,"started_at":1770100080,"settled_at":null}}]}
+        },
+        {
+          "note": "That session never came: the job is queued again, in its old place",
+          "at": 1770100100,
+          "came": {"session":"fixer-1","event":"lost"}
+        },
+        {
+          "note": "No account could start it",
+          "at": 1770100110,
+          "hold": {"job":"FIX-00000001","why":"no_account"}
+        },
+        {
+          "note": "It says why it waits",
+          "at": 1770100120,
+          "read": "subjects=f-000000000001",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":"no_account","session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null}}]}
+        },
+        {
+          "note": "A verb from the session that never came",
+          "at": 1770100130,
+          "as": "fixer-1",
+          "verb": {"verb":"brief"},
+          "status": 403,
+          "reply": {"ok":false,"code":"no_job","error":"this session has no job"}
+        },
+        {
+          "note": "Its next turn, with another session",
+          "at": 1770100140,
+          "claim": "fixer-1-again",
+          "status": 200,
+          "reply": {"job":"FIX-00000001"}
+        },
+        {
+          "note": "It is up",
+          "at": 1770100150,
+          "came": {"session":"fixer-1-again","event":"up"}
+        },
+        {
+          "note": "The second job",
+          "at": 1770100160,
+          "claim": "fixer-2",
+          "status": 200,
+          "reply": {"job":"FIX-00000002"}
+        },
+        {
+          "note": "Two are at work, so no third is claimed",
+          "at": 1770100170,
+          "claim": "fixer-3",
+          "status": 200,
+          "reply": {"job":null}
+        },
+        {
+          "note": "One that starts counts as working",
+          "at": 1770100180,
+          "count": "",
+          "status": 200,
+          "reply": {"queued":3,"working":2,"ready":0,"short":0,"limit":2}
+        },
+        {
+          "note": "STOP while it starts",
+          "at": 1770100190,
+          "as": "operator",
+          "act": {"action":"stop","job":"FIX-00000002"},
+          "status": 200,
+          "reply": {"ok":true,"job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":{"lineage":"d2d2d2d2-0000-4000-8000-0000000000d2","name":"FIX-00000002","now":null},"pr":null,"reason":null,"at":1770100060,"started_at":1770100160,"settled_at":1770100190}}
+        },
+        {
+          "note": "STOP again: it is stopped",
+          "at": 1770100200,
+          "as": "operator",
+          "act": {"action":"stop","job":"FIX-00000002"},
+          "status": 200,
+          "reply": {"ok":true,"job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":{"lineage":"d2d2d2d2-0000-4000-8000-0000000000d2","name":"FIX-00000002","now":null},"pr":null,"reason":null,"at":1770100060,"started_at":1770100160,"settled_at":1770100190}}
+        },
+        {
+          "note": "Its session comes up all the same",
+          "at": 1770100210,
+          "came": {"session":"fixer-2","event":"up"}
+        },
+        {
+          "note": "The job stays stopped, with a session that is open",
+          "at": 1770100220,
+          "read": "subjects=f-000000000002",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000002","job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":{"lineage":"d2d2d2d2-0000-4000-8000-0000000000d2","name":"FIX-00000002","now":"busy"},"pr":null,"reason":null,"at":1770100060,"started_at":1770100160,"settled_at":1770100190}}]}
+        },
+        {
+          "note": "Its first verb tells it to do nothing",
+          "at": 1770100230,
+          "as": "fixer-2",
+          "verb": {"verb":"brief"},
+          "status": 422,
+          "reply": {"ok":false,"code":"job_over","state":"stopped","error":"this job is over: do nothing more"}
+        },
+        {
+          "note": "There is room for the third",
+          "at": 1770100240,
+          "claim": "fixer-3",
+          "status": 200,
+          "reply": {"job":"FIX-00000003"}
+        },
+        {
+          "note": "Its first verb proves that it is up",
+          "at": 1770100250,
+          "as": "fixer-3",
+          "verb": {"verb":"brief"},
+          "status": 200,
+          "reply": {"ok":true,"job":"FIX-00000003","repository":"recipe-box-0123abcd","problem":{"reports":[{"finding":"f-000000000003","at":1770100030,"description":"Page 3 of the book is blank","impact":"Nobody can read it","evidence":[{"text":"Opened page 3"}],"next_check":"Open page 3"}],"left_out":0,"fix":null},"lesson":null}
+        },
+        {
+          "note": "So it works",
+          "at": 1770100260,
+          "read": "subjects=f-000000000003",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000003","job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000003","repository":"recipe-box-0123abcd","state":"working","held":null,"session":{"lineage":"d3d3d3d3-0000-4000-8000-0000000000d3","name":"FIX-00000003","now":null},"pr":null,"reason":null,"at":1770100060,"started_at":1770100240,"settled_at":null}}]}
+        },
+        {
+          "note": "One at once: both that work go on",
+          "at": 1770100270,
+          "as": "operator",
+          "act": {"action":"limit","limit":1},
+          "status": 200,
+          "reply": {"ok":true,"limit":1}
+        },
+        {
+          "note": "But no other starts",
+          "at": 1770100280,
+          "claim": "fixer-4",
+          "status": 200,
+          "reply": {"job":null}
+        },
+        {
+          "note": "The live sessions cannot be read",
+          "at": 1770100290,
+          "now": {"session":"fixer-3","now":null}
+        },
+        {
+          "note": "That ends nothing",
+          "at": 1770100300,
+          "read": "subjects=f-000000000003",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000003","job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000003","repository":"recipe-box-0123abcd","state":"working","held":null,"session":{"lineage":"d3d3d3d3-0000-4000-8000-0000000000d3","name":"FIX-00000003","now":null},"pr":null,"reason":null,"at":1770100060,"started_at":1770100240,"settled_at":null}}]}
+        },
+        {
+          "note": "It is idle",
+          "at": 1770100310,
+          "now": {"session":"fixer-3","now":"idle"}
+        },
+        {
+          "note": "And works still: it has said nothing",
+          "at": 1770100320,
+          "count": "",
+          "status": 200,
+          "reply": {"queued":2,"working":2,"ready":0,"short":0,"limit":1}
+        },
+        {
+          "note": "It is closed by hand",
+          "at": 1770100330,
+          "now": {"session":"fixer-3","now":"gone"}
+        },
+        {
+          "note": "It named nothing, so the job ended",
+          "at": 1770100340,
+          "read": "subjects=f-000000000003",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000003","job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000003","repository":"recipe-box-0123abcd","state":"ended","held":null,"session":{"lineage":"d3d3d3d3-0000-4000-8000-0000000000d3","name":"FIX-00000003","now":"gone"},"pr":null,"reason":null,"at":1770100060,"started_at":1770100240,"settled_at":1770100330}}]}
+        },
+        {
+          "note": "A job that ended is not stopped",
+          "at": 1770100350,
+          "as": "operator",
+          "act": {"action":"stop","job":"FIX-00000003"},
+          "status": 422,
+          "reply": {"ok":false,"code":"bad_state","state":"ended","error":"that does not apply to its state"}
+        },
+        {
+          "note": "No such job",
+          "at": 1770100360,
+          "as": "operator",
+          "act": {"action":"stop","job":"FIX-00000099"},
+          "status": 422,
+          "reply": {"ok":false,"code":"unknown_job","error":"no such job"}
+        },
+        {
+          "note": "STOP of one that works leaves its session open",
+          "at": 1770100370,
+          "as": "operator",
+          "act": {"action":"stop","job":"FIX-00000001"},
+          "status": 200,
+          "reply": {"ok":true,"job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":{"lineage":"e1e1e1e1-0000-4000-8000-0000000000e1","name":"FIX-00000001","now":"busy"},"pr":null,"reason":null,"at":1770100060,"started_at":1770100140,"settled_at":1770100370}}
+        },
+        {
+          "note": "The rest of the queue is stopped, and nothing else",
+          "at": 1770100380,
+          "as": "operator",
+          "act": {"action":"stop_queued"},
+          "status": 200,
+          "reply": {"ok":true,"stopped":2}
+        },
+        {
+          "note": "Only the one that ended waits for the operator",
+          "at": 1770100390,
+          "count": "",
+          "status": 200,
+          "reply": {"queued":0,"working":0,"ready":0,"short":1,"limit":1}
+        },
+        {
+          "note": "Its session is idle, the other one is busy",
+          "at": 1770100400,
+          "now": {"session":"fixer-1-again","now":"idle"}
+        },
+        {
+          "note": "Idle sessions of settled jobs are closed. One that is gone is in neither list",
+          "at": 1770100410,
+          "as": "operator",
+          "act": {"action":"close_sessions","jobs":["FIX-00000001","FIX-00000002","FIX-00000003","FIX-00000004"]},
+          "status": 200,
+          "reply": {"ok":true,"closed":["FIX-00000001"],"left":["FIX-00000002"]}
+        },
+        {
+          "note": "FIX again after it ended: a new job",
+          "at": 1770100420,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000011","subjects":[{"id":"f-000000000003","if_rev":1,"repository":"recipe-box-0123abcd"}]},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000003","outcome":"queued","job":{"id":"FIX-00000006","seq":6,"subject":"f-000000000003","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770100420,"started_at":null,"settled_at":null}}],"replayed":false}
+        },
+        {
+          "note": "Which one now waits its turn, so nothing fell short",
+          "at": 1770100430,
+          "count": "",
+          "status": 200,
+          "reply": {"queued":1,"working":0,"ready":0,"short":0,"limit":1}
+        }
+      ]
+    },
+    {
+      "name": "An agent answers, and the problem waits with its pull request",
+      "steps": [
+        {
+          "note": "A bug",
+          "at": 1770200010,
+          "as": "rs-dev-a",
+          "finding": {"submit":{"submission_id":"sub-report-12","description":"Renaming a recipe drops its servings","impact":"The card shows an empty number","evidence":[{"text":"Renamed Soup to Stew: servings was empty after a reload"}],"next_check":"Rename a recipe and read its servings back"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000001","rev":1,"replayed":false}
+        },
+        {
+          "note": "Seen again",
+          "at": 1770200020,
+          "as": "rs-dev-a",
+          "finding": {"submit":{"submission_id":"sub-report-13","description":"Servings are gone after a new name","impact":"The number has to be typed again","evidence":[{"text":"Renamed Salad: the field was empty"}],"next_check":"Rename one and look","repeats":"f-000000000001"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000001","rev":2,"replayed":false}
+        },
+        {
+          "note": "Another bug",
+          "at": 1770200030,
+          "as": "rs-dev-a",
+          "finding": {"submit":{"submission_id":"sub-report-14","description":"The recipe list is not sorted after an import","impact":"A new recipe is hard to find","evidence":[{"text":"Imported Apple pie: it was the last row"}],"next_check":"Import one recipe and read the order"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000002","rev":1,"replayed":false}
+        },
+        {
+          "note": "FIX for both",
+          "at": 1770200040,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000020","subjects":[{"id":"f-000000000001","if_rev":2,"repository":"recipe-box-0123abcd"},{"id":"f-000000000002","if_rev":1,"repository":"recipe-box-0123abcd"}]},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770200040,"started_at":null,"settled_at":null}},{"subject":"f-000000000002","outcome":"queued","job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770200040,"started_at":null,"settled_at":null}}],"replayed":false}
+        },
+        {
+          "note": "The first",
+          "at": 1770200050,
+          "claim": "fixer-1",
+          "status": 200,
+          "reply": {"job":"FIX-00000001"}
+        },
+        {
+          "note": "Is up",
+          "at": 1770200060,
+          "came": {"session":"fixer-1","event":"up"}
+        },
+        {
+          "note": "The second",
+          "at": 1770200070,
+          "claim": "fixer-2",
+          "status": 200,
+          "reply": {"job":"FIX-00000002"}
+        },
+        {
+          "note": "Is up",
+          "at": 1770200080,
+          "came": {"session":"fixer-2","event":"up"}
+        },
+        {
+          "note": "A brief for a pane that has no job",
+          "at": 1770200090,
+          "as": "rs-dev-a",
+          "verb": {"verb":"brief"},
+          "status": 403,
+          "reply": {"ok":false,"code":"no_job","error":"this session has no job"}
+        },
+        {
+          "note": "Nor can it say that something is ready",
+          "at": 1770200100,
+          "as": "rs-dev-a",
+          "verb": {"verb":"ready","pr":"https://github.com/sample-org/recipe-box/pull/12"},
+          "status": 403,
+          "reply": {"ok":false,"code":"no_job","error":"this session has no job"}
+        },
+        {
+          "note": "The brief holds every report",
+          "at": 1770200110,
+          "as": "fixer-1",
+          "verb": {"verb":"brief"},
+          "status": 200,
+          "reply": {"ok":true,"job":"FIX-00000001","repository":"recipe-box-0123abcd","problem":{"reports":[{"finding":"f-000000000001","at":1770200010,"description":"Renaming a recipe drops its servings","impact":"The card shows an empty number","evidence":[{"text":"Renamed Soup to Stew: servings was empty after a reload"}],"next_check":"Rename a recipe and read its servings back"},{"finding":"f-000000000001","at":1770200020,"description":"Servings are gone after a new name","impact":"The number has to be typed again","evidence":[{"text":"Renamed Salad: the field was empty"}],"next_check":"Rename one and look"}],"left_out":0,"fix":null},"lesson":null}
+        },
+        {
+          "note": "An issue is no pull request",
+          "at": 1770200120,
+          "as": "fixer-1",
+          "verb": {"verb":"ready","pr":"https://github.com/sample-org/recipe-box/issues/12"},
+          "status": 422,
+          "reply": {"ok":false,"code":"not_a_pull_request","error":"a link to a pull request on GitHub"}
+        },
+        {
+          "note": "Nor is one on another host",
+          "at": 1770200130,
+          "as": "fixer-1",
+          "verb": {"verb":"ready","pr":"https://git.example.org/sample-org/recipe-box/pull/12"},
+          "status": 422,
+          "reply": {"ok":false,"code":"not_a_pull_request","error":"a link to a pull request on GitHub"}
+        },
+        {
+          "note": "The job works on",
+          "at": 1770200140,
+          "read": "subjects=f-000000000001",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"working","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":"busy"},"pr":null,"reason":null,"at":1770200040,"started_at":1770200050,"settled_at":null}}]}
+        },
+        {
+          "note": "Ready, with a page under the pull request",
+          "at": 1770200150,
+          "as": "fixer-1",
+          "verb": {"verb":"ready","pr":"https://github.com/sample-org/recipe-box/pull/12/files"},
+          "status": 200,
+          "reply": {"ok":true,"job":"FIX-00000001","pr":"https://github.com/sample-org/recipe-box/pull/12","replayed":false}
+        },
+        {
+          "note": "The reply was lost, and it says so again",
+          "at": 1770200160,
+          "as": "fixer-1",
+          "verb": {"verb":"ready","pr":"https://github.com/sample-org/recipe-box/pull/12"},
+          "status": 200,
+          "reply": {"ok":true,"job":"FIX-00000001","pr":"https://github.com/sample-org/recipe-box/pull/12","replayed":true}
+        },
+        {
+          "note": "Another pull request",
+          "at": 1770200170,
+          "as": "fixer-1",
+          "verb": {"verb":"ready","pr":"https://github.com/sample-org/recipe-box/pull/13"},
+          "status": 409,
+          "reply": {"ok":false,"code":"other_pull_request","pr":"https://github.com/sample-org/recipe-box/pull/12","error":"the job is ready with another pull request"}
+        },
+        {
+          "note": "It is too late for a cannot",
+          "at": 1770200180,
+          "as": "fixer-1",
+          "verb": {"verb":"cannot","reason":"The checks are red"},
+          "status": 422,
+          "reply": {"ok":false,"code":"bad_state","state":"ready","error":"that does not apply to its state"}
+        },
+        {
+          "note": "The brief can be read again",
+          "at": 1770200190,
+          "as": "fixer-1",
+          "verb": {"verb":"brief"},
+          "status": 200,
+          "reply": {"ok":true,"job":"FIX-00000001","repository":"recipe-box-0123abcd","problem":{"reports":[{"finding":"f-000000000001","at":1770200010,"description":"Renaming a recipe drops its servings","impact":"The card shows an empty number","evidence":[{"text":"Renamed Soup to Stew: servings was empty after a reload"}],"next_check":"Rename a recipe and read its servings back"},{"finding":"f-000000000001","at":1770200020,"description":"Servings are gone after a new name","impact":"The number has to be typed again","evidence":[{"text":"Renamed Salad: the field was empty"}],"next_check":"Rename one and look"}],"left_out":0,"fix":{"ref":"https://github.com/sample-org/recipe-box/pull/12","at":1770200150,"by":"agent"}},"lesson":null}
+        },
+        {
+          "note": "The problem has the claim once, with the job as its submission",
+          "at": 1770200200,
+          "finding": {"read":"id=f-000000000001"},
+          "status": 200,
+          "reply": {"finding":{"id":"f-000000000001","seq":1,"rev":3,"state":"open","submission_id":"sub-report-12","description":"Renaming a recipe drops its servings","impact":"The card shows an empty number","evidence":[{"text":"Renamed Soup to Stew: servings was empty after a reload"}],"next_check":"Rename a recipe and read its servings back","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","label":"rs-dev-a"},"run":null,"turn":null,"revision":null,"repeats":1,"created_at":1770200010,"updated_at":1770200150,"same_as":null,"fix":{"ref":"https://github.com/sample-org/recipe-box/pull/12","at":1770200150,"by":"agent"},"decided_at":null,"seen_at":1770200020},"history":[{"kind":"claimed","actor":{"kind":"agent","lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001"},"submission_id":"FIX-00000001","source":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","label":"FIX-00000001"},"run":null,"turn":null,"revision":null,"ref":"https://github.com/sample-org/recipe-box/pull/12","rev":3,"at":1770200150},{"kind":"repeated","actor":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","label":"rs-dev-a"},"run":null,"turn":null,"revision":null,"submission_id":"sub-report-13","description":"Servings are gone after a new name","impact":"The number has to be typed again","evidence":[{"text":"Renamed Salad: the field was empty"}],"next_check":"Rename one and look","rev":2,"at":1770200020},{"kind":"captured","actor":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","name":"rs-dev-a"},"rev":1,"at":1770200010}],"next_before":null}
+        },
+        {
+          "note": "It waits with a fix",
+          "at": 1770200210,
+          "finding": {"count":""},
+          "status": 200,
+          "reply": {"open":2,"deferred":0,"resolved":0,"dismissed":0,"problems":{"open":1,"fix_waits":1,"came_back":0}}
+        },
+        {
+          "note": "The job is ready",
+          "at": 1770200220,
+          "read": "subjects=f-000000000001",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"ready","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":"busy"},"pr":"https://github.com/sample-org/recipe-box/pull/12","reason":null,"at":1770200040,"started_at":1770200050,"settled_at":1770200150}}]}
+        },
+        {
+          "note": "The other one cannot",
+          "at": 1770200230,
+          "as": "fixer-2",
+          "verb": {"verb":"cannot","reason":"The list is sorted by date on purpose: tests/order.py says so."},
+          "status": 200,
+          "reply": {"ok":true,"job":"FIX-00000002","replayed":false}
+        },
+        {
+          "note": "The same words again",
+          "at": 1770200240,
+          "as": "fixer-2",
+          "verb": {"verb":"cannot","reason":"The list is sorted by date on purpose: tests/order.py says so."},
+          "status": 200,
+          "reply": {"ok":true,"job":"FIX-00000002","replayed":true}
+        },
+        {
+          "note": "Other words",
+          "at": 1770200250,
+          "as": "fixer-2",
+          "verb": {"verb":"cannot","reason":"It is slow"},
+          "status": 422,
+          "reply": {"ok":false,"code":"job_over","state":"cannot","error":"this job is over: do nothing more"}
+        },
+        {
+          "note": "Then a pull request after all: the job is over",
+          "at": 1770200260,
+          "as": "fixer-2",
+          "verb": {"verb":"ready","pr":"https://github.com/sample-org/recipe-box/pull/14"},
+          "status": 422,
+          "reply": {"ok":false,"code":"job_over","state":"cannot","error":"this job is over: do nothing more"}
+        },
+        {
+          "note": "One is ready, one fell short",
+          "at": 1770200270,
+          "count": "",
+          "status": 200,
+          "reply": {"queued":0,"working":0,"ready":1,"short":1,"limit":3}
+        },
+        {
+          "note": "The finding is as it was",
+          "at": 1770200280,
+          "finding": {"read":"id=f-000000000002"},
+          "status": 200,
+          "reply": {"finding":{"id":"f-000000000002","seq":2,"rev":1,"state":"open","submission_id":"sub-report-14","description":"The recipe list is not sorted after an import","impact":"A new recipe is hard to find","evidence":[{"text":"Imported Apple pie: it was the last row"}],"next_check":"Import one recipe and read the order","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","label":"rs-dev-a"},"run":null,"turn":null,"revision":null,"repeats":0,"created_at":1770200030,"updated_at":1770200030,"same_as":null,"fix":null,"decided_at":null,"seen_at":1770200030},"history":[{"kind":"captured","actor":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","name":"rs-dev-a"},"rev":1,"at":1770200030}],"next_before":null}
+        },
+        {
+          "note": "FIX on both: the first waits with its pull request, the second gets a new job",
+          "at": 1770200290,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000021","subjects":[{"id":"f-000000000001","if_rev":3,"repository":"recipe-box-0123abcd"},{"id":"f-000000000002","if_rev":1,"repository":"recipe-box-0123abcd"}]},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"has_job","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"ready","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":"busy"},"pr":"https://github.com/sample-org/recipe-box/pull/12","reason":null,"at":1770200040,"started_at":1770200050,"settled_at":1770200150}},{"subject":"f-000000000002","outcome":"queued","job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770200290,"started_at":null,"settled_at":null}}],"replayed":false}
+        },
+        {
+          "note": "That one is not wanted",
+          "at": 1770200300,
+          "as": "operator",
+          "act": {"action":"stop","job":"FIX-00000003"},
+          "status": 200,
+          "reply": {"ok":true,"job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770200290,"started_at":null,"settled_at":1770200300}}
+        },
+        {
+          "note": "The pull request was closed and not merged. STOP sets it aside",
+          "at": 1770200310,
+          "as": "operator",
+          "act": {"action":"stop","job":"FIX-00000001"},
+          "status": 200,
+          "reply": {"ok":true,"job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":"busy"},"pr":"https://github.com/sample-org/recipe-box/pull/12","reason":null,"at":1770200040,"started_at":1770200050,"settled_at":1770200310}}
+        },
+        {
+          "note": "Its session is told so",
+          "at": 1770200320,
+          "as": "fixer-1",
+          "verb": {"verb":"brief"},
+          "status": 422,
+          "reply": {"ok":false,"code":"job_over","state":"stopped","error":"this job is over: do nothing more"}
+        },
+        {
+          "note": "Now FIX makes a new job, though the problem still says that a fix waits",
+          "at": 1770200330,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000022","subjects":[{"id":"f-000000000001","if_rev":3,"repository":"recipe-box-0123abcd"}]},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000004","seq":4,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770200330,"started_at":null,"settled_at":null}}],"replayed":false}
+        },
+        {
+          "note": "It is claimed",
+          "at": 1770200340,
+          "claim": "fixer-4",
+          "status": 200,
+          "reply": {"job":"FIX-00000004"}
+        },
+        {
+          "note": "And ready with its first verb",
+          "at": 1770200350,
+          "as": "fixer-4",
+          "verb": {"verb":"ready","pr":"https://github.com/sample-org/recipe-box/pull/15"},
+          "status": 200,
+          "reply": {"ok":true,"job":"FIX-00000004","pr":"https://github.com/sample-org/recipe-box/pull/15","replayed":false}
+        },
+        {
+          "note": "It has landed, so the operator resolves the problem",
+          "at": 1770200360,
+          "as": "operator",
+          "finding": {"act":{"action":"resolve","id":"f-000000000001","if_rev":4,"reason":"https://github.com/sample-org/recipe-box/pull/15"}},
+          "status": 200,
+          "reply": {"ok":true,"finding":{"id":"f-000000000001","seq":1,"rev":5,"state":"resolved","submission_id":"sub-report-12","description":"Renaming a recipe drops its servings","impact":"The card shows an empty number","evidence":[{"text":"Renamed Soup to Stew: servings was empty after a reload"}],"next_check":"Rename a recipe and read its servings back","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","label":"rs-dev-a"},"run":null,"turn":null,"revision":null,"repeats":1,"created_at":1770200010,"updated_at":1770200360,"same_as":null,"fix":{"ref":"https://github.com/sample-org/recipe-box/pull/15","at":1770200350,"by":"agent"},"decided_at":1770200360,"seen_at":1770200020}}
+        },
+        {
+          "note": "What is resolved waits for nobody",
+          "at": 1770200370,
+          "count": "",
+          "status": 200,
+          "reply": {"queued":0,"working":0,"ready":0,"short":0,"limit":3}
+        },
+        {
+          "note": "A resolved problem cannot be started",
+          "at": 1770200380,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000023","subjects":[{"id":"f-000000000001","if_rev":5,"repository":"recipe-box-0123abcd"}]},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"bad_state","job":null}],"replayed":false}
+        },
+        {
+          "note": "The bug is seen again",
+          "at": 1770200390,
+          "as": "rs-dev-b",
+          "finding": {"submit":{"submission_id":"sub-report-15","description":"Renaming a recipe drops its servings","impact":"The card shows an empty number","evidence":[{"text":"Renamed Soup to Stew: servings was empty after a reload"}],"next_check":"Rename a recipe and read its servings back","repeats":"f-000000000001"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000001","rev":6,"replayed":false}
+        },
+        {
+          "note": "It came back: the old pull request does not hold it",
+          "at": 1770200400,
+          "count": "",
+          "status": 200,
+          "reply": {"queued":0,"working":0,"ready":0,"short":0,"limit":3}
+        },
+        {
+          "note": "FIX again",
+          "at": 1770200410,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000024","subjects":[{"id":"f-000000000001","if_rev":6,"repository":"recipe-box-0123abcd"}]},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000005","seq":5,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770200410,"started_at":null,"settled_at":null}}],"replayed":false}
+        },
+        {
+          "note": "A third report of the other bug",
+          "at": 1770200420,
+          "as": "rs-dev-b",
+          "finding": {"submit":{"submission_id":"sub-report-16","description":"The recipe list is not sorted after an import","impact":"A new recipe is hard to find","evidence":[{"text":"Imported Apple pie: it was the last row"}],"next_check":"Import one recipe and read the order"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000003","rev":1,"replayed":false}
+        },
+        {
+          "note": "The operator groups the older one under it",
+          "at": 1770200430,
+          "as": "operator",
+          "finding": {"act":{"action":"link","id":"f-000000000002","if_rev":1,"link":{"kind":"repeat","finding":"f-000000000003"}}},
+          "status": 200,
+          "reply": {"ok":true,"finding":{"id":"f-000000000002","seq":2,"rev":2,"state":"open","submission_id":"sub-report-14","description":"The recipe list is not sorted after an import","impact":"A new recipe is hard to find","evidence":[{"text":"Imported Apple pie: it was the last row"}],"next_check":"Import one recipe and read the order","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","label":"rs-dev-a"},"run":null,"turn":null,"revision":null,"repeats":0,"created_at":1770200030,"updated_at":1770200430,"same_as":"f-000000000003","fix":null,"decided_at":null,"seen_at":1770200030}}
+        },
+        {
+          "note": "A job is found by the new head of its problem",
+          "at": 1770200440,
+          "read": "subjects=f-000000000003",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000003","job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770200290,"started_at":null,"settled_at":1770200300}}]}
+        }
+      ]
+    },
+    {
+      "name": "A lesson becomes code, and comes back",
+      "steps": [
+        {
+          "note": "Run 1 ends",
+          "at": 1770300010,
+          "lesson": {"end":{"run":"R0501-0a01","title":"Run 1","repository":"recipe-box-0123abcd","friction":true}}
+        },
+        {
+          "note": "REFLECT",
+          "at": 1770300020,
+          "as": "operator",
+          "lesson": {"act":{"action":"reflect","run":"R0501-0a01","if_rev":0}},
+          "status": 200,
+          "reply": {"ok":true,"run":{"run":"R0501-0a01","title":"Run 1","friction":true,"repository":"recipe-box-0123abcd","ended_at":1770300010,"rev":1,"reflection":{"run":"R0501-0a01","attempt":1,"state":"running","reason":null,"said":null,"lesson":null,"packet_digest":null,"started_at":1770300020,"sent_at":null,"ended_at":null,"usage":null}},"replayed":false}
+        },
+        {
+          "note": "It drafts a lesson",
+          "at": 1770300030,
+          "lesson": {"settle":{"run":"R0501-0a01","sent_at":1770300020,"packet_digest":"sha256:ccfadf5144f9342a17e6fd8acd01ca2e89866838fa6d3478f1172bb774a1c7c2","usage":null,"answer":{"tried":[{"what":"Renamed the column alone.","verdict":"hurt","why":"The view that reads it failed.","evidence":["e1"]}],"lesson":{"cue":"a step renames a column","lesson":"Search the views for the old name first.","evidence":["e1"],"confidence":"medium","why":"One failure and its fix.","scope":{"paths":[],"terms":["column"]}}},"evidence":[{"id":"e1","kind":"ci","step":"S1","at":1770300015,"text":"failing: test_weekly_menu, no such column: portions","digest":"sha256:2c5739cc7a8f59f320220172c92701b85439e84bf7ed7b445e8bdc0029bff604"}]}},
+          "status": 200,
+          "reply": {"run":"R0501-0a01","attempt":1,"state":"lesson","reason":null,"said":null,"lesson":"L-00000001","packet_digest":"sha256:ccfadf5144f9342a17e6fd8acd01ca2e89866838fa6d3478f1172bb774a1c7c2","started_at":1770300020,"sent_at":1770300020,"ended_at":1770300030,"usage":null}
+        },
+        {
+          "note": "A draft cannot be applied",
+          "at": 1770300040,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000030","subjects":[{"id":"L-00000001","if_rev":1,"repository":"recipe-box-0123abcd"}]},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"bad_state","job":null}],"replayed":false}
+        },
+        {
+          "note": "KEEP",
+          "at": 1770300050,
+          "as": "operator",
+          "lesson": {"act":{"action":"keep","id":"L-00000001","if_rev":1}},
+          "status": 200,
+          "reply": {"ok":true,"lesson":{"id":"L-00000001","seq":1,"rev":2,"repository":"recipe-box-0123abcd","run":"R0501-0a01","at":1770300030,"updated_at":1770300050,"state":"kept","expires_at":1775484050,"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]},"evidence":["e1"],"confidence":"medium","why":"One failure and its fix.","again":0,"reports":0,"wrong":null,"runs":0,"claim":null,"applied":null,"came_back":null}}
+        },
+        {
+          "note": "A step is given it",
+          "at": 1770300060,
+          "lesson": {"assign":{"run":"R0502-0a02","step":"S1","title":"Add a menu table","repository":"recipe-box-0123abcd","arm":"given","lessons":[{"id":"L-00000001","match":{"paths":[],"terms":["column"]}}]}},
+          "status": 200,
+          "reply": {"run":"R0502-0a02","step":"S1","title":"Add a menu table","repository":"recipe-box-0123abcd","arm":"given","at":1770300060,"lessons":[{"id":"L-00000001","rev":2,"match":{"paths":[],"terms":["column"]}}],"read_at":null}
+        },
+        {
+          "note": "A step of the same run goes without: that is one run",
+          "at": 1770300070,
+          "lesson": {"assign":{"run":"R0502-0a02","step":"S2","title":"Add a menu table","repository":"recipe-box-0123abcd","arm":"held_out","lessons":[{"id":"L-00000001","match":{"paths":[],"terms":["column"]}}]}},
+          "status": 200,
+          "reply": {"run":"R0502-0a02","step":"S2","title":"Add a menu table","repository":"recipe-box-0123abcd","arm":"held_out","at":1770300070,"lessons":[{"id":"L-00000001","rev":2,"match":{"paths":[],"terms":["column"]}}],"read_at":null}
+        },
+        {
+          "note": "A step of a second run",
+          "at": 1770300080,
+          "lesson": {"assign":{"run":"R0503-0a03","step":"S1","title":"Add a menu table","repository":"recipe-box-0123abcd","arm":"given","lessons":[{"id":"L-00000001","match":{"paths":[],"terms":["column"]}}]}},
+          "status": 200,
+          "reply": {"run":"R0503-0a03","step":"S1","title":"Add a menu table","repository":"recipe-box-0123abcd","arm":"given","at":1770300080,"lessons":[{"id":"L-00000001","rev":2,"match":{"paths":[],"terms":["column"]}}],"read_at":null}
+        },
+        {
+          "note": "Lessons are switched off",
+          "at": 1770300090,
+          "lessons": "off"
+        },
+        {
+          "note": "APPLY while they are",
+          "at": 1770300100,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000031","subjects":[{"id":"L-00000001","if_rev":2,"repository":"recipe-box-0123abcd"}]},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"off","job":null}],"replayed":false}
+        },
+        {
+          "note": "On again",
+          "at": 1770300110,
+          "lessons": "on"
+        },
+        {
+          "note": "A lesson is about its own repository",
+          "at": 1770300120,
+          "read": "suggest=L-00000001",
+          "status": 200,
+          "reply": {"suggested":[{"subject":"L-00000001","repository":"recipe-box-0123abcd"}],"repositories":["recipe-box-0123abcd","tide-table-4567cdef"]}
+        },
+        {
+          "note": "APPLY",
+          "at": 1770300130,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000032","subjects":[{"id":"L-00000001","if_rev":2,"repository":"recipe-box-0123abcd"}]},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770300130,"started_at":null,"settled_at":null}}],"replayed":false}
+        },
+        {
+          "note": "It takes a session",
+          "at": 1770300140,
+          "claim": "fixer-1",
+          "status": 200,
+          "reply": {"job":"FIX-00000001"}
+        },
+        {
+          "note": "The lesson is given while its job works: that is a third run",
+          "at": 1770300150,
+          "lesson": {"assign":{"run":"R0504-0a04","step":"S1","title":"Add a menu table","repository":"recipe-box-0123abcd","arm":"given","lessons":[{"id":"L-00000001","match":{"paths":[],"terms":["column"]}}]}},
+          "status": 200,
+          "reply": {"run":"R0504-0a04","step":"S1","title":"Add a menu table","repository":"recipe-box-0123abcd","arm":"given","at":1770300150,"lessons":[{"id":"L-00000001","rev":2,"match":{"paths":[],"terms":["column"]}}],"read_at":null}
+        },
+        {
+          "note": "The brief is the lesson, its history, its evidence and where it was given",
+          "at": 1770300160,
+          "as": "fixer-1",
+          "verb": {"verb":"brief"},
+          "status": 200,
+          "reply": {"ok":true,"job":"FIX-00000001","repository":"recipe-box-0123abcd","problem":null,"lesson":{"lesson":{"id":"L-00000001","seq":1,"rev":2,"repository":"recipe-box-0123abcd","run":"R0501-0a01","at":1770300030,"updated_at":1770300050,"state":"kept","expires_at":1775484050,"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]},"evidence":["e1"],"confidence":"medium","why":"One failure and its fix.","again":0,"reports":0,"wrong":null,"claim":null,"applied":null,"came_back":null},"source":{"attempt":1,"tried":[{"what":"Renamed the column alone.","verdict":"hurt","why":"The view that reads it failed.","evidence":["e1"]}],"cited":[{"id":"e1","kind":"ci","step":"S1","at":1770300015,"text":"failing: test_weekly_menu, no such column: portions","cut":false}]},"history":[{"kind":"decided","decision":"keep","from":"draft","to":"kept","reason":null,"words":{"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]}},"expires_at":1775484050,"rev":2,"at":1770300050},{"kind":"drafted","rev":1,"at":1770300030,"words":{"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]}}}],"given":[{"run":"R0504-0a04","step":"S1","title":"Add a menu table","at":1770300150,"match":{"paths":[],"terms":["column"]}},{"run":"R0503-0a03","step":"S1","title":"Add a menu table","at":1770300080,"match":{"paths":[],"terms":["column"]}},{"run":"R0502-0a02","step":"S1","title":"Add a menu table","at":1770300060,"match":{"paths":[],"terms":["column"]}}]}}
+        },
+        {
+          "note": "Ready",
+          "at": 1770300170,
+          "as": "fixer-1",
+          "verb": {"verb":"ready","pr":"https://github.com/sample-org/recipe-box/pull/31"},
+          "status": 200,
+          "reply": {"ok":true,"job":"FIX-00000001","pr":"https://github.com/sample-org/recipe-box/pull/31","replayed":false}
+        },
+        {
+          "note": "And again",
+          "at": 1770300180,
+          "as": "fixer-1",
+          "verb": {"verb":"ready","pr":"https://github.com/sample-org/recipe-box/pull/31"},
+          "status": 200,
+          "reply": {"ok":true,"job":"FIX-00000001","pr":"https://github.com/sample-org/recipe-box/pull/31","replayed":true}
+        },
+        {
+          "note": "The lesson has the claim once. It is kept still, and keeps recurring",
+          "at": 1770300190,
+          "lesson": {"read":"id=L-00000001"},
+          "status": 200,
+          "reply": {"lesson":{"id":"L-00000001","seq":1,"rev":3,"repository":"recipe-box-0123abcd","run":"R0501-0a01","at":1770300030,"updated_at":1770300170,"state":"kept","expires_at":1775484050,"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]},"evidence":["e1"],"confidence":"medium","why":"One failure and its fix.","again":0,"reports":0,"wrong":null,"runs":3,"claim":{"link":"https://github.com/sample-org/recipe-box/pull/31","at":1770300170},"applied":null,"came_back":null},"source":{"attempt":1,"tried":[{"what":"Renamed the column alone.","verdict":"hurt","why":"The view that reads it failed.","evidence":["e1"]}],"cited":[{"id":"e1","kind":"ci","step":"S1","at":1770300015,"text":"failing: test_weekly_menu, no such column: portions","cut":false}]},"history":[{"kind":"claimed","by":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001"},"link":"https://github.com/sample-org/recipe-box/pull/31","rev":3,"at":1770300170},{"kind":"decided","decision":"keep","from":"draft","to":"kept","reason":null,"words":{"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]}},"expires_at":1775484050,"rev":2,"at":1770300050},{"kind":"drafted","rev":1,"at":1770300030,"words":{"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]}}}],"next_before":null,"assignments":[{"run":"R0504-0a04","step":"S1","title":"Add a menu table","repository":"recipe-box-0123abcd","arm":"given","at":1770300150,"lessons":[{"id":"L-00000001","rev":2,"match":{"paths":[],"terms":["column"]}}],"read_at":null},{"run":"R0503-0a03","step":"S1","title":"Add a menu table","repository":"recipe-box-0123abcd","arm":"given","at":1770300080,"lessons":[{"id":"L-00000001","rev":2,"match":{"paths":[],"terms":["column"]}}],"read_at":null},{"run":"R0502-0a02","step":"S2","title":"Add a menu table","repository":"recipe-box-0123abcd","arm":"held_out","at":1770300070,"lessons":[{"id":"L-00000001","rev":2,"match":{"paths":[],"terms":["column"]}}],"read_at":null},{"run":"R0502-0a02","step":"S1","title":"Add a menu table","repository":"recipe-box-0123abcd","arm":"given","at":1770300060,"lessons":[{"id":"L-00000001","rev":2,"match":{"paths":[],"terms":["column"]}}],"read_at":null}],"given":3,"held_out":1}
+        },
+        {
+          "note": "Its job holds it",
+          "at": 1770300200,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000033","subjects":[{"id":"L-00000001","if_rev":3,"repository":"recipe-box-0123abcd"}]},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"has_job","job":{"id":"FIX-00000001","seq":1,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"ready","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":null},"pr":"https://github.com/sample-org/recipe-box/pull/31","reason":null,"at":1770300130,"started_at":1770300140,"settled_at":1770300170}}],"replayed":false}
+        },
+        {
+          "note": "A session cannot mark it applied",
+          "at": 1770300210,
+          "as": "fixer-1",
+          "lesson": {"act":{"action":"applied","id":"L-00000001","if_rev":3,"link":"https://github.com/sample-org/recipe-box/pull/31"}},
+          "status": 403,
+          "reply": {"ok":false,"code":"not_operator","error":"only the operator may do this"}
+        },
+        {
+          "note": "MARK APPLIED from a page that has not seen the claim",
+          "at": 1770300220,
+          "as": "operator",
+          "lesson": {"act":{"action":"applied","id":"L-00000001","if_rev":2,"link":"https://github.com/sample-org/recipe-box/pull/31"}},
+          "status": 409,
+          "reply": {"ok":false,"code":"stale_rev","lesson":{"id":"L-00000001","seq":1,"rev":3,"repository":"recipe-box-0123abcd","run":"R0501-0a01","at":1770300030,"updated_at":1770300170,"state":"kept","expires_at":1775484050,"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]},"evidence":["e1"],"confidence":"medium","why":"One failure and its fix.","again":0,"reports":0,"wrong":null,"runs":3,"claim":{"link":"https://github.com/sample-org/recipe-box/pull/31","at":1770300170},"applied":null,"came_back":null},"error":"the lesson has changed since that rev"}
+        },
+        {
+          "note": "MARK APPLIED: it is retired, and names what took its place",
+          "at": 1770300230,
+          "as": "operator",
+          "lesson": {"act":{"action":"applied","id":"L-00000001","if_rev":3,"link":"https://github.com/sample-org/recipe-box/pull/31","reason":"A test refuses it now"}},
+          "status": 200,
+          "reply": {"ok":true,"lesson":{"id":"L-00000001","seq":1,"rev":4,"repository":"recipe-box-0123abcd","run":"R0501-0a01","at":1770300030,"updated_at":1770300230,"state":"retired","expires_at":1775484050,"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]},"evidence":["e1"],"confidence":"medium","why":"One failure and its fix.","again":0,"reports":0,"wrong":null,"runs":3,"claim":{"link":"https://github.com/sample-org/recipe-box/pull/31","at":1770300170},"applied":{"link":"https://github.com/sample-org/recipe-box/pull/31","at":1770300230},"came_back":null}}
+        },
+        {
+          "note": "Twice is once",
+          "at": 1770300240,
+          "as": "operator",
+          "lesson": {"act":{"action":"applied","id":"L-00000001","if_rev":4,"link":"https://github.com/sample-org/recipe-box/pull/31"}},
+          "status": 422,
+          "reply": {"ok":false,"code":"bad_transition","error":"that decision does not apply to its state"}
+        },
+        {
+          "note": "An applied lesson cannot be applied again by an agent",
+          "at": 1770300250,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000034","subjects":[{"id":"L-00000001","if_rev":4,"repository":"recipe-box-0123abcd"}]},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"bad_state","job":null}],"replayed":false}
+        },
+        {
+          "note": "Its job waits for nobody",
+          "at": 1770300260,
+          "count": "",
+          "status": 200,
+          "reply": {"queued":0,"working":0,"ready":0,"short":0,"limit":3}
+        },
+        {
+          "note": "A later run ends",
+          "at": 1770300270,
+          "lesson": {"end":{"run":"R0505-0a05","title":"Run 5","repository":"recipe-box-0123abcd","friction":true}}
+        },
+        {
+          "note": "REFLECT",
+          "at": 1770300280,
+          "as": "operator",
+          "lesson": {"act":{"action":"reflect","run":"R0505-0a05","if_rev":0}},
+          "status": 200,
+          "reply": {"ok":true,"run":{"run":"R0505-0a05","title":"Run 5","friction":true,"repository":"recipe-box-0123abcd","ended_at":1770300270,"rev":1,"reflection":{"run":"R0505-0a05","attempt":1,"state":"running","reason":null,"said":null,"lesson":null,"packet_digest":null,"started_at":1770300280,"sent_at":null,"ended_at":null,"usage":null}},"replayed":false}
+        },
+        {
+          "note": "It teaches the same",
+          "at": 1770300290,
+          "lesson": {"settle":{"run":"R0505-0a05","sent_at":1770300280,"packet_digest":"sha256:8bc4da4167d7091f0a53cfe1b835a21d868b82f91f183e0f1369baab9d3736ce","usage":null,"answer":{"tried":[{"what":"Renamed the column alone.","verdict":"hurt","why":"The view that reads it failed.","evidence":["e1"]}],"same_as":"L-00000001"},"evidence":[{"id":"e1","kind":"ci","step":"S1","at":1770300275,"text":"failing: test_weekly_menu, no such column: portions","digest":"sha256:2c5739cc7a8f59f320220172c92701b85439e84bf7ed7b445e8bdc0029bff604"}]}},
+          "status": 200,
+          "reply": {"run":"R0505-0a05","attempt":1,"state":"same_as","reason":null,"said":null,"lesson":"L-00000001","packet_digest":"sha256:8bc4da4167d7091f0a53cfe1b835a21d868b82f91f183e0f1369baab9d3736ce","started_at":1770300280,"sent_at":1770300280,"ended_at":1770300290,"usage":null}
+        },
+        {
+          "note": "One more run ends",
+          "at": 1770300300,
+          "lesson": {"end":{"run":"R0506-0a06","title":"Run 6","repository":"recipe-box-0123abcd","friction":true}}
+        },
+        {
+          "note": "REFLECT",
+          "at": 1770300310,
+          "as": "operator",
+          "lesson": {"act":{"action":"reflect","run":"R0506-0a06","if_rev":0}},
+          "status": 200,
+          "reply": {"ok":true,"run":{"run":"R0506-0a06","title":"Run 6","friction":true,"repository":"recipe-box-0123abcd","ended_at":1770300300,"rev":1,"reflection":{"run":"R0506-0a06","attempt":1,"state":"running","reason":null,"said":null,"lesson":null,"packet_digest":null,"started_at":1770300310,"sent_at":null,"ended_at":null,"usage":null}},"replayed":false}
+        },
+        {
+          "note": "And teaches the same",
+          "at": 1770300320,
+          "lesson": {"settle":{"run":"R0506-0a06","sent_at":1770300310,"packet_digest":"sha256:c5512ef277663eeb3bdc2110cac397f31b9d3d56404af44314fe8d19a7cb95ba","usage":null,"answer":{"tried":[{"what":"Renamed the column alone.","verdict":"hurt","why":"The view that reads it failed.","evidence":["e1"]}],"same_as":"L-00000001"},"evidence":[{"id":"e1","kind":"ci","step":"S1","at":1770300305,"text":"failing: test_weekly_menu, no such column: portions","digest":"sha256:2c5739cc7a8f59f320220172c92701b85439e84bf7ed7b445e8bdc0029bff604"}]}},
+          "status": 200,
+          "reply": {"run":"R0506-0a06","attempt":1,"state":"same_as","reason":null,"said":null,"lesson":"L-00000001","packet_digest":"sha256:c5512ef277663eeb3bdc2110cac397f31b9d3d56404af44314fe8d19a7cb95ba","started_at":1770300310,"sent_at":1770300310,"ended_at":1770300320,"usage":null}
+        },
+        {
+          "note": "The applied lesson came back, from two runs. Its rev did not move",
+          "at": 1770300330,
+          "lesson": {"read":"id=L-00000001"},
+          "status": 200,
+          "reply": {"lesson":{"id":"L-00000001","seq":1,"rev":4,"repository":"recipe-box-0123abcd","run":"R0501-0a01","at":1770300030,"updated_at":1770300230,"state":"retired","expires_at":1775484050,"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]},"evidence":["e1"],"confidence":"medium","why":"One failure and its fix.","again":2,"reports":0,"wrong":null,"runs":3,"claim":{"link":"https://github.com/sample-org/recipe-box/pull/31","at":1770300170},"applied":{"link":"https://github.com/sample-org/recipe-box/pull/31","at":1770300230},"came_back":{"runs":2,"run":"R0506-0a06","at":1770300300}},"source":{"attempt":1,"tried":[{"what":"Renamed the column alone.","verdict":"hurt","why":"The view that reads it failed.","evidence":["e1"]}],"cited":[{"id":"e1","kind":"ci","step":"S1","at":1770300015,"text":"failing: test_weekly_menu, no such column: portions","cut":false}]},"history":[{"kind":"decided","decision":"applied","from":"kept","to":"retired","reason":"A test refuses it now","words":null,"expires_at":1775484050,"link":"https://github.com/sample-org/recipe-box/pull/31","rev":4,"at":1770300230},{"kind":"claimed","by":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001"},"link":"https://github.com/sample-org/recipe-box/pull/31","rev":3,"at":1770300170},{"kind":"decided","decision":"keep","from":"draft","to":"kept","reason":null,"words":{"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]}},"expires_at":1775484050,"rev":2,"at":1770300050},{"kind":"drafted","rev":1,"at":1770300030,"words":{"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]}}}],"next_before":null,"assignments":[{"run":"R0504-0a04","step":"S1","title":"Add a menu table","repository":"recipe-box-0123abcd","arm":"given","at":1770300150,"lessons":[{"id":"L-00000001","rev":2,"match":{"paths":[],"terms":["column"]}}],"read_at":null},{"run":"R0503-0a03","step":"S1","title":"Add a menu table","repository":"recipe-box-0123abcd","arm":"given","at":1770300080,"lessons":[{"id":"L-00000001","rev":2,"match":{"paths":[],"terms":["column"]}}],"read_at":null},{"run":"R0502-0a02","step":"S2","title":"Add a menu table","repository":"recipe-box-0123abcd","arm":"held_out","at":1770300070,"lessons":[{"id":"L-00000001","rev":2,"match":{"paths":[],"terms":["column"]}}],"read_at":null},{"run":"R0502-0a02","step":"S1","title":"Add a menu table","repository":"recipe-box-0123abcd","arm":"given","at":1770300060,"lessons":[{"id":"L-00000001","rev":2,"match":{"paths":[],"terms":["column"]}}],"read_at":null}],"given":3,"held_out":1}
+        }
+      ]
+    },
+    {
+      "name": "A lesson is retired by hand while its job works, and one is applied with no job",
+      "steps": [
+        {
+          "note": "Run 1 ends",
+          "at": 1770400010,
+          "lesson": {"end":{"run":"R0601-0b01","title":"Run 1","repository":"recipe-box-0123abcd","friction":true}}
+        },
+        {
+          "note": "REFLECT",
+          "at": 1770400020,
+          "as": "operator",
+          "lesson": {"act":{"action":"reflect","run":"R0601-0b01","if_rev":0}},
+          "status": 200,
+          "reply": {"ok":true,"run":{"run":"R0601-0b01","title":"Run 1","friction":true,"repository":"recipe-box-0123abcd","ended_at":1770400010,"rev":1,"reflection":{"run":"R0601-0b01","attempt":1,"state":"running","reason":null,"said":null,"lesson":null,"packet_digest":null,"started_at":1770400020,"sent_at":null,"ended_at":null,"usage":null}},"replayed":false}
+        },
+        {
+          "note": "It drafts a lesson",
+          "at": 1770400030,
+          "lesson": {"settle":{"run":"R0601-0b01","sent_at":1770400020,"packet_digest":"sha256:b0bcb9cbe41398dd0129fe0e9ba69b15ed7093b625c9e8fb391fe4fbe6123282","usage":null,"answer":{"tried":[{"what":"Renamed the column alone.","verdict":"hurt","why":"The view that reads it failed.","evidence":["e1"]}],"lesson":{"cue":"a step renames a column","lesson":"Search the views for the old name first.","evidence":["e1"],"confidence":"medium","why":"One failure and its fix.","scope":{"paths":[],"terms":["column"]}}},"evidence":[{"id":"e1","kind":"ci","step":"S1","at":1770400015,"text":"failing: test_weekly_menu, no such column: portions","digest":"sha256:2c5739cc7a8f59f320220172c92701b85439e84bf7ed7b445e8bdc0029bff604"}]}},
+          "status": 200,
+          "reply": {"run":"R0601-0b01","attempt":1,"state":"lesson","reason":null,"said":null,"lesson":"L-00000001","packet_digest":"sha256:b0bcb9cbe41398dd0129fe0e9ba69b15ed7093b625c9e8fb391fe4fbe6123282","started_at":1770400020,"sent_at":1770400020,"ended_at":1770400030,"usage":null}
+        },
+        {
+          "note": "Run 2 ends",
+          "at": 1770400040,
+          "lesson": {"end":{"run":"R0602-0b02","title":"Run 2","repository":"recipe-box-0123abcd","friction":true}}
+        },
+        {
+          "note": "REFLECT",
+          "at": 1770400050,
+          "as": "operator",
+          "lesson": {"act":{"action":"reflect","run":"R0602-0b02","if_rev":0}},
+          "status": 200,
+          "reply": {"ok":true,"run":{"run":"R0602-0b02","title":"Run 2","friction":true,"repository":"recipe-box-0123abcd","ended_at":1770400040,"rev":1,"reflection":{"run":"R0602-0b02","attempt":1,"state":"running","reason":null,"said":null,"lesson":null,"packet_digest":null,"started_at":1770400050,"sent_at":null,"ended_at":null,"usage":null}},"replayed":false}
+        },
+        {
+          "note": "It drafts a lesson",
+          "at": 1770400060,
+          "lesson": {"settle":{"run":"R0602-0b02","sent_at":1770400050,"packet_digest":"sha256:ba2caa0cef4ee4f88214e26f14875774fdbf68d9e75486267f4a74267dd1aa3c","usage":null,"answer":{"tried":[{"what":"Renamed the column alone.","verdict":"hurt","why":"The view that reads it failed.","evidence":["e1"]}],"lesson":{"cue":"a check needs the test database","lesson":"Start it before the first test.","evidence":["e1"],"confidence":"medium","why":"One failure and its fix.","scope":{"paths":[],"terms":["database"]}}},"evidence":[{"id":"e1","kind":"ci","step":"S1","at":1770400045,"text":"failing: test_weekly_menu, no such column: portions","digest":"sha256:2c5739cc7a8f59f320220172c92701b85439e84bf7ed7b445e8bdc0029bff604"}]}},
+          "status": 200,
+          "reply": {"run":"R0602-0b02","attempt":1,"state":"lesson","reason":null,"said":null,"lesson":"L-00000002","packet_digest":"sha256:ba2caa0cef4ee4f88214e26f14875774fdbf68d9e75486267f4a74267dd1aa3c","started_at":1770400050,"sent_at":1770400050,"ended_at":1770400060,"usage":null}
+        },
+        {
+          "note": "KEEP the first",
+          "at": 1770400070,
+          "as": "operator",
+          "lesson": {"act":{"action":"keep","id":"L-00000001","if_rev":1}},
+          "status": 200,
+          "reply": {"ok":true,"lesson":{"id":"L-00000001","seq":1,"rev":2,"repository":"recipe-box-0123abcd","run":"R0601-0b01","at":1770400030,"updated_at":1770400070,"state":"kept","expires_at":1775584070,"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]},"evidence":["e1"],"confidence":"medium","why":"One failure and its fix.","again":0,"reports":0,"wrong":null,"runs":0,"claim":null,"applied":null,"came_back":null}}
+        },
+        {
+          "note": "KEEP the second",
+          "at": 1770400080,
+          "as": "operator",
+          "lesson": {"act":{"action":"keep","id":"L-00000002","if_rev":1}},
+          "status": 200,
+          "reply": {"ok":true,"lesson":{"id":"L-00000002","seq":2,"rev":2,"repository":"recipe-box-0123abcd","run":"R0602-0b02","at":1770400060,"updated_at":1770400080,"state":"kept","expires_at":1775584080,"cue":"a check needs the test database","lesson":"Start it before the first test.","scope":{"paths":[],"terms":["database"]},"evidence":["e1"],"confidence":"medium","why":"One failure and its fix.","again":0,"reports":0,"wrong":null,"runs":0,"claim":null,"applied":null,"came_back":null}}
+        },
+        {
+          "note": "A run ends before the second is applied",
+          "at": 1770400090,
+          "lesson": {"end":{"run":"R0603-0b03","title":"Run 3","repository":"recipe-box-0123abcd","friction":true}}
+        },
+        {
+          "note": "APPLY the first",
+          "at": 1770400100,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000040","subjects":[{"id":"L-00000001","if_rev":2,"repository":"recipe-box-0123abcd"}]},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770400100,"started_at":null,"settled_at":null}}],"replayed":false}
+        },
+        {
+          "note": "It takes a session",
+          "at": 1770400110,
+          "claim": "fixer-1",
+          "status": 200,
+          "reply": {"job":"FIX-00000001"}
+        },
+        {
+          "note": "RETIRE by hand meanwhile",
+          "at": 1770400120,
+          "as": "operator",
+          "lesson": {"act":{"action":"retire","id":"L-00000001","if_rev":2}},
+          "status": 200,
+          "reply": {"ok":true,"lesson":{"id":"L-00000001","seq":1,"rev":3,"repository":"recipe-box-0123abcd","run":"R0601-0b01","at":1770400030,"updated_at":1770400120,"state":"retired","expires_at":1775584070,"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]},"evidence":["e1"],"confidence":"medium","why":"One failure and its fix.","again":0,"reports":0,"wrong":null,"runs":0,"claim":null,"applied":null,"came_back":null}}
+        },
+        {
+          "note": "The agent is ready all the same: the claim is kept and changes no state",
+          "at": 1770400130,
+          "as": "fixer-1",
+          "verb": {"verb":"ready","pr":"https://github.com/sample-org/recipe-box/pull/41"},
+          "status": 200,
+          "reply": {"ok":true,"job":"FIX-00000001","pr":"https://github.com/sample-org/recipe-box/pull/41","replayed":false}
+        },
+        {
+          "note": "The lesson stays retired by hand",
+          "at": 1770400140,
+          "lesson": {"read":"id=L-00000001"},
+          "status": 200,
+          "reply": {"lesson":{"id":"L-00000001","seq":1,"rev":4,"repository":"recipe-box-0123abcd","run":"R0601-0b01","at":1770400030,"updated_at":1770400130,"state":"retired","expires_at":1775584070,"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]},"evidence":["e1"],"confidence":"medium","why":"One failure and its fix.","again":0,"reports":0,"wrong":null,"runs":0,"claim":{"link":"https://github.com/sample-org/recipe-box/pull/41","at":1770400130},"applied":null,"came_back":null},"source":{"attempt":1,"tried":[{"what":"Renamed the column alone.","verdict":"hurt","why":"The view that reads it failed.","evidence":["e1"]}],"cited":[{"id":"e1","kind":"ci","step":"S1","at":1770400015,"text":"failing: test_weekly_menu, no such column: portions","cut":false}]},"history":[{"kind":"claimed","by":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001"},"link":"https://github.com/sample-org/recipe-box/pull/41","rev":4,"at":1770400130},{"kind":"decided","decision":"retire","from":"kept","to":"retired","reason":null,"words":null,"expires_at":1775584070,"rev":3,"at":1770400120},{"kind":"decided","decision":"keep","from":"draft","to":"kept","reason":null,"words":{"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]}},"expires_at":1775584070,"rev":2,"at":1770400070},{"kind":"drafted","rev":1,"at":1770400030,"words":{"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]}}}],"next_before":null,"assignments":[],"given":0,"held_out":0}
+        },
+        {
+          "note": "It cannot be marked applied any more",
+          "at": 1770400150,
+          "as": "operator",
+          "lesson": {"act":{"action":"applied","id":"L-00000001","if_rev":4,"link":"https://github.com/sample-org/recipe-box/pull/41"}},
+          "status": 422,
+          "reply": {"ok":false,"code":"bad_transition","error":"that decision does not apply to its state"}
+        },
+        {
+          "note": "The second was made code by hand: a link is enough",
+          "at": 1770400160,
+          "as": "operator",
+          "lesson": {"act":{"action":"applied","id":"L-00000002","if_rev":2,"link":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567"}},
+          "status": 200,
+          "reply": {"ok":true,"lesson":{"id":"L-00000002","seq":2,"rev":3,"repository":"recipe-box-0123abcd","run":"R0602-0b02","at":1770400060,"updated_at":1770400160,"state":"retired","expires_at":1775584080,"cue":"a check needs the test database","lesson":"Start it before the first test.","scope":{"paths":[],"terms":["database"]},"evidence":["e1"],"confidence":"medium","why":"One failure and its fix.","again":0,"reports":0,"wrong":null,"runs":0,"claim":null,"applied":{"link":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567","at":1770400160},"came_back":null}}
+        },
+        {
+          "note": "The run from before is read now",
+          "at": 1770400170,
+          "as": "operator",
+          "lesson": {"act":{"action":"reflect","run":"R0603-0b03","if_rev":0}},
+          "status": 200,
+          "reply": {"ok":true,"run":{"run":"R0603-0b03","title":"Run 3","friction":true,"repository":"recipe-box-0123abcd","ended_at":1770400090,"rev":1,"reflection":{"run":"R0603-0b03","attempt":1,"state":"running","reason":null,"said":null,"lesson":null,"packet_digest":null,"started_at":1770400170,"sent_at":null,"ended_at":null,"usage":null}},"replayed":false}
+        },
+        {
+          "note": "It teaches the same",
+          "at": 1770400180,
+          "lesson": {"settle":{"run":"R0603-0b03","sent_at":1770400170,"packet_digest":"sha256:1f7f044e12b86c892374bf70cf6ef48328e9bef7af83d0f4110af9bc45cc3c48","usage":null,"answer":{"tried":[{"what":"Renamed the column alone.","verdict":"hurt","why":"The view that reads it failed.","evidence":["e1"]}],"same_as":"L-00000002"},"evidence":[{"id":"e1","kind":"ci","step":"S1","at":1770400165,"text":"failing: test_weekly_menu, no such column: portions","digest":"sha256:2c5739cc7a8f59f320220172c92701b85439e84bf7ed7b445e8bdc0029bff604"}]}},
+          "status": 200,
+          "reply": {"run":"R0603-0b03","attempt":1,"state":"same_as","reason":null,"said":null,"lesson":"L-00000002","packet_digest":"sha256:1f7f044e12b86c892374bf70cf6ef48328e9bef7af83d0f4110af9bc45cc3c48","started_at":1770400170,"sent_at":1770400170,"ended_at":1770400180,"usage":null}
+        },
+        {
+          "note": "That says nothing about the change: it did not come back",
+          "at": 1770400190,
+          "lesson": {"read":"id=L-00000002"},
+          "status": 200,
+          "reply": {"lesson":{"id":"L-00000002","seq":2,"rev":3,"repository":"recipe-box-0123abcd","run":"R0602-0b02","at":1770400060,"updated_at":1770400160,"state":"retired","expires_at":1775584080,"cue":"a check needs the test database","lesson":"Start it before the first test.","scope":{"paths":[],"terms":["database"]},"evidence":["e1"],"confidence":"medium","why":"One failure and its fix.","again":1,"reports":0,"wrong":null,"runs":0,"claim":null,"applied":{"link":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567","at":1770400160},"came_back":null},"source":{"attempt":1,"tried":[{"what":"Renamed the column alone.","verdict":"hurt","why":"The view that reads it failed.","evidence":["e1"]}],"cited":[{"id":"e1","kind":"ci","step":"S1","at":1770400045,"text":"failing: test_weekly_menu, no such column: portions","cut":false}]},"history":[{"kind":"decided","decision":"applied","from":"kept","to":"retired","reason":null,"words":null,"expires_at":1775584080,"link":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567","rev":3,"at":1770400160},{"kind":"decided","decision":"keep","from":"draft","to":"kept","reason":null,"words":{"cue":"a check needs the test database","lesson":"Start it before the first test.","scope":{"paths":[],"terms":["database"]}},"expires_at":1775584080,"rev":2,"at":1770400080},{"kind":"drafted","rev":1,"at":1770400060,"words":{"cue":"a check needs the test database","lesson":"Start it before the first test.","scope":{"paths":[],"terms":["database"]}}}],"next_before":null,"assignments":[],"given":0,"held_out":0}
+        }
+      ]
+    },
+    {
+      "name": "Everything is off with shared memory",
+      "steps": [
+        {
+          "note": "An action",
+          "at": 1770500010,
+          "off": true,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000050","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"}]},
+          "status": 503,
+          "reply": {"ok":false,"code":"off","feature":"shared_memory","error":"shared memory is off"}
+        },
+        {
+          "note": "A verb",
+          "at": 1770500020,
+          "off": true,
+          "as": "fixer-1",
+          "verb": {"verb":"brief"},
+          "status": 503,
+          "reply": {"ok":false,"code":"off","feature":"shared_memory","error":"shared memory is off"}
+        },
+        {
+          "note": "A read",
+          "at": 1770500030,
+          "off": true,
+          "read": "",
+          "status": 503,
+          "reply": {"ok":false,"code":"off","feature":"shared_memory","error":"shared memory is off"}
+        },
+        {
+          "note": "The counts",
+          "at": 1770500040,
+          "off": true,
+          "count": "",
+          "status": 503,
+          "reply": {"ok":false,"code":"off","feature":"shared_memory","error":"shared memory is off"}
+        }
+      ]
+    }
+  ],
+  "invalid": [
+    {"why":"no action","act":{}},
+    {"why":"an action that is not one","act":{"action":"merge","job":"FIX-00000001"}},
+    {"why":"a start with no press","act":{"action":"start","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"}]}},
+    {"why":"a press that is too short","act":{"action":"start","press":"p-1","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"}]}},
+    {"why":"a start of nothing","act":{"action":"start","press":"press-000001","subjects":[]}},
+    {"why":"a subject twice","act":{"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000001","if_rev":2,"repository":"recipe-box-0123abcd"}]}},
+    {"why":"a subject that is neither","act":{"action":"start","press":"press-000001","subjects":[{"id":"P-00000001","if_rev":1,"repository":"recipe-box-0123abcd"}]}},
+    {"why":"a subject without its rev","act":{"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","repository":"recipe-box-0123abcd"}]}},
+    {"why":"a subject without a repository","act":{"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","if_rev":1}]}},
+    {"why":"a repository that is a path","act":{"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"../recipe-box-0123abcd"}]}},
+    {"why":"a repository that is null","act":{"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","if_rev":1,"repository":null}]}},
+    {"why":"a start that writes the prompt","act":{"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd","prompt":"x"}]}},
+    {"why":"a start that picks an account","act":{"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"}],"profile":"one"}},
+    {"why":"a start that sets the limit","act":{"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"}],"limit":2}},
+    {"why":"a stop of no job","act":{"action":"stop"}},
+    {"why":"a stop by subject","act":{"action":"stop","job":"f-000000000001"}},
+    {"why":"a stop of the queue that names a job","act":{"action":"stop_queued","job":"FIX-00000001"}},
+    {"why":"a limit of none","act":{"action":"limit","limit":0}},
+    {"why":"a limit over the most","act":{"action":"limit","limit":7}},
+    {"why":"a limit that is text","act":{"action":"limit","limit":"3"}},
+    {"why":"a close of nothing","act":{"action":"close_sessions","jobs":[]}},
+    {"why":"a close by session","act":{"action":"close_sessions","sessions":["FIX-00000001"]}},
+    {"why":"a job twice","act":{"action":"close_sessions","jobs":["FIX-00000001","FIX-00000001"]}},
+    {"why":"no verb","verb":{}},
+    {"why":"a verb that is not one","verb":{"verb":"resolve"}},
+    {"why":"a brief of another job","verb":{"verb":"brief","job":"FIX-00000001"}},
+    {"why":"ready with nothing","verb":{"verb":"ready"}},
+    {"why":"ready with text","verb":{"verb":"ready","pr":"number 12"}},
+    {"why":"ready with an option","verb":{"verb":"ready","pr":"--repo=x"}},
+    {"why":"ready with a plain http link","verb":{"verb":"ready","pr":"http://github.com/sample-org/recipe-box/pull/12"}},
+    {"why":"ready that names its session","verb":{"verb":"ready","pr":"https://github.com/sample-org/recipe-box/pull/12","lineage":"d1d1d1d1-0000-4000-8000-0000000000d1"}},
+    {"why":"cannot without a reason","verb":{"verb":"cannot"}},
+    {"why":"cannot, blank","verb":{"verb":"cannot","reason":" \n"}},
+    {"why":"a parameter there is not","read":"job=FIX-00000001"},
+    {"why":"no subjects","read":"subjects="},
+    {"why":"a subject twice","read":"subjects=f-000000000001,f-000000000001"},
+    {"why":"subjects with a gap","read":"subjects=f-000000000001,,f-000000000002"},
+    {"why":"subjects in two parameters","read":"subjects=f-000000000001&subjects=f-000000000002"},
+    {"why":"subjects and a page","read":"subjects=f-000000000001&limit=5"},
+    {"why":"subjects and a suggestion","read":"subjects=f-000000000001&suggest=f-000000000001"},
+    {"why":"a state that is not one","read":"state=merged"},
+    {"why":"a limit of none","read":"limit=0"},
+    {"why":"a limit over the most","read":"limit=101"},
+    {"why":"before no job","read":"before=0"},
+    {"why":"landed of nothing","landed":{"fixes":[]}},
+    {"why":"landed of text","landed":{"fixes":[{"ref":"main"}]}},
+    {"why":"landed of an option","landed":{"fixes":[{"ref":"--help"}]}},
+    {"why":"landed of a path","landed":{"fixes":[{"ref":"../../recipe-box"}]}},
+    {"why":"landed of a fix twice","landed":{"fixes":[{"ref":"https://github.com/sample-org/recipe-box/pull/1"},{"ref":"https://github.com/sample-org/recipe-box/pull/1"}]}},
+    {"why":"landed that names a directory","landed":{"fixes":[{"ref":"https://github.com/sample-org/recipe-box/pull/1","directory":"/srv/projects/recipe-box"}]}}
+  ],
+  "links": [
+    {"ref":"https://github.com/sample-org/recipe-box/pull/12","change":{"kind":"pull","repository":"sample-org/recipe-box","number":12},"pull_request":"https://github.com/sample-org/recipe-box/pull/12"},
+    {"ref":"https://github.com/sample-org/recipe-box/pull/12/","change":{"kind":"pull","repository":"sample-org/recipe-box","number":12},"pull_request":"https://github.com/sample-org/recipe-box/pull/12"},
+    {"ref":"https://github.com/sample-org/recipe-box/pull/12/files","change":{"kind":"pull","repository":"sample-org/recipe-box","number":12},"pull_request":"https://github.com/sample-org/recipe-box/pull/12"},
+    {"ref":"https://github.com/sample-org/recipe-box/pull/12#issuecomment-1","change":{"kind":"pull","repository":"sample-org/recipe-box","number":12},"pull_request":"https://github.com/sample-org/recipe-box/pull/12"},
+    {"ref":"https://github.com/sample-org/recipe-box/pull/12?diff=split","change":{"kind":"pull","repository":"sample-org/recipe-box","number":12},"pull_request":"https://github.com/sample-org/recipe-box/pull/12"},
+    {"ref":"https://github.com/sample-org/recipe-box/pull/12/commits/0123456789abcdef0123456789abcdef01234567","change":{"kind":"pull","repository":"sample-org/recipe-box","number":12},"pull_request":"https://github.com/sample-org/recipe-box/pull/12"},
+    {"ref":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567","change":{"kind":"commit","repository":"sample-org/recipe-box","commit":"0123456789abcdef0123456789abcdef01234567"},"pull_request":null},
+    {"ref":"https://github.com/sample-org/recipe-box/commit/0123456","change":{"kind":"commit","repository":"sample-org/recipe-box","commit":"0123456"},"pull_request":null},
+    {"ref":"0123456789abcdef0123456789abcdef01234567","change":{"kind":"commit","repository":null,"commit":"0123456789abcdef0123456789abcdef01234567"},"pull_request":null},
+    {"ref":"sha256:abababababababababababababababababababababababababababababababab","change":"not_a_change","pull_request":null},
+    {"ref":"https://github.com/sample-org/recipe-box/pull/0","change":"not_a_change","pull_request":null},
+    {"ref":"https://github.com/sample-org/recipe-box/pull/12x","change":"not_a_change","pull_request":null},
+    {"ref":"https://github.com/sample-org/recipe-box/pull/","change":"not_a_change","pull_request":null},
+    {"ref":"https://github.com/sample-org/recipe-box/issues/12","change":"not_a_change","pull_request":null},
+    {"ref":"https://github.com/sample-org/recipe-box/pulls","change":"not_a_change","pull_request":null},
+    {"ref":"https://github.com/sample-org/recipe-box/commit/main","change":"not_a_change","pull_request":null},
+    {"ref":"https://github.com/sample-org/../pull/12","change":"not_a_change","pull_request":null},
+    {"ref":"https://github.com/-R/recipe-box/pull/12","change":"not_a_change","pull_request":null},
+    {"ref":"https://github.com/sample-org/.github/pull/3","change":{"kind":"pull","repository":"sample-org/.github","number":3},"pull_request":"https://github.com/sample-org/.github/pull/3"},
+    {"ref":"https://github.com.example.org/sample-org/recipe-box/pull/12","change":"not_github","pull_request":null},
+    {"ref":"https://github.com:8443/sample-org/recipe-box/pull/12","change":"not_github","pull_request":null},
+    {"ref":"https://git.example.org/sample-org/recipe-box/pull/12","change":"not_github","pull_request":null}
+  ],
+  "landed": [
+    {
+      "note": "One of each answer",
+      "request": {"fixes":[{"ref":"https://github.com/sample-org/recipe-box/pull/12"},{"ref":"https://github.com/sample-org/recipe-box/pull/13"},{"ref":"https://github.com/sample-org/recipe-box/pull/14"},{"ref":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567"},{"ref":"0123456789abcdef0123456789abcdef01234567","repository":"recipe-box-0123abcd"}]},
+      "status": 200,
+      "reply": {"fixes":[{"ref":"https://github.com/sample-org/recipe-box/pull/12","state":"landed","reason":null},{"ref":"https://github.com/sample-org/recipe-box/pull/13","state":"open","reason":null},{"ref":"https://github.com/sample-org/recipe-box/pull/14","state":"closed","reason":null},{"ref":"https://github.com/sample-org/recipe-box/commit/0123456789abcdef0123456789abcdef01234567","state":"landed","reason":null},{"ref":"0123456789abcdef0123456789abcdef01234567","state":"open","reason":null}]}
+    },
+    {
+      "note": "What the link alone says: nothing is asked",
+      "request": {"fixes":[{"ref":"https://git.example.org/sample-org/recipe-box/pull/12"},{"ref":"https://github.com/sample-org/recipe-box/issues/12"},{"ref":"0123456789abcdef0123456789abcdef01234567"},{"ref":"0123456789abcdef0123456789abcdef01234567","repository":"garden-map-89ab0123"}]},
+      "status": 200,
+      "reply": {"fixes":[{"ref":"https://git.example.org/sample-org/recipe-box/pull/12","state":"unknown","reason":"not_github"},{"ref":"https://github.com/sample-org/recipe-box/issues/12","state":"unknown","reason":"not_a_change"},{"ref":"0123456789abcdef0123456789abcdef01234567","state":"unknown","reason":"no_repository"},{"ref":"0123456789abcdef0123456789abcdef01234567","state":"unknown","reason":"no_repository"}]}
+    },
+    {
+      "note": "What GitHub did not say, each for another reason",
+      "request": {"fixes":[{"ref":"https://github.com/sample-org/recipe-box/pull/15"},{"ref":"https://github.com/sample-org/recipe-box/pull/16"},{"ref":"https://github.com/sample-org/recipe-box/pull/17"},{"ref":"https://github.com/sample-org/recipe-box/pull/18"},{"ref":"https://github.com/sample-org/recipe-box/pull/19"},{"ref":"https://github.com/sample-org/recipe-box/pull/20"}]},
+      "status": 200,
+      "reply": {"fixes":[{"ref":"https://github.com/sample-org/recipe-box/pull/15","state":"unknown","reason":"no_gh"},{"ref":"https://github.com/sample-org/recipe-box/pull/16","state":"unknown","reason":"signed_out"},{"ref":"https://github.com/sample-org/recipe-box/pull/17","state":"unknown","reason":"not_readable"},{"ref":"https://github.com/sample-org/recipe-box/pull/18","state":"unknown","reason":"too_slow"},{"ref":"https://github.com/sample-org/recipe-box/pull/19","state":"unknown","reason":"later"},{"ref":"https://github.com/sample-org/recipe-box/pull/20","state":"unknown","reason":"failed"}]}
+    }
+  ],
+  "others": [
+    {"note":"A request that does not parse","status":400,"reply":{"ok":false,"code":"invalid","error":"action.press is missing"}},
+    {"note":"A finding that took its last claim while the session worked","status":507,"reply":{"ok":false,"code":"full","error":"this finding holds the most claims it may"}},
+    {"note":"A refusal from before the route’s own checks","status":403,"reply":{"error":"origin not allowed"}}
+  ]
+}

@@ -15,6 +15,7 @@ const LEAVES = [
   'closed-sessions',
   'decide',
   'findings',
+  'fixes',
   'launch-directories',
   'laya-review',
   'lead',
