@@ -321,7 +321,7 @@ function create_lessons_browser(deps: SectionBrowserDeps): SectionBrowser<Lesson
     // ── reads ────────────────────────────────────────────────────────────────
 
     const read_lessons = <T>(request: LessonReadRequestInput, schema: z.ZodType<T>, timeout_ms?: number): Promise<Read<T>> =>
-        reads.read(LESSONS_ROUTE, lessons_query(request), schema, timeout_ms);
+        reads.read(LESSONS_ROUTE, lessons_query(request), schema, { timeout_ms });
 
     /** The newest page of a tab, or with `older` the one past what is held. */
     async function read_page({ tab, runs, lessons }: HeldList, limit: number, older = false): Promise<Read<AnyPage>> {
@@ -463,12 +463,9 @@ function create_lessons_browser(deps: SectionBrowserDeps): SectionBrowser<Lesson
         list.comparison = mine;
         deps.on_change();
         const result = only(
-            await reads.read(
-                LESSONS_COMPARISON_ROUTE,
-                lesson_comparison_query({ repo: repository }),
-                lesson_comparison_reply_schema,
-                COMPARISON_TIMEOUT_MS
-            ),
+            await reads.read(LESSONS_COMPARISON_ROUTE, lesson_comparison_query({ repo: repository }), lesson_comparison_reply_schema, {
+                timeout_ms: COMPARISON_TIMEOUT_MS,
+            }),
             ({ report }) => repository === undefined || report === null || report.repository === repository,
             OTHER_ANSWER
         );

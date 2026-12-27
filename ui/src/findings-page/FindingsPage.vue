@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
  * What the rack's agents reported and learned, on a page with room to read it: one tab per section. Each section is still
- * in the rack, under the agent list. What a tab draws: owned by `SectionTab.vue` — see the note there. FINDINGS is not here
- * yet, and says so.
+ * in the rack, under the agent list. What a tab draws: owned by `SectionTab.vue`, and FINDINGS by `ProblemsTab.vue` — see the
+ * notes there.
  *
  * Which tabs there are, and what an address opens: owned by `page-tabs.ts` — see the note there. A switch flipped while
  * the page is open is noticed without a reload (`section-switches.ts`).
@@ -17,6 +17,7 @@ import { use_section_switches } from './section-switches.ts';
 
 // Off the first load: the sections and their clients are read once a tab is drawn.
 const SectionTab = defineAsyncComponent(() => import('./SectionTab.vue'));
+const ProblemsTab = defineAsyncComponent(() => import('./ProblemsTab.vue'));
 
 const page = (name: string): string => new URL(name, window.location.href).href;
 const settings = page(SETTINGS_PAGE + tab_hash('features'));
@@ -109,9 +110,7 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', on_hash_change));
                     @go="go"
                     @gone="reread"
                 />
-                <p v-else class="findings__line">
-                    This section is not on this page yet. Find it in <a :href="page(RACK_PAGE)">the rack</a>, under the agent list.
-                </p>
+                <ProblemsTab v-else :target="target" @gone="reread" />
             </section>
             <p v-else-if="view" class="findings__line" role="status">
                 {{ view.tab.label }} is off. Switch on <b>{{ view.tab.needs.title }}</b> in <a :href="settings">Settings → Features</a>.

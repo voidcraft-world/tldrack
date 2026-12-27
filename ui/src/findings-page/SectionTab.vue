@@ -8,7 +8,7 @@
  * finding, and a memory key that a script touched, are other tabs of this page (`go`). A review is asked for on a session's
  * row, so that stays in the rack; from the review on, everything is here.
  */
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, defineAsyncComponent, ref } from 'vue';
 
 import { create_feature_switch } from '../agent-rack/feature-switch.ts';
 import { focus_text, show_on_rack } from '../agent-rack/rack-focus-ask.ts';
@@ -21,7 +21,7 @@ import {
     create_trial_arms_owner,
 } from '../agent-rack/rack-section-clients.ts';
 import type { PageTab, PageTabId } from './page-tabs.ts';
-import { base_url, use_live_rows, use_section } from './use-section.ts';
+import { base_url, use_late, use_live_rows, use_section } from './use-section.ts';
 
 // One chunk each, as the rack loads them: a tab reads the code of its own section.
 const LessonsBar = defineAsyncComponent(() => import('../agent-rack/LessonsBar.vue'));
@@ -29,9 +29,6 @@ const ReviewPanel = defineAsyncComponent(() => import('../agent-rack/ReviewPanel
 const SharedMemoryBar = defineAsyncComponent(() => import('../agent-rack/SharedMemoryBar.vue'));
 const TrialArmsBar = defineAsyncComponent(() => import('../agent-rack/TrialArmsBar.vue'));
 const ScriptRunsBar = defineAsyncComponent(() => import('../agent-rack/ScriptRunsBar.vue'));
-
-/** How long the bridge has before the page says that it may never answer. */
-const LATE_MS = 3_000;
 
 const props = defineProps<{
     tab: PageTab;
@@ -78,10 +75,7 @@ const ready = computed(() => {
     const section = lessons ?? reviews ?? memory ?? trial ?? script_runs;
     return section?.view.value !== undefined && rows?.value !== null;
 });
-const late = ref(false);
-let timer: ReturnType<typeof setTimeout> | undefined;
-onMounted(() => (timer = setTimeout(() => (late.value = true), LATE_MS)));
-onBeforeUnmount(() => clearTimeout(timer));
+const late = use_late();
 
 const said = ref('');
 async function select(session: string): Promise<void> {

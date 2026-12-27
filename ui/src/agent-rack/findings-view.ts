@@ -111,9 +111,19 @@ export function decisions_for(state: FindingState): FindingDecision[] {
 
 type Made = { ok: true; action: FindingAction } | { ok: false; error: string };
 
-/** The operator's decision at the rev they read. The reason is theirs and required; nothing fills it in. */
-export function make_decision(id: string, if_rev: number, action: FindingDecision, reason: string): Made {
-    const parsed = finding_decision_schema.safeParse({ action, id, if_rev, reason: reason.trim() });
+/**
+ * The operator's decision at the rev they read, about one finding, or about a whole problem when its other findings are
+ * named (`members`). The reason is required, and is the operator's: nothing here fills it in.
+ */
+export function make_decision(
+    id: string,
+    if_rev: number,
+    action: FindingDecision,
+    reason: string,
+    members?: readonly { id: string; if_rev: number }[]
+): Made {
+    const whole = members === undefined ? {} : { group: true, members };
+    const parsed = finding_decision_schema.safeParse({ action, id, if_rev, reason: reason.trim(), ...whole });
     if (parsed.success) return { ok: true, action: parsed.data };
     return { ok: false, error: reason.trim() === '' ? 'Write a reason first.' : 'That reason is too long, or is not plain text.' };
 }
@@ -137,6 +147,7 @@ export function outcome_text(outcome: FindingsOutcome | null, finding: Pick<Find
                 ? 'Fix evidence linked. The state did not change.'
                 : `Recorded: ${STATE_WORDS[outcome.state]}.`;
         case 'finding_conflict':
+        case 'group_conflict':
             return `Not recorded: ${outcome.error}`;
         case 'note_conflict':
         case 'refused':

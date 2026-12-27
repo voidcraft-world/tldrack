@@ -14,8 +14,15 @@
  * by `section-reads.ts` — see the notes there. Opening, folding, another filter, another finding, coming back to the page
  * and a settled action each start a new generation. Folding, switching off and disposing also forget every finding held.
  *
- * One action is out at a time and a second press meanwhile does nothing. A conflict brings back what stands now for the
- * operator to decide again. No answer is `unknown`. Every outcome rereads at once.
+ *   every    open on every finding there is, for the FINDINGS tab of the findings page. A problem's findings may be far
+ *            apart in the store, so the list is read to its end. That is one request per FINDINGS_PAGE_MAX findings, so it
+ *            is read again only when a count moved, a press settled, the page was come back to, or FINDINGS_EVERY_POLLS
+ *            polls went by. Between those a poll reads the newest page. `whole` is false until the oldest was reached: what
+ *            could not be read is asked for again from where the reading stopped.
+ *
+ * One action is out at a time and a second press meanwhile does nothing. Grouping several is one link after another, and
+ * the first that is not stored ends it. A conflict brings back what stands now for the operator to decide again. No answer
+ * is `unknown`. Every outcome rereads at once.
  *
  * Every text here is whatever some session wrote: draw it by interpolation, never as markup.
  *
@@ -26,9 +33,11 @@ import { z } from 'zod';
 import {
     FINDINGS_ACTION_ROUTE,
     FINDINGS_COUNTS_ROUTE,
+    FINDINGS_MATCH_ROUTE,
     FINDINGS_PAGE_DEFAULT,
     FINDINGS_PAGE_MAX,
     FINDINGS_ROUTE,
+    FINDING_GROUP_MAX,
     finding_action_reply_schema,
     finding_action_schema,
     finding_conflict_reply_schema,
@@ -36,6 +45,8 @@ import {
     finding_detail_reply_schema,
     finding_error_reply_schema,
     finding_id_schema,
+    finding_link_action_schema,
+    finding_match_reply_schema,
     finding_page_reply_schema,
     finding_page_request_schema,
     findings_query,
@@ -43,6 +54,7 @@ import {
     type FindingCounts,
     type FindingDetailReply,
     type FindingEntry,
+    type FindingMatch,
     type FindingPageReply,
     type FindingRecord,
     type FindingRefusal,
@@ -77,6 +89,8 @@ import {
 export const FINDINGS_FOLDED_POLL_MS = 15_000;
 /** How often an open, visible one rereads what it shows. */
 export const FINDINGS_OPEN_POLL_MS = 5_000;
+/** How many of those go by before a list of every finding is read to its end again: a minute. */
+export const FINDINGS_EVERY_POLLS = 12;
 
 // ── what the section draws ───────────────────────────────────────────────────
 
@@ -97,11 +111,22 @@ export interface FindingsDetail {
     progress?: PlanProgress | null;
 }
 
+/** The known problems that one finding's text looks like, the closest first. `missing`: a bridge from before the route. */
+export interface FindingsAlike {
+    id: string;
+    status: 'loading' | 'ready' | 'missing' | 'failed';
+    matches: readonly FindingMatch[];
+}
+
 /** What an open section holds. `failed` keeps the findings read before it. */
 export interface FindingsList {
     /** The filter this list was asked with; absent is every session, every state. */
     lineage?: string;
     state?: FindingState;
+    /** Asked for every finding. Present only then: the reading reached the oldest one, so nothing is missing below. */
+    whole?: boolean;
+    /** Asked for with `match`, and null before. */
+    alike?: FindingsAlike | null;
     status: 'loading' | 'ready' | 'missing' | 'failed';
     error?: string;
     /** The filtered session's own counts, in every state. Present only with a `lineage`. */
@@ -121,11 +146,15 @@ export type FindingsOutcome = {
     /** The finding's id, or the note's key for a promotion. */
     target: string;
     rev: number;
+    /** Grouping several: how many are stored, of how many. The rest of the outcome is about the last one sent. */
+    batch?: { done: number; of: number };
 } & (
     | { status: 'sending' }
     | { status: 'done'; id: string; state: FindingState }
     /** Someone moved it first. Nothing was stored: show this and ask again. */
     | { status: 'finding_conflict'; error: string; current: FindingRecord }
+    /** The problem is not the one that was read. Nothing was stored: this is all of it now, its head first. */
+    | { status: 'group_conflict'; error: string; current: readonly FindingRecord[] }
     /** The note as it stands, or null when it is gone. */
     | { status: 'note_conflict'; error: string; current: MemoryRecord | null }
     /** Refused, and nothing was stored. */
@@ -150,10 +179,23 @@ const { lineage: lineage_filter, state: state_filter } = finding_page_request_sc
 const findings_command_schema = z.discriminatedUnion('do', [
     /** Open, or show another session or state. */
     z.strictObject({ do: z.literal('open'), lineage: lineage_filter, state: state_filter }),
+    /** Open on every finding there is. */
+    z.strictObject({ do: z.literal('every') }),
     /** Read one finding and its history. */
     z.strictObject({ do: z.literal('read'), id: finding_id_schema }),
     /** Promote, link or decide. */
     z.strictObject({ do: z.literal('send'), action: finding_action_schema }),
+    /** Put findings under the head `under`, each at the rev that was read. */
+    z.strictObject({
+        do: z.literal('group'),
+        under: finding_id_schema,
+        findings: z
+            .array(z.strictObject({ id: finding_link_action_schema.shape.id, if_rev: finding_link_action_schema.shape.if_rev }))
+            .min(1)
+            .max(FINDING_GROUP_MAX - 1),
+    }),
+    /** Ask which known problems a held finding looks like. It stores nothing. */
+    z.strictObject({ do: z.literal('match'), id: finding_id_schema }),
     ...SECTION_COMMANDS,
 ]);
 export type FindingsCommand = z.infer<typeof findings_command_schema>;
@@ -178,17 +220,29 @@ function outcome_head(action: FindingAction): Pick<FindingsOutcome, 'action' | '
 
 const UNKNOWN_ERROR = 'no answer: it may have been recorded, so read the finding again before deciding';
 
-/** What an answer to `action` means. */
-function read_outcome(action: FindingAction, status: number, body: unknown): { outcome: FindingsOutcome; finding: FindingRecord | null } {
+/** What an answer to `action` means, and the findings it brought: `whole` when they are all of one problem, its head first. */
+interface Answered {
+    outcome: FindingsOutcome;
+    brought: readonly FindingRecord[];
+    whole?: boolean;
+}
+
+function read_outcome(action: FindingAction, status: number, body: unknown): Answered {
     const head = outcome_head(action);
     const is_target = (finding: FindingRecord): boolean => action.action === 'promote' || finding.id === action.id;
+    const is_group = 'group' in action && action.group === true;
     if (status >= 200 && status < 300) {
         const parsed = finding_action_reply_schema.safeParse(body);
-        if (parsed.success && is_target(parsed.data.finding)) {
-            const { finding } = parsed.data;
-            return { outcome: { ...head, status: 'done', id: finding.id, state: finding.state }, finding };
+        // A group decision answers with the whole problem. One finding alone does not say what became of the others.
+        if (parsed.success && is_target(parsed.data.finding) && is_group === (parsed.data.members !== undefined)) {
+            const { finding, members = [] } = parsed.data;
+            return {
+                outcome: { ...head, status: 'done', id: finding.id, state: finding.state },
+                brought: [finding, ...members],
+                whole: is_group,
+            };
         }
-        return { outcome: { ...head, status: 'unknown', error: UNKNOWN_ERROR }, finding: null };
+        return { outcome: { ...head, status: 'unknown', error: UNKNOWN_ERROR }, brought: [] };
     }
     if (status === 409) {
         const parsed = finding_conflict_reply_schema.safeParse(body);
@@ -196,14 +250,21 @@ function read_outcome(action: FindingAction, status: number, body: unknown): { o
             const conflict = parsed.data;
             const error = error_text(conflict.error);
             if (conflict.code === 'stale_rev' && is_target(conflict.current)) {
-                return { outcome: { ...head, status: 'finding_conflict', error, current: conflict.current }, finding: conflict.current };
+                return { outcome: { ...head, status: 'finding_conflict', error, current: conflict.current }, brought: [conflict.current] };
+            }
+            if (conflict.code === 'stale_group' && is_group && conflict.current.some(is_target)) {
+                return {
+                    outcome: { ...head, status: 'group_conflict', error, current: conflict.current },
+                    brought: conflict.current,
+                    whole: true,
+                };
             }
             if (conflict.code === 'stale_note' && action.action === 'promote') {
-                return { outcome: { ...head, status: 'note_conflict', error, current: conflict.current }, finding: null };
+                return { outcome: { ...head, status: 'note_conflict', error, current: conflict.current }, brought: [] };
             }
         }
     }
-    return { outcome: { ...head, ...read_failure(finding_error_reply_schema, status, body, UNKNOWN_ERROR) }, finding: null };
+    return { outcome: { ...head, ...read_failure(finding_error_reply_schema, status, body, UNKNOWN_ERROR) }, brought: [] };
 }
 
 // ── the section ──────────────────────────────────────────────────────────────
@@ -224,6 +285,9 @@ interface HeldList {
     error?: string;
     lineage_count?: FindingsCount;
     progress?: PlanProgress | null;
+    /** Asked for every finding: `FindingsList.whole`. */
+    whole?: boolean;
+    alike?: FindingsAlike | null;
     pages: Pages<FindingRecord>;
     detail: HeldDetail | null;
 }
@@ -248,6 +312,9 @@ function create_findings_browser(deps: SectionBrowserDeps): SectionBrowser<Findi
     let sending: FindingsOutcome | null = null;
     /** Moves only when what was held is forgotten, so an action's outcome survives a new filter but not a fold. */
     let epoch = 0;
+    /** Every finding is to be read to the end again, and the polls since it last was. */
+    let due = true;
+    let polls = 0;
 
     const read_counts = (lineage?: string): Promise<Read<FindingCounts>> =>
         reads.read(FINDINGS_COUNTS_ROUTE, findings_query({ lineage }), finding_counts_reply_schema);
@@ -271,10 +338,11 @@ function create_findings_browser(deps: SectionBrowserDeps): SectionBrowser<Findi
         if (closed === null) return false;
         count = closed;
         if (list !== null) {
-            const { lineage, state } = list;
+            const { lineage, state, whole } = list;
             list = {
                 lineage,
                 state,
+                ...(whole !== undefined ? { whole: false, alike: null } : {}),
                 ...closed,
                 ...(lineage !== undefined ? { lineage_count: closed } : {}),
                 pages: NO_PAGES,
@@ -301,7 +369,65 @@ function create_findings_browser(deps: SectionBrowserDeps): SectionBrowser<Findi
         if (finding === null) held.status = 'gone';
     }
 
-    /** What a poll could change on screen: a rev names a finding's whole content, since its history only grows. */
+    /**
+     * Read the findings to the oldest: all of them again, or else the newest page and whatever was never reached. It stops
+     * at the first read that fails, and at one whose answer nobody waits for.
+     */
+    async function read_every(asked: HeldList, all: boolean): Promise<{ pages: Pages<FindingRecord>; result: Read<FindingPageReply> }> {
+        let pages: Pages<FindingRecord> = all ? NO_PAGES : asked.pages;
+        let result = await read_page(asked, FINDINGS_PAGE_MAX);
+        for (let fold: typeof fold_head = fold_head; result.kind === 'ok'; fold = fold_tail) {
+            pages = fold(pages, { items: result.reply.findings, next_before: result.reply.next_before }, by_seq);
+            if (pages.next_before === null || list !== asked || !reads.may_ask()) break;
+            result = await read_page(asked, FINDINGS_PAGE_MAX, pages.next_before);
+        }
+        return { pages, result };
+    }
+
+    async function sweep(asked: HeldList): Promise<void> {
+        if (reads.is_out('every')) return;
+        polls += 1;
+        const all = due || polls >= FINDINGS_EVERY_POLLS;
+        // Put down before it is read, so that a count that moves meanwhile asks for another.
+        due = false;
+        let used = false;
+        await reads.ask_quiet(
+            'every',
+            () => read_every(asked, all),
+            ({ pages, result }) => {
+                used = true;
+                if (settle_closed([result])) return;
+                settle_status(asked, result);
+                const ok = result.kind === 'ok';
+                // What was held past the point a full reading stopped at is old, and better than nothing.
+                asked.pages = all && !ok ? fold_head(asked.pages, pages, by_seq) : pages;
+                asked.whole = asked.pages.next_before === null && (ok || asked.whole === true);
+                if (all && ok) polls = 0;
+                if (all && !ok && asked.whole) due = true;
+            }
+        );
+        if (all && !used) due = true;
+    }
+
+    async function match(asked: HeldList, alike: FindingsAlike): Promise<void> {
+        const description = asked.pages.items.find(({ id }) => id === alike.id)?.description;
+        if (description === undefined) return;
+        await reads.ask_quiet(
+            'match',
+            () => reads.read(FINDINGS_MATCH_ROUTE, '', finding_match_reply_schema, { body: { description } }),
+            (result) => {
+                if (asked.alike !== alike) return;
+                asked.alike = {
+                    id: alike.id,
+                    status: result.kind === 'ok' ? 'ready' : result.kind === 'missing' ? 'missing' : 'failed',
+                    matches: result.kind === 'ok' ? result.reply.matches : [],
+                };
+            }
+        );
+    }
+
+    /** What a poll could change on screen: a rev names a finding's whole content, since its history only grows. The
+     *  problem it is in is not its content: that moves with its head. */
     function signature(): string {
         const { detail } = list ?? { detail: null };
         return JSON.stringify([
@@ -312,7 +438,9 @@ function create_findings_browser(deps: SectionBrowserDeps): SectionBrowser<Findi
                 list.lineage_count,
                 list.progress,
                 list.pages.next_before,
-                list.pages.items.map(({ id, rev }) => [id, rev]),
+                list.pages.items.map(({ id, rev, same_as }) => [id, rev, same_as]),
+                list.whole,
+                list.alike,
             ],
             detail && [
                 detail.status,
@@ -330,19 +458,24 @@ function create_findings_browser(deps: SectionBrowserDeps): SectionBrowser<Findi
         const detail = asked?.detail ?? null;
         // As many as are held, so a decision made elsewhere shows in every row one page can carry. A row past that
         // stays as it was read; deciding on it is still safe, since the bridge refuses a rev that has moved.
+        const every = asked?.whole !== undefined;
+        if (asked && every) void sweep(asked);
+        if (asked?.alike?.status === 'loading') void match(asked, asked.alike);
         const limit = Math.min(Math.max(asked?.pages.items.length ?? 0, FINDINGS_PAGE_DEFAULT), FINDINGS_PAGE_MAX);
         return reads.ask_quiet(
             'poll',
             () =>
                 Promise.all([
                     read_counts(),
-                    asked && read_page(asked, limit),
+                    asked && !every ? read_page(asked, limit) : null,
                     asked?.lineage === undefined ? null : read_counts(asked.lineage),
                     detail && read_detail(detail.id),
                 ]),
             ([counts, page, lineage_counts, one]) => {
                 if (settle_closed([counts, page, lineage_counts, one])) return;
+                const before = count;
                 count = count_of(counts);
+                if (before.status !== 'loading' && JSON.stringify(count) !== JSON.stringify(before)) due = true;
                 if (asked && page) settle_page(asked, page, fold_head);
                 if (asked && lineage_counts) asked.lineage_count = count_of(lineage_counts);
                 // `unread` may have put it away meanwhile.
@@ -378,36 +511,57 @@ function create_findings_browser(deps: SectionBrowserDeps): SectionBrowser<Findi
         );
     }
 
-    /** Draw a finding an action brought back, without waiting for the reread. */
-    function show(finding: FindingRecord): void {
-        if (list === null) return;
+    /** Draw what an action brought back, without waiting for the reread. */
+    function show({ brought, whole }: Answered): void {
+        const [head] = brought;
+        if (list === null || head === undefined) return;
         const { state, pages, detail } = list;
+        const by_id = new Map(brought.map((finding) => [finding.id, finding]));
+        // All of a problem came back, so whatever else is held under its head has left it.
+        const left = (held: FindingRecord): boolean => whole === true && held.same_as === head.id;
         const items = pages.items
-            .map((held) => (held.id === finding.id ? finding : held))
+            .map((held) => by_id.get(held.id) ?? (left(held) ? { ...held, same_as: null } : held))
             .filter((held) => state === undefined || held.state === state);
-        list.pages = { ...pages, items };
-        if (detail?.id === finding.id) detail.finding = finding;
+        const held = new Set(pages.items.map(({ id }) => id));
+        // Only a list of every finding has a place for one that it did not hold yet.
+        const joined = list.whole === true ? brought.filter(({ id }) => !held.has(id)) : [];
+        list.pages = { ...pages, items: joined.length ? [...items, ...joined].sort((a, b) => b.seq - a.seq) : items };
+        const read = detail && by_id.get(detail.id);
+        if (read) detail.finding = read;
     }
 
-    async function send(action: FindingAction): Promise<void> {
+    /** One press: one action, or the links of one grouping (`batch`), each sent once the one before it is stored. */
+    async function send(actions: readonly FindingAction[], batch: boolean): Promise<void> {
         if (sending !== null || !reads.may_ask()) return;
         const mine = epoch;
-        sending = { ...outcome_head(action), status: 'sending' };
+        const head = (action: FindingAction, done: number) => ({
+            ...outcome_head(action),
+            ...(batch ? { batch: { done, of: actions.length } } : {}),
+        });
         outcome = null;
-        deps.on_change();
-        const posted = await reads.post(FINDINGS_ACTION_ROUTE, action);
-        sending = null;
-        if (reads.is_disposed()) return;
-        if (mine === epoch && posted !== null) {
+        let settled: FindingsOutcome | null = null;
+        for (const [at, action] of actions.entries()) {
+            sending = { ...head(action, at), status: 'sending' };
+            deps.on_change();
+            const posted = await reads.post(FINDINGS_ACTION_ROUTE, action);
+            if (reads.is_disposed()) return;
+            if (mine !== epoch || posted === null) break;
             if ('unsent' in posted) {
-                outcome = { ...outcome_head(action), status: 'refused', error: posted.unsent };
-            } else {
-                const answer = read_outcome(action, posted.status, posted.body);
-                outcome = answer.outcome;
-                if (answer.finding !== null) show(answer.finding);
+                settled = { ...head(action, at), status: 'refused', error: posted.unsent };
+                break;
             }
+            const answer = read_outcome(action, posted.status, posted.body);
+            const done = answer.outcome.status === 'done';
+            settled = { ...answer.outcome, ...head(action, done ? at + 1 : at) };
+            show(answer);
+            if (!done) break;
+            // A read asked before it may be older than it.
+            reads.drop();
         }
+        sending = null;
+        if (mine === epoch) outcome = settled;
         // Whatever came back, a read asked before it may be older than it.
+        due = true;
         reads.restart();
         if (outcome?.status === 'refused' && outcome.code === 'off') deps.on_failure();
         deps.on_change();
@@ -425,7 +579,14 @@ function create_findings_browser(deps: SectionBrowserDeps): SectionBrowser<Findi
         switch (command.do) {
             case 'open': {
                 const { lineage, state } = command;
-                if (list !== null && list.status !== 'missing' && list.lineage === lineage && list.state === state) return;
+                if (
+                    list !== null &&
+                    list.whole === undefined &&
+                    list.status !== 'missing' &&
+                    list.lineage === lineage &&
+                    list.state === state
+                )
+                    return;
                 list = {
                     lineage,
                     state,
@@ -437,6 +598,18 @@ function create_findings_browser(deps: SectionBrowserDeps): SectionBrowser<Findi
                 reads.restart();
                 break;
             }
+            case 'every':
+                if (list?.whole !== undefined && list.status !== 'missing') return;
+                list = { status: 'loading', whole: false, alike: null, pages: NO_PAGES, detail: null };
+                due = true;
+                reads.restart();
+                break;
+            case 'match':
+                if (!list || list.alike?.id === command.id || !list.pages.items.some(({ id }) => id === command.id)) return;
+                // A bridge without the route is asked again when the page is come back to, not for every finding.
+                list.alike = { id: command.id, status: list.alike?.status === 'missing' ? 'missing' : 'loading', matches: [] };
+                if (list.alike.status === 'loading') void match(list, list.alike);
+                break;
             case 'fold':
                 if (list === null) return;
                 forget();
@@ -460,8 +633,16 @@ function create_findings_browser(deps: SectionBrowserDeps): SectionBrowser<Findi
                 void more_history();
                 return;
             case 'send':
-                void send(command.action);
+                void send([command.action], false);
                 return;
+            case 'group': {
+                const link = { kind: 'repeat', finding: command.under } as const;
+                void send(
+                    command.findings.map((finding) => ({ action: 'link', ...finding, link })),
+                    true
+                );
+                return;
+            }
             case 'clear':
                 if (outcome === null) return;
                 outcome = null;
@@ -484,10 +665,11 @@ function create_findings_browser(deps: SectionBrowserDeps): SectionBrowser<Findi
     }
 
     function list_view(held: HeldList): FindingsList {
-        const { lineage, state, status, error, lineage_count, progress, pages, detail } = held;
+        const { lineage, state, whole, alike, status, error, lineage_count, progress, pages, detail } = held;
         return {
             ...(lineage !== undefined ? { lineage } : {}),
             ...(state !== undefined ? { state } : {}),
+            ...(whole !== undefined ? { whole, alike } : {}),
             status,
             ...(error !== undefined ? { error } : {}),
             ...(lineage_count !== undefined ? { lineage_count } : {}),
@@ -503,6 +685,11 @@ function create_findings_browser(deps: SectionBrowserDeps): SectionBrowser<Findi
         view: () => ({ count, list: list && list_view(list), outcome: sending ?? outcome }),
         act,
         ...reads.controls,
+        refresh: () => {
+            due = true;
+            if (list?.alike?.status === 'missing') list.alike = { ...list.alike, status: 'loading' };
+            reads.restart();
+        },
     };
 }
 

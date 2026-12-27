@@ -125,11 +125,11 @@ test.each(SECTIONS)('%s opens by itself, asks its own routes alone, and stops wh
     expect(paths()).toEqual(own);
     expect(posts()).toEqual([]);
     expect(page.find(`[role=tabpanel] button[title^=Hide]`).exists()).toBe(false); // nothing folds it
-    await tab('FINDINGS').trigger('click');
+    await tab(id === 'trial' ? 'LESSONS' : 'TRIAL').trigger('click');
     await flushPromises();
     const left = asked.length;
     await wait(60_000);
-    expect(paths(left)).toEqual([]);
+    expect(paths(left).filter((path) => own.includes(path))).toEqual([]);
 });
 
 test('a hidden page rests, and reads again when the operator comes back', async () => {

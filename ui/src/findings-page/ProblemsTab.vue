@@ -1,0 +1,529 @@
+<script setup lang="ts">
+/**
+ * FINDINGS on the findings page: one row per problem, however many reports it has, and the open problem beside the list
+ * (`ProblemPane.vue`). When the bridge is asked, and what an outcome is worth: owned by `agent-rack/findings-client.ts` — see
+ * the note there. What is a problem, the order and the search: owned by `problems-view.ts` — see the notes there.
+ *
+ * NOTHING IS GROUPED BY ITSELF. The operator selects rows and presses GROUP. What looks alike is only offered.
+ *
+ * A LIST THAT WAS NOT READ TO ITS END SAYS SO, above the rows and in every count. So does a list too long to draw at once.
+ *
+ * Every text here is whatever some session wrote: interpolated, never bound as HTML.
+ */
+import '../agent-rack/rack-panel-action.css';
+import { computed, reactive, ref, watch } from 'vue';
+
+import type { FindingsCommand } from '../agent-rack/findings-client.ts';
+import { focus_text, show_on_rack } from '../agent-rack/rack-focus-ask.ts';
+import { create_findings_owner } from '../agent-rack/rack-section-clients.ts';
+import { use_section_focus } from '../agent-rack/section-focus.ts';
+import ProblemPane from './ProblemPane.vue';
+import {
+    PROBLEM_VIEWS,
+    STANDING_WORDS,
+    at_least,
+    counted,
+    default_head,
+    fix_text,
+    group_problems,
+    in_view,
+    outcome_line,
+    problem_with,
+    problems_in,
+    revs_of,
+    search_problems,
+    type Problem,
+    type ProblemDraft,
+    type ProblemViewId,
+} from './problems-view.ts';
+import { base_url, use_late, use_live_rows, use_section } from './use-section.ts';
+
+/** Rows drawn at once: a store holds up to ten thousand findings. */
+const ROWS_STEP = 100;
+
+const props = defineProps<{
+    /** The finding that another section asked to see. */
+    target: string | null;
+}>();
+const emit = defineEmits<{ gone: [] }>();
+
+const section = use_section(create_findings_owner, () => emit('gone'));
+const act = (command: FindingsCommand): void => section.act(JSON.stringify(command));
+
+const list = computed(() => section.view.value?.list ?? null);
+const outcome = computed(() => section.view.value?.outcome ?? null);
+const sending = computed(() => outcome.value?.status === 'sending');
+const whole = computed(() => list.value?.whole === true);
+
+// The section is folded when it starts, and when its switch went off and on.
+watch(
+    () => section.view.value !== undefined && list.value === null,
+    (closed) => {
+        if (!closed) return;
+        act({ do: 'every' });
+        if (props.target !== null) act({ do: 'read', id: props.target });
+    },
+    { immediate: true }
+);
+watch(
+    () => props.target,
+    (id) => {
+        if (id !== null) act({ do: 'read', id });
+    }
+);
+
+const late = use_late();
+
+// ── the list ─────────────────────────────────────────────────────────────────
+
+const problems = computed(() => problems_in(list.value?.findings ?? []));
+const view_id = ref<ProblemViewId>('waiting');
+const view = computed(() => PROBLEM_VIEWS.find(({ id }) => id === view_id.value) ?? PROBLEM_VIEWS[0]);
+const query = ref('');
+const found = computed(() => search_problems(problems.value, query.value));
+const views = computed(() => PROBLEM_VIEWS.map((one) => ({ ...one, count: at_least(in_view(found.value, one).length, whole.value) })));
+const listed = computed(() => in_view(found.value, view.value));
+const most = ref(ROWS_STEP);
+watch([view_id, query], () => (most.value = ROWS_STEP));
+
+const day = (at: number): string => new Date(at * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' });
+const one_line = (text: string): string => text.replace(/\s+/g, ' ').slice(0, 300);
+function days(problem: Problem): string {
+    const [first, last] = [day(problem.first), day(problem.last)];
+    return first === last ? first : `${first} to ${last}`;
+}
+const rows = computed(() =>
+    listed.value.slice(0, most.value).map((problem) => ({
+        id: problem.id,
+        reports: problem.reports,
+        line: one_line(problem.findings[0].description),
+        standing: problem.standing,
+        fix: problem.fix && fix_text(problem.fix.ref),
+        places: problem.places.slice(0, 2).map(({ label }) => label),
+        more_places: Math.max(0, problem.places.length - 2),
+        days: days(problem),
+        settled: problem.settled === null ? null : day(problem.settled),
+        groupable: problem.knows_groups && !problem.headless,
+    }))
+);
+
+// ── the open problem ─────────────────────────────────────────────────────────
+
+/** The report being read says which problem is open, so it stays open when it is grouped elsewhere. */
+const reading = computed(() => list.value?.detail ?? null);
+const open = computed(() => problem_with(problems.value, reading.value?.id));
+
+const root = ref<HTMLElement | null>(null);
+const { entering, leaving } = use_section_focus(root, {
+    reading: () => reading.value?.id,
+    head: '.problems__search',
+    title: '.pane__title',
+    row: (id) => `[data-problem="${id}"]`,
+});
+function open_problem(id: string): void {
+    if (open.value?.id === id) return;
+    entering();
+    // What came of a press on another problem would read as this one's.
+    act({ do: 'clear' });
+    act({ do: 'read', id });
+}
+function close_problem(): void {
+    leaving(open.value?.id ?? '');
+    act({ do: 'unread' });
+}
+// What it looks like is asked once for each problem that is opened, never on a poll.
+watch(
+    () => (open.value?.knows_groups && !open.value.headless ? open.value.id : null),
+    (id) => {
+        if (id !== null) act({ do: 'match', id });
+    }
+);
+/** The known problems that the open one looks like, as they are held here, without itself. */
+const alike = computed(() => {
+    const said = list.value?.alike;
+    const id = open.value?.id;
+    if (id === undefined || said?.id !== id) return [];
+    const matches = said.matches.flatMap(({ id: like, strength }) => {
+        const problem = problem_with(problems.value, like);
+        return problem && problem.id !== id ? [{ problem, strength }] : [];
+    });
+    return [...new Map(matches.map((match) => [match.problem.id, match])).values()];
+});
+
+/** Text being written, by the finding it was begun on. It outlives a closed pane, and a head that is grouped elsewhere. */
+const drafts = reactive(new Map<string, ProblemDraft>());
+const draft_id = computed(() => open.value?.findings.find(({ id }) => drafts.has(id))?.id ?? open.value?.id ?? '');
+const draft = computed({
+    get: () => drafts.get(draft_id.value),
+    set: (next) => void (next ? drafts.set(draft_id.value, next) : drafts.delete(draft_id.value)),
+});
+
+// By what it says, not by reference: every payload is a new object, and a settled outcome stays in it.
+watch(
+    () => outcome.value && `${outcome.value.action} ${outcome.value.target} ${outcome.value.rev} ${outcome.value.status}`,
+    () => {
+        const now = outcome.value;
+        if (now?.status !== 'done') return;
+        const problem = problem_with(problems.value, now.target);
+        if (now.action === 'link' || now.action === 'ungroup') {
+            // The operator's own press moved it, so what they are writing still stands on what they read.
+            for (const [id, held] of drafts) if (problem?.findings.some((one) => one.id === id)) held.revs = revs_of(problem);
+        } else {
+            for (const { id } of problem?.findings ?? []) drafts.delete(id);
+        }
+        if (now.batch) selected.value = [];
+    }
+);
+
+// ── grouping ─────────────────────────────────────────────────────────────────
+
+/** Selected rows by id. A search or another view does not drop one: the bar names every one that would be joined. */
+const selected = ref<string[]>([]);
+const chosen = computed(() => problems.value.filter(({ id }) => selected.value.includes(id)));
+const picked = ref<string | null>(null);
+const under = computed({
+    get: () => (chosen.value.some(({ id }) => id === picked.value) ? picked.value : default_head(chosen.value)),
+    set: (id) => (picked.value = id),
+});
+const group_error = ref('');
+watch(selected, () => (group_error.value = ''));
+function select_both(id: string): void {
+    selected.value = [...new Set([...chosen.value.map((problem) => problem.id), ...(open.value ? [open.value.id] : []), id])];
+}
+function group(): void {
+    const made = group_problems(chosen.value, under.value);
+    group_error.value = made.ok ? '' : made.error;
+    if (made.ok) act(made.command);
+}
+
+// ── what is said, and the rack ───────────────────────────────────────────────
+
+/** An outcome is said in the pane when it is about the open problem, else here. */
+const in_pane = computed(() => {
+    const target = outcome.value?.target;
+    return open.value?.findings.some(({ id }) => id === target) === true;
+});
+const said = computed(() => (outcome.value && (outcome.value.batch || !in_pane.value) ? outcome_line(outcome.value) : ''));
+
+const live = use_live_rows();
+const focused = ref('');
+async function show_session(session: string, label: string): Promise<void> {
+    focused.value = '';
+    focused.value = focus_text(await show_on_rack(session, { base_url }), label);
+}
+</script>
+
+<template>
+    <div ref="root" class="problems">
+        <p v-if="!list" class="problems__note" role="status">
+            {{ late ? 'The bridge has not answered for this section. An older bridge does not have it.' : 'reading…' }}
+        </p>
+        <p v-else-if="list.status === 'missing'" class="problems__note" role="status">
+            This bridge has no findings route. Update it to read findings here.
+        </p>
+        <template v-else>
+            <div class="problems__bar">
+                <div class="problems__views" role="group" aria-label="Which problems">
+                    <button
+                        v-for="one in views"
+                        :key="one.id"
+                        type="button"
+                        class="problems__view rack-panel-action"
+                        :data-view="one.id"
+                        :aria-pressed="one.id === view_id"
+                        @click="view_id = one.id"
+                    >
+                        {{ one.label }}<template v-if="list.status !== 'loading'"> · {{ one.count }}</template>
+                    </button>
+                </div>
+                <input
+                    v-model="query"
+                    class="problems__search rack-panel-input"
+                    type="search"
+                    aria-label="Search the reports"
+                    placeholder="Search the reports"
+                    autocomplete="off"
+                    spellcheck="false"
+                />
+            </div>
+            <p v-if="focused" class="problems__note" role="status">{{ focused }}</p>
+            <p v-if="list.status === 'failed'" class="problems__note problems__note--bad" role="alert">
+                <template v-if="whole">Could not read the findings again: {{ list.error }}. This is what was read before.</template>
+                <template v-else>Some findings could not be read: {{ list.error }}. This list is not whole.</template>
+                Trying again.
+            </p>
+
+            <div v-if="selected.length" class="problems__group" role="group" aria-label="Group problems">
+                <b>{{ counted(chosen.length, 'problem') }} selected</b>
+                <label v-if="chosen.length > 1" class="problems__under">
+                    Join them under
+                    <select v-model="under" class="rack-panel-input">
+                        <option v-for="problem in chosen" :key="problem.id" :value="problem.id">
+                            {{ one_line(problem.findings[0].description).slice(0, 120) }}
+                        </option>
+                    </select>
+                </label>
+                <span v-else class="problems__note">Select the others that report the same bug.</span>
+                <button type="button" class="rack-panel-action" data-act="group" :disabled="sending || chosen.length < 2" @click="group">
+                    GROUP
+                </button>
+                <button type="button" class="rack-panel-action" :disabled="sending" @click="selected = []">CLEAR</button>
+                <span v-if="group_error" class="problems__note problems__note--bad" role="alert">{{ group_error }}</span>
+            </div>
+            <p
+                v-if="said"
+                class="problems__note problems__said"
+                :class="{ 'problems__note--warn': !sending && outcome?.status !== 'done' }"
+                role="status"
+            >
+                {{ said }}
+            </p>
+
+            <div class="problems__columns" :class="{ 'problems__columns--open': reading }">
+                <div class="problems__list">
+                    <p v-if="list.status === 'loading'" class="problems__note">reading every finding…</p>
+                    <p v-else-if="!rows.length" class="problems__note" role="status">
+                        {{
+                            query.trim() ? 'Nothing here has all of these words.' : whole ? view.empty : 'None among those that were read.'
+                        }}
+                    </p>
+                    <ul v-else class="problems__rows">
+                        <li v-for="row in rows" :key="row.id" class="problems__row" :class="{ 'problems__row--open': row.id === open?.id }">
+                            <input
+                                v-model="selected"
+                                type="checkbox"
+                                class="problems__check"
+                                :value="row.id"
+                                :disabled="!row.groupable"
+                                :aria-label="`Select: ${row.line}`"
+                            />
+                            <button
+                                type="button"
+                                class="problems__open"
+                                :data-problem="row.id"
+                                :aria-current="row.id === open?.id"
+                                @click="open_problem(row.id)"
+                            >
+                                <span class="problems__count" :title="counted(row.reports, 'report')">{{ row.reports }}</span>
+                                <span class="problems__line">{{ row.line }}</span>
+                                <span class="problems__standing" :data-standing="row.standing">{{ STANDING_WORDS[row.standing] }}</span>
+                                <span class="problems__meta">
+                                    {{ row.places.join(', ') }}{{ row.more_places ? ` and ${row.more_places} more` : '' }} · {{ row.days }}
+                                    <template v-if="view.id === 'solved'">
+                                        · resolved {{ row.settled ?? 'on an unknown day' }} ·
+                                        {{ row.fix ? `by ${row.fix}` : 'no fix recorded' }}
+                                    </template>
+                                    <template v-else-if="row.fix"> · fix {{ row.fix }}</template>
+                                </span>
+                            </button>
+                        </li>
+                    </ul>
+                    <button v-if="listed.length > most" type="button" class="rack-panel-action problems__more" @click="most += ROWS_STEP">
+                        SHOW MORE · {{ listed.length - most }} NOT SHOWN
+                    </button>
+                </div>
+
+                <ProblemPane
+                    v-if="open && reading"
+                    v-model:draft="draft"
+                    :problem="open"
+                    :reading="reading"
+                    :outcome="in_pane ? outcome : null"
+                    :sending="sending"
+                    :alike="alike"
+                    :live="live"
+                    @act="act"
+                    @close="close_problem"
+                    @select_both="select_both"
+                    @show_session="show_session"
+                />
+                <section v-else-if="reading" class="problems__absent">
+                    <p class="pane__title problems__note" tabindex="-1" role="status">
+                        {{
+                            reading.status === 'gone'
+                                ? 'That finding is not in the store.'
+                                : list.status === 'loading'
+                                  ? 'reading…'
+                                  : 'That finding is not among those that were read.'
+                        }}
+                    </p>
+                    <button type="button" class="rack-panel-action" @click="close_problem">CLOSE</button>
+                </section>
+            </div>
+        </template>
+    </div>
+</template>
+
+<style scoped>
+.problems {
+    margin-top: 12px;
+    font-size: 14px;
+}
+.problems :deep(.rack-panel-action) {
+    min-height: 28px;
+    padding: 3px 10px;
+    font-size: 11.5px;
+}
+.problems :deep(.rack-panel-action:disabled) {
+    cursor: not-allowed;
+    opacity: 0.45;
+}
+@media (prefers-color-scheme: light) {
+    .problems :deep(.rack-panel-input) {
+        border-color: color-mix(in srgb, var(--rack-muted) 60%, transparent);
+        background: var(--rack-surface);
+    }
+}
+.problems :deep(.rack-panel-input::placeholder) {
+    color: var(--rack-muted);
+    opacity: 1;
+}
+.problems__bar,
+.problems__views,
+.problems__group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.problems__bar {
+    justify-content: space-between;
+    margin-bottom: 8px;
+}
+.problems__search {
+    flex: 0 1 320px;
+    min-height: 30px;
+}
+.problems__view[aria-pressed='true'] {
+    background: var(--rack-raised);
+    color: var(--rack-text);
+}
+.problems__group {
+    margin: 8px 0;
+    padding: 8px 10px;
+    border: 1px solid color-mix(in srgb, var(--fui-accent) 55%, transparent);
+    border-radius: 4px;
+    background: var(--rack-surface);
+}
+.problems__under {
+    display: flex;
+    flex: 1 1 320px;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+}
+.problems__under select {
+    max-width: 560px;
+    min-height: 28px;
+}
+/* The list of a select is the system's own, on its own paper. */
+.problems__under option {
+    background: var(--rack-surface);
+    color: var(--rack-text);
+}
+.problems__note {
+    margin: 6px 2px;
+    color: var(--rack-muted);
+}
+.problems__note--warn {
+    color: var(--fui-warn);
+}
+.problems__note--bad {
+    color: var(--fui-bad, #ff7b72);
+}
+.problems__columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 16px;
+}
+@media (min-width: 1000px) {
+    .problems__columns--open {
+        grid-template-columns: minmax(340px, 2fr) minmax(0, 3fr);
+    }
+}
+/* Too narrow for both: the open problem comes first. */
+@media (max-width: 999.98px) {
+    .problems__columns--open .problems__list {
+        order: 1;
+    }
+}
+.problems__rows {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.problems__row {
+    display: flex;
+    gap: 8px;
+    padding: 0 8px;
+    border-bottom: 1px solid color-mix(in srgb, var(--rack-muted) 25%, transparent);
+}
+.problems__row--open {
+    background: var(--rack-raised);
+    box-shadow: inset 3px 0 0 var(--fui-accent);
+}
+.problems__check {
+    flex: none;
+    width: 16px;
+    margin: 14px 0 0;
+    align-self: flex-start;
+    accent-color: var(--fui-accent);
+}
+.problems__open {
+    display: grid;
+    flex: 1;
+    grid-template-columns: 2.6em minmax(0, 1fr) auto;
+    gap: 2px 10px;
+    min-width: 0;
+    padding: 10px 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.problems__open:hover .problems__line {
+    text-decoration: underline;
+}
+.problems__count {
+    grid-row: span 2;
+    font-size: 1.35em;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+.problems__line {
+    display: -webkit-box;
+    overflow: hidden;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+.problems__standing {
+    color: var(--rack-muted);
+    font-size: 0.85em;
+    white-space: nowrap;
+}
+.problems__standing[data-standing='came_back'] {
+    color: var(--fui-bad, #ff7b72);
+}
+.problems__standing[data-standing='fix_waits'] {
+    color: var(--color-accent-green, #93ffd4);
+}
+.problems__meta {
+    grid-column: 2 / -1;
+    color: var(--rack-muted);
+    font-size: 0.85em;
+    overflow-wrap: anywhere;
+}
+.problems__more {
+    margin: 10px 8px;
+}
+.problems__absent {
+    padding: 12px 16px;
+    background: var(--rack-surface);
+}
+</style>

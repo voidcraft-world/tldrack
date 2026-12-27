@@ -1,0 +1,294 @@
+/**
+ * What the FINDINGS tab says and sends (`ProblemsTab.vue`, `ProblemPane.vue`): the findings as problems, their order, what
+ * a search finds, and the actions that a press makes. Where one problem stands: owned by `schemas/src/findings.ts`
+ * (`finding_problem`) — see the note there. When the bridge is asked: owned by `agent-rack/findings-client.ts`.
+ *
+ * A PROBLEM IS WHAT THE OPERATOR GROUPED, AND NOTHING ELSE. Findings that only look alike stay apart here. A bridge from
+ * before problems does not say what is grouped, so there each finding stands alone and is decided alone.
+ *
+ * A NUMBER FROM A LIST THAT WAS NOT READ TO ITS END SAYS SO (`12+`).
+ *
+ * Pure: it runs under bare `node --test`.
+ */
+import {
+    FINDING_GROUP_MAX,
+    FINDING_STANDINGS,
+    FINDING_TRANSITIONS,
+    finding_next_state,
+    finding_problem,
+    finding_reason_schema,
+    type FindingAction,
+    type FindingDecision,
+    type FindingFix,
+    type FindingRecord,
+    type FindingStanding,
+    type FindingState,
+} from '@tldrack/schemas/findings.ts';
+
+import type { FindingsCommand, FindingsOutcome } from '../agent-rack/findings-client.ts';
+import { STATE_WORDS, make_decision } from '../agent-rack/findings-view.ts';
+
+/** Several reports of one bug, in one row. */
+export interface Problem {
+    /** Its head's id. */
+    id: string;
+    /** Its head first, then what is grouped under it, newest first. */
+    findings: readonly [FindingRecord, ...FindingRecord[]];
+    /** Its head was not read, so the first of `findings` is not it, and nothing can be decided about it here. */
+    headless: boolean;
+    /** The bridge says what is grouped, so it can be grouped and decided whole. */
+    knows_groups: boolean;
+    /** Every time that it was reported: each finding, and each repeat on one. */
+    reports: number;
+    state: FindingState;
+    standing: FindingStanding;
+    fix: FindingFix | null;
+    /** Epoch seconds: the first report and the last. */
+    first: number;
+    last: number;
+    /** When it was last resolved or dismissed; null when it never was, or an older bridge does not say. */
+    settled: number | null;
+    /** The sessions it was seen in, each once, by lineage. */
+    places: readonly FindingRecord['source'][];
+}
+
+export const STANDING_WORDS: Readonly<Record<FindingStanding, string>> = {
+    came_back: 'Came back',
+    fix_waits: 'Fix waits',
+    ...STATE_WORDS,
+};
+
+/** `1 report`, `25 reports`. */
+export const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
+
+function problem_of(id: string, findings: Problem['findings']): Problem {
+    const [head] = findings;
+    const settled = findings.flatMap(({ state, decided_at }) =>
+        state === 'resolved' || state === 'dismissed' ? [decided_at ?? null] : []
+    );
+    const times = settled.filter((at) => at !== null);
+    return {
+        id,
+        findings,
+        headless: head.id !== id,
+        knows_groups: head.same_as !== undefined,
+        reports: findings.reduce((sum, { repeats }) => sum + 1 + repeats, 0),
+        ...finding_problem(findings),
+        first: Math.min(...findings.map(({ created_at }) => created_at)),
+        last: Math.max(...findings.map(({ created_at, seen_at = created_at }) => seen_at)),
+        settled: times.length ? Math.max(...times) : null,
+        places: [...new Map(findings.map(({ source }) => [source.lineage, source])).values()],
+    };
+}
+
+/** The order of review: what came back, then what waits for a press, then the rest by its number of reports. */
+function by_review(a: Problem, b: Problem): number {
+    const rank = ({ standing }: Problem): number => FINDING_STANDINGS.indexOf(standing);
+    return rank(a) - rank(b) || b.reports - a.reports || b.last - a.last || (a.id < b.id ? -1 : 1);
+}
+
+/** Every finding in its problem, in the order of review. `findings` is newest first, as the client holds them. */
+export function problems_in(findings: readonly FindingRecord[]): Problem[] {
+    const by_id = new Map(findings.map((finding) => [finding.id, finding]));
+    // A press can move a head before the reread moves what is under it, so a link is followed to its end.
+    function head_of(finding: FindingRecord): string {
+        const passed = new Set<string>();
+        let at: FindingRecord | undefined = finding;
+        let id = finding.id;
+        while (at?.same_as && !passed.has(at.id)) {
+            passed.add(at.id);
+            id = at.same_as;
+            at = by_id.get(id);
+        }
+        return id;
+    }
+    const groups = new Map<string, FindingRecord[]>();
+    for (const finding of findings) {
+        const id = head_of(finding);
+        const group = groups.get(id) ?? [];
+        if (finding.id === id) group.unshift(finding);
+        else group.push(finding);
+        groups.set(id, group);
+    }
+    return [...groups].map(([id, group]) => problem_of(id, group as [FindingRecord, ...FindingRecord[]])).sort(by_review);
+}
+
+/** The problem that a finding is in, as its head or under it. */
+export function problem_with(problems: readonly Problem[], finding: string | null | undefined): Problem | null {
+    return problems.find(({ id, findings }) => id === finding || findings.some((one) => one.id === finding)) ?? null;
+}
+
+// ── which are listed ─────────────────────────────────────────────────────────
+
+export const PROBLEM_VIEWS = [
+    { id: 'waiting', label: 'WAITING', standings: ['came_back', 'fix_waits', 'open'], empty: 'No problem waits for you.' },
+    { id: 'deferred', label: 'DEFERRED', standings: ['deferred'], empty: 'No problem is deferred.' },
+    { id: 'solved', label: 'SOLVED', standings: ['resolved'], empty: 'No problem is resolved yet.' },
+    { id: 'dismissed', label: 'DISMISSED', standings: ['dismissed'], empty: 'No problem is dismissed.' },
+    { id: 'all', label: 'ALL', standings: FINDING_STANDINGS, empty: 'No agent has reported a bug yet.' },
+] as const satisfies readonly { id: string; label: string; standings: readonly FindingStanding[]; empty: string }[];
+export type ProblemView = (typeof PROBLEM_VIEWS)[number];
+export type ProblemViewId = ProblemView['id'];
+
+/** The problems of one view. What is settled is a record, so there the newest decision comes first. */
+export function in_view(problems: readonly Problem[], view: ProblemView): Problem[] {
+    const standings: readonly FindingStanding[] = view.standings;
+    const listed = problems.filter(({ standing }) => standings.includes(standing));
+    return view.id === 'solved' || view.id === 'dismissed' ? listed.sort((a, b) => (b.settled ?? 0) - (a.settled ?? 0)) : listed;
+}
+
+/** `12`, or `12+` when older findings were not read. */
+export const at_least = (n: number, whole: boolean): string => `${n}${whole ? '' : '+'}`;
+
+/** The text of one report that a search looks through: what was read, so not the text of its repeats. */
+const texts = new WeakMap<FindingRecord, string>();
+function text_of(finding: FindingRecord): string {
+    const known = texts.get(finding);
+    if (known !== undefined) return known;
+    const { id, description, impact, next_check, evidence, source, author, run, note, fix, revision } = finding;
+    const parts = [
+        id,
+        description,
+        impact,
+        next_check,
+        source.label,
+        author.name,
+        run?.id,
+        run?.step,
+        note?.key,
+        note?.text,
+        fix?.ref,
+        revision,
+    ];
+    for (const item of evidence) parts.push(item.text, item.link);
+    const text = parts.filter(Boolean).join('\n').toLowerCase();
+    texts.set(finding, text);
+    return text;
+}
+
+/** The problems with every word of `query` in their text, whatever report each is in. No word finds them all. */
+export function search_problems(problems: readonly Problem[], query: string): Problem[] {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    return problems.filter(({ findings }) => words.every((word) => findings.some((finding) => text_of(finding).includes(word))));
+}
+
+// ── deciding ─────────────────────────────────────────────────────────────────
+
+/** Every finding of a problem at the rev that was read. */
+export type ReadRevs = Readonly<Record<string, number>>;
+export const revs_of = ({ findings }: Problem): ReadRevs => Object.fromEntries(findings.map(({ id, rev }) => [id, rev]));
+
+/** What the operator is writing about a problem, and what they read of it when they began. */
+export interface ProblemDraft {
+    text: string;
+    revs: ReadRevs;
+}
+
+/** What is not as it was read, in one line; null when nothing moved. */
+export function change_since(read: ReadRevs, problem: Problem): string | null {
+    const now = revs_of(problem);
+    const joined = Object.keys(now).filter((id) => read[id] === undefined).length;
+    const left = Object.keys(read).filter((id) => now[id] === undefined).length;
+    const moved = Object.entries(now).filter(([id, rev]) => read[id] !== undefined && read[id] !== rev).length;
+    const said = [
+        joined ? `${counted(joined, 'report')} joined` : '',
+        left ? `${counted(left, 'report')} left` : '',
+        moved ? `${counted(moved, 'report')} changed` : '',
+    ].filter(Boolean);
+    return said.length ? said.join(', ') : null;
+}
+
+/** In the order of the buttons. */
+const PRESSES: readonly FindingDecision[] = ['resolve', 'defer', 'dismiss', 'reopen'];
+
+/** How many findings of a problem a decision would enter. */
+const enters = ({ findings }: Problem, decision: FindingDecision): number =>
+    findings.filter(({ state }) => finding_next_state(state, decision) !== null).length;
+
+/** The decisions that apply to a problem, each with how many of its findings it enters. */
+export function presses_for(problem: Problem): { decision: FindingDecision; enters: number }[] {
+    if (problem.headless) return [];
+    return PRESSES.map((decision) => ({ decision, enters: enters(problem, decision) })).filter((press) => press.enters > 0);
+}
+
+/**
+ * What RESOLVE says when the operator wrote nothing: the fix that waits for this press. A fix that was there before the
+ * problem came back, or before it was reopened or deferred, did not hold, and is not offered.
+ */
+export function offered_reason({ standing, fix, last }: Problem): string | null {
+    if (fix === null || !(standing === 'fix_waits' || (standing === 'came_back' && fix.at > last))) return null;
+    const reason = `Fixed by ${fix.ref}`;
+    return finding_reason_schema.safeParse(reason).success ? reason : null;
+}
+
+type Made = { ok: true; action: FindingAction } | { ok: false; error: string };
+
+/** One decision about all of a problem, at the revs on screen. */
+export function decide_problem(problem: Problem, decision: FindingDecision, written: string): Made {
+    const [head, ...members] = problem.findings;
+    if (problem.headless) return { ok: false, error: 'The main report of this problem was not read.' };
+    const reason = written.trim() === '' && decision === 'resolve' ? (offered_reason(problem) ?? '') : written;
+    const named = problem.knows_groups ? members.map(({ id, rev }) => ({ id, if_rev: rev })) : undefined;
+    return make_decision(head.id, head.rev, decision, reason, named);
+}
+
+// ── grouping ─────────────────────────────────────────────────────────────────
+
+/** The row that keeps its name when several are joined, until the operator picks another: the most reported, then the oldest. */
+export function default_head(selected: readonly Problem[]): string | null {
+    return [...selected].sort((a, b) => b.reports - a.reports || a.first - b.first)[0]?.id ?? null;
+}
+
+/** Join the selected problems under one of them, or say why they cannot be. */
+export function group_problems(
+    selected: readonly Problem[],
+    under: string | null
+): { ok: true; command: FindingsCommand } | { ok: false; error: string } {
+    const head = selected.find(({ id }) => id === under);
+    const others = selected.filter(({ id }) => id !== under);
+    if (!head || others.length === 0) return { ok: false, error: 'Select two or more problems.' };
+    if (selected.some(({ headless, knows_groups }) => headless || !knows_groups)) {
+        return { ok: false, error: 'One of them was not read whole, or this bridge cannot group.' };
+    }
+    if (selected.reduce((sum, { findings }) => sum + findings.length, 0) > FINDING_GROUP_MAX) {
+        return { ok: false, error: `One problem holds at most ${FINDING_GROUP_MAX} findings.` };
+    }
+    const findings = others.map(({ findings: [first] }) => ({ id: first.id, if_rev: first.rev }));
+    return { ok: true, command: { do: 'group', under: head.id, findings } };
+}
+
+/** Take one report out of its problem, at the rev on screen. */
+export const ungroup_action = ({ id, rev }: FindingRecord): FindingAction => ({ action: 'ungroup', id, if_rev: rev });
+
+// ── what is said ─────────────────────────────────────────────────────────────
+
+const PULL_PATH = /^\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:\/(?:files|commits|checks))?\/?$/;
+
+/**
+ * `owner/name#12` for a pull request on GitHub, a commit's first characters, or the text as it is. Any session can claim a
+ * fix, so the short name is read from the address that a browser would open. One that a browser would rewrite (`/../`, also
+ * percent-encoded) is drawn whole: its short name could be another pull request's.
+ */
+export function fix_text(ref: string): string {
+    const url = URL.canParse(ref) ? new URL(ref) : null;
+    const pull = url?.origin === 'https://github.com' && url.href === ref ? PULL_PATH.exec(url.pathname) : null;
+    if (pull) return `${pull[1]}#${pull[2]}`;
+    return /^[0-9a-f]{40}$/.test(ref) ? ref.slice(0, 12) : ref;
+}
+
+/** What came of a press that stored something. */
+function done_text({ action, batch }: FindingsOutcome): string {
+    if (batch) return `Grouped: ${batch.done} joined it.`;
+    if (action === 'ungroup') return 'Taken out. It is a problem of its own now.';
+    if (action === 'link') return 'Fix linked. It resolves nothing until you do.';
+    return action === 'promote' ? 'Kept.' : `Recorded: ${STATE_WORDS[FINDING_TRANSITIONS[action].to]}.`;
+}
+
+/** The last press and what came of it, in one line. No answer is never told as a success. */
+export function outcome_line(outcome: FindingsOutcome): string {
+    const { batch } = outcome;
+    if (outcome.status === 'sending') return batch ? `Grouping ${batch.done + 1} of ${batch.of}…` : 'Sending…';
+    if (outcome.status === 'done') return done_text(outcome);
+    const before = batch && batch.of > 1 ? `${batch.done} of ${batch.of} joined, then it stopped. ` : '';
+    return `${before}${outcome.status === 'unknown' ? 'Not confirmed' : 'Not recorded'}: ${outcome.error}`;
+}

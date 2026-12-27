@@ -3,7 +3,7 @@
  * answer is worth and how a press is sent stay its business. It starts when the tab is drawn and is disposed with it, so a
  * tab that is not shown asks nothing and holds nothing.
  */
-import { onBeforeUnmount, ref, shallowRef, type Ref, type ShallowRef } from 'vue';
+import { onBeforeUnmount, onMounted, ref, shallowRef, type Ref, type ShallowRef } from 'vue';
 
 import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from '../agent-rack/plugin-poller.ts';
 import type { SectionOwner } from '../agent-rack/switched-section.ts';
@@ -41,6 +41,18 @@ export function use_section<View>(create: (io: SectionIo) => SectionOwner<View>,
     owner = create({ base_url, on_change, visible });
     onBeforeUnmount(() => owner.dispose());
     return { view, act: owner.act };
+}
+
+/** How long the bridge has before the page says that it may never answer. */
+const LATE_MS = 3_000;
+
+/** It has had that long since the tab was drawn. */
+export function use_late(): Readonly<Ref<boolean>> {
+    const late = ref(false);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    onMounted(() => (timer = setTimeout(() => (late.value = true), LATE_MS)));
+    onBeforeUnmount(() => clearTimeout(timer));
+    return late;
 }
 
 /** A live row of the rack, under the name that it wears there. */

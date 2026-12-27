@@ -68,7 +68,7 @@ test('the page claims nothing before an answer, says when none came, and keeps i
 test('one read of the switches answers for every tab, and the page asks nothing else', async () => {
     on = ALL;
     await open();
-    expect(page.get('main a').attributes('href')).toBe(new URL(RACK_PAGE, location.href).href);
+    expect(page.get('header a').attributes('href')).toBe(new URL(RACK_PAGE, location.href).href);
     expect(vi.mocked(local_fetch).mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/features']);
 });
 
