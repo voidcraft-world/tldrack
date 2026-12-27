@@ -84,3 +84,29 @@ FIX_REFUSALS = MappingProxyType(
         "full": 507,
     }
 )
+
+
+def fix_next_state(state: str, event: str) -> str | None:
+    """The state `event` leaves a job in, or None when it does not apply to `state`."""
+    return FIX_CHANGES[event].get(state)
+
+
+def fix_is_lesson(subject: str) -> bool:
+    """Whether a subject is a lesson. Any other is a problem, by a finding's id."""
+    return not subject.startswith("f-")
+
+
+def fix_can_start(standing: str) -> bool:
+    """Whether a job can be started on a subject that no job holds."""
+    return standing in FIX_STARTS
+
+
+def fix_job_holds(state: str, standing: str) -> bool:
+    """Whether a job keeps another from being started on its subject."""
+    return state in FIX_UNSETTLED or (state == "ready" and standing in FIX_READY_HOLDS)
+
+
+def fix_pull_request(link: str) -> str | None:
+    """The pull request a link is about, written the one way. None: it is not one on GitHub."""
+    found = FIX_PULL_RE.fullmatch(link)
+    return f"https://github.com/{found[1]}/{found[2]}/pull/{found[3]}" if found is not None else None

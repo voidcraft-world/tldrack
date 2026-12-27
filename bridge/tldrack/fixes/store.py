@@ -1,0 +1,465 @@
+"""The store of fix jobs: each job, every move it made, the operator's presses, and how many may work at once.
+
+THE WIRE is `schemas/src/fixes.ts`, which owns the shapes, the rules and the why. `wire.py` is its twin here, and the behavior
+is pinned by replaying `schemas/tests/fixtures/fixes-exchange.json` against this store. Requests arrive checked, and who asks
+is the caller's to prove: the operator's secret, a session's pane, the switch.
+
+ONE TRANSACTION PER WRITE. Each write reads what it depends on and changes it inside one `RackDb.write()`. So of two presses at
+once, in this process or another, the second sees what the first left. The CHECKs, the unique indexes and the triggers
+(`rack_db.py` V28) hold the same promises whatever this file does.
+
+A JOB IS STARTED ONCE, as a playbook's step is (`playbooks/store.py`). `claim` moves the oldest queued job to `starting` and
+commits, with a lineage made here, BEFORE its session is started. It is queued again only through `lost`, which names that
+lineage. So a bridge that is killed at any moment leaves a job that says which session to look for. This file starts nothing.
+
+A PULL REQUEST AND ITS CLAIM ARE ONE WRITE. `ready` moves the job and adds the claim to its finding in the same transaction, so
+neither is ever there alone.
+
+A LESSON HAS NO JOB YET. Each one is answered `off`, as while lessons are switched off, until this store is given them.
+
+TEXT STAYS ON ITS ROUTE. Nothing here logs, no refusal quotes what it refused, and no text of a finding is read.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+import sqlite3
+import time
+import uuid
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import KW_ONLY, dataclass
+from typing import Any, NamedTuple, TypedDict, cast
+
+from tldrack.findings import (
+    FindingFixClaim,
+    FindingObserver,
+    FindingProblems,
+    FindingProducer,
+    FindingRefused,
+    FindingStore,
+    compact_json,
+)
+from tldrack.fixes import wire
+from tldrack.fixes.wire import FIX_AT_WORK, FIX_LIMIT_DEFAULT, FIX_REFUSALS, FIX_UNSETTLED, FIXES_PAGE_DEFAULT
+from tldrack.rack_db import RackDb, where
+
+
+class FixRefused(Exception):
+    """A refused request, which stored nothing: `code` is a key of FIX_REFUSALS, `reply()` the body. `more` is what the reader
+    needs to decide again: the job's state, or the pull request that it named."""
+
+    def __init__(self, code: str, message: str, more: Mapping[str, Any] | None = None) -> None:
+        if code not in FIX_REFUSALS:
+            raise ValueError(f"unknown refusal {code!r}")
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.more = dict(more or {})
+
+    @property
+    def status(self) -> int:
+        return FIX_REFUSALS[self.code]
+
+    def reply(self) -> dict[str, Any]:
+        return {"ok": False, "code": self.code, "error": self.message, **self.more}
+
+
+class StoredJob(TypedDict):
+    """The wire's `FixJob`, but `session` is the name it was started with, beside its lineage: `engine.py` says what it is
+    called and does now."""
+
+    id: str
+    seq: int
+    subject: str
+    repository: str
+    state: str
+    held: str | None
+    lineage: str | None
+    session: str | None
+    pr: str | None
+    reason: str | None
+    at: int
+    started_at: int | None
+    settled_at: int | None
+
+
+class Asked(NamedTuple):
+    """One subject of a press: its rev as the page showed it, and the repository to work in."""
+
+    id: str
+    if_rev: int
+    repository: str
+
+
+class Outcome(NamedTuple):
+    """What became of one subject of a press. `job`: the one it made, or the one that holds the subject."""
+
+    subject: str
+    outcome: str
+    job: StoredJob | None
+
+
+class Pressed(NamedTuple):
+    subjects: list[Outcome]
+    replayed: bool
+
+
+class Claimed(NamedTuple):
+    """A job to start a session for, under this lineage and this name."""
+
+    job: str
+    repository: str
+    lineage: str
+    session: str
+
+
+class Said(NamedTuple):
+    """A verb's job as it stands, and whether an earlier call had said the same."""
+
+    job: StoredJob
+    replayed: bool
+
+
+class Queue(NamedTuple):
+    """What the engine works from: the queued jobs, the oldest first, those that hold a session, and the limit."""
+
+    queued: list[StoredJob]
+    at_work: list[StoredJob]
+    limit: int
+
+
+_JOB = "SELECT * FROM fix_jobs"
+#: The jobs about any of a list, as one argument of JSON.
+_ABOUT = "subject IN (SELECT value FROM json_each(?))"
+
+
+def _among(names: Collection[str]) -> str:
+    return f"({', '.join('?' * len(names))})"
+
+
+def _jobs(rows: Iterable[sqlite3.Row]) -> list[StoredJob]:
+    return [cast(StoredJob, dict(row)) for row in rows]
+
+
+def _one(conn: sqlite3.Connection, column: str, value: str | None) -> StoredJob | None:
+    return next(iter(_jobs(conn.execute(f"{_JOB} WHERE {column} = ?", (value,)))), None)
+
+
+def _known(conn: sqlite3.Connection, job_id: str) -> StoredJob:
+    job = _one(conn, "id", job_id)
+    if job is None:
+        raise FixRefused("unknown_job", "no such fix job")
+    return job
+
+
+def _limit(conn: sqlite3.Connection) -> int:
+    row = conn.execute("SELECT at_once FROM fix_limit").fetchone()
+    return int(row["at_once"]) if row is not None else FIX_LIMIT_DEFAULT
+
+
+def _how_many(conn: sqlite3.Connection, states: Collection[str]) -> int:
+    return int(conn.execute(f"SELECT COUNT(*) FROM fix_jobs WHERE state IN {_among(states)}", tuple(states)).fetchone()[0])
+
+
+def _about(conn: sqlite3.Connection, subjects: Sequence[str]) -> list[StoredJob]:
+    """Every job about any of these, the oldest first: a problem's jobs are those about any of its findings."""
+    return _jobs(conn.execute(f"{_JOB} WHERE {_ABOUT} ORDER BY seq", (compact_json(subjects),)))
+
+
+def _new_id() -> str:
+    return f"FIX-{secrets.token_hex(4)}"
+
+
+def _new_lineage() -> str:
+    return str(uuid.uuid4())
+
+
+@dataclass(frozen=True)
+class FixStore:
+    """Fix jobs in rack.sqlite. `name_of` gives the session of a job its name before it is started: the worktree plugin's
+    (`worktrees.py` `session_name`)."""
+
+    db: RackDb
+    name_of: Callable[[str], str]
+    _: KW_ONLY
+    clock: Callable[[], float] = time.time
+    new_id: Callable[[], str] = _new_id
+    new_lineage: Callable[[], str] = _new_lineage
+
+    def _now(self) -> int:
+        return int(self.clock())
+
+    # ── The operator's presses ──
+
+    def start(self, press: str, asked: Sequence[Asked], repositories: Collection[str]) -> Pressed:
+        """Queue a job for each subject that can have one. `repositories`: the keys of those that are served now. The same
+        press again starts nothing, and answers with each job as it stands."""
+        body = compact_json([list(one) for one in asked])
+        with self.db.write() as conn:
+            before = conn.execute("SELECT body, made FROM fix_presses WHERE press = ?", (press,)).fetchone()
+            if before is not None:
+                if before["body"] != body:
+                    raise FixRefused("press_conflict", "this press already carried another body")
+                made = json.loads(before["made"])
+                return Pressed([Outcome(subject, said, self._as_it_stands(conn, job)) for subject, said, job in made], True)
+            problems = FindingProblems(conn)
+            outcomes = [self._start_one(conn, problems, one, repositories) for one in asked]
+            if any(one.outcome == "queued" for one in outcomes):
+                made = [[one.subject, one.outcome, one.job["id"] if one.job is not None else None] for one in outcomes]
+                conn.execute(
+                    "INSERT INTO fix_presses (press, at, body, made) VALUES (?, ?, ?, ?)",
+                    (press, self._now(), body, compact_json(made)),
+                )
+            return Pressed(outcomes, False)
+
+    def stop(self, job_id: str) -> StoredJob:
+        """Stop one job, whose session is left open. One that is stopped already stays so."""
+        with self.db.write() as conn:
+            job = _known(conn, job_id)
+            if job["state"] != "stopped" and self._move(conn, job, "stop") is None:
+                raise FixRefused("bad_state", "a fix job that is over cannot be stopped", {"state": job["state"]})
+            return _known(conn, job_id)
+
+    def stop_queued(self) -> int:
+        """Stop every queued job, and none that is at work. How many."""
+        with self.db.write() as conn:
+            queued = _jobs(conn.execute(f"{_JOB} WHERE state = 'queued' ORDER BY seq"))
+            for job in queued:
+                self._move(conn, job, "stop")
+            return len(queued)
+
+    def set_limit(self, limit: int) -> int:
+        """How many jobs are at work at once, from now on. A lower one stops nothing."""
+        with self.db.write() as conn:
+            conn.execute(
+                "INSERT INTO fix_limit (one, at_once) VALUES (1, ?) ON CONFLICT (one) DO UPDATE SET at_once = excluded.at_once",
+                (limit,),
+            )
+        return limit
+
+    # ── The engine's moves ──
+
+    def queue(self) -> Queue:
+        with self.db.read() as conn:
+            conn.execute("BEGIN")  # one view of the file
+            jobs = _jobs(conn.execute(f"{_JOB} WHERE state IN {_among(FIX_UNSETTLED)} ORDER BY seq", FIX_UNSETTLED))
+            limit = _limit(conn)
+        return Queue([job for job in jobs if job["state"] == "queued"], [job for job in jobs if job["state"] != "queued"], limit)
+
+    def claim(self, job_id: str | None = None) -> Claimed | None:
+        """Take the oldest queued job, or only this one, and move it to `starting`. None: it is not queued, or the most jobs
+        are at work. Start a session only for what this returns, under its lineage."""
+        with self.db.write() as conn:
+            if _how_many(conn, FIX_AT_WORK) >= _limit(conn):
+                return None
+            among, held = where(("id = ?", job_id), ("state = ?", "queued"))
+            job = next(iter(_jobs(conn.execute(f"{_JOB}{among} ORDER BY seq LIMIT 1", held))), None)
+            if job is None:
+                return None
+            lineage, session = self.new_lineage(), self.name_of(job["id"])
+            self._move(conn, job, "claim", lineage=lineage, session=session, started_at=self._now())
+            return Claimed(job["id"], job["repository"], lineage, session)
+
+    def up(self, lineage: str | None) -> StoredJob | None:
+        """The session of this lineage is there. The job as it stands, or None: no job holds that lineage."""
+        return self._arrive(lineage, "up")
+
+    def lost(self, lineage: str, held: str | None = None) -> StoredJob | None:
+        """The session of this lineage never came, so its job is queued again, in its old place. Say it only of a session that
+        can no longer appear. A job that was stopped meanwhile stays so. `held`: why the start failed."""
+        return self._arrive(lineage, "lost", lineage=None, session=None, started_at=None, held=held)
+
+    def gone(self, lineage: str) -> StoredJob | None:
+        """The session of this lineage was there, and is not any more."""
+        return self._arrive(lineage, "gone")
+
+    def hold(self, why: Mapping[str, str | None]) -> bool:
+        """Say why each of these jobs did not start, or None that it only waits for its turn. One that is not queued any more
+        is left as it is. Whether anything changed."""
+        with self.db.write() as conn:
+            changed = conn.executemany(
+                "UPDATE fix_jobs SET held = ? WHERE id = ? AND state = 'queued' AND held IS NOT ?",
+                [(reason, job, reason) for job, reason in why.items()],
+            )
+            return changed.rowcount > 0
+
+    # ── What a job's session says ──
+    # That it says anything proves that it is up, whether or not the engine has seen it and whatever becomes of the verb.
+
+    def of_session(self, lineage: str | None) -> StoredJob:
+        """The job of the session that asks for its brief."""
+        self.up(lineage)
+        with self.db.read() as conn:
+            return self._speaking(conn, lineage)
+
+    def ready(self, lineage: str | None, name: str, link: str) -> Said:
+        """This session's pull request is ready: it is stored, and claimed on the finding that the job is about. `name`: what
+        the session is called now."""
+        self.up(lineage)
+        with self.db.write() as conn:
+            job = self._speaking(conn, lineage)
+            pr = wire.fix_pull_request(link)
+            if pr is None:
+                raise FixRefused("not_a_pull_request", "that is not the link of a pull request on GitHub")
+            if job["state"] == "ready":
+                if job["pr"] != pr:
+                    raise FixRefused("other_pull_request", "this fix job already named another", {"pr": job["pr"]})
+                return Said(job, True)
+            self._move(conn, job, "ready", pr=pr)
+            self._claim_fix(conn, job, name, pr)
+            return Said(_known(conn, job["id"]), False)
+
+    def cannot(self, lineage: str | None, reason: str) -> Said:
+        """This session could not fix it, and says why."""
+        self.up(lineage)
+        with self.db.write() as conn:
+            job = _one(conn, "lineage", lineage)
+            if job is not None and job["state"] == "cannot" and job["reason"] == reason:
+                return Said(job, True)
+            job = self._speaking(conn, lineage)
+            if self._move(conn, job, "cannot", reason=reason) is None:
+                raise FixRefused("bad_state", "this fix job already named its pull request", {"state": job["state"]})
+            return Said(_known(conn, job["id"]), False)
+
+    # ── Reads ──
+
+    def newest(self, subjects: Sequence[str]) -> list[tuple[str, StoredJob]]:
+        """The newest job of each subject that has one, under the id it was asked by."""
+        with self.db.read() as conn:
+            conn.execute("BEGIN")
+            problems = FindingProblems(conn)
+            return [(one, jobs[-1]) for one in subjects if (jobs := _about(conn, problems.ids(one)))]
+
+    def page(
+        self,
+        *,
+        subject: str | None = None,
+        state: str | None = None,
+        limit: int = FIXES_PAGE_DEFAULT,
+        before: int | None = None,
+    ) -> tuple[list[StoredJob], int | None]:
+        """Newest first by `seq`, and where the next page starts. `subject`: the jobs of its whole problem."""
+        with self.db.read() as conn:
+            conn.execute("BEGIN")
+            ids = compact_json(FindingProblems(conn).ids(subject)) if subject is not None else None
+            among, held = where(("state = ?", state), ("seq < ?", before), (_ABOUT, ids))
+            jobs = _jobs(conn.execute(f"{_JOB}{among} ORDER BY seq DESC LIMIT ?", (*held, limit + 1)))
+        shown = jobs[:limit]
+        return shown, shown[-1]["seq"] if len(jobs) > limit else None
+
+    def jobs(self, ids: Collection[str]) -> dict[str, StoredJob]:
+        """These jobs by their ids. One that is not there is left out."""
+        with self.db.read() as conn:
+            return {job["id"]: job for job in _jobs(conn.execute(f"{_JOB} WHERE id IN {_among(ids)}", tuple(ids)))}
+
+    def counts(self) -> dict[str, int]:
+        """The wire's `FixCounts`: `ready` and `short` count problems, by their newest job."""
+        with self.db.read() as conn:
+            conn.execute("BEGIN")
+            problems = FindingProblems(conn)
+            newest = {
+                problems.head(row["subject"]): row["state"]
+                for row in conn.execute("SELECT subject, state FROM fix_jobs ORDER BY seq")
+            }
+            over = {head: state for head, state in newest.items() if state in ("ready", "cannot", "ended")}
+            standing = {head: problems.standing(head) for head in over}
+            return {
+                "queued": _how_many(conn, ("queued",)),
+                "working": _how_many(conn, FIX_AT_WORK),
+                "ready": sum(state == "ready" and wire.fix_job_holds(state, standing[head]) for head, state in over.items()),
+                "short": sum(state != "ready" and wire.fix_can_start(standing[head]) for head, state in over.items()),
+                "limit": _limit(conn),
+            }
+
+    # ── Inside the caller's transaction ──
+
+    @staticmethod
+    def _as_it_stands(conn: sqlite3.Connection, job_id: str | None) -> StoredJob | None:
+        return _known(conn, job_id) if job_id is not None else None
+
+    def _start_one(
+        self, conn: sqlite3.Connection, problems: FindingProblems, asked: Asked, repositories: Collection[str]
+    ) -> Outcome:
+        """One subject of a press. The order of the questions is the wire's (`FIX_OUTCOMES`)."""
+        subject = asked.id
+        if wire.fix_is_lesson(subject):
+            return Outcome(subject, "off", None)
+        rev = problems.rev(subject)
+        if rev is None:
+            return Outcome(subject, "unknown_subject", None)
+        is_head = problems.head(subject) == subject
+        standing = problems.standing(subject)
+        if is_head:
+            held = [job for job in _about(conn, problems.ids(subject)) if wire.fix_job_holds(job["state"], standing)]
+            if held:
+                return Outcome(subject, "has_job", held[-1])
+        if rev != asked.if_rev:
+            return Outcome(subject, "stale_rev", None)
+        if not is_head or not wire.fix_can_start(standing):
+            return Outcome(subject, "bad_state", None)
+        if asked.repository not in repositories:
+            return Outcome(subject, "unknown_repository", None)
+        stored = conn.execute("SELECT COUNT(*) FROM fix_jobs").fetchone()[0]
+        if stored >= wire.FIX_JOBS_MAX or not problems.takes_a_claim(subject):
+            return Outcome(subject, "full", None)
+        job_id = self.new_id()
+        while _one(conn, "id", job_id) is not None:
+            job_id = self.new_id()
+        conn.execute(
+            "INSERT INTO fix_jobs (id, subject, repository, state, at) VALUES (?, ?, ?, 'queued', ?)",
+            (job_id, subject, asked.repository, self._now()),
+        )
+        made = _known(conn, job_id)
+        self._note(conn, made["seq"], "start", "queued", None)
+        return Outcome(subject, "queued", made)
+
+    def _move(self, conn: sqlite3.Connection, job: StoredJob, event: str, **more: object) -> str | None:
+        """One change of a job's state, and its line in the history. The new state, or None: `event` does not apply to it, and
+        nothing moved."""
+        to = wire.fix_next_state(job["state"], event)
+        if to is None:
+            return None
+        settled_at = None if to in FIX_UNSETTLED else self._now()
+        columns = {"held": None, **more, "state": to, "settled_at": settled_at}
+        conn.execute(
+            f"UPDATE fix_jobs SET {', '.join(f'{name} = ?' for name in columns)} WHERE seq = ?", (*columns.values(), job["seq"])
+        )
+        self._note(conn, job["seq"], event, to, more.get("lineage") or job["lineage"])
+        return to
+
+    def _note(self, conn: sqlite3.Connection, seq: int, event: str, state: str, lineage: object) -> None:
+        conn.execute(
+            "INSERT INTO fix_job_moves (job, n, event, state, lineage, at)"
+            " SELECT ?, COUNT(*) + 1, ?, ?, ?, ? FROM fix_job_moves WHERE job = ?",
+            (seq, event, state, lineage, self._now(), seq),
+        )
+
+    def _arrive(self, lineage: str | None, event: str, /, **more: object) -> StoredJob | None:
+        """What became of a lineage's session. A job that `event` does not apply to is left as it is."""
+        with self.db.write() as conn:
+            job = _one(conn, "lineage", lineage)
+            if job is None:
+                return None
+            self._move(conn, job, event, **more)
+            return _known(conn, job["id"])
+
+    @staticmethod
+    def _speaking(conn: sqlite3.Connection, lineage: str | None) -> StoredJob:
+        """The job of a session that may still say something about it."""
+        job = _one(conn, "lineage", lineage)
+        if job is None:
+            raise FixRefused("no_job", "this session holds no fix job")
+        if job["state"] not in ("working", "ready"):
+            raise FixRefused("job_over", "this fix job is over: do nothing more for it", {"state": job["state"]})
+        return job
+
+    def _claim_fix(self, conn: sqlite3.Connection, job: StoredJob, name: str, pr: str) -> None:
+        lineage = job["lineage"] or ""
+        producer = FindingProducer(FindingObserver("agent", lineage, name), lineage, name)
+        try:
+            FindingStore(self.db, clock=self.clock).claim_in(conn, FindingFixClaim(job["id"], job["subject"], pr), producer)
+        except FindingRefused as refused:
+            if refused.code != "full":
+                raise
+            raise FixRefused("full", "the problem has no room for this fix: tell the operator") from refused

@@ -1,0 +1,725 @@
+"""The fix jobs' engine (fixes/engine.py): jobs start in turn and never more than the limit, a bridge that is killed at any
+moment starts no job twice and loses none, only a session that is not there ends a job, a job that cannot start says why, and
+CLOSE SESSIONS closes only what is idle. And how a job gets its worktree (fixes/worktrees.py), and the bridge's half."""
+
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import threading
+from pathlib import Path
+
+import pytest
+from test_fixes_store import BOX, PULL, moves, problems, queued, refusal, store_at
+from test_playbook_engine import Killed, bridge  # noqa: F401 — a fixture
+from test_shared_memory import Clock
+
+from tldrack import session_engine
+from tldrack.features import SHARED_MEMORY
+from tldrack.fixes import worktrees as fix_worktrees
+from tldrack.fixes.engine import FIRST_LINE, RETRY_SECONDS, FixEngine, Rack, wire_job
+from tldrack.fixes.store import Asked, FixStore, StoredJob
+from tldrack.fixes.worktrees import Start, Worktrees, session_name
+from tldrack.lead.subscription import SubscriptionGate
+from tldrack.origin_tip import fetched_tip
+from tldrack.pane_typist import FIRST_BRIEF_KIND, RACK_TAGS
+from tldrack.profiles import ProfileRegistry
+from tldrack.session_engine import START_GRACE_SECONDS, LiveSession
+
+
+class World:
+    """What outlives a bridge: the clock, the disk, tmux, the accounts and the lines that wait to be typed."""
+
+    def __init__(self, path: Path) -> None:
+        self.path, self.clock = path, Clock()
+        self.live: dict[str, LiveSession] = {}
+        self.starts: list[Start] = []
+        self.lines: list[tuple[str, str]] = []
+        self.being_made: dict[str, str] = {}
+        self.served: list[str] | None = [BOX]
+        self.profile: str | None = "claude-1"
+        self.on = self.readable = self.at_once = True
+        self.refuses: list[str] = []
+        self.kill_at: str | None = None
+        self.before_start = lambda: None
+        self.before_close = lambda: None
+        self.asked, self.closed, self.logged, self.bridges, self.changed = [], [], [], 0, 0
+        self.bridge()
+
+    def bridge(self) -> None:
+        """A new bridge. The one before it took its half-made sessions with it."""
+        self.being_made = {}
+        self.store = store_at(self.path, prefix=str(self.bridges))
+        self.bridges += 1
+        rack = Rack(
+            sessions=self.sessions,
+            repositories=lambda: self.served,
+            account=self.account,
+            start=self.start,
+            making=lambda job, _repository: self.being_made.get(job),
+            tell=self.tell,
+            untell=self.untell,
+            close=self.close,
+            on=lambda: self.on,
+            changed=self.note_change,
+            log=self.logged.append,
+        )
+        self.engine = FixEngine(self.store, rack, monotonic=self.clock)
+
+    def note_change(self) -> None:
+        self.changed += 1
+
+    def sessions(self) -> dict[str, LiveSession] | None:
+        self.asked.append("tmux")
+        return dict(self.live) if self.readable else None
+
+    def account(self) -> str | None:
+        self.asked.append("account")
+        return self.profile
+
+    def tell(self, session: str, lineage: str) -> None:
+        if self.kill_at == "before the line":
+            raise Killed
+        self.lines.append((session, lineage))
+
+    def untell(self, session: str) -> None:
+        self.lines = [line for line in self.lines if line[0] != session]
+
+    def start(self, start: Start) -> str | None:
+        self.before_start()
+        if self.kill_at == "before the start":
+            raise Killed
+        if self.refuses:
+            return self.refuses.pop(0)
+        self.starts.append(start)
+        if self.kill_at == "while it is made":
+            raise Killed
+        if self.at_once:
+            self.appears(start)
+        else:
+            self.being_made[start.job] = "creating"
+        if self.kill_at == "after the start":
+            raise Killed
+        return None
+
+    def appears(self, start: Start, state: str = "busy") -> None:
+        self.being_made.pop(start.job, None)
+        self.live[start.lineage["id"]] = LiveSession(session_name(start.job), state)
+
+    def close(self, name: str, still) -> tuple[int, dict]:
+        self.before_close()
+        if not still():
+            return 409, {"error": "another one"}
+        self.closed.append(name)
+        self.live = {lineage: one for lineage, one in self.live.items() if one.name != name}
+        return 200, {"killed": True}
+
+    # ── What agents and time do ──
+
+    def job(self, job: str) -> StoredJob:
+        return self.store.jobs([job])[job]
+
+    def states(self, jobs: list[str]) -> list[str]:
+        return [self.job(job)["state"] for job in jobs]
+
+    def turns(self, job: str, state: str, **more) -> None:
+        lineage = self.job(job)["lineage"]
+        self.live[lineage] = self.live[lineage]._replace(state=state, **more)
+
+    def closes_by_hand(self, job: str) -> None:
+        del self.live[self.job(job)["lineage"]]
+
+    def advance(self, seconds: float = 0) -> None:
+        self.clock.now += seconds
+        self.engine.advance()
+
+    def killed(self, at: str) -> None:
+        self.kill_at = at
+        with pytest.raises(Killed):
+            self.engine.advance()
+        self.kill_at = None
+        self.bridge()
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> World:
+    return World(tmp_path / "rack.sqlite")
+
+
+# ── In turn ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_six_queued_jobs_start_three_at_a_time_and_the_oldest_first(world):
+    jobs = queued(world.store, world.path, 6)
+    world.advance()
+    world.advance()
+    assert [start.job for start in world.starts] == jobs[:3]
+    assert world.states(jobs) == ["working"] * 3 + ["queued"] * 3
+    assert [world.job(job)["held"] for job in jobs] == [None] * 6  # the others only wait for their turn
+    world.store.ready(world.job(jobs[1])["lineage"], "wt", PULL)
+    world.advance()
+    world.store.cannot(world.job(jobs[0])["lineage"], "It is on purpose")
+    world.closes_by_hand(jobs[2])
+    world.advance()
+    world.advance()
+    assert [start.job for start in world.starts] == jobs
+    assert world.states(jobs) == ["cannot", "ready", "ended"] + ["working"] * 3
+
+
+def test_a_start_names_the_job_and_nothing_of_its_problem(world):
+    (job,) = queued(world.store, world.path)
+    world.advance()
+    lineage = world.job(job)["lineage"]
+    assert world.starts == [Start(job, BOX, "claude-1", {"id": lineage, "purpose": "fix"})]
+    assert world.lines == [(session_name(job), lineage)]
+    assert FIRST_LINE.startswith(RACK_TAGS) and "`tldrack fix brief`" in FIRST_LINE and "\n" not in FIRST_LINE
+
+
+def test_an_idle_session_that_has_said_nothing_still_works(world):
+    jobs = queued(world.store, world.path, 4)
+    world.advance()
+    for job in jobs[:3]:
+        world.turns(job, "free", prompted=True)
+    world.advance(24 * 3600)
+    assert world.states(jobs) == ["working"] * 3 + ["queued"] and len(world.starts) == 3
+
+
+def test_a_pane_that_is_held_open_after_its_agent_ended_is_no_session(world):
+    (job,) = queued(world.store, world.path)
+    world.advance()
+    world.advance()
+    world.turns(job, "free", ended=True)
+    world.advance()
+    assert world.states([job]) == ["ended"]
+
+
+def test_a_limit_that_is_lowered_while_more_work_stops_nothing_and_starts_nothing(world):
+    jobs = queued(world.store, world.path, 5)
+    world.advance()
+    world.store.set_limit(1)
+    world.advance()
+    assert world.states(jobs) == ["working"] * 3 + ["queued"] * 2
+    for job in jobs[:2]:
+        world.closes_by_hand(job)
+    world.advance()
+    assert len(world.starts) == 3
+    world.closes_by_hand(jobs[2])
+    world.advance()
+    assert [start.job for start in world.starts] == jobs[:4]
+    world.store.set_limit(2)
+    world.advance()
+    assert [start.job for start in world.starts] == jobs
+
+
+# ── A job is started once ────────────────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("at", ["before the line", "before the start", "while it is made"])
+def test_a_bridge_killed_before_the_session_is_there_starts_the_job_again_and_once(world, at):
+    first, second = queued(world.store, world.path, 2)
+    world.store.set_limit(1)
+    world.killed(at)
+    before = len(world.starts)
+    claimed = world.job(first)
+    assert claimed["state"] == "starting"
+    world.advance()
+    world.advance(START_GRACE_SECONDS - 1)
+    assert world.states([first, second]) == ["starting", "queued"] and len(world.starts) == before
+    world.advance(1)
+    world.advance()
+    assert [start.job for start in world.starts[before:]] == [first] and world.states([first, second]) == ["working", "queued"]
+    assert world.job(first)["lineage"] != claimed["lineage"]
+    # Only the session that is there is told, and once.
+    assert world.lines == [(session_name(first), world.job(first)["lineage"])]
+
+
+def test_a_bridge_killed_once_the_session_is_there_finds_it(world):
+    (job,) = queued(world.store, world.path)
+    world.killed("after the start")
+    world.advance()
+    world.advance(START_GRACE_SECONDS * 3)
+    assert world.states([job]) == ["working"] and len(world.starts) == 1 and len(world.lines) == 1
+
+
+def test_a_session_that_comes_within_the_grace_is_the_jobs(world):
+    (job,) = queued(world.store, world.path)
+    world.killed("while it is made")
+    world.advance()
+    world.appears(world.starts[0])
+    world.advance(START_GRACE_SECONDS * 2)
+    assert world.states([job]) == ["working"] and len(world.starts) == 1
+
+
+def test_a_tree_that_takes_long_is_waited_for(world):
+    world.at_once = False
+    (job,) = queued(world.store, world.path)
+    world.advance()
+    for _ in range(20):
+        world.advance(START_GRACE_SECONDS)
+    assert world.states([job]) == ["starting"] and len(world.starts) == 1
+    world.appears(world.starts[0])
+    world.advance()
+    assert world.states([job]) == ["working"]
+
+
+def test_a_start_that_failed_later_gives_the_job_back_and_says_so(world):
+    world.at_once = False
+    (job,) = queued(world.store, world.path)
+    world.advance()
+    world.being_made[job] = "error"
+    world.advance()
+    assert (world.job(job)["state"], world.job(job)["held"]) == ("queued", "failed") and world.lines == []
+    world.advance(RETRY_SECONDS - 1)
+    assert len(world.starts) == 1
+    world.advance(1)
+    assert len(world.starts) == 2 and world.job(job)["held"] is None
+
+
+def test_an_error_that_says_nothing_of_the_session_is_settled_by_the_lineage(world):
+    (job,) = queued(world.store, world.path)
+
+    def breaks() -> None:
+        raise OSError("zebra")
+
+    world.before_start = breaks
+    world.advance()
+    world.before_start = lambda: None
+    assert world.states([job]) == ["starting"] and world.logged == ["fixes: a session could not be started (OSError)"]
+    world.advance()
+    world.advance(START_GRACE_SECONDS)
+    world.advance()
+    assert world.states([job]) == ["working"] and len(world.starts) == 1
+
+
+def test_two_bridges_look_at_once_and_each_job_starts_once(world):
+    jobs = queued(world.store, world.path, 6)
+    engines = [world.engine]
+    world.bridge()
+    engines.append(world.engine)
+    gate = threading.Barrier(2)
+
+    def look(engine: FixEngine) -> None:
+        gate.wait(10)
+        engine.advance()
+
+    threads = [threading.Thread(target=look, args=(engine,)) for engine in engines]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert sorted(start.job for start in world.starts) == jobs[:3]
+
+
+# ── Only what is known is decided ────────────────────────────────────────────────────────────────────────────────
+
+
+def test_tmux_that_cannot_be_read_decides_nothing_and_starts_nothing(world):
+    jobs = queued(world.store, world.path, 4)
+    world.advance()
+    world.advance()
+    world.live = {}
+    world.readable = False
+    world.advance(START_GRACE_SECONDS * 5)
+    assert world.states(jobs) == ["working"] * 3 + ["queued"] and len(world.starts) == 3
+    world.readable = True
+    world.advance()
+    assert world.states(jobs) == ["ended"] * 3 + ["starting"]
+
+
+def test_the_time_that_tmux_could_not_be_read_is_not_time_that_a_session_was_missing(world):
+    (job,) = queued(world.store, world.path)
+    world.killed("while it is made")
+    world.readable = False
+    world.advance()
+    world.advance(START_GRACE_SECONDS * 5)
+    world.readable = True
+    world.advance()
+    assert world.states([job]) == ["starting"]
+
+
+def test_with_no_job_to_settle_or_with_the_switch_off_nothing_is_asked(world):
+    world.advance()
+    assert world.asked == [] and world.engine._open is False
+    queued(world.store, world.path)
+    world.on = False
+    world.advance()
+    assert world.asked == [] and world.starts == []
+
+
+# ── What holds a job ─────────────────────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("missing, held", [("profile", "no_account"), ("served", "no_worktrees")])
+def test_with_no_account_or_no_plugin_every_job_waits_says_so_and_is_tried_again_after_a_pause(world, missing, held):
+    there = getattr(world, missing)
+    setattr(world, missing, None)
+    jobs = queued(world.store, world.path, 3)
+    world.advance()
+    assert [world.job(job)["held"] for job in jobs] == [held] * 3 and world.asked.count("account") <= 1
+    setattr(world, missing, there)
+    world.advance(RETRY_SECONDS - 1)
+    assert world.starts == []
+    world.advance(1)
+    assert len(world.starts) == 3 and [world.job(job)["held"] for job in jobs] == [None] * 3
+
+
+def test_a_new_bridge_tries_at_once_and_a_hold_is_written_only_when_it_changes(world):
+    world.profile = None
+    (job,) = queued(world.store, world.path)
+    world.advance()
+    changed = world.changed
+    world.advance(1)
+    assert world.changed == changed == 1
+    world.profile = "claude-1"
+    world.bridge()
+    assert world.job(job)["held"] == "no_account"
+    world.advance()
+    assert len(world.starts) == 1
+
+
+def test_a_repository_that_is_not_served_holds_its_own_job_alone(world):
+    first, second = problems(world.path, 2)
+    asked = [Asked(first, 1, "tide-table-4567cdef"), Asked(second, 1, BOX)]
+    held, starts = (one.job["id"] for one in world.store.start("press-000001", asked, [BOX, "tide-table-4567cdef"]).subjects)
+    world.advance()
+    assert world.job(held)["held"] == "not_served" and [start.job for start in world.starts] == [starts]
+
+
+@pytest.mark.parametrize("held, others", [("failed", 1), ("no_worktrees", 0)])
+def test_a_start_that_is_refused_gives_the_job_back_in_its_place(world, held, others):
+    first, second = queued(world.store, world.path, 2)
+    world.refuses = [held]
+    world.advance()
+    assert (world.job(first)["state"], world.job(first)["held"]) == ("queued", held)
+    assert [start.job for start in world.starts] == [second][:others]
+    world.advance(RETRY_SECONDS)
+    assert {start.job for start in world.starts} == {first, second}
+
+
+# ── STOP ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_stop_takes_a_queued_job_out_and_leaves_the_session_of_one_that_works(world):
+    jobs = queued(world.store, world.path, 5)
+    world.advance()
+    world.advance()
+    world.store.stop(jobs[3])
+    world.store.stop(jobs[0])
+    world.advance()
+    assert world.states(jobs) == ["stopped", "working", "working", "stopped", "starting"]
+    assert len(world.live) == 4 and world.closed == []
+
+
+def test_a_stop_between_the_claim_and_the_start_gets_no_session(world):
+    (job,) = queued(world.store, world.path)
+    tell = world.engine.rack.tell
+
+    def stopped_meanwhile(session: str, lineage: str) -> None:
+        tell(session, lineage)
+        world.store.stop(job)
+
+    object.__setattr__(world.engine.rack, "tell", stopped_meanwhile)
+    world.advance()
+    assert world.states([job]) == ["stopped"] and world.starts == [] and world.lines == []
+
+
+def test_a_stop_while_its_session_is_made_stays_a_stop(world):
+    world.at_once = False
+    (job,) = queued(world.store, world.path)
+    world.advance()
+    world.store.stop(job)
+    world.appears(world.starts[0])
+    world.advance()
+    assert world.states([job]) == ["stopped"]
+    assert refusal(world.store.of_session, world.starts[0].lineage["id"]).code == "job_over"
+
+
+def test_no_job_is_started_by_an_engine_that_was_stopped(world):
+    queued(world.store, world.path)
+    world.engine.stop()
+    world.advance()
+    assert world.starts == []
+
+
+# ── The thread ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_the_thread_starts_what_a_press_queued_and_outlives_a_pass_that_failed(world, monkeypatch):
+    monkeypatch.setattr(session_engine, "TICK_SECONDS", 0.01)
+    started, appears = threading.Event(), world.appears
+    world.appears = lambda start: (appears(start), started.set())
+    store_queue, broken = world.store.queue, threading.Event()
+
+    def breaks():
+        if not broken.is_set():
+            broken.set()
+            raise OSError("zebra")
+        return store_queue()
+
+    object.__setattr__(world.store, "queue", breaks)
+    world.engine.start()
+    try:
+        assert broken.wait(5)
+        queued(store_at(world.path, prefix="7"), world.path)
+        world.engine.wake()
+        assert started.wait(5)
+    finally:
+        world.engine.stop()
+        world.engine._thread.join(timeout=5)
+    assert not world.engine._thread.is_alive() and world.logged == ["fixes: a pass failed (OSError)"]
+
+
+# ── CLOSE SESSIONS, and what a session does ──────────────────────────────────────────────────────────────────────
+
+
+def settled(world: World, how_many: int = 1) -> list[str]:
+    jobs = queued(world.store, world.path, how_many)
+    world.advance()
+    world.advance()
+    for job in jobs:
+        world.store.stop(job)
+    return jobs
+
+
+def test_only_the_idle_sessions_of_settled_jobs_are_closed(world):
+    idle, busy, asks = settled(world, 3)
+    works, waits = queued(world.store, world.path, 5, "press-000002")[3:]
+    world.store.set_limit(1)
+    for job, state in ((idle, "free"), (busy, "background"), (asks, "attention")):
+        world.turns(job, state)
+    said = world.engine.close_sessions([idle, busy, asks, works, waits, "FIX-ffffffff"])
+    assert said == {"closed": [idle], "left": [busy, asks]} and world.closed == [session_name(idle)]
+    assert world.engine.close_sessions([idle]) == {"closed": [], "left": []}  # gone: in neither
+
+
+def test_an_idle_session_of_a_job_that_works_is_left(world):
+    (job,) = queued(world.store, world.path)
+    world.advance()
+    world.advance()
+    world.turns(job, "free")
+    assert world.engine.close_sessions([job]) == {"closed": [], "left": [job]}
+
+
+def test_a_turn_that_began_right_before_the_close_keeps_its_session(world):
+    (job,) = settled(world)
+    world.turns(job, "free")
+    world.before_close = lambda: world.turns(job, "busy")
+    assert world.engine.close_sessions([job]) == {"closed": [], "left": [job]} and world.closed == []
+
+
+def test_nothing_is_closed_while_tmux_cannot_be_read(world):
+    (job,) = settled(world)
+    world.readable = False
+    assert world.engine.close_sessions([job]) == {"closed": [], "left": [job]}
+
+
+@pytest.mark.parametrize(
+    "state, now",
+    [("free", "idle"), ("attention", "asks"), ("busy", "busy"), ("background", "busy"), ("unknown", "busy"), (None, "gone")],
+)
+def test_a_job_says_what_its_session_does_under_the_name_it_has_now(world, state, now):
+    (job,) = queued(world.store, world.path)
+    world.advance()
+    starting = wire_job(world.job(job), {})
+    assert starting["session"]["now"] is None  # not there yet is not gone
+    world.advance()
+    lineage = world.job(job)["lineage"]
+    live = {lineage: LiveSession("renamed", state)} if state else {}
+    said = wire_job(world.job(job), live)
+    assert said["session"] == {"lineage": lineage, "name": "renamed" if state else session_name(job), "now": now}
+    assert "lineage" not in said
+    assert wire_job(world.job(job), None)["session"] == {"lineage": lineage, "name": session_name(job), "now": None}
+
+
+# ── From the worktree plugin ─────────────────────────────────────────────────────────────────────────────────────
+
+TIP = "a" * 40
+
+
+class Plugin:
+    """The worktree plugin's two in-process calls and its list."""
+
+    def __init__(self, *answers: tuple[int, dict]) -> None:
+        self.answers, self.created = list(answers), []
+
+    def handle_get(self, subpath: str, _query: dict) -> tuple[int, dict]:
+        assert subpath == "/repos"
+        return 200, {"repos": [{"key": BOX, "path": "~/recipe-box", "base": "trunk"}]}
+
+    def create_session(self, body: dict, lineage: dict) -> tuple[int, dict]:
+        self.created.append((body, lineage))
+        return self.answers.pop(0)
+
+    def create_status(self, repo: str, branch: str) -> str | None:
+        return "creating" if (repo, branch) == (BOX, "FIX-00000001") else None
+
+
+def git_at(tip: str = TIP, code: int = 0):
+    asked = []
+
+    def git(argv: list[str]) -> tuple[int, str]:
+        asked.append(argv)
+        return (code, "") if "fetch" in argv else (0, tip)
+
+    git.asked = asked
+    return git
+
+
+START = Start("FIX-00000001", BOX, "claude-1", {"id": "x", "purpose": "fix"})
+
+
+def test_a_job_gets_a_branch_of_its_own_from_the_fetched_tip_of_the_base_branch():
+    plugin, git = Plugin((202, {"created": True})), git_at()
+    assert Worktrees(lambda: plugin, git).start(START) is None
+    body = {"repo": BOX, "branch": "FIX-00000001", "profile": "claude-1", "permission_mode": "auto", "base": TIP}
+    assert plugin.created == [(body, START.lineage)]
+    root = str(Path("~/recipe-box").expanduser())
+    assert git.asked[0][:3] == ["git", "-C", root] and git.asked[0][-1] == "+refs/heads/trunk:refs/remotes/origin/trunk"
+
+
+def test_a_branch_that_an_earlier_start_left_is_used_again():
+    plugin = Plugin((409, {"error": "taken"}), (202, {"created": True}))
+    assert Worktrees(lambda: plugin, git_at()).start(START) is None
+    again = plugin.created[1][0]
+    assert again["existing"] is True and "base" not in again
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [[(400, {"error": "zebra"})], [(409, {}), (409, {})], [(200, {"created": False})], [(202, {"created": False})]],
+    ids=["refused", "taken twice", "a session that was there", "a create that was under way"],
+)
+def test_a_start_that_made_no_session_of_its_own_failed(answers):
+    assert Worktrees(lambda: Plugin(*answers), git_at()).start(START) == "failed"
+
+
+def test_what_is_not_there_is_said_and_nothing_is_created():
+    plugin = Plugin()
+    assert Worktrees(lambda: None, git_at()).start(START) == "no_worktrees"
+    assert Worktrees(lambda: object(), git_at()).repositories() is None  # a plugin from before these calls
+    assert Worktrees(lambda: object(), git_at()).making("FIX-00000001", BOX) is None
+    assert Worktrees(lambda: plugin, git_at()).start(START._replace(repository="other")) == "not_served"
+    assert Worktrees(lambda: plugin, git_at(code=1)).start(START) == "failed"  # an old tip is no tip
+    assert Worktrees(lambda: plugin, git_at("zebra")).start(START) == "failed"
+    assert plugin.created == []
+
+
+def test_the_session_has_the_name_that_the_plugin_gives_it():
+    assert session_name("FIX-0a1b2c3d") == "wt-fix-0a1b2c3d"  # and plugins/worktree/tests/test_create_progress.py
+
+
+def test_the_adapter_says_what_the_plugin_serves_and_makes():
+    worktrees = Worktrees(lambda: Plugin(), git_at())
+    assert worktrees.repositories() == [BOX]
+    assert (worktrees.making("FIX-00000001", BOX), worktrees.making("FIX-00000002", BOX)) == ("creating", None)
+
+
+def test_the_tip_is_the_one_that_origin_has_now(tmp_path):
+    def git(argv: list[str]) -> tuple[int, str]:
+        done = subprocess.run(argv, capture_output=True, text=True, check=False)
+        return done.returncode, done.stdout.strip()
+
+    def commit(where: Path) -> str:
+        name = ["-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]
+        assert git(["git", "-C", str(where), *name, "commit", "-q", "--allow-empty", "-m", "x"])[0] == 0
+        return git(["git", "-C", str(where), "rev-parse", "HEAD"])[1]
+
+    origin, clone = tmp_path / "origin", tmp_path / "clone"
+    assert git(["git", "init", "-q", "-b", "main", str(origin)])[0] == 0
+    commit(origin)
+    assert git(["git", "clone", "-q", str(origin), str(clone)])[0] == 0
+    newest = commit(origin)
+    assert fetched_tip(git, str(clone), "main") == newest
+    assert fetched_tip(git, str(clone), "gone") is None
+
+
+# ── The bridge's half ────────────────────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def fixing(bridge, tmp_path, monkeypatch):  # noqa: F811
+    """The built handler of the playbooks' tests, with a worktree plugin whose create is a tmux session at once."""
+    monkeypatch.setattr(fix_worktrees, "fetched_tip", lambda *_asked: TIP)
+    monkeypatch.setattr(SubscriptionGate, "refusal", lambda _gate, _profile: None)
+    monkeypatch.setattr(ProfileRegistry, "permission_refusal", lambda *_asked: None)
+    made = Plugin()
+
+    def create_session(body: dict, lineage: dict) -> tuple[int, dict]:
+        made.created.append((body, lineage))
+        bridge.tmux.panes[session_name(body["branch"])] = lineage
+        return 202, {"created": True}
+
+    made.create_session = create_session
+    bridge.plugins = {**(getattr(bridge, "plugins", None) or {}), "worktree": made}
+    bridge.made, bridge.path = made, tmp_path / "rack.sqlite"
+    return bridge
+
+
+def hook(handler, session: str, event: str) -> None:
+    raw = json.dumps({"hook_event_name": event, "prompt": "go"}).encode()
+    handler.path, handler.rfile = f"/hook?session={session}&event={event}", io.BytesIO(raw)
+    handler.headers = {"Origin": "http://127.0.0.1:5173", "Content-Length": str(len(raw))}
+    handler._handle_hook()
+
+
+def fix_queue(fixing, how_many: int = 1) -> tuple[FixStore, list[str]]:
+    store = fixing.fixes.store
+    asked = [Asked(one, 1, BOX) for one in problems(fixing.path, how_many)]
+    return store, [one.job["id"] for one in store.start("press-000001", asked, [BOX]).subjects]
+
+
+def test_a_handler_that_was_only_built_starts_no_thread_and_with_the_switch_off_no_job(fixing):
+    assert fixing.fixes._thread is None
+    store, (job,) = fix_queue(fixing)
+    fixing.fixes.advance()  # the switch is off until the operator turns it on
+    assert store.jobs([job])[job]["state"] == "queued" and fixing.made.created == []
+
+
+def test_the_bridge_starts_a_job_on_auto_and_queues_its_one_line_for_its_lineage(fixing):
+    fixing.switches.save({"set": {SHARED_MEMORY: True}})
+    store, (job,) = fix_queue(fixing)
+    fixing.fixes.advance()
+    fixing.fixes.advance()
+    stored = store.jobs([job])[job]
+    ((body, lineage),) = fixing.made.created
+    assert stored["state"] == "working" and lineage == {"id": stored["lineage"], "purpose": "fix"}
+    assert (body["branch"], body["profile"], body["permission_mode"]) == (job, "claude-a", "auto")
+    with store.db.read() as conn:
+        (line,) = conn.execute("SELECT session, lineage, kind, text, dropped FROM typed_queue").fetchall()
+    assert tuple(line) == (session_name(job), stored["lineage"], FIRST_BRIEF_KIND, FIRST_LINE, None)
+    assert "blank" not in json.dumps([body, tuple(line)])  # no word of the problem
+    assert moves(fixing.path, job)[-1][0] == "up"
+
+
+@pytest.mark.parametrize("gate", [(SubscriptionGate, "refusal"), (ProfileRegistry, "permission_refusal")], ids=["login", "mode"])
+def test_an_account_that_can_start_no_worker_starts_no_job(fixing, monkeypatch, gate):
+    fixing.switches.save({"set": {SHARED_MEMORY: True}})
+    monkeypatch.setattr(*gate, lambda *_asked: "not this one")
+    store, (job,) = fix_queue(fixing)
+    fixing.fixes.advance()
+    assert store.jobs([job])[job]["held"] == "no_account" and fixing.made.created == []
+
+
+def test_the_bridge_closes_the_idle_session_of_a_settled_job(fixing):
+    fixing.switches.save({"set": {SHARED_MEMORY: True}})
+    store, (job,) = fix_queue(fixing)
+    fixing.fixes.advance()
+    store.stop(job)
+    assert fixing.fixes.close_sessions([job]) == {"closed": [], "left": [job]}  # nothing is known of its state yet
+    handler = object.__new__(fixing)
+    handler._send_json = lambda *_answer: None
+    hook(handler, session_name(job), "Stop")
+    assert fixing.fixes.close_sessions([job]) == {"closed": [job], "left": []}
+    assert session_name(job) not in fixing.tmux.panes
+
+
+def test_the_end_of_a_turn_wakes_the_engine_and_a_turns_begin_does_not(fixing, monkeypatch):
+    woken = []
+    monkeypatch.setattr(fixing.fixes, "session_moved", lambda: woken.append(True))
+    fixing.tmux.panes["wt-one"] = {"id": "0" * 8, "purpose": "fix"}
+    handler = object.__new__(fixing)
+    handler._send_json = lambda *_answer: None
+    for event, said in (("UserPromptSubmit", []), ("Stop", [True])):
+        hook(handler, "wt-one", event)
+        assert woken == said

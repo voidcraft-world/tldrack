@@ -118,8 +118,19 @@ def drew(controller: int) -> bytes:
     return os.read(controller, 4096)
 
 
-@pytest.mark.parametrize(("cli", "empty"), [("claude", "\u276f"), ("codex", "Ask Codex to do anything")])
-def test_a_worker_double_runs_the_command_its_first_line_names(workers, tmp_path, cli, empty):
+LEAD_LINE = '<lead-message from="a" run="b" step="c"/> You are a worker. Your brief: run `tldrack lead brief`. Work.'
+FIX_LINE = "<rack-fix/> You are the agent of one fix job. Run `tldrack fix brief` and follow what it prints."
+
+
+@pytest.mark.parametrize(
+    ("cli", "empty", "line", "command"),
+    [
+        ("claude", "\u276f", LEAD_LINE, "lead brief"),
+        ("codex", "Ask Codex to do anything", LEAD_LINE, "lead brief"),
+        ("claude", "\u276f", FIX_LINE, "fix brief"),
+    ],
+)
+def test_a_worker_double_runs_the_command_its_first_line_names(workers, tmp_path, cli, empty, line, command):
     here = tmp_path / review_double.FOLDER
     controller, terminal = pty.openpty()
     worker = subprocess.Popen([cli], env=workers, stdin=terminal, stdout=terminal, stderr=terminal)
@@ -127,7 +138,6 @@ def test_a_worker_double_runs_the_command_its_first_line_names(workers, tmp_path
         drawn = b""
         while empty.encode() not in drawn:
             drawn += drew(controller)
-        line = '<lead-message from="a" run="b" step="c"/> You are a worker. Your brief: run `tldrack lead brief`. Work.'
         os.write(controller, line.encode() + b"\r")
         while not (here / "workers" / "wt-one.json").exists():
             drew(controller)
@@ -137,7 +147,7 @@ def test_a_worker_double_runs_the_command_its_first_line_names(workers, tmp_path
         os.close(controller)
         os.close(terminal)
     ran = json.loads((here / "workers" / "wt-one.json").read_text(encoding="utf-8"))
-    assert ran == {"cli": cli, "command": "tldrack lead brief", "status": 0, "said": "the brief of lead brief\n"}
+    assert ran == {"cli": cli, "command": f"tldrack {command}", "status": 0, "said": f"the brief of {command}\n"}
 
 
 @pytest.mark.parametrize("cli", ["claude", "codex"])
