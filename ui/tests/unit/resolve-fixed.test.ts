@@ -179,6 +179,19 @@ describe('what is ticked', () => {
         }
     });
 
+    test('a link that opens something else than it starts with is never taken for what the bridge looked up', () => {
+        const up = `${pull(1)}/../../../other/pull/2`;
+        for (const ref of [up, up.replaceAll('..', '%2e%2E'), `${pull(1)}/..\\..\\2`, COMMIT.replace(/$/, '/../../pull/2')]) {
+            const answer = said(ref, 'landed');
+            const [row] = rows_of([finding(1, { fix: fix(ref) })], known(answer)) as [FixedRow];
+            assert.deepEqual([row.landed, row.ticked, landed_word(answer)], [false, false, null], ref);
+            assert.match(row.waits ?? '', /opens another address/);
+        }
+        for (const ref of ['b'.repeat(40), `${pull(1)}/files`, `${pull(1)}#issuecomment-1`]) {
+            assert.equal(rows_of([finding(1, { fix: fix(ref) })], known(said(ref, 'landed')))[0]?.ticked, true, ref);
+        }
+    });
+
     test('a problem whose fix did not hold, or that RESOLVE does not apply to, is not listed', () => {
         const store = [
             finding(1, { fix: null }),

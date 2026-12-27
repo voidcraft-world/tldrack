@@ -5,6 +5,9 @@
  *
  * ONLY WHAT IS KNOWN TO HAVE LANDED IS TICKED BY ITSELF. The operator may tick any other, which says why it is not.
  *
+ * WHAT LANDED IS WHAT THE LINK OPENS. The bridge reads a pull request from the text of a link. When a browser would open
+ * something else (`problems-view.ts` `opens_as_written`), the answer is about another change, and is not used.
+ *
  * A TICK IS ABOUT WHAT WAS READ. A problem that changes while the list is open loses its tick and says so, until it is ticked
  * again. One that changed and was not seen here yet is refused by the bridge. It is passed over, and the rest goes on.
  *
@@ -31,6 +34,7 @@ import {
     decide_problem,
     offered_reason,
     one_line,
+    opens_as_written,
     presses_for,
     revs_of,
     type Problem,
@@ -132,9 +136,12 @@ export function fixes_drawn(problems: readonly Problem[]): string[] {
     return [...new Set(waiting.flatMap(({ fix }) => (fix ? [fix.ref] : [])))];
 }
 
+/** It is a link, and what was answered may be about something else than it opens. A bare commit is no link. */
+const misleads = (ref: string): boolean => ref.startsWith('https:') && !opens_as_written(ref);
+
 /** Beside a fix in the list. Null when it is not known: nothing is said there that may be false. */
 export function landed_word({ ref, state }: FixLanded): string | null {
-    if (state === 'unknown') return null;
+    if (state === 'unknown' || misleads(ref)) return null;
     if (state === 'landed') return 'landed';
     if (state === 'closed') return 'pull request closed';
     const change = fix_change(ref);
@@ -154,7 +161,8 @@ const UNKNOWN: Readonly<Record<FixUnknownReason, string>> = {
 };
 
 /** Why a fix is not ticked by itself; null when it has landed. */
-function why_waits(fix: FixLanded | undefined): string | null {
+function why_waits(ref: string, fix: FixLanded | undefined): string | null {
+    if (misleads(ref)) return 'Cannot tell whether it landed. Its link opens another address than it shows.';
     if (fix?.state === 'landed') return null;
     const word = fix && landed_word(fix);
     return word ? `Has not landed: ${word}.` : `Cannot tell whether it landed. ${UNKNOWN[fix?.reason ?? 'later']}`;
@@ -188,7 +196,7 @@ export function fixed_rows(problems: readonly Problem[], fixes: LandedFixes, pic
         const { id, fix, findings } = problem;
         const resolves = presses_for(problem).some(({ decision }) => decision === 'resolve');
         if (fix === null || !resolves || offered_reason(problem) === null) return [];
-        const waits = why_waits(fixes.get(fix.ref));
+        const waits = why_waits(fix.ref, fixes.get(fix.ref));
         const pick = picks.get(id);
         const changed = pick ? change_since(pick.revs, problem) : null;
         const ticked = changed === null && (pick?.on ?? waits === null);

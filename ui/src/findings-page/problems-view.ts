@@ -268,13 +268,18 @@ export const one_line = (text: string, most = 300): string => text.replace(/\s+/
 const PULL_PATH = /^\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:\/(?:files|commits|checks))?\/?$/;
 
 /**
- * `owner/name#12` for a pull request on GitHub, a commit's first characters, or the text as it is. Any session can claim a
- * fix, so the short name is read from the address that a browser would open. One that a browser would rewrite (`/../`, also
- * percent-encoded) is drawn whole: its short name could be another pull request's.
+ * Whether a browser opens a link as it is written. Any session can claim a fix, and one that a browser would rewrite (`/../`,
+ * also percent-encoded) starts with one pull request and opens another. So nothing that is read from its text is true of it.
+ */
+export const opens_as_written = (ref: string): boolean => URL.canParse(ref) && new URL(ref).href === ref;
+
+/**
+ * `owner/name#12` for a pull request on GitHub, a commit's first characters, or the text as it is, which is also what a link
+ * that does not open as written gets.
  */
 export function fix_text(ref: string): string {
-    const url = URL.canParse(ref) ? new URL(ref) : null;
-    const pull = url?.origin === 'https://github.com' && url.href === ref ? PULL_PATH.exec(url.pathname) : null;
+    const url = opens_as_written(ref) ? new URL(ref) : null;
+    const pull = url?.origin === 'https://github.com' ? PULL_PATH.exec(url.pathname) : null;
     if (pull) return `${pull[1]}#${pull[2]}`;
     return /^[0-9a-f]{40}$/.test(ref) ? ref.slice(0, 12) : ref;
 }
