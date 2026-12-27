@@ -15,8 +15,10 @@ again and asks that nothing grew.
 import gc
 import io
 import json
+import re
 import subprocess
 import tracemalloc
+from collections.abc import Callable
 
 import pytest
 
@@ -176,24 +178,32 @@ def held() -> tracemalloc.Snapshot:
     """What the bridge holds now, less the interpreter's own: each text-mode `os.fdopen` (every
     store's atomic write) leaves a 59-byte block in a cache CPython keeps, which filled over the first
     thousand agents here and then stopped (+195, +49, +29, +45, +33, +2 blocks a 200 agents). A
-    leak never stops, so excluding that one site hides none."""
+    leak never stops, so excluding that one site hides none.
+
+    `re`'s caches start empty at every measurement. They are bounded, but each is a dict whose table is built anew at some
+    insert, 18 KiB at the 341st: when that fell between two measurements, the two tables alone read as 307 bytes an agent,
+    and any new pattern anywhere in the bridge moved when. Purged and not filtered out: `re.match` makes its Match inside
+    `re/__init__.py`, so a filter on that file would hide a store that keeps them."""
+    re.purge()
     gc.collect()
     return tracemalloc.take_snapshot().filter_traces(
         [tracemalloc.Filter(False, "<frozen os>"), tracemalloc.Filter(False, tracemalloc.__file__)]
     )
 
 
-def test_a_churned_agent_leaves_no_python_memory_behind(rack):
+def assert_nothing_stays(h, leave: Callable[[int], object] = lambda _seq: None) -> None:
     """Every store at once, by what the interpreter still holds after another CYCLES agents. Traced
     from the start, and measured only after a first CYCLES past the warm-up: a bounded ring that turns
-    over swaps untraced entries for traced ones, and the regex cache and a table's first resize fill
-    once, and all three would read as growth. The leak this file names held 249 bytes an agent
-    here and the bridge without it 36; one entry per agent in any store is more than the budget."""
+    over swaps untraced entries for traced ones, and a table's first resize happens once, and both
+    would read as growth. The leak this file names held 249 bytes an agent here and the bridge without
+    it 36; one entry per agent in any store is more than the budget. `leave` is what a test adds to
+    each agent of the second CYCLES."""
     tracemalloc.start(FRAMES)
     try:
-        seq = churn(rack, 0, WARMUP + CYCLES)
+        seq = churn(h, 0, WARMUP + CYCLES)
         before = held()
-        churn(rack, seq, CYCLES)
+        for each in range(seq, churn(h, seq, CYCLES)):
+            leave(each)
         after = held()
     finally:
         tracemalloc.stop()
@@ -201,3 +211,23 @@ def test_a_churned_agent_leaves_no_python_memory_behind(rack):
     assert grown / CYCLES < BYTES_AN_AGENT, f"{grown / CYCLES:.0f} bytes an agent: " + "; ".join(
         str(stat) for stat in after.compare_to(before, "lineno")[:3]
     )
+
+
+def test_a_churned_agent_leaves_no_python_memory_behind(rack):
+    assert_nothing_stays(rack)
+
+
+def test_patterns_that_fill_the_regex_caches_are_not_a_leak(rack):
+    """More new patterns than either cache holds, so both tables are rebuilt between the measurements."""
+    assert_nothing_stays(rack, lambda seq: [re.compile(f"agent {seq} part {part}") for part in range(5)])
+
+
+@pytest.mark.parametrize(
+    "entry", [lambda name: f"{name}-conversation", lambda name: re.match("churn", name)], ids=["text", "match"]
+)
+def test_one_entry_an_agent_is_a_leak(rack, entry):
+    """The budget still catches what this file is for, an entry made inside `re` included."""
+    store = {}
+    with pytest.raises(AssertionError, match="bytes an agent"):
+        assert_nothing_stays(rack, lambda seq: store.update({f"churn-{seq}-r": entry(f"churn-{seq}-r")}))
+    assert len(store) == CYCLES
