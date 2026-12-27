@@ -6,13 +6,21 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ACTIVITY_HISTORIES } from '../agent-rack/use-activity-history.ts';
 import { HOT_ACTIVITY, dependency_vision, thermal_vision, type Vision } from '../engine/terminal/office-vision.ts';
 import { AgentOfficeScene } from '../engine/terminal/agent-office-scene.ts';
-import { build_office, type OfficeAgent, type OfficeDesk, type OfficeLayout } from '../engine/terminal/agent-office-logic.ts';
+import {
+    office_band_counts,
+    build_office,
+    type OfficeAgent,
+    type OfficeDesk,
+    type OfficeLayout,
+} from '../engine/terminal/agent-office-logic.ts';
 import { board_lines } from '../engine/terminal/office-board.ts';
 import { office_worktree_for, type OfficeAction, type OfficeRack } from '../engine/terminal/agent-office-link.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import { office_menu, office_menu_key, OFFICE_MENU_ARM_MS, type OfficeMenuItem, type OfficeMenuItemId } from './office-menu.ts';
 import IslandMark from '../agent-rack/IslandMark.vue';
 import { island_status } from '../engine/terminal/island-status.ts';
+import { mdiFolder } from '../config/icons.ts';
+import { directory_name } from '../engine/terminal/multi-terminal-layout.ts';
 import { is_service_row } from '../engine/terminal/service-sessions.ts';
 import { state_label } from '../engine/terminal/rack-board-logic.ts';
 import { display_state_color_css } from '../config/terminal-status-flags.ts';
@@ -47,8 +55,9 @@ import { MODE_HUE, RACK_DEAD, mode_switch, repo_notice, repo_states, repo_tip, t
 import RepoVerbBar from './RepoVerbBar.vue';
 
 const AgentActivityMap = defineAsyncComponent(() => import('../agent-rack/AgentActivityMap.vue'));
-const props = defineProps<{ rack: OfficeRack | null; stale?: boolean; embedded?: boolean }>();
+const props = defineProps<{ rack: OfficeRack | null; stale?: boolean; embedded?: boolean; quiet?: boolean; compact?: boolean }>();
 const emit = defineEmits<{
+    (event: 'focus'): void;
     (event: 'select', session: string): void;
     /** A menu verb. Whoever holds the rack's transport re-checks it (`agent-office-link.ts` `office_action_allowed`). */
     (event: 'action', action: OfficeAction, session: string): void;
@@ -57,12 +66,42 @@ const emit = defineEmits<{
 }>();
 const rack = computed(() => props.rack);
 const stale = computed(() => props.stale === true);
-const layout = computed<OfficeLayout | null>(() => (rack.value ? build_office(rack.value.sessions, rack.value.focused) : null));
+const full_layout = computed<OfficeLayout | null>(() => (rack.value ? build_office(rack.value.sessions, rack.value.focused) : null));
+const isolate = ref(false);
+const wall = ref(false);
+const current_room = computed(() => full_layout.value?.rooms.find((room) => room.desks.some((d) => d.agent.focused)));
+const layout = computed(() => {
+    const data = rack.value;
+    const room = current_room.value;
+    if (!isolate.value || !room || !data) return full_layout.value;
+    const members = new Set(room.desks.map((d) => d.agent.session));
+    return build_office(
+        data.sessions.filter((s) => members.has(s.session)),
+        data.focused
+    );
+});
+const counts = computed(() => layout.value && office_band_counts(layout.value));
+function change_room(): void {
+    isolate.value = !isolate.value;
+    void nextTick(on_fit);
+}
+function toggle_wall(): void {
+    wall.value = !wall.value;
+    update_board();
+    on_fit();
+}
 const unavailable = ref(false);
 const hovered = shallowRef<OfficeAgent | null>(null);
 const tip = ref({ x: 0, y: 0 });
 const sent = ref<string | null>(null);
 const dismissed_map = ref<string | null>(null);
+const current_agent = computed(() => agent_for(rack.value?.focused ?? null));
+const current_directory = computed(() => {
+    const data = rack.value;
+    const row = data?.sessions.find((entry) => entry.session === data.focused);
+    const path = row?.island?.path || row?.cwd || row?.repo;
+    return path ? { path, name: directory_name(path) ?? path } : null;
+});
 const inspected_session = computed(() => hovered.value?.session ?? rack.value?.focused ?? null);
 const inspected_agent = computed(() => {
     const session = inspected_session.value;
@@ -702,6 +741,8 @@ watch(
         if (!was || !now || !rack.value?.sessions.some((row) => row.session === was && row.live)) return;
         // A robot pressed in this office is already under the operator's eye: the camera stays where they put it.
         if (echo?.session === now && performance.now() - echo.at < PRESS_ECHO_MS) return;
+        // In the embedded overview the spotlight tracks selection while the camera stays fitted.
+        if (props.compact && !user_moved) return;
         if (mode.value === 'office' && !send_camera(now)) awaited = now;
     }
 );
@@ -964,7 +1005,12 @@ function update_board(): void {
     if (!office || !layout.value) return;
     stage_dirty = true;
     const aged = stale.value || !rack.value?.reachable || !!rack.value?.frozen;
-    office.update_board(layout.value, board_lines(layout.value, rack.value?.board, aged), rack.value?.board?.machines ?? [], aged);
+    office.update_board(
+        layout.value,
+        props.compact && !wall.value ? [] : board_lines(layout.value, rack.value?.board, aged),
+        rack.value?.board?.machines ?? [],
+        aged
+    );
 }
 watch(() => [rack.value?.board, stale.value, rack.value?.reachable, rack.value?.frozen], update_board);
 
@@ -988,7 +1034,7 @@ function loop(now: number = performance.now()): void {
 
     if (mode.value === 'repo') repo?.tick(now);
     else {
-        office?.tick(now);
+        office?.tick(now, props.compact, props.quiet);
         const screen = closeup.value?.screen;
         if (screen) frame_screen(screen);
     }
@@ -1361,17 +1407,69 @@ function state_color(agent: OfficeAgent): string {
                 }}
             </span>
         </div>
+        <div v-if="compact && counts && mode === 'office' && !unavailable && !closeup?.screen" class="office__summary">
+            <button
+                type="button"
+                :aria-pressed="isolate"
+                :disabled="!current_room && !isolate"
+                @click="change_room"
+                :title="isolate ? 'Show all rooms' : 'Isolate selected room'"
+            >
+                {{ isolate ? 'Show all rooms' : 'Isolate room' }}
+            </button>
+            <button type="button" :aria-pressed="wall" title="Show or hide the wall monitor" @click="toggle_wall">
+                <span>{{ counts.working }} working</span> <span>{{ counts.idle }} idle</span> <span>{{ counts.waiting }} waiting</span>
+            </button>
+        </div>
+        <div
+            v-if="mode === 'office' && current_agent && !unavailable && !closeup?.screen"
+            class="office__current"
+            role="status"
+            aria-label="Current session"
+        >
+            <button
+                class="office__title"
+                type="button"
+                :title="compact ? 'Focus terminal' : 'Focus desk'"
+                @click="compact ? emit('focus') : send_camera(current_agent.session)"
+            >
+                <span aria-hidden="true">▶</span>
+                <strong :title="current_agent.label">{{ current_agent.label }}</strong>
+            </button>
+            <button
+                type="button"
+                v-if="current_directory"
+                class="office__directory"
+                :aria-pressed="isolate"
+                @click="change_room"
+                :title="current_directory.path"
+            >
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+                    <path :d="mdiFolder" />
+                </svg>
+                <bdi>{{ current_directory.name }}</bdi>
+            </button>
+            <span v-if="current_agent.island" class="office__worktree">{{ island_status(current_agent.island).label }}</span>
+        </div>
     </div>
 </template>
 
 <style scoped>
 .office {
     position: relative;
+    display: grid;
+    grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr);
     container-type: inline-size;
     height: 100%;
     background: #0b0f0e;
     color: var(--color-text-primary, #e4edf2);
     overflow: hidden;
+}
+/* Give the camera and its overlays the space above the session row, even in a short pane. */
+.office__stage,
+.office__map,
+.office__stale {
+    grid-row: 1 / 2;
 }
 .office__stage {
     position: absolute;
@@ -1465,6 +1563,119 @@ function state_color(agent: OfficeAgent): string {
 }
 .office__back {
     color: #ffbf57;
+}
+.office__summary {
+    grid-row: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    background: #141c24;
+    padding: 4px 6px;
+    min-width: 0;
+}
+.office__summary button,
+.office__current button {
+    background: none;
+    border: 0;
+    cursor: pointer;
+    color: inherit;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    border-radius: 5px;
+    padding: 4px;
+    font: inherit;
+}
+.office__summary button {
+    font: 600 12px system-ui;
+    color: #c3d0df;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.office__summary button:last-child {
+    flex: none;
+}
+.office__summary button[aria-pressed='true'],
+.office__summary button:hover {
+    background: #254039;
+    color: var(--color-accent-green);
+}
+.office__summary span:first-child {
+    color: #87baff;
+}
+.office__summary span:last-child {
+    color: #ffbe68;
+}
+@container (max-width:338px) {
+    .office__summary span:nth-child(2) {
+        display: none;
+    }
+}
+.office__current button:hover,
+.office__current button[aria-pressed='true'] {
+    background: #0b382820;
+}
+.office__summary + .office__current {
+    grid-row: 3;
+}
+.office__current {
+    grid-row: 2;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    background: var(--color-accent-green);
+    color: var(--fui-control-fill);
+    font:
+        16px system-ui,
+        sans-serif;
+}
+.office__current strong {
+    font-size: clamp(18px, 3cqw, 26px);
+    line-height: 1.2;
+}
+.office__current .office__directory {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: 42%;
+    padding-left: 10px;
+    border-left: 1px solid #09141955;
+    color: #14483e;
+    font: 600 clamp(14px, 2cqw, 17px) var(--fui-mono);
+}
+.office__worktree {
+    flex: none;
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: 700;
+    background: #14483e18;
+    border-radius: 4px;
+    padding: 3px 6px;
+}
+@container (max-width: 480px) {
+    .office__current:has(.office__worktree) {
+        flex-wrap: wrap;
+        row-gap: 1px;
+    }
+    .office__current:has(.office__worktree) .office__title {
+        flex-basis: 100%;
+        justify-content: center;
+    }
+}
+.office__directory svg {
+    flex: none;
+}
+.office__current strong,
+.office__directory bdi {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 /* The two arrows come and go. A narrow pane has no room for them beside the lens, so they hang below. */
 @container (max-width: 520px) {

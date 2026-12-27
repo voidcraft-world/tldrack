@@ -1,5 +1,5 @@
 import { SHADE } from './office-vision.ts';
-import { Color, MeshBasicMaterial, ShaderMaterial } from 'three';
+import { Color, CylinderGeometry, Mesh, MeshBasicMaterial, PlaneGeometry, ShaderMaterial } from 'three';
 
 const BORDER_DISTANCE = `
     vec2 edge = min(office_uv, 1.0 - office_uv) / max(fwidth(office_uv), vec2(0.00001));
@@ -100,4 +100,91 @@ export function office_outline(color: number) {
         `,
     });
     return { material, glow, strength, heat };
+}
+
+/** The open cone draws only its near face. Fade at grazing angles and overhead
+ * so the beam has soft edges and never puts a lid over the selected desk. */
+function spotlight() {
+    const height = 8;
+    const cone = new CylinderGeometry(0.09, 0.52, height, 32, 1, true);
+    const beam = new Mesh(
+        cone,
+        new ShaderMaterial({
+            transparent: true,
+            depthWrite: false,
+            vertexShader: `
+                varying vec2 beam;
+                void main() {
+                    vec4 eye = modelViewMatrix * vec4(position, 1.0);
+                    float facing = dot(normalize(normalMatrix * normal), normalize(-eye.xyz));
+                    beam = vec2(smoothstep(0.0, 0.55, facing), uv.y);
+                    gl_Position = projectionMatrix * eye;
+                }
+            `,
+            fragmentShader: `
+                varying vec2 beam;
+                void main() {
+                    float alpha = 0.21 * beam.x * (1.0 - smoothstep(0.45, 1.0, beam.y));
+                    gl_FragColor = vec4(0.55, 1.0, 0.83, alpha);
+                    #include <tonemapping_fragment>
+                    #include <colorspace_fragment>
+                }
+            `,
+        })
+    );
+    beam.name = 'selection-spotlight';
+    beam.rotation.x = Math.PI / 2;
+    beam.position.z = height / 2;
+    beam.raycast = () => {};
+    return beam;
+}
+
+/** One stationary pool of light with a dark outer edge to separate it from island foam.
+ * The rim keeps a minimum screen width when FIT shrinks a crowded room. */
+export function selection_floor() {
+    const material = new ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        uniforms: { mint: { value: new Color(0x93ffd4) } },
+        vertexShader: `
+            varying vec2 tile;
+            void main() {
+                tile = uv * 2.0 - 1.0;
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+        `,
+        fragmentShader: `
+            varying vec2 tile;
+            uniform vec3 mint;
+            void main() {
+                vec2 q = abs(tile) - 0.76;
+                float edge = 0.19 - length(max(q, 0.0)) - min(max(q.x, q.y), 0.0);
+                float pixel = max(fwidth(edge), 0.001);
+                float corner = smoothstep(0.4, 0.48, min(abs(tile.x), abs(tile.y)));
+                float width = max(0.07 + 0.055 * corner, pixel * 1.6);
+                float rim = 1.0 - smoothstep(width, width + pixel, edge);
+                float halo = 1.0 - smoothstep(width, width + 0.42, edge);
+                vec3 fill = mix(vec3(0.002, 0.08, 0.06), mint, 0.32 * halo);
+                vec3 light = mix(fill, mix(mint, vec3(1.0), 0.8 * corner), rim);
+                light *= smoothstep(-pixel, 0.0, edge);
+                float alpha = mix(0.65, 1.0, rim) * smoothstep(-0.055 - pixel, -0.055, edge);
+                gl_FragColor = vec4(light, alpha);
+                #include <tonemapping_fragment>
+                #include <colorspace_fragment>
+            }
+        `,
+    });
+    const mesh = new Mesh(new PlaneGeometry(), material);
+    mesh.name = 'selection-floor';
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.raycast = () => {};
+    const light = spotlight();
+    mesh.add(light);
+    function dispose(): void {
+        mesh.geometry.dispose();
+        material.dispose();
+        light.geometry.dispose();
+        light.material.dispose();
+    }
+    return { mesh, dispose };
 }

@@ -4,6 +4,13 @@
  * for an inline `<svg viewBox="0 0 24 24"><path :d="…" /></svg>`.
  */
 export {
+    mdiViewColumnOutline,
+    mdiFullscreen,
+    mdiCubeOutline,
+    mdiBellOffOutline,
+    mdiBellOutline,
+    mdiAppleKeyboardCommand,
+    mdiArrowULeftTop,
     mdiFolder,
     mdiFolderStar,
     mdiTrashCanOutline,

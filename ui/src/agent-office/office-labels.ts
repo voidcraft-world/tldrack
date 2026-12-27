@@ -53,7 +53,11 @@ export function place_office_labels(
     const ordered = [...anchors].sort((a, b) => a.depth - b.depth || a.session.localeCompare(b.session));
     for (const anchor of ordered) {
         // A cap prevents close-up titles filling the scene; distance still controls all smaller sizes.
-        const cap = Math.min(1.5, (anchor.lines * 22) / Math.max(1, anchor.height), (width * 0.45) / Math.max(1, anchor.width));
+        const cap = Math.min(
+            anchor.focused ? 3 : 1.5,
+            (anchor.lines * 22) / Math.max(1, anchor.height),
+            (width * 0.45) / Math.max(1, anchor.width)
+        );
         const natural = Math.min(1, cap);
         const radius = Math.min(40, Math.max(12, anchor.height * 1.4));
         // Only nearby obstacles can constrain this name. Slide just past the blocking edge,

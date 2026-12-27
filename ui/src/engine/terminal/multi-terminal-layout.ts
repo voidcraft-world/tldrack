@@ -457,10 +457,14 @@ export interface RackCohort {
  *  bucket of unknowns, not a project. */
 export const UNGROUPED_COHORT_LABEL = '(no path)';
 
-/** Split on both separators and drop empties, so a trailing slash, a doubled
- *  slash and a Windows path all reduce to the same segment list. */
-function path_segments(cwd: string): string[] {
-    return cwd.split(/[/\\]+/).filter((part) => part.length > 0);
+/** Keep the actual folder name, including worktree suffixes, across both path separators. */
+export function directory_name(path: string): string | null {
+    return (
+        path
+            .split(/[/\\]+/)
+            .filter(Boolean)
+            .at(-1) ?? null
+    );
 }
 
 /** Trailing worktree marker: `-wt`, `_worktree2`, `.worktrees`, `-wt-3`… Kept
@@ -498,9 +502,8 @@ export function normalize_cohort_label(segment: string): string {
 export function cohort_label_for(entry: RackSession): string | null {
     if (entry.repo) return entry.repo;
     if (!entry.cwd) return null;
-    const segments = path_segments(entry.cwd);
-    if (segments.length === 0) return null;
-    return normalize_cohort_label(segments[segments.length - 1]);
+    const folder = directory_name(entry.cwd);
+    return folder ? normalize_cohort_label(folder) : null;
 }
 
 /**
