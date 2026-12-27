@@ -28,10 +28,10 @@ from collections.abc import Callable, Iterable
 from typing import Any, NamedTuple, Protocol
 
 from tldrack.findings import FINDING_REVISION_RE, FindingRefused, is_fix_ref
-from tldrack.fixes.wire import FIX_COMMIT_RE, FIX_LINKS_MAX, FIX_PULL_RE, FIX_REPOSITORY_MAX
+from tldrack.fixes.requests import is_repository
+from tldrack.fixes.wire import FIX_COMMIT_RE, FIX_LINKS_MAX, FIX_PULL_RE
 from tldrack.lead.close import PROOF_FIELDS, Runner, read_pr, run_git
 from tldrack.lead.merge import GH_MISSING, GH_TIMED_OUT
-from tldrack.lessons.wire import LESSON_REPOSITORY_RE
 
 ASKED_MAX = 50
 CALLS_AT_ONCE = 6
@@ -112,16 +112,12 @@ def landed_request(body: object) -> list[tuple[str, str | None]]:
             raise FindingRefused("invalid", "a fix to ask about takes ref, at most repository, and nothing else")
         if not is_fix_ref(fix["ref"]):
             raise FindingRefused("invalid", "a fix is an https link, a commit or a digest")
-        if "repository" in fix and not _is_repository(fix["repository"]):
+        if "repository" in fix and not is_repository(fix["repository"]):
             raise FindingRefused("invalid", "repository is the key of a repository the bridge serves")
         asked.append((fix["ref"], fix.get("repository")))
     if len(set(asked)) != len(asked):
         raise FindingRefused("invalid", "a fix is asked about once")
     return asked
-
-
-def _is_repository(value: object) -> bool:
-    return isinstance(value, str) and len(value) <= FIX_REPOSITORY_MAX and LESSON_REPOSITORY_RE.fullmatch(value) is not None
 
 
 class LandedFixes:

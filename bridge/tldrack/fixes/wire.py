@@ -27,10 +27,10 @@ FIXES_PAGE_MAX = 100
 
 FIX_JOB_RE = re.compile(r"FIX-[0-9a-f]{8}")
 FIX_PULL_RE = re.compile(
-    r"https://github\.com/([A-Za-z0-9][A-Za-z0-9_-]{0,99})/(?!\.{1,2}/)([A-Za-z0-9._-]{1,100})/pull/([1-9][0-9]{0,9})(?:[/?#].*)?"
+    r"https://github\.com/([A-Za-z0-9][A-Za-z0-9_-]{0,99})/(?!\.{1,2}/)([A-Za-z0-9._-]{1,100})/pull/([1-9][0-9]{0,9})(?![^?#]*[/\\](?:\.|%2[eE]){1,2}(?:[/\\?#]|$))(?:[/?#].*)?"
 )
 FIX_COMMIT_RE = re.compile(
-    r"https://github\.com/([A-Za-z0-9][A-Za-z0-9_-]{0,99})/(?!\.{1,2}/)([A-Za-z0-9._-]{1,100})/commit/([0-9a-f]{7,40})(?:[/?#].*)?"
+    r"https://github\.com/([A-Za-z0-9][A-Za-z0-9_-]{0,99})/(?!\.{1,2}/)([A-Za-z0-9._-]{1,100})/commit/([0-9a-f]{7,40})(?![^?#]*[/\\](?:\.|%2[eE]){1,2}(?:[/\\?#]|$))(?:[/?#].*)?"
 )
 
 FIX_STATES = ("queued", "starting", "working", "ready", "cannot", "ended", "stopped")

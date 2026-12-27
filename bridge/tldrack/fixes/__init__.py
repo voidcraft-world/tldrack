@@ -11,6 +11,11 @@ Who owns what here:
 - `store.py`: the jobs, their moves, the operator's presses and the limit, in rack.sqlite. It starts nothing.
 - `engine.py`: the one thing that starts a job's session, and what it says of the sessions that are there.
 - `worktrees.py`: how a job gets its worktree and its session from the worktree plugin.
+- `requests.py`: what a request may say.
+- `service.py`: what every other route answers: the operator's presses, a page's reads, and a job's session by its pane.
+- `repository.py`: which repository a problem is about, or that nobody can tell.
+- `brief.py`: what a job's agent reads, its reports and its rules.
+- `cli.py`: `tldrack fix`, the agent's half.
 
 A new module adds its line here.
 """

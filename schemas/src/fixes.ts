@@ -107,10 +107,13 @@ export const FIXES_PAGE_MAX = 100;
 
 /** It names the branch and the session too, so it holds nothing of the subject. */
 export const FIX_JOB_RE = /^FIX-[0-9a-f]{8}$/;
-/** A pull request on GitHub, or a page under it: its owner, its repository and its number. */
-export const FIX_PULL_RE = /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9_-]{0,99})\/(?!\.{1,2}\/)([A-Za-z0-9._-]{1,100})\/pull\/([1-9][0-9]{0,9})(?:[/?#].*)?$/;
-/** A commit on GitHub: its owner, its repository and its hash. */
-export const FIX_COMMIT_RE = /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9_-]{0,99})\/(?!\.{1,2}\/)([A-Za-z0-9._-]{1,100})\/commit\/([0-9a-f]{7,40})(?:[/?#].*)?$/;
+/**
+ * A pull request on GitHub, or a page under it: its owner, its repository and its number. A path with a dot segment after them
+ * (`/../`, also percent-encoded or with a backslash) is none: a browser would open another page than the one that was read.
+ */
+export const FIX_PULL_RE = /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9_-]{0,99})\/(?!\.{1,2}\/)([A-Za-z0-9._-]{1,100})\/pull\/([1-9][0-9]{0,9})(?![^?#]*[/\\](?:\.|%2[eE]){1,2}(?:[/\\?#]|$))(?:[/?#].*)?$/;
+/** A commit on GitHub: its owner, its repository and its hash. The same holds for its path. */
+export const FIX_COMMIT_RE = /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9_-]{0,99})\/(?!\.{1,2}\/)([A-Za-z0-9._-]{1,100})\/commit\/([0-9a-f]{7,40})(?![^?#]*[/\\](?:\.|%2[eE]){1,2}(?:[/\\?#]|$))(?:[/?#].*)?$/;
 
 const distinct = (values: readonly unknown[]) => new Set(values).size === values.length;
 

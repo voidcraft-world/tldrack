@@ -45,8 +45,12 @@ class Worktrees:
 
     def repositories(self) -> list[str] | None:
         """The keys of the repositories that are served, or None: there is no plugin that can start a job."""
-        rows = self._rows(self.plugin())
+        rows = self.served()
         return list(rows) if rows is not None else None
+
+    def served(self) -> dict[str, dict[str, Any]] | None:
+        """The plugin's row of each repository that a job can work in, by its key, or None as in `repositories`."""
+        return self._rows(self.plugin())
 
     def start(self, start: Start) -> str | None:
         """Have the session made. None: it is under way. Else why not, as the wire's `held`: nothing was started then."""

@@ -145,6 +145,8 @@
       "/ledger/trial-arms",
       "/findings",
       "/findings/counts",
+      "/fixes",
+      "/fixes/counts",
       "/reviews",
       "/reviews/capability",
       "/reviews/offer",
@@ -256,7 +258,9 @@
       "/lessons/session",
       "/lead/lesson",
       "/playbooks/action",
-      "/fixes/landed"
+      "/fixes/landed",
+      "/fixes/action",
+      "/fixes/session"
     ]
   }
 }
