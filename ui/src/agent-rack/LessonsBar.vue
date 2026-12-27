@@ -12,8 +12,8 @@
  * operator read, its evidence included, and a lesson that moved since waits until they say they have read what stands
  * now. EDIT holds only what was typed: a field nobody touched follows the lesson.
  *
- * MONEY IS SAID BEFORE IT IS SPENT. REFLECT ALL takes two presses. The first shows the calls and the most they can use, and
- * lapses when the runs it counted change.
+ * WHAT A PRESS STARTS IS SAID BEFORE IT. REFLECT ALL takes two presses. The first shows how many sessions it starts, and lapses
+ * when the runs it counted change.
  */
 import './rack-panel-action.css';
 import { computed, ref, watch } from 'vue';
@@ -70,7 +70,7 @@ const props = defineProps<{
     /** Drawn on a page of its own, always open: owned by `SectionHead.vue` — see the note there. */
     always_open?: boolean;
 }>();
-const emit = defineEmits<{ act: [command: LessonsCommand] }>();
+const emit = defineEmits<{ act: [command: LessonsCommand]; select: [session: string] }>();
 
 const list = computed(() => props.lessons.list);
 const detail = computed(() => list.value?.detail ?? null);
@@ -124,8 +124,8 @@ const runs = computed(() =>
             run,
             reading,
             waits: lesson_run_waits(run),
-            // A stopped one says what it used in its own line.
-            used: reflection?.ended_at && reflection.sent_at !== null && reading.tone !== 'stopped' ? attempt_usage(reflection) : null,
+            // A stopped one says what it used in its own line, and a session's use is on its own row.
+            used: reflection?.ended_at && reflection.usage !== null && reading.tone !== 'stopped' ? attempt_usage(reflection) : null,
         };
     })
 );
@@ -706,6 +706,15 @@ watch(
                             </button>
                             <span class="lessons__meta">{{ reflect_cost(run) }}</span>
                         </div>
+                        <button
+                            v-else-if="run.session"
+                            type="button"
+                            class="lessons__press lessons__back rack-panel-action"
+                            data-act="session"
+                            @click="emit('select', run.session)"
+                        >
+                            SHOW SESSION
+                        </button>
                         <button
                             v-else-if="run.reflection?.lesson"
                             type="button"

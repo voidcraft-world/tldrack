@@ -469,7 +469,7 @@ describe('a press', () => {
         await r.answer('/lessons/action', reply('A second press at the same rev'));
         const [outcome] = r.outcomes();
         assert.equal(outcome?.status === 'done' && outcome.replayed, true);
-        assert.deepEqual(r.list().runs, [], 'being read, it waits no more');
+        assert.deepEqual(r.list().runs.map(({ reflection }) => reflection?.state), ['running'], 'it stays, and says so');
     });
 
     test('no answer, a broken one and one about something else are unknown, never a success', async () => {
@@ -547,7 +547,7 @@ describe('REFLECT ALL', () => {
         await r.answer('/lessons/action', started(three[2]!));
         assert.deepEqual(sent(r), three.map(({ run }) => run));
         assert.deepEqual(r.outcomes().map(({ status }) => status), ['done', 'refused', 'done']);
-        assert.deepEqual(r.list().runs, [three[1]]);
+        assert.deepEqual(r.list().runs, [started(three[0]!).run, three[1], started(three[2]!).run]);
         assert.equal(r.view().busy, false);
     });
 
@@ -563,13 +563,13 @@ describe('REFLECT ALL', () => {
         }
     });
 
-    test('a page asked before the last answer cannot bring a started run back', async () => {
+    test('a page asked before the last answer cannot make a started run wait again', async () => {
         const r = await pressed();
         await r.poll();
         await r.answer('/lessons/action', started(three[0]!));
         await r.answer('/lessons/counts', COUNTS);
         await r.answer('/lessons', runs_page(three));
-        assert.deepEqual(r.list().runs, three.slice(1));
+        assert.deepEqual(r.list().runs, [started(three[0]!).run, ...three.slice(1)]);
     });
 });
 

@@ -35,6 +35,7 @@ import {
   lesson_excerpt,
   lesson_expires_at,
   lesson_next_state,
+  lesson_run_listed,
   lesson_run_stopped,
   lesson_run_waits,
   lesson_standing,
@@ -183,9 +184,10 @@ export class ReferenceLessons {
 
   count(now: number): Answer {
     const waiting = [...this.runs.values()].filter(lesson_run_waits).sort(newest_run_first);
+    const pressed = [...this.runs.values()].flatMap(({ reflection }) => (reflection?.state === 'running' ? [reflection] : []));
     const standing = (name: string) => [...this.held.values()].filter(({ record }) => lesson_standing(record, now) === name).length;
     const oldest_waiting_at = waiting.at(-1)?.ended_at ?? null;
-    return ok({ waiting: waiting.length, oldest_waiting_at, drafts: standing('draft'), paused: standing('paused'), expired: standing('expired'), stopped: waiting.filter(lesson_run_stopped).length } satisfies LessonCounts);
+    return ok({ waiting: waiting.length, oldest_waiting_at, drafts: standing('draft'), paused: standing('paused'), expired: standing('expired'), stopped: waiting.filter(lesson_run_stopped).length, queued: pressed.filter(({ sent_at }) => sent_at === null).length, reading: pressed.filter(({ sent_at }) => sent_at !== null).length } satisfies LessonCounts);
   }
 
   read(request: LessonReadRequest, now: number): Answer {
@@ -196,7 +198,7 @@ export class ReferenceLessons {
       const all = [...this.runs.values()].sort(newest_run_first);
       if (before_run !== undefined && !this.runs.has(before_run)) return refuse('unknown_run');
       const later = before_run === undefined ? all : all.slice(all.findIndex(({ run }) => run === before_run) + 1);
-      const matching = later.filter((run) => request.runs === 'all' || lesson_run_waits(run));
+      const matching = later.filter((run) => request.runs === 'all' || lesson_run_listed(run));
       const runs = matching.slice(0, limit);
       return ok({ runs, next_before_run: matching.length > limit ? runs.at(-1)!.run : null });
     }

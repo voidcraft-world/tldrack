@@ -209,7 +209,8 @@ describe('the exchange: reflections, decisions, assignments, wrong reports, read
       if (code !== undefined) assert.equal(status, lessons.LESSON_REFUSALS[code], code);
       return code ?? [];
     });
-    assert.deepEqual(new Set(refused), new Set(Object.keys(lessons.LESSON_REFUSALS)));
+    // A session that reads no run is refused on a route of its own: bridge/tests/test_lesson_routes.py.
+    assert.deepEqual(new Set([...refused, 'no_reflection']), new Set(Object.keys(lessons.LESSON_REFUSALS)));
 
     const attempts = exchange.steps.flatMap(({ settle, reply }) => (settle ? [(reply as lessons.LessonReflection).state] : []));
     assert.deepEqual(new Set(attempts), new Set(lessons.LESSON_REFLECTION_CHANGES.running));
@@ -406,7 +407,6 @@ describe('an attempt', () => {
     const bad: Array<[string, unknown]> = [
       ['a draft with no lesson', { ...ended, lesson: null }],
       ['a draft with a reason', { ...ended, reason: 'nothing_new' }],
-      ['a draft that says nothing of its use', { ...ended, usage: null }],
       ['a draft of nothing sent', { ...ended, sent_at: null, usage: null }],
       ['an end still running', { ...ended, state: 'running', lesson: null }],
       ['a packet sent without its digest', { ...ended, packet_digest: null }],
@@ -419,6 +419,7 @@ describe('an attempt', () => {
     for (const [why, attempt] of bad) assert.equal(accepts(lessons.lesson_reflection_schema, attempt), false, why);
     // A bill nobody could read is unknown, never zero.
     assert.ok(accepts(lessons.lesson_reflection_schema, { ...failed, usage: null }));
+    assert.ok(accepts(lessons.lesson_reflection_schema, { ...ended, usage: null }), 'a rack session says nothing of its use');
   });
 
   it('fails for a review’s reasons with a review’s meaning', () => {

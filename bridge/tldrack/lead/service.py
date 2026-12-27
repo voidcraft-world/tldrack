@@ -811,6 +811,12 @@ class LeadService:
         found = self._repo_of_path(cwd, repos) if isinstance(cwd, str) else None
         return (found or self._default_repo(repos) or {}).get("key")
 
+    def repository_root(self, key: str) -> str | None:
+        """The main checkout of the repository with this key, or None when the worktree plugin serves none."""
+        row = next((r for r in self._repos() or [] if r["key"] == key), None)
+        root = _absolute(row["path"]) if row is not None else None
+        return str(root) if root is not None else None
+
     def _repo_root(self, run: Mapping) -> str:
         """The main checkout of the run's repository: where its workers branch from. A run with no repo
         (started before V4, or on a plugin without `/repos`) reads as the plugin's first repository."""

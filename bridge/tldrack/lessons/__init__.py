@@ -9,7 +9,8 @@ Who owns what here:
   Python twin of `schemas/src/lessons.ts`, which owns the shapes, the bounds and the why. It reads no file and no
   database, and it calls no model.
 - `evidence.py`: one finished run, read from the rack's store and the run's folder into a packet. It only reads.
-- `reflector.py`: the one call to a model, what it is asked, and the check of what it answered.
+- `session.py`: the rack session that a press starts, what it is told, and how it answers. `cli.py` is its two commands.
+- `reflector.py`: what a reader is asked, the check of what it answered, and the sandboxed call that the backtest drafts with.
 - `outcome.py`: whether a step was corrected after its first `ready`, and whether a run has anything to learn from.
 - `store.py`: the attempts, the lessons, their history and what each step was given, in rack.sqlite.
 - `service.py`: a press, from the attempt it stores to the end it gets, and what `/lessons` answers.

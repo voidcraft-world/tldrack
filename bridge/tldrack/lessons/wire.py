@@ -16,7 +16,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping
 from types import MappingProxyType
-from typing import Any, TypedDict, cast
+from typing import Any, NotRequired, TypedDict, cast
 
 from tldrack.findings import compact_json, utf8_bytes
 from tldrack.lead.runs import KINDS, RUN_ID_RE, STATES, STEP_ID_RE
@@ -43,6 +43,7 @@ LESSON_STORE_MAX = 2000
 LESSON_STORE_MAX_BYTES = 32 * 1024 * 1024
 LESSON_STORE_DECISION_BYTES = 2 * 1024 * 1024
 LESSON_BODY_MAX_BYTES = 32 * 1024
+LESSON_ANSWER_MAX_BYTES = 256 * 1024
 LESSONS_PAGE_DEFAULT = 25
 LESSONS_PAGE_MAX = 100
 LESSON_HISTORY_PAGE = 50
@@ -55,6 +56,7 @@ LESSONS_COUNTS_ROUTE = "/lessons/counts"
 LESSONS_COMPARISON_ROUTE = "/lessons/comparison"
 LESSONS_ACTION_ROUTE = "/lessons/action"
 LESSON_WRONG_ROUTE = "/lead/lesson"
+LESSON_SESSION_ROUTE = "/lessons/session"
 LESSONS_FEATURE = "lead_lessons"
 
 LESSON_REPOSITORY_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{8}")
@@ -95,6 +97,8 @@ LESSON_FAILED_REASONS: Mapping[str, str] = MappingProxyType(
         "no_steps": "before",
         "too_large": "before",
         "invalid_packet": "before",
+        "no_session": "before",
+        "session_closed": "after",
         "cancelled": "either",
         "interrupted": "either",
         "timeout": "after",
@@ -128,6 +132,7 @@ LESSON_REFUSALS: Mapping[str, int] = MappingProxyType(
         "invalid": 400,
         "not_operator": 403,
         "no_worker": 403,
+        "no_reflection": 403,
         "stale_rev": 409,
         "unknown_run": 422,
         "unknown_lesson": 422,
@@ -247,6 +252,7 @@ class Run(TypedDict):
     friction: bool
     rev: int
     reflection: Reflection | None
+    session: NotRequired[str]
 
 
 class WrongReport(TypedDict):
@@ -326,6 +332,8 @@ class Counts(TypedDict):
     paused: int
     expired: int
     stopped: int
+    queued: int
+    reading: int
 
 
 # What a request says. An action is one of the first three.
@@ -487,6 +495,16 @@ def check_wrong(value: object) -> Wrong:
     return cast(Wrong, said)
 
 
+def check_said(value: object) -> tuple[str, object]:
+    """What the session of a reflection says: the verb, and with `answer` the answer as it came, which `check_answer` checks."""
+    verb = value.get("verb") if isinstance(value, dict) else None
+    _one_of("said.verb", verb, ("brief", "answer"))
+    said = cast("dict[str, object]", value)
+    if said.keys() != ({"verb"} if verb == "brief" else {"verb", "answer"}):
+        raise LessonInvalid("said", "has the fields of its verb and no other")
+    return cast(str, verb), said.get("answer")
+
+
 def read_request(query: str) -> PageRead | RunsRead | DetailRead | PreviewRead:
     """A `GET /lessons` from its query string (no `?`): one of the four reads, with its default limit."""
     try:
@@ -548,6 +566,11 @@ def can_reflect(reflection: Reflection | None) -> bool:
 def run_waits(reflection: Reflection | None) -> bool:
     """Whether a run counts as waiting, given its newest attempt."""
     return can_reflect(reflection) and (reflection is None or reflection["reason"] not in LESSON_NO_PACKET_REASONS)
+
+
+def run_listed(reflection: Reflection | None) -> bool:
+    """Whether `?runs=waiting` lists a run: owned by `lessons.ts` `lesson_run_listed`, see the note there."""
+    return run_waits(reflection) or (reflection is not None and reflection["state"] == "running")
 
 
 def run_stopped(reflection: Reflection | None) -> bool:

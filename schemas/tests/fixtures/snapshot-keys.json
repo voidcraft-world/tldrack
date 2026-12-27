@@ -252,6 +252,7 @@
       "/findings/match",
       "/reviews/action",
       "/lessons/action",
+      "/lessons/session",
       "/lead/lesson",
       "/playbooks/action"
     ]
