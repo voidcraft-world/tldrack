@@ -21,6 +21,7 @@ from test_plan_page import drawn
 from tldrack import mission_cli, plan_cli, plan_doc, plan_page, rack_db
 from tldrack.lead import cli as lead_cli
 from tldrack.lead import plan_link
+from tldrack.lead.runs import LeadError
 from tldrack.plans import PlanStore
 
 VECTORS = json.loads(
@@ -252,6 +253,131 @@ def test_a_bridge_with_no_copy_of_the_plan_serves_the_stored_brief_as_it_was(tmp
     worker = worker_appears(service, fake, lead, "S1", run_id)
     text = ok(service.handle("brief", {}, worker))["text"]
     assert "\ndo it\n" in text and "Notes added" not in text
+
+
+# ── a step starts on what the plan says now (lead/plan_link.py) ──────────────
+
+
+class Planned:
+    """A run on the real service whose S1 delivers plan step 2.1, which follows 1.2: a gate nobody has settled."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.plan = base()
+        plan_doc.step_of(self.plan, "2.1")["after"] = ["1.2"]
+        plan_doc.step_of(self.plan, "1.2")["gate"] = "operator"
+        self.path = str(tmp_path / "plan.html")
+        self.mirror = PlanStore(tmp_path / "plans")
+        self.service, self.fake, _ = build(tmp_path)
+        self.service.bridge.plan_for_path = self.mirror.plan_for_path
+        self.push()
+        self.lead = ok(self.service.handle("launch", {"profile": "auto"}, None))["session"]
+        start = {"title": "T", "plan_text": "x", "plan_path": self.path}
+        self.run_id = ok(self.service.handle("start", start, self.lead))["run"]
+
+    def push(self) -> None:
+        self.mirror.put(self.path, self.plan, plan_page.new_page(self.plan))
+
+    def add(self, step_id: str = "S1", plan_step: str = "2.1", **more: object) -> None:
+        body = {
+            "id": step_id,
+            "title": "t",
+            "brief": plan_link.led_brief(self.plan, plan_step, self.path),
+            "plan_step": plan_step,
+        }
+        ok(self.service.handle("step", {**body, **more}, self.lead))
+
+    def spawn(self, step_id: str = "S1", **more: object) -> tuple[int, dict]:
+        """`lead spawn` as its CLI sends it once the plan is pushed."""
+        return self.service.handle("spawn", {"step": step_id, "plan_current": True, **more}, self.lead)
+
+    def brief(self, step_id: str = "S1") -> str:
+        worker = worker_appears(self.service, self.fake, self.lead, step_id, self.run_id)
+        return ok(self.service.handle("brief", {}, worker))["text"]
+
+
+@pytest.fixture
+def planned(tmp_path) -> Planned:
+    return Planned(tmp_path)
+
+
+def test_a_step_behind_a_waived_gate_starts_only_once_its_brief_says_so(planned):
+    planned.add()
+    status, body = planned.spawn()
+    assert status == 409 and '`tldrack plan note 2.1 "1.2: <why 2.1 may start now>"`' in body["error"]
+    assert planned.service.runs.step(planned.run_id, "S1")["state"] == "pending"
+
+    plan_doc.add_note(planned.plan, "2.1", "Read the budget from 1.2 first")  # names it, but says nothing of the wait
+    planned.push()
+    assert planned.spawn()[0] == 409
+    plan_doc.add_note(planned.plan, "2.1", "1.2: the operator waived it")
+    planned.push()
+    ok(planned.spawn())
+    assert planned.brief().count("1.2: the operator waived it") == 1
+
+
+def test_a_worker_reads_the_plan_as_it_was_corrected_after_its_step_was_registered(planned):
+    plan_doc.step_of(planned.plan, "2.1")["change"] = "The pin has moved already."
+    planned.add()
+    plan_doc.mark_done(planned.plan, "1.2", "PR #2", TODAY)
+    plan_doc.step_of(planned.plan, "2.1")["change"] = "The pin did not move: move it here first."
+    planned.push()
+    ok(planned.spawn())
+    text = planned.brief()
+    assert "Change: The pin did not move: move it here first." in text and "After: 1.2 (done)" in text
+    assert "The pin has moved already." not in text and "Notes added" not in text
+
+
+def test_a_brief_the_lead_wrote_is_neither_replaced_nor_asked_about(planned):
+    planned.add(brief="my own brief")
+    ok(planned.spawn())
+    assert "\nmy own brief\n" in planned.brief()
+
+
+def test_a_plan_that_was_not_pushed_changes_nothing_at_the_spawn(planned):
+    planned.add()
+    stored = planned.service.runs.step(planned.run_id, "S1")["brief"]
+    plan_doc.step_of(planned.plan, "2.1")["change"] = "Something newer."
+    planned.push()
+    ok(planned.service.handle("spawn", {"step": "S1"}, planned.lead))
+    assert planned.service.runs.step(planned.run_id, "S1")["brief"] == stored
+
+
+def test_a_refused_spawn_keeps_the_stored_brief(planned):
+    planned.add()
+    before = planned.service.runs.step(planned.run_id, "S1")["brief"]
+    with pytest.raises(LeadError, match="pending now"):
+        planned.service.runs.note_spawn(
+            planned.run_id, "S1", expect=("failed",), branch="b", session="s", profile="a", follow_up=False, brief="new"
+        )
+    assert planned.service.runs.step(planned.run_id, "S1")["brief"] == before
+
+
+def test_only_what_the_runs_own_order_does_not_hold_needs_a_note():
+    plan = base()
+    plan_doc.step_of(plan, "2.2").pop("gate")  # it follows 1.2 and 2.1, both unfinished
+    s1 = run_step("S1", "x", plan_step="1.2", after=[])
+    s2 = run_step("S2", "x", plan_step="2.1", after=[])
+    s3 = run_step("S3", "x", plan_step="2.2", after=["S1", "S2"], brief=plan_link.led_brief(plan, "2.2", "/p/plan.html"))
+    assert plan_link.unexplained(s3, [s1, s2, s3], plan) == []
+    assert plan_link.unexplained({**s3, "after": ["S1"]}, [s1, s2, s3], plan) == ["2.1"]
+    # An operator gate can have its work merged and its verdict open, so the run's order does not speak for it.
+    plan_doc.step_of(plan, "2.1")["gate"] = "operator"
+    assert plan_link.unexplained(s3, [s1, s2, s3], plan) == ["2.1"]
+    plan_doc.drop(plan, "2.2", "not wanted")
+    assert plan_link.unexplained(s3, [s1, s2, s3], plan) == [], "a dropped step takes no note"
+
+
+def test_a_tell_to_a_starting_worker_says_that_it_comes_late_and_what_does_not(planned):
+    planned.add(brief="my own brief")
+    ok(planned.spawn())
+    told = ok(planned.service.handle("tell", {"step": "S1", "text": "The pin did not move."}, planned.lead))
+    assert "first turn ends" in told["late"] and "tldrack plan note 2.1" in told["late"]
+    assert f"tldrack lead drop {told['id']}" in told["late"]
+    plan_doc.add_note(planned.plan, "2.1", "The pin did not move.")
+    planned.push()
+    assert "The pin did not move." in planned.brief(), "the way it names is still in time"
+    again = ok(planned.service.handle("tell", {"step": "S1", "text": "One more."}, planned.lead))
+    assert "late" not in again
 
 
 # ── a change ticks only on its verified merge (lead/close.py § MERGE EVIDENCE) ──
@@ -560,9 +686,21 @@ def test_spawn_close_and_status_keep_the_plan_in_step_with_the_run(plan_path, ra
     assert on_disk(plan_path)["steps"][2]["done"]["note"] == "https://github.com/o/r/pull/7"
     # The spawn pushes the plan as it stands first (its brief reads later notes from the bridge's copy), then the tick.
     assert [push["plan"]["steps"][2]["state"] for push in rack.sent("/plan")] == ["todo", "doing", "done"]
+    assert rack.sent("/lead/spawn")[0]["plan_current"] is True
     before = plan_path.read_bytes()
     quiet = lead("status")
     assert "plan:" not in quiet.output and plan_path.read_bytes() == before and len(rack.sent("/plan")) == 3
+
+
+def test_a_spawn_whose_plan_the_rack_did_not_get_does_not_say_it_is_current(plan_path, rack, monkeypatch):
+    def deaf(path: str, body: dict | None = None, **_kwargs: object) -> dict:
+        if path == "/plan":
+            raise click.ClickException("down")
+        return rack(path, body)
+
+    monkeypatch.setattr(plan_cli, "bridge_call", deaf)
+    rack.steps = [run_step("S3", "2.1 · Move parsing", "spawning", worker_session="wt-r1-s3")]
+    assert lead("spawn", "S3").exit_code == 0 and "plan_current" not in rack.sent("/lead/spawn")[0]
 
 
 def test_a_tick_the_cli_missed_heals_on_the_next_status(plan_path, rack):

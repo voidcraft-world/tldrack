@@ -28,7 +28,7 @@ from tldrack.lead.keys import conversation_ok, key_dir, key_file, own_conversati
 from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
 from tldrack.lead.merge import GH_TIMEOUT, MERGE_CLI_TIMEOUT
 from tldrack.lead.review_choice import LEAD_REVIEW_WAIT_SECONDS
-from tldrack.lead.runs import MAX_BRIEF, MAX_PARALLEL
+from tldrack.lead.runs import MAX_PARALLEL
 from tldrack.mission_cli import BridgeRefused, BridgeUnreachable, MissingRoute, call as bridge_call
 from tldrack.mission_cli import own_lineage, own_session, require_session
 from tldrack.plan_cli import MISSING as PLAN_MISSING
@@ -275,9 +275,7 @@ def from_plan_step(
     path, loaded = own_plan()
     try:
         step = plan_doc.step_of(loaded, plan_step)
-        brief = plan_doc.brief_text(loaded, plan_step, str(path), led=True)
-        if len(brief) > MAX_BRIEF:
-            brief = plan_doc.brief_text(loaded, plan_step, str(path), led=True, rules=False)
+        brief = plan_link.led_brief(loaded, plan_step, str(path))
     except PlanError as err:
         raise click.ClickException(str(err)) from err
     deps = list(after)
@@ -294,24 +292,24 @@ def from_plan_step(
     return title or f"{step['id']} · {step['title']}"[:200], read_text(brief_file) if brief_file else brief, deps
 
 
-def push_plan() -> None:
-    """Tell the bridge the plan as its file says now, before a worker starts: `lead brief` serves the notes a
-    step gained after it was registered from the bridge's copy (lead/plan_link.py § A NOTE ADDED AFTER THE
-    STEP WAS REGISTERED), and a note written while the bridge was down never reached it. Best effort and quiet."""
+def push_plan() -> bool:
+    """Tell the bridge the plan as its file says now, before a worker starts, and answer whether it has it. The
+    spawn reads the step's brief from that copy (lead/plan_link.py § A STEP STARTS ON WHAT THE PLAN SAYS NOW),
+    and a change written while the bridge was down never reached it. Best effort and quiet."""
     try:
         path = mine()
     except click.ClickException:
-        return
+        return False
     if not path:
-        return
+        return False
     try:
         with plan_file.locked(Path(path)):
             page = plan_file.read_page(Path(path))
         loaded = plan_doc.checked(plan_doc.read_island(page))
     except PlanError as err:
         click.echo(f"plan not pushed before the spawn: {err}", err=True)
-        return
-    tell_rack(Path(path), loaded, page)
+        return False
+    return tell_rack(Path(path), loaded, page)
 
 
 def reconcile_plan() -> None:
@@ -497,9 +495,10 @@ def step_add(
     "and starts a new one in the same worktree.",
 )
 def spawn(step_id: str, follow_up: bool, respawn: bool) -> None:
-    """Start a worker session for a step: its own worktree, routed profile, parent = you."""
-    push_plan()
-    show(post("spawn", {"step": step_id, "follow_up": follow_up, **({"respawn": True} if respawn else {})}))
+    """Start a worker session for a step: its own worktree, routed profile, parent = you. A step from the plan starts
+    on the plan's text as it is now, and not while it follows an unfinished step that no `tldrack plan note` explains."""
+    body = {"step": step_id, "follow_up": follow_up, **({"respawn": True} if respawn else {})}
+    show(post("spawn", {**body, "plan_current": True} if push_plan() else body))
     reconcile_plan()
 
 

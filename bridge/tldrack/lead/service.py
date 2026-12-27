@@ -1822,6 +1822,13 @@ class LeadService:
         groups = self._groups(run.get("repo"))
         workers = self._workers(run, groups)
         steps = self.runs.steps(run["id"])
+        # Only a plan this spawn's CLI just pushed, and never a follow-up (lead/plan_link.py § A STEP STARTS ON WHAT
+        # THE PLAN SAYS NOW).
+        found = self.bridge.plan_for_path(run.get("plan_path")) if payload.get("plan_current") is True and not follow_up else None
+        unsaid = plan_link.unexplained(step, steps, found["plan"]) if found else []
+        if found and unsaid:
+            why = plan_link.unexplained_refusal(step, found["plan"], unsaid)
+            raise LeadError(f"{step['step_id']} is not spawned: {why}", 409)
         if not follow_up:
             merged = {s["step_id"] for s in steps if (workers.get(s.get("branch") or "") or {}).get("pr_state") == "merged"}
             if not deps_met(step, {s["step_id"]: s for s in steps}, merged):
@@ -1868,6 +1875,7 @@ class LeadService:
             session=session,
             profile=profile,
             follow_up=follow_up,
+            brief=plan_link.current_brief(step, found["plan"], found["path"]) if found else None,
         )
         if respawn:
             self._kill_unstarted(run, step, live, "respawn", spawning=True, claim=claim)
@@ -2067,7 +2075,11 @@ class LeadService:
                 with contextlib.suppress(LeadError):  # another path moved the step since: it is no longer reopened
                     self.runs.update_step(run["id"], step["step_id"], state="working", expect=("reopened",))
             self.runs.event(run["id"], "told", step["step_id"], {"question": qid, "from": source, "tell": tell_id(queued_id)})
-        return self._told(receipt, superseded, ahead)
+        status, body = self._told(receipt, superseded, ahead)
+        if step["state"] == "spawning" and receipt["outcome"] == QUEUED:
+            found = self.bridge.plan_for_path(run.get("plan_path"))
+            body["late"] = plan_link.before_it_starts(step, found["plan"] if found else None, receipt["id"])
+        return status, body
 
     def _spawn_brief(self, run: Mapping, step: Mapping) -> int:
         """The T-id of the brief a spawning step's attempt queued, which a tell to it follows (§ A TELL WHILE ITS

@@ -1147,11 +1147,21 @@ class LeadRuns:
         return self.step(run_id, step_id)
 
     def note_spawn(
-        self, run_id: str, step_id: str, *, expect: Iterable[str], branch: str, session: str, profile: str, follow_up: bool
+        self,
+        run_id: str,
+        step_id: str,
+        *,
+        expect: Iterable[str],
+        branch: str,
+        session: str,
+        profile: str,
+        follow_up: bool,
+        brief: str | None = None,
     ) -> dict:
         """Claim the spawn BEFORE the worker exists: the cap is spent and the step leaves its spawnable
         state in one transaction, so two quick `spawn` calls cannot both launch a worker. `first_spawn` hears of a
-        step's first claim in that transaction, and none of its faults costs the claim (`FirstSpawn`)."""
+        step's first claim in that transaction, and none of its faults costs the claim (`FirstSpawn`). `brief` replaces
+        the stored one with the claim, so `first_spawn` reads it too: owned by lead/plan_link.py — see the note there."""
         claim = functools.partial(
             self._claim_spawn,
             run_id,
@@ -1161,6 +1171,7 @@ class LeadRuns:
             session=session,
             profile=profile,
             follow_up=follow_up,
+            brief=brief,
         )
         hears = self.first_spawn
         with self.db.write() as conn:
@@ -1199,8 +1210,11 @@ class LeadRuns:
         session: str,
         profile: str,
         follow_up: bool,
+        brief: str | None,
     ) -> tuple[dict, dict]:
-        """The claim itself. Returns the run and the step as they were before it."""
+        """The claim itself. Returns the run and the step as they were before it, the step with its new brief."""
+        if brief is not None:  # a refusal below undoes it with the rest
+            conn.execute("UPDATE lead_steps SET brief = ? WHERE run_id = ? AND step_id = ?", (brief, run_id, step_id))
         run = conn.execute("SELECT * FROM lead_runs WHERE id = ?", (run_id,)).fetchone()
         row = conn.execute("SELECT * FROM lead_steps WHERE run_id = ? AND step_id = ?", (run_id, step_id)).fetchone()
         if run is None or row is None:
