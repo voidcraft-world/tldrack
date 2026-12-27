@@ -103,7 +103,7 @@ before editing. Coordinate overlaps, rebase on `main`, run affected tests and op
   `tldrack memory finding` (`--help` has the form) records it for the operator to decide, or shows the known problem it
   looks like; `tldrack memory fixed <id> --pr <url>` claims a fix. A note is another: `tldrack memory
   observe "the dev rack needs npm ci in a fresh worktree"` stores it under a new key, `observations/<id>`, in the rack
-  scope, and prints that key; the operator's MEMORY section lists it with your session's name. Revising a key is
+  scope, and prints that key; the operator's MEMORY tab lists it with your session's name. Revising a key is
   reread, then write: `tldrack memory get <key>` prints its rev, and `tldrack memory set <key> <json> --if-rev <rev>`
   (`rm` the same) lands only if nobody wrote in between. A stale rev exits 3 with the current rev and writes nothing:
   read again and decide, never re-send the old rev. Who you are is your pane, never an argument. Owner:

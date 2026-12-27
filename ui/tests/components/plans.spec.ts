@@ -445,14 +445,15 @@ test('no more than the limit can be ticked', async () => {
     expect(page.get('.launch-reviews input[name=final]').attributes('disabled')).toBeUndefined();
 });
 
-test('the plan shows each review of its run and links a stored one to the rack; a run nobody told of is not called manual', async () => {
+test('the plan shows each review of its run and links a stored one to the findings page; a run nobody told of is not called manual', async () => {
     const [, defect] = lead_reviews.states;
     const { page, bridge, poll } = await reviewing({ runs: [{ ...RUN, reviews: defect!.reviews }] });
     expect(page.get('[data-target="1.2"]').text()).toContain('1 confirmed defect');
     const link = page.get('[data-target="1.2"] a');
     expect(link.text()).toBe('REPORT');
     expect(new URL(link.attributes('href')!).hash).toBe('#review=audit-000000000001');
-    expect(new URL(link.attributes('href')!).pathname).toMatch(/index\.html$/);
+    expect(new URL(link.attributes('href')!).pathname).toMatch(/findings\.html$/);
+    expect(link.attributes('target')).toBe('tldrack-findings');
     expect(page.get('[data-target="1.3"] a').text()).toBe('DETAILS');
     bridge.runs = [{ ...RUN, reviews: null }];
     await poll();
@@ -466,8 +467,8 @@ test('the plan shows each review of its run and links a stored one to the rack; 
 test('reviews that were chosen and not bound are said on the card, with reviews switched off too', async () => {
     const run = { ...RUN, reviews: null, reviews_unbound: 'they were chosen for another plan' } as never;
     const props = { card: plan_card({ run, own_step: null, plan: null })!, origin: 'http://localhost' };
-    for (const reviews_at of ['', undefined]) {
-        const view = mount(PlanCard, { props: { ...props, reviews_at } });
+    for (const reviews_on of [true, false]) {
+        const view = mount(PlanCard, { props: { ...props, reviews_on } });
         await settle();
         expect(view.get('.plan-reviews__unbound').text()).toMatch(/do not apply to this run: they were chosen for another plan$/);
         expect(view.get('.plan-reviews__unbound').classes()).toContain('plan-reviews--warn');
@@ -478,10 +479,10 @@ test('reviews that were chosen and not bound are said on the card, with reviews 
 test('a run whose document is no tldrack plan has its reviews on its card too', async () => {
     const { reviews } = lead_reviews.states.find(({ note }) => note.startsWith('use past the limit'))!;
     const card = plan_card({ run: { ...RUN, reviews } as never, own_step: null, plan: null })!;
-    const view = mount(PlanCard, { props: { card, origin: 'http://localhost', reviews_at: '' } });
+    const view = mount(PlanCard, { props: { card, origin: 'http://localhost', reviews_on: true } });
     await settle();
     expect(view.get('.plan-reviews__head').classes()).toContain('plan-reviews--warn');
-    expect(view.get('[data-target="final"] a').attributes('href')).toBe('#review=audit-000000000008');
+    expect(view.get('[data-target="final"] a').attributes('href')).toMatch(/\/findings\.html#review=audit-000000000008$/);
 });
 
 test('MARK COMPLETE moves an unfinished plan to DONE in one press, and REOPEN brings it back', async () => {

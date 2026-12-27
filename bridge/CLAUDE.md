@@ -331,7 +331,7 @@ Tests: `tests/test_plan_doc.py`, `test_plan_page.py`, `test_plan_import.py`, `te
 
 ## Shared memory
 
-Small JSON values the rack's sessions keep under a key, in one of three scopes: `rack` (every session, and the operator's MEMORY section), `run` (one LEAD run's lead and workers) and `session` (one session, by lineage, so a rename keeps it). The wire is `schemas/src/shared-memory.ts`; the store, revisions and caps are `tldrack/shared_memory.py` (in `rack.sqlite`).
+Small JSON values the rack's sessions keep under a key, in one of three scopes: `rack` (every session, and the operator's MEMORY tab), `run` (one LEAD run's lead and workers) and `session` (one session, by lineage, so a rename keeps it). The wire is `schemas/src/shared-memory.ts`; the store, revisions and caps are `tldrack/shared_memory.py` (in `rack.sqlite`).
 
 - **Off by default** (`features.py` `shared_memory`, an experimental part): asked on every request, and while off `GET` and `POST /memory` answer 503 `{"ok": false, "error": "shared memory is off: …", "feature": "shared_memory"}` and store nothing. A bridge with no rack database is the plain 503 of a missing store.
 - **`GET /memory?scope=&key=`** is one record (`record: null` when absent); `?scope=[&prefix=][&limit=][&before=]` a page, newest first, `next_before` its cursor. **`POST /memory {op: set|rm, scope, key, if_rev, value?}`** is a compare-and-set: `if_rev: 0` creates, a stale rev is 409 with `current`, the record as it stands; nothing is retried for the writer. Refusals carry `code` (`MEMORY_REFUSALS`): 400 `invalid`, 403 `no_writer`, 409 `stale_rev`, 422 `no_scope`, 507 `full`.

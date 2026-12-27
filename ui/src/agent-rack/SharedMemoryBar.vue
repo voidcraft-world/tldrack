@@ -206,12 +206,10 @@ function toggle_row(key: string): void {
 </template>
 
 <style scoped>
-/* Its limit and its scroll are the band's: owned by `section-band.ts` — see the note there. */
 .memory {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    /* Its top rule and the head's bottom rule: owned by AgentRackComponent.vue — see ONE RULE PER BOUNDARY there. */
 }
 /* `.memory__head`'s look: owned by AgentRackComponent.vue — see the DEVICES head there. Opaque so rows scroll under it;
    the child combinator outranks that shared rule whichever stylesheet loads last. */

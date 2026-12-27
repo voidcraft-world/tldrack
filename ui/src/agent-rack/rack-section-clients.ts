@@ -1,9 +1,5 @@
-// The HTTP rack starts these six clients together. One dynamic import keeps them
-// off the first paint and lets them share a single request and compression dictionary.
-// The findings page takes the same file for the tab it shows (`findings-page/SectionTab.vue`), so it stays one chunk.
-export { create_findings_owner } from './findings-client.ts';
-export { create_lessons_owner } from './lessons-client.ts';
+// What the HTTP rack starts once it is up: the numbers that wait for the operator, and the reviews that its rows draw.
+// One dynamic import keeps both off the first paint and in a single request. The clients of the sections themselves are
+// the findings page's (`findings-page/SectionTab.vue`).
+export { create_review_counts_owner } from './review-counts.ts';
 export { create_review_owner } from './review-client.ts';
-export { create_memory_owner } from './shared-memory-client.ts';
-export { create_script_runs_owner } from './script-runs-client.ts';
-export { create_trial_arms_owner } from './trial-arms-client.ts';

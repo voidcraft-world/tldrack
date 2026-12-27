@@ -229,10 +229,11 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         BRIDGE,
         "Shared memory",
         "Experimental. Lets the rack's agents keep small notes under a key (`tldrack memory`), shared by the "
-        "whole rack, one LEAD run or one session, and shows the rack's notes in a MEMORY section. Each agent is told once "
+        "whole rack, one LEAD run or one session, and shows the rack's notes under MEMORY on the findings page. Each agent is told once "
         "per conversation how to record a bug outside its task.",
-        "A table in the rack's database, written only when an agent records something. The open MEMORY section rereads every 5 s.",
-        "`/memory` and `/findings` refuse every read and write and store nothing; there is no MEMORY section. Notes "
+        "A table in the rack's database, written only when an agent records something. An open rack reads how many "
+        "problems wait every 15 s, and MEMORY rereads every 5 s while you look at it.",
+        "`/memory` and `/findings` refuse every read and write and store nothing; the findings page has no FINDINGS and no MEMORY. Notes "
         "and findings already stored stay on disk for when it is back on.",
         lite=True,
         default=False,
@@ -263,11 +264,11 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "Experimental. A session launched into the trial (the LAUNCH fork's RUNNER, or LEAD+RUNNER for a LEAD; "
         "Claude or Codex, a LEAD's workers never) can hand "
         "the rack one Node script (`tldrack run`) that makes several rack calls and returns only what they add "
-        "up to, and the rack shows its recent runs.",
+        "up to, and the findings page shows its recent runs.",
         "Nothing until a trial session runs a script: then Node in that session's own shell, and a few hundred "
         "bytes of metadata per run in the bridge's memory.",
         "No session hears of the runner or can run one, sessions launched into the trial included; there is no "
-        "launch choice and no RECENT RUNS. Their opt-in is kept for when it is back on.",
+        "launch choice, and no TRIAL or SCRIPT RUNS on the findings page. Their opt-in is kept for when it is back on.",
         lite=True,
         default=False,
     ),
@@ -294,7 +295,7 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "list price. Nothing is sent until you add a login (`tldrack review login`) and press REVIEW. A review past the "
         "plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near the limit, and "
         "switching extra usage off there is the sure way.",
-        "No REVIEW button and no REVIEWS section, and nothing can start one. A review that is running is cancelled. "
+        "No REVIEW button, no REVIEWS on the findings page, and nothing can start one. A review that is running is cancelled. "
         "Reports already stored stay on disk for when it is back on.",
         lite=True,
         default=False,
@@ -311,7 +312,7 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "a run with no question, correction or failing check is never sent. A call past the plan's limit would be billed if "
         "extra usage is on in your Claude account: the rack refuses near the limit, and switching extra usage off there is the "
         "sure way.",
-        "No LESSONS section, no lesson in a worker's brief, and nothing can start a reflection. One that is running is cancelled. "
+        "No LESSONS on the findings page, no lesson in a worker's brief, and nothing can start a reflection. One that is running is cancelled. "
         "Lessons already stored stay on disk for when it is back on. A run that ended before the first time this was on is never offered.",
         lite=True,
         default=False,

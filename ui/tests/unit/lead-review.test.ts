@@ -8,7 +8,6 @@ import type { SyncedPlan } from '@tldrack/schemas/plan.ts';
 import { launch_lead, parse_lead_launch_request, parse_lead_state, post_lead_launch, type LeadLaunchRequest } from '../../src/agent-rack/lead-client.ts';
 import { review_target_text, run_reviews } from '../../src/agent-rack/lead-review-view.ts';
 import { followed_plan, plan_card, step_tooltip, type PlanCardModel } from '../../src/agent-rack/plan-client.ts';
-import { addressed_review, review_address } from '../../src/agent-rack/review-basics.ts';
 import {
     NO_REVIEWS,
     lead_plan_request,
@@ -317,14 +316,5 @@ describe('what a run’s reviews came to', () => {
         assert.equal(line()[1]!.tone, 'quiet', 'the newer line speaks for the step');
         const card = plan_card({ run: run({ reviews }), own_step: null, plan }) as PlanCardModel;
         assert.match(step_tooltip(card.steps.find(({ id }) => id === '1.2')!), /review: about earlier work/);
-    });
-});
-
-describe('a report’s address', () => {
-    test('names one review, on this page or another, and nothing else is one', () => {
-        const id = 'audit-000000000001';
-        assert.equal(review_address('', id), `#review=${id}`);
-        assert.equal(addressed_review(new URL(review_address('http://rack.test/index.html', id)).hash), id);
-        for (const hash of ['', '#', '#review=', '#review=../../x', `#review=${id}0`, `#plan=${id}`]) assert.equal(addressed_review(hash), null, hash);
     });
 });

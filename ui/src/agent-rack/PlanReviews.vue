@@ -6,9 +6,9 @@
 import { computed } from 'vue';
 import { review_target_text, run_reviews } from './lead-review-view.ts';
 import type { ReviewedRun } from './plan-client.ts';
-import { review_address } from './review-basics.ts';
+import { FINDINGS_WINDOW, findings_address, report_hash } from './findings-window.ts';
 
-const props = defineProps<{ run: ReviewedRun; /** As `PlanCard.vue`: absent, no report can be read. */ reviews_at?: string }>();
+const props = defineProps<{ run: ReviewedRun; /** As `PlanCard.vue`. */ reviews_on?: boolean }>();
 const reviews = computed(() => run_reviews(props.run));
 </script>
 
@@ -25,8 +25,9 @@ const reviews = computed(() => run_reviews(props.run));
                     {{ line.text }}<span v-if="line.revision" class="plan-reviews--quiet"> · {{ line.revision }}</span>
                 </span>
                 <a
-                    v-if="line.review && reviews_at !== undefined"
-                    :href="review_address(reviews_at, line.review)"
+                    v-if="line.review && reviews_on"
+                    :href="findings_address(report_hash(line.review))"
+                    :target="FINDINGS_WINDOW"
                     :aria-label="`${line.has_report ? 'Report' : 'Details'} of the review of ${line.step ? `step ${line.step}` : 'the whole run'}, ${line.revision}`"
                     >{{ line.has_report ? 'REPORT' : 'DETAILS' }}</a
                 >

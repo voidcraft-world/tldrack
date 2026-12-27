@@ -82,31 +82,11 @@ export type RackAction =
     /** Open or close the DEVICES section. Session-less, and it crosses the transport
      *  because the document that owns the poller is the one that must stop polling. */
     | 'devices'
-    /** One press in the MEMORY section. Session-less; `value` is one of `MEMORY_ACTIONS` (open, close, the
-     *  OBSERVATIONS or ALL listing, MORE), never a toggle, and the host's owner reads it itself
-     *  (`shared-memory-client.ts` `parse_memory_action`). It crosses the transport because the document that
-     *  owns the reads is the one that must start and stop them. */
-    | 'memory'
-    /** One press in the FINDINGS section, or PROMOTE on a MEMORY row. Session-less; `value` is a JSON `FindingsCommand`,
-     *  never a toggle, and the host's owner reads it itself (`findings-client.ts` `parse_findings_command`). It crosses
-     *  the transport because the document that owns the reads, and the decision secret, is the one that must send. */
-    | 'findings'
-    /** One press in the LESSONS section. Session-less; `value` is a JSON `LessonsCommand`, never a toggle, and the host's
-     *  owner reads it itself (`lessons-client.ts` `parse_lessons_command`). It crosses the transport for FINDINGS' reason. */
-    | 'lessons'
-    /** One press about an adversarial review, from a row, the focused session's band, Inspect or the REVIEWS section.
-     *  Session-less: `value` is a JSON `ReviewsCommand` that names the session by lineage, never a toggle, and the
+    /** CANCEL on a review's line, under its row or in Inspect. Whatever is only read opens on the findings page
+     *  (`findings-window.ts` `press_review`). Session-less: `value` is a JSON `ReviewsCommand`, never a toggle, and the
      *  host's owner reads it itself (`review-client.ts` `parse_reviews_command`). It crosses the transport because the
      *  document that owns the reads, and the decision secret, is the one that must send. Nothing of it reaches a pane. */
     | 'reviews'
-    /** One press in the SCRIPT RUNS section. Session-less; `value` is one of `SCRIPT_RUNS_ACTIONS` (open, close,
-     *  MORE, a row's close, SOURCE open or close) or `row:<run id>`, never a toggle, and the host's owner reads it
-     *  itself (`script-runs-client.ts` `parse_script_runs_action`). It crosses the transport because the document
-     *  that owns the reads is the one that must start and stop them. */
-    | 'script_runs'
-    /** One press in the TRIAL section. Session-less; `value` is one of the client's action words (open, close,
-     *  REFRESH, a sample), read by the host's owner itself (`trial-arms-client.ts` `parse_trial_action`). */
-    | 'trial'
     /** One press in the REPO view. Session-less; `value` is the JSON request
      *  `{verb, repo?, branch?, plan?}`, which the host's owner validates itself
      *  (`repo-owner.ts`, `repo-payload.ts::parse_repo_request`), so no hop reads it. It crosses

@@ -1,14 +1,15 @@
 /**
  * Journey: two bugs an agent noticed beside its finished work outlive that work. The agent's four tasks are done and it
  * reports both from its pane, one through an answer that is lost; its session is closed before anyone reads them; the
- * bridge restarts and another session takes the name. The operator then reads both, resolves one, defers and reopens the
+ * bridge restarts and another session takes the name. The rack then counts two problems, and its count opens them on the
+ * findings page. The operator reads both, resolves one, defers and reopens the
  * other, and a phone still showing the older revision is refused. After a second restart both are there, with every decision.
  *
  * The bridge's half (grading, a merge, an empty review result) is `bridge/tests/test_findings_restart.py`, which can make
  * those without a model or GitHub.
  *
  * The planted break: a rack database of its own for every process (`RackDb(rack_path.with_name(f"rack-{time.time()}.sqlite"))`
- * in `bridge/tldrack/main.py`) fails this at "the page counts both"; no revision check (`_at_rev` in
+ * in `bridge/tldrack/main.py`) fails this at "the rack counts both"; no revision check (`_at_rev` in
  * `bridge/tldrack/findings.py`) fails it at the phone.
  */
 import assert from 'node:assert/strict';
@@ -16,8 +17,10 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { Locator, Page } from 'playwright';
+import { REVIEW_COUNTS_POLL_MS } from '../../src/agent-rack/review-counts.ts';
+import { FINDINGS_PAGE } from '../../src/config/pages.ts';
 import {
-    UI_TIMEOUT_MS, close_session, current_rack, eventually, finish_turn, lose_answers, open_phone, open_rack, read_findings,
+    UI_TIMEOUT_MS, close_session, current_rack, eventually, finish_turn, lose_answers, open_page, open_phone, open_rack, read_findings,
     restart_bridge, run_in_pane, select_row, session_lineage, set_feature, spawn_shell, stall_reads, start_rack, stop_rack,
     terminal_ready, watch,
 } from './harness.ts';
@@ -26,7 +29,6 @@ const SESSION = 'import';
 const TASKS = '# Ship the import\n\n- [ ] Read the file\n- [ ] Map the columns\n- [ ] Write the rows\n- [ ] Say what was skipped\n';
 const LABEL_BUG = 'Renaming a board drops its label';
 const CLOCK_BUG = 'The clock on the export page is an hour behind';
-const ITS_WORK = '4 of 4 done · 2 findings open';
 
 function report(description: string): string {
     const said = { description, impact: 'It reads wrong until a reload', evidence: [{ text: 'Seen twice in the import preview' }] };
@@ -39,13 +41,14 @@ async function press(target: Locator): Promise<void> {
     await (touch ? target.tap({ timeout: UI_TIMEOUT_MS }) : target.click({ timeout: UI_TIMEOUT_MS }));
 }
 
-/** The section, opened if it is folded. */
-async function findings(page: Page): Promise<Locator> {
-    const section = page.locator('.findings');
-    const head = section.locator('.findings__head');
-    await head.waitFor({ timeout: UI_TIMEOUT_MS });
-    if ((await head.getAttribute('aria-expanded')) === 'false') await press(head);
-    return section;
+/** FINDINGS on the findings page. */
+const findings_page = (): Promise<Page> => open_page(`${FINDINGS_PAGE}#findings`);
+
+/** A count of the rack's panel. One read that a busy machine let time out is made up for by the next, 15 seconds later. */
+async function counted(rack: Page, text: string): Promise<Locator> {
+    const count = rack.locator('.review-counts [data-count="open"]', { hasText: text });
+    await count.waitFor({ timeout: 3 * REVIEW_COUNTS_POLL_MS });
+    return count;
 }
 
 async function shows(section: Locator, text: string | RegExp): Promise<void> {
@@ -54,26 +57,24 @@ async function shows(section: Locator, text: string | RegExp): Promise<void> {
 
 /** Read the bug `text` names, from the list of every state. */
 async function read_bug(section: Locator, text: string): Promise<void> {
-    const back = section.getByRole('button', { name: '← LIST' });
-    if (await back.isVisible()) await press(back);
-    await press(section.getByRole('button', { name: /^all$/i }));
-    await press(section.locator('.findings__open', { hasText: text }));
-    await section.locator('.findings__title', { hasText: /rev \d/ }).waitFor({ timeout: UI_TIMEOUT_MS });
+    await press(section.locator('[data-view="all"]'));
+    await press(section.locator('.problems__open', { hasText: text }));
+    await shows(section.locator('.pane__what'), text);
+    await shows(section.locator('.pane'), `in ${SESSION}, 4 of 4 done`); // its session's work is read with it
 }
 
 async function decide(section: Locator, decision: string, reason: string): Promise<void> {
-    await press(section.locator(`[data-act="${decision}"]`));
-    await section.getByLabel(`Why ${decision} it?`).fill(reason);
-    await press(section.getByRole('button', { name: `${decision} finding` }));
+    await section.locator('.pane__decide textarea').fill(reason, { timeout: UI_TIMEOUT_MS });
+    await press(section.locator(`.pane__decide [data-act="${decision}"]`));
 }
 
-/** The bug on screen has exactly this history, newest first: `r2 · Open → Resolved · operator · <the reason>`. */
+/** The bug on screen has exactly this history, newest first: `Open → Resolved · operator · <the reason>`. */
 async function has_history(section: Locator, expected: string[]): Promise<void> {
     let seen: string[] = [];
     await eventually(
         'the whole history',
         async () => {
-            const entries = await section.locator('.findings__history > li').allInnerTexts();
+            const entries = await section.locator('.pane [aria-label="History"] li').allInnerTexts();
             // An entry's line ends in its age, and its reason is the paragraph under it.
             seen = entries.map((entry) => {
                 const [line, ...reason] = entry.split('\n').filter(Boolean);
@@ -85,9 +86,13 @@ async function has_history(section: Locator, expected: string[]): Promise<void> 
     );
 }
 
+/** What went wrong on a findings page, without the match route: a bridge that does not have it yet answers 404, once. */
+const problems = (page: Page): string[] => watch(page).problems().filter((line) => !line.includes('/findings/match'));
+
 describe('two bugs outlive the work they were seen beside', () => {
     let original = '';
     let namesake = '';
+    let rack: Page;
     let desk: Page;
 
     before(async () => {
@@ -131,30 +136,35 @@ describe('two bugs outlive the work they were seen beside', () => {
         assert.notEqual(namesake, original);
     });
 
-    test('the page counts both beside the four finished tasks, on the closed session', async () => {
-        desk = await open_rack();
-        const section = await findings(desk);
-        await shows(section, 'FINDINGS · 2 open');
-        await read_bug(section, LABEL_BUG);
-        await shows(section, `${SESSION} (closed)`);
-        await press(section.getByRole('button', { name: 'ITS FINDINGS' }));
-        await shows(section, ITS_WORK);
-        assert.equal(await section.locator('.findings__open').count(), 2);
+    test('the rack counts both, and its count opens them, each with the four finished tasks of the closed session', async () => {
+        rack = await open_rack();
+        const count = await counted(rack, '2 problems to review');
+        [desk] = await Promise.all([rack.waitForEvent('popup', { timeout: UI_TIMEOUT_MS }), press(count)]);
+        watch(desk);
+        const section = desk.locator('.problems');
+        await shows(section, 'WAITING · 2');
+        for (const bug of [LABEL_BUG, CLOCK_BUG]) {
+            await read_bug(section, bug);
+            await shows(section, `${SESSION} (closed)`);
+        }
     });
 
     test('the namesake inherits neither, and its own work, end and close move nothing', async () => {
         const held = async (): Promise<unknown> => read_findings({ lineage: namesake });
         assert.deepEqual(await held(), { findings: [], next_before: null, progress: null });
-        await select_row(desk, SESSION);
-        await terminal_ready(desk, SESSION);
+        await select_row(rack, SESSION);
+        await terminal_ready(rack, SESSION);
         await finish_turn(SESSION, 'Nothing left to do here.');
         await close_session(SESSION);
         assert.deepEqual(await held(), { findings: [], next_before: null, progress: null });
-        await shows(await findings(desk), ITS_WORK);
+        await read_bug(desk.locator('.problems'), LABEL_BUG);
+        await shows(desk.locator('.problems'), 'ALL · 2');
+        assert.deepEqual(watch(rack).problems(), []);
+        await rack.close();
     });
 
     test('one is resolved, the other deferred and reopened, and a phone with the older revision is refused', async () => {
-        const section = await findings(desk);
+        const section = desk.locator('.problems');
         await read_bug(section, LABEL_BUG);
         await decide(section, 'resolve', 'The rename keeps it now');
         await shows(section, 'Recorded: Resolved.');
@@ -162,45 +172,52 @@ describe('two bugs outlive the work they were seen beside', () => {
         await decide(section, 'defer', 'After the release');
         await shows(section, 'Recorded: Deferred.');
 
-        const phone = await open_phone();
-        await press(phone.locator('.mobilebar__pane', { hasText: 'LIST' })); // a phone opens on the terminal
-        const small = await findings(phone);
+        const list = await open_phone();
+        await press(list.locator('.mobilebar__pane', { hasText: 'LIST' })); // a phone opens on the terminal
+        const [phone] = await Promise.all([list.waitForEvent('popup', { timeout: UI_TIMEOUT_MS }), press(list.locator('.review-counts__open'))]);
+        watch(phone);
+        await phone.waitForURL(`**/${FINDINGS_PAGE}`, { timeout: UI_TIMEOUT_MS }); // OPEN opens a blank window first
+        const small = phone.locator('.problems');
         await read_bug(small, CLOCK_BUG);
-        await shows(small, 'Deferred · rev 2');
+        await shows(small, 'Deferred · 1 report');
         assert.equal(await small.evaluate((node) => node.scrollWidth <= node.clientWidth), true, 'the section fits the phone');
+        await small.locator('.pane__decide textarea').fill('Looks fine from here', { timeout: UI_TIMEOUT_MS });
+        await press(list.locator('.review-counts__open')); // the page is open: it comes forward with what is typed in it
         const answer_reads = await stall_reads(phone, '/findings');
 
         await decide(section, 'reopen', 'A customer saw it');
         await shows(section, 'Recorded: Open.');
-        await decide(small, 'resolve', 'Looks fine from here');
+        await press(small.locator('.pane__decide [data-act="resolve"]'));
         await shows(small, /^Not recorded:/);
-        await shows(small, /It is now Open at rev\s+3/);
-        assert.equal(await small.getByRole('button', { name: 'resolve finding' }).isEnabled(), false);
+        await shows(small, /It is now Open with\s+1 report/);
+        assert.equal(await small.locator('.pane__decide [data-act="resolve"]').isEnabled(), false);
+        assert.equal(await small.locator('.pane__decide textarea').inputValue(), 'Looks fine from here');
         await answer_reads();
-        const refused = watch(phone).problems();
+        const refused = problems(phone);
         assert.ok(refused.length > 0 && refused.every((line) => /409/.test(line) && line.includes('/findings/action')), refused.join('\n'));
         await phone.close();
-        assert.deepEqual(watch(desk).problems(), []);
+        await list.close();
+        assert.deepEqual(problems(desk), []);
         await desk.close();
     });
 
     test('after another restart both are there, one resolved and one open, with every decision', async () => {
         await restart_bridge();
-        desk = await open_rack();
-        const section = await findings(desk);
-        await shows(section, 'FINDINGS · 1 open');
+        rack = await open_rack();
+        await counted(rack, '1 problem to review');
+        desk = await findings_page();
+        const section = desk.locator('.problems');
+        await shows(section, 'WAITING · 1');
         await read_bug(section, LABEL_BUG);
-        await shows(section, 'Resolved · rev 2');
-        await has_history(section, ['r2 · Open → Resolved · operator · The rename keeps it now', `r1 · Reported · agent ${SESSION}`]);
+        await shows(section.locator('.pane'), 'Resolved · 1 report');
+        await has_history(section, ['Open → Resolved · operator · The rename keeps it now', `Reported · agent ${SESSION}`]);
         await read_bug(section, CLOCK_BUG);
-        await shows(section, 'Open · rev 3');
+        await shows(section.locator('.pane'), 'Open · 1 report');
         await has_history(section, [
-            'r3 · Deferred → Open · operator · A customer saw it',
-            'r2 · Open → Deferred · operator · After the release',
-            `r1 · Reported · agent ${SESSION}`,
+            'Deferred → Open · operator · A customer saw it',
+            'Open → Deferred · operator · After the release',
+            `Reported · agent ${SESSION}`,
         ]);
-        await press(section.getByRole('button', { name: 'ITS FINDINGS' }));
-        await shows(section, '4 of 4 done · 1 finding open');
-        assert.deepEqual(watch(desk).problems(), []);
+        assert.deepEqual([...watch(rack).problems(), ...problems(desk)], []);
     });
 });

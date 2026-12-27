@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import { beforeEach, afterEach, expect, test, vi } from 'vitest';
 import SectionBand from '../../src/agent-rack/SectionBand.vue';
-import { band_folded, band_share, read_band, show_band } from '../../src/agent-rack/section-band.ts';
+import { band_share, read_band } from '../../src/agent-rack/section-band.ts';
 
 let resized: (() => void)[] = [];
 const disconnect = vi.fn();
@@ -23,44 +23,21 @@ afterEach(() => {
     vi.clearAllMocks();
 });
 
-const SECTION = '<section class="one"><button aria-expanded="false">MEMORY</button><input></section>';
-function band(names = ['MEMORY', 'DEVICES'], flag: { text: string; title: string; bad?: boolean } | null = null) {
-    const view = mount(SectionBand, { props: { names, flag }, slots: { default: SECTION }, attachTo: document.body });
+const SECTION = '<section class="one"><button aria-expanded="false">DEVICES</button><input></section>';
+function band() {
+    const view = mount(SectionBand, { slots: { default: SECTION }, attachTo: document.body });
     Object.defineProperty(view.element.parentElement!, 'clientHeight', { value: 800 });
     return view;
 }
 const limit = (view: ReturnType<typeof band>) => (view.element as HTMLElement).style.maxHeight;
 
-test('one press folds every section to a line and keeps what is open in them; the choice outlives the page', async () => {
-    const view = band(undefined, { text: 'desk 97%', title: 'RAM', bad: true });
-    const head = view.get('.section-band__head');
-    expect(head.text()).toContain('SECTIONS · 2');
-    expect(view.find('.section-band__flag').exists()).toBe(false);
-    await view.get('input').setValue('kept');
-    await head.trigger('click');
-    expect(head.attributes('aria-expanded')).toBe('false');
-    expect(head.attributes('title')).toBe('Show MEMORY, DEVICES');
-    expect((view.get('.section-band__body').element as HTMLElement).style.display).toBe('none');
-    expect(view.find('.section-band__grip').exists()).toBe(false);
-    expect(view.get('.section-band__flag--bad').text()).toBe('desk 97%');
-    band_folded.value = false;
-    read_band();
-    expect(band_folded.value).toBe(true);
-    show_band();
-    await nextTick();
-    expect((view.get('.section-band__body').element as HTMLElement).style.display).toBe('');
-    expect(view.get('input').element.value).toBe('kept');
-    expect(localStorage.getItem('tldrack:rack-sections-folded')).toBe('0');
-});
-
-test('one section alone has no second head and is never hidden by an old fold', async () => {
+test('a fold that an older rack kept hides nothing', async () => {
     localStorage.setItem('tldrack:rack-sections-folded', '1');
-    const view = band(['DEVICES']);
+    const view = band();
     await nextTick();
     expect(view.find('.section-band__head').exists()).toBe(false);
+    expect(view.get('.section-band__body').isVisible()).toBe(true);
     expect(view.find('.section-band__grip').exists()).toBe(true);
-    await view.setProps({ names: [] });
-    expect((view.element as HTMLElement).style.display).toBe('none');
 });
 
 test('the grip drags from the height on screen, up for more, inside its range, and the share is kept', async () => {

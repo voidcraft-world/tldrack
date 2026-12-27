@@ -9,7 +9,8 @@
  * confirmed defects do, and the report says which are not saved. While reviews are on:
  *
  *   folded   whether the bridge can review, and the newest page of statuses, every REVIEWS_REST_POLL_MS. A status holds
- *            ids, counts and times, so no review text reaches a folded page.
+ *            ids, counts and times, so no review text reaches a folded page. The rack is always folded: it
+ *            draws each row's newest status, and the findings page opens the rest (`findings-window.ts`).
  *   open     the offer for the one session asked about, its own reviews or everyone's, and the one report being read,
  *            every REVIEWS_OPEN_POLL_MS.
  *   running  the same, every REVIEWS_RUNNING_POLL_MS, while any review held is not over.

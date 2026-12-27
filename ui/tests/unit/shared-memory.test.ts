@@ -1,5 +1,5 @@
 /**
- * The rack's MEMORY section (`shared-memory-client.ts`): the switch that grows it, the reads an open section makes,
+ * The findings page's MEMORY section (`shared-memory-client.ts`): the switch that grows it, the reads an open section makes,
  * and the replies it must drop. The client runs against a scripted fetch whose answers a test releases one at a
  * time, so a reply can land after the section closed; the transport the page really runs is then driven on a fake
  * clock against a fake bridge, to count every `/memory` request it sends.
@@ -23,6 +23,7 @@ import {
     MEMORY_PREVIEW_CHARS,
     MEMORY_SWITCH_POLL_MS,
     create_memory_browser,
+    create_memory_owner,
     create_memory_switch,
     memory_key_label,
     memory_row,
@@ -31,10 +32,7 @@ import {
     type MemoryView,
 } from '../../src/agent-rack/shared-memory-client.ts';
 import { parse_features } from '../../src/settings/features-client.ts';
-import { create_http_transport } from '../../src/agent-rack/rack-http-transport.ts';
-import type { RackPayload } from '../../src/agent-rack/rack-transport.ts';
 import type { FetchImpl } from '../../src/agent-rack/worktree-client.ts';
-import { build_rack_payload } from '../../src/engine/terminal/rack-view.ts';
 
 /** Not loopback, so `local_fetch` hands every request straight to `fetch` with no access gate. */
 const BRIDGE = 'http://rack.test:7682';
@@ -470,20 +468,13 @@ describe('a memory row', () => {
         for (const word of ['open', 'close', 'observations', 'all', 'more']) assert.equal(parse_memory_action(word), word);
         for (const word of ['toggle', '', undefined, 'OPEN', 'more ']) assert.equal(parse_memory_action(word), null);
     });
-
-    test('the payload carries the section as given, and absent stays absent', () => {
-        const view: MemoryView = { open: false, listing: 'observations', status: 'idle', rows: [], more: false, more_loading: false };
-        const base = { rows: [], focused: null, reachable: true, max_sessions: 10, attached: true };
-        assert.deepEqual(build_rack_payload({ ...base, memory: view }).memory, view);
-        assert.equal('memory' in build_rack_payload(base), false);
-    });
 });
 
-// ── the transport the page runs ─────────────────────────────────────────────
+// ── the owner on a clock ────────────────────────────────────────────────────
 
 type Features = typeof FEATURES_ON | typeof FEATURES_UNKNOWN;
 
-/** The page around the transport: a document that is shown, no storage, no EventSource. */
+/** The page around the owner: a document that is shown, no storage, no EventSource. */
 function install_page(): { restore: () => void; page: { hidden: boolean } } {
     const saved = { document: globalThis.document, window: globalThis.window, fetch: globalThis.fetch };
     const target = { addEventListener: () => {}, removeEventListener: () => {} };
@@ -499,7 +490,6 @@ function install_bridge(features: () => Features): string[] {
         const url = new URL(String(input));
         log.push(url.pathname);
         const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
-        if (url.pathname === '/snapshot') return json({ sessions: [] });
         if (url.pathname === '/features') return json(features());
         if (url.pathname === '/memory') return json(OBSERVATIONS);
         return new Response('{}', { status: 404 });
@@ -514,32 +504,28 @@ async function run_for(ms: number): Promise<void> {
     }
 }
 
-async function with_rack(
+async function with_owner(
     features: () => Features,
-    body: (rack: { log: string[]; send: (value: string) => Promise<void>; last: () => RackPayload | null; page: { hidden: boolean }; dispose: () => void }) => Promise<void>,
+    body: (rack: { log: string[]; send: (value: string) => Promise<void>; last: () => MemoryView | undefined; page: { hidden: boolean }; dispose: () => void }) => Promise<void>,
 ): Promise<void> {
     const { restore, page } = install_page();
     mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: NOW_MS });
     const log = install_bridge(features);
-    const transport = create_http_transport({ ttyd_origin: 'http://rack.test:7681', bridge_origin: BRIDGE });
-    let last: RackPayload | null = null;
-    transport.subscribe((payload) => {
-        last = payload;
-    });
+    const owner = create_memory_owner({ base_url: (route) => `${BRIDGE}${route}`, on_change: () => {} });
     try {
         await settle();
         await body({
             log,
             send: async (value) => {
-                transport.send('memory', undefined, value);
+                owner.act(value);
                 await settle();
             },
-            last: () => last,
+            last: owner.view,
             page,
-            dispose: () => transport.dispose(),
+            dispose: () => owner.dispose(),
         });
     } finally {
-        transport.dispose();
+        owner.dispose();
         mock.timers.reset();
         restore();
     }
@@ -547,30 +533,30 @@ async function with_rack(
 
 const memory_reads = (log: string[]): number => log.filter((path) => path === '/memory').length;
 
-describe('the rack transport and MEMORY', () => {
+describe('the owner on a clock', () => {
     for (const [name, features] of [['off', FEATURES_OFF], ['an unknown key', FEATURES_UNKNOWN]] as const) {
         test(`switch ${name}: no section and not one memory request, even when asked to open`, async () => {
-            await with_rack(() => features, async ({ log, send, last }) => {
+            await with_owner(() => features, async ({ log, send, last }) => {
                 await run_for(10_000);
                 assert.ok(log.includes('/features'), 'the switch was read');
-                assert.equal(last()?.memory, undefined);
+                assert.equal(last(), undefined);
                 await send('open');
                 await run_for(30_000);
                 assert.equal(memory_reads(log), 0);
-                assert.equal(last()?.memory, undefined);
+                assert.equal(last(), undefined);
             });
         });
     }
 
     test('switch on: a collapsed head, zero memory requests until opened, then one at once and one per poll', async () => {
-        await with_rack(() => FEATURES_ON, async ({ log, send, last }) => {
+        await with_owner(() => FEATURES_ON, async ({ log, send, last }) => {
             await run_for(60_000);
-            assert.equal(last()?.memory?.open, false);
+            assert.equal(last()?.open, false);
             assert.equal(memory_reads(log), 0, 'a collapsed section makes zero memory requests');
 
             await send('open');
             assert.equal(memory_reads(log), 1, 'opening reads now, not a poll later');
-            assert.equal(last()?.memory?.rows[0]?.author, 'rs-dev-b');
+            assert.equal(last()?.rows[0]?.author, 'rs-dev-b');
             await run_for(30_000);
             const polls = memory_reads(log) - 1;
             assert.ok(polls >= 30_000 / MEMORY_BROWSER_POLL_MS - 1 && polls <= 30_000 / MEMORY_BROWSER_POLL_MS + 1, `${polls} polls in 30 s`);
@@ -579,12 +565,12 @@ describe('the rack transport and MEMORY', () => {
             const closed_at = memory_reads(log);
             await run_for(60_000);
             assert.equal(memory_reads(log), closed_at, 'collapsed again: not one more');
-            assert.deepEqual(last()?.memory?.rows, []);
+            assert.deepEqual(last()?.rows, []);
         });
     });
 
     test('a hidden page rests, and a disposed one asks nothing at all', async () => {
-        await with_rack(() => FEATURES_ON, async ({ log, send, page, dispose }) => {
+        await with_owner(() => FEATURES_ON, async ({ log, send, page, dispose }) => {
             await run_for(2000);
             await send('open');
             page.hidden = true;
@@ -605,20 +591,20 @@ describe('the rack transport and MEMORY', () => {
 
     test('a switch turned off while open folds the section and stops the reads', async () => {
         let features: Features = FEATURES_ON;
-        await with_rack(() => features, async ({ log, send, last }) => {
+        await with_owner(() => features, async ({ log, send, last }) => {
             await run_for(2000);
             await send('open');
-            assert.equal(last()?.memory?.open, true);
+            assert.equal(last()?.open, true);
             features = FEATURES_OFF;
             await run_for(MEMORY_SWITCH_POLL_MS);
-            assert.equal(last()?.memory, undefined);
+            assert.equal(last(), undefined);
             const off_at = memory_reads(log);
             await run_for(30_000);
             assert.equal(memory_reads(log), off_at);
 
             features = FEATURES_ON;
             await run_for(MEMORY_SWITCH_POLL_MS);
-            assert.equal(last()?.memory?.open, false, 'back on, it comes back folded');
+            assert.equal(last()?.open, false, 'back on, it comes back folded');
             assert.equal(memory_reads(log), off_at);
         });
     });

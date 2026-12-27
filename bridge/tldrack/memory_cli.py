@@ -16,7 +16,7 @@ so a script reads `code` and `current` without parsing prose. The exit is non-ze
 1 for every other refusal.
 
 `observe TEXT` is the one-command finding: a new key `observations/<unique id>` in the rack scope (the operator's
-MEMORY section lists that prefix first), created with `if_rev: 0` so it can never land on another record. Its key is
+MEMORY tab lists that prefix first), created with `if_rev: 0` so it can never land on another record. Its key is
 the one line on stdout.
 
 `finding` SENDS A STRUCTURED REPORT to `/findings` (the wire and its bounds: `findings.py`), and is safe to repeat. Its
@@ -154,7 +154,7 @@ def scope_option(command: Any) -> Any:
         type=click.Choice(MEMORY_SCOPES),
         default="rack",
         show_default=True,
-        help="rack: every session and the operator's MEMORY section; run: this LEAD run; session: this session only.",
+        help="rack: every session and the operator's MEMORY tab; run: this LEAD run; session: this session only.",
     )(command)
 
 
@@ -201,7 +201,7 @@ def write(body: Mapping[str, Any]) -> dict:
 
 
 def value_text(value: object) -> str:
-    """A value as the rack's MEMORY section draws it: a string as written, anything else as indented JSON."""
+    """A value as the operator's MEMORY tab draws it: a string as written, anything else as indented JSON."""
     return value if isinstance(value, str) else json.dumps(value, indent=2, ensure_ascii=False)
 
 

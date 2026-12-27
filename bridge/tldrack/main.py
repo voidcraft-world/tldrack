@@ -5282,7 +5282,7 @@ def build_status_handler(
         # from the run's roles), never from the request, which `memory_*_request` refuse when it tries to say. A pane
         # header that names no live session is refused outright rather than read as no pane: a caller that claims a
         # pane and cannot prove it is not the operator's page. The one pane-free door is a READ of the rack scope:
-        # the operator's MEMORY section. The experimental switch (features.py `shared_memory`) is asked on every
+        # the operator's MEMORY tab. The experimental switch (features.py `shared_memory`) is asked on every
         # request, so switching it off stops the next one; off, nothing is read or stored. Values never leave on a
         # hook reply, the snapshot or a log line: nothing here echoes one.
 

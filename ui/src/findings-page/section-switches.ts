@@ -1,12 +1,11 @@
 /**
- * Which of the page's switches are on, for as long as the page is mounted. One read of `GET /features` answers for all of
- * them. What a switch says, and how often it is reread: owned by `agent-rack/feature-switch.ts` — see the note there.
+ * Which of the page's switches are on, for as long as the page is mounted. One read answers for all of them:
+ * owned by `agent-rack/feature-switches.ts` — see the note there.
  * Reading at once when the operator comes back: owned by `poll-while-mounted.ts` — see the note there.
  */
 import { ref, type Ref } from 'vue';
 
-import { FEATURES_ROUTE, FEATURE_SWITCH_POLL_MS, feature_switch_on, features_body } from '../agent-rack/feature-switch.ts';
-import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from '../agent-rack/plugin-poller.ts';
+import { create_feature_switches } from '../agent-rack/feature-switches.ts';
 import type { BaseUrl } from '../agent-rack/worktree-client.ts';
 import { poll_while_mounted } from './poll-while-mounted.ts';
 
@@ -22,18 +21,14 @@ export interface SectionSwitches {
 export function use_section_switches(base_url: BaseUrl, keys: readonly string[]): SectionSwitches {
     const on = ref<readonly string[] | null>(null);
     const asked = ref(false);
-    const poller: PluginPoller<string[]> = create_plugin_poller<string[]>({
-        fetch: async (do_fetch) => {
-            const view = await fetch_plugin_state(base_url, FEATURES_ROUTE, features_body, do_fetch);
-            return view === null ? poller.state() : keys.filter((key) => feature_switch_on(view, key));
-        },
-        signature: (state) => JSON.stringify(state),
+    const poller = create_feature_switches({
+        base_url,
+        keys,
         on_change: () => {
             on.value = poller.state();
             asked.value = true;
         },
         wanted: () => !document.hidden,
-        poll_interval_ms: FEATURE_SWITCH_POLL_MS,
     });
     poll_while_mounted(poller);
     return { on, asked, reread: () => void poller.tick() };

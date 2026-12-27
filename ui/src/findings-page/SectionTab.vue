@@ -1,29 +1,26 @@
 <script setup lang="ts">
 /**
- * One of the rack's sections, always open and at the width of the page. The section and its client are the rack's own
- * (`agent-rack/rack-section-clients.ts`), so a press here means what it means there. The page draws this for the tab that is
- * shown and for no other, with the tab as its key: one mount is one section, and leaving it ends every read.
+ * One section, always open and at the width of the page. The section and its client are in `agent-rack/`, and can also be
+ * drawn folded. The page draws this for the tab that is shown and for no other, with the tab as its key: one mount is one section, and leaving it ends every read.
  *
  * WHAT THE RACK HAS BESIDE A SECTION. A session's row is on the rack, so a press on one goes there (`rack-focus-ask.ts`). A
  * finding, and a memory key that a script touched, are other tabs of this page (`go`). A review is asked for on a session's
- * row, so that stays in the rack; from the review on, everything is here.
+ * row, which opens this page on what of it can be reviewed (`review_in_hash`); from there on, everything is here.
  */
 import { computed, defineAsyncComponent, ref } from 'vue';
 
 import { create_feature_switch } from '../agent-rack/feature-switch.ts';
+import { create_findings_owner } from '../agent-rack/findings-client.ts';
+import { create_lessons_owner } from '../agent-rack/lessons-client.ts';
 import { focus_text, show_on_rack } from '../agent-rack/rack-focus-ask.ts';
-import {
-    create_findings_owner,
-    create_lessons_owner,
-    create_memory_owner,
-    create_review_owner,
-    create_script_runs_owner,
-    create_trial_arms_owner,
-} from '../agent-rack/rack-section-clients.ts';
-import type { PageTab, PageTabId } from './page-tabs.ts';
+import { create_review_owner, type ReviewsCommand } from '../agent-rack/review-client.ts';
+import { create_script_runs_owner } from '../agent-rack/script-runs-client.ts';
+import { create_memory_owner } from '../agent-rack/shared-memory-client.ts';
+import { create_trial_arms_owner } from '../agent-rack/trial-arms-client.ts';
+import { review_in_hash, type PageTab, type PageTabId } from './page-tabs.ts';
 import { base_url, use_late, use_live_rows, use_section } from './use-section.ts';
 
-// One chunk each, as the rack loads them: a tab reads the code of its own section.
+// One chunk each: a tab reads the code of its own section.
 const LessonsBar = defineAsyncComponent(() => import('../agent-rack/LessonsBar.vue'));
 const ReviewPanel = defineAsyncComponent(() => import('../agent-rack/ReviewPanel.vue'));
 const SharedMemoryBar = defineAsyncComponent(() => import('../agent-rack/SharedMemoryBar.vue'));
@@ -32,7 +29,7 @@ const ScriptRunsBar = defineAsyncComponent(() => import('../agent-rack/ScriptRun
 
 const props = defineProps<{
     tab: PageTab;
-    /** What another section asked to see here: in MEMORY, a key. */
+    /** What was asked to be seen here: in MEMORY, a key; in REVIEWS, the address that asked. */
     target: string | null;
     /** MEMORY has a tab, so a key can open in it. FINDINGS has the same switch. */
     has_memory: boolean;
@@ -48,7 +45,6 @@ const memory = only(['memory'], () => use_section(create_memory_owner, gone));
 /** PROMOTE keeps a note as a finding. Folded, so it reads counts and no finding. */
 const findings = only(['memory'], () => use_section(create_findings_owner, () => {}));
 const script_runs = only(['script-runs'], () => use_section(create_script_runs_owner, gone));
-// The rack reads this switch through SCRIPT RUNS, whose client reads the runs as well. This tab has no use for those.
 const trial = only(['trial'], () =>
     use_section((io) => {
         const runner = create_feature_switch({ ...io, key: props.tab.needs.key, wanted: io.visible });
@@ -85,12 +81,19 @@ async function select(session: string): Promise<void> {
 }
 
 const reveal = ref<{ key: string; at: number } | null>(null);
-/** A key that was asked for may be any key, so MEMORY then opens on all of them, as it does in the rack. */
+/** A key that was asked for may be any key, so MEMORY then opens on all of them. */
 function act_memory(action: string): void {
     memory?.act(action);
     if (action !== 'open' || props.target === null) return;
     memory?.act('all');
     reveal.value = { key: props.target, at: Date.now() };
+}
+/** The section opens itself, once, with no session named: then it opens on what the address asked for. */
+let review_ask = props.target === null ? null : review_in_hash(props.target);
+function act_reviews(command: ReviewsCommand): void {
+    const opening = command.do === 'open' && command.lineage === undefined;
+    reviews?.act(JSON.stringify((opening && review_ask) || command));
+    if (opening) review_ask = null;
 }
 const promote = (key: string, rev: number): void =>
     findings?.act(JSON.stringify({ do: 'send', action: { action: 'promote', scope: 'rack', key, rev } }));
@@ -114,7 +117,7 @@ const promote = (key: string, rev: number): void =>
             :sources="sources"
             :has_findings="has_memory"
             always_open
-            @act="(command) => reviews?.act(JSON.stringify(command))"
+            @act="act_reviews"
             @select="select"
             @show_finding="(id) => emit('go', 'findings', id)"
         />

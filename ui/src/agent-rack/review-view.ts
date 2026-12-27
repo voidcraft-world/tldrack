@@ -26,7 +26,7 @@ import type { ReviewsCapability, ReviewsOutcome, ReviewsView } from './review-cl
 import { plural } from './review-basics.ts';
 import { CLEAN_WORDS, INCOMPLETE_WORDS, UNAVAILABLE_WORDS, short_revision } from './review-words.ts';
 
-/** The live row of one lineage, as `findings-view.ts` `FindingsSource`. */
+/** The live row of each lineage. A label is reused; a lineage never is, so a row is found by nothing else. */
 export type ReviewSources = Readonly<Record<string, { session: string; label: string }>>;
 
 export const OFFER_NONE_WORDS: Readonly<Record<Extract<ReviewOffer, { state: 'none' }>['reason'], string>> = {

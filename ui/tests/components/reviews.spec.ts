@@ -8,7 +8,6 @@ import ReviewLine from '../../src/agent-rack/ReviewLine.vue';
 import ReviewPanel from '../../src/agent-rack/ReviewPanel.vue';
 import SessionInspector from '../../src/agent-rack/SessionInspector.vue';
 import type { OfferedTarget, ReviewsPanel, ReviewsSource, ReviewsView } from '../../src/agent-rack/review-client.ts';
-import { band_folded, fold_band } from '../../src/agent-rack/section-band.ts';
 import type { RackPayload, RackTransport } from '../../src/agent-rack/rack-transport.ts';
 import { set_office_enabled } from '../../src/composables/useRackPrefs.ts';
 
@@ -336,11 +335,19 @@ async function deliver(more: Partial<RackPayload> = {}): Promise<void> {
     await vi.dynamicImportSettled();
     await flushPromises();
 }
-const asked_for = (id: string) => ['reviews', undefined, JSON.stringify({ do: 'open', lineage: id })];
+/** Every address of the findings page that a press opened, by its hash. */
+const open = vi.fn((_address: string, _name: string) => null);
+const hashes = () =>
+    open.mock.calls.map(([address, name]) => {
+        const { pathname, hash } = new URL(address);
+        expect([pathname, name]).toEqual(['/findings.html', 'tldrack-findings']);
+        return hash;
+    });
 const sent = () => send.mock.calls.filter(([action]) => action !== 'metric');
 
 beforeEach(() => {
     set_office_enabled(false);
+    vi.stubGlobal('open', open);
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })));
     vi.stubGlobal('matchMedia', (media: string) => ({ matches: false, media, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -355,43 +362,18 @@ afterEach(() => {
     vi.clearAllMocks();
 });
 
-test('REVIEW on a finished row asks about that row, selects nothing and reaches no terminal', async () => {
+test('REVIEW on a finished row opens the findings page on that session, selects nothing and starts nothing', async () => {
     const view = mount(AgentRackComponent, { props: { transport } });
     await deliver();
     const presses = view.findAll('.row__btn--review');
     expect(presses).toHaveLength(1);
     expect(presses[0]!.element.tagName).toBe('BUTTON');
     await presses[0]!.trigger('click');
-    expect(sent()).toEqual([asked_for(lineage)]);
+    expect(hashes()).toEqual([`#review-of=${lineage}`]);
+    expect(sent()).toEqual([]);
     await deliver({ reviews: undefined });
     expect(view.find('.row__btn--review').exists()).toBe(false);
     expect(view.find('.reviews').exists()).toBe(false);
-});
-
-test('a report’s address opens it once reviews can be read, once, and the same link opens it again', async () => {
-    const { id } = clean!.review;
-    const read = ['reviews', undefined, JSON.stringify({ do: 'read', id })];
-    window.history.replaceState(null, '', `#review=${id}`);
-    const view = mount(AgentRackComponent, { props: { transport } });
-    await deliver({ reviews: undefined });
-    expect(sent()).toEqual([]);
-    expect(window.location.hash).toBe(`#review=${id}`);
-    await deliver();
-    await deliver();
-    expect(sent()).toEqual([read]);
-    expect(view.emitted('show_reviews')).toHaveLength(1);
-    expect(window.location.hash).toBe('');
-
-    fold_band(true); // the report would be drawn in a folded band, out of sight
-    window.history.replaceState(null, '', `#review=${id}`);
-    window.dispatchEvent(new Event('hashchange'));
-    expect(sent()).toEqual([read, read]);
-    expect(band_folded.value).toBe(false);
-    window.history.replaceState(null, '', '#elsewhere');
-    window.dispatchEvent(new Event('hashchange'));
-    expect(sent()).toHaveLength(2);
-    expect(window.location.hash).toBe('#elsewhere');
-    window.history.replaceState(null, '', window.location.pathname);
 });
 
 test('a row shows its review while it is about that work, by lineage and never by name', async () => {
@@ -405,9 +387,11 @@ test('a row shows its review while it is about that work, by lineage and never b
     const namesake = [{ ...sessions[0]!, lineage: { id: 'd0d0d0d0-0000-4000-8000-00000000000d' } }];
     await deliver({ sessions: namesake, reviews: { ...folded, recent: [running!.review] } });
     expect(view.find('.row .review-line').exists()).toBe(false);
-    // The row is gone and its report is still there to open.
-    await deliver({ sessions: [], reviews: opened({ list: { ...list, reviews: [unsaved!.review] } }) });
-    expect(view.get('.reviews__open').text()).toContain('rs-dev-a (closed)');
+    expect(hashes()).toEqual([]);
+    await deliver({ reviews: { ...folded, recent: [clean!.review] } });
+    await view.get('.row .review-line').findAll('button').at(-1)!.trigger('click');
+    expect(hashes()).toEqual([`#review=${clean!.review.id}`]);
+    expect(sent()).toHaveLength(1);
 });
 
 test('the focused session’s band and Inspect ask by the same lineage, whatever takes the focus next', async () => {
@@ -421,7 +405,7 @@ test('the focused session’s band and Inspect ask by the same lineage, whatever
     expect(view.findAll('.inspect-band')).toHaveLength(1);
     expect(band().map((entry) => entry.text())).toEqual(['Inspect →', 'Review →']);
     await band()[1]!.trigger('click');
-    expect(sent()).toContainEqual(asked_for(lineage));
+    expect(hashes()).toEqual([`#review-of=${lineage}`]);
     await deliver({ focused: 's1', diagnostics, reviews: { ...folded, capability: no_login! } });
     expect(band()[1]!.text()).toBe('Review: cannot run yet →');
     // Named as its row is, and by its tmux name only until it has one.
@@ -439,13 +423,14 @@ test('the focused session’s band and Inspect ask by the same lineage, whatever
     await deliver({ focused: 's2', diagnostics });
     inspector.vm.$emit('review', 's1');
     await flushPromises();
-    expect(sent()).toEqual([asked_for(lineage)]);
-    expect(view.findComponent(SessionInspector).exists()).toBe(false);
-    await band()[0]!.trigger('click');
-    await flushPromises();
+    expect(hashes().at(-1)).toBe(`#review-of=${lineage}`);
     view.getComponent(SessionInspector).vm.$emit('act_review', { do: 'read', id: clean!.review.id });
     await flushPromises();
-    expect(sent().at(-1)).toEqual(['reviews', undefined, JSON.stringify({ do: 'read', id: clean!.review.id })]);
+    expect(hashes().at(-1)).toBe(`#review=${clean!.review.id}`);
+    view.getComponent(SessionInspector).vm.$emit('act_review', { do: 'open' });
+    expect(hashes().at(-1)).toBe('#reviews');
+    expect(open).toHaveBeenCalledTimes(4);
+    expect(sent()).toEqual([]);
 });
 
 test('Inspect shows the inspected session’s review, and an ended one points at every review', async () => {

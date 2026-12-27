@@ -87,13 +87,23 @@ function list() {
     return { view, names, open_history };
 }
 
-test('the sections under the list share one band, which names what it holds', async () => {
+test('one panel of counts stands where the sections were, over DEVICES, and there is no band with neither', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
     const { view } = list();
+    await update({});
+    expect(view.find('.section-band').exists()).toBe(false);
     await update({ devices: [], devices_open: true });
-    expect(view.find('.section-band__head').exists()).toBe(false);
-    await update({ devices: [], memory: { open: false, listing: 'all', status: 'ready', rows: [] } as unknown as RackPayload['memory'] });
-    expect(view.get('.section-band__head').attributes('title')).toBe('Hide MEMORY, DEVICES');
-    expect(view.get('.section-band__body').find('.rack__devices').exists()).toBe(true);
+    expect(view.findAll('.section-band__body > section').map((part) => part.classes()[0])).toEqual(['rack__devices']);
+    const problems = { open: 2, fix_waits: 0, came_back: 0 };
+    const findings = { status: 'ready', counts: { open: 2, deferred: 0, resolved: 0, dismissed: 0, problems } } as const;
+    await update({ devices: [], review_counts: { findings, lessons: { status: 'off' } } });
+    await vi.waitFor(() => expect(view.find('.review-counts').exists()).toBe(true));
+    expect(view.findAll('.section-band__body > section').map((part) => part.classes()[0])).toEqual(['review-counts', 'rack__devices']);
+    for (const gone of ['memory', 'findings', 'lessons', 'reviews', 'trial', 'script-runs']) expect(view.find(`.${gone}`).exists(), gone).toBe(false);
+    await view.get('[data-count=open]').trigger('click');
+    expect(open.mock.lastCall![0]).toMatch(/\/findings\.html#findings$/);
+    expect(transport.send).not.toHaveBeenCalled();
+    view.unmount();
 });
 
 test('dedicated launches have searchable role marks alongside status, with the crown taking priority', async () => {

@@ -4,8 +4,8 @@
  * own fixture (`schemas/tests/fixtures/script-run-trace.json`), which the bridge's tests replay too.
  *
  * The browser runs against a scripted fetch whose answers a test releases one at a time, so an answer can land after
- * the row closed; the transport the page really runs is then driven on a fake clock against a fake bridge, to count
- * every script-run request it sends.
+ * the row closed; the owner is then driven on a fake clock against a fake bridge, to count every script-run request it
+ * sends.
  */
 import { describe, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -50,8 +50,6 @@ import {
     target_text,
     touched,
 } from '../../src/agent-rack/script-run-timeline.ts';
-import { create_http_transport } from '../../src/agent-rack/rack-http-transport.ts';
-import type { RackPayload } from '../../src/agent-rack/rack-transport.ts';
 import type { FetchImpl } from '../../src/agent-rack/worktree-client.ts';
 import { build_rack_payload } from '../../src/engine/terminal/rack-view.ts';
 
@@ -668,7 +666,6 @@ describe('the switch', () => {
             assert.equal(state.runs, 0, `runner ${String(runner)}: not one /script-runs* request`);
             assert.ok(state.features > 0, 'the switch itself is read');
             assert.equal(owner.view(), undefined);
-            assert.equal(owner.on(), false);
             owner.dispose();
         }
     });
@@ -683,7 +680,6 @@ describe('the switch', () => {
             const { state, owner, beat } = owner_rig(true, { status: 404, body: { error: 'unknown path /script-runs' } });
             await settle();
             await beat(30);
-            assert.equal(owner.on(), true);
             assert.equal(owner.view(), undefined);
             assert.equal(state.runs, 1, 'one read, then quiet');
             for (const fn of listeners) fn(); // the page came back: try once more
@@ -708,7 +704,6 @@ describe('the switch', () => {
         state.ring = { status: 403, body: { ok: false, code: 'runner_off', error: 'the script runner is off for this rack' } };
         await beat(1);
         await settle();
-        assert.equal(owner.on(), false);
         assert.equal(owner.view(), undefined);
         const off_at = state.runs;
         await beat(30);
@@ -717,96 +712,71 @@ describe('the switch', () => {
     });
 });
 
-// ── the transport the page runs ─────────────────────────────────────────────
+// ── the owner on a clock ────────────────────────────────────────────────────
 
-function install_page(): { restore: () => void } {
-    const saved = { document: globalThis.document, window: globalThis.window, fetch: globalThis.fetch };
-    const target = { addEventListener: () => {}, removeEventListener: () => {} };
-    Object.assign(globalThis, { document: { ...target, hidden: false, visibilityState: 'visible' }, window: { ...target } });
-    return { restore: () => Object.assign(globalThis, saved) };
-}
-
-async function with_rack(
-    runner: boolean,
+async function with_owner(
     ring: unknown,
-    body: (rack: { log: string[]; send: (value: string) => Promise<void>; last: () => RackPayload | null; run_for: (ms: number) => Promise<void> }) => Promise<void>,
+    body: (rig: { log: string[]; send: (value: string) => Promise<void>; view: () => ScriptRunsView | undefined; run_for: (ms: number) => Promise<void> }) => Promise<void>,
 ): Promise<void> {
-    const { restore } = install_page();
+    const saved = { document: globalThis.document, window: globalThis.window };
+    const target = { addEventListener: () => {}, removeEventListener: () => {} };
+    Object.assign(globalThis, { document: { ...target, hidden: false }, window: { ...target } });
     mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: BRIDGE_NOW_S * 1000 });
     const log: string[] = [];
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-        const url = new URL(String(input));
-        log.push(url.pathname);
-        if (url.pathname === '/snapshot') return json(200, { sessions: [] });
-        if (url.pathname === '/features') return json(200, features(runner));
-        if (url.pathname === '/script-runs') return json(200, ring);
-        if (url.pathname === '/script-runs/trace') return json(200, fixture.trace);
-        if (url.pathname === '/script-runs/source') return json(200, fixture.source);
-        return new Response('{}', { status: 404 });
-    }) as typeof fetch;
-    const transport = create_http_transport({ ttyd_origin: 'http://rack.test:7681', bridge_origin: BRIDGE });
-    let last: RackPayload | null = null;
-    transport.subscribe((payload) => {
-        last = payload;
+    const owner = create_script_runs_owner({
+        base_url: (route) => `${BRIDGE}${route}`,
+        on_change: () => {},
+        fetch_impl: async (input) => {
+            const { pathname } = new URL(String(input));
+            log.push(pathname);
+            if (pathname === '/features') return json(200, features(true));
+            if (pathname === '/script-runs') return json(200, ring);
+            if (pathname === '/script-runs/trace') return json(200, fixture.trace);
+            return json(404, {});
+        },
     });
-    const run_for = async (ms: number): Promise<void> => {
-        for (let elapsed = 0; elapsed < ms; elapsed += 1000) {
-            mock.timers.tick(1000);
-            await settle();
-        }
-    };
     try {
         await settle();
         await body({
             log,
+            view: owner.view,
             send: async (value) => {
-                transport.send('script_runs', undefined, value);
+                owner.act(value);
                 await settle();
             },
-            last: () => last,
-            run_for,
+            run_for: async (ms) => {
+                for (let elapsed = 0; elapsed < ms; elapsed += 1000) {
+                    mock.timers.tick(1000);
+                    await settle();
+                }
+            },
         });
     } finally {
-        transport.dispose();
+        owner.dispose();
         mock.timers.reset();
-        restore();
+        Object.assign(globalThis, saved);
     }
 }
 
 const reads = (log: string[], path: string): number => log.filter((logged) => logged === path).length;
-const script_reads = (log: string[]): number => log.filter((logged) => logged.startsWith('/script-runs')).length;
 
-describe('the rack transport and SCRIPT RUNS', () => {
-    test('runner off: no section and not one script-run request, even when pressed', async () => {
-        await with_rack(false, fixture.list, async ({ log, send, last, run_for }) => {
-            await run_for(5000);
-            await send('open');
-            await send(row_action(RUNNING.id));
-            await run_for(60_000);
-            assert.ok(log.includes('/features'));
-            assert.equal(script_reads(log), 0);
-            assert.equal(last()?.script_runs, undefined);
-            assert.equal(last()?.script_runner, undefined);
-        });
-    });
-
-    test('runner on, folded, nothing running: the head only, ZERO trace requests', async () => {
-        await with_rack(true, { ...fixture.list, runs: [TIMED_OUT] }, async ({ log, last, run_for }) => {
+describe('the owner on a clock', () => {
+    test('folded, nothing running: the head only, ZERO trace requests', async () => {
+        await with_owner({ ...fixture.list, runs: [TIMED_OUT] }, async ({ log, view, run_for }) => {
             await run_for(120_000);
-            assert.equal(last()?.script_runner, true);
-            assert.equal(last()?.script_runs?.open, false);
-            assert.equal(last()?.script_runs?.head.total, 1);
+            assert.equal(view()?.open, false);
+            assert.equal(view()?.head.total, 1);
             assert.equal(reads(log, '/script-runs/trace'), 0);
             assert.equal(reads(log, '/script-runs/source'), 0);
         });
     });
 
-    test('runner on: a pressed row reads its trace through the transport; folding stops it', async () => {
-        await with_rack(true, fixture.list, async ({ log, send, last, run_for }) => {
+    test('a pressed row reads its trace while its run goes; folding stops it', async () => {
+        await with_owner(fixture.list, async ({ log, send, view, run_for }) => {
             await run_for(2000);
             await send('open');
             await send(row_action(RUNNING.id));
-            assert.equal(last()?.script_runs?.row?.events.length, 3);
+            assert.equal(view()?.row?.events.length, 3);
             await run_for(5000);
             const open_reads = reads(log, '/script-runs/trace');
             assert.ok(open_reads >= 5, `${open_reads} trace reads while it runs`);
@@ -820,13 +790,8 @@ describe('the rack transport and SCRIPT RUNS', () => {
 // ── the payload and the page ────────────────────────────────────────────────
 
 describe('the payload and the page', () => {
-    test('the payload carries the section only when the host has one, and the runner flag only when on', () => {
-        const view: ScriptRunsView = {
-            open: false, status: 'ready', head: ring_head([], 0), runs: [], more: 0, unreadable: 0, row: null, clock_offset_s: 0,
-        };
+    test('the payload carries the runner flag only when on', () => {
         const base = { rows: [], focused: null, reachable: true, max_sessions: 10, attached: true };
-        assert.equal('script_runs' in build_rack_payload(base), false);
-        assert.deepEqual(build_rack_payload({ ...base, script_runs: view }).script_runs, view);
         assert.equal('script_runner' in build_rack_payload({ ...base, script_runner: false }), false);
         assert.equal(build_rack_payload({ ...base, script_runner: true }).script_runner, true);
     });

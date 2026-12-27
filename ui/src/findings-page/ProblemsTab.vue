@@ -14,9 +14,8 @@
 import '../agent-rack/rack-panel-action.css';
 import { computed, defineAsyncComponent, reactive, ref, shallowRef, watch } from 'vue';
 
-import type { FindingsCommand, FindingsOutcome } from '../agent-rack/findings-client.ts';
+import { create_findings_owner, type FindingsCommand, type FindingsOutcome } from '../agent-rack/findings-client.ts';
 import { focus_text, show_on_rack } from '../agent-rack/rack-focus-ask.ts';
-import { create_findings_owner } from '../agent-rack/rack-section-clients.ts';
 import { use_section_focus } from '../agent-rack/section-focus.ts';
 import ProblemPane from './ProblemPane.vue';
 import {

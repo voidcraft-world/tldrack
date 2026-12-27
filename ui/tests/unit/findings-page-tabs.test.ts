@@ -5,8 +5,9 @@ import { readFileSync } from 'node:fs';
 import { LESSONS_FEATURE } from '@tldrack/schemas/lessons.ts';
 
 import { SCRIPT_RUNNER_FEATURE } from '../../src/agent-rack/launch-fork.ts';
+import { parse_reviews_command } from '../../src/agent-rack/review-client.ts';
 import { SHARED_MEMORY_FEATURE } from '../../src/agent-rack/shared-memory-client.ts';
-import { PAGE_TABS, SECTION_SWITCHES, page_view, tab_in_hash, tabs_on } from '../../src/findings-page/page-tabs.ts';
+import { PAGE_TABS, SECTION_SWITCHES, page_view, review_in_hash, tab_in_hash, tabs_on } from '../../src/findings-page/page-tabs.ts';
 
 const ALL = SECTION_SWITCHES.map(({ key }) => key);
 
@@ -14,6 +15,20 @@ test('a hash names its tab, on or off, and anything else names none', () => {
     for (const tab of PAGE_TABS) assert.equal(tab_in_hash(`#${tab.id}`), tab.id);
     assert.equal(tab_in_hash('#SCRIPT-RUNS'), 'script-runs');
     for (const hash of ['', '#', '#nope', '#lessons/extra', '#__proto__', '# lessons']) assert.equal(tab_in_hash(hash), null, hash);
+});
+
+test('an address of one review, or of one session to review, is REVIEWS, and one that its client would refuse is none', () => {
+    const id = 'audit-000000000001';
+    const lineage = 'a0a0a0a0-0000-4000-8000-00000000000a';
+    for (const [hash, ask] of [[`#review=${id}`, { do: 'read', id }], [`#review-of=${lineage}`, { do: 'open', lineage }]] as const) {
+        assert.equal(tab_in_hash(hash), 'reviews');
+        assert.deepEqual(review_in_hash(hash), ask);
+        assert.deepEqual(parse_reviews_command(JSON.stringify(review_in_hash(hash))), ask);
+    }
+    for (const hash of ['', '#', '#reviews', '#review=', '#review=../../x', '#review-of=', `#plan=${id}`, `#review=${id}&x`, `#review=${id}0`, `#review=${lineage}`, `#review-of=${id}`]) {
+        assert.equal(review_in_hash(hash), null, hash);
+        if (hash !== '#reviews') assert.equal(tab_in_hash(hash), null, hash);
+    }
 });
 
 test('a section whose switch is off has no tab', () => {

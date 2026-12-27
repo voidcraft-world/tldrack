@@ -1,17 +1,15 @@
 <script setup lang="ts">
 /**
- * The band of sections under the agent list: one grip that says how much of the rack it may take, and one line that folds
- * all of it. Why one limit, and what folding keeps: owned by `section-band.ts` — see the note there.
+ * The band under the agent list: what waits for the operator, and DEVICES. One grip says how much of the rack it may take.
+ * Why one limit: owned by `section-band.ts` — see the note there.
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import {
     DEFAULT_BAND_SHARE,
     MAX_BAND_SHARE,
     MIN_BAND_SHARE,
-    band_folded,
     band_share,
     clamp_band_share,
-    fold_band,
     read_band,
     reveal_scroll,
     save_band_share,
@@ -19,18 +17,10 @@ import {
 import { use_canvas_pointer_drag } from './useCanvasPointerDrag.ts';
 import './rack-grip.css';
 
-const props = defineProps<{
-    /** The sections drawn now, by name. One alone has its own head and needs no second one over it. */
-    names: readonly string[];
-    /** An alarm of a section, said on the folded line, because its own head is hidden. */
-    flag?: { text: string; title: string; bad?: boolean } | null;
-}>();
 /** How long an opened section is followed while its first rows arrive. */
 const FOLLOW_MS = 2_000;
 const root = ref<HTMLElement | null>(null);
 const body = ref<HTMLElement | null>(null);
-const foldable = computed(() => props.names.length > 1);
-const folded = computed(() => foldable.value && band_folded.value);
 onMounted(read_band);
 
 /** What the limit's percentage is of: the rack inside its padding. */
@@ -87,21 +77,13 @@ onBeforeUnmount(unfollow);
 </script>
 
 <template>
-    <div
-        v-show="names.length"
-        ref="root"
-        class="section-band"
-        :style="{ maxHeight: folded ? undefined : `${band_share}%` }"
-        @click.stop
-        @contextmenu.stop
-    >
+    <div ref="root" class="section-band" :style="{ maxHeight: `${band_share}%` }" @click.stop @contextmenu.stop>
         <button
-            v-if="!folded"
             class="section-band__grip rack-grip"
             type="button"
             role="separator"
             aria-orientation="horizontal"
-            aria-label="Resize the sections under the agent list"
+            aria-label="Resize what is under the agent list"
             :aria-valuenow="Math.round(band_share)"
             :aria-valuemin="MIN_BAND_SHARE"
             :aria-valuemax="MAX_BAND_SHARE"
@@ -117,21 +99,7 @@ onBeforeUnmount(unfollow);
             @keydown.down.prevent="nudge(-5)"
             @keydown.home.prevent="reset"
         />
-        <button
-            v-if="foldable"
-            type="button"
-            class="section-band__head"
-            :aria-expanded="!folded"
-            :title="`${folded ? 'Show' : 'Hide'} ${names.join(', ')}`"
-            @click="fold_band(!folded)"
-        >
-            <span>SECTIONS · {{ names.length }}</span>
-            <span v-if="folded && flag" :class="['section-band__flag', { 'section-band__flag--bad': flag.bad }]" :title="flag.title">{{
-                flag.text
-            }}</span>
-            <span aria-hidden="true">{{ folded ? '▸' : '▾' }}</span>
-        </button>
-        <div v-show="!folded" ref="body" class="section-band__body" @click.capture="on_press" @wheel.passive="unfollow"><slot /></div>
+        <div ref="body" class="section-band__body" @click.capture="on_press" @wheel.passive="unfollow"><slot /></div>
     </div>
 </template>
 
@@ -165,32 +133,13 @@ onBeforeUnmount(unfollow);
     cursor: row-resize;
     touch-action: none;
 }
-.section-band__grip:focus-visible,
-.section-band__head:focus-visible {
+.section-band__grip:focus-visible {
     outline: 1px solid var(--color-accent-green, #93ffd4);
     outline-offset: -1px;
-}
-.section-band__head {
-    flex: 0 0 auto;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    width: 100%;
-    padding: 2px 6px 6px;
-    background: transparent;
-    border: 0;
-    color: var(--rack-muted);
-    font: inherit;
-    font-size: 11.5px;
-    letter-spacing: 0.08em;
-    cursor: pointer;
 }
 @media (pointer: coarse) {
     .section-band__grip {
         flex-basis: 28px;
-    }
-    .section-band__head {
-        min-height: 44px;
     }
 }
 </style>

@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils';
-import { expect, test, vi } from 'vitest';
+import { expect, test } from 'vitest';
 import {
     LESSON_CALL_LIST_USD_MAX,
     LESSON_DRAFT_MAX,
@@ -12,7 +12,6 @@ import {
     type LessonRun,
     type LessonRunsReply,
 } from '@tldrack/schemas/lessons.ts';
-import AgentRackComponent from '../../src/agent-rack/AgentRackComponent.vue';
 import LessonsBar from '../../src/agent-rack/LessonsBar.vue';
 import {
     create_lessons_owner,
@@ -24,7 +23,6 @@ import {
     type LessonsPreview,
     type LessonsView,
 } from '../../src/agent-rack/lessons-client.ts';
-import type { RackPayload, RackTransport } from '../../src/agent-rack/rack-transport.ts';
 import { DRAFT, KEPT, WAITING_RUN, reply } from '../lessons-exchange.ts';
 
 const DAY = 24 * 60 * 60;
@@ -537,28 +535,4 @@ test('from a finished run to a kept lesson on the page alone, over a scripted br
     } finally {
         owner.dispose();
     }
-});
-
-test('the rack has no such section while the switch is off, and sends its presses as one action', async () => {
-    const payload = { focused: null, max_sessions: 8, sessions: [] } as unknown as RackPayload;
-    let paint: (payload: RackPayload) => void = () => {};
-    const send = vi.fn<RackTransport['send']>();
-    const transport: RackTransport = {
-        send,
-        subscribe: (listener) => {
-            paint = listener;
-            return () => {};
-        },
-    };
-    const view = mount(AgentRackComponent, { props: { transport } });
-    paint(payload);
-    await flushPromises();
-    expect(view.find('.lessons').exists()).toBe(false);
-    paint({ ...payload, lessons: folded });
-    await vi.waitFor(() => expect(view.find('.lessons__head').exists()).toBe(true));
-    await view.get('.lessons__head').trigger('click');
-    expect(send.mock.calls).toEqual([['lessons', undefined, JSON.stringify({ do: 'open', tab: 'draft' })]]);
-    paint(payload);
-    await flushPromises();
-    expect(view.find('.lessons').exists()).toBe(false);
 });

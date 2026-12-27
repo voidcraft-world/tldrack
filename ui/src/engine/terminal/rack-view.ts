@@ -576,50 +576,24 @@ export interface RackPayload {
      */
     repo?: RepoSlot;
     /**
-     * The MEMORY section: the rack scope of shared memory. Present only while the bridge's `shared_memory` switch
-     * is on; absent (switch off, or a bridge that does not know it) grows no section. `open: false` is the folded
-     * head, which holds no rows. The host owns it (`agent-rack/shared-memory-client.ts`; the `'memory'` action).
+     * How much waits for the operator on the findings page. Present while any switch of that page is on; absent grows no
+     * panel. The host owns it (`agent-rack/review-counts.ts`), and it holds numbers and never a text.
      */
-    memory?: import('../../agent-rack/shared-memory-client.ts').MemoryView;
-    /**
-     * FINDINGS: the bugs sessions noticed beside their work. Present only while the bridge's `shared_memory` switch is
-     * on; absent grows no section. `list: null` is the folded head, which holds counts and no finding's text. The host
-     * owns it (`agent-rack/findings-client.ts`; the `'findings'` action).
-     */
-    findings?: import('../../agent-rack/findings-client.ts').FindingsView;
-    /**
-     * LESSONS: finished LEAD runs to learn from, and what was learned. Present only while the bridge's `lead_lessons`
-     * switch is on; absent grows no section. `list: null` is the folded head, which holds counts and no lesson's text.
-     * The host owns it (`agent-rack/lessons-client.ts`; the `'lessons'` action).
-     */
-    lessons?: import('../../agent-rack/lessons-client.ts').LessonsView;
+    review_counts?: import('../../agent-rack/review-counts.ts').ReviewCountsView;
     /**
      * REVIEWS: sessions' branches and finished turns, challenged by a reviewer. Present once the bridge has the routes and the
-     * operator has reviews on; absent grows no section and no REVIEW control. `panel: null` is the folded head: statuses,
-     * and no report's text. The host owns it (`agent-rack/review-client.ts`; the `'reviews'` action).
+     * operator has reviews on; absent grows no REVIEW control. The rack holds statuses and no report: `panel` is null here.
+     * The host owns it (`agent-rack/review-client.ts`; the `'reviews'` action).
      */
     reviews?: import('../../agent-rack/review-client.ts').ReviewsView;
     /**
-     * SCRIPT RUNS: what each `tldrack run` script is doing, live: the head's readout, the rows of the ring and the
-     * one open row's trace and source. Present only while the operator has the runner on and the bridge serves its
-     * ring; absent grows no section. `open: false` is the folded head, which holds no rows. The host owns it
-     * (`agent-rack/script-runs-client.ts`; the `'script_runs'` action).
-     */
-    script_runs?: import('../../agent-rack/script-runs-client.ts').ScriptRunsView;
-    /**
      * `true` while the operator has the script runner on for this rack (the bridge's `script_runner` switch): the
      * LAUNCH fork then offers RUNNER on a Claude or Codex chip. Absent while off, or on a bridge that does not know it.
-     * The host owns it (`agent-rack/script-runs-client.ts`, its `on()`).
+     * The host owns it (`agent-rack/review-counts.ts`, its `runner_on()`).
      */
     script_runner?: true;
     for_you_rev?: string;
     diagnostics?: PortSnapshot['diagnostics'];
-    /**
-     * TRIAL: the script runner trial's two arms, from the session ledger. Present only while the runner is on (the same
-     * reading as `script_runner`); absent grows no section. `open: false` is the folded head. The host owns it
-     * (`agent-rack/trial-arms-client.ts`; the `'trial'` action).
-     */
-    trial_arms?: import('../../agent-rack/trial-arms-client.ts').TrialArmsView;
 }
 
 /** The payload's `chat_search` key. Built by `agent-rack/chat-search.ts::create_chat_search`. */
@@ -680,21 +654,6 @@ export function reviewable_lineage(
     if (!row?.live || row.exited || is_service_row(row)) return null;
     if (payload?.profiles?.find((profile) => profile.id === row.profile)?.kind === 'shell') return null;
     return row.lineage?.id ?? null;
-}
-
-/**
- * REVIEW, from every place that offers it: the row's strip, the focused session's band and Inspect. It asks what can be
- * reviewed and starts nothing; START is in the REVIEWS section, under the scope, the model and what it may use. The name
- * becomes a lineage at the press, so nothing that takes the name or the focus afterwards moves what was asked.
- */
-export function request_review(
-    payload: Pick<RackPayload, 'sessions' | 'profiles' | 'reviews'> | null,
-    session: string | null | undefined,
-    send: (action: 'reviews', session: undefined, value: string) => void
-): boolean {
-    const lineage = reviewable_lineage(payload, session);
-    if (lineage !== null) send('reviews', undefined, JSON.stringify({ do: 'open', lineage }));
-    return lineage !== null;
 }
 
 /** Empty rack → the bare noun, so the header never reads as missing data. */
@@ -901,14 +860,10 @@ export interface RackViewInput extends Pick<
     | 'lead'
     | 'plans'
     | 'repo'
-    | 'memory'
-    | 'findings'
-    | 'lessons'
+    | 'review_counts'
     | 'reviews'
-    | 'script_runs'
     | 'for_you_rev'
     | 'diagnostics'
-    | 'trial_arms'
 > {
     /** Already dead-filtered by the ingestor — see divergence 4. */
     rows: PortSnapshotRow[];
@@ -1195,15 +1150,11 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
     if (input.lead !== undefined) payload.lead = input.lead;
     if (input.plans !== undefined) payload.plans = input.plans;
     if (input.repo !== undefined) payload.repo = input.repo;
-    if (input.memory !== undefined) payload.memory = input.memory;
-    if (input.findings !== undefined) payload.findings = input.findings;
-    if (input.lessons !== undefined) payload.lessons = input.lessons;
+    if (input.review_counts !== undefined) payload.review_counts = input.review_counts;
     if (input.reviews !== undefined) payload.reviews = input.reviews;
-    if (input.script_runs !== undefined) payload.script_runs = input.script_runs;
     if (input.script_runner === true) payload.script_runner = true;
     if (input.for_you_rev) payload.for_you_rev = input.for_you_rev;
     if (input.diagnostics) payload.diagnostics = input.diagnostics;
-    if (input.trial_arms !== undefined) payload.trial_arms = input.trial_arms;
     return payload;
 }
 

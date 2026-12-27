@@ -589,7 +589,7 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
                     <PlanCard
                         :card="tile.card"
                         :origin="bridge_origin()"
-                        :reviews_at="reviews_on ? page(RACK_PAGE) : undefined"
+                        :reviews_on="reviews_on"
                         @complete="complete_plan(tile, $event)"
                     />
                     <div class="plans__meta" :title="tile.plan.path">
@@ -693,7 +693,7 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
                         <PlanCard
                             :card="tile.card"
                             :origin="bridge_origin()"
-                            :reviews_at="reviews_on ? page(RACK_PAGE) : undefined"
+                            :reviews_on="reviews_on"
                             @complete="complete_plan(tile, $event)"
                         />
                         <div class="plans__meta" :title="tile.plan.path">

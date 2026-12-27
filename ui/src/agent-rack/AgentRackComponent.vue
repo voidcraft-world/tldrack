@@ -78,7 +78,6 @@ import {
     can_label,
     create_step_view,
     repo_for_directory,
-    request_review,
     reviewable_lineage,
     worktree_button_kind,
     worktree_button_view,
@@ -107,7 +106,7 @@ const props = defineProps<{
     lead_decisions_target?: string | null;
     plan_target?: string | null;
 }>();
-const emit = defineEmits<{ 'update:render_options': [TerminalRenderOptions]; inspect: [session: string]; show_reviews: [] }>();
+const emit = defineEmits<{ 'update:render_options': [TerminalRenderOptions]; inspect: [session: string] }>();
 
 const payload = ref<RackPayload | null>(null);
 import {
@@ -154,7 +153,6 @@ import {
 } from './family-fold.ts';
 import IslandGlyph from './IslandGlyph.vue';
 import SectionBand from './SectionBand.vue';
-import { show_band } from './section-band.ts';
 import { use_rack_layout } from './use-rack-layout.ts';
 const QuickTerminal = defineAsyncComponent(() => import('./QuickTerminal.vue'));
 const LaunchDirectorySettings = defineAsyncComponent(() => import('./LaunchDirectorySettings.vue'));
@@ -174,7 +172,7 @@ import NextStepCard from './NextStepCard.vue';
 import LeadDecisionsCard from './LeadDecisionsCard.vue';
 import PlanCard from './PlanCard.vue';
 import PlanPick from './PlanPick.vue';
-import { addressed_review } from './review-basics.ts';
+import { ask_for_review, press_review } from './findings-window.ts';
 import { followed_plan, plan_card, type PlanCard as PlanCardView, type PlanCompleteRequest } from './plan-client.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import {
@@ -194,8 +192,6 @@ import {
     type LeadStalled,
 } from './lead-client.ts';
 // Types only: owned by `shared-memory-client.ts` — see OFF THE FIRST PAINT there.
-import type { FindingsCommand } from './findings-client.ts';
-import type { LessonsCommand } from './lessons-client.ts';
 import type { ReviewsCommand } from './review-client.ts';
 import { encode_next_step_event } from './next-step-client.ts';
 import { card_press, is_next_step_control, next_step_chip, press_next_step, shown_key, type CardPress } from './next-step-view.ts';
@@ -207,15 +203,8 @@ import { pr_link_label, UNKNOWN_MODEL_LABEL } from '../engine/terminal/terminal-
 import '../styles/rack-palette.css';
 const AgentSessionGraph = defineAsyncComponent(() => import('./AgentSessionGraph.vue'));
 // Off the first paint, like its owner: owned by `shared-memory-client.ts` — see the note there.
-const SharedMemoryBar = defineAsyncComponent(() => import('./SharedMemoryBar.vue'));
-const FindingsBar = defineAsyncComponent(() => import('./FindingsBar.vue'));
-const LessonsBar = defineAsyncComponent(() => import('./LessonsBar.vue'));
-const ReviewPanel = defineAsyncComponent(() => import('./ReviewPanel.vue'));
+const ReviewCounts = defineAsyncComponent(() => import('./ReviewCounts.vue'));
 const ReviewLine = defineAsyncComponent(() => import('./ReviewLine.vue'));
-// The same for SCRIPT RUNS: owned by `script-runs-client.ts` — see the note there.
-const ScriptRunsBar = defineAsyncComponent(() => import('./ScriptRunsBar.vue'));
-// And TRIAL, beside MEMORY: owned by `trial-arms-client.ts` — see the note there.
-const TrialArmsBar = defineAsyncComponent(() => import('./TrialArmsBar.vue'));
 const { session_view, density, session_stats } = use_rack_layout();
 /** Quick view. Closed on every mount. */
 const settings_open = ref(false);
@@ -1298,20 +1287,6 @@ const worktrees_available = computed<boolean>(() => payload.value?.worktrees !==
 const device_rows = computed<DeviceRow[] | null>(() => payload.value?.devices ?? null);
 // A closed section's alarm, in its head: owned by `rack-view.ts` `RackPayload.devices_flag` — see the note there.
 const devices_flag = computed(() => payload.value?.devices_flag ?? null);
-/** The sections under the list that are drawn now, in their order, for the band's one line. */
-const band_names = computed(() => {
-    const data = payload.value;
-    const drawn: [string, unknown][] = [
-        ['MEMORY', data?.memory],
-        ['FINDINGS', data?.findings],
-        ['LESSONS', data?.lessons],
-        ['REVIEWS', data?.reviews],
-        ['TRIAL', data?.trial_arms],
-        ['SCRIPT RUNS', data?.script_runs],
-        ['DEVICES', device_rows.value],
-    ];
-    return drawn.flatMap(([name, view]) => (view ? [name] : []));
-});
 // Absent `missions` grows no section. Computed like `device_rows`: the section sits outside the
 // template's payload branch, so it renders before a first payload exists.
 const missions = computed(() => payload.value?.missions ?? null);
@@ -1323,59 +1298,13 @@ const mission_sessions = computed(() =>
 function mission_title(session: string | undefined): string | null {
     return mission_row_title(payload.value?.missions, session);
 }
-// SCRIPT RUNS names sessions by the names their rows wear, and a name it lists selects that row.
-const script_run_labels = computed<Record<string, string>>(() =>
-    Object.fromEntries((payload.value?.sessions ?? []).filter((row) => row.live).map((row) => [row.session, row.auto_name || row.session]))
-);
-// A key a script touched, opened in MEMORY: the section opens on ALL, and the bar opens the key's row once a read lists it.
-const memory_reveal = ref<{ key: string; at: number } | null>(null);
-function reveal_memory_key(key: string): void {
-    const memory = payload.value?.memory;
-    if (!memory) return;
-    if (!memory.open) send('memory', undefined, 'open');
-    if (memory.listing !== 'all') send('memory', undefined, 'all');
-    memory_reveal.value = { key, at: Date.now() };
-}
-// FINDINGS and REVIEWS find a session's row by lineage and nothing else: owned by `findings-view.ts` `FindingsSource`.
-const lineage_sources = computed(() =>
-    Object.fromEntries(
-        (payload.value?.sessions ?? []).flatMap((row) =>
-            row.live && row.lineage ? [[row.lineage.id, { session: row.session, label: row.auto_name || row.session }]] : []
-        )
-    )
-);
-function send_findings(command: FindingsCommand): void {
-    send('findings', undefined, JSON.stringify(command));
-}
-/** A note kept as a finding, opened in FINDINGS. */
-function show_finding(id: string): void {
-    if (!payload.value?.findings?.list) send_findings({ do: 'open', state: 'open' });
-    send_findings({ do: 'read', id });
-}
-function send_lessons(command: LessonsCommand): void {
-    send('lessons', undefined, JSON.stringify(command));
-}
-
 // ── ADVERSARIAL REVIEW ────────────────────────────────────────────────────────
 //
-// What REVIEW does, and which sessions have it: owned by `engine/terminal/rack-view.ts` `request_review` — see the note
-// there. A report and its progress: owned by `ReviewPanel.vue`, which stays when the row goes.
-function send_review(command: ReviewsCommand): void {
-    if (command.do === 'open' || command.do === 'read') show_band();
-    send('reviews', undefined, JSON.stringify(command));
+// What REVIEW does, and where a report opens: owned by `findings-window.ts` — see the note there. Which sessions have it:
+// owned by `engine/terminal/rack-view.ts` `reviewable_lineage`.
+function on_review(command: ReviewsCommand): void {
+    press_review(command, send);
 }
-/** The report this page's address names (`review-basics.ts` `review_address`): a PLAN card's link, here or from the PLANS
- *  page. It waits until reviews can be read, and is taken off the address once asked for, so the same link works again. */
-function open_addressed_review(): void {
-    const id = addressed_review(window.location.hash);
-    if (id === null || !payload.value?.reviews || frozen.value) return;
-    window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`);
-    send_review({ do: 'read', id });
-    emit('show_reviews');
-}
-watch(() => !!payload.value?.reviews && !frozen.value, open_addressed_review);
-onMounted(() => window.addEventListener('hashchange', open_addressed_review));
-onUnmounted(() => window.removeEventListener('hashchange', open_addressed_review));
 /** The rows REVIEW is drawn on: a turn still running has nothing finished to review. */
 const review_rows = computed<Set<string>>(
     () =>
@@ -1385,7 +1314,7 @@ const review_rows = computed<Set<string>>(
                 .map((row) => row.session)
         )
 );
-/** Each row's newest review, while it is about the work the row still shows. The rest are in REVIEWS. */
+/** Each row's newest review, while it is about the work the row still shows. The rest are on the findings page. */
 const row_reviews = computed(() => {
     const reviews = payload.value?.reviews;
     return new Map(
@@ -3231,7 +3160,7 @@ onUnmounted(() => {
                                         :disabled="frozen"
                                         title="Adversarial review: a second model tries to prove this session’s branch, or its last turn, wrong. Shows the scope, the model and the extra usage first"
                                         :aria-label="`Adversarial review of ${row.auto_name || row.session}`"
-                                        @click.stop="request_review(payload, row.session, send)"
+                                        @click.stop="ask_for_review(reviewable_lineage(payload, row.session))"
                                     >
                                         REVIEW
                                     </button>
@@ -3360,7 +3289,7 @@ onUnmounted(() => {
                             :review="row_reviews.get(row.session)!"
                             :outcome="payload?.reviews?.outcome"
                             :disabled="frozen"
-                            @act="send_review"
+                            @act="on_review"
                         />
                         <!-- An opened COORDINATOR's open decisions: the canvas pane's slot when one is
                          mounted (`lead_decisions_target`), else right under the row. Ahead of
@@ -3389,7 +3318,7 @@ onUnmounted(() => {
                             <PlanCard
                                 :card="plan_view"
                                 :origin="bridge_origin()"
-                                :reviews_at="payload?.reviews ? '' : undefined"
+                                :reviews_on="!!payload?.reviews"
                                 :frozen="frozen"
                                 @complete="complete_plan"
                             />
@@ -3500,58 +3429,9 @@ onUnmounted(() => {
                 @act="send_mission"
             />
         </div>
-        <SectionBand :names="band_names" :flag="devices_flag">
-            <!-- Absent while the bridge's `shared_memory` switch is not on: owned by `shared-memory-client.ts`. -->
-            <SharedMemoryBar
-                v-if="payload?.memory"
-                :memory="payload.memory"
-                :disabled="frozen"
-                :reveal="memory_reveal"
-                :findings="payload.findings"
-                @act="(press) => send('memory', undefined, press)"
-                @promote="(key, rev) => send_findings({ do: 'send', action: { action: 'promote', scope: 'rack', key, rev } })"
-                @show_finding="show_finding"
-            />
-            <!-- Absent on the same switch: owned by `findings-client.ts`. -->
-            <FindingsBar
-                v-if="payload?.findings"
-                :findings="payload.findings"
-                :sources="lineage_sources"
-                :disabled="frozen"
-                @act="send_findings"
-                @select="(session) => send('select', session)"
-            />
-            <!-- Absent while the bridge's `lead_lessons` switch is not on: owned by `lessons-client.ts`. -->
-            <LessonsBar v-if="payload?.lessons" :lessons="payload.lessons" :disabled="frozen" @act="send_lessons" />
-            <!-- Absent while reviews are off, and on a bridge without the routes: owned by `review-client.ts`. -->
-            <ReviewPanel
-                v-if="payload?.reviews"
-                :reviews="payload.reviews"
-                :sources="lineage_sources"
-                :has_findings="!!payload.findings"
-                :disabled="frozen"
-                @act="send_review"
-                @select="(session) => send('select', session)"
-                @show_finding="show_finding"
-            />
-            <!-- Absent while the script runner is off for this rack: owned by `trial-arms-client.ts`. -->
-            <TrialArmsBar
-                v-if="payload?.trial_arms"
-                :trial="payload.trial_arms"
-                :disabled="frozen"
-                @act="(press) => send('trial', undefined, press)"
-            />
-            <!-- Absent while the script runner is off for this rack: owned by `script-runs-client.ts`. -->
-            <ScriptRunsBar
-                v-if="payload?.script_runs"
-                :runs="payload.script_runs"
-                :labels="script_run_labels"
-                :memory_drawn="!!payload.memory"
-                :disabled="frozen"
-                @act="(press) => send('script_runs', undefined, press)"
-                @select="(session) => send('select', session)"
-                @open_key="reveal_memory_key"
-            />
+        <SectionBand v-if="payload?.review_counts || device_rows">
+            <!-- Absent while everything it could count or open is off: owned by `review-counts.ts`. -->
+            <ReviewCounts v-if="payload?.review_counts" :counts="payload.review_counts" />
             <section v-if="device_rows" class="rack__devices">
                 <button
                     type="button"
@@ -4200,16 +4080,9 @@ onUnmounted(() => {
     font-size: 11.5px;
     opacity: 0.55;
 }
-/* The cohort header's look (`.row--cohort`), as a button: it opens and closes. MISSIONS,
-   MEMORY, FINDINGS, LESSONS, REVIEWS, TRIAL and SCRIPT RUNS wear it too, so the sections under the list read as one band. */
+/* The cohort header's look (`.row--cohort`), as a button: it opens and closes. MISSIONS wears it too. */
 .rack__devices-head,
-.rack :deep(.missions__head),
-.rack :deep(.memory__head),
-.rack :deep(.findings__head),
-.rack :deep(.lessons__head),
-.rack :deep(.reviews__head),
-.rack :deep(.trial__head),
-.rack :deep(.script-runs__head) {
+.rack :deep(.missions__head) {
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -4224,32 +4097,17 @@ onUnmounted(() => {
     text-transform: uppercase;
     cursor: pointer;
 }
-/* ONE RULE PER BOUNDARY. The sections under the list (MEMORY, FINDINGS, LESSONS, REVIEWS, TRIAL, SCRIPT RUNS, DEVICES; each is
-   absent while its switch is off, so any subset is drawn) are parted by the rule each draws on its
-   own top edge, and by nothing else. A head draws its bottom rule only when something follows it
-   in its section (an open section's rows, MISSIONS' missions): that rule parts the head from its
-   rows. A closed section is its head alone, so two closed sections meet on one rule, and the last
-   one ends on no rule above empty space. MISSIONS sits inside the list's scroll, under the list,
-   and draws no top rule. `:last-child` and not `[aria-expanded]`: MISSIONS' head is no toggle,
-   and an open section that drew nothing yet has nothing to part. */
-.rack__devices,
-.rack :deep(.memory),
-.rack :deep(.findings),
-.rack :deep(.lessons),
-.rack :deep(.reviews),
-.rack :deep(.trial),
-.rack :deep(.script-runs) {
+/* ONE RULE PER BOUNDARY. What the band holds (`ReviewCounts.vue`, DEVICES; either can be absent) is parted by the rule each
+   draws on its own top edge, and by nothing else. A head draws its bottom rule only when something follows it in its
+   section (an open section's rows, MISSIONS' missions): a closed one is its head alone, and ends on no rule above empty
+   space. MISSIONS sits inside the list's scroll, under the list, and draws no top rule. `:last-child` and not
+   `[aria-expanded]`: MISSIONS' head is no toggle, and an open section that drew nothing yet has nothing to part. */
+.rack__devices {
     border-top: 1px solid var(--rack-raised);
     padding-top: 8px;
 }
 .rack__devices-head:not(:last-child),
-.rack :deep(.missions__head:not(:last-child)),
-.rack :deep(.memory__head:not(:last-child)),
-.rack :deep(.findings__head:not(:last-child)),
-.rack :deep(.lessons__head:not(:last-child)),
-.rack :deep(.reviews__head:not(:last-child)),
-.rack :deep(.trial__head:not(:last-child)),
-.rack :deep(.script-runs__head:not(:last-child)) {
+.rack :deep(.missions__head:not(:last-child)) {
     border-bottom: 1px solid var(--rack-raised);
 }
 /* After the shared rule: an opaque head, so the rows scroll under it (`.rack__devices`). */
@@ -4265,8 +4123,7 @@ onUnmounted(() => {
 .rack__devices-head > span {
     flex: 0 0 auto;
 }
-.rack__devices-head > .rack__devices-flag,
-.rack :deep(.section-band__flag) {
+.rack__devices-head > .rack__devices-flag {
     flex: 0 1 auto;
     min-width: 0;
     margin-left: auto;
@@ -4276,8 +4133,7 @@ onUnmounted(() => {
     white-space: nowrap;
     color: var(--fui-warn, #f8c146);
 }
-.rack__devices-head > .rack__devices-flag--bad,
-.rack :deep(.section-band__flag--bad) {
+.rack__devices-head > .rack__devices-flag--bad {
     color: var(--fui-bad, #ff7b72);
 }
 .rack__devices-list {

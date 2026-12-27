@@ -1,15 +1,15 @@
 /**
- * The rack's TRIAL section: the script runner trial's two arms side by side, read from the session ledger
+ * The findings page's TRIAL section: the script runner trial's two arms side by side, read from the session ledger
  * (`GET /ledger/trial-arms`). Every number, and what each one leaves out, is owned by
  * `bridge/tldrack/ledger/trial_arms.py` — see the note there. This file decides when to ask, and reads the answer
  * defensively: a figure this page cannot read is drawn as missing, never as zero.
  *
  * TWO GATES, BOTH BEFORE ANY REQUEST.
  *
- *   the switch  The trial exists only while the operator has the script runner on for this rack. The page's one
- *               reading of that is `script-runs-client.ts`'s `on()`, handed in as `runner_on`: off (or not read yet)
+ *   the switch  The trial exists only while the operator has the script runner on for this rack. The page's
+ *               reading of that (`findings-page/SectionTab.vue`) is handed in as `runner_on`: off (or not read yet)
  *               grows no section and sends nothing, and a section that was open is folded and forgotten.
- *   the head    The section starts folded on every page load, and a folded section asks nothing. Opening it reads
+ *   the head    The section starts folded, and a folded section asks nothing. Opening it reads
  *               the comparison ONCE; so does choosing the other sample, and REFRESH. There is no poll: the answer
  *               changes only when the ledger's next ingest lands, and a read walks whole transcripts on the bridge.
  *
@@ -21,8 +21,7 @@
  * section goes away; a 503 (no ledger yet, or a comparison already being read) is said in one line, kept until the
  * operator presses REFRESH.
  *
- * OFF THE FIRST PAINT: loaded by dynamic `import()` from `rack-http-transport.ts`, and its component from
- * `AgentRackComponent.vue`, for the reason `shared-memory-client.ts` gives (OFF THE FIRST PAINT there).
+ * OFF THE FIRST PAINT, with its component: owned by `shared-memory-client.ts` — see the note there.
  *
  * Free of the DOM, like `devices-client.ts`: it runs under bare `node --test`.
  */
@@ -82,7 +81,7 @@ export interface TrialReport {
 
 type TrialStatus = 'idle' | 'loading' | 'ready' | 'missing' | 'failed';
 
-/** The payload's `trial_arms`: present only while the runner is on (`RackPayload.trial_arms`). */
+/** What the section draws. Present only while the runner is on. */
 export interface TrialArmsView {
     open: boolean;
     sample: TrialSample;
@@ -230,7 +229,7 @@ export async function fetch_trial_arms(
 export interface TrialArmsOwnerDeps extends PollerIoDeps {
     base_url: BaseUrl;
     on_change: () => void;
-    /** The runner is on for this rack: `script-runs-client.ts`'s `on()` (file header § the switch). */
+    /** The runner is on for this rack (file header § the switch). */
     runner_on: () => boolean;
     /** Asked when a read says the switch went off, so the page rereads it now. */
     on_off?: () => void;
