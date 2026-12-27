@@ -25,8 +25,8 @@ import { after, before, describe, test } from 'node:test';
 import type { Page } from 'playwright';
 import { PLAYBOOKS_PAGE } from '../../src/config/pages.ts';
 import {
-    type BoardHands, UI_TIMEOUT_MS, arg_session, board_hands, briefed_sessions, build_playbook, close_session, come_back, eventually, open_page, open_rack,
-    restart_bridge, review_double, run_in_pane, save_directories, select_row, session_lineage, set_feature, spawn_shell, start_rack,
+    type BoardHands, NOBODY_THERE, UI_TIMEOUT_MS, arg_session, board_hands, briefed_sessions, build_playbook, close_session, come_back, eventually, open_page, open_rack,
+    restart_bridge, review_double, run_in_pane, save_directories, select_row, session_lineage, set_feature, spawn_shell, stale_secret, start_rack,
     step_says, step_session_in, step_sessions, stop_rack, terminal_arg, terminal_ready, watch, worker_brief,
 } from './harness.ts';
 
@@ -35,11 +35,9 @@ const MOSS = 'Mist the moss';
 const DIARY = 'Write the diary';
 const NOTE = 'The can is outside.';
 
-/** What a page may meet once the journey restarts the bridge or takes the switch away: a read while nothing listens, a read
- *  before the page has seen the switch, and one press with the secret of the bridge before (`section-reads.ts` sends it again). */
-const NOBODY_THERE = /net::ERR_(CONNECTION|EMPTY_RESPONSE|INCOMPLETE_CHUNKED|SOCKET)|\[ttyd\] fetch \S+\/token:/;
+/** What a page may meet once the journey takes the switch away: a read before the page has seen it. A restart's: `harness.ts`. */
 const SWITCHED_OFF = /status of 503 .*\/playbooks(\?[^)]*)?\)$|GET \S*\/playbooks(\?\S*)?: 503$/;
-const STALE_SECRET = /status of 403 .*\/playbooks\/action\)$|POST \S*\/playbooks\/action: 403$/;
+const STALE_SECRET = stale_secret('/playbooks/action');
 
 describe('a playbook of two directories and a step after both', { timeout: 240_000 }, () => {
     let rack: Page;
