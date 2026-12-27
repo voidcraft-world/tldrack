@@ -202,7 +202,7 @@ class Lessons:
         return self.ask("GET", "/lessons")[1]["lessons"]
 
     def switch(self, on: bool, feature: str = LEAD_LESSONS) -> None:
-        response, _ = self.rack.call("POST", "/features", {"set": {feature: on}}, headers={"Origin": PAGE})
+        response, _ = self.rack.call("POST", "/features", {"set": {feature: on}}, headers=OPERATOR)
         assert response.status == 200
 
     def stored(self) -> list[tuple]:

@@ -21,8 +21,9 @@ is wrapped, and every log line goes through `logs.guarded`.
      rip out the owner's live tunnel, and a removal shows up in no `track-devices` frame, so the owner would
      only notice at its next timed check.
   3. read the token back; push it on stdin when it is missing or stale, then read it back again. The lock's
-     holder only, and **over USB only**: a phone attached over Wi-Fi is tunnelled, never written to
-     (`USB_ONLY`). Why: owned by plugins/phone-link/README.md § Two limits — see the note there.
+     holder only, and **over USB only**: a phone attached over Wi-Fi is never written to (`USB_ONLY`), and it is
+     tunnelled only once it has read the token back, so for it this step comes before the second. Why: owned by
+     plugins/phone-link/README.md § Two limits — see the note there.
   At most every `MDNS_SECONDS` it also connects a phone paired over Wireless debugging that advertises itself
   on the network but is not connected: only an instance whose name EXACTLY matches a pairing record
   (`adb.known_hosts`). An address that did not attach is asked again on `CONNECT_LADDER_S` (5 s, then slower),
@@ -51,6 +52,8 @@ from phone_link.adb import (
     Seen,
     classify_read,
     find_adb,
+    is_network_serial,
+    is_usb_path,
     known_hosts,
     parse_devices,
     parse_reverse_list,
@@ -311,7 +314,7 @@ class Keeper:
         if any(device.state == "device" for device in attached):
             waits.append(self._check_seconds)
         # A paired phone that is not here over Wi-Fi may have just switched Wireless debugging on.
-        if self._known() and not any(device.state == "device" and device.transport == "wifi" for device in attached):
+        if self._known() and not any(device.state == "device" and is_network_serial(device.serial) for device in attached):
             waits.append(self._mdns_seconds)
         return min(waits) if waits else None
 
@@ -363,14 +366,25 @@ class Keeper:
                 serial, reverse=armed, checked_at=now_iso(), error=f"the link is not served here ({listener.error or 'starting'})"
             )
             return
+        # A phone on Wi-Fi proves itself first: any device can answer to its name, and one that does not read the
+        # token back has no use for a line to the listener. A read that failed on the way proves nothing either
+        # way, so it leaves a tunnel that is already armed alone: a passing timeout must not drop the link.
+        # A tunnel that is already armed asks adb nothing more: the token check below asks before it writes.
+        on_usb = device.transport == "usb" and (armed or self._on_usb(adb, device)[0])
+        token, token_error = ("", None) if on_usb else self._ensure_token(adb, device)
         error = None
         if not listener.up:
             error = f"the link is not listening ({listener.error or 'starting'})"
-        elif not armed:
+        elif not armed and (on_usb or token == "pushed"):
             made = adb.reverse(serial, LINK_SPEC, LINK_SPEC)
             armed = made.ok
             if not made.ok:
                 error = f"adb reverse failed: {scrub(made.err or made.out, None) or made.code}"
+        if on_usb:
+            token, token_error = self._ensure_token(adb, device)
+        if armed and token_error == USB_ONLY:
+            adb.reverse_remove(serial, LINK_SPEC)
+            armed = False
         if armed and serial not in self._armed:
             self._log(f"phone-link: {serial} reverse {LINK_SPEC} {LINK_SPEC} armed")
             self._armed.add(serial)
@@ -378,7 +392,6 @@ class Keeper:
             self._armed.discard(serial)
         if serial not in self._models:  # once per attach: `devices -l` turns `AB-C123D` into `AB_C123D`
             self._models[serial] = adb.model(serial)
-        token, token_error = self._ensure_token(adb, device)
         self._state.update_device(
             serial,
             reverse=armed,
@@ -402,6 +415,16 @@ class Keeper:
                 f" {scrub(removed.err or removed.out, None)}"
             )
 
+    def _on_usb(self, adb: Adb, device: Seen) -> tuple[bool, str | None]:
+        """`(whether adb has this very serial on a cable, why it could not say)`. The device list alone never settles
+        it: part of each line is the device's own words. A question adb did not answer is a no, with adb's reason."""
+        if device.transport != "usb":
+            return False, None
+        where = adb.devpath(device.serial)
+        if not where.ok:
+            return False, scrub(where.err or where.out, None) or "adb get-devpath failed"
+        return is_usb_path(where.out.strip()), None
+
     def _ensure_token(self, adb: Adb, device: Seen) -> tuple[str, str | None]:
         """`(token, error)` for the row: `pushed` once the phone reads back exactly this Mac's token. Read on any
         transport (the read only brings the phone's bytes here), written over USB alone."""
@@ -414,8 +437,9 @@ class Keeper:
             return "pushed", None
         if first.verdict not in ("missing", "differs"):
             return _token_field(first.verdict), first.message
-        if device.transport == "wifi":
-            return "error", USB_ONLY
+        on_usb, unanswered = self._on_usb(adb, device)
+        if not on_usb:
+            return "error", unanswered or USB_ONLY
         pushed = adb.push_token(serial, token)
         second = classify_read(adb.read_token(serial), token)
         if second.verdict == "match":

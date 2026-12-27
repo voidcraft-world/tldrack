@@ -1,4 +1,9 @@
-"""The PR refusal table and its argv builders."""
+"""The PR refusal table and its argv builders, and the push itself against a real bare remote."""
+
+import subprocess
+from pathlib import Path
+
+import pytest
 
 from worktree.pr import (
     build_commit_commands,
@@ -56,7 +61,7 @@ class TestArgv:
     def test_push_sets_upstream(self):
         # gh pr create needs one, and would otherwise PROMPT — a hang on a
         # detached background thread.
-        assert build_push_command("feat") == ["git", "push", "-u", "origin", "feat"]
+        assert build_push_command("feat") == ["git", "push", "-u", "origin", "refs/heads/feat:refs/heads/feat"]
 
     def test_pr_create_fills_from_commits_when_untitled(self):
         assert build_pr_create_command(None) == ["gh", "pr", "create", "--fill"]
@@ -68,6 +73,36 @@ class TestArgv:
     def test_pr_view_answers_only_for_an_open_pr(self):
         # `gh pr view` falls back to a merged or closed one, which new work must not be told is its PR.
         assert build_pr_view_command() == ["gh", "pr", "view", "--json", "url,state", "-q", 'select(.state == "OPEN") | .url']
+
+
+class TestThePushItself:
+    """A branch's name is the agent's to choose, and `main` is a ref every worktree shares."""
+
+    @staticmethod
+    def git(cwd: Path, *args: str) -> str:
+        who = ["-c", "user.name=t", "-c", "user.email=t@t"]
+        return subprocess.run(["git", *who, *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+    @pytest.mark.parametrize("branch", ["+main", "feat/x"])
+    def test_only_the_branch_moves_whatever_it_is_called(self, tmp_path, branch):
+        remote, work = tmp_path / "remote.git", tmp_path / "work"
+        self.git(tmp_path, "init", "-q", "--bare", "-b", "main", str(remote))
+        self.git(tmp_path, "init", "-q", "-b", "main", str(work))
+        self.git(work, "remote", "add", "origin", str(remote))
+        self.git(work, "commit", "-q", "--allow-empty", "-m", "shared work")
+        self.git(work, "push", "-q", "origin", "main")
+        shared = self.git(remote, "rev-parse", "refs/heads/main")
+        self.git(work, "checkout", "-q", "-b", branch)
+        self.git(work, "commit", "-q", "--allow-empty", "-m", "the agent's")
+        mine = self.git(work, "rev-parse", "HEAD")
+        self.git(work, "commit", "-q", "--amend", "--allow-empty", "-m", "rewritten")
+        self.git(work, "update-ref", "refs/heads/main", mine)  # the local main now points at the agent's commit
+
+        subprocess.run(build_push_command(branch), cwd=work, check=True, capture_output=True)
+
+        assert self.git(remote, "rev-parse", "refs/heads/main") == shared
+        assert self.git(remote, "rev-parse", f"refs/heads/{branch}") == self.git(work, "rev-parse", "HEAD")
+        assert self.git(work, "for-each-ref", "--format=%(upstream)", f"refs/heads/{branch}") == f"refs/remotes/origin/{branch}"
 
 
 class TestCommitMessage:

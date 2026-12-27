@@ -225,6 +225,7 @@ describe('the PLANS page', () => {
 interface Sent { url: string; body: unknown }
 function fake_fetch(status: number, body: unknown, sent: Sent[]): typeof fetch {
     return (async (url: string, init?: RequestInit) => {
+        if (url.endsWith('/decision-secret')) return Response.json({ secret: 's'.repeat(32) });
         sent.push({ url, body: JSON.parse(String(init?.body)) });
         return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
     }) as typeof fetch;

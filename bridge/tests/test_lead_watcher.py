@@ -1557,6 +1557,22 @@ def test_a_transient_page_failure_is_recorded_and_retried_with_backoff_once_sent
     assert sum("page not sent (transport)" in entry for entry in logs) == 1, "said when it changes, not per retry"
 
 
+def test_the_stall_page_says_the_push_name_and_never_the_label_the_rack_shows(tmp_path):
+    """A label can be the prompt's own words (session_names.py `named_labels`), and a page leaves this machine."""
+    for push_name, says in ((lambda session: None, None), (lambda session: "atlas-lead", "atlas-lead")):
+        root = tmp_path / (says or "unnamed")
+        root.mkdir()
+        service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(root, [])
+        service.bridge.worker_label = lambda session: "draft the merger memo"
+        service.bridge.push_name = push_name
+        tui.draft = "a draft"
+        service.tick()
+        wait(service, clock, 300)
+        service.tick()
+        ((title, body),) = fake.pages
+        assert body.startswith(f"{says or lead} ({run_id})") and "merger" not in title + body
+
+
 def test_a_sink_that_raises_is_a_failure_the_episode_retries(tmp_path):
     service, fake, clock, lead, run_id, tui = _titled_lead_with_a_question_and_two_ready(tmp_path, [])
     tui.draft = "a draft"

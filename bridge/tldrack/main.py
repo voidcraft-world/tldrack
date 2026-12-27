@@ -54,6 +54,8 @@ import click
 from tldrack import antigravity_hooks
 from tldrack import asks
 from tldrack import own_page
+from tldrack.own_python import restart_argv
+from tldrack import locked_deps
 from tldrack import page_origins
 from tldrack.activity import KEEP_ACTIVITY, activity_update_for_event
 from tldrack.tasks import fold_task_event, task_progress
@@ -242,7 +244,7 @@ from tldrack.review_prove import installed_client
 from tldrack.session_records import RECORD_MAX_AGE_DAYS, SessionRecordStore, resolve_records_path
 from tldrack.service_names import reserved_error, reserved_prefix
 from tldrack.agents_cli import PublicStatus
-from tldrack.permission_ledger import PermissionLedger
+from tldrack.permission_ledger import PermissionLedger, redact
 from tldrack.permission_ledger import resolve_path as resolve_permissions_path
 from tldrack.state_arbiter import StateArbiter, refine_turn_end, settled_state
 from tldrack.launch_pick import account_lines, pick_launch_profile, ranked_accounts
@@ -448,8 +450,9 @@ def user_ended(event: str, payload: dict) -> bool:
 # `world`: it is the behaviour every caller had before `target` existed, so an
 # older client that omits the param keeps working unchanged.
 #: LEAD verbs only the operator's page may call: behind the decision secret, as the inbox answers (decision_secret.py).
-#: A lead's limits (whether it may merge, how many workers it may run: lead/runs.py) and its key (lead/keys.py).
-OPERATOR_LEAD_VERBS = frozenset({"/lead/merge-mode", "/lead/rekey", "/lead/ceiling"})
+#: A lead's limits (whether it may merge, how many workers it may run: lead/runs.py), its key (lead/keys.py), and the
+#: start of one: a new lead takes the operator's standing merge setting, so whoever starts it merges as they do.
+OPERATOR_LEAD_VERBS = frozenset({"/lead/launch", "/lead/models", "/lead/merge-mode", "/lead/rekey", "/lead/ceiling"})
 FOCUS_TARGETS = frozenset({"world", "rack"})
 FOCUS_TARGET_DEFAULT = "world"
 
@@ -1278,7 +1281,7 @@ def restart_in_place(control: ShutdownControl) -> None:
     click.echo("tldrack: restarting in place to run the code on disk")
     sys.stdout.flush()
     sys.stderr.flush()
-    os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
+    os.execv(sys.executable, restart_argv(sys.executable, sys.orig_argv))
 
 
 def build_status_handler(
@@ -1499,18 +1502,26 @@ def build_status_handler(
     def stuck_of(row: dict, inputs: dict[str, tuple[int, float]] | None = None) -> dict | None:
         return stuck.evaluate(row["session"], row.get("state"), transcripts.tool_events(row["session"]), inputs=inputs)
 
+    def push_labels() -> dict[str, str]:
+        """session → the name a phone push prints for it; the tmux name stands for any other. Never a placeholder,
+        which is a prompt's first words (session_names.py `named_labels`), and never a name that reads like it holds
+        a credential: a push leaves this machine for a server anyone may read who knows the topic (notify.py § WHAT
+        MAY GO)."""
+        named = auto_names.named_labels() if auto_names is not None else {}
+        return {name: label for name, label in named.items() if redact(label) == label}
+
     def notify_rows() -> list[dict]:
         """What the phone policy reads: the store's rows for LIVE sessions, each carrying `stuck`. A
         dead row's last state describes nobody, and a stale `busy` on one would read as stuck."""
         live = list_tmux_sessions()
         recover_codex_asks(live)
         rows = [dict(row) for row in store.list() if row["session"] in live]
-        labels = auto_names.get_all() if auto_names is not None else {}
+        labels = push_labels()
         for row in rows:
             if (reading := stuck_of(row)) is not None:
                 row["stuck"] = reading
             if row["session"] in labels:
-                row["label"] = labels[row["session"]]  # the rack's name for it, as the digest uses
+                row["label"] = labels[row["session"]]
         return rows
 
     def account_roots() -> list:
@@ -1538,14 +1549,14 @@ def build_status_handler(
         return rows
 
     def digest_items(since: float) -> dict:
-        """The optional reviews for notify.py's digest (property 7), by rack label: open work that is
+        """The optional reviews for notify.py's digest (property 7), by the name a push may print: open work that is
         not held or parked, parked loops, and verdicts of done work that landed since `since` on a turn
         its agent did not declare quiet."""
         live = list_tmux_sessions()
         rows = [row for row in store.list() if row["session"] in live and row.get("state") in TURN_OVER_STATES]
         children = children_now()
         parked = loops.parked() if loops is not None else set()
-        labels = auto_names.get_all() if auto_names is not None else {}
+        labels = push_labels()
         open_work, done, parked_count = [], [], 0
         for row in rows:
             name = row["session"]
@@ -1943,8 +1954,10 @@ def build_status_handler(
             pauses.forget(session)
         if closed is None:
             return
-        label = auto_names.get_all().get(session) if auto_names is not None else None
-        closed.add(session, record, how, label, starred_at)
+        # One value says both: a topic that lands between two reads must not pass a prompt's words off as a name.
+        name = auto_names.named_labels().get(session) if auto_names is not None else None
+        label = name or (auto_names.get_all().get(session) if auto_names is not None else None)
+        closed.add(session, record, how, label, starred_at, label_named=name is not None)
 
     def closed_plans(*, check_transcript: bool) -> list[tuple[str, dict, object]]:
         """`(id, entry, plan)` per close the rack can still offer, newest first.
@@ -3069,6 +3082,7 @@ def build_status_handler(
                 label_lead=label_from_title,
                 label_worker=note_prompt,
                 worker_label=lambda session: auto_names.get_all().get(session) if auto_names is not None else None,
+                push_name=lambda session: push_labels().get(session),
                 parked_pane=lambda conversation: arbiter.parked_pane(conversation),
                 on_change=notify_snapshot,
                 log=lambda message: click.echo(message, err=True),
@@ -3448,7 +3462,8 @@ def build_status_handler(
             path = urlsplit(self.path).path
             operators = path.startswith("/inbox/") or path in (
                 *OPERATOR_LEAD_VERBS,
-                "/lead/launch",  # when it names reviews (`_handle_lead_verb`)
+                "/features",
+                "/update",
                 FINDINGS_ACTION_ROUTE,
                 FIXES_ACTION_ROUTE,
                 REVIEWS_ACTION_ROUTE,
@@ -3785,8 +3800,9 @@ def build_status_handler(
 
         def _handle_save_features(self) -> None:
             """POST /features `{"set": {key: bool}}`: switch parts of this bridge off or back on.
-            Origin-guarded: it writes the operator's config. It can name no path and load no code."""
-            if not self._origin_allowed():
+            Behind the decision secret: it writes the operator's config, and a switch turns on parts that start agents
+            or keep what agents say, so no agent's shell may press it. It can name no path and load no code."""
+            if not self._origin_allowed() or self._not_the_operator("the feature switches are"):
                 return
             body = self._read_json_object()
             if body is None:
@@ -3817,9 +3833,9 @@ def build_status_handler(
 
         def _handle_post_update(self) -> None:
             """POST /update `{"action": "check" | "apply"}`: look at the remote, or pull, rebuild the
-            page and restart as due. Origin-guarded: it runs git and npm and can restart the bridge.
+            page and restart as due. Behind the decision secret: it runs git and npm and can restart the bridge.
             The body names an action and nothing else; what is pulled is read from the checkout."""
-            if not self._origin_allowed():
+            if not self._origin_allowed() or self._not_the_operator("an update is"):
                 return
             if updater is None:
                 self._send_json(503, {"error": "this bridge cannot update itself"})
@@ -4157,7 +4173,7 @@ def build_status_handler(
                     return
                 closed.take(closed_id)
                 if auto_names is not None:
-                    auto_names.adopt(name, entry.get("label"))
+                    auto_names.adopt(name, entry.get("label"), named=entry.get("label_named") is True)
                 if stars is not None:
                     stars.adopt(name, entry.get("starred_at"))
             notify_snapshot()
@@ -4628,7 +4644,7 @@ def build_status_handler(
             if relabel and better.casefold() in {label.casefold() for label in topic_taken(session)}:
                 self._send_json(409, {"error": f"'{better}' already names another session"})
                 return
-            relabeled = relabel and auto_names.adopt(session, better)
+            relabeled = relabel and auto_names.adopt(session, better, named=True)
             topic_labels.label(named["session"], named["name"], verdict, via="card", better=better or None)
             if relabeled:
                 click.echo(f"  name: {session} → {better} (operator)")
@@ -5105,6 +5121,14 @@ def build_status_handler(
                 return
             self._send_json(200, {"secret": secret.value})
 
+        def _not_the_operator(self, what: str) -> bool:
+            """Whether this request lacks the operator's decision secret (decision_secret.py); its 403 is then sent.
+            `what` opens the refusal, up to "the operator's"."""
+            why = answer_refusal(self.headers, secret, self._allows_origin)
+            if why is not None:
+                self._send_json(403, {"ok": False, "error": f"{what} the operator's: {why}"})
+            return why is not None
+
         def _pane_caller(self) -> tuple[str, str] | None:
             """`(pane, session)` when the request's X-VC-Pane resolves to a session, else None. What a lead
             rebind and an operator's grant read (lead/service.py `Caller`): never a name the body sent."""
@@ -5121,28 +5145,18 @@ def build_status_handler(
             return named if isinstance(named, str) else None
 
         def _handle_lead_verb(self) -> None:
-            """POST /lead/<verb> — the LEAD's, a worker's, or (launch) the operator's verb."""
+            """POST /lead/<verb> — the LEAD's, a worker's, or the operator's verb (`OPERATOR_LEAD_VERBS`)."""
             if not self._origin_allowed() or self._unavailable(lead_service, "LEAD store"):
                 return
             payload = self._read_json_object(LEAD_BODY_MAX)
             if payload is None:
                 return
             verb = urlsplit(self.path).path.rsplit("/", 1)[-1]
-            # A lead's limits (whether it may merge, how many workers it may run) are the operator's, so the lead's
-            # own shell must not reach them: the operator's page carries the decision secret, as an answer does
-            # (decision_secret.py).
-            if f"/lead/{verb}" in OPERATOR_LEAD_VERBS:
-                why = answer_refusal(self.headers, secret, self._allows_origin)
-                if why is not None:
-                    self._send_json(403, {"ok": False, "error": f"this lead setting is the operator's: {why}"})
-                    return
-            # A launch is any local caller's, but the reviews in it may use the operator's plan: theirs alone to allow
-            # (lead/review_choice.py). Asked of the key, not its value, so an empty choice is held to it too.
-            if verb == "launch" and "reviews" in payload:
-                why = answer_refusal(self.headers, secret, self._allows_origin)
-                if why is not None:
-                    self._send_json(403, {"ok": False, "error": f"a run's reviews are the operator's to allow: {why}"})
-                    return
+            # Starting a lead and a lead's limits (whether it may merge, how many workers it may run) are the operator's,
+            # so no agent's shell may reach them: the operator's page carries the decision secret, as an answer does
+            # (decision_secret.py). A launch may also name reviews, which use the operator's plan (lead/review_choice.py).
+            if f"/lead/{verb}" in OPERATOR_LEAD_VERBS and self._not_the_operator("starting a lead and its settings are"):
+                return
             if verb == "launch" and not plan_link.picked_plan(payload, plans.get if plans is not None else None):
                 self._send_json(404, {"ok": False, "error": "no such plan on this bridge: reload the PLANS page"})
                 return
@@ -5445,8 +5459,7 @@ def build_status_handler(
                     503,
                     {
                         "ok": False,
-                        "error": "shared memory is off: switch on Shared memory on the rack's Settings page,"
-                        f' or POST /features {{"set": {{"{SHARED_MEMORY}": true}}}}',
+                        "error": "shared memory is off: the operator switches on Shared memory on the rack's Settings page",
                         "feature": SHARED_MEMORY,
                         **more,
                     },
@@ -5809,8 +5822,7 @@ def build_status_handler(
                     503,
                     {
                         "ok": False,
-                        "error": "quiet turns are off: switch on Quiet turns on the rack's Settings page,"
-                        f' or POST /features {{"set": {{"{QUIET_TURNS}": true}}}}',
+                        "error": "quiet turns are off: the operator switches on Quiet turns on the rack's Settings page",
                         "feature": QUIET_TURNS,
                     },
                 )
@@ -7079,8 +7091,8 @@ def port_in_use(port: int) -> bool:
     return result.returncode == 0
 
 
-def listening_pid(port: int) -> int | None:
-    """PID of the process LISTENing on a loopback TCP port (via lsof), or None."""
+def listening_pids(port: int) -> list[int]:
+    """The PID of every process LISTENing on a TCP port (via lsof): two may, one an address family."""
     result = subprocess.run(
         ["lsof", "-t", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN"],
         capture_output=True,
@@ -7088,11 +7100,13 @@ def listening_pid(port: int) -> int | None:
         check=False,
     )
     if result.returncode != 0:
-        return None
-    try:
-        return int(result.stdout.split()[0])
-    except (IndexError, ValueError):
-        return None
+        return []
+    return [int(word) for word in result.stdout.split() if word.isdigit()]
+
+
+def listening_pid(port: int) -> int | None:
+    """The first of `listening_pids`, or None."""
+    return next(iter(listening_pids(port)), None)
 
 
 def ttyd_listen_args(port: int, socket_path: Path | None) -> list[str]:
@@ -7144,6 +7158,31 @@ def terminal_host_allowed(host: str | None) -> bool:
     return host is not None and host_allowed(host)
 
 
+def is_ttyd(pid: int) -> bool:
+    """Whether `ps` names this process ttyd."""
+    result = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True, check=False)
+    return os.path.basename(result.stdout.strip()) == "ttyd"
+
+
+def terminal_port_refusal(port: int) -> str | None:
+    """Why status-only mode may not serve beside whatever holds the terminal port, or None: it is ttyd.
+
+    The bridge answers a page on that port as one of its own (page_origins.py), and the rack page frames it as every
+    session's terminal. So the holder is named first: 7681 is ttyd's own default port, and a dev server or a
+    container that publishes it would otherwise be handed all of that by being there. Every listener is asked about,
+    because `localhost` may reach the one on the other address family; one that cannot be named is refused."""
+    holders = listening_pids(port)
+    if holders and all(is_ttyd(pid) for pid in holders):
+        return None
+    from tldrack.ensure import process_command
+
+    named = [f"pid {pid} ({process_command(pid)[:120] or 'gone already'})" for pid in holders if not is_ttyd(pid)]
+    return (
+        f"tldrack: port {port} is held by {' and '.join(named) or 'a process this account cannot name'}, not by ttyd,"
+        f" so its page cannot be the rack's terminal. Stop it, or choose another port with --port."
+    )
+
+
 def terminate_if_ttyd(pid: int | None) -> bool:
     """SIGTERM pid only after verifying it is actually a ttyd process.
 
@@ -7151,10 +7190,7 @@ def terminate_if_ttyd(pid: int | None) -> bool:
     listener could have been replaced by an arbitrary squatter in between —
     never SIGTERM something we can't name.
     """
-    if pid is None:
-        return False
-    result = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True, check=False)
-    if os.path.basename(result.stdout.strip()) != "ttyd":
+    if pid is None or not is_ttyd(pid):
         return False
     try:
         os.kill(pid, signal.SIGTERM)
@@ -7279,14 +7315,20 @@ def main(
         click.echo("tldrack: --session must contain only letters, digits, '-' or '_'", err=True)
         sys.exit(1)
     if port_in_use(port):
-        click.echo(f"tldrack: port {port} already has a listener — assuming ttyd is running.")
-        click.echo(f"  terminals:         http://localhost:{port}")
+        beside = not no_status and not port_in_use(status_port)
+        # Only where this start would serve beside it: a running bridge holds the port itself, and is no ttyd.
+        refusal = terminal_port_refusal(port) if beside else None
+        if refusal is not None:
+            click.echo(refusal, err=True)
+            sys.exit(1)
+        click.echo(f"tldrack: port {port} already has a listener — assuming the rack's terminals are running.")
+        click.echo(f"  terminals:         http://127.0.0.1:{port}")
         click.echo(f"  attach:            tmux attach -t {session}")
-        if no_status or port_in_use(status_port):
+        if not beside:
             if not no_status:
                 click.echo(f"  claude status:     http://127.0.0.1:{status_port}/status  (already listening)")
             sys.exit(0)
-        # ttyd is running but the status listener isn't (raw ttyd, or a bridge
+        # ttyd is running, by name, but the status listener isn't (raw ttyd, or a bridge
         # from before status existed) — serve ONLY the status listener beside it.
         control = ShutdownControl(mode="status-only")
         control.external_ttyd_pid = listening_pid(port)
@@ -7718,6 +7760,8 @@ def doctor_facts(
     tools = doctor_mod.find_tools()
     reviews_on = switches is not None and switches.on(ADVERSARIAL_REVIEW)
     lessons_on = switches is not None and switches.on(LEAD_LESSONS)
+    checkout = update_mod.checkout_root()
+    behind = None if checkout is None else tuple(str(package) for package in locked_deps.drift(checkout) if package.behind)
     return doctor_mod.Facts(
         tools=tools,
         paths=described,
@@ -7727,6 +7771,7 @@ def doctor_facts(
         status_port=status_port,
         snapshot=snapshot,
         ui_dist=ui_static.find_ui_dist(settings.ui_dist if settings is not None else None),
+        packages_behind=behind,
         notify_on=notify_on,
         next_step_mode=mode,
         plugin_source=source.describe() if source is not None else None,
@@ -7771,6 +7816,8 @@ def notify(init: bool, send_test: bool, port: int, status_port: int | None) -> N
         click.echo("")
         click.echo("  TREAT THIS LIKE A PASSWORD. Hosted ntfy.sh has no access control:")
         click.echo("  anyone who knows the topic can read your alerts AND publish to them.")
+        click.echo("  An alert says a session's name and how long it waited, not your prompt or an agent's message.")
+        click.echo("  With the session namer on, that name is one to three words taken from your first prompt.")
         click.echo("")
         click.echo("  Restart the bridge to pick it up.")
         return

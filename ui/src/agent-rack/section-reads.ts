@@ -14,14 +14,15 @@
  * AN OLDER BRIDGE answers 404. The section says so and stops asking until it is opened, folded or the page is come
  * back to.
  *
- * A PRESS IS SENT ONCE. Only a 403, which stored nothing, is sent again, once, with a fresh secret (`lead-client.ts`
+ * A PRESS IS SENT ONCE. Only a 403, which stored nothing, is sent again, once, with a fresh secret (`decision-secret.ts`
  * `with_decision_secret`). No answer means nobody knows whether it landed, so it is never repeated here.
  *
  * Free of the DOM, like `devices-client.ts`: it runs under bare `node --test`.
  */
 import { z } from 'zod';
 
-import { decision_secret_cache, post_with_secret, with_decision_secret } from './lead-client.ts';
+import { decision_secret_cache, with_decision_secret } from './decision-secret.ts';
+import { post_with_secret } from './lead-client.ts';
 import { posting, read_checked } from './paged-reads.ts';
 import type { SectionBrowser, SectionBrowserDeps } from './switched-section.ts';
 import { poller_io } from './worktree-client.ts';

@@ -19,6 +19,11 @@ one, so the operator's first real prompt is what labels it.
 A TITLE someone wrote names a session outright (`title`, a LEAD run's
 `--title`): final at once, over a placeholder or a topic, never over a rename.
 
+A placeholder is the operator's own words, so it stays on this machine: a phone push prints
+only a label something NAMED (`named_labels`): a topic, a title someone wrote, the operator's
+better name. `named` in the file says which those are. A placeholder that became final is
+still the prompt, and so is every label from a file that does not say.
+
 A result is applied only for the OCCUPANT that asked for it. Each placeholder
 gets an in-memory epoch; `manual`, `forget` and `adopt` drop it, so a topic call
 still in flight when the session is renamed, killed or respawned lands on
@@ -133,6 +138,12 @@ def parse_pending(text: str, names: dict[str, str]) -> dict[str, int]:
     }
 
 
+def parse_named(text: str, names: dict[str, str]) -> set[str]:
+    """The sessions whose label something named (module docstring). A file that does not say names none."""
+    named = _document(text).get("named")
+    return {name for name in named if isinstance(name, str) and names.get(name)} if isinstance(named, list) else set()
+
+
 def _prompt_key(prompt: str) -> str:
     return hashlib.sha256(prompt.strip()[:4096].encode("utf-8", "replace")).hexdigest()
 
@@ -140,6 +151,7 @@ def _prompt_key(prompt: str) -> str:
 class SessionNameStore(SessionStateFile[str]):
     def __init__(self, path: Path):
         self._pending: dict[str, int] = {}
+        self._named: set[str] = set()
         self._epochs: dict[str, int] = {}
         self._last_prompt: dict[str, str] = {}
         self._epoch_seq = itertools.count(1)
@@ -150,13 +162,26 @@ class SessionNameStore(SessionStateFile[str]):
     def _load(self, text: str) -> dict[str, str]:
         names = parse_names(text)
         self._pending = parse_pending(text, names)
+        self._named = parse_named(text, names)
         return names
 
     def _dump(self, names: dict[str, str]) -> str:
         document: dict[str, object] = {"names": names}
         if self._pending:
             document["pending"] = self._pending
+        if self._named:
+            document["named"] = sorted(self._named)
         return json.dumps(document, ensure_ascii=False) + "\n"
+
+    def _name_locked(self, session: str, label: str, *, named: bool = True) -> None:
+        """The label that ends the wait: `named` when something named it, False when it may be the prompt's words."""
+        self._drop_locked(session)
+        self._entries[session] = label
+        if named:
+            self._named.add(session)
+        else:
+            self._named.discard(session)
+        self._persist_locked()
 
     def _drop_locked(self, session: str) -> None:
         self._pending.pop(session, None)
@@ -201,9 +226,7 @@ class SessionNameStore(SessionStateFile[str]):
         with self._lock:
             if session not in self._pending or self._epochs.get(session) != epoch:
                 return False
-            self._entries[session] = label
-            self._drop_locked(session)
-            self._persist_locked()
+            self._name_locked(session, label)
             return True
 
     def title(self, session: str, label: object) -> bool:
@@ -215,16 +238,15 @@ class SessionNameStore(SessionStateFile[str]):
         with self._lock:
             if self._entries.get(session) == "":
                 return False
-            if self._entries.get(session) != label or session in self._pending:
-                self._entries[session] = label
-                self._drop_locked(session)
-                self._persist_locked()
+            if self._entries.get(session) != label or session not in self._named:
+                self._name_locked(session, label)
             return True
 
     def forget(self, session: str) -> bool:
         with self._lock:
             had_pending = session in self._pending
             self._drop_locked(session)
+            self._named.discard(session)
             if self._entries.pop(session, None) is None and not had_pending:
                 return False
             self._persist_locked()
@@ -235,22 +257,22 @@ class SessionNameStore(SessionStateFile[str]):
             self._entries.pop(old, None)
             self._drop_locked(old)
             self._drop_locked(new)
+            self._named -= {old, new}
             self._entries[new] = ""
             self._persist_locked()
 
-    def adopt(self, session: str, title: object) -> bool:
+    def adopt(self, session: str, title: object, *, named: bool) -> bool:
         """`title` as the session's final label: a reopened session taking back the
         label it was closed with (`POST /reopen`, `closed_sessions.py`), or the
-        operator's better name from the NAME card (`POST /topic-labels`). A topic
-        call still in flight lands on nothing. False: not a generated row, or not a title."""
+        operator's better name from the NAME card (`POST /topic-labels`). `named`: something
+        named it, so it is not a prompt's words (module docstring). A topic call still in
+        flight lands on nothing. False: not a generated row, or not a title."""
         if not is_generated(session) or not title or not valid_title(title):
             return False
         with self._lock:
-            if self._entries.get(session) == title and session not in self._pending:
+            if self._entries.get(session) == title and session not in self._pending and (session in self._named) is named:
                 return True
-            self._entries[session] = title
-            self._drop_locked(session)
-            self._persist_locked()
+            self._name_locked(session, title, named=named)
             return True
 
     def final_label(self, session: str) -> str | None:
@@ -263,3 +285,8 @@ class SessionNameStore(SessionStateFile[str]):
     def get_all(self) -> dict[str, str]:
         with self._lock:
             return {name: title for name, title in self._entries.items() if title and is_generated(name)}
+
+    def named_labels(self) -> dict[str, str]:
+        """`get_all` without a label that is, or may be, the first words of a prompt: what may leave this machine."""
+        with self._lock:
+            return {name: self._entries[name] for name in self._named if self._entries.get(name) and is_generated(name)}

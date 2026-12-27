@@ -155,7 +155,7 @@ describe('what the confirmation says', () => {
 describe('sending the launch', () => {
     const asked = launch_of('both');
 
-    test('one with reviews carries the decision secret; one without asks for none', async () => {
+    test('every launch carries the decision secret, with reviews or without', async () => {
         const with_reviews = bridge([started(asked.reviews)]);
         assert.deepEqual(await post_lead_launch(with_reviews.base_url, asked, with_reviews.fetch_impl), { ok: true, session: 'lead-one', profile: 'claude-1', run: null });
         assert.equal(with_reviews.launches[0]!.headers[DECISION_SECRET_HEADER], SECRETS[0]);
@@ -165,8 +165,7 @@ describe('sending the launch', () => {
             const plain = bridge([started()]);
             const result = await post_lead_launch(plain.base_url, request, plain.fetch_impl);
             assert.ok(result.ok && result.unconfirmed === undefined, note);
-            assert.equal(plain.handed(), 0, note);
-            assert.ok(!(DECISION_SECRET_HEADER in plain.launches[0]!.headers), note);
+            assert.equal(plain.launches[0]!.headers[DECISION_SECRET_HEADER], SECRETS[0], note);
         }
     });
 
@@ -219,7 +218,7 @@ describe('sending the launch', () => {
         const kept = bridge([started(asked.reviews)]);
         const result = await post_lead_launch(kept.base_url, resume, kept.fetch_impl);
         assert.ok(result.ok && result.unconfirmed === undefined);
-        assert.deepEqual([kept.launches[0]!.body, kept.handed()], [resume, 0]);
+        assert.deepEqual([kept.launches[0]!.body, kept.handed()], [resume, 1]);
         assert.equal(parse_lead_launch_request(JSON.stringify({ ...resume, reviews: asked.reviews })), null);
     });
 });

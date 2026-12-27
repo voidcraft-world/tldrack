@@ -255,7 +255,7 @@ def test_a_refusal_prints_the_bridges_sentence_and_envelope_and_exits_one(rack):
 def test_a_switched_off_store_prints_how_to_switch_it_on_and_stores_nothing(off_rack):
     result = run(off_rack, "rs-dev-a", "observe", "x")
     assert result.exit_code == 1 and result.stdout == ""
-    assert result.stderr.splitlines()[0].startswith("shared memory is off: switch on Shared memory")
+    assert result.stderr.splitlines()[0].startswith("shared memory is off: the operator switches on Shared memory")
     assert envelope(result.stderr)["feature"] == "shared_memory"
     assert off_rack.stored() == 0
 
