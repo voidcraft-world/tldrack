@@ -276,13 +276,14 @@ test('right drag switches between a floor grab and looking in place as zoom chan
 const row = (session: string) => ({ session, state: 'busy' as const, live: true });
 const rack_of = (names: string[], focused: string | null) => ({ sessions: names.map(row), focused, reachable: names.length > 0, frozen: false });
 
-test('the Office title follows the current desk and clears when its session disappears', async () => {
+test('the bottom row follows the current desk and clears when its session disappears', async () => {
     const { page, rack } = mount_office(true);
     const sessions = [{ ...row('alpha'), auto_name: 'Export logs' }, row('beta')];
-    const title = () => page.find('.office__current strong');
+    const title = () => page.find('.office > .office__current strong');
     expect(title().exists()).toBe(false);
     await page.setProps({ rack: { ...rack, sessions, focused: 'alpha' } });
     expect(title().text()).toBe('Export logs');
+    expect(title().attributes('title')).toBe('Export logs');
     await page.setProps({ rack: { ...rack, sessions, focused: 'beta' } });
     expect(title().text()).toBe('beta');
     await page.setProps({ rack: { ...rack, focused: 'beta' } });

@@ -1057,7 +1057,7 @@ export class AgentOfficeScene {
     }
 
     /** Re-plan only on camera/layout changes; sprites still follow perspective on every frame. */
-    update_labels(camera: PerspectiveCamera, width: number, height: number, title?: LabelRect): void {
+    update_labels(camera: PerspectiveCamera, width: number, height: number): void {
         if (width <= 0 || height <= 0) return;
         camera.updateMatrixWorld();
         this.group.updateMatrixWorld(true);
@@ -1099,7 +1099,6 @@ export class AgentOfficeScene {
             if (anchor) anchors.push(anchor);
             rig.project_models(project);
         }
-        if (title) models.push(title);
         models.push({ left: width - 110, top: 0, width: 110, height: 50 });
         for (const placement of place_office_labels(anchors, width, height, models)) {
             this.rigs.get(placement.session)?.apply_label(placement, camera, width, height);

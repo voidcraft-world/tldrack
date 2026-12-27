@@ -81,7 +81,6 @@ const quality = computed(() => prefs.value.office_quality);
 const help_id = useId();
 const help = ref<HTMLButtonElement | null>(null);
 const host = ref<HTMLDivElement | null>(null);
-const current_title = ref<HTMLDivElement | null>(null);
 let renderer: WebGLRenderer | null = null;
 let camera: PerspectiveCamera | null = null;
 let controls: OrbitControls | null = null;
@@ -108,14 +107,7 @@ function update_labels(now: number): void {
     if (!labels_dirty || now - last_labels_ms < 40 || !camera || !office || !host.value) return;
     last_labels_ms = now;
     labels_dirty = false;
-    const title = current_title.value?.getBoundingClientRect();
-    const stage = host.value.getBoundingClientRect();
-    office.update_labels(
-        camera,
-        host.value.clientWidth,
-        host.value.clientHeight,
-        title && { left: title.left - stage.left, top: title.top - stage.top, width: title.width, height: title.height }
-    );
+    office.update_labels(camera, host.value.clientWidth, host.value.clientHeight);
 }
 /** Can the rack take a click right now? */
 const usable = computed(() => rack.value?.reachable === true && !rack.value.frozen && !stale.value);
@@ -1251,16 +1243,6 @@ function state_color(agent: OfficeAgent): string {
                 </svg>
                 FIT
             </button>
-            <div
-                v-if="mode === 'office' && current_agent"
-                ref="current_title"
-                class="office__current"
-                role="status"
-                aria-label="Current session"
-            >
-                <span aria-hidden="true">▶</span>
-                <strong>{{ current_agent.label }}</strong>
-            </div>
         </div>
         <span
             v-if="stale || (rack && !rack.reachable)"
@@ -1380,17 +1362,34 @@ function state_color(agent: OfficeAgent): string {
                 }}
             </span>
         </div>
+        <div
+            v-if="mode === 'office' && current_agent && !unavailable && !closeup?.screen"
+            class="office__current"
+            role="status"
+            aria-label="Current session"
+        >
+            <span aria-hidden="true">▶</span>
+            <strong :title="current_agent.label">{{ current_agent.label }}</strong>
+        </div>
     </div>
 </template>
 
 <style scoped>
 .office {
     position: relative;
+    display: grid;
+    grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
     container-type: inline-size;
     height: 100%;
     background: #0b0f0e;
     color: var(--color-text-primary, #e4edf2);
     overflow: hidden;
+}
+/* Give the camera and its overlays the space above the session row, even in a short pane. */
+.office__stage,
+.office__map,
+.office__stale {
+    grid-row: 1 / 2;
 }
 .office__stage {
     position: absolute;
@@ -1425,7 +1424,6 @@ function state_color(agent: OfficeAgent): string {
 }
 .office__keys {
     position: absolute;
-    z-index: 1;
     display: none;
     top: 100%;
     right: 0;
@@ -1487,43 +1485,37 @@ function state_color(agent: OfficeAgent): string {
     color: #ffbf57;
 }
 .office__current {
-    position: absolute;
-    top: calc(100% + 8px);
-    right: 0;
+    grid-row: 2;
     display: flex;
+    justify-content: center;
     align-items: center;
-    gap: 8px;
-    box-sizing: border-box;
-    max-width: min(420px, 42cqw);
-    padding: 5px 12px;
+    gap: 10px;
+    padding: 8px 14px;
     background: var(--color-accent-green);
     color: var(--fui-control-fill);
-    box-shadow: 0 0 0 2px var(--fui-control-fill);
-    border-radius: 3px;
     font:
-        14px system-ui,
+        16px system-ui,
         sans-serif;
-    pointer-events: none;
 }
 .office__current strong {
-    font-size: clamp(16px, 2.6cqw, 24px);
+    font-size: clamp(18px, 3cqw, 26px);
+    line-height: 1.2;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 /* The two arrows come and go. A narrow pane has no room for them beside the lens, so they hang below. */
 @container (max-width: 520px) {
-    .office__current {
-        padding-inline: 8px;
-        max-width: calc(100cqw - 132px);
-    }
-    .office__tools:has(.office__views) .office__current {
-        top: calc(200% + 14px);
-    }
     .office__views {
         position: absolute;
         top: calc(100% + 6px);
         right: 0;
+    }
+}
+@container (max-width: 390px) {
+    .office__lens {
+        width: 99px;
+        padding: 0 3px;
     }
     .office__legend {
         display: grid;
@@ -1538,12 +1530,6 @@ function state_color(agent: OfficeAgent): string {
     .office__scale {
         grid-row: 1;
         width: 100%;
-    }
-}
-@container (max-width: 390px) {
-    .office__lens {
-        width: 99px;
-        padding: 0 3px;
     }
 }
 @container (max-width: 345px) {
