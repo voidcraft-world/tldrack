@@ -30,6 +30,12 @@ export function parse_command<T>(value: unknown, schema: z.ZodType<T>): T | null
     }
 }
 
+/** A read whose question belongs in no URL: the same request, as a POST of `body`. */
+export const posting =
+    (do_fetch: FetchImpl, body: unknown): FetchImpl =>
+    (input, init) =>
+        do_fetch(input, { ...init, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
 /** Never throws. `timeout_ms` is for a read the bridge does real work for. */
 export async function read_checked<T>(
     url: string,
