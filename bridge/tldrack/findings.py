@@ -238,6 +238,11 @@ def _is_link(value: object) -> bool:
     return isinstance(value, str) and len(value) <= FINDING_LINK_MAX and _matches(FINDING_LINK_RE, value)
 
 
+def is_fix_ref(value: object) -> bool:
+    """Is this what a fix may name: an https link, a commit or a digest?"""
+    return _is_link(value) or _matches(FINDING_REVISION_RE, value)
+
+
 def _lineage(value: object) -> None:
     if not _matches(LINEAGE, value):
         raise _invalid("lineage is a session's lineage id")
@@ -437,7 +442,7 @@ class FindingLink:
                 raise _invalid("a finding does not repeat itself")
         elif self.kind != "fix":
             raise _invalid("a link is a repeat or a fix")
-        elif not (_is_link(self.ref) or _matches(FINDING_REVISION_RE, self.ref)):
+        elif not is_fix_ref(self.ref):
             raise _invalid("a fix is an https link, a commit or a digest")
 
     def wire(self) -> dict[str, str]:

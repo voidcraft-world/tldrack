@@ -255,7 +255,8 @@
       "/lessons/action",
       "/lessons/session",
       "/lead/lesson",
-      "/playbooks/action"
+      "/playbooks/action",
+      "/fixes/landed"
     ]
   }
 }
