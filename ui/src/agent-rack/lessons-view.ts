@@ -273,6 +273,7 @@ export const CONFIDENCE_WORDS: Readonly<Record<LessonConfidence, string>> = {
 export function entry_text(entry: LessonEntry): string {
     if (entry.kind === 'drafted') return 'Drafted';
     if (entry.kind === 'reported') return `Reported wrong by ${entry.run} ${entry.step}`;
+    if (entry.kind === 'claimed') return 'Pull request opened';
     if (entry.decision === 'renew') return 'Renewed';
     return `${STANDING_WORDS[entry.from]} → ${STANDING_WORDS[entry.to]}`;
 }

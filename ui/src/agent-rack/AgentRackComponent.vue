@@ -33,7 +33,7 @@ import {
     type RowSegment,
 } from '../engine/terminal/multi-terminal-layout.ts';
 import { session_name_error } from '../engine/terminal/session-name.ts';
-import { session_status_emoji } from '../engine/terminal/session-status-emoji.ts';
+import { lead_wait_mark, session_status_emoji } from '../engine/terminal/session-status-emoji.ts';
 import { shows_service_mark } from '../engine/terminal/service-sessions.ts';
 import {
     OPEN_WORK_BADGE,
@@ -99,6 +99,7 @@ import { LOCAL_ACCESS_DENIED_HINT, LOCAL_ACCESS_LOCKED_HINT, LOCAL_ACCESS_PROMPT
 const props = defineProps<{
     transport: RackTransport;
     settings_window?: boolean;
+    usage_target?: HTMLElement | null;
     open_history?: (query: string) => void;
     render_options?: TerminalRenderOptions;
     metrics_visible?: boolean;
@@ -143,6 +144,7 @@ import {
     FAMILY_FOLD_KEY,
     choose_fold,
     family_readout,
+    fold_asks,
     fold_rows,
     folded_families,
     prune_fold_choices,
@@ -560,8 +562,7 @@ function shows_open_work(row: RackRow): boolean {
     return open_work_kind(row) === 'warning';
 }
 
-/** ⏳ beside a reply-ready / idle parent whose children still work. A background row's own
- *  mark is already ⏳, so it takes no badge. */
+/** ⏳ beside a reply-ready / idle parent whose children still work. Background rows have their own mark. */
 function shows_open_work_waiting(row: RackRow): boolean {
     return row.state !== 'background' && open_work_kind(row) === 'waiting';
 }
@@ -581,6 +582,8 @@ function dot_title(row: RackRow): string {
     const kind = open_work_kind(row);
     const seen = kind === 'seen' ? ` · ${OPEN_WORK_SEEN_TITLE}` : '';
     if (row.state === 'background') {
+        const wait = lead_wait_mark(row);
+        if (wait) return wait.title + seen;
         const jobs = background_jobs_label(row.background_jobs);
         return kind === 'waiting' ? `${jobs} · ${OPEN_WORK_WAITING_TITLE}` : jobs + seen;
     }
@@ -1026,7 +1029,12 @@ function used_pct(profile: ProfileInfo, window: 'five_hour' | 'seven_day'): numb
 }
 const five_hour = (profile: ProfileInfo): number | null => used_pct(profile, 'five_hour');
 const weekly = (profile: ProfileInfo): number | null => used_pct(profile, 'seven_day');
+const active_profile = computed(() => payload.value?.sessions.find((s) => s.session === payload.value?.focused)?.profile);
 const weekly_profiles = computed(() => available_profiles.value.filter((profile) => profile.cli_found && profile.kind !== 'shell'));
+const usage_dialog = ref<HTMLDialogElement | null>(null);
+const usage_detail = ref<string | null>(null);
+const usage_profile = computed(() => weekly_profiles.value.find((p) => p.id === usage_detail.value));
+watch(usage_dialog, (dialog) => dialog?.showModal(), { flush: 'post' });
 function weekly_title(profile: ProfileInfo): string {
     if (is_out(profile)) return out_title(profile);
     const percent = weekly(profile);
@@ -1864,12 +1872,14 @@ function toggle_family(row: RackRow): void {
 function asks_now(row: RackRow): boolean {
     return row_asks(row, payload.value?.task_groups);
 }
+/** What a fold must not hide: owned by `family-fold.ts` (rule 1) — see the note there. */
+const asks_through_fold = computed(() => fold_asks(rows.value, payload.value?.task_groups));
 const fold_readouts = computed<Map<string, FamilyFoldReadout>>(
     () =>
         new Map(
             rows.value.flatMap((row) =>
                 row.kind === 'session' && row.node_id && folded.value.has(row.node_id)
-                    ? [[row.node_id, family_readout(row, rows.value, payload.value?.task_groups, asks_now)] as const]
+                    ? [[row.node_id, family_readout(row, rows.value, payload.value?.task_groups, asks_through_fold.value)] as const]
                     : []
             )
         )
@@ -1905,9 +1915,44 @@ const shown_rows = computed<RackRow[]>(() => {
         ? search_rack_rows(base, session_search.value, chat_matches.value)
         : filter_active.value
           ? base
-          : fold_rows(base, folded.value, asks_now);
+          : fold_rows(base, folded.value, asks_through_fold.value);
     return held_order.value ? hold_row_order(held_order.value, visible) : visible;
 });
+const list_el = ref<HTMLElement | null>(null);
+const jump = ref('');
+function measure_current(): void {
+    const list = list_el.value;
+    const row = list?.querySelector('.row--focused');
+    if (!row || !list?.clientHeight) {
+        jump.value = '';
+        return;
+    }
+    const bounds = list.getBoundingClientRect(),
+        rect = row.getBoundingClientRect();
+    const head = list.querySelector('.row--directory')?.clientHeight ?? 0;
+    jump.value = rect.bottom <= bounds.top + head ? '↑' : rect.top >= bounds.bottom ? '↓' : '';
+}
+function reveal_current(): void {
+    list_el.value?.querySelector('.row--focused')?.scrollIntoView({ block: 'center' });
+}
+watch(list_el, (list, _, cleanup) => {
+    if (!list) return;
+    // Showing the shortcut resizes this list. Measure after the observer finishes delivering this frame.
+    let frame: number | undefined;
+    const resize = new ResizeObserver(() => {
+        if (frame === undefined)
+            frame = requestAnimationFrame(() => {
+                frame = undefined;
+                measure_current();
+            });
+    });
+    resize.observe(list);
+    cleanup(() => {
+        resize.disconnect();
+        if (frame !== undefined) cancelAnimationFrame(frame);
+    });
+});
+watch(() => shown_rows.value.findIndex((row) => row.focused), measure_current, { flush: 'post' });
 const pr_panel_prefix = useId();
 const row_groups = computed(() => {
     const groups = payload.value?.task_groups;
@@ -2208,32 +2253,65 @@ onUnmounted(() => {
                 aria-label="Rack summary"
             >
                 <p v-if="summary_counts" class="rack__summary-copy">{{ summary_counts }}</p>
-                <aside v-if="weekly_profiles.length" class="rack__weekly" aria-label="Weekly allowance used by active profiles">
-                    <div class="rack__weekly-label">
-                        Weekly used
-                        <button class="fui-btn" type="button" @click="manage_profiles">Profiles</button>
-                    </div>
-                    <div class="rack__weekly-profiles">
-                        <div
-                            v-for="profile in weekly_profiles"
-                            :key="profile.id"
-                            :class="[
-                                'rack__weekly-profile',
-                                {
-                                    'rack__weekly-profile--warn': (weekly(profile) ?? 0) >= USAGE_WARN_PCT,
-                                    'rack__weekly-profile--out': is_out(profile),
-                                },
-                            ]"
-                            :title="weekly_title(profile)"
-                            :aria-label="weekly_title(profile)"
-                        >
-                            <span>{{ profile.label }}</span><b>{{
-                                is_out(profile) ? 'OUT' : weekly(profile) === null ? '—' : `${Math.round(weekly(profile)!)}%`
-                            }}</b>
-                            <i v-if="weekly(profile) !== null && !is_out(profile)" :style="{ width: weekly(profile) + '%' }"></i>
+                <Teleport :to="usage_target || 'body'" :disabled="!usage_target">
+                    <aside
+                        v-if="weekly_profiles.length"
+                        class="rack__weekly"
+                        :class="{ 'rack__weekly--inline': usage_target }"
+                        aria-label="Weekly allowance used by active profiles"
+                    >
+                        <div class="rack__weekly-label">
+                            Weekly used
+                            <button v-if="!usage_target" class="fui-btn" type="button" @click="manage_profiles">Profiles</button>
                         </div>
-                    </div>
-                </aside>
+                        <div class="rack__weekly-profiles">
+                            <button
+                                type="button"
+                                @click="usage_detail = profile.id"
+                                v-for="profile in weekly_profiles"
+                                :key="profile.id"
+                                :class="[
+                                    'rack__weekly-profile',
+                                    {
+                                        'rack__weekly-profile--current': profile.id === active_profile,
+                                        'rack__weekly-profile--warn': (weekly(profile) ?? 0) >= USAGE_WARN_PCT,
+                                        'rack__weekly-profile--out': is_out(profile),
+                                    },
+                                ]"
+                                :title="weekly_title(profile)"
+                                :aria-label="weekly_title(profile)"
+                            >
+                                <span>{{ profile.label }}</span><b>{{
+                                    is_out(profile) ? 'OUT' : weekly(profile) === null ? '—' : `${Math.round(weekly(profile)!)}%`
+                                }}</b>
+                                <i v-if="weekly(profile) !== null && !is_out(profile)" :style="{ width: weekly(profile) + '%' }"></i>
+                            </button>
+                        </div>
+                    </aside>
+                    <dialog
+                        v-if="usage_profile"
+                        ref="usage_dialog"
+                        class="usage-dialog"
+                        aria-label="Profile usage"
+                        @close="usage_detail = null"
+                    >
+                        <button type="button" aria-label="Close profile usage" @click="usage_dialog?.close()">✕</button>
+                        <strong>{{ usage_profile.label }}</strong>
+                        <p>{{ weekly_title(usage_profile) }}</p>
+                        <p v-if="!is_out(usage_profile)">
+                            {{
+                                five_hour(usage_profile) !== null
+                                    ? '5h · ' +
+                                      Math.round(five_hour(usage_profile)!) +
+                                      '% used' +
+                                      resets_label(usage_profile.usage?.five_hour?.resets_at)
+                                    : usage_profile.five_hour_limit === false
+                                      ? 'No 5h cap'
+                                      : '5h usage unavailable'
+                            }}
+                        </p>
+                    </dialog></Teleport
+                >
             </section>
 
             <section
@@ -2717,6 +2795,8 @@ onUnmounted(() => {
              it. Action placement: owned by `AgentRackComponent.vue` — see the `.row__actions` note there. -->
             <ul
                 v-else
+                ref="list_el"
+                @scroll.passive="measure_current"
                 :class="['rack__list', { 'rack__list--emoji': use_state_emoji, 'rack__list--profiles': show_who_column }]"
                 :style="{ '--rack-profile-chars': profile_column_chars }"
             >
@@ -2732,12 +2812,15 @@ onUnmounted(() => {
                             'row--directory': is_directory_heading(row),
                             'row--service': shows_service_mark(row),
                             'row--focused': row.focused,
+                            'row--idle': row.state === 'free' && !asks_now(row),
+                            'row--asking': asks_now(row),
                             'row--dim': row.dim,
                             'row--frozen': frozen,
                             'row--child': (row.depth ?? 0) > 0,
                             'row--family': (row.child_count ?? 0) > 0,
                         },
                     ]"
+                    :aria-current="row.focused ? 'true' : undefined"
                     :style="family_depth_style(row)"
                     @click="
                         row.kind === 'session' && !row.dim && row.session && editing !== row.session ? send('select', row.session) : null
@@ -2947,25 +3030,30 @@ onUnmounted(() => {
                              still take the press it queues. -->
                             <template v-else>
                                 <span v-if="row.focused" class="row__mark" aria-hidden="true">▶</span>
-                                <button
-                                    v-if="can_rename(row)"
-                                    type="button"
-                                    class="row__name"
-                                    :class="{ 'row__name--door': name_renames(row), 'row__name--locked': name_locked(row) }"
-                                    :disabled="frozen || row.session === payload?.spawning"
-                                    :title="name_title(row)"
-                                    :aria-label="
-                                        name_locked(row)
-                                            ? name_title(row)
-                                            : name_renames(row)
-                                              ? `Rename session ${row.session}`
-                                              : `Show session ${row.session} in the terminal`
-                                    "
-                                    @click.stop="on_name_click(row, $event)"
-                                >
-                                    {{ row.auto_name || row.session }}
-                                </button>
-                                <span v-else class="row__name row__name--static">{{ row.auto_name || row.session }}</span>
+                                <!-- The name, then its worktree and PR status: on one line when both fit,
+                                 the status under the name when they do not. -->
+                                <span class="row__title">
+                                    <button
+                                        v-if="can_rename(row)"
+                                        type="button"
+                                        class="row__name"
+                                        :class="{ 'row__name--door': name_renames(row), 'row__name--locked': name_locked(row) }"
+                                        :disabled="frozen || row.session === payload?.spawning"
+                                        :title="name_title(row)"
+                                        :aria-label="
+                                            name_locked(row)
+                                                ? name_title(row)
+                                                : name_renames(row)
+                                                  ? `Rename session ${row.session}`
+                                                  : `Show session ${row.session} in the terminal`
+                                        "
+                                        @click.stop="on_name_click(row, $event)"
+                                    >
+                                        {{ row.auto_name || row.session }}
+                                    </button>
+                                    <span v-else class="row__name row__name--static">{{ row.auto_name || row.session }}</span>
+                                    <IslandMark v-if="row.island" :island="row.island" fit />
+                                </span>
                                 <span
                                     v-if="row.node_id && !fold_readouts.has(row.node_id) && row_groups.get(row.node_id)?.blocked"
                                     class="fui-tag fui-tag--warn"
@@ -2983,10 +3071,6 @@ onUnmounted(() => {
                                 >
                                     <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPauseCircle" /></svg>
                                 </span>
-                                <!-- Beside the NAME, not out by the actions: the point is
-                                 to read "this agent is not in your checkout" with the
-                                 name it belongs to. Owner: `IslandMark.vue`. -->
-                                <IslandMark v-if="row.island" :island="row.island" />
                                 <span
                                     v-if="mission_title(row.session)"
                                     class="row__mission"
@@ -3216,7 +3300,7 @@ onUnmounted(() => {
                             >
                         </span>
 
-                        <!-- THE SECOND LINE: one slot under the name for whatever the
+                        <!-- One slot under the name for whatever the
                          row has to say at length — the rename error, the attention
                          message, the cut-off reason, or create progress. A long
                          string squeezed into the row strip would ellipsize the
@@ -3399,7 +3483,7 @@ onUnmounted(() => {
                         "
                         @click.stop="paused_open = !paused_open"
                     >
-                        <span>{{ band_label(row) }}</span><span aria-hidden="true">{{ paused_expanded ? '▾' : '▸' }}</span>
+                        <span>{{ row.text }}</span><span aria-hidden="true">{{ paused_expanded ? '▾' : '▸' }}</span>
                     </button>
                     <button
                         v-else-if="row.kind === 'cohort' && row.cohort === 'Services'"
@@ -3420,6 +3504,9 @@ onUnmounted(() => {
                 </li>
             </ul>
 
+            <button v-if="jump" type="button" class="rack__jump" @click="reveal_current">
+                {{ jump }} {{ payload?.sessions.find((s) => s.session === payload?.focused)?.auto_name || payload?.focused }}
+            </button>
             <MissionBar
                 v-if="missions"
                 :missions="missions"
@@ -4023,7 +4110,7 @@ onUnmounted(() => {
     grid-template-columns: auto minmax(0, 1fr) auto auto;
 }
 .rack__list--emoji {
-    --rack-mark-w: 24px;
+    --rack-mark-w: 18px;
 }
 
 /* ↺ CLOSED: under the head, above LAUNCH — the undo sits next to where you look
@@ -4469,16 +4556,20 @@ onUnmounted(() => {
 .row--session:hover {
     background: rgba(255, 255, 255, 0.06);
 }
-.row--focused {
-    outline: 1px solid var(--color-accent-green, #93ffd4);
+/* Keep the subgrid aligned. The solid rail grows inward and survives hover and warning outlines. */
+.row--session.row--focused {
+    --selection: var(--color-accent-green, #93ffd4);
+    outline: 1px solid #508277;
+    border-radius: 6px;
     outline-offset: -1px;
-    border-left-color: var(--color-accent-green, #93ffd4);
-    background: rgba(147, 255, 212, 0.08);
+    border-left-color: var(--selection);
+    box-shadow: inset 4px 0 var(--selection);
+    background: #233f3d;
 }
 .row--dim {
     opacity: 0.55;
 }
-.row__main:has(.row__step-limit) .row__name {
+.row__main:has(.row__step-limit) .row__title {
     flex-basis: min(15ch, 80%);
 }
 .row__step-limit {
@@ -4577,8 +4668,10 @@ onUnmounted(() => {
 .row--service .row__main {
     grid-column: 2 / -1;
 }
-.row--service .row__name {
+.row--service .row__title {
     flex: 0 1 auto;
+}
+.row--service .row__name {
     overflow-wrap: anywhere;
     white-space: normal;
 }
@@ -4591,6 +4684,11 @@ onUnmounted(() => {
 }
 .rack--compact .row__main {
     row-gap: 1px;
+}
+/* Compact spends the branch name before it spends a line: the status alone still fits, and the
+   mark's tooltip has the branch in full. */
+.rack--compact .row__title {
+    --island-label-min: 0px;
 }
 .rack--compact .row--cohort {
     margin-top: 4px;
@@ -4642,12 +4740,27 @@ onUnmounted(() => {
     white-space: nowrap;
 }
 
+.row__title {
+    /* A branch shorter than this wraps the status under the name rather than cutting it: `IslandMark.vue`. */
+    --island-label-min: 14ch;
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1px 8px;
+}
+/* The name asks for its whole width, so the status joins its line only where it cuts nothing. */
+.row__title:has(> .island) > .row__name {
+    flex-grow: 0;
+}
+
 /* The session name, boxed: the rename door. Same frame and padding as the
    `.row__rename` input it turns into, so a click swaps one for the other
    without the row moving. Neutral ink at rest, the input's mint on hover —
    the box is chrome until you reach for it. */
 .row__name {
-    flex: 1 1 0;
+    flex: 1 1 auto;
     min-width: 0;
     max-width: 100%;
     overflow: hidden;
@@ -4938,10 +5051,28 @@ span.mark__open-work {
 .glyph {
     flex: 0 0 auto;
     width: var(--rack-mark-w);
-    font-size: 22px;
+    font-size: 18px;
     line-height: 1;
     text-align: center;
     font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
+}
+.row--idle:not(.row--focused) .row__name {
+    color: var(--rack-muted);
+}
+.row--idle .dot {
+    background: none !important;
+    box-shadow: inset 0 0 0 1.5px var(--rack-muted);
+}
+.row--asking .dot {
+    background: #ffbe68 !important;
+    border-radius: 2px;
+    rotate: 45deg;
+}
+.row--asking:not(.row--focused) .row__name {
+    color: #ffe0ae;
+}
+.row--focused :is(.row__mark, .row__profile) {
+    color: var(--selection);
 }
 /* Two states move, dot or emoji. Attention pulses — it's the one asking for
    you; background breathes, shallower and at half the rate — work still
@@ -4956,7 +5087,7 @@ span.mark__open-work {
         opacity: 1;
     }
     50% {
-        opacity: 0.35;
+        opacity: 0.78;
     }
 }
 .mark--background {
@@ -4968,7 +5099,14 @@ span.mark__open-work {
         opacity: 1;
     }
     50% {
-        opacity: 0.55;
+        opacity: 0.86;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .mark--attention,
+    .mark--background {
+        animation: none;
     }
 }
 
@@ -5028,7 +5166,7 @@ span.mark__open-work {
     pointer-events: none;
 }
 .row:hover .row__actions,
-.row:focus-within .row__actions,
+.row:has(:focus-visible) .row__actions,
 .row__actions:has(.row__btn--armed, :popover-open) {
     opacity: 1;
     pointer-events: auto;
@@ -5319,41 +5457,54 @@ span.mark__open-work {
     color: var(--rack-muted);
     font-size: 12px;
 }
+
 .rack__weekly {
-    flex: 1 1 142px;
+    flex: 1 1 240px;
     min-width: 0;
-    max-width: 260px;
 }
 .rack__weekly-label {
-    display: block;
-    margin-bottom: 7px;
-    color: var(--rack-muted);
-    font-size: 11px;
+    font-size: 13px;
+    color: var(--rack-text);
+    font-weight: 600;
+    margin-bottom: 4px;
 }
 .rack__weekly-profiles {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px 12px;
+    grid-template-columns: repeat(auto-fit, minmax(58px, 1fr));
+    gap: 4px;
 }
 .rack__weekly-profile {
     display: flex;
-    align-items: baseline;
-    gap: 5px;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    border-radius: 5px;
     min-width: 0;
+    font: 600 12px/1.25 system-ui;
     color: var(--rack-muted);
-    font-size: 11px;
+    background: var(--rack-raised);
+    border: 1px solid transparent;
+    cursor: pointer;
+    overflow: hidden;
+    padding: 3px 2px 5px;
+    position: relative;
 }
 .rack__weekly-profile span {
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 .rack__weekly-profile b {
-    margin-left: auto;
+    font-size: 14px;
     color: var(--rack-text);
-    font-weight: 600;
-    font-size: 13px;
     font-variant-numeric: tabular-nums;
+}
+.rack__weekly-profile--current,
+.rack__weekly-profile--current b {
+    color: var(--color-accent-green);
+    background: #233f3d;
+    border-color: #558e80;
 }
 .rack__weekly-profile--warn b {
     color: var(--fui-warn, #f8c146);
@@ -5361,17 +5512,56 @@ span.mark__open-work {
 .rack__weekly-profile--out b {
     color: #ff7b72;
 }
-/* With no summary beside it the allowance has the row to itself: one line of profiles, not two.
-   Each number sits against its own label there. Pushed to its cell's far edge, as in the two
-   narrow columns, it lands beside the NEXT profile's label and reads as that one's. */
-.rack__weekly:only-child {
-    max-width: none;
+.rack__weekly-profile:hover {
+    border-color: currentColor;
 }
-.rack__weekly:only-child .rack__weekly-profiles {
-    grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
+.rack__weekly--inline,
+.rack__weekly--inline .rack__weekly-profiles {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    max-width: max-content;
 }
-.rack__weekly:only-child .rack__weekly-profile b {
-    margin-left: 0;
+.rack__weekly--inline .rack__weekly-profile {
+    flex-direction: row;
+    gap: 5px;
+    flex: none;
+    padding-inline: 6px;
+}
+.rack__weekly--inline .rack__weekly-label {
+    white-space: nowrap;
+    margin: 0;
+}
+.usage-dialog {
+    max-width: min(410px, 86vw);
+    background: #1c232d;
+    color: #e2eaf5;
+    padding: 18px;
+    border: 1px solid #475364;
+    border-radius: 10px;
+    overflow-wrap: anywhere;
+}
+.usage-dialog::backdrop {
+    background: #06090fbf;
+}
+.usage-dialog button {
+    float: right;
+    background: none;
+    color: inherit;
+    border: 0;
+    cursor: pointer;
+}
+.rack__jump {
+    flex: none;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    padding: 5px;
+    background: #233f3d;
+    color: var(--color-accent-green);
+    border: 1px solid #558e80;
+    border-radius: 5px;
+    cursor: pointer;
 }
 .rack__create-toggle {
     width: 100%;
@@ -5419,8 +5609,12 @@ span.mark__open-work {
     margin-top: 0;
     padding: 4px 6px;
     border-bottom: 0;
-    color: var(--color-accent-green, #a9e2c9);
-    font-size: 17px;
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--rack-surface);
+    color: var(--rack-text);
+    font-size: 15px;
     font-weight: 600;
 }
 .row__directory-toggle {
@@ -5467,9 +5661,17 @@ span.mark__open-work {
     font-size: 15px;
     font-weight: 550;
 }
+.row--focused .row__main .row__name {
+    color: var(--selection);
+    font-weight: 750;
+}
+.row--focused .row__name--door:hover:not(:disabled) {
+    background: var(--selection);
+    color: var(--fui-control-fill);
+}
 .row__who,
 .row__ctx-col {
-    font-size: 11px;
+    font-size: 12px;
 }
 .row__who {
     color: var(--rack-muted);
@@ -5507,10 +5709,8 @@ span.mark__open-work {
 </style>
 
 <style scoped>
-.row:is(.row--family, .row--child) {
-    background-image: linear-gradient(color-mix(in srgb, var(--family-color) 7%, transparent) 0 100%);
-}
 .row:is(.row--family, .row--child):not(.row--focused) {
+    background-image: linear-gradient(color-mix(in srgb, var(--family-color) 7%, transparent) 0 100%);
     border-left-color: color-mix(in srgb, var(--family-color) 56%, transparent);
 }
 .row--family {
@@ -5635,10 +5835,6 @@ html:not(.fui-motion-off) .rack__update-dot--busy {
 }
 .rack__tools {
     justify-content: start;
-}
-.rack .rack__weekly-profile {
-    position: relative;
-    padding-bottom: 5px;
 }
 .rack__weekly-profile i {
     position: absolute;

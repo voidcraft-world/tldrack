@@ -115,6 +115,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -386,11 +387,32 @@ def work_children(rows: Iterable[tuple[int, int, str]], pids: Iterable[int]) -> 
     caffeinate" is BACKGROUND WORK in the module header. Every pid asked about
     gets an answer, 0 when it has none (or is not in the table at all).
     """
-    counts = dict.fromkeys(pids, 0)
-    for _pid, ppid, command in rows:
-        if ppid in counts and WORK_CHILD_MARKER in command:
-            counts[ppid] += 1
-    return counts
+    return {pid: len(jobs) for pid, jobs in work_shells(rows, pids).items()}
+
+
+def work_shells(rows: Iterable[tuple[int, int, str]], pids: Iterable[int]) -> dict[int, list[int]]:
+    """The wrapper pids behind each count, from the same process table."""
+    shells: dict[int, list[int]] = {pid: [] for pid in pids}
+    for pid, ppid, command in rows:
+        if ppid in shells and WORK_CHILD_MARKER in command:
+            shells[ppid].append(pid)
+    return shells
+
+
+_LEAD_WAIT = re.compile(
+    r"(?:(?:\S*/)?python[\d.]*\s+)?(?:\S*/)?tldrack lead wait"
+    r"(?: --after[= ]\d+| --timeout[= ]\d+(?:\.\d+)?| --json)*"
+)
+
+
+def lone_wait_shells(rows: Iterable[tuple[int, int, str]], shells: Mapping[int, list[int]]) -> set[int]:
+    """Only a wrapper running the wait alone. A command can quote 'lead wait' or run it
+    alongside real work. Check the actual child, never the wrapper's command text."""
+    children: dict[int, list[str]] = {jobs[0]: [] for jobs in shells.values() if len(jobs) == 1}
+    for _pid, parent, command in rows:
+        if parent in children:
+            children[parent].append(command)
+    return {pid for pid, commands in children.items() if len(commands) == 1 and _LEAD_WAIT.fullmatch(commands[0])}
 
 
 def read_process_table() -> str | None:

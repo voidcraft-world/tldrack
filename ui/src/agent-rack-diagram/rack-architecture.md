@@ -216,12 +216,14 @@ Small JSON records the sessions share, off until the operator switches it on. A 
 name in the request, and every write names the revision it read, so a stale one is refused, not merged. Beside
 it, each session's own checklist: synced from its Markdown, ticked by it or a verified child, drawn as its row's
 progress. And findings, behind the same switch: a session reports a bug, or claims that a pull request fixes one, from its
-pane. Only the operator's page groups reports of one problem and decides about them.
+pane. The rack only counts what waits. On the findings page the operator groups reports of one
+problem and decides about them. A fix job is one agent on one problem: only the operator starts it, and it ends in a pull
+request that waits, or in why there is none.
 
 ```mermaid
 flowchart TD
     switch["Settings: Shared memory<br/>features.json, off by default<br/>asked on every request"]
-    cli["tldrack memory<br/>observe · get · list · set · rm · finding<br/>an agent in its own pane"]
+    cli["tldrack memory<br/>observe · get · list · set · rm · finding · fixed<br/>an agent in its own pane"]
     route["/memory (bridge)<br/>X-VC-Pane → session → lineage, coordinator run<br/>scope: rack · run · session"]
     store["MemoryStore (rack.sqlite)<br/>if_rev checked in one write transaction<br/>revs never go back"]
     stale["409 stale<br/>the current record, nothing written<br/>exit 3: reread, then decide"]
@@ -240,7 +242,8 @@ flowchart TD
     plancli -->|"POST /checklist/mine"| checklists
     checklists -->|"summaries in memory"| row
     pane["An agent in its own pane<br/>what it saw, its impact, evidence, the next check"]
-    page["The operator's page<br/>promote · link · ungroup · defer · resolve · dismiss · reopen"]
+    waits["Rack › TO REVIEW<br/>numbers only, every 15 s<br/>each opens its tab of the findings page"]
+    page["Findings page › FINDINGS<br/>group · link · ungroup · defer · resolve · dismiss · reopen<br/>RESOLVE ALL FIXED: two presses, one decision each"]
     findingroute["/findings (bridge)<br/>author, source and run from the pane"]
     findings["FindingStore (rack.sqlite)<br/>append-only: reports, fix claims, groups, decisions<br/>no memory key reaches it"]
     switch -->|"off: 503"| findingroute
@@ -250,8 +253,24 @@ flowchart TD
     pane -->|"tldrack memory fixed, a pull request's link"| cli
     cli -->|"POST /findings/fix"| findingroute
     page -->|"POST /findings/action, with the decision secret"| findingroute
-    page -->|"GET /findings/counts · GET /findings"| findingroute
+    page -->|"GET /findings · counts · POST /findings/match"| findingroute
+    waits -->|"GET /findings/counts"| findingroute
+    landed["POST /fixes/landed (bridge)<br/>is the fix on its default branch?<br/>landed is kept, the rest is asked again after a pause"]
+    github["GitHub<br/>the operator's own gh, reads only"]
+    switch -->|"off: 503"| landed
+    page -->|"POST /fixes/landed, for the fixes it draws"| landed
+    landed -->|"only while a page asks, bounded"| github
     findingroute --> findings
+    fixroute["/fixes · /fixes/counts · /fixes/action · /fixes/session (bridge)<br/>which job is its agent's pane's to tell"]
+    fixjobs["FixStore and FixEngine (rack.sqlite)<br/>at most the limit at once, one worktree and session each"]
+    fixer["A fix job's agent<br/>tldrack fix brief · ready · cannot"]
+    switch -->|"off: 503"| fixroute
+    operator["The operator<br/>start · stop · limit · close, with the decision secret"]
+    operator -->|"POST /fixes/action"| fixroute
+    fixer -->|"POST /fixes/session"| fixroute
+    fixroute --> fixjobs
+    fixjobs -->|"starts it, through the worktree plugin"| fixer
+    fixjobs -->|"ready: the fix claim, in the same transaction"| findings
     checklists -->|"the source session's progress, by lineage"| findingroute
 ```
 
@@ -264,7 +283,7 @@ ones can be saved later without running the reviewer again. Reviews start off: u
 
 ```mermaid
 flowchart TD
-    page["The operator's page<br/>offer · start · cancel · rerun · retry save"]
+    page["Findings page › REVIEWS<br/>REVIEW on a row opens it, and starts nothing<br/>offer · start · cancel · rerun · retry save"]
     route["/reviews (bridge)<br/>loopback, no-store, no session's door"]
     service["ReviewService<br/>reserve → pin → send → report → findings"]
     evidence["Pinned evidence<br/>transcript, commits, files, checklist<br/>whether its list of changed files is complete<br/>read twice, digests checked again"]
@@ -289,7 +308,8 @@ a worker only in its own brief, and its lead is not told. Off until the operator
 
 ```mermaid
 flowchart TD
-    page["The operator's page<br/>reflect · keep · drop · renew · retire"]
+    waits["Rack › TO REVIEW<br/>runs and drafts that wait"]
+    page["Findings page › LESSONS<br/>reflect · keep · drop · renew · retire"]
     route["/lessons (bridge)<br/>loopback, no-store"]
     service["LessonService<br/>one thread, one run at a time"]
     evidence["The run's packet<br/>steps, questions, corrections, failing checks<br/>and the lessons the repository has"]
@@ -298,6 +318,7 @@ flowchart TD
     runs["LEAD runs (rack.sqlite)<br/>and each run's folder"]
     page -->|"POST /lessons/action, with the decision secret"| route
     page -->|"GET /lessons · counts · comparison"| route
+    waits -->|"GET /lessons/counts"| route
     route --> service
     worker["A worker that was given a lesson<br/>tldrack lead lesson L-… --wrong"]
     worker -->|"POST /lead/lesson, known by its pane: pauses it"| service

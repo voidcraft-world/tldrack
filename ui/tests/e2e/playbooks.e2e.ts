@@ -25,7 +25,7 @@ import { after, before, describe, test } from 'node:test';
 import type { Page } from 'playwright';
 import { PLAYBOOKS_PAGE } from '../../src/config/pages.ts';
 import {
-    type BoardHands, UI_TIMEOUT_MS, arg_session, board_hands, briefed_sessions, build_playbook, close_session, eventually, open_page, open_rack,
+    type BoardHands, UI_TIMEOUT_MS, arg_session, board_hands, briefed_sessions, build_playbook, close_session, come_back, eventually, open_page, open_rack,
     restart_bridge, review_double, run_in_pane, save_directories, select_row, session_lineage, set_feature, spawn_shell, start_rack,
     step_says, step_session_in, step_sessions, stop_rack, terminal_arg, terminal_ready, watch, worker_brief,
 } from './harness.ts';
@@ -48,7 +48,7 @@ describe('a playbook of two directories and a step after both', { timeout: 240_0
     /** Flip the feature, and come back to both open pages: each reads its switch again then. */
     const switch_to = async (on: boolean): Promise<void> => {
         await set_feature('playbooks', on);
-        for (const page of [board, rack]) await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        for (const page of [board, rack]) await come_back(page);
     };
 
     let fern: string;

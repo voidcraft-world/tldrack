@@ -264,6 +264,35 @@ def test_tick_reads_the_process_table_once_not_once_per_row():
     assert [store.get(s)["state"] for s in ("vc-2", "vc-3", "vc-4")] == ["background", "background", "busy"]
 
 
+def test_a_wait_must_be_the_only_job_and_a_change_of_kind_pushes_even_at_one_job():
+    log = []
+    wrapper = job(50, 1).replace("sleep 300", "tldrack lead wait")
+    wait = "51 50 /tools/python3.14 /bin/tldrack lead wait --after 42\n"
+    build = "52 50 make all\n"
+    processes = FakeProcesses(wrapper + wait)
+    arbiter = arbiter_for(StatusStore(), {"vc-2": entry("background", 1.0)}, 100.0, log, processes)
+    arbiter.tick()
+    assert arbiter.background_work() == ({"vc-2": 1}, {"vc-2"})
+    log.clear()
+    processes.text = wrapper + build
+    arbiter.tick()
+    assert arbiter.background_work() == ({"vc-2": 1}, set())
+    assert log == ["changed"]
+    for children in (build + wait, wait + build, "53 50 echo tldrack lead wait\n", ""):
+        processes.text = wrapper + children
+        arbiter.tick()
+        assert arbiter.background_work() == ({"vc-2": 1}, set())
+    processes.text = wrapper + wait + job(53, 1)
+    arbiter.tick()
+    assert arbiter.background_work() == ({"vc-2": 2}, set())
+    processes.text = wrapper + "51 50 tldrack lead wait\n"
+    arbiter.tick()
+    assert arbiter.background_work() == ({"vc-2": 1}, {"vc-2"})
+    processes.text = None
+    arbiter.tick()
+    assert arbiter.background_work() == ({}, set())
+
+
 def test_no_believable_entries_means_no_ps_at_all():
     processes = FakeProcesses()
     arbiter_for(StatusStore(), {}, 100.0, [], processes).tick()

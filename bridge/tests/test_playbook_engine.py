@@ -16,12 +16,11 @@ import pytest
 
 from dev_page import DEV_SETTINGS
 from tldrack import main as main_module
-from tldrack import snapshot
+from tldrack import session_engine, snapshot
 from tldrack.features import PLAYBOOKS, FeatureSwitches
 from tldrack.icons import SessionIconStore
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
-from tldrack.playbooks import engine as playbook_engine
 from tldrack.playbooks.engine import (
     FIRST_PROMPT,
     FIRST_TURN_SECONDS,
@@ -33,7 +32,6 @@ from tldrack.playbooks.engine import (
     HELD_SESSIONS,
     HELD_UNKNOWN,
     RETRY_SECONDS,
-    START_GRACE_SECONDS,
     LiveSession,
     PlaybookEngine,
     Start,
@@ -44,6 +42,7 @@ from tldrack.playbooks.store import PlaybookStore
 from tldrack.playbooks.wire import PLAYBOOK_LINE_MAX, check_verb
 from tldrack.profiles import PROMPT_KINDS, Profile, ProfileRegistry
 from tldrack.rack_db import RackDb
+from tldrack.session_engine import START_GRACE_SECONDS
 from tldrack.session_names import SessionNameStore
 
 from test_playbook_store import agent, body_of, directories, press, save, saved, started, states, you
@@ -640,7 +639,7 @@ def test_a_run_never_closes_the_sessions_of_another(world):
 
 
 def test_the_thread_looks_at_start_when_woken_and_on_a_tick_only_while_a_run_is_open(world, monkeypatch):
-    monkeypatch.setattr(playbook_engine, "TICK_SECONDS", 0.01)
+    monkeypatch.setattr(session_engine, "TICK_SECONDS", 0.01)
     looks, looked = [], threading.Semaphore(0)
     advance = world.engine.advance
 

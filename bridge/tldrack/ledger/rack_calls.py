@@ -76,7 +76,7 @@ COHORTS = ("lead", "worker", "plain")
 #: this share of observed context bytes in either cohort. Only compared against, never decided here.
 GO_SHARE = 0.05
 
-LEAD_TAG, WORKER_TAG = RACK_TAGS  # "<rack-wake", "<lead-message"
+LEAD_TAG, WORKER_TAG = RACK_TAGS[:2]  # "<rack-wake", "<lead-message"
 
 
 # ── the classifier ──────────────────────────────────────────────────────────

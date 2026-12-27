@@ -203,9 +203,11 @@ test('links follow the first rack and release their geometry on a live effects c
     const repo = page.get('[aria-label="Office or repository view"]');
     await repo.trigger('click');
     expect(page.find(lens).exists()).toBe(false);
+    expect(page.find('.office__current').exists()).toBe(false);
     expect(page.emitted('repo')?.[0]).toEqual(['{"verb":"open"}']);
     await repo.trigger('click');
     expect(page.get<HTMLSelectElement>(lens).element.value).toBe('context');
+    expect(page.get('.office__current strong').text()).toBe('lead');
     page.unmount();
 });
 
@@ -273,6 +275,47 @@ test('right drag switches between a floor grab and looking in place as zoom chan
 
 const row = (session: string) => ({ session, state: 'busy' as const, live: true });
 const rack_of = (names: string[], focused: string | null) => ({ sessions: names.map(row), focused, reachable: names.length > 0, frozen: false });
+
+test('the bottom row follows the current desk and clears when its session disappears', async () => {
+    const { page, rack } = mount_office(true);
+    const sessions = [{ ...row('alpha'), auto_name: 'Export logs' }, row('beta')];
+    const title = () => page.find('.office > .office__current strong');
+    expect(title().exists()).toBe(false);
+    await page.setProps({ rack: { ...rack, sessions, focused: 'alpha' } });
+    expect(title().text()).toBe('Export logs');
+    expect(title().attributes('title')).toBe('Export logs');
+    await page.setProps({ rack: { ...rack, sessions, focused: 'beta' } });
+    expect(title().text()).toBe('beta');
+    await page.setProps({ rack: { ...rack, focused: 'beta' } });
+    expect(title().exists()).toBe(false);
+    page.unmount();
+});
+
+test('the bottom row shows the selected folder and its full path, including linked worktrees', async () => {
+    const { page, rack } = mount_office(true);
+    const directory = () => page.find('.office__directory');
+    const island = { path: '~/worktrees/app-wt-3', label: 'feat/export', title: 'Export', pr_state: 'open' as const };
+    const sessions = [
+        { ...row('alpha'), cwd: '/projects/app/reports/', repo: 'app' },
+        { ...row('beta'), cwd: '/projects/app', repo: 'app', island },
+        { ...row('gamma'), repo: 'docs' },
+        row('delta'),
+    ];
+    const select = (focused: string) => page.setProps({ rack: { ...rack, sessions, focused } });
+    await select('alpha');
+    expect(directory().text()).toBe('reports');
+    expect(directory().attributes('title')).toBe('/projects/app/reports/');
+    await select('beta');
+    expect(directory().text()).toBe('app-wt-3');
+    expect(directory().attributes('title')).toBe(island.path);
+    expect(page.get('.office__worktree').text()).toBe('PR OPEN');
+    await select('gamma');
+    expect(page.find('.office__worktree').exists()).toBe(false);
+    expect(directory().text()).toBe('docs');
+    await select('delta');
+    expect(directory().exists()).toBe(false);
+    page.unmount();
+});
 
 test('a focus the rack restores or re-adopts leaves the camera where it was; a pressed row moves it', async () => {
     const frame = setup_camera();
@@ -442,5 +485,27 @@ test('a pinch travels past the point the camera orbits, toward what is between t
         if (grip === 0) expect(view.position.clone().sub(start).normalize().distanceTo(ray)).toBeLessThan(0.05);
     }
     expect(view.position.distanceTo(start)).toBeGreaterThan(20);
+    page.unmount();
+});
+
+test('embedded overview follows the selected room, restores all desks and opens the terminal', async () => {
+    const { page, rack, tick } = mount_office(true);
+    const sessions = [{ ...rack.sessions[0], repo: 'one', cwd: '/projects/one' }, { ...rack.sessions[0], repo: 'two', session: 'beta', state: 'attention' as const }];
+    await page.setProps({ compact: true, rack: { ...rack, sessions, focused: 'alpha' } });
+    tick();
+    const summary = () => page.get('.office__summary');
+    expect(summary().text()).toContain('1 waiting');
+    await page.get('.office__directory').trigger('click');
+    expect(summary().text()).toContain('0 waiting');
+    await page.setProps({ rack: { ...rack, sessions, focused: 'beta' } });
+    tick();
+    expect(summary().text()).toContain('0 working');
+    await summary().get('button').trigger('click');
+    expect(summary().text()).toContain('1 working');
+    const wall = summary().get('button:last-child');
+    await wall.trigger('click');
+    expect(wall.attributes('aria-pressed')).toBe('true');
+    await page.get('.office__title').trigger('click');
+    expect(page.emitted('focus')).toHaveLength(1);
     page.unmount();
 });

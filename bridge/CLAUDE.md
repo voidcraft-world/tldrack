@@ -341,8 +341,12 @@ Small JSON values the rack's sessions keep under a key, in one of three scopes: 
   - `POST /findings` is a session's submission, and `POST /findings/fix` its claim that a pull request fixes one, which changes no state. Both are stamped from its pane and answer a receipt. `POST /findings/match` says which known problems a description looks like: owned by `tldrack/finding_match.py` — see the note there. A reviewer has no route. The CLI is `tldrack memory finding`, which asks that first, and `fixed` (`tldrack/memory_cli.py`). `/hook` names it once per conversation.
   - `POST /findings/action` is the operator's (promote, group, ungroup, decide): no pane, but the decision secret and an allowed Origin. Groups and fixes are read from the history, never stored.
   - `GET /findings` is a page, or with `?id=` one finding and its history; with `?id=` or `?lineage=` it says that session's checklist `progress` (null: unknown). `GET /findings/counts` opens no report. An unknown id is no 404: that is an older bridge.
+  - `POST /fixes/landed` asks GitHub which fixes are on their default branch: owned by `tldrack/fixes/landed.py` — see the note there.
 
-Tests: `tests/test_findings.py`, `tests/test_shared_memory.py` (the stores), `tests/test_memory_cli.py`, `tests/test_finding_hooks.py`, `tests/test_finding_match.py`, `tests/test_finding_routes.py`, `tests/test_memory_routes.py` (over real HTTP, replaying the two exchanges of `schemas/tests/fixtures/`).
+- **A fix job** is one agent on one problem, from the operator's FIX to its pull request; it merges nothing and closes no finding. Only `tldrack/fixes/engine.py` starts one: owned there (package map: `tldrack/fixes/__init__.py`).
+  - `POST /fixes/action` is the operator's (start, stop, limit, close), behind the decision secret; `GET /fixes` and `/fixes/counts` read. `POST /fixes/session` is its agent's (`tldrack fix brief|ready|cannot`), whose pane says which job. Only that brief holds a report's text. Owned by `tldrack/fixes/service.py` — see the note there.
+
+Tests: `tests/test_fixes_*.py`, `tests/test_findings.py`, `tests/test_shared_memory.py` (the stores), `tests/test_memory_cli.py`, `tests/test_finding_hooks.py`, `tests/test_finding_match.py`, `tests/test_finding_routes.py`, `tests/test_memory_routes.py` (over real HTTP, replaying the two exchanges of `schemas/tests/fixtures/`).
 
 ## The reviewer
 

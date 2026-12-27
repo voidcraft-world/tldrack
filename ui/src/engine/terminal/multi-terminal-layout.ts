@@ -18,6 +18,7 @@ import type { SessionLineage } from '@tldrack/schemas/session-lineage.ts';
 import type { NextStep } from '@tldrack/schemas/next-step.ts';
 import type { SessionLead, SessionWorker } from '@tldrack/schemas/lead.ts';
 import type { PlaybookSession } from '@tldrack/schemas/playbook-session.ts';
+import { lead_wait_mark } from './session-status-emoji.ts';
 import { session_families, flatten_family, visible_families } from './session-families.ts';
 import { render_query, type TerminalRenderOptions } from './terminal-render-options.ts';
 import type { PrStage } from './pr-stage.ts';
@@ -457,10 +458,14 @@ export interface RackCohort {
  *  bucket of unknowns, not a project. */
 export const UNGROUPED_COHORT_LABEL = '(no path)';
 
-/** Split on both separators and drop empties, so a trailing slash, a doubled
- *  slash and a Windows path all reduce to the same segment list. */
-function path_segments(cwd: string): string[] {
-    return cwd.split(/[/\\]+/).filter((part) => part.length > 0);
+/** Keep the actual folder name, including worktree suffixes, across both path separators. */
+export function directory_name(path: string): string | null {
+    return (
+        path
+            .split(/[/\\]+/)
+            .filter(Boolean)
+            .at(-1) ?? null
+    );
 }
 
 /** Trailing worktree marker: `-wt`, `_worktree2`, `.worktrees`, `-wt-3`… Kept
@@ -498,9 +503,8 @@ export function normalize_cohort_label(segment: string): string {
 export function cohort_label_for(entry: RackSession): string | null {
     if (entry.repo) return entry.repo;
     if (!entry.cwd) return null;
-    const segments = path_segments(entry.cwd);
-    if (segments.length === 0) return null;
-    return normalize_cohort_label(segments[segments.length - 1]);
+    const folder = directory_name(entry.cwd);
+    return folder ? normalize_cohort_label(folder) : null;
 }
 
 /**
@@ -922,7 +926,8 @@ function session_row_text(entry: RackSession, is_focused: boolean, usual_model: 
     // Only surface the message when it's the reason you're being summoned;
     // otherwise it's stale narration of whatever last happened.
     if (entry.state === 'attention' && entry.message) segments.push({ text: entry.message, role: 'message' });
-    // A background row's reason to look twice: work you would kill by closing it.
-    if (entry.live && entry.state === 'background') segments.push({ text: background_jobs_label(entry.background_jobs) });
+    if (entry.live && entry.state === 'background') {
+        segments.push({ text: lead_wait_mark(entry)?.label ?? background_jobs_label(entry.background_jobs) });
+    }
     return { text: segments.map((segment) => segment.text).join(' · '), segments };
 }

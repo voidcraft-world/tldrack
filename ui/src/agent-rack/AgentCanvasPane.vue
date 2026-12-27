@@ -76,6 +76,8 @@ function open_review(): void {
 }
 
 const props = defineProps<{
+    quiet?: boolean;
+    expanded?: boolean;
     src: string | null;
     agent?: RackSession | null;
     lead_run?: LeadRun | null;
@@ -93,6 +95,7 @@ const props = defineProps<{
 const { on: playbooks_on } = use_feature_switch((path) => `${props.bridge_origin}${path}`, PLAYBOOKS_FEATURE);
 
 const emit = defineEmits<{
+    (event: 'focus'): void;
     (event: 'select', session: string): void;
     (event: 'find', session: string, text: string): void;
     /** A verb from the office's right-click menu (`agent-office/office-menu.ts`). */
@@ -240,6 +243,7 @@ function nudge(delta: number): void {
 <template>
     <section ref="pane" class="canvas" :class="[`canvas--${layout}`, { 'canvas--dragging': dragging }]" aria-label="Agent canvas">
         <div
+            v-if="!expanded"
             class="canvas__grip"
             role="separator"
             :aria-orientation="horizontal ? 'horizontal' : 'vertical'"
@@ -344,6 +348,9 @@ function nudge(delta: number): void {
                     @dragging="section_dragging"
                 >
                     <AgentOfficeView
+                        compact
+                        :quiet="quiet"
+                        @focus="emit('focus')"
                         embedded
                         :rack="rack"
                         :stale="stale"
@@ -443,19 +450,6 @@ function nudge(delta: number): void {
     flex-wrap: wrap;
     gap: 6px;
     padding: 6px 8px;
-}
-/* Share the stage only when the full row fits beside OFFICE | REPO and FIT.
-   A narrow canvas gives the buttons their own space above the scene. */
-@container (min-width: 740px) {
-    .canvas__office--on .canvas__tools {
-        position: absolute;
-        z-index: 3;
-        top: 8px;
-        left: 8px;
-        right: 230px;
-        padding: 0;
-        pointer-events: none;
-    }
 }
 .canvas__view-toggle {
     flex: none;

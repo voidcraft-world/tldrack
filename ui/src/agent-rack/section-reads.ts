@@ -22,9 +22,9 @@
 import { z } from 'zod';
 
 import { decision_secret_cache, post_with_secret, with_decision_secret } from './lead-client.ts';
-import { read_checked } from './paged-reads.ts';
+import { posting, read_checked } from './paged-reads.ts';
 import type { SectionBrowser, SectionBrowserDeps } from './switched-section.ts';
-import { poller_io, type FetchImpl } from './worktree-client.ts';
+import { poller_io } from './worktree-client.ts';
 
 /** An error sentence, as drawn. */
 const ERROR_CHARS = 200;
@@ -172,17 +172,7 @@ export function create_section_reads<Code extends string>(deps: SectionReadsDeps
         { timeout_ms, body }: { timeout_ms?: number; body?: unknown } = {}
     ): Promise<Read<T>> {
         const url = deps.base_url(query === '' ? route : `${route}?${query}`);
-        const ask_with: FetchImpl =
-            body === undefined
-                ? do_fetch
-                : (input, init) =>
-                      do_fetch(input, {
-                          ...init,
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify(body),
-                      });
-        const answer = await read_checked(url, schema, ask_with, timeout_ms);
+        const answer = await read_checked(url, schema, body === undefined ? do_fetch : posting(do_fetch, body), timeout_ms);
         if (answer.kind !== 'refused') return answer;
         const { code, error } = refusal(deps.refusals, answer.status, answer.body);
         return { kind: code === 'off' ? 'off' : 'failed', error };

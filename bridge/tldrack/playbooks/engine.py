@@ -12,7 +12,7 @@ wears that lineage from its first moment, so the lineage alone says what became 
 - Its session is there: the step runs.
 - The start was refused before tmux was asked: the step is `ready` again at once.
 - Nobody can tell yet (the bridge was killed, tmux timed out or failed): a tmux call that is still under way can make the
-  session a moment later, so the step is given back only once its session was missing for START_GRACE_SECONDS.
+  session a moment later, so the step is given back only once its session was missing for START_GRACE_SECONDS (session_engine.py).
 
 tmux that cannot be read is not a tmux with no sessions: then nothing is decided and nothing starts.
 
@@ -42,21 +42,16 @@ from __future__ import annotations
 
 import os.path
 import sqlite3
-import threading
-import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import KW_ONLY, dataclass, field
+from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 from tldrack.playbooks.questions import StepQuestions
 from tldrack.playbooks.store import Claimed, PlaybookStore, StoredRun, StoredStep
 from tldrack.playbooks.wire import PLAYBOOK_SESSIONS_MAX, OpenRunAction, any_line
 from tldrack.profiles import PROMPT_KINDS
+from tldrack.session_engine import Close, LiveSession, SessionEngine, Sessions, close_while
 
-#: How often an open run is looked at when nothing woke the engine.
-TICK_SECONDS = 15.0
-#: Longer than the bridge waits for tmux to make a session (main.py `SPAWN_TIMEOUT_SECONDS`).
-START_GRACE_SECONDS = 30.0
 #: Between two starts of a step whose first one was refused.
 RETRY_SECONDS = 60.0
 #: So long after its claim, a session with no turn behind it is about to begin one. After that its prompt was lost.
@@ -85,16 +80,6 @@ HELD_ACCOUNT = "No account can start a session right now"
 HELD_CLAUDE = "No Claude account can start a session right now, and a step with skills needs one"
 
 
-class LiveSession(NamedTuple):
-    """A session that is there and wears a step's lineage. `state` is the rack's word for it, `prompted` that a turn is known
-    to have run in it, `ended` that its job is over while its pane is still held open."""
-
-    name: str
-    state: str
-    prompted: bool = False
-    ended: bool = False
-
-
 class Start(NamedTuple):
     """The session to start for a claimed step. `title` names it on the rack."""
 
@@ -113,15 +98,13 @@ class Rack:
     - `resolve`: `LaunchDirectories.resolve`.
     - `pick`: AUTO's account among these CLIs, or None when none can start a session.
     - `spawn`: a status and a body, as `POST /spawn` has them. Below 500, and 503, nothing was started.
-    - `close`: close the session of this name, as `POST /kill-session` does and with its answer, if `still` says yes when
-      asked right before.
     """
 
-    sessions: Callable[[], Mapping[str, LiveSession] | None]
+    sessions: Sessions
     resolve: Callable[[object], str]
     pick: Callable[[tuple[str, ...]], str | None]
     spawn: Callable[[Start], tuple[int, Mapping[str, Any]]]
-    close: Callable[[str, Callable[[], bool]], tuple[int, Mapping[str, Any]]]
+    close: Close
     on: Callable[[], bool] = lambda: True
     changed: Callable[[], None] = lambda: None
     log: Callable[[str], None] = lambda _line: None
@@ -153,58 +136,21 @@ def _refused_line(error: object) -> str:
 
 
 @dataclass
-class PlaybookEngine:
+class PlaybookEngine(SessionEngine):
+    """When it looks, and what it does of a session that never came: owned by session_engine.py, see the notes there."""
+
+    NAME = "playbooks"
+
     store: PlaybookStore
     rack: Rack
-    _: KW_ONLY
-    monotonic: Callable[[], float] = time.monotonic
     questions: StepQuestions = field(default_factory=StepQuestions, init=False, repr=False)
-    _pass: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
-    _wake: threading.Event = field(default_factory=threading.Event, init=False, repr=False)
-    _stopped: threading.Event = field(default_factory=threading.Event, init=False, repr=False)
-    _thread: threading.Thread | None = field(default=None, init=False, repr=False)
-    #: Whether a run was open at the last look. True until the first one.
-    _open: bool = field(default=True, init=False)
     #: Why each `ready` step is held, by run and step, as the last pass found it. Replaced whole, never edited.
     _holds: Mapping[tuple[str, str], str] = field(default_factory=dict, init=False, repr=False)
     #: A refused start: when the step may be tried again, and why it was refused.
     _refused: dict[tuple[str, str], tuple[float, str]] = field(default_factory=dict, init=False, repr=False)
-    #: When the session of each `starting` step was first found missing.
-    _missing: dict[str, float] = field(default_factory=dict, init=False, repr=False)
 
-    # ── When it looks ──
-
-    def start(self) -> None:
-        if self._thread is None:
-            self._wake.set()  # the first look is now
-            self._thread = threading.Thread(target=self._loop, name="playbooks", daemon=True)
-            self._thread.start()
-
-    def stop(self) -> None:
-        """No session is started after this but one that is being started now."""
-        self._stopped.set()
-        self._wake.set()
-
-    def wake(self) -> None:
-        """Look now: a run was started, or a step was settled. Safe on any thread, and it waits for nothing."""
-        self._open = True
-        self._wake.set()
-
-    def session_moved(self) -> None:
-        """A session ended, or its turn did. With no open run that is nothing to the engine."""
-        if self._open:
-            self._wake.set()
-
-    def _loop(self) -> None:
-        while not self._stopped.is_set():
-            woken = self._wake.wait(TICK_SECONDS)
-            self._wake.clear()
-            if not (woken or self._open):
-                continue
-            try:
-                self.advance()
-            except Exception as err:  # noqa: BLE001 — one bad pass must not end the ones after it
-                self.rack.log(f"playbooks: a pass failed ({type(err).__name__})")
+    def _log(self, line: str) -> None:
+        self.rack.log(line)
 
     # ── A pass ──
 
@@ -232,7 +178,7 @@ class PlaybookEngine:
     def _settle_starting(self, runs: list[StoredRun]) -> bool:
         """What became of each step that is `starting`: see A STEP IS STARTED ONCE."""
         waiting = [step["lineage"] for run in runs for step in run["steps"] if step["state"] == "starting" and step["lineage"]]
-        self._missing = {lineage: at for lineage, at in self._missing.items() if lineage in waiting}
+        self._await_only(waiting)
         live = self.rack.sessions() if waiting else None
         if live is None:
             return False
@@ -241,7 +187,7 @@ class PlaybookEngine:
             if lineage in live:
                 self.store.up(lineage)
                 moved = True
-            elif self.monotonic() - self._missing.setdefault(lineage, self.monotonic()) >= START_GRACE_SECONDS:
+            elif self._never_came(lineage):
                 self.store.lost(lineage)
                 moved = True
         return moved
@@ -379,11 +325,8 @@ class PlaybookEngine:
         return closed, left
 
     def _close(self, session: LiveSession, step: StoredStep) -> tuple[int, Mapping[str, Any]]:
-        def still() -> bool:
-            now = (self.rack.sessions() or {}).get(step["lineage"] or "")
-            return now is not None and now.name == session.name and not self._works(now, step)
-
-        return self.rack.close(session.name, still)
+        lineage = step["lineage"] or ""
+        return close_while(self.rack.sessions, self.rack.close, lineage, session.name, lambda now: not self._works(now, step))
 
     # ── What the rack's rows say ──
 

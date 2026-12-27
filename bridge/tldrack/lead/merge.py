@@ -110,6 +110,9 @@ from tldrack.lead.close import GIT_TIMEOUT
 from tldrack.lead.runs import AUTO_MERGE
 
 GH_TIMEOUT = 60
+#: What `run_gh` answers when there is no `gh`, and when it was stopped at its timeout.
+GH_MISSING = 127
+GH_TIMED_OUT = "gh: TimeoutExpired"
 #: A background thread has nobody to answer a prompt; a prompt there is a hang.
 GH_ENV = {"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "GIT_TERMINAL_PROMPT": "0"}
 #: A supervisor's PATH may hold none of the usual places.
@@ -399,16 +402,18 @@ def repo_of(url: str) -> tuple[str, str] | None:
     return (match.group(1), match.group(2)) if match else None
 
 
-def run_gh(argv: list[str]) -> tuple[int, str]:
+def run_gh(argv: list[str], timeout: float = GH_TIMEOUT) -> tuple[int, str]:
     """One `gh` call: (exit code, stdout), or (code, the end of stderr) when it fails. Never a prompt, never a
-    hang past `GH_TIMEOUT`, never the bridge's own working directory's branches: every call names `--repo`."""
+    hang past `timeout`, never the bridge's own working directory's branches: every call names its repository."""
     found = shutil.which("gh") or next((f"{d}/gh" for d in GH_DIRS if os.access(f"{d}/gh", os.X_OK)), None)
     if found is None:
-        return 127, "the `gh` CLI was not found on this machine"
+        return GH_MISSING, "the `gh` CLI was not found on this machine"
     env = {**os.environ, **GH_ENV}
     try:
-        done = subprocess.run([found, *argv[1:]], capture_output=True, text=True, timeout=GH_TIMEOUT, check=False, env=env)
-    except (OSError, subprocess.TimeoutExpired) as err:
+        done = subprocess.run([found, *argv[1:]], capture_output=True, text=True, timeout=timeout, check=False, env=env)
+    except subprocess.TimeoutExpired:
+        return 1, GH_TIMED_OUT
+    except OSError as err:
         return 1, f"gh: {type(err).__name__}"
     if done.returncode:
         return done.returncode, (done.stderr.strip() or done.stdout.strip() or "gh failed")[-400:]

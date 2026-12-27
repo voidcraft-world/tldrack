@@ -17,12 +17,11 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { Locator, Page } from 'playwright';
-import { REVIEW_COUNTS_POLL_MS } from '../../src/agent-rack/review-counts.ts';
 import { FINDINGS_PAGE } from '../../src/config/pages.ts';
 import {
-    UI_TIMEOUT_MS, close_session, current_rack, eventually, finish_turn, lose_answers, open_page, open_phone, open_rack, read_findings,
+    UI_TIMEOUT_MS, close_session, current_rack, eventually, finish_turn, lose_answers, open_from_count, open_page, open_phone, open_rack, read_findings,
     restart_bridge, run_in_pane, select_row, session_lineage, set_feature, spawn_shell, stall_reads, start_rack, stop_rack,
-    terminal_ready, watch,
+    terminal_ready, waiting_count, watch,
 } from './harness.ts';
 
 const SESSION = 'import';
@@ -43,13 +42,6 @@ async function press(target: Locator): Promise<void> {
 
 /** FINDINGS on the findings page. */
 const findings_page = (): Promise<Page> => open_page(`${FINDINGS_PAGE}#findings`);
-
-/** A count of the rack's panel. One read that a busy machine let time out is made up for by the next, 15 seconds later. */
-async function counted(rack: Page, text: string): Promise<Locator> {
-    const count = rack.locator('.review-counts [data-count="open"]', { hasText: text });
-    await count.waitFor({ timeout: 3 * REVIEW_COUNTS_POLL_MS });
-    return count;
-}
 
 async function shows(section: Locator, text: string | RegExp): Promise<void> {
     await section.getByText(text).first().waitFor({ timeout: UI_TIMEOUT_MS });
@@ -85,9 +77,6 @@ async function has_history(section: Locator, expected: string[]): Promise<void> 
         { last: () => JSON.stringify(seen) },
     );
 }
-
-/** What went wrong on a findings page, without the match route: a bridge that does not have it yet answers 404, once. */
-const problems = (page: Page): string[] => watch(page).problems().filter((line) => !line.includes('/findings/match'));
 
 describe('two bugs outlive the work they were seen beside', () => {
     let original = '';
@@ -138,9 +127,7 @@ describe('two bugs outlive the work they were seen beside', () => {
 
     test('the rack counts both, and its count opens them, each with the four finished tasks of the closed session', async () => {
         rack = await open_rack();
-        const count = await counted(rack, '2 problems to review');
-        [desk] = await Promise.all([rack.waitForEvent('popup', { timeout: UI_TIMEOUT_MS }), press(count)]);
-        watch(desk);
+        desk = await open_from_count(await waiting_count(rack, 'open', '2 problems to review'));
         const section = desk.locator('.problems');
         await shows(section, 'WAITING · 2');
         for (const bug of [LABEL_BUG, CLOCK_BUG]) {
@@ -193,18 +180,18 @@ describe('two bugs outlive the work they were seen beside', () => {
         assert.equal(await small.locator('.pane__decide [data-act="resolve"]').isEnabled(), false);
         assert.equal(await small.locator('.pane__decide textarea').inputValue(), 'Looks fine from here');
         await answer_reads();
-        const refused = problems(phone);
+        const refused = watch(phone).problems();
         assert.ok(refused.length > 0 && refused.every((line) => /409/.test(line) && line.includes('/findings/action')), refused.join('\n'));
         await phone.close();
         await list.close();
-        assert.deepEqual(problems(desk), []);
+        assert.deepEqual(watch(desk).problems(), []);
         await desk.close();
     });
 
     test('after another restart both are there, one resolved and one open, with every decision', async () => {
         await restart_bridge();
         rack = await open_rack();
-        await counted(rack, '1 problem to review');
+        await waiting_count(rack, 'open', '1 problem to review');
         desk = await findings_page();
         const section = desk.locator('.problems');
         await shows(section, 'WAITING · 1');
@@ -218,6 +205,6 @@ describe('two bugs outlive the work they were seen beside', () => {
             'Open → Deferred · operator · After the release',
             `Reported · agent ${SESSION}`,
         ]);
-        assert.deepEqual([...watch(rack).problems(), ...problems(desk)], []);
+        assert.deepEqual([...watch(rack).problems(), ...watch(desk).problems()], []);
     });
 });

@@ -184,6 +184,7 @@ from tldrack.lead.watcher import (
     observe,
     worker_facts,
 )
+from tldrack.origin_tip import fetched_tip
 from tldrack.pane_typist import (
     FIRST_BRIEF_KIND,
     STALE,
@@ -849,15 +850,10 @@ class LeadService:
         return name if key else f"{name} (the first repository: this run names none)"
 
     def _origin_base(self, run: Mapping) -> str:
-        root = self._repo_root(run)
         base = run["base"]
-        ref = f"refs/remotes/origin/{base}"
-        code, _ = self.bridge.git(["git", "-C", root, "fetch", "--quiet", "--no-tags", "origin", f"+refs/heads/{base}:{ref}"])
-        if code:
+        sha = fetched_tip(self.bridge.git, self._repo_root(run), base)
+        if sha is None:
             raise LeadError(f"could not fetch origin/{base}", 503)
-        code, sha = self.bridge.git(["git", "-C", root, "rev-parse", ref])
-        if code or not SHA_RE.fullmatch(sha):
-            raise LeadError(f"could not read origin/{base}", 503)
         return sha
 
     def checkout_of(self, run: Mapping, fetch: bool) -> str | None:
@@ -1519,12 +1515,14 @@ class LeadService:
             del gone[:-SUPERSEDED_KEPT]
             return False
 
-    def wait_view(self, run_id: str) -> dict:
-        """Whether a background wait is armed for the run, and its checkpoint: what `lead status` prints."""
+    def _wait_armed(self, run_id: str) -> bool:
         with self._lock:
             current = self._waiters.get(run_id)
-        armed = current is not None and self._clock() - current[1] < WAIT_ARMED_SECONDS
-        return {"armed": armed, "cursor": self.runs.wait_cursor(run_id)}
+        return current is not None and self._clock() - current[1] < WAIT_ARMED_SECONDS
+
+    def wait_view(self, run_id: str) -> dict:
+        """Whether a background wait is armed for the run, and its checkpoint: what `lead status` prints."""
+        return {"armed": self._wait_armed(run_id), "cursor": self.runs.wait_cursor(run_id)}
 
     def _lead_acted(self, caller: Caller) -> None:
         """A LEAD verb went through: its lead is awake (§ THE BACKGROUND WAIT, 6). By its key, or by the pane the
@@ -3618,7 +3616,7 @@ class LeadService:
         run = self.runs.run_for_lead(identity)
         return run.get("plan_path") if run is not None else None
 
-    def row_fields(self, row: Mapping) -> dict:
+    def row_fields(self, row: Mapping, *, wait_shell: bool = False) -> dict:
         """Additive /snapshot fields: `lead` on a lead row, `worker` on a worker row. Absent otherwise."""
         role = self.role_of(row.get("session") or "")
         if role is None:
@@ -3626,12 +3624,15 @@ class LeadService:
         if role[0] == "lead":
             with self._lock:
                 progress = self._progress.get(role[1]) if role[1] else None
+            # The armed flag can outlive a wait. Require the actual shell and exclude open background agents too.
+            wait_only = wait_shell and row.get("background_jobs") == 1 and role[1] and self._wait_armed(role[1])
             return {
                 # The rack's progress chip (`2/5`): the run's closed steps of its eligible ones (`plan_progress`).
                 # Absent with no open run or no eligible step, so a plain or idle lead row reads as before.
                 **({"plan": dict(progress)} if progress is not None else {}),
                 "lead": {
                     "run": role[1],
+                    **({"wait_only": True} if wait_only else {}),
                     "open_decisions": len(self.inbox.open_rows(role[1])) if role[1] else 0,
                     # The pane toggle's value (runs.py § THE MERGE SETTING): `auto` or `manual`.
                     "merge": self._merge_of(row.get("session") or ""),

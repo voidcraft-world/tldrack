@@ -104,6 +104,7 @@ quota floors still take precedence over AUTO.
 | Session ledger ingest | no timed ingest; INGEST NOW still works | at once |
 | Session inspector | live explanations and execution chains are hidden | at once |
 | Incident capture | collection stops and retained incidents are cleared | at once |
+| Shared memory | no FINDINGS and no MEMORY on the findings page, agents can record nothing, and no fix job starts or answers. What is stored stays | at once |
 | Adversarial review | no REVIEW, and no review can start; one that is running is cancelled. Stored reports stay | at once |
 | LEAD lessons | no LESSONS on the findings page, no lesson in a worker's brief, and no reflection can start; one that is running is cancelled, and its session stays open. Stored lessons stay | at once |
 | [Playbooks](../README.md#playbooks) | hides the board and refuses playbook requests. Open runs wait, existing sessions continue | at once |
@@ -126,6 +127,43 @@ In a rack session, `tldrack playbook guide` explains how to propose a draft. Onl
 a run from the board. A step that names skills requires a Claude account. AUTO can choose an account
 that lacks the skill. The board lists skills it couldn't find when the run started, which can include
 Claude Code built-ins. That warning disappears on reload.
+
+### Findings
+
+Switch on **Shared memory** in Settings → Features. An agent that notices a bug outside its own task then records it from its
+pane with `tldrack memory finding`, and goes on with its work. You decide about it later, also when that session is closed.
+
+**TO REVIEW** in the rack counts what waits for you: problems that came back, fixes to confirm, problems to review and, with
+LEAD lessons on, runs and lesson drafts. Each count opens its tab of the findings page (`/findings.html`), and **OPEN** opens
+the page. Its tabs are FINDINGS, LESSONS, REVIEWS, MEMORY, TRIAL and SCRIPT RUNS; a part that is switched off has none.
+
+1. **A report is compared with what the rack knows.** When it looks like a known problem, nothing is stored: the command shows
+   that problem and exits 4. The agent runs it again, with `"repeats"` and the problem's id for the same bug, or with `--new`
+   for another one. If the comparison cannot be made, the report is stored as new, so none is lost.
+2. **Only close wording stops a report.** The same bug told in other words may still be stored as new. Open a report to see
+   what LOOKS ALIKE, or select the rows yourself, and press **GROUP**: they are one problem from then on. Nothing is grouped
+   unless you do it, and **UNGROUP** takes a report out again.
+3. **A session claims a fix** with `tldrack memory fixed <id> --pr <url>`. The problem then says **Fix waits**, and is not
+   resolved until you press **RESOLVE**, which gives that pull request as the reason when you write none.
+4. **SOLVED** keeps each resolved problem with its fix. A repeat after that shows it as **Came back**. It still counts as
+   resolved until you press **REOPEN**.
+
+Every decision needs a reason, except a RESOLVE that names a waiting fix. It stays in the problem's history.
+
+**A fix job** is one agent on one problem. The bridge has the jobs and their commands; the FIX button on the findings page comes
+with a later change. Only you start one, and it uses your plan as any other session does.
+
+- The job gets a worktree of its own, in the repository you confirm. The rack suggests one only when every report points at the
+  same repository, and leaves it empty otherwise.
+- Its agent reads the reports with `tldrack fix brief`. They reach it as quoted data, with the rules after them.
+- It ends with `tldrack fix ready --pr <url>`, and the problem says **Fix waits**, or with `tldrack fix cannot "<why>"`, which
+  leaves the problem as it was. Neither merges anything or resolves the problem: that stays yours.
+- The agent works with your own `git` and `gh`. The brief tells it never to merge or deploy, and to keep the words of a report
+  out of a public repository. That is an instruction, not a lock, so read the pull request before you merge it.
+
+**GROUP FROM A FILE** groups many reports at once from a JSON file that you or an agent prepared. The page shows each group
+before anything is stored, and **APPLY** stores them. A group that is refused says why and blocks no other, and you can press
+APPLY again: what is grouped already is left as it is. The format: [`grouping-file.ts`](../ui/src/findings-page/grouping-file.ts).
 
 ### Adversarial review and your Claude plan
 

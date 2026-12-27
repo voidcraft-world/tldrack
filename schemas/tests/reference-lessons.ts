@@ -2,7 +2,8 @@
  * The rules in the header of `src/lessons.ts`, in the fewest lines and without its caps. Replaying
  * fixtures/lessons-exchange.json through it proves the fixture says what that header says, so a store that replays the
  * fixture too agrees with both. It stands in for three parts of the bridge: the store, the end of an attempt, and the
- * choice of a step's arm, which it is told.
+ * choice of a step's arm, which it is told. That fixture is from before lessons could be applied. fixtures/fixes-exchange.json
+ * has the rest, and `applies` is a store that says it.
  */
 import { matchesGlob } from 'node:path';
 
@@ -96,10 +97,22 @@ export class ReferenceLessons {
   private readonly assignments = new Map<string, LessonAssignment>();
   private readonly switched_on: number;
   private readonly past: readonly Past[];
+  private readonly applies: boolean;
 
-  constructor(switched_on: number, past: readonly Past[]) {
+  constructor(switched_on: number, past: readonly Past[], applies = false) {
     this.switched_on = switched_on;
     this.past = past;
+    this.applies = applies;
+  }
+
+  /** The lesson as it stands, for the jobs about it. */
+  find(id: string): LessonRecord | undefined {
+    return this.held.get(id)?.record;
+  }
+
+  /** The session `by` says that `link` makes the lesson code. */
+  claim(id: string, link: string, by: { lineage: string; name: string }, at: number): void {
+    this.append(this.held.get(id)!, { kind: 'claimed', by, link }, at, { claim: { link, at } });
   }
 
   end({ repository, ...run }: Ended, at: number): void {
@@ -119,7 +132,8 @@ export class ReferenceLessons {
     if (action.action === 'keep' && words === null) return refuse('invalid');
     const reason = action.action === 'keep' ? null : (action.reason ?? null);
     const expires_at = lesson_expires_at(record, decision, at);
-    this.append(target, { kind: 'decided', decision, from: record.state, to, reason, words, expires_at }, at, { ...words, state: to, expires_at });
+    const link = action.action === 'applied' ? action.link : undefined;
+    this.append(target, { kind: 'decided', decision, from: record.state, to, reason, words, expires_at, ...(link && { link }) }, at, { ...words, state: to, expires_at, ...(link && { applied: { link, at } }) });
     return ok({ ok: true, lesson: target.record });
   }
 
@@ -132,7 +146,9 @@ export class ReferenceLessons {
       run.reflection = { ...attempt, state: 'none', reason: 'nothing_new', said: answer.none.reason };
     } else if (answer.same_as !== undefined) {
       const known = this.held.get(answer.same_as)!;
-      known.record = { ...known.record, again: known.record.again + 1 };
+      const { again, applied, came_back } = known.record;
+      const back = applied && run.ended_at > applied.at && { came_back: { runs: (came_back?.runs ?? 0) + 1, run: id, at: run.ended_at } };
+      known.record = { ...known.record, again: again + 1, ...back };
       run.reflection = { ...attempt, state: 'same_as', lesson: answer.same_as };
     } else {
       run.reflection = { ...attempt, state: 'lesson', lesson: this.draft(run, answer, evidence!, at) };
@@ -152,6 +168,11 @@ export class ReferenceLessons {
     const key = JSON.stringify([step.run, step.step]);
     const row = this.assignments.get(key) ?? { ...step, at, lessons: lessons.map(({ id, match }) => ({ id, rev: this.held.get(id)!.record.rev, match })), read_at: null };
     this.assignments.set(key, row);
+    for (const { id } of this.applies ? row.lessons : []) {
+      const runs = new Set([...this.assignments.values()].flatMap((one) => (one.lessons.some((given) => given.id === id) ? [one.run] : []))).size;
+      const target = this.held.get(id)!;
+      target.record = { ...target.record, runs };
+    }
     return ok({ ...row });
   }
 
@@ -232,7 +253,7 @@ export class ReferenceLessons {
     const kept = evidence.filter((item) => ids.has(item.id)).map(({ digest: _digest, text, ...item }) => ({ ...item, ...lesson_excerpt(text) }));
     const made = { id, seq, rev: 1, repository: run.repository, run: run.run, at, updated_at: at, state: 'draft', expires_at: null } as const;
     this.held.set(id, {
-      record: { ...made, ...words, evidence: cited, confidence, why, again: 0, reports: 0, wrong: null },
+      record: { ...made, ...words, evidence: cited, confidence, why, again: 0, reports: 0, wrong: null, ...(this.applies && { runs: 0, claim: null, applied: null, came_back: null }) },
       history: [{ kind: 'drafted', rev: 1, at, words }],
       source: { attempt: run.rev, tried, cited: kept },
     });

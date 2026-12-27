@@ -103,6 +103,17 @@ def test_a_cancel_ends_it_at_once_and_its_answer_comes_too_late(tmp_path) -> Non
     assert reading.refused({"verb": "answer", "answer": ANSWERS["lesson"]}).code == "no_reflection"
 
 
+def test_once_one_is_taken_only_that_one_may_be_sent_again(tmp_path, monkeypatch) -> None:
+    slow = threading.Event()  # its thread is slow to see that it was answered
+    monkeypatch.setattr(SessionReader, "_wait", lambda *_asked: slow.wait(WAIT) and None)
+    reading = Reading(tmp_path)
+    for _ in range(2):  # the second is of a session that lost the reply
+        assert reading.reader.said([reading.lineage], {"verb": "answer", "answer": ANSWERS["lesson"]}) == {"ok": True}
+    assert reading.refused({"verb": "answer", "answer": ANSWERS["none"]}).code == "no_reflection"
+    slow.set()
+    assert reading.end().answer == ANSWERS["lesson"]
+
+
 def test_only_its_own_lineage_opens_it(tmp_path) -> None:
     reading = Reading(tmp_path)
     assert reading.refused({"verb": "brief"}, A).code == "no_reflection"

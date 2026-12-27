@@ -1413,6 +1413,20 @@ def test_a_wait_wakes_on_an_event_written_while_it_blocks(tmp_path):
     assert ok(answers[0])["cursor"] == landed and answers[0][1]["event"]["kind"] == "asked"
 
 
+def test_only_an_armed_wait_without_other_background_jobs_marks_the_lead_row(tmp_path):
+    service, fake, clock = build(tmp_path)
+    lead, _ = launch_and_start(service, fake)
+    row = {"session": lead, "state": "background", "background_jobs": 1}
+    assert "wait_only" not in service.row_fields(row, wait_shell=True)["lead"]
+    ok(wait(service, service.key_in(lead), first=True))
+    assert service.row_fields(row, wait_shell=True)["lead"]["wait_only"] is True
+    assert "wait_only" not in service.row_fields(row)["lead"]
+    for jobs in (None, 2):  # unknown count, or a wait plus a background agent
+        assert "wait_only" not in service.row_fields({**row, "background_jobs": jobs}, wait_shell=True)["lead"]
+    clock.now += WAIT_ARMED_SECONDS
+    assert "wait_only" not in service.row_fields(row, wait_shell=True)["lead"]
+
+
 def test_a_slice_with_no_news_answers_empty_and_keeps_the_waiter_armed(tmp_path):
     service, _, _, run_id, key = headless(tmp_path)
     body = ok(wait(service, key, first=True, slice=0.2))

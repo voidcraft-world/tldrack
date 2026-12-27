@@ -25,15 +25,15 @@ const THROWS: PrefsStorage = {
 };
 
 describe('review prefs', () => {
-    it('defaults to dark with EXPLAIN on', () => {
-        assert.deepEqual(REVIEW_PREFS_DEFAULT, { theme: 'dark', explain: true });
+    it('defaults to dark with EXPLAIN off', () => {
+        assert.deepEqual(REVIEW_PREFS_DEFAULT, { theme: 'dark', explain: false });
         assert.deepEqual(parse_review_prefs(null), REVIEW_PREFS_DEFAULT);
     });
 
     it('reads each field on its own, so one bad field keeps the other', () => {
         assert.deepEqual(parse_review_prefs('{"theme":"light","explain":false}'), { theme: 'light', explain: false });
-        assert.deepEqual(parse_review_prefs('{"theme":"sepia","explain":false}'), { theme: 'dark', explain: false });
-        assert.deepEqual(parse_review_prefs('{"theme":"light","explain":"yes"}'), { theme: 'light', explain: true });
+        assert.deepEqual(parse_review_prefs('{"theme":"sepia","explain":true}'), { theme: 'dark', explain: true });
+        assert.deepEqual(parse_review_prefs('{"theme":"light","explain":"yes"}'), { theme: 'light', explain: false });
         assert.deepEqual(parse_review_prefs('not json'), REVIEW_PREFS_DEFAULT);
         assert.deepEqual(parse_review_prefs('[1,2]'), REVIEW_PREFS_DEFAULT);
     });

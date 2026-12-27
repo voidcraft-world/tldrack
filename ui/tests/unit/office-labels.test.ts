@@ -67,3 +67,9 @@ test('a close choice stays on the same side of the obstruction', () => {
     const [next] = place_office_labels([{...item, previous:first}], 640, 480, [{...pole, left:168}]);
     assert.equal(next.dx, first.dx - 2);
 });
+
+test('a distant selected desk can use clear space for a larger title', () => {
+    const [label] = place_office_labels([anchor('current', { focused: true, width: 40, height: 9 })], 640, 480);
+    assert.equal(label.scale, 3);
+    assert.equal(label.opacity, 1);
+});
