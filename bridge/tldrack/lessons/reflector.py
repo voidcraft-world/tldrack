@@ -174,7 +174,7 @@ REFLECTOR_SCHEMA = {
     "maxProperties": 2,
 }
 
-REFLECTOR_CALL = CallKind(REFLECTOR_INSTRUCTION, REFLECTOR_SCHEMA)
+REFLECTOR_CALL = CallKind(REFLECTOR_INSTRUCTION, REFLECTOR_SCHEMA, "lessons")
 
 
 # ── The call ──────────────────────────────────────────────────────────────────────────────────────────────────────

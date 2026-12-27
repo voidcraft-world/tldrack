@@ -121,6 +121,7 @@
       "/topic-labels",
       "/missions",
       "/costs",
+      "/stats",
       "/rack-metrics",
       "/next-step",
       "/decisions",

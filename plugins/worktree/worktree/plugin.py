@@ -2558,6 +2558,12 @@ class WorktreePlugin:
         )
         return call if call is not None else "the `claude` CLI was not found on PATH"
 
+    def _note_brief(self, call: dict, stdout: str) -> None:
+        """Tell the host what one brief used, for its STATS page. A host that keeps no count has no `note_call`."""
+        note = getattr(getattr(self._context, "profiles", None), "note_call", None)
+        if callable(note):
+            note("briefs", call, stdout)
+
     def _brief_worker(self, targets: list[str], rows: list[dict], call: dict) -> None:
         """One `claude -p` per target, sequential, each landing in the store
         as it is made; the cap table (`brief.decide_run`) is asked before every
@@ -2583,7 +2589,15 @@ class WorktreePlugin:
                 if row is None:
                     done += 1
                     continue
-                entry, error = brief_mod.brief_one(self._repo_root, self._base, base_sha, row, call=call, model=model)
+                entry, error = brief_mod.brief_one(
+                    self._repo_root,
+                    self._base,
+                    base_sha,
+                    row,
+                    call=call,
+                    model=model,
+                    note=lambda out: self._note_brief(call, out),
+                )
                 done += 1
                 if entry is None:
                     last_error = error

@@ -376,13 +376,14 @@ def brief_one(
     runner: Runner | None = None,
     timeout: int = BRIEF_TIMEOUT_SECONDS,
     now: float | None = None,
+    note: Callable[[str], None] = lambda _stdout: None,
 ) -> tuple[dict | None, str | None]:
     """Context → prompt → one `claude -p` → `(entry, None)` or `(None, why)`.
 
     Runs on the job's background thread, never a request thread. The git
     half is local and bounded; the model half is one blocking call in a
     scratch cwd (no CLAUDE.md, no .mcp.json), run as `call` says: the
-    host's `headless_call` `{argv, env}` (module note).
+    host's `headless_call` `{argv, env}` (module note). `note` hears what it printed.
     """
     run = runner or create_mod.run_bounded
     texts: list[str] = []
@@ -398,6 +399,7 @@ def brief_one(
 
     with tempfile.TemporaryDirectory(prefix="worktree-brief-") as workdir:
         code, out, err = run(call["argv"], timeout, env=call["env"], cwd=workdir, input=prompt)
+    note(out)
     if code != 0:
         # The CLI writes its envelope on stdout even when it exits non-zero
         # (a budget stop, a login failure) — read that before the stderr tail.

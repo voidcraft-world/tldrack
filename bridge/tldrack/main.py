@@ -133,6 +133,9 @@ from tldrack.missions import (
     standing_seeds,
 )
 from tldrack.session_costs import SessionCostStore, fix_cap_usd, parse_statusline_cost, resolve_costs_path, resolve_tmux_session
+from tldrack import rack_stats as rack_stats_mod
+from tldrack.rack_load import LoadSampler, load_row, machine
+from tldrack.rack_stats import RackStats, resolve_stats_path
 from tldrack.rack_metrics import RackMetrics, SignalQueue, metrics_response, resolve_metrics_path
 from tldrack.attention import (
     HELD,
@@ -245,7 +248,7 @@ from tldrack.agents_cli import PublicStatus
 from tldrack.permission_ledger import PermissionLedger
 from tldrack.permission_ledger import resolve_path as resolve_permissions_path
 from tldrack.state_arbiter import StateArbiter, refine_turn_end, settled_state
-from tldrack.launch_pick import account_lines, pick_launch_profile, ranked_accounts
+from tldrack.launch_pick import AGENT_KINDS, account_lines, pick_launch_profile, ranked_accounts
 from tldrack.launch_directories import LaunchDirectories
 from tldrack.finding_routes import FindingRoutes
 from tldrack.findings import FINDING_BODY_MAX_BYTES, FINDINGS_ACTION_ROUTE, FindingRefused, FindingStore
@@ -253,6 +256,7 @@ from tldrack.features import (
     CODE_WATCH,
     LEDGER_INGEST,
     PUBLIC_STATUS,
+    RACK_STATS,
     AUTO_PR,
     QUIET_TURNS,
     SCRIPT_RUNNER,
@@ -1295,6 +1299,8 @@ def build_status_handler(
     verdicts: SessionVerdictStore | None = None,
     work_trees: SessionWorkTreeStore | None = None,
     rack_metrics: RackMetrics | None = None,
+    rack_stats: RackStats | None = None,
+    load_sampler: LoadSampler | None = None,
     next_step_paths: tuple[Path, Path] | None = None,
     next_step_chat: next_step_mod.Chat | None = None,
     loops: OpenLoops | None = None,
@@ -1597,6 +1603,17 @@ def build_status_handler(
     operator_tasks = OperatorTasks(rack_db) if rack_db is not None else None
     secret = decision_secret if decision_secret is not None else DecisionSecret()
 
+    def account_rows() -> list[dict] | None:
+        """Each account with its usage and standing, or None on a bridge without accounts."""
+        if profiles is None:
+            return None
+        return profiles.summary(
+            bridge_info.get("status_port") or 0,
+            HOOK_EVENTS_BY_KIND,
+            usage_limits.by_profile(),
+            account_standing.by_profile(),
+        )
+
     def snapshot_payload() -> dict:
         """The GET /snapshot envelope — also the body of every SSE `snapshot`
         event, so push clients reuse their poll-ingestion path unchanged."""
@@ -1797,16 +1814,7 @@ def build_status_handler(
             for row in sessions:
                 row.pop("runner_trial", None)
         reopenable = len(closed_plans(check_transcript=False)) if closed is not None else 0
-        profile_summaries = (
-            profiles.summary(
-                bridge_info.get("status_port") or 0,
-                HOOK_EVENTS_BY_KIND,
-                usage_limits.by_profile(),
-                account_standing.by_profile(),
-            )
-            if profiles is not None
-            else None
-        )
+        profile_summaries = account_rows()
         return {
             "sessions": sessions,
             SESSION_INSPECTOR: switches.on(SESSION_INSPECTOR),
@@ -2403,6 +2411,45 @@ def build_status_handler(
         return rack_grader(laya, headers) if laya is not None else None
 
     open_work_judge = OpenWorkJudge(laya_caller, on_open_work)
+
+    def laya_calls(days: int) -> list[dict] | None:
+        """Laya's calls per day (`plugins/laya` `ledger.daily`), or None: not mounted, too old to say, or unreadable."""
+        daily = getattr(capability("laya"), "daily_calls", None)
+        if not callable(daily):
+            return None
+        try:
+            return daily(days)
+        except Exception:  # noqa: BLE001 — a plugin bug is a missing chart, never a 500
+            return None
+
+    def stats_payload(days: int) -> dict:
+        """`GET /stats`: owned by schemas/src/stats.ts — see the note there."""
+        assert rack_stats is not None  # the route's own check
+        now = time.time()
+        first = rack_stats_mod.first_day(days, now)
+        latest = load_sampler.latest() if load_sampler is not None else None
+        accounts = [
+            {key: row.get(key) for key in ("id", "label", "kind", "usage")}
+            for row in account_rows() or []
+            if row.get("kind") in AGENT_KINDS
+        ]
+        return {
+            "days": days,
+            "first_day": first,
+            "today": rack_stats_mod.day_of(now),
+            "since": rack_stats.since(),
+            "recording": rack_stats.enabled(),
+            "namer": settings.session_namer,
+            "accounts": accounts,
+            "calls": rack_stats.calls(days),
+            "sessions": [row for row in (costs.daily() if costs is not None else []) if row["day"] >= first],
+            "laya": laya_calls(days),
+            "load": {
+                "now": None if latest is None else {"at": latest[0], "parts": [load_row(part) for part in latest[1]]},
+                **rack_stats.load(days),
+                **machine(),
+            },
+        }
 
     # Topic labels for generated rows (session_topics.py owns why). A real call only
     # on the production path (`judge_worker`) or when a test injects `topic_ask`.
@@ -3119,6 +3166,7 @@ def build_status_handler(
             "/topic-labels": "_handle_get_topic_labels",
             "/missions": "_handle_get_missions",
             "/costs": "_handle_get_costs",
+            "/stats": "_handle_get_stats",
             "/rack-metrics": "_handle_rack_metrics",
             "/next-step": "_handle_get_next_step",
             "/decisions": "_handle_get_decisions",
@@ -4714,6 +4762,23 @@ def build_status_handler(
                 return
             mission_of = missions.mission_of if missions is not None else None
             self._send_json(200, costs.summary(mission_of))
+
+        def _handle_get_stats(self) -> None:
+            """GET /stats[?days=1..90] — what TLDRack itself uses, beside what the sessions cost and how often Laya was
+            asked. Shape: schemas/src/stats.ts. What counts as the rack's own: owned by rack_stats.py — see the note there."""
+            if not self._expensive_route_guard():
+                return
+            if rack_stats is None:
+                self._send_json(503, {"error": "this bridge keeps no stats"})
+                return
+            asked = (self._query().get("days") or ["7"])[0]
+            if not re.fullmatch(r"[1-9][0-9]?", asked) or int(asked) > rack_stats_mod.KEEP_DAYS:
+                self._send_json(400, {"error": f"days must be a whole number from 1 to {rack_stats_mod.KEEP_DAYS}"})
+                return
+            try:
+                self._send_json(200, stats_payload(int(asked)))
+            except (sqlite3.Error, OSError) as err:
+                self._send_json(503, {"error": f"the stats could not be read ({type(err).__name__})"})
 
         def _handle_error_fix(self) -> None:
             """POST /errors/fix {the OPS › ERRORS row} — write its brief and start a fixer agent in a new
@@ -6415,6 +6480,9 @@ def start_status_server(
     # The session ledger's timer (ledger/scheduler.py) — production only, like the arbiter.
     agent_plans = agent_plans if agent_plans is not None else PlanLedger()
     usage_limits = UsageLimitsStore(resolve_usage_path())
+    rack_stats = RackStats(resolve_stats_path(), enabled=lambda: switches.on(RACK_STATS))
+    rack_stats_mod.configure(rack_stats)
+    load_sampler = LoadSampler(rack_stats.add_load, enabled=rack_stats.enabled)
     ledger = LedgerScheduler(
         ledger_dir(),
         log=lambda message: click.echo(message, err=True),
@@ -6439,6 +6507,8 @@ def start_status_server(
         costs=SessionCostStore(resolve_costs_path()),
         trial_arms=TrialArmLog(resolve_arms_path()),
         rack_metrics=RackMetrics(resolve_metrics_path()),
+        rack_stats=rack_stats,
+        load_sampler=load_sampler,
         decisions=DecisionLedger(decisions_dir()),
         judge_worker=True,
         freshness=freshness,
@@ -6485,6 +6555,7 @@ def start_status_server(
             f"  next step:         {handler.suggester.mode}  ({next_step_mod.MODEL_VERSION}; "
             f"log {next_step_mod.resolve_log_path()})"
         )
+    load_sampler.start()
     if ledger.start():
         click.echo(f"  session ledger:    {ledger_dir()}  (ingest every {LEDGER_INTERVAL_SECONDS // 60} min)")
     threading.Thread(target=server.serve_forever, daemon=True, name="status-server").start()

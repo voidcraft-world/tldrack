@@ -59,6 +59,7 @@ from collections.abc import Callable
 
 from voidcraft_world_bridge.local_llm.agents import AgentRefused
 
+from tldrack import rack_stats
 from tldrack.headless import AGENT_MAX_TURNS
 
 __all__ = ["AgentRefused", "ClaudeCliRuntime", "PlanLedger", "run_agent"]
@@ -275,6 +276,7 @@ def run_agent(
         raise AgentRefused("no_agents", "this bridge cannot make headless calls — restart it")
     agent = request["agent"]
     profile = agent["profile"]
+    feature = agent.get("feature", "agents")  # who asked, for the rack's own usage (rack_stats.py)
     auth = profiles.auth_info(profile)
     if auth is None:
         raise AgentRefused("unknown_agent", f"{profile} is not a Claude profile on this bridge")
@@ -309,11 +311,13 @@ def run_agent(
                 env=call["env"],
             )
     except subprocess.TimeoutExpired as err:
+        rack_stats.note(rack_stats.read_result(feature, profile, request["model"], None))
         raise AgentRefused("timeout", f"no answer in {timeout:g} s") from err
     except OSError as err:
         raise AgentRefused("cli_missing", f"could not run the CLI ({type(err).__name__})") from err
     parsed = parse_stream(completed.stdout)
     ledger.set(profile, plan_of(parsed.get("rate_limit")))
+    rack_stats.note(rack_stats.read_result(feature, profile, request["model"], parsed["result"], parsed["init"]))
     if parsed.get("result") is None and completed.returncode != 0:
         tail = (completed.stderr or "").strip().splitlines()
         raise AgentRefused("agent_error", (tail[-1] if tail else f"claude exited {completed.returncode}")[:300])

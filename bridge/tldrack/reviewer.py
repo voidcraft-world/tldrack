@@ -264,7 +264,7 @@ ANSWER_SCHEMA = _strict(
 )
 
 
-REVIEW_CALL = CallKind(REVIEW_INSTRUCTION, ANSWER_SCHEMA)
+REVIEW_CALL = CallKind(REVIEW_INSTRUCTION, ANSWER_SCHEMA, "reviews")
 
 
 @dataclass(frozen=True)

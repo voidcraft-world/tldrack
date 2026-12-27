@@ -36,7 +36,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Generic, TypeVar
 
-from tldrack import headless
+from tldrack import headless, rack_stats
 from tldrack.claude_cli import (
     CALL_TIMEOUT_SECONDS,
     MAX_TURN_BUDGET_USD,
@@ -88,10 +88,12 @@ class AnswerRefused(ValueError):
 @dataclass(frozen=True)
 class CallKind:
     """What one kind of report asks, the same for every packet: a constant of the caller's module. `schema` is what the
-    client holds the reply to, so a model can correct itself within its turns; the validator is the check that counts."""
+    client holds the reply to, so a model can correct itself within its turns; the validator is the check that counts.
+    `feature` is who asks, for the rack's own usage (`rack_stats.FEATURES`)."""
 
     instruction: str
     schema: Mapping[str, Any]
+    feature: str
 
 
 @dataclass(frozen=True)
@@ -214,6 +216,28 @@ def proven_client(setup: CallSetup, on: Callable[[], bool]) -> tuple[str | None,
 
 
 def run_call(
+    kind: CallKind,
+    packet: bytes,
+    validate: Callable[[object], T],
+    model: str,
+    setup: CallSetup,
+    *,
+    on: Callable[[], bool],
+    limits: CallLimits,
+    session_id: str,
+    on_sending: Callable[[], None] = lambda: None,
+    cancel: threading.Event | None = None,
+) -> CallRun[T]:
+    """`_run_call`, whose note says what each argument is, and one row of the rack's own usage when anything was sent."""
+    ended = _run_call(
+        kind, packet, validate, model, setup, on=on, limits=limits, session_id=session_id, on_sending=on_sending, cancel=cancel
+    )
+    if ended.sent and setup.login is not None:
+        rack_stats.note_used(kind.feature, setup.login.account, model, ended.usage, ok=ended.reason is None)
+    return ended
+
+
+def _run_call(
     kind: CallKind,
     packet: bytes,
     validate: Callable[[object], T],

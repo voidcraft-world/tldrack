@@ -612,7 +612,7 @@ CHECK_SCHEMA = reflector._strict(
         CHECKED_MAX,
     )
 )
-CHECK_CALL = CallKind(CHECK_INSTRUCTION, CHECK_SCHEMA)
+CHECK_CALL = CallKind(CHECK_INSTRUCTION, CHECK_SCHEMA, "lessons")
 
 
 class Checked(TypedDict):

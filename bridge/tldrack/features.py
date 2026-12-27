@@ -135,6 +135,7 @@ MAX_OFF = 64
 MAX_KEY = 80
 
 CODE_WATCH, PUBLIC_STATUS, LEDGER_INGEST = "code_watch", "public_status", "ledger_ingest"
+RACK_STATS = "rack_stats"
 UPDATE_CHECK, AUTO_UPDATE = "update_check", "auto_update"
 SHARED_MEMORY = "shared_memory"
 SCRIPT_RUNNER = "script_runner"
@@ -181,6 +182,15 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "Asks `claude agents --json` what each session is doing and compares it with the session index.",
         "One CLI run per Claude account every 15 s, every 5 s while the two disagree.",
         "Session state comes from the hooks and the session index alone, with no stand-in if that index stops parsing.",
+        lite=True,
+    ),
+    Feature(
+        RACK_STATS,
+        BRIDGE,
+        "Rack stats",
+        "Counts what TLDRack itself uses: its own model calls, and the CPU and memory of its processes. The STATS page draws it.",
+        "One `ps` a minute and a small local database, kept 90 days. It holds counts and model names, never text.",
+        "The STATS page keeps what was recorded and adds nothing. Laya's calls and your sessions' cost are still counted.",
         lite=True,
     ),
     Feature(

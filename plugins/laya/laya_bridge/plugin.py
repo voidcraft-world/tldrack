@@ -45,7 +45,7 @@ from typing import Any
 from laya_bridge import card_files, files, guard, lab_jobs, review, review_data, study
 from laya_bridge.landing import LandingError, LandingLog, clean_landing
 from laya_bridge.envelope import Refusal, error_response, ok_body, refusal_response
-from laya_bridge.ledger import Ledger, LedgerTagError, clean_react, clean_tag
+from laya_bridge.ledger import Ledger, LedgerTagError, clean_react, clean_tag, daily
 from laya_bridge.ops import ops_state
 from laya_bridge.paths import PathsError, ensure_laya_dir, laya_dir, registry_view, served_name
 from laya_bridge.runtime import LayaRuntime
@@ -425,6 +425,10 @@ class LayaPlugin:
     def judged_before(self, conversation: object, state_hash: object) -> bool | None:
         """In process only, never a route: has the ledger already judged this agent-rack turn end? (`Ledger.judged`)"""
         return self._ledger.judged("agent_open_work", conversation, state_hash)
+
+    def daily_calls(self, days: int) -> list[dict]:
+        """In process only, never a route: the decisions per day and surface behind the rack's STATS page (`ledger.daily`)."""
+        return daily(self._params_dir(), days)
 
     # -- host routes --------------------------------------------------------
     def _lifecycle(self, subpath: str) -> tuple:
