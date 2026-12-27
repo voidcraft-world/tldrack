@@ -128,6 +128,13 @@ FIXTURE: dict[str, Any] = {
             "given": [{"title": "a step", "at": 0, "match": {"paths": [], "terms": ["a term"]}}],
         },
     },
+    #: What `fix_lesson` has besides, once the lesson was applied and came back.
+    "came_back": {
+        "applied": {"link": "https://example.org/1", "at": 0},
+        "came_back": {"runs": 1, "at": 0},
+        "came_back_problems": {"problems": 1, "at": 0},
+        "back": "applied_came_back",
+    },
 }
 #: When an agent receives each family, for the summary: the first part of a key names its family.
 WHEN = {
@@ -143,6 +150,13 @@ WHEN = {
 def _of(module: str) -> Any:
     """A module of the bridge or a plugin, imported when its text is built (`render` owns why)."""
     return importlib.import_module(module)
+
+
+def _fix_again(f: Mapping[str, Any]) -> str:
+    about = f["fix_lesson"]["lesson"]
+    since = {"reports": f["fix"]["problem"]["reports"], "left_out": 1}
+    again = {**about, "lesson": {**about["lesson"], **f["came_back"]}, "since": since}
+    return _of("tldrack.fixes.brief").brief_text({**f["fix_lesson"], "lesson": again})
 
 
 def _canvas_start(f: Mapping[str, Any]) -> str:
@@ -180,6 +194,7 @@ RENDERED: dict[str, Callable[[Mapping[str, Any]], str]] = {
     "cli.brief-lessons": lambda f: _of("tldrack.lead.brief").LESSONS_HEAD,
     "cli.fix-brief": lambda f: _of("tldrack.fixes.brief").brief_text(f["fix"]),
     "cli.fix-brief-lesson": lambda f: _of("tldrack.fixes.brief").brief_text(f["fix_lesson"]),
+    "cli.fix-brief-lesson-again": _fix_again,
     "cli.playbook-brief": lambda f: _of("tldrack.playbooks.brief").brief_text(f["playbook"]),
     "cli.playbook-guide": lambda f: _of("tldrack.playbooks.guide").GUIDE,
     "cli.plan-guide": lambda f: _of("tldrack.plan_guide").GUIDE,

@@ -32,6 +32,9 @@ what took its place from its history, and that it came back from the runs that e
 that taught it, first or again, a report after that is enough: the change was to stop just that, and nobody has to read it
 again. So no head can disagree with the rows it is about. `again` counts runs, and what problems said is beside it.
 
+ONE THAT CAME BACK CAN BE APPLIED AGAIN. `back` is where it stands: nothing was claimed since its newest `applied`, or a claim
+waits. It is asked inside the transaction that starts a job or applies it again, so no page's word is taken for it.
+
 A FIX JOB IS ABOUT A LESSON through `LessonSubjects`, on the job's own connection, so its claim and its move are one write. What
 it reads of a lesson says nothing of the steps that went without: an arm is no news to an agent.
 
@@ -55,7 +58,7 @@ from dataclasses import KW_ONLY, asdict, dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple, TypedDict, cast
 
-from tldrack.findings import FINDING_ID_RE, FINDING_LINK_MAX, FindingProblems, compact_json, utf8_bytes
+from tldrack.findings import FINDING_ID_RE, FINDING_LINK_MAX, FindingProblems, FindingSighting, compact_json, utf8_bytes
 from tldrack.lessons import match, outcome
 from tldrack.lessons.evidence import title_line
 from tldrack.lessons.wire import (
@@ -104,6 +107,7 @@ from tldrack.lessons.wire import (
     Words,
     Wrong,
     WrongReport,
+    applied_again,
     can_reflect,
     check_answer,
     cited,
@@ -327,7 +331,10 @@ def _stored(row: sqlite3.Row) -> Stored:
 
 
 def _whole(conn: sqlite3.Connection, lessons: Sequence[Stored]) -> list[Stored]:
-    """These lessons as a reply has them: each with its runs, its newest claim, what it became and whether it came back."""
+    """These lessons as a reply has them: each with its runs, its newest claim, what it became, whether it came back, and where
+    that leaves it. What came back is counted from the newest `applied` on."""
+    if not lessons:
+        return []
     ids = compact_json([lesson["id"] for lesson in lessons])
     among = "IN (SELECT value FROM json_each(?))"
     runs: dict[str, int] = dict(
@@ -339,12 +346,15 @@ def _whole(conn: sqlite3.Connection, lessons: Sequence[Stored]) -> list[Stored]:
     )
     claims: dict[str, NamedChange] = {}
     applied: dict[str, NamedChange] = {}
+    waits: set[str] = set()  # those with a claim after their newest `applied`
     for row in conn.execute(
         "SELECT l.id, e.at, json_extract(e.entry, '$.kind') AS kind, json_extract(e.entry, '$.link') AS link"
         f" FROM lessons l JOIN lesson_entries e ON e.lesson = l.seq WHERE l.id {among} AND link IS NOT NULL ORDER BY e.rev",
         (ids,),
     ):
-        (claims if row["kind"] == "claimed" else applied)[row["id"]] = NamedChange(link=row["link"], at=row["at"])
+        is_claim = row["kind"] == "claimed"
+        (claims if is_claim else applied)[row["id"]] = NamedChange(link=row["link"], at=row["at"])
+        (waits.add if is_claim else waits.discard)(row["id"])
     back: dict[str, CameBack] = {}
     for row in conn.execute(
         "SELECT r.lesson, r.run_id, CAST(l.ended_at AS INTEGER) AS ended FROM lesson_reflections r"
@@ -367,6 +377,7 @@ def _whole(conn: sqlite3.Connection, lessons: Sequence[Stored]) -> list[Stored]:
         again[row["lesson"]] = OfProblems(problems=problems, problem=row["problem"], at=row["ended_at"])
         taught.setdefault(row["lesson"], []).append(row["problem"])
     reported = _reported_since(conn, {lesson: taught[lesson] for lesson in taught.keys() & applied.keys()}, applied)
+    stands = {one: "applied_fix_waits" if one in waits else "applied_came_back" for one in back.keys() | reported.keys()}
     return [
         Stored(
             **{
@@ -377,6 +388,7 @@ def _whole(conn: sqlite3.Connection, lessons: Sequence[Stored]) -> list[Stored]:
                 "came_back": back.get(lesson["id"]),
                 "again_problems": again.get(lesson["id"]),
                 "came_back_problems": reported.get(lesson["id"]),
+                "back": stands.get(lesson["id"]),
             }
         )
         for lesson in lessons
@@ -1023,6 +1035,9 @@ class LessonStore:
 
     def _decide(self, conn: sqlite3.Connection, found: Stored, action: KeepAction | DecideAction | AppliedAction) -> Stored:
         decision, state = action["action"], found["state"]
+        again = state == "retired" and applied_again(_whole(conn, [found])[0], decision)
+        if again:
+            state = self._last_advice(conn, found["seq"])
         to = next_state(state, decision)
         if to is None:
             raise LessonRefused("bad_transition", "that decision does not apply to its state")
@@ -1043,11 +1058,19 @@ class LessonStore:
             "words": words,
             "expires_at": expires_at,
             **({"link": cast(AppliedAction, action)["link"]} if decision == "applied" else {}),
+            **({"again": True} if again else {}),
         }
         head = {"state": to, "expires_at": expires_at, "words": compact_json(words or _words(found))}
         stored = self._append(conn, found, entry, at, head)
         self._hold_room(conn, deciding=True)
         return stored
+
+    @staticmethod
+    def _last_advice(conn: sqlite3.Connection, seq: int) -> str:
+        """The state an applied lesson was in when it was advice: what its newest `applied` took it from."""
+        applied = "json_extract(entry, '$.decision') = 'applied' ORDER BY rev DESC LIMIT 1"
+        row = conn.execute(f"SELECT json_extract(entry, '$.from') FROM lesson_entries WHERE lesson = ? AND {applied}", (seq,))
+        return cast(str, row.fetchone()[0])
 
     @classmethod
     def _append(
@@ -1123,8 +1146,11 @@ class LessonSubjects:
         found = _find(self.conn, lesson_id)
         return found["rev"] if found is not None else None
 
-    def state(self, lesson_id: str) -> str:
-        return _lesson(self.conn, lesson_id)["state"]
+    def standings(self, lesson_ids: Iterable[str]) -> dict[str, str]:
+        """Where each of these known lessons stands (`fixes.ts` `fix_lesson_standing`): its state, or its `back`."""
+        found = [_lesson(self.conn, one) for one in lesson_ids]
+        applied = _whole(self.conn, [lesson for lesson in found if lesson["state"] == "retired"])
+        return {lesson["id"]: lesson.get("back") or lesson["state"] for lesson in (*found, *applied)}
 
     def repository(self, lesson_id: str) -> str | None:
         """The one it was learned in, or None: there is no such lesson."""
@@ -1166,6 +1192,23 @@ class LessonSubjects:
             "history": _history(self.conn, lesson["seq"], lesson["rev"] + 1, LESSON_HISTORY_PAGE),
             "given": given,
         }
+
+    def reported_since(self, lesson_id: str) -> list[FindingSighting]:
+        """The reports, the newest first, that the problems a known lesson was learned from got after it was applied: what its
+        `came_back_problems` counts the problems of."""
+        (lesson,) = _whole(self.conn, [_lesson(self.conn, lesson_id)])
+        applied = lesson.get("applied")
+        if applied is None or not lesson.get("came_back_problems"):
+            return []
+        rows = self.conn.execute(
+            "SELECT problem FROM lessons WHERE id = ?1 AND problem IS NOT NULL UNION"
+            " SELECT problem FROM lesson_reflections WHERE lesson = ?1 AND state = 'same_as' AND problem IS NOT NULL",
+            (lesson_id,),
+        ).fetchall()
+        problems = FindingProblems(self.conn)
+        heads = {problems.head(row["problem"]) for row in rows}
+        later = [one for head in heads for one in problems.reports(head) if int(one.at) > applied["at"]]
+        return sorted(later, key=lambda one: (one.at, one.finding), reverse=True)
 
     def _claims(self, found: Stored) -> int:
         claims = "SELECT COUNT(*) FROM lesson_entries WHERE lesson = ? AND json_extract(entry, '$.kind') = 'claimed'"

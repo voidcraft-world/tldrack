@@ -50,7 +50,7 @@ def test_a_change_moves_a_job_between_states_there_are():
 
 
 def test_a_job_uses_the_words_of_what_it_is_about():
-    standings = {*lessons.LESSON_STATES, "came_back", "fix_waits", "open", *findings.FINDING_STATES}
+    standings = {*lessons.LESSON_STATES, *lessons.LESSON_BACKS, "came_back", "fix_waits", "open", *findings.FINDING_STATES}
     assert set(wire.FIX_READY_HOLDS) < set(wire.FIX_STARTS) <= standings
     assert wire.FIXES_FEATURE in {feature.key for feature in BRIDGE_FEATURES}
     assert wire.FIX_REASON_MAX_BYTES == findings.FINDING_NOTE_MAX_BYTES

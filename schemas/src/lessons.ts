@@ -43,6 +43,9 @@
  * - **An applied lesson can come back.** It stays among the known ones of a packet. When a run that ended after it was applied
  *   is read and answers `same_as` with it, the change did not work. That is counted, and changes no state and no rev. A problem
  *   that taught it brings it back with one more report after that, read again or not.
+ * - **One that came back can be applied again.** `back` says that it did, and whether a new claim waits. It stays retired and is
+ *   given to no step. The next `applied` names the change that holds now, and from then on only what comes after THAT one brings it
+ *   back. The history keeps both. No other retired lesson is ever decided about again.
  * - **Four doors.** The operator's page POSTs an *action* to LESSONS_ACTION_ROUTE. A worker's pane POSTs a *wrong report*
  *   to LESSON_WRONG_ROUTE. The session that reads a run asks and answers at LESSON_SESSION_ROUTE. The rest happens inside the bridge: a run ends, an attempt ends, a step gets its arm.
  * - **Who is never in a request.** Requests are strict. The bridge knows the operator by the decision secret and a worker
@@ -533,7 +536,7 @@ export type LessonPageState = (typeof LESSON_PAGE_STATES)[number];
 
 /**
  * What each decision, and a worker's `wrong` report, applies to and leaves. `dropped` and `retired` are final. A report on
- * a lesson that is already out of new briefs is recorded and moves nothing.
+ * a lesson that is already out of new briefs is recorded and moves nothing. The one way past `retired` is `lesson_applied_again`.
  */
 export const LESSON_TRANSITIONS: Readonly<Record<LessonDecided | 'wrong', Readonly<Partial<Record<LessonState, LessonState>>>>> = {
   keep: { draft: 'kept', paused: 'kept' },
@@ -548,6 +551,16 @@ export const LESSON_TRANSITIONS: Readonly<Record<LessonDecided | 'wrong', Readon
 export function lesson_next_state(state: LessonState, event: LessonDecided | 'wrong'): LessonState | null {
   return LESSON_TRANSITIONS[event][state] ?? null;
 }
+
+/**
+ * Where an applied lesson that came back stands. `applied_came_back`: nothing was claimed since it was applied, so there is
+ * something to do. `applied_fix_waits`: a claim since then waits for the operator. A claim is newer by its rev, never by its time.
+ */
+export const LESSON_BACKS = ['applied_came_back', 'applied_fix_waits'] as const;
+export type LessonBack = (typeof LESSON_BACKS)[number];
+
+/** Whether `applied` can be said of a lesson again: it came back. In its history that entry says `again`. */
+export const lesson_applied_again = ({ back }: Pick<LessonRecord, 'back'>, decision: LessonDecided): boolean => decision === 'applied' && Boolean(back);
 
 /** A lesson is expired from the second of its date on. */
 export function lesson_standing({ state, expires_at }: Pick<LessonRecord, 'state' | 'expires_at'>, now: number): LessonStanding {
@@ -609,6 +622,8 @@ export const lesson_record_schema = z
     again_problems: of_problems_schema.nullable().optional(),
     /** Problems it was learned from that were reported again after it was applied, how many and the newest, and when. */
     came_back_problems: of_problems_schema.nullable().optional(),
+    /** Where it stands once either of the two says that it came back. Null: neither does. Absent on a bridge that cannot fix one again. */
+    back: z.enum(LESSON_BACKS).nullable().optional(),
   })
   .refine(has_one_origin, ORIGIN_ISSUE)
   .refine(fits_a_brief, WORDS_MESSAGE)
@@ -621,6 +636,8 @@ export const lesson_record_schema = z
     if (record.applied && record.state !== 'retired') issue('applied', 'an applied lesson is retired');
     if (record.came_back && !(record.applied && record.came_back.at > record.applied.at && record.came_back.runs <= record.again)) issue('came_back', 'only a later run brings an applied lesson back');
     if (record.came_back_problems && !(record.applied && record.came_back_problems.at > record.applied.at)) issue('came_back_problems', 'only a later report brings an applied lesson back');
+    if (record.back !== undefined && (record.back !== null) !== Boolean(record.came_back || record.came_back_problems)) issue('back', 'a lesson that came back, and no other, says where it stands');
+    if (record.back === 'applied_fix_waits' && !record.claim) issue('back', 'what waits is a claim');
   });
 export type LessonRecord = z.infer<typeof lesson_record_schema>;
 
@@ -656,6 +673,8 @@ export const lesson_entry_schema = z
       expires_at: at_schema.nullable(),
       /** What took its place, with `applied` and no other. */
       link: finding_link_schema.optional(),
+      /** An `applied` of a lesson that was applied before and came back. `from` is what it was when it was last advice, as the first one says. */
+      again: z.literal(true).optional(),
     }),
     z.object({ kind: z.literal('reported'), ...entry_fields, ...wrong_fields, ...change_fields }),
     /** A session's word that a pull request turns it into code. It changes no state, whatever that is by then. */
@@ -671,6 +690,7 @@ export const lesson_entry_schema = z
     if ((entry.decision === 'keep') !== (entry.words !== null)) issue('words', 'a KEEP, and no other decision, says what was kept');
     if (entry.decision === 'keep' && entry.reason !== null) issue('reason', 'a KEEP takes no reason');
     if ((entry.decision === 'applied') !== (entry.link !== undefined)) issue('link', 'an applied lesson, and no other, names what took its place');
+    if (entry.again && entry.decision !== 'applied') issue('again', 'only `applied` is said again');
     if ((entry.to === 'dropped') !== (entry.expires_at === null)) issue('expires_at', 'a lesson has a date once it was kept');
   });
 export type LessonEntry = z.infer<typeof lesson_entry_schema>;
@@ -1022,7 +1042,7 @@ export type LessonComparisonReply = z.infer<typeof lesson_comparison_reply_schem
  * from no pane of a worker in an open run. `no_reflection`: a session that reads no run, or no longer. `stale_rev`: the lesson, the run or the problem has moved past `if_rev`. `unknown_run`: no
  * finished run that lessons can be read from. `unknown_problem`: no such finding. `unknown_repository`: the rack serves no such
  * one. `too_few_reports`: fewer than LESSON_PROBLEM_REPORTS. `unknown_lesson`: no such lesson. `not_assigned`: this step was given no such
- * lesson, whether it exists or not. `bad_transition`: the action does not apply to the state. `off`: the switch
+ * lesson, whether it exists or not. `bad_transition`: the action does not apply to the state, or `applied` to a lesson that did not come back. `off`: the switch
  * LESSONS_FEATURE, or for a problem the one of findings: `feature` says which. `full`: a cap would be passed.
  */
 export const LESSON_REFUSALS = {

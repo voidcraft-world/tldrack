@@ -9,17 +9,20 @@ from __future__ import annotations
 
 import copy
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from test_fixes_brief import own_lines
 from test_fixes_routes import OPERATOR, Fixes, build, fixes  # noqa: F401 — two of them are fixtures
-from test_fixes_store import BOX, EXCHANGE, PULL
+from test_fixes_store import BOX, EXCHANGE, PULL, race
+from test_lesson_problem import World, make
 from test_lesson_store import DIGEST, T0, Rack, answered, decide, drafted, give, head, press, refusal
 
 from tldrack.features import LEAD_LESSONS
 from tldrack.fixes import brief as fix_brief
 from tldrack.fixes.brief import FORMS, LESSON_STEPS, brief_text
+from tldrack.fixes.store import Asked
 from tldrack.fixes.worktrees import session_name
 from tldrack.lessons import evidence, wire
 from tldrack.lessons.store import LessonStore, LessonSubjects
@@ -73,10 +76,10 @@ def bridge(fixes: Fixes, rows: Rack) -> Fixes:  # noqa: F811 — the fixture imp
     return fixes
 
 
-def applying(bridge: Fixes, lesson: str, rev: int = 2) -> tuple[str, str]:
-    """APPLY pressed on it, and its session is there: both names."""
+def applying(bridge: Fixes, lesson: str, rev: int = 2, press: str = "press-000001") -> tuple[str, str]:
+    """APPLY or FIX AGAIN pressed on it, and its session is there: both names."""
     subject = {"id": lesson, "if_rev": rev, "repository": bridge.suggested(lesson)}
-    status, reply = bridge.act(action="start", press="press-000001", subjects=[subject])
+    status, reply = bridge.act(action="start", press=press, subjects=[subject])
     assert (status, reply["subjects"][0]["outcome"]) == (200, "queued"), reply
     bridge.engine.advance()
     job = reply["subjects"][0]["job"]["id"]
@@ -283,6 +286,139 @@ def test_an_applied_that_the_wire_refuses(said):
     assert "example.org" not in str(refused.value)
 
 
+# ── One that came back is fixed again ─────────────────────────────────────────────────────────────────────────────
+
+SECOND = f"{PULL}3"
+
+
+def came_back(rows: Rack, store: LessonStore, run: str = LATER) -> str:
+    """A kept lesson that was applied at T0 + 100 and taught again after that. Its rev is 3."""
+    lesson = kept(store)
+    decide(store, "applied", lesson, 2, link=PULL)
+    taught_again(rows, store, lesson, run, T0 + 120)
+    rows.clock.now = T0 + 200
+    return lesson
+
+
+def test_a_double_takes_a_lesson_that_came_back_to_a_second_change_that_holds(bridge, rows, store):
+    bridge.rack.handler.lessons.store = store  # so its presses are at the rack's invented time too
+    lesson = kept(store)
+    _job, first = applying(bridge, lesson)
+    assert bridge.says(first, "ready", "--pr", PULL).exit_code == 0
+    decide(store, "applied", lesson, 3, link=PULL)
+    assert lesson_of(bridge, lesson)["lesson"]["back"] is None
+    taught_again(rows, store, lesson, LATER, T0 + 120)
+    assert lesson_of(bridge, lesson)["lesson"]["back"] == "applied_came_back"
+    assert bridge.ask("GET", "/fixes/counts")[1]["ready"] == 0, "the pull request that was applied waits for nobody"
+
+    _job, second = applying(bridge, lesson, 4, "press-000002")
+    read = bridge.says(second, "brief").stdout
+    assert fix_brief.APPLIED_BEFORE in read and fix_brief.WHY_FIRST in read and LATER not in read
+    assert bridge.says(second, "ready", "--pr", SECOND).exit_code == 0
+    now = lesson_of(bridge, lesson)["lesson"]
+    assert (now["state"], now["applied"]["link"], now["claim"]["link"], now["back"]) == (
+        "retired",
+        PULL,
+        SECOND,
+        "applied_fix_waits",
+    )
+    assert now["came_back"]["runs"] == 1 and bridge.ask("GET", "/fixes/counts")[1]["ready"] == 1
+    with store.db.read() as conn:
+        assert store.given_now(conn, BOX) == [], "it is no advice again"
+
+    rows.clock.now = T0 + 200
+    applied = {"action": "applied", "id": lesson, "if_rev": now["rev"], "link": SECOND}
+    status, reply = bridge.ask("POST", "/lessons/action", applied, headers=OPERATOR)
+    assert (status, reply["lesson"]["applied"]) == (200, {"link": SECOND, "at": T0 + 200})
+    assert (reply["lesson"]["came_back"], reply["lesson"]["back"]) == (None, None)
+    assert bridge.ask("GET", "/fixes/counts")[1]["ready"] == 0
+    history = lesson_of(bridge, lesson)["history"]
+    assert [(one["link"], one.get("again")) for one in history if one.get("decision") == "applied"] == [
+        (SECOND, True),
+        (PULL, None),
+    ]
+
+    taught_again(rows, store, lesson, LAST, T0 + 230)
+    now = lesson_of(bridge, lesson)["lesson"]
+    assert (now["came_back"], now["back"]) == ({"runs": 1, "run": LAST, "at": T0 + 230}, "applied_came_back")
+
+
+@pytest.mark.parametrize(
+    "decisions",
+    [(), ("drop",), ("keep", "retire"), ("keep", "applied")],
+    ids=["a draft", "dropped", "retired by hand", "applied, and it did not come back"],
+)
+def test_no_other_settled_lesson_gets_a_job(bridge, rows, store, decisions):
+    lesson = drafted(store)
+    for rev, decision in enumerate(decisions, 1):
+        decide(store, decision, lesson, rev, **({"link": PULL} if decision == "applied" else {}))
+    if decisions == ("keep", "retire"):  # not even once it is taught again, with a claim
+        claim(store, lesson)
+        taught_again(rows, store, lesson, LATER, T0 + 120)
+    rev = head(store, lesson)["rev"]
+    asked = {"id": lesson, "if_rev": rev, "repository": BOX}
+    (said,) = bridge.act(action="start", press="press-000001", subjects=[asked])[1]["subjects"]
+    assert (said["outcome"], said["job"]) == ("bad_state", None)
+    if decisions[-1:] == ("applied",):
+        assert refusal(decide, store, "applied", lesson, rev, link=SECOND).code == "bad_transition"
+
+
+def test_its_agent_reads_the_reports_that_came_after_the_change_and_no_older_one(bridge, tmp_path):
+    world = World(tmp_path)
+    store, problem = world.store(), world.reported(description="The menu is empty")
+    pressed = make(store, problem, repository=BOX).problem
+    store.sending(problem, pressed["rev"], DIGEST)
+    lesson = store.settle(problem, pressed["rev"], answered()).reflection["lesson"]
+    decide(store, "keep", lesson, 1)
+    decide(store, "applied", lesson, 2, link=PULL)
+    world.report("c", problem, description=f"The {MARK} is gone")
+    _job, session = applying(bridge, lesson, 3)
+    since = bridge.verb(session, verb="brief")[1]["lesson"]["since"]
+    assert (since["left_out"], [one["description"] for one in since["reports"]]) == (0, [f"The {MARK} is gone"])
+    assert f"> The {MARK} is gone" in bridge.says(session, "brief").stdout
+
+
+@pytest.mark.parametrize("decision", ["keep", "drop", "renew", "retire"])
+def test_one_that_came_back_takes_no_other_decision(rows, store, decision):
+    lesson = came_back(rows, store)
+    before = head(store, lesson)
+    assert refusal(decide, store, decision, lesson, 3).code == "bad_transition"
+    assert head(store, lesson) == before
+
+
+def test_two_that_press_fix_again_at_once_start_one_job(bridge, rows, store):
+    lesson = came_back(rows, store)
+
+    def start(press: str):
+        return lambda jobs: replace(jobs, lessons_on=lambda: True).start(press, [Asked(lesson, 3, BOX)], [BOX]).subjects[0]
+
+    one, two = race(rows.path, start("press-000001"), start("press-000002"))
+    assert (one.outcome, two.outcome) == ("queued", "has_job") and one.job == two.job
+
+
+def test_a_claim_is_newer_by_its_place_in_the_history_and_not_by_the_clock(rows, store):
+    lesson = came_back(rows, store)
+    rows.clock.now = T0 + 50  # the clock was set back
+    claim(store, lesson, SECOND)
+    assert head(store, lesson)["back"] == "applied_fix_waits"
+    rows.clock.now = T0 + 300
+    decide(store, "applied", lesson, 4, link=SECOND)
+    taught_again(rows, store, lesson, LAST, T0 + 310)
+    assert head(store, lesson)["back"] == "applied_came_back", "the claim that was applied waits no more"
+
+
+def test_the_second_applied_says_what_it_was_as_advice(rows, store):
+    lesson = kept(store)
+    give(store, lesson, repository=BOX)
+    store.wrong({"lesson": lesson, "reason": "The table is gone."}, "R0104-ab12", "S1")
+    decide(store, "applied", lesson, 3, link=PULL)
+    taught_again(rows, store, lesson, LATER, T0 + 120)
+    rows.clock.now = T0 + 200
+    decide(store, "applied", lesson, 4, link=SECOND)
+    newest = store.detail({"id": lesson})["history"][0]
+    assert (newest["from"], newest["to"], newest["again"], newest["link"]) == ("paused", "retired", True, SECOND)
+
+
 # ── Room for a claim ──────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -386,6 +522,41 @@ def test_what_is_not_there_is_not_said_and_what_was_cut_is():
     again["lesson"]["source"]["cited"][0]["cut"] = True
     text = brief_text(again)
     assert "Later runs that taught it again: 2\n" in text and f"e1, ci, {DAY}, only its start:\n" in text
+
+
+def came_back_brief(**more) -> dict:
+    """The brief of one that came back, from the exchange."""
+    briefs = [step["reply"] for step in EXCHANGE["scenarios"][3]["steps"] if step.get("verb") == {"verb": "brief"}]
+    (said,) = [copy.deepcopy(one) for one in briefs if one["lesson"]["lesson"].get("back")]
+    said["lesson"].update(more)
+    return said
+
+
+def test_the_brief_of_one_that_came_back_says_what_was_made_and_what_came_after():
+    report = {"finding": "f-000000000001", "at": 1770300000, "description": "The menu is empty", "impact": "No dinner"}
+    report |= {"evidence": [{"text": "no such column"}], "next_check": "Open the menu"}
+    said = came_back_brief(since={"reports": [report], "left_out": 2})
+    said["lesson"]["lesson"]["came_back_problems"] = {"problems": 1, "problem": "f-000000000001", "at": 1770300000}
+    text = brief_text(said)
+    assert text[text.index(fix_brief.APPLIED_BEFORE) : text.index("## What the run it comes from tried")] == (
+        f"{fix_brief.APPLIED_BEFORE}\n{fix_brief.WHY_FIRST}\n"
+        f"{DAY}, this took its place:\n> https://github.com/sample-org/recipe-box/pull/31\n"
+        f"Runs after it that taught the lesson again: 2, the newest {DAY}\n"
+        f"Its problems that were reported again: 1, the newest {DAY}\n\n"
+        f"## Report 1 after it, {DAY}\nWhat is wrong:\n> The menu is empty\nWhat it costs:\n> No dinner\n"
+        "Seen:\n> no such column\nHow to check it:\n> Open the menu\n\n"
+        "Older reports after it that did not fit here: 2\n\n"
+    )
+    assert "No step is given it meanwhile." in text and "steps are still given it" not in text
+    for private in ("R050", "f-0000", "L-0000", "recipe-box-", "FIX-00000001"):
+        assert private not in text, private
+
+
+def test_a_brief_from_a_bridge_that_cannot_fix_one_again_says_nothing_of_it():
+    said = came_back_brief()
+    del said["lesson"]["lesson"]["back"]
+    text = brief_text(said)
+    assert fix_brief.APPLIED_BEFORE not in text and fix_brief.WHY_FIRST not in text
 
 
 def test_a_brief_names_no_run_no_step_and_no_repository():

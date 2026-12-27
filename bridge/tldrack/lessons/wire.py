@@ -131,6 +131,7 @@ LESSON_TRANSITIONS: Mapping[str, Mapping[str, str]] = MappingProxyType(
         "wrong": {"kept": "paused", "paused": "paused", "retired": "retired"},
     }
 )
+LESSON_BACKS = ("applied_came_back", "applied_fix_waits")
 LESSON_ARMS = ("given", "held_out", "no_match")
 #: What a comparison is at. What each one means, and what may be said at it: owned by `compare.py`, see the note there.
 LESSON_COMPARISON_STATES = ("not_started", "too_few", "out_of_reach", "reached")
@@ -348,6 +349,7 @@ class Stored(TypedDict):
     came_back: NotRequired[CameBack | None]
     again_problems: NotRequired[OfProblems | None]
     came_back_problems: NotRequired[OfProblems | None]
+    back: NotRequired[str | None]
 
 
 class Cited(TypedDict):
@@ -695,6 +697,11 @@ def run_stopped(reflection: Reflection | None) -> bool:
 def next_state(state: str, event: str) -> str | None:
     """The state a decision, or `wrong`, leaves a lesson in. None when it does not apply to `state`."""
     return LESSON_TRANSITIONS[event].get(state)
+
+
+def applied_again(lesson: Stored, decision: str) -> bool:
+    """Whether `applied` can be said of this lesson again: owned by `lessons.ts` `lesson_applied_again`, see the note there."""
+    return decision == "applied" and lesson.get("back") is not None
 
 
 def standing(state: str, expires_at: int | None, now: int) -> str:
