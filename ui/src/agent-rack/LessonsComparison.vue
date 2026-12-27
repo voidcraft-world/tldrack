@@ -32,16 +32,16 @@ const NO_REPORT = {
 </script>
 
 <template>
-    <!-- Its look is LESSONS' own: owned by `LessonsBar.vue` — see `:deep` there. -->
-    <div class="compared lessons__detail">
+    <!-- Its look is LESSONS' own: owned by `findings-page/lessons.css`. -->
+    <div class="compared lessons__fold">
         <button
             type="button"
-            class="compared__head lessons__press lessons__back rack-panel-action"
+            class="compared__head"
             :aria-expanded="comparison !== null"
             :disabled="disabled"
             @click="emit('act', { do: comparison ? 'uncompare' : 'compare' })"
         >
-            DO LESSONS HELP? <span aria-hidden="true">{{ comparison ? '▾' : '▸' }}</span>
+            <span aria-hidden="true">{{ comparison ? '▾' : '▸' }}</span> DO LESSONS HELP?
         </button>
         <template v-if="comparison">
             <div v-if="comparison.repositories.length > 1" class="lessons__acts" role="group" aria-label="Which repository">
@@ -49,7 +49,7 @@ const NO_REPORT = {
                     v-for="repository in comparison.repositories"
                     :key="repository"
                     type="button"
-                    class="compared__repository lessons__press lessons__tab rack-panel-action"
+                    class="compared__repository rack-panel-action"
                     :aria-pressed="shown === repository"
                     :disabled="disabled"
                     @click="emit('act', { do: 'compare', repository })"
@@ -62,7 +62,7 @@ const NO_REPORT = {
                 <button
                     v-if="comparison.status === 'failed'"
                     type="button"
-                    class="lessons__press rack-panel-action"
+                    class="rack-panel-action"
                     data-act="compare_again"
                     :disabled="disabled"
                     @click="emit('act', { do: 'compare', repository: comparison.repository })"
@@ -106,11 +106,30 @@ const NO_REPORT = {
 </template>
 
 <style scoped>
-/* A repository's name, as it is written: over `.lessons__press`, which comes later. */
+/* A button, and not a summary: opening it is a read that stores (above). It looks like the parts beside it. */
+.compared__head {
+    width: 100%;
+    padding: 11px 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-align: left;
+    cursor: pointer;
+}
+/* A repository's name, as it is written. */
 .compared .compared__repository {
     letter-spacing: normal;
-    text-transform: none;
     overflow-wrap: anywhere;
+}
+.compared .compared__repository[aria-pressed='true'] {
+    background: var(--rack-raised);
+}
+.compared__words {
+    margin: 6px 0;
 }
 .compared__table {
     border-collapse: collapse;
@@ -118,12 +137,11 @@ const NO_REPORT = {
 }
 .compared__table th,
 .compared__table td {
-    padding: 2px 8px 2px 0;
+    padding: 3px 14px 3px 0;
     text-align: left;
     vertical-align: top;
 }
 .compared__table th {
-    font-size: 11.5px;
     font-weight: normal;
     color: var(--rack-muted);
 }

@@ -88,7 +88,8 @@ export interface FixJobs {
     view: () => FixJobsView;
     /** Null: another press is out, or the page went away. */
     start: (press: FixStart) => Promise<Started | null>;
-    stop: (job: FixJob) => Promise<void>;
+    /** What came of it; null when it was not sent. */
+    stop: (job: FixJob) => Promise<FixJobsView['said']>;
     stop_queued: () => Promise<void>;
     set_limit: (limit: number) => Promise<void>;
     close_sessions: (jobs: readonly string[]) => Promise<void>;
@@ -222,13 +223,14 @@ export function create_fix_jobs(deps: FixJobsDeps): FixJobs {
     }
 
     /** A press that is one request, and what is said of its answer. */
-    async function tell<T>(what: FixActing, action: FixAction, schema: z.ZodType<T>, words: (reply: T) => string): Promise<void> {
-        await press(what, async () => {
+    async function tell<T>(what: FixActing, action: FixAction, schema: z.ZodType<T>, words: (reply: T) => string): Promise<FixJobsView['said']> {
+        const answer = await press(what, async () => {
             const answer = await post(action, schema);
             if (answer?.kind === 'ok') said = { ok: true, text: words(answer.reply) };
             else if (answer) said = { ok: false, text: answer.kind === 'lost' ? answer.error : `Nothing was done: ${answer.error}` };
             return answer;
         });
+        return answer && said;
     }
 
     return {
@@ -260,18 +262,20 @@ export function create_fix_jobs(deps: FixJobsDeps): FixJobs {
                     ? 'Stopped before it was started.'
                     : `Stopped. The session ${job.session.name} stays open, and is told to do no more for it.`;
             }),
-        stop_queued: () =>
-            tell(
+        stop_queued: async () => {
+            await tell(
                 'stop_queued',
                 { action: 'stop_queued' },
                 fix_stop_queued_reply_schema,
                 ({ stopped }) => `Stopped ${counted(stopped, 'queued job')}. What is at work goes on.`
-            ),
-        set_limit: (limit) =>
-            tell('limit', { action: 'limit', limit }, fix_limit_reply_schema, (reply) => {
+            );
+        },
+        set_limit: async (limit) => {
+            await tell('limit', { action: 'limit', limit }, fix_limit_reply_schema, (reply) => {
                 if (counts) counts = { ...counts, limit: reply.limit };
                 return `At most ${reply.limit} at once from now on. What is at work goes on.`;
-            }),
+            });
+        },
         close_sessions: async (jobs) => {
             await press('close', async () => {
                 let closed = 0;

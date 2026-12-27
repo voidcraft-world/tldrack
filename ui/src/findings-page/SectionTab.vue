@@ -100,7 +100,7 @@ const promote = (key: string, rev: number): void =>
 </script>
 
 <template>
-    <div class="section-tab">
+    <div class="section-tab" :class="{ 'section-tab--own': lessons }">
         <p v-if="said" class="section-tab__line" role="status">{{ said }}</p>
         <p v-if="!ready" class="section-tab__line" role="status">
             {{ late ? 'The bridge has not answered for this section. An older bridge does not have it.' : 'reading…' }}
@@ -153,6 +153,10 @@ const promote = (key: string, rev: number): void =>
 .section-tab {
     margin-top: 12px;
     zoom: 1.12;
+}
+/* LESSONS is drawn for this page, in the sizes it is read at. */
+.section-tab--own {
+    zoom: 1;
 }
 .section-tab__line {
     margin: 8px 2px;

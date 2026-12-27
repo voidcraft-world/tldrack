@@ -1,5 +1,5 @@
 /**
- * A lesson as the subject of a fix job (`fix-rows.ts`), and MARK APPLIED over one or many (`ResolveFixed.vue`). A claim is some
+ * A lesson as the subject of a fix job (`fix-rows.ts`), and MARK FIXED over one or many (`ResolveFixed.vue`). A claim is some
  * session's word that a pull request turns the lesson into code, and `applied` is the operator's: owned by
  * `schemas/src/lessons.ts` — see the notes there.
  *
@@ -44,7 +44,7 @@ export function lesson_subject(lesson: LessonRecord, now: number): FixSubject {
 export const lesson_subjects = (lessons: readonly LessonRecord[], now: number): FixSubject[] =>
     lessons.map((lesson) => lesson_subject(lesson, now));
 
-/** MARK APPLIED, at the rev that was read and with the change it is claimed to have become. Null: it has none that waits. */
+/** MARK FIXED, at the rev that was read and with the change it is claimed to have become. Null: it has none that waits. */
 export function make_applied({ id, rev, claim }: LessonRecord): LessonsCommand | null {
     return claim ? { do: 'send', action: { action: 'applied', id, if_rev: rev, link: claim.link } } : null;
 }

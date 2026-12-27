@@ -15,6 +15,8 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 
+import type { FixJob } from '@tldrack/schemas/fixes.ts';
+
 import { watch_page_return } from '../agent-rack/page-return.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import { create_fix_jobs, type FixJobsView } from './fix-jobs.ts';
@@ -36,6 +38,8 @@ const props = defineProps<{
     landed: ReadonlyMap<string, string>;
     /** The ids that FIX was pressed for; a new list is a new press. */
     asked: readonly string[] | null;
+    /** The list says itself what came of a press on one of its own: of STOP, and of a START that left nothing to decide. */
+    tells?: boolean;
 }>();
 const emit = defineEmits<{
     /** Null: the bridge has no fix jobs, or they were not read yet. */
@@ -44,6 +48,10 @@ const emit = defineEmits<{
     pulls: [refs: readonly string[]];
     ask: [ids: readonly string[] | null];
     queued: [ids: readonly string[]];
+    /** The bridge has answered about its jobs, or has none. */
+    answered: [];
+    /** The box was put away, and what came of it. Empty: nothing was started. */
+    closed: [text: string];
 }>();
 
 let gone = false;
@@ -75,8 +83,21 @@ onBeforeUnmount(() => {
 const known = computed(() => (view.value?.whole ? view.value : null));
 const jobs = computed(() => known.value?.jobs ?? []);
 const acting = computed(() => view.value?.acting ?? null);
+/** The last press was STOP on one job, and the list says what came of it. */
+const told = ref(false);
+async function stop_one(job: FixJob): ReturnType<FixesView['stop']> {
+    told.value = props.tells;
+    return desk.stop(job);
+}
+watch(
+    () => view.value !== null && view.value.status !== 'loading' && (view.value.whole || view.value.status !== 'ready'),
+    (is_in) => {
+        if (is_in) emit('answered');
+    },
+    { immediate: true }
+);
 const fixes = computed(() => (known.value ? subject_fixes(props.subjects, jobs.value) : null));
-watch([fixes, acting], () => emit('fixes', fixes.value && { rows: fixes.value, acting: acting.value, stop: (job) => void desk.stop(job) }));
+watch([fixes, acting], () => emit('fixes', fixes.value && { rows: fixes.value, acting: acting.value, stop: stop_one }));
 watch(
     () => open_pulls(jobs.value).join('\n'),
     (refs) => emit('pulls', refs ? refs.split('\n') : [])
@@ -104,18 +125,22 @@ watch(acting, disarm);
 /** What came of a start that left nothing to decide. The next press puts it away. */
 const done = ref('');
 watch(acting, (now) => {
-    if (now !== null) done.value = '';
+    if (now === null) return;
+    done.value = '';
+    // A job's own id is the press that stops it.
+    if (!jobs.value.some(({ id }) => id === now)) told.value = false;
 });
-const said = computed(() => (done.value ? { ok: true, text: done.value } : view.value?.said));
+const said = computed(() => (done.value ? { ok: true, text: done.value } : told.value ? null : view.value?.said));
 const status_line = ref<HTMLElement | null>(null);
 const said_line = ref<HTMLElement | null>(null);
 const all_button = ref<HTMLElement | null>(null);
 async function close(text = ''): Promise<void> {
-    done.value = text;
+    done.value = props.tells ? '' : text;
     emit('ask', null);
     // The button that was pressed is gone.
     await nextTick();
     (said_line.value ?? all_button.value ?? status_line.value)?.focus();
+    emit('closed', text);
 }
 /** Which press on FIX the box is about, so that another one opens it afresh. */
 const opened = ref(0);

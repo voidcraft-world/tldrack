@@ -1,580 +1,386 @@
-import { flushPromises, mount } from '@vue/test-utils';
-import { expect, test } from 'vitest';
-import {
-    LESSON_DRAFT_MAX,
-    type LessonAction,
-    type LessonCounts,
-    type LessonDetailReply,
-    type LessonPreviewReply,
-    type LessonRecord,
-    type LessonReflection,
-    type LessonRun,
-    type LessonRunsReply,
-} from '@tldrack/schemas/lessons.ts';
-import LessonsBar from '../../src/agent-rack/LessonsBar.vue';
-import {
-    create_lessons_owner,
-    type LessonsCommand,
-    type LessonsCount,
-    type LessonsDetail,
-    type LessonsList,
-    type LessonsOutcome,
-    type LessonsPreview,
-    type LessonsView,
-} from '../../src/agent-rack/lessons-client.ts';
+/**
+ * What a card of LESSONS says (`LessonCard.vue`, `LessonFolds.vue`, `RunCard.vue`), on the page itself: the lesson and what needs saying about it,
+ * the edit with its scope, what it rests on, and that every text is text. What waits, the next card and the refusals are in
+ * `lessons-tab.spec.ts`.
+ */
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { LESSON_DRAFT_MAX, type LessonDetailReply, type LessonPreviewReply, type LessonReflection, type LessonRun } from '@tldrack/schemas/lessons.ts';
 import { CAME_BACK, DRAFT_OF_A_PROBLEM, TAUGHT_AGAIN } from '../lesson-problems.ts';
-import { DRAFT, KEPT, WAITING_RUN, reply } from '../lessons-exchange.ts';
+import { back, claim, draft, fixed, id_of, kept, lineage_of, paused, pull, run_of, status } from '../lessons-bridge.ts';
+import { DRAFT, KEPT, reply } from '../lessons-exchange.ts';
+import { focused, lessons_page, load_section, settle, type Page } from './lessons-page.ts';
 
-const DAY = 24 * 60 * 60;
-const now = () => Math.floor(Date.now() / 1000);
+vi.mock('../../src/engine/terminal/local-network-gate.ts', () => ({ local_fetch: vi.fn() }));
+
 const DETAIL = reply<LessonDetailReply>('The draft, what its run tried');
 const WHOLE = reply<LessonDetailReply>('The lesson with its whole history');
 const OWN_FIT = reply<LessonPreviewReply>('Which past steps its own scope fits');
 const WIDE_FIT = reply<LessonPreviewReply>('A wider scope');
-const PAUSED = reply<LessonDetailReply>('The lesson with its whole history').history.flatMap((entry) => (entry.kind === 'reported' ? [entry] : []))[0]!;
-const paused: LessonRecord = {
-    ...KEPT,
-    state: 'paused',
-    rev: KEPT.rev + 1,
-    reports: 1,
-    wrong: { run: PAUSED.run, step: PAUSED.step, reason: PAUSED.reason, at: PAUSED.at },
-};
 
-const NONE: LessonCounts = { waiting: 0, oldest_waiting_at: null, drafts: 0, paused: 0, expired: 0 };
-const ready = (counts: Partial<LessonCounts> = {}): LessonsCount => ({ status: 'ready', counts: { ...NONE, ...counts } });
-const folded: LessonsView = { count: ready({ drafts: 1 }), list: null, press: null, busy: false };
-const base_list: LessonsList = { tab: 'draft', status: 'ready', runs: [], lessons: [DRAFT], whole: true, more: false, more_loading: false, detail: null, comparison: null };
-const listed = (list: Partial<LessonsList> = {}, more: Partial<LessonsView> = {}): LessonsView => ({ ...folded, list: { ...base_list, ...list }, ...more });
-const base_detail: LessonsDetail = {
-    id: DRAFT.id,
-    status: 'ready',
-    lesson: DRAFT,
-    source: DETAIL.source,
-    history: DETAIL.history,
-    more: false,
-    more_loading: false,
-    steps: null,
-    preview: { scope: DRAFT.scope, status: 'ready', reply: OWN_FIT },
-};
-const reading = (detail: Partial<LessonsDetail> = {}, more: Partial<LessonsView> = {}): LessonsView => listed({ detail: { ...base_detail, ...detail } }, more);
-const outcome_of = (outcome: LessonsOutcome): Partial<LessonsView> => ({ press: { total: 1, outcomes: [outcome] }, busy: outcome.status === 'sending' });
-const run_of = (n: number, more: Partial<LessonRun> = {}): LessonRun => ({ ...WAITING_RUN, run: `R0500-000${n}`, title: `Run ${n}`, ...more });
+let p: Page;
+beforeAll(load_section, 60_000);
+beforeEach(() => (p = lessons_page()));
+afterEach(() => p.close());
 
-const bar = (lessons: LessonsView, more = {}) => mount(LessonsBar, { props: { lessons, ...more }, attachTo: document.body });
-type Bar = ReturnType<typeof bar>;
-const press = (view: Bar, text: string) => view.findAll('button').find((button) => button.text().toLowerCase() === text.toLowerCase())!.trigger('click');
-const act = (view: Bar, name: string) => view.get(`[data-act="${name}"]`);
-const sent = (view: Bar): LessonsCommand[] => (view.emitted('act') ?? []).map(([command]) => command as LessonsCommand);
-const settle = () => new Promise((resolve) => setTimeout(resolve));
-const focused = () => document.activeElement as HTMLElement;
+const fold = (name: string) => p.card().get(`[data-fold="${name}"]`);
+/** Open one from ALL LESSONS: it waits for nothing. */
+async function open_card(id: string): Promise<void> {
+    await p.open();
+    await p.page().get(`[data-lesson="${id}"]`).trigger('click');
+    await settle();
+}
+const folds = () => p.card().findAll('details').map((one) => one.get('summary').text());
 
-// ── the head ────────────────────────────────────────────────────────────────
+// ── what it says ─────────────────────────────────────────────────────────────
 
-test('folded, it draws counts and no text; the nudge changes its colour and says why in words', async () => {
-    const view = bar({ ...folded, count: ready({ waiting: 2, oldest_waiting_at: now() - DAY, drafts: 1 }) });
-    const head = view.get('.lessons__head');
-    expect(head.text()).toContain('LESSONS · 1 draft to decide · 2 runs to reflect on');
-    expect(head.classes()).not.toContain('lessons__head--nudge');
-    expect(view.text()).not.toContain(DRAFT.cue);
-    await view.setProps({ lessons: { ...folded, count: ready({ waiting: 4, oldest_waiting_at: now() - 9 * DAY - 60 }) } });
-    expect(head.text()).toContain('4 runs to reflect on · oldest 9 days');
-    expect(head.classes()).toContain('lessons__head--nudge');
-    await view.setProps({ lessons: { ...folded, count: ready({ waiting: 1, oldest_waiting_at: now() - 60, stopped: 1 }) } });
-    expect(head.text()).toContain('1 run to reflect on · 1 stopped at its cap');
-    for (const count of [{ status: 'loading' }, { status: 'missing' }, { status: 'failed', error: '9' }] as LessonsCount[]) {
-        await view.setProps({ lessons: { ...folded, count } });
-        expect(head.text()).not.toMatch(/\d/);
-        expect(head.classes()).not.toContain('lessons__head--nudge');
-    }
+test('a draft says when, then what to do, then its numbers, and the rest is closed under it', async () => {
+    p.bridge.store = [DRAFT];
+    p.bridge.preview = OWN_FIT;
+    await p.open();
+    expect(p.card().get('#lesson-card-cue').text()).toBe(`When ${DRAFT.cue}`);
+    expect(p.card().get('#lesson-card-title').text()).toBe(DRAFT.lesson);
+    // Its own scope was tried without a press, because KEEP is one press.
+    expect(p.bridge.tried).toEqual([DRAFT.scope]);
+    expect(p.card().findAll('.lesson-card__numbers li').map((one) => one.text())).toEqual(['2 of 4 past steps fit', 'Medium confidence', '1 try hurt']);
+    expect(p.card().text()).toContain('That is over a third: narrow it');
+    expect(p.card().find('.lesson-card__now').exists()).toBe(false);
+    expect(folds()).toEqual(['HOW SURE · MEDIUM', 'WHERE IT FITS · 2 OF 4 PAST STEPS', 'WHAT THE RUN TRIED · 3 · 1 HURT · 1 HELPED', `EVIDENCE · ${DETAIL.source!.cited.length}`, 'HISTORY · 1']);
+    expect(p.card().findAll('details').every((one) => !(one.element as HTMLDetailsElement).open)).toBe(true);
+    expect(fold('sure').text()).toContain(DRAFT.why);
+    expect(fold('fits').text()).toContain('store/**/*.sql fits store/schema.sql');
+    for (const { what, why } of DETAIL.source!.tried) for (const part of [what, why]) expect(fold('tried').text()).toContain(part);
+    expect(fold('evidence').findAll('li > :nth-child(2)').map((one) => one.text())).toEqual(DETAIL.source!.cited.map(({ text }) => text));
 });
 
-test('it opens on what waits for a decision, else on the runs, and folds again', async () => {
-    const opens = async (count: LessonsCount) => {
-        const view = bar({ ...folded, count });
-        await view.get('.lessons__head').trigger('click');
-        return sent(view);
+test('text in backticks is drawn as code, in the cue, the lesson and why it is wrong', async () => {
+    p.bridge.store = [{ ...paused(1, 'There is no `views/` now'), cue: 'a step runs `npm test`', lesson: 'Run `npm ci` first.' }];
+    await p.open();
+    expect(p.card().findAll('.card__body > p code, .card__body > h3 code, .lesson-card__now code').map((one) => one.text())).toEqual(['npm test', 'npm ci', 'views/']);
+    expect(p.card().get('#lesson-card-title').text()).toBe('Run npm ci first.');
+});
+
+test('a paused lesson says who reported it wrong and why, over its buttons', async () => {
+    p.bridge.store = [paused(1)];
+    await p.open();
+    const said = p.card().get('.lesson-card__now').text();
+    expect(said).toContain(`Reported wrong by ${KEPT.run} S2`);
+    expect(said).toContain('The view is gone');
+});
+
+test('a kept lesson says how long it has, and in how many runs it was met', async () => {
+    p.bridge.store = [kept(1, { runs: 5, again: 2, expires_at: Math.floor(Date.now() / 1000) + 12 * 86_400 + 60 })];
+    await p.open();
+    expect(p.card().get('.card__state').text()).toBe('Kept12 days left');
+    expect(p.card().get('.lesson-card__numbers li').text()).toBe('5 runs');
+    expect(fold('sure').text()).toContain('Keeps recurring: in 5 runs, taught again by 2 later runs');
+});
+
+test('one that came back says what brought it back, and which change did not stop it', async () => {
+    p.bridge.store = [back(1, 40)];
+    await p.open();
+    const said = p.card().get('.lesson-card__now');
+    expect(said.text()).toMatch(new RegExp(`${KEPT.run} taught it again, .* ago\\.`));
+    expect(said.text()).toContain('example/shop#40 did not stop it.');
+    expect(said.get('a').attributes('href')).toBe(pull(40));
+});
+
+test('what a session wrote as a link is an address only when it is a plain one, also in the history', async () => {
+    p.bridge.store = [fixed(1, 1)];
+    const by = { lineage: lineage_of(1), name: 'fix-1' };
+    p.bridge.details[id_of(1)] = { history: [{ kind: 'claimed', rev: p.bridge.lesson(1).rev, at: 5, by, link: pull(1) }] };
+    await open_card(id_of(1));
+    expect(fold('history').findAll('a').map((link) => [link.attributes('href'), link.attributes('rel')])).toEqual([[pull(1), 'noopener noreferrer']]);
+});
+
+test('its evidence that is not read yet is said, nothing can be decided meanwhile, and a failure tries again', async () => {
+    p.bridge.store = [draft(1), draft(2)];
+    const read = p.bridge.routes['/lessons']!;
+    p.bridge.routes['/lessons'] = (query) => (query.has('id') ? status(500) : read(query));
+    await p.open();
+    expect(p.card().get('#lesson-card-title').text()).toBe('Lesson 2');
+    expect(fold('evidence').text()).toContain('Its evidence was not read.');
+    expect(p.card().text()).toContain('Could not read all of it');
+    for (const act of ['keep', 'edit', 'drop']) expect(p.button(act).attributes('disabled')).toBeDefined();
+    expect(p.button('skip').attributes('disabled')).toBeUndefined();
+    await p.key('k');
+    expect(p.bridge.actions).toEqual([]);
+    p.bridge.routes['/lessons'] = read;
+    await p.poll();
+    expect(p.button('keep').attributes('disabled')).toBeUndefined();
+});
+
+test('older history is read on a press', async () => {
+    const lesson = { ...WHOLE.lesson! };
+    p.bridge.store = [lesson];
+    const cut = WHOLE.history.findIndex(({ rev }) => rev === 3) + 1;
+    const read = p.bridge.routes['/lessons']!;
+    p.bridge.routes['/lessons'] = (query) => {
+        if (query.get('before') === '3') return reply('Its history before rev 3');
+        return query.has('id') ? { ...WHOLE, history: WHOLE.history.slice(0, cut), next_before: 3 } : read(query);
     };
-    expect(await opens(ready({ drafts: 1, paused: 1, waiting: 9, oldest_waiting_at: 1 }))).toEqual([{ do: 'open', tab: 'draft' }]);
-    expect(await opens(ready({ paused: 1, expired: 1 }))).toEqual([{ do: 'open', tab: 'paused' }]);
-    expect(await opens(ready({ expired: 1 }))).toEqual([{ do: 'open', tab: 'expired' }]);
-    expect(await opens(ready({}))).toEqual([{ do: 'open', tab: 'waiting' }]);
-    expect(await opens({ status: 'loading' })).toEqual([{ do: 'open', tab: 'waiting' }]);
-    const view = bar(listed({ more: true }));
-    await press(view, 'kept');
-    await press(view, 'more');
-    await view.get('.lessons__head').trigger('click');
-    expect(sent(view)).toEqual([{ do: 'open', tab: 'kept' }, { do: 'more' }, { do: 'fold' }]);
-    await view.setProps({ disabled: true });
-    expect(view.findAll('button').every((button) => button.attributes('disabled') !== undefined)).toBe(true);
+    await open_card(lesson.id);
+    expect(fold('history').findAll('li')).toHaveLength(cut);
+    await p.press('more-history');
+    expect(fold('history').findAll('li')).toHaveLength(WHOLE.history.length);
+    expect(p.page().find('[data-act="more-history"]').exists()).toBe(false);
 });
 
-test('empty, reading, missing and failed say which they are, and a failure keeps the rows', async () => {
-    const view = bar(listed({ lessons: [] }));
-    expect(view.text()).toContain('No draft waits for a decision.');
-    await view.setProps({ lessons: listed({ tab: 'kept', lessons: [] }) });
-    expect(view.text()).toContain('No kept lessons.');
-    await view.setProps({ lessons: listed({ status: 'missing', lessons: [] }) });
-    expect(view.text()).toContain('no lessons route');
-    expect(view.text()).not.toContain('No draft');
-    await view.setProps({ lessons: listed({ status: 'loading', lessons: [] }) });
-    expect(view.text()).toContain('reading…');
-    await view.setProps({ lessons: listed({ status: 'failed', error: 'Offline' }) });
-    expect(view.get('[role=status]').text()).toContain('Offline');
-    expect(view.findAll('.lessons__open')).toHaveLength(1);
-});
+// ── the edit ─────────────────────────────────────────────────────────────────
 
-// ── runs ────────────────────────────────────────────────────────────────────
-
-test('a waiting run says when it ended and what a press starts, and REFLECT sends the rev that was read', async () => {
-    const quiet = run_of(2, { friction: false });
-    const view = bar(listed({ tab: 'waiting', lessons: [], runs: [run_of(1, { ended_at: now() - 2 * DAY }), quiet] }));
-    const [first, second] = view.findAll('[data-run]');
-    expect(first!.text()).toContain('Run 1');
-    expect(first!.text()).toContain('ended 2d');
-    expect(first!.text()).toContain('Starts one session, on your plan');
-    expect(second!.text()).toContain('starts no session');
-    await first!.get('[data-act=reflect]').trigger('click');
-    const action: LessonAction = { action: 'reflect', run: 'R0500-0001', if_rev: 0 };
-    expect(sent(view)).toEqual([{ do: 'send', action }]);
-
-    // While it is out nothing else can be pressed, and what came of it takes the focus.
-    await view.setProps({ lessons: listed({ tab: 'waiting', lessons: [], runs: [quiet] }, outcome_of({ sent: action, status: 'sending' })) });
-    expect(view.get('[data-act=reflect]').attributes('disabled')).toBeDefined();
-    const started: LessonsOutcome = { sent: action, status: 'done', current: { kind: 'run', run: { ...run_of(1), rev: 1 } }, replayed: false };
-    await view.setProps({ lessons: listed({ tab: 'waiting', lessons: [], runs: [quiet] }, outcome_of(started)) });
+test('EDIT has the cue, the lesson and the scope, tries the scope, warns when it is too wide and sends only what changed', async () => {
+    p.bridge.store = [draft(1)];
+    await p.open();
+    await p.key('e');
+    const value = (field: string) => p.page().get<HTMLTextAreaElement>(`[data-field="${field}"]`).element.value;
+    expect(focused().dataset.field).toBe('cue');
+    expect(['cue', 'lesson', 'paths', 'terms'].map(value)).toEqual(['cue 1', 'Lesson 1', DRAFT.scope.paths.join('\n'), DRAFT.scope.terms.join('\n')]);
+    await p.write('paths', ' store/** \npages/*.html\n');
+    await p.write('terms', '');
+    expect(p.text()).toContain('Not tried on past steps yet');
+    p.bridge.preview = WIDE_FIT;
+    await p.page().get('.lesson-card__form [data-act="try-scope"]').trigger('click');
     await settle();
-    expect(focused().className).toContain('lessons__said');
-    expect(focused().textContent).toContain('Run 1: Pressed.');
-    await press(view, 'see how it goes');
-    expect(sent(view).at(-1)).toEqual({ do: 'open', tab: 'runs' });
-    await view.setProps({ lessons: listed({ tab: 'waiting', lessons: [], runs: [quiet] }, outcome_of({ sent: action, status: 'unknown', error: 'no answer' })) });
-    expect(view.get('.lessons__said').text()).toContain('R0500-0001: Not confirmed: no answer');
-});
-
-test('REFLECT ALL shows how many sessions it starts, and only the second press sends', async () => {
-    const runs = [run_of(3), run_of(2), run_of(1, { friction: false })];
-    const waiting = (more: Partial<LessonsList> = {}) => listed({ tab: 'waiting', lessons: [], runs, ...more });
-    const view = bar(waiting({ more: true }));
-    const all = act(view, 'reflect_all');
-    await all.trigger('click');
-    expect(sent(view)).toEqual([]);
-    const cost = view.get('.lessons__cost');
-    expect(cost.text()).toBe('Press again to read 3 runs: 2 sessions on your plan, one after another. Older runs are not among them.');
-    // What was counted changed, so the next press is a first one again.
-    await view.setProps({ lessons: waiting({ runs: [run_of(4), ...runs] }) });
-    expect(cost.text()).toBe('');
-    await all.trigger('click');
-    expect(cost.text()).toContain('4 runs: 3 sessions');
-    await all.trigger('blur');
-    expect(cost.text()).toBe('');
-    await all.trigger('click');
-    await all.trigger('click');
-    expect(sent(view)).toEqual([{ do: 'reflect_all', runs: [4, 3, 2, 1].map((n) => ({ run: `R0500-000${n}`, if_rev: 0 })) }]);
-
-    const reflect = (n: number): LessonAction => ({ action: 'reflect', run: `R0500-000${n}`, if_rev: 0 });
-    const outcomes: LessonsOutcome[] = [
-        { sent: reflect(4), status: 'done', current: { kind: 'run', run: run_of(4) }, replayed: false },
-        { sent: reflect(3), status: 'refused', code: 'full', error: 'the store is full' },
-    ];
-    await view.setProps({ lessons: { ...waiting(), press: { total: 4, outcomes } } });
-    const said = view.get('.lessons__said').text();
-    expect(said).toContain('2 of 4 sent. It stopped there: the rest still wait');
-    expect(said).toContain('Run 3: Not recorded: the store is full');
-    expect(said).not.toContain('Run 4');
-    await view.setProps({ lessons: waiting({ runs: [run_of(1)] }) });
-    expect(view.find('[data-act=reflect_all]').exists()).toBe(false);
-});
-
-test('a run that failed says why and what fixes it; one at its cap is stopped, not failed; a read one opens its lesson', async () => {
-    const after = (note: string, n: number): LessonRun => {
-        const reflection = { ...reply<LessonReflection>(note), run: `R0500-000${n}` };
-        return run_of(n, { rev: reflection.attempt, reflection });
-    };
-    const canary = after('There is no login', 5);
-    const runs = [
-        { ...canary, reflection: { ...canary.reflection!, reason: 'canary_failed' as const } },
-        after('It is stopped at its cap', 4),
-        after('It drafts a lesson', 3),
-        after('The model says why there is nothing new', 2),
-        after('There is no packet of it', 1),
-    ];
-    const view = bar(listed({ tab: 'runs', lessons: [], runs }));
-    const [failed, stopped, read, nothing, no_packet] = view.findAll('[data-run]');
-    expect(failed!.get('.lessons__reading--failed').text()).toContain('Not read');
-    expect(failed!.text()).toContain('tldrack review prove');
-    expect(stopped!.find('.lessons__reading--failed').exists()).toBe(false);
-    expect(stopped!.get('.lessons__reading--stopped').text()).toMatch(/Stopped: it reached its cap.*\$2\.01 at list price/);
-    for (const row of [failed!, stopped!]) expect(row.find('[data-act=reflect]').exists()).toBe(true);
-    expect(read!.text()).toContain('$0.42 at list price');
-    expect(nothing!.text()).toContain(runs[3]!.reflection!.said!);
-    expect(no_packet!.find('[data-act=reflect]').exists()).toBe(false);
-    await read!.get('[data-lesson]').trigger('click');
-    expect(sent(view)).toEqual([{ do: 'read', id: DRAFT.id }]);
-});
-
-// ── a lesson ────────────────────────────────────────────────────────────────
-
-test('a draft is read with what was tried, each verdict and each cited text, and focus follows in and back out', async () => {
-    const view = bar(listed());
-    await view.get('.lessons__open').trigger('click');
-    expect(sent(view)).toEqual([{ do: 'read', id: DRAFT.id }]);
-    // Until its evidence is there, nothing can be decided about it.
-    await view.setProps({ lessons: reading({ status: 'loading', source: null, history: [], preview: null }) });
-    await settle();
-    expect(focused().className).toContain('lessons__title');
-    expect(act(view, 'keep').attributes('disabled')).toBeDefined();
-    expect(sent(view)).toHaveLength(1);
-
-    await view.setProps({ lessons: reading({ preview: null }) });
-    expect(sent(view).at(-1)).toEqual({ do: 'preview', scope: DRAFT.scope });
-    await view.setProps({ lessons: reading({ more: true }) });
-    expect(sent(view)).toHaveLength(2);
-    const text = view.get('.lessons__detail').text();
-    for (const part of [DRAFT.cue, DRAFT.lesson, DRAFT.why, 'Medium confidence', 'Fits 2 of 4 past steps', 'store/**/*.sql fits store/schema.sql']) expect(text).toContain(part);
-    for (const row of DETAIL.source!.tried) for (const part of [row.what, row.why]) expect(text).toContain(part);
-    expect(view.get('.lessons__verdict--hurt').text()).toBe('Hurt');
-    const cited = view.findAll('.lessons__cited');
-    expect(cited.map((one) => one.text())).toEqual(DETAIL.source!.cited.map((one) => one.text));
-    await press(view, 'older history');
-    await press(view, '← list');
-    expect(sent(view).slice(2)).toEqual([{ do: 'more_history' }, { do: 'unread' }]);
-    await view.setProps({ lessons: listed() });
-    await settle();
-    expect(focused().dataset.lesson).toBe(DRAFT.id);
-
-    await view.setProps({ lessons: reading({ status: 'gone', lesson: null, source: null }) });
-    expect(view.text()).toContain('not in the store');
-    await view.setProps({ lessons: reading({ status: 'failed', error: 'Offline', lesson: null, source: null }) });
-    expect(view.text()).toContain('Offline');
-    await view.setProps({ lessons: reading({ status: 'failed', error: 'Offline', source: null, history: [] }) });
-    expect(view.text()).toContain('Its evidence was not read.');
-});
-
-test('a draft that needs no edit is kept with one press', async () => {
-    const view = bar(reading());
-    await act(view, 'keep').trigger('click');
-    const action: LessonAction = { action: 'keep', id: DRAFT.id, if_rev: DRAFT.rev };
-    expect(sent(view)).toEqual([{ do: 'send', action }]);
-    await view.setProps({ lessons: reading({}, outcome_of({ sent: action, status: 'sending' })) });
-    expect(act(view, 'keep').attributes('disabled')).toBeDefined();
-    const done = outcome_of({ sent: action, status: 'done', current: { kind: 'lesson', lesson: KEPT }, replayed: false });
-    await view.setProps({ lessons: reading({ lesson: KEPT }, done) });
-    await settle();
-    expect(focused().textContent).toContain('Recorded: Kept.');
-    // Its own press moved the rev, so nothing asks the operator to read it again.
-    expect(view.find('[data-act=accept]').exists()).toBe(false);
-    expect(view.findAll('[data-act]').map((one) => one.attributes('data-act'))).toEqual(['renew', 'retire']);
-});
-
-test('EDIT opens the cue, the lesson and the scope, tries the scope, warns when it is too wide and sends only what changed', async () => {
-    const view = bar(reading());
-    await act(view, 'edit').trigger('click');
-    await settle();
-    const [cue, lesson, paths, terms] = view.findAll('textarea');
-    expect(focused()).toBe(cue!.element);
-    expect([cue, lesson, paths, terms].map((one) => one!.element.value)).toEqual([DRAFT.cue, DRAFT.lesson, DRAFT.scope.paths.join('\n'), DRAFT.scope.terms.join('\n')]);
-    await paths!.setValue(' store/** \npages/*.html\n');
-    await terms!.setValue('');
-    expect(view.get('.lessons__fits').text()).toContain('Not tried on past steps yet');
-    await press(view, 'try scope');
     const scope = { paths: ['store/**', 'pages/*.html'], terms: [] };
-    expect(sent(view).at(-1)).toEqual({ do: 'preview', scope });
-    const answered = (preview: LessonsPreview) => view.setProps({ lessons: reading({ preview }) });
-    await answered({ scope, status: 'loading' });
-    expect(view.get('.lessons__fits').text()).toContain('Trying');
-    await answered({ scope, status: 'failed', error: 'Offline' });
-    expect(view.get('.lessons__fits').text()).toContain('Offline');
-    await answered({ scope, status: 'ready', reply: WIDE_FIT });
-    expect(view.get('.lessons__fits').text()).toContain('over a third');
-    expect(view.get('.lessons__fits').classes()).toContain('lessons__note--warn');
-    // A poll that lands meanwhile takes nothing that was typed.
-    expect(paths!.element.value).toBe(' store/** \npages/*.html\n');
+    expect(p.bridge.tried.at(-1)).toEqual(scope);
+    expect(p.page().get('.lesson-card__form').text()).toContain('over a third');
+    await p.poll(); // it takes nothing that was typed
+    expect(value('paths')).toBe(' store/** \npages/*.html\n');
 
-    await lesson!.setValue('x'.repeat(LESSON_DRAFT_MAX));
-    await view.get('form').trigger('submit');
-    expect(view.get('[role=alert]').text()).toContain('at most 400 characters');
-    await lesson!.setValue(DRAFT.lesson);
-    await paths!.setValue('/etc/**');
-    await press(view, 'try scope');
-    expect(view.get('[role=alert]').text()).toContain('A path is a glob');
-    const before = sent(view).length;
-    await paths!.setValue('store/**\npages/*.html');
-    await view.get('form').trigger('submit');
-    expect(sent(view).slice(before)).toEqual([{ do: 'send', action: { action: 'keep', id: DRAFT.id, if_rev: DRAFT.rev, scope } }]);
-    expect(view.find('[role=alert]').exists()).toBe(false);
+    await p.write('lesson', 'x'.repeat(LESSON_DRAFT_MAX));
+    expect(p.text()).toContain(`${LESSON_DRAFT_MAX + 5} of ${LESSON_DRAFT_MAX} characters`);
+    await p.press('KEEP AS EDITED');
+    await p.page().get('form').trigger('submit');
+    expect(p.page().get('[role=alert]').text()).toContain('at most 400 characters');
+    await p.write('lesson', 'Lesson 1');
+    await p.write('paths', '/etc/**');
+    await p.page().get('.lesson-card__form [data-act="try-scope"]').trigger('click');
+    expect(p.page().get('[role=alert]').text()).toContain('A path is a glob');
+    expect(p.bridge.actions).toEqual([]);
+    await p.write('paths', 'store/**\npages/*.html');
+    await p.page().get('form').trigger('submit');
+    await settle();
+    expect(p.bridge.actions).toEqual([{ action: 'keep', id: id_of(1), if_rev: 1, scope }]);
+    expect(p.told()).toBe('Kept: When cue 1: Lesson 1');
+});
+
+test('a scope that could not be tried says so, and TRY SCOPE tries it again', async () => {
+    p.bridge.store = [draft(1)];
+    const read = p.bridge.routes['/lessons']!;
+    p.bridge.routes['/lessons'] = (query) => (query.has('preview') ? status(500) : read(query));
+    await p.open();
+    expect(fold('fits').text()).toContain('Could not try it on past steps');
+    await p.key('e');
+    expect(p.page().get('.lesson-card__form').text()).toContain('Could not try it on past steps');
+    p.bridge.routes['/lessons'] = read;
+    await p.page().get('.lesson-card__form [data-act="try-scope"]').trigger('click');
+    await settle();
+    expect(p.page().get('.lesson-card__form').text()).toContain('Fits 1 of 9 past steps');
+    await p.press('cancel');
+    expect(p.card().get('.lesson-card__numbers li').text()).toBe('1 of 9 past steps fit');
+});
+
+test('a kept lesson is tried only on a press', async () => {
+    p.bridge.store = [kept(1)];
+    await p.open();
+    expect(p.bridge.tried).toEqual([]);
+    expect(fold('fits').text()).toContain('Not tried on past steps yet');
+    await p.press('try-scope');
+    expect(p.bridge.tried).toHaveLength(1);
+    expect(fold('fits').get('summary').text()).toBe('WHERE IT FITS · 1 OF 9 PAST STEPS');
 });
 
 test('a lesson that changed while it was edited stops the form, keeps what was typed and undoes nothing else', async () => {
-    const view = bar(reading());
-    await act(view, 'edit').trigger('click');
-    await view.findAll('textarea')[0]!.setValue('a step moves a column');
-    await view.get('form').trigger('submit');
-    const action = (sent(view).at(-1) as { action: LessonAction }).action;
-    const refused = outcome_of({ sent: action, status: 'conflict', error: 'it has changed', current: { kind: 'lesson', lesson: paused } });
-    await view.setProps({ lessons: reading({ lesson: paused }, refused) });
+    p.bridge.store = [paused(1)];
+    await p.open();
+    await p.key('e');
+    await p.write('cue', 'a step moves a column');
+    p.bridge.change(1, { lesson: 'Lesson 1, and more' });
+    await p.page().get('form').trigger('submit');
     await settle();
-    expect(focused().textContent).toContain('what you typed is kept');
-    expect(view.text()).toContain('changed while you were reading it');
-    expect(view.text()).toContain(paused.wrong!.reason);
-    const [cue, lesson] = view.findAll('textarea');
-    expect([cue!.element.value, lesson!.element.value]).toEqual(['a step moves a column', paused.lesson]);
-    expect(paused.lesson).not.toBe(DRAFT.lesson);
-    const before = sent(view).length;
-    await view.get('form').trigger('submit');
-    expect(sent(view)).toHaveLength(before);
-    await act(view, 'accept').trigger('click');
-    await view.setProps({ lessons: reading({ lesson: paused }) });
-    await view.get('form').trigger('submit');
-    expect(sent(view).at(-1)).toEqual({ do: 'send', action: { action: 'keep', id: DRAFT.id, if_rev: paused.rev, cue: 'a step moves a column' } });
-
-    // Dropped in another window: KEEP is not a decision about it any more.
-    await view.setProps({ lessons: reading({ lesson: { ...DRAFT, state: 'dropped', rev: paused.rev } }) });
-    expect(view.get('form').text()).toContain('does not apply');
-    expect(view.get('form [type=submit]').attributes('disabled')).toBeDefined();
-});
-
-test('a one-press KEEP waits too when the lesson moved under it, and no answer is never said as kept', async () => {
-    const view = bar(reading({ lesson: paused }));
-    await view.setProps({ lessons: reading({ lesson: { ...paused, rev: paused.rev + 1, reports: 2 } }) });
-    await act(view, 'keep').trigger('click');
-    expect(sent(view).filter((command) => command.do === 'send')).toEqual([]);
-    await act(view, 'accept').trigger('click');
-    await act(view, 'keep').trigger('click');
-    const action: LessonAction = { action: 'keep', id: DRAFT.id, if_rev: paused.rev + 1 };
-    expect(sent(view).at(-1)).toEqual({ do: 'send', action });
-    await view.setProps({ lessons: reading({ lesson: { ...paused, rev: paused.rev + 1, reports: 2 } }, outcome_of({ sent: action, status: 'unknown', error: 'no answer' })) });
-    expect(view.get('.lessons__said').text()).toBe('Not confirmed: no answer');
-});
-
-test('DROP and RETIRE ask once more with an optional reason, Esc goes back, and RENEW is one press', async () => {
-    const view = bar(reading());
-    await act(view, 'drop').trigger('click');
+    expect(p.card().get('.lesson-card__said').text()).toContain('what you typed is kept');
+    expect(p.text()).toContain('This is how it stands now, under what you typed.');
+    const value = (field: string) => p.page().get<HTMLTextAreaElement>(`[data-field="${field}"]`).element.value;
+    expect([value('cue'), value('lesson')]).toEqual(['a step moves a column', 'Lesson 1, and more']);
+    await p.page().get('form').trigger('submit');
     await settle();
-    expect(focused().tagName).toBe('TEXTAREA');
-    expect(sent(view)).toEqual([{ do: 'clear' }]);
-    await view.get('form').trigger('keydown', { key: 'Escape' });
+    expect(p.bridge.actions).toEqual([]);
+    await p.press('accept');
+    expect(focused().dataset.field).toBe('cue');
+    await p.page().get('form').trigger('submit');
     await settle();
-    expect(focused().dataset.act).toBe('drop');
-    await act(view, 'drop').trigger('click');
-    await view.get('form').trigger('submit');
-    const drop = { action: 'drop', id: DRAFT.id, if_rev: 1 } as const;
-    expect(sent(view).at(-1)).toEqual({ do: 'send', action: drop });
-    await view.get('textarea').setValue(' Too narrow. ');
-    await view.get('form').trigger('submit');
-    expect(sent(view).at(-1)).toEqual({ do: 'send', action: { ...drop, reason: 'Too narrow.' } });
-    // Sent, refused and put away: the reason is there when the form opens again.
-    await press(view, 'cancel');
-    await view.setProps({ lessons: reading({}, outcome_of({ sent: { ...drop, reason: 'Too narrow.' }, status: 'refused', error: 'full' })) });
-    await act(view, 'drop').trigger('click');
-    expect(view.get('textarea').element.value).toBe('Too narrow.');
-
-    const kept = bar(reading({ lesson: { ...KEPT, expires_at: now() - 5 } }));
-    expect(kept.get('.lessons__title').text()).toContain('Expired');
-    await act(kept, 'renew').trigger('click');
-    expect(sent(kept)).toEqual([{ do: 'send', action: { action: 'renew', id: DRAFT.id, if_rev: KEPT.rev } }]);
-    await act(kept, 'retire').trigger('click');
-    await kept.get('form').trigger('submit');
-    expect(sent(kept).at(-1)).toEqual({ do: 'send', action: { action: 'retire', id: DRAFT.id, if_rev: KEPT.rev } });
+    expect(p.bridge.actions).toEqual([{ action: 'keep', id: id_of(1), if_rev: p.bridge.lesson(1).rev - 1, cue: 'a step moves a column' }]);
 });
 
-test('a paused lesson shows the worker’s reason above KEEP', () => {
-    const view = bar(reading({ lesson: paused, history: WHOLE.history }));
-    const html = view.html();
-    expect(view.get('.lessons__wrong').text()).toContain(paused.wrong!.reason);
-    expect(view.get('.lessons__wrong').text()).toContain(`${paused.wrong!.run} ${paused.wrong!.step}`);
-    expect(html.indexOf('lessons__wrong')).toBeLessThan(html.indexOf('data-act="keep"'));
-    expect(view.findAll('.lessons__detail ol > li')).toHaveLength(WHOLE.history.length);
+test('retired in another window, KEEP is not a decision about it any more', async () => {
+    p.bridge.store = [paused(1)];
+    await p.open();
+    await p.key('e');
+    p.bridge.change(1, { state: 'retired' });
+    await p.poll();
+    expect(p.page().get('.lesson-card__form').text()).toContain('KEEP does not apply to it as it stands now.');
+    await p.press('accept');
+    expect(p.button('KEEP AS EDITED').attributes('disabled')).toBeDefined();
 });
 
-test('a kept lesson lists the steps that got it and those held back, with why, whether the brief was read, and each wrong report', async () => {
+test('what was typed stays while another card is open, and after a refusal', async () => {
+    p.bridge.store = [draft(1), draft(2)];
+    await p.open();
+    await p.key('d');
+    await p.write('reason', 'Too narrow.');
+    p.bridge.instead = [() => status(507, { ok: false, code: 'full', error: 'the store is full' })];
+    await p.page().get('form').trigger('submit');
+    await settle();
+    expect(p.card().get('.lesson-card__said').text()).toContain('the store is full');
+    for (const seq of [1, 2]) {
+        await p.page().get(`[data-square="${id_of(seq)}"]`).trigger('click');
+        await settle();
+    }
+    expect(p.page().get<HTMLTextAreaElement>('[data-field="reason"]').element.value).toBe('Too narrow.');
+});
+
+// ── what it rests on ─────────────────────────────────────────────────────────
+
+test('it lists the steps that got it and those held back, with why, whether the brief was read, and each wrong report', async () => {
     const { assignments, given, held_out, history } = WHOLE;
-    const kept = { ...KEPT, reports: WHOLE.lesson!.reports, wrong: WHOLE.lesson!.wrong, rev: WHOLE.lesson!.rev };
+    p.bridge.store = [WHOLE.lesson!];
     const steps = { assignments: [{ ...assignments[0]!, read_at: null }, ...assignments.slice(1)], given, held_out };
-    // Its runs are on no page of runs: they ended long ago, and a row needs nothing of them.
-    const view = bar(reading({ lesson: kept, steps, history }));
-    const rows = (arm: string) => view.findAll(`[data-arm=${arm}] > li`).map((row) => row.text());
+    p.bridge.details[WHOLE.lesson!.id] = { ...steps, history };
+    await open_card(WHOLE.lesson!.id);
+    expect(folds()).toContain('GIVEN TO 2 STEPS · HELD BACK FROM 1');
+    const rows = (arm: string) => fold('given').findAll(`[data-arm=${arm}] > li`).map((row) => row.text());
     const [unread, read] = rows('given');
     for (const part of ['Drop the shelf column', 'R0415-1b1b S1', 'r4', 'Matched: store/*.py fits store/shelf.py', 'Brief not read', 'Reported it wrong: r9, r7']) expect(unread).toContain(part);
-    expect(read).toMatch(/Brief read \d+d.*Reported it wrong: r6, r3/);
+    expect(read).toMatch(/Brief read \d+d ago.*Reported it wrong: r6, r3/);
     const [held] = rows('held_out');
-    expect(held).toContain('Rename column shelf in every view');
     expect(held).toContain('Matched: says “rename column”');
     // Nothing was shown to it, so there is nothing to have read or reported; and no row says how its step ended.
     expect(held).not.toMatch(/Brief|Reported/);
-    expect(view.text()).not.toMatch(/\b(corrected|clean)\b/i);
-
-    // With the older history not read yet, the reports that are missing are counted.
-    expect(view.text()).not.toContain('older wrong report');
-    await view.setProps({ lessons: reading({ lesson: kept, steps, history: history.slice(0, 1), more: true }) });
-    expect(view.text()).toContain('3 older wrong reports not read yet');
+    expect(fold('given').text()).not.toMatch(/\b(corrected|clean)\b/i);
+    expect(p.text()).not.toContain('older wrong report');
+    p.bridge.details[WHOLE.lesson!.id] = { ...steps, history: history.slice(0, 1), next_before: history[0]!.rev };
+    await p.press('skip');
+    await p.page().get(`[data-lesson="${WHOLE.lesson!.id}"]`).trigger('click');
+    await settle();
+    expect(p.text()).toContain('3 older wrong reports not read yet');
 });
 
-test('a kept lesson that no step got says so, a draft says nothing of steps, and an unread one claims nothing', async () => {
-    const none = { assignments: [], given: 0, held_out: 0 };
-    const view = bar(reading({ lesson: KEPT, steps: none }));
-    expect(view.get('.lessons__unused').text()).toBe('No step was given it, and none was held back.');
-    await view.setProps({ lessons: reading({ steps: none }) });
-    expect(view.find('.lessons__unused').exists()).toBe(false);
-    await view.setProps({ lessons: reading({ lesson: KEPT, steps: null }) });
-    expect(view.find('.lessons__unused').exists()).toBe(false);
+test('a kept lesson that no step got says so, and a draft says nothing of steps', async () => {
+    p.bridge.store = [draft(1), kept(2)];
+    await p.open();
+    expect(p.card().find('[data-fold="given"]').exists()).toBe(false);
+    await p.press('skip');
+    expect(fold('given').text()).toContain('No step was given it, and none was held back.');
 });
 
-test('steps that started with no choice of lessons are counted over the list and over a lesson, when there are any', async () => {
-    const view = bar(listed({ unassigned: 2 }));
-    expect(view.get('.lessons__unassigned').text()).toContain('2 steps started with no choice of lessons');
-    await view.setProps({ lessons: listed({ unassigned: 2, detail: base_detail }) });
-    expect(view.find('.lessons__unassigned').exists()).toBe(true);
-    await view.setProps({ lessons: listed({ unassigned: 0 }) });
-    expect(view.find('.lessons__unassigned').exists()).toBe(false);
+test('steps that started with no choice of lessons are counted', async () => {
+    p.bridge.unassigned = 2;
+    await p.open();
+    expect(p.text()).toContain('2 steps started with no choice of lessons');
+    p.bridge.unassigned = 0;
+    await p.poll();
+    expect(p.text()).not.toContain('no choice of lessons');
 });
+
+test('a lesson of a problem says so, and leads to every problem it is about', async () => {
+    const lesson = DRAFT_OF_A_PROBLEM.lesson!;
+    p.bridge.store = [lesson];
+    p.bridge.details[lesson.id] = { source: DRAFT_OF_A_PROBLEM.source, history: DRAFT_OF_A_PROBLEM.history };
+    await p.open();
+    expect(p.card().get('.origin').text()).toContain(`From the reported problem ${lesson.problem} in ${lesson.repository}`);
+    expect(folds().some((name) => name.startsWith('WHAT WAS TRIED'))).toBe(true);
+    expect(p.text()).not.toContain('null');
+    expect(p.page().findAll('[data-act="show-problem"]')).toHaveLength(1);
+});
+
+test('one that a problem taught again, or brought back, says which', async () => {
+    p.bridge.store = [TAUGHT_AGAIN];
+    p.bridge.details[TAUGHT_AGAIN.id] = { source: DRAFT_OF_A_PROBLEM.source };
+    await p.open();
+    expect(p.card().get('.origin').text()).toContain('taught again by 1 reported problem');
+    expect(p.button('show-again').exists()).toBe(true);
+    p.bridge.store = [{ ...CAME_BACK, rev: TAUGHT_AGAIN.rev + 1 }];
+    await p.poll();
+    expect(p.shown()[0]).toBe('came_back');
+    expect(p.card().get('.lessons__note--bad').text()).toContain('Its problem was reported again');
+});
+
+// ── a run ────────────────────────────────────────────────────────────────────
+
+test('a run says when it ended and what a press starts', async () => {
+    p.bridge.runs = [run_of(1, { friction: false }), run_of(2, { ended_at: Math.floor(Date.now() / 1000) - 2 * 86_400 })];
+    await p.open();
+    expect(p.card().text()).toContain('ended 2d ago');
+    expect(p.card().text()).toContain('Starts one session, on your plan');
+    await p.press('skip');
+    expect(p.card().text()).toContain('starts no session');
+});
+
+test('one that failed says why and what fixes it, and one at its cap is stopped, not failed', async () => {
+    const after = (note: string, n: number, more: Partial<LessonReflection> = {}): LessonRun => {
+        const reflection = { ...reply<LessonReflection>(note), run: run_of(n).run, ...more };
+        return run_of(n, { rev: reflection.attempt, reflection });
+    };
+    p.bridge.runs = [after('There is no login', 5, { reason: 'canary_failed' }), after('It is stopped at its cap', 4), after('The model says why there is nothing new', 2)];
+    await p.open();
+    expect(p.card().get('.lessons__note--bad').text()).toContain('Not read');
+    expect(p.card().text()).toContain('tldrack review prove');
+    await p.press('skip');
+    expect(p.card().find('.lessons__note--bad').exists()).toBe(false);
+    expect(p.card().text()).toMatch(/Stopped: it reached its cap.*\$2\.01 at list price/);
+    expect(p.acts()).toContain('reflect');
+    await p.open_fold('runs');
+    await p.page().get(`[data-run="${run_of(2).run}"]`).trigger('click');
+    await settle();
+    expect(p.card().text()).toContain(p.bridge.runs[2]!.reflection!.said!);
+    expect(p.acts()).toEqual(['skip']);
+});
+
+// ── text ─────────────────────────────────────────────────────────────────────
 
 test('markup in any text stays text', async () => {
     const hostile = '<img src=x onerror="alert(1)"><b>bold</b>';
-    const words = { cue: hostile, lesson: hostile, scope: { paths: [hostile], terms: [hostile] } };
-    const bad: LessonRecord = { ...paused, ...words, why: hostile, repository: hostile, wrong: { ...paused.wrong!, reason: hostile } };
-    const source = {
-        attempt: 1,
-        tried: [{ what: hostile, verdict: 'helped' as const, why: hostile, evidence: ['e1'] }],
-        cited: [{ id: 'e1', kind: 'tell' as const, step: hostile, at: 1, text: hostile, cut: true }],
-    };
-    const match = { paths: [{ glob: hostile, path: hostile }], terms: [hostile] };
-    const preview: LessonsPreview = { scope: words.scope, status: 'ready', reply: { steps: 9, matched: 1, shown: [{ run: 'R0412-0a1b', step: 'S1', title: hostile, match }] } };
-    const history = [
-        { kind: 'decided', rev: 2, at: 1, decision: 'retire', from: 'kept', to: 'retired', reason: hostile, words: null, expires_at: 1 },
-        { kind: 'drafted', rev: 1, at: 1, words },
-    ] as const;
-    const refused = outcome_of({ sent: { action: 'keep', id: DRAFT.id, if_rev: 1 }, status: 'refused', error: hostile });
-    const step = { ...WHOLE.assignments[0]!, title: hostile, lessons: [{ id: bad.id, rev: 1, match }] };
-    const steps = { assignments: [step], given: 1, held_out: 0 };
-    const view = bar(reading({ lesson: bad, source, preview, history, steps }, refused));
-    const clean = () => expect(view.find('img, b').exists()).toBe(false);
-    clean();
-    // Reason, cue, lesson, scope twice, outcome, past step title and match three times, given step the same, why, repository, tried twice, cited twice, history: a reason, cue, lesson, scope twice.
-    expect(view.text().split(hostile).length - 1).toBe(25);
-    await act(view, 'edit').trigger('click');
-    clean();
-    expect(view.findAll('textarea').every((one) => one.element.value === hostile)).toBe(true);
-    await view.setProps({ lessons: listed({ lessons: [bad], status: 'failed', error: hostile }) });
-    clean();
-    const said = { ...reply<LessonReflection>('The model says why there is nothing new'), said: hostile };
-    await view.setProps({ lessons: listed({ tab: 'runs', lessons: [], runs: [run_of(1, { title: hostile, repository: hostile, reflection: said })] }) });
-    clean();
-    expect(view.text().split(hostile).length - 1).toBe(3);
-});
-
-// ── the whole way ───────────────────────────────────────────────────────────
-
-test('from a finished run to a kept lesson on the page alone, over a scripted bridge', async () => {
-    const pressed = reply<{ run: LessonRun }>('The operator presses REFLECT: the first');
-    const { reflection } = pressed.run;
-    const read = { ...reflection!, sent_at: reflection!.started_at, packet_digest: reply<LessonReflection>('It drafts a lesson').packet_digest };
-    const running = { ...pressed, run: { ...pressed.run, session: 'vc-3', reflection: read } };
-    const drafted = { ...pressed.run, rev: 3, reflection: reply<LessonReflection>('It drafts a lesson') };
-    let stage: 'waiting' | 'running' | 'draft' | 'kept' = 'waiting';
-    const posts: { action: LessonAction; secret: string | null }[] = [];
-    const runs = (): LessonRunsReply => ({ runs: [stage === 'waiting' ? WAITING_RUN : stage === 'running' ? running.run : drafted], next_before_run: null });
-    const answer = (url: URL, init?: RequestInit): unknown => {
-        const { pathname, searchParams: query } = url;
-        if (pathname === '/features') return { features: [{ key: 'lead_lessons', on: true }], error: null };
-        if (pathname === '/decision-secret') return { secret: 'a'.repeat(64) };
-        if (pathname === '/lessons/counts') return { ...NONE, ...(stage === 'waiting' ? { waiting: 1, oldest_waiting_at: WAITING_RUN.ended_at } : { drafts: stage === 'draft' ? 1 : 0 }) };
-        if (pathname === '/lessons/action') {
-            const action = JSON.parse(String(init!.body)) as LessonAction;
-            posts.push({ action, secret: new Headers(init!.headers).get('X-Tldrack-Decision') });
-            stage = action.action === 'reflect' ? 'running' : 'kept';
-            return action.action === 'reflect' ? running : { ok: true, lesson: KEPT };
-        }
-        if (query.has('preview')) return OWN_FIT;
-        if (query.has('id')) return stage === 'kept' ? { ...DETAIL, lesson: KEPT } : DETAIL;
-        if (query.has('runs')) return query.get('runs') === 'waiting' && stage === 'draft' ? { runs: [], next_before_run: null } : runs();
-        return { lessons: stage === 'draft' ? [DRAFT] : [], next_before: null, unassigned: 0 };
-    };
-    const timers = new Map<number, () => void>();
-    let next = 0;
-    const owner = create_lessons_owner({
-        base_url: (path) => `http://lessons.test:7682${path}`,
-        fetch_impl: async (input, init) => new Response(JSON.stringify(answer(new URL(String(input)), init))),
-        on_change: () => void view?.setProps({ lessons: owner.view() }),
-        visible: () => true,
-        set_interval: (fn) => {
-            timers.set(++next, fn);
-            return next as unknown as ReturnType<typeof setInterval>;
+    const words = { cue: hostile, lesson: hostile, scope: { paths: ['store/**'], terms: [hostile] } };
+    const step = { ...WHOLE.assignments[0]!, title: hostile, lessons: [{ id: id_of(1), rev: 1, match: { paths: [], terms: [hostile] } }] };
+    p.bridge.store = [{ ...paused(1, hostile), ...words, why: hostile, evidence: ['e1'] }];
+    p.bridge.details[id_of(1)] = {
+        source: {
+            attempt: 1,
+            tried: [{ what: hostile, verdict: 'helped', why: hostile, evidence: ['e1'] }],
+            cited: [{ id: 'e1', kind: 'tell', step: 'S1', at: 1, text: hostile, cut: true }],
         },
-        clear_interval: (handle) => void timers.delete(handle as unknown as number),
-    });
-    let view: Bar | null = null;
-    const turn = async () => {
-        for (let i = 0; i < 4; i++) await flushPromises();
+        history: [
+            { kind: 'decided', rev: 2, at: 1, decision: 'retire', from: 'kept', to: 'retired', reason: hostile, words: null, expires_at: 1 },
+            { kind: 'drafted', rev: 1, at: 1, words },
+        ],
+        assignments: [step], given: 1, held_out: 0,
+    } as Partial<LessonDetailReply>;
+    p.bridge.preview = { steps: 9, matched: 1, shown: [{ run: run_of(1).run, step: 'S1', title: hostile, match: { paths: [], terms: [hostile] } }] };
+    p.bridge.runs = [run_of(1, { title: hostile })];
+    await p.open();
+    const clean = () => {
+        const drawn = p.section().element;
+        expect(drawn.querySelector('img')).toBeNull();
+        expect([...drawn.querySelectorAll('b')].map((one) => one.textContent)).not.toContain('bold');
     };
-    const poll = async () => {
-        for (const tick of Array.from(timers.values())) tick();
-        await turn();
-    };
-    await turn();
-    const page = bar(owner.view()!, { onAct: (command: LessonsCommand) => owner.act(JSON.stringify(command)) });
-    view = page;
-    try {
-        await page.get('.lessons__head').trigger('click');
-        await turn();
-        await act(page, 'reflect').trigger('click');
-        await turn();
-        expect(page.get('.lessons__said').text()).toContain('Pressed.');
-        // It stays where it was pressed, and says who reads it.
-        expect(page.get('[data-run]').text()).toContain('Being read in vc-3');
-        await act(page, 'session').trigger('click');
-        expect(page.emitted('select')).toEqual([['vc-3']]);
-        await press(page, 'see how it goes');
-        await turn();
-        stage = 'draft';
-        await poll();
-        expect(page.get('.lessons__head').text()).toContain('1 draft to decide');
-        await press(page, 'open lesson');
-        await turn();
-        expect(page.get('.lessons__fits').text()).toBe('Fits 2 of 4 past steps. That is over a third: narrow it');
-        await act(page, 'keep').trigger('click');
-        await turn();
-        expect(page.get('.lessons__said').text()).toBe('Recorded: Kept.');
-        expect(posts.map(({ action }) => action)).toEqual([
-            { action: 'reflect', run: WAITING_RUN.run, if_rev: 0 },
-            { action: 'keep', id: DRAFT.id, if_rev: DRAFT.rev },
-        ]);
-    } finally {
-        owner.dispose();
-    }
+    clean();
+    expect(p.text().split(hostile).length - 1).toBeGreaterThan(15);
+    await p.press('edit');
+    expect(p.page().get<HTMLTextAreaElement>('[data-field="cue"]').element.value).toBe(hostile);
+    clean();
+    await p.press('cancel');
+    p.bridge.instead = [() => status(507, { ok: false, code: 'full', error: hostile })];
+    await p.press('keep');
+    expect(p.card().get('.lesson-card__said').text()).toContain(hostile);
+    clean();
+    await p.press('skip');
+    expect(p.card().get('#lesson-card-title').text()).toBe(hostile);
+    clean();
 });
 
-// ── a lesson from a problem ─────────────────────────────────────────────────
-
-test('a lesson of a problem says so, and leads to every problem it is about; a page without FINDINGS only says it', async () => {
-    const lesson = DRAFT_OF_A_PROBLEM.lesson!;
-    const view = bar(reading({ id: lesson.id, lesson, source: DRAFT_OF_A_PROBLEM.source, history: DRAFT_OF_A_PROBLEM.history, preview: null }), { has_findings: true });
-    expect(view.get('.origin').text()).toContain(`From the reported problem ${lesson.problem} in ${lesson.repository}`);
-    expect(view.text()).toContain('WHAT WAS TRIED');
-    expect(view.text()).not.toContain('null');
-    await act(view, 'show-problem').trigger('click');
-    const show = (record: LessonRecord) => view.setProps({ lessons: reading({ id: record.id, lesson: record, preview: null }) });
-    await show(TAUGHT_AGAIN);
-    expect(view.get('.origin').text()).toContain('taught again by 1 reported problem');
-    await act(view, 'show-again').trigger('click');
-    await show(CAME_BACK);
-    expect(view.get('.lessons__note--bad').text()).toContain('Came back after it was applied: its problem was reported again');
-    expect(view.emitted('show_finding')).toEqual([[lesson.problem], [TAUGHT_AGAIN.again_problems!.problem]]);
-    await view.setProps({ has_findings: false });
-    expect(view.findAll('.origin button')).toEqual([]);
-    await view.setProps({ lessons: reading() });
-    expect(view.get('.origin').text()).toContain(`From ${DRAFT.run} in`);
-});
-
-// ── what became code: what the host adds is in `lessons-tab.spec.ts` ─────────
-
-test('without a host that draws it, the change that took a lesson\'s place is text and no address', async () => {
-    const link = 'https://github.com/example/shop/pull/7';
-    const at = KEPT.updated_at + 9;
-    const applied: LessonRecord = { ...KEPT, state: 'retired', rev: KEPT.rev + 1, runs: 0, claim: null, applied: { link, at }, came_back: null };
-    const entry = { kind: 'decided', rev: applied.rev, at, decision: 'applied', from: 'kept', to: 'retired', reason: null, words: null, expires_at: KEPT.expires_at, link } as const;
-    const view = bar(reading({ id: applied.id, lesson: applied, history: [entry] }));
-    expect(view.get('.lessons__title').text()).toContain('Applied');
-    expect(view.text()).toContain('Kept → Applied');
-    expect(view.get('ol').text()).toContain(link);
-    expect(view.findAll('a')).toHaveLength(0);
+test('a claim that waits is an address, and one that was reported wrong says both', async () => {
+    p.bridge.store = [{ ...paused(1), claim: claim(3) }];
+    await p.open();
+    expect(p.shown()[0]).toBe('ready');
+    expect(p.card().get('.lesson-card__now').text()).toContain('Pull request example/shop#3');
+    expect(p.card().get('.lesson-card__now').text()).toContain('The view is gone');
 });

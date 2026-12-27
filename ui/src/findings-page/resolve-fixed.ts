@@ -1,5 +1,5 @@
 /**
- * RESOLVE ALL FIXED and MARK ALL APPLIED (`ResolveFixed.vue`): which fixes have landed, which subjects one press may settle, and
+ * RESOLVE ALL FIXED and MARK ALL FIXED (`ResolveFixed.vue`): which fixes have landed, which subjects one press may settle, and
  * what came of it. What landed means, and the reasons that it is not known: owned by `schemas/src/fixes.ts` — see the note there.
  * What a subject is, and which fix it can be settled with (`settles`): `problem-fixes.ts` and `lesson-fixes.ts`, which also send.
  *

@@ -1,422 +1,651 @@
 /**
- * What turns a lesson into code, on the findings page (`LessonsTab.vue`, `LessonFix.vue`), over a scripted bridge that keeps lessons and fix
- * jobs as the real one does. What the section itself says is in `lessons.spec.ts`; the states and what is sent are in
- * `unit/lesson-fixes.test.ts`; the parts that the problems share are in `problems-tab.spec.ts` too. Every text is invented.
+ * LESSONS on the findings page as one card at a time (`LessonsTab.vue`): what waits and in what order, the next card after a press, the keys,
+ * every refusal, FIX and MARK FIXED, and a bridge that cannot. What a card says is in `lessons.spec.ts`; the order, the presses and
+ * the keys of each state are in `unit/lesson-cards.test.ts`. Every text is invented.
  */
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { mount } from '@vue/test-utils';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
-import type { FixLandedRequest, FixLandedState } from '@tldrack/schemas/fixes.ts';
-import { lesson_record_schema, type LessonAction, type LessonDetailReply, type LessonRecord } from '@tldrack/schemas/lessons.ts';
-import { LESSONS_OPEN_POLL_MS } from '../../src/agent-rack/lessons-client.ts';
 import { show_on_rack } from '../../src/agent-rack/rack-focus-ask.ts';
-import { local_fetch } from '../../src/engine/terminal/local-network-gate.ts';
-import FindingsPage from '../../src/findings-page/FindingsPage.vue';
 import { PAGE_TABS } from '../../src/findings-page/page-tabs.ts';
 import SectionTab from '../../src/findings-page/SectionTab.vue';
-import { at_work, fixes_bridge, lineage_of, make_job, over, type FixesBridge } from '../fixes-bridge.ts';
-import { KEPT, reply } from '../lessons-exchange.ts';
+import { COMPARED, report_of } from '../lesson-comparisons.ts';
+import { at_work, make_job, over } from '../fixes-bridge.ts';
+import { NO_ANSWER, back, claim, draft, fixed, id_of, kept, paused, pull, run_of, status } from '../lessons-bridge.ts';
+import { focused, lessons_page, load_section, settle, type Page } from './lessons-page.ts';
 
 vi.mock('../../src/engine/terminal/local-network-gate.ts', () => ({ local_fetch: vi.fn() }));
 vi.mock('../../src/agent-rack/rack-focus-ask.ts', async (load) => ({ ...(await load<object>()), show_on_rack: vi.fn() }));
 
-const WHOLE = reply<LessonDetailReply>('The lesson with its whole history');
-const T = 1_797_003_000;
-const id_of = (seq: number) => `L-${seq.toString(16).padStart(8, '0')}`;
-const pull = (number: number) => `https://github.com/example/shop/pull/${number}`;
-const KNOWN = { again: 0, runs: 0, claim: null, applied: null, came_back: null };
-const kept = (seq: number, more: Partial<LessonRecord> = {}): LessonRecord =>
-    lesson_record_schema.parse({ ...KEPT, id: id_of(seq), seq, expires_at: 4_000_000_000, cue: `cue ${seq}`, lesson: `Lesson ${seq}`, ...KNOWN, ...more });
-const claim = (number: number, at = T + 200) => ({ link: pull(number), at });
-const applied = (number: number, at: number) => ({ state: 'retired', claim: claim(number, at - 1), applied: claim(number, at) }) as const;
-
-// ── a small bridge ───────────────────────────────────────────────────────────
-
-let store: LessonRecord[];
-let actions: LessonAction[];
-/** What the next press on a lesson gets in place of the store's answer. */
-let instead: (() => Response) | null;
-let landed: Record<string, FixLandedState>;
-/** The fix jobs; null: a bridge from before them. */
-let fixes: FixesBridge | null;
-/** The bridge knows no applied lesson. */
-let older: boolean;
-/** Which job's session is a live row of the rack. */
-let rack_job: number;
-let page: VueWrapper;
-
-const held = (id: string) => store.find((one) => one.id === id)!;
-const status = (code: number, body: unknown = {}) => Response.json(body, { status: code });
-const drawn = (lesson: LessonRecord) => {
-    if (!older) return lesson;
-    const { runs: _runs, claim: _claim, applied: _applied, came_back: _back, ...known } = lesson;
-    return known;
-};
-function change(id: string, more: Partial<LessonRecord>): LessonRecord {
-    store = store.map((one) => (one.id === id ? lesson_record_schema.parse({ ...one, rev: one.rev + 1, ...more }) : one));
-    return held(id);
-}
-/** The job's session opens its pull request, which claims the lesson. */
-function claims(id: string, number: number): void {
-    const { seq } = fixes!.jobs.find(({ subject }) => subject === id)!;
-    fixes!.move(id, over(seq, { state: 'ready', pr: pull(number) }));
-    change(id, { claim: claim(number) });
-}
-
-const routes: Record<string, (query: URLSearchParams, init?: RequestInit) => unknown> = {
-    '/features': () => ({ features: ['shared_memory', 'lead_lessons'].map((key) => ({ key, on: true })) }),
-    '/decision-secret': () => ({ secret: 'c'.repeat(64) }),
-    '/snapshot': () => ({ sessions: [{ session: 's1', auto_name: 'Make a hook', state: 'idle', lineage: { id: lineage_of(rack_job), created_at: 1 } }] }),
-    '/lessons/counts': () => ({ waiting: 0, oldest_waiting_at: null, drafts: 0, paused: 0, expired: 0 }),
-    '/lessons': (query) => {
-        const id = query.get('id');
-        if (id) return { ...WHOLE, lesson: drawn(held(id)), history: [], next_before: null, assignments: [], given: 0, held_out: 0 };
-        if (query.has('runs')) return { runs: [], next_before_run: null };
-        const state = query.get('state');
-        if (state === 'applied' && older) return status(400, { ok: false, code: 'invalid', error: 'no such state' });
-        const among = store.filter((one) => state === null || (state === 'applied' ? one.applied : one.state === state));
-        return { lessons: among.sort((a, b) => b.seq - a.seq).map(drawn), next_before: null, unassigned: 0 };
-    },
-    '/lessons/action': (_, init) => {
-        const action = JSON.parse(String(init!.body)) as LessonAction;
-        const answer = instead;
-        instead = null;
-        if (answer) return answer();
-        actions.push(action);
-        if (action.action !== 'applied') throw new Error('nothing here decides otherwise');
-        const lesson = held(action.id);
-        if (lesson.rev !== action.if_rev) return status(409, { ok: false, code: 'stale_rev', error: 'it has changed', lesson });
-        return { ok: true, lesson: change(action.id, { state: 'retired', applied: { link: action.link, at: T + 900 } }) };
-    },
-    '/fixes/landed': (_, init) => ({
-        fixes: (JSON.parse(String(init!.body)) as FixLandedRequest).fixes.map(({ ref }) => ({ ref, state: landed[ref] ?? 'unknown', reason: landed[ref] ? null : 'signed_out' })),
-    }),
-    '/fixes': (query) => (fixes ? fixes.get('/fixes', query) : status(404)),
-    '/fixes/counts': (query) => (fixes ? fixes.get('/fixes/counts', query) : status(404)),
-    '/fixes/action': (_, init) => (fixes ? fixes.act(JSON.parse(String(init!.body))) : status(404)),
-};
-const real = { ...routes };
-
-beforeAll(async () => {
-    await import('../../src/findings-page/SectionTab.vue');
-    await import('../../src/findings-page/LessonsTab.vue');
-}, 60_000);
+let p: Page;
+beforeAll(load_section, 60_000);
 beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
     vi.mocked(show_on_rack).mockResolvedValue('shown');
-    Object.assign(routes, real);
-    store = [];
-    actions = [];
-    instead = null;
-    landed = {};
-    older = false;
-    rack_job = 1;
-    fixes = fixes_bridge((id) => {
-        const lesson = store.find((one) => one.id === id);
-        return lesson && { rev: lesson.rev, standing: lesson.state };
-    });
+    p = lessons_page();
+});
+afterEach(() => p.close());
+
+const refused = (code: number, name: string, error: string) => (): Response => status(code, { ok: false, code: name, error });
+
+// ── what waits ───────────────────────────────────────────────────────────────
+
+test('it opens on the first of what waits, and the squares say the rest in order', async () => {
+    p.bridge.store = [kept(1), draft(2), paused(3), back(4, 40), fixed(5, 50), kept(6, { claim: claim(6) })];
+    p.bridge.landed = { [pull(6)]: 'landed' };
+    p.bridge.runs = [run_of(1)];
+    await p.open();
+    expect(p.at()).toBe('1 of 6');
+    expect(p.squares()).toEqual([4, 6, 3, 2, 1].map(id_of).concat(run_of(1).run));
+    expect(p.shown()).toEqual(['came_back', 'Lesson 4']);
+    expect(p.page().get('[aria-current="true"]').attributes('data-square')).toBe(id_of(4));
+    expect(p.page().get(`[data-square="${id_of(6)}"]`).attributes('aria-label')).toBe('2: Landed. When cue 6: Lesson 6');
+    expect(focused()).toBe(document.body); // it opened by itself, so the focus is left alone
+    await p.page().get(`[data-square="${id_of(3)}"]`).trigger('click');
+    await settle();
+    expect([p.at(), ...p.shown()]).toEqual(['3 of 6', 'paused', 'Lesson 3']);
+    expect(focused().textContent).toBe('Lesson 3');
+});
+
+test('the squares are one stop of the Tab key, and the arrows move among them', async () => {
+    p.bridge.store = [kept(1), kept(2), kept(3)];
+    await p.open();
+    const squares = p.page().findAll<HTMLElement>('[data-square]');
+    expect(squares.map((one) => one.attributes('tabindex'))).toEqual(['0', '-1', '-1']);
+    squares[0]!.element.focus();
+    for (const [key, at] of [['ArrowRight', 1], ['End', 2], ['ArrowRight', 2], ['ArrowLeft', 1], ['Home', 0], ['ArrowLeft', 0]] as const) {
+        await p.key(key);
+        expect(focused(), key).toBe(squares[at]!.element);
+    }
+    expect(p.page().find('.queue__states').exists()).toBe(false);
+});
+
+test('two hundred lessons are all there, and each state leads to its first', async () => {
+    p.bridge.store = [...Array.from({ length: 199 }, (_, i) => kept(i + 1)), draft(200)];
+    await p.open();
+    expect(p.at()).toBe('1 of 200');
+    expect(p.squares()).toHaveLength(200);
+    expect(p.page().findAll('[data-state]').slice(0, 2).map((one) => one.text())).toEqual(['Draft · 1', 'Kept · 199']);
+    await p.page().get('.queue [data-state="kept"]').trigger('click');
+    await settle();
+    expect([p.at(), ...p.shown()]).toEqual(['2 of 200', 'kept', 'Lesson 199']);
+});
+
+test('a list that was not read to its end says so', async () => {
+    p.bridge.store = Array.from({ length: 120 }, (_, i) => kept(i + 1));
+    const read = p.bridge.routes['/lessons']!;
+    p.bridge.routes['/lessons'] = (query) => (query.has('before') ? status(500) : read(query));
+    await p.open();
+    expect(p.text()).toContain('This list is not whole.');
+    expect(p.at()).toBe('1 of 100+');
+    p.bridge.routes['/lessons'] = read;
+    await p.poll();
+    expect(p.text()).not.toContain('not whole');
+    expect(p.at()).toBe('1 of 120');
+    p.bridge.routes['/lessons'] = () => status(500);
+    await p.poll();
+    expect(p.text()).toContain('Could not read the lessons again');
+    expect(p.at()).toBe('1 of 120');
+});
+
+test('nothing changes the open card but a press: not one that comes first, and not its own going', async () => {
+    p.bridge.store = [kept(1), kept(2)];
+    await p.open();
+    expect(p.shown()[1]).toBe('Lesson 2');
+    p.bridge.store.push(back(3, 30));
+    await p.poll();
+    expect([p.at(), p.shown()[1]]).toEqual(['2 of 3', 'Lesson 2']);
+    p.bridge.change(2, { state: 'retired' });
+    await p.poll();
+    expect([p.at(), ...p.shown()]).toEqual(['2 wait for you', 'retired', 'Lesson 2']);
+    expect(p.text()).toContain('changed while you were reading it');
+    expect(p.acts()).toEqual(['skip']);
+    expect(p.button('skip').text()).toContain('CLOSE');
+    await p.press('skip');
+    expect(p.shown()).toEqual(['came_back', 'Lesson 3']);
+});
+
+test('with nothing to decide it says so, and what comes later opens by itself without taking the focus', async () => {
+    p.bridge.store = [fixed(1, 10)];
+    await p.open();
+    expect(p.text()).toContain('Nothing waits for you.');
+    expect(p.page().find('.card').exists()).toBe(false);
+    p.bridge.store.push(draft(2));
+    await p.poll();
+    expect(p.shown()).toEqual(['draft', 'Lesson 2']);
+    expect(focused()).toBe(document.body);
+});
+
+// ── a press, and the next one ────────────────────────────────────────────────
+
+test('KEEP by its key brings the next card, says what was done, and leads back', async () => {
+    p.bridge.store = [draft(1), draft(2), draft(3)];
+    await p.open();
+    await p.key('k');
+    expect(p.bridge.actions).toEqual([{ action: 'keep', id: id_of(3), if_rev: 1 }]);
+    expect(p.shown()).toEqual(['draft', 'Lesson 2']);
+    expect(focused().textContent).toBe('Lesson 2');
+    expect(p.told()).toBe('Kept: When cue 3: Lesson 3');
+    await p.press('back');
+    expect(p.shown()).toEqual(['kept', 'Lesson 3']);
+    expect(p.page().find('[data-act=back]').exists()).toBe(false);
+    expect(p.text()).not.toContain('changed while you were reading it');
+});
+
+test('from a card out of order the next one is the one after it, and after the last it goes round', async () => {
+    p.bridge.store = [draft(1), draft(2), draft(3)];
+    await p.open();
+    await p.page().get(`[data-square="${id_of(1)}"]`).trigger('click');
+    await settle();
+    await p.press('keep');
+    expect(p.shown()).toEqual(['draft', 'Lesson 3']);
+    expect(p.squares()).toEqual([3, 2, 1].map(id_of)); // kept, it still waits: for FIX, behind the drafts
+    for (let i = 0; i < 3; i++) await p.key('s');
+    expect(p.shown()).toEqual(['draft', 'Lesson 3']);
+    expect(p.bridge.actions).toHaveLength(1); // SKIP stores nothing
+});
+
+test('DROP asks why, Esc puts it away, and its second press goes on', async () => {
+    p.bridge.store = [draft(1), draft(2)];
+    await p.open();
+    await p.key('d');
+    expect([p.bridge.actions, p.acts()]).toEqual([[], ['cancel']]);
+    expect(focused().dataset.field).toBe('reason');
+    await p.key('k'); // a letter now
+    expect(p.bridge.actions).toEqual([]);
+    await p.key('Escape');
+    expect(focused().dataset.act).toBe('drop');
+    await p.press('drop');
+    await p.write('reason', ' Too narrow. ');
+    await p.page().get('form').trigger('submit');
+    await settle();
+    expect(p.bridge.actions).toEqual([{ action: 'drop', id: id_of(2), if_rev: 1, reason: 'Too narrow.' }]);
+    expect(p.told()).toBe('Dropped: When cue 2: Lesson 2');
+    expect(p.shown()[1]).toBe('Lesson 1');
+});
+
+test('RENEW is one press and RETIRE is two', async () => {
+    p.bridge.store = [kept(1, { expires_at: 5 }), kept(2, { expires_at: 5 })];
+    await p.open();
+    expect(p.shown()).toEqual(['expired', 'Lesson 2']);
+    await p.key('n');
+    expect(p.told()).toBe('Renewed: When cue 2: Lesson 2');
+    expect(p.shown()).toEqual(['expired', 'Lesson 1']);
+    await p.key('t');
+    expect(p.bridge.actions).toHaveLength(1);
+    await p.press('RETIRE LESSON');
+    expect(p.told()).toBe('Retired: When cue 1: Lesson 1');
+    expect(p.shown()).toEqual(['kept', 'Lesson 2']);
+});
+
+test.each([
+    ['refused', refused(507, 'full', 'the store is full'), 'Not recorded: the store is full'],
+    ['no answer', NO_ANSWER, 'Not confirmed: '],
+    ['switched off', refused(503, 'off', 'lessons are off'), 'Not recorded: lessons are off'],
+])('%s: the card stays, and says why', async (_, answer, said) => {
+    p.bridge.store = [draft(1), draft(2)];
+    await p.open();
+    p.bridge.instead = [answer];
+    await p.key('k');
+    expect(p.shown()).toEqual(['draft', 'Lesson 2']);
+    expect(p.card().get('.lesson-card__said').text()).toContain(said);
+    expect(p.told()).toBe('');
+    expect(p.bridge.actions).toEqual([]);
+});
+
+test('one that moved first stays with how it stands now, and is decided again only once that was read', async () => {
+    p.bridge.store = [draft(1), paused(2)];
+    await p.open();
+    p.bridge.change(2, { lesson: 'Lesson 2, and more' });
+    await p.key('k');
+    expect(p.shown()).toEqual(['paused', 'Lesson 2, and more']);
+    expect(p.card().text()).toContain('changed while you were reading it');
+    await p.key('k');
+    expect(p.bridge.actions).toEqual([]);
+    await p.press('accept');
+    await p.key('k');
+    expect(p.bridge.actions).toEqual([{ action: 'keep', id: id_of(2), if_rev: p.bridge.lesson(2).rev - 1 }]);
+});
+
+test('the operator who went on meanwhile stays where they are', async () => {
+    p.bridge.store = [draft(1), draft(2), draft(3)];
+    await p.open();
+    let answer = (): void => {};
+    const decide = p.bridge.routes['/lessons/action']!;
+    p.bridge.routes['/lessons/action'] = (query, init) =>
+        new Promise((resolve) => (answer = () => resolve(decide(query, init)))) as unknown;
+    const { local_fetch } = await import('../../src/engine/terminal/local-network-gate.ts');
+    const fetch = vi.mocked(local_fetch).getMockImplementation()!;
     vi.mocked(local_fetch).mockImplementation(async (input, init) => {
-        const url = new URL(String(input));
-        const answer = routes[url.pathname]?.(url.searchParams, init) ?? status(404);
-        return answer instanceof Response ? answer : Response.json(answer);
+        if (!String(input).endsWith('/lessons/action')) return fetch(input, init);
+        return Response.json(await (p.bridge.routes['/lessons/action']!(new URLSearchParams(), init) as Promise<object>));
     });
-});
-afterEach(() => {
-    page.unmount();
-    vi.useRealTimers();
-    vi.clearAllMocks();
-});
-
-async function settle(): Promise<void> {
-    for (let i = 0; i < 6; i++) await flushPromises();
-}
-async function poll(): Promise<void> {
-    await vi.advanceTimersByTimeAsync(LESSONS_OPEN_POLL_MS);
+    await p.key('k');
+    expect(p.button('keep').attributes('disabled')).toBeDefined();
+    await p.key('k');
+    await p.page().get(`[data-square="${id_of(1)}"]`).trigger('click');
+    answer();
     await settle();
-}
-const tab = async (label: string) => {
-    await page.findAll('.lessons__tab').find((one) => one.text().startsWith(label))!.trigger('click');
-    await settle();
-};
-async function open(label = 'Kept'): Promise<void> {
-    window.history.replaceState(null, '', '/findings.html#lessons');
-    page = mount(FindingsPage, { attachTo: document.body });
-    await vi.waitFor(() => page.get('.lessons__tab'), { timeout: 2_000, interval: 10 });
-    await settle();
-    await tab(label);
-}
-const acts = (name: string) => page.findAll(`[data-act="${name}"]`);
-const press = async (name: string) => {
-    await page.get(`[data-act="${name}"]`).trigger('click');
-    await settle();
-};
-const twice = async (name: string) => {
-    await press(name);
-    await press(name);
-};
-const press_text = async (text: string) => {
-    await page.findAll('button').find((button) => button.text() === text)!.trigger('click');
-    await settle();
-};
-const rows = () => page.findAll('.lessons__list > li').map((row) => row.get('.lessons__line').text());
-const row = (seq: number) => page.findAll('.lessons__list > li').find((one) => one.find(`[data-lesson="${id_of(seq)}"]`).exists())!;
-const text = () => page.get('[role=tabpanel]').text();
-
-// ── applying ─────────────────────────────────────────────────────────────────
-
-test('no lesson: the tabs say so, and there is nothing to apply or to mark', async () => {
-    await open();
-    expect(text()).toContain('No kept lessons.');
-    await tab('Applied');
-    expect(text()).toContain('No lesson has become code yet.');
-    expect([...acts('fix-all'), ...acts('fix'), ...acts('mark-applied'), ...acts('resolve-all')]).toHaveLength(0);
+    expect(p.bridge.actions).toHaveLength(1);
+    expect(p.shown()).toEqual(['draft', 'Lesson 1']);
+    expect(p.told()).toBe('Kept: When cue 3: Lesson 3');
 });
 
-test('one lesson goes from APPLY to its pull request to APPLIED, two presses each', async () => {
-    store = [kept(1), kept(2, { runs: 4 })];
-    await open();
-    expect(rows()).toEqual(['When cue 2: Lesson 2', 'When cue 1: Lesson 1']); // what keeps recurring is first
-    expect(row(2).text()).toContain('Keeps recurring: in 4 runs');
-    expect(row(1).text()).toContain('To do');
-    await row(1).get('[data-act="fix"]').trigger('click');
-    await settle();
-    expect(fixes!.actions).toEqual([]);
-    expect(text()).toContain('APPLY 1 lesson');
-    expect(text()).toContain('a script, a test, a hook or a skill');
-    await press('start-fixes');
-    expect(fixes!.actions).toMatchObject([{ action: 'start', subjects: [{ id: id_of(1), if_rev: KEPT.rev }] }]);
-    fixes!.work(id_of(1));
-    await poll();
-    expect(row(1).text()).toContain('Working');
-    expect(row(1).text()).toContain('Make a hook');
-    expect(text()).toContain('1 working · 0 queued · 0 ready');
-    await row(1).get('.fix__session').trigger('click');
+test('no key works with a modifier, on repeat, in a field, in a form or in a box', async () => {
+    p.bridge.store = [draft(1)];
+    await p.open();
+    for (const more of [{ metaKey: true }, { ctrlKey: true }, { altKey: true }, { shiftKey: true }, { repeat: true }]) await p.key('k', more);
+    p.page().get<HTMLElement>('[type=search]').element.focus();
+    await p.key('k');
+    await p.key('e'); // still in the search
+    expect(p.page().find('.lesson-card__form').exists()).toBe(false);
+    focused().blur();
+    await p.key('e');
+    expect(focused().dataset.field).toBe('cue');
+    focused().blur();
+    await p.key('k'); // the form has the place of the buttons
+    expect(p.bridge.actions).toEqual([]);
+    expect(p.page().findAll('kbd')).toHaveLength(0);
+    await p.press('cancel');
+    expect(p.page().findAll('.card__foot button').map((one) => [one.attributes('aria-keyshortcuts'), one.find('kbd').text()])).toEqual([['k', 'k'], ['e', 'e'], ['d', 'd']]);
+});
+
+// ── FIX ──────────────────────────────────────────────────────────────────────
+
+test('one lesson goes from FIX to its pull request to Fixed', async () => {
+    p.bridge.store = [kept(1), kept(2, { runs: 4 })];
+    await p.open();
+    await p.key('s');
+    await p.key('f');
+    expect(p.bridge.fixes!.actions).toEqual([]);
+    const box = p.page().get('.start');
+    expect(box.text()).toContain('FIX 1 lesson');
+    expect(box.text()).toContain('a script, a test, a hook or a skill');
+    expect(focused().textContent).toContain('FIX 1 lesson');
+    await p.key('t'); // the box has the keys
+    expect(p.page().find('.lesson-card__form').exists()).toBe(false);
+    await p.press('start-fixes');
+    expect(p.bridge.fixes!.actions).toMatchObject([{ action: 'start', subjects: [{ id: id_of(1), if_rev: p.bridge.lesson(1).rev }] }]);
+    expect(p.told()).toBe('1 fix job queued. When cue 1: Lesson 1');
+    expect(p.shown()).toEqual(['kept', 'Lesson 2']);
+    expect(focused().textContent).toBe('Lesson 2');
+
+    p.bridge.fixes!.work(id_of(1));
+    await p.poll();
+    const work = p.page().get(`[data-work="${id_of(1)}"]`);
+    expect(work.text()).toContain('Make a hook');
+    await work.get('.fix__session').trigger('click');
     await settle();
     expect(show_on_rack).toHaveBeenCalledWith('s1', expect.anything());
-    expect(text()).toContain('Make a hook');
 
-    claims(id_of(1), 7);
-    landed[pull(7)] = 'open';
-    await poll();
-    expect(row(1).text()).toContain('Ready for you');
-    expect(row(1).get('a').attributes('href')).toBe(pull(7));
-    expect(row(1).text()).toContain('pull request open');
-    expect(row(1).find('[data-act="mark-applied"]').exists()).toBe(false); // it has not landed
+    p.bridge.claims(1, 7);
+    p.bridge.landed[pull(7)] = 'open';
+    await p.poll();
+    expect(p.page().find('[data-work]').exists()).toBe(false);
+    expect(p.shown()[1]).toBe('Lesson 2'); // it waits first now, and nothing jumps
+    await p.page().get(`[data-square="${id_of(1)}"]`).trigger('click');
+    await settle();
+    expect(p.shown()[0]).toBe('ready');
+    expect(p.card().text()).toContain('Pull request example/shop#7 · pull request open');
+    expect(p.card().get('a').attributes('href')).toBe(pull(7));
 
-    landed[pull(7)] = 'landed';
+    p.bridge.landed[pull(7)] = 'landed';
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     document.dispatchEvent(new Event('visibilitychange'));
     await settle();
-    await press('mark-applied');
-    expect(actions).toEqual([]);
-    await press('mark-applied');
-    expect(actions).toEqual([{ action: 'applied', id: id_of(1), if_rev: KEPT.rev + 1, link: pull(7) }]);
-    expect(rows()).toEqual(['When cue 2: Lesson 2']);
-    expect(page.get('.lessons-tab__said').text()).toBe('When cue 1: Lesson 1: Recorded: Applied.');
-    await tab('Applied');
-    expect(row(1).text()).toContain('became code in');
-    expect(row(1).get('a').attributes('href')).toBe(pull(7));
+    expect(p.shown()[0]).toBe('landed');
+    await p.key('m');
+    expect(p.bridge.actions).toEqual([]);
+    expect(p.button('mark').text()).toContain('PRESS AGAIN');
+    await p.key('m');
+    expect(p.bridge.actions).toMatchObject([{ action: 'applied', id: id_of(1), link: pull(7) }]);
+    expect(p.told()).toBe('Fixed: When cue 1: Lesson 1');
+    expect(p.shown()).toEqual(['kept', 'Lesson 2']);
+    await p.press('back');
+    expect(p.shown()[0]).toBe('fixed');
+    expect(p.card().text()).toContain('Became code in example/shop#7');
 });
 
-test('APPLY ALL is about the tab that is shown, and says which numbers are of problems too', async () => {
-    store = [kept(1), kept(2), kept(3, applied(3, T))];
-    fixes!.jobs = [make_job(1, 'f-000000000009', at_work(9))];
-    await open();
-    expect(page.get('.desk__line').text()).toBe('1 working · 0 queued · 0 ready · problems and lessons together');
-    expect(page.get('[data-act="fix-all"]').text()).toBe('APPLY ALL · 2');
-    await press('fix-all');
-    await press('start-fixes');
-    expect(fixes!.jobs.map(({ subject }) => subject)).toEqual(['f-000000000009', id_of(2), id_of(1)]);
-    expect(text()).toContain('2 jobs queued.');
-    await twice('stop-queued');
-    expect(fixes!.actions.at(-1)).toEqual({ action: 'stop_queued' });
-    await tab('Applied');
-    expect(acts('fix-all')).toHaveLength(0);
+test('the box put away without a start leads back to the card', async () => {
+    p.bridge.store = [kept(1), kept(2)];
+    await p.open();
+    await p.key('f');
+    await p.press('close-start');
+    expect(p.shown()[1]).toBe('Lesson 2');
+    expect(focused().textContent).toBe('Lesson 2');
+    expect(p.told()).toBe('');
+});
+
+test('FIX ALL is about every lesson that can be started, and goes on past the open one', async () => {
+    p.bridge.store = [kept(1), paused(2), fixed(3, 30), draft(4)];
+    p.bridge.fixes!.jobs = [make_job(1, 'f-000000000009', at_work(9))];
+    await p.open();
+    expect(p.page().get('.desk__line').text()).toBe('1 working · 0 queued · 0 ready · problems and lessons together');
+    expect(p.button('fix-all').text()).toBe('FIX ALL · 2');
+    expect(p.shown()[1]).toBe('Lesson 2');
+    await p.press('fix-all');
+    await p.press('start-fixes');
+    expect(p.bridge.fixes!.jobs.map(({ subject }) => subject)).toEqual(['f-000000000009', id_of(2), id_of(1)]);
+    expect(p.told()).toContain('2 fix jobs queued.');
+    expect(p.shown()).toEqual(['draft', 'Lesson 4']);
+    expect(p.page().findAll('[data-work]')).toHaveLength(2);
 });
 
 test('a start without an answer is sent again only by a press, and as the same one', async () => {
-    store = [kept(1)];
-    fixes!.instead = ['lost'];
-    await open();
-    await press('fix-all');
-    await press('start-fixes');
-    await poll();
-    expect([fixes!.actions.length, acts('start-fixes').length]).toEqual([1, 0]);
-    await press('send-again');
-    const [first, second] = fixes!.actions as { press: string }[];
+    p.bridge.store = [kept(1)];
+    p.bridge.fixes!.instead = ['lost'];
+    await p.open();
+    await p.press('fix-all');
+    await p.press('start-fixes');
+    await p.poll();
+    expect(p.bridge.fixes!.actions).toHaveLength(1);
+    await p.press('send-again');
+    const [first, second] = p.bridge.fixes!.actions as { press: string }[];
     expect(second!.press).toBe(first!.press);
-    expect(fixes!.jobs).toHaveLength(1);
+    expect(p.bridge.fixes!.jobs).toHaveLength(1);
 });
 
-test('a job that ended short says why, and an open lesson has its state and can stop its job', async () => {
-    store = [kept(1), kept(2)];
-    fixes!.jobs = [make_job(1, id_of(1), over(1, { state: 'cannot', reason: '<b>It is a matter of taste</b>' })), make_job(2, id_of(2), at_work(2))];
-    rack_job = 2;
-    await open();
-    expect(row(1).text()).toContain('The agent could not apply it: <b>It is a matter of taste</b>');
-    expect(row(1).get('[data-act="fix"]').text()).toBe('APPLY AGAIN');
-    await page.get(`[data-lesson="${id_of(2)}"]`).trigger('click');
+test('a job that ended short says why, and FIX AGAIN starts it again', async () => {
+    p.bridge.store = [kept(1)];
+    p.bridge.fixes!.jobs = [make_job(1, id_of(1), over(1, { state: 'cannot', reason: '<b>It is a matter of taste</b>' }))];
+    await p.open();
+    expect(p.shown()[0]).toBe('could_not');
+    expect(p.card().text()).toContain('The agent could not fix it: <b>It is a matter of taste</b>');
+    expect(p.button('fix').text()).toContain('FIX AGAIN');
+    await p.press('fix');
+    await p.press('start-fixes');
+    expect(p.bridge.fixes!.jobs).toHaveLength(2);
+    expect(p.text()).toContain('Nothing waits for you.');
+    await p.press('back');
+    expect(p.shown()).toEqual(['working', 'Lesson 1']);
+});
+
+test('a card at work shows its session and stops its job, and one that is refused stays', async () => {
+    p.bridge.store = [kept(1), kept(2)];
+    p.bridge.fixes!.jobs = [make_job(1, id_of(1), at_work(1))];
+    await p.open();
+    await p.page().get(`[data-work="${id_of(1)}"] .work__open`).trigger('click');
     await settle();
-    expect(page.get('.lessons__detail').text()).toContain('Working');
-    await page.get('.lessons__detail .fix__session').trigger('click');
-    await settle();
+    expect(p.shown()).toEqual(['working', 'Lesson 1']);
+    expect(p.card().text()).toContain('A fix job has it in Make a hook');
+    await p.press('session');
     expect(show_on_rack).toHaveBeenCalledWith('s1', expect.anything());
-    await twice('stop-fix');
-    expect(fixes!.jobs[1]!.state).toBe('stopped');
-    expect(page.get('.lessons__detail').text()).toContain('To do');
-    await press('fix');
-    expect(text()).toContain('APPLY 1 lesson');
-    await press_text('← LIST');
-    await tab('Paused');
-    expect(text()).not.toContain('APPLY 1 lesson');
+    p.bridge.fixes!.instead = ['dropped'];
+    await p.twice('stop');
+    expect(p.shown()).toEqual(['working', 'Lesson 1']);
+    expect(p.card().get('.lesson-card__said').text()).not.toBe('');
+    await p.twice('stop');
+    expect(p.bridge.fixes!.jobs[0]!.state).toBe('stopped');
+    expect(p.told()).toContain('When cue 1: Lesson 1');
+    expect(p.shown()).toEqual(['kept', 'Lesson 2']);
 });
 
-// ── marking ──────────────────────────────────────────────────────────────────
+test('a pull request that is set aside can be fixed again', async () => {
+    p.bridge.store = [kept(1, { claim: claim(1) })];
+    p.bridge.fixes!.jobs = [make_job(1, id_of(1), over(1, { state: 'ready', pr: pull(1) }))];
+    await p.open();
+    expect(p.shown()[0]).toBe('ready');
+    await p.twice('aside');
+    expect(p.shown()[0]).toBe('kept');
+    expect(p.card().text()).toContain('set aside');
+    expect(p.acts()).toContain('fix');
+});
 
-test('MARK ALL APPLIED marks what has landed with two presses, and leaves one that moved', async () => {
-    store = [1, 2, 3, 4].map((seq) => kept(seq, { claim: claim(seq) }));
-    landed = { [pull(1)]: 'landed', [pull(2)]: 'landed', [pull(3)]: 'landed', [pull(4)]: 'open' };
-    await open();
-    await press_text('MARK ALL APPLIED · 3');
-    expect(actions).toEqual([]);
-    const box = page.get('[aria-label="MARK ALL APPLIED"]');
+// ── MARK FIXED ───────────────────────────────────────────────────────────────
+
+test('MARK ALL FIXED marks what has landed, leaves one that moved, and goes on past the open one', async () => {
+    p.bridge.store = [...[1, 2, 3, 4].map((seq) => kept(seq, { claim: claim(seq) })), kept(5)];
+    p.bridge.landed = { [pull(1)]: 'landed', [pull(2)]: 'landed', [pull(3)]: 'landed', [pull(4)]: 'open' };
+    await p.open();
+    expect(p.shown()).toEqual(['landed', 'Lesson 3']);
+    await p.page().get(`[data-square="${id_of(1)}"]`).trigger('click');
+    await settle();
+    await p.press('MARK ALL FIXED · 3');
+    const box = p.page().get('[aria-label="MARK ALL FIXED"]');
     expect(box.text()).toContain('3 of 4 lessons ticked.');
-    instead = () => status(409, { ok: false, code: 'stale_rev', error: 'it has changed', lesson: change(id_of(3), {}) });
-    await press_text('MARK 3 APPLIED');
-    await settle();
-    expect(actions.map((action) => 'id' in action && action.id)).toEqual([id_of(2), id_of(1)]);
-    expect(text()).toContain('Marked 2 of 3 lessons applied. Left 1 that changed meanwhile: “When cue 3: Lesson 3”.');
-    expect(rows()).toEqual(['When cue 4: Lesson 4', 'When cue 3: Lesson 3']);
+    p.bridge.instead = [() => status(409, { ok: false, code: 'stale_rev', error: 'it has changed', lesson: p.bridge.change(3) })];
+    await p.press('MARK 3 FIXED');
+    expect(p.bridge.actions.map((action) => 'id' in action && action.id)).toEqual([id_of(2), id_of(1)]);
+    expect(box.text()).toContain('Marked 2 of 3 lessons fixed. Left 1 that changed meanwhile: “When cue 3: Lesson 3”.');
+    await p.press('close-fixed');
+    expect(p.told()).toBe('Marked 2 lessons fixed.');
+    expect(p.shown()).toEqual(['ready', 'Lesson 4']);
 });
 
-test('an open lesson can be marked before GitHub says that it landed, and a refusal is said', async () => {
-    store = [kept(1, { claim: claim(1) })];
-    await open();
-    expect(acts('mark-applied')).toHaveLength(0);
-    await page.get(`[data-lesson="${id_of(1)}"]`).trigger('click');
-    await settle();
-    instead = () => status(422, { ok: false, code: 'bad_transition', error: 'it is retired' });
-    await twice('mark-applied');
-    expect(page.get('.lessons__said').text()).toBe('Not recorded: it is retired');
-    expect(page.find('.lessons-tab__said').exists()).toBe(false);
-    await twice('mark-applied');
-    expect(actions).toHaveLength(1);
-    expect(page.get('.lessons__title').text()).toContain('Applied');
-    expect(acts('mark-applied')).toHaveLength(0);
+test('one can be marked before GitHub says that it landed, and a refusal is said on it', async () => {
+    p.bridge.store = [kept(1, { claim: claim(1) })];
+    await p.open();
+    p.bridge.instead = [refused(422, 'bad_transition', 'it is retired')];
+    await p.twice('mark');
+    expect(p.card().get('.lesson-card__said').text()).toBe('Not recorded: it is retired');
+    expect(p.bridge.actions).toEqual([]);
+    await p.twice('mark');
+    expect(p.bridge.actions).toHaveLength(1);
+    expect(p.text()).toContain('Nothing waits for you.');
 });
 
-test('a lesson that is open while another tab is shown has its state too', async () => {
-    store = [kept(1, applied(1, T))];
-    await open('Applied');
-    await page.get(`[data-lesson="${id_of(1)}"]`).trigger('click');
-    await settle();
-    change(id_of(1), {}); // reread by itself, before the list is
-    const list = real['/lessons']!;
-    routes['/lessons'] = (query) => (query.has('id') ? list(query) : status(500));
-    await poll();
-    expect(page.get('.lessons__detail').text()).toContain('Done');
-    expect(page.get('.lessons__detail').text()).toContain('became code in');
+test('the first press of MARK FIXED is forgotten when the card moves or another is opened', async () => {
+    p.bridge.store = [kept(1, { claim: claim(1) }), kept(2, { claim: claim(2) })];
+    await p.open();
+    await p.press('mark');
+    p.bridge.change(2);
+    await p.poll();
+    await p.press('accept');
+    await p.press('mark');
+    expect(p.bridge.actions).toEqual([]);
+    await p.key('s');
+    await p.key('m');
+    expect(p.bridge.actions).toEqual([]);
 });
 
-test('a mark in a row that is refused says so, and the row stays', async () => {
-    store = [kept(1, { claim: claim(1) })];
-    landed = { [pull(1)]: 'landed' };
-    await open();
-    instead = () => status(503, { ok: false, code: 'off', error: 'lessons are off' });
-    await twice('mark-applied');
-    expect(actions).toEqual([]);
-    expect(page.find('.lessons-tab__said').exists() ? page.get('.lessons-tab__said').text() : '').toContain('Not recorded: lessons are off');
+// ── runs ─────────────────────────────────────────────────────────────────────
+
+test('with no lesson stored the four steps say how one comes to be, and the runs are the cards', async () => {
+    p.bridge.runs = [run_of(1), run_of(2)];
+    await p.open();
+    expect(p.page().findAll('.lessons__path > li').map((one) => one.findAll('b, b + span').map((part) => part.text()).join(' '))).toEqual([
+        '1 REFLECT reads a finished run · 2 runs', '2 KEEP or drop its draft · 0', '3 FIX makes it code · 0', '4 MARK FIXED when the pull request has landed · 0',
+    ]);
+    expect(p.shown()).toEqual(['to_read', 'Run 2']);
+    await p.key('r');
+    expect(p.bridge.actions).toEqual([{ action: 'reflect', run: run_of(2).run, if_rev: 0 }]);
+    expect(p.told()).toBe('Queued to be read: Run 2');
+    expect(p.shown()).toEqual(['to_read', 'Run 1']);
+    p.bridge.reads(2, 'vc-3');
+    await p.poll();
+    const work = p.page().get(`[data-work="${run_of(2).run}"]`);
+    expect(work.text()).toContain('Being read in vc-3');
+    await work.get('[data-act=session]').trigger('click');
+    expect(vi.mocked(show_on_rack).mock.calls[0]![0]).toBe('vc-3');
+    p.bridge.drafts(2, draft(1));
+    await p.poll();
+    expect(p.page().find('.lessons__path').exists()).toBe(false);
+    expect(p.shown()).toEqual(['to_read', 'Run 1']);
+    expect(p.squares()).toEqual([id_of(1), run_of(1).run]);
 });
 
-// ── what became code ─────────────────────────────────────────────────────────
-
-test('APPLIED lists each with its link, and one that came back is on top and says who taught it again', async () => {
-    store = [kept(1, { ...applied(1, T), again: 2, came_back: { runs: 2, run: KEPT.run!, at: T + 5 } }), kept(2, applied(2, T + 1)), kept(3, applied(3, T + 2)), kept(4)];
-    await open('Applied');
-    expect(rows()).toEqual(['When cue 1: Lesson 1', 'When cue 3: Lesson 3', 'When cue 2: Lesson 2']);
-    expect(row(1).text()).toContain(`Came back after it was applied: 2 later runs taught it again, the newest ${KEPT.run}`);
-    expect(row(1).text()).toContain('Done · came back');
-    expect(row(2).text()).not.toContain('Came back');
-    expect([1, 3, 2].map((seq) => row(seq).get('a').attributes('href'))).toEqual([pull(1), pull(3), pull(2)]);
-    await page.get(`[data-lesson="${id_of(1)}"]`).trigger('click');
-    await settle();
-    expect(page.get('.lessons__detail').text()).toContain('Came back after it was applied');
+test('a run that was open while it was read says what came of it, and leads to its lesson', async () => {
+    p.bridge.runs = [run_of(1)];
+    await p.open();
+    await p.press('reflect');
+    expect(p.text()).toContain('Nothing waits for you.');
+    await p.press('back');
+    p.bridge.reads(1);
+    await p.poll();
+    expect(p.shown()).toEqual(['reading', 'Run 1']);
+    p.bridge.drafts(1, draft(1));
+    await p.poll();
+    await p.poll();
+    expect(p.shown()).toEqual(['read', 'Run 1']);
+    expect(p.card().text()).toContain(`Gave the lesson ${id_of(1)}`);
+    await p.press('lesson');
+    expect(p.shown()).toEqual(['draft', 'Lesson 1']);
 });
 
-test('what a session wrote as a link is an address only when it is a plain one', async () => {
-    store = [kept(1, { state: 'retired', applied: { link: pull(1), at: T } })];
-    const history = [{ kind: 'claimed', rev: KEPT.rev, at: T, by: { lineage: lineage_of(1), name: 'fix-1' }, link: pull(1) }];
-    routes['/lessons'] = (query) => {
-        const answer = real['/lessons']!(query);
-        return query.has('id') ? { ...(answer as object), history } : answer;
-    };
-    await open('Applied');
-    await page.get(`[data-lesson="${id_of(1)}"]`).trigger('click');
+test('REFLECT ALL says what it starts before its second press, and names what was not taken', async () => {
+    p.bridge.runs = [run_of(1), run_of(2), run_of(3, { friction: false })];
+    await p.open();
+    await p.press('reflect_all');
+    expect(p.bridge.actions).toEqual([]);
+    expect(p.card().text()).toContain('Press again to read 3 runs: 2 sessions on your plan, one after another.');
+    p.bridge.instead = [refused(422, 'bad_transition', 'it was read')];
+    await p.press('reflect_all');
+    expect(p.bridge.actions.map((action) => 'run' in action && action.run)).toEqual([run_of(2).run, run_of(1).run]);
+    expect(p.page().get('.lessons__told').text()).toContain('Run 3: Not recorded: it was read');
+    expect(p.shown()).toEqual(['to_read', 'Run 3']);
+});
+
+test('a run that is refused stays, and says why', async () => {
+    p.bridge.runs = [run_of(1), run_of(2)];
+    await p.open();
+    p.bridge.instead = [refused(507, 'full', 'the store is full')];
+    await p.key('r');
+    expect(p.shown()).toEqual(['to_read', 'Run 2']);
+    expect(p.card().text()).toContain('Not recorded: the store is full');
+});
+
+test('DO LESSONS HELP? is closed at the end, asks only on its press, and closes again', async () => {
+    p.bridge.routes['/lessons/comparison'] = () => COMPARED.reached;
+    p.bridge.store = [kept(1)];
+    await p.open();
+    await p.poll();
+    expect(p.state.asked).not.toContain('/lessons/comparison');
+    expect(p.page().get('.lessons__rest').element.lastElementChild!.textContent).toContain('DO LESSONS HELP?');
+    await p.page().get('.compared__head').trigger('click');
     await settle();
-    expect(page.findAll('.lessons__detail ol a').map((link) => [link.attributes('href'), link.attributes('rel')])).toEqual([[pull(1), 'noopener noreferrer']]);
+    expect(p.text()).toContain(report_of('reached').words);
+    expect(p.shown()[1]).toBe('Lesson 1');
+    await p.page().get('.compared__head').trigger('click');
+    expect(p.text()).not.toContain(report_of('reached').words);
+});
+
+test('nothing to reflect on is said, and so is a bridge with no lessons', async () => {
+    await p.open();
+    expect(p.text()).toContain('No finished run to reflect on.');
+    expect(p.page().find('.queue').exists()).toBe(false);
+    for (const route of ['/lessons', '/lessons/counts']) p.bridge.routes[route] = () => status(404);
+    await p.poll();
+    expect(p.text()).toBe('This bridge has no lessons route. Update it to read lessons here.');
+});
+
+// ── an old one ───────────────────────────────────────────────────────────────
+
+test('ALL LESSONS holds each with its state, finds one by its words, and opens it as the card', async () => {
+    p.bridge.store = [kept(1), fixed(2, 20), kept(3, { state: 'retired', expires_at: 5 }), kept(4, { cue: 'a step renames a column' })];
+    await p.open();
+    const rows = () => p.page().findAll('[data-fold="all"] [data-lesson]').map((one) => one.attributes('data-lesson'));
+    const states = () => p.page().findAll('[data-fold="all"] [data-state]').map((one) => one.text());
+    expect(p.page().get('[data-fold="all"] summary').text()).toBe('ALL LESSONS · 4');
+    expect(rows()).toEqual([4, 1, 2, 3].map(id_of));
+    expect(states()).toEqual(['ALL · 4', 'KEPT · 2', 'FIXED · 1', 'RETIRED · 1']);
+    await p.page().get('[data-fold="all"] [data-state="fixed"]').trigger('click');
+    expect(rows()).toEqual([id_of(2)]);
+    await p.page().get('[data-fold="all"] [data-state="fixed"]').trigger('click');
+    await p.page().get('[type=search]').setValue('COLUMN renames');
+    expect(rows()).toEqual([id_of(4)]);
+    await p.page().get('[type=search]').setValue('nowhere');
+    expect(p.text()).toContain('No lesson here has all of these words.');
+    await p.page().get('[type=search]').setValue('pull/20');
+    await p.page().get(`[data-lesson="${id_of(2)}"]`).trigger('click');
+    await settle();
+    expect(p.shown()).toEqual(['fixed', 'Lesson 2']);
+    expect(focused().textContent).toBe('Lesson 2');
+    await p.press('skip');
+    expect(p.shown()[1]).toBe('Lesson 4'); // where the operator was
+});
+
+test('more than a hundred are drawn in parts', async () => {
+    p.bridge.store = Array.from({ length: 130 }, (_, i) => fixed(i + 1, i + 1));
+    await p.open();
+    const rows = () => p.page().findAll('[data-fold="all"] [data-lesson]').length;
+    expect(rows()).toBe(100);
+    expect(p.button('more-lessons').text()).toContain('30 NOT SHOWN');
+    await p.press('more-lessons');
+    expect(rows()).toBe(130);
+});
+
+test('all finished runs are read only once that part is opened, and one opens as the card', async () => {
+    p.bridge.runs = [run_of(1)];
+    await p.open();
+    await p.press('reflect');
+    p.bridge.reads(1);
+    p.bridge.drafts(1, draft(1));
+    await p.poll();
+    expect(p.shown()).toEqual(['draft', 'Lesson 1']); // it came by itself
+    expect(p.state.asked.filter((path) => path === '/lessons').length).toBeGreaterThan(0);
+    await p.open_fold('runs');
+    await p.page().get(`[data-run="${run_of(1).run}"]`).trigger('click');
+    await settle();
+    expect(p.shown()).toEqual(['read', 'Run 1']);
 });
 
 // ── a bridge that cannot ─────────────────────────────────────────────────────
 
-test('an older bridge shows its lessons with no APPLY, no state and no error', async () => {
-    store = [kept(1), kept(2, applied(2, T))];
-    older = true;
-    fixes = null;
-    await open();
-    expect(rows()).toEqual(['When cue 1: Lesson 1']);
-    expect(row(1).text()).not.toMatch(/To do|APPLY/);
-    expect(page.find('.desk').exists()).toBe(false);
-    expect(text()).not.toMatch(/could not/i);
-    await tab('Applied');
-    expect(text()).toContain('This bridge cannot say which lessons became code.');
-    expect(text()).not.toContain('No lesson has become code yet');
+test('an older bridge shows its lessons with no FIX, no MARK FIXED and no error', async () => {
+    p.bridge.store = [kept(1), fixed(2, 20)];
+    p.bridge.older = true;
+    p.bridge.fixes = null;
+    await p.open();
+    expect(p.acts()).toEqual(['renew', 'retire']);
+    expect(p.page().find('.desk').exists()).toBe(false);
+    expect(p.text()).not.toMatch(/could not|FIX is off|Fixed/);
 });
 
-test('a bridge with fix jobs that cannot apply a lesson offers none', async () => {
-    store = [kept(1)];
-    older = true;
-    await open();
-    expect(row(1).text()).not.toMatch(/To do|APPLY/);
-    expect(acts('fix-all')).toHaveLength(0);
+test('a bridge with fix jobs that cannot turn a lesson into code offers none', async () => {
+    p.bridge.store = [kept(1)];
+    p.bridge.older = true;
+    await p.open();
+    expect(p.acts()).toEqual(['renew', 'retire']);
+    expect(p.page().find('[data-act="fix-all"]').exists()).toBe(false);
 });
 
-test('with Shared memory off nothing asks for a job, why there is no APPLY is said, and an open lesson can be marked', async () => {
-    store = [kept(1), kept(2, { claim: claim(2) })];
-    let shared = false;
-    routes['/features'] = () => ({ features: [{ key: 'shared_memory', on: shared }, { key: 'lead_lessons', on: true }] });
-    await open();
-    await poll();
-    expect(vi.mocked(local_fetch).mock.calls.filter(([input]) => String(input).includes('/fixes'))).toEqual([]);
-    expect(text()).toContain('APPLY is off with Shared memory.');
-    expect([...acts('fix'), ...acts('mark-applied')]).toHaveLength(0);
-    shared = true;
-    await vi.advanceTimersByTimeAsync(60_000);
-    await settle();
-    expect(acts('fix')).toHaveLength(1);
-    expect(text()).not.toContain('APPLY is off');
-    shared = false;
-    await vi.advanceTimersByTimeAsync(60_000);
-    await settle();
-    expect(acts('fix')).toHaveLength(0);
-    await page.get(`[data-lesson="${id_of(2)}"]`).trigger('click');
-    await settle();
-    await twice('mark-applied');
-    expect(held(id_of(2)).applied?.link).toBe(pull(2));
+test('with Shared memory off nothing asks for a job, why there is no FIX is said, and a claim can be marked', async () => {
+    p.bridge.store = [kept(1), kept(2, { claim: claim(2) })];
+    p.state.shared = false;
+    await p.open();
+    await p.poll();
+    expect(p.state.asked.filter((path) => path.startsWith('/fixes'))).toEqual([]);
+    expect(p.text()).toContain('FIX is off with Shared memory.');
+    expect(p.acts()).toEqual(['mark', 'renew', 'retire', 'skip']);
+    p.state.shared = true;
+    await p.poll(60_000);
+    expect(p.text()).not.toContain('FIX is off');
+    expect(p.button('fix-all').text()).toBe('FIX ALL · 1');
+    p.state.shared = false;
+    await p.poll(60_000);
+    expect(p.page().find('[data-act="fix-all"]').exists()).toBe(false);
+    await p.twice('mark');
+    expect(p.bridge.lesson(2).applied?.link).toBe(pull(2));
 });
 
-// ── a lesson that a problem taught ───────────────────────────────────────────
+// ── a link to one lesson ─────────────────────────────────────────────────────
 
-test('it opens once on the lesson that was asked for, and leads to its problem', async () => {
+test('it opens on the lesson that was asked for, also one that waits for nothing, and leads to its problem', async () => {
     const problem = 'f-0123456789ab';
-    store = [kept(1, { run: null, problem }), kept(2)];
+    p.bridge.store = [kept(1, { run: null, problem, state: 'retired', expires_at: 5 }), kept(2)];
     const props = { tab: PAGE_TABS.find(({ id }) => id === 'lessons')!, target: id_of(1), has_memory: true };
-    page = mount(SectionTab, { attachTo: document.body, props });
-    await vi.waitFor(() => page.get('[data-act="show-problem"]'), { timeout: 2_000, interval: 10 });
-    expect(page.text()).toContain('Lesson 1');
-    await press('show-problem');
-    expect(page.emitted('go')).toEqual([['findings', problem]]);
-    await press_text('← LIST');
-    await tab('Kept');
-    expect(rows()).toHaveLength(2);
-    await page.setProps({ has_memory: false });
-    expect(acts('show-problem')).toHaveLength(0);
+    const tab = mount(SectionTab, { attachTo: document.body, props });
+    await vi.waitFor(() => tab.get('.card [data-act="show-problem"]'), { timeout: 2_000, interval: 10 });
+    await settle();
+    expect(tab.get('#lesson-card-title').text()).toBe('Lesson 1');
+    await tab.get('[data-act="show-problem"]').trigger('click');
+    expect(tab.emitted('go')).toEqual([['findings', problem]]);
+    await tab.get('[data-act="skip"]').trigger('click');
+    await settle();
+    expect(tab.get('#lesson-card-title').text()).toBe('Lesson 2');
+    await tab.setProps({ target: id_of(1) });
+    await tab.setProps({ has_memory: false });
+    expect(tab.findAll('[data-act="show-problem"]')).toHaveLength(0);
+    tab.unmount();
+});
+
+test('a lesson that is not in the store says so, and leads back to what waits', async () => {
+    p.bridge.store = [kept(1)];
+    const props = { tab: PAGE_TABS.find(({ id }) => id === 'lessons')!, target: 'L-0000ffff', has_memory: true };
+    const tab = mount(SectionTab, { attachTo: document.body, props });
+    await vi.waitFor(() => tab.get('.lessons__absent'), { timeout: 2_000, interval: 10 });
+    await settle();
+    expect(tab.get('.lessons__absent').text()).toContain('This lesson is not in the store.');
+    await tab.get('[data-act="close"]').trigger('click');
+    await settle();
+    expect(tab.get('#lesson-card-title').text()).toBe('Lesson 1');
+    tab.unmount();
 });

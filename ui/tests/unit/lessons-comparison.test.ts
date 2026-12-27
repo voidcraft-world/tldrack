@@ -19,17 +19,18 @@ const NO_LESSONS = { lessons: [], next_before: null, unassigned: 0 };
 const OFF = reply('So are the counts');
 const [HERE, THERE] = COMPARED.too_few.repositories as [string, string];
 
-/** Open on the drafts, every read answered. */
+/** Open, every read answered. */
 async function opened() {
     const r = section_rack('lead_lessons', create_lessons_owner);
     const act = (command: LessonsCommand) => r.act(command);
     const answer_poll = async () => {
         await r.answer('/lessons/counts', COUNTS);
         await r.answer('/lessons', NO_LESSONS);
+        await r.answer('/lessons', { runs: [], next_before_run: null }, 200, { runs: 'waiting' });
     };
     await r.turn(true);
     await r.answer('/lessons/counts', COUNTS);
-    await act({ do: 'open', tab: 'draft' });
+    await act({ do: 'open' });
     await answer_poll();
     return {
         ...r,
@@ -41,11 +42,9 @@ async function opened() {
 }
 
 describe('when it is asked', () => {
-    test('never while folded: not by the section, its polls or its tabs', async () => {
+    test('never while folded: not by the section, and not by its polls', async () => {
         const r = await opened();
         await r.poll();
-        await r.answer_poll();
-        await r.act({ do: 'open', tab: 'kept' });
         await r.answer_poll();
         assert.deepEqual([r.asked(), r.comparison()], [[], null]);
     });
@@ -89,10 +88,10 @@ describe('when it is asked', () => {
         assert.deepEqual(r.asked(), [{}, { repo: THERE }, { repo: HERE }]);
     });
 
-    test('another tab leaves it, also while its answer is out; a fold does not', async () => {
+    test('opening a lesson leaves it, also while its answer is out; a fold does not', async () => {
         const r = await opened();
         await r.act({ do: 'compare' });
-        await r.act({ do: 'open', tab: 'kept' });
+        await r.act({ do: 'read', id: 'L-00000001' });
         await r.answer(ROUTE, COMPARED.reached);
         assert.equal(r.comparison()!.status, 'ready');
         await r.act({ do: 'compare' });

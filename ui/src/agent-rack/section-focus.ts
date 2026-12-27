@@ -1,5 +1,5 @@
 /**
- * Where the keyboard goes in a section that lists rows and reads one of them whole (`LessonsBar.vue`).
+ * Where the keyboard goes in a section that lists rows and reads one of them whole (`findings-page/ProblemsTab.vue`).
  *
  * A press there replaces what was pressed, so the focus is moved to what replaced it: into the row's title, and back to the
  * row on the way out. Only a press moves it. A poll, or a press made in another window, never does.
