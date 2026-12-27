@@ -406,7 +406,7 @@ function leave(id: string): void {
                     {{ cannot_start(reviews.capability) }}
                 </p>
 
-                <h4 class="reviews__sub">{{ source ? 'ITS REVIEWS' : 'EVERY REVIEW' }}</h4>
+                <h3 class="reviews__sub">{{ source ? 'ITS REVIEWS' : 'EVERY REVIEW' }}</h3>
                 <p v-if="panel.list.status === 'loading'" class="reviews__note">reading…</p>
                 <p v-else-if="panel.list.status === 'failed'" class="reviews__note reviews__note--bad" role="status">
                     Could not read reviews: {{ panel.list.error }}. Trying again.

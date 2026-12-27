@@ -28,11 +28,10 @@ import {
     lesson_answer_issue, lesson_answer_schema, lesson_packet_schema, type LessonAnswer, type LessonDetailReply, type LessonPacket, type LessonPageReply,
     type LessonRunsReply,
 } from '@tldrack/schemas/lessons.ts';
-import { REVIEW_COUNTS_POLL_MS } from '../../src/agent-rack/review-counts.ts';
 import { FINDINGS_PAGE } from '../../src/config/pages.ts';
 import {
-    UI_TIMEOUT_MS, close_session, close_step, eventually, has_brief, launched_lead, open_page, open_rack, origin_repository, read_lessons, restart_bridge,
-    review_double, run_in_pane, set_feature, spawned_worker, start_rack, stop_rack, watch, worker_brief, type RunSession,
+    UI_TIMEOUT_MS, close_session, close_step, eventually, has_brief, launched_lead, open_from_count, open_page, open_rack, origin_repository, read_lessons, restart_bridge,
+    review_double, run_in_pane, set_feature, spawned_worker, start_rack, stop_rack, waiting_count, watch, worker_brief, type RunSession,
 } from './harness.ts';
 
 const HOSTILE = '<img src=x onerror="alert(1)">';
@@ -124,7 +123,7 @@ async function open_lessons(page: Page, head: RegExp): Promise<Locator> {
     return section;
 }
 
-/** From a press on REFLECT to the draft `run` gave, open. */
+/** From a press on REFLECT to the draft that it gave of `run`, open. An earlier run's row has an OPEN LESSON too. */
 async function open_draft(section: Locator, run: string): Promise<void> {
     await read_again(section, run);
     await section.locator(`[data-run="${run}"]`).getByRole('button', { name: 'OPEN LESSON' }).click({ timeout: UI_TIMEOUT_MS });
@@ -169,10 +168,7 @@ describe('a finished run teaches a lesson', () => {
         menu = await ended_run('menu');
         assert.deepEqual(menu.told, off.told, 'a run ends the same');
         await rack.reload({ waitUntil: 'load' }); // its next read is a wait of 15 seconds
-        const count = rack.locator('[data-count="runs"]', { hasText: '1 run waits for a reflection' });
-        await count.waitFor({ timeout: 3 * REVIEW_COUNTS_POLL_MS });
-        [page] = await Promise.all([rack.waitForEvent('popup', { timeout: UI_TIMEOUT_MS }), count.click({ timeout: UI_TIMEOUT_MS })]);
-        watch(page);
+        page = await open_from_count(await waiting_count(rack, 'runs', '1 run waits for a reflection'));
         assert.deepEqual(problems(rack), []);
         await rack.close();
         const section = await open_lessons(page, /1 run to reflect on/);

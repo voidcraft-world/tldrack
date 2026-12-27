@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import type { Page } from 'playwright';
 import { FINDINGS_PAGE, PLAYBOOKS_PAGE, SETTINGS_PAGE } from '../../src/config/pages.ts';
-import { UI_TIMEOUT_MS, open_page, open_rack, set_feature, snapshot, start_rack, stop_rack, watch, type Rack } from './harness.ts';
+import { UI_TIMEOUT_MS, come_back, open_page, open_rack, set_feature, snapshot, start_rack, stop_rack, watch, type Rack } from './harness.ts';
 
 /** How long the mounted page must stay clean: past one tick of the rack's slowest steady poll
  *  (3 s, the devices section), so a poll that errors is seen. */
@@ -78,7 +78,7 @@ describe('the page loads', () => {
 
         await set_feature('playbooks', true);
         // Both pages read the switch again when the operator comes back to them.
-        for (const open of [page, off]) await open.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        for (const open of [page, off]) await come_back(open);
         await off.getByText('No playbooks yet.').waitFor({ timeout: UI_TIMEOUT_MS });
         const button = controls.getByRole('button', { name: 'PLAYBOOKS' });
         await button.waitFor({ state: 'visible', timeout: UI_TIMEOUT_MS });
@@ -96,17 +96,16 @@ describe('the page loads', () => {
         const findings = await open_page(`${FINDINGS_PAGE}#lessons`);
         const names = async (): Promise<string[]> => (await findings.getByRole('tab').allInnerTexts()).map((name) => name.trim());
         const section = (name: string) => findings.getByRole('tabpanel', { name, exact: true }).waitFor({ timeout: UI_TIMEOUT_MS });
-        const come_back = () => findings.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
         await findings.getByText('LESSONS is off.').waitFor({ timeout: UI_TIMEOUT_MS });
         assert.deepEqual(await names(), []);
 
         await set_feature('shared_memory', true);
-        await come_back();
+        await come_back(findings);
         await findings.getByRole('tab', { name: 'MEMORY' }).waitFor({ timeout: UI_TIMEOUT_MS });
         assert.deepEqual(await names(), ['FINDINGS', 'MEMORY']);
 
         for (const key of ['lead_lessons', 'adversarial_review', 'script_runner']) await set_feature(key, true);
-        await come_back();
+        await come_back(findings);
         await section('LESSONS');
         assert.deepEqual(await names(), ['FINDINGS', 'LESSONS', 'REVIEWS', 'MEMORY', 'TRIAL', 'SCRIPT RUNS']);
         // Each is the rack's own section, open without a press. TRIAL is not here: a new rack has no ledger, and says so with a 503.
