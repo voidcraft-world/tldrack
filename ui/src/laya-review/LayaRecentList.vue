@@ -68,10 +68,13 @@
 
         <VerifierCard />
 
-        <details v-if="session && (name_view?.named || name_error)" class="rl-name-review" open>
-            <summary>Review the session name</summary>
-            <LayaNameCard :view="name_view" :error="name_error" :since="session.since" @labelled="(v) => (name_view = v)" />
-        </details>
+        <LayaNameCard
+            v-if="session && (name_view?.named || name_error)"
+            :view="name_view"
+            :error="name_error"
+            :since="session.since"
+            @labelled="(v) => (name_view = v)"
+        />
 
         <ul v-if="explain && !down && conv" class="lr-explain rl-explain" aria-label="What this view shows">
             <li>{{ explain_order(order, unanswered_only, rows.length, pool) }}</li>
@@ -458,7 +461,7 @@ const props = withDefaults(
         explain?: boolean;
         embedded?: boolean;
     }>(),
-    { order: 'newest', session: null, explain: true, embedded: false }
+    { order: 'newest', session: null, explain: false, embedded: false }
 );
 const emit = defineEmits<{
     surface: [surface: string | null];
@@ -1187,11 +1190,6 @@ onBeforeUnmount(() => {
 }
 .rl-band--warn {
     --lr-btn-ink: var(--lr-amber);
-}
-.rl-name-review summary {
-    cursor: pointer;
-    padding: 8px 0;
-    color: var(--lr-ink-2);
 }
 .rl-held {
     color: var(--lr-ink-2);

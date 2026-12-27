@@ -145,11 +145,12 @@ test('refresh preserves the visible card and device preferences without painting
         answer: () => Response.json({ ...ok, answer: null, card: null, stats: null }),
     });
     await flushPromises();
+    expect(view.get('.lr-question').text()).toBe(stats.question);
     await button('EXPLAIN').trigger('click');
     await button('LIGHT').trigger('click');
     expect(view.classes()).toContain('lr--light');
     expect(document.documentElement.dataset.lrTheme).toBeUndefined();
-    expect(JSON.parse(localStorage.getItem(REVIEW_PREFS_KEY) ?? '{}')).toMatchObject({ theme: 'light', explain: false });
+    expect(JSON.parse(localStorage.getItem(REVIEW_PREFS_KEY) ?? '{}')).toMatchObject({ theme: 'light', explain: true });
     await button('GREAT EXAMPLE').trigger('click');
     await flushPromises();
     expect(button('GREAT EXAMPLE').attributes('aria-pressed')).toBe('true');
@@ -324,6 +325,14 @@ test('recent grades, band filters and server-side sorting stay independent of th
         threads: () => Response.json(threads),
         conversation: () => Response.json(page),
         recent: () => Response.json({ ...queue, stats, rows: [row], summary: null }),
+        'topic-labels': () =>
+            Response.json({
+                session: 'sample',
+                shown: 'setup',
+                aliases: [],
+                label: null,
+                named: { session: 'sample', name: 'setup', at: 20, model: null, request: null, request_chars: 0 },
+            }),
         answer: () =>
             Response.json({ ...ok, card: null, stats: null, answer: { ...answer, key, answer: 'flip', open: false, needs: 'read' } }),
     });
@@ -333,6 +342,16 @@ test('recent grades, band filters and server-side sorting stay independent of th
         await flushPromises();
         expect(view.text()).toContain('0 / 1 reviewed');
         expect(view.text()).toContain('Branch check');
+        expect(view.find('.lr-question').exists()).toBe(false);
+        await button('EXPLAIN').trigger('click');
+        expect(view.get('.lr-question').text()).toContain('Is this turn done');
+        await button('EXPLAIN').trigger('click');
+        expect(view.find('.lr-question').exists()).toBe(false);
+        await view.get('button.lth-rack').trigger('click');
+        await flushPromises();
+        const name = view.get('[aria-label="Session name"]');
+        expect(name.text()).toContain('FITS');
+        expect(name.element.closest('details')).toBeNull();
         const filter = button('Unsure');
         await filter.trigger('click');
         expect(view.text()).toContain('No turn matches the filter');
@@ -357,11 +376,14 @@ test('recent grades, band filters and server-side sorting stay independent of th
 });
 test('the grade shortcuts ignore modified keys and distinguish waiting on the operator from waiting on a job', async () => {
     const grades = { ...stats, three_way: { done: 0, read: 0, you: 0, running: 0, min: 10, deficit: null, lean: null } };
-    const { view, writes } = deck({
+    const { view, button, writes } = deck({
         queue: () => Response.json({ ...queue, surfaces: [grades] }),
         answer: () => Response.json({ ...ok, answer: null, stats: null, card: null }),
     });
     await flushPromises();
+    expect(view.find('.lr-question').exists()).toBe(false);
+    await button('EXPLAIN').trigger('click');
+    expect(view.get('.lr-question').text()).toContain('Is this turn done');
     expect(view.get('[aria-label="Answer"]').text()).toContain('NEEDS YOU');
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyN', key: 'n', ctrlKey: true }));
     expect(writes).toHaveLength(0);
