@@ -100,14 +100,16 @@ watch(
 /** One verb, exactly as the rack sends it; then read again, so an answered decision leaves at once. */
 async function decide(request: DecisionRequest): Promise<void> {
     if (frozen.value) return;
-    sending.value = true;
+    // Looking at a file must leave the current choice and draft in place.
+    const changes_decision = request.verb !== 'reveal';
+    if (changes_decision) sending.value = true;
     try {
         const result = await post_decision(base_url, request);
-        const text = decision_notice(result);
+        const text = decision_notice(result, request.verb);
         notice.value = text ? { text, bad: !result.ok } : null;
-        await poll();
+        if (changes_decision) await poll();
     } finally {
-        sending.value = false;
+        if (changes_decision) sending.value = false;
     }
 }
 </script>

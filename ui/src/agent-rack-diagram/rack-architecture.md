@@ -443,6 +443,7 @@ flowchart TD
     store -->|"GET /lead/state poll"| card
     secret --> card
     card -->|"POST /inbox/answer · defer"| store
+    card -->|"POST /inbox/reveal · path from a waiting decision"| finder["Select in Finder on the bridge Mac"]
 ```
 
 ## Plans

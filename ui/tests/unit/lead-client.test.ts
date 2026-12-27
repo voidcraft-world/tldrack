@@ -567,3 +567,14 @@ describe('a held run (bridge/tldrack/lead/runs.py § A HELD RUN)', () => {
         assert.deepEqual([...view.keys()], ['lead-gone']);
     });
 });
+
+test('a Finder request carries only a decision key and a bounded path', () => {
+    const request = { verb: 'reveal', key: 'd1', path: 'docs/First pass.md' } as const;
+    assert.deepEqual(parse_decision_request(JSON.stringify({ ...request, root: '/' })), request);
+    for (const path of ['', false, 'x'.repeat(2001)]) {
+        assert.equal(parse_decision_request(JSON.stringify({ ...request, path })), null);
+    }
+    assert.deepEqual(decision_route(request), { path: '/inbox/reveal', body: { key: 'd1', path: request.path } });
+    assert.equal(decision_notice(decision_outcome(200, { ok: true }), 'reveal'), null);
+    assert.match(decision_notice(decision_outcome(422, { error: 'File unavailable' }), 'reveal')!, /Finder.*File unavailable/);
+});

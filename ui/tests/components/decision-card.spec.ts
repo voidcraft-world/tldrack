@@ -65,7 +65,7 @@ test('a non-blocking choice offers KEEP and sends the original option unchanged'
     const rows = view.findAll('.lead__btn--option');
     const confirm = view.get('.lead__confirm');
     expect(view.get('.lead__legend').text()).toContain('3 answers');
-    expect(rows[0].text()).toContain('Keep the current assumption');
+    expect(view.get('.lead__option').text()).toContain('Keep the current assumption');
     await rows[0].trigger('click');
     await confirm.trigger('click');
     expect(view.emitted('decide')?.[0]).toEqual([{ verb: 'answer', key: decision.key, kind: 'keep' }]);
@@ -186,4 +186,37 @@ test('the canvas and pop-out break inline lists into lines without changing ordi
     await view.setProps({ decisions: [{ ...question, detail: 'See (1) above and section 2.4.' }] });
     expect(view.get('.xt__body').text()).toBe('See (1) above and section 2.4.');
     expect(items('.xt__body')).toEqual([]);
+});
+
+test('paths in both views preserve prose, list punctuation and the exact answer options', async () => {
+    const question = {
+        ...decision,
+        title: 'Keep README.md?',
+        detail: 'Check (1) `docs/Design notes.md` (2) /tmp/check.log:22:5, then (./src/app.ts).',
+        assumption: 'See ~/Downloads/proof.png',
+        options: ['Use src/data.json', 'Other'],
+    };
+    const view = mount(LeadDecisionsCard, { props: { run, decisions: [question], frozen: false } });
+    const paths = ['README.md', '~/Downloads/proof.png', 'docs/Design notes.md', '/tmp/check.log', './src/app.ts', 'src/data.json'];
+    for (const reader of [false, true]) {
+        await view.setProps({ reader });
+        expect(view.findAll('.decision-path').map((link) => link.text())).toEqual(paths);
+        expect(view.get('.xt__body').text()).toBe(question.detail);
+        expect(view.find('button button').exists()).toBe(false);
+    }
+    for (const link of view.findAll('.decision-path')) await link.trigger('click');
+    expect(view.emitted('decide')).toEqual(paths.map((path) => [{ verb: 'reveal', key: 'd1', path }]));
+    expect(view.get('.lead__confirm').attributes('disabled')).toBeDefined();
+    await view.findAll('.lead__btn--option')[1].trigger('click');
+    await view.get('.lead__confirm').trigger('click');
+    expect(view.emitted('decide')?.at(-1)).toEqual([{ verb: 'answer', key: 'd1', kind: 'option', answer: question.options[0] }]);
+    await view.setProps({ frozen: true });
+    expect(view.get('.decision-path').attributes('disabled')).toBeDefined();
+});
+
+test('prose, URLs, traversal and markup stay inert', () => {
+    const detail = 'See https://example.org/src/app.ts or file:///tmp/data.txt and/or feat/a, v1.2, ../x.txt, <b>hello</b>.';
+    const view = mount(LeadDecisionsCard, { props: { run, decisions: [{ ...decision, detail }], frozen: false } });
+    expect(view.find('.decision-path').exists()).toBe(false);
+    expect(view.get('.xt__body').text()).toBe(detail);
 });

@@ -30,6 +30,7 @@
  */
 import './rack-card.css';
 import { computed, nextTick, ref, watch } from 'vue';
+import DecisionInline from './DecisionInline.vue';
 import DecisionText from './DecisionText.vue';
 import ExpandableText from './ExpandableText.vue';
 import { useArmedAction } from '../composables/useArmedAction.ts';
@@ -90,6 +91,10 @@ const open = ref<{ key: string; kind: 'answer' | 'defer' } | null>(unsent ? { ke
 const answer_text = ref(unsent ? drafts.value[unsent].text : '');
 const presets = ref<DeferPreset[]>([]);
 let answer_field: HTMLInputElement | null = null;
+
+function reveal(line: CardLine, path: string): void {
+    if (!props.frozen) emit('decide', { verb: 'reveal', key: line.decision.key, path });
+}
 
 function clear_choice(): void {
     selection.value = null;
@@ -220,8 +225,16 @@ function stance_title(line: CardLine): string {
         </header>
         <div v-for="line in lines" :key="line.decision.key" class="lead__item">
             <div class="lead__line">
-                <DecisionText class="lead__title" :title="line.decision.detail || line.decision.title" :text="line.decision.title" />
                 <DecisionText
+                    :frozen="frozen"
+                    @reveal="reveal(line, $event)"
+                    class="lead__title"
+                    :title="line.decision.detail || line.decision.title"
+                    :text="line.decision.title"
+                />
+                <DecisionText
+                    :frozen="frozen"
+                    @reveal="reveal(line, $event)"
                     :class="['lead__stance', { 'lead__stance--blocks': line.stance.blocking }]"
                     :title="stance_title(line)"
                     :text="line.stance.text"
@@ -233,7 +246,7 @@ function stance_title(line: CardLine): string {
                 :text="line.decision.detail"
                 :lines="reader ? 0 : DETAIL_LINES"
             >
-                <DecisionText :text="line.decision.detail" />
+                <DecisionText :frozen="frozen" @reveal="reveal(line, $event)" :text="line.decision.detail" />
             </ExpandableText>
             <div class="lead__acts">
                 <button
@@ -265,19 +278,19 @@ function stance_title(line: CardLine): string {
                     <div class="lead__legend">
                         <strong>Choose one</strong><span>{{ line.rows.length }} answers</span>
                     </div>
-                    <button
-                        v-for="(row, index) in line.rows"
-                        :key="index"
-                        type="button"
-                        class="lead__btn lead__btn--option"
-                        :aria-pressed="selected_index(line) === index"
-                        :aria-label="`${index + 1}. ${row ?? KEEP_LABEL}`"
-                        :disabled="frozen"
-                        @click.stop="select_row(line, index)"
-                    >
-                        <span class="lead__number" aria-hidden="true">{{ selected_index(line) === index ? '✓' : index + 1 }}</span>
-                        <span>{{ row ?? KEEP_LABEL }}</span>
-                    </button>
+                    <div v-for="(row, index) in line.rows" :key="index" class="lead__option">
+                        <button
+                            type="button"
+                            class="lead__btn--option"
+                            :aria-pressed="selected_index(line) === index"
+                            :aria-label="`${index + 1}. ${row ?? KEEP_LABEL}`"
+                            :disabled="frozen"
+                            @click.stop="select_row(line, index)"
+                        >
+                            {{ selected_index(line) === index ? '✓' : index + 1 }}
+                        </button>
+                        <DecisionInline :text="row ?? KEEP_LABEL" :frozen="frozen" @reveal="reveal(line, $event)" />
+                    </div>
                 </div>
                 <div :class="{ lead__footer: line.rows.length }" class="lead__controls">
                     <button
@@ -455,7 +468,9 @@ function stance_title(line: CardLine): string {
 .lead__legend strong {
     color: var(--rack-text, #edf0f3);
 }
-.lead__btn--option {
+.lead__option {
+    position: relative;
+    border: 1px solid rgba(244, 247, 255, 0.32);
     display: grid;
     grid-template-columns: 1.65em minmax(0, 1fr);
     align-items: center;
@@ -473,7 +488,22 @@ function stance_title(line: CardLine): string {
     background: var(--rack-raised, #383c42);
     border-radius: 8px;
 }
-.lead__number {
+/* The numbered button covers the row. Inline Finder buttons sit above it, as siblings. */
+.lead__btn--option::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+}
+.lead__option:hover:has(:enabled) {
+    border-color: var(--color-accent-green, #93ffd4);
+}
+.lead__option:has(:disabled) {
+    opacity: 0.45;
+}
+.lead__btn--option {
+    cursor: pointer;
+    color: inherit;
+    padding: 0;
     display: grid;
     place-items: center;
     aspect-ratio: 1;
@@ -484,13 +514,16 @@ function stance_title(line: CardLine): string {
         600 0.875em ui-monospace,
         monospace;
 }
-.lead__btn--option[aria-pressed='true'],
-.lead__btn--option[aria-pressed='true']:hover:not(:disabled) {
+.lead__option:has([aria-pressed='true']) {
     background: #21463f;
     border-color: var(--color-accent-green, #93ffd4);
     box-shadow: inset 0 0 0 1px var(--color-accent-green, #93ffd4);
 }
-.lead__btn--option[aria-pressed='true'] .lead__number {
+.lead__btn--option:focus-visible {
+    outline: 2px solid #42ffa8;
+    outline-offset: 2px;
+}
+.lead__btn--option[aria-pressed='true'] {
     color: #10151a;
     background: var(--color-accent-green, #93ffd4);
     border-color: transparent;
