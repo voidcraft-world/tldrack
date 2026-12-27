@@ -1450,6 +1450,23 @@ def test_what_has_no_finished_turn_says_why(rack: Rack) -> None:
     assert rack.offer() == {"state": "none", "reason": "no_turn"}
 
 
+@pytest.mark.parametrize("kind", ["codex", "antigravity"])
+def test_a_session_of_another_client_is_unsupported_and_not_unreadable(rack: Rack, kind: str) -> None:
+    a = finished(rack)
+    a.row["profile"] = "other"
+    target = rack.offer()["target"]
+    kinds = {"other": kind, "main": "claude"}
+    sources = replace(rack.sources, kind_of=lambda profile: kinds.get(str(profile)))
+    assert resolve_target(sources, A) == {"state": "none", "reason": "unsupported_client"}
+    assert check_freshness(sources, target)["state"] == "unknown"
+    a.row["fresh"] = True
+    assert resolve_target(sources, A)["reason"] == "unsupported_client", "its first turn would not change it"
+    a.row["fresh"] = False
+    for known in ("main", "a profile that was removed", None):
+        a.row["profile"] = known
+        assert resolve_target(sources, A)["state"] == "ready", known
+
+
 def test_a_transcript_that_is_gone_is_missing_evidence(rack: Rack) -> None:
     a = finished(rack)
     pinned = rack.pin()

@@ -2820,6 +2820,7 @@ def build_status_handler(
         conversation_of=hooked_conversation,
         transcripts=transcripts,
         checklists=checklists,
+        kind_of=profiles.kind_of if profiles is not None else (lambda _profile: None),
     )
     review_service = (
         ReviewService(
