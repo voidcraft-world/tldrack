@@ -230,11 +230,13 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "Shared memory",
         "Experimental. Lets the rack's agents keep small notes under a key (`tldrack memory`), shared by the "
         "whole rack, one LEAD run or one session, and shows the rack's notes under MEMORY on the findings page. Each agent is told once "
-        "per conversation how to record a bug outside its task.",
+        "per conversation how to record a bug outside its task. FIX on a problem starts an agent that works on it until its pull "
+        "request, and uses your plans as any session does.",
         "A table in the rack's database, written only when an agent records something. An open rack reads how many "
-        "problems wait every 15 s, and MEMORY rereads every 5 s while you look at it.",
-        "`/memory` and `/findings` refuse every read and write and store nothing; the findings page has no FINDINGS and no MEMORY. Notes "
-        "and findings already stored stay on disk for when it is back on.",
+        "problems wait every 15 s, and MEMORY rereads every 5 s while you look at it. Only your FIX starts an agent: at most "
+        "three at once until you change that.",
+        "`/memory`, `/findings` and `/fixes` refuse every read and write and store nothing; the findings page has no FINDINGS and no "
+        "MEMORY. No fix job starts, and one that works cannot answer. What is stored stays on disk for when it is back on.",
         lite=True,
         default=False,
     ),

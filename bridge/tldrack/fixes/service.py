@@ -1,0 +1,194 @@
+"""What `/fixes` answers: the operator's presses, a job's session, and what a page reads. `main.py` § Fix jobs has the guards
+that read the request (Host, Origin, the switch, the decision secret), and `requests.py` what one may say.
+
+WHO SPEAKS FOR A JOB IS THE PANE. `main.py` resolves it to a session. Here that session's own stamp gives the lineage, and the
+store finds the one job that holds it. A request names no job. tmux that cannot be read is said as that, never as "you have no
+job": an agent that is told it has none gives up its work.
+
+A PRESS IS SEEN AT ONCE. The engine sleeps while nothing is open, so whatever makes room or work wakes it: a start, a stop, the
+limit, and a job that its session settled. The open pages are told to look, and nothing more.
+
+THE BRIEF IS READ, NEVER STORED. It holds the reports of the problem as it stands when it is asked for. The head's own comes
+first, because it is what the operator pressed FIX on, then the newest. The oldest are left out past the bounds, and counted. A
+report says nothing of who wrote it or in which run: what an agent does not know it cannot put in a public pull request.
+
+TEXT STAYS ON ITS ROUTE. Nothing here logs, and no refusal quotes what it refused.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from tldrack.findings import FindingProblems, FindingRefused, FindingSighting, compact_json, utf8_bytes
+from tldrack.fixes.engine import FixEngine, wire_job
+from tldrack.fixes.repository import Served, suggested
+from tldrack.fixes.requests import fix_action, fix_read, fix_verb, invalid
+from tldrack.fixes.store import Asked, FixRefused, StoredJob
+from tldrack.fixes.wire import FIX_REPORTS_MAX, FIX_REPORTS_MAX_BYTES, fix_is_lesson
+
+NO_TMUX = "tmux did not answer, so the rack cannot tell which fix job is yours: run the same command again"
+NO_STORE = "the store of fix jobs cannot be used right now"
+
+Answer = tuple[int, dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class FixService:
+    """Each public method answers a status and a body.
+
+    - `served`: the worktree plugin's rows by key, or None without one that can start a job (`worktrees.py`).
+    - `directories`: where each session that the rack still knows works or worked, by its lineage.
+    - `run_repository`: the repository that a LEAD run leads, by its id, or None.
+    """
+
+    engine: FixEngine
+    served: Callable[[], Served | None]
+    directories: Callable[[], Mapping[str, str]]
+    run_repository: Callable[[str], str | None]
+
+    # ── The operator's page ──
+
+    def act(self, body: object) -> Answer:
+        """`POST /fixes/action`, once the caller has checked the decision secret."""
+        return _answer(lambda: self._act(fix_action(body)))
+
+    def read(self, query: str) -> Answer:
+        """`GET /fixes`: the newest job of each subject, a page of jobs, or the repository that each subject is about."""
+        return _answer(lambda: self._read(fix_read(query)))
+
+    def counts(self, query: str) -> Answer:
+        """`GET /fixes/counts`: numbers only."""
+
+        def count() -> dict[str, Any]:
+            if query:
+                raise invalid("a read of the counts takes no parameter")
+            return self.engine.store.counts()
+
+        return _answer(count)
+
+    # ── A job's session ──
+
+    def said(self, body: object, session: str | None) -> Answer:
+        """`POST /fixes/session`. `session`: the one that the caller's pane is in, None when that is none."""
+        return _answer(lambda: self._said(fix_verb(body), session))
+
+    # ── Behind them ──
+
+    def _act(self, action: Mapping[str, Any]) -> dict[str, Any]:
+        store = self.engine.store
+        if action["action"] == "close_sessions":
+            return {"ok": True, **self.engine.close_sessions(action["jobs"])}
+        said: dict[str, Any]
+        if action["action"] == "start":
+            asked = [Asked(one["id"], one["if_rev"], one["repository"]) for one in action["subjects"]]
+            pressed = store.start(action["press"], asked, self.served() or {})
+            jobs = self._jobs([one.job for one in pressed.subjects if one.job is not None])
+            subjects = [
+                {"subject": one.subject, "outcome": one.outcome, "job": jobs[one.job["id"]] if one.job is not None else None}
+                for one in pressed.subjects
+            ]
+            said = {"subjects": subjects, "replayed": pressed.replayed}
+        elif action["action"] == "stop":
+            job = store.stop(action["job"])
+            said = {"job": self._jobs([job])[job["id"]]}
+        elif action["action"] == "stop_queued":
+            said = {"stopped": store.stop_queued()}
+        else:
+            said = {"limit": store.set_limit(action["limit"])}
+        self._moved()
+        return {"ok": True, **said}
+
+    def _read(self, asked: Mapping[str, Any]) -> dict[str, Any]:
+        store = self.engine.store
+        if "suggest" in asked:
+            served = self.served() or {}
+            return {"suggested": self._suggest(asked["suggest"], served), "repositories": list(served)}
+        if "subjects" in asked:
+            newest = store.newest(asked["subjects"])
+            jobs = self._jobs([job for _subject, job in newest])
+            return {"jobs": [{"subject": subject, "job": jobs[job["id"]]} for subject, job in newest]}
+        page, before = store.page(**asked)
+        jobs = self._jobs(page)
+        return {"jobs": [jobs[job["id"]] for job in page], "next_before": before}
+
+    def _said(self, verb: Mapping[str, Any], session: str | None) -> dict[str, Any]:
+        store, live = self.engine.store, self.engine.rack.sessions()
+        if live is None:
+            raise _NoTmux
+        lineage = next((held for held, one in live.items() if one.name == session), None)
+        if verb["verb"] == "brief":
+            job = store.of_session(lineage)
+            about = {"problem": self._problem(job["subject"]), "lesson": None}
+            return {"ok": True, "job": job["id"], "repository": job["repository"], **about}
+        if verb["verb"] == "ready":
+            said = store.ready(lineage, session or "", verb["pr"])
+            more = {"pr": said.job["pr"]}
+        else:
+            said, more = store.cannot(lineage, verb["reason"]), {}
+        if not said.replayed:
+            self._moved()
+        return {"ok": True, "job": said.job["id"], **more, "replayed": said.replayed}
+
+    def _moved(self) -> None:
+        self.engine.wake()
+        self.engine.rack.changed()
+
+    def _jobs(self, jobs: Iterable[StoredJob]) -> dict[str, dict[str, Any]]:
+        """These jobs as a reply has them, by id. tmux is asked only when one of them has a session."""
+        jobs = list(jobs)
+        live = self.engine.rack.sessions() if any(job["lineage"] is not None for job in jobs) else {}
+        return {job["id"]: wire_job(job, live) for job in jobs}
+
+    def _suggest(self, subjects: Iterable[str], served: Served) -> list[dict[str, str | None]]:
+        directories = self.directories()
+
+        def about(subject: str, problems: FindingProblems) -> str | None:
+            if fix_is_lesson(subject) or problems.rev(subject) is None:
+                return None
+            return suggested(problems.reports(subject), served, directories, self.run_repository)
+
+        with self.engine.store.db.read() as conn:
+            conn.execute("BEGIN")  # one view of the file
+            problems = FindingProblems(conn)
+            return [{"subject": subject, "repository": about(subject, problems)} for subject in subjects]
+
+    def _problem(self, subject: str) -> dict[str, Any]:
+        """The problem that a job is about, as its brief has it (`fix_brief_reply_schema`)."""
+        shown: list[dict[str, Any]] = []
+        size, left_out = 2, 0
+        with self.engine.store.db.read() as conn:
+            conn.execute("BEGIN")
+            problems = FindingProblems(conn)
+            for sighting in problems.reports(subject):
+                report = _report(sighting)
+                size += utf8_bytes(compact_json(report)) + 1
+                if left_out or len(shown) == FIX_REPORTS_MAX or size > FIX_REPORTS_MAX_BYTES:
+                    left_out += 1  # and so is every older one, whatever its size
+                else:
+                    shown.append(report)
+            return {"reports": shown, "left_out": left_out, "fix": problems.fix(subject)}
+
+
+class _NoTmux(Exception):
+    """Nobody can tell whose pane it is."""
+
+
+def _report(sighting: FindingSighting) -> dict[str, Any]:
+    said = {name: sighting.said[name] for name in ("description", "impact", "evidence", "next_check")}
+    return {"finding": sighting.finding, "at": sighting.at, **said}
+
+
+def _answer(answer: Callable[[], dict[str, Any]]) -> Answer:
+    try:
+        return 200, answer()
+    except FixRefused as refused:
+        return refused.status, refused.reply()
+    except FindingRefused as refused:  # the claim of a `ready`: its code is not one of this wire's
+        return refused.status, {"ok": False, "error": refused.message}
+    except _NoTmux:
+        return 503, {"ok": False, "error": NO_TMUX}
+    except sqlite3.Error:
+        return 500, {"ok": False, "error": NO_STORE}  # no `code`: nobody knows whether it landed

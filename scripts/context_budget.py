@@ -92,6 +92,22 @@ FIXTURE: dict[str, Any] = {
         "sub_steps": [{"n": 1, "text": "a part", "state": "todo"}],
         "met": [{"text": "a caveat", "again": False}],
     },
+    "fix": {
+        "job": "FIX-00000001",
+        "problem": {
+            "reports": [
+                {
+                    "at": 0,
+                    "description": "a bug",
+                    "impact": "a cost",
+                    "evidence": [{"text": "a line", "link": "https://example.org/1"}],
+                    "next_check": "a check",
+                }
+            ],
+            "left_out": 1,
+            "fix": {"ref": "https://example.org/1"},
+        },
+    },
 }
 #: When an agent receives each family, for the summary: the first part of a key names its family.
 WHEN = {
@@ -132,9 +148,11 @@ RENDERED: dict[str, Callable[[Mapping[str, Any]], str]] = {
     "prompt.plan-new": lambda f: _of("tldrack.plan_ask").request_text("new", about=f["about"]),
     "prompt.plan-import": lambda f: _of("tldrack.plan_ask").request_text("import", path=f["plan"]),
     "prompt.playbook-step": lambda f: _of("tldrack.playbooks.engine").FIRST_PROMPT,
+    "prompt.fix": lambda f: _of("tldrack.fixes.engine").FIRST_LINE,
     "prompt.error-fix": lambda f: _of("tldrack.error_fix").build_prompt(Path(f["brief"])),
     "prompt.canvas-draw": lambda f: _of("agent_canvas.draw").draw_request(f["canvas"]),
     "cli.brief-lessons": lambda f: _of("tldrack.lead.brief").LESSONS_HEAD,
+    "cli.fix-brief": lambda f: _of("tldrack.fixes.brief").brief_text(f["fix"]),
     "cli.playbook-brief": lambda f: _of("tldrack.playbooks.brief").brief_text(f["playbook"]),
     "cli.playbook-guide": lambda f: _of("tldrack.playbooks.guide").GUIDE,
     "cli.plan-guide": lambda f: _of("tldrack.plan_guide").GUIDE,

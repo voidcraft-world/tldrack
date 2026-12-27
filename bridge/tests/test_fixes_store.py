@@ -93,7 +93,7 @@ def moves(path: Path, job: str) -> list[tuple]:
 
 
 class Replay:
-    """One bridge of a scenario. The route's half is stood in for: 2.2 adds it."""
+    """One bridge of a scenario, with the route's half stood in for. `test_fixes_routes.py` replays the same over HTTP."""
 
     def __init__(self, path: Path) -> None:
         self.path, self.clock, self.ids, self.findings_ids = path, Clock(), count(1), count(1)
@@ -227,7 +227,7 @@ def at_the_store(step: dict) -> bool:
 @pytest.mark.parametrize("reopened", [False, True], ids=["one bridge", "a restart before every step"])
 @pytest.mark.parametrize("scenario", EXCHANGE["scenarios"][:3], ids=lambda scenario: scenario["name"])
 def test_the_wire_exchange_replays_against_the_store(path, scenario, reopened):
-    """Every status and every reply, field for field, but for a refusal's wording and a brief's problem, which 2.2 writes."""
+    """Every status and every reply, field for field, but for a refusal's wording and what the route adds (`at_the_store`)."""
     replay = Replay(path)
     for step in filter(at_the_store, scenario["steps"]):
         if reopened:
