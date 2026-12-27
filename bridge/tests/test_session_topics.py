@@ -12,6 +12,8 @@ from tldrack.session_topics import (
     TopicResult,
     ask_topic,
     build_topic_prompt,
+    directory_names,
+    names_directory,
     parse_topic_answer,
     pick_unique,
     title_label,
@@ -58,10 +60,39 @@ def test_pick_unique_suffixes_when_every_candidate_is_held():
 
 
 def test_the_prompt_lists_what_is_taken_and_bounds_the_request():
-    text = build_topic_prompt("\x1b[31mFix the rack" + "x" * 5000, ["docs-voice", "rack-names"])
-    assert text.startswith("TAKEN: docs-voice, rack-names\n")
+    text = build_topic_prompt("\x1b[31mFix the rack" + "x" * 5000, ["docs-voice", "rack-names"], ["tldrack", "feat-x"])
+    assert text.startswith("DIRECTORY: tldrack, feat-x\nTAKEN: docs-voice, rack-names\n")
     assert "\x1b" not in text and len(text) < 3200
-    assert build_topic_prompt("hi", []).startswith("TAKEN: (none)")
+    assert build_topic_prompt("hi", []).startswith("DIRECTORY: (unknown)\nTAKEN: (none)")
+
+
+@pytest.mark.parametrize("label", ["tldrack", "TLDRack", "tldrack-2", "harbor-lamps", "HarborLamps", "harbor-lamps-12"])
+def test_a_directory_name_is_never_a_label(label):
+    folders = ["tldrack", "harborlamps"]
+    assert names_directory(label, folders)
+    assert pick_unique([label, "release"], [], folders) == "release"
+    assert pick_unique([label], [], folders) is None, "and never comes back with a suffix"
+    assert title_label(label, [], folders) is None
+
+
+def test_a_label_that_says_more_than_the_directory_is_kept():
+    assert pick_unique(["tldrack-release"], [], ["tldrack"]) == "tldrack-release"
+    assert title_label("TLDRack release", [], ["tldrack"]) == "tldrack-release"
+    assert not names_directory("release", ["", "---"]) and not names_directory("release", [])
+    assert not names_directory("opus-5", ["opus-6"])
+
+
+def test_directory_names_are_the_folder_its_checkout_and_the_main_checkout(tmp_path):
+    main, linked = tmp_path / "tldrack", tmp_path / "trees" / "feat-x"
+    private = main / ".git" / "worktrees" / "feat-x"
+    for folder in (private, linked / "bridge", main / "ui"):
+        folder.mkdir(parents=True)
+    (private / "commondir").write_text("../..\n")
+    (linked / ".git").write_text(f"gitdir: {private}\n")
+    assert directory_names([str(main)]) == ["tldrack"]
+    assert directory_names([str(main / "ui")]) == ["tldrack", "ui"]
+    assert directory_names([None, str(linked / "bridge"), str(main), "relative"]) == ["tldrack", "feat-x", "bridge"]
+    assert directory_names([None, "/"]) == []
 
 
 def stream(answer=None, *, source="none", overage=False, utilization=0.5, error=None):
@@ -96,10 +127,12 @@ def test_parse_topic_answer():
 class FakeProfiles:
     def __init__(self, billing="subscription", pick="claude-b", pick_billing=None, cli=True):
         self.billing, self.pick, self.pick_billing, self.cli = billing, pick, pick_billing, cli
+        self.more = []
         self.calls = []
 
-    def pick_launch(self):
-        return self.pick
+    def launch_order(self, *, kinds):
+        assert kinds == ("claude",)
+        return [self.pick, *self.more]
 
     def auth_info(self, profile):
         if profile is None or profile == "claude":
@@ -139,7 +172,7 @@ def test_ask_names_the_topic_on_the_auto_account():
     assert kwargs["max_output_tokens"] == 4096
     assert kwargs["budget_usd"] == 0.01
     assert kwargs["stream"] is True  # the stream carries the billing proof
-    assert run.seen["input"].startswith("TAKEN: rack-names") and run.seen["timeout"] == 30
+    assert run.seen["input"].startswith("DIRECTORY: (unknown)\nTAKEN: rack-names") and run.seen["timeout"] == 30
 
 
 def test_ask_falls_back_to_the_default_account_when_auto_is_not_a_subscription():
@@ -162,7 +195,7 @@ def test_a_call_that_ran_in_overage_or_on_a_key_lands_nothing():
 
 
 def test_a_plan_at_its_limit_refuses_the_next_call():
-    plans, profiles = PlanLedger(), FakeProfiles()
+    plans, profiles = PlanLedger(), FakeProfiles(pick=None)  # one account: there is no other to go on to
     ask(profiles, run=runner(stream({"candidates": ["x"], "vague": False}, utilization=0.99)), plans=plans)
     refused = ask(profiles, run=runner("unused"), plans=plans)
     assert refused.error.startswith("plan_limit") and len(profiles.calls) == 1
@@ -194,11 +227,39 @@ def test_ask_marks_a_vague_prompt():
     assert result.vague and result.label is None and result.error is None
 
 
+def test_ask_goes_on_to_the_next_account_only_when_one_had_no_room():
+    full = {"overage": False, "status": None, "seven_day": {"utilization": 0.99, "resets_at": 4102444800}}
+    plans, profiles = PlanLedger(), FakeProfiles()
+    profiles.more = ["claude-c"]
+    plans.set("claude-b", full)
+    got = ask(profiles, run=runner(stream({"candidates": ["docs-voice"], "vague": False})), plans=plans)
+    assert got.label == "docs-voice" and got.profile == "claude-c"
+    assert [profile for profile, _ in profiles.calls] == ["claude-c"], "nothing was sent to the full one"
+
+    profiles = FakeProfiles()
+    profiles.more = ["claude-c"]
+    got = ask(profiles, run=runner(stream({"candidates": ["x"], "vague": False}, overage=True)))
+    assert "plan_overage" in got.error
+    assert [profile for profile, _ in profiles.calls] == ["claude-b"], "a call on the wrong bill stops there"
+
+
+@pytest.mark.parametrize("model,budget", [("haiku", 0.01), ("opus", 0.10)])
+def test_ask_uses_the_chosen_model_within_its_own_budget(model, budget):
+    profiles = FakeProfiles()
+    run = runner(stream({"candidates": ["tldrack", "release"], "vague": False}))
+    got = ask_topic(profiles, "bump the tag and release", [], ["tldrack"], plans=PlanLedger(), model=model, run=run)
+    assert got.label == "release"
+    assert run.seen["input"].startswith("DIRECTORY: tldrack\n")
+    _, call = profiles.calls[0]
+    assert call["model"] == model and call["budget_usd"] == budget
+
+
 def test_the_namer_reads_taken_when_each_job_runs():
     landed = {}
     taken_seen = []
 
-    def ask(prompt, taken):
+    def ask(prompt, taken, directories):
+        assert directories == ["tldrack"]
         taken_seen.append(list(taken))
         return TopicResult(label=pick_unique(["rack-names"], taken))
 
@@ -208,7 +269,7 @@ def test_the_namer_reads_taken_when_each_job_runs():
     def on_result(session, epoch, result):
         landed[session] = result.label
 
-    namer = TopicNamer(ask, taken, on_result, worker=False)
+    namer = TopicNamer(ask, taken, on_result, directories=lambda session: ["tldrack"], worker=False)
     namer.submit("vc-1", 1, "rack names")
     namer.submit("vc-2", 1, "rack names too")
     assert namer.drain() == 2
@@ -219,7 +280,7 @@ def test_the_namer_reads_taken_when_each_job_runs():
 def test_the_namer_keeps_the_newest_job_and_survives_a_raising_ask():
     results = []
 
-    def ask(prompt, taken):
+    def ask(prompt, taken, directories):
         if prompt == "boom":
             raise RuntimeError("nope")
         return TopicResult(label=prompt)

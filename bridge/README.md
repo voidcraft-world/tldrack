@@ -301,7 +301,7 @@ All off until you turn them on. `tldrack doctor` lists each one.
 | Part | Turn on |
 |---|---|
 | A hosted page may call the bridge | `settings.json`: `"allowed_origins": ["https://rack.example"]` |
-| A small model names each session from its first prompt | `settings.json`: `"session_namer": true` |
+| A model names each session from its first prompt, never after its directory | `settings.json`: `"session_namer": true` for Haiku, or a family: `"opus"`, `"sonnet"`, `"fable"`. Calls run on your Claude subscription only |
 | A local model suggests the next step for a finished session | Settings → Features or `tldrack next-step --mode live`. Use `shadow` to log suggestions without showing them. |
 | Phone pushes when an agent has waited a while | `tldrack notify --init` once, then the switch in Settings → Features |
 | An app of yours owns and restarts the bridge | `settings.json`: `"supervisor_url": "myapp://bridge/start"` |

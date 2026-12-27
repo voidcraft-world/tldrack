@@ -12,10 +12,17 @@ which is called if and only if the call stays on subscription pricing. Its three
 gates are owned there — see the note there. In short: the login must be a
 subscription, the plan must not be at its limit or in overage, and each call's
 own stream must prove it ran on the login (`apiKeySource: none`) and not in
-overage (`isUsingOverage: false`). A refusal keeps the placeholder. The account
-is AUTO, the freest one as `+ NEW`'s AUTO picks it (`launch_pick.py`), falling
-back to the default Claude account. The recipe is `headless.py`'s: no tools, no
-settings, no CLAUDE.md, thinking off, about $0.002 at list price.
+overage (`isUsingOverage: false`). A refusal keeps the placeholder. The accounts
+are every Claude subscription this bridge has, freest first as AUTO ranks them
+(`launch_pick.py`): one whose plan has no room is passed over for the next, and
+nothing was sent to it. The recipe is `headless.py`'s: no tools, no settings, no
+CLAUDE.md, thinking off.
+
+── Which model ──────────────────────────────────────────────────────────────
+Haiku, or the family settings.json's `session_namer` names (`"opus"`). Measured
+2026-12-26 on six real prompts, at list price: Haiku 5.5 $0.0003 to $0.0006 a
+name, Opus 5.6 $0.008 to $0.015, both about 2 s. `topic_budget` holds each
+model's ceiling, because Haiku's would cut an Opus call short.
 
 ── Unique by construction ────────────────────────────────────────────────────
 `taken` is every other label in the rack plus every custom tmux name, read when
@@ -24,6 +31,16 @@ sessions started together cannot both come back `rack-names`: the second call
 already sees the first one's answer. The model is told what is taken and asked
 for up to three candidates, shortest first; `pick_unique` takes the first one
 free, case-insensitively, and only then falls back to a numeric suffix.
+
+── Never the directory's own name ────────────────────────────────────────────
+The list already shows where a session runs, so a session in `tldrack` named
+`tldrack` says nothing: six unrelated ones came back with that name before this
+rule. The model is told the directory and asked to leave it out, and
+`names_directory` refuses a candidate that is only that, whatever its case,
+hyphens or numeric suffix. With no other candidate the placeholder stays and the
+next prompt asks again. `directory_names` says which names count: the folder,
+the checkout that holds it and, in a linked worktree, the main checkout. A name
+the operator types is theirs and is never refused.
 
 ── The prompt is untrusted text ──────────────────────────────────────────────
 It is the user's own prompt, but it routinely carries pasted logs and web
@@ -42,19 +59,23 @@ the placeholder stays.
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 from dataclasses import dataclass, replace
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from voidcraft_world_bridge.local_llm.agents import AgentRefused
 
+from tldrack.checkouts import checkout_root, linked_tree
 from tldrack.claude_cli import PlanLedger, Run, run_agent
 from tldrack.session_names import ANSI_RE
 
 #: An alias, never a pinned id: owned by claude_cli.py (`MODEL_ALIASES`) — see the note there.
 TOPIC_MODEL = "haiku"
 TOPIC_BUDGET_USD = 0.01
+#: Any other family's ceiling (module note: an Opus name reached $0.0154).
+LARGE_TOPIC_BUDGET_USD = 0.10
 TOPIC_TIMEOUT_SECONDS = 30
 #: Haiku 5.5 can exhaust 200 tokens before returning a short label on a busy rack.
 #: This caps the whole structured reply. `valid_slug` limits each candidate.
@@ -109,6 +130,7 @@ Read the user's request and name the specific feature, component or topic it is 
 - Name the topic, not the action: "docs-voice", not "fix-docs-voice-lines"; "rack-names", not "improve-naming".
 - Use the request's own nouns. Never use filler words such as {", ".join(FILLER_WORDS)}.
 - TAKEN lists labels already in use. Never answer one of them; when your first choice is taken, make it more specific.
+- DIRECTORY lists the folder this session runs in. The sidebar already shows it, so it tells no session apart: never answer with it, and leave it out of a longer label. Name what the request does there instead, even when that is an action: a release is "release", a security scan is "security-scan".
 - Give up to 3 candidates, shortest first, each a little more specific than the one before.
 - Set vague to true, with no candidates, ONLY when the request has no subject at all ("hi", "continue", "yes", "go on"). A question, a bug, a plan or a feature always has a subject: name it.
 
@@ -147,12 +169,42 @@ def valid_slug(value: object) -> str | None:
     return slug if len(slug) <= MAX_SLUG and SLUG_RE.fullmatch(slug) else None
 
 
-def pick_unique(candidates: object, taken: object) -> str | None:
+def topic_budget(model: str) -> float:
+    return TOPIC_BUDGET_USD if model == TOPIC_MODEL else LARGE_TOPIC_BUDGET_USD
+
+
+def directory_names(paths: Iterable[object]) -> list[str]:
+    """Every name the directories a session runs in go by (module note), in first-seen order. Reads git's files only."""
+    names: dict[str, None] = {}
+    for path in paths:
+        if not isinstance(path, str) or not os.path.isabs(path):
+            continue
+        root = checkout_root(path)
+        tree = linked_tree(root) if root is not None else None
+        for place in (tree.main if tree is not None else None, root, os.path.normpath(path)):
+            if place is not None and (name := os.path.basename(place)):
+                names[name] = None
+    return list(names)
+
+
+def _folded(name: str) -> str:
+    return re.sub(r"[\W_]+", "", name).casefold()
+
+
+def names_directory(label: str, directories: Iterable[str]) -> bool:
+    """Is `label` only a directory's name, whatever its case, separators or `-2`? Pure."""
+    held = {_folded(name) for name in directories} - {""}
+    return _folded(label) in held or _folded(re.sub(r"-\d+$", "", label)) in held
+
+
+def pick_unique(candidates: object, taken: object, directories: Iterable[str] = ()) -> str | None:
     """The first valid candidate nobody holds (case-insensitive), else the
-    shortest one with the first free `-2`, `-3`… suffix; None with no valid one."""
+    shortest one with the first free `-2`, `-3`… suffix; None with no valid one.
+    A directory's own name is never valid."""
     if not isinstance(candidates, list):
         return None
-    valid = [slug for slug in map(valid_slug, candidates) if slug]
+    directories = list(directories)
+    valid = [slug for slug in map(valid_slug, candidates) if slug and not names_directory(slug, directories)]
     if not valid:
         return None
     held = {label.casefold() for label in taken if isinstance(label, str)} if isinstance(taken, (list, set, tuple)) else set()
@@ -195,10 +247,10 @@ def title_slug(title: object) -> str | None:
     return valid_slug("-".join(words)[:MAX_SLUG]) if words else None
 
 
-def title_label(title: object, taken: object) -> str | None:
+def title_label(title: object, taken: object, directories: Iterable[str] = ()) -> str | None:
     """A written title (a LEAD run's `--title`) as a label nobody else holds, with no model call."""
     slug = title_slug(title)
-    return pick_unique([slug], taken) if slug else None
+    return pick_unique([slug], taken, directories) if slug else None
 
 
 def topic_request(prompt: str) -> str:
@@ -206,9 +258,10 @@ def topic_request(prompt: str) -> str:
     return ANSI_RE.sub("", prompt).strip()[:PROMPT_CHARS]
 
 
-def build_topic_prompt(prompt: str, taken: list[str]) -> str:
+def build_topic_prompt(prompt: str, taken: list[str], directories: Iterable[str] = ()) -> str:
     listed = ", ".join(taken[:MAX_TAKEN_LISTED]) or "(none)"
-    return f"TAKEN: {listed}\n\nREQUEST:\n{topic_request(prompt)}\n"
+    folders = ", ".join(directories) or "(unknown)"
+    return f"DIRECTORY: {folders}\nTAKEN: {listed}\n\nREQUEST:\n{topic_request(prompt)}\n"
 
 
 def parse_topic_answer(text: object) -> tuple[list[str], bool, str | None]:
@@ -225,49 +278,59 @@ def parse_topic_answer(text: object) -> tuple[list[str], bool, str | None]:
     return candidates, answer.get("vague") is True, None
 
 
-def subscription_profile(profiles: object) -> tuple[str | None, bool]:
-    """`(profile, ok)`: the AUTO pick when it is a Claude subscription login,
-    else the default Claude account when that one is. `ok` False: neither is."""
-    pick = None
+def subscription_profiles(profiles: object) -> list[str | None]:
+    """Every Claude account on a subscription login, freest first, or the default
+    one when the registry ranks none. Empty: no account may be asked."""
     try:
-        pick = profiles.pick_launch() if hasattr(profiles, "pick_launch") else None
+        ranked = profiles.launch_order(kinds=("claude",)) if hasattr(profiles, "launch_order") else []
     except Exception:  # noqa: BLE001 — the picker reads a live snapshot; the default still serves
-        pick = None
-    for candidate in (pick, None) if pick is not None else (None,):
+        ranked = []
+    found: dict[str | None, None] = {}
+    for candidate in (*ranked, None):
         info = profiles.auth_info(candidate) if hasattr(profiles, "auth_info") else None
         if isinstance(info, dict) and info.get("billing") == "subscription":
-            return info.get("profile") or candidate, True
-    return None, False
+            found[info.get("profile") or candidate] = None
+    return list(found)
 
 
 def ask_topic(
     profiles: object,
     prompt: str,
     taken: list[str],
+    directories: Iterable[str] = (),
     *,
     plans: PlanLedger,
+    model: str = TOPIC_MODEL,
     run: Run | None = None,
     timeout: float = TOPIC_TIMEOUT_SECONDS,
 ) -> TopicResult:
     if profiles is None or not hasattr(profiles, "headless_call"):
         return TopicResult(error="this bridge cannot make headless calls")
-    profile, ok = subscription_profile(profiles)
-    if not ok:
-        return TopicResult(error="no Claude account on a subscription — the placeholder stays")
-    request = {
-        "agent": {"profile": profile, "budget_usd": TOPIC_BUDGET_USD},
-        "messages": [
-            {"role": "system", "content": TOPIC_SYSTEM_PROMPT},
-            {"role": "user", "content": build_topic_prompt(prompt, taken)},
-        ],
-        "model": TOPIC_MODEL,
-        "format": TOPIC_SCHEMA,
-        "max_tokens": TOPIC_MAX_OUTPUT_TOKENS,
-    }
-    try:
-        answer = run_agent(request, profiles, plans, run=run, timeout=timeout)
-    except AgentRefused as refused:
-        return TopicResult(error=f"{refused.code}: {refused.message}", profile=profile)
+    directories = list(directories)
+    refusal = TopicResult(error="no Claude account on a subscription — the placeholder stays")
+    for profile in subscription_profiles(profiles):
+        request = {
+            "agent": {"profile": profile, "budget_usd": topic_budget(model)},
+            "messages": [
+                {"role": "system", "content": TOPIC_SYSTEM_PROMPT},
+                {"role": "user", "content": build_topic_prompt(prompt, taken, directories)},
+            ],
+            "model": model,
+            "format": TOPIC_SCHEMA,
+            "max_tokens": TOPIC_MAX_OUTPUT_TOKENS,
+        }
+        try:
+            answer = run_agent(request, profiles, plans, run=run, timeout=timeout)
+        except AgentRefused as refused:
+            refusal = TopicResult(error=f"{refused.code}: {refused.message}", profile=profile)
+            if refused.code == "plan_limit":
+                continue  # refused before anything was sent: the next account may have room
+            return refusal
+        return _topic_result(answer, profile, taken, directories)
+    return refusal
+
+
+def _topic_result(answer: dict, profile: str | None, taken: list[str], directories: list[str]) -> TopicResult:
     if answer.get("cut"):
         return TopicResult(error="the topic call hit its token cap", profile=profile)
     candidates, vague, error = parse_topic_answer(answer.get("text"))
@@ -275,7 +338,7 @@ def ask_topic(
         return TopicResult(error=error, profile=profile)
     if vague:
         return TopicResult(vague=True, profile=profile)
-    label = pick_unique(candidates, taken)
+    label = pick_unique(candidates, taken, directories)
     if label is None:
         return TopicResult(error="the topic call named no usable label", profile=profile)
     resolved = answer.get("model")
@@ -289,14 +352,16 @@ class TopicNamer:
 
     def __init__(
         self,
-        ask: Callable[[str, list[str]], TopicResult],
+        ask: Callable[[str, list[str], list[str]], TopicResult],
         taken: Callable[[str], list[str]],
         on_result: Callable[[str, int, TopicResult], None],
         *,
+        directories: Callable[[str], list[str]] = lambda _session: [],
         worker: bool = True,
     ) -> None:
         self._ask = ask
         self._taken = taken
+        self._directories = directories
         self._on_result = on_result
         self._worker = worker
         self._lock = threading.Condition()
@@ -336,7 +401,7 @@ class TopicNamer:
 
     def _name(self, session: str, epoch: int, prompt: str) -> int:
         try:
-            result = self._ask(prompt, self._taken(session))
+            result = self._ask(prompt, self._taken(session), self._directories(session))
         except Exception as exc:  # noqa: BLE001 — a label must never take the worker down
             result = TopicResult(error=f"{type(exc).__name__}: {exc}"[:200])
         result = replace(result, request=topic_request(prompt))
