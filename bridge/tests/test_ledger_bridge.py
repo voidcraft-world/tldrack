@@ -94,7 +94,7 @@ def test_scheduler_runs_the_child_and_reports(tmp_path: Path):
     result = sched.run_once()
     assert calls[0][:3] == ["nice", "-n", "10"] and calls[0][-2:] == ["ingest", "--quiet"]
     assert result["exit"] == 0 and result["line"] == ["ledger · 3/9 files changed"] and result["error"] is None
-    assert ingest_argv("py")[3:] == ["py", "-m", "tldrack.ledger.cli", "ingest", "--quiet"]
+    assert ingest_argv("py")[3:] == ["py", "-I", "-m", "tldrack.ledger.cli", "ingest", "--quiet"]
 
 
 def handler(tmp_path: Path, ledger: LedgerScheduler | None):

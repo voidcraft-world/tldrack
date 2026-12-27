@@ -321,6 +321,19 @@ def test_the_script_runs_with_any_python_and_no_venv(tmp_path):
     assert (dest / "my-skill").is_symlink()
 
 
+def test_the_script_imports_nothing_from_the_directory_it_is_run_in(tmp_path):
+    """Owned by plugins/worktree/scripts/wt, and proven there with a control (its test_script.py)."""
+    here = tmp_path / "clone"
+    (here / "claude_skills").mkdir(parents=True)
+    for planted in (here / "argparse.py", here / "json.py", here / "claude_skills" / "__init__.py"):
+        planted.write_text(f"open({str(tmp_path / 'ran')!r}, 'a').write('x')\n")
+    source = make_source(tmp_path, "my-skill")
+    argv = [str(SCRIPT), "--source", str(source), "--dest", str(tmp_path / "dest"), "--dry-run"]
+    result = subprocess.run(argv, cwd=here, capture_output=True, text=True, timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    assert "1 to create" in result.stdout and not (tmp_path / "ran").exists()
+
+
 def test_the_default_source_is_this_checkouts_skills(tmp_path):
     from claude_skills.link import default_source
 

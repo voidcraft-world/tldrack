@@ -258,7 +258,7 @@ class TestPure:
 
     def test_is_bridge_command(self):
         assert ensure.is_bridge_command("/x/.venv/bin/python3 /x/.venv/bin/tldrack")
-        assert ensure.is_bridge_command("python -m tldrack.main")
+        assert ensure.is_bridge_command("python -I -m tldrack.main")
         assert not ensure.is_bridge_command("ttyd -p 7681")
 
     def test_a_bridge_gets_its_own_socket_and_log_per_port(self):
@@ -269,6 +269,7 @@ class TestPure:
         command = ensure.bridge_argv("/v/bin/python", 7781, 7791, "/my project")
         assert command == [
             "/v/bin/python",
+            "-I",
             "-m",
             "tldrack.main",
             "--port",
@@ -282,7 +283,7 @@ class TestPure:
         assert argv[:8] == ["tmux", "-L", "sock", "new-session", "-d", "-s", ensure.BRIDGE_SESSION, "-c"]
         assert argv[8] == "/my project"
         assert (
-            argv[9] == "/v/bin/python -m tldrack.main --port 7781 --status-port 7791 --start-dir "
+            argv[9] == "/v/bin/python -I -m tldrack.main --port 7781 --status-port 7791 --start-dir "
             "'/my project' 2>&1 | tee -a /s/bridge.log"
         )
 

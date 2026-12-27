@@ -44,6 +44,7 @@ from typing import Protocol
 from collections.abc import Callable
 
 from tldrack import doctor
+from tldrack.own_python import own_python
 
 #: How long a supervisor gets to put a listener on the status port before we start one here.
 SUPERVISOR_GRACE_SECONDS = 10.0
@@ -153,8 +154,9 @@ def bridge_log_name(status_port: int) -> str:
 
 def bridge_argv(python: str, port: int, status_port: int, start_dir: str) -> list[str]:
     """The foreground bridge, run by the interpreter that is running `up`: the same install, so
-    there is no second copy of the package to find. Pure."""
-    return [python, "-m", "tldrack.main", "--port", str(port), "--status-port", str(status_port), "--start-dir", start_dir]
+    there is no second copy of the package to find. Isolated from `start_dir`: owned by own_python.py. Pure."""
+    options = ("--port", str(port), "--status-port", str(status_port), "--start-dir", start_dir)
+    return own_python("tldrack.main", *options, python=python)
 
 
 def tmux_spawn_argv(socket: str, start_dir: str, command: list[str], log_path: str) -> list[str]:
