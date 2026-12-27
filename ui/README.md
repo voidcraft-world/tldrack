@@ -16,6 +16,7 @@ can import the same modules as a package.
 | `playbooks.html` | [PLAYBOOKS](../README.md#playbooks) · build a procedure, review drafts and follow a run on the same board |
 | `findings.html` | What the rack's agents reported and learned: a tab each for findings, lessons, reviews, memory, the trial and script runs. TO REVIEW in the rack counts what waits there |
 | `decisions.html` | Every decision a lead has waiting on you, whole and at reading size (POP OUT on a lead's DECISIONS card) |
+| `stats.html` | What TLDRack itself uses: its own model calls, Laya calls, CPU and memory |
 
 ## Build and run
 

@@ -14,6 +14,7 @@ import {
     PLAYBOOKS_PAGE,
     RACK_PAGE,
     REVIEW_PAGE,
+    STATS_PAGE,
     TRAINING_PAGE,
 } from '../config/pages.ts';
 
@@ -51,7 +52,7 @@ export const SETTINGS_TABS = [
         id: 'help',
         label: 'Help & tools',
         group: 'System',
-        title: 'How the rack works, diagram, review, office, evals, training, plans, playbooks, decisions and keyboard shortcuts',
+        title: 'How the rack works, diagram, review, office, evals, training, plans, playbooks, decisions, stats and keyboard shortcuts',
     },
 ] as const;
 
@@ -118,6 +119,7 @@ export function page_links(page_href: string): PageLink[] {
         // Listed with the switch off too: the page itself says it is off, and links to the switch.
         { label: 'Playbooks', title: 'The procedures you repeat (experimental, off by default)', page: PLAYBOOKS_PAGE },
         { label: 'Decisions', title: 'Review and answer pending decisions from leads', page: DECISIONS_PAGE },
+        { label: 'Stats', title: 'What TLDRack itself uses: model calls, Laya calls, CPU and memory', page: STATS_PAGE },
     ];
     try {
         return pages.map(({ page, ...link }) => ({ ...link, href: new URL(page, page_href).href }));

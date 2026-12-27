@@ -398,6 +398,8 @@ MAX_USAGE_BODY_BYTES = 64 * 1024
 # POST /spawn runs one `tmux new-session -d`, which returns once the pane is
 # forked — a wedged-tmux backstop, not a budget for the agent inside it.
 SPAWN_TIMEOUT_SECONDS = 15
+#: How old the STATS page's count of Laya's calls may be.
+LAYA_COUNT_SECONDS = 300
 # POST /spawn's optional first message: why it is bounded, `_handle_spawn`.
 SPAWN_PROMPT_MAX = 1000
 
@@ -2412,15 +2414,21 @@ def build_status_handler(
 
     open_work_judge = OpenWorkJudge(laya_caller, on_open_work)
 
+    laya_counts: dict[int, tuple[float, list[dict]]] = {}
+
     def laya_calls(days: int) -> list[dict] | None:
-        """Laya's calls per day (`plugins/laya` `ledger.daily`), or None: not mounted, too old to say, or unreadable."""
+        """Laya's calls per day (`plugins/laya` `ledger.daily`), or None: not mounted, too old to say, or unreadable.
+        A count reads the whole ledger, about two seconds for ninety days, so one is kept for `LAYA_COUNT_SECONDS`."""
         daily = getattr(capability("laya"), "daily_calls", None)
         if not callable(daily):
             return None
-        try:
-            return daily(days)
-        except Exception:  # noqa: BLE001 — a plugin bug is a missing chart, never a 500
-            return None
+        kept = laya_counts.get(days)
+        if kept is None or time.monotonic() - kept[0] > LAYA_COUNT_SECONDS:
+            try:
+                kept = laya_counts[days] = (time.monotonic(), daily(days))
+            except Exception:  # noqa: BLE001 — a plugin bug is a missing chart, never a 500
+                return None
+        return kept[1]
 
     def stats_payload(days: int) -> dict:
         """`GET /stats`: owned by schemas/src/stats.ts — see the note there."""

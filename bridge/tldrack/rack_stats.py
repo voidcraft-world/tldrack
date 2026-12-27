@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS load (
 
 
 def resolve_stats_path() -> Path:
-    return paths.state_file(STATS_FILE)
+    return Path(os.environ.get("TLDRACK_STATS_PATH") or paths.state_file(STATS_FILE))
 
 
 def day_of(at: float) -> str:

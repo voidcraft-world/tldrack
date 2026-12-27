@@ -96,6 +96,8 @@
   "settings/SetupTab.vue": 4,
   "settings/StatusNotes.vue": 0,
   "settings/UpdateCard.vue": 13,
+  "stats/StatsChart.vue": 1,
+  "stats/StatsPage.vue": 0,
   "training/ConfusionGrid.vue": 0,
   "training/ModelRoster.vue": 3,
   "training/PairedScatter.vue": 6,
