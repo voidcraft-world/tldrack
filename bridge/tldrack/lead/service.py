@@ -465,6 +465,7 @@ class LeadService:
         # (run, step) → the lock a spawn of that step holds from its claim to its brief, and a tell to it takes:
         # neither lands inside the other (§ A TELL WHILE ITS WORKER SPAWNS). Taken before `_typing`, never after it.
         self._spawns: dict[tuple[str, str], threading.Lock] = {}
+        self._group_locks: dict[str, threading.Lock] = {}
         # run → (the armed waiter's token, when it last asked), and the tokens it replaced (§ THE BACKGROUND WAIT).
         self._waiters: dict[str, tuple[str, float]] = {}
         self._superseded: dict[str, list[str]] = {}
@@ -1883,7 +1884,7 @@ class LeadService:
         reuse = follow_up or branch in self._trees(run.get("repo"))
         base = None if reuse else self._origin_base(run)
         if step["kind"] == "change" and not run.get("group_id"):
-            run = self._ensure_group(run, base or self._origin_base(run))
+            run = self._ensure_group(run["id"], base or self._origin_base(run))
         session = f"wt-{branch.replace('/', '-')}"
         claim = functools.partial(
             self.runs.note_spawn,
@@ -1954,7 +1955,18 @@ class LeadService:
             **({"replaced": replaced} if replaced else {}),
         }
 
-    def _ensure_group(self, run: Mapping, base: str) -> dict:
+    def _ensure_group(self, run_id: str, base: str) -> dict:
+        # Different steps hold different spawn locks. Recheck under the run's lock and keep it until
+        # the group id is stored, so every branch joins the group its worker will report to.
+        with self._lock:
+            lock = self._group_locks.setdefault(run_id, threading.Lock())
+        with lock:
+            run = self.runs.run(run_id)
+            if run.get("group_id"):
+                return run
+            return self._create_group(run, base)
+
+    def _create_group(self, run: Mapping, base: str) -> dict:
         status, body = self._wt(
             "POST",
             "/group-create",
@@ -3114,6 +3126,7 @@ class LeadService:
                 self.typist.drop_pending(session, RUN_ENDED)
         self.tells.reopen()
         with self._lock:  # no step of an ended run spawns again, nor takes a tell (§ A TELL WHILE ITS WORKER SPAWNS)
+            self._group_locks.pop(run["id"], None)
             for key in [k for k in self._spawns if k[0] == run["id"]]:
                 del self._spawns[key]
         # The key goes with the run, and no rebind brings it back (lead/keys.py § WHEN IT CHANGES).
