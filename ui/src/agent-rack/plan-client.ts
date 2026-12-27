@@ -18,6 +18,7 @@
 import type { LeadRun, LeadState, LeadStep, SessionLead, SessionWorker } from '@tldrack/schemas/lead.ts';
 import {
     PLAN_KEY,
+    PLANS_MAX,
     plan_ask_response_schema,
     synced_plan_schema,
     type PlanAskRequest,
@@ -45,7 +46,7 @@ export function parse_plans_state(body: unknown): PlansState | null {
     const plans = (body as { plans?: unknown } | null)?.plans;
     if (!Array.isArray(plans)) return null;
     return {
-        plans: plans.slice(0, 64).flatMap((plan) => {
+        plans: plans.slice(0, PLANS_MAX).flatMap((plan) => {
             const parsed = synced_plan_schema.safeParse(plan);
             return parsed.success ? [parsed.data] : [];
         }),

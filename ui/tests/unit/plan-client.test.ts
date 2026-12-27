@@ -24,7 +24,9 @@ import type { LeadRun, LeadState, LeadStep } from '@tldrack/schemas/lead.ts';
 import type { Plan } from '@tldrack/schemas/plan.ts';
 
 // The plan the bridge's checker and the schema both test against (schemas/tests/fixtures).
-const BASE = (JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/plan-vectors.json', import.meta.url), 'utf8')) as { base: Plan }).base;
+const { base: BASE, mirror_max: MIRROR_MAX } = JSON.parse(
+    readFileSync(new URL('../../../schemas/tests/fixtures/plan-vectors.json', import.meta.url), 'utf8'),
+) as { base: Plan; mirror_max: number };
 const KEY = '0123456789abcdef';
 const LINEAGE = '11111111-1111-4111-8111-111111111111';
 
@@ -67,6 +69,15 @@ describe('GET /plans', () => {
         assert.equal(state?.plans.length, 1);
         assert.equal(parse_plans_state({ plans: 'x' }), null);
         assert.equal(parse_plans_state(null), null);
+    });
+
+    test('every plan of a full mirror is read, the one pushed longest ago too', () => {
+        const mirrored = Array.from({ length: MIRROR_MAX }, (_, at) => synced({ key: at.toString(16).padStart(16, '0') }));
+        const state = parse_plans_state({ plans: mirrored });
+        assert.deepEqual(
+            state?.plans.map((plan) => plan.key),
+            mirrored.map((plan) => plan.key),
+        );
     });
 
     test('the signature moves when a step does', () => {

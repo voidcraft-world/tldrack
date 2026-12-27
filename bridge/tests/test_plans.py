@@ -148,6 +148,10 @@ def test_the_mirror_is_capped_and_forgets_its_oldest(tmp_path):
     assert len(list((tmp_path / "plans").glob("*.html"))) == MAX_PLANS
 
 
+def test_the_mirror_keeps_as_many_plans_as_the_pages_read():
+    assert VECTORS["mirror_max"] == MAX_PLANS, "schemas/src/plan.ts PLANS_MAX is the same number"
+
+
 def test_the_operators_mark_outlives_a_push_and_a_restart_and_ticks_no_step(tmp_path):
     clock = Clock()
     store = PlanStore(tmp_path / "plans", clock=clock)
