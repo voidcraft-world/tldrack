@@ -217,7 +217,8 @@ name in the request, and every write names the revision it read, so a stale one 
 it, each session's own checklist: synced from its Markdown, ticked by it or a verified child, drawn as its row's
 progress. And findings, behind the same switch: a session reports a bug, or claims that a pull request fixes one, from its
 pane. The rack only counts what waits. On the findings page the operator groups reports of one
-problem and decides about them.
+problem and decides about them. A fix job is one agent on one problem: only the operator starts it, and it ends in a pull
+request that waits, or in why there is none.
 
 ```mermaid
 flowchart TD
@@ -242,7 +243,7 @@ flowchart TD
     checklists -->|"summaries in memory"| row
     pane["An agent in its own pane<br/>what it saw, its impact, evidence, the next check"]
     waits["Rack › TO REVIEW<br/>numbers only, every 15 s<br/>each opens its tab of the findings page"]
-    page["Findings page › FINDINGS<br/>group · link · ungroup · defer · resolve · dismiss · reopen"]
+    page["Findings page › FINDINGS<br/>group · link · ungroup · defer · resolve · dismiss · reopen<br/>RESOLVE ALL FIXED: two presses, one decision each"]
     findingroute["/findings (bridge)<br/>author, source and run from the pane"]
     findings["FindingStore (rack.sqlite)<br/>append-only: reports, fix claims, groups, decisions<br/>no memory key reaches it"]
     switch -->|"off: 503"| findingroute
@@ -254,7 +255,22 @@ flowchart TD
     page -->|"POST /findings/action, with the decision secret"| findingroute
     page -->|"GET /findings · counts · POST /findings/match"| findingroute
     waits -->|"GET /findings/counts"| findingroute
+    landed["POST /fixes/landed (bridge)<br/>is the fix on its default branch?<br/>landed is kept, the rest is asked again after a pause"]
+    github["GitHub<br/>the operator's own gh, reads only"]
+    switch -->|"off: 503"| landed
+    page -->|"POST /fixes/landed, for the fixes it draws"| landed
+    landed -->|"only while a page asks, bounded"| github
     findingroute --> findings
+    fixroute["/fixes · /fixes/counts · /fixes/action · /fixes/session (bridge)<br/>which job is its agent's pane's to tell"]
+    fixjobs["FixStore and FixEngine (rack.sqlite)<br/>at most the limit at once, one worktree and session each"]
+    fixer["A fix job's agent<br/>tldrack fix brief · ready · cannot"]
+    switch -->|"off: 503"| fixroute
+    operator["The operator<br/>start · stop · limit · close, with the decision secret"]
+    operator -->|"POST /fixes/action"| fixroute
+    fixer -->|"POST /fixes/session"| fixroute
+    fixroute --> fixjobs
+    fixjobs -->|"starts it, through the worktree plugin"| fixer
+    fixjobs -->|"ready: the fix claim, in the same transaction"| findings
     checklists -->|"the source session's progress, by lineage"| findingroute
 ```
 

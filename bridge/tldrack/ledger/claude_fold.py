@@ -60,7 +60,7 @@ _COMMAND_ARGS = re.compile(r"<command-args>\s*(.*?)\s*</command-args>", re.DOTAL
 _LOCAL_OUTPUT = ("<local-command-stdout>", "<local-command-stderr>", "<local-command-caveat>")
 INTERRUPT_PREFIX = "[Request interrupted by user"
 #: The rack's own typed lines (pane_typist.py `RACK_TAGS`) count as an agent's message too.
-PEER_TAGS = ("<teammate-message", "<peer-message", "<agent-message", "<rack-wake", "<lead-message")
+PEER_TAGS = ("<teammate-message", "<peer-message", "<agent-message", "<rack-wake", "<lead-message", "<rack-fix")
 
 #: `tldrack lead wait`, the background command a LEAD's harness blocks on, and the tool-use id a task notification
 #: names. Why the turn that command wakes is no `task` turn: owned by addressee.py — see "THE LEAD'S OWN WAIT".
