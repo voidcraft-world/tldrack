@@ -82,11 +82,9 @@ export function tab_hash(id: SettingsTabId): string {
  * The tab a key moves focus to, or null when the key is not the strip's: the arrow keys wrap,
  * Home and End jump. (A tab strip takes ONE tab stop, and the arrows move inside it.)
  */
-export function tab_for_key(
-    current: SettingsTabId,
-    key: string,
-    tabs: readonly { id: SettingsTabId }[] = SETTINGS_TABS
-): SettingsTabId | null {
+export function tab_for_key(current: SettingsTabId, key: string): SettingsTabId | null;
+export function tab_for_key<Id extends string>(current: Id, key: string, tabs: readonly { id: Id }[]): Id | null;
+export function tab_for_key(current: string, key: string, tabs: readonly { id: string }[] = SETTINGS_TABS): string | null {
     const index = tabs.findIndex((tab) => tab.id === current);
     if (index < 0) return null;
     const count = tabs.length;

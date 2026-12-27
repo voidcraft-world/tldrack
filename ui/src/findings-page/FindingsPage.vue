@@ -1,0 +1,190 @@
+<script setup lang="ts">
+/**
+ * What the rack's agents reported and learned, on a page with room to read it: one tab per section, and empty for now.
+ * Each section is still in the rack, under the agent list, and the page says so.
+ *
+ * Which tabs there are, and what an address opens: owned by `page-tabs.ts` — see the note there. A switch flipped while
+ * the page is open is noticed without a reload (`section-switches.ts`).
+ */
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+
+import { bridge_origin } from '../config/bridge-origin.ts';
+import { RACK_PAGE, SETTINGS_PAGE } from '../config/pages.ts';
+import { tab_for_key, tab_hash } from '../settings/settings-tabs.ts';
+import { SECTION_SWITCHES, page_view, tab_in_hash, tabs_on, type PageTabId } from './page-tabs.ts';
+import { use_section_switches } from './section-switches.ts';
+
+const page = (name: string): string => new URL(name, window.location.href).href;
+const settings = page(SETTINGS_PAGE + tab_hash('features'));
+const tab_id = (id: PageTabId): string => `findings-tab-${id}`;
+
+const { on, asked } = use_section_switches(
+    (path) => `${bridge_origin()}${path}`,
+    SECTION_SWITCHES.map(({ key }) => key)
+);
+const wanted = ref(tab_in_hash(window.location.hash));
+const tabs = computed(() => tabs_on(on.value ?? []));
+const view = computed(() => (on.value ? page_view(wanted.value, on.value) : null));
+/** The strip's one tab stop: the tab that is open, else the first. */
+const tab_stop = computed(() => (view.value && !view.value.off ? view.value.tab.id : tabs.value[0]?.id));
+
+// A tab opened by default is held like one that was asked for: a switch coming on elsewhere never moves the reader.
+watch(view, (now) => {
+    if (now) wanted.value ??= now.tab.id;
+});
+
+function select(id: PageTabId): void {
+    wanted.value = id;
+    window.history.replaceState(null, '', `#${id}`);
+}
+function on_tab_key(event: KeyboardEvent, id: PageTabId): void {
+    const next = tab_for_key(id, event.key, tabs.value);
+    if (!next) return;
+    event.preventDefault();
+    select(next);
+    void nextTick(() => document.getElementById(tab_id(next))?.focus());
+}
+function on_hash_change(): void {
+    wanted.value = tab_in_hash(window.location.hash) ?? tabs.value[0]?.id ?? null;
+}
+onMounted(() => window.addEventListener('hashchange', on_hash_change));
+onBeforeUnmount(() => window.removeEventListener('hashchange', on_hash_change));
+</script>
+
+<template>
+    <div class="nv-board findings">
+        <header class="nv-head fui-panel findings__head">
+            <span class="fui-corner tl"></span><span class="fui-corner br"></span>
+            <h1 class="fui-techtext findings__title">FINDINGS AND LESSONS</h1>
+            <a class="board-btn" :href="page(RACK_PAGE)" title="Back to the rack"
+                ><span class="fui-corner tl"></span><span class="fui-corner br"></span>RACK</a
+            >
+        </header>
+
+        <main>
+            <div v-if="tabs.length" class="findings__tabs" role="tablist" aria-label="Sections">
+                <button
+                    v-for="tab in tabs"
+                    :id="tab_id(tab.id)"
+                    :key="tab.id"
+                    class="findings__tab"
+                    type="button"
+                    role="tab"
+                    :aria-selected="view?.tab.id === tab.id"
+                    :aria-controls="view?.tab.id === tab.id ? 'findings-panel' : undefined"
+                    :tabindex="tab.id === tab_stop ? 0 : -1"
+                    :title="tab.about"
+                    @click="select(tab.id)"
+                    @keydown="on_tab_key($event, tab.id)"
+                >
+                    {{ tab.label }}
+                </button>
+            </div>
+            <section v-if="view && !view.off" id="findings-panel" role="tabpanel" :aria-labelledby="tab_id(view.tab.id)" tabindex="0">
+                <h2 class="findings__section">{{ view.tab.label }}</h2>
+                <p class="findings__line">{{ view.tab.about }}</p>
+                <p class="findings__line">
+                    This section is not on this page yet. Find it in <a :href="page(RACK_PAGE)">the rack</a>, under the agent list.
+                </p>
+            </section>
+            <p v-else-if="view" class="findings__line" role="status">
+                {{ view.tab.label }} is off. Switch on <b>{{ view.tab.needs.title }}</b> in <a :href="settings">Settings → Features</a>.
+            </p>
+            <p v-else-if="on" class="findings__line" role="status">
+                Every section of this page is off. Switch one on in <a :href="settings">Settings → Features</a>:
+                {{ SECTION_SWITCHES.map(({ title }) => title).join(', ') }}.
+            </p>
+            <p v-else-if="asked" class="fui-callout fui-callout--warn" role="alert">
+                The bridge is not answering. Start it, and this page fills by itself.
+            </p>
+        </main>
+    </div>
+</template>
+
+<style scoped>
+/* The rack's own colours, so a section looks here as it does there. */
+.findings {
+    --fui-accent: var(--fui-slate);
+    --fui-text: var(--rack-text);
+    --fui-text-dim: var(--rack-muted);
+    --fui-glass-fill: var(--rack-surface);
+    --fui-glass-slate: var(--rack-surface);
+    background: var(--rack-base);
+    color: var(--rack-text);
+}
+/* The same paper and ink as the PLAYBOOKS page in light (`playbooks/PlaybooksPage.vue`), under the rack's names. */
+@media (prefers-color-scheme: light) {
+    .findings {
+        --rack-surface: #fff;
+        --rack-raised: #e3eaf1;
+        --rack-base: #eff3f7;
+        --rack-text: #18283b;
+        --rack-muted: #526579;
+        --fui-slate: #095e9c;
+        --fui-warn: #925000;
+        --color-text-slate: var(--rack-text);
+    }
+}
+.findings__head {
+    justify-content: space-between;
+    box-shadow: none;
+}
+.findings__title {
+    margin: 0;
+    font-size: 0.95rem;
+    color: var(--fui-text);
+}
+.findings a.board-btn {
+    text-decoration: none;
+}
+.findings__tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid color-mix(in srgb, var(--rack-muted) 35%, transparent);
+}
+.findings__tab {
+    min-height: 36px;
+    padding: 6px 12px;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    background: none;
+    color: var(--rack-muted);
+    font: 600 0.75rem var(--fui-mono);
+    letter-spacing: 0.06em;
+    cursor: pointer;
+}
+.findings__tab:hover {
+    color: var(--rack-text);
+}
+.findings__tab[aria-selected='true'] {
+    border-bottom-color: var(--fui-accent);
+    background: var(--rack-raised);
+    color: var(--rack-text);
+}
+.findings :focus-visible {
+    outline: 2px solid var(--fui-accent);
+    outline-offset: 2px;
+}
+.findings__section {
+    margin: 4px 2px;
+    font-size: 1.1rem;
+}
+.findings__line {
+    margin: 8px 2px;
+    max-width: 76ch;
+    line-height: 1.5;
+    color: var(--rack-muted);
+}
+.findings__line b {
+    color: var(--rack-text);
+}
+.findings__line a {
+    color: var(--fui-accent);
+}
+.findings .fui-callout--warn {
+    border-left-color: var(--fui-warn);
+    color: var(--fui-warn);
+}
+</style>

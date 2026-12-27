@@ -13,15 +13,16 @@
  *
  * Users: the MEMORY section (`shared-memory-client.ts`, key `shared_memory`), SCRIPT RUNS with the launch's
  * RUNNER choice (`script-runs-client.ts`, key `script_runner`), the PLAYBOOKS button and page (`use-feature-switch.ts`,
- * key `playbooks`), and the PLANS page's LEAD+RUNNER, which reads that
- * same key on its own poll (`read_feature_switch`).
+ * key `playbooks`), the PLANS page's LEAD+RUNNER, which reads that
+ * same key on its own poll (`read_feature_switch`), and the findings page's tabs, which take every key they need from one
+ * read (`findings-page/section-switches.ts`).
  *
  * Free of the DOM, like `devices-client.ts`: it runs under bare `node --test`.
  */
 import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from './plugin-poller.ts';
 import type { BaseUrl, FetchImpl, PollerIoDeps } from './worktree-client.ts';
 
-const FEATURES_ROUTE = '/features';
+export const FEATURES_ROUTE = '/features';
 
 /**
  * How soon a rack section notices its switch moved on the Settings page. Coming back to the rack rereads it at once
@@ -30,7 +31,7 @@ const FEATURES_ROUTE = '/features';
 export const FEATURE_SWITCH_POLL_MS = 30_000;
 
 /** A `/features` body whose envelope holds a row list, or null: an answer that is not one keeps the last. */
-function features_body(body: unknown): { features: unknown[] } | null {
+export function features_body(body: unknown): { features: unknown[] } | null {
     const rows = typeof body === 'object' && body !== null ? (body as { features?: unknown }).features : undefined;
     return Array.isArray(rows) ? { features: rows } : null;
 }

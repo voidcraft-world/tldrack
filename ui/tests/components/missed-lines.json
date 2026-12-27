@@ -53,6 +53,7 @@
   "evals/VoterLegend.vue": 1,
   "evals/VoterRoster.vue": 0,
   "evals/VoterRows.vue": 0,
+  "findings-page/FindingsPage.vue": 0,
   "laya-review/AgentMessage.vue": 11,
   "laya-review/FuiDisclosure.vue": 0,
   "laya-review/LayaConversation.vue": 22,
