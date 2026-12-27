@@ -214,7 +214,7 @@ from tldrack.lead.models import LeadModels
 from tldrack.lead.reviews import LeadReviews, ReviewCallbacks
 from tldrack.lead.step_review import StepReviews
 from tldrack.lead.runs import LeadRuns
-from tldrack.lead.service import BODY_MAX as LEAD_BODY_MAX, LEAD_VERBS, Bridge as LeadBridge, LeadService
+from tldrack.lead.service import BODY_MAX as LEAD_BODY_MAX, LEAD_VERBS, WORKER_PERMISSION_MODE, Bridge as LeadBridge, LeadService
 from tldrack.lead.subscription import SubscriptionGate
 from tldrack.lessons.assign import StepLessons
 from tldrack.lessons.cli import lesson as lesson_group
@@ -230,7 +230,7 @@ from tldrack.lessons.wire import (
     LESSON_WRONG_ROUTE,
     LESSONS_ACTION_ROUTE,
 )
-from tldrack.pane_typist import PaneTypist
+from tldrack.pane_typist import FIRST_BRIEF_KIND, PaneTypist
 from tldrack.rack_db import RackDb, resolve_rack_db_path
 from tldrack.review_evidence import ReviewSources
 from tldrack.review_service import ReviewService
@@ -252,6 +252,12 @@ from tldrack.launch_directories import LaunchDirectories
 from tldrack.finding_routes import FindingRoutes
 from tldrack.fixes.landed import LandedFixes
 from tldrack.fixes.wire import FIX_BODY_MAX_BYTES, FIXES_LANDED_ROUTE
+from tldrack.fixes.engine import FIRST_LINE as FIX_FIRST_LINE
+from tldrack.fixes.engine import FixEngine
+from tldrack.fixes.engine import Rack as FixRack
+from tldrack.fixes.store import FixStore
+from tldrack.fixes.worktrees import Worktrees as FixWorktrees
+from tldrack.fixes.worktrees import session_name as fix_session_name
 from tldrack.findings import FINDING_BODY_MAX_BYTES, FINDINGS_ACTION_ROUTE, FindingRefused, FindingStore
 from tldrack.features import (
     CODE_WATCH,
@@ -1603,6 +1609,14 @@ def build_status_handler(
     # snapshot (rows' `lead` / `worker`) and the hook.
     lead_service: LeadService | None = None
     playbook_engine: PlaybookEngine | None = None
+    fix_engine: FixEngine | None = None
+
+    def engines_look() -> None:
+        """A session ended, was renamed or ended its turn: an engine with open work looks at once (session_engine.py)."""
+        for engine in (playbook_engine, fix_engine):
+            if engine is not None:
+                engine.session_moved()
+
     playbook_routes: PlaybookRoutes | None = None
     # A session's own synced checklist (checklists.py), in the same rack.sqlite; absent with no `rack_db`, so the
     # checklist routes answer 503 and no row grows a checklist `plan`.
@@ -1976,8 +1990,8 @@ def build_status_handler(
     def record_transition(session: str, event: str, previous: dict, state: str, activity: object) -> None:
         """Ring-buffer + push a ticker entry when the report changed something
         user-visible (see history.py)."""
-        if state == "free" and playbook_engine is not None:  # a turn's end can be what a step waits for
-            playbook_engine.session_moved()
+        if state == "free":  # a turn's end can be what a step waits for
+            engines_look()
         # From here on, what the operator saw and sees (asks.py `shown_state`).
         state = asks.shown_state(state, store.ask_of(session)) or state
         previous = {**previous, "state": asks.shown_state(previous.get("state"), previous.get("ask"))}
@@ -2538,8 +2552,7 @@ def build_status_handler(
         stays (ENDED_ROWS_MAX owns why); the oldest ended past the bound are forgotten. One evicted
         name that holds a live session again (re-created outside /spawn) is not ended, so it keeps
         its row. `live` is the caller's tmux listing, when it has one."""
-        if playbook_engine is not None:
-            playbook_engine.session_moved()
+        engines_look()
         evicted = ended_rows.mark(session)
         if not evicted:
             return
@@ -2935,8 +2948,9 @@ def build_status_handler(
     if rack_db is not None and profiles is not None:
         launch_profiles = profiles
 
-        def playbook_sessions() -> dict[str, LiveSession] | None:
-            """Off the tmux stamps and the reported states alone: a pass must not cost a whole snapshot."""
+        def stamped_sessions(purpose: str) -> dict[str, LiveSession] | None:
+            """The live sessions of this purpose by their lineage, for the two engines. Off the tmux stamps and the reported
+            states alone: a pass must not cost a whole snapshot."""
             panes = read_tmux_sessions()
             if panes is None:
                 return None
@@ -2944,16 +2958,16 @@ def build_status_handler(
             live = {}
             for name, pane in panes.items():
                 stamp, row = pane.get("lineage") or {}, reported.get(name) or {}
-                if stamp.get("purpose") == "playbook":
+                if stamp.get("purpose") == purpose:
                     state, prompted = row.get("state") or "unknown", bool(row.get("prompted"))
                     live[stamp["id"]] = LiveSession(name, state, prompted, ended=bool(pane.get("exited")))
             return live
 
-        def playbook_account(kinds: tuple[str, ...]) -> str | None:
+        def auto_account(kinds: tuple[str, ...], refusal: Callable[[str], str | None] = lambda _profile_id: None) -> str | None:
             """AUTO's account of these CLIs, or None. `pick_launch` names one that would refuse, or one with no room left,
-            when it has no better: an operator who presses can judge that, and a step that starts by itself waits."""
-            chosen = launch_profiles.pick_launch(kinds=kinds)
-            if chosen is None or launch_profiles.kind_of(chosen) not in kinds:
+            when it has no better: an operator who presses can judge that, and what an engine starts by itself waits."""
+            chosen = launch_profiles.pick_launch(kinds=kinds, hook_refusal=refusal)
+            if chosen is None or launch_profiles.kind_of(chosen) not in kinds or refusal(chosen) is not None:
                 return None
             ranking = (snapshot_payload().get("launch_pick") or {}).get("ranking") or []
             return None if any(row.get("id") == chosen and row.get("spent") for row in ranking) else chosen
@@ -2976,9 +2990,9 @@ def build_status_handler(
         playbook_engine = PlaybookEngine(
             PlaybookStore(rack_db),
             PlaybookRack(
-                sessions=playbook_sessions,
+                sessions=partial(stamped_sessions, "playbook"),
                 resolve=launch_directories.resolve,
-                pick=playbook_account,
+                pick=auto_account,
                 spawn=start_playbook_session,
                 close=lambda session, still: kill_session_now(session, "CLOSE SESSIONS of a playbook run", still),
                 on=lambda: switches.on(PLAYBOOKS),
@@ -3074,6 +3088,32 @@ def build_status_handler(
             plan_of=plan_of,
             log=lambda message: click.echo(message, err=True),
         ).plug()
+
+        # What starts the fix jobs (fixes/engine.py), under Shared memory's switch. STARTED only by start_status_server, as
+        # the playbooks' engine is. Its first line is typed by the LEAD watcher's flush, which takes every session's.
+        typist, subscription = lead_service.typist, lead_service.gate
+
+        def no_worker(profile_id: str) -> str | None:
+            """Why this account can start no worker: it is not a subscription's, or its CLI has no such permission mode."""
+            return subscription.refusal(profile_id) or profiles.permission_refusal(profile_id, WORKER_PERMISSION_MODE)
+
+        fix_worktrees = FixWorktrees(lambda: capability("worktree"), run_git)
+        fix_engine = FixEngine(
+            FixStore(lead_runs.db, fix_session_name),
+            FixRack(
+                sessions=partial(stamped_sessions, "fix"),
+                repositories=fix_worktrees.repositories,
+                account=lambda: auto_account(PROMPT_KINDS, no_worker),
+                start=fix_worktrees.start,
+                making=fix_worktrees.making,
+                tell=lambda session, lineage: typist.queue(session, lineage, FIRST_BRIEF_KIND, FIX_FIRST_LINE),
+                untell=lambda session: typist.drop_pending(session, "superseded", typed_too=True),
+                close=lambda session, still: kill_session_now(session, "CLOSE SESSIONS of fix jobs", still),
+                on=lambda: switches.on(SHARED_MEMORY),
+                changed=notify_snapshot,
+                log=lambda message: click.echo(message, err=True),
+            ),
+        )
 
     class StatusHandler(BridgeHandler):
         """The core's handler (guards, CORS, plugins, /snapshot) plus this
@@ -3882,7 +3922,7 @@ def build_status_handler(
             pr_asks.rename(old, new)
             if playbook_engine is not None:
                 playbook_engine.questions.renamed(old, new)
-                playbook_engine.session_moved()  # a look at tmux that began before the rename is taken again
+            engines_look()  # a look at tmux that began before the rename is taken again
             carry_on_rename(verdict_landed, old, new)
             carry_on_rename(judged_from, old, new)  # the turn the judge read (`judge_turn_end`)
             if auto_names is not None:
@@ -6401,6 +6441,7 @@ def build_status_handler(
     StatusHandler.reviews = review_service
     StatusHandler.lessons = lesson_service
     StatusHandler.playbooks = playbook_engine
+    StatusHandler.fixes = fix_engine
     StatusHandler.decision_secret = secret
     # Read by tests/test_churn_leaks.py only: a churned agent must leave it the size it was.
     StatusHandler.judged_from = judged_from
@@ -6495,9 +6536,10 @@ def start_status_server(
     if handler.lead is not None:
         handler.lead.start()
         click.echo(f"  LEAD + inbox:      {rack_path}")
-    if handler.playbooks is not None:
-        handler.playbooks.start()
-        atexit.register(handler.playbooks.stop)
+    for engine in (handler.playbooks, handler.fixes):
+        if engine is not None:
+            engine.start()
+            atexit.register(engine.stop)
     if handler.suggester is not None:
         handler.suggester.start()
         click.echo(

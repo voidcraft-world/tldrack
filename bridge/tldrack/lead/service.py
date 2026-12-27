@@ -184,6 +184,7 @@ from tldrack.lead.watcher import (
     observe,
     worker_facts,
 )
+from tldrack.origin_tip import fetched_tip
 from tldrack.pane_typist import (
     FIRST_BRIEF_KIND,
     STALE,
@@ -851,15 +852,10 @@ class LeadService:
         return name if key else f"{name} (the first repository: this run names none)"
 
     def _origin_base(self, run: Mapping) -> str:
-        root = self._repo_root(run)
         base = run["base"]
-        ref = f"refs/remotes/origin/{base}"
-        code, _ = self.bridge.git(["git", "-C", root, "fetch", "--quiet", "--no-tags", "origin", f"+refs/heads/{base}:{ref}"])
-        if code:
+        sha = fetched_tip(self.bridge.git, self._repo_root(run), base)
+        if sha is None:
             raise LeadError(f"could not fetch origin/{base}", 503)
-        code, sha = self.bridge.git(["git", "-C", root, "rev-parse", ref])
-        if code or not SHA_RE.fullmatch(sha):
-            raise LeadError(f"could not read origin/{base}", 503)
         return sha
 
     def checkout_of(self, run: Mapping, fetch: bool) -> str | None:
