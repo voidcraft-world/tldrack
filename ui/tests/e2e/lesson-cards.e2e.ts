@@ -96,6 +96,7 @@ describe('one card at a time', { timeout: 300_000 }, () => {
         assert.equal((await read_lessons<LessonDetailReply>({ id })).lesson!.applied, null, 'one press marks nothing');
         await press('mark');
         await told(page, `Fixed: When ${cue}`);
+        await page.getByText('0 queued · 1 ready').waitFor({ state: 'hidden', timeout: 3_000 }); // before the next poll says so
         assert.equal((await read_lessons<LessonDetailReply>({ id })).lesson!.applied?.link, link);
         await page.locator('[data-act="back"]').click({ timeout });
         await card(page, 'fixed').locator('.lesson-card__now', { hasText: 'Became code in' }).waitFor({ timeout });

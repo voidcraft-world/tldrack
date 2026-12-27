@@ -106,6 +106,13 @@ watch(
 // ── the line ─────────────────────────────────────────────────────────────────
 
 const counts = computed(() => view.value?.counts ?? null);
+// A fix that waited and was decided is not ready any more, and the line would say so until the next poll.
+watch(
+    () => new Set(props.subjects.filter(({ waits }) => waits).map(({ id }) => id)),
+    (waiting, before) => {
+        if ([...before].some((id) => !waiting.has(id))) desk.refresh();
+    }
+);
 const line = computed(() => {
     if (!counts.value) return '';
     const { working, queued, ready, short } = counts.value;

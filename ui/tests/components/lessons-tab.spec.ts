@@ -295,8 +295,11 @@ test('one lesson goes from FIX to its pull request to Fixed', async () => {
     await p.key('m');
     expect(p.bridge.actions).toEqual([]);
     expect(p.button('mark').text()).toContain('PRESS AGAIN');
+    const counted = () => p.state.asked.filter((path) => path === '/fixes/counts').length;
+    const before = counted();
     await p.key('m');
     expect(p.bridge.actions).toMatchObject([{ action: 'applied', id: id_of(1), link: pull(7) }]);
+    expect(counted()).toBe(before + 1); // "1 ready" is not true any more
     expect(p.told()).toBe('Fixed: When cue 1: Lesson 1');
     expect(p.shown()).toEqual(['kept', 'Lesson 2']);
     await p.press('back');
