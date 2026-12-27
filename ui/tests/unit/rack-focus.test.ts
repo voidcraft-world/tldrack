@@ -41,7 +41,8 @@ describe('the page that asks', () => {
 
     test('opens no window when a rack page says that it went there', async () => {
         const bridge = bridge_of_its_own();
-        const { opened, asked, show } = asking(bridge);
+        // Allow for a busy event loop. A matching BroadcastChannel reply clears the timer as soon as it arrives.
+        const { opened, asked, show } = asking(bridge, { answer_ms: 5_000 });
         const showing = show('vc-1');
         answer_focus({ bridge, session: 'vc-1', shown: true });
         assert.equal(await showing, 'shown');
