@@ -6,7 +6,8 @@ store finds the one job that holds it. A request names no job. tmux that cannot 
 job": an agent that is told it has none gives up its work.
 
 A PRESS IS SEEN AT ONCE. The engine sleeps while nothing is open, so whatever makes room or work wakes it: a start, a stop, the
-limit, and a job that its session settled. The open pages are told to look, and nothing more.
+limit, and a job that its session settled. The open pages are told to look, and nothing more. What finishes a job by itself is
+woken with it (`finish.py`). Only the operator's action asks for that: no verb of a session does.
 
 THE BRIEF IS READ, NEVER STORED. It holds the reports of the problem as it stands when it is asked for. The head's own comes
 first, because it is what the operator pressed FIX on, then the newest. The oldest are left out past the bounds, and counted. A
@@ -26,6 +27,7 @@ from typing import Any
 
 from tldrack.findings import FindingProblems, FindingRefused, FindingSighting, compact_json, utf8_bytes
 from tldrack.fixes.engine import FixEngine, wire_job
+from tldrack.fixes.finish import FixFinisher
 from tldrack.fixes.repository import Served, suggested
 from tldrack.fixes.requests import fix_action, fix_read, fix_verb, invalid
 from tldrack.fixes.store import Asked, FixRefused, StoredJob
@@ -48,6 +50,7 @@ class FixService:
     """
 
     engine: FixEngine
+    finisher: FixFinisher
     served: Callable[[], Served | None]
     directories: Callable[[], Mapping[str, str]]
     run_repository: Callable[[str], str | None]
@@ -87,7 +90,7 @@ class FixService:
         said: dict[str, Any]
         if action["action"] == "start":
             asked = [Asked(one["id"], one["if_rev"], one["repository"]) for one in action["subjects"]]
-            pressed = store.start(action["press"], asked, self.served() or {})
+            pressed = store.start(action["press"], asked, self.served() or {}, finish="finish" in action)
             jobs = self._jobs([one.job for one in pressed.subjects if one.job is not None])
             subjects = [
                 {"subject": one.subject, "outcome": one.outcome, "job": jobs[one.job["id"]] if one.job is not None else None}
@@ -99,6 +102,12 @@ class FixService:
             said = {"job": self._jobs([job])[job["id"]]}
         elif action["action"] == "stop_queued":
             said = {"stopped": store.stop_queued()}
+        elif action["action"] == "finish":
+            job = self.finisher.finishes.want(action["job"], action["on"])
+            said = {"job": self._jobs([job])[job["id"]]}
+        elif action["action"] == "finish_off":
+            off, left = self.finisher.finishes.want_none()
+            said = {"off": off, "left": left}
         else:
             said = {"limit": store.set_limit(action["limit"])}
         self._moved()
@@ -108,7 +117,10 @@ class FixService:
         store = self.engine.store
         if "suggest" in asked:
             served = self.served() or {}
-            return {"suggested": self._suggest(asked["suggest"], served), "repositories": list(served)}
+            suggested = self._suggest(asked["suggest"], served)
+            return {"suggested": suggested, "repositories": list(served), "finish": True}
+        if "checks" in asked:
+            return {"checks": self.finisher.checks(asked["checks"])}
         if "subjects" in asked:
             newest = store.newest(asked["subjects"])
             jobs = self._jobs([job for _subject, job in newest])
@@ -131,16 +143,20 @@ class FixService:
             }
             return {"ok": True, "job": job["id"], "repository": job["repository"], **about}
         if verb["verb"] == "ready":
-            said = store.ready(lineage, session or "", verb["pr"])
+            head = self.finisher.head_of(store.of_session(lineage), verb["pr"])
+            said = store.ready(lineage, session or "", verb["pr"], head)
             more = {"pr": said.job["pr"]}
         else:
             said, more = store.cannot(lineage, verb["reason"]), {}
         if not said.replayed:
             self._moved()
+        elif verb["verb"] == "ready":
+            self.finisher.wake()  # said again it can stand for another commit
         return {"ok": True, "job": said.job["id"], **more, "replayed": said.replayed}
 
     def _moved(self) -> None:
         self.engine.wake()
+        self.finisher.wake()
         self.engine.rack.changed()
 
     def _jobs(self, jobs: Iterable[StoredJob]) -> dict[str, dict[str, Any]]:

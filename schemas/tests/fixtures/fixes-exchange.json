@@ -1,5 +1,5 @@
 {
-  "about": "Every request, reply, refusal and state change of fix jobs, and of a lesson that is applied. Owner: schemas/src/fixes.ts, and schemas/src/lessons.ts for the lesson. `scenarios`: each starts from an empty store and is replayed in order; every status and reply must match (a refusal’s wording is the bridge’s own). A step is one request, or one thing the bridge does itself: act (POST /fixes/action), verb (POST /fixes/session), read (GET /fixes?), count (GET /fixes/counts), claim (the engine asks for the next job, with the session it would start; the reply is the job, or null for none), came (that session is there: `up`, or never came: `lost`, no reply), hold (why a queued job did not start, no reply), now (what a session does from now on, null when the live sessions cannot be read, no reply), lessons (their switch, no reply). `finding` and `lesson` are steps of findings-exchange.json (submit, act, read, count) and of lessons-exchange.json (end, act, settle, assign, read), on the stores that the jobs are about. `as` is whose pane or page asks: `operator` has the decision secret, any other is a session of `sessions`. `off` means that shared memory is switched off. `world`: the repositories that the worktree plugin serves, and the one each reporting session worked in, by lineage. A new job is numbered from FIX-00000001, a finding from f-000000000001 and a lesson from L-00000001: a store whose ids are random maps them. `invalid`: requests that no parser takes. `links`: what a fix’s `ref` names, and the one way its pull request is written. `landed`: POST /fixes/landed, as a bridge would answer that was told so by GitHub. `others`: refusals that no scenario can reach.",
+  "about": "Every request, reply, refusal and state change of fix jobs, and of a lesson that is applied. Owner: schemas/src/fixes.ts, and schemas/src/lessons.ts for the lesson. `scenarios`: each starts from an empty store and is replayed in order; every status and reply must match (a refusal’s wording is the bridge’s own). A step is one request, or one thing the bridge does itself: act (POST /fixes/action), verb (POST /fixes/session), read (GET /fixes?), count (GET /fixes/counts), claim (the engine asks for the next job, with the session it would start; the reply is the job, or null for none), came (that session is there: `up`, or never came: `lost`, no reply), hold (why a queued job did not start, no reply), now (what a session does from now on, null when the live sessions cannot be read, no reply), finisher (what the bridge learned of a ready job that finishes by itself: `waits` for `why`, a `repair` it asked for, a merge it `sent`, one that is proven: `merged`; no reply), lessons (their switch, no reply). `finding` and `lesson` are steps of findings-exchange.json (submit, act, read, count) and of lessons-exchange.json (end, act, settle, assign, read), on the stores that the jobs are about. `as` is whose pane or page asks: `operator` has the decision secret, any other is a session of `sessions`. `off` means that shared memory is switched off. `world`: the repositories that the worktree plugin serves, and the one each reporting session worked in, by lineage. A new job is numbered from FIX-00000001, a finding from f-000000000001 and a lesson from L-00000001: a store whose ids are random maps them. `invalid`: requests that no parser takes. `links`: what a fix’s `ref` names, and the one way its pull request is written. `landed`: POST /fixes/landed, as a bridge would answer that was told so by GitHub. `others`: refusals that no scenario can reach.",
   "world": {
     "repositories": ["recipe-box-0123abcd","tide-table-4567cdef"],
     "places": {"a0a0a0a0-0000-4000-8000-0000000000a0":"recipe-box-0123abcd","b0b0b0b0-0000-4000-8000-0000000000b0":"tide-table-4567cdef","c0c0c0c0-0000-4000-8000-0000000000c0":"garden-map-89ab0123"}
@@ -96,7 +96,7 @@
           "at": 1770000100,
           "read": "suggest=f-000000000001,f-000000000003,f-000000000004,f-000000000005,f-000000000099",
           "status": 200,
-          "reply": {"suggested":[{"subject":"f-000000000001","repository":"recipe-box-0123abcd"},{"subject":"f-000000000003","repository":null},{"subject":"f-000000000004","repository":null},{"subject":"f-000000000005","repository":"recipe-box-0123abcd"},{"subject":"f-000000000099","repository":null}],"repositories":["recipe-box-0123abcd","tide-table-4567cdef"]}
+          "reply": {"suggested":[{"subject":"f-000000000001","repository":"recipe-box-0123abcd"},{"subject":"f-000000000003","repository":null},{"subject":"f-000000000004","repository":null},{"subject":"f-000000000005","repository":"recipe-box-0123abcd"},{"subject":"f-000000000099","repository":null}],"repositories":["recipe-box-0123abcd","tide-table-4567cdef"],"finish":true}
         },
         {
           "note": "A press without the decision secret",
@@ -112,7 +112,7 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000002","if_rev":2,"repository":"recipe-box-0123abcd"},{"id":"f-000000000003","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000004","if_rev":1,"repository":"garden-map-89ab0123"},{"id":"f-000000000005","if_rev":2,"repository":"recipe-box-0123abcd"},{"id":"f-000000000099","if_rev":1,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":null}},{"subject":"f-000000000002","outcome":"bad_state","job":null},{"subject":"f-000000000003","outcome":"stale_rev","job":null},{"subject":"f-000000000004","outcome":"unknown_repository","job":null},{"subject":"f-000000000005","outcome":"bad_state","job":null},{"subject":"f-000000000099","outcome":"unknown_subject","job":null}],"replayed":false}
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":null,"finish":null}},{"subject":"f-000000000002","outcome":"bad_state","job":null},{"subject":"f-000000000003","outcome":"stale_rev","job":null},{"subject":"f-000000000004","outcome":"unknown_repository","job":null},{"subject":"f-000000000005","outcome":"bad_state","job":null},{"subject":"f-000000000099","outcome":"unknown_subject","job":null}],"replayed":false}
         },
         {
           "note": "The answer was lost and the page sends the same press again",
@@ -120,7 +120,7 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000002","if_rev":2,"repository":"recipe-box-0123abcd"},{"id":"f-000000000003","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000004","if_rev":1,"repository":"garden-map-89ab0123"},{"id":"f-000000000005","if_rev":2,"repository":"recipe-box-0123abcd"},{"id":"f-000000000099","if_rev":1,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":null}},{"subject":"f-000000000002","outcome":"bad_state","job":null},{"subject":"f-000000000003","outcome":"stale_rev","job":null},{"subject":"f-000000000004","outcome":"unknown_repository","job":null},{"subject":"f-000000000005","outcome":"bad_state","job":null},{"subject":"f-000000000099","outcome":"unknown_subject","job":null}],"replayed":true}
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":null,"finish":null}},{"subject":"f-000000000002","outcome":"bad_state","job":null},{"subject":"f-000000000003","outcome":"stale_rev","job":null},{"subject":"f-000000000004","outcome":"unknown_repository","job":null},{"subject":"f-000000000005","outcome":"bad_state","job":null},{"subject":"f-000000000099","outcome":"unknown_subject","job":null}],"replayed":true}
         },
         {
           "note": "The same press for something else",
@@ -136,14 +136,14 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000002","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"has_job","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":null}}],"replayed":false}
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"has_job","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":null,"finish":null}}],"replayed":false}
         },
         {
           "note": "The newest job of each problem on the page. One without a job is left out",
           "at": 1770000160,
           "read": "subjects=f-000000000001,f-000000000003",
           "status": 200,
-          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":null}}]}
+          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":null,"finish":null}}]}
         },
         {
           "note": "One waits its turn",
@@ -158,7 +158,7 @@
           "as": "operator",
           "act": {"action":"stop","job":"FIX-00000001"},
           "status": 200,
-          "reply": {"ok":true,"job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":1770000180}}
+          "reply": {"ok":true,"job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":1770000180,"finish":null}}
         },
         {
           "note": "The first press again: its job as it stands, and no new one",
@@ -166,7 +166,7 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000002","if_rev":2,"repository":"recipe-box-0123abcd"},{"id":"f-000000000003","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000004","if_rev":1,"repository":"garden-map-89ab0123"},{"id":"f-000000000005","if_rev":2,"repository":"recipe-box-0123abcd"},{"id":"f-000000000099","if_rev":1,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":1770000180}},{"subject":"f-000000000002","outcome":"bad_state","job":null},{"subject":"f-000000000003","outcome":"stale_rev","job":null},{"subject":"f-000000000004","outcome":"unknown_repository","job":null},{"subject":"f-000000000005","outcome":"bad_state","job":null},{"subject":"f-000000000099","outcome":"unknown_subject","job":null}],"replayed":true}
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":1770000180,"finish":null}},{"subject":"f-000000000002","outcome":"bad_state","job":null},{"subject":"f-000000000003","outcome":"stale_rev","job":null},{"subject":"f-000000000004","outcome":"unknown_repository","job":null},{"subject":"f-000000000005","outcome":"bad_state","job":null},{"subject":"f-000000000099","outcome":"unknown_subject","job":null}],"replayed":true}
         },
         {
           "note": "The second press made no job, so it was not kept: sent again it makes one",
@@ -174,35 +174,35 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000002","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000200,"started_at":null,"settled_at":null}}],"replayed":false}
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000200,"started_at":null,"settled_at":null,"finish":null}}],"replayed":false}
         },
         {
           "note": "Both jobs of the problem, the newest first",
           "at": 1770000210,
           "read": "subject=f-000000000001",
           "status": 200,
-          "reply": {"jobs":[{"id":"FIX-00000002","seq":2,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000200,"started_at":null,"settled_at":null},{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":1770000180}],"next_before":null}
+          "reply": {"jobs":[{"id":"FIX-00000002","seq":2,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000200,"started_at":null,"settled_at":null,"finish":null},{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":1770000180,"finish":null}],"next_before":null}
         },
         {
           "note": "Those that were stopped",
           "at": 1770000220,
           "read": "state=stopped",
           "status": 200,
-          "reply": {"jobs":[{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":1770000180}],"next_before":null}
+          "reply": {"jobs":[{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":1770000180,"finish":null}],"next_before":null}
         },
         {
           "note": "A page of one",
           "at": 1770000230,
           "read": "limit=1",
           "status": 200,
-          "reply": {"jobs":[{"id":"FIX-00000002","seq":2,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000200,"started_at":null,"settled_at":null}],"next_before":2}
+          "reply": {"jobs":[{"id":"FIX-00000002","seq":2,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770000200,"started_at":null,"settled_at":null,"finish":null}],"next_before":2}
         },
         {
           "note": "And the one after it",
           "at": 1770000240,
           "read": "limit=1&before=2",
           "status": 200,
-          "reply": {"jobs":[{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":1770000180}],"next_before":null}
+          "reply": {"jobs":[{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770000120,"started_at":null,"settled_at":1770000180,"finish":null}],"next_before":null}
         }
       ]
     },
@@ -255,7 +255,7 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000010","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000002","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000003","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000004","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000005","if_rev":1,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null}},{"subject":"f-000000000002","outcome":"queued","job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null}},{"subject":"f-000000000003","outcome":"queued","job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000003","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null}},{"subject":"f-000000000004","outcome":"queued","job":{"id":"FIX-00000004","seq":4,"subject":"f-000000000004","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null}},{"subject":"f-000000000005","outcome":"queued","job":{"id":"FIX-00000005","seq":5,"subject":"f-000000000005","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null}}],"replayed":false}
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null,"finish":null}},{"subject":"f-000000000002","outcome":"queued","job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null,"finish":null}},{"subject":"f-000000000003","outcome":"queued","job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000003","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null,"finish":null}},{"subject":"f-000000000004","outcome":"queued","job":{"id":"FIX-00000004","seq":4,"subject":"f-000000000004","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null,"finish":null}},{"subject":"f-000000000005","outcome":"queued","job":{"id":"FIX-00000005","seq":5,"subject":"f-000000000005","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null,"finish":null}}],"replayed":false}
         },
         {
           "note": "Two at once",
@@ -277,7 +277,7 @@
           "at": 1770100090,
           "read": "subjects=f-000000000001",
           "status": 200,
-          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"starting","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":null},"pr":null,"reason":null,"at":1770100060,"started_at":1770100080,"settled_at":null}}]}
+          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"starting","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":null},"pr":null,"reason":null,"at":1770100060,"started_at":1770100080,"settled_at":null,"finish":null}}]}
         },
         {
           "note": "That session never came: the job is queued again, in its old place",
@@ -294,7 +294,7 @@
           "at": 1770100120,
           "read": "subjects=f-000000000001",
           "status": 200,
-          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":"no_account","session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null}}]}
+          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":"no_account","session":null,"pr":null,"reason":null,"at":1770100060,"started_at":null,"settled_at":null,"finish":null}}]}
         },
         {
           "note": "A verb from the session that never came",
@@ -343,7 +343,7 @@
           "as": "operator",
           "act": {"action":"stop","job":"FIX-00000002"},
           "status": 200,
-          "reply": {"ok":true,"job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":{"lineage":"d2d2d2d2-0000-4000-8000-0000000000d2","name":"FIX-00000002","now":null},"pr":null,"reason":null,"at":1770100060,"started_at":1770100160,"settled_at":1770100190}}
+          "reply": {"ok":true,"job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":{"lineage":"d2d2d2d2-0000-4000-8000-0000000000d2","name":"FIX-00000002","now":null},"pr":null,"reason":null,"at":1770100060,"started_at":1770100160,"settled_at":1770100190,"finish":null}}
         },
         {
           "note": "STOP again: it is stopped",
@@ -351,7 +351,7 @@
           "as": "operator",
           "act": {"action":"stop","job":"FIX-00000002"},
           "status": 200,
-          "reply": {"ok":true,"job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":{"lineage":"d2d2d2d2-0000-4000-8000-0000000000d2","name":"FIX-00000002","now":null},"pr":null,"reason":null,"at":1770100060,"started_at":1770100160,"settled_at":1770100190}}
+          "reply": {"ok":true,"job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":{"lineage":"d2d2d2d2-0000-4000-8000-0000000000d2","name":"FIX-00000002","now":null},"pr":null,"reason":null,"at":1770100060,"started_at":1770100160,"settled_at":1770100190,"finish":null}}
         },
         {
           "note": "Its session comes up all the same",
@@ -363,7 +363,7 @@
           "at": 1770100220,
           "read": "subjects=f-000000000002",
           "status": 200,
-          "reply": {"jobs":[{"subject":"f-000000000002","job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":{"lineage":"d2d2d2d2-0000-4000-8000-0000000000d2","name":"FIX-00000002","now":"busy"},"pr":null,"reason":null,"at":1770100060,"started_at":1770100160,"settled_at":1770100190}}]}
+          "reply": {"jobs":[{"subject":"f-000000000002","job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":{"lineage":"d2d2d2d2-0000-4000-8000-0000000000d2","name":"FIX-00000002","now":"busy"},"pr":null,"reason":null,"at":1770100060,"started_at":1770100160,"settled_at":1770100190,"finish":null}}]}
         },
         {
           "note": "Its first verb tells it to do nothing",
@@ -393,7 +393,7 @@
           "at": 1770100260,
           "read": "subjects=f-000000000003",
           "status": 200,
-          "reply": {"jobs":[{"subject":"f-000000000003","job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000003","repository":"recipe-box-0123abcd","state":"working","held":null,"session":{"lineage":"d3d3d3d3-0000-4000-8000-0000000000d3","name":"FIX-00000003","now":null},"pr":null,"reason":null,"at":1770100060,"started_at":1770100240,"settled_at":null}}]}
+          "reply": {"jobs":[{"subject":"f-000000000003","job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000003","repository":"recipe-box-0123abcd","state":"working","held":null,"session":{"lineage":"d3d3d3d3-0000-4000-8000-0000000000d3","name":"FIX-00000003","now":null},"pr":null,"reason":null,"at":1770100060,"started_at":1770100240,"settled_at":null,"finish":null}}]}
         },
         {
           "note": "One at once: both that work go on",
@@ -420,7 +420,7 @@
           "at": 1770100300,
           "read": "subjects=f-000000000003",
           "status": 200,
-          "reply": {"jobs":[{"subject":"f-000000000003","job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000003","repository":"recipe-box-0123abcd","state":"working","held":null,"session":{"lineage":"d3d3d3d3-0000-4000-8000-0000000000d3","name":"FIX-00000003","now":null},"pr":null,"reason":null,"at":1770100060,"started_at":1770100240,"settled_at":null}}]}
+          "reply": {"jobs":[{"subject":"f-000000000003","job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000003","repository":"recipe-box-0123abcd","state":"working","held":null,"session":{"lineage":"d3d3d3d3-0000-4000-8000-0000000000d3","name":"FIX-00000003","now":null},"pr":null,"reason":null,"at":1770100060,"started_at":1770100240,"settled_at":null,"finish":null}}]}
         },
         {
           "note": "It is idle",
@@ -444,7 +444,7 @@
           "at": 1770100340,
           "read": "subjects=f-000000000003",
           "status": 200,
-          "reply": {"jobs":[{"subject":"f-000000000003","job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000003","repository":"recipe-box-0123abcd","state":"ended","held":null,"session":{"lineage":"d3d3d3d3-0000-4000-8000-0000000000d3","name":"FIX-00000003","now":"gone"},"pr":null,"reason":null,"at":1770100060,"started_at":1770100240,"settled_at":1770100330}}]}
+          "reply": {"jobs":[{"subject":"f-000000000003","job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000003","repository":"recipe-box-0123abcd","state":"ended","held":null,"session":{"lineage":"d3d3d3d3-0000-4000-8000-0000000000d3","name":"FIX-00000003","now":"gone"},"pr":null,"reason":null,"at":1770100060,"started_at":1770100240,"settled_at":1770100330,"finish":null}}]}
         },
         {
           "note": "A job that ended is not stopped",
@@ -468,7 +468,7 @@
           "as": "operator",
           "act": {"action":"stop","job":"FIX-00000001"},
           "status": 200,
-          "reply": {"ok":true,"job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":{"lineage":"e1e1e1e1-0000-4000-8000-0000000000e1","name":"FIX-00000001","now":"busy"},"pr":null,"reason":null,"at":1770100060,"started_at":1770100140,"settled_at":1770100370}}
+          "reply": {"ok":true,"job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":{"lineage":"e1e1e1e1-0000-4000-8000-0000000000e1","name":"FIX-00000001","now":"busy"},"pr":null,"reason":null,"at":1770100060,"started_at":1770100140,"settled_at":1770100370,"finish":null}}
         },
         {
           "note": "The rest of the queue is stopped, and nothing else",
@@ -504,7 +504,7 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000011","subjects":[{"id":"f-000000000003","if_rev":1,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"f-000000000003","outcome":"queued","job":{"id":"FIX-00000006","seq":6,"subject":"f-000000000003","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770100420,"started_at":null,"settled_at":null}}],"replayed":false}
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000003","outcome":"queued","job":{"id":"FIX-00000006","seq":6,"subject":"f-000000000003","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770100420,"started_at":null,"settled_at":null,"finish":null}}],"replayed":false}
         },
         {
           "note": "Which one now waits its turn, so nothing fell short",
@@ -548,7 +548,7 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000020","subjects":[{"id":"f-000000000001","if_rev":2,"repository":"recipe-box-0123abcd"},{"id":"f-000000000002","if_rev":1,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770200040,"started_at":null,"settled_at":null}},{"subject":"f-000000000002","outcome":"queued","job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770200040,"started_at":null,"settled_at":null}}],"replayed":false}
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770200040,"started_at":null,"settled_at":null,"finish":null}},{"subject":"f-000000000002","outcome":"queued","job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770200040,"started_at":null,"settled_at":null,"finish":null}}],"replayed":false}
         },
         {
           "note": "The first",
@@ -627,7 +627,7 @@
           "at": 1770200140,
           "read": "subjects=f-000000000001",
           "status": 200,
-          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"working","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":"busy"},"pr":null,"reason":null,"at":1770200040,"started_at":1770200050,"settled_at":null}}]}
+          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"working","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":"busy"},"pr":null,"reason":null,"at":1770200040,"started_at":1770200050,"settled_at":null,"finish":null}}]}
         },
         {
           "note": "Ready, with a page under the pull request",
@@ -688,7 +688,7 @@
           "at": 1770200220,
           "read": "subjects=f-000000000001",
           "status": 200,
-          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"ready","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":"busy"},"pr":"https://github.com/sample-org/recipe-box/pull/12","reason":null,"at":1770200040,"started_at":1770200050,"settled_at":1770200150}}]}
+          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"ready","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":"busy"},"pr":"https://github.com/sample-org/recipe-box/pull/12","reason":null,"at":1770200040,"started_at":1770200050,"settled_at":1770200150,"finish":null}}]}
         },
         {
           "note": "The other one cannot",
@@ -742,7 +742,7 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000021","subjects":[{"id":"f-000000000001","if_rev":3,"repository":"recipe-box-0123abcd"},{"id":"f-000000000002","if_rev":1,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"has_job","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"ready","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":"busy"},"pr":"https://github.com/sample-org/recipe-box/pull/12","reason":null,"at":1770200040,"started_at":1770200050,"settled_at":1770200150}},{"subject":"f-000000000002","outcome":"queued","job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770200290,"started_at":null,"settled_at":null}}],"replayed":false}
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"has_job","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"ready","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":"busy"},"pr":"https://github.com/sample-org/recipe-box/pull/12","reason":null,"at":1770200040,"started_at":1770200050,"settled_at":1770200150,"finish":null}},{"subject":"f-000000000002","outcome":"queued","job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770200290,"started_at":null,"settled_at":null,"finish":null}}],"replayed":false}
         },
         {
           "note": "That one is not wanted",
@@ -750,7 +750,7 @@
           "as": "operator",
           "act": {"action":"stop","job":"FIX-00000003"},
           "status": 200,
-          "reply": {"ok":true,"job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770200290,"started_at":null,"settled_at":1770200300}}
+          "reply": {"ok":true,"job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770200290,"started_at":null,"settled_at":1770200300,"finish":null}}
         },
         {
           "note": "The pull request was closed and not merged. STOP sets it aside",
@@ -758,7 +758,7 @@
           "as": "operator",
           "act": {"action":"stop","job":"FIX-00000001"},
           "status": 200,
-          "reply": {"ok":true,"job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":"busy"},"pr":"https://github.com/sample-org/recipe-box/pull/12","reason":null,"at":1770200040,"started_at":1770200050,"settled_at":1770200310}}
+          "reply": {"ok":true,"job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":"busy"},"pr":"https://github.com/sample-org/recipe-box/pull/12","reason":null,"at":1770200040,"started_at":1770200050,"settled_at":1770200310,"finish":null}}
         },
         {
           "note": "Its session is told so",
@@ -774,7 +774,7 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000022","subjects":[{"id":"f-000000000001","if_rev":3,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000004","seq":4,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770200330,"started_at":null,"settled_at":null}}],"replayed":false}
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000004","seq":4,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770200330,"started_at":null,"settled_at":null,"finish":null}}],"replayed":false}
         },
         {
           "note": "It is claimed",
@@ -835,7 +835,7 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000024","subjects":[{"id":"f-000000000001","if_rev":6,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000005","seq":5,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770200410,"started_at":null,"settled_at":null}}],"replayed":false}
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000005","seq":5,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770200410,"started_at":null,"settled_at":null,"finish":null}}],"replayed":false}
         },
         {
           "note": "A third report of the other bug",
@@ -858,7 +858,7 @@
           "at": 1770200440,
           "read": "subjects=f-000000000003",
           "status": 200,
-          "reply": {"jobs":[{"subject":"f-000000000003","job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770200290,"started_at":null,"settled_at":1770200300}}]}
+          "reply": {"jobs":[{"subject":"f-000000000003","job":{"id":"FIX-00000003","seq":3,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":null,"pr":null,"reason":null,"at":1770200290,"started_at":null,"settled_at":1770200300,"finish":null}}]}
         }
       ]
     },
@@ -945,7 +945,7 @@
           "at": 1770300120,
           "read": "suggest=L-00000001",
           "status": 200,
-          "reply": {"suggested":[{"subject":"L-00000001","repository":"recipe-box-0123abcd"}],"repositories":["recipe-box-0123abcd","tide-table-4567cdef"]}
+          "reply": {"suggested":[{"subject":"L-00000001","repository":"recipe-box-0123abcd"}],"repositories":["recipe-box-0123abcd","tide-table-4567cdef"],"finish":true}
         },
         {
           "note": "APPLY",
@@ -953,7 +953,7 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000032","subjects":[{"id":"L-00000001","if_rev":2,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770300130,"started_at":null,"settled_at":null}}],"replayed":false}
+          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770300130,"started_at":null,"settled_at":null,"finish":null}}],"replayed":false}
         },
         {
           "note": "It takes a session",
@@ -1006,7 +1006,7 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000033","subjects":[{"id":"L-00000001","if_rev":3,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"has_job","job":{"id":"FIX-00000001","seq":1,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"ready","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":null},"pr":"https://github.com/sample-org/recipe-box/pull/31","reason":null,"at":1770300130,"started_at":1770300140,"settled_at":1770300170}}],"replayed":false}
+          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"has_job","job":{"id":"FIX-00000001","seq":1,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"ready","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":null},"pr":"https://github.com/sample-org/recipe-box/pull/31","reason":null,"at":1770300130,"started_at":1770300140,"settled_at":1770300170,"finish":null}}],"replayed":false}
         },
         {
           "note": "A session cannot mark it applied",
@@ -1123,7 +1123,7 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000036","subjects":[{"id":"L-00000001","if_rev":4,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"queued","job":{"id":"FIX-00000002","seq":2,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770300360,"started_at":null,"settled_at":null}}],"replayed":false}
+          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"queued","job":{"id":"FIX-00000002","seq":2,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770300360,"started_at":null,"settled_at":null,"finish":null}}],"replayed":false}
         },
         {
           "note": "Pressed from another page at the same time: it has a job",
@@ -1131,7 +1131,7 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000037","subjects":[{"id":"L-00000001","if_rev":4,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"has_job","job":{"id":"FIX-00000002","seq":2,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770300360,"started_at":null,"settled_at":null}}],"replayed":false}
+          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"has_job","job":{"id":"FIX-00000002","seq":2,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770300360,"started_at":null,"settled_at":null,"finish":null}}],"replayed":false}
         },
         {
           "note": "The second job takes a session",
@@ -1169,7 +1169,7 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000038","subjects":[{"id":"L-00000001","if_rev":4,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"queued","job":{"id":"FIX-00000003","seq":3,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770300420,"started_at":null,"settled_at":null}}],"replayed":false}
+          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"queued","job":{"id":"FIX-00000003","seq":3,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770300420,"started_at":null,"settled_at":null,"finish":null}}],"replayed":false}
         },
         {
           "note": "The third job takes a session",
@@ -1206,7 +1206,7 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000039","subjects":[{"id":"L-00000001","if_rev":5,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"has_job","job":{"id":"FIX-00000003","seq":3,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"ready","held":null,"session":{"lineage":"d3d3d3d3-0000-4000-8000-0000000000d3","name":"FIX-00000003","now":null},"pr":"https://github.com/sample-org/recipe-box/pull/32","reason":null,"at":1770300420,"started_at":1770300430,"settled_at":1770300440}}],"replayed":false}
+          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"has_job","job":{"id":"FIX-00000003","seq":3,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"ready","held":null,"session":{"lineage":"d3d3d3d3-0000-4000-8000-0000000000d3","name":"FIX-00000003","now":null},"pr":"https://github.com/sample-org/recipe-box/pull/32","reason":null,"at":1770300420,"started_at":1770300430,"settled_at":1770300440,"finish":null}}],"replayed":false}
         },
         {
           "note": "That pull request was closed: it is set aside",
@@ -1214,7 +1214,7 @@
           "as": "operator",
           "act": {"action":"stop","job":"FIX-00000003"},
           "status": 200,
-          "reply": {"ok":true,"job":{"id":"FIX-00000003","seq":3,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":{"lineage":"d3d3d3d3-0000-4000-8000-0000000000d3","name":"FIX-00000003","now":null},"pr":"https://github.com/sample-org/recipe-box/pull/32","reason":null,"at":1770300420,"started_at":1770300430,"settled_at":1770300480}}
+          "reply": {"ok":true,"job":{"id":"FIX-00000003","seq":3,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"stopped","held":null,"session":{"lineage":"d3d3d3d3-0000-4000-8000-0000000000d3","name":"FIX-00000003","now":null},"pr":"https://github.com/sample-org/recipe-box/pull/32","reason":null,"at":1770300420,"started_at":1770300430,"settled_at":1770300480,"finish":null}}
         },
         {
           "note": "No job holds it then, and the first one does not either",
@@ -1222,7 +1222,7 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000040","subjects":[{"id":"L-00000001","if_rev":5,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"queued","job":{"id":"FIX-00000004","seq":4,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770300490,"started_at":null,"settled_at":null}}],"replayed":false}
+          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"queued","job":{"id":"FIX-00000004","seq":4,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770300490,"started_at":null,"settled_at":null,"finish":null}}],"replayed":false}
         },
         {
           "note": "The fourth job takes a session",
@@ -1318,7 +1318,7 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000042","subjects":[{"id":"L-00000001","if_rev":7,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"queued","job":{"id":"FIX-00000005","seq":5,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770300620,"started_at":null,"settled_at":null}}],"replayed":false}
+          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"queued","job":{"id":"FIX-00000005","seq":5,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770300620,"started_at":null,"settled_at":null,"finish":null}}],"replayed":false}
         }
       ]
     },
@@ -1392,7 +1392,7 @@
           "as": "operator",
           "act": {"action":"start","press":"press-000040","subjects":[{"id":"L-00000001","if_rev":2,"repository":"recipe-box-0123abcd"}]},
           "status": 200,
-          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770400100,"started_at":null,"settled_at":null}}],"replayed":false}
+          "reply": {"ok":true,"subjects":[{"subject":"L-00000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"L-00000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770400100,"started_at":null,"settled_at":null,"finish":null}}],"replayed":false}
         },
         {
           "note": "It takes a session",
@@ -1481,6 +1481,261 @@
       ]
     },
     {
+      "name": "A job finishes by itself, because its START said so",
+      "steps": [
+        {
+          "note": "A bug",
+          "at": 1770600010,
+          "as": "rs-dev-a",
+          "finding": {"submit":{"submission_id":"sub-report-60","description":"Renaming a recipe drops its servings","impact":"The card shows an empty number","evidence":[{"text":"Renamed Soup to Stew: servings was empty after a reload"}],"next_check":"Rename a recipe and read its servings back"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000001","rev":1,"replayed":false}
+        },
+        {
+          "note": "Another bug",
+          "at": 1770600020,
+          "as": "rs-dev-a",
+          "finding": {"submit":{"submission_id":"sub-report-61","description":"The recipe list is not sorted after an import","impact":"A new recipe is hard to find","evidence":[{"text":"Imported Apple pie: it was the last row"}],"next_check":"Import one recipe and read the order"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000002","rev":1,"replayed":false}
+        },
+        {
+          "note": "One press for both, and each job finishes by itself",
+          "at": 1770600030,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000060","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000002","if_rev":1,"repository":"recipe-box-0123abcd"}],"finish":true},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770600030,"started_at":null,"settled_at":null,"finish":{"asked_at":1770600030,"waits":null,"repairs":0,"merged_at":null,"resolved_at":null}}},{"subject":"f-000000000002","outcome":"queued","job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770600030,"started_at":null,"settled_at":null,"finish":{"asked_at":1770600030,"waits":null,"repairs":0,"merged_at":null,"resolved_at":null}}}],"replayed":false}
+        },
+        {
+          "note": "The reply was lost, and the same press says so again",
+          "at": 1770600040,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000060","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000002","if_rev":1,"repository":"recipe-box-0123abcd"}],"finish":true},
+          "status": 200,
+          "reply": {"ok":true,"subjects":[{"subject":"f-000000000001","outcome":"queued","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770600030,"started_at":null,"settled_at":null,"finish":{"asked_at":1770600030,"waits":null,"repairs":0,"merged_at":null,"resolved_at":null}}},{"subject":"f-000000000002","outcome":"queued","job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770600030,"started_at":null,"settled_at":null,"finish":{"asked_at":1770600030,"waits":null,"repairs":0,"merged_at":null,"resolved_at":null}}}],"replayed":true}
+        },
+        {
+          "note": "The same press that does not ask for it is another",
+          "at": 1770600050,
+          "as": "operator",
+          "act": {"action":"start","press":"press-000060","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"f-000000000002","if_rev":1,"repository":"recipe-box-0123abcd"}]},
+          "status": 409,
+          "reply": {"ok":false,"code":"press_conflict","error":"this press was used for something else"}
+        },
+        {
+          "note": "The first",
+          "at": 1770600060,
+          "claim": "fixer-1",
+          "status": 200,
+          "reply": {"job":"FIX-00000001"}
+        },
+        {
+          "note": "Is up",
+          "at": 1770600070,
+          "came": {"session":"fixer-1","event":"up"}
+        },
+        {
+          "note": "Its agent can neither ask for it nor take it away",
+          "at": 1770600080,
+          "as": "fixer-1",
+          "act": {"action":"finish","job":"FIX-00000001","on":false},
+          "status": 403,
+          "reply": {"ok":false,"code":"not_operator","error":"only the operator may do this"}
+        },
+        {
+          "note": "It names its pull request",
+          "at": 1770600090,
+          "as": "fixer-1",
+          "verb": {"verb":"ready","pr":"https://github.com/sample-org/recipe-box/pull/12"},
+          "status": 200,
+          "reply": {"ok":true,"job":"FIX-00000001","pr":"https://github.com/sample-org/recipe-box/pull/12","replayed":false}
+        },
+        {
+          "note": "Its turn ends",
+          "at": 1770600100,
+          "now": {"session":"fixer-1","now":"idle"}
+        },
+        {
+          "note": "The checks run",
+          "at": 1770600110,
+          "finisher": {"job":"FIX-00000001","event":"waits","why":"checks"}
+        },
+        {
+          "note": "They are what it waits for",
+          "at": 1770600120,
+          "read": "subjects=f-000000000001",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"ready","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":"idle"},"pr":"https://github.com/sample-org/recipe-box/pull/12","reason":null,"at":1770600030,"started_at":1770600060,"settled_at":1770600090,"finish":{"asked_at":1770600030,"waits":"checks","repairs":0,"merged_at":null,"resolved_at":null}}}]}
+        },
+        {
+          "note": "The checks fail, and its agent is asked to repair",
+          "at": 1770600130,
+          "finisher": {"job":"FIX-00000001","event":"repair","why":"failing"}
+        },
+        {
+          "note": "One repair is counted",
+          "at": 1770600140,
+          "read": "subjects=f-000000000001",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"ready","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":"idle"},"pr":"https://github.com/sample-org/recipe-box/pull/12","reason":null,"at":1770600030,"started_at":1770600060,"settled_at":1770600090,"finish":{"asked_at":1770600030,"waits":"repairing","repairs":1,"merged_at":null,"resolved_at":null}}}]}
+        },
+        {
+          "note": "Pushed, and ready again with the same one",
+          "at": 1770600150,
+          "as": "fixer-1",
+          "verb": {"verb":"ready","pr":"https://github.com/sample-org/recipe-box/pull/12"},
+          "status": 200,
+          "reply": {"ok":true,"job":"FIX-00000001","pr":"https://github.com/sample-org/recipe-box/pull/12","replayed":true}
+        },
+        {
+          "note": "Nothing was looked at since",
+          "at": 1770600160,
+          "read": "subjects=f-000000000001",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"ready","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":"idle"},"pr":"https://github.com/sample-org/recipe-box/pull/12","reason":null,"at":1770600030,"started_at":1770600060,"settled_at":1770600090,"finish":{"asked_at":1770600030,"waits":null,"repairs":1,"merged_at":null,"resolved_at":null}}}]}
+        },
+        {
+          "note": "Everything holds, so the merge is sent",
+          "at": 1770600170,
+          "finisher": {"job":"FIX-00000001","event":"sent"}
+        },
+        {
+          "note": "It is too late to take it away",
+          "at": 1770600180,
+          "as": "operator",
+          "act": {"action":"finish","job":"FIX-00000001","on":false},
+          "status": 409,
+          "reply": {"ok":false,"code":"merging","error":"its merge was sent to GitHub, which has not said yet what came of it"}
+        },
+        {
+          "note": "From every other one it can be",
+          "at": 1770600190,
+          "as": "operator",
+          "act": {"action":"finish_off"},
+          "status": 200,
+          "reply": {"ok":true,"off":1,"left":["FIX-00000001"]}
+        },
+        {
+          "note": "It is merged, and on the default branch",
+          "at": 1770600200,
+          "finisher": {"job":"FIX-00000001","event":"merged"}
+        },
+        {
+          "note": "The problem says that it was resolved by itself, and when that was asked for",
+          "at": 1770600210,
+          "finding": {"read":"id=f-000000000001"},
+          "status": 200,
+          "reply": {"finding":{"id":"f-000000000001","seq":1,"rev":3,"state":"resolved","submission_id":"sub-report-60","description":"Renaming a recipe drops its servings","impact":"The card shows an empty number","evidence":[{"text":"Renamed Soup to Stew: servings was empty after a reload"}],"next_check":"Rename a recipe and read its servings back","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","label":"rs-dev-a"},"run":null,"turn":null,"revision":null,"repeats":0,"created_at":1770600010,"updated_at":1770600200,"same_as":null,"fix":{"ref":"https://github.com/sample-org/recipe-box/pull/12","at":1770600090,"by":"agent"},"decided_at":1770600200,"seen_at":1770600010},"history":[{"kind":"decided","actor":{"kind":"operator"},"decision":"resolve","from":"open","to":"resolved","reason":"https://github.com/sample-org/recipe-box/pull/12","group":"f-000000000001","by_itself":{"job":"FIX-00000001","asked_at":1770600030},"rev":3,"at":1770600200},{"kind":"claimed","actor":{"kind":"agent","lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001"},"submission_id":"FIX-00000001","source":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","label":"FIX-00000001"},"run":null,"turn":null,"revision":null,"ref":"https://github.com/sample-org/recipe-box/pull/12","rev":2,"at":1770600090},{"kind":"captured","actor":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","name":"rs-dev-a"},"rev":1,"at":1770600010}],"next_before":null}
+        },
+        {
+          "note": "The job says so too, and no longer waits",
+          "at": 1770600220,
+          "read": "subjects=f-000000000001",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000001","job":{"id":"FIX-00000001","seq":1,"subject":"f-000000000001","repository":"recipe-box-0123abcd","state":"ready","held":null,"session":{"lineage":"d1d1d1d1-0000-4000-8000-0000000000d1","name":"FIX-00000001","now":"idle"},"pr":"https://github.com/sample-org/recipe-box/pull/12","reason":null,"at":1770600030,"started_at":1770600060,"settled_at":1770600090,"finish":{"asked_at":1770600030,"waits":null,"repairs":1,"merged_at":1770600200,"resolved_at":1770600200}}}]}
+        },
+        {
+          "note": "What is merged stays so",
+          "at": 1770600230,
+          "as": "operator",
+          "act": {"action":"finish","job":"FIX-00000001","on":false},
+          "status": 422,
+          "reply": {"ok":false,"code":"bad_state","state":"ready","error":"only a problem's fix job that is not over finishes by itself"}
+        },
+        {
+          "note": "The other job is an ordinary one now",
+          "at": 1770600240,
+          "read": "subjects=f-000000000002",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000002","job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770600030,"started_at":null,"settled_at":null,"finish":null}}]}
+        },
+        {
+          "note": "It is asked for after all",
+          "at": 1770600250,
+          "as": "operator",
+          "act": {"action":"finish","job":"FIX-00000002","on":true},
+          "status": 200,
+          "reply": {"ok":true,"job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770600030,"started_at":null,"settled_at":null,"finish":{"asked_at":1770600250,"waits":null,"repairs":0,"merged_at":null,"resolved_at":null}}}
+        },
+        {
+          "note": "Asked again, nothing changes",
+          "at": 1770600260,
+          "as": "operator",
+          "act": {"action":"finish","job":"FIX-00000002","on":true},
+          "status": 200,
+          "reply": {"ok":true,"job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"queued","held":null,"session":null,"pr":null,"reason":null,"at":1770600030,"started_at":null,"settled_at":null,"finish":{"asked_at":1770600250,"waits":null,"repairs":0,"merged_at":null,"resolved_at":null}}}
+        },
+        {
+          "note": "A job that is not there",
+          "at": 1770600270,
+          "as": "operator",
+          "act": {"action":"finish","job":"FIX-000000ff","on":true},
+          "status": 422,
+          "reply": {"ok":false,"code":"unknown_job","error":"there is no such fix job"}
+        },
+        {
+          "note": "The second",
+          "at": 1770600280,
+          "claim": "fixer-2",
+          "status": 200,
+          "reply": {"job":"FIX-00000002"}
+        },
+        {
+          "note": "Is up",
+          "at": 1770600290,
+          "came": {"session":"fixer-2","event":"up"}
+        },
+        {
+          "note": "It names its pull request",
+          "at": 1770600300,
+          "as": "fixer-2",
+          "verb": {"verb":"ready","pr":"https://github.com/sample-org/recipe-box/pull/13"},
+          "status": 200,
+          "reply": {"ok":true,"job":"FIX-00000002","pr":"https://github.com/sample-org/recipe-box/pull/13","replayed":false}
+        },
+        {
+          "note": "The bug is reported once more",
+          "at": 1770600310,
+          "as": "rs-dev-b",
+          "finding": {"submit":{"submission_id":"sub-report-62","description":"The recipe list is not sorted after an import","impact":"A new recipe is hard to find","evidence":[{"text":"Imported Apple pie: it was the last row"}],"next_check":"Import one recipe and read the order","repeats":"f-000000000002"}},
+          "status": 200,
+          "reply": {"ok":true,"id":"f-000000000002","rev":3,"replayed":false}
+        },
+        {
+          "note": "The merge is sent",
+          "at": 1770600320,
+          "finisher": {"job":"FIX-00000002","event":"sent"}
+        },
+        {
+          "note": "It is merged",
+          "at": 1770600330,
+          "finisher": {"job":"FIX-00000002","event":"merged"}
+        },
+        {
+          "note": "The operator judges the new report: nothing was resolved",
+          "at": 1770600340,
+          "read": "subjects=f-000000000002",
+          "status": 200,
+          "reply": {"jobs":[{"subject":"f-000000000002","job":{"id":"FIX-00000002","seq":2,"subject":"f-000000000002","repository":"recipe-box-0123abcd","state":"ready","held":null,"session":{"lineage":"d2d2d2d2-0000-4000-8000-0000000000d2","name":"FIX-00000002","now":"busy"},"pr":"https://github.com/sample-org/recipe-box/pull/13","reason":null,"at":1770600030,"started_at":1770600280,"settled_at":1770600300,"finish":{"asked_at":1770600250,"waits":"new_report","repairs":0,"merged_at":1770600330,"resolved_at":null}}}]}
+        },
+        {
+          "note": "The problem still waits with that fix",
+          "at": 1770600350,
+          "finding": {"read":"id=f-000000000002"},
+          "status": 200,
+          "reply": {"finding":{"id":"f-000000000002","seq":2,"rev":3,"state":"open","submission_id":"sub-report-61","description":"The recipe list is not sorted after an import","impact":"A new recipe is hard to find","evidence":[{"text":"Imported Apple pie: it was the last row"}],"next_check":"Import one recipe and read the order","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","label":"rs-dev-a"},"run":null,"turn":null,"revision":null,"repeats":1,"created_at":1770600020,"updated_at":1770600310,"same_as":null,"fix":{"ref":"https://github.com/sample-org/recipe-box/pull/13","at":1770600300,"by":"agent"},"decided_at":null,"seen_at":1770600310},"history":[{"kind":"repeated","actor":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-0000000000b0","name":"rs-dev-b"},"source":{"lineage":"b0b0b0b0-0000-4000-8000-0000000000b0","label":"rs-dev-b"},"run":null,"turn":null,"revision":null,"submission_id":"sub-report-62","description":"The recipe list is not sorted after an import","impact":"A new recipe is hard to find","evidence":[{"text":"Imported Apple pie: it was the last row"}],"next_check":"Import one recipe and read the order","rev":3,"at":1770600310},{"kind":"claimed","actor":{"kind":"agent","lineage":"d2d2d2d2-0000-4000-8000-0000000000d2","name":"FIX-00000002"},"submission_id":"FIX-00000002","source":{"lineage":"d2d2d2d2-0000-4000-8000-0000000000d2","label":"FIX-00000002"},"run":null,"turn":null,"revision":null,"ref":"https://github.com/sample-org/recipe-box/pull/13","rev":2,"at":1770600300},{"kind":"captured","actor":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-0000000000a0","name":"rs-dev-a"},"rev":1,"at":1770600020}],"next_before":null}
+        },
+        {
+          "note": "Whether pull requests get checks, where nobody can say",
+          "at": 1770600360,
+          "read": "checks=recipe-box-0123abcd",
+          "status": 200,
+          "reply": {"checks":[{"repository":"recipe-box-0123abcd","checks":null}]}
+        }
+      ]
+    },
+    {
       "name": "Everything is off with shared memory",
       "steps": [
         {
@@ -1565,6 +1820,19 @@
     {"why":"a limit of none","read":"limit=0"},
     {"why":"a limit over the most","read":"limit=101"},
     {"why":"before no job","read":"before=0"},
+    {"why":"a start that says it does not finish","act":{"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"}],"finish":false}},
+    {"why":"a start that finishes nothing it names","act":{"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"}],"finish":null}},
+    {"why":"a lesson that finishes by itself","act":{"action":"start","press":"press-000001","subjects":[{"id":"L-00000001","if_rev":1,"repository":"recipe-box-0123abcd"}],"finish":true}},
+    {"why":"one lesson among them","act":{"action":"start","press":"press-000001","subjects":[{"id":"f-000000000001","if_rev":1,"repository":"recipe-box-0123abcd"},{"id":"L-00000001","if_rev":1,"repository":"recipe-box-0123abcd"}],"finish":true}},
+    {"why":"a finish of no job","act":{"action":"finish","on":true}},
+    {"why":"a finish that does not say which","act":{"action":"finish","job":"FIX-00000001"}},
+    {"why":"a finish of text","act":{"action":"finish","job":"FIX-00000001","on":"yes"}},
+    {"why":"a finish of a subject","act":{"action":"finish","job":"f-000000000001","on":true}},
+    {"why":"finish off for one job","act":{"action":"finish_off","job":"FIX-00000001"}},
+    {"why":"a ready that asks for a merge","verb":{"verb":"ready","pr":"https://github.com/sample-org/recipe-box/pull/12","finish":true}},
+    {"why":"the checks of nothing","read":"checks="},
+    {"why":"the checks of one repository twice","read":"checks=recipe-box-0123abcd,recipe-box-0123abcd"},
+    {"why":"the checks of a path","read":"checks=../../recipe-box"},
     {"why":"landed of nothing","landed":{"fixes":[]}},
     {"why":"landed of text","landed":{"fixes":[{"ref":"main"}]}},
     {"why":"landed of an option","landed":{"fixes":[{"ref":"--help"}]}},

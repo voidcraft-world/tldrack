@@ -4,7 +4,7 @@ LANDED MEANS ON THE DEFAULT BRANCH, for a pull request and for a commit alike, s
 an ancestor of `HEAD`, which on GitHub is the default branch? A pull request that merged into another branch is `open` until
 its merge commit is there. The words are `schemas/src/fixes.ts`'s.
 
-NOTHING IS ASKED UNLESS A PAGE ASKS. There is no timer here. What was answered is kept in memory: `landed` for good, anything
+NOTHING IS ASKED UNLESS A PAGE ASKS, or a job that merged by itself has to prove it (`finish.py`). There is no timer here. What was answered is kept in memory: `landed` for good, anything
 else for `PAUSE_SECONDS`, after which the next read asks again. A restart forgets it, which costs one more read.
 
 A READ IS BOUNDED THREE WAYS: `ASKED_MAX` links, `CALLS_AT_ONCE` calls, and `READ_SECONDS` in all, past which no call can run
@@ -154,6 +154,15 @@ class LandedFixes:
                 for (ref, _repository), answer in zip(asked, answers, strict=True)
             ]
         }
+
+    def slug(self, repository: str) -> str | None:
+        """`owner/name` of a served repository, or None when it is not on GitHub or nobody can say."""
+        found = self._slug(repository)
+        return found if isinstance(found, str) else None
+
+    def state(self, link: str) -> str:
+        """What became of one pull request, in the wire's words (`finish.py`)."""
+        return str(self.read({"fixes": [{"ref": link}]})["fixes"][0]["state"])
 
     def _slug(self, repository: str | None) -> str | Answer:
         """`owner/name` of a served repository's origin on GitHub. The key alone never reaches git."""

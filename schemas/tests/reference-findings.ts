@@ -193,11 +193,16 @@ export class ReferenceFindings {
     return { ...held.record, same_as: held.record.same_as === null ? null : this.head(held).record.id };
   }
 
-  private decide(target: Held, { action, reason }: FindingDecisionAction, at: number, group?: string): FindingRecord | null {
+  /** Resolve a whole problem for a job that finished by itself. */
+  resolve(head: string, reason: string, by_itself: { job: string; asked_at: number }, at: number): void {
+    for (const held of this.problems().find(([first]) => first!.record.id === head)!) this.decide(held, { action: 'resolve', id: head, if_rev: 1, reason }, at, head, by_itself);
+  }
+
+  private decide(target: Held, { action, reason }: FindingDecisionAction, at: number, group?: string, by_itself?: { job: string; asked_at: number }): FindingRecord | null {
     const from = target.record.state;
     const to = finding_next_state(from, action);
     if (to === null) return null;
-    const entry = { kind: 'decided', actor: { kind: 'operator' }, decision: action, from, to, reason, ...(group && { group }) } as const;
+    const entry = { kind: 'decided', actor: { kind: 'operator' }, decision: action, from, to, reason, ...(group && { group }), ...(by_itself && { by_itself }) } as const;
     return this.append(target, entry, at, { state: to, decided_at: at });
   }
 

@@ -226,7 +226,70 @@ def test_the_shipped_bridge_names_the_double_nowhere_but_in_one_note():
     assert {name: count for name, count in named.items() if count} == {"main.py": 1}
 
 
-def test_its_github_merges_and_opens_nothing(workers):
-    for argv in (["pr", "merge", "12", "--repo", "example/shop"], ["pr", "create"], ["pr", "view"], ["api", "user"], []):
-        ran = subprocess.run(["gh", *argv], env=workers, capture_output=True, text=True, timeout=30)
-        assert (ran.returncode, ran.stdout) == (1, ""), argv
+def gh(env: dict[str, str], *argv: str) -> tuple[int, str]:
+    ran = subprocess.run(["gh", *argv], env=env, capture_output=True, text=True, timeout=30)
+    return ran.returncode, ran.stdout
+
+
+def merge(number: int = 12, head: str = "a" * 40, *more: str) -> list[str]:
+    return ["pr", "merge", str(number), "--repo", "example/shop", "--squash", "--match-head-commit", head, *more]
+
+
+def test_its_github_opens_nothing_and_merges_nothing_that_no_test_described(workers, tmp_path):
+    pulls = {
+        12: {"state": "open", "branch": "FIX-00000001", "head": "a" * 40, "checks": "red"},
+        13: {"state": "closed", "branch": "FIX-00000001", "head": "a" * 40},
+        14: "open",
+    }
+    known = {f"https://github.com/example/shop/pull/{number}": one for number, one in pulls.items()}
+    for said in ({}, known):
+        (tmp_path / review_double.FOLDER / "pulls.json").write_text(json.dumps(said), encoding="utf-8")
+        for argv in (merge(12), merge(13), merge(14), merge(15), ["pr", "create"], ["pr", "view"], ["api", "user"], ["api"], []):
+            assert gh(workers, *argv) == (1, ""), argv
+
+
+def test_its_github_merges_one_that_a_test_described_once_and_at_its_commit(workers, tmp_path):
+    link = "https://github.com/example/shop/pull/12"
+    file = tmp_path / review_double.FOLDER / "pulls.json"
+    file.write_text(json.dumps({link: {"state": "open", "branch": "FIX-00000001", "head": "a" * 40}}), encoding="utf-8")
+    view = ["pr", "view", "12", "--repo", "example/shop", "--json", "state"]
+    assert json.loads(gh(workers, *view)[1])["statusCheckRollup"][0]["conclusion"] == "SUCCESS"
+    for refused in (merge(head="b" * 40), merge(12, "a" * 40, "--admin"), merge(12, "a" * 40, "--auto")):
+        assert gh(workers, *refused) == (1, ""), refused
+    assert gh(workers, *merge())[0] == 0 and json.loads(gh(workers, *view)[1])["state"] == "MERGED"
+    assert gh(workers, *merge()) == (1, "")
+
+
+def test_what_reads_as_githubs_is_fetched_from_the_racks_own_origin(workers, tmp_path):
+    """And nothing else goes over its `ssh`."""
+    who = ["-c", "user.name=a", "-c", "user.email=a@example.org"]
+    subprocess.run(["git", "init", "-q", "-b", "main", tmp_path / "shop"], check=True)
+    subprocess.run(["git", *who, "-C", tmp_path / "shop", "commit", "-q", "--allow-empty", "-m", "Start"], check=True)
+    subprocess.run(["git", "clone", "-q", "--bare", tmp_path / "shop", tmp_path / "origin.git"], check=True)
+    ssh = tmp_path / review_double.FOLDER / "bin" / "ssh"
+    listed = ["git", "-c", f"core.sshCommand={ssh}", "ls-remote", "git@github.com:example/shop.git", "refs/heads/main"]
+    assert "refs/heads/main" in subprocess.run(listed, env=workers, capture_output=True, text=True, check=True, timeout=30).stdout
+    assert subprocess.run(["ssh", "example.org", "ls"], env=workers, capture_output=True, timeout=30).returncode == 255
+
+
+def test_a_turn_is_judged_done_only_while_a_test_says_so(tmp_path):
+    class Store:
+        def __init__(self) -> None:
+            self.landed: list[tuple] = []
+
+        def begin_open_work(self, _session: str, ended_at: float | None = None) -> int | None:
+            return 7
+
+        def turn_ended(self, _session: str, _token: int) -> float:
+            return 5.0
+
+        def set_open_work(self, *verdict: object) -> None:
+            self.landed.append(verdict)
+
+    flag, store = tmp_path / "checkmark", Store()
+    review_double.draw_checkmarks(Store, flag)
+    assert store.begin_open_work("wt-one") == 7 and store.landed == []
+    flag.touch()
+    assert store.begin_open_work("wt-one", 5.0) == 7
+    ((session, token, verdict),) = store.landed
+    assert (session, token, verdict["ended_at"]) == ("wt-one", 7, 5.0)

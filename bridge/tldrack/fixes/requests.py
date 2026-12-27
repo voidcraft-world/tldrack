@@ -27,9 +27,9 @@ def _must(holds: bool, message: str) -> None:
         raise invalid(message)
 
 
-def _fields(what: str, body: object, *names: str) -> dict[str, Any]:
-    if not isinstance(body, dict) or set(body) != set(names):
-        raise invalid(f"{what} takes {', '.join(names)}, and nothing else")
+def _fields(what: str, body: object, *names: str, may: str | None = None) -> dict[str, Any]:
+    if not isinstance(body, dict) or set(body) - {may} != set(names):
+        raise invalid(f"{what} takes {', '.join(names)}{f', at most {may}' if may else ''}, and nothing else")
     return body
 
 
@@ -74,11 +74,14 @@ def fix_action(body: object) -> dict[str, Any]:
     """`POST /fixes/action` from its parsed JSON body: the body, checked."""
     action = body.get("action") if isinstance(body, dict) else None
     if action == "start":
-        fields = _fields("a start", body, "action", "press", "subjects")
+        fields = _fields("a start", body, "action", "press", "subjects", may="finish")
         _must(_matches(FINDING_SUBMISSION_ID_RE, fields["press"]), "press is 8 to 80 letters, digits, '.', '_' and '-'")
         subjects, most = fields["subjects"], wire.FIX_SUBJECTS_MAX
         _must(isinstance(subjects, list) and 1 <= len(subjects) <= most, f"a start names 1 to {most} subjects")
-        _must(not _twice([_started(subject)["id"] for subject in subjects]), "a subject is named once")
+        ids = [_started(subject)["id"] for subject in subjects]
+        _must(not _twice(ids), "a subject is named once")
+        _must(fields.get("finish", True) is True, "finish is true, or it is left out")
+        _must("finish" not in fields or not any(map(wire.fix_is_lesson, ids)), "only a problem's fix job finishes by itself")
         return fields
     if action == "stop":
         fields = _fields("a stop", body, "action", "job")
@@ -86,6 +89,13 @@ def fix_action(body: object) -> dict[str, Any]:
         return fields
     if action == "stop_queued":
         return _fields("a stop of the queue", body, "action")
+    if action == "finish":
+        fields = _fields("a finish", body, "action", "job", "on")
+        _must(_matches(wire.FIX_JOB_RE, fields["job"]), "job is the id of a fix job")
+        _must(isinstance(fields["on"], bool), "on is true or false")
+        return fields
+    if action == "finish_off":
+        return _fields("a finish taken away from every job", body, "action")
     if action == "limit":
         fields, low, high = _fields("a limit", body, "action", "limit"), wire.FIX_LIMIT_MIN, wire.FIX_LIMIT_MAX
         _must(_is_int(fields["limit"], low, high), f"limit is an integer from {low} to {high}")
@@ -114,16 +124,16 @@ def fix_verb(body: object) -> dict[str, Any]:
 
 
 def fix_read(query: str) -> dict[str, Any]:
-    """`GET /fixes` from its query string (no `?`): `{subjects}` or `{suggest}`, each a list, or a page's filters, its `limit`
-    filled in."""
+    """`GET /fixes` from its query string (no `?`): `{subjects}`, `{suggest}` or `{checks}`, each a list, or a page's filters,
+    its `limit` filled in."""
     try:
         raw: dict[str, Any] = query_fields(query, ("limit", "before"))
     except ValueError:
         raise invalid("a read names each parameter once") from None
-    for name in ("subjects", "suggest"):
+    for name, is_one in (("subjects", _is_subject), ("suggest", _is_subject), ("checks", is_repository)):
         if name in raw:
             named = _fields(f"a read of {name}", raw, name)[name].split(",")
-            return {name: _listed(name, named, _is_subject)}
+            return {name: _listed(name, named, is_one)}
     _must(raw.keys() <= {"subject", "state", "limit", "before"}, "a page takes at most subject, state, limit and before")
     page = {"limit": wire.FIXES_PAGE_DEFAULT, **raw}
     _must("subject" not in page or _is_subject(page["subject"]), "subject is the id of a finding or of a lesson")

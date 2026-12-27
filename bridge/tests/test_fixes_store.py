@@ -22,6 +22,7 @@ from tldrack import findings, rack_db
 from tldrack.findings import FINDING_CLAIMS_MAX, FindingFixClaim, FindingRefused, FindingStore
 from tldrack.fixes import wire
 from tldrack.fixes.engine import FixEngine, Rack, wire_job
+from tldrack.fixes.finishes import FixFinishes
 from tldrack.fixes.store import Asked, FixRefused, FixStore, StoredJob
 from tldrack.rack_db import RackDb
 from tldrack.session_engine import LiveSession
@@ -31,6 +32,8 @@ EXCHANGE = json.loads(
 )
 BOX = "recipe-box-0123abcd"
 PULL = "https://github.com/sample-org/recipe-box/pull/12"
+#: The commit that every `ready` of a replay stands for.
+HEAD = "a" * 40
 
 
 @pytest.fixture
@@ -76,7 +79,8 @@ def refusal(call, *args) -> FixRefused:
 
 
 def everything(path: Path) -> list[tuple]:
-    tables = ("fix_jobs", "fix_job_moves", "fix_presses", "fix_limit", "finding_entries")
+    tables = ("fix_jobs", "fix_job_moves", "fix_presses", "fix_limit", "fix_finishes", "fix_finish_moves")
+    tables += ("finding_entries",)
     with RackDb(path).read() as conn:
         return [tuple(row) for table in tables for row in conn.execute(f"SELECT * FROM {table}")]
 
@@ -117,6 +121,7 @@ class Replay:
             new_lineage=lambda: self.next_lineage,
             lessons_on=lambda: self.lessons_are_on,
         )
+        self.finishes = FixFinishes(self.store)
         self.lessons = self.runs.store(db)
 
     def live(self, lineage: str | None) -> Mapping[str, LiveSession] | None:
@@ -154,7 +159,8 @@ class Replay:
     def act(self, body: dict) -> dict:
         if body["action"] == "start":
             asked = [Asked(one["id"], one["if_rev"], one["repository"]) for one in body["subjects"]]
-            pressed = self.store.start(body["press"], asked, EXCHANGE["world"]["repositories"])
+            served, finish = EXCHANGE["world"]["repositories"], "finish" in body
+            pressed = self.store.start(body["press"], asked, served, finish=finish)
             subjects = [{**one._asdict(), "job": self.said(one.job)} for one in pressed.subjects]
             return {"ok": True, "subjects": subjects, "replayed": pressed.replayed}
         if body["action"] == "stop":
@@ -163,6 +169,11 @@ class Replay:
             return {"ok": True, "stopped": self.store.stop_queued()}
         if body["action"] == "limit":
             return {"ok": True, "limit": self.store.set_limit(body["limit"])}
+        if body["action"] == "finish":
+            return {"ok": True, "job": self.said(self.finishes.want(body["job"], body["on"]))}
+        if body["action"] == "finish_off":
+            off, left = self.finishes.want_none()
+            return {"ok": True, "off": off, "left": left}
         return {"ok": True, **self.closed(body["jobs"])}
 
     def verb(self, session: dict, body: dict) -> dict:
@@ -171,7 +182,7 @@ class Replay:
             job = self.store.of_session(lineage)
             return {"ok": True, "job": job["id"], "repository": job["repository"]}
         if body["verb"] == "ready":
-            said = self.store.ready(lineage, session["name"], body["pr"])
+            said = self.store.ready(lineage, session["name"], body["pr"], HEAD)
             return {"ok": True, "job": said.job["id"], "pr": said.job["pr"], "replayed": said.replayed}
         said = self.store.cannot(lineage, body["reason"])
         return {"ok": True, "job": said.job["id"], "replayed": said.replayed}
@@ -211,6 +222,9 @@ class Replay:
         if "lessons" in step:
             self.lessons_are_on = step["lessons"] == "on"
             return None
+        if "finisher" in step:
+            self.finisher(**step["finisher"])
+            return None
         if "hold" in step:
             self.store.hold({step["hold"]["job"]: step["hold"]["why"]})
             return None
@@ -224,6 +238,18 @@ class Replay:
         elif told["now"] == "gone":
             self.store.gone(lineage)
         return None
+
+    def finisher(self, job: str, event: str, why: str = "") -> None:
+        (one,) = [one for one in self.finishes.open() if one.job["id"] == job]
+        if event == "waits":
+            assert self.finishes.wait(one, why)
+        elif event == "repair":
+            assert self.finishes.ask_repair(one, why, lambda *_told: None, "", "")
+        elif event == "sent":
+            assert self.finishes.sending(one)
+        else:
+            self.finishes.merged(one)
+            self.finishes.settle(one)
 
     def lesson(self, step: dict, _who: str | None) -> tuple[int, dict] | None:
         if "end" in step:
@@ -239,12 +265,13 @@ class Replay:
 
 
 def at_the_store(step: dict) -> bool:
-    """Not what a route refuses for who asks, nor which repository a page suggests."""
-    return (step.get("reply") or {}).get("code") != "not_operator" and not str(step.get("read")).startswith("suggest=")
+    """Not what a route refuses for who asks, nor what it asks of the repositories."""
+    asked = str(step.get("read")).startswith(("suggest=", "checks="))
+    return (step.get("reply") or {}).get("code") != "not_operator" and not asked
 
 
 @pytest.mark.parametrize("reopened", [False, True], ids=["one bridge", "a restart before every step"])
-@pytest.mark.parametrize("scenario", EXCHANGE["scenarios"][:5], ids=lambda scenario: scenario["name"])
+@pytest.mark.parametrize("scenario", EXCHANGE["scenarios"][:6], ids=lambda scenario: scenario["name"])
 def test_the_wire_exchange_replays_against_the_store(path, scenario, reopened):
     """Every status and every reply, field for field, but for a refusal's wording and what the route adds (`at_the_store`)."""
     replay = Replay(path)

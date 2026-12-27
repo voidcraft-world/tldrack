@@ -45,6 +45,8 @@ const ACTION_REPLIES: Record<string, z.ZodType> = {
   stop_queued: fixes.fix_stop_queued_reply_schema,
   limit: fixes.fix_limit_reply_schema,
   close_sessions: fixes.fix_closed_reply_schema,
+  finish: fixes.fix_finish_reply_schema,
+  finish_off: fixes.fix_finish_off_reply_schema,
 };
 const VERB_REPLIES: Record<string, z.ZodType> = { brief: fixes.fix_brief_reply_schema, ready: fixes.fix_ready_reply_schema, cannot: fixes.fix_cannot_reply_schema };
 
@@ -65,6 +67,7 @@ function reply_schema({ status, act, verb, read, count, finding, lesson }: Step)
   if (read === undefined) return null;
   const asked = new URLSearchParams(read);
   if (asked.has('subjects')) return fixes.fix_subjects_reply_schema;
+  if (asked.has('checks')) return fixes.fix_checks_reply_schema;
   return asked.has('suggest') ? fixes.fix_suggest_reply_schema : fixes.fix_page_reply_schema;
 }
 
@@ -177,6 +180,24 @@ describe('a job', () => {
     assert.deepEqual(standings.filter((standing) => !fixes.fix_can_start(standing)), ['resolved', 'dismissed', 'draft', 'dropped', 'retired']);
   });
 
+  it('is read from a bridge that finishes nothing by itself', () => {
+    const { finish, ...older } = ready;
+    assert.equal(finish, null);
+    assert.deepEqual(fixes.fix_job_schema.parse(older), older);
+  });
+
+  it('waits for the bridge or for the operator, and never for both', () => {
+    assert.equal(new Set([...fixes.FIX_WAITS_ITSELF, ...fixes.FIX_WAITS_OPERATOR]).size, fixes.FIX_WAITS_ITSELF.length + fixes.FIX_WAITS_OPERATOR.length);
+  });
+
+  it('says in the history that it was resolved by itself, and on whose word', () => {
+    const { history } = reply_to<findings.FindingDetailReply>('The problem says that it was resolved by itself');
+    const entry = history.find(({ kind }) => kind === 'decided') as Extract<findings.FindingEntry, { kind: 'decided' }>;
+    assert.deepEqual([entry.decision, entry.by_itself], ['resolve', { job: 'FIX-00000001', asked_at: entry.by_itself!.asked_at }]);
+    assert.ok(entry.by_itself!.asked_at < entry.at);
+  });
+
+  const finishing: fixes.FixFinish = { asked_at: 1, waits: null, repairs: 0, merged_at: null, resolved_at: null };
   it('is no record that contradicts itself', () => {
     for (const job of [queued, ready, set_aside]) assert.deepEqual(fixes.fix_job_schema.parse({ ...job, colour: 1 }), job, 'what a newer bridge adds is dropped');
     const bad: Array<[string, unknown]> = [
@@ -192,6 +213,11 @@ describe('a job', () => {
       ['a cannot that does not say why', { ...ready, state: 'cannot', pr: null }],
       ['a reason of a ready job', { ...ready, reason: 'It is slow' }],
       ['held with its session up', { ...ready, held: 'no_account' }],
+      ['a lesson that finishes by itself', { ...ready, subject: 'L-00000001', finish: finishing }],
+      ['one at work that waits to be finished', { ...queued, finish: { ...finishing, waits: 'checks' } }],
+      ['resolved and not merged', { ...ready, finish: { ...finishing, resolved_at: 5 } }],
+      ['resolved, and waiting', { ...ready, finish: { ...finishing, waits: 'merging', merged_at: 5, resolved_at: 5 } }],
+      ['repaired too often', { ...ready, finish: { ...finishing, repairs: fixes.FIX_REPAIRS_MAX + 1 } }],
     ];
     for (const [why, job] of bad) assert.equal(accepts(fixes.fix_job_schema, job), false, why);
   });
@@ -229,7 +255,7 @@ describe('what a press, a verb and a read say', () => {
   });
 
   it('builds each read as its query, and reads the same one back', () => {
-    const reads: fixes.FixReadRequestInput[] = [{ subjects: ['f-000000000001', 'L-00000001'] }, { suggest: ['L-00000001'] }, { subject: 'f-000000000001', state: 'cannot', limit: 5, before: 9 }];
+    const reads: fixes.FixReadRequestInput[] = [{ subjects: ['f-000000000001', 'L-00000001'] }, { suggest: ['L-00000001'] }, { checks: ['recipe-box-0123abcd', 'tide-table-4567cdef'] }, { subject: 'f-000000000001', state: 'cannot', limit: 5, before: 9 }];
     for (const read of reads) assert.deepEqual(fixes.parse_fixes_query(new URLSearchParams(fixes.fixes_query(read))).data, read);
     assert.deepEqual(fixes.parse_fixes_query(new URLSearchParams('')).data, { limit: fixes.FIXES_PAGE_DEFAULT });
   });

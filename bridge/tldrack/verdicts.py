@@ -77,12 +77,13 @@ def clean_verdict(verdict: object) -> dict | None:
     checkpoint, sha = verdict.get("checkpoint"), verdict.get("state_sha")
     model, version = verdict.get("model"), verdict.get("v")
     asked, read = verdict.get("asked", False), verdict.get("read", False)
-    asked_p = verdict.get("asked_p")
+    asked_p, ended_at = verdict.get("asked_p"), verdict.get("ended_at")
     label = verdict.get("operator")
     operator = clean_operator_label(label) if label is not None else None
     if not (
         (label is None or operator is not None)
         and _optional(asked_p, _unit(asked_p))
+        and _optional(ended_at, isinstance(ended_at, float) and ended_at >= 0)
         and isinstance(asked, bool)
         and isinstance(read, bool)
         and _unit(p)
@@ -126,6 +127,8 @@ def clean_verdict(verdict: object) -> dict | None:
         cleaned["codex_turn_sha"] = turn_sha
     if asked_p is not None:
         cleaned["asked_p"] = float(asked_p)  # Laya's intent answer (open_work.py § An answer to read)
+    if ended_at is not None:
+        cleaned["ended_at"] = ended_at  # when the judged turn ended (fixes/finish.py § THE CHECKMARK)
     if operator is not None:
         cleaned["operator"] = operator
     return cleaned

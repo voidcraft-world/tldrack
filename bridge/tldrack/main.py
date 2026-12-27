@@ -275,6 +275,10 @@ from tldrack.fixes.wire import (
 from tldrack.fixes.engine import FIRST_LINE as FIX_FIRST_LINE
 from tldrack.fixes.engine import FixEngine
 from tldrack.fixes.engine import Rack as FixRack
+from tldrack.fixes.finish import FixFinisher
+from tldrack.fixes.finish import Rack as FinishRack
+from tldrack.fixes.finish import Turn as FixTurn
+from tldrack.fixes.finishes import FixFinishes
 from tldrack.fixes.store import FixRefused, FixStore
 from tldrack.fixes.worktrees import Worktrees as FixWorktrees
 from tldrack.fixes.worktrees import session_name as fix_session_name
@@ -697,8 +701,8 @@ def _open_work_fields(previous: dict, *, clear: bool) -> dict:
     """`open_work` + its `turn` token, carried forward or cleared. Clearing takes a new
     token, which is what voids a verdict still in flight (`set_open_work`)."""
     if clear:
-        return {"open_work": None, "turn": next(_TURN_TOKENS)}
-    return {"open_work": previous.get("open_work"), "turn": previous.get("turn", 0)}
+        return {"open_work": None, "turn": next(_TURN_TOKENS), "turn_ended": None}
+    return {name: previous.get(name, default) for name, default in (("open_work", None), ("turn", 0), ("turn_ended", None))}
 
 
 class StatusStore:
@@ -994,15 +998,35 @@ class StatusStore:
                 entry["quiet"] = value
             return refusal
 
-    def begin_open_work(self, session: str) -> int | None:
+    def begin_open_work(self, session: str, ended_at: float | None = None) -> int | None:
         """Open a judgement for the turn that just ended: clears the old verdict and
-        returns the token `set_open_work` must present. None for an unknown session."""
+        returns the token `set_open_work` must present. None for an unknown session. `ended_at`: when it ended, for one
+        that ended before this bridge heard of it."""
         with self._lock:
             entry = self._sessions.get(session)
             if entry is None:
                 return None
             entry.update(_open_work_fields(entry, clear=True))
+            entry["turn_ended"] = time.time() if ended_at is None else ended_at
             return entry["turn"]
+
+    def turn_ended(self, session: str, token: int) -> float | None:
+        """When the turn of this token ended, while the row still holds it."""
+        with self._lock:
+            entry = self._sessions.get(session)
+            return entry.get("turn_ended") if entry is not None and entry.get("turn") == token else None
+
+    def latest_turn(self, session: str) -> tuple[float | None, bool]:
+        """When the session's latest turn ended, and whether the row draws the ✅ for it: Laya's band or the operator's label
+        (fixes/finish.py § THE CHECKMARK). No time: it runs, or this bridge cannot say. A verdict says when the turn it judged
+        ended, so one that a restart brought back says the same."""
+        with self._lock:
+            entry = self._sessions.get(session)
+            if entry is None or entry["state"] == "busy":
+                return None, False
+            verdict = entry.get("open_work")
+            ended = (verdict or {}).get("ended_at", entry.get("turn_ended"))
+            return ended, verdict_row_fields(verdict)["work_done"] is True
 
     def set_open_work(self, session: str, token: int, verdict: dict) -> bool:
         """Land a verdict, compare-and-set on the turn token — False when a newer
@@ -1635,11 +1659,12 @@ def build_status_handler(
     lead_service: LeadService | None = None
     playbook_engine: PlaybookEngine | None = None
     fix_engine: FixEngine | None = None
+    fix_finisher: FixFinisher | None = None
     fix_service: FixService | None = None
 
     def engines_look() -> None:
         """A session ended, was renamed or ended its turn: an engine with open work looks at once (session_engine.py)."""
-        for engine in (playbook_engine, fix_engine):
+        for engine in (playbook_engine, fix_engine, fix_finisher):
             if engine is not None:
                 engine.session_moved()
 
@@ -2134,6 +2159,9 @@ def build_status_handler(
         # could not know the copy was on disk yet).
         origin = judged_from.get(session)
         kept = verdicts is not None and origin is not None and origin[0] == token
+        ended_at = store.turn_ended(session, token)
+        if ended_at is not None:
+            verdict = {**verdict, "ended_at": ended_at}
         if kept:
             verdicts.set(session, verdict, origin[1], origin[2])
         if not store.set_open_work(session, token, verdict):
@@ -2334,7 +2362,8 @@ def build_status_handler(
             state = reading.state_as(kept["verdict"]["v"]) if reading is not None else None
             verdict = restorable(kept, entry.agent_session_id, state)
             if verdict is not None:
-                token = store.begin_open_work(session)
+                # A copy from before turns had a time is of no known one: 0, never now.
+                token = store.begin_open_work(session, verdict.get("ended_at", 0.0))
                 if token is not None and store.set_open_work(session, token, verdict):
                     open_work_reactions.restored(session, verdict)
                     click.echo(f"  open-work: {session}: p={verdict['p']:.2f}  (restored)")
@@ -2354,7 +2383,8 @@ def build_status_handler(
                 return None
             return reading
 
-        if judge_turn_end(session, store.begin_open_work(session), transcript_path, conversation, unjudged_turn):
+        missed = store.begin_open_work(session, entry.status_at)
+        if judge_turn_end(session, missed, transcript_path, conversation, unjudged_turn):
             click.echo(f"  open-work: {session}: judging a turn end the bridge missed")
 
     def task_reader(session: str, path: object, conversation: str, payload: dict) -> Callable[[], TurnReading | None] | None:
@@ -2939,6 +2969,9 @@ def build_status_handler(
         conversation = hooked_conversation(session)
         return opening.get("uuid") if conversation is not None and opening.get("sessionId") == conversation else None
 
+    # Asked by a page, and by a fix job that merged by itself.
+    landed_fixes = LandedFixes(run_gh, lambda key: lead_service.repository_root(key) if lead_service is not None else None)
+
     # Findings (findings.py) are in it too, behind the same switch.
     finding_routes = (
         FindingRoutes(
@@ -2946,7 +2979,7 @@ def build_status_handler(
             role_of=lambda session: lead_service.role_of(session) if lead_service is not None else None,
             turn_of=running_turn,
             summaries=lambda: checklists.summaries() if checklists is not None else {},
-            landed=LandedFixes(run_gh, lambda key: lead_service.repository_root(key) if lead_service is not None else None),
+            landed=landed_fixes,
         )
         if rack_db is not None
         else None
@@ -3219,7 +3252,28 @@ def build_status_handler(
             except LeadError:
                 return None  # an audit's stamp, or a store that was put back from before the run
 
-        fix_service = FixService(fix_engine, fix_worktrees.served, session_directories, run_repository)
+        def type_to_fix(conn: sqlite3.Connection, session: str, lineage: str, line: str) -> None:
+            typist.queue(session, lineage, "fix", line, conn=conn)
+
+        # What merges a fix job that the operator started to finish by itself (fixes/finish.py). STARTED as the engine is.
+        fix_finisher = FixFinisher(
+            FixFinishes(fix_engine.store),
+            FinishRack(
+                sessions=fix_engine.rack.sessions,
+                turn=lambda session: FixTurn(*store.latest_turn(session)),
+                gh=run_gh,
+                git=run_git,
+                slug=landed_fixes.slug,
+                root=lead_service.repository_root,
+                landed=landed_fixes.state,
+                tell=type_to_fix,
+                close=fix_engine.close_sessions,
+                on=lambda: switches.on(SHARED_MEMORY),
+                changed=notify_snapshot,
+                log=lambda message: click.echo(message, err=True),
+            ),
+        )
+        fix_service = FixService(fix_engine, fix_finisher, fix_worktrees.served, session_directories, run_repository)
 
     class StatusHandler(BridgeHandler):
         """The core's handler (guards, CORS, plugins, /snapshot) plus this
@@ -5746,7 +5800,7 @@ def build_status_handler(
 
         def _handle_get_fixes(self) -> None:
             """GET /fixes?subjects= (the newest job of each), ?suggest= (the repository each is about, null when nobody can
-            tell) or ?[subject=][&state=][&limit=][&before=] (a page of jobs, newest first)."""
+            tell), ?checks= (whether the pull requests of each repository get checks, which asks GitHub) or ?[subject=][&state=][&limit=][&before=] (a page of jobs, newest first)."""
             self._read_fixes(FixService.read)
 
         def _handle_fix_counts(self) -> None:
@@ -5759,7 +5813,7 @@ def build_status_handler(
                 self._send_json(*read(fixes, urlsplit(self.path).query))
 
         def _handle_fix_action(self) -> None:
-            """POST /fixes/action {action: start|stop|stop_queued|limit|close_sessions, …}: the operator's, and no session's."""
+            """POST /fixes/action {action: start|stop|stop_queued|limit|close_sessions|finish|finish_off, …}: the operator's, and no session's."""
             fixes = self._fixes_ready() if self._origin_allowed() else None
             if fixes is None:
                 return
@@ -6636,6 +6690,7 @@ def build_status_handler(
     StatusHandler.lessons = lesson_service
     StatusHandler.playbooks = playbook_engine
     StatusHandler.fixes = fix_engine
+    StatusHandler.finisher = fix_finisher
     StatusHandler.decision_secret = secret
     # Read by tests/test_churn_leaks.py only: a churned agent must leave it the size it was.
     StatusHandler.judged_from = judged_from
@@ -6735,7 +6790,7 @@ def start_status_server(
     if handler.lead is not None:
         handler.lead.start()
         click.echo(f"  LEAD + inbox:      {rack_path}")
-    for engine in (handler.playbooks, handler.fixes):
+    for engine in (handler.playbooks, handler.fixes, handler.finisher):
         if engine is not None:
             engine.start()
             atexit.register(engine.stop)
