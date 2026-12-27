@@ -502,6 +502,7 @@ def test_the_exchange_replays_over_http(rack, step):
 
 def test_the_route_keeps_the_guards_of_a_finding(rack):
     asker = Asker()
+    assert wire.FIXES_LANDED_ROUTE in rack.handler.POST_ROUTES
     rack.handler.findings.landed = asker.fixes
     body = {"fixes": [{"ref": pull(12)}]}
     assert ask(rack, body, headers=EVIL)[0] == 403

@@ -3220,7 +3220,7 @@ def build_status_handler(
             "/findings/match": "_handle_finding_match",
             "/findings/action": "_handle_finding_action",
             # Which fixes have landed (fixes/landed.py): a read, by POST so that no link is in a URL.
-            FIXES_LANDED_ROUTE: "_handle_fixes_landed",
+            "/fixes/landed": "_handle_fixes_landed",
             # The operator's start, cancel, rerun and save retry of a review, behind the secret.
             "/reviews/action": "_handle_review_action",
             # The operator's reflect, keep, drop, renew and retire, behind the secret.
