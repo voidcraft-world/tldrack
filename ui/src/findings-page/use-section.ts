@@ -3,7 +3,7 @@
  * answer is worth and how a press is sent stay its business. It starts when the tab is drawn and is disposed with it, so a
  * tab that is not shown asks nothing and holds nothing.
  */
-import { onBeforeUnmount, onMounted, ref, shallowRef, type Ref, type ShallowRef } from 'vue';
+import { onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref, type ShallowRef } from 'vue';
 
 import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from '../agent-rack/plugin-poller.ts';
 import type { SectionOwner } from '../agent-rack/switched-section.ts';
@@ -41,6 +41,33 @@ export function use_section<View>(create: (io: SectionIo) => SectionOwner<View>,
     owner = create({ base_url, on_change, visible });
     onBeforeUnmount(() => owner.dispose());
     return { view, act: owner.act };
+}
+
+/**
+ * One press of a section as something to wait for: its outcome once it is settled, or null when it was not sent, because another
+ * is out or the page is hidden. A section draws a press as out at once, and takes one at a time.
+ */
+export function settled_send<Command, Outcome>(
+    act: (command: Command) => void,
+    is_out: () => boolean,
+    outcome: () => Outcome | null
+): (command: Command) => Promise<Outcome | null> {
+    return async (command) => {
+        if (is_out()) return null;
+        act(command);
+        if (!is_out()) return null;
+        return new Promise((resolve) => {
+            const stop = watch(
+                is_out,
+                (out) => {
+                    if (out) return;
+                    stop();
+                    resolve(outcome());
+                },
+                { flush: 'sync' }
+            );
+        });
+    };
 }
 
 /** How long the bridge has before the page says that it may never answer. */

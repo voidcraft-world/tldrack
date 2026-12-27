@@ -8,8 +8,10 @@
  * FINDINGS: owned by `switched-section.ts` — see the note there. Within them:
  *
  *   folded   the counts route and nothing else, every LESSONS_FOLDED_POLL_MS. No title and no lesson reaches the page.
- *   open     the counts, one page (the runs or the lessons of the tab that is shown), and the one lesson being read with
- *            its source and history, every LESSONS_OPEN_POLL_MS. A scope preview is asked once per press, never polled.
+ *   open     the counts, the newest page (the runs or the lessons of the tab that is shown), and the one lesson being read with
+ *            its source and history, every LESSONS_OPEN_POLL_MS. Lessons are read on to the oldest, because the order they are
+ *            drawn in and a press on all of them are about every one (`whole`). An older one moves too, so all are read
+ *            again when a count moved, after a press, or after LESSONS_EVERY_POLLS polls. A scope preview is asked once per press, never polled.
  *            So is the comparison of the two arms, and that read stores: owned by `bridge/tldrack/lessons/compare.py` —
  *            see WHO STORES there.
  *
@@ -39,7 +41,7 @@ import {
     LESSONS_PAGE_DEFAULT,
     LESSONS_PAGE_MAX,
     LESSONS_ROUTE,
-    LESSON_STANDINGS,
+    LESSON_PAGE_STATES,
     lesson_action_schema,
     lesson_comparison_query,
     lesson_comparison_reply_schema,
@@ -84,6 +86,7 @@ import {
     has_older,
     only,
     read_failure,
+    read_to_end,
     settle_status,
     type Read,
     type SectionCount,
@@ -100,6 +103,8 @@ import {
 export const LESSONS_FOLDED_POLL_MS = 15_000;
 /** How often an open, visible one rereads what it shows. */
 export const LESSONS_OPEN_POLL_MS = 5_000;
+/** Every lesson of the tab is read again after so many polls: about a minute. */
+export const LESSONS_EVERY_POLLS = 12;
 /** A preview tries a scope on every recent step of the repository, so it may take longer than a read of what is stored. */
 const PREVIEW_TIMEOUT_MS = 10_000;
 /** A comparison reads the record of every run that a compared step is in. */
@@ -109,8 +114,8 @@ const COMPARISON_TIMEOUT_MS = 15_000;
 
 export type LessonsCount = SectionCount<LessonCounts>;
 
-/** `waiting` and `runs` are runs: those that wait, or all. `lessons` is every lesson, and the rest one standing each. */
-export const LESSONS_TABS = ['waiting', 'runs', 'lessons', ...LESSON_STANDINGS] as const;
+/** `waiting` and `runs` are runs: those that wait, or all. `lessons` is every lesson, and the rest are one standing each, or `applied`. */
+export const LESSONS_TABS = ['waiting', 'runs', 'lessons', ...LESSON_PAGE_STATES] as const;
 export type LessonsTab = (typeof LESSONS_TABS)[number];
 
 /** Which past steps a scope fits. Without a `scope` it is the lesson's own. */
@@ -156,8 +161,11 @@ export interface LessonsList {
     /** Newest first. Empty on a tab of lessons, as `lessons` is on a tab of runs. */
     runs: readonly LessonRun[];
     lessons: readonly LessonRecord[];
+    /** On a tab of lessons: the oldest was read, so none is missing. */
+    whole: boolean;
     /** Steps that started with no assignment because storing it failed. Only on a tab of lessons that was read. */
     unassigned?: number;
+    /** Older runs were not read. Lessons are read to the oldest without a press. */
     more: boolean;
     more_loading: boolean;
     detail: LessonsDetail | null;
@@ -246,7 +254,8 @@ type RunsTab = 'waiting' | 'runs';
 const is_runs_tab = (tab: LessonsTab): tab is RunsTab => tab === 'waiting' || tab === 'runs';
 
 /** Whether a tab may hold this lesson. By its date, `kept` and `expired` differ on the bridge's clock alone (file header). */
-function tab_holds(tab: LessonsTab, { state }: LessonRecord): boolean {
+function tab_holds(tab: LessonsTab, { state, applied }: LessonRecord): boolean {
+    if (tab === 'applied') return Boolean(applied);
     return tab === 'lessons' || state === (tab === 'expired' ? 'kept' : tab);
 }
 
@@ -293,10 +302,8 @@ type HeldList = Omit<LessonsList, 'runs' | 'lessons' | 'more' | 'more_loading' |
     detail: HeldDetail | null;
 };
 
-const pages_of = ({ tab, runs, lessons }: HeldList): Pages<unknown, string> | Pages<unknown> => (is_runs_tab(tab) ? runs : lessons);
-
-/** One page of either kind, as the bridge sent it. */
-type AnyPage = { runs: LessonRunsReply } | { lessons: LessonPageReply };
+/** What one poll read of a tab: a page of runs, or the lessons to the oldest. */
+type TabRead = { runs: Read<LessonRunsReply> } | { lessons: Pages<LessonRecord>; last: Read<LessonPageReply>; all: boolean };
 
 function create_lessons_browser(deps: SectionBrowserDeps): SectionBrowser<LessonsView, LessonsCommand> {
     const reads = create_section_reads({
@@ -319,32 +326,50 @@ function create_lessons_browser(deps: SectionBrowserDeps): SectionBrowser<Lesson
     let busy = false;
     /** Moves only when what was held is forgotten, so a press's outcomes survive another tab but not a fold. */
     let epoch = 0;
+    /** Every lesson of the tab is to be read again, and the polls since that was done. */
+    let due = false;
+    let polls = 0;
 
     // ── reads ────────────────────────────────────────────────────────────────
 
     const read_lessons = <T>(request: LessonReadRequestInput, schema: z.ZodType<T>, timeout_ms?: number): Promise<Read<T>> =>
         reads.read(LESSONS_ROUTE, lessons_query(request), schema, { timeout_ms });
 
-    /** The newest page of a tab, or with `older` the one past what is held. */
-    async function read_page({ tab, runs, lessons }: HeldList, limit: number, older = false): Promise<Read<AnyPage>> {
-        if (is_runs_tab(tab)) {
-            const before_run = older && runs.next_before !== null ? run_at(runs.next_before) : undefined;
-            const request = { runs: tab === 'waiting' ? 'waiting' : 'all', limit, before_run } as const;
-            const result = only(
-                await read_lessons(request, lesson_runs_reply_schema),
-                (reply) => tab === 'runs' || reply.runs.every(lesson_run_listed),
-                OTHER_ANSWER
-            );
-            return result.kind === 'ok' ? { kind: 'ok', reply: { runs: result.reply } } : result;
-        }
-        const before = older ? (lessons.next_before ?? undefined) : undefined;
-        const request = { state: tab === 'lessons' ? undefined : tab, limit, before };
-        const result = only(
-            await read_lessons(request, lesson_page_reply_schema),
-            (reply) => reply.lessons.every((lesson) => tab_holds(tab, lesson)),
+    /** The newest page of runs, or the one from before `before_run`. */
+    const read_runs = async (tab: RunsTab, limit: number, before_run?: string): Promise<Read<LessonRunsReply>> =>
+        only(
+            await read_lessons({ runs: tab === 'waiting' ? 'waiting' : 'all', limit, before_run }, lesson_runs_reply_schema),
+            (reply) => tab === 'runs' || reply.runs.every(lesson_run_listed),
             OTHER_ANSWER
         );
-        return result.kind === 'ok' ? { kind: 'ok', reply: { lessons: result.reply } } : result;
+
+    async function read_lesson_page(tab: Exclude<LessonsTab, RunsTab>, before?: number): Promise<Read<LessonPageReply>> {
+        const request = { state: tab === 'lessons' ? undefined : tab, limit: LESSONS_PAGE_MAX, before };
+        const result = await read_lessons(request, lesson_page_reply_schema);
+        // A bridge from before `applied` was a state refuses the question, and nothing else is wrong with it.
+        if (tab === 'applied' && result.kind === 'failed' && result.code === 'invalid') return { kind: 'missing' };
+        return only(result, (reply) => reply.lessons.every((lesson) => tab_holds(tab, lesson)), OTHER_ANSWER);
+    }
+
+    async function read_tab(asked: HeldList): Promise<TabRead> {
+        const { tab, runs, lessons } = asked;
+        if (is_runs_tab(tab)) {
+            // As many as are held: owned by `findings-client.ts` `poll` — see the note there.
+            const limit = Math.min(Math.max(runs.items.length, LESSONS_PAGE_DEFAULT), LESSONS_PAGE_MAX);
+            return { runs: await read_runs(tab, limit) };
+        }
+        polls += 1;
+        const all = due || polls >= LESSONS_EVERY_POLLS;
+        // Put down before it is read, so that a count that moves meanwhile asks for another.
+        due = false;
+        const { pages, result } = await read_to_end(
+            all ? NO_PAGES : lessons,
+            (before) => read_lesson_page(tab, before),
+            (reply) => ({ items: reply.lessons, next_before: reply.next_before }),
+            by_seq,
+            () => list === asked && reads.may_ask()
+        );
+        return { lessons: pages, last: result, all };
     }
 
     const read_detail = async (id: string, before?: number): Promise<Read<LessonDetailReply>> =>
@@ -361,6 +386,7 @@ function create_lessons_browser(deps: SectionBrowserDeps): SectionBrowser<Lesson
         ...status,
         runs: NO_PAGES,
         lessons: NO_PAGES,
+        whole: false,
         detail: null,
         comparison: null,
     });
@@ -374,19 +400,29 @@ function create_lessons_browser(deps: SectionBrowserDeps): SectionBrowser<Lesson
         return true;
     }
 
-    function settle_page(held: HeldList, result: Read<AnyPage>, fold: typeof fold_head): void {
+    function settle_runs(held: HeldList, result: Read<LessonRunsReply>, fold: typeof fold_head): void {
         settle_status(held, result);
         if (result.kind !== 'ok') return;
-        if ('runs' in result.reply) {
-            const { runs, next_before_run } = result.reply.runs;
-            // The schema holds the cursor to the page's last run.
-            const last = next_before_run === null ? undefined : runs.at(-1);
-            held.runs = fold(held.runs, { items: runs, next_before: last === undefined ? null : by_end(last) }, by_end);
-        } else {
-            const { lessons, next_before, unassigned } = result.reply.lessons;
-            held.lessons = fold(held.lessons, { items: lessons, next_before }, by_seq);
-            held.unassigned = unassigned;
+        const { runs, next_before_run } = result.reply;
+        // The schema holds the cursor to the page's last run.
+        const last = next_before_run === null ? undefined : runs.at(-1);
+        held.runs = fold(held.runs, { items: runs, next_before: last === undefined ? null : by_end(last) }, by_end);
+    }
+
+    function settle_lessons(held: HeldList, { lessons, last, all }: Extract<TabRead, { lessons: unknown }>): void {
+        if (last.kind === 'missing') {
+            held.status = 'missing';
+            delete held.error;
+            return;
         }
+        settle_status(held, last);
+        const ok = last.kind === 'ok';
+        // What was held past the point a full reading stopped at is old, and better than nothing.
+        held.lessons = all && !ok ? fold_head(held.lessons, lessons, by_seq) : lessons;
+        held.whole = held.lessons.next_before === null && (ok || held.whole);
+        if (ok) held.unassigned = last.reply.unassigned;
+        if (all && ok) polls = 0;
+        else if (all) due = true;
     }
 
     function settle_detail(held: HeldDetail, result: Read<LessonDetailReply>, fold: typeof fold_head): void {
@@ -403,19 +439,23 @@ function create_lessons_browser(deps: SectionBrowserDeps): SectionBrowser<Lesson
     async function poll(): Promise<void> {
         const asked = list;
         const detail = asked?.detail ?? null;
-        // As many as are held: owned by `findings-client.ts` `poll` — see the note there.
-        const held = asked === null ? 0 : asked.runs.items.length + asked.lessons.items.length;
-        const limit = Math.min(Math.max(held, LESSONS_PAGE_DEFAULT), LESSONS_PAGE_MAX);
         const get = () =>
             Promise.all([
                 reads.read(LESSONS_COUNTS_ROUTE, '', lesson_counts_reply_schema),
-                asked && read_page(asked, limit),
+                asked && read_tab(asked),
                 detail && read_detail(detail.id),
             ]);
-        await reads.ask_quiet('poll', get, ([counts, page, one]) => {
-            if (settle_closed([counts, page, one])) return;
+        await reads.ask_quiet('poll', get, ([counts, tab, one]) => {
+            const page = tab && ('runs' in tab ? tab.runs : tab.last);
+            // A tab that this bridge does not know is missing alone.
+            if (settle_closed([counts, asked?.tab === 'applied' && page?.kind === 'missing' ? null : page, one])) return;
+            const before = JSON.stringify(count);
             count = count_of(counts);
-            if (asked && page) settle_page(asked, page, fold_head);
+            if (JSON.stringify(count) !== before) due = true;
+            if (asked && tab) {
+                if ('runs' in tab) settle_runs(asked, tab.runs, fold_head);
+                else settle_lessons(asked, tab);
+            }
             // `unread` may have put it away meanwhile.
             if (detail && one && asked?.detail === detail) settle_detail(detail, one, fold_head);
         });
@@ -423,11 +463,16 @@ function create_lessons_browser(deps: SectionBrowserDeps): SectionBrowser<Lesson
 
     async function more(): Promise<void> {
         const asked = list;
-        if (asked === null || !has_older(asked, pages_of(asked))) return;
-        const get = () => read_page(asked, LESSONS_PAGE_DEFAULT, true);
-        await reads.ask_drawn('more', get, (result) => {
-            if (!settle_closed([result])) settle_page(asked, result, fold_tail);
-        });
+        if (asked === null || !is_runs_tab(asked.tab) || !has_older(asked, asked.runs)) return;
+        const { tab, runs } = asked;
+        const before = runs.next_before === null ? undefined : run_at(runs.next_before);
+        await reads.ask_drawn(
+            'more',
+            () => read_runs(tab, LESSONS_PAGE_DEFAULT, before),
+            (result) => {
+                if (!settle_closed([result])) settle_runs(asked, result, fold_tail);
+            }
+        );
     }
 
     async function more_history(): Promise<void> {
@@ -518,6 +563,7 @@ function create_lessons_browser(deps: SectionBrowserDeps): SectionBrowser<Lesson
             if (reads.is_disposed()) return;
             // Whatever came back, a read asked before it may be older than it.
             reads.drop();
+            due = true;
             if (posted === null) break;
             const outcome: LessonsOutcome =
                 'unsent' in posted
@@ -599,7 +645,7 @@ function create_lessons_browser(deps: SectionBrowserDeps): SectionBrowser<Lesson
             ...rest,
             runs: runs.items,
             lessons: lessons.items,
-            more: has_older(held, pages_of(held)),
+            more: is_runs_tab(held.tab) && has_older(held, runs),
             more_loading: reads.is_out('more'),
             detail: detail && {
                 ...detail,

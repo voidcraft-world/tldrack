@@ -7,7 +7,8 @@
  *
  * Then the kept lesson reaches the workers of a later run: one Claude and one Codex, spawned before a restart of the bridge and
  * briefed after it. A third step it fits goes without, and the page alone says so. The Codex worker reports the lesson wrong,
- * and no step after that gets it. With the feature off a brief is the one with no lesson in it.
+ * and no step after that gets it. With the feature off a brief is the one with no lesson in it. Last, the operator has an agent turn
+ * the lesson into code: its pull request claims the lesson, and only the operator's two presses make it APPLIED, with the link.
  *
  * THE AGENTS ARE DOUBLES (`scripts/review_double.py`), and so are the first runs' launch and spawn (`lead_double.py` says what
  * they leave out). Every route, the packet, the session that REFLECT starts, the answer's check and the store are the bridge's
@@ -30,10 +31,13 @@ import {
 } from '@tldrack/schemas/lessons.ts';
 import { FINDINGS_PAGE } from '../../src/config/pages.ts';
 import {
-    UI_TIMEOUT_MS, close_session, close_step, eventually, has_brief, launched_lead, open_from_count, open_page, open_rack, origin_repository, read_lessons, restart_bridge,
+    UI_TIMEOUT_MS, bridge_json, briefed_sessions, close_session, close_step, eventually, has_brief, launched_lead, open_from_count, open_page, open_rack, origin_repository, read_lessons, restart_bridge,
     review_double, run_in_pane, set_feature, spawned_worker, start_rack, stop_rack, waiting_count, watch, worker_brief, type RunSession,
 } from './harness.ts';
 
+const PULL = 'https://github.com/example/shop/pull/12';
+/** What starting a session in a new worktree may take on a busy runner. */
+const START_MS = 60_000;
 const HOSTILE = '<img src=x onerror="alert(1)">';
 const QUESTION = `The weekly menu still reads the old column. Do I change it too? ${HOSTILE}`;
 const CUE = 'a step renames a column';
@@ -333,5 +337,47 @@ describe('a finished run teaches a lesson', () => {
         const at = on.indexOf(LESSONS_HEAD);
         assert.ok(at > 0 && on.includes(lesson_line()), 'a paused lesson stays with the step that has it');
         assert.equal(without, on.slice(0, at) + on.slice(on.indexOf(lesson_line()) + lesson_line().length + 1));
+    });
+
+    test('APPLY starts one agent that turns it into code, and with its pull request the lesson is APPLIED', async () => {
+        const id = kept.lesson!.id;
+        await page.close();
+        await set_feature('lead_lessons', true);
+        await set_feature('shared_memory', true);
+        page = await open_page(`${FINDINGS_PAGE}#lessons`);
+        const section = page.locator('.lessons');
+        await section.locator('.lessons__tab', { hasText: 'Paused' }).click({ timeout: UI_TIMEOUT_MS });
+        await shows(section, 'To do');
+        await press(section, `APPLY: When ${CUE}: ${EDITED}`);
+        const start = section.locator('[data-act="start-fixes"]');
+        await eventually('START can be pressed', async () => start.isEnabled());
+        const before = briefed_sessions();
+        await start.click({ timeout: UI_TIMEOUT_MS });
+        await shows(section, '1 job queued.');
+        await shows(section, 'Working');
+        const session = await eventually('the job has a session', async () => {
+            const { jobs } = await bridge_json<{ jobs: { subject: string; session: { name: string } | null }[] }>('/fixes');
+            return jobs.find(({ subject }) => subject === id)?.session?.name;
+        }, { timeout_ms: START_MS });
+        const brief = await worker_brief(session);
+        assert.deepEqual([brief.status, brief.said.includes(EDITED), before.includes(session)], [0, true, false], brief.said);
+        const { status, stderr } = await run_in_pane(session, ['fix', 'ready', '--pr', PULL]);
+        assert.equal(status, 0, stderr);
+        await shows(section, 'Ready for you');
+        const { lesson } = await read_lessons<LessonDetailReply>({ id });
+        assert.deepEqual([lesson!.state, lesson!.claim?.link, lesson!.applied], ['paused', PULL, null], 'a claim settles nothing');
+
+        await section.locator(`button[data-lesson="${id}"]`).click({ timeout: UI_TIMEOUT_MS });
+        const mark = section.locator('[data-act="mark-applied"]');
+        await eventually('it can be marked', async () => mark.isEnabled());
+        await mark.click({ timeout: UI_TIMEOUT_MS });
+        await section.locator('[data-act="mark-applied"]', { hasText: 'PRESS AGAIN' }).click({ timeout: UI_TIMEOUT_MS });
+        await shows(section, 'Recorded: Applied.');
+        await section.locator('.lessons__tab', { hasText: 'Applied' }).click({ timeout: UI_TIMEOUT_MS });
+        const row = section.locator('.lessons__list > li', { hasText: CUE });
+        await shows(row, 'Done');
+        assert.equal(await row.getByRole('link', { name: 'example/shop#12' }).getAttribute('href'), PULL);
+        assert.equal((await read_lessons<LessonDetailReply>({ id })).lesson!.applied?.link, PULL);
+        assert.deepEqual(problems(page), []);
     });
 });

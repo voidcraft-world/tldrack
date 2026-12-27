@@ -2,9 +2,10 @@
 /**
  * What FIX would start, above the list (`FixDesk.vue`): how many agents, where, how many at once, and that they use the
  * operator's plan. START is the one press that starts them. What is ticked and what is sent: owned by `fix-rows.ts`. What an
- * answer means, and why a lost one is only sent again by a press: owned by `fix-jobs.ts`.
+ * answer means, and why a lost one is only sent again by a press: owned by `fix-jobs.ts`. Where a problem and a lesson differ:
+ * `fix-words.ts`.
  *
- * WHERE is asked once, when the box opens. A problem whose repository the bridge cannot tell is left out until the operator
+ * WHERE is asked once, when the box opens. One whose repository the bridge cannot tell is left out until the operator
  * chooses one, and any other choice is theirs too.
  *
  * Every text here is from some session: interpolated, never bound as HTML.
@@ -21,18 +22,21 @@ import {
     start_presses,
     start_rows,
     start_text,
-    type ProblemFix,
+    type FixSubject,
     type StartPicks,
     type StartRow,
+    type SubjectFix,
 } from './fix-rows.ts';
+import type { FixWords } from './fix-words.ts';
 import FixLimit from './FixLimit.vue';
-import { counted, one_line, problem_with, type Problem } from './problems-view.ts';
+import { counted, one_line } from './problems-view.ts';
 
 const props = defineProps<{
-    /** The problems that FIX was pressed for. */
+    words: FixWords;
+    /** The subjects that FIX was pressed for. */
     ids: readonly string[];
-    problems: readonly Problem[];
-    fixes: ReadonlyMap<string, ProblemFix>;
+    subjects: readonly FixSubject[];
+    fixes: ReadonlyMap<string, SubjectFix>;
     /** Null while the bridge has not said. */
     limit: FixLimitReply['limit'] | null;
     /** A press is out, from here or from elsewhere on the page. */
@@ -72,13 +76,13 @@ const name_of = (key: string): string => repository_name(key, repositories.value
 // ── the list ─────────────────────────────────────────────────────────────────
 
 const picks = shallowRef<StartPicks>(new Map());
-const rows = computed(() => start_rows(props.ids, props.problems, props.fixes, suggested.value.by_id, picks.value));
+const rows = computed(() => start_rows(props.ids, props.subjects, props.fixes, suggested.value.by_id, picks.value, props.words));
 const ticked = computed(() => rows.value.filter((row) => row.ticked));
 const nowhere = computed(() => rows.value.filter((row) => row.taken === null && row.repository === null));
 // What is drawn is what the operator reads, so a tick is about that.
 watch(
     () => rows.value.map(({ id }) => id).join(),
-    () => (picks.value = read_picks(props.ids, props.problems, picks.value)),
+    () => (picks.value = read_picks(props.ids, props.subjects, picks.value)),
     { immediate: true }
 );
 function tick(row: StartRow, event: Event): void {
@@ -96,7 +100,7 @@ const sent = shallowRef<SentStarts | null>(null);
 const rest = computed(() => sent.value?.stopped?.rest ?? []);
 /** A press that was not answered whole is ended before another is made. */
 const locked = computed(() => sending.value || rest.value.length > 0);
-const line_of = (id: string): string => problem_with(props.problems, id)?.findings[0].description ?? id;
+const line_of = (id: string): string => props.subjects.find((subject) => subject.id === id)?.line ?? id;
 
 async function send(presses: readonly FixStart[], before?: SentStarts): Promise<void> {
     if (sending.value || props.acting || !presses.length) return;
@@ -106,7 +110,7 @@ async function send(presses: readonly FixStart[], before?: SentStarts): Promise<
     sending.value = false;
     sent.value = now;
     emit('queued', now.queued);
-    if (!now.stopped && !now.left.length) return emit('done', `${counted(now.queued.length, 'fix job')} queued.`);
+    if (!now.stopped && !now.left.length) return emit('done', `${counted(now.queued.length, props.words.job)} queued.`);
     // The button was disabled meanwhile.
     await nextTick();
     if (document.activeElement === document.body) title.value?.focus();
@@ -116,15 +120,14 @@ const send_again = (): Promise<void> => send(rest.value, sent.value ?? undefined
 </script>
 
 <template>
-    <section class="start problems__box" aria-label="Start fixes">
+    <section class="start problems__box" :aria-label="`Start: ${words.go}`">
         <header class="start__head problems__acts">
-            <h3 ref="title" class="start__title" tabindex="-1">FIX {{ counted(ids.length, 'problem') }}</h3>
+            <h3 ref="title" class="start__title" tabindex="-1">{{ words.go }} {{ counted(ids.length, words.kind) }}</h3>
             <button type="button" class="rack-panel-action" data-act="close-start" :disabled="sending" @click="emit('close')">CLOSE</button>
         </header>
         <p class="start__what">
             {{ asking ? 'Looking for the repository of each…' : start_text(rows, limit, repositories) }}
-            Each agent is a session of its own and uses your plan. It works in a new worktree and ends with a pull request. Nothing is
-            merged or resolved by it.
+            Each agent is a session of its own and uses your plan. {{ words.does }}
         </p>
         <p v-if="ask_error" class="start__note--warn" role="status">
             Could not ask where these would be fixed: {{ ask_error }}.
@@ -156,7 +159,7 @@ const send_again = (): Promise<void> => send(rest.value, sent.value ?? undefined
             </button>
             <FixLimit v-if="limit !== null" :limit="limit" :disabled="sending || acting" @limit="emit('limit', $event)" />
             <label v-if="nowhere.length > 1 && repositories.length" class="start__where">
-                {{ counted(nowhere.length, 'problem') }} without a repository:
+                {{ counted(nowhere.length, words.kind) }} without a repository:
                 <select class="rack-panel-input" data-act="where-all" :disabled="locked" @change="choose(nowhere, $event)">
                     <option value="">choose one for all</option>
                     <option v-for="key in repositories" :key="key" :value="key">{{ name_of(key) }}</option>
@@ -164,7 +167,7 @@ const send_again = (): Promise<void> => send(rest.value, sent.value ?? undefined
             </label>
         </div>
         <p v-if="sent" class="start__said" :class="{ 'start__note--warn': sent.stopped || sent.left.length }" role="status">
-            {{ sent_text(sent, line_of) }}
+            {{ sent_text(sent, line_of, words) }}
         </p>
         <ul class="start__rows">
             <li v-for="row in rows" :key="row.id" class="start__row" :data-start="row.id">
@@ -175,14 +178,14 @@ const send_again = (): Promise<void> => send(rest.value, sent.value ?? undefined
                         :disabled="locked || row.taken !== null || row.repository === null"
                         @change="tick(row, $event)"
                     />
-                    <span>{{ row.line }}</span>
+                    <span>{{ row.subject.line }}</span>
                 </label>
                 <span v-if="row.taken" class="start__meta">{{ row.taken }}</span>
                 <select
                     v-else-if="repositories.length"
                     class="rack-panel-input start__pick"
                     :class="{ 'start__note--warn': row.repository === null }"
-                    :aria-label="`Repository: ${one_line(row.line, 80)}`"
+                    :aria-label="`Repository: ${one_line(row.subject.line, 80)}`"
                     :value="row.repository ?? ''"
                     :disabled="locked"
                     @change="choose([row], $event)"

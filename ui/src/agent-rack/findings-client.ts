@@ -67,6 +67,7 @@ import {
     has_older,
     only,
     read_failure,
+    read_to_end,
     settle_status,
     type Read,
     type SectionCount,
@@ -320,20 +321,15 @@ function create_findings_browser(deps: SectionBrowserDeps): SectionBrowser<Findi
         if (finding === null) held.status = 'gone';
     }
 
-    /**
-     * Read the findings to the oldest: all of them again, or else the newest page and whatever was never reached. It stops
-     * at the first read that fails, and at one whose answer nobody waits for.
-     */
-    async function read_every(asked: HeldList, all: boolean): Promise<{ pages: Pages<FindingRecord>; result: Read<FindingPageReply> }> {
-        let pages: Pages<FindingRecord> = all ? NO_PAGES : asked.pages;
-        let result = await read_page();
-        for (let fold: typeof fold_head = fold_head; result.kind === 'ok'; fold = fold_tail) {
-            pages = fold(pages, { items: result.reply.findings, next_before: result.reply.next_before }, by_seq);
-            if (pages.next_before === null || list !== asked || !reads.may_ask()) break;
-            result = await read_page(pages.next_before);
-        }
-        return { pages, result };
-    }
+    /** The findings to the oldest: all of them again, or else the newest page and whatever was never reached. */
+    const read_every = (asked: HeldList, all: boolean): Promise<{ pages: Pages<FindingRecord>; result: Read<FindingPageReply> }> =>
+        read_to_end(
+            all ? NO_PAGES : asked.pages,
+            read_page,
+            ({ findings, next_before }) => ({ items: findings, next_before }),
+            by_seq,
+            () => list === asked && reads.may_ask()
+        );
 
     async function sweep(asked: HeldList): Promise<void> {
         if (reads.is_out('every')) return;

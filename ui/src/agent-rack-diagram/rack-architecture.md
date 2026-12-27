@@ -309,7 +309,7 @@ a worker only in its own brief, and its lead is not told. Off until the operator
 ```mermaid
 flowchart TD
     waits["Rack › TO REVIEW<br/>runs and drafts that wait"]
-    page["Findings page › LESSONS<br/>reflect · keep · drop · renew · retire"]
+    page["Findings page › LESSONS<br/>reflect · keep · drop · renew · retire<br/>APPLY starts a fix job · MARK APPLIED: two presses"]
     route["/lessons (bridge)<br/>loopback, no-store"]
     service["LessonService<br/>one thread, one run at a time"]
     evidence["The run's packet<br/>steps, questions, corrections, failing checks<br/>and the lessons the repository has"]

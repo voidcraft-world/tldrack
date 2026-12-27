@@ -85,6 +85,7 @@ afterEach(() => {
 /** Read before the first test: on a busy machine a section's first import alone can outlast the wait below. */
 beforeAll(async () => {
     await import('../../src/findings-page/SectionTab.vue');
+    await import('../../src/findings-page/LessonsTab.vue');
     await Promise.all(Object.values(import.meta.glob('../../src/agent-rack/{LessonsBar,ReviewPanel,SharedMemoryBar,TrialArmsBar,ScriptRunsBar,ScriptRunTimeline}.vue')).map((load) => load()));
 }, 60_000);
 
@@ -113,7 +114,7 @@ const paths = (from = 0) => [...new Set(asked.slice(from).map(({ path }) => path
 const posts = () => asked.filter(({ method }) => method !== 'GET');
 
 const SECTIONS: [PageTabId, string, string[]][] = [
-    ['lessons', '[data-run]', ['/lessons', '/lessons/counts']],
+    ['lessons', '[data-run]', ['/fixes', '/fixes/counts', '/lessons', '/lessons/counts', '/snapshot']],
     ['reviews', '[data-review]', ['/reviews', '/reviews/capability', '/snapshot']],
     ['memory', '[data-key]', ['/findings/counts', '/memory']],
     ['trial', '.trial__note--bad', ['/ledger/trial-arms']],
@@ -141,7 +142,7 @@ test('a hidden page rests, and reads again when the operator comes back', async 
     hidden.mockRestore();
     document.dispatchEvent(new Event('visibilitychange'));
     await flushPromises();
-    expect(paths(left)).toEqual(['/lessons', '/lessons/counts']);
+    expect(paths(left)).toEqual(['/fixes', '/fixes/counts', '/lessons', '/lessons/counts', '/snapshot']);
 });
 
 test('REFLECT starts a call only on its press, at the rev that was read', async () => {

@@ -1,24 +1,26 @@
 <script setup lang="ts">
 /**
- * What an operator can do about the fix of one problem, in its row and in the open problem (`full`): FIX, the job that has it
+ * What an operator can do about the fix of one subject, in its row and where it is open (`full`): FIX, the job that has it
  * with its session and STOP, or why the last one ended short. What is said and when FIX is there: owned by `fix-rows.ts`.
  *
  * STOP takes two presses. Of a ready job it sets the pull request aside, and is called that. A row offers it only when the pull
- * request was closed. The open problem offers it always, because GitHub may not have said.
+ * request was closed. The open one offers it always, because GitHub may not have said.
  *
  * A job's reason is an agent's text: interpolated, never bound as HTML.
  */
 import type { FixJob } from '@tldrack/schemas/fixes.ts';
 
 import { useArmedAction } from '../composables/useArmedAction.ts';
-import { ARM_MS, is_unsettled, job_text, short_text, type ProblemFix } from './fix-rows.ts';
+import { ARM_MS, is_unsettled, job_text, short_text, type SubjectFix } from './fix-rows.ts';
+import type { FixWords } from './fix-words.ts';
 import { CLOSED_WORD, fix_text, one_line } from './problems-view.ts';
 import SafeLink from './SafeLink.vue';
 import type { LiveRow } from './use-section.ts';
 
 const props = defineProps<{
-    fix: ProblemFix;
-    /** The problem in a few words, for who hears the buttons and does not see the row. */
+    words: FixWords;
+    fix: SubjectFix;
+    /** The subject in a few words, for who hears the buttons and does not see the row. */
     line: string;
     /** The press that is out. */
     acting: string | null;
@@ -38,7 +40,7 @@ function stop_text(job: FixJob): string {
     if (props.acting === job.id) return `${verb}…`;
     return armed.value === job.id ? `${verb}? PRESS AGAIN` : verb;
 }
-const short_line = (job: FixJob): string => (props.full ? short_text(job) : one_line(short_text(job), 200));
+const short_line = (job: FixJob): string => (props.full ? short_text(job, props.words) : one_line(short_text(job, props.words), 200));
 </script>
 
 <template>
@@ -66,7 +68,7 @@ const short_line = (job: FixJob): string => (props.full ? short_text(job) : one_
                 :title="
                     is_unsettled(job)
                         ? 'The job is over. Its session stays open.'
-                        : 'Its pull request stays as it is on GitHub, and FIX can be pressed again.'
+                        : `Its pull request stays as it is on GitHub, and ${words.go} can be pressed again.`
                 "
                 :aria-label="`${stop_text(job)}: ${line}`"
                 :disabled="acting !== null"
@@ -82,10 +84,10 @@ const short_line = (job: FixJob): string => (props.full ? short_text(job) : one_
             class="rack-panel-action fix__go"
             data-act="fix"
             title="Shows what it would start. It starts nothing yet."
-            :aria-label="`${fix.short ? 'FIX AGAIN' : 'FIX'}: ${line}`"
+            :aria-label="`${words.go}${fix.short ? ' AGAIN' : ''}: ${line}`"
             @click="emit('fix')"
         >
-            {{ fix.short ? 'FIX AGAIN' : 'FIX' }}
+            {{ words.go }}{{ fix.short ? ' AGAIN' : '' }}
         </button>
     </div>
 </template>

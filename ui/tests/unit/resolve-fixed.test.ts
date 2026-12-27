@@ -1,5 +1,5 @@
 /**
- * RESOLVE ALL FIXED (`resolve-fixed.ts`): when GitHub is asked again, what is ticked by itself, what one press sends, and where
+ * RESOLVE ALL FIXED (`resolve-fixed.ts`, `problem-fixes.ts`): when GitHub is asked again, what is ticked by itself, what one press sends, and where
  * a stop leaves it. The findings come from the schemas' own exchange, and every text in them is invented.
  */
 import { describe, test } from 'node:test';
@@ -14,9 +14,11 @@ import {
 
 import { parse_findings_command, type FindingsCommand, type FindingsOutcome } from '../../src/agent-rack/findings-client.ts';
 import type { Answer } from '../../src/agent-rack/paged-reads.ts';
+import { PROBLEM_WORDS } from '../../src/findings-page/fix-words.ts';
+import { problem_subjects, resolve_ticked as resolve_rows } from '../../src/findings-page/problem-fixes.ts';
 import { problems_in } from '../../src/findings-page/problems-view.ts';
 import {
-    create_landed_reader, fixed_rows, fixes_drawn, landed_word, pick_row, read_rows, resolve_ticked, resolved_line,
+    create_landed_reader, fixed_rows, fixes_drawn, landed_word, pick_row, read_rows, settled_line,
     type FixedPicks, type FixedRow, type LandedFixes,
 } from '../../src/findings-page/resolve-fixed.ts';
 
@@ -38,9 +40,11 @@ function finding(seq: number, more: Partial<FindingRecord> = {}): FindingRecord 
 const said = (ref: string, state: FixLandedState, reason: FixUnknownReason | null = null): FixLanded => ({ ref, state, reason });
 const known = (...fixes: FixLanded[]): LandedFixes => new Map(fixes.map((one) => [one.ref, one]));
 const all_landed = (count: number): LandedFixes => known(...Array.from({ length: count }, (_, i) => said(pull(i + 1), 'landed')));
+const problems_of = (store: FindingRecord[]) => problems_in([...store].sort((a, b) => b.seq - a.seq));
 const rows_of = (store: FindingRecord[], fixes: LandedFixes, picks: FixedPicks = new Map()): FixedRow[] =>
-    fixed_rows(problems_in([...store].sort((a, b) => b.seq - a.seq)), fixes, picks);
-const ticks = (rows: FixedRow[]): Record<string, boolean> => Object.fromEntries(rows.map(({ line, ticked }) => [line, ticked]));
+    fixed_rows(problem_subjects(problems_of(store)), fixes, picks);
+const resolved_line = (sent: Parameters<typeof settled_line>[0]): string => settled_line(sent, PROBLEM_WORDS);
+const ticks = (rows: FixedRow[]): Record<string, boolean> => Object.fromEntries(rows.map(({ subject, ticked }) => [subject.line, ticked]));
 
 // ── asking ───────────────────────────────────────────────────────────────────
 
@@ -151,7 +155,7 @@ describe('asking what has landed', () => {
 
     test('a settled problem is not asked about, and two with one fix ask once', () => {
         const store = [finding(1), finding(2, { fix: fix(pull(1)) }), finding(3, { state: 'resolved', decided_at: 6000 }), finding(4, { fix: null })];
-        assert.deepEqual(fixes_drawn(problems_in(store)), [pull(1)]);
+        assert.deepEqual(fixes_drawn(problem_subjects(problems_in(store))), [pull(1)]);
     });
 });
 
@@ -250,6 +254,8 @@ function bridge(store: FindingRecord[], ends: Record<string, Ends> = {}) {
     }
     return { sent, send };
 }
+const resolve_ticked = (store: FindingRecord[], ...[rows, send, on_row]: [FixedRow[], Parameters<typeof resolve_rows>[2], Parameters<typeof resolve_rows>[3]?]) =>
+    resolve_rows(rows, problems_of(store), send, on_row);
 const sixteen = (): FindingRecord[] => Array.from({ length: 16 }, (_, i) => finding(i + 1));
 
 describe('RESOLVE', () => {
@@ -257,7 +263,7 @@ describe('RESOLVE', () => {
         const store = [...sixteen(), finding(17, { same_as: id_of(1), fix: null })];
         const { sent, send } = bridge(store);
         const seen: string[] = [];
-        const result = await resolve_ticked(rows_of(store, all_landed(16)), send, ({ id }) => seen.push(id));
+        const result = await resolve_ticked(store, rows_of(store, all_landed(16)), send, ({ id }) => void seen.push(id));
         assert.equal(resolved_line(result), 'Resolved 16 of 16 problems.');
         assert.deepEqual(sent.map(({ id }) => id), seen);
         assert.equal(sent.length, 16);
@@ -269,7 +275,7 @@ describe('RESOLVE', () => {
     test('one that has changed or is gone is left and named, and the rest are resolved', async () => {
         const store = sixteen();
         const { sent, send } = bridge(store, { [id_of(7)]: 'stale', [id_of(3)]: 'gone' });
-        const result = await resolve_ticked(rows_of(store, all_landed(16)), send);
+        const result = await resolve_ticked(store, rows_of(store, all_landed(16)), send);
         assert.equal(sent.length, 16);
         assert.equal(resolved_line(result), 'Resolved 14 of 16 problems. Left 2 that changed meanwhile: “Bug 7”, “Bug 3”.');
         assert.deepEqual(store.filter(({ state }) => state === 'open').map(({ seq }) => seq), [3, 7]);
@@ -279,21 +285,29 @@ describe('RESOLVE', () => {
         for (const [how, why] of [['unknown', /Not confirmed: no answer\./], ['full', /Not recorded: the store is full\./], ['hidden', /hidden/]] as const) {
             const store = sixteen();
             const first = bridge(store, { [id_of(10)]: how });
-            const result = await resolve_ticked(rows_of(store, all_landed(16)), first.send);
+            const result = await resolve_ticked(store, rows_of(store, all_landed(16)), first.send);
             assert.equal(result.done.length, 6);
             assert.equal(result.stopped?.key.id, id_of(10));
             assert.match(resolved_line(result), /^Resolved 6 of 16 problems\. Stopped at “Bug 10”\. .*RESOLVE goes on from there\.$/);
             assert.match(resolved_line(result), why);
             const second = bridge(store);
-            assert.equal(resolved_line(await resolve_ticked(rows_of(store, all_landed(16)), second.send)), 'Resolved 10 of 10 problems.');
+            assert.equal(resolved_line(await resolve_ticked(store, rows_of(store, all_landed(16)), second.send)), 'Resolved 10 of 10 problems.');
             assert.equal(second.sent[0]?.id, id_of(10));
         }
+    });
+
+    test('nothing more is sent once nobody waits for it', async () => {
+        const store = sixteen();
+        const { sent, send } = bridge(store);
+        const result = await resolve_ticked(store, rows_of(store, all_landed(16)), send, () => sent.length < 3);
+        assert.deepEqual([sent.length, result.done.length], [3, 3]);
+        assert.match(resolved_line(result), /^Resolved 3 of 16 problems\. Stopped at “Bug 13”\. This page was hidden/);
     });
 
     test('what is not ticked is not sent', async () => {
         const store = [finding(1), finding(2)];
         const { sent, send } = bridge(store);
-        await resolve_ticked(rows_of(store, known(said(pull(1), 'landed'), said(pull(2), 'open'))), send);
+        await resolve_ticked(store, rows_of(store, known(said(pull(1), 'landed'), said(pull(2), 'open'))), send);
         assert.deepEqual(sent.map(({ id }) => id), [id_of(1)]);
     });
 });
