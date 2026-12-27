@@ -295,6 +295,8 @@ describe('the Python twins', () => {
       Omission: lessons.lesson_omission_schema,
       Known: lessons.lesson_known_schema,
       Packet: lessons.lesson_packet_schema,
+      ProblemFacts: lessons.lesson_problem_facts_schema,
+      ProblemPacket: lessons.lesson_problem_packet_schema,
       Tried: lessons.lesson_tried_schema,
       Scope: lessons.lesson_scope_schema,
       Lesson: lessons.lesson_draft_schema,
@@ -303,6 +305,8 @@ describe('the Python twins', () => {
       Words: lessons.lesson_words_schema,
       Reflection: lessons.lesson_reflection_schema,
       Run: lessons.lesson_run_schema,
+      Problem: lessons.lesson_problem_schema,
+      OfProblems: lessons.lesson_record_schema.shape.again_problems.unwrap().unwrap(),
       WrongReport: lessons.lesson_record_schema.shape.wrong.unwrap(),
       NamedChange: lessons.lesson_record_schema.shape.applied.unwrap().unwrap(),
       CameBack: lessons.lesson_record_schema.shape.came_back.unwrap().unwrap(),
@@ -315,6 +319,7 @@ describe('the Python twins', () => {
       Assignment: lessons.lesson_assignment_schema,
       Counts: lessons.lesson_counts_reply_schema,
       ReflectAction: lessons.lesson_reflect_schema,
+      ReflectProblemAction: lessons.lesson_reflect_problem_schema,
       KeepAction: lessons.lesson_keep_schema,
       DecideAction: lessons.lesson_decide_schema,
       AppliedAction: lessons.lesson_applied_schema,
@@ -323,6 +328,7 @@ describe('the Python twins', () => {
       RunsRead: lessons.lesson_runs_request_schema,
       DetailRead: lessons.lesson_detail_request_schema,
       PreviewRead: lessons.lesson_preview_request_schema,
+      ProblemRead: lessons.lesson_problem_request_schema,
       ComparisonRead: lessons.lesson_comparison_request_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);

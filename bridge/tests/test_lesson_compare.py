@@ -11,11 +11,10 @@ import random
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator
-from contextlib import closing
 from pathlib import Path
 
 import pytest
-from test_lesson_store import FOREIGN, HERE, NEXT, RUN, T0, THERE, Rack, full, give, press
+from test_lesson_store import FOREIGN, HERE, NEXT, RUN, T0, THERE, Rack, as_before, everything, full, give, press
 
 from tldrack import rack_db
 from tldrack.lessons import compare, evidence
@@ -460,53 +459,38 @@ def test_a_result_that_cannot_be_stored_is_not_said(trial):
 (BEFORE,) = [n for n, rung in enumerate(rack_db.MIGRATIONS) if "CREATE TABLE lesson_comparisons " in rung]
 
 
-def everything(path: Path) -> tuple[int, dict[str, str], dict[str, list[tuple]]]:
-    """The version of a store, what each of its tables, indexes and triggers was made with, and every row. Opened as a file, so
-    nothing migrates it."""
-    with closing(sqlite3.connect(path)) as conn:
-        made = dict(conn.execute("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"))
-        tables = [name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
-        rows = {name: conn.execute(f'SELECT * FROM "{name}"').fetchall() for name in tables}
-        return conn.execute("PRAGMA user_version").fetchone()[0], made, rows
-
-
 NEW = {f"lesson_comparisons{name}" for name in ("", "_never_removed", "_fixed_once", "_said_once")}
 
 
 def test_a_store_with_lessons_from_before_the_rung_comes_up_with_every_row_as_it_was(tmp_path, monkeypatch):
     rack = Rack(tmp_path)
-    with monkeypatch.context() as patch:
-        patch.setattr(rack_db, "MIGRATIONS", rack_db.MIGRATIONS[:BEFORE])
-        patch.setattr(rack_db, "SCHEMA_VERSION", BEFORE)
-        store = rack.store()
-        store.note_on()
-        for run, repository in ((RUN, HERE), (NEXT, HERE), (FOREIGN, THERE), ("R0104-ab12", HERE)):
-            rack.ended(run, T0 + 10, repository)
-        rack.clock.now = T0 + 100
-        lesson = full(rack)  # a kept lesson with its history and its attempt, given and read
-        press(store, NEXT)  # an attempt that still runs
-        give(store, lesson, "S2", arm="held_out")
-        give(store, None, "S3", arm="no_match")
-        rack.step(RUN, "S1", "A step", "Count each jar.", T0)
-    version, made, rows = everything(rack.path)
+    store = rack.store()
+    store.note_on()
+    for run, repository in ((RUN, HERE), (NEXT, HERE), (FOREIGN, THERE), ("R0104-ab12", HERE)):
+        rack.ended(run, T0 + 10, repository)
+    rack.clock.now = T0 + 100
+    lesson = full(rack)  # a kept lesson with its history and its attempt, given and read
+    press(store, NEXT)  # an attempt that still runs
+    give(store, lesson, "S2", arm="held_out")
+    give(store, None, "S3", arm="no_match")
+    rack.step(RUN, "S1", "A step", "Count each jar.", T0)
+    path = tmp_path / "before.sqlite"
+    as_before(rack, path, BEFORE, monkeypatch)
+    version, made, rows = everything(path)
     assert version == BEFORE == 23 and "lesson_comparisons" not in rows
     assert {name: len(rows[name]) for name in ("lessons", "lesson_reflections", "lesson_assignments")} == {
         "lessons": 1,
         "lesson_reflections": 2,
         "lesson_assignments": 3,
     }
-    with rack_db.RackDb(rack.path).read():
+    with rack_db.RackDb(path).read():
         pass
-    version, made_after, rows_after = everything(rack.path)
+    version, made_after, rows_after = everything(path)
     assert version == rack_db.SCHEMA_VERSION
-    later = made_after.keys() - made.keys()
-    assert later >= NEW and rows_after.pop("lesson_comparisons") == []
-    changed = {name for name in made if made_after[name] != made[name]}
-    assert changed == {"lesson_reflections"}, (
-        "one table is made again, for a rack session's answer (rack_db.py V27), and no other"
-    )
-    assert {name: rows_after[name] for name in rows} == rows
-    assert look(rack_db.RackDb(rack.path), rack.runs, HERE)["state"] == TOO_FEW
+    assert made_after.keys() - made.keys() >= NEW and rows_after["lesson_comparisons"] == []
+    # Later rungs make tables again and add columns to them. What was in them stays.
+    assert {name: [{key: row[key] for key in rows[name][at]} for at, row in enumerate(rows_after[name])] for name in rows} == rows
+    assert look(rack_db.RackDb(path), rack.runs, HERE)["state"] == TOO_FEW
 
 
 def test_the_rung_adds_one_table_and_its_triggers_and_a_fresh_store_has_them(tmp_path, monkeypatch):

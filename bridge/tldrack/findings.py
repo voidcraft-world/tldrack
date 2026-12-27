@@ -870,9 +870,20 @@ class FindingSighting(NamedTuple):
     said: Mapping[str, Any]
 
 
+class FindingMove(NamedTuple):
+    """What was done about a problem: a change named as its fix (`ref`, by a session or by the operator), or the operator's
+    `decision` with its `reason`."""
+
+    at: float
+    by: str
+    ref: str | None
+    decision: str | None
+    reason: str | None
+
+
 class FindingProblems:
-    """The problems as they stand on a caller's connection, for what is stored beside them (fixes/store.py). It reads the
-    groups and the trails once, and a report only in `reports`."""
+    """The problems as they stand on a caller's connection, for what is stored beside them (fixes/store.py, lessons/store.py).
+    It reads the groups and the trails once, and a text only in `reports` and `moves`."""
 
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn, self._groups, self._trails = conn, _groups(conn), _trails(conn)
@@ -911,6 +922,40 @@ class FindingProblems:
             (head, ids, ids, len(_CLAIM), _CLAIM),
         )
         return (FindingSighting(row["id"], row["at"], json.loads(row["said"])) for row in rows)
+
+    def seen(self, finding_id: str) -> list[float]:
+        """When each report of the problem of a known finding came, the oldest first. No report is read."""
+        ids = compact_json(self.ids(finding_id))
+        rows = self._conn.execute(
+            "SELECT created_at AS at FROM findings WHERE id IN (SELECT value FROM json_each(?))"
+            " UNION ALL SELECT e.at FROM finding_entries e JOIN findings f ON f.seq = e.finding"
+            " WHERE f.id IN (SELECT value FROM json_each(?)) AND e.rev > 1 AND e.producer_kind IS NOT NULL"
+            " AND substr(e.digest, 1, ?) <> ? ORDER BY at",
+            (ids, ids, len(_CLAIM), _CLAIM),
+        )
+        return [row["at"] for row in rows]
+
+    def moves(self, finding_id: str) -> list[FindingMove]:
+        """What was done about the problem of a known finding, the oldest first. A decision on the whole problem is stored on
+        each finding of it, and is one move here."""
+        rows = self._conn.execute(
+            "SELECT e.at, e.producer_kind, e.entry FROM finding_entries e JOIN findings f ON f.seq = e.finding"
+            " WHERE f.id IN (SELECT value FROM json_each(?)) AND e.rev > 1"
+            " AND (e.producer_kind IS NULL OR substr(e.digest, 1, ?) = ?) ORDER BY e.at, e.rowid",
+            (compact_json(self.ids(finding_id)), len(_CLAIM), _CLAIM),
+        )
+        moves, together = [], set()
+        for row in rows:
+            entry = json.loads(row["entry"])
+            by = "operator" if row["producer_kind"] is None else "agent"
+            if entry["kind"] == "decided":
+                press = (row["at"], entry["decision"], entry["reason"], entry.get("group"))
+                if entry.get("group") is None or press not in together:
+                    moves.append(FindingMove(row["at"], by, None, entry["decision"], entry["reason"]))
+                together.add(press)
+            elif (ref := entry.get("ref") or entry.get("link", {}).get("ref")) is not None:
+                moves.append(FindingMove(row["at"], by, ref, None, None))
+        return moves
 
     def _stands(self, finding_id: str) -> FindingProblem:
         ids = self.ids(finding_id)

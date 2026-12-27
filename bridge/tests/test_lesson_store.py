@@ -9,6 +9,7 @@ import json
 import re
 import sqlite3
 import threading
+from contextlib import closing
 from itertools import count
 from pathlib import Path
 
@@ -67,6 +68,33 @@ class Rack:
         """Every stored row of the five tables: what "nothing was stored" is checked against."""
         with RackDb(self.path).read() as conn:
             return [tuple(row) for table in TABLES for row in conn.execute(f"SELECT * FROM {table}")]
+
+
+def everything(path: Path) -> tuple[int, dict[str, str], dict[str, list[dict]]]:
+    """The version of a store, what each of its tables, indexes and triggers was made with, and every row. Opened as a file, so
+    nothing migrates it."""
+    with closing(sqlite3.connect(path)) as conn:
+        conn.row_factory = sqlite3.Row
+        made = {row["name"]: row["sql"] for row in conn.execute("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL")}
+        tables = [row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        rows = {name: [dict(row) for row in conn.execute(f'SELECT * FROM "{name}"')] for name in tables}
+        return conn.execute("PRAGMA user_version").fetchone()[0], made, rows
+
+
+def as_before(rack: Rack, path: Path, version: int, monkeypatch) -> None:
+    """At `path`, a store of the bridge that stopped at rung `version`, with the runs and the lessons of `rack` in the columns it
+    had. Today's store cannot write it, for it asks for today's columns."""
+    with monkeypatch.context() as patch:
+        patch.setattr(rack_db, "MIGRATIONS", rack_db.MIGRATIONS[:version])
+        patch.setattr(rack_db, "SCHEMA_VERSION", version)
+        with RackDb(path).read():
+            pass
+    _version, _made, rows = everything(rack.path)
+    with closing(sqlite3.connect(path)) as conn, conn:
+        for table in ("lead_runs", "lead_steps", "lead_events", *TABLES):
+            had = [row[1] for row in conn.execute(f"PRAGMA table_info({table})")]
+            values = [tuple(row[name] for name in had) for row in rows[table]]
+            conn.executemany(f"INSERT INTO {table} ({','.join(had)}) VALUES ({','.join('?' * len(had))})", values)
 
 
 @pytest.fixture
@@ -177,12 +205,14 @@ def answer(rack: Rack, store: LessonStore, step: dict) -> tuple[int, object]:
 
 
 def before_applied(reply: dict) -> dict:
-    """A reply as `EXCHANGE` has it, which is from before a lesson could be applied (`schemas/tests/reference-lessons.ts`): each
-    lesson in it without the four fields that say so. All four are always there."""
+    """A reply as `EXCHANGE` has it, which is from before a lesson could be applied or come from a problem
+    (`schemas/tests/reference-lessons.ts`): each lesson in it without the six fields that say so. All six are always there."""
     for lesson in (reply.get("lesson"), *(reply.get("lessons") or [])):
         if isinstance(lesson, dict) and "seq" in lesson:
-            fate = [lesson.pop(name) for name in ("runs", "claim", "applied", "came_back")]
-            assert isinstance(fate[0], int) and fate[1:] == [None] * 3
+            fate = [
+                lesson.pop(name) for name in ("runs", "claim", "applied", "came_back", "again_problems", "came_back_problems")
+            ]
+            assert isinstance(fate[0], int) and fate[1:] == [None] * 5
     return reply
 
 

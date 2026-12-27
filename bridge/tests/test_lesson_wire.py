@@ -17,11 +17,12 @@ from tldrack.review_wire import digest_of
 FIXTURES = Path(__file__).resolve().parents[2] / "schemas/tests/fixtures"
 FIXTURE = json.loads((FIXTURES / "lesson-drafts.json").read_text(encoding="utf-8"))
 EXCHANGE = json.loads((FIXTURES / "lessons-exchange.json").read_text(encoding="utf-8"))
-PACKET, ANSWERS = FIXTURE["packet"], FIXTURE["answers"]
+PACKET, PROBLEM, ANSWERS = FIXTURE["packet"], FIXTURE["problem"], FIXTURE["answers"]
+PACKETS = {"packet": (PACKET, wire.check_packet), "problem": (PROBLEM, wire.check_problem_packet)}
 
 
 def changed(case):
-    root = {"it": copy.deepcopy(PACKET if case["of"] == "packet" else ANSWERS[case["of"]])}
+    root = {"it": copy.deepcopy(PACKETS[case["of"]][0] if case["of"] in PACKETS else ANSWERS[case["of"]])}
     *path, last = ["it", *case["at"]]
     parent = root
     for key in path:
@@ -39,11 +40,13 @@ def changed(case):
 
 
 def checked(of, value):
-    return wire.check_packet(value) if of == "packet" else wire.check_answer(value, PACKET)
+    return PACKETS[of][1](value) if of in PACKETS else wire.check_answer(value, PACKET)
 
 
 def test_the_run_and_one_answer_of_each_outcome_come_back_unchanged():
-    assert wire.check_packet(copy.deepcopy(PACKET)) == PACKET
+    for packet, check in PACKETS.values():
+        assert check(copy.deepcopy(packet)) == packet == wire.check_any_packet(copy.deepcopy(packet))
+    assert (wire.subject_of(PACKET), wire.subject_of(PROBLEM)) == (PACKET["run"], PROBLEM["problem"]["id"])
     assert tuple(ANSWERS) == wire.LESSON_OUTCOMES
     for answer in ANSWERS.values():
         assert wire.check_answer(copy.deepcopy(answer), PACKET) == answer

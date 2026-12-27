@@ -1,6 +1,6 @@
-"""Lessons, joined: one press reads one finished run, and ends in a draft, in `none`, or in a reason the page can show.
+"""Lessons, joined: one press reads one finished run or one problem, and ends in a draft, in `none`, or in a reason the page can show.
 
-THE WIRE is `schemas/src/lessons.ts`. Each part owns its why: the packet `evidence.py`, the session that reads it `session.py`,
+THE WIRE is `schemas/src/lessons.ts`. Each part owns its why: the packet `evidence.py` and `problem.py`, the session that reads it `session.py`,
 what is kept `store.py`. This file owns the order between them and what `/lessons` answers. The guards that need the request
 itself (Host, Origin, the decision secret, the pane) are `main.py` § Lessons.
 
@@ -12,13 +12,17 @@ ONLY A PRESS STARTS A SESSION. No timer, hook, read or restart does, and neither
 of this package, and the runs that wait are read from the store. So a reader that is broken, slow or missing cannot change how
 a run ends.
 
+A PROBLEM IS OF THE FINDINGS, which have a switch of their own (`problems_on`). Off, a problem is refused as `off` with that
+switch's name, and one that waits is not read. Its press also names the repository, and only one that the rack serves
+(`serves`): a lesson of any other would have no step to be given to.
+
 ONE AT A TIME. A press stores its attempt and is answered at once. One thread takes the attempts in the order they were
 pressed, so REFLECT ALL is one session after another, and a later run hears the lesson an earlier one drafted. The thread is
 there only while it has work. An attempt with no `sent_at` is still in the queue, which is how the page tells the two apart. A
 session that never answers holds the queue until the operator closes it: the page names it.
 
 THE ORDER OF AN ATTEMPT: the switch, the friction, the packet, the session, `sending`, its answer, `settle`. A run with no
-friction ends as `none` before any session starts. An attempt that ended while its session was starting is not read.
+friction ends as `none` before any session starts. A problem was reported, so it always goes on. An attempt that ended while its session was starting is not read.
 
 EVERY ATTEMPT ENDS. An end the store refuses, and any fault of ours, is written as `bridge_error`. A store that cannot be
 written is tried again (END_AGAIN_SECONDS); after that the next start ends the attempt (`recover`). A failed one is tried
@@ -40,9 +44,11 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, Protocol, cast
 
-from tldrack.findings import compact_json
+from tldrack.features import SHARED_MEMORY
+from tldrack.findings import FINDING_ID_RE, compact_json
 from tldrack.lessons.compare import look
 from tldrack.lessons.evidence import NoPacket, collect_run, known_that_fit
+from tldrack.lessons.problem import collect_problem
 from tldrack.lessons.reflector import Reflection as Read
 from tldrack.lessons.store import Answered, LessonRefused, LessonStore, Unanswered
 from tldrack.lessons.wire import (
@@ -50,16 +56,18 @@ from tldrack.lessons.wire import (
     LESSONS_COMPARISON_ROUTE,
     LESSONS_COUNTS_ROUTE,
     LESSONS_FEATURE,
+    AnyPacket,
     AppliedAction,
     DecideAction,
     DetailRead,
     KeepAction,
     LessonInvalid,
-    Packet,
     PageRead,
     PreviewRead,
+    ProblemRead,
     ReflectAction,
     Reflection,
+    ReflectProblemAction,
     RunsRead,
     check_action,
     check_wrong,
@@ -78,16 +86,17 @@ OFF = (
     "LEAD lessons are off: switch on LEAD lessons on the rack's Settings page,"
     f' or POST /features {{"set": {{"{LESSONS_FEATURE}": true}}}}'
 )
+PROBLEMS_OFF = "Shared memory is off, and with it the problems that sessions report: switch it on on the rack's Settings page"
 
 
 class Reader(Protocol):
     """What reads a packet: `session.py` `SessionReader`, or a test's own."""
 
-    def __call__(self, packet: Packet, *, on_sending: Callable[[], None], cancel: threading.Event) -> Read:
+    def __call__(self, packet: AnyPacket, *, on_sending: Callable[[], None], cancel: threading.Event) -> Read:
         """Blocks until it is read. `on_sending` is called once its reader is up, and may raise: then nothing is to be read."""
 
     def sessions(self) -> dict[str, str]:
-        """The session that reads each run now, by the run."""
+        """The session that reads each run or problem now, by its id."""
 
     def said(self, lineages: Iterable[str], body: object) -> Json:
         """What a session asks. Raises LessonRefused."""
@@ -95,13 +104,17 @@ class Reader(Protocol):
 
 @dataclass(frozen=True)
 class _Job:
-    """One attempt that was pressed. `cancel` ends the wait for its answer, or keeps its session from starting."""
+    """One attempt that was pressed, on a run or on a problem (`store.py` SUBJECT). `cancel` ends the wait for its answer, or keeps its session from starting."""
 
-    run: str
+    subject: str
     attempt: int
     repository: str
-    friction: bool
+    friction: bool = True
     cancel: threading.Event = field(default_factory=threading.Event)
+
+    @property
+    def of_problem(self) -> bool:
+        return FINDING_ID_RE.fullmatch(self.subject) is not None
 
 
 class _Over(Exception):
@@ -109,10 +122,18 @@ class _Over(Exception):
 
 
 class LessonService:
-    def __init__(self, store: LessonStore, reader: Reader, *, on: Callable[[], bool]) -> None:
+    def __init__(
+        self,
+        store: LessonStore,
+        reader: Reader,
+        *,
+        on: Callable[[], bool],
+        problems_on: Callable[[], bool] = lambda: False,
+        serves: Callable[[str], bool] = lambda _repository: False,
+    ) -> None:
         self.store = store
         self._reader = reader
-        self._on = on
+        self._on, self._problems_on, self._serves = on, problems_on, serves
         self._lock = threading.Lock()
         #: The attempts to work on, in the order they were pressed. The first is the one the thread has.
         self._jobs: deque[_Job] = deque()
@@ -137,7 +158,7 @@ class LessonService:
             job.cancel.set()
         with suppress(sqlite3.Error):  # each job is told, and the thread writes its end again
             for job in jobs:
-                self.store.settle(job.run, job.attempt, Unanswered("cancelled"))
+                self.store.settle(job.subject, job.attempt, Unanswered("cancelled"))
 
     def stop(self) -> None:
         """The bridge stops: end every attempt. A session that reads one outlives the bridge, and is told when it answers."""
@@ -146,7 +167,7 @@ class LessonService:
         jobs = self._pending()
         try:
             for job in jobs:
-                self.store.settle(job.run, job.attempt, Unanswered("interrupted"))
+                self.store.settle(job.subject, job.attempt, Unanswered("interrupted"))
         except sqlite3.Error:
             pass  # `recover` says it at the next start
         finally:
@@ -183,6 +204,8 @@ class LessonService:
             return self.store.preview(cast(PreviewRead, read))
         if "runs" in read:
             return self._runs(cast(RunsRead, read))
+        if "problem" in read:
+            return self._problem(cast(ProblemRead, read))
         return self.store.page(cast(PageRead, read))
 
     def _runs(self, read: RunsRead) -> Json:
@@ -193,6 +216,17 @@ class LessonService:
             if run["run"] in reading and run["reflection"]["state"] == "running":
                 run["session"] = reading[run["run"]]
         return page
+
+    def _problem(self, read: ProblemRead) -> Json:
+        """How the reading of a problem stands, with its session."""
+        self._need_problems()
+        found = self.store.problem(read)
+        reading = self._reader.sessions()
+        problem = found["problem"]
+        if problem is not None and problem["reflection"] is not None and problem["reflection"]["state"] == "running":
+            session = reading.get(problem["reflection"]["problem"])
+            problem.update({"session": session} if session is not None else {})
+        return found
 
     def _compared(self, repository: str | None) -> Json:
         """Whether lessons help in one repository: the one asked for, or the one whose step was the last to have its lessons
@@ -212,6 +246,8 @@ class LessonService:
             raise LessonRefused("invalid", str(invalid)) from None
         if action["action"] == "reflect":
             return self._press(cast(ReflectAction, action))
+        if action["action"] == "reflect_problem":
+            return self._press_problem(cast(ReflectProblemAction, action))
         return {"ok": True, "lesson": self.store.decide(cast("KeepAction | DecideAction | AppliedAction", action))}
 
     def wrong(self, said: object, worker: tuple[str, str] | None) -> Json:
@@ -240,6 +276,21 @@ class LessonService:
         if refused is not None:
             raise refused
         self.store.note_on()
+
+    def _need_problems(self) -> None:
+        if not self._problems_on():
+            raise LessonRefused("off", PROBLEMS_OFF, {"feature": SHARED_MEMORY})
+
+    def _press_problem(self, action: ReflectProblemAction) -> Json:
+        self._need_problems()
+        if not self._serves(action["repository"]):
+            raise LessonRefused("unknown_repository", "the rack serves no such repository")
+        problem, replayed = self.store.reflect_problem(action)
+        if not replayed:
+            ended = self._start(_Job(problem["problem"], problem["rev"], action["repository"]))
+            if ended is not None:
+                problem["reflection"] = ended
+        return {"ok": True, "problem": problem, "replayed": replayed}
 
     def _press(self, action: ReflectAction) -> Json:
         run, replayed = self.store.reflect(action)
@@ -272,7 +323,7 @@ class LessonService:
                 else:
                     self._thread = thread
                     return None
-        return self.store.settle(job.run, job.attempt, Unanswered(reason)).reflection
+        return self.store.settle(job.subject, job.attempt, Unanswered(reason)).reflection
 
     def _work(self) -> None:
         """Every attempt there is, one after another. It leaves under the lock, so no press is handed to a thread that left."""
@@ -294,10 +345,10 @@ class LessonService:
                 self._jobs.popleft()
 
     def _attempt(self, job: _Job) -> Answered | Unanswered:
-        """Read one run, and say how that ended."""
+        """Read what it is about, and say how that ended."""
         if job.cancel.is_set():
             return Unanswered(self._stopped())
-        if not self._on():
+        if not self._may_read(job):
             return Unanswered("off")
         if not job.friction:
             return Unanswered("no_friction")
@@ -309,12 +360,12 @@ class LessonService:
             return Unanswered("invalid_packet")
 
         def sending() -> None:
-            if not self.store.sending(job.run, job.attempt, digest_of(compact_json(packet))).changed:
+            if not self.store.sending(job.subject, job.attempt, digest_of(compact_json(packet))).changed:
                 raise _Over
 
         if job.cancel.is_set():
             return Unanswered(self._stopped())
-        if not self._on():
+        if not self._may_read(job):
             return Unanswered("off")
         ended = self._reader(packet, on_sending=sending, cancel=job.cancel)
         if ended.answer is not None:
@@ -326,11 +377,16 @@ class LessonService:
         """Why an attempt that was told to stop did."""
         return "interrupted" if self._stopping.is_set() else "cancelled"
 
-    def _packet(self, job: _Job) -> Packet:
+    def _may_read(self, job: _Job) -> bool:
+        return self._on() and (not job.of_problem or self._problems_on())
+
+    def _packet(self, job: _Job) -> AnyPacket:
         known = known_that_fit(self.store.known(job.repository))
         with self.store.db.read() as conn:
-            conn.execute("BEGIN")  # one view of the run
-            return collect_run(conn, self.store.run_root, job.run, known)
+            conn.execute("BEGIN")  # one view of it
+            if job.of_problem:
+                return collect_problem(conn, job.subject, job.repository, known)
+            return collect_run(conn, self.store.run_root, job.subject, known)
 
     def _settle(self, job: _Job, end: Answered | Unanswered) -> None:
         """Write how it ended. What the store refuses becomes `bridge_error`, with what was used when
@@ -347,8 +403,8 @@ class LessonService:
     def _write(self, job: _Job, end: Answered | Unanswered) -> None:
         for pause in END_AGAIN_SECONDS:
             try:
-                self.store.settle(job.run, job.attempt, end)
+                self.store.settle(job.subject, job.attempt, end)
                 return
             except sqlite3.OperationalError:
                 self._stopping.wait(pause)
-        self.store.settle(job.run, job.attempt, end)
+        self.store.settle(job.subject, job.attempt, end)

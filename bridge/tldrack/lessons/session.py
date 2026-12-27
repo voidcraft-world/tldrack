@@ -1,7 +1,8 @@
-"""A reflection read by a rack session: REFLECT starts an agent in a pane, and the lesson it answers with is checked here.
+"""A reflection read by a rack session: REFLECT, or MAKE A LESSON on a problem, starts an agent in a pane, and the lesson it
+answers with is checked here. The two differ in what the agent is told, and in nothing else.
 
 THE OPERATOR CAN SEE IT, ASK IT AND STOP IT. It is a session like any other: on AUTO's account, with the operator's own login
-and settings, in the run's repository. Nothing caps what it uses but the account's plan, and closing it ends the attempt. That is
+and settings, in the repository its lesson is for. Nothing caps what it uses but the account's plan, and closing it ends the attempt. That is
 what it has over the sandboxed call of `reflector.py`, which needs a login of its own, a proven client and a recent reading of
 the plan, and which nobody can watch. The backtest still drafts with that call, because it compares many runs unwatched.
 
@@ -10,7 +11,7 @@ the record is data, as `reflector.py` does, but that is a sentence and not a loc
 passes the same check as any other (`validate_answer`), and a draft reaches nobody until the operator keeps it.
 
 WHO ANSWERS IS THE PANE. The session is started with a lineage made here, and only the session that wears it is told where the
-record is or may answer. A request names no run. The first prompt is one fixed line, because other programs can read a command
+record is or may answer. A request names no run and no problem. The first prompt is one fixed line, because other programs can read a command
 line, and the agent asks for the rest (`tldrack lesson brief`).
 
 THE RECORD IS A FILE, because it can be larger than what an agent's shell shows. Only this account can read it, and it is gone
@@ -21,7 +22,7 @@ one, and another that comes after it is refused, so no session is told that an a
 also ends when its session is gone or its CLI has exited, and when it is cancelled. A cancelled session is left open, as every
 session is: only the operator closes one.
 
-IT BLOCKS ITS CALLER, which is the one thread of `service.py`: so runs are read one at a time, and a bridge that restarts ends
+IT BLOCKS ITS CALLER, which is the one thread of `service.py`: so they are read one at a time, and a bridge that restarts ends
 the attempt as `interrupted`. What its session still says then finds an attempt that is over.
 """
 
@@ -37,9 +38,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from tldrack.lessons.reflector import REFLECTOR_SCHEMA, SESSION_INSTRUCTION, Reflection, validate_answer
+from tldrack.lessons.reflector import PROBLEM_INSTRUCTION, REFLECTOR_SCHEMA, SESSION_INSTRUCTION, Reflection, validate_answer
 from tldrack.lessons.store import LessonRefused
-from tldrack.lessons.wire import Answer, LessonInvalid, Packet, check_packet, check_said
+from tldrack.lessons.wire import Answer, AnyPacket, LessonInvalid, check_any_packet, check_said, subject_of
 from tldrack.sandboxed_call import AnswerRefused
 
 #: How often the attempt looks whether its session is still there.
@@ -48,6 +49,10 @@ LOOK_SECONDS = 1.0
 MISSING_LOOKS = 3
 FIRST_PROMPT = (
     "You read one finished LEAD run for what it teaches the next worker. The operator started you with REFLECT. "
+    "Run `tldrack lesson brief` and follow what it prints."
+)
+PROBLEM_PROMPT = (
+    "You read the reports of one problem for what it teaches the next worker. The operator started you with MAKE A LESSON. "
     "Run `tldrack lesson brief` and follow what it prints."
 )
 TITLE = "reflection"
@@ -71,7 +76,7 @@ class Rack:
 
 @dataclass(frozen=True)
 class _Open:
-    packet: Packet
+    packet: AnyPacket
     path: Path
     over: threading.Event = field(default_factory=threading.Event)
     answers: list[Answer] = field(default_factory=list)
@@ -85,18 +90,20 @@ class SessionReader:
         self._lock = threading.Lock()
         self._open: dict[str, _Open] = {}
 
-    def __call__(self, packet: Packet, *, on_sending: Callable[[], None], cancel: threading.Event) -> Reflection:
+    def __call__(self, packet: AnyPacket, *, on_sending: Callable[[], None], cancel: threading.Event) -> Reflection:
         try:
-            check_packet(packet)
+            check_any_packet(packet)
         except LessonInvalid:
             return Reflection("invalid_packet", sent=False)
         lineage = str(uuid.uuid4())
-        opened = _Open(packet, self._folder / f"{packet['run']}-{lineage}.json")
+        opened = _Open(packet, self._folder / f"{subject_of(packet)}-{lineage}.json")
         self._write(opened)
         with self._lock:
             self._open[lineage] = opened
         try:
-            status, _body = self._rack.start(FIRST_PROMPT, {"id": lineage}, packet["repository"])
+            status, _body = self._rack.start(
+                PROBLEM_PROMPT if "problem" in packet else FIRST_PROMPT, {"id": lineage}, packet["repository"]
+            )
             if status >= 400:
                 return Reflection("no_session", sent=False)
             on_sending()
@@ -135,11 +142,11 @@ class SessionReader:
     # ── What the page sees ──
 
     def sessions(self) -> dict[str, str]:
-        """The session that reads each run now, by the run. One whose name cannot be told is left out."""
+        """The session that reads each run or problem now, by its id. One whose name cannot be told is left out."""
         with self._lock:
-            reading = {lineage: opened.packet["run"] for lineage, opened in self._open.items()}
+            reading = {lineage: subject_of(opened.packet) for lineage, opened in self._open.items()}
         live = (self._rack.live() or {}) if reading else {}
-        return {run: live[lineage] for lineage, run in reading.items() if lineage in live}
+        return {subject: live[lineage] for lineage, subject in reading.items() if lineage in live}
 
     # ── What its session asks ──
 
@@ -154,7 +161,7 @@ class SessionReader:
         except LessonInvalid as invalid:
             raise LessonRefused("invalid", str(invalid)) from None
         if verb == "brief":
-            return {"ok": True, "text": brief_text(opened.packet["run"], opened.path)}
+            return {"ok": True, "text": brief_text(opened.packet, opened.path)}
         try:
             answer = validate_answer(opened.packet, said)
         except AnswerRefused as refused:
@@ -168,12 +175,13 @@ class SessionReader:
         return {"ok": True}
 
 
-def brief_text(run: str, path: Path) -> str:
+def brief_text(packet: AnyPacket, path: Path) -> str:
     """All that the session is told. Nothing in it is a word of the record."""
+    asked, kind = (PROBLEM_INSTRUCTION, "problem") if "problem" in packet else (SESSION_INSTRUCTION, "run")
     schema = json.dumps(REFLECTOR_SCHEMA, ensure_ascii=False)
     return (
-        f"{SESSION_INSTRUCTION}\n\n"
-        f"The record of run {run} is the JSON file '{path}'. Read all of it, in parts if it is long.\n\n"
+        f"{asked}\n\n"
+        f"The record of {kind} {subject_of(packet)} is the JSON file '{path}'. Read all of it, in parts if it is long.\n\n"
         f"The answer is one JSON object that holds to this schema:\n{schema}\n\n"
         "Write it to a file in a temporary folder and send it with `tldrack lesson answer <file>`. If it is refused, fix the rule "
         "it names and send it again. Once it is taken, tell the operator in one or two sentences what you answered, and stop: "

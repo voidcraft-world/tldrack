@@ -24,6 +24,8 @@ THE CUTTING ORDER, one item at a time until the packet fits (`_cuts`):
   6. decisions, tells, answers and questions, the longest first: shortened, then left out.
 Each cut is an omission. The known lessons count toward the size and are never cut, because no omission could say so:
 the caller bounds them, with `known_that_fit`. The same run gives the same packet every time.
+
+A PROBLEM'S PACKET is made in `problem.py`, of the same `Item`s, cleaned, numbered and fitted here.
 """
 
 from __future__ import annotations
@@ -36,11 +38,11 @@ import re
 import sqlite3
 import stat
 import tempfile
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from tldrack.findings import compact_json, utf8_bytes
 from tldrack.lead.brief import note_of
@@ -50,6 +52,7 @@ from tldrack.lessons.wire import (
     LESSON_PACKET_MAX_BYTES,
     LESSON_REPOSITORY_RE,
     LESSON_TITLE_MAX,
+    AnyPacket,
     Evidence,
     Known,
     Omission,
@@ -88,10 +91,10 @@ _MARKER = re.compile(r'<lead-message [^>]*\brun="(?P<run>[^"]*)"[^>]*/> ')
 
 
 class NoPacket(Exception):
-    """This run has no packet. `reason` is one of `NO_PACKET_REASONS`. The message quotes nothing of the run."""
+    """This run, or this problem, has no packet. `reason` is one of `NO_PACKET_REASONS`. The message quotes nothing of it."""
 
     def __init__(self, reason: str) -> None:
-        super().__init__(f"no packet of this run: {reason}")
+        super().__init__(f"no packet of it: {reason}")
         self.reason = reason
 
 
@@ -154,7 +157,7 @@ def select(conn: sqlite3.Connection, sql: str, *args: object) -> list[sqlite3.Ro
 # ── Text ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-def _clean(text: str) -> tuple[str, bool]:
+def clean(text: str) -> tuple[str, bool]:
     """`text` as the packet may hold it, and whether a secret was taken out."""
     plain = text.encode("utf-8", "replace").decode("utf-8")  # an event's JSON can hold half a character
     home = str(Path.home())
@@ -166,7 +169,7 @@ def _clean(text: str) -> tuple[str, bool]:
 
 def title_line(title: str, otherwise: str) -> str:
     """A run's or a step's title as the wire takes one, or `otherwise`, its id, when nothing is left of it."""
-    flat = re.sub(r"[\x80-\x9f]", " ", _clean(title)[0])  # `one_line` keeps these, and the wire refuses them
+    flat = re.sub(r"[\x80-\x9f]", " ", clean(title)[0])  # `one_line` keeps these, and the wire refuses them
     return one_line(flat, LESSON_TITLE_MAX) or otherwise
 
 
@@ -284,7 +287,7 @@ def _detail(event: sqlite3.Row) -> dict[str, Any]:
 
 
 @dataclass
-class _Item:
+class Item:
     """One text on its way into the packet. `cut`: the omission's reason once some or all of it went."""
 
     kind: str
@@ -293,6 +296,10 @@ class _Item:
     text: str
     secret: bool
     cut: str | None = None
+
+    @classmethod
+    def of(cls, kind: str, step: str | None, at: float, text: str) -> Item:
+        return cls(kind, step, at, *clean(text))
 
     def leave_out(self) -> int:
         """The most bytes of packet this saves, as `shorten` answers too."""
@@ -321,7 +328,7 @@ class _Reader:
     folder: Path
     run: sqlite3.Row
     steps: list[Step] = field(default_factory=list)
-    items: list[_Item] = field(default_factory=list)
+    items: list[Item] = field(default_factory=list)
     lost: list[Omission] = field(default_factory=list)
     troubled: set[str] = field(default_factory=set)
 
@@ -343,8 +350,8 @@ class _Reader:
         self.items.sort(key=lambda item: item.at)
 
     def _add(self, kind: str, step: str | None, at: float | None, text: str) -> None:
-        clean, secret = _clean(text)
-        self.items.append(_Item(kind, self._known_step(step), self.run["created_at"] if at is None else at, clean, secret))
+        when = self.run["created_at"] if at is None else at
+        self.items.append(Item.of(kind, self._known_step(step), when, text))
 
     def _lose(self, kind: str, step: str | None, reason: str) -> None:
         self.lost.append(Omission(kind=kind, step=self._known_step(step), reason=reason))
@@ -447,27 +454,37 @@ def _heading(tell: Tell) -> str:
 # ── The size ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
+def evidence_of(items: Iterable[Item]) -> list[Evidence]:
+    """What is left of these items, numbered in their order."""
+    left = [item for item in items if item.text]
+    return [
+        Evidence(id=f"e{n}", kind=item.kind, step=item.step, at=int(item.at), text=item.text, digest=digest_of(item.text))
+        for n, item in enumerate(left, 1)
+    ]
+
+
+def omissions_of(items: Iterable[Item]) -> list[Omission]:
+    return [Omission(kind=item.kind, step=item.step, reason=reason) for item in items for reason in item.reasons()]
+
+
 def _packet(run: sqlite3.Row, reader: _Reader, known: list[Known]) -> Packet:
-    left = [item for item in reader.items if item.text]
     return Packet(
         run=run["id"],
-        repository=run["repo"],
         steps=reader.steps,
-        evidence=[
-            Evidence(id=f"e{n}", kind=item.kind, step=item.step, at=int(item.at), text=item.text, digest=digest_of(item.text))
-            for n, item in enumerate(left, 1)
-        ],
-        omissions=[
-            *reader.lost,
-            *(Omission(kind=item.kind, step=item.step, reason=reason) for item in reader.items for reason in item.reasons()),
-        ],
+        repository=run["repo"],
+        evidence=evidence_of(reader.items),
+        omissions=[*reader.lost, *omissions_of(reader.items)],
         known=known,
     )
 
 
-def _fitted(run: sqlite3.Row, reader: _Reader, known: list[Known]) -> Packet:
-    cuts = _cuts(reader.items, reader.troubled)
-    packet = _packet(run, reader, known)
+_Made = TypeVar("_Made", bound=AnyPacket)
+
+
+def fitted(build: Callable[[], _Made], cuts: Iterator[int]) -> _Made:
+    """What `build` makes once it fits a packet. Each step of `cuts` changes one item that `build` reads, and says the most bytes
+    that saved."""
+    packet = build()
     while (over := utf8_bytes(compact_json(packet)) - LESSON_PACKET_MAX_BYTES) > 0:
         saved = 0
         for most in cuts:  # it is measured again only once it may fit, and so never cut further than it must be
@@ -477,16 +494,20 @@ def _fitted(run: sqlite3.Row, reader: _Reader, known: list[Known]) -> Packet:
         else:
             if not saved:
                 break
-        packet = _packet(run, reader, known)
+        packet = build()
     if not packet["evidence"]:
         raise NoPacket("too_large")
-    return check_packet(packet)
+    return packet
 
 
-def _cuts(items: list[_Item], troubled: set[str]) -> Iterator[int]:
+def _fitted(run: sqlite3.Row, reader: _Reader, known: list[Known]) -> Packet:
+    return check_packet(fitted(lambda: _packet(run, reader, known), _cuts(reader.items, reader.troubled)))
+
+
+def _cuts(items: list[Item], troubled: set[str]) -> Iterator[int]:
     """Makes one cut each time it is asked, in the module note's order, and says the most bytes it saved."""
 
-    def of(*kinds: str) -> list[_Item]:
+    def of(*kinds: str) -> list[Item]:
         return [item for item in items if item.kind in kinds]
 
     briefs = of("brief")
@@ -494,25 +515,26 @@ def _cuts(items: list[_Item], troubled: set[str]) -> Iterator[int]:
         shorter = without_rules(brief.text, CUT_MARK)
         if shorter != brief.text:
             yield brief.shorten(shorter)
-    yield from _leave_out(_longest(brief for brief in briefs if brief.step not in troubled))
-    yield from _shorten(of("report"), REPORT_KEPT_BYTES)
-    yield from _shorten(briefs, BRIEF_KEPT_BYTES)
-    yield from _leave_out(of("event") + of("ci", "pr"))
-    yield from _shorten(of("decision", "tell", "answer", "question"), MESSAGE_KEPT_BYTES)
+    yield from leave_out(_longest(brief for brief in briefs if brief.step not in troubled))
+    yield from shorten(of("report"), REPORT_KEPT_BYTES)
+    yield from shorten(briefs, BRIEF_KEPT_BYTES)
+    yield from leave_out(of("event") + of("ci", "pr"))
+    yield from shorten(of("decision", "tell", "answer", "question"), MESSAGE_KEPT_BYTES)
 
 
-def _longest(items: Iterable[_Item]) -> list[_Item]:
+def _longest(items: Iterable[Item]) -> list[Item]:
     return sorted((item for item in items if item.text), key=lambda item: -utf8_bytes(item.text))
 
 
-def _leave_out(items: Iterable[_Item]) -> Iterator[int]:
+def leave_out(items: Iterable[Item]) -> Iterator[int]:
     for item in items:
         yield item.leave_out()
 
 
-def _shorten(items: list[_Item], most: int) -> Iterator[int]:
+def shorten(items: list[Item], most: int, *, then_leave_out: bool = True) -> Iterator[int]:
     for item in _longest(items):
         shorter, went = _cut(item.text, most, tail_only=False)
         if went:
             yield item.shorten(shorter)
-    yield from _leave_out(_longest(items))
+    if then_leave_out:
+        yield from leave_out(_longest(items))

@@ -161,7 +161,7 @@ def test_a_run_with_every_kind_of_row(store):
     assert packet["steps"][1] == {"id": "S2", "title": "Step S2", "kind": "report", "state": "closed"}
     assert [item["id"] for item in packet["evidence"]] == [f"e{n}" for n in range(1, len(packet["evidence"]) + 1)]
     assert [item["at"] for item in packet["evidence"]] == sorted(item["at"] for item in packet["evidence"])
-    assert {item["kind"] for item in packet["evidence"]} == set(wire.LESSON_EVIDENCE_KINDS)
+    assert {item["kind"] for item in packet["evidence"]} == set(wire.LESSON_EVIDENCE_KINDS) - {"finding"}
     assert texts(packet, "brief") == ["Build the list.", "Look into the cache."]
     assert texts(packet, "question", "S1") == [
         "Q-1, blocking\nWhich one?",

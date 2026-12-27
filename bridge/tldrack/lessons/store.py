@@ -1,4 +1,4 @@
-"""The lessons' store: each attempt to read a finished run, the lesson it drafted, every decision and report about that
+"""The lessons' store: each attempt to read a finished run or a problem, the lesson it drafted, every decision and report about that
 lesson, and which steps were given it. Kept after the session, the run and the bridge that made them are gone.
 
 THE WIRE is `schemas/src/lessons.ts`, checked by `wire.py`, which also owns the rules between states. The behavior is pinned
@@ -14,8 +14,13 @@ A RUN IS READ FROM ITS OWN TABLE. Nothing is written when a run ends: a run is t
 after `first_on` with a repository key (`_ended_runs`). What it had of friction is read from its record when asked. That
 reads files, so it is never done under the write lock.
 
-NOTHING IS READ TWICE. `reflect` stores the attempt, `sending` says that its reader is up, and one `settle` closes it.
-Each names the run and the attempt, and changes nothing once that attempt is over (`changed: False`), so a late answer to a
+A PROBLEM IS READ FROM THE FINDINGS (`FindingProblems`), and its attempts by every finding in it. So one that is grouped under
+another head keeps what was read of it, and the attempts of a problem that was grouped are those of both: the one that runs
+speaks for it, else the one that read it, else the newest. An attempt says the head it was pressed on and the repository its
+lesson is for. SUBJECT is the word here for the id of either, a run or a finding: neither can be the other (`_of`).
+
+NOTHING IS READ TWICE. `reflect` and `reflect_problem` store the attempt, `sending` says that its reader is up, and one `settle` closes it.
+Each names the subject and the attempt, and changes nothing once that attempt is over (`changed: False`), so a late answer to a
 cancelled one is dropped whole. `recover` ends what a stopped bridge left running, and starts nothing.
 
 FULL IS A REFUSAL, NEVER AN EVICTION. A running attempt counts for the most it can end with (`ATTEMPT_ROOM_BYTES`) and for
@@ -23,8 +28,9 @@ the lesson it may draft. A press with no room for that is refused before anythin
 so no answer is paid for and then lost. Only the operator's decisions may use the last LESSON_STORE_DECISION_BYTES.
 
 WHAT BECAME OF A LESSON IS READ, NEVER STORED BESIDE IT (`_whole`): its runs from what its steps were given, its newest claim and
-what took its place from its history, and that it came back from the runs that ended after that and taught it again. So no head
-can disagree with the rows it is about.
+what took its place from its history, and that it came back from the runs that ended after that and taught it again. Of a problem
+that taught it, first or again, a report after that is enough: the change was to stop just that, and nobody has to read it
+again. So no head can disagree with the rows it is about. `again` counts runs, and what problems said is beside it.
 
 A FIX JOB IS ABOUT A LESSON through `LessonSubjects`, on the job's own connection, so its claim and its move are one write. What
 it reads of a lesson says nothing of the steps that went without: an arm is no news to an agent.
@@ -49,7 +55,7 @@ from dataclasses import KW_ONLY, asdict, dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple, TypedDict, cast
 
-from tldrack.findings import FINDING_LINK_MAX, compact_json, utf8_bytes
+from tldrack.findings import FINDING_ID_RE, FINDING_LINK_MAX, FindingProblems, compact_json, utf8_bytes
 from tldrack.lessons import match, outcome
 from tldrack.lessons.evidence import title_line
 from tldrack.lessons.wire import (
@@ -61,6 +67,7 @@ from tldrack.lessons.wire import (
     LESSON_HISTORY_PAGE,
     LESSON_PREVIEW_SHOWN,
     LESSON_PREVIEW_STEPS,
+    LESSON_PROBLEM_REPORTS,
     LESSON_REFUSALS,
     LESSON_REPOSITORY_RE,
     LESSON_STORE_DECISION_BYTES,
@@ -68,6 +75,7 @@ from tldrack.lessons.wire import (
     LESSON_STORE_MAX_BYTES,
     LESSON_WRONG_MAX,
     Answer,
+    AnyPacket,
     AppliedAction,
     Assignment,
     CameBack,
@@ -80,11 +88,15 @@ from tldrack.lessons.wire import (
     LessonInvalid,
     Matched,
     NamedChange,
+    OfProblems,
     Packet,
     PageRead,
     PreviewRead,
+    Problem,
+    ProblemRead,
     ReflectAction,
     Reflection,
+    ReflectProblemAction,
     Run,
     RunsRead,
     Source,
@@ -202,6 +214,13 @@ class Pressed(NamedTuple):
     replayed: bool
 
 
+class ProblemPressed(NamedTuple):
+    """The same of a problem."""
+
+    problem: Problem
+    replayed: bool
+
+
 class Attempt(NamedTuple):
     """An attempt as it stands after a write, and whether this write is what changed it."""
 
@@ -224,7 +243,7 @@ class Reported(NamedTuple):
 
 # ── Rows ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-_ATTEMPT = "run_id AS run, attempt, state, reason, said, lesson, packet_digest, started_at, sent_at, ended_at, usage"
+_ATTEMPT = "run_id AS run, problem, attempt, state, reason, said, lesson, packet_digest, started_at, sent_at, ended_at, usage"
 _NEWEST = "attempt = (SELECT MAX(attempt) FROM lesson_reflections WHERE run_id = r.run_id)"
 _ASSIGNED = "run_id AS run, step_id AS step, title, repository, at, arm, lessons, read_at"
 #: The assignments of a repository that name a lesson: its repository, then its id.
@@ -259,8 +278,20 @@ class _Ended:
         return cast(Run, {**asdict(self), "title": title_line(self.title, self.run), "friction": friction, "rev": rev})
 
 
+def _of(subject: str) -> str:
+    """The column that a subject is in, of `lessons` and of `lesson_reflections`."""
+    return "problem" if FINDING_ID_RE.fullmatch(subject) else "run_id"
+
+
+def _subject(said: Reflection) -> str:
+    return said["problem"] if "problem" in said else cast(str, said["run"])
+
+
 def _reflection(row: sqlite3.Row) -> Reflection:
-    return cast(Reflection, {**dict(row), "usage": json.loads(row["usage"]) if row["usage"] is not None else None})
+    said = {**dict(row), "usage": json.loads(row["usage"]) if row["usage"] is not None else None}
+    if said["problem"] is None:
+        del said["problem"]  # it is of a run
+    return cast(Reflection, said)
 
 
 def _assignment(row: sqlite3.Row) -> Assignment:
@@ -270,7 +301,7 @@ def _assignment(row: sqlite3.Row) -> Assignment:
 def _stored(row: sqlite3.Row) -> Stored:
     made = json.loads(row["made"])
     words: Words = json.loads(row["words"])
-    return Stored(
+    stored = Stored(
         id=row["id"],
         seq=row["seq"],
         rev=row["rev"],
@@ -290,6 +321,9 @@ def _stored(row: sqlite3.Row) -> Stored:
         reports=row["reports"],
         wrong=json.loads(row["wrong"]) if row["wrong"] is not None else None,
     )
+    if row["problem"] is not None:
+        stored["problem"] = row["problem"]
+    return stored
 
 
 def _whole(conn: sqlite3.Connection, lessons: Sequence[Stored]) -> list[Stored]:
@@ -321,6 +355,18 @@ def _whole(conn: sqlite3.Connection, lessons: Sequence[Stored]) -> list[Stored]:
         if lesson in applied and row["ended"] > applied[lesson]["at"]:
             before = back[lesson]["runs"] if lesson in back else 0
             back[lesson] = CameBack(runs=before + 1, run=row["run_id"], at=row["ended"])
+    again: dict[str, OfProblems] = {}
+    taught = {lesson["id"]: [lesson["problem"]] for lesson in lessons if "problem" in lesson}
+    for row in conn.execute(
+        "SELECT lesson, problem, ended_at FROM lesson_reflections"
+        f" WHERE state = 'same_as' AND problem IS NOT NULL AND lesson {among} ORDER BY ended_at, seq",
+        (ids,),
+    ):
+        told = again.get(row["lesson"])
+        problems = told["problems"] + 1 if told is not None else 1
+        again[row["lesson"]] = OfProblems(problems=problems, problem=row["problem"], at=row["ended_at"])
+        taught.setdefault(row["lesson"], []).append(row["problem"])
+    reported = _reported_since(conn, {lesson: taught[lesson] for lesson in taught.keys() & applied.keys()}, applied)
     return [
         Stored(
             **{
@@ -329,10 +375,29 @@ def _whole(conn: sqlite3.Connection, lessons: Sequence[Stored]) -> list[Stored]:
                 "claim": claims.get(lesson["id"]),
                 "applied": applied.get(lesson["id"]),
                 "came_back": back.get(lesson["id"]),
+                "again_problems": again.get(lesson["id"]),
+                "came_back_problems": reported.get(lesson["id"]),
             }
         )
         for lesson in lessons
     ]
+
+
+def _reported_since(
+    conn: sqlite3.Connection, taught: Mapping[str, Iterable[str]], applied: Mapping[str, NamedChange]
+) -> dict[str, OfProblems]:
+    """Of each applied lesson, the problems it was learned from that were reported again after that. Two that are one problem by
+    now are one."""
+    since: dict[str, OfProblems] = {}
+    problems = FindingProblems(conn) if taught else None
+    for lesson, findings in taught.items():
+        assert problems is not None
+        newest = {head: int(problems.seen(head)[-1]) for head in map(problems.head, findings)}
+        later = sorted((at, head) for head, at in newest.items() if at > applied[lesson]["at"])
+        if later:
+            at, head = later[-1]
+            since[lesson] = OfProblems(problems=len(later), problem=head, at=at)
+    return since
 
 
 def _history(conn: sqlite3.Connection, seq: int, before: int, limit: int) -> list[dict[str, Any]]:
@@ -392,9 +457,29 @@ def _ended_run(conn: sqlite3.Connection, run_id: str) -> _Ended:
     return found[0]
 
 
-def _attempt(conn: sqlite3.Connection, run_id: str, attempt: int) -> Reflection:
+def _problem(conn: sqlite3.Connection, finding_id: str) -> Problem | None:
+    """How the reading of the problem that this finding is in stands, or None: there is no such finding."""
+    problems = FindingProblems(conn)
+    if problems.rev(finding_id) is None:
+        return None
     row = conn.execute(
-        f"SELECT {_ATTEMPT} FROM lesson_reflections WHERE run_id = ? AND attempt = ?", (run_id, attempt)
+        f"SELECT {_ATTEMPT}, repository FROM lesson_reflections WHERE problem IN (SELECT value FROM json_each(?))"
+        " ORDER BY state = 'running' DESC, state <> 'failed' DESC, attempt DESC, seq DESC LIMIT 1",
+        (compact_json(problems.ids(finding_id)),),
+    ).fetchone()
+    reflection = cast(Reflection, {k: v for k, v in _reflection(row).items() if k != "repository"}) if row is not None else None
+    return Problem(
+        problem=problems.head(finding_id),
+        reports=len(problems.seen(finding_id)),
+        rev=reflection["attempt"] if reflection is not None else 0,
+        reflection=reflection,
+        repository=row["repository"] if row is not None else None,
+    )
+
+
+def _attempt(conn: sqlite3.Connection, subject: str, attempt: int) -> Reflection:
+    row = conn.execute(
+        f"SELECT {_ATTEMPT} FROM lesson_reflections WHERE {_of(subject)} = ? AND attempt = ?", (subject, attempt)
     ).fetchone()
     _need(row is not None, "no such attempt")
     return _reflection(row)
@@ -468,35 +553,56 @@ class LessonStore:
                 raise LessonRefused("stale_rev", "the run has changed since that rev", {"run": run})
             if not can_reflect(run["reflection"]):
                 raise LessonRefused("bad_transition", "this run was read already")
-            attempt = run["rev"] + 1
-            _insert(
-                conn,
-                "lesson_reflections",
-                run_id=run["run"],
-                attempt=attempt,
-                state="running",
-                started_at=self._now(),
-                bytes=ATTEMPT_ROOM_BYTES,
-            )
-            self._hold_room(conn)
+            self._begin(conn, run["rev"] + 1, run_id=run["run"])
             return Pressed(_ended_run(conn, run["run"]).wire(friction), replayed=False)
 
-    def sending(self, run_id: str, attempt: int, packet_digest: str) -> Attempt:
+    def reflect_problem(self, action: ReflectProblemAction) -> ProblemPressed:
+        """The same of a problem, for the repository that the press names."""
+        with self.db.write() as conn:
+            found = _problem(conn, action["problem"])
+            if found is None:
+                raise LessonRefused("unknown_problem", "no such finding")
+            if found["reflection"] is not None and found["reflection"]["state"] == "running":
+                return ProblemPressed(found, replayed=True)
+            if found["reports"] < LESSON_PROBLEM_REPORTS:
+                raise LessonRefused(
+                    "too_few_reports", f"a lesson is made from a problem with {LESSON_PROBLEM_REPORTS} reports or more"
+                )
+            if found["rev"] != action["if_rev"]:
+                raise LessonRefused("stale_rev", "the problem has changed since that rev", {"problem": found})
+            if not can_reflect(found["reflection"]):
+                raise LessonRefused("bad_transition", "this problem was read already")
+            # Of the finding it is stored on, not of what is shown: an attempt of another one in it may have a higher number.
+            newest = conn.execute(
+                "SELECT COALESCE(MAX(attempt), 0) FROM lesson_reflections WHERE problem = ?", (found["problem"],)
+            ).fetchone()[0]
+            attempt = max(newest, found["rev"]) + 1
+            self._begin(conn, attempt, problem=found["problem"], repository=action["repository"])
+            pressed = _problem(conn, found["problem"])
+            assert pressed is not None
+            return ProblemPressed(pressed, replayed=False)
+
+    def _begin(self, conn: sqlite3.Connection, attempt: int, **subject: str) -> None:
+        now = self._now()
+        _insert(conn, "lesson_reflections", **subject, attempt=attempt, state="running", started_at=now, bytes=ATTEMPT_ROOM_BYTES)
+        self._hold_room(conn)
+
+    def sending(self, subject: str, attempt: int, packet_digest: str) -> Attempt:
         """Its reader is up, and may read the packet of this digest. Go on only on `changed: True`: anything else is an attempt
         that is over, or one that somebody already sent."""
         _need(REVIEW_DIGEST_RE.fullmatch(packet_digest) is not None, "a packet is named by its sha256 digest")
         with self.db.write() as conn:
             changed = conn.execute(
                 "UPDATE lesson_reflections SET packet_digest = ?, sent_at = ?"
-                " WHERE run_id = ? AND attempt = ? AND state = 'running' AND sent_at IS NULL",
-                (packet_digest, self._now(), run_id, attempt),
+                f" WHERE {_of(subject)} = ? AND attempt = ? AND state = 'running' AND sent_at IS NULL",
+                (packet_digest, self._now(), subject, attempt),
             ).rowcount
-            return Attempt(_attempt(conn, run_id, attempt), changed=changed == 1)
+            return Attempt(_attempt(conn, subject, attempt), changed=changed == 1)
 
-    def settle(self, run_id: str, attempt: int, end: Answered | Unanswered) -> Attempt:
+    def settle(self, subject: str, attempt: int, end: Answered | Unanswered) -> Attempt:
         """Close the attempt. What comes for one that is over is dropped whole."""
         with self.db.write() as conn:
-            return self._settle(conn, _attempt(conn, run_id, attempt), end)
+            return self._settle(conn, _attempt(conn, subject, attempt), end)
 
     def recover(self) -> tuple[Reflection, ...]:
         """End every attempt a stopped bridge left running, and say which. For a starting bridge, before it takes a press: it
@@ -744,6 +850,12 @@ class LessonStore:
             "held_out": arms.get("held_out", 0),
         }
 
+    def problem(self, read: ProblemRead) -> dict[str, Any]:
+        """How the reading of a problem stands."""
+        with self.db.read() as conn:
+            conn.execute("BEGIN")
+            return {"problem": _problem(conn, read["problem"])}
+
     def preview(self, read: PreviewRead) -> dict[str, Any]:
         """Which past steps of its repository a lesson fits, with its own scope or with the one asked about. A past step is a
         change step that was started, the newest start first."""
@@ -816,15 +928,15 @@ class LessonStore:
         return next(words for row in entries if (words := json.loads(row["entry"]).get("words")) is not None)
 
     @staticmethod
-    def _packet(conn: sqlite3.Connection, run_id: str, repository: str, evidence: Iterable[Evidence]) -> Packet:
-        """What an answer is held to: the evidence it had, and every lesson of its run's repository."""
+    def _packet(conn: sqlite3.Connection, subject: str, repository: str, evidence: Iterable[Evidence]) -> AnyPacket:
+        """What an answer is held to: the evidence it had, and every lesson of its repository."""
         known = _known(conn, repository)
-        return Packet(run=run_id, repository=repository, steps=[], evidence=list(evidence), omissions=[], known=known)
+        return Packet(run=subject, repository=repository, steps=[], evidence=list(evidence), omissions=[], known=known)
 
     def _settle(self, conn: sqlite3.Connection, before: Reflection, end: Answered | Unanswered) -> Attempt:
         if before["state"] != "running":
             return Attempt(before, changed=False)
-        run_id, at, sent = before["run"], self._now(), before["sent_at"] is not None
+        subject, at, sent = _subject(before), self._now(), before["sent_at"] is not None
         after = Reflection(**{**before, "ended_at": at, "usage": dict(end.usage) if end.usage is not None else None})
         room = ATTEMPT_ROOM_BYTES
         if isinstance(end, Unanswered):
@@ -835,15 +947,22 @@ class LessonStore:
             after["reason"] = end.reason
         else:
             _need(sent, "an answer comes after sending")
-            repository = conn.execute("SELECT repo FROM lead_runs WHERE id = ?", (run_id,)).fetchone()["repo"]
-            answer = check_answer(end.answer, self._packet(conn, run_id, repository, end.evidence))
+            of_problem = "SELECT repository FROM lesson_reflections WHERE problem = ? AND attempt = ?"
+            row = (
+                conn.execute(of_problem, (subject, before["attempt"])).fetchone()
+                if "problem" in before
+                else conn.execute("SELECT repo AS repository FROM lead_runs WHERE id = ?", (subject,)).fetchone()
+            )
+            repository = row["repository"]
+            answer = check_answer(end.answer, self._packet(conn, subject, repository, end.evidence))
             if "lesson" in answer:
                 held = self._held(conn)
-                drafted = self._draft(conn, run_id, repository, before["attempt"], answer, end.evidence, at)
+                drafted = self._draft(conn, subject, repository, before["attempt"], answer, end.evidence, at)
                 room -= self._held(conn) - held
                 after["state"], after["lesson"] = "lesson", drafted["id"]
             elif "same_as" in answer:
-                conn.execute("UPDATE lessons SET again = again + 1 WHERE id = ?", (answer["same_as"],))
+                if "problem" not in before:  # `again` counts runs: what a problem taught again is read (`_whole`)
+                    conn.execute("UPDATE lessons SET again = again + 1 WHERE id = ?", (answer["same_as"],))
                 after["state"], after["lesson"] = "same_as", answer["same_as"]
             else:
                 after["state"], after["reason"], after["said"] = "none", "nothing_new", answer["none"]["reason"]
@@ -851,10 +970,10 @@ class LessonStore:
         _need(size <= room, "an attempt ends with more than was kept for it")
         conn.execute(
             "UPDATE lesson_reflections SET state = ?, reason = ?, said = ?, lesson = ?, ended_at = ?, usage = ?, bytes = ?"
-            " WHERE run_id = ? AND attempt = ?",
+            f" WHERE {_of(subject)} = ? AND attempt = ?",
             (
                 *(after["state"], after["reason"], after["said"], after["lesson"], at, _json(after["usage"]), size),
-                *(run_id, after["attempt"]),
+                *(subject, after["attempt"]),
             ),
         )
         return Attempt(after, changed=True)
@@ -862,14 +981,14 @@ class LessonStore:
     def _draft(
         self,
         conn: sqlite3.Connection,
-        run_id: str,
+        subject: str,
         repository: str,
         attempt: int,
         answer: Answer,
         evidence: Iterable[Evidence],
         at: int,
     ) -> Stored:
-        """The lesson of a checked answer, with what its run tried and the start of each text that either cites."""
+        """The lesson of a checked answer, with what was tried and the start of each text that either cites."""
         drafted = answer["lesson"]
         names = {name for row in answer["tried"] for name in row["evidence"]} | set(drafted["evidence"])
         source = Source(attempt=attempt, tried=answer["tried"], cited=[cited(item) for item in evidence if item["id"] in names])
@@ -890,7 +1009,7 @@ class LessonStore:
             seq=seq,
             id=lesson_id,
             repository=repository,
-            run_id=run_id,
+            **{_of(subject): subject},
             state="draft",
             rev=1,
             words=compact_json(words),

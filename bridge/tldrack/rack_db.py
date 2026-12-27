@@ -959,6 +959,126 @@ CREATE TRIGGER fix_presses_never_removed BEFORE DELETE ON fix_presses
 BEGIN SELECT RAISE(ABORT, 'a press is never removed'); END;
 """
 
+#: A lesson comes from a run or from a problem (lessons/problem.py): each of `lessons` and `lesson_reflections` says one of the two,
+#: and a reading of a problem says the repository it is for, which a run has in its own row. SQLite cannot drop a NOT NULL, so
+#: both are made again. So is `lesson_entries`, as it was: it refers to `lessons`, and a table that rows refer to cannot be
+#: dropped while foreign keys are held, which no transaction can switch off. Every row, index and trigger is kept.
+_SCHEMA_V29 = """
+-- jscpd:ignore-start
+-- V23's and V27's tables as they stood at this rung: a rung is never edited, so nothing is shared.
+CREATE TABLE lessons_v29 (
+    seq INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    repository TEXT NOT NULL,
+    run_id TEXT,
+    problem TEXT,
+    state TEXT NOT NULL CHECK (state IN ('draft', 'kept', 'paused', 'dropped', 'retired')),
+    rev INTEGER NOT NULL CHECK (rev > 0),
+    expires_at INTEGER,
+    words TEXT NOT NULL,
+    again INTEGER NOT NULL DEFAULT 0 CHECK (again >= 0),
+    reports INTEGER NOT NULL DEFAULT 0 CHECK (reports >= 0),
+    wrong TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    made TEXT NOT NULL,
+    bytes INTEGER NOT NULL CHECK (bytes > 0),
+    CHECK ((run_id IS NULL) <> (problem IS NULL)),
+    CHECK ((state = 'draft') = (rev = 1)),
+    CHECK ((state IN ('draft', 'dropped')) = (expires_at IS NULL)),
+    CHECK ((reports > 0) = (wrong IS NOT NULL)),
+    CHECK (state <> 'paused' OR reports > 0)
+);
+CREATE TABLE lesson_entries_v29 (
+    lesson INTEGER NOT NULL REFERENCES lessons_v29(seq),
+    rev INTEGER NOT NULL CHECK (rev > 0),
+    at INTEGER NOT NULL,
+    run_id TEXT,
+    step_id TEXT,
+    digest TEXT,
+    entry TEXT NOT NULL,
+    bytes INTEGER NOT NULL CHECK (bytes > 0),
+    PRIMARY KEY (lesson, rev)
+);
+CREATE TABLE lesson_reflections_v29 (
+    seq INTEGER PRIMARY KEY,
+    run_id TEXT,
+    problem TEXT,
+    repository TEXT,
+    attempt INTEGER NOT NULL CHECK (attempt > 0),
+    state TEXT NOT NULL CHECK (state IN ('running', 'lesson', 'same_as', 'none', 'failed')),
+    reason TEXT,
+    said TEXT,
+    lesson TEXT REFERENCES lessons_v29(id),
+    packet_digest TEXT,
+    started_at INTEGER NOT NULL,
+    sent_at INTEGER,
+    ended_at INTEGER,
+    usage TEXT,
+    bytes INTEGER NOT NULL CHECK (bytes > 0),
+    CHECK ((run_id IS NULL) <> (problem IS NULL)),
+    CHECK ((problem IS NULL) = (repository IS NULL)),
+    CHECK ((state = 'running') = (ended_at IS NULL)),
+    CHECK ((state IN ('lesson', 'same_as')) = (lesson IS NOT NULL)),
+    CHECK ((state IN ('none', 'failed')) = (reason IS NOT NULL)),
+    CHECK ((reason IS 'nothing_new') = (said IS NOT NULL)),
+    CHECK (sent_at IS NULL OR packet_digest IS NOT NULL),
+    CHECK (usage IS NULL OR sent_at IS NOT NULL)
+);
+INSERT INTO lessons_v29 (
+    seq, id, repository, run_id, state, rev, expires_at, words, again, reports, wrong, created_at, updated_at, made,
+    bytes
+) SELECT
+    seq, id, repository, run_id, state, rev, expires_at, words, again, reports, wrong, created_at, updated_at, made,
+    bytes
+FROM lessons;
+INSERT INTO lesson_entries_v29 SELECT * FROM lesson_entries;
+INSERT INTO lesson_reflections_v29 (
+    seq, run_id, attempt, state, reason, said, lesson, packet_digest, started_at, sent_at, ended_at, usage, bytes
+) SELECT
+    seq, run_id, attempt, state, reason, said, lesson, packet_digest, started_at, sent_at, ended_at, usage, bytes
+FROM lesson_reflections;
+DROP TABLE lesson_entries;
+DROP TABLE lesson_reflections;
+DROP TABLE lessons;
+ALTER TABLE lessons_v29 RENAME TO lessons;
+ALTER TABLE lesson_entries_v29 RENAME TO lesson_entries;
+ALTER TABLE lesson_reflections_v29 RENAME TO lesson_reflections;
+CREATE UNIQUE INDEX lessons_run ON lessons(run_id);
+CREATE UNIQUE INDEX lessons_problem ON lessons(problem);
+CREATE INDEX lessons_state ON lessons(state, expires_at);
+CREATE INDEX lessons_repository ON lessons(repository, seq);
+CREATE INDEX lessons_bytes ON lessons(bytes);
+CREATE TRIGGER lessons_never_removed BEFORE DELETE ON lessons
+BEGIN SELECT RAISE(ABORT, 'a lesson is never removed'); END;
+CREATE TRIGGER lessons_made_once BEFORE UPDATE OF seq, id, repository, run_id, problem, created_at, made, bytes ON lessons
+BEGIN SELECT RAISE(ABORT, 'what a lesson was made with never changes'); END;
+CREATE UNIQUE INDEX lesson_entries_report ON lesson_entries(lesson, run_id, step_id, digest);
+CREATE INDEX lesson_entries_bytes ON lesson_entries(bytes);
+CREATE TRIGGER lesson_entries_never_removed BEFORE DELETE ON lesson_entries
+BEGIN SELECT RAISE(ABORT, 'a history entry is never removed'); END;
+CREATE TRIGGER lesson_entries_never_edited BEFORE UPDATE ON lesson_entries
+BEGIN SELECT RAISE(ABORT, 'a history entry is never edited'); END;
+CREATE UNIQUE INDEX lesson_reflections_attempt ON lesson_reflections(run_id, attempt);
+CREATE UNIQUE INDEX lesson_reflections_problem_attempt ON lesson_reflections(problem, attempt);
+CREATE UNIQUE INDEX lesson_reflections_running ON lesson_reflections(run_id) WHERE state = 'running';
+CREATE UNIQUE INDEX lesson_reflections_problem_running ON lesson_reflections(problem) WHERE state = 'running';
+CREATE UNIQUE INDEX lesson_reflections_read ON lesson_reflections(run_id) WHERE state IN ('lesson', 'same_as', 'none');
+CREATE UNIQUE INDEX lesson_reflections_problem_read ON lesson_reflections(problem) WHERE state IN ('lesson', 'same_as', 'none');
+CREATE INDEX lesson_reflections_bytes ON lesson_reflections(bytes);
+CREATE TRIGGER lesson_reflections_never_removed BEFORE DELETE ON lesson_reflections
+BEGIN SELECT RAISE(ABORT, 'an attempt is never removed'); END;
+CREATE TRIGGER lesson_reflections_asked_once
+BEFORE UPDATE OF seq, run_id, problem, repository, attempt, started_at ON lesson_reflections
+BEGIN SELECT RAISE(ABORT, 'what an attempt was asked never changes'); END;
+CREATE TRIGGER lesson_reflections_sent_once BEFORE UPDATE OF packet_digest, sent_at ON lesson_reflections
+WHEN OLD.sent_at IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'an attempt is sent once'); END;
+CREATE TRIGGER lesson_reflections_end_once BEFORE UPDATE ON lesson_reflections WHEN OLD.state <> 'running'
+BEGIN SELECT RAISE(ABORT, 'an attempt that is over never changes'); END;
+-- jscpd:ignore-end
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -988,6 +1108,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V26,
     _SCHEMA_V27,
     _SCHEMA_V28,
+    _SCHEMA_V29,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
