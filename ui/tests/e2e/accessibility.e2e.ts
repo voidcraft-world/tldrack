@@ -56,11 +56,12 @@ async function scan_fixes(session: string, findings: Page, results: Awaited<Retu
     results.push(await scan('Findings · Fix jobs', findings));
     await tab('LESSONS');
     await come_back(findings);
-    await findings.locator('.lessons__tab', { hasText: 'Kept' }).click({ timeout });
-    await findings.locator(`[data-lesson="${lesson}"]`).waitFor({ timeout });
+    await findings.locator(`[data-card="${lesson}"]`).waitFor({ timeout });
+    await findings.locator('[data-fold="all"] > summary').click({ timeout });
+    results.push(await scan('Lessons · One card, and all of them', findings));
     await act('fix').click({ timeout });
     await findings.locator('[data-act="start-fixes"]:enabled').waitFor({ timeout });
-    results.push(await scan('Lessons · What APPLY starts', findings));
+    results.push(await scan('Lessons · What FIX starts', findings));
     await act('close-start').click({ timeout });
     review_double.hold(false);
 }
@@ -73,7 +74,7 @@ describe('accessibility on the sealed rack', () => {
         await stop_rack();
     });
 
-    test('all eighteen screens can be inspected, violations are advisory', async () => {
+    test('all nineteen screens can be inspected, violations are advisory', async () => {
         const timeout = UI_TIMEOUT_MS;
         for (const key of ['shared_memory', 'lead_lessons', 'adversarial_review']) await set_feature(key, true);
         const rack = await open_rack();

@@ -94,11 +94,12 @@ describe('a problem that keeps being reported teaches a lesson', () => {
     test('its lesson opens from the problem as a draft, is kept, and leads back', async () => {
         await act(pane(), 'show-lesson').click({ timeout });
         const section = page.locator('.lessons');
-        await shows(section, new RegExp(`^Draft · ${lesson}`));
-        assert.equal(await section.locator('.lessons__words').innerText(), LESSON, 'drawn as text');
+        await section.locator(`[data-card="${lesson}"][data-stage="draft"]`).waitFor({ timeout });
+        assert.equal(await section.locator('#lesson-card-title').innerText(), LESSON, 'drawn as text');
+        await section.locator('[data-fold="sure"] > summary').click({ timeout });
         await shows(section, `From the reported problem ${problem}`);
         await act(section, 'keep').click({ timeout });
-        await shows(section, 'Recorded: Kept.');
+        await shows(section, `Kept: When ${CUE}`);
         await act(section, 'show-problem').click({ timeout });
         await shows(pane(), `LESSON · Gave the lesson ${lesson}`);
         assert.equal(await page.locator('.findings img').count(), 0);

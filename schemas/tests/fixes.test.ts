@@ -268,7 +268,7 @@ describe('landed', () => {
 });
 
 describe('an applied lesson', () => {
-  const { lesson: applied } = reply_to<lessons.LessonDecideReply>('MARK APPLIED: it is retired');
+  const { lesson: applied } = reply_to<lessons.LessonDecideReply>('MARK FIXED: it is retired');
   const back = reply_to<lessons.LessonDetailReply>('The applied lesson came back');
   const claimed = reply_to<lessons.LessonDetailReply>('The lesson has the claim once');
 

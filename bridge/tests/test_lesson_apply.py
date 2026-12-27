@@ -1,4 +1,4 @@
-"""A kept lesson that becomes code: from the operator's APPLY to the press that ends its life as advice, and whether it came back.
+"""A kept lesson that becomes code: from the operator's FIX to the press that ends its life as advice, and whether it came back.
 
 The whole exchange of it is replayed by `test_fixes_store.py` and `test_fixes_routes.py`. Here is what that does not pin: the
 bridge's own wiring with an agent's double, who is told what, the room for a claim, what a later reflection is told, and the
@@ -67,7 +67,7 @@ def taught_again(rows: Rack, store: LessonStore, lesson: str, run: str, ended_at
     store.settle(run, 1, answered("same_as", same_as=lesson))
 
 
-# ── From APPLY to the end of it as advice, on the bridge's own wiring ─────────────────────────────────────────────
+# ── From FIX to the end of it as advice, on the bridge's own wiring ─────────────────────────────────────────────
 
 
 @pytest.fixture
@@ -77,7 +77,7 @@ def bridge(fixes: Fixes, rows: Rack) -> Fixes:  # noqa: F811 — the fixture imp
 
 
 def applying(bridge: Fixes, lesson: str, rev: int = 2, press: str = "press-000001") -> tuple[str, str]:
-    """APPLY or FIX AGAIN pressed on it, and its session is there: both names."""
+    """FIX or FIX AGAIN pressed on it, and its session is there: both names."""
     subject = {"id": lesson, "if_rev": rev, "repository": bridge.suggested(lesson)}
     status, reply = bridge.act(action="start", press=press, subjects=[subject])
     assert (status, reply["subjects"][0]["outcome"]) == (200, "queued"), reply
