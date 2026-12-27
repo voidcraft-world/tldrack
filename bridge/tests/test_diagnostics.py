@@ -5,6 +5,7 @@ import time
 
 import pytest
 from click.testing import CliRunner
+from dev_page import DEV_OPERATOR
 from test_session_routes import _record_tmux, _with_body, spawner  # noqa: F401
 from test_state_arbiter import entry, ticking
 
@@ -30,8 +31,11 @@ def get(h, query, status=200):
 
 
 def switches(h, **changes):
+    """As the operator's page presses them; every other request of the test keeps its own headers."""
+    own, h.headers = h.headers, DEV_OPERATOR
     _with_body(h, {"set": changes})._handle_save_features()
-    assert h.recorded.status == 200
+    h.headers = own
+    assert h.recorded.status == 200, h.recorded.body
 
 
 def test_real_hook_and_capture_through_the_guarded_route(spawner, monkeypatch):  # noqa: F811

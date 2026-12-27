@@ -20,16 +20,19 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/.." && pwd)"           # plugins/worktree
 REPO="$(cd "$PLUGIN/../.." && pwd)"
 
+LAUNCH='import sys; sys.path.insert(0, sys.argv.pop(1)); from worktree.cli import main; sys.exit(main())'
 candidates=(
   "$REPO/bridge/.venv/bin/python"
   python3.13 python3.12 python3.11 python3.10 python3
 )
 for py in "${candidates[@]}"; do
   command -v "$py" >/dev/null 2>&1 || continue
-  "$py" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null || continue
+  "$py" -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null || continue
   # The first compatible interpreter replaces this process.
   # shellcheck disable=SC2093
-  PYTHONPATH="$PLUGIN${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -m worktree.cli "$@"
+  # `-I`, and the plugin's folder put on the path by hand: `python -m` would import from the repository this is
+  # run IN first, so a clone's own `argparse.py` or `worktree/` would run in place of the plugin, `wt trust` included.
+  exec "$py" -I -c "$LAUNCH" "$PLUGIN" "$@"
 done
 
 echo "wt: no python >= 3.10 found (tried: ${candidates[*]})" >&2

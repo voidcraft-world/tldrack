@@ -374,6 +374,8 @@ class Bridge:
     label_worker: Callable[[str, str], None] = lambda session, prompt: None
     # A worker's rack label as the page shows it (session_names.py), or None: brief.step_line prints it.
     worker_label: Callable[[str], str | None] = lambda session: None
+    #: The name a phone push may print for a session, or None for its tmux name: owned by `main.py` `push_labels`.
+    push_name: Callable[[str], str | None] = lambda session: None
     on_change: Callable[[], None] = lambda: None
     log: Callable[[str], None] = print
     # profiles.ProfileRegistry.model_refusal: why a profile cannot launch on a model pair, or None.
@@ -4077,7 +4079,7 @@ class LeadService:
             self.bridge.log(f"lead watcher: {run_id}'s lead heard the stalled wake: the stall is over")
         episode = (record or {}).get("episode")
         if wake is not None and episode is not None and stall.page_due(episode, now):
-            name = (self.bridge.worker_label(who) if who else None) or who
+            name = (self.bridge.push_name(who) if who else None) or who
             title, body = stall.push_text(name, run_id, wake, now)
             try:
                 sent, reason = self.bridge.page(title, body)

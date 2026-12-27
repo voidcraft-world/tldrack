@@ -762,3 +762,19 @@ def test_a_host_surface_is_recorded_and_found_again_and_the_cap_refuses_one_more
     assert plugin.handle_post("/decide", {}, {**body, "ledger": {"surface": "news_gate"}})[0] == 200, (
         "a held surface still records"
     )
+
+
+def test_daily_counts_the_decisions_of_each_local_day_and_surface(tree):
+    clock = Clock(datetime(2026, 10, 25, 12, tzinfo=timezone.utc))
+    kept = Ledger(lambda: tree.base, clock=clock, load=lambda: 0.25)
+    for day, tag, ms in ((25, None, 5), (26, {"surface": "coordinator"}, 40), (27, None, 7), (27, None, 8)):
+        clock.now = datetime(2026, 10, day, 12, tzinfo=timezone.utc)
+        payload = {"model": "english", "decisions": {"q": {"type": "noul", "value": True, "p": 0.9}}}
+        assert kept.record_decision(tag, cleaned(), payload, "english", None, None, ms) is not None
+    day = [datetime(2026, 10, n, 12, tzinfo=timezone.utc).astimezone().date().isoformat() for n in (26, 27)]
+    assert ledger.daily(tree.base, 2, now=clock.now) == [
+        {"day": day[0], "surface": "coordinator", "calls": 1, "ms": 40},
+        {"day": day[1], "surface": "untagged", "calls": 2, "ms": 15},
+    ]
+    assert len(ledger.daily(tree.base, 3, now=clock.now)) == 3
+    assert ledger.daily(None, 7) == []

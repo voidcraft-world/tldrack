@@ -10,7 +10,7 @@ import time
 import pytest
 
 from fakes import FakePhone, FakeRunner
-from phone_link.adb import PUSH_COMMAND, Result, Runner, parse_devices
+from phone_link.adb import PUSH_COMMAND, Result, Runner, Seen, parse_devices
 from phone_link.keeper import CHECK_SECONDS, MDNS_SECONDS, USB_ONLY, Keeper
 from phone_link.link_server import HELD_ELSEWHERE
 from phone_link.state import LinkState
@@ -316,15 +316,14 @@ def test_no_adb_is_a_state_not_a_crash(tmp_path):
 WIFI_SERIAL = "adb-0123456789A-x1Yz._adb-tls-connect._tcp"
 
 
-def test_a_wifi_phone_is_tunnelled_and_never_written_to(tmp_path):
-    # The name a Wi-Fi phone goes by is broadcast in the clear, so whatever answers to it gets the tunnel (which
-    # leads to a listener that still wants the token's proof) and never the token itself.
+def test_a_wifi_phone_without_the_token_gets_neither_the_token_nor_a_tunnel(tmp_path):
+    # The name a Wi-Fi phone goes by is broadcast in the clear, so whatever answers to it may be another device.
     phone = FakePhone(WIFI_SERIAL, usb=False)
     world = World(tmp_path, phone)
     world.attach()
     world.keeper.reconcile_once()
     row = world.row(WIFI_SERIAL)
-    assert row["transport"] == "wifi" and row["reverse"]
+    assert row["transport"] == "wifi" and not row["reverse"] and phone.reverses == {}
     assert (row["token"], row["error"]) == ("error", USB_ONLY)
     assert phone.token_file is None
     assert not any(call.stdin for call in world.runner.calls), "nothing was pushed"
@@ -341,13 +340,70 @@ def test_a_wifi_phone_that_already_holds_the_token_is_linked(tmp_path):
     assert world.state.linked()
 
 
+def test_a_device_that_says_usb_in_its_own_words_is_not_written_to(tmp_path):
+    """Its line reads as a USB phone to the parser of the day; adb, asked about that serial, says otherwise."""
+    phone = FakePhone(SERIAL, usb=False)
+    world = World(tmp_path, phone)
+    world.keeper.observe([Seen(SERIAL, "device", None, "usb")])
+    world.keeper.reconcile_once()
+    assert world.row()["error"] == USB_ONLY and phone.token_file is None
+    assert not any(call.stdin for call in world.runner.calls), "nothing was pushed"
+    assert not world.row()["reverse"] and phone.reverses == {}, "and it got no tunnel, not even until the next check"
+    phone.token_file = world.token  # it reads back what this Mac holds, so it is the operator's phone after all
+    world.keeper.reconcile_once()
+    assert world.row()["reverse"] and world.row()["error"] is None
+
+
+def test_a_tunnel_armed_before_adb_was_asked_goes_when_the_device_is_not_on_a_cable(tmp_path):
+    phone = FakePhone(SERIAL, usb=False, reverses={"tcp:7683": "tcp:7683"})
+    world = World(tmp_path, phone)
+    world.keeper.observe([Seen(SERIAL, "device", None, "usb")])
+    world.keeper.reconcile_once()
+    assert world.row()["error"] == USB_ONLY and not world.row()["reverse"]
+    assert phone.reverses == {} and phone.token_file is None
+
+
+def test_a_cable_adb_could_not_be_asked_about_says_so_and_gets_nothing_until_it_can(tmp_path, monkeypatch):
+    phone = FakePhone(SERIAL)
+    world = World(tmp_path, phone)
+    world.attach()
+    answer = world.runner.run
+    monkeypatch.setattr(
+        world.runner,
+        "run",
+        lambda argv, **kw: Result(-1, "", "timed out after 10s") if argv[-1] == "get-devpath" else answer(argv, **kw),
+    )
+    world.keeper.reconcile_once()
+    row = world.row()
+    assert (row["token"], row["error"]) == ("error", "timed out after 10s"), "never told to plug in what is plugged in"
+    assert phone.reverses == {} and phone.token_file is None
+    monkeypatch.setattr(world.runner, "run", answer)
+    world.keeper.reconcile_once()
+    assert world.row()["reverse"] and world.row()["error"] is None and phone.token_file == world.token
+
+
+def test_a_read_that_fails_leaves_a_wifi_tunnel_as_it_is(tmp_path, monkeypatch):
+    phone = FakePhone(WIFI_SERIAL, usb=False)
+    world = World(tmp_path, phone)
+    phone.token_file = world.token
+    world.attach()
+    world.keeper.reconcile_once()
+    monkeypatch.setattr(world.runner, "_read", lambda *_: Result(-1, "", "timed out after 10s"))
+    world.keeper.reconcile_once()
+    row = world.row(WIFI_SERIAL)
+    assert row["reverse"] and row["error"] == "timed out after 10s"
+    phone.reverses.clear()  # nothing armed, nothing proven: it waits for a read that answers
+    world.keeper.reconcile_once()
+    assert not world.row(WIFI_SERIAL)["reverse"] and phone.reverses == {}
+
+
 def test_a_stale_token_on_a_wifi_phone_waits_for_usb(tmp_path):
-    phone = FakePhone(WIFI_SERIAL, usb=False, token_file="an-older-token")
+    phone = FakePhone(WIFI_SERIAL, usb=False, token_file="an-older-token", reverses={"tcp:7683": "tcp:7683"})
     world = World(tmp_path, phone)
     world.attach()
     world.keeper.reconcile_once()
     assert world.row(WIFI_SERIAL)["error"] == USB_ONLY
-    assert phone.token_file == "an-older-token"
+    assert phone.token_file == "an-older-token" and phone.reverses == {}
 
 
 # -- Wireless debugging ---------------------------------------------------------------------------------
@@ -412,6 +468,9 @@ def test_the_wait_is_short_only_while_a_paired_phone_is_not_here_over_wifi(tmp_p
     wifi = World(tmp_path / "d", FakePhone(WIFI_SERIAL, usb=False), paired=PAIRED)
     wifi.attach()
     assert wifi.keeper._next_wait() == CHECK_SECONDS
+    emulator = World(tmp_path / "e", FakePhone("emulator-5554", usb=False), paired=PAIRED)
+    emulator.attach()
+    assert emulator.keeper._next_wait() == MDNS_SECONDS, "an emulator is not the phone, wherever it runs"
 
 
 def test_a_connected_paired_phone_is_left_alone(tmp_path):
@@ -439,7 +498,7 @@ def test_a_connected_paired_phone_is_left_alone(tmp_path):
 )
 def test_only_an_exact_pairing_name_is_connected(tmp_path, instance):
     """A substring of the pairing record is not a pairing: every GUID starts with `adb-`, so a stranger on café
-    Wi-Fi advertising `adb` would otherwise be connected, tunnelled to and handed the token."""
+    Wi-Fi advertising `adb` would otherwise be connected."""
     world = World(tmp_path, mdns=f"{instance}\t_adb-tls-connect._tcp\t192.168.0.66:40000\n", paired=PAIRED)
     world.keeper.reconcile_once()
     assert world.runner.connected == []

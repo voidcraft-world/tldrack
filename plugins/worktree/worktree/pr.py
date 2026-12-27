@@ -59,8 +59,13 @@ def build_commit_commands(message: str) -> list[list[str]]:
 def build_push_command(branch: str, remote: str = DEFAULT_REMOTE) -> list[str]:
     """`-u` so the branch gets an upstream on its first push; `gh pr create`
     needs one and will otherwise prompt — which, on a detached background
-    thread, is a hang rather than a question."""
-    return ["git", "push", "-u", remote, branch]
+    thread, is a hang rather than a question.
+
+    Both sides are full refs, because a bare name is a refspec: git reads the plus of a branch called `+main` as
+    FORCE, and pushed the shared local `main` over the remote's. This is the same branch on both ends, whatever
+    it is called, and never a forced push."""
+    ref = f"refs/heads/{branch}"
+    return ["git", "push", "-u", remote, f"{ref}:{ref}"]
 
 
 def build_pr_view_command() -> list[str]:

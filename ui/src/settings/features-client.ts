@@ -19,7 +19,7 @@
  */
 import { z } from 'zod';
 
-import { bridge_read, bridge_write, type BridgeResult } from './bridge-call.ts';
+import { bridge_read, operator_write, type BridgeResult } from './bridge-call.ts';
 
 const FEATURE_APPLIES = ['now', 'restart'] as const;
 
@@ -198,5 +198,5 @@ export function fetch_features(): Promise<BridgeResult<FeaturesView>> {
 
 /** Set switches by key. The reply is the whole view after the write. */
 export function set_features(changes: Readonly<Record<string, boolean>>): Promise<BridgeResult<FeaturesView>> {
-    return bridge_write('/features', { set: changes }, features_schema, 'a feature list');
+    return operator_write('/features', { set: changes }, features_schema, 'a feature list');
 }

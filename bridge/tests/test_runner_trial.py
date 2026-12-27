@@ -35,7 +35,7 @@ from tldrack.rack_script.trial_arms import TrialArmLog
 from tldrack.restore import plan_restore, restore_argv
 from tldrack.session_records import SessionRecordStore
 from tldrack.snapshot import TMUX_FIELD_SEP, PaneSessionCache, parse_tmux_panes
-from dev_page import DEV_SETTINGS
+from dev_page import DEV_OPERATOR, DEV_SECRET, DEV_SETTINGS
 from test_run_trace import event as trace_event
 from test_run_trace import post as trace_body
 
@@ -118,6 +118,7 @@ def make_rack(tmp_path, stamps, **extra):
         records=records,
         pane_sessions=pane_sessions,
         settings=DEV_SETTINGS,
+        decision_secret=DEV_SECRET,
         features=switches,
         trial_arms=TrialArmLog(tmp_path / "trial-arms.jsonl"),
         **extra,
@@ -332,7 +333,7 @@ def lead_launch(h, monkeypatch, body: dict) -> tuple[int, dict, list[list[str]]]
     monkeypatch.setattr(subprocess, "run", fake_run)
     raw = json.dumps(body).encode()
     h.path = "/lead/launch"
-    h.headers = {"Origin": "http://127.0.0.1:5173", "Content-Length": str(len(raw))}
+    h.headers = {**DEV_OPERATOR, "Content-Length": str(len(raw))}
     h.rfile = io.BytesIO(raw)
     h._handle_lead_verb()
     return h.recorded.status, h.recorded.body, [argv for argv in calls if "new-session" in argv]

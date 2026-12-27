@@ -1,6 +1,7 @@
 """features.py: the operator's feature switches, their file, the loops that read them and the routes."""
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -36,7 +37,7 @@ from tldrack.settings import load_settings
 from test_agents_cli import ROOT, SID, Clock, _private
 from test_freshness import monitor_for, tree, write  # noqa: F401
 from test_session_routes import _with_body, spawner  # noqa: F401
-from dev_page import DEV_SETTINGS
+from dev_page import DEV_OPERATOR, DEV_SETTINGS, NOT_THE_OPERATOR, NOT_THE_OPERATOR_IDS
 
 
 def store(tmp_path: Path, *plugins: str) -> FeatureSwitches:
@@ -923,6 +924,7 @@ def test_the_ledger_timer_stops_but_an_asked_ingest_still_runs(tmp_path):
 def test_feature_routes_are_registered_and_round_trip(spawner):  # noqa: F811
     assert spawner.GET_ROUTES["/features"] == "_handle_get_features"
     assert spawner.POST_ROUTES["/features"] == "_handle_save_features"
+    spawner.headers = DEV_OPERATOR
     spawner._handle_get_features()
     assert spawner.recorded.status == 200 and all(row["on"] is row["default"] for row in spawner.recorded.body["features"])
     _with_body(spawner, {"set": {LEDGER_INGEST: False}})._handle_save_features()
@@ -933,16 +935,27 @@ def test_feature_routes_are_registered_and_round_trip(spawner):  # noqa: F811
     assert spawner.recorded.status == 400 and "Unknown feature" in spawner.recorded.body["error"]
 
 
-def test_a_feature_write_requires_an_allowed_origin(spawner):  # noqa: F811
-    spawner.headers = {"Origin": "https://hostile.example"}
-    _with_body(spawner, {"set": {CODE_WATCH: False}})._handle_save_features()
-    assert spawner.recorded.status == 403
-    assert FeatureSwitches().on(CODE_WATCH)
+@pytest.mark.parametrize("sent", NOT_THE_OPERATOR, ids=NOT_THE_OPERATOR_IDS)
+def test_only_the_operators_page_presses_a_switch(spawner, sent):  # noqa: F811
+    """An agent's shell reaches this route as any local process does, and a switch may start what it could not."""
+    spawner.headers = sent
+    for key, on in ((CODE_WATCH, False), (PLAYBOOKS, True)):
+        _with_body(spawner, {"set": {key: on}})._handle_save_features()
+        assert spawner.recorded.status == 403
+        assert FeatureSwitches().on(key) is not on
+
+
+def test_no_refusal_of_a_part_that_is_off_names_the_request_that_switches_it_on():
+    """What refuses an agent is read by it: the way on is the operator's Settings page (decision_secret.py)."""
+    package = Path(features.__file__).parent
+    said = [path.name for path in package.rglob("*.py") if re.search(r"or POST /features", path.read_text())]
+    assert said == []
 
 
 def test_the_route_switches_a_plugin_by_an_offered_key_and_nothing_else(spawner):  # noqa: F811
     """The PLUGINS tab's whole write path: the gate, the closed set of keys, the file."""
     path = features.features_path()
+    spawner.headers = DEV_OPERATOR
     spawner._handle_get_features()
     assert spawner.recorded.body["builtins"] == [], "a test-built handler mounted nothing"
     for body in (
@@ -967,6 +980,7 @@ def test_a_failed_disk_write_is_a_500_not_a_saved(spawner, monkeypatch):  # noqa
         raise OSError("disk full")
 
     monkeypatch.setattr("tldrack.features.os.replace", fail)
+    spawner.headers = DEV_OPERATOR
     _with_body(spawner, {"set": {CODE_WATCH: False}})._handle_save_features()
     assert spawner.recorded.status == 500
 
@@ -976,6 +990,7 @@ def test_the_doctor_route_answers_the_commands_checks_as_json(spawner, monkeypat
     monkeypatch.setattr(main, "port_holder", lambda port: (1234, "/x/bin/tldrack"))
     monkeypatch.setattr(doctor, "find_tools", lambda: {"tmux": "/bin/tmux", "ttyd": "/bin/ttyd", "claude": "/bin/claude"})
     monkeypatch.setattr(spawner, "snapshot_payload", lambda: {"plugins": {"laya": {}}}, raising=False)
+    spawner.headers = DEV_OPERATOR
     _with_body(spawner, {"set": {CODE_WATCH: False}})._handle_save_features()
     spawner._handle_doctor()
     assert spawner.recorded.status == 200, spawner.recorded.body

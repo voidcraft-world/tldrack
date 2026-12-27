@@ -1,5 +1,5 @@
 /**
- * The one build-time setting the pages read.
+ * What the pages read of their build: one setting, and who serves them.
  *
  * `VITE_ALLOWED_REMOTE_HOSTS`: comma-separated machines a rack page may be pointed at with
  * `?remote=<host>`, for example `mymac.tail1234.ts.net`. Parsed by
@@ -14,3 +14,8 @@
  * (`rack-remote.ts` `same_origin_config`).
  */
 export const ALLOWED_REMOTE_HOSTS: string = import.meta.env?.VITE_ALLOWED_REMOTE_HOSTS ?? '';
+
+/** Whether a dev server serves this page, so it is no bridge and must be told where one is: `rack-remote.ts`
+ *  `takes_loopback`. Asked of the hot-reload context, which only a running dev server gives: `import.meta.env.DEV` is
+ *  also true in a BUILD made with `NODE_ENV=development`. */
+export const DEV_SERVER: boolean = import.meta.hot !== undefined;

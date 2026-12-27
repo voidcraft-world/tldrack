@@ -422,7 +422,7 @@ decision, from the rack's DECISIONS card.
 ```mermaid
 flowchart TD
     fork["LAUNCH fork › COORDINATOR<br/>AUTO, Claude or Codex"]
-    launch["POST /lead/launch<br/>profile, resume?"]
+    launch["POST /lead/launch<br/>profile, resume?<br/>decision secret"]
     lead["Coordinator session<br/>main checkout, edits and forks refused"]
     store["rack.sqlite (bridge core)<br/>runs · steps · decisions"]
     worker["Worker sessions<br/>one worktree per step, on the worker model"]
@@ -467,7 +467,7 @@ flowchart TD
     mirror -->|"GET /plans poll"| plans
     plans -->|"POST /plan/ask: a kind and one field"| draft
     plans -->|"POST /plan/ask new_session: armed, two presses"| fresh
-    plans -->|"POST /lead/launch: a plan's key, a model pair?, runner_trial?<br/>reviews? confirmed, with the decision secret"| lead
+    plans -->|"POST /lead/launch: a plan's key, a model pair?, runner_trial?, reviews?<br/>with the decision secret"| lead
     mirror --> page --> card
     runs -->|"GET /lead/state: plan_key, plan_step"| card
     runs --> lead -->|"claims and ticks through the same lock"| file
@@ -483,7 +483,7 @@ reads the transcripts on this machine into the bridge's data directory. Nothing 
 flowchart LR
     claude["Claude transcripts<br/>every account, subagents"]
     codex["Codex rollouts<br/>and auto-review threads"]
-    side["side ledgers<br/>permissions · Laya · rack activity · pushes<br/>trial arms · session costs"]
+    side["side ledgers<br/>permissions · Laya · rack activity · pushes<br/>trial arms · session costs · rack stats"]
     timer["bridge timer, 15 min<br/>nice'd child process"]
     ingest["ledger ingest<br/>incremental, one at a time"]
     raw["raw archive<br/>zstd frames, never deleted"]
@@ -522,7 +522,7 @@ arm and refusals still run. `GET /next-step` reads the state and `POST /next-ste
 the mode.
 
 Settings: `settings.html` reads `GET /doctor` (the checks `tldrack doctor` prints, as JSON) and
-`GET /features`, and writes guarded `POST /features` → `features.json`. A switch can only turn a part of
+`GET /features`, and writes `POST /features` → `features.json` with the decision secret. A switch can only turn a part of
 this bridge off or back on, never name a path or load code: `bridge/tldrack/features.py`. Its PLUGINS tab
 is the same read and the same write for the plugin switches (every plugin of the checkout's `plugins/` has
 one, named in the operator's list or not), with how each plugin fared at this start
@@ -533,9 +533,9 @@ draws (the 3D office, motion) stays in that browser: `ui/src/config/rack-prefs.t
 Launch defaults: `GET/POST /profile-launch-settings`, owned by `bridge/tldrack/profile_launch_settings.py` — see the note there.
 
 Update: the rack's ⚙ dot and the Settings UPDATE card read `GET /update` (the checkout against its
-remote, the page against the checkout, the running code against the disk). Guarded
-`POST /update {"action"}` fetches, or fast-forwards the checkout, rebuilds `ui/dist` and restarts the
-bridge in place, or (`restart`, the PLUGINS tab's button) only restarts it in place. The request names
+remote, the page against the checkout, the running code against the disk). With the
+decision secret, `POST /update {"action"}` fetches, or fast-forwards the checkout, rebuilds `ui/dist` and restarts the
+bridge in place, or (`restart`, the PLUGINS tab's button) only installs packages that are behind and restarts it in place. The request names
 an action and nothing else: `bridge/tldrack/update.py`.
 
 What is guarded, and where. Hooks only report; deciding stays with you or a deterministic rule.

@@ -18,6 +18,7 @@
  */
 import type { z } from 'zod';
 
+import { decision_secret_cache, decision_secret_headers, with_decision_secret } from '../agent-rack/decision-secret.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { get_bridge_json } from '../laya-review/bridge-get.ts';
 import { post_bridge_json } from '../laya-review/bridge-post.ts';
@@ -81,15 +82,44 @@ export async function bridge_read<T>(
     };
 }
 
+/** `base_url` of the page's bridge, as the clients shared with the rack take it. */
+const on_bridge = (path: string): string => `${bridge_origin()}${path}`;
+
+/**
+ * POST `body` to `path`, a route that is the operator's alone: with the decision secret
+ * (`agent-rack/decision-secret.ts`). No secret, nothing is sent, and the failure says why.
+ *
+ * A bridge older than this page lets the browser send no such header to these routes from another origin, so the press
+ * never leaves, and RESTART BRIDGE is the press that would close the gap. So one that got no answer goes once more
+ * without it: that bridge takes it, and one that knows the secret refuses it and does nothing twice.
+ */
+export async function operator_write<T>(path: string, body: unknown, schema: z.ZodType<T>, what: string): Promise<BridgeResult<T>> {
+    const sent = await with_decision_secret(
+        decision_secret_cache(on_bridge),
+        async (secret) => {
+            const first = await bridge_write(path, body, schema, what, WRITE_TIMEOUT_MS, decision_secret_headers(secret));
+            if (first.ok || first.status !== 0) return first;
+            const plain = await bridge_write(path, body, schema, what);
+            return plain.ok || (plain.status !== 0 && plain.status !== 403) ? plain : first;
+        },
+        (result) => !result.ok && result.status === 403
+    );
+    if (sent.ok) return sent.result;
+    const { status = 0, error } = sent;
+    // Any other answer than none is the bridge declining the secret: this route is not what is missing.
+    return { ok: false, kind: status === 0 ? 'unreachable' : 'refused', status, error, body: null };
+}
+
 /** POST `body` to `path` on the page's bridge. */
 export async function bridge_write<T>(
     path: string,
     body: unknown,
     schema: z.ZodType<T>,
     what: string,
-    timeout_ms: number = WRITE_TIMEOUT_MS
+    timeout_ms: number = WRITE_TIMEOUT_MS,
+    headers: Readonly<Record<string, string>> = {}
 ): Promise<BridgeResult<T>> {
-    const reply = await post_bridge_json(`${bridge_origin()}${path}`, body, timeout_ms, MESSAGE_CHARS);
+    const reply = await post_bridge_json(`${bridge_origin()}${path}`, body, timeout_ms, MESSAGE_CHARS, headers);
     if (reply.ok) return read_checked(schema, reply.body, what);
     return { ok: false, kind: failure_kind(reply.status), status: reply.status, error: reply.message, body: reply.body };
 }

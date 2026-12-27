@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 import type { OfficeRack } from '../engine/terminal/agent-office-link.ts';
 import CanvasResizableSection from './CanvasResizableSection.vue';
-import { decision_secret_cache, decision_secret_headers, with_decision_secret } from './lead-client.ts';
+import { decision_secret_cache, decision_secret_headers, with_decision_secret } from './decision-secret.ts';
 
 const props = defineProps<{ origin: string; revision: string; rack: OfficeRack | null; stale?: boolean }>();
 const emit = defineEmits<{ select: [session: string]; find: [session: string, text: string]; dragging: [active: boolean] }>();

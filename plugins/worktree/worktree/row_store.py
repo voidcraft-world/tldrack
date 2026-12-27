@@ -52,8 +52,8 @@ def load_store_file(path: Path, parse: Callable[[str], T], fallback: T) -> T:
 
 # jscpd:ignore-start
 # PLUGIN -> HOST port, and the harder direction. `plugins/worktree/scripts/wt`
-# runs `python -m worktree.cli` under any bare Python >= 3.10 with only
-# PYTHONPATH=<plugin dir> — macOS /usr/bin/python3 included — so this module cannot
+# runs `worktree.cli` under any bare Python >= 3.10 with only the plugin's folder
+# added to its path — macOS /usr/bin/python3 included — so this module cannot
 # import tldrack, which lives in the bridge's own venv. The atomic-write idiom
 # is owned by bridge/tldrack/atomic_store.py; this is the declared
 # copy, per house rule 4 of the root CLAUDE.md.

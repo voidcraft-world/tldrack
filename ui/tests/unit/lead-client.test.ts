@@ -1,8 +1,8 @@
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { create_decision_secret_cache, with_decision_secret, type SecretResult } from '../../src/agent-rack/decision-secret.ts';
 import {
-    create_decision_secret_cache,
     create_lead_poller,
     decision_choices,
     decision_notice,
@@ -28,10 +28,8 @@ import {
     stalled_title,
     step_warning,
     waiting_decisions,
-    with_decision_secret,
     type Decision,
     type LeadRun,
-    type SecretResult,
 } from '../../src/agent-rack/lead-client.ts';
 import { recent_merges } from '../../src/agent-rack/recent-merges.ts';
 import { DECISION_SECRET_HEADER } from '@tldrack/schemas/lead.ts';
@@ -356,7 +354,7 @@ describe('LAUNCH › COORDINATOR', () => {
 
     test('focus is handed over only after the bridge answers 201, with the session it named', async () => {
         const order: string[] = [];
-        const { impl, calls } = fake_fetch([() => {
+        const { impl, calls } = fake_fetch([() => json(200, { secret: SECRET }), () => {
             order.push('bridge answered');
             return json(201, { ok: true, session: 'lead-3', profile: 'claude-a', run: null });
         }]);
@@ -367,7 +365,7 @@ describe('LAUNCH › COORDINATOR', () => {
             on_failure: (message) => order.push(`fail ${message}`),
         });
         assert.deepEqual(order, ['bridge answered', 'focus lead-3']);
-        assert.deepEqual(JSON.parse(String(calls[0].init?.body)), { profile: 'auto' });
+        assert.deepEqual(JSON.parse(String(calls[1].init?.body)), { profile: 'auto' });
     });
 
     test('a refusal lands as one line; a malformed value sends nothing', async () => {
@@ -375,8 +373,8 @@ describe('LAUNCH › COORDINATOR', () => {
         const hooks = (impl: ReturnType<typeof fake_fetch>['impl']) => ({
             base_url: fresh_base(), fetch_impl: impl, on_launched: () => assert.fail('no focus'), on_failure: (m: string) => failures.push(m),
         });
-        await launch_lead('{"profile":"auto"}', hooks(fake_fetch([() => json(409, { ok: false, error: 'not a subscription login' })]).impl));
-        await launch_lead('{"profile":"auto"}', hooks(fake_fetch([() => json(404, {})]).impl));
+        await launch_lead('{"profile":"auto"}', hooks(fake_fetch([() => json(200, { secret: SECRET }), () => json(409, { ok: false, error: 'not a subscription login' })]).impl));
+        await launch_lead('{"profile":"auto"}', hooks(fake_fetch([() => json(200, { secret: SECRET }), () => json(404, {})]).impl));
         const idle = fake_fetch([]);
         await launch_lead('nope', hooks(idle.impl));
         assert.deepEqual(failures, ['Coordinator not started — not a subscription login', 'Coordinator not started — Restart the bridge to use coordinators']);
@@ -401,9 +399,10 @@ describe('LAUNCH › COORDINATOR', () => {
 
     test('handle_lead_action › lead: cancel and clear at once, arm the hand-off only after the 201', async () => {
         const events: string[] = [];
-        const { impl } = fake_fetch([() => json(201, { ok: true, session: 'lead-4', profile: 'claude-a', run: null })]);
+        const { impl } = fake_fetch([() => json(200, { secret: SECRET }), () => json(201, { ok: true, session: 'lead-4', profile: 'claude-a', run: null })]);
         assert.equal(handle_lead_action('lead', '{"profile":"claude-a"}', owner(events, impl)), true);
         assert.deepEqual(events, ['cancel', 'clear'], 'synchronous, before any answer');
+        await settle();
         await settle();
         assert.deepEqual(events, ['cancel', 'clear', 'arm lead-4 @42', 'tick rack', 'tick lead']);
     });

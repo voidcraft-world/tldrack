@@ -52,7 +52,7 @@ if TYPE_CHECKING:
     from tldrack.profile_launch_settings import ProfileLaunchSettings
 
 from tldrack import paths
-from tldrack import antigravity_hooks, headless
+from tldrack import antigravity_hooks, headless, rack_stats
 from tldrack.atomic_store import atomic_write
 from tldrack.session_costs import is_fixer
 from tldrack.session_lineage import prepare_lineage, lineage_args
@@ -1556,6 +1556,13 @@ class ProfileRegistry:
             ),
             "env": headless.headless_env(apply_profile_env(profile, source), SHED_ENV, max_output_tokens=max_output_tokens),
         }
+
+    def note_call(self, feature: str, call: Mapping[str, object], stdout: object) -> None:
+        """What one `headless_call` a plugin ran printed (None: it gave no answer), for the rack's own usage.
+        Never raises. What is kept of it: owned by `rack_stats.py`."""
+        argv = call.get("argv")
+        asked = argv[argv.index("--model") + 1] if isinstance(argv, list) and "--model" in argv[:-1] else "unknown"
+        rack_stats.note_json(feature, str(call.get("profile")), str(asked), stdout)
 
     def auth_info(self, profile_id: object, *, fresh: bool = False) -> dict | None:
         """Who a headless call on this profile bills: `{"profile", "signed_in",

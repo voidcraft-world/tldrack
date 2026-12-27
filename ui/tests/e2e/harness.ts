@@ -56,6 +56,8 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { after, afterEach } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type ConsoleMessage, type Frame, type Locator, type Page } from 'playwright';
+import { DECISION_SECRET_HEADER } from '@tldrack/schemas/lead.ts';
+
 import { REVIEW_COUNTS_POLL_MS } from '../../src/agent-rack/review-counts.ts';
 
 const UI_DIR = fileURLToPath(new URL('../../', import.meta.url));
@@ -227,7 +229,7 @@ export function current_rack(): Rack {
 export async function restart_bridge(): Promise<void> {
     const started_at = async (): Promise<unknown> => ((await snapshot()).bridge as { started_at: unknown }).started_at;
     const before = await started_at();
-    await bridge_json('/update', post_json({ action: 'restart' }), [202]);
+    await bridge_json('/update', await operator_json({ action: 'restart' }), [202]);
     let seen = '';
     await eventually(
         'the bridge back after its restart',
@@ -274,6 +276,15 @@ export async function bridge_json<T>(path: string, init?: RequestInit, ok: reado
 
 function post_json(body: unknown): RequestInit {
     return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+}
+
+/** `post_json` as the operator's page sends it: with the decision secret, asked for as a page does (`bridge/tldrack/decision_secret.py`).
+ *  Asked for each time, because a restarted bridge has another. */
+async function operator_json(body: unknown): Promise<RequestInit> {
+    const page = { Origin: new URL(current_rack().url).origin, 'Sec-Fetch-Site': 'same-origin' };
+    const { secret } = await bridge_json<{ secret: string }>('/decision-secret', { headers: page });
+    const post = post_json(body);
+    return { ...post, headers: { ...(post.headers as Record<string, string>), ...page, [DECISION_SECRET_HEADER]: secret } };
 }
 
 /** A `/snapshot` row, as much of it as a journey reads. */
@@ -655,7 +666,7 @@ export async function push_plan(path: string, plan: unknown): Promise<string> {
 
 /** `POST /features`: switch one of the rack's features, as the Settings page does. */
 export async function set_feature(key: string, on: boolean): Promise<void> {
-    await bridge_json('/features', post_json({ set: { [key]: on } }));
+    await bridge_json('/features', await operator_json({ set: { [key]: on } }));
 }
 
 /** Make these directories in the rack's root, and save them as the launch directories, as the Settings page does: their paths. */
