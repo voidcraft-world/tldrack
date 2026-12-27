@@ -29,7 +29,7 @@ const ScriptRunsBar = defineAsyncComponent(() => import('../agent-rack/ScriptRun
 
 const props = defineProps<{
     tab: PageTab;
-    /** What was asked to be seen here: in MEMORY, a key; in REVIEWS, the address that asked. */
+    /** What was asked to be seen here: in LESSONS, a lesson; in MEMORY, a key; in REVIEWS, the address that asked. */
     target: string | null;
     /** MEMORY has a tab, so a key can open in it. FINDINGS and the fix jobs have the same switch. */
     has_memory: boolean;
@@ -105,7 +105,15 @@ const promote = (key: string, rev: number): void =>
         <p v-if="!ready" class="section-tab__line" role="status">
             {{ late ? 'The bridge has not answered for this section. An older bridge does not have it.' : 'reading…' }}
         </p>
-        <LessonsTab v-else-if="lessons?.view.value" :section="lessons" :live="rows ?? null" :has_fixes="has_memory" @select="select" />
+        <LessonsTab
+            v-else-if="lessons?.view.value"
+            :section="lessons"
+            :target="target"
+            :live="rows ?? null"
+            :has_fixes="has_memory"
+            @select="select"
+            @show_finding="(id) => emit('go', 'findings', id)"
+        />
         <ReviewPanel
             v-else-if="reviews?.view.value"
             :reviews="reviews.view.value"

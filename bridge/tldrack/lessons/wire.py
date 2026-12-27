@@ -1,4 +1,4 @@
-"""The packet of one run, the reflector's answer to it, and what is stored, asked and answered of the lessons in those
+"""The packet of one run or problem, the reflector's answer to it, and what is stored, asked and answered of the lessons in those
 answers: their shapes, and the checks of what comes from outside.
 
 THE WIRE is `schemas/src/lessons.ts`, which owns every shape, bound, state change and rule: see the notes there. This is
@@ -18,7 +18,7 @@ from collections.abc import Iterable, Mapping
 from types import MappingProxyType
 from typing import Any, NotRequired, TypedDict, cast
 
-from tldrack.findings import compact_json, is_link, utf8_bytes
+from tldrack.findings import FINDING_ID_RE, FINDING_STANDINGS, compact_json, is_link, utf8_bytes
 from tldrack.lead.runs import KINDS, RUN_ID_RE, STATES, STEP_ID_RE
 from tldrack.review_wire import REVIEW_DIGEST_RE, digest_of
 from tldrack.shared_memory import MEMORY_REV_MAX, query_fields
@@ -42,6 +42,7 @@ LESSON_WRONG_MAX = 100
 LESSON_CLAIMS_MAX = 50
 LESSON_RECURRING_RUNS = 3
 LESSON_RECURRING_AGAIN = 2
+LESSON_PROBLEM_REPORTS = 3
 LESSON_STORE_MAX = 2000
 LESSON_STORE_MAX_BYTES = 32 * 1024 * 1024
 LESSON_STORE_DECISION_BYTES = 2 * 1024 * 1024
@@ -68,7 +69,7 @@ LESSON_EVIDENCE_ID_RE = re.compile(r"e[1-9][0-9]{0,3}")
 LESSON_LINE_RE = re.compile(r"[^\x00-\x1f\x7f-\x9f\u2028\u2029\ufeff]+")
 LESSON_PATH_RE = re.compile(r"(?!~|[A-Za-z]:)(?!.*\\)(?!(?:.*/)?\.{0,2}(?:/|$)).+")
 
-LESSON_EVIDENCE_KINDS = ("brief", "question", "answer", "decision", "tell", "event", "ci", "pr", "report")
+LESSON_EVIDENCE_KINDS = ("brief", "question", "answer", "decision", "tell", "event", "ci", "pr", "report", "finding")
 LESSON_OMISSION_REASONS = ("missing", "truncated", "too_large", "secret", "unreadable")
 LESSON_VERDICTS = ("helped", "hurt", "no_effect", "confounded")
 LESSON_CONFIDENCES = ("high", "medium", "low")
@@ -141,6 +142,9 @@ LESSON_REFUSALS: Mapping[str, int] = MappingProxyType(
         "no_reflection": 403,
         "stale_rev": 409,
         "unknown_run": 422,
+        "unknown_problem": 422,
+        "unknown_repository": 422,
+        "too_few_reports": 422,
         "unknown_lesson": 422,
         "not_assigned": 422,
         "bad_transition": 422,
@@ -186,11 +190,32 @@ class Known(TypedDict):
 
 class Packet(TypedDict):
     run: str
-    repository: str
     steps: list[Step]
+    repository: str
     evidence: list[Evidence]
     omissions: list[Omission]
     known: list[Known]
+
+
+class ProblemFacts(TypedDict):
+    id: str
+    reports: int
+    sessions: int
+    standing: str
+    first_at: int
+    last_at: int
+
+
+class ProblemPacket(TypedDict):
+    problem: ProblemFacts
+    repository: str
+    evidence: list[Evidence]
+    omissions: list[Omission]
+    known: list[Known]
+
+
+#: What a reader is given, of a run or of a problem.
+AnyPacket = Packet | ProblemPacket
 
 
 class Tried(TypedDict):
@@ -237,7 +262,8 @@ class Words(TypedDict):
 
 
 class Reflection(TypedDict):
-    run: str
+    run: str | None
+    problem: NotRequired[str]
     attempt: int
     state: str
     reason: str | None
@@ -261,6 +287,15 @@ class Run(TypedDict):
     session: NotRequired[str]
 
 
+class Problem(TypedDict):
+    problem: str
+    reports: int
+    rev: int
+    reflection: Reflection | None
+    repository: str | None
+    session: NotRequired[str]
+
+
 class WrongReport(TypedDict):
     run: str
     step: str
@@ -281,12 +316,19 @@ class CameBack(TypedDict):
     at: int
 
 
+class OfProblems(TypedDict):
+    problems: int
+    problem: str
+    at: int
+
+
 class Stored(TypedDict):
     id: str
     seq: int
     rev: int
     repository: str
-    run: str
+    run: str | None
+    problem: NotRequired[str]
     at: int
     updated_at: int
     state: str
@@ -304,6 +346,8 @@ class Stored(TypedDict):
     claim: NotRequired[NamedChange | None]
     applied: NotRequired[NamedChange | None]
     came_back: NotRequired[CameBack | None]
+    again_problems: NotRequired[OfProblems | None]
+    came_back_problems: NotRequired[OfProblems | None]
 
 
 class Cited(TypedDict):
@@ -359,12 +403,19 @@ class Counts(TypedDict):
     reading: int
 
 
-# What a request says. An action is one of the first four.
+# What a request says. An action is one of the first five.
 
 
 class ReflectAction(TypedDict):
     action: str
     run: str
+    if_rev: int
+
+
+class ReflectProblemAction(TypedDict):
+    action: str
+    problem: str
+    repository: str
     if_rev: int
 
 
@@ -425,6 +476,10 @@ class PreviewRead(TypedDict, total=False):
     scope: Scope
 
 
+class ProblemRead(TypedDict):
+    problem: str
+
+
 class ComparisonRead(TypedDict, total=False):
     repo: str
 
@@ -445,25 +500,36 @@ def check_packet(value: object) -> Packet:
     """A packet the reflector may be sent. The one check the browser's schema cannot make is here: each digest is of its text."""
     packet = _fields("packet", value, Packet)
     _match("packet.run", packet["run"], RUN_ID_RE)
-    _match("packet.repository", packet["repository"], LESSON_REPOSITORY_RE)
     steps = [_step(at, item) for at, item in _items("packet.steps", packet["steps"], least=1)]
-    evidence = [_evidence(at, item) for at, item in _items("packet.evidence", packet["evidence"], least=1)]
-    omissions = [_omission(at, item) for at, item in _items("packet.omissions", packet["omissions"])]
-    known = [_known(at, item) for at, item in _items("packet.known", packet["known"])]
     _distinct("packet.steps", (step["id"] for step in steps))
-    _distinct("packet.evidence", (item["id"] for item in evidence))
-    _distinct("packet.known", (lesson["id"] for lesson in known))
-    ids = {step["id"] for step in steps}
-    for name, belongs in (("evidence", [item["step"] for item in evidence]), ("omissions", [item["step"] for item in omissions])):
-        for place, step in enumerate(belongs):
-            if step is not None and step not in ids:
-                raise LessonInvalid(f"packet.{name}.{place}.step", "is a step of the packet, or null")
-    if utf8_bytes(compact_json(packet)) > LESSON_PACKET_MAX_BYTES:
-        raise LessonInvalid("packet", f"is at most {LESSON_PACKET_MAX_BYTES} bytes of compact JSON")
+    _record(packet, {step["id"] for step in steps})
     return cast(Packet, packet)
 
 
-def check_answer(value: object, packet: Packet) -> Answer:
+def check_problem_packet(value: object) -> ProblemPacket:
+    """The same of a problem's, which has no steps."""
+    packet = _fields("packet", value, ProblemPacket)
+    at, facts = "packet.problem", _fields("packet.problem", packet["problem"], ProblemFacts)
+    _match(f"{at}.id", facts["id"], FINDING_ID_RE)
+    _whole(f"{at}.reports", facts["reports"], 1, MEMORY_REV_MAX)
+    _whole(f"{at}.sessions", facts["sessions"], 1, facts["reports"])
+    _one_of(f"{at}.standing", facts["standing"], FINDING_STANDINGS)
+    _whole(f"{at}.first_at", facts["first_at"], 0, MEMORY_REV_MAX)
+    _whole(f"{at}.last_at", facts["last_at"], facts["first_at"], MEMORY_REV_MAX)
+    _record(packet, set())
+    return cast(ProblemPacket, packet)
+
+
+def check_any_packet(value: AnyPacket) -> AnyPacket:
+    return check_problem_packet(value) if "problem" in value else check_packet(value)
+
+
+def subject_of(packet: AnyPacket) -> str:
+    """What a packet is about: the id of its run, or of its problem's head."""
+    return cast(ProblemPacket, packet)["problem"]["id"] if "problem" in packet else cast(Packet, packet)["run"]
+
+
+def check_answer(value: object, packet: AnyPacket) -> Answer:
     """An answer to `packet`: its shape, then that everything it cites is in there."""
     answer = _fields("answer", value, Answer, optional=LESSON_OUTCOMES)
     supplied = {item["id"] for item in packet["evidence"]}
@@ -494,14 +560,20 @@ def check_lesson(value: object, at: str = "lesson") -> Lesson:
     return cast(Lesson, lesson)
 
 
-def check_action(value: object) -> ReflectAction | KeepAction | DecideAction | AppliedAction:
-    """What the operator's page asks for. Whether its run or lesson is there, and at that rev, is the store's to ask."""
+def check_action(value: object) -> ReflectAction | ReflectProblemAction | KeepAction | DecideAction | AppliedAction:
+    """What the operator's page asks for. Whether what it names is there, and at that rev, is the store's to ask."""
     said = value.get("action") if isinstance(value, dict) else None
     if said == "reflect":
         action = _fields("action", value, ReflectAction)
         _match("action.run", action["run"], RUN_ID_RE)
         _whole("action.if_rev", action["if_rev"], 0, MEMORY_REV_MAX)
         return cast(ReflectAction, action)
+    if said == "reflect_problem":
+        action = _fields("action", value, ReflectProblemAction)
+        _match("action.problem", action["problem"], FINDING_ID_RE)
+        _match("action.repository", action["repository"], LESSON_REPOSITORY_RE)
+        _whole("action.if_rev", action["if_rev"], 0, MEMORY_REV_MAX)
+        return cast(ReflectProblemAction, action)
     if said == "keep":
         action = _fields("action", value, KeepAction, optional=("cue", "lesson", "scope"))
         for name in ("cue", "lesson"):
@@ -543,8 +615,8 @@ def check_said(value: object) -> tuple[str, object]:
     return cast(str, verb), said.get("answer")
 
 
-def read_request(query: str) -> PageRead | RunsRead | DetailRead | PreviewRead:
-    """A `GET /lessons` from its query string (no `?`): one of the four reads, with its default limit."""
+def read_request(query: str) -> PageRead | RunsRead | DetailRead | PreviewRead | ProblemRead:
+    """A `GET /lessons` from its query string (no `?`): one of the five reads, with its default limit."""
     try:
         raw: dict[str, Any] = query_fields(query, ("limit", "before"))
     except ValueError:
@@ -565,6 +637,10 @@ def read_request(query: str) -> PageRead | RunsRead | DetailRead | PreviewRead:
                 raise LessonInvalid("read.scope", "is a scope written as JSON") from None
             _scope("read.scope", read["scope"])
         return cast(PreviewRead, read)
+    if "problem" in raw:
+        read = _fields("read", raw, ProblemRead)
+        _match("read.problem", read["problem"], FINDING_ID_RE)
+        return cast(ProblemRead, read)
     raw.setdefault("limit", LESSONS_PAGE_DEFAULT)
     if "runs" in raw:
         read = _fields("read", raw, RunsRead, optional=("before_run",))
@@ -656,6 +732,22 @@ def cited(item: Evidence) -> Cited:
 
 
 # ── Parts ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def _record(packet: dict[str, Any], steps: set[str]) -> None:
+    """What a packet of either kind holds beside what it is about."""
+    _match("packet.repository", packet["repository"], LESSON_REPOSITORY_RE)
+    evidence = [_evidence(at, item) for at, item in _items("packet.evidence", packet["evidence"], least=1)]
+    omissions = [_omission(at, item) for at, item in _items("packet.omissions", packet["omissions"])]
+    known = [_known(at, item) for at, item in _items("packet.known", packet["known"])]
+    _distinct("packet.evidence", (item["id"] for item in evidence))
+    _distinct("packet.known", (lesson["id"] for lesson in known))
+    for name, belongs in (("evidence", [item["step"] for item in evidence]), ("omissions", [item["step"] for item in omissions])):
+        for place, step in enumerate(belongs):
+            if step is not None and step not in steps:
+                raise LessonInvalid(f"packet.{name}.{place}.step", "is a step of the packet, or null")
+    if utf8_bytes(compact_json(packet)) > LESSON_PACKET_MAX_BYTES:
+        raise LessonInvalid("packet", f"is at most {LESSON_PACKET_MAX_BYTES} bytes of compact JSON")
 
 
 def _step(at: str, value: object) -> Step:

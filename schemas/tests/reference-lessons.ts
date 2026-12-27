@@ -3,7 +3,7 @@
  * fixtures/lessons-exchange.json through it proves the fixture says what that header says, so a store that replays the
  * fixture too agrees with both. It stands in for three parts of the bridge: the store, the end of an attempt, and the
  * choice of a step's arm, which it is told. That fixture is from before lessons could be applied. fixtures/fixes-exchange.json
- * has the rest, and `applies` is a store that says it.
+ * has the rest, and `applies` is a store that says it. Neither holds a problem: fixtures/lesson-problems.json does.
  */
 import { matchesGlob } from 'node:path';
 
@@ -59,7 +59,7 @@ export interface Settled {
   reason?: 'no_friction' | LessonFailedReason;
 }
 /** A lesson the operator kept in the backtest, from a run that is not there: the attempt as it was recorded, with its answer. */
-export type Imported = Pick<LessonReflection, 'run' | 'started_at' | 'sent_at' | 'ended_at' | 'packet_digest' | 'usage'> & {
+export type Imported = { run: string } & Pick<LessonReflection, 'started_at' | 'sent_at' | 'ended_at' | 'packet_digest' | 'usage'> & {
   repository: string;
   answer: LessonAnswer;
   evidence: LessonEvidence[];
@@ -121,6 +121,7 @@ export class ReferenceLessons {
 
   act(action: LessonAction, at: number): Answer {
     if (action.action === 'reflect') return this.reflect(action.run, action.if_rev, at);
+    if (action.action === 'reflect_problem') return refuse('unknown_problem');
     const target = this.held.get(action.id);
     if (target === undefined) return refuse('unknown_lesson');
     const { record } = target;
@@ -223,6 +224,7 @@ export class ReferenceLessons {
       const runs = matching.slice(0, limit);
       return ok({ runs, next_before_run: matching.length > limit ? runs.at(-1)!.run : null });
     }
+    if ('problem' in request) return ok({ problem: null });
     const { state, limit, before } = request;
     const matching = [...this.held.values()]
       .map(({ record }) => record)
@@ -253,7 +255,7 @@ export class ReferenceLessons {
     const kept = evidence.filter((item) => ids.has(item.id)).map(({ digest: _digest, text, ...item }) => ({ ...item, ...lesson_excerpt(text) }));
     const made = { id, seq, rev: 1, repository: run.repository, run: run.run, at, updated_at: at, state: 'draft', expires_at: null } as const;
     this.held.set(id, {
-      record: { ...made, ...words, evidence: cited, confidence, why, again: 0, reports: 0, wrong: null, ...(this.applies && { runs: 0, claim: null, applied: null, came_back: null }) },
+      record: { ...made, ...words, evidence: cited, confidence, why, again: 0, reports: 0, wrong: null, ...(this.applies && { runs: 0, claim: null, applied: null, came_back: null, again_problems: null, came_back_problems: null }) },
       history: [{ kind: 'drafted', rev: 1, at, words }],
       source: { attempt: run.rev, tried, cited: kept },
     });

@@ -1,5 +1,5 @@
 {
-  "note": "One invented run of an invented repository, read by schemas/tests/lessons.test.ts and bridge/tests/test_lesson_wire.py. A case is a copy of `packet`, or of the answer `of` names, with one change at the path `at`: `value`, `repeat` [text, times], `copies` (the list holds its first item that often) or `absent`. `refused_at` is the place both languages name.",
+  "note": "One invented run of an invented repository, read by schemas/tests/lessons.test.ts and bridge/tests/test_lesson_wire.py. `problem` is the packet of a problem in the same repository. A case is a copy of `packet`, of `problem`, or of the answer `of` names, with one change at the path `at`: `value`, `repeat` [text, times], `copies` (the list holds its first item that often) or `absent`. `refused_at` is the place both languages name.",
   "packet": {
     "run": "R0412-0a1b",
     "repository": "recipe-box-0123abcd",
@@ -136,6 +136,73 @@
         "kind": "decision",
         "step": null,
         "reason": "secret"
+      }
+    ],
+    "known": [
+      {
+        "id": "L-00c0ffee",
+        "cue": "a step adds an image to a recipe",
+        "lesson": "Resize it in the same step, because the card draws the file as it is."
+      }
+    ]
+  },
+  "problem": {
+    "problem": {
+      "id": "f-0a1b2c3d4e5f",
+      "reports": 4,
+      "sessions": 3,
+      "standing": "resolved",
+      "first_at": 1760100000,
+      "last_at": 1760400000
+    },
+    "repository": "recipe-box-0123abcd",
+    "evidence": [
+      {
+        "id": "e1",
+        "kind": "finding",
+        "step": null,
+        "at": 1760100000,
+        "text": "Report 1 of 4, by session 1 of 3\nWhat is wrong:\nThe first test fails on a machine where the test database is down.\nSeen:\nconnection refused",
+        "digest": "sha256:a23b094f24b0ba8a4a315556ed5b869c8506d8234a662c24febab9c3f6d12ca0"
+      },
+      {
+        "id": "e2",
+        "kind": "finding",
+        "step": null,
+        "at": 1760200000,
+        "text": "Report 2 of 4, by session 2 of 3\nWhat is wrong:\nThe tests need the database and nothing says so.\nSeen:\nStarted it by hand, then all passed",
+        "digest": "sha256:01e1ad54f9324be31d63c03714d4f64b9ab9a09c514611d836d3d339cca1ddc3"
+      },
+      {
+        "id": "e3",
+        "kind": "decision",
+        "step": null,
+        "at": 1760250000,
+        "text": "The operator: defer\nAfter the release",
+        "digest": "sha256:4586aec4d746faf3a4d4de74a3185d7472314e06d48b730702a404c44d9ae562"
+      },
+      {
+        "id": "e4",
+        "kind": "finding",
+        "step": null,
+        "at": 1760400000,
+        "text": "Report 4 of 4, by session 3 of 3\nWhat is wrong:\nconnection refused again",
+        "digest": "sha256:ca9b603f6f82a129a306ca8154544a80ec10289567173ca394538a084570b23e"
+      },
+      {
+        "id": "e5",
+        "kind": "pr",
+        "step": null,
+        "at": 1760450000,
+        "text": "Named as its fix by a session\nhttps://github.com/sample-org/recipe-box/pull/12",
+        "digest": "sha256:8afae431362ce01866ef23cfb87fe6cc6ad31a8fa46859757f954c2b28ffb9a2"
+      }
+    ],
+    "omissions": [
+      {
+        "kind": "finding",
+        "step": null,
+        "reason": "too_large"
       }
     ],
     "known": [
@@ -364,6 +431,19 @@
     {"why": "an unknown field of a step", "of": "packet", "at": ["steps", 0, "session"], "value": "wt-one", "refused_at": "packet.steps.0"},
     {"why": "an unknown field of evidence", "of": "packet", "at": ["evidence", 0, "path"], "value": "store/recipes.py", "refused_at": "packet.evidence.0"},
     {"why": "an unknown field of an omission", "of": "packet", "at": ["omissions", 0, "path"], "value": "store/recipes.py", "refused_at": "packet.omissions.0"},
-    {"why": "an unknown field of a known lesson", "of": "packet", "at": ["known", 0, "state"], "value": "dropped", "refused_at": "packet.known.0"}
+    {"why": "an unknown field of a known lesson", "of": "packet", "at": ["known", 0, "state"], "value": "dropped", "refused_at": "packet.known.0"},
+    {"why": "a problem's packet that also names a run", "of": "problem", "at": ["run"], "value": "R0412-0a1b", "refused_at": "packet"},
+    {"why": "a problem's packet with steps", "of": "problem", "at": ["steps"], "value": [], "refused_at": "packet"},
+    {"why": "a problem's packet without its repository", "of": "problem", "at": ["repository"], "absent": true, "refused_at": "packet.repository"},
+    {"why": "a problem that is a lesson's id", "of": "problem", "at": ["problem", "id"], "value": "L-00c0ffee", "refused_at": "packet.problem.id"},
+    {"why": "a problem with no report", "of": "problem", "at": ["problem", "reports"], "value": 0, "refused_at": "packet.problem.reports"},
+    {"why": "a problem of more sessions than reports", "of": "problem", "at": ["problem", "sessions"], "value": 5, "refused_at": "packet.problem.sessions"},
+    {"why": "a problem that stands nowhere", "of": "problem", "at": ["problem", "standing"], "value": "fixed", "refused_at": "packet.problem.standing"},
+    {"why": "a problem whose last report is before its first", "of": "problem", "at": ["problem", "last_at"], "value": 1760099999, "refused_at": "packet.problem.last_at"},
+    {"why": "an unknown field of a problem", "of": "problem", "at": ["problem", "title"], "value": "x", "refused_at": "packet.problem"},
+    {"why": "a problem's packet with no evidence", "of": "problem", "at": ["evidence"], "value": [], "refused_at": "packet.evidence"},
+    {"why": "evidence of a problem that names a step", "of": "problem", "at": ["evidence", 0, "step"], "value": "S1", "refused_at": "packet.evidence.0.step"},
+    {"why": "an omission of a problem that names a step", "of": "problem", "at": ["omissions", 0, "step"], "value": "S1", "refused_at": "packet.omissions.0.step"},
+    {"why": "two pieces of evidence of a problem with one id", "of": "problem", "at": ["evidence", 1, "id"], "value": "e1", "refused_at": "packet.evidence"}
   ]
 }

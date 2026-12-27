@@ -165,10 +165,11 @@ export const empty_text = (tab: LessonsTab): string =>
 
 // ── a run ────────────────────────────────────────────────────────────────────
 
-const TRY_AGAIN = 'Press REFLECT to try again.';
-const THEN_AGAIN = 'Then press REFLECT again.';
+const REFLECT = 'REFLECT';
+const TRY_AGAIN = `Press ${REFLECT} to try again.`;
+const THEN_AGAIN = `Then press ${REFLECT} again.`;
 const SAME_AGAIN = 'Nothing to do: another try would give the same.';
-const FAULT = 'Press REFLECT again. If it stays so, this is a fault in the bridge: update tldrack and restart it.';
+const FAULT = `Press ${REFLECT} again. If it stays so, this is a fault in the bridge: update tldrack and restart it.`;
 
 /** Why an attempt failed, and what to do about it. Those of the call that read runs before rack sessions did share a review's words. */
 export const FAILED_WORDS: Readonly<Record<LessonFailedReason, { why: string; fix: string }>> = {
@@ -184,15 +185,15 @@ export const FAILED_WORDS: Readonly<Record<LessonFailedReason, { why: string; fi
     canary_failed: { why: UNAVAILABLE_WORDS.canary_failed, fix: `Run \`tldrack review prove\` to see where. ${THEN_AGAIN}` },
     plan_unknown: { why: UNAVAILABLE_WORDS.plan_unknown, fix: THEN_AGAIN },
     plan_window: { why: UNAVAILABLE_WORDS.plan_window, fix: `Wait until the plan’s window resets. ${THEN_AGAIN}` },
-    no_steps: { why: 'the run has no steps to read', fix: SAME_AGAIN },
-    too_large: { why: 'the run is too large to send, even with its longest texts left out', fix: SAME_AGAIN },
-    invalid_packet: { why: 'the bridge made a summary of the run that it may not send', fix: FAULT },
+    no_steps: { why: 'it has no steps to read', fix: SAME_AGAIN },
+    too_large: { why: 'it is too large to send, even with its longest texts left out', fix: SAME_AGAIN },
+    invalid_packet: { why: 'the bridge made a summary of it that it may not send', fix: FAULT },
     no_session: { why: 'no rack session could be started', fix: `Check that an account can start one with + NEW. ${THEN_AGAIN}` },
     session_closed: { why: 'its session closed before it answered', fix: TRY_AGAIN },
     cancelled: { why: 'it was cancelled, as when lessons are switched off', fix: TRY_AGAIN },
     interrupted: { why: INCOMPLETE_WORDS.interrupted, fix: TRY_AGAIN },
     timeout: { why: 'it ran out of time', fix: TRY_AGAIN },
-    limit_reached: { why: 'it reached its cap, which says nothing about the run', fix: TRY_AGAIN },
+    limit_reached: { why: 'it reached its cap, which says nothing about what it read', fix: TRY_AGAIN },
     output_too_large: { why: 'the model wrote more than is accepted', fix: TRY_AGAIN },
     client_error: { why: INCOMPLETE_WORDS.client_error, fix: TRY_AGAIN },
     no_answer: { why: 'the model returned no answer that can be read', fix: TRY_AGAIN },
@@ -205,19 +206,20 @@ const NONE_WORDS: Readonly<Record<LessonNoneReason, string>> = {
     nothing_new: 'No lesson: nothing new',
 };
 
-/** How the newest attempt to read a run stands. `stopped` reached its cap; `fix` is what to do about it, if anything. */
+/** How the newest attempt to read a run or a problem stands. `stopped` reached its cap; `fix` is what to do about it, if anything. */
 export interface RunReading {
     tone: 'waiting' | 'running' | 'read' | 'stopped' | 'failed';
     text: string;
     fix: string | null;
 }
 
-export function run_reading({ reflection, session }: Pick<LessonRun, 'reflection' | 'session'>): RunReading {
+/** `press`: what the button that reads it again is called. */
+export function run_reading({ reflection, session }: Pick<LessonRun, 'reflection' | 'session'>, press = REFLECT): RunReading {
     if (reflection === null) return { tone: 'waiting', text: 'Not read yet', fix: null };
     const { state, reason, lesson } = reflection;
     switch (state) {
         case 'running':
-            if (reflection.sent_at === null) return { tone: 'running', text: 'Queued: runs are read one at a time', fix: null };
+            if (reflection.sent_at === null) return { tone: 'running', text: 'Queued: one is read at a time', fix: null };
             return { tone: 'running', text: session ? `Being read in ${session}` : 'Being read…', fix: null };
         case 'lesson':
             return { tone: 'read', text: `Gave the lesson ${lesson}`, fix: null };
@@ -226,7 +228,8 @@ export function run_reading({ reflection, session }: Pick<LessonRun, 'reflection
         case 'none':
             return { tone: 'read', text: NONE_WORDS[reason as LessonNoneReason], fix: null };
         case 'failed': {
-            const { why, fix } = FAILED_WORDS[reason as LessonFailedReason];
+            const { why, fix: words } = FAILED_WORDS[reason as LessonFailedReason];
+            const fix = words.replace(REFLECT, press);
             return lesson_run_stopped({ reflection })
                 ? { tone: 'stopped', text: `Stopped: ${why}. Used ${attempt_usage(reflection)}`, fix }
                 : { tone: 'failed', text: `Not read: ${why}`, fix };
@@ -270,19 +273,23 @@ export const lesson_line = ({ cue, lesson }: Pick<LessonRecord, 'cue' | 'lesson'
 /** One that is given to steps, or may be: what keeps recurring among these is worth a decision. */
 const is_live = ({ state }: LessonRecord): boolean => state === 'draft' || state === 'kept' || state === 'paused';
 
+/** How many times a run or a problem taught it again, and when it last came back after it became code (0: it did not). */
+const times_again = ({ again, again_problems }: LessonRecord): number => again + (again_problems?.problems ?? 0);
+const came_back_at = ({ came_back, came_back_problems }: LessonRecord): number => Math.max(came_back?.at ?? 0, came_back_problems?.at ?? 0);
+
 /**
  * The order they are drawn in: one that came back after it became code, then what keeps recurring, in the most runs first, then the
  * rest as the bridge sent them, newest first. Those that became code go by when they did.
  */
 export function in_order(tab: LessonsTab, lessons: readonly LessonRecord[]): LessonRecord[] {
     const place = (lesson: LessonRecord): number[] => {
-        const { came_back, runs = 0, again, applied } = lesson;
+        const { runs = 0, applied } = lesson;
         const recurs = is_live(lesson) && lesson_is_recurring(lesson);
         return [
-            came_back ? came_back.at : 0,
+            came_back_at(lesson),
             recurs ? 1 : 0,
             recurs ? runs : 0,
-            recurs ? again : 0,
+            recurs ? times_again(lesson) : 0,
             tab === 'applied' ? (applied?.at ?? 0) : 0,
         ];
     };
@@ -295,17 +302,30 @@ export function in_order(tab: LessonsTab, lessons: readonly LessonRecord[]): Les
 /** `Keeps recurring: in 5 runs, taught again by 2 later runs`, or null while it does not. */
 export function recurring_text(lesson: LessonRecord): string | null {
     if (!is_live(lesson) || !lesson_is_recurring(lesson)) return null;
-    const { runs = 0, again } = lesson;
-    const said = [runs ? `in ${plural(runs, 'run')}` : '', again ? `taught again by ${plural(again, 'later run')}` : ''];
-    return `Keeps recurring: ${said.filter(Boolean).join(', ')}`;
+    const { runs = 0, again, again_problems } = lesson;
+    const taught = [again ? plural(again, 'later run') : '', again_problems ? plural(again_problems.problems, 'reported problem') : ''];
+    const by = taught.filter(Boolean).join(' and ');
+    return `Keeps recurring: ${[runs ? `in ${plural(runs, 'run')}` : '', by && `taught again by ${by}`].filter(Boolean).join(', ')}`;
 }
 
-/** That later runs taught it again after it became code, so that the code did not hold. Null while none did. */
-export function came_back_text({ came_back }: Pick<LessonRecord, 'came_back'>, ago: (at: number) => string): string | null {
-    if (!came_back) return null;
-    const { runs, run, at } = came_back;
-    const who = runs === 1 ? `${run} taught it again` : `${runs} later runs taught it again, the newest ${run}`;
-    return `Came back after it was applied: ${who}, ${ago(at)}`;
+/**
+ * That later runs taught it again after it became code, or that a problem which taught it was reported again: the code did not hold.
+ * Null while neither did.
+ */
+export function came_back_text(
+    { came_back, came_back_problems }: Pick<LessonRecord, 'came_back' | 'came_back_problems'>,
+    ago: (at: number) => string
+): string | null {
+    const said: string[] = [];
+    if (came_back) {
+        const { runs, run, at } = came_back;
+        said.push(`${runs === 1 ? `${run} taught it again` : `${runs} later runs taught it again, the newest ${run}`}, ${ago(at)}`);
+    }
+    if (came_back_problems) {
+        const { problems, at } = came_back_problems;
+        said.push(`${problems === 1 ? 'its problem was' : `${problems} of its problems were`} reported again, ${ago(at)}`);
+    }
+    return said.length ? `Came back after it was applied: ${said.join('; ')}` : null;
 }
 
 /** `Kept · 12 days left`. Only a kept lesson says its date: the rest reach no brief. */
@@ -539,8 +559,11 @@ export function make_decision(
 
 // ── what came of it ──────────────────────────────────────────────────────────
 
-/** The run or the lesson an action is about. */
-const target_of = (action: LessonAction): string => (action.action === 'reflect' ? action.run : action.id);
+/** The run, the problem or the lesson an action is about. */
+function target_of(action: LessonAction): string {
+    if (action.action === 'reflect') return action.run;
+    return action.action === 'reflect_problem' ? action.problem : action.id;
+}
 
 /** The last press's outcome about one run or lesson; null when it was about something else. */
 export function outcome_for(press: LessonsPress | null, id: string): LessonsOutcome | null {

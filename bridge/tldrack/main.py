@@ -2973,7 +2973,7 @@ def build_status_handler(
     # things of them, what a worker's own brief shows and that worker's word that one is wrong: a run ends the same whatever
     # becomes of this, and what a step is given is stored beside its first spawn with no word to its lead (lessons/assign.py).
     def start_reflection(text: str, lineage: Mapping[str, str], repository: str) -> tuple[int, dict]:
-        """REFLECT (lessons/session.py): a session on AUTO, in the run's repository while the worktree plugin serves it."""
+        """REFLECT and MAKE A LESSON (lessons/session.py): a session on AUTO, in the repository while the worktree plugin serves it."""
         profile_id = profiles.pick_launch(kinds=PROMPT_KINDS) if profiles is not None else None
         if profile_id is None:
             return 503, {"ok": False, "error": "no account can start a session right now"}
@@ -2999,7 +2999,13 @@ def build_status_handler(
             else SessionReader(ReflectionRack(lambda *_asked: (503, {}), live_lineages), rack_db.path.parent / "reflections")
         )
         store_of_lessons = LessonStore(rack_db, rack_db.path.parent / "runs")
-        lesson_service = LessonService(store_of_lessons, reader, on=lambda: switches.on(LEAD_LESSONS))
+        lesson_service = LessonService(
+            store_of_lessons,
+            reader,
+            on=lambda: switches.on(LEAD_LESSONS),
+            problems_on=lambda: switches.on(SHARED_MEMORY),
+            serves=lambda repository: lead_service is not None and lead_service.repository_root(repository) is not None,
+        )
 
     def lesson_answer(answer: Callable[[], dict]) -> tuple[int, dict]:
         try:
@@ -5811,7 +5817,8 @@ def build_status_handler(
 
         def _handle_get_lessons(self) -> None:
             """GET /lessons?[state=][&limit=][&before=] (a page, newest first), ?runs=waiting|all[&limit=][&before_run=] (finished
-            runs), ?id=[&before=] (one, with its history) or ?preview=[&scope=] (the past steps a scope fits) ·
+            runs), ?id=[&before=] (one, with its history), ?problem= (how the reading of a problem stands) or ?preview=[&scope=] (the
+            past steps a scope fits) ·
             /lessons/counts · /lessons/comparison[?repo=]. An id that is not there is null.
 
             The comparison is a GET THAT STORES, once each: the number of steps it needs, then its one result (lessons/compare.py
@@ -5822,7 +5829,7 @@ def build_status_handler(
                 self._answer_lesson(partial(lessons.read, asked.path, asked.query))
 
         def _handle_lesson_action(self) -> None:
-            """POST /lessons/action {action: reflect|keep|drop|renew|retire|applied, …}: the operator's, and no session's."""
+            """POST /lessons/action {action: reflect|reflect_problem|keep|drop|renew|retire|applied, …}: the operator's, and no session's."""
             lessons = self._lessons_ready() if self._origin_allowed() else None
             if lessons is None:
                 return

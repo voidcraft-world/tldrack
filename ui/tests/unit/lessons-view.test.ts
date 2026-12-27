@@ -147,7 +147,7 @@ describe('a run', () => {
     test('is said by its newest attempt', () => {
         assert.deepEqual(run_reading({ reflection: null }), { tone: 'waiting', text: 'Not read yet', fix: null });
         const { run } = reply<{ run: LessonRun }>('The operator presses REFLECT: the first');
-        assert.deepEqual(run_reading(run), { tone: 'running', text: 'Queued: runs are read one at a time', fix: null });
+        assert.deepEqual(run_reading(run), { tone: 'running', text: 'Queued: one is read at a time', fix: null });
         const read = { ...run, reflection: { ...run.reflection!, sent_at: run.reflection!.started_at } };
         assert.equal(run_reading(read).text, 'Being read…');
         assert.equal(run_reading({ ...read, session: 'vc-3' }).text, 'Being read in vc-3');
@@ -162,7 +162,7 @@ describe('a run', () => {
         const attempt = reply<LessonReflection>('It is stopped at its cap');
         const { tone, text } = run_reading({ reflection: attempt });
         assert.equal(tone, 'stopped');
-        assert.match(text, /^Stopped: it reached its cap, which says nothing about the run\. Used /);
+        assert.match(text, /^Stopped: it reached its cap, which says nothing about what it read\. Used /);
         assert.ok(text.includes(`$${attempt.usage!.list_usd!.toFixed(2)} at list price`), text);
         assert.match(run_reading({ reflection: { ...attempt, usage: null } }).text, /Used unknown/);
     });
@@ -263,6 +263,23 @@ describe('what became code, and what keeps recurring', () => {
         assert.equal(came_back_text({ came_back: { runs: 1, run: 'R0502-0b02', at: 6 } }, ago), 'Came back after it was applied: R0502-0b02 taught it again, 6 s ago');
         assert.equal(came_back_text({ came_back: { runs: 3, run: 'R0502-0b02', at: 6 } }, ago), 'Came back after it was applied: 3 later runs taught it again, the newest R0502-0b02, 6 s ago');
         for (const came_back of [null, undefined]) assert.equal(came_back_text({ came_back }, ago), null);
+    });
+
+    test('a problem counts as a run does: in what recurs, in what came back and in the order', () => {
+        const ago = (at: number) => `${at} s ago`;
+        const by = (problems: number, at = 6) => ({ problems, problem: 'f-0123456789ab', at });
+        assert.equal(recurring_text(kept(1, { runs: 0, again_problems: by(2) })), 'Keeps recurring: taught again by 2 reported problems');
+        assert.equal(
+            recurring_text(kept(1, { runs: 3, again: 1, again_problems: by(1) })),
+            'Keeps recurring: in 3 runs, taught again by 1 later run and 1 reported problem'
+        );
+        assert.equal(came_back_text({ came_back_problems: by(1) }, ago), 'Came back after it was applied: its problem was reported again, 6 s ago');
+        assert.equal(
+            came_back_text({ came_back: { runs: 1, run: 'R0502-0b02', at: 6 }, came_back_problems: by(2, 9) }, ago),
+            'Came back after it was applied: R0502-0b02 taught it again, 6 s ago; 2 of its problems were reported again, 9 s ago'
+        );
+        const store = [applied(1, 40), applied(2, 30, { came_back_problems: by(1, 50) }), applied(3, 20, { came_back: { runs: 1, run: 'R0502-0b02', at: 60 }, again: 1 })];
+        assert.deepEqual(seqs(in_order('applied', store)), [3, 2, 1]);
     });
 
     test('an applied lesson is never called retired', () => {

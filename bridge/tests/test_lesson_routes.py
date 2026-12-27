@@ -451,13 +451,16 @@ def test_a_store_that_is_locked_when_the_answer_comes_is_tried_again(lessons: Le
         assert lessons.service.recover() == 1 and lessons.run()["reflection"]["reason"] == "interrupted"
 
 
-def test_a_thread_that_cannot_start_ends_the_attempt_at_once(lessons: Lessons, monkeypatch) -> None:
-    class NoThread(threading.Thread):
-        def start(self) -> None:
-            if self.name == "lessons-reflect":
-                raise RuntimeError("can't start new thread")
-            super().start()
+class NoThread(threading.Thread):
+    """The machine has no thread left for a reflection."""
 
+    def start(self) -> None:
+        if self.name == "lessons-reflect":
+            raise RuntimeError("can't start new thread")
+        super().start()
+
+
+def test_a_thread_that_cannot_start_ends_the_attempt_at_once(lessons: Lessons, monkeypatch) -> None:
     with monkeypatch.context() as patched:
         patched.setattr(service.threading, "Thread", NoThread)
         assert lessons.press()["run"]["reflection"]["reason"] == "bridge_error"

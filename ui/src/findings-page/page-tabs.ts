@@ -26,7 +26,12 @@ export const SECTION_SWITCHES: readonly SectionSwitch[] = [SHARED_MEMORY, LEAD_L
 
 export const PAGE_TABS = [
     { id: 'findings', label: 'FINDINGS', needs: SHARED_MEMORY, about: 'Bugs that agents found outside their own task, for you to decide.' },
-    { id: 'lessons', label: 'LESSONS', needs: LEAD_LESSONS, about: 'What finished LEAD runs taught, for you to keep or drop.' },
+    {
+        id: 'lessons',
+        label: 'LESSONS',
+        needs: LEAD_LESSONS,
+        about: 'What finished LEAD runs and reported problems taught, for you to keep or drop.',
+    },
     { id: 'reviews', label: 'REVIEWS', needs: ADVERSARIAL_REVIEW, about: 'Reports from a second model that tried to prove work wrong.' },
     { id: 'memory', label: 'MEMORY', needs: SHARED_MEMORY, about: 'The notes that the rack’s agents share.' },
     { id: 'trial', label: 'TRIAL', needs: SCRIPT_RUNNER, about: 'Sessions with the script runner beside sessions without it.' },

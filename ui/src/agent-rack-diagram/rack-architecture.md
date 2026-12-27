@@ -302,7 +302,7 @@ flowchart TD
 
 ## Lessons
 
-The operator has a rack session read one finished LEAD run and draft at most one lesson, then keeps or drops it. Nothing else
+The operator has a rack session read one finished LEAD run, or one problem that keeps being reported, and draft at most one lesson, then keeps or drops it. Nothing else
 starts one: the end of a run knows nothing of this, and the runs that wait are read from the store. A kept lesson reaches
 a worker only in its own brief, and its lead is not told. Off until the operator switches it on.
 
@@ -311,18 +311,21 @@ flowchart TD
     waits["Rack › TO REVIEW<br/>runs and drafts that wait"]
     page["Findings page › LESSONS<br/>reflect · keep · drop · renew · retire<br/>APPLY starts a fix job · MARK APPLIED: two presses"]
     route["/lessons (bridge)<br/>loopback, no-store"]
-    service["LessonService<br/>one thread, one run at a time"]
-    evidence["The run's packet<br/>steps, questions, corrections, failing checks<br/>and the lessons the repository has"]
-    reflector["A rack session, started for one run<br/>tldrack lesson brief · answer<br/>the operator can watch it and close it"]
+    problem["Findings page › FINDINGS<br/>MAKE A LESSON in a problem with 3 reports or more"]
+    service["LessonService<br/>one thread, one reading at a time"]
+    evidence["The packet<br/>of a run: steps, questions, corrections, failing checks<br/>of a problem: reports, fix, decisions<br/>and the lessons the repository has"]
+    reflector["A rack session, started for one of them<br/>tldrack lesson brief · answer<br/>the operator can watch it and close it"]
     store["LessonStore (rack.sqlite)<br/>attempts, lessons and their history"]
     runs["LEAD runs (rack.sqlite)<br/>and each run's folder"]
     page -->|"POST /lessons/action, with the decision secret"| route
     page -->|"GET /lessons · counts · comparison"| route
+    problem -->|"GET /lessons?problem= · POST /lessons/action"| route
     waits -->|"GET /lessons/counts"| route
     route --> service
     worker["A worker that was given a lesson<br/>tldrack lead lesson L-… --wrong"]
     worker -->|"POST /lead/lesson, known by its pane: pauses it"| service
     runs -->|"read only"| evidence
+    reports["FindingStore (rack.sqlite)"] -->|"read only"| evidence
     service --> evidence -->|"the packet, as a private file"| reflector
     reflector -->|"POST /lessons/session, known by its pane: an answer that is checked"| service
     service -->|"a draft, none, or why it failed"| store

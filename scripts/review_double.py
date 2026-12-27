@@ -17,7 +17,7 @@ on, as an operator does. And this file runs only inside the seal (`sealed_root`)
 A LEAD'S WORKERS ARE DOUBLES TOO (`WORKER`): a `claude` and a `codex` that draw the empty input the bridge looks for, take the
 line it types, send the hooks of a turn, and run the command that the first line of a worker, or of a fix job's session, names. Anything else typed there is run
 as a shell would. A first prompt on the command line that names a `tldrack` command, as a playbook step's does, is a turn that runs
-it before anything is typed. One that names `tldrack lesson brief` is the session that reads a finished run: it also sends the
+it before anything is typed. One that names `tldrack lesson brief` is the session that reads a finished run or a problem: it also sends the
 answer below with `tldrack lesson answer`, once. So `POST /lead/spawn` is real from the route to the brief on the worker's screen, and no model is asked. The
 bridge finds them first on its PATH, and each pane's shell reads its profile from the double's own directory (`ZDOTDIR`), which
 puts them first again: on this rack neither name reaches a program of the operator's.

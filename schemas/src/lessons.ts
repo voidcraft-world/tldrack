@@ -1,5 +1,5 @@
 /**
- * Lessons: what a reflection on one finished LEAD run reads, all it may answer, and what is kept of it. This file owns
+ * Lessons: what a reflection on one finished LEAD run, or on one problem, reads, all it may answer, and what is kept of it. This file owns
  * the shapes, the bounds, the state changes and the rules between them. `bridge/tldrack/lessons/wire.py` is its Python
  * twin. Both replay the invented run of tests/fixtures/lesson-drafts.json and refuse the same cases at the same place.
  * What is stored, asked and answered is one exchange for every reader and writer: tests/fixtures/lessons-exchange.json.
@@ -13,6 +13,9 @@
  *   packet does not hold refuses the whole answer. An answer is taken or refused, never repaired.
  * - **A lesson is short and has a place.** The cue names a kind of situation, the lesson what to do in it. Both are one
  *   line, and together they fit a worker's brief. The scope says which later steps could meet that situation.
+ * - **A problem is read as a run is.** The other thing that can teach a lesson is a problem that keeps being reported
+ *   (findings.ts). Its packet holds the reports, what was named as its fix and what the operator decided of it. The answer,
+ *   its checks and all that follows are the same.
  * - **All of it is data.** The packet quotes agents, tools and people, and an answer is a model's text. Nothing of
  *   either is an instruction to its reader, and no refusal quotes it.
  *
@@ -23,6 +26,11 @@
  * - **A lesson's `rev`** is the number of entries in its history: 1 when drafted, one more per entry. An action names the
  *   rev it read (`if_rev`), and a stale one gets a 409 with the lesson as it stands. A run's `rev` is its attempts, 0
  *   before the first. A client never retries an action on its own.
+ * - **A lesson comes from a run or from a problem**, and says which: `run`, or null with a `problem`. So does a reflection. A
+ *   problem can be read from LESSON_PROBLEM_REPORTS reports on, wherever it stands, and once, as a run is. It is known by any
+ *   finding in it, so a problem that was grouped under another one stays read. It names no repository: the press says it.
+ * - **A problem counts in no run's place.** No count of runs holds one, and `again` and `came_back` are about runs. A lesson
+ *   says of problems what it says of runs in fields of their own (`again_problems`, `came_back_problems`).
  * - **An imported lesson is like any other.** The ones the operator kept in the backtest come from runs that ended before
  *   the switch. Such a lesson has its run's one attempt, its source, its draft and one KEEP, dated when it was imported.
  *   Its run is still not there: on no page, not waiting, and a press on it is `unknown_run`.
@@ -33,7 +41,8 @@
  *   step is given it. A session that wrote such a change adds a `claimed` entry, which moves the rev and no state: only the
  *   operator applies a lesson. How that session is started and what it may say: owned by fixes.ts — see the notes there.
  * - **An applied lesson can come back.** It stays among the known ones of a packet. When a run that ended after it was applied
- *   is read and answers `same_as` with it, the change did not work. That is counted, and changes no state and no rev.
+ *   is read and answers `same_as` with it, the change did not work. That is counted, and changes no state and no rev. A problem
+ *   that taught it brings it back with one more report after that, read again or not.
  * - **Four doors.** The operator's page POSTs an *action* to LESSONS_ACTION_ROUTE. A worker's pane POSTs a *wrong report*
  *   to LESSON_WRONG_ROUTE. The session that reads a run asks and answers at LESSON_SESSION_ROUTE. The rest happens inside the bridge: a run ends, an attempt ends, a step gets its arm.
  * - **Who is never in a request.** Requests are strict. The bridge knows the operator by the decision secret and a worker
@@ -46,7 +55,7 @@
  */
 import { z } from 'zod';
 
-import { FINDING_ERROR_MAX, finding_link_schema, finding_paged, finding_text_schema } from './findings.ts';
+import { FINDING_ERROR_MAX, FINDING_STANDINGS, finding_id_schema, finding_link_schema, finding_paged, finding_text_schema } from './findings.ts';
 import { LEAD_STEP_KINDS, LEAD_STEP_STATES } from './lead.ts';
 import { REVIEW_DIGEST_RE } from './review-summary.ts';
 import { review_usage_schema } from './reviews.ts';
@@ -82,9 +91,11 @@ export const LESSON_HISTORY_MAX = 500;
 export const LESSON_WRONG_MAX = 100;
 /** Claims one lesson takes, for the same reason. */
 export const LESSON_CLAIMS_MAX = 50;
-/** A lesson keeps recurring from so many runs with a step it fits, or so many later runs that taught it again. */
+/** A lesson keeps recurring from so many runs with a step it fits, or so many later runs and problems that taught it again. */
 export const LESSON_RECURRING_RUNS = 3;
 export const LESSON_RECURRING_AGAIN = 2;
+/** A lesson can be made from a problem with so many reports. */
+export const LESSON_PROBLEM_REPORTS = 3;
 /** Lessons the store holds. Nothing is ever evicted to make room. */
 export const LESSON_STORE_MAX = 2000;
 /** What the store holds in all, as compact JSON: lessons, history, reflections and assignments. */
@@ -110,13 +121,13 @@ export const LESSON_PREVIEW_SHOWN = 20;
 
 // ── Routes ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** GET: a page of lessons, a page of runs, one lesson with its history, or what a scope matches. */
+/** GET: a page of lessons, a page of runs, one lesson with its history, what a scope matches, or how the reading of a problem stands. */
 export const LESSONS_ROUTE = '/lessons';
 /** GET: how many wait for the operator or are being read, and nothing else. */
 export const LESSONS_COUNTS_ROUTE = '/lessons/counts';
 /** GET: whether lessons helped in one repository. A read that stores, once each: owned by `bridge/tldrack/lessons/compare.py` — see WHO STORES there. */
 export const LESSONS_COMPARISON_ROUTE = '/lessons/comparison';
-/** POST: the operator's reflect, keep, drop, renew, retire and applied, with the decision secret. */
+/** POST: the operator's reflect, reflect_problem, keep, drop, renew, retire and applied, with the decision secret. */
 export const LESSONS_ACTION_ROUTE = '/lessons/action';
 /** POST: a worker's wrong report. A LEAD verb, known by its pane. */
 export const LESSON_WRONG_ROUTE = '/lead/lesson';
@@ -176,9 +187,10 @@ export type LessonStep = z.infer<typeof lesson_step_schema>;
 /**
  * `brief`: what a worker was asked. `question` and `answer`: a worker's, and what its lead or the operator said.
  * `decision`: the operator's, from the inbox. `tell`: a lead's message to a worker. `event`: a change of a step's state.
- * `ci` and `pr`: what was seen of its checks and its pull request. `report`: a report step's write-up.
+ * `ci` and `pr`: what was seen of its checks and its pull request. `report`: a report step's write-up. Of a problem there are
+ * three: a `finding` is one report of it, a `pr` what was named as its fix, a `decision` the operator's about it.
  */
-export const LESSON_EVIDENCE_KINDS = ['brief', 'question', 'answer', 'decision', 'tell', 'event', 'ci', 'pr', 'report'] as const;
+export const LESSON_EVIDENCE_KINDS = ['brief', 'question', 'answer', 'decision', 'tell', 'event', 'ci', 'pr', 'report', 'finding'] as const;
 export type LessonEvidenceKind = (typeof LESSON_EVIDENCE_KINDS)[number];
 
 /** The step a thing belongs to, or null for the run as a whole. */
@@ -211,28 +223,49 @@ export type LessonOmission = z.infer<typeof lesson_omission_schema>;
 export const lesson_known_schema = z.strictObject({ id: lesson_id_schema, ...words_fields }).refine(fits_a_brief, WORDS_MESSAGE);
 export type LessonKnown = z.infer<typeof lesson_known_schema>;
 
+const record_fields = {
+  repository: z.string().regex(LESSON_REPOSITORY_RE),
+  evidence: z.array(lesson_evidence_schema).min(1),
+  omissions: z.array(lesson_omission_schema),
+  known: z.array(lesson_known_schema),
+};
+const record_schema = z.object(record_fields);
+
+/** What a packet of either kind is held to beside its fields: each id once, no step that is not there, and the size. */
+function check_record(packet: z.infer<typeof record_schema>, steps: readonly LessonStep[], ctx: z.RefinementCtx): void {
+  const issue = (path: Array<string | number>, message: string) => ctx.addIssue({ code: 'custom', path, message });
+  for (const [name, items] of [['steps', steps], ['evidence', packet.evidence], ['known', packet.known]] as const) if (!distinct(items.map(({ id }) => id))) issue([name], 'an id is there twice');
+  const ids = new Set(steps.map(({ id }) => id));
+  for (const name of ['evidence', 'omissions'] as const) {
+    packet[name].forEach(({ step }, at) => {
+      if (step !== null && !ids.has(step)) issue([name, at, 'step'], 'a step of the packet, or null');
+    });
+  }
+  if (memory_value_bytes(packet as unknown as MemoryValue) > LESSON_PACKET_MAX_BYTES) issue([], `a packet is at most ${LESSON_PACKET_MAX_BYTES} bytes of compact JSON`);
+}
+
 /** Everything the reflector sees of one run. A run with no repository key has no packet: its lesson would have no place. */
 export const lesson_packet_schema = z
-  .strictObject({
-    run: z.string().regex(LESSON_RUN_RE),
-    repository: z.string().regex(LESSON_REPOSITORY_RE),
-    steps: z.array(lesson_step_schema).min(1),
-    evidence: z.array(lesson_evidence_schema).min(1),
-    omissions: z.array(lesson_omission_schema),
-    known: z.array(lesson_known_schema),
-  })
-  .superRefine((packet, ctx) => {
-    const issue = (path: Array<string | number>, message: string) => ctx.addIssue({ code: 'custom', path, message });
-    for (const name of ['steps', 'evidence', 'known'] as const) if (!distinct(packet[name].map(({ id }) => id))) issue([name], 'an id is there twice');
-    const steps = new Set(packet.steps.map(({ id }) => id));
-    for (const name of ['evidence', 'omissions'] as const) {
-      packet[name].forEach(({ step }, at) => {
-        if (step !== null && !steps.has(step)) issue([name, at, 'step'], 'a step of the packet, or null');
-      });
-    }
-    if (memory_value_bytes(packet as unknown as MemoryValue) > LESSON_PACKET_MAX_BYTES) issue([], `a packet is at most ${LESSON_PACKET_MAX_BYTES} bytes of compact JSON`);
-  });
+  .strictObject({ run: z.string().regex(LESSON_RUN_RE), steps: z.array(lesson_step_schema).min(1), ...record_fields })
+  .superRefine((packet, ctx) => check_record(packet, packet.steps, ctx));
 export type LessonPacket = z.infer<typeof lesson_packet_schema>;
+
+/** A problem when its packet was made, by its head: how many reports it had, of how many sessions, and when the first and the last came. */
+export const lesson_problem_facts_schema = z
+  .strictObject({
+    id: finding_id_schema,
+    reports: z.int().min(1),
+    sessions: z.int().min(1),
+    standing: z.enum(FINDING_STANDINGS),
+    first_at: z.int().nonnegative(),
+    last_at: z.int().nonnegative(),
+  })
+  .refine(({ reports, sessions }) => sessions <= reports, { path: ['sessions'], message: 'a session reported it' })
+  .refine(({ first_at, last_at }) => first_at <= last_at, { path: ['last_at'], message: 'the last is not before the first' });
+
+/** Everything the reflector sees of one problem. It has no steps, so everything in it is of the problem as a whole. */
+export const lesson_problem_packet_schema = z.strictObject({ problem: lesson_problem_facts_schema, ...record_fields }).superRefine((packet, ctx) => check_record(packet, [], ctx));
+export type LessonProblemPacket = z.infer<typeof lesson_problem_packet_schema>;
 
 // ── The answer ────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -373,10 +406,15 @@ const lenient = <Shape extends z.ZodRawShape>({ shape }: { shape: Shape }) => z.
 const FAILED_REASONS = Object.keys(LESSON_FAILED_REASONS) as LessonFailedReason[];
 const is_one_of = <Name extends string>(names: readonly Name[], value: string | null): value is Name => (names as readonly (string | null)[]).includes(value);
 
-/** One attempt to read one run. An attempt that is over never changes. */
+/** What a reflection or a lesson is from: a run, or the problem that this finding was the head of when it was read. */
+const origin_fields = { run: run_id_schema.nullable(), problem: finding_id_schema.optional() };
+const has_one_origin = ({ run, problem }: { run: string | null; problem?: string | undefined }) => (run === null) !== (problem === undefined);
+const ORIGIN_ISSUE = { path: ['problem'], message: 'it is from a run or from a problem' };
+
+/** One attempt to read one run or one problem. An attempt that is over never changes. */
 export const lesson_reflection_schema = z
   .object({
-    run: run_id_schema,
+    ...origin_fields,
     /** 1, then one more per press after a failure. */
     attempt: seq_schema,
     state: z.enum(LESSON_REFLECTION_STATES),
@@ -395,6 +433,7 @@ export const lesson_reflection_schema = z
     /** As a review's. Null after `sent_at` is set: not known, as of every rack session. */
     usage: review_usage_schema.nullable(),
   })
+  .refine(has_one_origin, ORIGIN_ISSUE)
   .superRefine((attempt, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
     const { state, reason } = attempt;
@@ -432,6 +471,26 @@ export const lesson_run_schema = z
   .refine(({ rev, reflection }) => rev === (reflection?.attempt ?? 0), { path: ['rev'], message: 'a run is at its newest attempt' })
   .refine(({ run, reflection }) => reflection === null || reflection.run === run, { path: ['reflection'], message: 'an attempt to read this run' });
 export type LessonRun = z.infer<typeof lesson_run_schema>;
+
+/** How the reading of a problem stands, by its head as it is now. */
+export const lesson_problem_schema = z
+  .object({
+    problem: finding_id_schema,
+    /** Its reports now. From LESSON_PROBLEM_REPORTS on it can be read. */
+    reports: seq_schema,
+    /** The number of the attempt that `reflection` is, 0 before the first: what `if_rev` names. */
+    rev: total_schema,
+    /** Of any finding in it: the one that runs, else the one that read it, else the newest. */
+    reflection: lesson_reflection_schema.nullable(),
+    /** The repository that attempt was for. Null before the first. */
+    repository: repository_schema.nullable(),
+    /** As a run's. */
+    session: z.string().min(1).max(200).optional(),
+  })
+  .refine(({ rev, reflection }) => rev === (reflection?.attempt ?? 0), { path: ['rev'], message: 'a problem is at the attempt it shows' })
+  .refine(({ reflection, repository }) => (reflection === null) === (repository === null), { path: ['repository'], message: 'an attempt says its repository' })
+  .refine(({ reflection }) => reflection?.run == null, { path: ['reflection'], message: 'an attempt to read a problem' });
+export type LessonProblem = z.infer<typeof lesson_problem_schema>;
 
 /** Whether a press starts an attempt. A run that is being read answers with the attempt it has. */
 export function lesson_can_reflect({ reflection }: Pick<LessonRun, 'reflection'>): boolean {
@@ -510,6 +569,8 @@ const change_schema = z.object({ link: finding_link_schema, at: at_schema });
 /** A worker's report that a lesson it was given is wrong. The bridge adds the run and the step from its pane. */
 const wrong_fields = { run: run_id_schema, step: step_id_schema, reason: reason_schema };
 
+const of_problems_schema = z.object({ problems: seq_schema, problem: finding_id_schema, at: at_schema });
+
 /** A lesson as it stands. `cue`, `lesson` and `scope` are those of its newest edit, the rest of the draft never changes. */
 export const lesson_record_schema = z
   .object({
@@ -518,8 +579,7 @@ export const lesson_record_schema = z
     seq: seq_schema,
     rev: z.int().min(1).max(LESSON_HISTORY_MAX),
     repository: repository_schema,
-    /** The run it was drafted from. */
-    run: run_id_schema,
+    ...origin_fields,
     /** When it was drafted. */
     at: at_schema,
     updated_at: at_schema,
@@ -544,7 +604,13 @@ export const lesson_record_schema = z
     applied: change_schema.nullable().optional(),
     /** Later runs that taught an applied lesson again, how many and the newest, and when that one ended. Null: none did. */
     came_back: z.object({ runs: seq_schema, run: run_id_schema, at: at_schema }).nullable().optional(),
+    // Absent on a bridge that reads no problem.
+    /** Problems whose reflection answered `same_as` with it, how many and the newest, and when that one was read. Null: none did. */
+    again_problems: of_problems_schema.nullable().optional(),
+    /** Problems it was learned from that were reported again after it was applied, how many and the newest, and when. */
+    came_back_problems: of_problems_schema.nullable().optional(),
   })
+  .refine(has_one_origin, ORIGIN_ISSUE)
   .refine(fits_a_brief, WORDS_MESSAGE)
   .superRefine((record, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
@@ -554,12 +620,13 @@ export const lesson_record_schema = z
     if (record.state === 'paused' && record.wrong === null) issue('wrong', 'only a wrong report pauses a lesson');
     if (record.applied && record.state !== 'retired') issue('applied', 'an applied lesson is retired');
     if (record.came_back && !(record.applied && record.came_back.at > record.applied.at && record.came_back.runs <= record.again)) issue('came_back', 'only a later run brings an applied lesson back');
+    if (record.came_back_problems && !(record.applied && record.came_back_problems.at > record.applied.at)) issue('came_back_problems', 'only a later report brings an applied lesson back');
   });
 export type LessonRecord = z.infer<typeof lesson_record_schema>;
 
 /** Whether a lesson keeps recurring, so that code would do more than advice. Of an older bridge only `again` is known. */
-export function lesson_is_recurring({ runs = 0, again }: Pick<LessonRecord, 'runs' | 'again'>): boolean {
-  return runs >= LESSON_RECURRING_RUNS || again >= LESSON_RECURRING_AGAIN;
+export function lesson_is_recurring({ runs = 0, again, again_problems }: Pick<LessonRecord, 'runs' | 'again' | 'again_problems'>): boolean {
+  return runs >= LESSON_RECURRING_RUNS || again + (again_problems?.problems ?? 0) >= LESSON_RECURRING_AGAIN;
 }
 
 /** What a lesson says after a KEEP with an edit, or null when the words it changes no longer fit with those it leaves (`invalid`). */
@@ -678,6 +745,12 @@ const if_rev_schema = entry_fields.rev;
 
 /** Read one run. `if_rev` is the run's `rev`. While an attempt runs, a press at any rev gets that attempt and starts nothing. */
 export const lesson_reflect_schema = z.strictObject({ action: z.literal('reflect'), run: run_id_schema, if_rev: total_schema });
+/**
+ * Read one problem for `repository`, which is where its lesson is given. `problem` is any finding in it, and `if_rev` the
+ * `rev` of `lesson_problem_schema`. While an attempt runs, a press gets that one, whatever repository it names.
+ */
+export const lesson_reflect_problem_schema = z.strictObject({ action: z.literal('reflect_problem'), problem: finding_id_schema, repository: repository_schema, if_rev: total_schema });
+export type LessonReflectProblem = z.infer<typeof lesson_reflect_problem_schema>;
 /** Keep a draft, or bring a paused lesson back, with what the operator edited of it. An edit is held to a draft's limits. */
 export const lesson_keep_schema = z
   .strictObject({
@@ -699,12 +772,15 @@ export const lesson_decide_schema = z.strictObject({
 /** Retire a lesson because `link`, a pull request or any other page, made it code. That it has landed is the page's to show. */
 export const lesson_applied_schema = z.strictObject({ action: z.literal('applied'), id: lesson_id_schema, if_rev: if_rev_schema, link: finding_link_schema, reason: reason_schema.optional() });
 export type LessonApplied = z.infer<typeof lesson_applied_schema>;
-export const lesson_action_schema = z.discriminatedUnion('action', [lesson_reflect_schema, lesson_keep_schema, lesson_decide_schema, lesson_applied_schema]);
+export const lesson_action_schema = z.discriminatedUnion('action', [lesson_reflect_schema, lesson_reflect_problem_schema, lesson_keep_schema, lesson_decide_schema, lesson_applied_schema]);
 export type LessonAction = z.infer<typeof lesson_action_schema>;
 
 /** 200 for `reflect`: the run with the attempt this press started, or the one that was running. `replayed` tells which. */
 export const lesson_reflect_reply_schema = z.object({ ok: z.literal(true), run: lesson_run_schema, replayed: z.boolean() });
 export type LessonReflectReply = z.infer<typeof lesson_reflect_reply_schema>;
+/** 200 for `reflect_problem`, the same of a problem. */
+export const lesson_reflect_problem_reply_schema = z.object({ ok: z.literal(true), problem: lesson_problem_schema, replayed: z.boolean() });
+export type LessonReflectProblemReply = z.infer<typeof lesson_reflect_problem_reply_schema>;
 /** 200 for a decision: the lesson as it stands after it. */
 export const lesson_decide_reply_schema = z.object({ ok: z.literal(true), lesson: lesson_record_schema });
 export type LessonDecideReply = z.infer<typeof lesson_decide_reply_schema>;
@@ -755,8 +831,16 @@ export const lesson_runs_request_schema = z.strictObject({ runs: z.enum(['waitin
 export const lesson_detail_request_schema = z.strictObject({ id: lesson_id_schema, before: entry_fields.rev.optional() });
 /** `?preview=[&scope=]`: which past steps of its repository a lesson fits, with its own scope or with this one, written as JSON. */
 export const lesson_preview_request_schema = z.strictObject({ preview: lesson_id_schema, scope: lesson_scope_schema.optional() });
+/** `?problem=`: how the reading of the problem that this finding is in stands. */
+export const lesson_problem_request_schema = z.strictObject({ problem: finding_id_schema });
 
-export const lesson_read_request_schema = z.union([lesson_detail_request_schema, lesson_runs_request_schema, lesson_preview_request_schema, lesson_page_request_schema]);
+export const lesson_read_request_schema = z.union([
+  lesson_detail_request_schema,
+  lesson_runs_request_schema,
+  lesson_preview_request_schema,
+  lesson_problem_request_schema,
+  lesson_page_request_schema,
+]);
 export type LessonReadRequest = z.infer<typeof lesson_read_request_schema>;
 export type LessonReadRequestInput = z.input<typeof lesson_read_request_schema>;
 
@@ -773,7 +857,7 @@ export function parse_lessons_query(params: URLSearchParams): z.ZodSafeParseResu
   return lesson_read_request_schema.safeParse(raw);
 }
 
-/** The query string (no `?`) for any of the four reads. What is undefined is left out. */
+/** The query string (no `?`) for any of the five reads. What is undefined is left out. */
 export function lessons_query(request: LessonReadRequestInput): string {
   const { scope, ...fields } = { scope: undefined, ...request };
   return query_string({ ...fields, scope: scope && JSON.stringify(scope) });
@@ -829,6 +913,10 @@ export const lesson_preview_reply_schema = z
   })
   .refine(({ steps, matched, shown }) => matched <= steps && shown.length === Math.min(matched, LESSON_PREVIEW_SHOWN), 'what is shown is the newest of what matched');
 export type LessonPreviewReply = z.infer<typeof lesson_preview_reply_schema>;
+
+/** 200 for a problem. Null: no such finding. A bridge from before this read answers 400 `invalid`. */
+export const lesson_problem_reply_schema = z.object({ problem: lesson_problem_schema.nullable() });
+export type LessonProblemReply = z.infer<typeof lesson_problem_reply_schema>;
 
 /** Over a third of past steps is too generic: a lesson that fits so much says little about any of it. */
 export function lesson_scope_is_broad({ steps, matched }: Pick<LessonPreviewReply, 'steps' | 'matched'>): boolean {
@@ -931,10 +1019,11 @@ export type LessonComparisonReply = z.infer<typeof lesson_comparison_reply_schem
  * Every refusal, with its status; each one stored nothing and sent nothing. A request that parses is asked in this order:
  * what it is about, its rev, its state, its edit, the room. `invalid`: the request does not parse, or an edit no longer
  * fits a brief with the words it leaves. `not_operator`: an action without the decision secret. `no_worker`: a wrong report
- * from no pane of a worker in an open run. `no_reflection`: a session that reads no run, or no longer. `stale_rev`: the lesson or the run has moved past `if_rev`. `unknown_run`: no
- * finished run that lessons can be read from. `unknown_lesson`: no such lesson. `not_assigned`: this step was given no such
+ * from no pane of a worker in an open run. `no_reflection`: a session that reads no run, or no longer. `stale_rev`: the lesson, the run or the problem has moved past `if_rev`. `unknown_run`: no
+ * finished run that lessons can be read from. `unknown_problem`: no such finding. `unknown_repository`: the rack serves no such
+ * one. `too_few_reports`: fewer than LESSON_PROBLEM_REPORTS. `unknown_lesson`: no such lesson. `not_assigned`: this step was given no such
  * lesson, whether it exists or not. `bad_transition`: the action does not apply to the state. `off`: the switch
- * LESSONS_FEATURE. `full`: a cap would be passed.
+ * LESSONS_FEATURE, or for a problem the one of findings: `feature` says which. `full`: a cap would be passed.
  */
 export const LESSON_REFUSALS = {
   invalid: 400,
@@ -943,6 +1032,9 @@ export const LESSON_REFUSALS = {
   no_reflection: 403,
   stale_rev: 409,
   unknown_run: 422,
+  unknown_problem: 422,
+  unknown_repository: 422,
+  too_few_reports: 422,
   unknown_lesson: 422,
   not_assigned: 422,
   bad_transition: 422,
@@ -954,8 +1046,12 @@ export type LessonRefusal = keyof typeof LESSON_REFUSALS;
 const error_schema = z.string().max(FINDING_ERROR_MAX);
 const stale_fields = { ok: z.literal(false), code: z.literal('stale_rev'), error: error_schema };
 
-/** The 409, with what a reader needs to decide again: the lesson, or for `reflect` the run, as it stands. */
-export const lesson_conflict_reply_schema = z.union([z.object({ ...stale_fields, lesson: lesson_record_schema }), z.object({ ...stale_fields, run: lesson_run_schema })]);
+/** The 409, with what a reader needs to decide again: the lesson, or what was to be read, as it stands. */
+export const lesson_conflict_reply_schema = z.union([
+  z.object({ ...stale_fields, lesson: lesson_record_schema }),
+  z.object({ ...stale_fields, run: lesson_run_schema }),
+  z.object({ ...stale_fields, problem: lesson_problem_schema }),
+]);
 export type LessonConflictReply = z.infer<typeof lesson_conflict_reply_schema>;
 
 /** Any refusal. One made before the route's own checks (an Origin, a missing database) may carry no `code`. `feature` comes with `off`. */

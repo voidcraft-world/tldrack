@@ -33,6 +33,7 @@ import {
 
 import { closed_ago } from './ago.ts';
 import ExpandableText from './ExpandableText.vue';
+import LessonOrigin from './LessonOrigin.vue';
 import LessonsComparison from './LessonsComparison.vue';
 import SectionHead from './SectionHead.vue';
 // Types only: owned by `shared-memory-client.ts` — see OFF THE FIRST PAINT there.
@@ -84,8 +85,10 @@ const props = defineProps<{
     disabled?: boolean;
     /** Drawn on a page of its own, always open: owned by `SectionHead.vue` — see the note there. */
     always_open?: boolean;
+    /** FINDINGS is on this page, so the problem that taught a lesson can be opened there. */
+    has_findings?: boolean;
 }>();
-const emit = defineEmits<{ act: [command: LessonsCommand]; select: [session: string] }>();
+const emit = defineEmits<{ act: [command: LessonsCommand]; select: [session: string]; show_finding: [id: string] }>();
 defineSlots<{
     desk?: () => unknown;
     row?: (slot: { lesson: LessonRecord }) => unknown;
@@ -619,16 +622,18 @@ watch(
 
                     <h4 class="lessons__sub">HOW SURE</h4>
                     <p class="lessons__text">{{ CONFIDENCE_WORDS[lesson.confidence] }}. {{ lesson.why }}</p>
-                    <p class="lessons__meta" :title="when(lesson.at)">
-                        From {{ lesson.run }} in {{ lesson.repository }} · {{ ago(lesson.at) }} · rests on {{ lesson.evidence.join(', ')
-                        }}{{ lesson.again ? ` · seen again in ${lesson.again} later ${lesson.again === 1 ? 'run' : 'runs'}` : '' }}
-                    </p>
+                    <LessonOrigin
+                        :lesson="lesson"
+                        :has_findings="has_findings"
+                        :disabled="disabled"
+                        @show_finding="emit('show_finding', $event)"
+                    />
 
                     <p v-if="!detail.source" class="lessons__note">
                         {{ detail.status === 'failed' ? 'Its evidence was not read.' : 'reading its evidence…' }}
                     </p>
                     <template v-else>
-                        <h4 class="lessons__sub">WHAT THE RUN TRIED</h4>
+                        <h4 class="lessons__sub">{{ lesson.run === null ? 'WHAT WAS TRIED' : 'WHAT THE RUN TRIED' }}</h4>
                         <ul class="lessons__list">
                             <li v-for="(row, i) in detail.source.tried" :key="i" class="lessons__item">
                                 <p class="lessons__text">

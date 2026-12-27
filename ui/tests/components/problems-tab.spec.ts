@@ -14,12 +14,14 @@ import {
     type FindingRecord,
 } from '@tldrack/schemas/findings.ts';
 import type { FixLandedRequest, FixLandedState } from '@tldrack/schemas/fixes.ts';
+import type { LessonProblem, LessonReflectProblem } from '@tldrack/schemas/lessons.ts';
 import { FINDINGS_OPEN_POLL_MS } from '../../src/agent-rack/findings-client.ts';
 import { show_on_rack } from '../../src/agent-rack/rack-focus-ask.ts';
 import { local_fetch } from '../../src/engine/terminal/local-network-gate.ts';
 import FindingsPage from '../../src/findings-page/FindingsPage.vue';
 import ProblemsTab from '../../src/findings-page/ProblemsTab.vue';
 import { problems_in } from '../../src/findings-page/problems-view.ts';
+import { DRAFT_OF_A_PROBLEM, NEVER_READ, READING, TAUGHT, TWO_REPORTS } from '../lesson-problems.ts';
 import { SHOP, TIDES, at_work, fixes_bridge, lineage_of, make_job, over, type FixesBridge } from '../fixes-bridge.ts';
 
 vi.mock('../../src/engine/terminal/local-network-gate.ts', () => ({ local_fetch: vi.fn() }));
@@ -32,6 +34,11 @@ const [BASE] = (steps.find(({ read }) => read === 'limit=2')!.reply as FindingPa
 const PULL = 'https://github.com/example/shop/pull/12';
 const id_of = (seq: number) => `f-${seq.toString(16).padStart(12, '0')}`;
 const HEAD = id_of(1);
+
+/** The exchange's problem, as the one on this page. */
+const of_head = (problem: LessonProblem): LessonProblem => ({
+    ...problem, problem: HEAD, reflection: problem.reflection && { ...problem.reflection, problem: HEAD },
+});
 
 // ── a small bridge ───────────────────────────────────────────────────────────
 
@@ -48,6 +55,10 @@ let matches: { id: string; strength: string }[] | null;
 let landed: Record<string, FixLandedState> | null;
 /** The fix jobs; null: a bridge from before them. */
 let fixes: FixesBridge | null;
+/** How the reading of the open problem stands, with lessons on; null: they are off. */
+let lesson: LessonProblem | null;
+/** What MAKE A LESSON sent. */
+let made: LessonReflectProblem[];
 /** Live rows of the rack beside the one that reports. */
 let sessions: object[];
 let page: VueWrapper;
@@ -97,7 +108,14 @@ function act(action: FindingAction): Response {
 
 const status = (code: number) => Response.json({}, { status: code });
 const routes: Record<string, (query: URLSearchParams, init?: RequestInit) => unknown> = {
-    '/features': () => ({ features: [{ key: 'shared_memory', on: true }] }),
+    '/features': () => ({ features: [{ key: 'shared_memory', on: true }, { key: 'lead_lessons', on: lesson !== null }] }),
+    '/lessons': (query) => (query.has('problem') ? { problem: lesson } : query.has('id') ? DRAFT_OF_A_PROBLEM : { runs: [], next_before_run: null }),
+    '/lessons/counts': () => ({ waiting: 0, oldest_waiting_at: null, drafts: 0, paused: 0, expired: 0 }),
+    '/lessons/action': (_, init) => {
+        made.push(JSON.parse(String(init!.body)));
+        lesson = of_head(READING);
+        return { ok: true, problem: lesson, replayed: false };
+    },
     '/decision-secret': () => ({ secret: 'c'.repeat(64) }),
     '/snapshot': () => ({ sessions: [{ session: 's1', auto_name: 'Rename board', state: 'idle', lineage: { id: BASE.source.lineage, created_at: 1 } }, ...sessions] }),
     '/findings/counts': () => ({ open: store.filter(({ state }) => state === 'open').length, deferred: 0, resolved: 0, dismissed: 0 }),
@@ -138,6 +156,9 @@ beforeAll(async () => {
     await import('../../src/findings-page/ResolveFixed.vue');
     await import('../../src/findings-page/FixDesk.vue');
     await import('../../src/findings-page/FixState.vue');
+    await import('../../src/findings-page/MakeLesson.vue');
+    await import('../../src/findings-page/SectionTab.vue');
+    await import('../../src/agent-rack/LessonsBar.vue');
 }, 60_000);
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
@@ -151,6 +172,8 @@ beforeEach(() => {
     matches = null;
     landed = null;
     fixes = null;
+    lesson = null;
+    made = [];
     sessions = [];
     vi.mocked(local_fetch).mockImplementation(async (input, init) => {
         const url = new URL(String(input));
@@ -836,4 +859,70 @@ test('a finding that another section asked for opens in its problem, and one tha
     expect(page.get('.problems__absent').text()).toContain('That finding is not in the store.');
     await click('.problems__absent button');
     expect(page.find('.problems__absent').exists()).toBe(false);
+});
+
+// ── a lesson from a problem ──────────────────────────────────────────────────
+
+const teach = () => page.find('.pane .teach');
+async function open_to_teach(problem: LessonProblem): Promise<void> {
+    lesson = of_head(problem);
+    fixes = fixes_bridge(() => ({ rev: 1, standing: 'open' }));
+    await open();
+    await click(`[data-problem="${HEAD}"]`);
+    await settle();
+}
+
+test('MAKE A LESSON is one press, in the repository that is shown, and then says where it is read', async () => {
+    sessions = [{ session: 'vc-7', auto_name: 'Read the reports', state: 'busy', lineage: { id: lineage_of(7), created_at: 1 } }];
+    await open_to_teach({ ...NEVER_READ, reports: 25 });
+    expect(teach().text()).toContain('25 reports of one problem.');
+    expect(teach().findAll('option').map((one) => one.text())).toEqual(['choose a repository', 'shop', 'tide-table']);
+    expect(made).toEqual([]);
+    await teach().get('select').setValue(TIDES);
+    await click('[data-act="make-lesson"]');
+    expect(made).toEqual([{ action: 'reflect_problem', problem: HEAD, repository: TIDES, if_rev: 0 }]);
+    expect(teach().text()).toContain('LESSON · Being read in vc-7');
+    expect(teach().find('[data-act="make-lesson"]').exists()).toBe(false);
+    await click('[data-act="lesson-session"]');
+    expect(vi.mocked(show_on_rack).mock.calls.map(([session]) => session)).toEqual(['vc-7']);
+});
+
+test('a problem that nobody can place waits for the operator to say where', async () => {
+    lesson = of_head(NEVER_READ);
+    fixes = fixes_bridge(() => ({ rev: 1, standing: 'open' }));
+    fixes.suggests[HEAD] = null;
+    await open();
+    await click(`[data-problem="${HEAD}"]`);
+    expect(disabled('make-lesson')).toBe(true);
+    await teach().get('select').setValue(SHOP);
+    expect(disabled('make-lesson')).toBe(false);
+});
+
+test('a resolved problem can teach too, and its lesson opens in LESSONS, from where it leads back', async () => {
+    store = store.map((one) => ({ ...one, state: 'resolved', decided_at: 1_797_001_500 }));
+    lesson = of_head(TAUGHT);
+    await open();
+    await view('solved').trigger('click');
+    await click(`[data-problem="${HEAD}"]`);
+    expect(teach().text()).toContain(`Gave the lesson ${TAUGHT.reflection!.lesson}`);
+    await click('[data-act="show-lesson"]');
+    await vi.waitFor(() => page.get('.lessons__detail .origin'), { timeout: 2_000, interval: 10 });
+    expect(page.get('[role=tab][aria-selected=true]').text()).toBe('LESSONS');
+    expect(page.get('.lessons__words').text()).toBe(DRAFT_OF_A_PROBLEM.lesson!.lesson);
+    // The exchange's lesson names the exchange's problem, which has this page's first id.
+    expect(DRAFT_OF_A_PROBLEM.lesson!.problem).toBe(HEAD);
+    await click('[data-act="show-problem"]');
+    await vi.waitFor(() => page.get('.pane'), { timeout: 2_000, interval: 10 });
+    expect(page.get('[role=tab][aria-selected=true]').text()).toBe('FINDINGS');
+});
+
+test('two reports, lessons that are off and an older bridge each draw no button', async () => {
+    await open_to_teach(TWO_REPORTS);
+    expect(teach().exists()).toBe(false);
+    page.unmount();
+    lesson = null;
+    await open();
+    await click(`[data-problem="${HEAD}"]`);
+    expect(teach().exists()).toBe(false);
+    expect(vi.mocked(local_fetch).mock.calls.filter(([url]) => String(url).includes('/lessons?problem='))).toHaveLength(1);
 });

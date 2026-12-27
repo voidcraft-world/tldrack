@@ -14,7 +14,7 @@ import { type Answer, type Chosen, type Ended, type Imported, NOT_OPERATOR, NO_W
 type Path = Array<string | number>;
 interface Case {
   why: string;
-  of: 'packet' | lessons.LessonOutcome;
+  of: 'packet' | 'problem' | lessons.LessonOutcome;
   at: Path;
   value?: unknown;
   repeat?: [string, number];
@@ -23,18 +23,19 @@ interface Case {
 }
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/lesson-drafts.json', import.meta.url), 'utf8')) as {
   packet: lessons.LessonPacket;
+  problem: lessons.LessonProblemPacket;
   answers: Record<lessons.LessonOutcome, lessons.LessonAnswer>;
   accepted: Case[];
   refused: Array<Case & { refused_at: string }>;
 };
-const { packet, answers } = fixture;
+const { packet, problem, answers } = fixture;
 
 const sha256 = (text: string) => `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`;
 const place = (root: string, path: readonly PropertyKey[]) => [root, ...path].join('.');
 
 /** Where a packet is refused, or null. The digest is the one check a schema cannot make: whoever holds the bytes does. */
-function packet_refused_at(value: unknown): string | null {
-  const parsed = lessons.lesson_packet_schema.safeParse(value);
+function packet_refused_at(value: unknown, schema: typeof lessons.lesson_packet_schema | typeof lessons.lesson_problem_packet_schema = lessons.lesson_packet_schema): string | null {
+  const parsed = schema.safeParse(value);
   if (!parsed.success) return place('packet', parsed.error.issues[0]!.path);
   const wrong = parsed.data.evidence.findIndex(({ text, digest }) => sha256(text) !== digest);
   return wrong < 0 ? null : place('packet', ['evidence', wrong, 'digest']);
@@ -49,7 +50,7 @@ function answer_refused_at(value: unknown): string | null {
 }
 
 function changed({ of, at, value, repeat, copies, absent }: Case): unknown {
-  const root = { it: structuredClone(of === 'packet' ? packet : answers[of]) as unknown };
+  const root = { it: structuredClone({ packet, problem, ...answers }[of]) as unknown };
   const path: Path = ['it', ...at];
   const last = path.pop()!;
   const parent = path.reduce<Record<string | number, unknown>>((node, key) => node[key] as Record<string | number, unknown>, root);
@@ -58,12 +59,17 @@ function changed({ of, at, value, repeat, copies, absent }: Case): unknown {
   else parent[last] = repeat ? repeat[0].repeat(repeat[1]) : value;
   return root.it;
 }
-const refused_at = (one: Case) => (one.of === 'packet' ? packet_refused_at : answer_refused_at)(changed(one));
+const refused_at = (one: Case) => {
+  if (one.of === 'packet' || one.of === 'problem') return packet_refused_at(changed(one), one.of === 'packet' ? lessons.lesson_packet_schema : lessons.lesson_problem_packet_schema);
+  return answer_refused_at(changed(one));
+};
 
 describe('the lessons of the fixture', () => {
   it('are a packet and one answer of each outcome, with no field a reader would drop', () => {
     assert.equal(packet_refused_at(packet), null);
     assert.deepEqual(lessons.lesson_packet_schema.parse(packet), packet);
+    assert.equal(packet_refused_at(problem, lessons.lesson_problem_packet_schema), null);
+    assert.deepEqual(lessons.lesson_problem_packet_schema.parse(problem), problem);
     assert.deepEqual(Object.keys(answers), [...lessons.LESSON_OUTCOMES]);
     for (const [name, answer] of Object.entries(answers)) {
       assert.equal(answer_refused_at(answer), null, name);
@@ -72,7 +78,7 @@ describe('the lessons of the fixture', () => {
   });
 
   it('show every kind of evidence', () => {
-    assert.deepEqual(new Set(packet.evidence.map(({ kind }) => kind)), new Set(lessons.LESSON_EVIDENCE_KINDS));
+    assert.deepEqual(new Set([...packet.evidence, ...problem.evidence].map(({ kind }) => kind)), new Set(lessons.LESSON_EVIDENCE_KINDS));
   });
 
   for (const one of fixture.accepted) it(`accepts: ${one.why}`, () => assert.equal(refused_at(one), null));
@@ -150,7 +156,11 @@ const imported_schema = z.object({ reflection: lessons.lesson_reflection_schema,
 function reply_schema({ status, act, wrong, count, read, settle, assign, import: imported }: Step): { parse(value: unknown): unknown } {
   if (status === 409) return lessons.lesson_conflict_reply_schema;
   if (status !== 200) return lessons.lesson_error_reply_schema;
-  if (act !== undefined) return (act as lessons.LessonAction).action === 'reflect' ? lessons.lesson_reflect_reply_schema : lessons.lesson_decide_reply_schema;
+  if (act !== undefined) {
+    const { action } = act as lessons.LessonAction;
+    if (action === 'reflect_problem') return lessons.lesson_reflect_problem_reply_schema;
+    return action === 'reflect' ? lessons.lesson_reflect_reply_schema : lessons.lesson_decide_reply_schema;
+  }
   if (wrong !== undefined) return lessons.lesson_wrong_reply_schema;
   if (count !== undefined) return lessons.lesson_counts_reply_schema;
   if (settle !== undefined) return lessons.lesson_reflection_schema;
@@ -160,6 +170,7 @@ function reply_schema({ status, act, wrong, count, read, settle, assign, import:
   const asked = new URLSearchParams(read);
   if (asked.has('id')) return lessons.lesson_detail_reply_schema;
   if (asked.has('preview')) return lessons.lesson_preview_reply_schema;
+  if (asked.has('problem')) return lessons.lesson_problem_reply_schema;
   return asked.has('runs') ? lessons.lesson_runs_reply_schema : lessons.lesson_page_reply_schema;
 }
 
@@ -209,8 +220,10 @@ describe('the exchange: reflections, decisions, assignments, wrong reports, read
       if (code !== undefined) assert.equal(status, lessons.LESSON_REFUSALS[code], code);
       return code ?? [];
     });
-    // A session that reads no run is refused on a route of its own: bridge/tests/test_lesson_routes.py.
-    assert.deepEqual(new Set([...refused, 'no_reflection']), new Set(Object.keys(lessons.LESSON_REFUSALS)));
+    // A session that reads nothing is refused on a route of its own: bridge/tests/test_lesson_routes.py. What only a problem is
+    // refused with is in the exchange below.
+    const of_problems = ['unknown_problem', 'unknown_repository', 'too_few_reports'];
+    assert.deepEqual(new Set([...refused, ...of_problems, 'no_reflection']), new Set(Object.keys(lessons.LESSON_REFUSALS)));
 
     const attempts = exchange.steps.flatMap(({ settle, reply }) => (settle ? [(reply as lessons.LessonReflection).state] : []));
     assert.deepEqual(new Set(attempts), new Set(lessons.LESSON_REFLECTION_CHANGES.running));
@@ -243,6 +256,56 @@ describe('the exchange: reflections, decisions, assignments, wrong reports, read
   it('refuses every invalid request of the fixture, and takes each one its steps send', () => {
     for (const asked of exchange.invalid) assert.equal(takes(asked), false, asked.why);
     for (const step of exchange.steps) if (step.act ?? step.wrong ?? step.read) assert.ok(takes(step), step.note);
+  });
+});
+
+describe('the exchange of a problem', () => {
+  const problems = JSON.parse(readFileSync(new URL('./fixtures/lesson-problems.json', import.meta.url), 'utf8')) as Pick<typeof exchange, 'invalid' | 'others'> & { steps: Step[] };
+  const replies = problems.steps.filter((step) => step.reply !== undefined);
+  const reply = <Reply>(note: string) => {
+    const found = replies.filter((step) => step.note.startsWith(note));
+    assert.equal(found.length, 1, note);
+    return found[0]!.reply as Reply;
+  };
+
+  it('reads every reply through the published schemas, with no field they would drop', () => {
+    for (const step of replies) assert.deepEqual(reply_schema(step).parse(step.reply), step.reply, step.note);
+    for (const { note, reply: said } of problems.others) assert.deepEqual(lessons.lesson_error_reply_schema.parse(said), said, note);
+  });
+
+  it('refuses every invalid request, and takes each one its steps send', () => {
+    for (const asked of problems.invalid) assert.equal(takes(asked), false, asked.why);
+    for (const step of problems.steps) if (step.act ?? step.read) assert.ok(takes(step), step.note);
+  });
+
+  it('answers with each refusal that only a problem has', () => {
+    const codes = [...replies, ...problems.others].flatMap(({ status, reply: said }) => {
+      const { code } = said as { code?: lessons.LessonRefusal };
+      if (code !== undefined) assert.equal(status, lessons.LESSON_REFUSALS[code], code);
+      return code ?? [];
+    });
+    assert.deepEqual(new Set(codes), new Set(['too_few_reports', 'unknown_problem', 'unknown_repository', 'stale_rev', 'bad_transition', 'off']));
+  });
+
+  it('says where a lesson is from, and counts problems beside runs', () => {
+    const { lesson } = reply<lessons.LessonDetailReply>('The draft of a problem');
+    assert.ok(lesson);
+    assert.deepEqual([lesson.run, lesson.problem], [null, 'f-000000000001']);
+    const [taught] = reply<lessons.LessonPageReply>('The lesson that two problems taught').lessons;
+    assert.deepEqual([taught!.again, taught!.again_problems?.problems, taught!.again_problems?.problem], [0, 1, 'f-000000000003']);
+    assert.equal(lessons.lesson_is_recurring({ again: 1, again_problems: taught!.again_problems }), true);
+    assert.equal(lessons.lesson_is_recurring({ again: 0, again_problems: taught!.again_problems }), false);
+    const { lesson: back } = reply<lessons.LessonDetailReply>('The applied lesson that came back');
+    assert.deepEqual([back!.came_back, back!.came_back_problems?.problem], [null, 'f-000000000001']);
+    for (const wrong of [{ run: 'R0412-0a1b' }, { problem: undefined }, { came_back_problems: { ...back!.came_back_problems, at: back!.applied!.at } }, { applied: null }])
+      assert.equal(accepts(lessons.lesson_record_schema, { ...back, ...wrong }), false, JSON.stringify(wrong));
+  });
+
+  it('holds a reading to the attempt it shows', () => {
+    const { problem: read } = reply<lessons.LessonProblemReply>('The problem that has its lesson');
+    const of_a_run = { ...read!.reflection, run: 'R0412-0a1b', problem: undefined };
+    for (const wrong of [{ rev: 1 }, { reflection: null }, { repository: null }, { reflection: of_a_run }])
+      assert.equal(accepts(lessons.lesson_problem_schema, { ...read, ...wrong }), false, JSON.stringify(wrong));
   });
 });
 

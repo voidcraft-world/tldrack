@@ -33,13 +33,23 @@ import { settled_send, type LiveRow, type Section } from './use-section.ts';
 const props = defineProps<{
     /** The section itself, not only its view: a press is out from the moment it is made, before anything is drawn. */
     section: Section<LessonsView>;
+    /** A lesson that was asked to be seen. */
+    target: string | null;
     live: readonly LiveRow[] | null;
-    /** Shared memory is on, and the fix jobs with it. */
+    /** Shared memory is on, and with it the fix jobs and FINDINGS. */
     has_fixes: boolean;
 }>();
-const emit = defineEmits<{ select: [session: string, label?: string] }>();
+const emit = defineEmits<{ select: [session: string, label?: string]; show_finding: [id: string] }>();
 const lessons = computed(() => props.section.view.value);
-const act = (command: LessonsCommand): void => props.section.act(JSON.stringify(command));
+/** The section opens itself, once: then it opens on the lesson that was asked for. */
+let asked_for = props.target;
+function act(command: LessonsCommand): void {
+    props.section.act(JSON.stringify(command));
+    if (command.do !== 'open' || asked_for === null) return;
+    const read: LessonsCommand = { do: 'read', id: asked_for };
+    asked_for = null;
+    act(read);
+}
 const busy = computed(() => lessons.value?.busy === true);
 
 const list = computed(() => lessons.value?.list ?? null);
@@ -116,7 +126,15 @@ watch(
 
 <template>
     <div class="lessons-tab">
-        <LessonsBar v-if="lessons" :lessons="lessons" always_open @act="act" @select="emit('select', $event)">
+        <LessonsBar
+            v-if="lessons"
+            :lessons="lessons"
+            :has_findings="has_fixes"
+            always_open
+            @act="act"
+            @select="emit('select', $event)"
+            @show_finding="emit('show_finding', $event)"
+        >
             <template #desk>
                 <div class="lessons-tab__desk">
                     <FixDesk

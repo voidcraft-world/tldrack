@@ -34,7 +34,7 @@ describe('where the code of a lesson stands', () => {
     const said = ({ stage, word, can_fix }: SubjectFix) => [stage, word, can_fix];
 
     test('the same four states, and APPLY only for one that is kept or paused', () => {
-        const wrong = { run: KEPT.run, step: 'S1', reason: 'It is wrong', at: 5 };
+        const wrong = { run: KEPT.run!, step: 'S1', reason: 'It is wrong', at: 5 };
         assert.deepEqual(said(fix_of(kept(1))), ['todo', 'To do', true]);
         assert.deepEqual(said(fix_of(kept(1, { state: 'paused', reports: 1, wrong }))), ['todo', 'To do', true]);
         assert.deepEqual(said(fix_of(kept(1, { expires_at: NOW - 1 }))), ['todo', 'To do', true]);
@@ -44,7 +44,7 @@ describe('where the code of a lesson stands', () => {
         assert.deepEqual(said(fix_of(kept(1, { claim: claim(1) }))), ['ready', 'Ready for you', false]);
         assert.deepEqual(said(fix_of(kept(1), over(1, { state: 'ready', pr: pull(1) }))), ['ready', 'Ready for you', false], 'its claim was not read yet');
         assert.deepEqual(said(fix_of(kept(1, applied))), ['done', 'Done', false]);
-        assert.deepEqual(said(fix_of(kept(1, { ...applied, again: 1, came_back: { runs: 1, run: KEPT.run, at: 10 } }))), ['done', 'Done · came back', false]);
+        assert.deepEqual(said(fix_of(kept(1, { ...applied, again: 1, came_back: { runs: 1, run: KEPT.run!, at: 10 } }))), ['done', 'Done · came back', false]);
         assert.deepEqual(said(fix_of(kept(1, { state: 'retired' }))), [null, 'Retired', false]);
         assert.deepEqual(said(fix_of({ ...DRAFT, ...KNOWN })), [null, 'Draft', false]);
     });

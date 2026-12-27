@@ -11,6 +11,8 @@ import { LESSONS_OPEN_POLL_MS } from '../../src/agent-rack/lessons-client.ts';
 import { show_on_rack } from '../../src/agent-rack/rack-focus-ask.ts';
 import { local_fetch } from '../../src/engine/terminal/local-network-gate.ts';
 import FindingsPage from '../../src/findings-page/FindingsPage.vue';
+import { PAGE_TABS } from '../../src/findings-page/page-tabs.ts';
+import SectionTab from '../../src/findings-page/SectionTab.vue';
 import { at_work, fixes_bridge, lineage_of, make_job, over, type FixesBridge } from '../fixes-bridge.ts';
 import { KEPT, reply } from '../lessons-exchange.ts';
 
@@ -328,7 +330,7 @@ test('a mark in a row that is refused says so, and the row stays', async () => {
 // ── what became code ─────────────────────────────────────────────────────────
 
 test('APPLIED lists each with its link, and one that came back is on top and says who taught it again', async () => {
-    store = [kept(1, { ...applied(1, T), again: 2, came_back: { runs: 2, run: KEPT.run, at: T + 5 } }), kept(2, applied(2, T + 1)), kept(3, applied(3, T + 2)), kept(4)];
+    store = [kept(1, { ...applied(1, T), again: 2, came_back: { runs: 2, run: KEPT.run!, at: T + 5 } }), kept(2, applied(2, T + 1)), kept(3, applied(3, T + 2)), kept(4)];
     await open('Applied');
     expect(rows()).toEqual(['When cue 1: Lesson 1', 'When cue 3: Lesson 3', 'When cue 2: Lesson 2']);
     expect(row(1).text()).toContain(`Came back after it was applied: 2 later runs taught it again, the newest ${KEPT.run}`);
@@ -399,4 +401,22 @@ test('with Shared memory off nothing asks for a job, why there is no APPLY is sa
     await settle();
     await twice('mark-applied');
     expect(held(id_of(2)).applied?.link).toBe(pull(2));
+});
+
+// ── a lesson that a problem taught ───────────────────────────────────────────
+
+test('it opens once on the lesson that was asked for, and leads to its problem', async () => {
+    const problem = 'f-0123456789ab';
+    store = [kept(1, { run: null, problem }), kept(2)];
+    const props = { tab: PAGE_TABS.find(({ id }) => id === 'lessons')!, target: id_of(1), has_memory: true };
+    page = mount(SectionTab, { attachTo: document.body, props });
+    await vi.waitFor(() => page.get('[data-act="show-problem"]'), { timeout: 2_000, interval: 10 });
+    expect(page.text()).toContain('Lesson 1');
+    await press('show-problem');
+    expect(page.emitted('go')).toEqual([['findings', problem]]);
+    await press_text('← LIST');
+    await tab('Kept');
+    expect(rows()).toHaveLength(2);
+    await page.setProps({ has_memory: false });
+    expect(acts('show-problem')).toHaveLength(0);
 });
