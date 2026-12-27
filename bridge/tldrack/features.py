@@ -43,7 +43,7 @@ what a page added is here, where one switch takes it away again.
 TWO KINDS. A `now` switch is read by a loop on its next tick (the callables handed to
 `freshness.py`, `agents_cli.py` and `ledger/scheduler.py`). A `restart` switch is read once, when
 the bridge starts (a plugin is mounted or it is not); the view marks it `pending` until then.
-A restart is still the operator's call: nothing here makes one. The Settings page offers it as a
+A restart is its own request: nothing here makes one. The Settings page offers it as a
 button pressed twice, and the restart itself is `update.py`'s (`POST /update`, action `restart`).
 
 WHAT BECAME OF A PLUGIN. A plugin row also says how its directory fared at this start (`state`:

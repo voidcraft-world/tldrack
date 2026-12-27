@@ -22,7 +22,7 @@ from tldrack.own_python import restart_argv
 from tldrack.update import GitState, Updater
 from test_freshness import monitor_for, tree, write  # noqa: F401
 from test_session_routes import Recorder, _with_body
-from dev_page import DEV_OPERATOR, DEV_SECRET, DEV_SETTINGS, NOT_THE_OPERATOR, NOT_THE_OPERATOR_IDS
+from dev_page import DEV_OPERATOR, DEV_PAGE, DEV_SECRET, DEV_SETTINGS, NOT_THE_OPERATOR, NOT_THE_OPERATOR_IDS
 
 GIT_ENV = {
     **os.environ,
@@ -952,6 +952,41 @@ def test_only_the_operators_page_presses_an_update(rack, switches, tmp_path, sen
         handler.headers = sent
         _with_body(handler, {"action": action})._handle_post_update()
         assert handler.recorded.status == 403 and rack.calls == [] and rack.restarts == 0
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1:7682", "localhost:7682", "[::1]:7682"])
+def test_a_shell_on_this_machine_presses_a_restart_and_nothing_else(rack, switches, tmp_path, host):
+    updater = rack.updater(switches)
+    handler = handler_for(tmp_path, updater)
+    handler.headers = {"Host": host}
+    for action in ("check", "apply", "restart --force", ["restart"], None):
+        _with_body(handler, {"action": action})._handle_post_update()
+        assert handler.recorded.status == 403 and rack.calls == [] and rack.restarts == 0
+    assert updater._begin(update.BUILDING)  # a run in flight: the press is kept and starts no thread
+    _with_body(handler, {"action": "restart"})._handle_post_update()
+    assert handler.recorded.status == 202 and updater._restart_asked
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        {"Host": "127.0.0.1:7682", "Origin": DEV_PAGE},
+        {"Host": "127.0.0.1:7682", "Origin": "null"},
+        {"Host": "127.0.0.1:7682", "Sec-Fetch-Site": "cross-site"},
+        {"Host": "127.0.0.1:7682", "Sec-Fetch-Site": "same-origin"},
+        {"Host": "rack.example.ts.net"},
+        {"Host": "127.0.0.1.example.com"},
+        {"Host": ""},
+        {},
+    ],
+    ids=["a page", "an opaque page", "another site", "no origin", "another machine", "a lookalike", "empty", "no host"],
+)
+def test_a_restart_without_the_secret_is_a_local_shells_alone(rack, switches, tmp_path, sent):
+    updater = rack.updater(switches)
+    handler = handler_for(tmp_path, updater)
+    handler.headers = sent
+    _with_body(handler, {"action": "restart"})._handle_post_update()
+    assert handler.recorded.status == 403 and updater.view()["phase"] == "idle" and rack.restarts == 0
 
 
 def test_the_restart_action_is_behind_the_same_gate_and_takes_the_word_alone(rack, switches, tmp_path):

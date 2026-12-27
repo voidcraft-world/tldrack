@@ -53,8 +53,8 @@ from tldrack.playbooks.wire import (
     unready,
 )
 
-MISSING_ROUTE = "this bridge is older than playbook steps: it takes them once the operator restarts it"
-MISSING_DRAFTS = "this bridge is older than playbook drafts: it takes them once the operator restarts it"
+MISSING_ROUTE = "this bridge is older than playbook steps: it takes them after a restart"
+MISSING_DRAFTS = "this bridge is older than playbook drafts: it takes them after a restart"
 DRAFT_AGAIN = "It may be recorded or not. Run the same command again: the same draft is kept once."
 AGAIN = "It may be recorded or not. Run the same command again: a step is settled once."
 

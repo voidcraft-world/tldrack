@@ -154,11 +154,11 @@
  * than that, and `plugin-rows.ts` which keys one press sends, and why the switch never sends
  * ENABLE's.
  *
- * RESTART BRIDGE AND ENABLE TAKE TWO PRESSES, on one arm for the tab. A restart is the operator's
- * call, and ENABLE tells a plugin to reach other machines or spend a model call. The first press
- * arms the button (amber, `RESTART BRIDGE?`, `ENABLE?`) and puts what the second press does on
- * screen as a status line (`armed-notes.ts` owns why); the second asks the bridge. The restart's
- * press, and what the button gives way to on a bridge that cannot restart itself or predates the
+ * RESTART BRIDGE AND ENABLE TAKE TWO PRESSES, on one arm for the tab. A restart takes the bridge
+ * from every open page for a moment, and ENABLE tells a plugin to reach other machines or spend a
+ * model call. The first press arms the button (amber, `RESTART BRIDGE?`, `ENABLE?`) and puts what the
+ * second press does on screen as a status line (`armed-notes.ts` owns why); the second asks the
+ * bridge. The restart's press, and what the button gives way to on a bridge that cannot restart itself or predates the
  * action: owned by `use-restart-press.ts` — see the note there. There the command is drawn with
  * its COPY, under the word BY HAND.
  *
