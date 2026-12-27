@@ -1,3 +1,4 @@
+import type { PlaybookBody } from '@tldrack/schemas/playbooks';
 import { VueFlow } from '@vue-flow/core';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -678,7 +679,7 @@ function proposed_change() {
 }
 
 /** The board with one draft on it. */
-async function draft_page(body = proposed_change(), change = true) {
+async function draft_page(body: PlaybookBody = proposed_change(), change = true) {
     const made = await board_page([SYNC, UPDATE], () => bridge.propose(body, change ? bridge.playbooks[0].id : undefined));
     await vi.waitFor(() => expect(made.page.find('.book.draft').exists()).toBe(true));
     await made.page.get('.book.draft').trigger('click');
