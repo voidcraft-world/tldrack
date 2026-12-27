@@ -1,5 +1,5 @@
 {
-  "about": "One store from empty: capture, retry, promotion, decisions, repeats, links, counts, pages and history. Replayed in order, every status and reply must match (a refusal's wording is the store's own). Owner: schemas/src/findings.ts. A step is one of: submit (POST /findings, or the internal capture for a reviewer), act (POST /findings/action), read (GET /findings?), count (GET /findings/counts?) or memory (POST /memory). `producers` is what the bridge resolves for each writer, `at` the clock, and finding ids are given as f-000000000001 onward. `invalid` holds requests every parser refuses. `descriptions` says how a promoted note becomes a description: `unit` repeated `times` keeps `keeps` units. Sessions and text are invented.",
+  "about": "One store from empty: capture, retry, promotion, decisions, repeats, links, counts, pages and history. Replayed in order, every status and reply must match (a refusal's wording is the store's own). `steps` say what a bridge from before problems answers: a newer one adds same_as, fix, decided_at and seen_at to each finding, and problems to the counts, and changes nothing else. Set those aside to compare. Owner: schemas/src/findings.ts. A step is one of: submit (POST /findings, or the internal capture for a reviewer), act (POST /findings/action), read (GET /findings?), count (GET /findings/counts?) or memory (POST /memory). `producers` is what the bridge resolves for each writer, `at` the clock, and finding ids are given as f-000000000001 onward. `invalid` holds requests every parser refuses. `descriptions` says how a promoted note becomes a description: `unit` repeated `times` keeps `keeps` units. Sessions and text are invented.",
   "producers": {
     "rs-dev-a": {"observer":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"place":{"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null}},
     "rs-dev-b": {"observer":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"place":{"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null}},
@@ -359,5 +359,460 @@
     {"unit":"é","times":2049,"keeps":2048},
     {"unit":"€","times":1366,"keeps":1365},
     {"unit":"🙂","times":1025,"keeps":1024}
-  ]
+  ],
+  "problems": {
+    "about": "A second store from empty, on the same producers: groups, fix claims, whole-problem decisions and what comes back. Every reply is exact, the new fields included. Two more steps: fix (POST /findings/fix) and, in `matches`, match (POST /findings/match). An act as a session is one with no decision secret; a fix as the operator is one from no pane. `matches` are asked after the last step. A real matcher finds more than these: they are the same words, and words with nothing in common, so any matcher answers them alike.",
+    "steps": [
+      {
+        "note": "A reports the lost filter",
+        "as": "rs-dev-a",
+        "at": 1797933610,
+        "submit": {"submission_id":"sub-filter-01","description":"The search forgets its filter after a reload","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board"},
+        "status": 200,
+        "reply": {"ok":true,"id":"f-000000000001","rev":1,"replayed":false}
+      },
+      {
+        "note": "B files the same bug in its own words, as a finding of its own",
+        "as": "rs-dev-b",
+        "at": 1797933620,
+        "submit": {"submission_id":"sub-filter-02","description":"Reloading the board clears the filter box","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board"},
+        "status": 200,
+        "reply": {"ok":true,"id":"f-000000000002","rev":1,"replayed":false}
+      },
+      {
+        "note": "A review of A reports it a third time",
+        "as": "audit-1",
+        "at": 1797933630,
+        "submit": {"submission_id":"sub-filter-03","description":"The filter is held in memory only","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board"},
+        "status": 200,
+        "reply": {"ok":true,"id":"f-000000000003","rev":1,"replayed":false}
+      },
+      {
+        "note": "B reports another bug",
+        "as": "rs-dev-b",
+        "at": 1797933640,
+        "submit": {"submission_id":"sub-clock-01","description":"A card shows its due time one hour late","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board"},
+        "status": 200,
+        "reply": {"ok":true,"id":"f-000000000004","rev":1,"replayed":false}
+      },
+      {
+        "note": "Four findings are four problems until the operator groups them",
+        "at": 1797933650,
+        "count": "",
+        "status": 200,
+        "reply": {"open":4,"deferred":0,"resolved":0,"dismissed":0,"problems":{"open":4,"fix_waits":0,"came_back":0}}
+      },
+      {
+        "note": "The operator groups the second report under the first: its state and its observer stay",
+        "as": "operator",
+        "at": 1797933660,
+        "act": {"action":"link","id":"f-000000000002","if_rev":1,"link":{"kind":"repeat","finding":"f-000000000001"}},
+        "status": 200,
+        "reply": {"ok":true,"finding":{"id":"f-000000000002","seq":2,"rev":2,"state":"open","submission_id":"sub-filter-02","description":"Reloading the board clears the filter box","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null,"repeats":0,"created_at":1797933620,"updated_at":1797933660,"same_as":"f-000000000001","fix":null,"decided_at":null,"seen_at":1797933620}}
+      },
+      {
+        "note": "A link to a grouped finding groups under that one's head, and the entry names the head",
+        "as": "operator",
+        "at": 1797933670,
+        "act": {"action":"link","id":"f-000000000003","if_rev":1,"link":{"kind":"repeat","finding":"f-000000000002"}},
+        "status": 200,
+        "reply": {"ok":true,"finding":{"id":"f-000000000003","seq":3,"rev":2,"state":"open","submission_id":"sub-filter-03","description":"The filter is held in memory only","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"reviewer","audit_id":"audit-1","name":"manual review"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":"c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0","repeats":0,"created_at":1797933630,"updated_at":1797933670,"same_as":"f-000000000001","fix":null,"decided_at":null,"seen_at":1797933630}}
+      },
+      {
+        "note": "A head cannot go under its own member",
+        "as": "operator",
+        "at": 1797933680,
+        "act": {"action":"link","id":"f-000000000001","if_rev":1,"link":{"kind":"repeat","finding":"f-000000000003"}},
+        "status": 422,
+        "reply": {"ok":false,"code":"group_cycle","error":"the other finding is in this one's own problem"}
+      },
+      {
+        "note": "A session cannot group",
+        "as": "rs-dev-b",
+        "at": 1797933690,
+        "act": {"action":"link","id":"f-000000000004","if_rev":1,"link":{"kind":"repeat","finding":"f-000000000001"}},
+        "status": 403,
+        "reply": {"ok":false,"code":"not_operator","error":"only the operator decides"}
+      },
+      {
+        "note": "A session cannot ungroup",
+        "as": "rs-dev-b",
+        "at": 1797933700,
+        "act": {"action":"ungroup","id":"f-000000000002","if_rev":2},
+        "status": 403,
+        "reply": {"ok":false,"code":"not_operator","error":"only the operator decides"}
+      },
+      {
+        "note": "A session cannot resolve, one finding or a whole problem",
+        "as": "rs-dev-b",
+        "at": 1797933710,
+        "act": {"action":"resolve","id":"f-000000000001","if_rev":1,"reason":"I fixed it","group":true,"members":[{"id":"f-000000000003","if_rev":2},{"id":"f-000000000002","if_rev":2}]},
+        "status": 403,
+        "reply": {"ok":false,"code":"not_operator","error":"only the operator decides"}
+      },
+      {
+        "note": "B claims a fix for the report it filed: a new entry, and no state moves",
+        "as": "rs-dev-b",
+        "at": 1797933720,
+        "fix": {"submission_id":"fix-filter-01","id":"f-000000000002","ref":"https://example.com/pull/31"},
+        "status": 200,
+        "reply": {"ok":true,"id":"f-000000000002","rev":3,"replayed":false}
+      },
+      {
+        "note": "B never saw the reply and claims again, fields in another order: the first receipt",
+        "as": "rs-dev-b",
+        "at": 1797933730,
+        "fix": {"ref":"https://example.com/pull/31","id":"f-000000000002","submission_id":"fix-filter-01"},
+        "status": 200,
+        "reply": {"ok":true,"id":"f-000000000002","rev":3,"replayed":true}
+      },
+      {
+        "note": "The same claim id with another pull request is refused",
+        "as": "rs-dev-b",
+        "at": 1797933740,
+        "fix": {"submission_id":"fix-filter-01","id":"f-000000000002","ref":"https://example.com/pull/32"},
+        "status": 409,
+        "reply": {"ok":false,"code":"submission_conflict","error":"this submission id already carried another body","id":"f-000000000002"}
+      },
+      {
+        "note": "A claim under an id that B gave a report is refused: one producer has one set of ids",
+        "as": "rs-dev-b",
+        "at": 1797933750,
+        "fix": {"submission_id":"sub-clock-01","id":"f-000000000004","ref":"https://example.com/pull/33"},
+        "status": 409,
+        "reply": {"ok":false,"code":"submission_conflict","error":"this submission id already carried another body","id":"f-000000000004"}
+      },
+      {
+        "note": "A uses that claim id for its own claim, about the other bug",
+        "as": "rs-dev-a",
+        "at": 1797933760,
+        "fix": {"submission_id":"fix-filter-01","id":"f-000000000004","ref":"https://example.com/pull/33"},
+        "status": 200,
+        "reply": {"ok":true,"id":"f-000000000004","rev":2,"replayed":false}
+      },
+      {
+        "note": "A claim from no pane is refused, with the decision secret or without",
+        "as": "operator",
+        "at": 1797933770,
+        "fix": {"submission_id":"fix-filter-02","id":"f-000000000001","ref":"https://example.com/pull/31"},
+        "status": 403,
+        "reply": {"ok":false,"code":"no_writer","error":"a fix claim comes from a rack session's own pane"}
+      },
+      {
+        "note": "A claim for a finding that is not there",
+        "as": "rs-dev-b",
+        "at": 1797933780,
+        "fix": {"submission_id":"fix-filter-03","id":"f-ffffffffffff","ref":"https://example.com/pull/31"},
+        "status": 422,
+        "reply": {"ok":false,"code":"unknown_finding","error":"no such finding"}
+      },
+      {
+        "note": "Two problems wait with a fix, one of them claimed on a member",
+        "at": 1797933790,
+        "count": "",
+        "status": 200,
+        "reply": {"open":4,"deferred":0,"resolved":0,"dismissed":0,"problems":{"open":0,"fix_waits":2,"came_back":0}}
+      },
+      {
+        "note": "A page read before the claim cannot resolve the problem: stale, with the problem as it stands, head first",
+        "as": "operator",
+        "at": 1797933800,
+        "act": {"action":"resolve","id":"f-000000000001","if_rev":1,"reason":"Fixed","group":true,"members":[{"id":"f-000000000003","if_rev":2},{"id":"f-000000000002","if_rev":2}]},
+        "status": 409,
+        "reply": {"ok":false,"code":"stale_group","error":"the problem has changed since it was read","current":[{"id":"f-000000000001","seq":1,"rev":1,"state":"open","submission_id":"sub-filter-01","description":"The search forgets its filter after a reload","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":0,"created_at":1797933610,"updated_at":1797933610,"same_as":null,"fix":null,"decided_at":null,"seen_at":1797933610},{"id":"f-000000000003","seq":3,"rev":2,"state":"open","submission_id":"sub-filter-03","description":"The filter is held in memory only","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"reviewer","audit_id":"audit-1","name":"manual review"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":"c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0","repeats":0,"created_at":1797933630,"updated_at":1797933670,"same_as":"f-000000000001","fix":null,"decided_at":null,"seen_at":1797933630},{"id":"f-000000000002","seq":2,"rev":3,"state":"open","submission_id":"sub-filter-02","description":"Reloading the board clears the filter box","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null,"repeats":0,"created_at":1797933620,"updated_at":1797933720,"same_as":"f-000000000001","fix":{"ref":"https://example.com/pull/31","at":1797933720,"by":"agent"},"decided_at":null,"seen_at":1797933620}]}
+      },
+      {
+        "note": "A files the bug once more",
+        "as": "rs-dev-a",
+        "at": 1797933810,
+        "submit": {"submission_id":"sub-filter-04","description":"Saved filters are gone when the page is opened again","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board"},
+        "status": 200,
+        "reply": {"ok":true,"id":"f-000000000005","rev":1,"replayed":false}
+      },
+      {
+        "note": "The operator groups that one too",
+        "as": "operator",
+        "at": 1797933820,
+        "act": {"action":"link","id":"f-000000000005","if_rev":1,"link":{"kind":"repeat","finding":"f-000000000001"}},
+        "status": 200,
+        "reply": {"ok":true,"finding":{"id":"f-000000000005","seq":5,"rev":2,"state":"open","submission_id":"sub-filter-04","description":"Saved filters are gone when the page is opened again","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":0,"created_at":1797933810,"updated_at":1797933820,"same_as":"f-000000000001","fix":null,"decided_at":null,"seen_at":1797933810}}
+      },
+      {
+        "note": "Another tab resolves the problem without the member added since: stale, nothing is resolved",
+        "as": "operator",
+        "at": 1797933830,
+        "act": {"action":"resolve","id":"f-000000000001","if_rev":1,"reason":"Fixed","group":true,"members":[{"id":"f-000000000003","if_rev":2},{"id":"f-000000000002","if_rev":3}]},
+        "status": 409,
+        "reply": {"ok":false,"code":"stale_group","error":"the problem has changed since it was read","current":[{"id":"f-000000000001","seq":1,"rev":1,"state":"open","submission_id":"sub-filter-01","description":"The search forgets its filter after a reload","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":0,"created_at":1797933610,"updated_at":1797933610,"same_as":null,"fix":null,"decided_at":null,"seen_at":1797933610},{"id":"f-000000000005","seq":5,"rev":2,"state":"open","submission_id":"sub-filter-04","description":"Saved filters are gone when the page is opened again","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":0,"created_at":1797933810,"updated_at":1797933820,"same_as":"f-000000000001","fix":null,"decided_at":null,"seen_at":1797933810},{"id":"f-000000000003","seq":3,"rev":2,"state":"open","submission_id":"sub-filter-03","description":"The filter is held in memory only","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"reviewer","audit_id":"audit-1","name":"manual review"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":"c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0","repeats":0,"created_at":1797933630,"updated_at":1797933670,"same_as":"f-000000000001","fix":null,"decided_at":null,"seen_at":1797933630},{"id":"f-000000000002","seq":2,"rev":3,"state":"open","submission_id":"sub-filter-02","description":"Reloading the board clears the filter box","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null,"repeats":0,"created_at":1797933620,"updated_at":1797933720,"same_as":"f-000000000001","fix":{"ref":"https://example.com/pull/31","at":1797933720,"by":"agent"},"decided_at":null,"seen_at":1797933620}]}
+      },
+      {
+        "note": "A group decision names the head: through a member it is stale, with the head it should name",
+        "as": "operator",
+        "at": 1797933840,
+        "act": {"action":"resolve","id":"f-000000000002","if_rev":3,"reason":"Fixed","group":true,"members":[]},
+        "status": 409,
+        "reply": {"ok":false,"code":"stale_group","error":"the problem has changed since it was read","current":[{"id":"f-000000000001","seq":1,"rev":1,"state":"open","submission_id":"sub-filter-01","description":"The search forgets its filter after a reload","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":0,"created_at":1797933610,"updated_at":1797933610,"same_as":null,"fix":null,"decided_at":null,"seen_at":1797933610},{"id":"f-000000000005","seq":5,"rev":2,"state":"open","submission_id":"sub-filter-04","description":"Saved filters are gone when the page is opened again","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":0,"created_at":1797933810,"updated_at":1797933820,"same_as":"f-000000000001","fix":null,"decided_at":null,"seen_at":1797933810},{"id":"f-000000000003","seq":3,"rev":2,"state":"open","submission_id":"sub-filter-03","description":"The filter is held in memory only","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"reviewer","audit_id":"audit-1","name":"manual review"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":"c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0","repeats":0,"created_at":1797933630,"updated_at":1797933670,"same_as":"f-000000000001","fix":null,"decided_at":null,"seen_at":1797933630},{"id":"f-000000000002","seq":2,"rev":3,"state":"open","submission_id":"sub-filter-02","description":"Reloading the board clears the filter box","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null,"repeats":0,"created_at":1797933620,"updated_at":1797933720,"same_as":"f-000000000001","fix":{"ref":"https://example.com/pull/31","at":1797933720,"by":"agent"},"decided_at":null,"seen_at":1797933620}]}
+      },
+      {
+        "note": "With every member at its rev, one press resolves all four",
+        "as": "operator",
+        "at": 1797933850,
+        "act": {"action":"resolve","id":"f-000000000001","if_rev":1,"reason":"Fixed by pull request 31","group":true,"members":[{"id":"f-000000000005","if_rev":2},{"id":"f-000000000003","if_rev":2},{"id":"f-000000000002","if_rev":3}]},
+        "status": 200,
+        "reply": {"ok":true,"finding":{"id":"f-000000000001","seq":1,"rev":2,"state":"resolved","submission_id":"sub-filter-01","description":"The search forgets its filter after a reload","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":0,"created_at":1797933610,"updated_at":1797933850,"same_as":null,"fix":null,"decided_at":1797933850,"seen_at":1797933610},"members":[{"id":"f-000000000005","seq":5,"rev":3,"state":"resolved","submission_id":"sub-filter-04","description":"Saved filters are gone when the page is opened again","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":0,"created_at":1797933810,"updated_at":1797933850,"same_as":"f-000000000001","fix":null,"decided_at":1797933850,"seen_at":1797933810},{"id":"f-000000000003","seq":3,"rev":3,"state":"resolved","submission_id":"sub-filter-03","description":"The filter is held in memory only","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"reviewer","audit_id":"audit-1","name":"manual review"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":"c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0","repeats":0,"created_at":1797933630,"updated_at":1797933850,"same_as":"f-000000000001","fix":null,"decided_at":1797933850,"seen_at":1797933630},{"id":"f-000000000002","seq":2,"rev":4,"state":"resolved","submission_id":"sub-filter-02","description":"Reloading the board clears the filter box","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null,"repeats":0,"created_at":1797933620,"updated_at":1797933850,"same_as":"f-000000000001","fix":{"ref":"https://example.com/pull/31","at":1797933720,"by":"agent"},"decided_at":1797933850,"seen_at":1797933620}]}
+      },
+      {
+        "note": "The resolved problem waits for nobody",
+        "at": 1797933860,
+        "count": "",
+        "status": 200,
+        "reply": {"open":1,"deferred":0,"resolved":4,"dismissed":0,"problems":{"open":0,"fix_waits":1,"came_back":0}}
+      },
+      {
+        "note": "A resolved problem cannot be dismissed: the decision applies to none of it",
+        "as": "operator",
+        "at": 1797933870,
+        "act": {"action":"dismiss","id":"f-000000000001","if_rev":2,"reason":"Duplicate","group":true,"members":[{"id":"f-000000000005","if_rev":3},{"id":"f-000000000003","if_rev":3},{"id":"f-000000000002","if_rev":4}]},
+        "status": 422,
+        "reply": {"ok":false,"code":"bad_transition","error":"that decision does not apply to its state"}
+      },
+      {
+        "note": "A fix claimed after the resolve is kept, and waits for nobody",
+        "as": "rs-dev-a",
+        "at": 1797933880,
+        "fix": {"submission_id":"fix-filter-04","id":"f-000000000005","ref":"https://example.com/pull/34"},
+        "status": 200,
+        "reply": {"ok":true,"id":"f-000000000005","rev":4,"replayed":false}
+      },
+      {
+        "note": "B meets the resolved bug again: a repeat, and it stays Resolved",
+        "as": "rs-dev-b",
+        "at": 1797933890,
+        "submit": {"submission_id":"sub-filter-05","description":"The filter is empty after a reload once more","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","repeats":"f-000000000001"},
+        "status": 200,
+        "reply": {"ok":true,"id":"f-000000000001","rev":3,"replayed":false}
+      },
+      {
+        "note": "It came back, by the counts",
+        "at": 1797933900,
+        "count": "",
+        "status": 200,
+        "reply": {"open":1,"deferred":0,"resolved":4,"dismissed":0,"problems":{"open":0,"fix_waits":1,"came_back":1}}
+      },
+      {
+        "note": "The page says so: seen after it was decided",
+        "at": 1797933910,
+        "read": "state=resolved",
+        "status": 200,
+        "reply": {"findings":[{"id":"f-000000000005","seq":5,"rev":4,"state":"resolved","submission_id":"sub-filter-04","description":"Saved filters are gone when the page is opened again","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":0,"created_at":1797933810,"updated_at":1797933880,"same_as":"f-000000000001","fix":{"ref":"https://example.com/pull/34","at":1797933880,"by":"agent"},"decided_at":1797933850,"seen_at":1797933810},{"id":"f-000000000003","seq":3,"rev":3,"state":"resolved","submission_id":"sub-filter-03","description":"The filter is held in memory only","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"reviewer","audit_id":"audit-1","name":"manual review"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":"c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0","repeats":0,"created_at":1797933630,"updated_at":1797933850,"same_as":"f-000000000001","fix":null,"decided_at":1797933850,"seen_at":1797933630},{"id":"f-000000000002","seq":2,"rev":4,"state":"resolved","submission_id":"sub-filter-02","description":"Reloading the board clears the filter box","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null,"repeats":0,"created_at":1797933620,"updated_at":1797933850,"same_as":"f-000000000001","fix":{"ref":"https://example.com/pull/31","at":1797933720,"by":"agent"},"decided_at":1797933850,"seen_at":1797933620},{"id":"f-000000000001","seq":1,"rev":3,"state":"resolved","submission_id":"sub-filter-01","description":"The search forgets its filter after a reload","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":1,"created_at":1797933610,"updated_at":1797933890,"same_as":null,"fix":null,"decided_at":1797933850,"seen_at":1797933890}],"next_before":null}
+      },
+      {
+        "note": "One member with its whole history: grouped, claimed, and decided with its problem",
+        "at": 1797933920,
+        "read": "id=f-000000000002",
+        "status": 200,
+        "reply": {"finding":{"id":"f-000000000002","seq":2,"rev":4,"state":"resolved","submission_id":"sub-filter-02","description":"Reloading the board clears the filter box","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null,"repeats":0,"created_at":1797933620,"updated_at":1797933850,"same_as":"f-000000000001","fix":{"ref":"https://example.com/pull/31","at":1797933720,"by":"agent"},"decided_at":1797933850,"seen_at":1797933620},"history":[{"kind":"decided","actor":{"kind":"operator"},"decision":"resolve","from":"open","to":"resolved","reason":"Fixed by pull request 31","group":"f-000000000001","rev":4,"at":1797933850},{"kind":"claimed","actor":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"submission_id":"fix-filter-01","source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null,"ref":"https://example.com/pull/31","rev":3,"at":1797933720},{"kind":"linked","actor":{"kind":"operator"},"link":{"kind":"repeat","finding":"f-000000000001"},"rev":2,"at":1797933660},{"kind":"captured","actor":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"rev":1,"at":1797933620}],"next_before":null}
+      },
+      {
+        "note": "The operator reopens the whole problem",
+        "as": "operator",
+        "at": 1797933930,
+        "act": {"action":"reopen","id":"f-000000000001","if_rev":3,"reason":"Still lost on a new board","group":true,"members":[{"id":"f-000000000005","if_rev":4},{"id":"f-000000000003","if_rev":3},{"id":"f-000000000002","if_rev":4}]},
+        "status": 200,
+        "reply": {"ok":true,"finding":{"id":"f-000000000001","seq":1,"rev":4,"state":"open","submission_id":"sub-filter-01","description":"The search forgets its filter after a reload","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":1,"created_at":1797933610,"updated_at":1797933930,"same_as":null,"fix":null,"decided_at":1797933930,"seen_at":1797933890},"members":[{"id":"f-000000000005","seq":5,"rev":5,"state":"open","submission_id":"sub-filter-04","description":"Saved filters are gone when the page is opened again","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":0,"created_at":1797933810,"updated_at":1797933930,"same_as":"f-000000000001","fix":{"ref":"https://example.com/pull/34","at":1797933880,"by":"agent"},"decided_at":1797933930,"seen_at":1797933810},{"id":"f-000000000003","seq":3,"rev":4,"state":"open","submission_id":"sub-filter-03","description":"The filter is held in memory only","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"reviewer","audit_id":"audit-1","name":"manual review"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":"c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0","repeats":0,"created_at":1797933630,"updated_at":1797933930,"same_as":"f-000000000001","fix":null,"decided_at":1797933930,"seen_at":1797933630},{"id":"f-000000000002","seq":2,"rev":5,"state":"open","submission_id":"sub-filter-02","description":"Reloading the board clears the filter box","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null,"repeats":0,"created_at":1797933620,"updated_at":1797933930,"same_as":"f-000000000001","fix":{"ref":"https://example.com/pull/31","at":1797933720,"by":"agent"},"decided_at":1797933930,"seen_at":1797933620}]}
+      },
+      {
+        "note": "Reopened, it is open again: a fix from before the reopen does not wait a second time",
+        "at": 1797933940,
+        "count": "",
+        "status": 200,
+        "reply": {"open":5,"deferred":0,"resolved":0,"dismissed":0,"problems":{"open":1,"fix_waits":1,"came_back":0}}
+      },
+      {
+        "note": "The operator dismisses one report alone",
+        "as": "operator",
+        "at": 1797933950,
+        "act": {"action":"dismiss","id":"f-000000000003","if_rev":4,"reason":"Not what it saw"},
+        "status": 200,
+        "reply": {"ok":true,"finding":{"id":"f-000000000003","seq":3,"rev":5,"state":"dismissed","submission_id":"sub-filter-03","description":"The filter is held in memory only","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"reviewer","audit_id":"audit-1","name":"manual review"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":"c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0","repeats":0,"created_at":1797933630,"updated_at":1797933950,"same_as":"f-000000000001","fix":null,"decided_at":1797933950,"seen_at":1797933630}}
+      },
+      {
+        "note": "The operator attaches a commit as the fix",
+        "as": "operator",
+        "at": 1797933960,
+        "act": {"action":"link","id":"f-000000000001","if_rev":4,"link":{"kind":"fix","ref":"dddddddddddddddddddddddddddddddddddddddd"}},
+        "status": 200,
+        "reply": {"ok":true,"finding":{"id":"f-000000000001","seq":1,"rev":5,"state":"open","submission_id":"sub-filter-01","description":"The search forgets its filter after a reload","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":1,"created_at":1797933610,"updated_at":1797933960,"same_as":null,"fix":{"ref":"dddddddddddddddddddddddddddddddddddddddd","at":1797933960,"by":"operator"},"decided_at":1797933930,"seen_at":1797933890}}
+      },
+      {
+        "note": "A fix newer than the reopen waits",
+        "at": 1797933970,
+        "count": "",
+        "status": 200,
+        "reply": {"open":4,"deferred":0,"resolved":0,"dismissed":1,"problems":{"open":0,"fix_waits":2,"came_back":0}}
+      },
+      {
+        "note": "The whole is resolved: the dismissed member keeps its own decision, and gets no entry",
+        "as": "operator",
+        "at": 1797933980,
+        "act": {"action":"resolve","id":"f-000000000001","if_rev":5,"reason":"The commit fixes it","group":true,"members":[{"id":"f-000000000005","if_rev":5},{"id":"f-000000000003","if_rev":5},{"id":"f-000000000002","if_rev":5}]},
+        "status": 200,
+        "reply": {"ok":true,"finding":{"id":"f-000000000001","seq":1,"rev":6,"state":"resolved","submission_id":"sub-filter-01","description":"The search forgets its filter after a reload","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":1,"created_at":1797933610,"updated_at":1797933980,"same_as":null,"fix":{"ref":"dddddddddddddddddddddddddddddddddddddddd","at":1797933960,"by":"operator"},"decided_at":1797933980,"seen_at":1797933890},"members":[{"id":"f-000000000005","seq":5,"rev":6,"state":"resolved","submission_id":"sub-filter-04","description":"Saved filters are gone when the page is opened again","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":0,"created_at":1797933810,"updated_at":1797933980,"same_as":"f-000000000001","fix":{"ref":"https://example.com/pull/34","at":1797933880,"by":"agent"},"decided_at":1797933980,"seen_at":1797933810},{"id":"f-000000000003","seq":3,"rev":5,"state":"dismissed","submission_id":"sub-filter-03","description":"The filter is held in memory only","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"reviewer","audit_id":"audit-1","name":"manual review"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":"c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0","repeats":0,"created_at":1797933630,"updated_at":1797933950,"same_as":"f-000000000001","fix":null,"decided_at":1797933950,"seen_at":1797933630},{"id":"f-000000000002","seq":2,"rev":6,"state":"resolved","submission_id":"sub-filter-02","description":"Reloading the board clears the filter box","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null,"repeats":0,"created_at":1797933620,"updated_at":1797933980,"same_as":"f-000000000001","fix":{"ref":"https://example.com/pull/31","at":1797933720,"by":"agent"},"decided_at":1797933980,"seen_at":1797933620}]}
+      },
+      {
+        "note": "The operator takes the dismissed report out: the entry names the head it was under",
+        "as": "operator",
+        "at": 1797933990,
+        "act": {"action":"ungroup","id":"f-000000000003","if_rev":5},
+        "status": 200,
+        "reply": {"ok":true,"finding":{"id":"f-000000000003","seq":3,"rev":6,"state":"dismissed","submission_id":"sub-filter-03","description":"The filter is held in memory only","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"reviewer","audit_id":"audit-1","name":"manual review"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":"c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0","repeats":0,"created_at":1797933630,"updated_at":1797933990,"same_as":null,"fix":null,"decided_at":1797933950,"seen_at":1797933630}}
+      },
+      {
+        "note": "A finding under no head cannot be taken out",
+        "as": "operator",
+        "at": 1797934000,
+        "act": {"action":"ungroup","id":"f-000000000003","if_rev":6},
+        "status": 422,
+        "reply": {"ok":false,"code":"not_grouped","error":"it is under no other finding"}
+      },
+      {
+        "note": "An ungroup at an older rev is stale",
+        "as": "operator",
+        "at": 1797934010,
+        "act": {"action":"ungroup","id":"f-000000000002","if_rev":5},
+        "status": 409,
+        "reply": {"ok":false,"code":"stale_rev","error":"the finding has changed since that rev","current":{"id":"f-000000000002","seq":2,"rev":6,"state":"resolved","submission_id":"sub-filter-02","description":"Reloading the board clears the filter box","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null,"repeats":0,"created_at":1797933620,"updated_at":1797933980,"same_as":"f-000000000001","fix":{"ref":"https://example.com/pull/31","at":1797933720,"by":"agent"},"decided_at":1797933980,"seen_at":1797933620}}
+      },
+      {
+        "note": "It is grouped under the other bug instead",
+        "as": "operator",
+        "at": 1797934020,
+        "act": {"action":"link","id":"f-000000000003","if_rev":6,"link":{"kind":"repeat","finding":"f-000000000004"}},
+        "status": 200,
+        "reply": {"ok":true,"finding":{"id":"f-000000000003","seq":3,"rev":7,"state":"dismissed","submission_id":"sub-filter-03","description":"The filter is held in memory only","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"reviewer","audit_id":"audit-1","name":"manual review"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":"c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0","repeats":0,"created_at":1797933630,"updated_at":1797934020,"same_as":"f-000000000004","fix":null,"decided_at":1797933950,"seen_at":1797933630}}
+      },
+      {
+        "note": "That head joins the first problem",
+        "as": "operator",
+        "at": 1797934030,
+        "act": {"action":"link","id":"f-000000000004","if_rev":2,"link":{"kind":"repeat","finding":"f-000000000001"}},
+        "status": 200,
+        "reply": {"ok":true,"finding":{"id":"f-000000000004","seq":4,"rev":3,"state":"open","submission_id":"sub-clock-01","description":"A card shows its due time one hour late","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null,"repeats":0,"created_at":1797933640,"updated_at":1797934030,"same_as":"f-000000000001","fix":{"ref":"https://example.com/pull/33","at":1797933760,"by":"agent"},"decided_at":null,"seen_at":1797933640}}
+      },
+      {
+        "note": "It brought its member along: every finding now has one head",
+        "at": 1797934040,
+        "read": "",
+        "status": 200,
+        "reply": {"findings":[{"id":"f-000000000005","seq":5,"rev":6,"state":"resolved","submission_id":"sub-filter-04","description":"Saved filters are gone when the page is opened again","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":0,"created_at":1797933810,"updated_at":1797933980,"same_as":"f-000000000001","fix":{"ref":"https://example.com/pull/34","at":1797933880,"by":"agent"},"decided_at":1797933980,"seen_at":1797933810},{"id":"f-000000000004","seq":4,"rev":3,"state":"open","submission_id":"sub-clock-01","description":"A card shows its due time one hour late","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null,"repeats":0,"created_at":1797933640,"updated_at":1797934030,"same_as":"f-000000000001","fix":{"ref":"https://example.com/pull/33","at":1797933760,"by":"agent"},"decided_at":null,"seen_at":1797933640},{"id":"f-000000000003","seq":3,"rev":7,"state":"dismissed","submission_id":"sub-filter-03","description":"The filter is held in memory only","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"reviewer","audit_id":"audit-1","name":"manual review"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":"c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0","repeats":0,"created_at":1797933630,"updated_at":1797934020,"same_as":"f-000000000001","fix":null,"decided_at":1797933950,"seen_at":1797933630},{"id":"f-000000000002","seq":2,"rev":6,"state":"resolved","submission_id":"sub-filter-02","description":"Reloading the board clears the filter box","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null,"repeats":0,"created_at":1797933620,"updated_at":1797933980,"same_as":"f-000000000001","fix":{"ref":"https://example.com/pull/31","at":1797933720,"by":"agent"},"decided_at":1797933980,"seen_at":1797933620},{"id":"f-000000000001","seq":1,"rev":6,"state":"resolved","submission_id":"sub-filter-01","description":"The search forgets its filter after a reload","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":1,"created_at":1797933610,"updated_at":1797933980,"same_as":null,"fix":{"ref":"dddddddddddddddddddddddddddddddddddddddd","at":1797933960,"by":"operator"},"decided_at":1797933980,"seen_at":1797933890}],"next_before":null}
+      },
+      {
+        "note": "The head is taken out again",
+        "as": "operator",
+        "at": 1797934050,
+        "act": {"action":"ungroup","id":"f-000000000004","if_rev":3},
+        "status": 200,
+        "reply": {"ok":true,"finding":{"id":"f-000000000004","seq":4,"rev":4,"state":"open","submission_id":"sub-clock-01","description":"A card shows its due time one hour late","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null,"repeats":0,"created_at":1797933640,"updated_at":1797934050,"same_as":null,"fix":{"ref":"https://example.com/pull/33","at":1797933760,"by":"agent"},"decided_at":null,"seen_at":1797933640}}
+      },
+      {
+        "note": "Its member left with it",
+        "at": 1797934060,
+        "read": "id=f-000000000003",
+        "status": 200,
+        "reply": {"finding":{"id":"f-000000000003","seq":3,"rev":7,"state":"dismissed","submission_id":"sub-filter-03","description":"The filter is held in memory only","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"reviewer","audit_id":"audit-1","name":"manual review"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":"c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0","repeats":0,"created_at":1797933630,"updated_at":1797934020,"same_as":"f-000000000004","fix":null,"decided_at":1797933950,"seen_at":1797933630},"history":[{"kind":"linked","actor":{"kind":"operator"},"link":{"kind":"repeat","finding":"f-000000000004"},"rev":7,"at":1797934020},{"kind":"ungrouped","actor":{"kind":"operator"},"finding":"f-000000000001","rev":6,"at":1797933990},{"kind":"decided","actor":{"kind":"operator"},"decision":"dismiss","from":"open","to":"dismissed","reason":"Not what it saw","rev":5,"at":1797933950},{"kind":"decided","actor":{"kind":"operator"},"decision":"reopen","from":"resolved","to":"open","reason":"Still lost on a new board","group":"f-000000000001","rev":4,"at":1797933930},{"kind":"decided","actor":{"kind":"operator"},"decision":"resolve","from":"open","to":"resolved","reason":"Fixed by pull request 31","group":"f-000000000001","rev":3,"at":1797933850},{"kind":"linked","actor":{"kind":"operator"},"link":{"kind":"repeat","finding":"f-000000000001"},"rev":2,"at":1797933670},{"kind":"captured","actor":{"kind":"reviewer","audit_id":"audit-1","name":"manual review"},"rev":1,"at":1797933630}],"next_before":null}
+      },
+      {
+        "note": "A files the first bug anew, not knowing that it was resolved",
+        "as": "rs-dev-a",
+        "at": 1797934070,
+        "submit": {"submission_id":"sub-filter-06","description":"The filter does not survive a reload","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board"},
+        "status": 200,
+        "reply": {"ok":true,"id":"f-000000000006","rev":1,"replayed":false}
+      },
+      {
+        "note": "Grouped under the resolved head, it stays Open",
+        "as": "operator",
+        "at": 1797934080,
+        "act": {"action":"link","id":"f-000000000006","if_rev":1,"link":{"kind":"repeat","finding":"f-000000000001"}},
+        "status": 200,
+        "reply": {"ok":true,"finding":{"id":"f-000000000006","seq":6,"rev":2,"state":"open","submission_id":"sub-filter-06","description":"The filter does not survive a reload","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":0,"created_at":1797934070,"updated_at":1797934080,"same_as":"f-000000000001","fix":null,"decided_at":null,"seen_at":1797934070}}
+      },
+      {
+        "note": "A report made after the resolve means that the problem came back",
+        "at": 1797934090,
+        "count": "",
+        "status": 200,
+        "reply": {"open":2,"deferred":0,"resolved":3,"dismissed":1,"problems":{"open":0,"fix_waits":1,"came_back":1}}
+      },
+      {
+        "note": "Counts for A: a problem counts when any of its findings is A's, the audit of its turn included",
+        "at": 1797934100,
+        "count": "lineage=a0a0a0a0-0000-4000-8000-00000000000a",
+        "status": 200,
+        "reply": {"open":1,"deferred":0,"resolved":2,"dismissed":1,"problems":{"open":0,"fix_waits":1,"came_back":1}}
+      },
+      {
+        "note": "Resolving it once more enters only the new report: nothing else was left to decide",
+        "as": "operator",
+        "at": 1797934110,
+        "act": {"action":"resolve","id":"f-000000000001","if_rev":6,"reason":"Fixed for good","group":true,"members":[{"id":"f-000000000006","if_rev":2},{"id":"f-000000000005","if_rev":6},{"id":"f-000000000002","if_rev":6}]},
+        "status": 200,
+        "reply": {"ok":true,"finding":{"id":"f-000000000001","seq":1,"rev":6,"state":"resolved","submission_id":"sub-filter-01","description":"The search forgets its filter after a reload","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":1,"created_at":1797933610,"updated_at":1797933980,"same_as":null,"fix":{"ref":"dddddddddddddddddddddddddddddddddddddddd","at":1797933960,"by":"operator"},"decided_at":1797933980,"seen_at":1797933890},"members":[{"id":"f-000000000006","seq":6,"rev":3,"state":"resolved","submission_id":"sub-filter-06","description":"The filter does not survive a reload","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":0,"created_at":1797934070,"updated_at":1797934110,"same_as":"f-000000000001","fix":null,"decided_at":1797934110,"seen_at":1797934070},{"id":"f-000000000005","seq":5,"rev":6,"state":"resolved","submission_id":"sub-filter-04","description":"Saved filters are gone when the page is opened again","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":0,"created_at":1797933810,"updated_at":1797933980,"same_as":"f-000000000001","fix":{"ref":"https://example.com/pull/34","at":1797933880,"by":"agent"},"decided_at":1797933980,"seen_at":1797933810},{"id":"f-000000000002","seq":2,"rev":6,"state":"resolved","submission_id":"sub-filter-02","description":"Reloading the board clears the filter box","impact":"Work is done twice","evidence":[{"text":"Seen on an empty board"}],"next_check":"Do it once more on a new board","note":null,"author":{"kind":"agent","lineage":"b0b0b0b0-0000-4000-8000-00000000000b","name":"rs-dev-b"},"source":{"lineage":"b0b0b0b0-0000-4000-8000-00000000000b","label":"rs-dev-b"},"run":{"id":"R1221-0a0a","step":"S2"},"turn":null,"revision":null,"repeats":0,"created_at":1797933620,"updated_at":1797933980,"same_as":"f-000000000001","fix":{"ref":"https://example.com/pull/31","at":1797933720,"by":"agent"},"decided_at":1797933980,"seen_at":1797933620}]}
+      },
+      {
+        "note": "No problem has come back now",
+        "at": 1797934120,
+        "count": "",
+        "status": 200,
+        "reply": {"open":1,"deferred":0,"resolved":4,"dismissed":1,"problems":{"open":0,"fix_waits":1,"came_back":0}}
+      }
+    ],
+    "matches": [
+      {
+        "note": "B is about to file the bug that was resolved: it is found, with its fix, under its head's words",
+        "as": "rs-dev-b",
+        "match": {"description":"The search forgets its filter after a reload"},
+        "status": 200,
+        "reply": {"matches":[{"id":"f-000000000001","description":"The search forgets its filter after a reload","state":"resolved","fix":{"ref":"dddddddddddddddddddddddddddddddddddddddd","at":1797933960,"by":"operator"},"strength":"strong"}]}
+      },
+      {
+        "note": "The words of a member find the problem it is grouped under, once",
+        "as": "rs-dev-b",
+        "match": {"description":"Reloading the board clears the filter box"},
+        "status": 200,
+        "reply": {"matches":[{"id":"f-000000000001","description":"The search forgets its filter after a reload","state":"resolved","fix":{"ref":"dddddddddddddddddddddddddddddddddddddddd","at":1797933960,"by":"operator"},"strength":"strong"}]}
+      },
+      {
+        "note": "An open problem with a claimed fix",
+        "as": "rs-dev-a",
+        "match": {"description":"A card shows its due time one hour late"},
+        "status": 200,
+        "reply": {"matches":[{"id":"f-000000000004","description":"A card shows its due time one hour late","state":"open","fix":{"ref":"https://example.com/pull/33","at":1797933760,"by":"agent"},"strength":"strong"}]}
+      },
+      {
+        "note": "Nothing alike: an empty list, and the agent files as before",
+        "as": "rs-dev-a",
+        "match": {"description":"Exported pages have no page numbers"},
+        "status": 200,
+        "reply": {"matches":[]}
+      }
+    ],
+    "invalid": [
+      {"why":"a group decision that does not say which members were read","act":{"action":"resolve","id":"f-000000000001","if_rev":1,"reason":"r","group":true}},
+      {"why":"members of a decision about one finding","act":{"action":"resolve","id":"f-000000000001","if_rev":1,"reason":"r","members":[]}},
+      {"why":"a group that is false","act":{"action":"resolve","id":"f-000000000001","if_rev":1,"reason":"r","group":false,"members":[]}},
+      {"why":"a member without the rev that was read","act":{"action":"resolve","id":"f-000000000001","if_rev":1,"reason":"r","group":true,"members":[{"id":"f-000000000002"}]}},
+      {"why":"a member named twice","act":{"action":"resolve","id":"f-000000000001","if_rev":1,"reason":"r","group":true,"members":[{"id":"f-000000000002","if_rev":1},{"id":"f-000000000002","if_rev":2}]}},
+      {"why":"the head among its members","act":{"action":"resolve","id":"f-000000000001","if_rev":1,"reason":"r","group":true,"members":[{"id":"f-000000000001","if_rev":1}]}},
+      {"why":"an ungroup without the rev it read","act":{"action":"ungroup","id":"f-000000000002"}},
+      {"why":"an ungroup that names the head","act":{"action":"ungroup","id":"f-000000000002","if_rev":2,"finding":"f-000000000001"}},
+      {"why":"a claim that names its session","fix":{"submission_id":"fix-invalid-01","id":"f-000000000001","ref":"https://example.com/pull/1","lineage":"b0b0b0b0-0000-4000-8000-00000000000b"}},
+      {"why":"a claim that resolves","fix":{"submission_id":"fix-invalid-01","id":"f-000000000001","ref":"https://example.com/pull/1","action":"resolve"}},
+      {"why":"a claim of a commit","fix":{"submission_id":"fix-invalid-01","id":"f-000000000001","ref":"dddddddddddddddddddddddddddddddddddddddd"}},
+      {"why":"a claim of an unsafe link","fix":{"submission_id":"fix-invalid-01","id":"f-000000000001","ref":"http://example.com/pull/1"}},
+      {"why":"a claim without a retry id","fix":{"id":"f-000000000001","ref":"https://example.com/pull/1"}},
+      {"why":"a match for blank text","match":{"description":" \n"}},
+      {"why":"a match that asks for one state","match":{"description":"d","state":"open"}}
+    ]
+  }
 }

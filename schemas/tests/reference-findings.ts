@@ -7,11 +7,15 @@ import { isDeepStrictEqual } from 'node:util';
 
 import {
   FINDING_HISTORY_PAGE,
+  FINDING_MATCHES_MAX,
   FINDING_REFUSALS,
   FINDING_STATES,
   type FindingAction,
   type FindingCountsRequest,
+  type FindingDecisionAction,
   type FindingEntry,
+  type FindingFixClaim,
+  type FindingMatchRequest,
   type FindingObserver,
   type FindingReadRequest,
   type FindingRecord,
@@ -19,6 +23,7 @@ import {
   type FindingSubmission,
   finding_next_state,
   finding_note_description,
+  finding_problem,
 } from '../src/findings.ts';
 import type { MemoryRecord, MemoryWriteRequest } from '../src/shared-memory.ts';
 
@@ -32,7 +37,8 @@ export interface Answer {
   reply: Record<string, unknown>;
 }
 interface Held {
-  record: FindingRecord;
+  /** `same_as` here is the finding's own newest group entry; what is served is where the chain of them ends. */
+  record: FindingRecord & { same_as: string | null };
   history: FindingEntry[];
 }
 /** An entry before the store gives it a rev and a time. */
@@ -43,7 +49,7 @@ const refuse = (code: FindingRefusal, more: Record<string, unknown> = {}): Answe
 
 export class ReferenceFindings {
   private readonly held = new Map<string, Held>();
-  private readonly submissions = new Map<string, { body: FindingSubmission; id: string; rev: number }>();
+  private readonly submissions = new Map<string, { body: FindingSubmission | FindingFixClaim; id: string; rev: number }>();
   private readonly promotions = new Map<string, string>();
   private readonly notes = new Map<string, MemoryRecord>();
   private note_rev = 0;
@@ -61,41 +67,65 @@ export class ReferenceFindings {
     return ok({ ok: true, record });
   }
 
-  submit(body: FindingSubmission, { observer, place }: Producer, at: number): Answer {
-    const producer = observer.kind === 'agent' ? observer.lineage : observer.audit_id;
-    const key = JSON.stringify([observer.kind, producer, body.submission_id]);
-    const before = this.submissions.get(key);
-    if (before !== undefined) {
-      if (!isDeepStrictEqual(before.body, body)) return refuse('submission_conflict', { id: before.id });
-      return ok({ ok: true, id: before.id, rev: before.rev, replayed: true });
-    }
-    const { repeats, ...report } = body;
-    let record: FindingRecord;
-    if (repeats === undefined) {
-      record = this.create({ ...report, note: null, author: observer, ...place }, { kind: 'captured', actor: observer }, at);
-    } else {
+  submit(body: FindingSubmission, producer: Producer, at: number): Answer {
+    const { observer, place } = producer;
+    return this.once(body, producer, () => {
+      const { repeats, ...report } = body;
+      if (repeats === undefined) return this.create({ ...report, note: null, author: observer, ...place }, { kind: 'captured', actor: observer }, at);
       const target = this.held.get(repeats);
-      if (target === undefined) return refuse('unknown_finding');
-      record = this.append(target, { kind: 'repeated', actor: observer, ...place, ...report }, at, { repeats: target.record.repeats + 1 });
-    }
-    this.submissions.set(key, { body, id: record.id, rev: record.rev });
-    return ok({ ok: true, id: record.id, rev: record.rev, replayed: false });
+      return target && this.append(target, { kind: 'repeated', actor: observer, ...place, ...report }, at, { repeats: target.record.repeats + 1, seen_at: at });
+    });
   }
 
-  act(action: FindingAction, at: number): Answer {
+  /** No producer: no pane, or one the bridge cannot tie to a session. */
+  claim(body: FindingFixClaim, producer: Producer | undefined, at: number): Answer {
+    if (producer?.observer.kind !== 'agent') return refuse('no_writer');
+    const { observer: actor, place } = producer;
+    const { id, submission_id, ref } = body;
+    return this.once(body, producer, () => {
+      const target = this.held.get(id);
+      return target && this.append(target, { kind: 'claimed', actor, submission_id, ...place, ref }, at, { fix: { ref, at, by: 'agent' } });
+    });
+  }
+
+  /** `by` is a session that sends an action: it has no decision secret, whatever it asks for. */
+  act(action: FindingAction, at: number, by?: Producer): Answer {
+    if (by !== undefined) return refuse('not_operator');
     if (action.action === 'promote') return this.promote(action.key, action.rev, at);
     const target = this.held.get(action.id);
     if (target === undefined) return refuse('unknown_finding');
-    if (target.record.rev !== action.if_rev) return refuse('stale_rev', { current: target.record });
+    if ('group' in action) return this.decide_problem(action, target, at);
+    if (target.record.rev !== action.if_rev) return refuse('stale_rev', { current: this.wire(target) });
     const actor = { kind: 'operator' } as const;
     if (action.action === 'link') {
-      if (action.link.kind === 'repeat' && !this.held.has(action.link.finding)) return refuse('unknown_finding');
-      return ok({ ok: true, finding: this.append(target, { kind: 'linked', actor, link: action.link }, at) });
+      const { link } = action;
+      if (link.kind === 'fix') return ok({ ok: true, finding: this.append(target, { kind: 'linked', actor, link }, at, { fix: { ref: link.ref, at, by: 'operator' } }) });
+      const other = this.held.get(link.finding);
+      if (other === undefined) return refuse('unknown_finding');
+      const head = this.head(other).record.id;
+      if (head === action.id) return refuse('group_cycle');
+      return ok({ ok: true, finding: this.append(target, { kind: 'linked', actor, link: { kind: 'repeat', finding: head } }, at, { same_as: head }) });
     }
-    const from = target.record.state;
-    const to = finding_next_state(from, action.action);
-    if (to === null) return refuse('bad_transition');
-    return ok({ ok: true, finding: this.append(target, { kind: 'decided', actor, decision: action.action, from, to, reason: action.reason }, at, { state: to }) });
+    if (action.action === 'ungroup') {
+      if (target.record.same_as === null) return refuse('not_grouped');
+      return ok({ ok: true, finding: this.append(target, { kind: 'ungrouped', actor, finding: this.head(target).record.id }, at, { same_as: null }) });
+    }
+    const finding = this.decide(target, action, at);
+    return finding === null ? refuse('bad_transition') : ok({ ok: true, finding });
+  }
+
+  /** Same words, ignoring case, is strong; nothing else matches. The real matcher is the bridge's. */
+  match({ description }: FindingMatchRequest): Answer {
+    const said = description.toLowerCase();
+    const matches = this.problems()
+      .filter((problem) => problem.some(({ record }) => record.description.toLowerCase() === said))
+      .slice(0, FINDING_MATCHES_MAX)
+      .map((problem) => {
+        const { state, fix } = this.stands(problem);
+        const { id, description } = problem[0].record;
+        return { id, description, state, fix, strength: 'strong' };
+      });
+    return ok({ matches });
   }
 
   read(request: FindingReadRequest): Answer {
@@ -104,7 +134,7 @@ export class ReferenceFindings {
       const { before } = request;
       const history = (found?.history ?? []).filter((entry) => before === undefined || entry.rev < before).reverse();
       const shown = history.slice(0, FINDING_HISTORY_PAGE);
-      return ok({ finding: found?.record ?? null, history: shown, next_before: history.length > shown.length ? shown.at(-1)!.rev : null });
+      return ok({ finding: found ? this.wire(found) : null, history: shown, next_before: history.length > shown.length ? shown.at(-1)!.rev : null });
     }
     const { state, lineage, limit, before } = request;
     const matching = this.records(lineage)
@@ -116,13 +146,71 @@ export class ReferenceFindings {
 
   count({ lineage }: FindingCountsRequest): Answer {
     const records = this.records(lineage);
-    return ok(Object.fromEntries(FINDING_STATES.map((state) => [state, records.filter((record) => record.state === state).length])));
+    const standings = this.problems()
+      .filter((problem) => lineage === undefined || problem.some(({ record }) => record.source.lineage === lineage))
+      .map((problem) => this.stands(problem).standing);
+    return ok({
+      ...Object.fromEntries(FINDING_STATES.map((state) => [state, records.filter((record) => record.state === state).length])),
+      problems: Object.fromEntries((['open', 'fix_waits', 'came_back'] as const).map((waits) => [waits, standings.filter((standing) => standing === waits).length])),
+    });
+  }
+
+  /** The receipt of a request that a producer sends once: `store` runs only for an id it has not used. */
+  private once(body: FindingSubmission | FindingFixClaim, { observer }: Producer, store: () => FindingRecord | undefined): Answer {
+    const key = JSON.stringify([observer.kind, observer.kind === 'agent' ? observer.lineage : observer.audit_id, body.submission_id]);
+    const before = this.submissions.get(key);
+    if (before !== undefined) {
+      if (!isDeepStrictEqual(before.body, body)) return refuse('submission_conflict', { id: before.id });
+      return ok({ ok: true, id: before.id, rev: before.rev, replayed: true });
+    }
+    const record = store();
+    if (record === undefined) return refuse('unknown_finding');
+    this.submissions.set(key, { body, id: record.id, rev: record.rev });
+    return ok({ ok: true, id: record.id, rev: record.rev, replayed: false });
+  }
+
+  private head(held: Held): Held {
+    return held.record.same_as === null ? held : this.head(this.held.get(held.record.same_as)!);
+  }
+
+  /** Every problem: its head, then its members, newest first. */
+  private problems(): Array<[Held, ...Held[]]> {
+    const newest = [...this.held.values()].sort((a, b) => b.record.seq - a.record.seq);
+    return newest.filter((held) => held.record.same_as === null).map((head) => [head, ...newest.filter((held) => held !== head && this.head(held) === head)]);
+  }
+
+  private stands([head, ...members]: [Held, ...Held[]]) {
+    return finding_problem([head.record, ...members.map(({ record }) => record)]);
+  }
+
+  /** The record as served. */
+  private wire(held: Held): FindingRecord {
+    return { ...held.record, same_as: held.record.same_as === null ? null : this.head(held).record.id };
+  }
+
+  private decide(target: Held, { action, reason }: FindingDecisionAction, at: number, group?: string): FindingRecord | null {
+    const from = target.record.state;
+    const to = finding_next_state(from, action);
+    if (to === null) return null;
+    const entry = { kind: 'decided', actor: { kind: 'operator' }, decision: action, from, to, reason, ...(group && { group }) } as const;
+    return this.append(target, entry, at, { state: to, decided_at: at });
+  }
+
+  private decide_problem(action: FindingDecisionAction, target: Held, at: number): Answer {
+    const problem = this.problems().find((held) => held[0] === this.head(target))!;
+    const [head, ...members] = problem;
+    const read = new Map((action.members ?? []).map((member) => [member.id, member.if_rev]));
+    const seen = head === target && head.record.rev === action.if_rev && members.length === read.size && members.every(({ record }) => read.get(record.id) === record.rev);
+    if (!seen) return refuse('stale_group', { current: problem.map((held) => this.wire(held)) });
+    const decided = problem.map((held) => this.decide(held, action, at, action.id));
+    if (decided.every((record) => record === null)) return refuse('bad_transition');
+    return ok({ ok: true, finding: this.wire(head), members: members.map((held) => this.wire(held)) });
   }
 
   private promote(key: string, rev: number, at: number): Answer {
     const once = JSON.stringify([key, rev]);
     const before = this.promotions.get(once);
-    if (before !== undefined) return ok({ ok: true, finding: this.held.get(before)!.record });
+    if (before !== undefined) return ok({ ok: true, finding: this.wire(this.held.get(before)!) });
     const note = this.notes.get(key) ?? null;
     if (note?.rev !== rev) return refuse('stale_note', { current: note });
     const description = finding_note_description(note.value);
@@ -150,20 +238,21 @@ export class ReferenceFindings {
   }
 
   private records(lineage: string | undefined): FindingRecord[] {
-    return [...this.held.values()].map(({ record }) => record).filter((record) => lineage === undefined || record.source.lineage === lineage);
+    return [...this.held.values()].map((held) => this.wire(held)).filter((record) => lineage === undefined || record.source.lineage === lineage);
   }
 
-  private create(fields: Omit<FindingRecord, 'id' | 'seq' | 'rev' | 'state' | 'repeats' | 'created_at' | 'updated_at'>, first: NewEntry, at: number): FindingRecord {
+  private create(fields: Omit<FindingRecord, 'id' | 'seq' | 'rev' | 'state' | 'repeats' | 'created_at' | 'updated_at' | 'same_as' | 'fix' | 'decided_at' | 'seen_at'>, first: NewEntry, at: number): FindingRecord {
     const seq = this.held.size + 1;
-    const record: FindingRecord = { id: `f-${String(seq).padStart(12, '0')}`, seq, rev: 1, state: 'open', ...fields, repeats: 0, created_at: at, updated_at: at };
+    const made = { id: `f-${String(seq).padStart(12, '0')}`, seq, rev: 1, state: 'open', ...fields } as const;
+    const record = { ...made, repeats: 0, created_at: at, updated_at: at, same_as: null, fix: null, decided_at: null, seen_at: at };
     this.held.set(record.id, { record, history: [{ ...first, rev: 1, at }] });
     return record;
   }
 
-  private append(target: Held, entry: NewEntry, at: number, change: Partial<FindingRecord> = {}): FindingRecord {
+  private append(target: Held, entry: NewEntry, at: number, change: Partial<Held['record']> = {}): FindingRecord {
     const rev = target.record.rev + 1;
     target.history.push({ ...entry, rev, at });
     target.record = { ...target.record, ...change, rev, updated_at: at };
-    return target.record;
+    return this.wire(target);
   }
 }

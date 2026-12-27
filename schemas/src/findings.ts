@@ -8,9 +8,9 @@
  *   a decision kept in one could be erased by the agent it is about. A finding is its own record: no memory key reaches
  *   it, nothing removes it, and its history is append-only. It lives under the same Shared memory switch, and
  *   `tldrack memory observe` still writes a plain note.
- * - **Three doors.** A session's pane POSTs a *submission* to FINDINGS_ROUTE. The operator's page POSTs an *action*
- *   (promote, link, or a decision) to FINDINGS_ACTION_ROUTE. A reviewer's submission has the same shape but reaches the
- *   store inside the bridge, never over HTTP.
+ * - **Three doors.** A session's pane POSTs a *submission* to FINDINGS_ROUTE, or a *fix claim* to FINDINGS_FIX_ROUTE.
+ *   The operator's page POSTs an *action* (promote, link, ungroup, or a decision) to FINDINGS_ACTION_ROUTE. A reviewer's
+ *   submission has the same shape but reaches the store inside the bridge, never over HTTP.
  * - **Who is never in a request.** Requests are strict. A submission that carries an author, a source, a run or a state
  *   is refused: the bridge stamps those from the pane (or the audit), and a finding always starts Open.
  * - **Revision.** A finding's `rev` is the number of entries in its history: 1 when made, one more per entry. An action
@@ -18,13 +18,29 @@
  *   finding as it stands. A client never retries a decision on its own.
  * - **Order.** `seq` is a finding's place in the store, given once. Pages are newest first by `seq`, so a decision or a
  *   repeat moves no row and a cursor never skips or repeats one.
- * - **Safe to retry.** A `submission_id` belongs to its producer (the pane's lineage, or the audit). The same id with
- *   the same body, compared as parsed, answers with the first receipt; with another body it is refused. A note is
+ * - **Safe to retry.** A `submission_id` belongs to its producer (the pane's lineage, or the audit), and its reports and
+ *   fix claims share one set of ids. The same id with the same body, compared as parsed, answers with the first receipt;
+ *   with another body, or as the other kind of request, it is refused. A note is
  *   promoted once per key and rev: again, even after the note is gone, answers with the finding it made.
  * - **A repeat** (`repeats` in a submission) adds a whole report, with its own observer, to an existing finding. It
  *   makes no new finding and changes no decision.
- * - **Text stays on its route.** The counts read holds four numbers. A finding's text is read only from FINDINGS_ROUTE:
- *   never in a refusal's message, a hook reply, the snapshot, an event or a log line.
+ * - **A problem** is a head finding and the findings grouped under it: `same_as` names the head, and is null on a head. The
+ *   operator groups with a `link` of kind `repeat`, and `ungroup` undoes it. Only a finding's own newest `linked` repeat
+ *   or `ungrouped` entry says where it belongs. A link to a grouped finding is stored as a link to that one's head, and a
+ *   link that would put a head under its own problem is refused (`group_cycle`). A head that joins another problem brings
+ *   its members, and takes them along when it is ungrouped. Each finding keeps its own observer, history and state.
+ *   A store may hold `repeat` links from before problems, which nothing checked. They group too, taken in the order they
+ *   were made; one that would close a loop groups nothing.
+ * - **A problem is decided whole, or not at all.** A decision with `group: true` names the head and every member, each at
+ *   the rev that was read. One that has moved, joined or left since makes it stale (`stale_group`), and the 409 carries
+ *   the problem as it stands. In one transaction the decision then enters every finding whose state it applies to; one
+ *   that is settled already keeps its own decision, and gets no entry. When it applies to none it is `bad_transition`.
+ * - **A fix claim** is a session's word that a pull request fixes a finding. It adds an entry and changes no state.
+ * - **Came back** is derived, never stored, and changes no state: `finding_problem` owns it.
+ * - **Text stays on its routes.** The counts read holds numbers only. A finding's text is read only from FINDINGS_ROUTE
+ *   and FINDINGS_MATCH_ROUTE: never in a URL, a refusal's message, a hook reply, the snapshot, an event or a log line.
+ * - **A bridge from before problems** sends none of `same_as`, `fix`, `decided_at`, `seen_at` and the counts' `problems`,
+ *   and answers 404 on the two newer routes. Absent is unknown: never "in no group", "no fix" or zero.
  */
 import { z } from 'zod';
 
@@ -45,8 +61,12 @@ import {
 export const FINDINGS_ROUTE = '/findings';
 /** GET: how many findings are in each state, and nothing else. */
 export const FINDINGS_COUNTS_ROUTE = '/findings/counts';
-/** POST: the operator's promote, link and decisions, with the decision secret. */
+/** POST: the operator's promote, link, ungroup and decisions, with the decision secret. */
 export const FINDINGS_ACTION_ROUTE = '/findings/action';
+/** POST: a session's claim that a pull request fixes a finding. */
+export const FINDINGS_FIX_ROUTE = '/findings/fix';
+/** POST: the known problems a description looks like. A read, by POST so that the text is in no URL. */
+export const FINDINGS_MATCH_ROUTE = '/findings/match';
 
 // ── Bounds ────────────────────────────────────────────────────────────────────────────────────────────────────
 // Text is counted in UTF-8 bytes, which TypeScript and Python agree on; string lengths differ past U+FFFF.
@@ -66,21 +86,28 @@ export const FINDING_BODY_MAX_BYTES = 36 * 1024;
 export const FINDING_HISTORY_MAX = 500;
 /** Repeats one finding takes. Under FINDING_HISTORY_MAX, so repeats can never use up the room decisions need. */
 export const FINDING_REPEATS_MAX = 100;
-/** Submissions one producer may have stored, repeats included: one session cannot fill the store. */
+/** Fix claims one finding takes. With FINDING_REPEATS_MAX, still far under FINDING_HISTORY_MAX: the same reason. */
+export const FINDING_CLAIMS_MAX = 50;
+/** Findings in one problem, its head included. A link that would pass it is refused (`full`). */
+export const FINDING_GROUP_MAX = 100;
+/** Submissions one producer may have stored, repeats and fix claims included: one session cannot fill the store. */
 export const FINDING_PRODUCER_MAX = 200;
 /** Findings the store holds. Nothing is ever evicted to make room. */
 export const FINDING_STORE_MAX = 10_000;
 /** What the store holds in all: the compact JSON bytes of its findings and their history. */
 export const FINDING_STORE_MAX_BYTES = 64 * 1024 * 1024;
 /**
- * The end of FINDING_STORE_MAX_BYTES that only links and decisions may use. A submission, a repeat or a promotion that
- * would pass the rest is refused, so what agents store can never use up the room the operator needs to decide.
+ * The end of FINDING_STORE_MAX_BYTES that only links, ungroups and decisions may use. A submission, a repeat, a
+ * fix claim or a promotion that would pass the rest is refused, so what agents store can never use up the room the
+ * operator needs to decide.
  */
 export const FINDING_STORE_DECISION_BYTES = 4 * 1024 * 1024;
 export const FINDINGS_PAGE_DEFAULT = 25;
 export const FINDINGS_PAGE_MAX = 100;
 /** History entries in one detail reply; `before` reads further back. */
 export const FINDING_HISTORY_PAGE = 50;
+/** Problems in one match reply. */
+export const FINDING_MATCHES_MAX = 5;
 /** Characters in a refusal's message. */
 export const FINDING_ERROR_MAX = 500;
 
@@ -193,6 +220,20 @@ export const finding_submission_reply_schema = z.object({
 });
 export type FindingSubmissionReply = z.infer<typeof finding_submission_reply_schema>;
 
+// ── A fix claim: POST /findings/fix ───────────────────────────────────────────────────────────────────────────
+
+/**
+ * "This pull request fixes that finding", from a session's pane. `id` may name a head or a member: a fix counts for the
+ * whole problem. 200 is `finding_submission_reply_schema`, a receipt for the entry the claim made.
+ */
+export const finding_fix_claim_schema = z.strictObject({
+  submission_id: finding_submission_id_schema,
+  id: finding_id_schema,
+  /** The pull request. A commit is no claim: the operator could not open it. */
+  ref: finding_link_schema,
+});
+export type FindingFixClaim = z.infer<typeof finding_fix_claim_schema>;
+
 // ── An action: POST /findings/action ──────────────────────────────────────────────────────────────────────────
 
 /**
@@ -208,8 +249,8 @@ export const finding_promote_schema = z.strictObject({
 export type FindingPromote = z.infer<typeof finding_promote_schema>;
 
 /**
- * What the operator attaches to a finding: another finding that reports the same bug (each keeps its own observer and
- * its own state), or evidence of a fix, a link or a commit. A fix resolves nothing until the operator says so.
+ * What the operator attaches to a finding: another finding that reports the same bug, which groups this one under it, or
+ * evidence of a fix, a link or a commit. A fix resolves nothing until the operator says so.
  */
 export const finding_attachment_schema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('repeat'), finding: finding_id_schema }),
@@ -222,22 +263,49 @@ export const finding_link_action_schema = z
   .refine(({ id, link }) => link.kind !== 'repeat' || link.finding !== id, { path: ['link', 'finding'], message: 'a finding does not repeat itself' });
 export type FindingLinkAction = z.infer<typeof finding_link_action_schema>;
 
-export const finding_decision_schema = z.strictObject({
-  action: z.enum(FINDING_DECISIONS),
-  id: finding_id_schema,
-  if_rev: rev_schema,
-  reason: finding_reason_schema,
-});
+/** Take a finding out of the problem it is grouped under. Refused (`not_grouped`) for one that is under no head. */
+export const finding_ungroup_schema = z.strictObject({ action: z.literal('ungroup'), id: finding_id_schema, if_rev: rev_schema });
+export type FindingUngroup = z.infer<typeof finding_ungroup_schema>;
+
+/**
+ * A decision about one finding, or with `group: true` about the whole problem `id` is the head of. `members` is then the
+ * rest of the problem as the operator saw it, each at the rev that was read, and empty for a problem of one. The two go
+ * together, so a client that forgets the members is refused instead of deciding about the head alone.
+ */
+export const finding_decision_schema = z
+  .strictObject({
+    action: z.enum(FINDING_DECISIONS),
+    id: finding_id_schema,
+    if_rev: rev_schema,
+    reason: finding_reason_schema,
+    group: z.literal(true).optional(),
+    members: z
+      .array(z.strictObject({ id: finding_id_schema, if_rev: rev_schema }))
+      .max(FINDING_GROUP_MAX - 1)
+      .optional(),
+  })
+  .refine(({ group, members }) => (group === undefined) === (members === undefined), { path: ['members'], message: 'a group decision, and no other, names its members' })
+  .refine(({ id, members = [] }) => new Set([id, ...members.map((member) => member.id)]).size === members.length + 1, {
+    path: ['members'],
+    message: 'a problem holds a finding once, and its head is not a member',
+  });
 export type FindingDecisionAction = z.infer<typeof finding_decision_schema>;
 
-export const finding_action_schema = z.discriminatedUnion('action', [finding_promote_schema, finding_link_action_schema, finding_decision_schema]);
+export const finding_action_schema = z.discriminatedUnion('action', [
+  finding_promote_schema,
+  finding_link_action_schema,
+  finding_ungroup_schema,
+  finding_decision_schema,
+]);
 export type FindingAction = z.infer<typeof finding_action_schema>;
 
 // ── A record ──────────────────────────────────────────────────────────────────────────────────────────────────
 
+const agent_schema = z.object({ kind: z.literal('agent'), lineage: lineage_schema, name: label_schema });
+
 /** Who saw the bug. A label is the name when it was written; the lineage or the audit id is the identity. */
 export const finding_observer_schema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('agent'), lineage: lineage_schema, name: label_schema }),
+  agent_schema,
   z.object({ kind: z.literal('reviewer'), audit_id: stamp_schema, name: label_schema }),
 ]);
 export type FindingObserver = z.infer<typeof finding_observer_schema>;
@@ -267,6 +335,14 @@ export const finding_note_schema = z.object({
 });
 export type FindingNote = z.infer<typeof finding_note_schema>;
 
+/** The newest fix of a finding, attached (`operator`) or claimed (`agent`), whichever came last. */
+export const finding_fix_schema = z.object({
+  ref: z.union([finding_link_schema, z.string().regex(FINDING_REVISION_RE)]),
+  at: at_schema,
+  by: z.enum(['operator', 'agent']),
+});
+export type FindingFix = z.infer<typeof finding_fix_schema>;
+
 /**
  * A finding as it stands. It came from a submission or from a note, never both. A note says nothing about impact, a
  * next check or evidence, so a promoted finding has none (null, and no items) rather than invented ones.
@@ -290,6 +366,14 @@ export const finding_record_schema = z
     /** Epoch seconds: when it was made, and when its newest entry was. */
     created_at: at_schema,
     updated_at: at_schema,
+    // Each is absent on a bridge from before problems, and is about this finding alone: `finding_problem` reads a whole one.
+    /** The head of the problem this is grouped under, however many links away; null when it is a head itself. */
+    same_as: finding_id_schema.nullable().optional(),
+    fix: finding_fix_schema.nullable().optional(),
+    /** When its newest decision was, or null before the first. */
+    decided_at: at_schema.nullable().optional(),
+    /** When it was last reported: its newest repeat, or when it was made. */
+    seen_at: at_schema.optional(),
   })
   .superRefine((record, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
@@ -299,8 +383,59 @@ export const finding_record_schema = z
     }
     const misplaced = place_issue(record.author, record);
     if (misplaced !== null) issue('author', misplaced);
+    if (record.same_as === record.id) issue('same_as', 'a finding is not grouped under itself');
+    if (record.decided_at === null && record.state !== 'open') issue('decided_at', 'only a decision takes a finding out of Open');
   });
 export type FindingRecord = z.infer<typeof finding_record_schema>;
+
+// ── A problem ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Where a problem stands, one word each, in the order the operator reviews them. The first three wait for the operator. */
+export const FINDING_STANDINGS = ['came_back', 'fix_waits', 'open', 'deferred', 'resolved', 'dismissed'] as const;
+export type FindingStanding = (typeof FINDING_STANDINGS)[number];
+
+/** What a problem's standing is read from: no text. */
+export type FindingStandingFacts = Pick<FindingRecord, 'state' | 'created_at' | 'fix' | 'decided_at' | 'seen_at'>;
+
+export interface FindingProblem {
+  /** Open while any of its findings is, else Deferred while any is, else the head's own. */
+  state: FindingState;
+  standing: FindingStanding;
+  /** The newest fix of any of its findings. */
+  fix: FindingFix | null;
+}
+
+/**
+ * What a problem's findings say together, the head first. The bridge's counts and match read answer by the same rules.
+ *
+ * - `came_back`: a finding of it was reported after the newest resolve, and nothing was decided about that finding since.
+ *   A new report grouped under a resolved head and a repeat on a resolved finding both count. An old report grouped late
+ *   does not: it says nothing about the fix.
+ * - `fix_waits`: something is still open or deferred, and the newest fix is newer than every decision about those. A fix
+ *   from before a reopen or a defer was seen then, so it does not wait again.
+ */
+export function finding_problem(findings: readonly [FindingStandingFacts, ...FindingStandingFacts[]]): FindingProblem {
+  const newest = (times: number[]) => Math.max(Number.NEGATIVE_INFINITY, ...times);
+  const waiting = findings.filter(({ state }) => state === 'open' || state === 'deferred');
+  const resolved = findings.filter(({ state }) => state === 'resolved');
+  const state = waiting.find((finding) => finding.state === 'open')?.state ?? waiting[0]?.state ?? findings[0].state;
+  const fix = findings.reduce<FindingFix | null>((best, finding) => (finding.fix && (best === null || finding.fix.at > best.at) ? finding.fix : best), null);
+  // A resolve whose time an older bridge does not say is taken as newer than everything: unknown never reads as came back.
+  const resolved_at = newest(resolved.map((finding) => finding.decided_at ?? Number.POSITIVE_INFINITY));
+  const came_back =
+    resolved.length > 0 &&
+    findings.some(({ created_at, seen_at = created_at, decided_at }) => seen_at > resolved_at && seen_at > (decided_at ?? Number.NEGATIVE_INFINITY));
+  if (came_back) return { state, standing: 'came_back', fix };
+  const fix_waits = waiting.length > 0 && fix !== null && fix.at > newest(waiting.map((finding) => finding.decided_at ?? Number.NEGATIVE_INFINITY));
+  return { state, standing: fix_waits ? 'fix_waits' : state, fix };
+}
+
+/** A whole problem on the wire: its head, then its members, newest first by `seq`. */
+const problem_schema = z
+  .array(finding_record_schema)
+  .min(1)
+  .max(FINDING_GROUP_MAX)
+  .refine(([head, ...members]) => head?.same_as === null && members.every((member) => member.same_as === head.id), 'a problem is its head, then what is grouped under it');
 
 /**
  * A promoted finding's description: the note's text from its first non-blank character, cut to the longest whole
@@ -319,14 +454,22 @@ export function finding_note_description(value: unknown): string | null {
 const entry_fields = { rev: rev_schema, at: at_schema };
 const operator_schema = z.object({ kind: z.literal('operator') });
 
-/** One entry per rev, never edited. The first says how the finding was made; what was reported then is the record. */
+/**
+ * One entry per rev, never edited. The first says how the finding was made; what was reported then is the record.
+ * `ungrouped` and `claimed` come only from a bridge that knows problems.
+ */
 export const finding_entry_schema = z
   .discriminatedUnion('kind', [
     z.object({ kind: z.literal('captured'), ...entry_fields, actor: finding_observer_schema }),
     z.object({ kind: z.literal('promoted'), ...entry_fields, actor: operator_schema }),
     /** Another sighting, whole: its own observer, place and evidence. */
     z.object({ kind: z.literal('repeated'), ...entry_fields, actor: finding_observer_schema, submission_id: finding_submission_id_schema, ...place_fields, ...report_fields }),
+    /** A `repeat` here names the head it was grouped under, also when the link that was asked for named a member. */
     z.object({ kind: z.literal('linked'), ...entry_fields, actor: operator_schema, link: finding_attachment_schema }),
+    /** `finding` is the head it was under: its `same_as` just before. */
+    z.object({ kind: z.literal('ungrouped'), ...entry_fields, actor: operator_schema, finding: finding_id_schema }),
+    /** A session's fix claim, and where that session was. */
+    z.object({ kind: z.literal('claimed'), ...entry_fields, actor: agent_schema, submission_id: finding_submission_id_schema, ...place_fields, ref: finding_link_schema }),
     z.object({
       kind: z.literal('decided'),
       ...entry_fields,
@@ -335,13 +478,15 @@ export const finding_entry_schema = z
       from: finding_state_schema,
       to: finding_state_schema,
       reason: finding_reason_schema,
+      /** The head of the problem it was decided with, on each finding of it. Absent when it was decided alone. */
+      group: finding_id_schema.optional(),
     }),
   ])
   .superRefine((entry, ctx) => {
     if ((entry.kind === 'captured' || entry.kind === 'promoted') !== (entry.rev === 1)) {
       ctx.addIssue({ code: 'custom', path: ['rev'], message: 'a history starts, once, with how the finding was made' });
     }
-    const misplaced = entry.kind === 'repeated' ? place_issue(entry.actor, entry) : null;
+    const misplaced = entry.kind === 'repeated' || entry.kind === 'claimed' ? place_issue(entry.actor, entry) : null;
     if (misplaced !== null) ctx.addIssue({ code: 'custom', path: ['actor'], message: misplaced });
     if (entry.kind === 'decided' && finding_next_state(entry.from, entry.decision) !== entry.to) {
       ctx.addIssue({ code: 'custom', path: ['to'], message: `${entry.decision} does not take ${entry.from} to ${entry.to}` });
@@ -357,14 +502,17 @@ export type FindingCountsRequest = z.infer<typeof finding_counts_request_schema>
 
 const count_schema = z.int().min(0).max(FINDING_STORE_MAX);
 /**
- * 200 for the counts: what a folded panel may know. The one strict reply: anything beside the four numbers is a leak,
- * so a reader refuses it whole instead of dropping it. A new field belongs on the page read.
+ * 200 for the counts: what a folded panel may know. The one strict reply: anything beside these numbers is a leak, so a
+ * reader refuses it whole instead of dropping it. A new field belongs on the page read.
+ * The four count findings, each by its own state. `problems` counts problems, each once, by the standings that wait for
+ * the operator, so its sum is what waits. With a `lineage`, a problem counts when any of its findings has that source.
  */
 export const finding_counts_reply_schema = z.strictObject({
   open: count_schema,
   deferred: count_schema,
   resolved: count_schema,
   dismissed: count_schema,
+  problems: z.strictObject({ open: count_schema, fix_waits: count_schema, came_back: count_schema }).optional(),
 });
 export type FindingCounts = z.infer<typeof finding_counts_reply_schema>;
 
@@ -436,18 +584,65 @@ export const finding_detail_reply_schema = z
   .refine((reply) => (reply.history[0]?.rev ?? 0) <= (reply.finding?.rev ?? 0), 'no entry is newer than its finding');
 export type FindingDetailReply = z.infer<typeof finding_detail_reply_schema>;
 
-/** 200 for an action: the finding as it stands after it. */
-export const finding_action_reply_schema = z.object({ ok: z.literal(true), finding: finding_record_schema });
+/**
+ * 200 for an action: the finding as it stands after it. A group decision, and nothing else, also has `members`: the rest
+ * of the problem as it stands, newest first by `seq`, those the decision did not apply to included.
+ */
+export const finding_action_reply_schema = z.object({
+  ok: z.literal(true),
+  finding: finding_record_schema,
+  members: z
+    .array(finding_record_schema)
+    .max(FINDING_GROUP_MAX - 1)
+    .optional(),
+});
 export type FindingActionReply = z.infer<typeof finding_action_reply_schema>;
+
+// ── A match: POST /findings/match ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Which known problems a description looks like. It stores nothing. Problems in every state answer, the resolved
+ * and the dismissed too, so that one that came back is recognised. Asked by a pane before it files, or by the
+ * operator's page, as GET FINDINGS_ROUTE is; a pane that names no live session is `no_writer`.
+ */
+export const finding_match_request_schema = z.strictObject({ description: report_fields.description });
+export type FindingMatchRequest = z.infer<typeof finding_match_request_schema>;
+
+/** `strong`: likely the same bug, so an agent is stopped before it files. `weak`: worth a look. The cut is the bridge's. */
+export const FINDING_STRENGTHS = ['strong', 'weak'] as const;
+export type FindingStrength = (typeof FINDING_STRENGTHS)[number];
+
+/**
+ * One problem, by its head's id and description. `state` and `fix` are the problem's (`finding_problem`), and `strength`
+ * is that of its closest finding.
+ */
+export const finding_match_schema = z.object({
+  id: finding_id_schema,
+  description: report_fields.description,
+  state: finding_state_schema,
+  fix: finding_fix_schema.nullable(),
+  strength: z.enum(FINDING_STRENGTHS),
+});
+export type FindingMatch = z.infer<typeof finding_match_schema>;
+
+/** 200 for a match: the closest first, each problem once. Empty when nothing is alike. */
+export const finding_match_reply_schema = z
+  .object({ matches: z.array(finding_match_schema).max(FINDING_MATCHES_MAX) })
+  .refine(({ matches }) => new Set(matches.map((match) => match.id)).size === matches.length, 'a problem matches once')
+  .refine(({ matches }) => matches.every((match, i) => i === 0 || match.strength === 'weak' || matches[i - 1]!.strength === 'strong'), 'a strong match comes before a weak one');
+export type FindingMatchReply = z.infer<typeof finding_match_reply_schema>;
 
 // ── Refusals ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
  * Every refusal, with its status; each one stored nothing. `invalid`: the request does not parse. `no_writer`: a
- * submission from no pane, or one the bridge cannot tie to a lineage. `not_operator`: an action without the decision
- * secret. `stale_rev`: the finding has moved past `if_rev`. `stale_note`: the note is not at the rev to promote.
+ * submission or a fix claim from no pane, or one the bridge cannot tie to a lineage. `not_operator`: an action without
+ * the decision secret, so any session's. `stale_rev`: the finding has moved past `if_rev`. `stale_group`: the problem is not the one
+ * the group decision names, or `id` is not its head. `stale_note`: the note is not at the rev to promote.
  * `submission_conflict`: this producer already used the submission id for another body. `unknown_finding`: `id`,
- * `repeats` or a linked finding is not in the store. `bad_transition`: the decision does not apply to its state.
+ * `repeats` or a linked finding is not in the store. `bad_transition`: the decision does not apply to its state, or to
+ * that of any finding of the problem. `group_cycle`: the finding to group under is in this one's own problem.
+ * `not_grouped`: there is nothing to ungroup it from.
  * `not_a_note`: the value to promote is not text. `off`: the Shared memory switch. `full`: a cap would be passed
  * (a submission and a promotion meet the store's earlier: FINDING_STORE_DECISION_BYTES).
  */
@@ -456,10 +651,13 @@ export const FINDING_REFUSALS = {
   no_writer: 403,
   not_operator: 403,
   stale_rev: 409,
+  stale_group: 409,
   stale_note: 409,
   submission_conflict: 409,
   unknown_finding: 422,
   bad_transition: 422,
+  group_cycle: 422,
+  not_grouped: 422,
   not_a_note: 422,
   off: 503,
   full: 507,
@@ -471,9 +669,11 @@ const error_schema = z.string().max(FINDING_ERROR_MAX);
 /** The 409s, each with what a reader needs to decide again. */
 export const finding_conflict_reply_schema = z.discriminatedUnion('code', [
   z.object({ ok: z.literal(false), code: z.literal('stale_rev'), error: error_schema, current: finding_record_schema }),
+  /** The whole problem that `id` is in now, its head first: the head is another finding when `id` was grouped since. */
+  z.object({ ok: z.literal(false), code: z.literal('stale_group'), error: error_schema, current: problem_schema }),
   /** The note as it stands, or null when it is gone. */
   z.object({ ok: z.literal(false), code: z.literal('stale_note'), error: error_schema, current: memory_record_schema.nullable() }),
-  /** The finding the submission id already made or repeated. */
+  /** The finding the submission id already made, repeated or claimed a fix for. */
   z.object({ ok: z.literal(false), code: z.literal('submission_conflict'), error: error_schema, id: finding_id_schema }),
 ]);
 export type FindingConflictReply = z.infer<typeof finding_conflict_reply_schema>;

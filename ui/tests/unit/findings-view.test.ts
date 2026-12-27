@@ -26,9 +26,9 @@ import { create_http_transport } from '../../src/agent-rack/rack-http-transport.
 import type { RackPayload } from '../../src/agent-rack/rack-transport.ts';
 import { build_rack_payload } from '../../src/engine/terminal/rack-view.ts';
 
-const { steps } = JSON.parse(
+const { steps, problems } = JSON.parse(
     readFileSync(new URL('../../../schemas/tests/fixtures/findings-exchange.json', import.meta.url), 'utf8'),
-) as { steps: { read?: string; reply: unknown }[] };
+) as { steps: { read?: string; reply: unknown }[]; problems: { steps: { reply: Partial<FindingDetailReply> }[] } };
 const read = <T>(query: string): T => steps.find((step) => step.read === query)!.reply as T;
 const PAGE = read<FindingPageReply>('limit=2');
 const DETAIL = read<FindingDetailReply>('id=f-000000000001');
@@ -79,6 +79,7 @@ describe('what the section says', () => {
         assert.match(outcome_text({ ...head, status: 'refused', error: 'the store is full' }, { id: ID })!, /Not recorded: the store is full/);
         assert.match(outcome_text({ ...head, status: 'unknown', error: 'no answer' }, { id: ID })!, /Not confirmed/);
         for (const entry of DETAIL.history) assert.ok(entry_text(entry));
+        for (const { reply } of problems.steps) for (const entry of reply.history ?? []) assert.ok(entry_text(entry), entry.kind);
     });
 });
 
