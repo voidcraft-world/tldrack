@@ -168,7 +168,7 @@ Nothing starts, lands or is resolved by itself.
 | **RESOLVE ALL FIXED** | No agent. It lists every problem that waits with a fix, and asks GitHub through your `gh` which have landed. **RESOLVE n** resolves the ticked ones | Nothing of your plan | Tick a fix that is not known to have landed. You can |
 | **MAKE A LESSON** | One session that reads the reports of a problem and drafts one lesson ([LEAD lessons](#lead-lessons)) | One session on your plan | Keep the lesson |
 | **FIX**, **FIX ALL** on a lesson | The same: the box, then one session for each lesson | The same | Merge, or mark the lesson fixed |
-| **MARK FIXED**, **MARK ALL FIXED** | No agent. It retires the lesson for good, because code took its place | Nothing of your plan | Tick a pull request that is not known to have landed. You can |
+| **MARK FIXED**, **MARK ALL FIXED** | No agent. It takes the lesson out of every brief, because code took its place. One that comes back can be [fixed again](#lead-lessons) | Nothing of your plan | Tick a pull request that is not known to have landed. You can |
 
 FIX is on every row that is **To do**, and in the open problem. **FIX n** is for the rows you selected, and **FIX ALL** for every
 such row in the view. At most three agents work at once, for problems and lessons together. You can set 1 to 6, and the others
@@ -272,7 +272,7 @@ states, STOP and SET ASIDE are the same. The line above the card counts every fi
 
 The agent ends with a pull request, which changes nothing about the lesson. Once it has landed, press **MARK FIXED**, or **MARK
 ALL FIXED** for every one that landed. The card's own button works before GitHub says that it landed. The lesson then leaves
-every brief, for good, and ALL LESSONS shows it as **Fixed**, with the link to what took its place. When a later run teaches it again,
+every brief, and ALL LESSONS shows it as **Fixed**, with the link to what took its place. When a later run teaches it again,
 it is the first card and names that run: the code did not hold. Such a lesson, and no other that is settled, has **FIX AGAIN**. Its agent
 is told which change was made and what came after it, and the lesson stays out of every brief meanwhile. Once the new pull request has
 landed, mark it fixed again: from then on only what comes after that brings it back, and the history keeps both.
