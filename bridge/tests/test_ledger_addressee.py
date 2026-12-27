@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from tldrack.fixes.engine import FIRST_LINE
 from tldrack.ledger.addressee import AGENT, OPERATOR, AddresseeIndex, Addressees, addressee_of, addressees, worker_sessions
 from tldrack.ledger.laya_links import link_laya_decisions
 from tldrack.ledger.relay import mark_relayed_prompts, rack_tag
@@ -67,7 +68,7 @@ def judged(conn, file_id: int, conversation: str, turns: list[tuple[str, str, st
     for idx, (origin, opener, closing) in enumerate(turns):
         at = start + 100 * idx
         conn.execute("INSERT INTO turns (file_id, idx, origin, prompt_ts) VALUES (?, ?, ?, ?)", (file_id, idx, origin, at))
-        role = "machine" if origin == "task" else "human"
+        role = {"task": "machine", "peer": "peer"}.get(origin, "human")
         add_message(conn, file_id, 10 * idx, at, role, opener, turn=idx)
         add_message(conn, file_id, 10 * idx + 1, at + 5, "agent", closing, turn=idx)
         ids.append(add_decision(conn, at + 6, decide_state(closing), conversation=conversation))
@@ -108,6 +109,29 @@ def test_every_linked_verdict_gets_the_addressee_of_the_prompt_that_opened_its_t
     # A LEAD answers the operator's own prompt; woken by the rack ("S1 closed"), it works its run's loop.
     assert [found[d] for d in lead] == [OPERATOR, AGENT]
     assert [found[d] for d in mine] == [OPERATOR, AGENT]
+
+
+@pytest.mark.parametrize(("origin", "wrapper"), [("relay", ""), ("peer", '<pasted_content id="1">\n')])
+def test_a_fix_answers_the_operator_until_another_agent_takes_over(tmp_path, origin, wrapper):
+    root = tmp_path / "ledger"
+    conn = connect(root)
+    ids = judged(
+        conn,
+        1,
+        MINE,
+        [
+            (origin, wrapper + FIRST_LINE, "I opened the pull request."),
+            ("task", "<task-notification>checks finished</task-notification>", "One check still needs your decision."),
+            ("relay", BRIEF, "I sent the result to the lead."),
+            ("peer", "Please explain <rack-fix/> in the log.", "I explained it."),
+            ("human", "Did the check pass?", "Yes."),
+        ],
+    )
+    link_laya_decisions(conn, NOW + 10_000)
+    conn.commit()
+    conn.close()
+    index = AddresseeIndex(lambda: root)()
+    assert [index.of(d) for d in ids] == [OPERATOR, OPERATOR, AGENT, AGENT, OPERATOR]
 
 
 def test_the_index_rereads_only_after_a_write_and_falls_back_to_worker_sessions(ledger, tmp_path):
