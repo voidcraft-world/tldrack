@@ -157,6 +157,7 @@ from tldrack.lead.runs import (
     scope_label,
     scope_options,
     scope_refusal,
+    stage_overlay,
     step_limit,
 )
 from tldrack.lead import stall
@@ -465,6 +466,7 @@ class LeadService:
         # (run, step) → the lock a spawn of that step holds from its claim to its brief, and a tell to it takes:
         # neither lands inside the other (§ A TELL WHILE ITS WORKER SPAWNS). Taken before `_typing`, never after it.
         self._spawns: dict[tuple[str, str], threading.Lock] = {}
+        self._group_locks: dict[str, threading.Lock] = {}
         # run → (the armed waiter's token, when it last asked), and the tokens it replaced (§ THE BACKGROUND WAIT).
         self._waiters: dict[str, tuple[str, float]] = {}
         self._superseded: dict[str, list[str]] = {}
@@ -711,10 +713,12 @@ class LeadService:
 
     def _workers(self, run: Mapping, groups: Mapping[str, dict] | None = None) -> dict[str, dict]:
         """Branch → the task group's worker record, with every merge the bridge made laid over it (runs.py
-        `merged_overlay`), so each reader (NEXT, spawn, close, the watcher) sees such a merge at once."""
+        `merged_overlay`), so each reader (NEXT, spawn, close, the watcher) sees such a merge at once, and every
+        report step's stage (`stage_overlay`)."""
         group = (groups if groups is not None else self._groups(run.get("repo"))).get(run.get("group_id") or "")
         plain = {w["branch"]: w for w in (group or {}).get("workers", []) if isinstance(w, dict)}
-        merged = merged_overlay(self.runs.steps(run["id"]), plain)
+        steps = self.runs.steps(run["id"])
+        merged = stage_overlay(steps, merged_overlay(steps, plain))
         return ci_overlay(merged, lambda url: self._repo_checks(url, run["base"], max_age=HISTORY_SECONDS))
 
     def _repo_checks(self, pr_url: str, base: str, *, max_age: float) -> bool | None:
@@ -1883,7 +1887,7 @@ class LeadService:
         reuse = follow_up or branch in self._trees(run.get("repo"))
         base = None if reuse else self._origin_base(run)
         if step["kind"] == "change" and not run.get("group_id"):
-            run = self._ensure_group(run, base or self._origin_base(run))
+            run = self._ensure_group(run["id"], base or self._origin_base(run))
         session = f"wt-{branch.replace('/', '-')}"
         claim = functools.partial(
             self.runs.note_spawn,
@@ -1954,7 +1958,18 @@ class LeadService:
             **({"replaced": replaced} if replaced else {}),
         }
 
-    def _ensure_group(self, run: Mapping, base: str) -> dict:
+    def _ensure_group(self, run_id: str, base: str) -> dict:
+        # Different steps hold different spawn locks. Recheck under the run's lock and keep it until
+        # the group id is stored, so every branch joins the group its worker will report to.
+        with self._lock:
+            lock = self._group_locks.setdefault(run_id, threading.Lock())
+        with lock:
+            run = self.runs.run(run_id)
+            if run.get("group_id"):
+                return run
+            return self._create_group(run, base)
+
+    def _create_group(self, run: Mapping, base: str) -> dict:
         status, body = self._wt(
             "POST",
             "/group-create",
@@ -3114,6 +3129,7 @@ class LeadService:
                 self.typist.drop_pending(session, RUN_ENDED)
         self.tells.reopen()
         with self._lock:  # no step of an ended run spawns again, nor takes a tell (§ A TELL WHILE ITS WORKER SPAWNS)
+            self._group_locks.pop(run["id"], None)
             for key in [k for k in self._spawns if k[0] == run["id"]]:
                 del self._spawns[key]
         # The key goes with the run, and no rebind brings it back (lead/keys.py § WHEN IT CHANGES).
@@ -3423,7 +3439,14 @@ class LeadService:
         stage = payload.get("stage")
         if stage not in WORKER_STAGES:
             raise LeadError(f"stage is one of {', '.join(WORKER_STAGES)} (finish with `lead ready`)")
-        return self._report_stage(run, step, {"stage": stage, "note": str(payload.get("note") or "")[:1000]})
+        said = {"stage": stage, "note": str(payload.get("note") or "")[:1000]}
+        if step["kind"] == "change":
+            return self._report_stage(run, step, said)
+        # In no task group: lead/runs.py § A REPORT STEP'S STAGE — see the note there.
+        if stage in ("blocked", "failed") and not said["note"].strip():
+            raise LeadError("a blocker needs an explanation")
+        self.runs.update_step(run["id"], step["step_id"], progress=said)
+        return 200, {"ok": True, "stage": stage}
 
     def verb_ready(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
         _, run, step = self._worker(caller, self._live())

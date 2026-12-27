@@ -33,10 +33,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          # Gradle's downloads (the distribution, plugins and libraries), keyed on the two files that
-          # decide them: a version bump in either is a new key, everything else reuses the last one.
+          # An exact cache hit is never updated. Include this workflow so adding a task
+          # such as lint lets the job save the extra libraries it resolves.
           cache: gradle
           cache-dependency-path: |
+            .github/workflows/android.yml
             android/gradle/libs.versions.toml
             android/gradle/wrapper/gradle-wrapper.properties
       - name: Accept the Android SDK licences

@@ -582,6 +582,12 @@ def parse_profile(entry: object, home: Path) -> Profile | None:
     )
 
 
+def claude_configured(directory: str | Path) -> bool:
+    """Both `auth status` and `agents --json` can initialize an account. Background
+    probes wait for its settings file in HOME or the pinned CLAUDE_CONFIG_DIR."""
+    return os.path.isfile(os.path.join(directory, ".claude.json"))
+
+
 def detect_profiles(home: Path, codex_found: bool, antigravity_found: bool = False) -> list[Profile]:
     """The no-config answer: every account on disk, plus Codex, Antigravity
     (labelled GEMINI, the model family it is for) and a shell.
@@ -600,7 +606,7 @@ def detect_profiles(home: Path, codex_found: bool, antigravity_found: bool = Fal
         profile_id = directory.name.lstrip(".").lower()
         if not PROFILE_ID_RE.fullmatch(profile_id):
             continue
-        if not (directory / ".claude.json").is_file():
+        if not claude_configured(directory):
             continue
         suffix = profile_id[len("claude-") :] or profile_id
         profiles.append(Profile(profile_id, suffix[:LABEL_MAX].upper(), "claude", str(directory), True))
@@ -1625,7 +1631,10 @@ class ProfileRegistry:
     def probe_subscriptions(self) -> None:
         """Warm Claude labels once off the snapshot path. Later auth checks refresh them."""
         for profile in self._profiles:
-            if profile.kind == "claude" and not self.availability.paused(profile.id):
+            if profile.kind != "claude" or self.availability.paused(profile.id):
+                continue
+            directory = profile.config_dir if profile.pin_env and profile.config_dir else self._home
+            if claude_configured(directory):
                 self.auth_info(profile.id)
 
     def _account(self, profile: Profile, usage: dict | None = None) -> dict:

@@ -1,5 +1,6 @@
 {
-  "_note": "Read by schemas/tests/plan.test.ts and bridge/tests/test_plan_doc.py. A case is `base` with each `set` pair [path, value] applied, or its own `plan`. `problem` is a piece of the checker's message. `shape` true: the shape itself is wrong, so the browser's schema refuses it too. `shape` false: only the checker's rules refuse it.",
+  "_note": "Read by schemas/tests/plan.test.ts and bridge/tests/test_plan_doc.py. A case is `base` with each `set` pair [path, value] applied, or its own `plan`. `problem` is a piece of the checker's message. `shape` true: the shape itself is wrong, so the browser's schema refuses it too. `shape` false: only the checker's rules refuse it. `mirror_max` is how many plans the bridge's mirror keeps, so how many a page must read (bridge/tests/test_plans.py, ui/tests/unit/plan-client.test.ts).",
+  "mirror_max": 200,
   "base": {
     "format": "tldrack-plan/1",
     "title": "A faster first load",

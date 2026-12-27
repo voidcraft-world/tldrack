@@ -446,6 +446,7 @@ flowchart TD
     store -->|"GET /lead/state poll"| card
     secret --> card
     card -->|"POST /inbox/answer · defer"| store
+    card -->|"POST /inbox/reveal · path from a waiting decision"| finder["Select in Finder on the bridge Mac"]
 ```
 
 ## Plans
@@ -541,7 +542,7 @@ Launch defaults: `GET/POST /profile-launch-settings`, owned by `bridge/tldrack/p
 Update: the rack's ⚙ dot and the Settings UPDATE card read `GET /update` (the checkout against its
 remote, the page against the checkout, the running code against the disk). With the
 decision secret, `POST /update {"action"}` fetches, or fast-forwards the checkout, rebuilds `ui/dist` and restarts the
-bridge in place, or (`restart`, the PLUGINS tab's button) only installs packages that are behind and restarts it in place. The request names
+bridge in place, or (`restart`, the PLUGINS tab's button, or a local shell without the secret) only installs packages that are behind and restarts it in place. The request names
 an action and nothing else: `bridge/tldrack/update.py`.
 
 What is guarded, and where. Hooks only report; deciding stays with you or a deterministic rule.

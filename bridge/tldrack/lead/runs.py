@@ -200,6 +200,13 @@ and the run could not end (2026-12-17). So:
 - The same bytes again, over a copy that already holds them, record nothing: one report never costs two wakes.
 - A copy that stops matching its hash can now only be changed from outside the bridge. The close names that
   apart from a report never saved (close.py `stale_report`).
+
+── A REPORT STEP'S STAGE ─────────────────────────────────────────────────────
+A change step's stage is on its record in the run's task group, which exists to publish branches. A report step
+publishes none, so it never joins that group, and a run of report steps alone has no group: its `lead progress`
+was refused. So its stage is the step's own (`progress`, {stage, note}), and `stage_overlay` lays it over the
+group's records, where every reader of a stage (the watcher, `lead status`, the respawn check) finds it. A saved
+report ends it, as `ready` does a change step's, and a new spawn starts with none.
 """
 
 from __future__ import annotations
@@ -547,6 +554,8 @@ def _row(r: sqlite3.Row) -> dict:
         out["close_facts"] = json.loads(out["close_facts"])
     if out.get("merged"):
         out["merged"] = json.loads(out["merged"])
+    if out.get("progress"):
+        out["progress"] = json.loads(out["progress"])
     if "detail" in out and isinstance(out["detail"], str) and out["detail"].startswith("{"):
         out["detail"] = json.loads(out["detail"])
     return out
@@ -1116,12 +1125,12 @@ class LeadRuns:
             "closed_at",
             "close_facts",
             "merged",
+            "progress",
         }
         if not set(fields) <= allowed:
             raise ValueError(f"unknown step fields: {set(fields) - allowed}")
-        values = {
-            k: json.dumps(v) if k in ("observed", "close_facts", "merged") and v is not None else v for k, v in fields.items()
-        }
+        as_json = ("observed", "close_facts", "merged", "progress")
+        values = {k: json.dumps(v) if k in as_json and v is not None else v for k, v in fields.items()}
         with self.db.write() as conn:
             row = conn.execute("SELECT state FROM lead_steps WHERE run_id = ? AND step_id = ?", (run_id, step_id)).fetchone()
             if row is None:
@@ -1212,7 +1221,8 @@ class LeadRuns:
         conn.execute("UPDATE lead_runs SET spawns = spawns + 1 WHERE id = ?", (run_id,))
         conn.execute(
             "UPDATE lead_steps SET state = 'spawning', branch = ?, worker_session = ?, worker_lineage = NULL, "
-            "profile = ?, attempts = attempts + 1, observed = '{}', spawned_at = ? WHERE run_id = ? AND step_id = ?",
+            "profile = ?, attempts = attempts + 1, observed = '{}', progress = NULL, spawned_at = ? "
+            "WHERE run_id = ? AND step_id = ?",
             (branch, session, profile, self._clock(), run_id, step_id),
         )
         self._event(conn, run_id, "spawned", step_id, {"session": session, "profile": profile, "follow_up": follow_up})
@@ -1238,7 +1248,8 @@ class LeadRuns:
             revised = row["state"] == "reported"
             if not (revised and row["report_sha256"] == digest and _holds(path, data)):
                 conn.execute(
-                    "UPDATE lead_steps SET state = 'reported', report_path = ?, report_sha256 = ? WHERE run_id = ? AND step_id = ?",
+                    "UPDATE lead_steps SET state = 'reported', report_path = ?, report_sha256 = ?, progress = NULL "
+                    "WHERE run_id = ? AND step_id = ?",
                     (str(path), digest, run_id, step_id),
                 )
                 detail = {"report": path.name, "bytes": len(data), **({"revised": True} if revised else {})}
@@ -1608,6 +1619,15 @@ def merged_overlay(steps: Iterable[Mapping[str, Any]], workers: Mapping[str, Map
         worker = out.setdefault(branch, {"branch": branch})
         if worker.get("pr_state") != "merged":
             worker.update(pr_state="merged", pr_head=record.get("head"), pr_url=worker.get("pr_url") or record.get("url"))
+    return out
+
+
+def stage_overlay(steps: Iterable[Mapping[str, Any]], workers: Mapping[str, Mapping]) -> dict[str, dict]:
+    """`workers` with the stage each report step's worker told laid over it (§ A REPORT STEP'S STAGE). Pure."""
+    out = {branch: dict(worker) for branch, worker in workers.items()}
+    for step in steps:
+        if step["kind"] == "report" and step.get("branch") and step.get("progress"):
+            out.setdefault(step["branch"], {"branch": step["branch"]}).update(step["progress"])
     return out
 
 

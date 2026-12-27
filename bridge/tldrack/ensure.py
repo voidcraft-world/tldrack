@@ -1,8 +1,8 @@
 """`tldrack up`: make sure the bridge is up and its routes answer, from any shell.
 
 The one command an operator runs to start the rack, and the one an agent or a script runs before
-it needs the bridge. It never stops a running bridge (a restart is the operator's call:
-`tldrack kill`, then `tldrack up`); it only fills the gap when nothing is there:
+it needs the bridge. It never stops a running bridge (a restart is a request of its own,
+checked before it is made: `update.py`); it only fills the gap when nothing is there:
 
 1. `/snapshot` answers → go to 4.
 2. Something holds the status port but does not answer → wait (a bridge mid-start is exactly

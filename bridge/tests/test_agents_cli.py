@@ -1,3 +1,5 @@
+import subprocess
+
 from tldrack.agent_index import AgentIndexReader, IndexEntry
 from tldrack.agents_cli import (
     DRIFT_AFTER_TICKS,
@@ -8,6 +10,7 @@ from tldrack.agents_cli import (
     parse_pane_pids,
     parse_public_entries,
     public_env,
+    read_public,
 )
 
 SID = "6f1c2a3b-0000-4000-8000-1234567890ab"
@@ -52,6 +55,31 @@ def test_public_env_never_pins_the_default_account():
     base = {"CLAUDE_CONFIG_DIR": "/stale", "PATH": "/bin"}
     assert "CLAUDE_CONFIG_DIR" not in public_env("/h/.claude", "/h/.claude", base)
     assert public_env("/h/.claude-c", "/h/.claude", base)["CLAUDE_CONFIG_DIR"] == "/h/.claude-c"
+
+
+def test_public_read_waits_for_each_account_to_exist(tmp_path, monkeypatch):
+    default = str(tmp_path / ".claude")
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(other))
+    calls = []
+
+    def run(argv, *, env, **kwargs):
+        calls.append(env.get("CLAUDE_CONFIG_DIR"))
+        return subprocess.CompletedProcess(argv, 0, "[]")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert read_public("claude", default, default) is None
+    assert read_public("claude", str(other), default) is None
+    assert calls == []
+    (tmp_path / ".claude.json").write_text("{}")
+    assert read_public("claude", default, default) == []
+    assert read_public("claude", str(other), default) is None
+    assert calls == [None]
+    (other / ".claude.json").write_text("{}")
+    assert read_public("claude", str(other), default) == []
+    assert calls == [None, str(other)]
 
 
 def test_compare_root_counts_and_turn_over_words_agree():

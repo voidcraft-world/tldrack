@@ -4,10 +4,11 @@ a contradicted assumption reopening work, and routing that waits instead of down
 import json
 import sqlite3
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from click.testing import CliRunner
-from lead_fakes import build, worker_appears, launch_and_start, ok, publish
+from lead_fakes import H1, build, worker_appears, launch_and_start, ok, publish
 from test_lead_unstarted import unstarted
 
 from tldrack import plan_doc, rack_db
@@ -107,6 +108,36 @@ def test_a_change_dependency_waits_for_the_merge(tmp_path):
     service.tick()
     ok(service.handle("spawn", {"step": "S2"}, lead))
     assert fake.worktree.creates[-1]["base"] is not None, "a fresh worker branches from origin/main"
+
+
+def test_parallel_first_spawns_join_the_same_task_group(tmp_path, monkeypatch):
+    service, fake, _ = build(tmp_path)
+    steps = ("S1", "S2")
+    lead, run_id = launch_and_start(service, fake, steps=steps)
+    barrier = threading.Barrier(2, timeout=5)
+    origin_base = service._origin_base
+
+    def fetch_together(run):
+        assert not run["group_id"]
+        barrier.wait()  # both spawns have read the run before either can create its group
+        return origin_base(run)
+
+    monkeypatch.setattr(service, "_origin_base", fetch_together)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        spawns = [pool.submit(service.handle, "spawn", {"step": step}, lead) for step in steps]
+        branches = {ok(spawn.result())["branch"] for spawn in spawns}
+
+    assert sum(path == "/group-create" for _, path, _ in fake.worktree.calls) == 1
+    group_id = service.runs.run(run_id)["group_id"]
+    assert fake.worktree.group["id"] == group_id
+    assert {worker["branch"] for worker in fake.worktree.group["workers"]} == branches
+    for step in steps:
+        worker = worker_appears(service, fake, lead, step, run_id)
+        ok(service.handle("progress", {"stage": "validate"}, worker))
+        ok(service.handle("ready", {"head": H1}, worker))
+    assert {(r["id"], r["branch"], r["stage"]) for r in fake.worktree.reports} == {
+        (group_id, branch, stage) for branch in branches for stage in ("validate", "ready")
+    }
 
 
 def test_parallel_cap_parked_steps_and_live_worker_are_refused(tmp_path):

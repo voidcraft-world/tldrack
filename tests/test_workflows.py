@@ -401,6 +401,22 @@ def test_only_the_gate_starts_on_a_pull_request():
             assert "pull_request" not in on, f"{path.name}: a second workflow on pull_request is a check outside ci-ok"
 
 
+def test_android_gradle_cache_key_tracks_the_tasks_run_by_ci():
+    path = WORKFLOWS / "android.yml"
+    (setup,) = [
+        step
+        for step in steps(path.read_text())
+        if step.job == "android" and "uses" in step.tree and step.tree["uses"].value.startswith("actions/setup-java@")
+    ]
+    inputs = setup.tree["with"].children
+    assert inputs["cache"].value == "gradle"
+    assert {
+        path.relative_to(ROOT).as_posix(),
+        "android/gradle/libs.versions.toml",
+        "android/gradle/wrapper/gradle-wrapper.properties",
+    } <= set(listed(inputs["cache-dependency-path"]))
+
+
 def test_the_macos_install_leg_stays_off_pull_requests_only():
     """docs/TESTING.md § The layout owns why. The leg is left out of the matrix on a pull request and nothing
     is excused: no `continue-on-error`, and no `if:` that could skip the linux leg with it."""

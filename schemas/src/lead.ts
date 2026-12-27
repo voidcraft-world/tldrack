@@ -460,6 +460,10 @@ export const decision_answer_request_schema = z.object({
     kind: z.enum(['keep', 'option', 'text']),
     answer: z.string().max(2000).optional(),
 });
+export const decision_reveal_request_schema = z.object({
+    key: decision_schema.shape.key,
+    path: z.string().min(1).max(2000),
+});
 export const decision_defer_request_schema = z.object({
     key: z.string().min(1).max(80),
     /** Epoch seconds, in the future, at most 30 days out. */

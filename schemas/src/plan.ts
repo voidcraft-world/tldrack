@@ -172,9 +172,12 @@ export const plan_ask_response_schema = z.object({
 });
 export type PlanAskResponse = z.infer<typeof plan_ask_response_schema>;
 
+/** The most plans the bridge's mirror keeps, so the most a page reads: owned by `bridge/tldrack/plans.py` (`MAX_PLANS`)
+ *  — see the note there. Both sides are tested against `mirror_max` in `tests/fixtures/plan-vectors.json`. */
+export const PLANS_MAX = 200;
 /** `GET /plans`. Absent on an older bridge (404): the surfaces grow nothing. */
 export const plans_state_schema = z.object({
-    plans: z.array(synced_plan_schema).max(64),
+    plans: z.array(synced_plan_schema).max(PLANS_MAX),
 });
 export type PlansState = z.infer<typeof plans_state_schema>;
 

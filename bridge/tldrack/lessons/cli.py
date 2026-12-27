@@ -14,7 +14,7 @@ import click
 from tldrack.lessons.wire import LESSON_ANSWER_MAX_BYTES, LESSON_SESSION_ROUTE
 from tldrack.mission_cli import BridgeUnreachable, call
 
-MISSING = "this bridge is older than reflections in a session: it takes them once the operator restarts it"
+MISSING = "this bridge is older than reflections in a session: it takes them after a restart"
 
 
 def _say(**said: Any) -> dict[str, Any]:

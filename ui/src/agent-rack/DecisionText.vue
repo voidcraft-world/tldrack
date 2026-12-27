@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import DecisionInline from './DecisionInline.vue';
 
-const props = defineProps<{ text: string }>();
+const props = defineProps<{ text: string; frozen: boolean }>();
+const emit = defineEmits<{ reveal: [path: string] }>();
 
 // The inbox stores one line for safe reuse in agent prompts (bridge/tldrack/inbox.py).
 // Only split matching pairs or longer runs. A lone parenthetical number may just be a reference.
@@ -25,10 +27,10 @@ function follows(first?: RegExpMatchArray, second?: RegExpMatchArray): boolean {
 
 <template>
     <span>
-        <span v-if="list.intro">{{ list.intro }}</span>
+        <DecisionInline v-if="list.intro" :text="list.intro" :frozen="frozen" @reveal="emit('reveal', $event)" />
         <span v-if="list.items.length" role="list">
             <span v-for="(item, i) in list.items" :key="i" role="listitem">
-                <strong>{{ item.marker }}</strong><span>{{ item.body }}</span>
+                <strong>{{ item.marker }}</strong><DecisionInline :text="item.body" :frozen="frozen" @reveal="emit('reveal', $event)" />
             </span>
         </span>
     </span>

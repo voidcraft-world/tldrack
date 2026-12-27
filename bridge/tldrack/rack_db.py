@@ -1112,6 +1112,11 @@ BEGIN SELECT RAISE(ABORT, 'an attempt that is over never changes'); END;
 -- jscpd:ignore-end
 """
 
+#: The stage a report step's worker told its lead, as JSON (lead/runs.py § A REPORT STEP'S STAGE).
+_SCHEMA_V31 = """
+ALTER TABLE lead_steps ADD COLUMN progress TEXT;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1143,6 +1148,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V28,
     _SCHEMA_V29,
     _SCHEMA_V30,
+    _SCHEMA_V31,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

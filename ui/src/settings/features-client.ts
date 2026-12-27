@@ -160,11 +160,11 @@ export function group_features(features: readonly Feature[]): FeatureGroup[] {
 }
 
 /**
- * How a restart is spelled in a terminal. A restart is the operator's call, and nothing on the page
- * makes one unasked. PLUGINS offers it as a button pressed twice (`PluginsTab.vue`: the bridge then
- * restarts itself, `POST /update`), and FEATURES links there. A card that needs a restart the
- * bridge cannot be asked for (a bridge that predates the card's route, or cannot restart itself)
- * shows this line with its COPY (`RestartCommand.vue`).
+ * How a restart is spelled in a terminal. Nothing on the page makes one unasked. PLUGINS offers it
+ * as a button pressed twice (`PluginsTab.vue`: the bridge then restarts itself, `POST /update`),
+ * and FEATURES links there. A card that needs a restart the bridge cannot be asked for (a bridge that
+ * predates the card's route, or cannot restart itself) shows this line with its COPY
+ * (`RestartCommand.vue`).
  */
 export const RESTART_COMMAND = 'tldrack kill && tldrack up';
 
