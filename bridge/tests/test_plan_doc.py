@@ -282,3 +282,18 @@ def test_a_brief_is_one_step_and_the_rules():
 
 def test_the_empty_plan_is_a_plan():
     assert plan_doc.validate(plan_doc.empty_plan("A new thing")) == []
+
+
+def test_an_operator_gate_requires_a_verdict_and_the_brief_says_who_decides():
+    plan = base()
+    plan_doc.mark_done(plan, "1.2", "PR #2", "d")
+    plan_doc.mark_done(plan, "2.1", "PR #3", "d")
+    assert "with the operator" in plan_doc.status_text(plan)
+    brief = plan_doc.brief_text(plan, "2.2", "plan.html")
+    assert "Gate: with the operator" in brief and 'plan done 2.2 "<verdict>"' in brief
+    worker = plan_doc.brief_text(plan, "2.2", "plan.html", led=True)
+    assert "lead ready" in worker and "close ticks" not in worker and "plan done" not in worker
+    with pytest.raises(PlanError, match="verdict"):
+        plan_doc.mark_done(plan, "2.2", "  ", "d")
+    plan_doc.mark_done(plan, "2.2", "Keep the old default", "d")
+    assert plan_doc.step_of(plan, "2.2")["done"]["note"] == "Keep the old default"

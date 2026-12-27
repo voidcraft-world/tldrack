@@ -471,6 +471,8 @@ def mark_done(plan: dict, step_id: str, note: str, at: str) -> None:
     late = waits_on(plan, step)
     if late:
         raise PlanError(f"{step_id} follows {', '.join(late)}, which is not done. Finish or drop that first")
+    if step.get("gate") == "operator" and not note.strip():
+        raise PlanError(f"{step_id} needs the operator's verdict")
     step["state"], step["done"] = "done", {"at": at, "note": " ".join(note.split())[:400]}
     step.pop("claim", None)
 
@@ -610,8 +612,8 @@ WHEN_DONE = "When the done-when line holds: "
 
 def brief_text(plan: Mapping, step_id: str, plan_path: str, *, led: bool = False, rules: bool = True) -> str:
     """One step and the plan's rules: everything a session needs to run it cold, and nothing else of the plan.
-    `led` is a LEAD worker's brief: its lead's verified close ticks the step, so it is told to report, not to
-    tick. `rules=False` leaves the rules out and says where they are, for a brief that must stay short."""
+    `led` tells a LEAD worker to report its work. `rules=False` leaves the rules out and says where they are,
+    for a brief that must stay short."""
     step = step_of(plan, step_id)
     phase = next((row for row in plan["phases"] if row["id"] == step["phase"]), {"id": step["phase"], "title": ""})
     state = {row["id"]: row["state"] for row in plan["steps"]}
@@ -621,7 +623,8 @@ def brief_text(plan: Mapping, step_id: str, plan_path: str, *, led: bool = False
         facts.insert(1, f"Size: {step['size']}")
     if step.get("risk"):
         facts.append(f"Risk: {step['risk']}")
-    if step.get("gate") == "operator":
+    gated = step.get("gate") == "operator"
+    if gated:
         facts.append("Gate: with the operator")
     lines = [
         f"# Step {step['id']} · {step['title']}   [{_standing(plan, step).upper()}]",
@@ -641,9 +644,12 @@ def brief_text(plan: Mapping, step_id: str, plan_path: str, *, led: bool = False
     elif plan.get("rules"):
         lines += ["", f"The plan's rules for every step: tldrack plan brief {step['id']} --plan {plan_path}"]
     if led:
+        instruction = "The operator decides. Do not tick it." if gated else "Your lead's close ticks the plan; do not tick it."
+        lines += ["", f"{WHEN_DONE}finish with `tldrack lead ready`. {instruction}"]
+    elif gated:
         lines += [
             "",
-            f"{WHEN_DONE}finish with `tldrack lead ready`. Your lead's close ticks the plan; do not tick it.",
+            f'{WHEN_DONE}only with the operator’s approval, run tldrack plan done {step_id} "<verdict>" --plan {plan_path}',
         ]
     else:
         lines += ["", f'{WHEN_DONE}tldrack plan done {step["id"]} "<the PR or branch>" --plan {plan_path}']

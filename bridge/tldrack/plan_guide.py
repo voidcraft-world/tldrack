@@ -72,8 +72,7 @@ ASK FIRST
     one step needs is also written in that step's change or notes, and an answer that binds
     every step is written in the rules.
 
-    What is left for a gated step ("gate": "operator") is only a decision that cannot be made
-    today, because it waits on something the plan measures or builds first.
+    Reserve "gate": "operator" for decisions that need evidence from the plan.
 
 THE BLOCK
     format          "tldrack-plan/1"
@@ -104,12 +103,11 @@ A STEP
     notes       anything else the session must know
     state       "todo". The CLI moves it to "doing", "done" or "dropped"
     claim       { "by", "at" }  written by `claim`
-    done        { "at", "note" } written by `done`: the day, and the PR or branch
+    done        { "at", "note" } day and proof or verdict
 
 WAVES
-    A wave is never written. It is a step's depth in the after graph: a step sits one wave past the
-    last step it follows, so every step of one wave can run at the same time. Each extra entry in
-    after moves a step one wave right, which is why after holds only real dependencies.
+    Waves are computed. Each step sits one wave past the last step it follows. Steps in one wave
+    can run together, so list only real dependencies in after.
 
 TEXT
     rules, change, test, done_when, notes and a section's markdown are drawn with a small Markdown
@@ -120,14 +118,18 @@ TEXT
 RUNNING A PLAN
     tldrack plan status              the chart in the terminal
     tldrack plan next                what can start now, with the model each step wants
-    tldrack plan brief 1.2           one step and the rules: everything a session needs, nothing else
+    tldrack plan brief 1.2           one step and the rules
     tldrack plan claim 1.2           this session holds the step (doing)
-    tldrack plan done 1.2 "PR #7"    done, with its proof. Refused while a step it follows is not done
+    tldrack plan done 1.2 "PR #7"    record proof once dependencies settle
     tldrack plan drop 1.2 --reason … the plan no longer owes it
     tldrack plan note 1.2 "…"        one line for whoever runs the step later; its brief carries it,
                                      also a brief a LEAD registered before the note
     tldrack plan reopen 1.2          back to todo
     tldrack plan sync                after a hand edit: tell the rack
+
+    A LEAD run ticks ungated steps on a closed report or verified merge. At an operator gate
+    it saves proof in notes. Only on the operator's own words after close with proof may the
+    lead run tldrack plan done <id> "<verdict>". A merge alone never decides.
 
     Every verb takes --plan <file>. Without it: $TLDRACK_PLAN, then the plan the rack says this
     session follows. A path inside a linked worktree means the same file in the main checkout: the
