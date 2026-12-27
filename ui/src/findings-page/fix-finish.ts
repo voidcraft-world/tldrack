@@ -25,7 +25,8 @@ const WHY: Readonly<Record<WaitsOperator, string>> = {
     head_unknown: 'nobody could read which commit it was ready with',
     pushed: 'its pull request got another commit after it was ready',
     not_own: 'the pull request is not from its own branch',
-    own_checks: 'it changes something that its own checks depend on',
+    own_checks:
+        'it changes a workflow, a script, a setting or a baseline that its checks go by, or takes a test away, so they cannot vouch for it. Read it, then merge it yourself',
     draft: 'its pull request is a draft',
     closed: 'its pull request was closed and not merged',
     merged: 'somebody else merged it',

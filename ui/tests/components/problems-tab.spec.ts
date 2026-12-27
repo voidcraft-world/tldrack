@@ -848,6 +848,10 @@ test('a row says how far its merge is, and one that waits says why and has its l
     expect(line_row(4).get('.fix a').attributes('href')).toBe(pull(4));
     expect([1, 4].map((seq) => line_row(seq).find('[data-act="stop-fix"]').exists())).toEqual([false, true]);
     expect([1, 2, 3, 4].map((seq) => line_row(seq).find('[data-act="dont-merge"]').exists())).toEqual([true, true, false, true]);
+    bridge.jobs[3]!.finish = finish_of({ waits: 'own_checks' });
+    await poll();
+    expect(line_row(4).get('.fix').text()).toMatch(/Waits for you: it changes a workflow, a script, .* or takes a test away.* merge it yourself\./);
+    expect(line_row(4).get('.fix a').attributes('href')).toBe(pull(4));
     landed = { [pull(4)]: 'landed' };
     page.unmount();
     await open_fixes();
