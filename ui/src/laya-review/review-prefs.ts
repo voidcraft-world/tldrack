@@ -4,8 +4,7 @@
  * a deck mounted inside a host application's page on the same origin share them, so one press sets both.
  *
  * Storage can be missing or throw (a private window, blocked site data, a thumbnail capture): every read and write
- * is guarded, and the page then simply draws the defaults. Why EXPLAIN defaults on: owned by `review-deck-model.ts`
- * § EXPLAIN — see the note there.
+ * is guarded, and the page then simply draws the defaults.
  */
 type ReviewTheme = 'dark' | 'light';
 
@@ -14,7 +13,7 @@ export interface ReviewPrefs {
     explain: boolean;
 }
 
-export const REVIEW_PREFS_DEFAULT: Readonly<ReviewPrefs> = { theme: 'dark', explain: true };
+export const REVIEW_PREFS_DEFAULT: Readonly<ReviewPrefs> = { theme: 'dark', explain: false };
 
 export const REVIEW_PREFS_KEY = 'tldrack:laya-review-prefs';
 
