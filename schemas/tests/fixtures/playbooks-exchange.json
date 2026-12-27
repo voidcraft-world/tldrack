@@ -256,6 +256,182 @@
       ]
     },
     {
+      "name": "A playbook is deleted, with all that belongs to it",
+      "steps": [
+        {
+          "note": "The playbook that goes",
+          "at": 1770000010,
+          "as": "operator",
+          "act": {"action":"save","if_rev":0,"body":{"$":"two"}},
+          "status": 200,
+          "reply": {"ok":true,"playbook":{"id":"P-00000001","rev":1,"updated_at":1770000010,"archived":false,"open_run":null,"body":{"$":"two"}}}
+        },
+        {
+          "note": "One that stays",
+          "at": 1770000020,
+          "as": "operator",
+          "act": {"action":"save","if_rev":0,"body":{"$":"one"}},
+          "status": 200,
+          "reply": {"ok":true,"playbook":{"id":"P-00000002","rev":1,"updated_at":1770000020,"archived":false,"open_run":null,"body":{"$":"one"}}}
+        },
+        {
+          "note": "It runs",
+          "at": 1770000030,
+          "as": "operator",
+          "act": {"action":"run","id":"P-00000001","if_rev":1},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000030,"ended_at":null,"rev":1,"body":{"$":"two"},"steps":[{"step":"S1","state":"ready","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"S2","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"taught":[],"learned":[]},"replayed":false,"missing":[]}
+        },
+        {
+          "note": "A session starts on the first step",
+          "at": 1770000040,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000004"},
+          "status": 200,
+          "reply": {"step":"S1"}
+        },
+        {
+          "note": "It is at work",
+          "at": 1770000050,
+          "live": [{"lineage":"a0a0a0a0-0000-4000-8000-000000000004","name":"vc-4","doing":"working"}]
+        },
+        {
+          "note": "The step runs",
+          "at": 1770000060,
+          "start": {"event":"up","lineage":"a0a0a0a0-0000-4000-8000-000000000004"},
+          "status": 200,
+          "reply": {"run":"RUN-00000001","step":"S1","state":"running"}
+        },
+        {
+          "note": "It leaves something behind",
+          "at": 1770000070,
+          "as": "agent-4",
+          "verb": {"verb":"caveat","text":"Two have no name","again":true},
+          "status": 200,
+          "reply": {"ok":true,"caveat":{"text":"Two have no name","again":true}}
+        },
+        {
+          "note": "And a part of its work",
+          "at": 1770000080,
+          "as": "agent-4",
+          "verb": {"verb":"sub","text":"Sort the soups"},
+          "status": 200,
+          "reply": {"ok":true,"sub_step":{"n":1,"text":"Sort the soups","state":"todo"}}
+        },
+        {
+          "note": "A playbook with an open run is not deleted",
+          "at": 1770000090,
+          "as": "operator",
+          "act": {"action":"delete","id":"P-00000001","if_rev":1},
+          "status": 409,
+          "reply": {"ok":false,"code":"run_open","error":"the playbook has an open run","run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000030,"ended_at":null,"rev":1,"body":{"$":"two"},"steps":[{"step":"S1","state":"running","rev":3,"attempt":1,"note":null,"result":null,"by":null,"started_at":1770000040,"ended_at":null,"sub_steps":[{"n":1,"text":"Sort the soups","state":"todo"}],"caveats":[{"text":"Two have no name","again":true}],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000004","name":"vc-4"}},{"step":"S2","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"taught":[],"learned":[]}}
+        },
+        {
+          "note": "STOP",
+          "at": 1770000100,
+          "as": "operator",
+          "act": {"action":"stop","run":"RUN-00000001","if_rev":1},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"stopped","note":null,"started_at":1770000030,"ended_at":1770000100,"rev":2,"body":{"$":"two"},"steps":[{"step":"S1","state":"running","rev":3,"attempt":1,"note":null,"result":null,"by":null,"started_at":1770000040,"ended_at":null,"sub_steps":[{"n":1,"text":"Sort the soups","state":"todo"}],"caveats":[{"text":"Two have no name","again":true}],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000004","name":"vc-4"}},{"step":"S2","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"taught":[],"learned":[{"step":"S1","kind":"caveat","text":"Two have no name","again":true},{"step":"S1","kind":"usual","text":"Sort the soups","again":false}]}}
+        },
+        {
+          "note": "Nor is one whose session still works, though the run is over",
+          "at": 1770000110,
+          "as": "operator",
+          "act": {"action":"delete","id":"P-00000001","if_rev":1},
+          "status": 422,
+          "reply": {"ok":false,"code":"session_alive","error":"a session of one of its runs is still at work: let it finish, or close it on the rack first"}
+        },
+        {
+          "note": "That session ends its turn",
+          "at": 1770000120,
+          "live": [{"lineage":"a0a0a0a0-0000-4000-8000-000000000004","name":"vc-4","doing":"idle"}]
+        },
+        {
+          "note": "A draft of a change to it waits",
+          "at": 1770000130,
+          "as": "other",
+          "propose": {"id":"P-00000001","if_rev":1,"body":{"$":"two_reworded"}},
+          "status": 200,
+          "reply": {"ok":true,"draft":"DRAFT-00000001"}
+        },
+        {
+          "note": "An archived playbook can be deleted too",
+          "at": 1770000140,
+          "as": "operator",
+          "act": {"action":"archive","id":"P-00000001","if_rev":1},
+          "status": 200,
+          "reply": {"ok":true,"playbook":{"id":"P-00000001","rev":1,"updated_at":1770000010,"archived":true,"open_run":null,"body":{"$":"two"}}}
+        },
+        {
+          "note": "A delete at a rev it does not have",
+          "at": 1770000150,
+          "as": "operator",
+          "act": {"action":"delete","id":"P-00000001","if_rev":2},
+          "status": 409,
+          "reply": {"ok":false,"code":"stale_rev","error":"the playbook has changed since that rev","playbook":{"id":"P-00000001","rev":1,"updated_at":1770000010,"archived":true,"open_run":null,"body":{"$":"two"}}}
+        },
+        {
+          "note": "DELETE",
+          "at": 1770000160,
+          "as": "operator",
+          "act": {"action":"delete","id":"P-00000001","if_rev":1},
+          "status": 200,
+          "reply": {"ok":true}
+        },
+        {
+          "note": "A second press finds nothing",
+          "at": 1770000170,
+          "as": "operator",
+          "act": {"action":"delete","id":"P-00000001","if_rev":1},
+          "status": 422,
+          "reply": {"ok":false,"code":"unknown_playbook","error":"no such playbook"}
+        },
+        {
+          "note": "The playbook is gone, with its versions",
+          "at": 1770000180,
+          "read": "id=P-00000001",
+          "status": 200,
+          "reply": {"playbook":null,"versions":[],"next_before":null}
+        },
+        {
+          "note": "So is its run",
+          "at": 1770000190,
+          "read": "run=RUN-00000001",
+          "status": 200,
+          "reply": {"run":null}
+        },
+        {
+          "note": "And its draft",
+          "at": 1770000200,
+          "read": "draft=DRAFT-00000001",
+          "status": 200,
+          "reply": {"draft":null}
+        },
+        {
+          "note": "The list has what stays, and counts none archived",
+          "at": 1770000210,
+          "read": "",
+          "status": 200,
+          "reply": {"playbooks":[{"id":"P-00000002","rev":1,"updated_at":1770000020,"archived":false,"open_run":null,"title":"Water the garden map","summary":"","steps":1,"last_run":null}],"archived":0,"runs":[],"drafts":[],"writers":[],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
+        },
+        {
+          "note": "Its session is not of a playbook any more",
+          "at": 1770000220,
+          "row": "a0a0a0a0-0000-4000-8000-000000000004",
+          "status": 200,
+          "reply": {"playbook":null}
+        },
+        {
+          "note": "And holds no step",
+          "at": 1770000230,
+          "as": "agent-4",
+          "verb": {"verb":"brief"},
+          "status": 403,
+          "reply": {"ok":false,"code":"no_step","error":"this session holds no step of a playbook run"}
+        }
+      ]
+    },
+    {
       "name": "A playbook run goes to its end",
       "steps": [
         {
@@ -2243,6 +2419,7 @@
   "requests": {
     "save": {"action":"save","id":"P-00000001","if_rev":1,"body":{"format":"tldrack-playbook/1","title":"Sort everything","summary":"","learn":"ask","steps":[{"id":"S1","kind":"agent","title":"Sort the recipes","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort them.","skills":["tidy-notes"],"ask_first":false,"caveats":["One has no name"],"usual":["Sort the soups"]},{"id":"S2","kind":"you","title":"Look at it","after":["S1"],"position":{"x":320,"y":0}}]}},
     "archive": {"action":"archive","id":"P-00000001","if_rev":1},
+    "delete": {"action":"delete","id":"P-00000001","if_rev":1},
     "undo": {"action":"undo","id":"P-00000001","if_rev":2,"to":1},
     "run": {"action":"run","id":"P-00000001","if_rev":1,"note":"Slowly.","notes":[{"step":"S1","text":"The soups first."}]},
     "done": {"action":"done","run":"RUN-00000001","step":"S2","if_rev":1,"text":"It looks right."},
@@ -2507,7 +2684,10 @@
     {"why":"A number from 0","of":"move","at":["n"],"value":0,"refused_at":"verb.n"},
     {"why":"A verb there is not","of":"brief","at":["verb"],"value":"run","refused_at":"verb.verb"},
     {"why":"No verb","of":"brief","at":["verb"],"absent":true,"refused_at":"verb.verb"},
-    {"why":"An action there is not","of":"archive","at":["action"],"value":"delete","refused_at":"action.action"},
+    {"why":"delete with no rev","of":"delete","at":["if_rev"],"absent":true,"refused_at":"action.if_rev"},
+    {"why":"delete at rev 0","of":"delete","at":["if_rev"],"value":0,"refused_at":"action.if_rev"},
+    {"why":"delete of a run","of":"delete","at":["id"],"value":"RUN-00000001","refused_at":"action.id"},
+    {"why":"An action there is not","of":"archive","at":["action"],"value":"erase","refused_at":"action.action"},
     {"why":"No action","of":"archive","at":["action"],"absent":true,"refused_at":"action.action"}
   ],
   "reads": [

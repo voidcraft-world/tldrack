@@ -6,7 +6,7 @@
  * step is done, one is at work and one waits, and each step still starts once. The third gets both result lines. In a second run a session from before the restart holds its directory until it is closed. The switch goes off under
  * that run, which takes the board, the marks and the rack's button away, and once it is on again STOP ends the run in two
  * presses. At the end one directory gets a skill of its own: a step there is offered it, one somewhere else is not, and RUN says
- * when a step names it where it is not.
+ * when a step names it where it is not. In between the playbook is archived and brought back, and last it is deleted.
  *
  * THE AGENTS ARE DOUBLES (`scripts/review_double.py`): the bridge's own engine starts a `claude` or a `codex` in each step's
  * directory, and what answers in the pane is the double's: its first turn reads the brief and ends there, and what it says
@@ -254,6 +254,18 @@ describe('a playbook of two directories and a step after both', { timeout: 240_0
         await press('STOP');
         await press('STOP? PRESS AGAIN');
         await run_is('stopped');
+    });
+
+    test('it is deleted in two presses with every run it had, and a reload does not bring it back', async () => {
+        for (const { session } of await step_sessions()) await close_session(session); // one at work would keep it here
+        await press('Back to editing');
+        await press('Delete playbook');
+        await press('DELETE? PRESS AGAIN');
+        for (const look of ['at once', 'after a reload']) {
+            if (look === 'after a reload') await board.reload();
+            await board.getByText('No playbooks yet.').waitFor({ timeout: UI_TIMEOUT_MS });
+            assert.equal(await board.locator('.book, .archived').count(), 0, look);
+        }
     });
 
     test('neither page met a problem that the journey did not make', () => {

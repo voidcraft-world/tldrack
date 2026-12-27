@@ -212,7 +212,8 @@ An agent asks questions in that session and proposes a draft. Review it under **
 it a playbook. You still choose when to run it.
 
 **Archive**, under the list, takes a playbook you no longer need off the page. Its versions and runs are kept:
-open **Archived** and press **BRING BACK** to return it.
+open **Archived** and press **BRING BACK** to return it. **Delete playbook** removes one for good, with its
+versions, runs and drafts. It waits until no run is open and no session of it is at work.
 
 The terminal's **PLAYBOOKS** menu replaces **SYNC** and **DEPS**. A green dot marks a running playbook.
 Choosing one opens its board with the matching directory marked **Your pane**. It starts nothing.

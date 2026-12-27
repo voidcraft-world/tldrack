@@ -1,16 +1,19 @@
 <script setup lang="ts">
-/** The archived playbooks, read when this is opened and whenever their number changes. What BRING BACK sends: owned by
- *  `playbooks-client.ts` — see the note there. */
+/** The archived playbooks, read when this is opened and whenever their number changes. What BRING BACK and DELETE send:
+ *  owned by `playbooks-client.ts` — see the note there. */
 import { ref, shallowRef, watch } from 'vue';
 import type { PlaybookRow } from '@tldrack/schemas/playbooks';
+import { useArmedAction } from '../composables/useArmedAction.ts';
 import type { PlaybooksDesk } from './playbooks-client.ts';
+import { ARM_MS, DELETE_WARNING } from './run-view.ts';
 
 const props = defineProps<{ count: number; desk: PlaybooksDesk }>();
 const open = ref(false);
 const rows = shallowRef<PlaybookRow[]>([]);
 const error = ref('');
-/** The one that is on its way back. */
-const returning = ref<string | null>(null);
+/** The one whose press is out. */
+const acting = ref<{ id: string; how: 'back' | 'delete' } | null>(null);
+const { armed, press, disarm } = useArmedAction(ARM_MS);
 
 async function load() {
     const result = await props.desk.archived_books();
@@ -19,13 +22,15 @@ async function load() {
 }
 watch([open, () => props.count], () => {
     error.value = '';
+    disarm();
     if (open.value) void load();
 });
 
-async function bring_back({ id, rev }: PlaybookRow) {
-    returning.value = id;
-    error.value = (await props.desk.unarchive(id, rev)) ?? '';
-    returning.value = null;
+async function send({ id, rev }: PlaybookRow, how: 'back' | 'delete') {
+    disarm();
+    acting.value = { id, how };
+    error.value = (await (how === 'back' ? props.desk.unarchive(id, rev) : props.desk.remove_archived(id, rev))) ?? '';
+    acting.value = null;
     // What was refused may not be archived any more, or have a newer version.
     if (error.value) void load();
 }
@@ -37,9 +42,15 @@ async function bring_back({ id, rev }: PlaybookRow) {
         <template v-if="open">
             <div v-for="row in rows" :key="row.id" class="row">
                 <strong>{{ row.title }}</strong>
-                <button class="board-btn" :disabled="returning !== null" @click="bring_back(row)">
-                    {{ returning === row.id ? 'BRINGING BACK…' : 'BRING BACK' }}
+                <button class="board-btn" :disabled="!!acting" @click="send(row, 'back')">
+                    {{ acting?.id === row.id && acting.how === 'back' ? 'BRINGING BACK…' : 'BRING BACK' }}
                 </button>
+                <button class="board-btn" :disabled="!!acting" @click="press(row.id, () => send(row, 'delete'))">
+                    {{
+                        acting?.id === row.id && acting.how === 'delete' ? 'DELETING…' : armed === row.id ? 'DELETE? PRESS AGAIN' : 'DELETE'
+                    }}
+                </button>
+                <p v-if="armed === row.id" role="status">{{ DELETE_WARNING }}</p>
             </div>
             <p v-if="error" role="alert">{{ error }}</p>
         </template>

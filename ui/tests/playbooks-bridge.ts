@@ -160,6 +160,14 @@ export function playbooks_bridge() {
             playbook.archived = true;
             return { status: 200, body: { ok: true, playbook } };
         }
+        if (action.action === 'delete') {
+            if (!playbook) return refused(422, 'unknown_playbook');
+            if (playbook.rev !== action.if_rev) return refused(409, 'stale_rev', { playbook });
+            if (playbook.open_run) return refused(409, 'run_open', { run: find_run(playbook.open_run) });
+            playbooks.splice(playbooks.indexOf(playbook), 1);
+            for (const list of [runs, drafts]) list.splice(0, list.length, ...(list.filter((one) => one.playbook !== playbook.id) as never[]));
+            return { status: 200, body: { ok: true } };
+        }
         if (action.action === 'undo' && playbook) {
             if (playbook.rev !== action.if_rev) return refused(409, 'stale_rev', { playbook });
             return { status: 200, body: { ok: true, playbook: write(bodies.get(`${playbook.id}/${action.to}`)!, playbook.id) } };

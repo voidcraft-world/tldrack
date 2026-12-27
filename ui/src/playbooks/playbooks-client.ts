@@ -35,6 +35,9 @@
  * version again. What is being typed is saved first, so it comes back with it. The archived ones are read only when they are
  * looked at; the list says how many there are.
  *
+ * DELETE is for good, of one that is shown or archived. It saves nothing first, so it also works when the store has no room,
+ * and while it is out no save of that playbook starts. When it is refused, what was typed is saved after all.
+ *
  * DESCRIBE IT is sent once for each press and never again by itself: a lost answer may be a session that has started.
  *
  * Every text here is whatever a person or an agent wrote: draw it by interpolation, never as markup.
@@ -91,6 +94,7 @@ export const SAVE_AFTER_MS = 800;
 const NO_ANSWER = 'The bridge did not answer.';
 const MAY_BE_SETTLED = 'No answer. It may have been carried out: if it was, this draft says so in a moment.';
 const MAY_BE_ARCHIVED = 'No answer. It may be archived: look under Archived before you press again.';
+const MAY_BE_DELETED = 'No answer. It may be deleted: look at the list before you press again.';
 const MAY_HAVE_STARTED = 'No answer. It may have started: if it did, the run shows here in a moment.';
 
 export type SaveState =
@@ -157,7 +161,7 @@ export interface Book {
     readonly missing: string | null;
     readonly notes: RunNotes;
     /** The press that is out. */
-    readonly acting: 'run' | 'stop' | 'keep' | 'undo' | 'accept' | 'discard' | 'archive' | StepPress | 'close_sessions' | null;
+    readonly acting: 'run' | 'stop' | 'keep' | 'undo' | 'accept' | 'discard' | 'archive' | 'delete' | StepPress | 'close_sessions' | null;
     readonly notice: string | null;
     /** Why the last press did nothing, or may have. */
     readonly problem: string | null;
@@ -247,6 +251,10 @@ export interface PlaybooksDesk {
     archived_books: () => Promise<Read<PlaybookListReply>>;
     /** Bring an archived playbook back as it was at `rev`, its newest, and show it. Resolves to why it did not, or null. */
     unarchive: (id: string, rev: number) => Promise<string | null>;
+    /** DELETE of the one that is shown. */
+    remove: (key: string) => Promise<void>;
+    /** DELETE of an archived one, at its newest `rev`. Resolves to why it was not, or null. */
+    remove_archived: (id: string, rev: number) => Promise<string | null>;
     /** A new playbook, shown and saved like any change. */
     blank: () => void;
     edit: (key: string, editor: Editor) => void;
@@ -601,7 +609,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
     async function save(one: Held): Promise<boolean> {
         if (one.draft) return false;
         while (is_dirty(one) || one.out) {
-            if (one.editor === null || one.save.status === 'conflict' || reads.is_disposed()) return false;
+            if (one.editor === null || one.save.status === 'conflict' || one.acting === 'delete' || reads.is_disposed()) return false;
             if (one.out === null) {
                 one.save = { status: 'saving' };
                 one.out = send_save(one, one.editor.body).finally(() => {
@@ -801,12 +809,17 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             // It is archived already: somewhere else, or here with a lost answer.
             if (failure.code !== 'bad_state') return `Nothing was archived: ${failure.error}`;
         }
+        take_off(one);
+        if (done) archived++;
+        return null;
+    }
+
+    /** Off the page, which then shows its neighbour. A list that was asked for before that still has it. */
+    function take_off(one: Held): void {
         const at = held.indexOf(one);
         held = held.filter((other) => other !== one);
         if (shown === one) shown = held[at] ?? held[at - 1] ?? null;
-        if (done) archived++;
         reads.drop();
-        return null;
     }
 
     async function unarchive(id: string, rev: number): Promise<string | null> {
@@ -828,6 +841,57 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         return failure.status === 'unknown' || status === 200
             ? 'No answer. If it came back, it is in the list in a moment.'
             : failure.error;
+    }
+
+    // ── DELETE ───────────────────────────────────────────────────────────────
+
+    /** Null: it is gone. Else why it is not, with what a conflict carries. */
+    async function ask_delete(id: string, if_rev: number): Promise<{ why: string; theirs?: Playbook; run?: PlaybookRun } | null> {
+        const posted = await post({ action: 'delete', id, if_rev });
+        if ('unsent' in posted) return { why: `Nothing was deleted: ${posted.unsent}` };
+        const { status, body } = posted;
+        if (status === 200) return playbook_discarded_reply_schema.safeParse(body).success ? null : { why: MAY_BE_DELETED };
+        const conflict = status === 409 ? playbook_conflict_reply_schema.safeParse(body).data : undefined;
+        if (conflict && 'run' in conflict) return { why: 'Nothing was deleted: this run of it is open. Stop it first.', run: conflict.run };
+        if (conflict)
+            return { why: 'Nothing was deleted: the playbook was changed somewhere else. Look at it first.', theirs: conflict.playbook };
+        const failure = read_failure(playbook_error_reply_schema, status, body, '');
+        if (failure.status === 'unknown')
+            return { why: status === 503 ? 'The rack could not read tmux. Nothing was deleted. Press again.' : MAY_BE_DELETED };
+        return failure.code === 'unknown_playbook' ? null : { why: `Nothing was deleted: ${failure.error}` };
+    }
+
+    async function send_delete(one: Held): Promise<string | null> {
+        if (one.out) await one.out;
+        if (one.id === null && one.lost) return 'Nothing was deleted: the bridge has not said yet whether it has this playbook.';
+        const refused = one.id === null ? null : await ask_delete(one.id, one.rev);
+        if (refused === null) {
+            take_off(one);
+            return null;
+        }
+        const { why, theirs, run } = refused;
+        if (run) take_run(one, run);
+        if (theirs && is_dirty(one)) one.save = { status: 'conflict', theirs, mine_at: one.changed_at };
+        else if (theirs) adopt(one, theirs);
+        return why;
+    }
+
+    async function remove(key: string): Promise<void> {
+        await press(key, 'delete', send_delete);
+        save_all();
+    }
+
+    async function remove_archived(id: string, rev: number): Promise<string | null> {
+        const refused = await ask_delete(id, rev);
+        if (refused === null) {
+            // One that was archived somewhere else can still be on the board.
+            for (const one of held.filter((other) => other.id === id)) take_off(one);
+            archived = Math.max(0, archived - 1);
+            reads.drop();
+            changed();
+        }
+        reads.restart();
+        return refused?.why ?? null;
     }
 
     // ── drafts ───────────────────────────────────────────────────────────────
@@ -1025,6 +1089,8 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         archive: (key) => press(key, 'archive', send_archive),
         archived_books: () => reads.read(PLAYBOOKS_ROUTE, playbooks_query({ show: 'archived' }), playbook_list_reply_schema),
         unarchive,
+        remove,
+        remove_archived,
         blank: () => {
             const titles = new Set(held.map((one) => book(one).title));
             let number = 1;

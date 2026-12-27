@@ -240,6 +240,7 @@ def test_only_the_operators_page_acts(bridge):
         for action in (
             {"action": "run", "id": playbook, "if_rev": 1},
             {"action": "archive", "id": playbook, "if_rev": 1},
+            {"action": "delete", "id": playbook, "if_rev": 1},
             {"action": "undo", "id": playbook, "if_rev": 1, "to": 1},
             {"action": "save", "if_rev": 0, "body": body_of(you("a"))},
             {"action": "done", "run": "RUN-0000dead", "step": "t", "if_rev": 1},
@@ -363,7 +364,7 @@ def test_a_stale_rev_carries_the_playbook_as_it_stands(bridge):
     status, reply = bridge.act(action="save", id=playbook, if_rev=1, body=body_of(you("a"), you("b")))
     assert status == 200 and reply["playbook"]["rev"] == 2
     before = bridge.rows()
-    for action in ({"action": "run"}, {"action": "archive"}, {"action": "save", "body": body_of(you("c"))}):
+    for action in ({"action": "run"}, {"action": "archive"}, {"action": "delete"}, {"action": "save", "body": body_of(you("c"))}):
         status, reply = bridge.act(**action, id=playbook, if_rev=1)
         assert (status, reply["code"], reply["playbook"]["rev"]) == (409, "stale_rev", 2)
     assert bridge.rows() == before
@@ -565,6 +566,34 @@ def test_close_sessions_with_no_tmux_to_read_says_so(bridge):
 
 
 # ── What a playbook was, and what its runs came to ────────────────────────────────────────────────────────────────
+
+
+def test_a_delete_waits_for_a_session_at_work_and_tells_the_open_pages(bridge):
+    tide = bridge.directory("tide")
+    bridge.saves(tide)
+    playbook = bridge.saved(agent("t", tide))
+    run = bridge.run(playbook)
+    bridge.engine.advance()
+    session = bridge.step(run["id"], "t")["session"]["name"]
+    bridge.reports(session, "busy")
+    assert bridge.act(action="stop", run=run["id"], if_rev=1)[0] == 200
+    before = bridge.rows()
+    status, reply = bridge.act(action="delete", id=playbook, if_rev=1)
+    assert (status, reply["code"]) == (422, "session_alive") and "still at work" in reply["error"]
+    assert bridge.rows() == before
+    bridge.reports(session, "free")
+    bridge.told.clear()
+    assert bridge.act(action="delete", id=playbook, if_rev=1) == (200, {"ok": True})
+    assert bridge.rows() == [] and bridge.told
+    assert session in bridge.tmux.panes  # it is left alone
+
+
+def test_a_delete_with_no_tmux_to_read_deletes_nothing(bridge):
+    playbook = bridge.saved(you("a"))
+    bridge.engine.rack = replace(bridge.engine.rack, sessions=lambda: None)
+    status, reply = bridge.act(action="delete", id=playbook, if_rev=1)
+    assert status == 503 and "code" not in reply
+    assert bridge.read(f"id={playbook}")[1]["playbook"]["rev"] == 1
 
 
 def test_an_earlier_version_comes_back_from_the_page_while_a_run_goes_on(bridge):

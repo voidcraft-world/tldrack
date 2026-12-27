@@ -4,7 +4,7 @@ import { computed, watch } from 'vue';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import ArchivedPlaybooks from './ArchivedPlaybooks.vue';
 import type { Book, Desk, PlaybooksDesk } from './playbooks-client.ts';
-import { ARM_MS } from './run-view.ts';
+import { ARM_MS, DELETE_WARNING } from './run-view.ts';
 
 const props = defineProps<{
     books: readonly Book[];
@@ -102,8 +102,12 @@ function drag(event: DragEvent, directory: string | null) {
                 title="Takes this playbook out of the list. You can bring it back."
                 @click="press('archive', () => desk.archive(shown!.key))"
             >
-                {{ shown.acting === 'archive' ? 'ARCHIVING…' : armed ? 'ARCHIVE? PRESS AGAIN' : 'Archive' }}
+                {{ shown.acting === 'archive' ? 'ARCHIVING…' : armed === 'archive' ? 'ARCHIVE? PRESS AGAIN' : 'Archive' }}
             </button>
+            <button class="board-btn" :disabled="!!shown.acting" @click="press('delete', () => desk.remove(shown!.key))">
+                {{ shown.acting === 'delete' ? 'DELETING…' : armed === 'delete' ? 'DELETE? PRESS AGAIN' : 'Delete playbook' }}
+            </button>
+            <p v-if="armed === 'delete'" class="for-good" role="status">{{ DELETE_WARNING }}</p>
         </div>
         <ArchivedPlaybooks v-if="archived" :count="archived" :desk="desk" />
         <template v-if="building">
@@ -186,6 +190,11 @@ h2.rest {
     flex-wrap: wrap;
     gap: 6px;
     margin-top: 6px;
+}
+.hands .for-good {
+    flex-basis: 100%;
+    margin: 0;
+    color: var(--warn);
 }
 .hands button {
     padding: 7px 10px;
