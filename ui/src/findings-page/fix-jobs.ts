@@ -223,7 +223,12 @@ export function create_fix_jobs(deps: FixJobsDeps): FixJobs {
     }
 
     /** A press that is one request, and what is said of its answer. */
-    async function tell<T>(what: FixActing, action: FixAction, schema: z.ZodType<T>, words: (reply: T) => string): Promise<FixJobsView['said']> {
+    async function tell<T>(
+        what: FixActing,
+        action: FixAction,
+        schema: z.ZodType<T>,
+        words: (reply: T) => string
+    ): Promise<FixJobsView['said']> {
         const answer = await press(what, async () => {
             const answer = await post(action, schema);
             if (answer?.kind === 'ok') said = { ok: true, text: words(answer.reply) };

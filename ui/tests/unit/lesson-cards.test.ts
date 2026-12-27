@@ -10,7 +10,7 @@ import { lesson_record_schema, type LessonRecord, type LessonReflection, type Le
 
 import { subject_fixes, type FixSubject } from '../../src/findings-page/fix-rows.ts';
 import {
-    CARD_STAGES, WAITING_STAGES, at_work, change_of, code_parts, job_of, lesson_cards, next_key, path_steps, press_for_key, presses_of, queue_of, run_card, said_ago,
+    CARD_STAGES, WAITING_STAGES, ago, at_work, change_of, code_parts, job_of, lesson_cards, next_key, path_steps, press_for_key, presses_of, queue_of, run_card,
     search_cards, stage_counts, stage_word, type CardPlace, type LessonCard,
 } from '../../src/findings-page/lesson-cards.ts';
 import { lesson_subject } from '../../src/findings-page/lesson-fixes.ts';
@@ -241,5 +241,6 @@ test('what stands in backticks is code, and one that is not closed stays as it w
     assert.deepEqual(said('One ` alone'), ['One ` alone']);
     assert.deepEqual(said('Not `over\na line`'), ['Not `over\na line`']);
     assert.deepEqual(said(''), []);
-    assert.deepEqual([said_ago('now'), said_ago('9h')], ['just now', '9h ago']);
+    const now = Date.now() / 1000;
+    assert.deepEqual([ago(now), ago(now - 9 * 3600 - 60)], ['just now', '9h ago']);
 });

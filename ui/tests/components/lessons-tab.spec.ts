@@ -401,6 +401,20 @@ test('a card at work shows its session and stops its job, and one that is refuse
     expect(p.shown()).toEqual(['kept', 'Lesson 2']);
 });
 
+test('a job is stopped from AT WORK, and the open card stays', async () => {
+    p.bridge.store = [kept(1), kept(2)];
+    p.bridge.fixes!.jobs = [make_job(1, id_of(1), at_work(1))];
+    await p.open();
+    const stop = () => p.page().get(`[data-work="${id_of(1)}"] [data-act="stop-fix"]`);
+    await stop().trigger('click');
+    expect(p.bridge.fixes!.jobs[0]!.state).toBe('working');
+    await stop().trigger('click');
+    await settle();
+    expect(p.bridge.fixes!.jobs[0]!.state).toBe('stopped');
+    expect(p.shown()).toEqual(['kept', 'Lesson 2']);
+    expect(p.told()).toContain('When cue 1: Lesson 1');
+});
+
 test('a pull request that is set aside can be fixed again', async () => {
     p.bridge.store = [kept(1, { claim: claim(1) })];
     p.bridge.fixes!.jobs = [make_job(1, id_of(1), over(1, { state: 'ready', pr: pull(1) }))];
@@ -491,9 +505,11 @@ test('a run that was open while it was read says what came of it, and leads to i
     await p.press('reflect');
     expect(p.text()).toContain('Nothing waits for you.');
     await p.press('back');
-    p.bridge.reads(1);
+    p.bridge.reads(1, 'reader-1');
     await p.poll();
     expect(p.shown()).toEqual(['reading', 'Run 1']);
+    await p.press('session');
+    expect(show_on_rack).toHaveBeenCalledWith('reader-1', expect.anything());
     p.bridge.drafts(1, draft(1));
     await p.poll();
     await p.poll();
@@ -561,7 +577,10 @@ test('ALL LESSONS holds each with its state, finds one by its words, and opens i
     expect(states()).toEqual(['ALL · 4', 'KEPT · 2', 'FIXED · 1', 'RETIRED · 1']);
     await p.page().get('[data-fold="all"] [data-state="fixed"]').trigger('click');
     expect(rows()).toEqual([id_of(2)]);
-    await p.page().get('[data-fold="all"] [data-state="fixed"]').trigger('click');
+    await p.page().get('[data-fold="all"] [data-state="all"]').trigger('click');
+    expect(rows()).toHaveLength(4);
+    await p.page().get('[data-fold="all"] [data-state="kept"]').trigger('click');
+    await p.page().get('[data-fold="all"] [data-state="kept"]').trigger('click');
     await p.page().get('[type=search]').setValue('COLUMN renames');
     expect(rows()).toEqual([id_of(4)]);
     await p.page().get('[type=search]').setValue('nowhere');
@@ -598,6 +617,18 @@ test('all finished runs are read only once that part is opened, and one opens as
     await p.page().get(`[data-run="${run_of(1).run}"]`).trigger('click');
     await settle();
     expect(p.shown()).toEqual(['read', 'Run 1']);
+});
+
+test('older runs are read on a press', async () => {
+    p.bridge.runs = [1, 2, 3].map((n) => run_of(n));
+    p.bridge.runs_page = 2;
+    await p.open();
+    await p.open_fold('runs');
+    const rows = () => p.page().findAll('[data-run]').map((one) => one.attributes('data-run'));
+    expect(rows()).toHaveLength(2);
+    await p.press('more-runs');
+    expect(rows()).toEqual([3, 2, 1].map((n) => run_of(n).run));
+    expect(p.page().find('[data-act="more-runs"]').exists()).toBe(false);
 });
 
 // ── a bridge that cannot ─────────────────────────────────────────────────────
@@ -654,7 +685,10 @@ test('it opens on the lesson that was asked for, also one that waits for nothing
     await tab.get('[data-act="skip"]').trigger('click');
     await settle();
     expect(tab.get('#lesson-card-title').text()).toBe('Lesson 2');
+    await tab.setProps({ target: null });
     await tab.setProps({ target: id_of(1) });
+    await settle();
+    expect(tab.get('#lesson-card-title').text()).toBe('Lesson 1');
     await tab.setProps({ has_memory: false });
     expect(tab.findAll('[data-act="show-problem"]')).toHaveLength(0);
     tab.unmount();

@@ -8,12 +8,11 @@
  */
 import { computed, ref, watch } from 'vue';
 
-import { closed_ago } from '../agent-rack/ago.ts';
 import type { LessonsRuns } from '../agent-rack/lessons-client.ts';
 import { recurring_text, run_reading } from '../agent-rack/lessons-view.ts';
 import CodeText from './CodeText.vue';
 import { repository_name } from './fix-rows.ts';
-import { run_card, said_ago, search_cards, stage_counts, stage_word, type CardStage, type LessonCard } from './lesson-cards.ts';
+import { run_card, ago, search_cards, stage_counts, stage_word, type CardStage, type LessonCard } from './lesson-cards.ts';
 import { at_least, one_line } from './problems-view.ts';
 
 /** Rows drawn at once: a store holds up to two thousand lessons. */
@@ -37,7 +36,6 @@ const listed = computed(() => found.value.filter((card) => stage.value === null 
 const most = ref(ROWS_STEP);
 watch([query, stage], () => (most.value = ROWS_STEP));
 
-const ago = (at: number): string => said_ago(closed_ago(at, Date.now()));
 const keys = computed(() => [...new Set(props.lessons.map(({ lesson }) => lesson.repository))]);
 const rows = computed(() =>
     listed.value.slice(0, most.value).map((card) => ({

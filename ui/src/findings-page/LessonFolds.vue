@@ -10,7 +10,6 @@ import { computed } from 'vue';
 
 import type { LessonRecord } from '@tldrack/schemas/lessons.ts';
 
-import { closed_ago } from '../agent-rack/ago.ts';
 import ExpandableText from '../agent-rack/ExpandableText.vue';
 import LessonOrigin from '../agent-rack/LessonOrigin.vue';
 import type { LessonsDetail } from '../agent-rack/lessons-client.ts';
@@ -26,16 +25,13 @@ import {
     scope_text,
 } from '../agent-rack/lessons-view.ts';
 import CodeText from './CodeText.vue';
-import { said_ago } from './lesson-cards.ts';
+import { ago, when } from './lesson-cards.ts';
 import type { LessonForm } from './lesson-form.ts';
 import { fix_text } from './problems-view.ts';
 import SafeLink from './SafeLink.vue';
 
 const props = defineProps<{ lesson: LessonRecord; detail: LessonsDetail | null; form: LessonForm; has_findings: boolean }>();
 const emit = defineEmits<{ show_finding: [id: string]; more_history: [] }>();
-
-const ago = (at: number): string => said_ago(closed_ago(at, Date.now()));
-const when = (at: number): string => new Date(at * 1000).toLocaleString();
 
 const { tried: preview, try_scope } = props.form;
 const fits = computed(() => (preview.value?.status === 'ready' ? preview.value.reply : null));
@@ -80,7 +76,13 @@ const older_reports = computed(() => (uses.value?.length ? older_reports_text(pr
             <template v-else-if="preview?.status === 'failed'">Could not try it on past steps: {{ preview.error }}</template>
             <template v-else>Not tried on past steps yet</template>
         </p>
-        <button v-if="!fits && preview?.status !== 'loading'" type="button" class="rack-panel-action" data-act="try-scope" @click="try_scope">
+        <button
+            v-if="!fits && preview?.status !== 'loading'"
+            type="button"
+            class="rack-panel-action"
+            data-act="try-scope"
+            @click="try_scope"
+        >
             TRY SCOPE
         </button>
         <template v-if="fits?.shown.length">
@@ -101,7 +103,8 @@ const older_reports = computed(() => (uses.value?.length ? older_reports_text(pr
         <ul v-else class="lessons__list">
             <li v-for="(row, i) in source.tried" :key="i">
                 <p class="lessons__text">
-                    <strong :class="`folds__verdict--${row.verdict}`">{{ VERDICT_WORDS[row.verdict] }}</strong> · <CodeText :text="row.what" />
+                    <strong :class="`folds__verdict--${row.verdict}`">{{ VERDICT_WORDS[row.verdict] }}</strong> ·
+                    <CodeText :text="row.what" />
                 </p>
                 <p class="lessons__text lessons__meta"><CodeText :text="row.why" /> ({{ row.evidence.join(', ') }})</p>
             </li>
@@ -128,7 +131,9 @@ const older_reports = computed(() => (uses.value?.length ? older_reports_text(pr
             <ul class="lessons__list" :data-arm="group.arm">
                 <li v-for="{ step, rev, why, reports } in group.uses" :key="`${step.run} ${step.step}`">
                     <p class="lessons__text">{{ step.title }}</p>
-                    <p class="lessons__meta" :title="when(step.at)">{{ step.run }} {{ step.step }} · started {{ ago(step.at) }} · r{{ rev }}</p>
+                    <p class="lessons__meta" :title="when(step.at)">
+                        {{ step.run }} {{ step.step }} · started {{ ago(step.at) }} · r{{ rev }}
+                    </p>
                     <p class="lessons__meta">Matched: {{ why }}</p>
                     <p v-if="group.arm === 'given'" class="lessons__meta" :title="step.read_at === null ? '' : when(step.read_at)">
                         {{ step.read_at === null ? 'Brief not read' : `Brief read ${ago(step.read_at)}` }}
@@ -151,7 +156,8 @@ const older_reports = computed(() => (uses.value?.length ? older_reports_text(pr
                 <SafeLink v-if="'link' in entry && entry.link" :text="entry.link" :label="fix_text(entry.link)" />
                 <p v-if="'reason' in entry && entry.reason" class="lessons__text">{{ entry.reason }}</p>
                 <p v-if="'words' in entry && entry.words" class="lessons__text">
-                    When <CodeText :text="entry.words.cue" />: <CodeText :text="entry.words.lesson" /> (fits {{ scope_text(entry.words.scope) }})
+                    When <CodeText :text="entry.words.cue" />: <CodeText :text="entry.words.lesson" /> (fits
+                    {{ scope_text(entry.words.scope) }})
                 </p>
             </li>
         </ol>

@@ -3,8 +3,10 @@
  * the edit with its scope, what it rests on, and that every text is text. What waits, the next card and the refusals are in
  * `lessons-tab.spec.ts`.
  */
+import { mount } from '@vue/test-utils';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { LESSON_DRAFT_MAX, type LessonDetailReply, type LessonPreviewReply, type LessonReflection, type LessonRun } from '@tldrack/schemas/lessons.ts';
+import LessonOrigin from '../../src/agent-rack/LessonOrigin.vue';
 import { CAME_BACK, DRAFT_OF_A_PROBLEM, TAUGHT_AGAIN } from '../lesson-problems.ts';
 import { back, claim, draft, fixed, id_of, kept, lineage_of, paused, pull, run_of, status } from '../lessons-bridge.ts';
 import { DRAFT, KEPT, reply } from '../lessons-exchange.ts';
@@ -134,6 +136,12 @@ test('EDIT has the cue, the lesson and the scope, tries the scope, warns when it
     const value = (field: string) => p.page().get<HTMLTextAreaElement>(`[data-field="${field}"]`).element.value;
     expect(focused().dataset.field).toBe('cue');
     expect(['cue', 'lesson', 'paths', 'terms'].map(value)).toEqual(['cue 1', 'Lesson 1', DRAFT.scope.paths.join('\n'), DRAFT.scope.terms.join('\n')]);
+    const enter = (field: string) => {
+        const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+        p.page().get(`[data-field="${field}"]`).element.dispatchEvent(event);
+        return event.defaultPrevented;
+    };
+    expect(['cue', 'lesson', 'paths', 'terms'].map(enter)).toEqual([true, true, false, false]); // the first two are one line each
     await p.write('paths', ' store/** \npages/*.html\n');
     await p.write('terms', '');
     expect(p.text()).toContain('Not tried on past steps yet');
@@ -302,6 +310,16 @@ test('one that a problem taught again, or brought back, says which', async () =>
     await p.poll();
     expect(p.shown()[0]).toBe('came_back');
     expect(p.card().get('.lessons__note--bad').text()).toContain('Its problem was reported again');
+});
+
+test('each problem it names is a press away', async () => {
+    const press = (lesson: object, act: string) => {
+        const origin = mount(LessonOrigin, { props: { lesson: { ...TAUGHT_AGAIN, ...lesson }, has_findings: true } });
+        void origin.get(`[data-act="${act}"]`).trigger('click');
+        return origin.emitted('show_finding');
+    };
+    expect(press({}, 'show-again')).toEqual([[TAUGHT_AGAIN.again_problems!.problem]]);
+    expect(press({ ...CAME_BACK, problem: null }, 'show-came-back')).toEqual([[CAME_BACK.came_back_problems!.problem]]);
 });
 
 // ── a run ────────────────────────────────────────────────────────────────────

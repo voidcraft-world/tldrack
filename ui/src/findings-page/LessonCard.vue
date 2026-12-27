@@ -13,14 +13,13 @@ import { computed } from 'vue';
 
 import { LESSON_DRAFT_MAX } from '@tldrack/schemas/lessons.ts';
 
-import { closed_ago } from '../agent-rack/ago.ts';
 import type { LessonsDetail, LessonsOutcome } from '../agent-rack/lessons-client.ts';
 import { came_back_text, outcome_text, preview_text, standing_text } from '../agent-rack/lessons-view.ts';
 import CardFrame from './CardFrame.vue';
 import CodeText from './CodeText.vue';
 import { job_text, short_text } from './fix-rows.ts';
 import { LESSON_WORDS } from './fix-words.ts';
-import { change_of, job_of, said_ago, type CardAct, type CardPress, type LessonCard } from './lesson-cards.ts';
+import { change_of, job_of, ago, when, type CardAct, type CardPress, type LessonCard } from './lesson-cards.ts';
 import type { LessonField, LessonForm } from './lesson-form.ts';
 import LessonFolds from './LessonFolds.vue';
 import { counted, fix_text } from './problems-view.ts';
@@ -51,8 +50,6 @@ const lesson = computed(() => props.card.lesson);
 const editing = computed(() => writing.value?.act === 'keep');
 
 const now_s = (): number => Math.floor(Date.now() / 1000);
-const ago = (at: number): string => said_ago(closed_ago(at, Date.now()));
-const when = (at: number): string => new Date(at * 1000).toLocaleString();
 
 /** How long a kept one has left, after its state. */
 const beside = computed(() => (lesson.value.state === 'kept' ? (standing_text(lesson.value, now_s()).split(' · ')[1] ?? '') : ''));
@@ -67,9 +64,15 @@ const numbers = computed(() => {
     return [
         ...(runs ? [{ big: String(runs), small: runs === 1 ? 'run' : 'runs', about: 'Runs with a step that it fits' }] : []),
         ...(fits.value?.steps
-            ? [{ big: String(fits.value.matched), small: `of ${counted(fits.value.steps, 'past step')} fit`, about: 'Past steps that would get it' }]
+            ? [
+                  {
+                      big: String(fits.value.matched),
+                      small: `of ${counted(fits.value.steps, 'past step')} fit`,
+                      about: 'Past steps that would get it',
+                  },
+              ]
             : []),
-        { big: confidence[0]!.toUpperCase() + confidence.slice(1), small: 'confidence', about: 'Its own, under HOW SURE' },
+        { big: confidence.charAt(0).toUpperCase() + confidence.slice(1), small: 'confidence', about: 'Its own, under HOW SURE' },
         ...(hurt ? [{ big: String(hurt), small: hurt === 1 ? 'try hurt' : 'tries hurt', about: 'Of what was tried before' }] : []),
     ];
 });
@@ -82,7 +85,12 @@ const change = computed(() => {
     const link = change_of(props.card);
     // Of one that came back, the change that did not hold is named with what brought it back.
     if (!link || (back.value && link === lesson.value.applied?.link)) return null;
-    return { link, holds: link === lesson.value.applied?.link, word: props.landed.get(link) ?? '', aside: props.card.fix?.is_aside === true };
+    return {
+        link,
+        holds: link === lesson.value.applied?.link,
+        word: props.landed.get(link) ?? '',
+        aside: props.card.fix?.is_aside === true,
+    };
 });
 const now_said = computed(() => Boolean(change.value || job.value || back.value || props.card.fix?.short || lesson.value.wrong));
 
@@ -128,7 +136,10 @@ function escape_form(event: KeyboardEvent): void {
                     A fix job has it<template v-if="session ?? job.session">
                         in <b>{{ session ?? job.session?.name }}</b></template
                     ><template v-if="job_text(job)"
-                        >: <span :class="{ 'lessons__note--warn': job.held || job.session?.now === 'asks' }">{{ job_text(job) }}</span></template
+                        >:
+                        <span :class="{ 'lessons__note--warn': job.held || job.session?.now === 'asks' }">{{
+                            job_text(job)
+                        }}</span></template
                     >.
                 </p>
                 <p v-if="change">
@@ -151,7 +162,9 @@ function escape_form(event: KeyboardEvent): void {
                 </li>
             </ul>
 
-            <p v-if="fits && preview_text(fits).broad && !writing" class="lesson-card__broad lessons__note--warn">{{ preview_text(fits).text }}</p>
+            <p v-if="fits && preview_text(fits).broad && !writing" class="lesson-card__broad lessons__note--warn">
+                {{ preview_text(fits).text }}
+            </p>
 
             <div v-if="writing" class="lesson-card__form">
                 <template v-if="editing">
@@ -174,11 +187,19 @@ function escape_form(event: KeyboardEvent): void {
                             {{ length }} of {{ LESSON_DRAFT_MAX }} characters
                         </p>
                     </template>
-                    <p class="lessons__note lessons__acts" :class="{ 'lessons__note--warn': fits && preview_text(fits).broad }" role="status">
+                    <p
+                        class="lessons__note lessons__acts"
+                        :class="{ 'lessons__note--warn': fits && preview_text(fits).broad }"
+                        role="status"
+                    >
                         <template v-if="fits">{{ preview_text(fits).text }}</template>
                         <template v-else-if="tried?.status === 'loading'">Trying it on past steps…</template>
                         <template v-else>
-                            {{ tried?.status === 'failed' ? `Could not try it on past steps: ${tried.error}` : 'Not tried on past steps yet' }}
+                            {{
+                                tried?.status === 'failed'
+                                    ? `Could not try it on past steps: ${tried.error}`
+                                    : 'Not tried on past steps yet'
+                            }}
                             <button type="button" class="rack-panel-action" data-act="try-scope" @click="try_scope">TRY SCOPE</button>
                         </template>
                     </p>
@@ -206,7 +227,9 @@ function escape_form(event: KeyboardEvent): void {
             <template #said>
                 <p v-if="moved" class="lessons__note--warn">
                     This lesson changed while you were reading it. This is how it stands now{{ writing ? ', under what you typed' : '' }}.
-                    <button type="button" class="rack-panel-action" data-act="accept" @click="emit('accept')">I READ REV {{ lesson.rev }}</button>
+                    <button type="button" class="rack-panel-action" data-act="accept" @click="emit('accept')">
+                        I READ REV {{ lesson.rev }}
+                    </button>
                 </p>
                 <p v-if="writing && !applies" class="lessons__note--warn">
                     {{ writing.act.toUpperCase() }} does not apply to it as it stands now.

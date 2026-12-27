@@ -21,7 +21,7 @@ async function scan(screen: string, page: Page) {
     return { screen, violations };
 }
 
-/** What FIX, RESOLVE ALL FIXED, MAKE A LESSON and APPLY draw, on the open findings page: five screens. */
+/** What FIX, RESOLVE ALL FIXED, MAKE A LESSON and the FIX of a lesson draw, on the open findings page: five screens. */
 async function scan_fixes(session: string, findings: Page, results: Awaited<ReturnType<typeof scan>>[]): Promise<void> {
     const timeout = UI_TIMEOUT_MS;
     const act = (name: string) => findings.locator(`[data-act="${name}"]`).first();

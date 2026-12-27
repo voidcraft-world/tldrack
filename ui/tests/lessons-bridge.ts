@@ -57,6 +57,8 @@ export interface LessonsBridge {
     fixes: FixesBridge | null;
     /** The bridge cannot turn a lesson into code. */
     older: boolean;
+    /** How many of all its runs one read gives. */
+    runs_page: number;
     unassigned: number;
     lesson: (seq: number) => LessonRecord;
     /** Something else moved this lesson. */
@@ -114,6 +116,7 @@ export function lessons_bridge(): LessonsBridge {
         landed: {},
         fixes: null,
         older: false,
+        runs_page: 25,
         unassigned: 0,
         lesson: (seq) => bridge.store[at(id_of(seq))]!,
         change: (seq, more = {}) => change(id_of(seq), more),
@@ -153,7 +156,10 @@ export function lessons_bridge(): LessonsBridge {
                 }
                 const newest = bridge.runs.toSorted((a, b) => b.ended_at - a.ended_at);
                 if (query.has('runs')) {
-                    return lesson_runs_reply_schema.parse({ runs: query.get('runs') === 'waiting' ? newest.filter(lesson_run_listed) : newest, next_before_run: null });
+                    if (query.get('runs') === 'waiting') return lesson_runs_reply_schema.parse({ runs: newest.filter(lesson_run_listed), next_before_run: null });
+                    const from = newest.findIndex(({ run }) => run === query.get('before_run')) + 1;
+                    const some = newest.slice(from, from + bridge.runs_page);
+                    return lesson_runs_reply_schema.parse({ runs: some, next_before_run: newest.length > from + some.length ? some.at(-1)!.run : null });
                 }
                 const before = Number(query.get('before') ?? Infinity);
                 const rest = bridge.store.filter(({ seq }) => seq < before).sort((a, b) => b.seq - a.seq);

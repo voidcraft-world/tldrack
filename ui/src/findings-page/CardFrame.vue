@@ -19,7 +19,8 @@ const emit = defineEmits<{ press: [act: CardAct] }>();
 /** What gets the focus is not left under the buttons, which stay in sight. Not on a click: the page would move under it. */
 function in_sight({ target }: FocusEvent): void {
     const at = target as HTMLElement;
-    if (at.closest('.card__body') && (at.id === 'lesson-card-title' || at.matches(':focus-visible'))) at.scrollIntoView?.({ block: 'nearest' });
+    if (at.closest('.card__body') && (at.id === 'lesson-card-title' || at.matches(':focus-visible')))
+        at.scrollIntoView?.({ block: 'nearest' });
 }
 /** `said`: why a press was refused, or cannot be made. It is by the buttons, which stay in sight. */
 defineSlots<{ default: () => unknown; said?: () => unknown; foot?: () => unknown }>();
@@ -42,7 +43,11 @@ defineSlots<{ default: () => unknown; said?: () => unknown; foot?: () => unknown
                     :key="one.act"
                     type="button"
                     class="card__press"
-                    :class="{ 'card__press--main': one.main, 'card__press--armed': armed === one.act, 'card__press--skip': one.act === 'skip' }"
+                    :class="{
+                        'card__press--main': one.main,
+                        'card__press--armed': armed === one.act,
+                        'card__press--skip': one.act === 'skip',
+                    }"
                     :data-act="one.act"
                     :title="one.about"
                     :aria-keyshortcuts="one.key"

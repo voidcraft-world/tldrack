@@ -19,6 +19,7 @@
 import type { FixJob } from '@tldrack/schemas/fixes.ts';
 import { lesson_run_waits, lesson_standing, type LessonRecord, type LessonRun } from '@tldrack/schemas/lessons.ts';
 
+import { closed_ago } from '../agent-rack/ago.ts';
 import { came_back_text, decisions_for, in_order, lesson_line, run_reading, scope_text } from '../agent-rack/lessons-view.ts';
 import { is_unsettled, type FixSubject, type SubjectFix } from './fix-rows.ts';
 import { LANDED_WORD } from './problems-view.ts';
@@ -32,7 +33,7 @@ const OTHER_STAGES = ['working', 'reading', 'fixed', 'retired', 'dropped', 'read
 export const CARD_STAGES = [...WAITING_STAGES, ...OTHER_STAGES] as const;
 export type CardStage = (typeof CARD_STAGES)[number];
 
-export type CardHue = 'bad' | 'warn' | 'ok' | 'work' | 'idle';
+type CardHue = 'bad' | 'warn' | 'ok' | 'work' | 'idle';
 const STAGE_LOOKS: Readonly<Record<CardStage, { word: string; hue: CardHue }>> = {
     came_back: { word: 'Came back', hue: 'bad' },
     landed: { word: 'Landed', hue: 'ok' },
@@ -80,7 +81,8 @@ export type Card = LessonCard | RunCard;
 export const job_of = ({ fix }: LessonCard): FixJob | null => fix?.jobs[0] ?? null;
 
 /** The change that waits, or that took its place. A ready job knows it before its claim is read. */
-export const change_of = ({ subject, fix }: Pick<LessonCard, 'subject' | 'fix'>): string | null => fix?.jobs[0]?.pr ?? subject.fix?.ref ?? null;
+export const change_of = ({ subject, fix }: Pick<LessonCard, 'subject' | 'fix'>): string | null =>
+    fix?.jobs[0]?.pr ?? subject.fix?.ref ?? null;
 
 function lesson_stage({ lesson, subject, fix, came_back }: Omit<LessonCard, keyof CardLook>, landed: boolean, now: number): CardStage {
     if (fix?.jobs.some(is_unsettled)) return 'working';
@@ -129,7 +131,10 @@ export function lesson_cards(
 const waits = ({ stage }: Card): boolean => (WAITING_STAGES as readonly CardStage[]).includes(stage);
 
 /** The cards that wait, in order: the lessons, then the runs that can be read, the newest first. */
-export const queue_of = (lessons: readonly LessonCard[], runs: readonly RunCard[]): Card[] => [...lessons.filter(waits), ...runs.filter(waits)];
+export const queue_of = (lessons: readonly LessonCard[], runs: readonly RunCard[]): Card[] => [
+    ...lessons.filter(waits),
+    ...runs.filter(waits),
+];
 /** What goes on without the operator. */
 export const at_work = (lessons: readonly LessonCard[], runs: readonly RunCard[]): Card[] => [
     ...lessons.filter(({ stage }) => stage === 'working'),
@@ -138,7 +143,9 @@ export const at_work = (lessons: readonly LessonCard[], runs: readonly RunCard[]
 
 /** How many cards are in each state, in the order of the cards. A state with none is not there. */
 export function stage_counts(cards: readonly Card[]): { stage: CardStage; count: number }[] {
-    return CARD_STAGES.map((stage) => ({ stage, count: cards.filter((card) => card.stage === stage).length })).filter(({ count }) => count > 0);
+    return CARD_STAGES.map((stage) => ({ stage, count: cards.filter((card) => card.stage === stage).length })).filter(
+        ({ count }) => count > 0
+    );
 }
 
 // ── the next one ─────────────────────────────────────────────────────────────
@@ -186,7 +193,12 @@ export interface CardPress {
 const PRESSES: Readonly<Record<CardAct, CardPress>> = {
     fix: { act: 'fix', text: 'FIX', key: 'f', about: 'Shows what it would start. It starts nothing yet.' },
     mark: { act: 'mark', text: 'MARK FIXED', key: 'm', twice: true, about: 'It is not known to have landed.' },
-    aside: { act: 'aside', text: 'SET ASIDE', twice: true, about: 'Its pull request stays as it is on GitHub, and FIX can be pressed again.' },
+    aside: {
+        act: 'aside',
+        text: 'SET ASIDE',
+        twice: true,
+        about: 'Its pull request stays as it is on GitHub, and FIX can be pressed again.',
+    },
     stop: { act: 'stop', text: 'STOP', twice: true, about: 'The job is over. Its session stays open.' },
     keep: { act: 'keep', text: 'KEEP', key: 'k', about: 'Keep it as it stands' },
     edit: { act: 'edit', text: 'EDIT', key: 'e', about: 'Edit the cue, the lesson and where it fits, then keep it' },
@@ -219,13 +231,18 @@ function lesson_presses(card: LessonCard, { has_session }: CardPlace): CardPress
     if (job && is_unsettled(job)) made.push(PRESSES.stop);
     if (subject.settles) {
         const landed = stage === 'landed';
-        made.unshift({ ...PRESSES.mark, main: landed, about: landed ? 'It has landed. No later step is given the lesson.' : PRESSES.mark.about });
+        made.unshift({
+            ...PRESSES.mark,
+            main: landed,
+            about: landed ? 'It has landed. No later step is given the lesson.' : PRESSES.mark.about,
+        });
     }
     if (job && !is_unsettled(job)) made.push(PRESSES.aside);
     const decisions = decisions_for(lesson.state).flatMap((decision): CardPress[] =>
         decision === 'keep' ? [{ ...PRESSES.keep, main: true }, PRESSES.edit] : [PRESSES[decision]]
     );
-    if (fix?.can_fix) made.push({ ...PRESSES.fix, main: !decisions.some(({ main }) => main), text: fix.short || came_back ? 'FIX AGAIN' : 'FIX' });
+    if (fix?.can_fix)
+        made.push({ ...PRESSES.fix, main: !decisions.some(({ main }) => main), text: fix.short || came_back ? 'FIX AGAIN' : 'FIX' });
     return [...made, ...decisions];
 }
 
@@ -244,7 +261,14 @@ export function presses_of(card: Card, place: CardPlace): CardPress[] {
 
 /** The press that a key stands for. None with a modifier, and none while the key is held down. */
 export function press_for_key(
-    { key, repeat, ctrlKey, metaKey, altKey, shiftKey }: Pick<KeyboardEvent, 'key' | 'repeat' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
+    {
+        key,
+        repeat,
+        ctrlKey,
+        metaKey,
+        altKey,
+        shiftKey,
+    }: Pick<KeyboardEvent, 'key' | 'repeat' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
     presses: readonly CardPress[]
 ): CardPress | null {
     if (repeat || ctrlKey || metaKey || altKey || shiftKey) return null;
@@ -294,5 +318,10 @@ export function code_parts(text: string): { code: boolean; text: string }[] {
         .filter((part) => part.text !== '');
 }
 
-/** `9h ago`, from the rack's shorthand. */
-export const said_ago = (short: string): string => (short === 'now' ? 'just now' : `${short} ago`);
+/** `9h ago`, for a time of the bridge in seconds. */
+export function ago(at: number): string {
+    const short = closed_ago(at, Date.now());
+    return short === 'now' ? 'just now' : `${short} ago`;
+}
+/** The time itself, for who points at it. */
+export const when = (at: number): string => new Date(at * 1000).toLocaleString();

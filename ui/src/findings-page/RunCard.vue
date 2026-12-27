@@ -7,12 +7,11 @@ import { computed } from 'vue';
 
 import type { LessonRun } from '@tldrack/schemas/lessons.ts';
 
-import { closed_ago } from '../agent-rack/ago.ts';
 import type { LessonsOutcome } from '../agent-rack/lessons-client.ts';
 import { attempt_usage, outcome_text, reflect_cost, run_reading } from '../agent-rack/lessons-view.ts';
 import CardFrame from './CardFrame.vue';
 import { repository_name } from './fix-rows.ts';
-import { said_ago, type CardAct, type CardPress, type RunCard } from './lesson-cards.ts';
+import { ago, when, type CardAct, type CardPress, type RunCard } from './lesson-cards.ts';
 
 const props = defineProps<{
     card: RunCard;
@@ -28,7 +27,6 @@ const emit = defineEmits<{ press: [act: CardAct] }>();
 
 const run = computed<LessonRun>(() => props.card.run);
 const reading = computed(() => run_reading(run.value));
-const ago = (at: number): string => said_ago(closed_ago(at, Date.now()));
 /** A stopped one says what it used in its own line, and a session's use is on its own row. */
 const used = computed(() => {
     const { reflection } = run.value;
@@ -39,10 +37,12 @@ const used = computed(() => {
 <template>
     <CardFrame :card="card" :presses="presses" :armed="armed" :off="off" @press="emit('press', $event)">
         <h3 id="lesson-card-title" class="run-card__title" tabindex="-1" aria-describedby="lesson-card-state">{{ run.title }}</h3>
-        <p class="run-card__line lessons__meta" :title="new Date(run.ended_at * 1000).toLocaleString()">
+        <p class="run-card__line lessons__meta" :title="when(run.ended_at)">
             {{ run.run }} · {{ repository_name(run.repository, []) }} · ended {{ ago(run.ended_at) }}
         </p>
-        <p v-if="reading.tone !== 'waiting'" class="run-card__line" :class="{ 'lessons__note--bad': reading.tone === 'failed' }">{{ reading.text }}</p>
+        <p v-if="reading.tone !== 'waiting'" class="run-card__line" :class="{ 'lessons__note--bad': reading.tone === 'failed' }">
+            {{ reading.text }}
+        </p>
         <p v-if="reading.fix" class="run-card__line">{{ reading.fix }}</p>
         <p v-if="run.reflection?.said" class="run-card__line lessons__text">{{ run.reflection.said }}</p>
         <p v-if="used" class="run-card__line lessons__meta">Used {{ used }}</p>

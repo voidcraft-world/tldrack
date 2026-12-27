@@ -490,7 +490,8 @@ export function form_reason({ id }: Pick<LessonRecord, 'id'>, outcome: LessonsOu
 
 /** What a press that was stored did, in a word or two. */
 export function done_text({ sent, current, replayed }: Extract<LessonsOutcome, { status: 'done' }>): string {
-    if (current.kind === 'lesson') return sent.action === 'renew' ? 'Renewed' : current.lesson.applied ? 'Fixed' : STANDING_WORDS[current.lesson.state];
+    if (current.kind === 'lesson')
+        return sent.action === 'renew' ? 'Renewed' : current.lesson.applied ? 'Fixed' : STANDING_WORDS[current.lesson.state];
     if (current.run.reflection?.state === 'none') return run_reading(current.run).text;
     return replayed ? 'It was pressed already' : 'Queued to be read';
 }

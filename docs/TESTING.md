@@ -249,7 +249,7 @@ A rack whose reviewer is a test double: `--tldrack "uv run --project bridge pyth
 `adversarial_review` or `lead_lessons` on itself: `reviews.e2e.ts`, `lead-review.e2e.ts` and `lessons.e2e.ts` do. With
 `lesson_draw` too, `POST /lead/spawn` starts a double of `claude` or `codex` and the bridge types it its brief, and a FIX on
 the findings page starts one that reads `tldrack fix brief` (`fix-jobs.e2e.ts`, and `fixes.e2e.ts` for all of it, from the
-reports to what is resolved). The `gh` of such a rack is a double too, so no journey asks GitHub: it says of each pull request what
+reports to what is resolved, and `lesson-cards.e2e.ts`, one lesson from REFLECT to MARK FIXED, by keys and on a phone). The `gh` of such a rack is a double too, so no journey asks GitHub: it says of each pull request what
 the journey named with `review_double.github`. The steps
 of a playbook run are the same doubles, started by the bridge's own engine: each runs `tldrack playbook brief` by itself, and
 the journey types its `ask` and `done` into its pane (`playbooks.e2e.ts`, `playbooks-learned.e2e.ts`, and

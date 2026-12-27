@@ -155,7 +155,8 @@ export function use_lesson_form(
         const now = lesson.value;
         if (!now || !can_decide.value) return null;
         const { cue, lesson: text, paths, terms, reason } = fields.value;
-        const made = act === 'keep' ? make_keep(now, { cue, lesson: text, scope: scope_of(paths, terms) }) : make_decision(now, act, reason);
+        const made =
+            act === 'keep' ? make_keep(now, { cue, lesson: text, scope: scope_of(paths, terms) }) : make_decision(now, act, reason);
         if (writing.value) writing.value.error = made.ok ? '' : made.error;
         return made.ok ? made.action : null;
     }

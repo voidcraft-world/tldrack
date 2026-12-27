@@ -352,7 +352,9 @@ const arm_key = (what: CardAct): string =>
 const armed_act = computed(() => presses.value.find((one) => one.twice && armed.armed.value === arm_key(one.act))?.act ?? null);
 const cost = computed(() => {
     const waiting = list.value?.waiting.length ?? 0;
-    return armed_act.value === 'reflect_all' ? reflect_all_text(every_run.value, !whole.value || waiting > every_run.value.runs.length) : '';
+    return armed_act.value === 'reflect_all'
+        ? reflect_all_text(every_run.value, !whole.value || waiting > every_run.value.runs.length)
+        : '';
 });
 
 function is_off(what: CardAct): boolean {
@@ -407,7 +409,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', on_key));
 watch(
     [can_pick, queue_keys, current],
     ([may, keys, open_key]) => {
-        if (may && open_key === null && keys.length) show(keys[0]!);
+        const [first] = keys;
+        if (may && open_key === null && first !== undefined) show(first);
     },
     { immediate: true }
 );
@@ -494,7 +497,11 @@ watch(
             </div>
 
             <ol v-if="no_lesson" class="lessons__path" aria-label="How a lesson comes to be">
-                <li v-for="(step, i) in path_steps([...cards, ...run_cards])" :key="step.press" :aria-current="i === 0 ? 'step' : undefined">
+                <li
+                    v-for="(step, i) in path_steps([...cards, ...run_cards])"
+                    :key="step.press"
+                    :aria-current="i === 0 ? 'step' : undefined"
+                >
                     <b>{{ i + 1 }} {{ step.press }}</b>
                     <span>
                         {{ step.about }} <span class="lessons__meta">· {{ i === 0 ? counted(step.count, 'run') : step.count }}</span>
@@ -550,7 +557,11 @@ watch(
             </section>
             <p v-else-if="!can_pick" class="lessons__note" role="status">reading every lesson…</p>
             <p v-else-if="!queue.length" class="lessons__empty" tabindex="-1">
-                {{ no_lesson && !working.length ? 'No finished run to reflect on. A LEAD run comes here when it ends.' : 'Nothing waits for you.' }}
+                {{
+                    no_lesson && !working.length
+                        ? 'No finished run to reflect on. A LEAD run comes here when it ends.'
+                        : 'Nothing waits for you.'
+                }}
             </p>
 
             <AtWork
@@ -575,7 +586,9 @@ watch(
                     @more_runs="act({ do: 'more' })"
                 />
                 <LessonsComparison :comparison="list.comparison" @act="act" />
-                <p v-if="unassigned_text(list.unassigned)" class="lessons__note lessons__note--warn">{{ unassigned_text(list.unassigned) }}</p>
+                <p v-if="unassigned_text(list.unassigned)" class="lessons__note lessons__note--warn">
+                    {{ unassigned_text(list.unassigned) }}
+                </p>
             </div>
         </template>
     </div>
