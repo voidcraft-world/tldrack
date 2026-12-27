@@ -153,8 +153,15 @@ the page. Its tabs are FINDINGS, LESSONS, REVIEWS, MEMORY, TRIAL and SCRIPT RUNS
 
 Every decision needs a reason, except a RESOLVE that names a waiting fix. It stays in the problem's history.
 
-**A fix job** is one agent on one problem. The bridge has the jobs and their commands; the FIX button on the findings page comes
-with a later change. Only you start one, and it uses your plan as any other session does.
+**FIX** has an agent fix one problem. It is on every row that is **To do**, and in the open problem. **FIX n** is for the rows
+you selected, and **FIX ALL** for every such row in the view. Each one first shows what it would start: how many agents, in
+which repositories and how many at once. **START** starts them. Only you can, and each one uses your plan as any other session
+does.
+
+A row then says **Working**, with its session and STOP, **Ready for you**, with its pull request, or **Done**. When an agent
+could not fix it, its row says why and has FIX AGAIN. The line above the list counts the jobs. **STOP QUEUED** stops those that
+wait for their turn, and **CLOSE n FINISHED** closes the idle sessions whose pull request has landed. Their worktrees stay for
+the rack's CLEANUP. When you closed a pull request without merging it, press **SET ASIDE** and FIX is back.
 
 - The job gets a worktree of its own, in the repository you confirm. The rack suggests one only when every report points at the
   same repository, and leaves it empty otherwise.

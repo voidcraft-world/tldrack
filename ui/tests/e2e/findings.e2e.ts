@@ -196,10 +196,10 @@ describe('two bugs outlive the work they were seen beside', () => {
         const section = desk.locator('.problems');
         await shows(section, 'WAITING · 1');
         await read_bug(section, LABEL_BUG);
-        await shows(section.locator('.pane'), 'Resolved · 1 report');
+        await shows(section.locator('.pane'), 'Done · 1 report');
         await has_history(section, ['Open → Resolved · operator · The rename keeps it now', `Reported · agent ${SESSION}`]);
         await read_bug(section, CLOCK_BUG);
-        await shows(section.locator('.pane'), 'Open · 1 report');
+        await shows(section.locator('.pane'), 'To do · 1 report');
         await has_history(section, [
             'Deferred → Open · operator · A customer saw it',
             'Open → Deferred · operator · After the release',

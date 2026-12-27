@@ -176,6 +176,16 @@ def answer(rack: Rack, store: LessonStore, step: dict) -> tuple[int, object]:
         return 400, {"ok": False, "code": "invalid", "error": ""}
 
 
+def before_applied(reply: dict) -> dict:
+    """A reply as `EXCHANGE` has it, which is from before a lesson could be applied (`schemas/tests/reference-lessons.ts`): each
+    lesson in it without the four fields that say so. All four are always there."""
+    for lesson in (reply.get("lesson"), *(reply.get("lessons") or [])):
+        if isinstance(lesson, dict) and "seq" in lesson:
+            fate = [lesson.pop(name) for name in ("runs", "claim", "applied", "came_back")]
+            assert isinstance(fate[0], int) and fate[1:] == [None] * 3
+    return reply
+
+
 def settle(rack: Rack, store: LessonStore, said: dict) -> dict:
     (run,) = [run for run in store.runs({"runs": "all", "limit": 100})["runs"] if run["run"] == said["run"]]
     attempt, now = run["rev"], rack.clock.now
@@ -212,7 +222,7 @@ def test_the_wire_exchange_replays_against_the_store(tmp_path, reopened):
         expected = dict(step["reply"])
         if status != 200:
             assert reply.pop("error") is not None and expected.pop("error")
-        assert (status, reply) == (step["status"], expected), step["note"]
+        assert (status, before_applied(reply)) == (step["status"], expected), step["note"]
         asked += 1
     assert asked == sum("reply" in step and step["reply"].get("code") not in ROUTES_OWN for step in EXCHANGE["steps"]) > 80
 

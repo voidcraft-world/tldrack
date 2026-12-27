@@ -22,6 +22,13 @@ FULL IS A REFUSAL, NEVER AN EVICTION. A running attempt counts for the most it c
 the lesson it may draft. A press with no room for that is refused before anything is sent, and an end never asks for room,
 so no answer is paid for and then lost. Only the operator's decisions may use the last LESSON_STORE_DECISION_BYTES.
 
+WHAT BECAME OF A LESSON IS READ, NEVER STORED BESIDE IT (`_whole`): its runs from what its steps were given, its newest claim and
+what took its place from its history, and that it came back from the runs that ended after that and taught it again. So no head
+can disagree with the rows it is about.
+
+A FIX JOB IS ABOUT A LESSON through `LessonSubjects`, on the job's own connection, so its claim and its move are one write. What
+it reads of a lesson says nothing of the steps that went without: an arm is no news to an agent.
+
 AN IMPORTED LESSON was kept on the backtest's page, from a run that ended before lessons were first on. `import_kept` stores
 its attempt, its draft and its KEEP at once. Its run is still not there: on no page, not waiting, and not to be pressed.
 
@@ -42,12 +49,13 @@ from dataclasses import KW_ONLY, asdict, dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple, TypedDict, cast
 
-from tldrack.findings import compact_json, utf8_bytes
+from tldrack.findings import FINDING_LINK_MAX, compact_json, utf8_bytes
 from tldrack.lessons import match, outcome
 from tldrack.lessons.evidence import title_line
 from tldrack.lessons.wire import (
     LESSON_ASSIGNED_MAX,
     LESSON_ASSIGNMENTS_SHOWN,
+    LESSON_CLAIMS_MAX,
     LESSON_FAILED_REASONS,
     LESSON_HISTORY_MAX,
     LESSON_HISTORY_PAGE,
@@ -60,7 +68,9 @@ from tldrack.lessons.wire import (
     LESSON_STORE_MAX_BYTES,
     LESSON_WRONG_MAX,
     Answer,
+    AppliedAction,
     Assignment,
+    CameBack,
     Counts,
     DecideAction,
     DetailRead,
@@ -69,6 +79,7 @@ from tldrack.lessons.wire import (
     Known,
     LessonInvalid,
     Matched,
+    NamedChange,
     Packet,
     PageRead,
     PreviewRead,
@@ -216,6 +227,16 @@ class Reported(NamedTuple):
 _ATTEMPT = "run_id AS run, attempt, state, reason, said, lesson, packet_digest, started_at, sent_at, ended_at, usage"
 _NEWEST = "attempt = (SELECT MAX(attempt) FROM lesson_reflections WHERE run_id = r.run_id)"
 _ASSIGNED = "run_id AS run, step_id AS step, title, repository, at, arm, lessons, read_at"
+#: The assignments of a repository that name a lesson: its repository, then its id.
+_NAMING = (
+    "FROM lesson_assignments WHERE repository = ?"
+    " AND EXISTS (SELECT 1 FROM json_each(lessons) WHERE json_extract(value, '$.id') = ?)"
+)
+#: Whether a row of `lessons` became code.
+_APPLIED = (
+    "(state = 'retired' AND EXISTS (SELECT 1 FROM lesson_entries e"
+    " WHERE e.lesson = lessons.seq AND json_extract(e.entry, '$.decision') = 'applied'))"
+)
 #: Everything the store holds, a running attempt at the most it can end with.
 _HELD = " + ".join(
     f"(SELECT COALESCE(SUM(bytes), 0) FROM {table})"
@@ -271,6 +292,57 @@ def _stored(row: sqlite3.Row) -> Stored:
     )
 
 
+def _whole(conn: sqlite3.Connection, lessons: Sequence[Stored]) -> list[Stored]:
+    """These lessons as a reply has them: each with its runs, its newest claim, what it became and whether it came back."""
+    ids = compact_json([lesson["id"] for lesson in lessons])
+    among = "IN (SELECT value FROM json_each(?))"
+    runs: dict[str, int] = dict(
+        conn.execute(
+            "SELECT json_extract(l.value, '$.id') AS id, COUNT(DISTINCT a.run_id) FROM lesson_assignments a, json_each(a.lessons) l"
+            f" WHERE json_extract(l.value, '$.id') {among} GROUP BY 1",
+            (ids,),
+        ).fetchall()
+    )
+    claims: dict[str, NamedChange] = {}
+    applied: dict[str, NamedChange] = {}
+    for row in conn.execute(
+        "SELECT l.id, e.at, json_extract(e.entry, '$.kind') AS kind, json_extract(e.entry, '$.link') AS link"
+        f" FROM lessons l JOIN lesson_entries e ON e.lesson = l.seq WHERE l.id {among} AND link IS NOT NULL ORDER BY e.rev",
+        (ids,),
+    ):
+        (claims if row["kind"] == "claimed" else applied)[row["id"]] = NamedChange(link=row["link"], at=row["at"])
+    back: dict[str, CameBack] = {}
+    for row in conn.execute(
+        "SELECT r.lesson, r.run_id, CAST(l.ended_at AS INTEGER) AS ended FROM lesson_reflections r"
+        f" JOIN lead_runs l ON l.id = r.run_id WHERE r.state = 'same_as' AND r.lesson {among} ORDER BY ended, r.run_id",
+        (ids,),
+    ):
+        lesson = row["lesson"]
+        if lesson in applied and row["ended"] > applied[lesson]["at"]:
+            before = back[lesson]["runs"] if lesson in back else 0
+            back[lesson] = CameBack(runs=before + 1, run=row["run_id"], at=row["ended"])
+    return [
+        Stored(
+            **{
+                **lesson,
+                "runs": runs.get(lesson["id"], 0),
+                "claim": claims.get(lesson["id"]),
+                "applied": applied.get(lesson["id"]),
+                "came_back": back.get(lesson["id"]),
+            }
+        )
+        for lesson in lessons
+    ]
+
+
+def _history(conn: sqlite3.Connection, seq: int, before: int, limit: int) -> list[dict[str, Any]]:
+    """The entries of a lesson below the rev `before`, the newest first."""
+    rows = conn.execute(
+        "SELECT rev, at, entry FROM lesson_entries WHERE lesson = ? AND rev < ? ORDER BY rev DESC LIMIT ?", (seq, before, limit)
+    )
+    return [{**json.loads(row["entry"]), "rev": row["rev"], "at": row["at"]} for row in rows]
+
+
 def _words(lesson: Stored) -> Words:
     return Words(cue=lesson["cue"], lesson=lesson["lesson"], scope=lesson["scope"])
 
@@ -288,7 +360,7 @@ def _lesson(conn: sqlite3.Connection, lesson_id: str) -> Stored:
 
 
 def _known(conn: sqlite3.Connection, repository: str) -> list[Known]:
-    rows = conn.execute("SELECT id, words FROM lessons WHERE repository = ? ORDER BY seq DESC", (repository,))
+    rows = conn.execute(f"SELECT id, words FROM lessons WHERE repository = ? ORDER BY {_APPLIED} DESC, seq DESC", (repository,))
     said: list[tuple[str, Words]] = [(row["id"], json.loads(row["words"])) for row in rows]
     return [Known(id=lesson_id, cue=words["cue"], lesson=words["lesson"]) for lesson_id, words in said]
 
@@ -441,7 +513,7 @@ class LessonStore:
         with self.db.write() as conn:
             row = conn.execute(f"SELECT {_ATTEMPT} FROM lesson_reflections WHERE run_id = ?", (kept["run"],)).fetchone()
             if row is not None and row["packet_digest"] == kept["packet_digest"] and row["state"] == "lesson":
-                return Imported(_reflection(row), _lesson(conn, row["lesson"]))
+                return Imported(_reflection(row), *_whole(conn, [_lesson(conn, row["lesson"])]))
             if _ended_runs(conn, kept["run"]):
                 raise LessonRefused("bad_transition", "that run ended after lessons were first on: it is read with a press")
             _need(row is None, "another attempt to read that run is stored")
@@ -473,17 +545,20 @@ class LessonStore:
                 bytes=_size(reflection),
             )
             self._hold_room(conn)
-            return Imported(reflection, self._decide(conn, draft, KeepAction(action="keep", id=draft["id"], if_rev=1)))
+            kept_now = self._decide(conn, draft, KeepAction(action="keep", id=draft["id"], if_rev=1))
+            return Imported(reflection, *_whole(conn, [kept_now]))
 
     # ── The operator's decisions, and a worker's report ──
 
-    def decide(self, action: KeepAction | DecideAction) -> Stored:
+    def decide(self, action: KeepAction | DecideAction | AppliedAction) -> Stored:
         """Record the operator's decision, if the lesson is still at the rev it was read at."""
         with self.db.write() as conn:
             found = _lesson(conn, action["id"])
             if found["rev"] != action["if_rev"]:
-                raise LessonRefused("stale_rev", "the lesson has changed since that rev", {"lesson": found})
-            return self._decide(conn, found, action)
+                (now,) = _whole(conn, [found])
+                raise LessonRefused("stale_rev", "the lesson has changed since that rev", {"lesson": now})
+            (decided,) = _whole(conn, [self._decide(conn, found, action)])
+            return decided
 
     def wrong(self, said: Wrong, run_id: str, step_id: str) -> Reported:
         """Record that a lesson is wrong, from a step that was given it. The same words from the same step are one report."""
@@ -592,16 +667,19 @@ class LessonStore:
     # ── Reads ──
 
     def known(self, repository: str) -> list[Known]:
-        """Every lesson of one repository, dropped ones too, the newest first: what its next packet names, so that a lesson is
-        recognized and not written again. How many of them a packet takes is the caller's to bound."""
+        """Every lesson of one repository, dropped ones too: what its next packet names, so that a lesson is recognized and not
+        written again. How many of them a packet takes is the caller's to bound, from the first one on. So those that became code
+        come first, whatever their age: one that no reflection is told of could never be seen to come back. Then the newest."""
         with self.db.read() as conn:
             return _known(conn, repository)
 
     def page(self, read: PageRead) -> dict[str, Any]:
-        """Newest first by `seq`, which a lesson keeps for good. `state` is a standing: `kept` leaves the expired ones out."""
+        """Newest first by `seq`, which a lesson keeps for good. `state` is a standing: `kept` leaves the expired ones out. Or it is
+        `applied`: those of the retired ones that became code."""
         state, now = read.get("state"), self._now()
         among, held = where(
-            ("state = ?", "kept" if state == "expired" else state),
+            ("state = ?", {"expired": "kept", "applied": "retired"}.get(state or "", state)),
+            (f"{_APPLIED} = ?", 1 if state == "applied" else None),
             ("expires_at > ?", now if state == "kept" else None),
             ("expires_at <= ?", now if state == "expired" else None),
             ("seq < ?", read.get("before")),
@@ -610,7 +688,7 @@ class LessonStore:
             conn.execute("BEGIN")
             rows = conn.execute(f"SELECT * FROM lessons{among} ORDER BY seq DESC LIMIT ?", (*held, read["limit"] + 1)).fetchall()
             unassigned = conn.execute("SELECT COALESCE(SUM(unassigned), 0) FROM lesson_switch").fetchone()[0]
-        lessons = [_stored(row) for row in rows[: read["limit"]]]
+            lessons = _whole(conn, [_stored(row) for row in rows[: read["limit"]]])
         more = len(rows) > read["limit"]
         return {"lessons": lessons, "next_before": lessons[-1]["seq"] if more else None, "unassigned": unassigned}
 
@@ -648,23 +726,16 @@ class LessonStore:
             if row is None:
                 nothing: dict[str, Any] = {"lesson": None, "source": None, "history": [], "next_before": None}
                 return {**nothing, "assignments": [], "given": 0, "held_out": 0}
-            entries = conn.execute(
-                "SELECT rev, at, entry FROM lesson_entries WHERE lesson = ? AND rev < ? ORDER BY rev DESC LIMIT ?",
-                (row["seq"], read.get("before", row["rev"] + 1), LESSON_HISTORY_PAGE + 1),
-            ).fetchall()
-            naming = (
-                "FROM lesson_assignments WHERE repository = ?"
-                " AND EXISTS (SELECT 1 FROM json_each(lessons) WHERE json_extract(value, '$.id') = ?)"
-            )
+            (lesson,) = _whole(conn, [_stored(row)])
+            history = _history(conn, row["seq"], read.get("before", row["rev"] + 1), LESSON_HISTORY_PAGE + 1)
             about = (row["repository"], row["id"])
-            arms: dict[str, int] = {arm: n for arm, n in conn.execute(f"SELECT arm, COUNT(*) {naming} GROUP BY arm", about)}
+            arms: dict[str, int] = {arm: n for arm, n in conn.execute(f"SELECT arm, COUNT(*) {_NAMING} GROUP BY arm", about)}
             assigned = conn.execute(
-                f"SELECT {_ASSIGNED} {naming} ORDER BY seq DESC LIMIT ?", (*about, LESSON_ASSIGNMENTS_SHOWN)
+                f"SELECT {_ASSIGNED} {_NAMING} ORDER BY seq DESC LIMIT ?", (*about, LESSON_ASSIGNMENTS_SHOWN)
             ).fetchall()
-        history = [{**json.loads(entry["entry"]), "rev": entry["rev"], "at": entry["at"]} for entry in entries]
         shown = history[:LESSON_HISTORY_PAGE]
         return {
-            "lesson": _stored(row),
+            "lesson": lesson,
             "source": json.loads(row["made"])["source"],
             "history": shown,
             "next_before": shown[-1]["rev"] if len(history) > len(shown) else None,
@@ -831,7 +902,7 @@ class LessonStore:
         self._enter(conn, seq, 1, at, {"kind": "drafted", "words": words})
         return _lesson(conn, lesson_id)
 
-    def _decide(self, conn: sqlite3.Connection, found: Stored, action: KeepAction | DecideAction) -> Stored:
+    def _decide(self, conn: sqlite3.Connection, found: Stored, action: KeepAction | DecideAction | AppliedAction) -> Stored:
         decision, state = action["action"], found["state"]
         to = next_state(state, decision)
         if to is None:
@@ -852,14 +923,16 @@ class LessonStore:
             "reason": action.get("reason"),
             "words": words,
             "expires_at": expires_at,
+            **({"link": cast(AppliedAction, action)["link"]} if decision == "applied" else {}),
         }
         head = {"state": to, "expires_at": expires_at, "words": compact_json(words or _words(found))}
         stored = self._append(conn, found, entry, at, head)
         self._hold_room(conn, deciding=True)
         return stored
 
+    @classmethod
     def _append(
-        self,
+        cls,
         conn: sqlite3.Connection,
         found: Stored,
         entry: Mapping[str, Any],
@@ -872,7 +945,7 @@ class LessonStore:
         if found["rev"] >= LESSON_HISTORY_MAX:
             raise LessonRefused("full", f"this lesson's history holds {LESSON_HISTORY_MAX} entries, the most it may")
         rev = found["rev"] + 1
-        self._enter(conn, found["seq"], rev, at, entry, report)
+        cls._enter(conn, found["seq"], rev, at, entry, report)
         names = ", ".join(f"{name} = ?" for name in head)
         conn.execute(
             f"UPDATE lessons SET rev = ?, updated_at = ?, {names} WHERE seq = ?", (rev, at, *head.values(), found["seq"])
@@ -906,11 +979,75 @@ class LessonStore:
     def _held(conn: sqlite3.Connection) -> int:
         return conn.execute(f"SELECT {_HELD}").fetchone()[0]
 
-    def _hold_room(self, conn: sqlite3.Connection, *, deciding: bool = False) -> None:
+    @classmethod
+    def _hold_room(cls, conn: sqlite3.Connection, *, deciding: bool = False) -> None:
         """Refuse the write just made, and so undo it, when the store holds more with it than it may."""
         most = LESSON_STORE_MAX_BYTES - (0 if deciding else LESSON_STORE_DECISION_BYTES)
-        if self._held(conn) > most:
+        if cls._held(conn) > most:
             raise LessonRefused("full", "the store of lessons is full: nothing was stored or started")
         drafted = "(SELECT COUNT(*) FROM lessons) + (SELECT COUNT(*) FROM lesson_reflections WHERE state = 'running')"
         if not deciding and conn.execute(f"SELECT {drafted}").fetchone()[0] > LESSON_STORE_MAX:
             raise LessonRefused("full", f"the store holds {LESSON_STORE_MAX} lessons, the most it may")
+
+
+# ── A lesson that a fix job is about ──────────────────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class LessonSubjects:
+    """The lessons as they stand on a caller's connection, for what is stored beside them (fixes/store.py)."""
+
+    conn: sqlite3.Connection
+
+    def rev(self, lesson_id: str) -> int | None:
+        """None: there is no such lesson."""
+        found = _find(self.conn, lesson_id)
+        return found["rev"] if found is not None else None
+
+    def state(self, lesson_id: str) -> str:
+        return _lesson(self.conn, lesson_id)["state"]
+
+    def repository(self, lesson_id: str) -> str | None:
+        """The one it was learned in, or None: there is no such lesson."""
+        found = _find(self.conn, lesson_id)
+        return found["repository"] if found is not None else None
+
+    def takes_a_claim(self, lesson_id: str) -> bool:
+        """Whether a known lesson, and the store, have room for one more claim now."""
+        found = _lesson(self.conn, lesson_id)
+        room = LESSON_STORE_MAX_BYTES - LESSON_STORE_DECISION_BYTES - LessonStore._held(self.conn)
+        return found["rev"] < LESSON_HISTORY_MAX and self._claims(found) < LESSON_CLAIMS_MAX and room >= 2 * FINDING_LINK_MAX
+
+    def claim(self, lesson_id: str, by: Mapping[str, str], link: str, at: int) -> None:
+        """The session `by` says that `link` makes it code. That moves its rev and no state, whatever that is by now."""
+        found = _lesson(self.conn, lesson_id)
+        if self._claims(found) >= LESSON_CLAIMS_MAX:
+            raise LessonRefused("full", f"this lesson holds {LESSON_CLAIMS_MAX} claims, the most it may")
+        LessonStore._append(self.conn, found, {"kind": "claimed", "by": dict(by), "link": link}, at, {"state": found["state"]})
+        LessonStore._hold_room(self.conn)
+
+    def for_a_job(self, lesson_id: str) -> dict[str, Any]:
+        """A known lesson as its job's agent reads it (`fix_lesson_schema`), the newest history and steps first. That a step went
+        without, and how many runs it fits, are left out."""
+        (lesson,) = _whole(self.conn, [_lesson(self.conn, lesson_id)])
+        made = self.conn.execute("SELECT made FROM lessons WHERE id = ?", (lesson_id,)).fetchone()["made"]
+        rows = self.conn.execute(
+            f"SELECT {_ASSIGNED} {_NAMING} AND arm = 'given' ORDER BY seq DESC LIMIT ?",
+            (lesson["repository"], lesson_id, LESSON_ASSIGNMENTS_SHOWN),
+        )
+        given = [
+            {**{name: step[name] for name in ("run", "step", "title", "at")}, "match": one["match"]}
+            for step in map(_assignment, rows)
+            for one in step["lessons"]
+            if one["id"] == lesson_id
+        ]
+        return {
+            "lesson": {name: value for name, value in lesson.items() if name != "runs"},
+            "source": json.loads(made)["source"],
+            "history": _history(self.conn, lesson["seq"], lesson["rev"] + 1, LESSON_HISTORY_PAGE),
+            "given": given,
+        }
+
+    def _claims(self, found: Stored) -> int:
+        claims = "SELECT COUNT(*) FROM lesson_entries WHERE lesson = ? AND json_extract(entry, '$.kind') = 'claimed'"
+        return int(self.conn.execute(claims, (found["seq"],)).fetchone()[0])

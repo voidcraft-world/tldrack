@@ -7,6 +7,8 @@
  * empty, and the ones from when they began to write after that. When any report moved, joined or left since, nothing can be
  * pressed until they say that they read what stands now. What they wrote stays, also after a refusal and after no answer.
  *
+ * What is pressed about its fix is the list's, in the slot (`FixState.vue`).
+ *
  * EVERY VALUE IS TEXT: interpolated, never bound as HTML. Only `SafeLink.vue` makes an address.
  */
 import { computed, nextTick, ref, watch } from 'vue';
@@ -45,6 +47,8 @@ const props = defineProps<{
     alike: readonly { problem: Problem; strength: 'strong' | 'weak' }[];
     /** The rack's live rows; null until they were read. */
     live: readonly LiveRow[] | null;
+    /** Where its fix stands, in place of where it stands. Absent with a bridge that has no fix jobs. */
+    word?: string;
 }>();
 const draft = defineModel<ProblemDraft | undefined>('draft');
 const emit = defineEmits<{
@@ -128,7 +132,9 @@ function read(finding: FindingRecord): void {
 <template>
     <article class="pane">
         <header class="pane__head">
-            <h3 class="pane__title" tabindex="-1">{{ STANDING_WORDS[problem.standing] }} · {{ counted(problem.reports, 'report') }}</h3>
+            <h3 class="pane__title" tabindex="-1">
+                {{ word ?? STANDING_WORDS[problem.standing] }} · {{ counted(problem.reports, 'report') }}
+            </h3>
             <button type="button" class="rack-panel-action" @click="emit('close')">CLOSE</button>
         </header>
         <p class="pane__what">{{ head.description }}</p>
@@ -168,6 +174,7 @@ function read(finding: FindingRecord): void {
                 <dd>{{ when(problem.settled) }}</dd>
             </template>
         </dl>
+        <slot></slot>
 
         <form v-if="presses.length" class="pane__decide" @submit.prevent>
             <p v-if="moved" class="pane__note pane__note--warn" role="status">

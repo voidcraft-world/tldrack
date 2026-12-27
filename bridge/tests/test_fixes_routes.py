@@ -25,7 +25,7 @@ from test_memory_routes import EVIL, PANE_OF, PANES, build_rack
 from tldrack import main as main_module
 from tldrack.closed_sessions import ClosedSessionStore
 from tldrack.decision_secret import SECRET_HEADER
-from tldrack.features import SHARED_MEMORY
+from tldrack.features import LEAD_LESSONS, SHARED_MEMORY
 from tldrack.findings import FINDING_REPEATS_MAX, FindingStore, compact_json
 from tldrack.fixes import cli, wire
 from tldrack.fixes import worktrees as fix_worktrees
@@ -35,6 +35,7 @@ from tldrack.fixes.service import NO_STORE, NO_TMUX
 from tldrack.fixes.store import FixRefused
 from tldrack.fixes.worktrees import session_name
 from tldrack.lead.subscription import SubscriptionGate
+from tldrack.lessons.service import LessonService
 from tldrack.profiles import ProfileRegistry
 from tldrack.session_engine import LiveSession
 from tldrack.session_records import SessionRecordStore
@@ -200,12 +201,15 @@ class OverHttp(Replay):
             if key.startswith("fixer"):
                 monkeypatch.setitem(PANES, f"%{50 + number}", session["name"])
         self.panes = {key: f"%{50 + number}" for number, key in enumerate(EXCHANGE["sessions"])}
+        monkeypatch.setattr(LessonService, "_start", lambda _service, _job: None)  # no run is read: `settle` ends it
+        fixes.rack.switches.save({"set": {LEAD_LESSONS: True}})
         super().__init__(path)
 
     def open(self) -> None:
         super().open()
         engine = self.bridge.engine
-        engine.store = self.store
+        engine.store = replace(self.store, lessons_on=lambda: self.bridge.rack.switches.on(LEAD_LESSONS))
+        self.bridge.rack.handler.lessons.store = self.lessons
         engine.rack = replace(engine.rack, sessions=self.sessions, close=lambda _name, still: (200, {"killed": still()}))
 
     def sessions(self) -> dict[str, LiveSession] | None:
@@ -229,15 +233,26 @@ class OverHttp(Replay):
         if "read" in step or "count" in step:
             route, query = ("/fixes", step["read"]) if "read" in step else ("/fixes/counts", step["count"])
             return self.bridge.ask("GET", f"{route}?{query}" if query else route)
+        if "lessons" in step:
+            self.bridge.rack.switches.save({"set": {LEAD_LESSONS: step["lessons"] == "on"}})
+            return None
         answer = super().step(step)
         if "claim" in step and answer[1]["job"] is not None:
             self.now[self.next_lineage] = None  # nobody knows of it until it came
         return answer
 
+    def lesson(self, step: dict, who: str | None) -> tuple[int, dict] | None:
+        if "act" in step:
+            headers = OPERATOR if who == "operator" else {"Origin": PAGE}
+            return self.bridge.ask("POST", "/lessons/action", step["act"], headers=headers)
+        if "read" in step:
+            return self.bridge.ask("GET", f"/lessons?{step['read']}")
+        return super().lesson(step, who)
 
-@pytest.mark.parametrize("scenario", [*EXCHANGE["scenarios"][:3], EXCHANGE["scenarios"][-1]], ids=lambda one: one["name"])
+
+@pytest.mark.parametrize("scenario", EXCHANGE["scenarios"], ids=lambda one: one["name"])
 def test_the_wire_exchange_replays_over_http(fixes, tmp_path, monkeypatch, scenario):
-    """Every status and every reply, field for field, but for a refusal's wording. The scenarios about lessons are 3.1's."""
+    """Every status and every reply, field for field, but for a refusal's wording."""
     replay = OverHttp(tmp_path / "rack.sqlite", fixes, monkeypatch)
     for step in scenario["steps"]:
         answer = replay.step(step)

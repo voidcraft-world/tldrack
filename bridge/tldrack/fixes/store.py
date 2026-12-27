@@ -12,12 +12,12 @@ A JOB IS STARTED ONCE, as a playbook's step is (`playbooks/store.py`). `claim` m
 commits, with a lineage made here, BEFORE its session is started. It is queued again only through `lost`, which names that
 lineage. So a bridge that is killed at any moment leaves a job that says which session to look for. This file starts nothing.
 
-A PULL REQUEST AND ITS CLAIM ARE ONE WRITE. `ready` moves the job and adds the claim to its finding in the same transaction, so
-neither is ever there alone.
+A PULL REQUEST AND ITS CLAIM ARE ONE WRITE. `ready` moves the job and adds the claim to its finding or its lesson in the same
+transaction, so neither is ever there alone. A claim is taken whatever became of a lesson meanwhile, and changes no state.
 
-A LESSON HAS NO JOB YET. Each one is answered `off`, as while lessons are switched off, until this store is given them.
+WHILE LESSONS ARE OFF a press on one starts nothing (`off`). A job that was pressed before goes on: STOP is what ends it.
 
-TEXT STAYS ON ITS ROUTE. Nothing here logs, no refusal quotes what it refused, and no text of a finding is read.
+TEXT STAYS ON ITS ROUTE. Nothing here logs, no refusal quotes what it refused, and no text of a finding or a lesson is read.
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ from tldrack.findings import (
 )
 from tldrack.fixes import wire
 from tldrack.fixes.wire import FIX_AT_WORK, FIX_LIMIT_DEFAULT, FIX_REFUSALS, FIX_UNSETTLED, FIXES_PAGE_DEFAULT
+from tldrack.lessons.store import LessonRefused, LessonSubjects
 from tldrack.rack_db import RackDb, where
 
 
@@ -167,6 +168,33 @@ def _about(conn: sqlite3.Connection, subjects: Sequence[str]) -> list[StoredJob]
     return _jobs(conn.execute(f"{_JOB} WHERE {_ABOUT} ORDER BY seq", (compact_json(subjects),)))
 
 
+class _Subjects:
+    """What a job can be about, as it stands on one connection. A problem is known by any of its findings, and a lesson is alone."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self.problems, self.lessons = FindingProblems(conn), LessonSubjects(conn)
+
+    def head(self, subject: str) -> str:
+        return subject if wire.fix_is_lesson(subject) else self.problems.head(subject)
+
+    def ids(self, subject: str) -> list[str]:
+        return [subject] if wire.fix_is_lesson(subject) else self.problems.ids(subject)
+
+    def rev(self, subject: str) -> int | None:
+        """None: there is no such subject."""
+        return self._of(subject).rev(subject)
+
+    def standing(self, subject: str) -> str:
+        """Of a known subject: where its problem stands, or the lesson's state."""
+        return self.lessons.state(subject) if wire.fix_is_lesson(subject) else self.problems.standing(subject)
+
+    def takes_a_claim(self, subject: str) -> bool:
+        return self._of(subject).takes_a_claim(subject)
+
+    def _of(self, subject: str) -> FindingProblems | LessonSubjects:
+        return self.lessons if wire.fix_is_lesson(subject) else self.problems
+
+
 def _new_id() -> str:
     return f"FIX-{secrets.token_hex(4)}"
 
@@ -178,7 +206,7 @@ def _new_lineage() -> str:
 @dataclass(frozen=True)
 class FixStore:
     """Fix jobs in rack.sqlite. `name_of` gives the session of a job its name before it is started: the worktree plugin's
-    (`worktrees.py` `session_name`)."""
+    (`worktrees.py` `session_name`). `lessons_on`: whether LEAD lessons are switched on."""
 
     db: RackDb
     name_of: Callable[[str], str]
@@ -186,6 +214,7 @@ class FixStore:
     clock: Callable[[], float] = time.time
     new_id: Callable[[], str] = _new_id
     new_lineage: Callable[[], str] = _new_lineage
+    lessons_on: Callable[[], bool] = lambda: False
 
     def _now(self) -> int:
         return int(self.clock())
@@ -203,8 +232,8 @@ class FixStore:
                     raise FixRefused("press_conflict", "this press already carried another body")
                 made = json.loads(before["made"])
                 return Pressed([Outcome(subject, said, self._as_it_stands(conn, job)) for subject, said, job in made], True)
-            problems = FindingProblems(conn)
-            outcomes = [self._start_one(conn, problems, one, repositories) for one in asked]
+            subjects = _Subjects(conn)
+            outcomes = [self._start_one(conn, subjects, one, repositories) for one in asked]
             if any(one.outcome == "queued" for one in outcomes):
                 made = [[one.subject, one.outcome, one.job["id"] if one.job is not None else None] for one in outcomes]
                 conn.execute(
@@ -294,8 +323,8 @@ class FixStore:
             return self._speaking(conn, lineage)
 
     def ready(self, lineage: str | None, name: str, link: str) -> Said:
-        """This session's pull request is ready: it is stored, and claimed on the finding that the job is about. `name`: what
-        the session is called now."""
+        """This session's pull request is ready: it is stored, and claimed on the finding or the lesson that the job is about.
+        `name`: what the session is called now."""
         self.up(lineage)
         with self.db.write() as conn:
             job = self._speaking(conn, lineage)
@@ -328,8 +357,8 @@ class FixStore:
         """The newest job of each subject that has one, under the id it was asked by."""
         with self.db.read() as conn:
             conn.execute("BEGIN")
-            problems = FindingProblems(conn)
-            return [(one, jobs[-1]) for one in subjects if (jobs := _about(conn, problems.ids(one)))]
+            known = _Subjects(conn)
+            return [(one, jobs[-1]) for one in subjects if (jobs := _about(conn, known.ids(one)))]
 
     def page(
         self,
@@ -342,7 +371,7 @@ class FixStore:
         """Newest first by `seq`, and where the next page starts. `subject`: the jobs of its whole problem."""
         with self.db.read() as conn:
             conn.execute("BEGIN")
-            ids = compact_json(FindingProblems(conn).ids(subject)) if subject is not None else None
+            ids = compact_json(_Subjects(conn).ids(subject)) if subject is not None else None
             among, held = where(("state = ?", state), ("seq < ?", before), (_ABOUT, ids))
             jobs = _jobs(conn.execute(f"{_JOB}{among} ORDER BY seq DESC LIMIT ?", (*held, limit + 1)))
         shown = jobs[:limit]
@@ -354,16 +383,16 @@ class FixStore:
             return {job["id"]: job for job in _jobs(conn.execute(f"{_JOB} WHERE id IN {_among(ids)}", tuple(ids)))}
 
     def counts(self) -> dict[str, int]:
-        """The wire's `FixCounts`: `ready` and `short` count problems, by their newest job."""
+        """The wire's `FixCounts`: `ready` and `short` count subjects, by their newest job."""
         with self.db.read() as conn:
             conn.execute("BEGIN")
-            problems = FindingProblems(conn)
+            subjects = _Subjects(conn)
             newest = {
-                problems.head(row["subject"]): row["state"]
+                subjects.head(row["subject"]): row["state"]
                 for row in conn.execute("SELECT subject, state FROM fix_jobs ORDER BY seq")
             }
             over = {head: state for head, state in newest.items() if state in ("ready", "cannot", "ended")}
-            standing = {head: problems.standing(head) for head in over}
+            standing = {head: subjects.standing(head) for head in over}
             return {
                 "queued": _how_many(conn, ("queued",)),
                 "working": _how_many(conn, FIX_AT_WORK),
@@ -378,20 +407,18 @@ class FixStore:
     def _as_it_stands(conn: sqlite3.Connection, job_id: str | None) -> StoredJob | None:
         return _known(conn, job_id) if job_id is not None else None
 
-    def _start_one(
-        self, conn: sqlite3.Connection, problems: FindingProblems, asked: Asked, repositories: Collection[str]
-    ) -> Outcome:
+    def _start_one(self, conn: sqlite3.Connection, subjects: _Subjects, asked: Asked, repositories: Collection[str]) -> Outcome:
         """One subject of a press. The order of the questions is the wire's (`FIX_OUTCOMES`)."""
         subject = asked.id
-        if wire.fix_is_lesson(subject):
+        if wire.fix_is_lesson(subject) and not self.lessons_on():
             return Outcome(subject, "off", None)
-        rev = problems.rev(subject)
+        rev = subjects.rev(subject)
         if rev is None:
             return Outcome(subject, "unknown_subject", None)
-        is_head = problems.head(subject) == subject
-        standing = problems.standing(subject)
+        is_head = subjects.head(subject) == subject
+        standing = subjects.standing(subject)
         if is_head:
-            held = [job for job in _about(conn, problems.ids(subject)) if wire.fix_job_holds(job["state"], standing)]
+            held = [job for job in _about(conn, subjects.ids(subject)) if wire.fix_job_holds(job["state"], standing)]
             if held:
                 return Outcome(subject, "has_job", held[-1])
         if rev != asked.if_rev:
@@ -401,7 +428,7 @@ class FixStore:
         if asked.repository not in repositories:
             return Outcome(subject, "unknown_repository", None)
         stored = conn.execute("SELECT COUNT(*) FROM fix_jobs").fetchone()[0]
-        if stored >= wire.FIX_JOBS_MAX or not problems.takes_a_claim(subject):
+        if stored >= wire.FIX_JOBS_MAX or not subjects.takes_a_claim(subject):
             return Outcome(subject, "full", None)
         job_id = self.new_id()
         while _one(conn, "id", job_id) is not None:
@@ -456,6 +483,12 @@ class FixStore:
 
     def _claim_fix(self, conn: sqlite3.Connection, job: StoredJob, name: str, pr: str) -> None:
         lineage = job["lineage"] or ""
+        if wire.fix_is_lesson(job["subject"]):
+            try:
+                LessonSubjects(conn).claim(job["subject"], {"lineage": lineage, "name": name}, pr, self._now())
+            except LessonRefused as refused:
+                raise FixRefused("full", "the lesson has no room for this pull request: tell the operator") from refused
+            return
         producer = FindingProducer(FindingObserver("agent", lineage, name), lineage, name)
         try:
             FindingStore(self.db, clock=self.clock).claim_in(conn, FindingFixClaim(job["id"], job["subject"], pr), producer)

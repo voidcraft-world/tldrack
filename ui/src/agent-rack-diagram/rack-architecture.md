@@ -243,7 +243,7 @@ flowchart TD
     checklists -->|"summaries in memory"| row
     pane["An agent in its own pane<br/>what it saw, its impact, evidence, the next check"]
     waits["Rack › TO REVIEW<br/>numbers only, every 15 s<br/>each opens its tab of the findings page"]
-    page["Findings page › FINDINGS<br/>group · link · ungroup · defer · resolve · dismiss · reopen<br/>RESOLVE ALL FIXED: two presses, one decision each"]
+    page["Findings page › FINDINGS<br/>group · link · ungroup · defer · resolve · dismiss · reopen<br/>RESOLVE ALL FIXED: two presses, one decision each<br/>FIX shows what it would start, START starts it"]
     findingroute["/findings (bridge)<br/>author, source and run from the pane"]
     findings["FindingStore (rack.sqlite)<br/>append-only: reports, fix claims, groups, decisions<br/>no memory key reaches it"]
     switch -->|"off: 503"| findingroute
@@ -265,8 +265,8 @@ flowchart TD
     fixjobs["FixStore and FixEngine (rack.sqlite)<br/>at most the limit at once, one worktree and session each"]
     fixer["A fix job's agent<br/>tldrack fix brief · ready · cannot"]
     switch -->|"off: 503"| fixroute
-    operator["The operator<br/>start · stop · limit · close, with the decision secret"]
-    operator -->|"POST /fixes/action"| fixroute
+    page -->|"POST /fixes/action: start · stop · limit · close, with the decision secret"| fixroute
+    page -->|"GET /fixes · counts, every 5 s on screen"| fixroute
     fixer -->|"POST /fixes/session"| fixroute
     fixroute --> fixjobs
     fixjobs -->|"starts it, through the worktree plugin"| fixer

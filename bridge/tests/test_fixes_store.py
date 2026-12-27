@@ -14,6 +14,7 @@ from urllib.parse import parse_qsl
 
 import pytest
 import test_findings
+import test_lesson_store
 from test_findings import agent, report
 from test_shared_memory import Clock, HeldDb
 
@@ -98,7 +99,11 @@ class Replay:
     def __init__(self, path: Path) -> None:
         self.path, self.clock, self.ids, self.findings_ids = path, Clock(), count(1), count(1)
         self.now: dict[str, str | None] = {}
-        self.next_lineage = ""
+        self.next_lineage, self.lessons_are_on = "", True
+        self.runs = test_lesson_store.Rack(path.parent)
+        self.runs.clock = Clock(0)
+        self.runs.store().note_on()
+        self.runs.clock = self.clock
         self.open()
 
     def open(self) -> None:
@@ -110,7 +115,9 @@ class Replay:
             clock=self.clock,
             new_id=lambda: f"FIX-{next(self.ids):08d}",
             new_lineage=lambda: self.next_lineage,
+            lessons_on=lambda: self.lessons_are_on,
         )
+        self.lessons = self.runs.store(db)
 
     def live(self, lineage: str | None) -> Mapping[str, LiveSession] | None:
         """The sessions that are there, as far as this one's say goes: `now` of null is a list that cannot be read."""
@@ -199,6 +206,11 @@ class Replay:
         if "finding" in step:
             producer = agent(session["lineage"], session["name"]) if session is not None else None
             return self.finding(step["finding"], producer)
+        if "lesson" in step:
+            return self.lesson(step["lesson"], step.get("as"))
+        if "lessons" in step:
+            self.lessons_are_on = step["lessons"] == "on"
+            return None
         if "hold" in step:
             self.store.hold({step["hold"]["job"]: step["hold"]["why"]})
             return None
@@ -213,6 +225,13 @@ class Replay:
             self.store.gone(lineage)
         return None
 
+    def lesson(self, step: dict, _who: str | None) -> tuple[int, dict] | None:
+        if "end" in step:
+            ended = step["end"]
+            self.runs.ended(ended["run"], self.clock.now, ended["repository"], ended["title"], ended["friction"])
+            return None
+        return test_lesson_store.answer(self.runs, self.lessons, step)
+
     def finding(self, step: dict, producer) -> tuple[int, dict]:
         if "submit" in step:
             return 200, self.findings.capture(test_findings.submission_request(step["submit"]), producer).wire()
@@ -225,7 +244,7 @@ def at_the_store(step: dict) -> bool:
 
 
 @pytest.mark.parametrize("reopened", [False, True], ids=["one bridge", "a restart before every step"])
-@pytest.mark.parametrize("scenario", EXCHANGE["scenarios"][:3], ids=lambda scenario: scenario["name"])
+@pytest.mark.parametrize("scenario", EXCHANGE["scenarios"][:5], ids=lambda scenario: scenario["name"])
 def test_the_wire_exchange_replays_against_the_store(path, scenario, reopened):
     """Every status and every reply, field for field, but for a refusal's wording and what the route adds (`at_the_store`)."""
     replay = Replay(path)
@@ -269,7 +288,7 @@ def test_a_press_that_made_no_job_is_not_kept(path):
     assert (again.replayed, again.subjects[0].outcome) == (False, "queued")
 
 
-def test_a_lesson_is_off_until_the_store_is_given_them(path):
+def test_a_lesson_is_off_while_nobody_says_that_they_are_on(path):
     (said,) = store_at(path).start("press-000001", [Asked("L-00000001", 1, BOX)], [BOX]).subjects
     assert said == ("L-00000001", "off", None)
 

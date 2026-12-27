@@ -18,7 +18,7 @@ from collections.abc import Iterable, Mapping
 from types import MappingProxyType
 from typing import Any, NotRequired, TypedDict, cast
 
-from tldrack.findings import compact_json, utf8_bytes
+from tldrack.findings import compact_json, is_link, utf8_bytes
 from tldrack.lead.runs import KINDS, RUN_ID_RE, STATES, STEP_ID_RE
 from tldrack.review_wire import REVIEW_DIGEST_RE, digest_of
 from tldrack.shared_memory import MEMORY_REV_MAX, query_fields
@@ -118,7 +118,6 @@ LESSON_NO_PACKET_REASONS = ("no_steps", "too_large")
 LESSON_STATES = ("draft", "kept", "paused", "dropped", "retired")
 LESSON_STANDINGS = ("draft", "kept", "paused", "dropped", "retired", "expired")
 LESSON_DECISIONS = ("keep", "drop", "renew", "retire")
-#: Not taken yet: `check_action` and `read_request` refuse `applied` until the store can keep what it says.
 LESSON_DECIDED = ("keep", "drop", "renew", "retire", "applied")
 LESSON_PAGE_STATES = ("draft", "kept", "paused", "dropped", "retired", "expired", "applied")
 LESSON_TRANSITIONS: Mapping[str, Mapping[str, str]] = MappingProxyType(
@@ -360,7 +359,7 @@ class Counts(TypedDict):
     reading: int
 
 
-# What a request says. An action is one of the first three.
+# What a request says. An action is one of the first four.
 
 
 class ReflectAction(TypedDict):
@@ -386,6 +385,16 @@ class DecideAction(TypedDict, total=False):
     action: str
     id: str
     if_rev: int
+    reason: str
+
+
+class AppliedAction(TypedDict, total=False):
+    """`action`, `id`, `if_rev` and the `link` of what took the lesson's place, with or without a reason."""
+
+    action: str
+    id: str
+    if_rev: int
+    link: str
     reason: str
 
 
@@ -485,7 +494,7 @@ def check_lesson(value: object, at: str = "lesson") -> Lesson:
     return cast(Lesson, lesson)
 
 
-def check_action(value: object) -> ReflectAction | KeepAction | DecideAction:
+def check_action(value: object) -> ReflectAction | KeepAction | DecideAction | AppliedAction:
     """What the operator's page asks for. Whether its run or lesson is there, and at that rev, is the store's to ask."""
     said = value.get("action") if isinstance(value, dict) else None
     if said == "reflect":
@@ -502,13 +511,18 @@ def check_action(value: object) -> ReflectAction | KeepAction | DecideAction:
         if "scope" in action:
             _scope("action.scope", action["scope"])
     else:
-        action = _fields("action", value, DecideAction, optional=("reason",))
-        _one_of("action.action", said, LESSON_DECISIONS)
+        if said == "applied":
+            action = _fields("action", value, AppliedAction, optional=("reason",))
+            if not is_link(action["link"]):
+                raise LessonInvalid("action.link", "is a plain https link")
+        else:
+            action = _fields("action", value, DecideAction, optional=("reason",))
+            _one_of("action.action", said, LESSON_DECISIONS)
         if "reason" in action:
             _text("action.reason", action["reason"], LESSON_TEXT_MAX)
     _match("action.id", action["id"], LESSON_ID_RE)
     _whole("action.if_rev", action["if_rev"], 1, LESSON_HISTORY_MAX)
-    return cast("KeepAction | DecideAction", action)
+    return cast("KeepAction | DecideAction | AppliedAction", action)
 
 
 def check_wrong(value: object) -> Wrong:
@@ -560,7 +574,7 @@ def read_request(query: str) -> PageRead | RunsRead | DetailRead | PreviewRead:
     else:
         read = _fields("read", raw, PageRead, optional=("state", "before"))
         if "state" in read:
-            _one_of("read.state", read["state"], LESSON_STANDINGS)
+            _one_of("read.state", read["state"], LESSON_PAGE_STATES)
         if "before" in read:
             _whole("read.before", read["before"], 1, MEMORY_REV_MAX)
     _whole("read.limit", read["limit"], 1, LESSONS_PAGE_MAX)
