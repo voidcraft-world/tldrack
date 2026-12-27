@@ -1,5 +1,5 @@
 import type { RackRow } from '../engine/terminal/multi-terminal-layout.ts';
-import { answer_to_read_shown, open_work_badge_shown } from '../config/terminal-status-flags.ts';
+import { session_asks } from '../engine/terminal/paused-sessions.ts';
 import { groups_for_parent, worker_delivered, type TaskGroup } from './task-groups.ts';
 
 /**
@@ -95,12 +95,11 @@ function family_members(rows: readonly RackRow[], node_id: string): RackRow[] {
 /**
  * Does this row want the operator? The ⚠️ band (its state, or Laya's open-work badge), an answer
  * to read, or a task-group worker that is blocked, failed or in error and not yet delivered.
+ * The session's own half, and what a pause does to it: owned by `paused-sessions.ts` (`session_asks`).
  */
 export function row_asks(row: RackRow, groups: readonly TaskGroup[] | undefined): boolean {
     if (row.kind !== 'session' || row.dim) return false;
-    if (row.state === 'attention') return true;
-    if (open_work_badge_shown(row.state, row.open_work ? true : null, row.dim, row.open_work ?? {})) return true;
-    if (answer_to_read_shown(row.state, row.work_done, row.dim)) return true;
+    if (session_asks(row)) return true;
     return (groups ?? []).some((group) =>
         group.workers.some(
             (worker) =>

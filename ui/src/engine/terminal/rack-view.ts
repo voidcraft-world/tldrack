@@ -783,6 +783,7 @@ export function to_rack_session(row: PortSnapshotRow, profiles?: readonly Profil
         ...(row.starred !== undefined ? { starred: row.starred } : {}),
         ...(row.paused !== undefined ? { paused: row.paused } : {}),
         ...(row.paused === true && row.paused_until !== undefined ? { paused_until: row.paused_until } : {}),
+        ...(row.pause_seen === true ? { pause_seen: true as const } : {}),
         ...(row.activity ? { activity: rack_activity(row.activity) } : {}),
     };
 }

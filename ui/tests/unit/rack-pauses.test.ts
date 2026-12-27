@@ -52,11 +52,25 @@ test('the rule: quiet and paused is set aside; an ask, work or a gone head is no
     assert.equal(is_set_aside({ live: true, state: 'free', paused: true }), true);
     assert.equal(is_set_aside({ live: true, state: 'done', paused: true }), true, 'an unread ✅ is quiet');
     assert.equal(is_set_aside({ live: false, state: 'free', paused: true }), false);
-    for (const state of ['busy', 'background', 'attention']) assert.equal(is_set_aside({ live: true, state, paused: true }), false);
+    for (const state of ['busy', 'attention'] as const) assert.equal(is_set_aside({ live: true, state, paused: true }), false);
+    assert.equal(is_set_aside({ live: true, state: 'background', paused: true }), true, 'a job left running is not a turn');
+    assert.equal(is_set_aside({ live: true, state: 'free', paused: true, open_work: {} }), false, 'a new ⚠️ is an ask');
+    assert.equal(is_set_aside({ live: true, state: 'free', paused: true, open_work: { seen: true } }), true, 'a parked ⚠️ is not');
     assert.equal(is_set_aside({ live: true, state: 'done', paused: true, work_done: { answer: true } }), false);
     assert.equal(is_paused_family([{ state: 'free', paused: true }, { state: 'free' }]), true);
     assert.equal(is_paused_family([{ state: 'free', paused: true, dim: true }]), false);
     assert.equal(is_paused_family([]), false);
+});
+
+test('what was on screen at the press no longer asks, and a running turn is still drawn', () => {
+    const seen = { live: true, paused: true, pause_seen: true } as const;
+    assert.equal(is_set_aside({ ...seen, state: 'free', open_work: {} }), true);
+    assert.equal(is_set_aside({ ...seen, state: 'done', work_done: { answer: true } }), true);
+    assert.equal(is_set_aside({ ...seen, state: 'attention' }), true);
+    assert.equal(is_set_aside({ ...seen, state: 'busy' }), false);
+    assert.equal(parse_session_row({ session: 'a', state: 'free', pause_seen: true })?.pause_seen, true);
+    assert.equal(parse_session_row({ session: 'a', state: 'free', pause_seen: 'yes' } as never)?.pause_seen, undefined);
+    assert.equal(to_rack_session(snapshot_row({ session: 'a', pause_seen: true })).pause_seen, true);
 });
 
 test('the words: what a press does, and until when', () => {
