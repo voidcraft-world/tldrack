@@ -105,7 +105,7 @@ quota floors still take precedence over AUTO.
 | Session inspector | live explanations and execution chains are hidden | at once |
 | Incident capture | collection stops and retained incidents are cleared | at once |
 | Adversarial review | no REVIEW, and no review can start; one that is running is cancelled. Stored reports stay | at once |
-| LEAD lessons | no LESSONS section, no lesson in a worker's brief, and no reflection can start; one that is running is cancelled. Stored lessons stay | at once |
+| LEAD lessons | no LESSONS on the findings page, no lesson in a worker's brief, and no reflection can start; one that is running is cancelled. Stored lessons stay | at once |
 | [Playbooks](../README.md#playbooks) | hides the board and refuses playbook requests. Open runs wait, existing sessions continue | at once |
 | A plugin, by name | it is not mounted: its routes and its part of the page are gone | at the next start |
 | 3D office, office quality, motion | this browser stops drawing them | at once, per browser |
@@ -172,10 +172,10 @@ A change step that starts later in the same repository is given the kept lessons
 them in `tldrack lead brief`, as hypotheses to check: the brief, your decisions and the repository's rules come first. One of
 every three steps that a lesson fits goes without, so that the two groups can be compared. The lead is told nothing of either.
 A lesson you retire leaves every brief at once. One that is paused or expired stays only with the steps that already have it.
-Open a lesson in the LESSONS section to see the steps that got it and those that went without, what matched, whether the brief
+Open a lesson under LESSONS on the findings page to see the steps that got it and those that went without, what matched, whether the brief
 was read, and who reported it wrong.
 
-**DO LESSONS HELP?** in the same section puts the two groups side by side: how many steps finished with no correction, how many
+**DO LESSONS HELP?** in the same tab puts the two groups side by side: how many steps finished with no correction, how many
 were corrected, and how many are unknown or were abandoned. It says how many steps are still needed and about when, or the one
 result with its interval, or that the number is out of reach. Until the number is reached it claims nothing.
 
@@ -186,7 +186,7 @@ Nothing is sent until you press **REFLECT** on a run:
 - One press is one call, at most 2.00 USD at list price. Presses are worked off one at a time.
 - A run with no question, correction or failing check is never sent: it says there is nothing to learn from.
 - A reflection that fails says why, and you can press again. A restart ends one that was running and sends nothing.
-- One that stops at that cap is named on the folded LESSONS head until you press its run again. With
+- One that stops at that cap is named under LESSONS until you press its run again. With
   phone notices on (`tldrack notify --init`) you also get one notice for all that were pressed together: how many stopped, and
   the cap.
 - Runs that ended before you first switched this on are not offered.

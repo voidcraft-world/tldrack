@@ -1,9 +1,9 @@
 /**
  * Journey: a finished LEAD run teaches one lesson, from the switch to a KEEP that a restart does not lose. With the feature
- * off the page draws no section and asks no `/lessons` route, and a run ends in the same words as with it on. Then a run ends,
- * waits, is read while the page says so, and drafts a lesson that the operator edits and keeps. The bridge restarts, and the
+ * off the rack counts nothing and asks no `/lessons` route, and a run ends in the same words as with it on. Then a run ends,
+ * the rack counts it and opens the findings page on it, it is read while the page says so, and drafts a lesson that the operator edits and keeps. The bridge restarts, and the
  * lesson is there as it was kept. The next run's first reading fails with its reason, its second drafts a lesson that is
- * dropped, and a third run, read on the findings page, teaches nothing.
+ * dropped, and a third run, read in a second window, teaches nothing.
  *
  * Then the kept lesson reaches the workers of a later run: one Claude and one Codex, spawned before a restart of the bridge and
  * briefed after it. A third step it fits goes without, and the page alone says so. The Codex worker reports the lesson wrong,
@@ -28,6 +28,7 @@ import {
     lesson_answer_issue, lesson_answer_schema, lesson_packet_schema, type LessonAnswer, type LessonDetailReply, type LessonPacket, type LessonPageReply,
     type LessonRunsReply,
 } from '@tldrack/schemas/lessons.ts';
+import { REVIEW_COUNTS_POLL_MS } from '../../src/agent-rack/review-counts.ts';
 import { FINDINGS_PAGE } from '../../src/config/pages.ts';
 import {
     UI_TIMEOUT_MS, close_session, close_step, eventually, has_brief, launched_lead, open_page, open_rack, origin_repository, read_lessons, restart_bridge,
@@ -93,11 +94,11 @@ const press = (within: Locator, name: string): Promise<void> => within.getByRole
  *  so (`review-client.ts` `poll_once`): not this journey's. */
 const problems = (page: Page): string[] => watch(page).problems().filter((line) => !line.includes('/reviews?limit='));
 
-/** The section, opened on a page that just loaded: its folded counts are a wait of 15 seconds. */
+/** The section on a page that just loaded: its next read is a wait. */
 async function open_lessons(page: Page, head: RegExp): Promise<Locator> {
     await page.reload({ waitUntil: 'load' });
     const section = page.locator('.lessons');
-    await section.locator('.lessons__head', { hasText: head }).click({ timeout: UI_TIMEOUT_MS });
+    await section.locator('.lessons__head', { hasText: head }).waitFor({ timeout: UI_TIMEOUT_MS });
     return section;
 }
 
@@ -109,6 +110,8 @@ async function open_draft(section: Locator): Promise<void> {
 }
 
 describe('a finished run teaches a lesson', () => {
+    let rack: Page;
+    /** The findings page, on LESSONS. */
     let page: Page;
     let off: { run: string; told: object };
     let menu: { run: string; told: object };
@@ -124,25 +127,32 @@ describe('a finished run teaches a lesson', () => {
         if (!step.passed) broken ||= step.name;
     });
 
-    test('with the feature off a run ends, and the page draws no section and asks nothing', async () => {
-        page = await open_rack();
+    test('with the feature off a run ends, and the rack counts nothing and asks nothing', async () => {
+        rack = await open_rack();
         const asked: string[] = [];
-        page.on('request', (request) => asked.push(new URL(request.url()).pathname));
+        rack.on('request', (request) => asked.push(new URL(request.url()).pathname));
         const of_lessons = (): string[] => asked.filter((path) => path.startsWith('/lessons'));
-        await page.reload({ waitUntil: 'load' });
+        await rack.reload({ waitUntil: 'load' });
         off = await ended_run('early');
         await eventually('the page read the switches', async () => asked.includes('/features'));
-        assert.deepEqual([of_lessons(), await page.locator('.lessons').count()], [[], 0]);
+        assert.deepEqual([of_lessons(), await rack.locator('.review-counts').count()], [[], 0]);
         await assert.rejects(read_lessons(), /503/);
         await set_feature('lead_lessons', true);
-        await page.reload({ waitUntil: 'load' });
-        await page.locator('.lessons__head', { hasText: 'nothing to decide' }).waitFor({ timeout: UI_TIMEOUT_MS });
-        assert.deepEqual(new Set(of_lessons()), new Set(['/lessons/counts']), 'folded, it asks for the counts alone');
+        await rack.reload({ waitUntil: 'load' });
+        await shows(rack.locator('.review-counts'), 'Nothing waits for you. Findings are off.');
+        assert.deepEqual(new Set(of_lessons()), new Set(['/lessons/counts']), 'the rack asks for the counts alone');
     });
 
-    test('a run that ended after it waits, and one that ended before is not there', async () => {
+    test('a run that ended after it is counted, and its count opens it; one that ended before is not there', async () => {
         menu = await ended_run('menu');
         assert.deepEqual(menu.told, off.told, 'a run ends the same');
+        await rack.reload({ waitUntil: 'load' }); // its next read is a wait of 15 seconds
+        const count = rack.locator('[data-count="runs"]', { hasText: '1 run waits for a reflection' });
+        await count.waitFor({ timeout: 3 * REVIEW_COUNTS_POLL_MS });
+        [page] = await Promise.all([rack.waitForEvent('popup', { timeout: UI_TIMEOUT_MS }), count.click({ timeout: UI_TIMEOUT_MS })]);
+        watch(page);
+        assert.deepEqual(problems(rack), []);
+        await rack.close();
         const section = await open_lessons(page, /1 run waiting/);
         await shows(section, 'Not read yet');
         assert.deepEqual(await section.locator('[data-run]').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-run'))), [menu.run]);
@@ -184,7 +194,7 @@ describe('a finished run teaches a lesson', () => {
 
         await restart_bridge();
         assert.deepEqual(await read_lessons<LessonDetailReply>({ id: kept.lesson!.id }), kept);
-        page = await open_rack();
+        page = await open_page(`${FINDINGS_PAGE}#lessons`);
         const again = await open_lessons(page, /nothing to decide/);
         await again.locator('.lessons__tab', { hasText: 'Kept' }).click({ timeout: UI_TIMEOUT_MS });
         await again.locator(`[data-lesson="${kept.lesson!.id}"]`).click({ timeout: UI_TIMEOUT_MS });
@@ -216,7 +226,7 @@ describe('a finished run teaches a lesson', () => {
         await shows(section, 'Recorded: Dropped.');
     });
 
-    test('read on the findings page, a run that teaches nothing gives none, in the model’s words', async () => {
+    test('read in a second window, a run that teaches nothing gives none, in the model’s words', async () => {
         const { run } = await ended_run('spice');
         review_double.answers(null);
         const findings = await open_page(`${FINDINGS_PAGE}#lessons`);
@@ -263,7 +273,7 @@ describe('a finished run teaches a lesson', () => {
         assert.deepEqual(briefs.map(({ said }) => [said.includes(LESSONS_HEAD), said.includes(lesson_line())]), [[true, true], [true, true], [false, false]]);
         assert.ok(!briefs[2]!.said.includes(kept.lesson!.id), 'nor is it named to the step that goes without');
 
-        page = await open_rack();
+        page = await open_page(`${FINDINGS_PAGE}#lessons`);
         const section = await open_lessons(page, /nothing to decide/);
         await section.locator('.lessons__tab', { hasText: 'Kept' }).click({ timeout: UI_TIMEOUT_MS });
         await section.locator(`[data-lesson="${kept.lesson!.id}"]`).click({ timeout: UI_TIMEOUT_MS });

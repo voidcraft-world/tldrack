@@ -11,11 +11,11 @@
  * of a rack section does not drag the Settings page's schema and request chain into the rack's preload list; a test
  * holds the two readings together (`tests/unit/shared-memory.test.ts`).
  *
- * Users: the MEMORY section (`shared-memory-client.ts`, key `shared_memory`), SCRIPT RUNS with the launch's
- * RUNNER choice (`script-runs-client.ts`, key `script_runner`), the PLAYBOOKS button and page (`use-feature-switch.ts`,
+ * Users: the MEMORY section (`shared-memory-client.ts`, key `shared_memory`), SCRIPT RUNS (`script-runs-client.ts`,
+ * key `script_runner`), the PLAYBOOKS button and page (`use-feature-switch.ts`,
  * key `playbooks`), the PLANS page's LEAD+RUNNER, which reads that
- * same key on its own poll (`read_feature_switch`), and the findings page's tabs, which take every key they need from one
- * read (`findings-page/section-switches.ts`); its TRIAL tab reads its own (`findings-page/SectionTab.vue`).
+ * same key on its own poll (`read_feature_switch`), and the rack's TO REVIEW and the findings page's tabs, which take every
+ * key they need from one read (`feature-switches.ts`); the page's TRIAL tab reads its own (`findings-page/SectionTab.vue`).
  *
  * Free of the DOM, like `devices-client.ts`: it runs under bare `node --test`.
  */

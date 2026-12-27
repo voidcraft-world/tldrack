@@ -36,9 +36,9 @@ import {
 const props = defineProps<{
     card: PlanCard;
     origin: string;
-    /** The page whose REVIEWS section opens a report, empty for this one (`review-basics.ts` `review_address`). Absent
-     *  while reviews are off: no report can be read then, so what a run already did is said with no link to it. */
-    reviews_at?: string;
+    /** Reviews are on. Off, no report can be read, so what a run already did is said with no link to it. Vue takes a name
+     *  that starts with `on_` for a listener. */
+    reviews_on?: boolean;
     /** Nothing can service a press. */
     frozen?: boolean;
 }>();
@@ -58,7 +58,7 @@ const PlanReviews = defineAsyncComponent(() => import('./PlanReviews.vue'));
 /** With reviews off, only a run some were chosen for has anything to say about them. */
 const reviewed = computed(() => {
     const { reviewed: run } = props.card;
-    return run?.reviews || run?.reviews_unbound || props.reviews_at !== undefined ? run : null;
+    return run?.reviews || run?.reviews_unbound || props.reviews_on ? run : null;
 });
 const percent = computed(() => {
     const [done, total] = props.card.kind === 'plan' ? [props.card.done, props.card.owed] : [props.card.run.closed, props.card.run.total];
@@ -253,7 +253,7 @@ function now_words(step: CardStep): string {
         </template>
 
         <!-- What the run may have reviewed, and each review's own words and report. It only advises. -->
-        <PlanReviews v-if="reviewed" :run="reviewed" :reviews_at="reviews_at" />
+        <PlanReviews v-if="reviewed" :run="reviewed" :reviews_on="reviews_on" />
 
         <dialog ref="dialog" class="plan__dialog rack-preview-dialog fui-panel" aria-label="The plan" @close="open_at = null">
             <header>

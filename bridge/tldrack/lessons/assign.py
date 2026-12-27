@@ -12,7 +12,7 @@ first row whatever comes (`store.py` `assign`). A step whose first spawn was bef
 NOTHING IS STORED for a report step, for a run with no repository key, and while the switch is off.
 
 A FAULT HERE COSTS THE ROW, NEVER THE WORKER. Owned by `lead/runs.py` `FirstSpawn` — see the note there. The step is counted
-instead, and the LESSONS section shows how many. Choosing holds the write lock of the whole rack, so it has CHOOSE_SECONDS,
+instead, and LESSONS shows how many. Choosing holds the write lock of the whole rack, so it has CHOOSE_SECONDS,
 looked at between two lessons: past that it is a fault like any other.
 
 THE BRIEF READS WHAT WAS STORED. `shown` never matches again: it is the stored lessons, in the words of the rev the step was

@@ -184,6 +184,33 @@ test('a review’s session is shown on the rack, and its finding opens in FINDIN
     expect(document.activeElement?.textContent?.trim()).toBe('FINDINGS');
 });
 
+test('the rack’s REVIEW opens what of that session can be reviewed and starts nothing; a report’s address opens the report', async () => {
+    const { reply: offer } = fixture('reviews').offers[0];
+    routes['/reviews/offer'] = () => offer;
+    window.history.replaceState(null, '', `/findings.html#review-of=${offer.target.lineage}`);
+    page = mount(FindingsPage, { attachTo: document.body });
+    await drawn('.reviews__scope');
+    await flushPromises();
+    expect(paths()).toContain('/reviews/offer');
+    expect(posts()).toEqual([]);
+    expect(window.location.hash).toBe('#reviews'); // a reload asks for no more than the tab
+
+    // The next presses on the rack bring the same window forward: another address, and then the same one again.
+    const follow = async (hash: string) => {
+        window.location.hash = hash;
+        window.dispatchEvent(new Event('hashchange'));
+        await flushPromises();
+    };
+    for (let press = 0; press < 2; press++) {
+        await follow(`#review=${audit.review.id}`);
+        await drawn('[data-task]');
+        expect(page.find('.reviews__scope').exists()).toBe(false);
+        expect(tab('REVIEWS').attributes('aria-selected')).toBe('true');
+        await follow('#reviews');
+    }
+    expect(asked.filter(({ path }) => path === '/reviews/offer')).toHaveLength(1);
+});
+
 test('a run’s session is shown on the rack, and a key that it touched opens in MEMORY', async () => {
     await open('script-runs', '.run__open');
     await page.get('button.run__session').trigger('click');

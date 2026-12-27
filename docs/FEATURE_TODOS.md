@@ -29,7 +29,7 @@ keep any live operator data out of fixtures.
 | [Memory routes](../bridge/tldrack/main.py) and [store](../bridge/tldrack/shared_memory.py) | Verify the Shared memory switch, live pane, lineage, scope, write result and reread. A run or session record stays in its own scope. |
 | [Runner eligibility](../bridge/tldrack/rack_script/trial.py) and [API](../bridge/tldrack/rack_script/rack.d.ts) | RUNNER and LEAD+RUNNER require explicit opt-in. Workers do not inherit it. Scripts have memory get, set, list and delete. The direct CLI works independently of runner opt-in. |
 | [Recent runs](../bridge/tldrack/rack_script/script_runs.py) and [trial report](../bridge/tldrack/ledger/trial_arms.py) | Distinguish launch eligibility, observed CLI calls, retained runs and accepted memory writes. The recent list resets on restart. A direct observation can bypass scripts entirely. |
-| [MEMORY](../ui/src/agent-rack/SharedMemoryBar.vue) and [client](../ui/src/agent-rack/shared-memory-client.ts) | The panel lists rack scope, starts folded and reads only while open and visible. Compare Observations with All keys. |
+| [MEMORY](../ui/src/agent-rack/SharedMemoryBar.vue) and [client](../ui/src/agent-rack/shared-memory-client.ts) | The MEMORY tab of the findings page lists rack scope and reads only while it is shown. Compare Observations with All keys. |
 
 - [ ] Exercise a plain session, RUNNER, LEAD+RUNNER and its ordinary worker. Check Claude and
   Codex prompt delivery. Test Shared memory on and off independently of Script runner.

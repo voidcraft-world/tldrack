@@ -2,7 +2,8 @@
  * The findings page's tabs, the switch each one needs, and what the page shows for an address. Pure, so it runs under
  * bare `node --test`.
  *
- * THE HASH IS THE DEEP LINK. `findings.html#lessons` opens LESSONS, which is how the rack points at one section.
+ * THE HASH IS THE DEEP LINK. `findings.html#lessons` opens LESSONS, which is how the rack points at one section. Two more
+ * open REVIEWS on one thing in it (`review_in_hash`), an id and nothing else: `agent-rack/findings-window.ts` makes them.
  *
  * A SECTION THAT IS OFF HAS NO TAB. An address that names one says so and names its switch: another section in its place
  * would look like the answer to the link. An address that names nothing this page knows is the first tab that is on.
@@ -35,8 +36,21 @@ export const PAGE_TABS = [
 export type PageTab = (typeof PAGE_TABS)[number];
 export type PageTabId = PageTab['id'];
 
+/** What the client of REVIEWS is told: read one report, or show what of one session can be reviewed, which starts nothing. */
+export type ReviewAsk = { do: 'read'; id: string } | { do: 'open'; lineage: string };
+
+/** `#review=audit-…` and `#review-of=<lineage>`, or null for any other hash. The two shapes are
+ *  spelled out here so that no schema is in this page's first load, and a test holds them to what the client takes
+ *  (`agent-rack/review-client.ts` `parse_reviews_command`): one that it refused would leave the section shut. */
+export function review_in_hash(hash: string): ReviewAsk | null {
+    const [, id, lineage] = /^#(?:review=(audit-[\da-f]{12})|review-of=([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}))$/.exec(hash) ?? [];
+    if (id) return { do: 'read', id };
+    return lineage ? { do: 'open', lineage } : null;
+}
+
 /** `location.hash` → the tab it names, on or off, or null. */
 export function tab_in_hash(hash: string): PageTabId | null {
+    if (review_in_hash(hash) !== null) return 'reviews';
     const name = hash.replace(/^#/, '').toLowerCase();
     return PAGE_TABS.find((tab) => tab.id === name)?.id ?? null;
 }

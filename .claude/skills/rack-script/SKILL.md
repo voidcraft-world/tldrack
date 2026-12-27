@@ -69,9 +69,8 @@ one function in `rack.mjs`, checked against a closed table of routes, as your ow
 Each run keeps `script.mjs`, `stdout.log`, `stderr.log` and its result under
 `<state>/script-runs/<run id>/`, readable by this account only; the newest runs are kept, nothing is sent
 off this machine. The bridge records each run's metadata and traces each rack call (the verb, its target
-names, time, bytes and outcome, never a value). The operator watches both on the rack, under the session
-list: **SCRIPT RUNS** (every run, live, and its timeline of calls) and **TRIAL** (the trial's two arms
-compared, beside MEMORY). Assume the operator reads what your script did.
+names, time, bytes and outcome, never a value). The operator watches both on the findings page:
+**SCRIPT RUNS** (every run, live, and its timeline of calls) and **TRIAL** (the trial's two arms compared). Assume the operator reads what your script did.
 
 ## One fan-out: which of my sessions need me
 

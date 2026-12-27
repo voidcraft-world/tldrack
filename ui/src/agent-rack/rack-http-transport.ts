@@ -58,12 +58,8 @@ import {
     read_devices_open,
     write_devices_open,
 } from './devices-client.ts';
-import type { FindingsOwner } from './findings-client.ts';
-import type { LessonsOwner } from './lessons-client.ts';
 import type { ReviewOwner } from './review-client.ts';
-import type { MemoryOwner } from './shared-memory-client.ts';
-import type { ScriptRunsOwner } from './script-runs-client.ts';
-import type { TrialArmsOwner } from './trial-arms-client.ts';
+import type { ReviewCountsOwner } from './review-counts.ts';
 import { has_unread_answer, open_work_answer, read_answer } from './open-work-client.ts';
 import { parse_star_value, set_star } from './star-client.ts';
 import { parse_pause_value, set_pause } from './pause-client.ts';
@@ -243,18 +239,11 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
         on_change: () => emit(),
         wanted: () => !document.hidden,
     });
-    /** The MEMORY section, loaded off the first paint: its gates and its loading are owned by `shared-memory-client.ts` — see the note there. */
-    let memory: MemoryOwner | null = null;
-    /** FINDINGS, beside it, the same way: owned by `findings-client.ts` — see the note there. */
-    let findings: FindingsOwner | null = null;
-    /** LESSONS, beside them, the same way, on a switch of its own: owned by `lessons-client.ts` — see the note there. */
-    let lessons: LessonsOwner | null = null;
-    /** REVIEWS, beside them, the same way, on a switch of its own: owned by `review-client.ts` — see the note there. */
+    /** What waits for the operator, and whether the script runner is on. Loaded off the first paint: owned by
+     *  `review-counts.ts` — see the note there. */
+    let review_counts: ReviewCountsOwner | null = null;
+    /** The reviews that the rows draw, the same way: owned by `review-client.ts` — see the note there. */
     let reviews: ReviewOwner | null = null;
-    /** SCRIPT RUNS, loaded off the first paint the same way: owned by `script-runs-client.ts` — see the note there. */
-    let script_runs: ScriptRunsOwner | null = null;
-    /** TRIAL, beside them, the same way: owned by `trial-arms-client.ts` — see the note there. */
-    let trial_arms: TrialArmsOwner | null = null;
     const missions = create_missions_poller({
         base_url: url,
         on_change: () => emit(),
@@ -361,15 +350,11 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             // Absent where the bridge says it mounts no `worktree` plugin: the owner would have no
             // harbor to read, and an absent slot grows no REPO button (`RackPayload.repo`).
             repo: ingestor.last_snapshot()?.plugins?.includes('worktree') === false ? undefined : repo_owner.slot(),
-            memory: memory?.view(),
-            findings: findings?.view(),
-            lessons: lessons?.view(),
+            review_counts: review_counts?.view(),
             reviews: reviews?.view(),
-            script_runs: script_runs?.view(),
-            script_runner: script_runs?.on(),
+            script_runner: review_counts?.runner_on(),
             for_you_rev: ingestor.last_snapshot()?.for_you_rev,
             diagnostics: ingestor.last_snapshot()?.diagnostics,
-            trial_arms: trial_arms?.view(),
         });
     }
 
@@ -668,28 +653,8 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
                 void (devices_open ? devices : devices_vitals).tick();
                 return;
             }
-            if (action === 'memory') {
-                memory?.act(value);
-                return;
-            }
-            if (action === 'findings') {
-                findings?.act(value);
-                return;
-            }
-            if (action === 'lessons') {
-                lessons?.act(value);
-                return;
-            }
             if (action === 'reviews') {
                 reviews?.act(value);
-                return;
-            }
-            if (action === 'script_runs') {
-                script_runs?.act(value);
-                return;
-            }
-            if (action === 'trial') {
-                trial_arms?.act(value);
                 return;
             }
             // Session-less actions with their own owner (↺ CLOSED, the search box).
@@ -813,12 +778,8 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             devices.stop();
             devices_vitals.stop();
             devices_history.stop();
-            memory?.dispose();
-            findings?.dispose();
-            lessons?.dispose();
+            review_counts?.dispose();
             reviews?.dispose();
-            script_runs?.dispose();
-            trial_arms?.dispose();
             missions.stop();
             lead.stop();
             plans.stop();
@@ -846,18 +807,8 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
     devices_history.start();
     void import('./rack-section-clients.ts').then((module) => {
         if (disposed) return;
-        memory = module.create_memory_owner({ base_url: url, on_change: emit });
-        findings = module.create_findings_owner({ base_url: url, on_change: emit });
-        lessons = module.create_lessons_owner({ base_url: url, on_change: emit });
+        review_counts = module.create_review_counts_owner({ base_url: url, on_change: emit });
         reviews = module.create_review_owner({ base_url: url, on_change: emit });
-        script_runs = module.create_script_runs_owner({ base_url: url, on_change: emit });
-        trial_arms = module.create_trial_arms_owner({
-            base_url: url,
-            on_change: emit,
-            // The page's one reading of the runner switch: owned by `script-runs-client.ts` — see the note there.
-            runner_on: () => script_runs?.on() === true,
-            on_off: () => void script_runs?.tick(),
-        });
     });
     missions.start();
     lead.start();

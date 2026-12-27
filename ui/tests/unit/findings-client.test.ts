@@ -1,7 +1,7 @@
 /**
- * The rack's FINDINGS client (`findings-client.ts`): what a folded section may ask, what an open one reads, the
+ * The client of FINDINGS (`findings-client.ts`): what a folded section may ask, what an open one reads, the
  * answers it must drop, and how a decision is sent. The owner runs against a scripted fetch whose answers a test
- * releases one at a time, so a reply can land after a fold, a new filter, a hidden page or the switch going off.
+ * releases one at a time, so a reply can land after a fold, another finding, a hidden page or the switch going off.
  *
  * Wire shapes come from the schemas' own exchange (`schemas/tests/fixtures/findings-exchange.json`).
  */
@@ -10,7 +10,6 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import {
-    FINDINGS_PAGE_DEFAULT,
     FINDINGS_PAGE_MAX,
     type FindingAction,
     type FindingDetailReply,
@@ -28,7 +27,7 @@ import {
     type FindingsDetail,
     type FindingsList,
 } from '../../src/agent-rack/findings-client.ts';
-import { section_rack, settle, type Request } from '../section-rack.ts';
+import { section_rack, type Request } from '../section-rack.ts';
 
 // ── wire fixtures ───────────────────────────────────────────────────────────
 
@@ -49,13 +48,12 @@ function step(find: (one: ExchangeStep) => boolean): ExchangeStep {
     assert.ok(found, 'the exchange has this step');
     return found;
 }
-const LINEAGE_A = 'a0a0a0a0-0000-4000-8000-00000000000a';
 const LINEAGE_B = 'b0b0b0b0-0000-4000-8000-00000000000b';
 const EMPTY_COUNTS = { open: 0, deferred: 0, resolved: 0, dismissed: 0 };
 const COUNTS = { open: 3, deferred: 0, resolved: 0, dismissed: 1 };
-const COUNTS_A = step((one) => one.count === `lineage=${LINEAGE_A}`).reply;
-const FIRST_PAGE = step((one) => one.read === 'limit=2').reply as FindingPageReply;
-const SECOND_PAGE = step((one) => one.read === 'limit=2&before=3').reply as FindingPageReply;
+/** Every finding of a small store, on one page. */
+const ALL: FindingPageReply = { ...(step((one) => one.read === 'limit=2').reply as FindingPageReply), next_before: null };
+const LIMIT = String(FINDINGS_PAGE_MAX);
 const PAGE_B = step((one) => one.read === `lineage=${LINEAGE_B}`).reply as FindingPageReply;
 const DETAIL = step((one) => one.read === 'id=f-000000000001').reply as FindingDetailReply;
 const NO_DETAIL = step((one) => one.read === 'id=f-ffffffffffff').reply;
@@ -105,9 +103,9 @@ async function folded(): Promise<Rack> {
 }
 
 /** Open on `first`, every read answered. */
-async function opened(first: FindingPageReply = FIRST_PAGE, state?: 'open'): Promise<Rack> {
+async function opened(first: FindingPageReply = ALL): Promise<Rack> {
     const r = await folded();
-    await r.act({ do: 'open', state });
+    await r.act({ do: 'every' });
     await r.answer('/findings/counts', COUNTS);
     await r.answer('/findings', first);
     return r;
@@ -184,9 +182,9 @@ describe('a folded section', () => {
 describe('the switch, the page and an older bridge', () => {
     test('off: no section, no request, and a press does nothing', async () => {
         const r = rack();
-        await r.act({ do: 'open' });
+        await r.act({ do: 'every' });
         await r.turn(false);
-        await r.act({ do: 'open' });
+        await r.act({ do: 'every' });
         await r.act(DECIDE);
         await r.poll();
         assert.equal(r.owner.view(), undefined);
@@ -199,7 +197,7 @@ describe('the switch, the page and an older bridge', () => {
         await r.turn(false);
         assert.equal(r.owner.view(), undefined);
         await r.answer('/findings/counts', COUNTS);
-        await r.answer('/findings', FIRST_PAGE);
+        await r.answer('/findings', ALL);
         assert.deepEqual(r.paces(), []);
         const before = r.log.length;
         await r.poll();
@@ -226,7 +224,7 @@ describe('the switch, the page and an older bridge', () => {
         assert.deepEqual(r.view().count, { status: 'missing' });
         assert.deepEqual(r.paces(), []);
 
-        await r.act({ do: 'open' });
+        await r.act({ do: 'every' });
         await r.answer('/findings/counts', {}, 404);
         await r.answer('/findings', {}, 404);
         assert.equal(r.list().status, 'missing');
@@ -234,7 +232,7 @@ describe('the switch, the page and an older bridge', () => {
 
         await r.come_back();
         await r.answer('/findings/counts', COUNTS);
-        await r.answer('/findings', FIRST_PAGE);
+        await r.answer('/findings', ALL);
         assert.equal(r.list().status, 'ready');
         assert.deepEqual(r.view().count, { status: 'ready', counts: COUNTS });
     });
@@ -271,9 +269,9 @@ describe('the switch, the page and an older bridge', () => {
         r.owner.dispose();
         const { changes } = r.state;
         await r.answer('/findings/counts', COUNTS);
-        await r.answer('/findings', SECOND_PAGE);
+        await r.answer('/findings', page([], null));
         const before = r.log.length;
-        await r.act({ do: 'open' });
+        await r.act({ do: 'every' });
         await r.act(DECIDE);
         await r.poll();
         assert.equal(r.state.changes, changes);
@@ -285,58 +283,20 @@ describe('the switch, the page and an older bridge', () => {
 // ── open ────────────────────────────────────────────────────────────────────
 
 describe('an open section', () => {
-    test('reads the counts and the newest page at once, then at the open pace', async () => {
+    test('reads the counts and the findings at once, then at the open pace', async () => {
         const r = await folded();
-        await r.act({ do: 'open' });
+        await r.act({ do: 'every' });
         assert.equal(r.list().status, 'loading');
-        assert.deepEqual(r.view().count, { status: 'ready', counts: COUNTS }, 'the count stays up while the page loads');
+        assert.deepEqual(r.view().count, { status: 'ready', counts: COUNTS }, 'the count stays up while the findings load');
         await r.answer('/findings/counts', COUNTS);
-        const asked = await r.answer('/findings', FIRST_PAGE);
-        assert.deepEqual(asked.query, { limit: String(FINDINGS_PAGE_DEFAULT) });
-        assert.deepEqual(r.list().findings, FIRST_PAGE.findings);
+        const asked = await r.answer('/findings', ALL);
+        assert.deepEqual(asked.query, { limit: LIMIT });
+        assert.deepEqual(r.list().findings, ALL.findings);
         assert.equal(r.list().status, 'ready');
-        assert.equal(r.list().more, true);
         assert.deepEqual(r.paces(), [FINDINGS_OPEN_POLL_MS]);
         const before = r.log.length;
-        await r.act({ do: 'open' });
+        await r.act({ do: 'every' });
         assert.equal(r.log.length, before, 'open on what is open is not a second read');
-    });
-
-    test('by lineage it also reads that session\'s own counts, beside the rack\'s', async () => {
-        const r = await folded();
-        await r.act({ do: 'open', lineage: LINEAGE_A });
-        assert.deepEqual(r.list().lineage_count, { status: 'loading' });
-        await r.answer('/findings/counts', COUNTS_A, 200, { lineage: LINEAGE_A });
-        await r.answer('/findings/counts', COUNTS);
-        await r.answer('/findings', page(FIRST_PAGE.findings.filter((one) => one.source.lineage === LINEAGE_A), null), 200, { lineage: LINEAGE_A });
-        assert.deepEqual(r.view().count, { status: 'ready', counts: COUNTS });
-        assert.deepEqual(r.list().lineage_count, { status: 'ready', counts: COUNTS_A });
-        assert.ok(r.list().findings.length > 0);
-    });
-
-    test('another filter drops the answer still out', async () => {
-        const r = await folded();
-        await r.act({ do: 'open', lineage: LINEAGE_A });
-        await r.act({ do: 'open', lineage: LINEAGE_B });
-        await r.answer('/findings/counts', COUNTS_A, 200, { lineage: LINEAGE_A });
-        await r.answer('/findings/counts', COUNTS);
-        await r.answer('/findings', page([], null), 200, { lineage: LINEAGE_A });
-        assert.equal(r.list().status, 'loading');
-        assert.deepEqual(r.list().lineage_count, { status: 'loading' });
-        await r.answer('/findings/counts', EMPTY_COUNTS, 200, { lineage: LINEAGE_B });
-        await r.answer('/findings/counts', COUNTS);
-        await r.answer('/findings', PAGE_B, 200, { lineage: LINEAGE_B });
-        assert.deepEqual(r.list().findings, PAGE_B.findings);
-    });
-
-    test('a page with a finding the filter excludes is refused whole', async () => {
-        const r = await folded();
-        await r.act({ do: 'open', lineage: LINEAGE_A });
-        await r.answer('/findings/counts', COUNTS_A);
-        await r.answer('/findings/counts', COUNTS_A);
-        await r.answer('/findings', PAGE_B);
-        assert.equal(r.list().status, 'failed');
-        assert.deepEqual(r.list().findings, []);
     });
 
     test('folding forgets every finding and drops the answer still out', async () => {
@@ -347,7 +307,7 @@ describe('an open section', () => {
         assert.deepEqual(r.view(), cleared);
         const from = r.log.length;
         await r.answer('/findings/counts', COUNTS);
-        await r.answer('/findings', FIRST_PAGE, 200, { limit: String(FINDINGS_PAGE_DEFAULT) });
+        await r.answer('/findings', ALL, 200, { limit: LIMIT });
         await r.answer('/findings', DETAIL, 200, { id: DETAIL.finding!.id });
         await r.answer('/findings/counts', COUNTS);
         assert.deepEqual(r.view(), cleared);
@@ -364,105 +324,13 @@ describe('an open section', () => {
         assert.equal(r.view().count.status, 'failed');
         assert.equal(r.list().status, 'failed');
         assert.equal(r.list().error, 'the bridge did not answer');
-        assert.deepEqual(r.list().findings, FIRST_PAGE.findings);
+        assert.deepEqual(r.list().findings, ALL.findings);
         assert.equal(r.waiting[0]?.path, '/features', 'a failure rereads the switch');
         await r.poll();
         await r.answer('/findings/counts', COUNTS);
-        await r.answer('/findings', FIRST_PAGE);
+        await r.answer('/findings', ALL);
         assert.equal(r.list().status, 'ready');
         assert.equal('error' in r.list(), false);
-    });
-});
-
-// ── pages ───────────────────────────────────────────────────────────────────
-
-describe('older findings', () => {
-    const seqs = (r: Rack): number[] => r.list().findings.map((one) => one.seq);
-    const down = (from: number, to: number): number[] => Array.from({ length: from - to + 1 }, (_, i) => from - i);
-
-    test('MORE reads past the cursor once, to the end', async () => {
-        const r = await opened();
-        await r.act({ do: 'more' });
-        await r.act({ do: 'more' });
-        assert.equal(r.waiting.length, 1, 'a second press while one is out sends nothing');
-        assert.equal(r.list().more_loading, true);
-        const asked = await r.answer('/findings', SECOND_PAGE);
-        assert.equal(asked.query.before, String(FIRST_PAGE.next_before));
-        assert.deepEqual(r.list().findings, [...FIRST_PAGE.findings, ...SECOND_PAGE.findings]);
-        assert.equal(r.list().more_loading, false);
-        assert.equal(r.list().more, false);
-        const before = r.log.length;
-        await r.act({ do: 'more' });
-        assert.equal(r.log.length, before);
-    });
-
-    test('a reread covers as many findings as are held, up to one page, and keeps the rest', async () => {
-        const r = await opened(page(findings(300, 201), 201));
-        await r.act({ do: 'more' });
-        await r.answer('/findings', page(findings(200, 176), 176));
-        await r.poll();
-        await r.answer('/findings/counts', COUNTS);
-        // One arrived since, so the page's reach ends one higher.
-        const asked = await r.answer('/findings', page(findings(301, 202), 202));
-        assert.equal(asked.query.limit, String(FINDINGS_PAGE_MAX));
-        assert.deepEqual(seqs(r), down(301, 176));
-        assert.equal(r.list().more, true);
-    });
-
-    test('a reread that stops above everything held starts again, so no gap is drawn as whole', async () => {
-        const r = await opened(page(findings(25, 1), null));
-        await r.poll();
-        await r.answer('/findings/counts', COUNTS);
-        await r.answer('/findings', page(findings(60, 36), 36));
-        assert.deepEqual(seqs(r), down(60, 36));
-        await r.act({ do: 'more' });
-        const asked = await r.answer('/findings', page(findings(35, 11), 11));
-        assert.equal(asked.query.before, '36');
-        assert.deepEqual(seqs(r), down(60, 11));
-    });
-
-    test('MORE and a reread cross in either order without a repeat or a gap', async () => {
-        for (const more_first of [true, false]) {
-            const r = await opened(page(findings(50, 26), 26));
-            await r.act({ do: 'more' });
-            await r.poll();
-            await r.answer('/findings/counts', COUNTS);
-            const older = () => r.answer('/findings', page(findings(25, 6), 6), 200, { before: '26' });
-            if (more_first) await older();
-            const at = r.waiting.findIndex((one) => one.path === '/findings' && one.query.before === undefined);
-            const [head] = r.waiting.splice(at, 1);
-            head!.release(new Response(JSON.stringify(page(findings(52, 28), 28))));
-            await settle();
-            if (!more_first) await older();
-            assert.deepEqual(seqs(r), down(52, 6), `more first: ${more_first}`);
-            assert.equal(r.list().more, true);
-        }
-    });
-
-    test('a reread that reached further down, since findings left the filter, leaves MORE nothing to repeat', async () => {
-        const r = await opened(page(findings(50, 26), 26), 'open');
-        await r.act({ do: 'more' });
-        await r.poll();
-        await r.answer('/findings/counts', COUNTS);
-        // 50 to 47 were resolved elsewhere, so the same number of findings now ends at 22.
-        const at = r.waiting.findIndex((one) => one.query.before === undefined);
-        const [head] = r.waiting.splice(at, 1);
-        head!.release(new Response(JSON.stringify(page(findings(46, 22), 22))));
-        await settle();
-        await r.answer('/findings', page(findings(25, 6), 6), 200, { before: '26' });
-        assert.deepEqual(seqs(r), down(46, 6));
-    });
-
-    test('a page asked before a new filter is not added to it', async () => {
-        const r = await opened();
-        await r.act({ do: 'more' });
-        await r.act({ do: 'open', state: 'deferred' });
-        await r.answer('/findings', SECOND_PAGE, 200, { before: String(FIRST_PAGE.next_before) });
-        await r.answer('/findings/counts', COUNTS);
-        await r.answer('/findings', page([], null), 200, { state: 'deferred' });
-        assert.deepEqual(r.list().findings, []);
-        assert.equal(r.list().status, 'ready');
-        assert.equal(r.list().more_loading, false);
     });
 });
 
@@ -477,7 +345,7 @@ describe('reading one finding', () => {
         async function reread(progress: object): Promise<number> {
             const before = r.state.changes;
             await r.answer('/findings/counts', COUNTS);
-            await r.answer('/findings', FIRST_PAGE, 200, { limit: String(FINDINGS_PAGE_DEFAULT) });
+            await r.answer('/findings', ALL, 200, { limit: LIMIT });
             await r.answer('/findings', { ...DETAIL, ...progress }, 200, { id });
             return r.state.changes - before;
         }
@@ -502,7 +370,7 @@ describe('reading one finding', () => {
         assert.equal(r.detail().status, 'loading');
         const [newest, ...older] = DETAIL.history;
         await r.answer('/findings/counts', COUNTS);
-        await r.answer('/findings', FIRST_PAGE, 200, { limit: String(FINDINGS_PAGE_DEFAULT) });
+        await r.answer('/findings', ALL, 200, { limit: LIMIT });
         await r.answer('/findings', { ...DETAIL, history: [newest], next_before: newest!.rev }, 200, { id });
         assert.equal(r.detail().status, 'ready');
         assert.deepEqual(r.detail().finding, DETAIL.finding);
@@ -519,12 +387,12 @@ describe('reading one finding', () => {
 
     test('a row already listed opens with what the list holds; another finding drops the first one\'s answer', async () => {
         const r = await opened();
-        const [first, second] = FIRST_PAGE.findings;
+        const [first, second] = ALL.findings;
         await r.act({ do: 'read', id: first!.id });
         assert.deepEqual(r.detail().finding, first);
         await r.act({ do: 'read', id: second!.id });
         await r.answer('/findings/counts', COUNTS);
-        await r.answer('/findings', FIRST_PAGE, 200, { limit: String(FINDINGS_PAGE_DEFAULT) });
+        await r.answer('/findings', ALL, 200, { limit: LIMIT });
         await r.answer('/findings', { finding: first, history: [], next_before: null }, 200, { id: first!.id });
         assert.equal(r.detail().id, second!.id);
         assert.equal(r.detail().status, 'loading');
@@ -535,13 +403,13 @@ describe('reading one finding', () => {
         const read_as = async (asked: string, body: unknown) => {
             await r.act({ do: 'read', id: asked });
             await r.answer('/findings/counts', COUNTS);
-            await r.answer('/findings', FIRST_PAGE, 200, { limit: String(FINDINGS_PAGE_DEFAULT) });
+            await r.answer('/findings', ALL, 200, { limit: LIMIT });
             await r.answer('/findings', body, 200, { id: asked });
         };
         await r.act({ do: 'read', id });
         await r.act({ do: 'unread' });
         await r.answer('/findings/counts', COUNTS);
-        await r.answer('/findings', FIRST_PAGE, 200, { limit: String(FINDINGS_PAGE_DEFAULT) });
+        await r.answer('/findings', ALL, 200, { limit: LIMIT });
         await r.answer('/findings', DETAIL, 200, { id });
         assert.equal(r.list().detail, null);
         await read_as('f-ffffffffffff', NO_DETAIL);
@@ -582,15 +450,15 @@ describe('an action', () => {
     });
 
     test('a read asked before the decision cannot undo it on screen', async () => {
-        const r = await opened(page([held('open', 4)], null), 'open');
+        const r = await opened(page([held('open', 4)], null));
         await r.poll();
         await r.act(DECIDE);
         await r.answer('/decision-secret', SECRET);
         await r.answer('/findings/action', RESOLVED.reply);
-        assert.deepEqual(r.list().findings, [], 'resolved, it leaves the open list');
+        assert.deepEqual(r.list().findings.map(({ state }) => state), ['resolved']);
         await r.answer('/findings/counts', COUNTS); // asked before the decision, as is the page
         await r.answer('/findings', page([held('open', 4)], null));
-        assert.deepEqual(r.list().findings, []);
+        assert.deepEqual(r.list().findings.map(({ state }) => state), ['resolved']);
     });
 
     test('a 403 fetches the secret again and sends once more, never a third time', async () => {
@@ -687,7 +555,7 @@ describe('an action', () => {
         await r.act(DECIDE);
         await r.answer('/decision-secret', SECRET);
         await r.act({ do: 'fold' });
-        await r.act({ do: 'open' });
+        await r.act({ do: 'every' });
         await r.act(DECIDE);
         assert.equal(posts(r).length, 1);
         await r.answer('/findings/action', STALE.reply, 409);
@@ -708,7 +576,7 @@ describe('an action', () => {
 // ── the press ───────────────────────────────────────────────────────────────
 
 test('a press is one of the commands, as JSON, and nothing else', () => {
-    const commands: FindingsCommand[] = [{ do: 'open' }, { do: 'open', lineage: LINEAGE_A, state: 'deferred' }, { do: 'fold' }, { do: 'read', id: 'f-000000000001' }, DECIDE];
+    const commands: FindingsCommand[] = [{ do: 'every' }, { do: 'fold' }, { do: 'read', id: 'f-000000000001' }, DECIDE];
     for (const command of commands) assert.deepEqual(parse_findings_command(JSON.stringify(command)), command);
     const { reason: _, ...unreasoned } = RESOLVED.act as { reason: string };
     const refused = [
@@ -716,14 +584,13 @@ test('a press is one of the commands, as JSON, and nothing else', () => {
         'open',
         '{',
         { do: 'fold' },
-        ...[{ do: 'toggle' }, { do: 'open', lineage: '' }, { do: 'open', scope: 'run' }, { do: 'read', id: '../memory' }, { do: 'send', action: unreasoned }].map((one) => JSON.stringify(one)),
+        ...[{ do: 'toggle' }, { do: 'open' }, { do: 'every', scope: 'run' }, { do: 'read', id: '../memory' }, { do: 'send', action: unreasoned }].map((one) => JSON.stringify(one)),
     ];
     for (const value of refused) assert.equal(parse_findings_command(value), null, JSON.stringify(value));
 });
 
 // ── every finding, as problems ──────────────────────────────────────────────
 
-const LIMIT = String(FINDINGS_PAGE_MAX);
 const COUNTS_NOW = { ...COUNTS, open: 4 };
 
 /** Open on every finding: two pages, read to the end. */

@@ -34,7 +34,7 @@ import {
     unsaved_text,
     usage_text,
 } from '../../src/agent-rack/review-view.ts';
-import { request_review, reviewable_lineage, type RackPayload } from '../../src/engine/terminal/rack-view.ts';
+import { reviewable_lineage, type RackPayload } from '../../src/engine/terminal/rack-view.ts';
 import type { FetchImpl } from '../../src/agent-rack/worktree-client.ts';
 
 // ── wire fixtures ───────────────────────────────────────────────────────────
@@ -663,17 +663,13 @@ test('the head never reads as a verdict, and an outcome is said once', () => {
     assert.match(outcome_text({ ...head, status: 'unknown', error: 'lost' })!, /^Not confirmed/);
 });
 
-test('REVIEW asks by lineage, for a live agent’s row and nothing else, and sends no name', async () => {
+test('REVIEW is offered by lineage, for a live agent’s row and nothing else', async () => {
     const r = await folded();
     const row = { session: 's1', live: true, state: 'free', lineage: { id: A } } as const;
     const payload = { reviews: r.view(), sessions: [row, { ...row, session: 's2', profile: 'sh' }, { ...row, session: 's3', live: false }, { ...row, session: 's4', exited: { code: 0 } }, { ...row, session: 'svc-web' }, { session: 's6', live: true, state: 'free' }], profiles: [{ id: 'sh', kind: 'shell' }] } as unknown as RackPayload;
-    const sent: unknown[] = [];
-    const send = (...args: unknown[]) => void sent.push(args);
-    assert.equal(request_review(payload, 's1', send), true);
-    assert.deepEqual(sent, [['reviews', undefined, JSON.stringify({ do: 'open', lineage: A })]]);
-    for (const name of ['s2', 's3', 's4', 'svc-web', 's6', 'nobody', null]) assert.equal(request_review(payload, name, send), false, String(name));
+    assert.equal(reviewable_lineage(payload, 's1'), A);
+    for (const name of ['s2', 's3', 's4', 'svc-web', 's6', 'nobody', null]) assert.equal(reviewable_lineage(payload, name), null, String(name));
     assert.equal(reviewable_lineage({ ...payload, reviews: undefined }, 's1'), null, 'an older bridge');
-    assert.equal(sent.length, 1);
 });
 
 test('a press is one of the commands, as JSON, and nothing else', () => {

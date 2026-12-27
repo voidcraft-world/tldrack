@@ -1,5 +1,5 @@
 /**
- * The rack's MEMORY section: the rack scope of shared memory (`GET /memory`), read only while the section is open
+ * The findings page's MEMORY section: the rack scope of shared memory (`GET /memory`), read only while the section is open
  * and the page is on screen. What a record is, the bounds and the paging rule: owned by
  * `schemas/src/shared-memory.ts` — see the note there. This file decides when to ask and what a late answer is worth.
  *
@@ -8,7 +8,7 @@
  *   the switch  Shared memory is an experimental part the operator switches on (`bridge/tldrack/features.py`,
  *               key `shared_memory`), read from `GET /features`: owned by `feature-switch.ts` — see the note
  *               there. Off, or a bridge that does not know the key, grows no section and sends no memory request.
- *   the head    The section starts collapsed on every page load. Collapsed, hidden, or switched off, the browser
+ *   the head    The section starts collapsed, and its tab opens it. Collapsed, hidden, or switched off, the browser
  *               sends nothing; open, it reads the first page at once and again every MEMORY_BROWSER_POLL_MS.
  *
  * A LATE ANSWER IS DROPPED, NEVER MERGED. Every open, close, view change and dispose starts a new generation, and
@@ -20,12 +20,11 @@
  * opened again. Any other failure is said in one line and the next poll tries again; it also rereads the switch at
  * once, so a section whose bridge was switched off since the last read goes away now, not a minute later.
  *
- * OFF THE FIRST PAINT. The rack page loads this module with a dynamic `import()` once it is up
- * (`rack-http-transport.ts`), and the section's component the same way (`AgentRackComponent.vue`), so an
- * experimental part that is off by default adds nothing to the bytes every rack load waits for
- * (`scripts/bundle_size.py`). `create_memory_owner` is the one thing the transport holds, and the component
- * imports only types from here: a value import would make this chunk a static dependency of both, and every
- * file it needs a name in the rack's preload list.
+ * OFF THE FIRST PAINT. A page loads this module with a dynamic `import()` once it is up, and the section's component
+ * the same way (`findings-page/FindingsPage.vue` loads each tab so), so a part that is off by default adds nothing to
+ * the bytes every load waits for (`scripts/bundle_size.py`). The component imports only types from here. The rack does
+ * the same with what it draws of a switched part (`rack-section-clients.ts`, `ReviewCounts.vue`, `ReviewLine.vue`): a
+ * value import would make the chunk a static dependency, and every file it needs a name in the page's preload list.
  *
  * Values are drawn as text, never as markup (`SharedMemoryBar.vue` uses interpolation only): a record is whatever
  * some session wrote.
@@ -158,7 +157,7 @@ export interface MemoryRow {
     text: string;
 }
 
-/** The payload's `memory` key. Present only while the switch is on (`RackPayload.memory`). */
+/** What the section draws. Present only while the switch is on. */
 export interface MemoryView {
     open: boolean;
     listing: MemoryListing;
@@ -389,7 +388,7 @@ export interface MemoryOwnerDeps extends PollerIoDeps {
 }
 
 export interface MemoryOwner {
-    /** The payload's `memory`: undefined while the switch is not on (`RackPayload.memory`). */
+    /** Undefined while the switch is not on. */
     view: () => MemoryView | undefined;
     /** A `'memory'` press; a value that is not one of MEMORY_ACTIONS, or a press while off, does nothing. */
     act: (value: unknown) => void;

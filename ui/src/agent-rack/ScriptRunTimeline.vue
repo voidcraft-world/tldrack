@@ -10,7 +10,7 @@
 import './rack-panel-action.css';
 import { computed, ref, watch } from 'vue';
 
-// Types only: owned by `script-runs-client.ts` — see OFF THE FIRST PAINT there.
+// Types only: owned by `shared-memory-client.ts` — see OFF THE FIRST PAINT there.
 import type { ScriptRunDetail } from './script-runs-client.ts';
 import {
     DISPLAY_GROUPS,
@@ -259,7 +259,7 @@ function pick(seq: number): void {
                         <span
                             v-else
                             class="touched__item"
-                            :title="key.scope === 'rack' ? key.key : `${key.scope} scope: not in the rack's MEMORY section`"
+                            :title="key.scope === 'rack' ? key.key : `${key.scope} scope: not in the MEMORY tab`"
                             >{{ key.key }}</span
                         >
                         <span class="touched__marks">

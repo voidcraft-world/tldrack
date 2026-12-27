@@ -1,5 +1,5 @@
 /**
- * The rack's LESSONS: how much waits for the operator while the section is folded, and the runs and lessons themselves
+ * LESSONS, for the findings page: how much waits for the operator while the section is folded, and the runs and lessons themselves
  * only while it is open. What a lesson is, the bounds, the routes and the refusals: owned by `schemas/src/lessons.ts` —
  * see the note there. This file decides when to ask, what a late answer is worth, and how a press is sent. The words
  * are `lessons-view.ts`, and a section needs those two files and no route.
@@ -221,6 +221,8 @@ const lessons_command_schema = z.discriminatedUnion('do', [
             .min(1)
             .max(LESSONS_PAGE_MAX),
     }),
+    /** Older rows. */
+    z.strictObject({ do: z.literal('more') }),
     ...SECTION_COMMANDS,
 ]);
 export type LessonsCommand = z.infer<typeof lessons_command_schema>;

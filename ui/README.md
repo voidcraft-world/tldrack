@@ -14,7 +14,7 @@ can import the same modules as a package.
 | `training.html` | Compare local Laya snapshots and benchmark models, and review retraining results |
 | `plans.html` | Find active and completed plans, create a plan or import one |
 | `playbooks.html` | [PLAYBOOKS](../README.md#playbooks) · build a procedure, review drafts and follow a run on the same board |
-| `findings.html` | What the rack's agents reported and learned: a tab each for findings, lessons, reviews, memory, the trial and script runs. The sections are still in the rack for now |
+| `findings.html` | What the rack's agents reported and learned: a tab each for findings, lessons, reviews, memory, the trial and script runs. TO REVIEW in the rack counts what waits there |
 | `decisions.html` | Every decision a lead has waiting on you, whole and at reading size (POP OUT on a lead's DECISIONS card) |
 
 ## Build and run

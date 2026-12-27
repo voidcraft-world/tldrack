@@ -14,7 +14,7 @@ import { computed } from 'vue';
 
 import { closed_ago } from './ago.ts';
 import SectionHead from './SectionHead.vue';
-// Types and constants only: owned by `trial-arms-client.ts` — see OFF THE FIRST PAINT there.
+// Types and constants only: owned by `shared-memory-client.ts` — see OFF THE FIRST PAINT there.
 import type { Figure, TrialAction, TrialArm, TrialArmsView, TrialSample } from './trial-arms-client.ts';
 
 const props = defineProps<{
@@ -224,12 +224,10 @@ const read_text = computed(() => {
 </template>
 
 <style scoped>
-/* Its limit and its scroll are the band's: owned by `section-band.ts` — see the note there. */
 .trial {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    /* Its top rule and the head's bottom rule: owned by AgentRackComponent.vue — see ONE RULE PER BOUNDARY there. */
 }
 /* `.trial__head`'s look: owned by AgentRackComponent.vue — see the DEVICES head there. */
 .trial > .trial__head {

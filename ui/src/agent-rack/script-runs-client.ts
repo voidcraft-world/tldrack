@@ -1,5 +1,5 @@
 /**
- * The rack's SCRIPT RUNS section: what each `tldrack run` script is doing, live, read from the bridge's ring
+ * The findings page's SCRIPT RUNS section: what each `tldrack run` script is doing, live, read from the bridge's ring
  * (`GET /script-runs`), one run's trace (`GET /script-runs/trace?run=`) and the script it ran
  * (`GET /script-runs/source?run=`). The wire, its bounds and why it never holds a value: owned by
  * `schemas/src/script-runs.ts` — see the note there. What a row says and how a run becomes a timeline: owned by
@@ -36,11 +36,7 @@
  * The offset is measured at each ring read: from a running run's `started_at + elapsed_s` when one is going (exact
  * to the millisecond), else from the reply's `Date` header, else the last offset holds.
  *
- * `on()` is the page's one readable "the runner is on for this rack": the LAUNCH fork's RUNNER is drawn from it
- * (`RackPayload.script_runner`).
- *
- * OFF THE FIRST PAINT: loaded by dynamic `import()` from `rack-http-transport.ts`, and its components from
- * `AgentRackComponent.vue`, for the reason `shared-memory-client.ts` gives (OFF THE FIRST PAINT there).
+ * OFF THE FIRST PAINT, with its components: owned by `shared-memory-client.ts` — see the note there.
  *
  * Free of the DOM, like `devices-client.ts`: it runs under bare `node --test`.
  */
@@ -592,10 +588,8 @@ export interface ScriptRunsOwnerDeps extends PollerIoDeps {
 }
 
 export interface ScriptRunsOwner {
-    /** The payload's `script_runs`: undefined while the runner is off or the bridge does not serve the ring. */
+    /** Undefined while the runner is off or the bridge does not serve the ring. */
     view: () => ScriptRunsView | undefined;
-    /** The runner is on for this rack: its switch says so (file header). */
-    on: () => boolean;
     /** A `'script_runs'` press; a value that is not one (`parse_script_runs_action`), or a press while off, does nothing. */
     act: (value: unknown) => void;
     /** Ask now, whatever the clock says: the page came back. */
@@ -634,7 +628,6 @@ export function create_script_runs_owner(deps: ScriptRunsOwnerDeps): ScriptRunsO
     runner_switch.start();
     return {
         view: () => (on() && browser.served() ? browser.view() : undefined),
-        on,
         act: (value) => {
             const action = parse_script_runs_action(value);
             if (action !== null && on()) browser.act(action);

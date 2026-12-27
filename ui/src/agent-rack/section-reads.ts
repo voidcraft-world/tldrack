@@ -66,8 +66,6 @@ export function settle_status(held: { status: string; error?: string }, result: 
 /** The presses every such section takes, beside its own. */
 export const SECTION_COMMANDS = [
     z.strictObject({ do: z.literal('fold') }),
-    /** Older rows. */
-    z.strictObject({ do: z.literal('more') }),
     /** Put away the row being read. */
     z.strictObject({ do: z.literal('unread') }),
     /** Older history of the row being read. */

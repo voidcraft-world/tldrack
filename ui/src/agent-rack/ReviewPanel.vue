@@ -450,13 +450,11 @@ function leave(id: string): void {
 </template>
 
 <style scoped>
-/* Its limit and its scroll are the band's: owned by `section-band.ts` — see the note there. */
 .reviews {
     display: flex;
     flex-direction: column;
     gap: 6px;
     font-size: 12.5px;
-    /* Its top rule and the head's bottom rule: owned by AgentRackComponent.vue — see ONE RULE PER BOUNDARY there. */
 }
 /* `.reviews__head`'s look: owned by AgentRackComponent.vue — see the DEVICES head there. */
 .reviews > .reviews__head {

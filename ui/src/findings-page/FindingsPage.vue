@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * What the rack's agents reported and learned, on a page with room to read it: one tab per section. Each section is still
- * in the rack, under the agent list. What a tab draws: owned by `SectionTab.vue`, and FINDINGS by `ProblemsTab.vue` — see the
+ * What the rack's agents reported and learned, on a page with room to read it: one tab per section. The rack draws only how
+ * much waits here (`agent-rack/ReviewCounts.vue`). What a tab draws: owned by `SectionTab.vue`, and FINDINGS by `ProblemsTab.vue` — see the
  * notes there.
  *
  * Which tabs there are, and what an address opens: owned by `page-tabs.ts` — see the note there. A switch flipped while
@@ -12,7 +12,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { RACK_PAGE, SETTINGS_PAGE } from '../config/pages.ts';
 import { tab_for_key, tab_hash } from '../settings/settings-tabs.ts';
-import { SECTION_SWITCHES, page_view, tab_in_hash, tabs_on, type PageTabId } from './page-tabs.ts';
+import { SECTION_SWITCHES, page_view, review_in_hash, tab_in_hash, tabs_on, type PageTabId } from './page-tabs.ts';
 import { use_section_switches } from './section-switches.ts';
 
 // Off the first load: the sections and their clients are read once a tab is drawn.
@@ -27,7 +27,22 @@ const { on, asked, reread } = use_section_switches(
     (path) => `${bridge_origin()}${path}`,
     SECTION_SWITCHES.map(({ key }) => key)
 );
-const wanted = ref(tab_in_hash(window.location.hash));
+/** What another section, or the address, asked this one to show, until the reader moves on. For REVIEWS it is the hash. */
+const target = ref<string | null>(null);
+/** One more for each address that asked for one thing, so that the tab starts on it although it is open already. */
+const asks = ref(0);
+/** The tab that the address names. An address that asks for one thing is read once and then names its tab alone, so the same
+ *  link works again. */
+function read_address(): PageTabId | null {
+    const { hash } = window.location;
+    target.value = review_in_hash(hash) ? hash : null;
+    if (target.value !== null) {
+        asks.value += 1;
+        window.history.replaceState(null, '', '#reviews');
+    }
+    return tab_in_hash(hash);
+}
+const wanted = ref(read_address());
 const tabs = computed(() => tabs_on(on.value ?? []));
 const view = computed(() => (on.value ? page_view(wanted.value, on.value) : null));
 /** The strip's one tab stop: the tab that is open, else the first. */
@@ -37,9 +52,6 @@ const tab_stop = computed(() => (view.value && !view.value.off ? view.value.tab.
 watch(view, (now) => {
     if (now) wanted.value ??= now.tab.id;
 });
-
-/** What one section asked another to show, until the reader moves on. */
-const target = ref<string | null>(null);
 
 function select(id: PageTabId, show: string | null = null): void {
     wanted.value = id;
@@ -62,8 +74,7 @@ function on_tab_key(event: KeyboardEvent, id: PageTabId): void {
     focus_tab(next);
 }
 function on_hash_change(): void {
-    wanted.value = tab_in_hash(window.location.hash) ?? tabs.value[0]?.id ?? null;
-    target.value = null;
+    wanted.value = read_address() ?? tabs.value[0]?.id ?? null;
 }
 onMounted(() => window.addEventListener('hashchange', on_hash_change));
 onBeforeUnmount(() => window.removeEventListener('hashchange', on_hash_change));
@@ -103,7 +114,7 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', on_hash_change));
                 <p class="findings__line">{{ view.tab.about }}</p>
                 <SectionTab
                     v-if="view.tab.id !== 'findings'"
-                    :key="view.tab.id"
+                    :key="`${view.tab.id} ${asks}`"
                     :tab="view.tab"
                     :target="target"
                     :has_memory="tabs.some(({ id }) => id === 'memory')"

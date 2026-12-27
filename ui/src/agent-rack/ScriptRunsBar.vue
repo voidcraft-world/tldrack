@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * SCRIPT RUNS, under the rack's session list beside MEMORY: what each `tldrack run` script is doing, live. Folded, the
+ * SCRIPT RUNS, on the findings page: what each `tldrack run` script is doing, live. Folded, the
  * head is a readout (running, runs this hour, the share of bytes kept out of the agents' context); open, one row per
  * run, running first, and an opened row draws its run as a timeline (`ScriptRunTimeline.vue`). Drawn only while the
  * operator has the runner on. When it reads, and why a late answer is dropped: owned by `script-runs-client.ts` —
@@ -13,7 +13,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue
 
 import { display_state_color_css } from '../config/terminal-status-flags.ts';
 import SectionHead from './SectionHead.vue';
-// Types only: owned by `script-runs-client.ts` — see OFF THE FIRST PAINT there.
+// Types only: owned by `shared-memory-client.ts` — see OFF THE FIRST PAINT there.
 import type { ScriptRunsView } from './script-runs-client.ts';
 import {
     bridge_now_s,
@@ -294,13 +294,11 @@ function toggle_row(id: string): void {
 </template>
 
 <style scoped>
-/* Its limit and its scroll are the band's: owned by `section-band.ts` — see the note there. Sized by the
-   space it is given, so the timeline and its TOUCHED column reflow on a phone and in a narrow rack alike. */
+/* Sized by the space it is given, so the timeline and its TOUCHED column reflow on a phone. */
 .script-runs {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    /* Its top rule and the head's bottom rule: owned by AgentRackComponent.vue — see ONE RULE PER BOUNDARY there. */
     container-type: inline-size;
 }
 /* `.script-runs__head`'s look: owned by AgentRackComponent.vue — see the DEVICES head there. Opaque so rows scroll

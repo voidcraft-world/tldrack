@@ -15,7 +15,6 @@ import {
     parse_trial_report,
 } from '../../src/agent-rack/trial-arms-client.ts';
 import type { FetchImpl } from '../../src/agent-rack/worktree-client.ts';
-import { build_rack_payload } from '../../src/engine/terminal/rack-view.ts';
 
 const BRIDGE = 'http://rack.test:7682';
 const base_url = (path: string): string => `${BRIDGE}${path}`;
@@ -239,11 +238,4 @@ test('the runner going off folds the section, and a 403 asks the page to reread 
     await release(json(404, {}));
     assert.equal(owner.view()?.status, 'missing');
     owner.dispose();
-});
-
-test('the payload carries the section only when the host has one', () => {
-    const view = { open: false, sample: 'phase2' as const, status: 'idle' as const, report: null, error: null };
-    const base = { rows: [], focused: null, reachable: true, max_sessions: 10, attached: true };
-    assert.equal('trial_arms' in build_rack_payload(base), false);
-    assert.deepEqual(build_rack_payload({ ...base, trial_arms: view }).trial_arms, view);
 });

@@ -743,13 +743,11 @@ watch(
 
 <style scoped>
 /* `:deep` marks what LessonsComparison.vue draws with too: a scoped rule stops at a child's own elements. */
-/* Its limit and its scroll are the band's: owned by `section-band.ts` — see the note there. */
 .lessons {
     display: flex;
     flex-direction: column;
     gap: 6px;
     font-size: 12.5px;
-    /* Its top rule and the head's bottom rule: owned by AgentRackComponent.vue — see ONE RULE PER BOUNDARY there. */
 }
 /* `.lessons__head`'s look: owned by AgentRackComponent.vue — see the DEVICES head there. */
 .lessons > .lessons__head {

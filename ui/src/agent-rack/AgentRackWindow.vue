@@ -54,7 +54,7 @@ import { COMPANION_BUS, type SatelliteMode } from '../companion/companion-bus.ts
 import { MESSAGE_TERMINAL_KEY, type TerminalSoftKey } from '../events/messages.ts';
 import { useTtydFontStep } from '../composables/useTtydFontStep.ts';
 import { useDevicePixelRail } from '../composables/useDevicePixelRail.ts';
-import { show_band } from './section-band.ts';
+import { ask_for_review, press_review } from './findings-window.ts';
 import { SPLIT_STORAGE_KEY, TERM_MIN_PX, clamp_split_px, parse_split_px } from './rack-window-geometry.ts';
 import AgentCanvasPane from './AgentCanvasPane.vue';
 import { office_action_allowed, office_rack, type OfficeAction } from '../engine/terminal/agent-office-link.ts';
@@ -74,7 +74,7 @@ import { bridge_origin, set_bridge_origin } from '../config/bridge-origin.ts';
 import { MULTI_TERMINAL_FLAGS } from '../config/multi-terminal-flags.ts';
 import { ttyd_url } from '../engine/terminal/multi-terminal-layout.ts';
 import { is_service_row } from '../engine/terminal/service-sessions.ts';
-import { held_pane_arg, request_review, reviewable_lineage } from '../engine/terminal/rack-view.ts';
+import { held_pane_arg, reviewable_lineage } from '../engine/terminal/rack-view.ts';
 import type { ReviewsCommand } from './review-client.ts';
 import {
     RENDER_OPTIONS_STORAGE_KEY,
@@ -211,19 +211,12 @@ watch(
         inspect_session.value = null;
     }
 );
-/** REVIEW on the focused session's band and in Inspect: owned by engine/terminal/rack-view.ts `request_review` — see the
- *  note there. What it opens is in the list, so Inspect and a phone's terminal make way for it. */
-function show_reviews(): void {
-    show_band();
-    inspect_session.value = null;
-    mobile_pane.value = 'list';
-}
+// REVIEW on the focused session's band and in Inspect: owned by `findings-window.ts` — see the note there.
 function on_review(session: string | null | undefined): void {
-    if (request_review(payload.value, session, rack_transport.send)) show_reviews();
+    ask_for_review(reviewable_lineage(payload.value, session));
 }
 function on_review_command(command: ReviewsCommand): void {
-    rack_transport.send('reviews', undefined, JSON.stringify(command));
-    if (command.do !== 'send') show_reviews();
+    press_review(command, rack_transport.send);
 }
 const review_label = computed<string>(() => {
     const capability = payload.value?.reviews?.capability;
@@ -892,7 +885,6 @@ onBeforeUnmount(() => {
                         :lead_decisions_target="canvas_shown ? `#${LEAD_DECISIONS_SLOT_ID}` : null"
                         :plan_target="canvas_shown ? `#${PLAN_SLOT_ID}` : null"
                         @inspect="inspect_session = $event"
-                        @show_reviews="show_reviews"
                         @update:render_options="apply_render"
                     >
                         <template #inspector>

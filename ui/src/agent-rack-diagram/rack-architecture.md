@@ -225,13 +225,13 @@ flowchart TD
     route["/memory (bridge)<br/>X-VC-Pane → session → lineage, coordinator run<br/>scope: rack · run · session"]
     store["MemoryStore (rack.sqlite)<br/>if_rev checked in one write transaction<br/>revs never go back"]
     stale["409 stale<br/>the current record, nothing written<br/>exit 3: reread, then decide"]
-    bar["Rack MEMORY section<br/>collapsed on load<br/>observations first, or every key"]
+    bar["Findings page › MEMORY<br/>observations first, or every key"]
     switch -->|"off: 503"| route
     cli -->|"POST /memory set · rm, with if_rev"| route
     cli -->|"GET /memory"| route
     route --> store
     store -->|"if_rev is not the current rev"| stale --> cli
-    bar -->|"GET /memory?scope=rack, no pane<br/>only while open and on screen, every 5 s"| route
+    bar -->|"GET /memory?scope=rack, no pane<br/>only while its tab is on screen, every 5 s"| route
     plancli["tldrack plan sync · tick · checklist<br/>the file is read in the CLI, never by the bridge"]
     checklists["ChecklistStore (rack.sqlite)<br/>owned by a lineage<br/>owner syncs, owner or verified child ticks"]
     row["Rack row progress<br/>/snapshot plan: done of total"]
@@ -375,7 +375,7 @@ flowchart TD
     cli["tldrack run · --api<br/>Node in the agent's own shell"]
     runs["/script-runs (bridge)<br/>metadata only: who, outcome, bytes"]
     trace["/script-runs/trace · /script-runs/source (bridge)<br/>each call's group, verb, names, time, bytes; never a value<br/>the source only from the run's own copy, hash checked"]
-    recent["Rack SCRIPT RUNS<br/>live rows, a run's timeline, its source on demand<br/>no request at all while off"]
+    recent["Findings page › SCRIPT RUNS<br/>live rows, a run's timeline, its source on demand<br/>no request at all while off"]
     switch --> access
     launch --> spawn --> access
     leadlaunch --> leadspawn --> spawn
@@ -388,7 +388,7 @@ flowchart TD
     recent -->|"GET /script-runs/trace?run= while its row is open · GET /script-runs/source?run= on SOURCE"| trace
     arms["trial-arms.jsonl (bridge)<br/>each conversation's arm, logged once<br/>keyed by conversation id"]
     ledger["session ledger<br/>arms + per-conversation cost<br/>folded at ingest"]
-    trial["Rack TRIAL section<br/>both arms on the baseline's rules<br/>read once when opened, only while on"]
+    trial["Findings page › TRIAL<br/>both arms on the baseline's rules<br/>read once when opened, only while on"]
     prompt -->|"on or off, at the answer"| arms
     arms --> ledger
     trial -->|"GET /ledger/trial-arms while on"| ledger

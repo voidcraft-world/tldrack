@@ -3,7 +3,7 @@
  * a task its reply claims and nobody did, and a green test that asserts the wrong behavior. Another session edits the same
  * checkout meanwhile, a third delivers a report and no code, and a fourth has a branch of its own: a big turn, then a small one.
  *
- * REVIEW is reached by the keyboard on a desk and by a finger on a phone; the scope, the model and the extra usage are read
+ * REVIEW is reached by the keyboard on a desk and by a finger on a phone, and opens the findings page; the scope, the model and the extra usage are read
  * before START; two quick presses start one review; one is cancelled, one answers, one is cut off by a restart and one finds
  * its work moved. The report tells the two defects apart, is drawn as text, saves its defects once Shared memory is on, and
  * is still there once its session is closed. Through all of it nothing was typed into a terminal, and no byte of the
@@ -24,8 +24,8 @@ import { dirname, join } from 'node:path';
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 import type { Locator, Page } from 'playwright';
 import { review_answer_schema, review_packet_schema, type ReviewPacket, type ReviewReport, type ReviewStatus } from '@tldrack/schemas/reviews.ts';
-import { review_address } from '../../src/agent-rack/review-basics.ts';
-import { RACK_PAGE } from '../../src/config/pages.ts';
+import { report_hash } from '../../src/agent-rack/findings-window.ts';
+import { FINDINGS_PAGE, RACK_PAGE } from '../../src/config/pages.ts';
 import {
     UI_TIMEOUT_MS, agent_session, capture_pane, close_session, current_rack, digests_of, eventually, git_in, open_phone, open_page, open_rack,
     read_findings, read_reviews, restart_bridge, review_double, run_in_pane, session_row, set_feature, snapshot, spawn_shell, start_rack,
@@ -72,7 +72,8 @@ async function sent(count: number): Promise<ReviewPacket> {
 async function slow_bridge(page: Page): Promise<string[]> {
     const actions: string[] = [];
     for (const [path, ms] of [['/reviews/action', 400], ['/reviews/offer', 3_500]] as const) {
-        await page.route((url) => url.pathname === path, async (route) => {
+        await page.context().route( // the findings page it opens too
+            (url) => url.pathname === path, async (route) => {
             if (route.request().method() === 'POST') actions.push(route.request().postDataJSON().action);
             await new Promise((go) => setTimeout(go, ms));
             await route.continue().catch(() => undefined); // the page is gone
@@ -87,13 +88,26 @@ async function shows(within: Locator, text: string | RegExp): Promise<void> {
 
 const row_line = (page: Page, session: string): Locator => session_row(page, session).locator('.review-line');
 
+const findings_pages = new Map<Page, Page>();
+/** REVIEWS on the findings page, after a press on `page`: its first press opens the window, and each later one brings the
+ *  same window to what it asked for. */
+async function reviews_by(page: Page, press: () => Promise<unknown>): Promise<Locator> {
+    const held = findings_pages.get(page);
+    if (held) await press();
+    const [opened] = held ? [held] : await Promise.all([page.waitForEvent('popup', { timeout: UI_TIMEOUT_MS }), press()]);
+    findings_pages.set(page, opened);
+    watch(opened);
+    return opened.locator('.reviews');
+}
+
 async function ask_for_review(page: Page, session: string): Promise<Locator> {
     // A row's buttons show under the mouse, and a row whose session was just placed in its repository moves from under it.
-    await eventually(`REVIEW of ${session} is pressed`, async () => {
-        await session_row(page, session).locator('.mark [role="img"]').first().hover({ timeout: UI_TIMEOUT_MS });
-        return session_row(page, session).locator('.row__btn--review').click({ timeout: 1_000 }).then(() => true, () => false);
-    });
-    const section = page.locator('.reviews');
+    const section = await reviews_by(page, () =>
+        eventually(`REVIEW of ${session} is pressed`, async () => {
+            await session_row(page, session).locator('.mark [role="img"]').first().hover({ timeout: UI_TIMEOUT_MS });
+            return session_row(page, session).locator('.row__btn--review').click({ timeout: 1_000 }).then(() => true, () => false);
+        }),
+    );
     await shows(section, `Adversarial review of ${session}`);
     return section;
 }
@@ -133,7 +147,7 @@ describe('a finished change is challenged', () => {
         await asked.reload();
         await told;
         await session_row(asked, SESSION).waitFor({ timeout: UI_TIMEOUT_MS });
-        assert.deepEqual([await asked.locator('.reviews').count(), await asked.locator('.row__btn--review').count()], [0, 0]);
+        assert.deepEqual([await asked.locator('.review-counts').count(), await asked.locator('.row__btn--review').count()], [0, 0]);
         await asked.close();
         await assert.rejects(reviews(), /503/);
         await set_feature('adversarial_review', true);
@@ -141,9 +155,9 @@ describe('a finished change is challenged', () => {
 
     test('a bridge with no login for reviews says why, and has nothing to start', async () => {
         review_double.unavailable(true);
-        const page = await open_rack();
+        const page = await open_page(`${FINDINGS_PAGE}#reviews`);
         const section = page.locator('.reviews');
-        await section.locator('.reviews__head', { hasText: 'cannot run' }).click({ timeout: UI_TIMEOUT_MS });
+        await section.locator('.reviews__head', { hasText: 'cannot run' }).waitFor({ timeout: UI_TIMEOUT_MS });
         await section.getByRole('status').filter({ hasText: 'no login has been added' }).waitFor({ timeout: UI_TIMEOUT_MS });
         await shows(section, 'None yet.');
         assert.equal(await section.getByRole('button', { name: 'START REVIEW' }).count(), 0);
@@ -206,19 +220,20 @@ describe('a finished change is challenged', () => {
         const review = session_row(desk, SESSION).locator('.row__btn--review');
         await review.waitFor({ state: 'attached', timeout: UI_TIMEOUT_MS });
         await review.focus();
-        await desk.keyboard.press('Enter');
-        const section = desk.locator('.reviews');
+        const section = await reviews_by(desk, () => desk.keyboard.press('Enter'));
+        const { keyboard } = section.page();
+        const focused = (read: 'className' | 'textContent') => section.page().evaluate((what) => document.activeElement?.[what]?.trim(), read);
         await shows(section, 'reading what can be reviewed…');
         await shows(section, /at most \d+ turns?, \d:\d\d minutes and \$\d/);
         const scope = await section.locator('.reviews__scope').innerText();
         assert.match(scope, new RegExp(`The whole finished turn · commit ${commit.slice(0, 10)} · 3 claims`));
-        assert.equal(await desk.evaluate(() => document.activeElement?.className), 'reviews__title', 'the press took the keyboard to what it opened');
+        assert.equal(await focused('className'), 'reviews__title', 'the press took the keyboard to what it opened');
         assert.deepEqual([await reviews(), review_double.packets()], [[], []], 'nothing starts on REVIEW');
-        await desk.keyboard.press('Tab');
-        await desk.keyboard.press('Tab');
-        assert.equal(await desk.evaluate(() => document.activeElement?.textContent?.trim()), 'START REVIEW');
-        await desk.keyboard.press('Enter');
-        await desk.keyboard.press('Enter');
+        await keyboard.press('Tab');
+        await keyboard.press('Tab');
+        assert.equal(await focused('textContent'), 'START REVIEW');
+        await keyboard.press('Enter');
+        await keyboard.press('Enter');
         await section.getByRole('button', { name: 'CANCEL' }).waitFor({ timeout: UI_TIMEOUT_MS });
         assert.deepEqual([actions, (await reviews()).length], [['start'], 1], 'one review');
         await shows(row_line(desk, SESSION), /Running · 0:/);
@@ -246,8 +261,7 @@ describe('a finished change is challenged', () => {
         const phone = await open_phone();
         const actions = await slow_bridge(phone);
         await phone.locator('.mobilebar__pane').first().tap({ timeout: UI_TIMEOUT_MS });
-        await session_row(phone, SESSION).locator('.row__btn--review').tap({ timeout: UI_TIMEOUT_MS });
-        const section = phone.locator('.reviews');
+        const section = await reviews_by(phone, () => session_row(phone, SESSION).locator('.row__btn--review').tap({ timeout: UI_TIMEOUT_MS }));
         await shows(section, 'This work already has a review.');
         assert.equal(await section.getByRole('button', { name: 'START REVIEW' }).count(), 0);
         await section.locator('.reviews__offer').getByRole('button', { name: 'DETAILS' }).tap({ timeout: UI_TIMEOUT_MS });
@@ -255,7 +269,7 @@ describe('a finished change is challenged', () => {
         const again = section.getByRole('button', { name: 'RUN AGAIN' });
         await again.scrollIntoViewIfNeeded({ timeout: UI_TIMEOUT_MS });
         const at = (await again.boundingBox())!;
-        for (let taps = 0; taps < 2; taps += 1) await phone.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2);
+        for (let taps = 0; taps < 2; taps += 1) await section.page().touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2);
         const packet = await sent(2);
         assert.deepEqual(actions, ['rerun']);
         assert.deepEqual((await reviews()).map(({ attempt, state }) => [attempt, state]), [[2, 'running'], [1, 'incomplete']]);
@@ -266,8 +280,7 @@ describe('a finished change is challenged', () => {
     });
 
     test('its report tells the missed task from the weak test, and is drawn as text', async () => {
-        const section = desk.locator('.reviews');
-        await row_line(desk, SESSION).getByRole('button', { name: 'REPORT' }).click({ timeout: UI_TIMEOUT_MS });
+        const section = await reviews_by(desk, () => row_line(desk, SESSION).getByRole('button', { name: 'REPORT' }).click({ timeout: UI_TIMEOUT_MS }));
         await shows(section, 'CONFIRMED DEFECTS · 2');
         const [weak, missed] = [section.locator('[data-concern="concern-1"]'), section.locator('[data-concern="concern-2"]')];
         assert.equal(await weak.locator('.reviews__text').first().innerText(), WEAK_TEST!.description);
@@ -283,7 +296,7 @@ describe('a finished change is challenged', () => {
     });
 
     test('its defects are saved when the operator says so, and the reviewer is not asked again', async () => {
-        const section = desk.locator('.reviews');
+        const section = findings_pages.get(desk)!.locator('.reviews');
         const save = section.locator('[data-act="retry_save"]');
         await shows(section, 'Not saved to FINDINGS: Shared memory is off');
         await save.click({ timeout: UI_TIMEOUT_MS });
@@ -320,8 +333,7 @@ describe('a finished change is challenged', () => {
 
     test('a restart cuts a review off, and nothing sends it again', async () => {
         review_double.hold(true);
-        const section = desk.locator('.reviews');
-        await row_line(desk, WRITER).getByRole('button', { name: 'REPORT' }).click({ timeout: UI_TIMEOUT_MS });
+        const section = await reviews_by(desk, () => row_line(desk, WRITER).getByRole('button', { name: 'REPORT' }).click({ timeout: UI_TIMEOUT_MS }));
         await section.getByRole('button', { name: 'RUN AGAIN' }).click({ timeout: UI_TIMEOUT_MS });
         await sent(4);
         assert.deepEqual(await typed_now(), typed, 'nothing was typed into a terminal');
@@ -376,8 +388,7 @@ describe('a finished change is challenged', () => {
     test('on a phone: only the last turn is there to pick, and sends the second alone', async () => {
         const phone = await open_phone();
         await phone.locator('.mobilebar__pane').first().tap({ timeout: UI_TIMEOUT_MS });
-        await session_row(phone, BRANCHED).locator('.row__btn--review').tap({ timeout: UI_TIMEOUT_MS });
-        const section = phone.locator('.reviews');
+        const section = await reviews_by(phone, () => session_row(phone, BRANCHED).locator('.row__btn--review').tap({ timeout: UI_TIMEOUT_MS }));
         await shows(section, 'This work already has a review.');
         const start = section.getByRole('button', { name: 'START REVIEW' });
         assert.equal(await start.count(), 0, 'the branch is not reviewed twice');
@@ -411,27 +422,29 @@ describe('a finished change is challenged', () => {
         assert.deepEqual(rows.sort(), [SESSION, BESIDE, WRITER, BRANCHED].sort(), 'no session was started');
         await close_session(SESSION);
         await session_row(desk, SESSION).waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
-        const section = desk.locator('.reviews');
+        const section = findings_pages.get(desk)!.locator('.reviews');
         await section.getByRole('button', { name: 'EVERY SESSION' }).click({ timeout: UI_TIMEOUT_MS });
         await section.locator('.reviews__open', { hasText: `${SESSION} (closed) · 2 confirmed defects` }).click({ timeout: UI_TIMEOUT_MS });
         await shows(section, WEAK_TEST!.description);
         const newest = (await reviews()).find((one) => one.target.revision === commit && one.state === 'complete')!;
         const { report } = await read_reviews<{ report: ReviewReport }>({ id: newest.id });
         assert.deepEqual([report.target.revision, report.concerns.length], [commit, 2]);
-        // The address a plan's card links it by opens the same report, and leaves the address bar.
-        const linked = await open_page(review_address(RACK_PAGE, newest.id));
-        await shows(linked.locator('.reviews'), WEAK_TEST!.description);
-        assert.equal(new URL(linked.url()).hash, '');
-        await linked.close();
+        // The address of a report opens it and leaves the address bar, from a link that a rack before this page made too.
+        for (const page of [FINDINGS_PAGE, RACK_PAGE]) {
+            const linked = await open_page(page + report_hash(newest.id));
+            await shows(linked.locator('.reviews'), WEAK_TEST!.description);
+            assert.match(linked.url(), new RegExp(`/${FINDINGS_PAGE}#reviews$`));
+            await linked.close();
+        }
         assert.deepEqual(source_now(), source);
         assert.deepEqual(watch(desk).dialogs, []);
     });
 
-    test('switched off again, the section goes and the reports stay on disk', async () => {
+    test('switched off again, the page says so and the reports stay on disk', async () => {
         const held = await reviews();
         await set_feature('adversarial_review', false);
-        await desk.locator('.reviews').waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
-        assert.equal(await desk.locator('.row__btn--review').count(), 0);
+        await shows(findings_pages.get(desk)!.locator('main'), 'REVIEWS is off.');
+        await eventually('no row offers a review', async () => (await desk.locator('.row__btn--review').count()) === 0);
         await set_feature('adversarial_review', true);
         assert.deepEqual((await reviews()).map(({ id }) => id), held.map(({ id }) => id));
     });
