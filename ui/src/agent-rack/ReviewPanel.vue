@@ -412,7 +412,9 @@ function leave(id: string): void {
                     Could not read reviews: {{ panel.list.error }}. Trying again.
                 </p>
                 <p v-else-if="!panel.list.reviews.length" class="reviews__note">
-                    None yet.<template v-if="!source"> Start one with REVIEW on a finished session’s row{{ always_open ? ' in the rack' : '' }}.</template>
+                    None yet.<template v-if="!source">
+                        Start one with REVIEW on a finished session’s row{{ always_open ? ' in the rack' : '' }}.</template
+                    >
                 </p>
                 <ul v-if="panel.list.reviews.length" class="reviews__list">
                     <li v-for="row in panel.list.reviews" :key="row.id">

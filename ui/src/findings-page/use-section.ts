@@ -3,14 +3,14 @@
  * answer is worth and how a press is sent stay its business. It starts when the tab is drawn and is disposed with it, so a
  * tab that is not shown asks nothing and holds nothing.
  */
-import { onBeforeUnmount, onMounted, ref, shallowRef, type Ref, type ShallowRef } from 'vue';
+import { onBeforeUnmount, ref, shallowRef, type Ref, type ShallowRef } from 'vue';
 
-import { watch_page_return } from '../agent-rack/page-return.ts';
 import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from '../agent-rack/plugin-poller.ts';
 import type { SectionOwner } from '../agent-rack/switched-section.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { is_live } from '../engine/terminal/terminal-status-logic.ts';
 import { snapshot_sessions } from '../utils/snapshot-sessions.ts';
+import { poll_while_mounted } from './poll-while-mounted.ts';
 
 export const base_url = (path: string): string => `${bridge_origin()}${path}`;
 const visible = (): boolean => !document.hidden;
@@ -68,16 +68,6 @@ export function use_live_rows(): Ref<readonly LiveRow[] | null> {
         wanted: visible,
         poll_interval_ms: ROWS_POLL_MS,
     });
-    let stop_return = (): void => {};
-    onMounted(() => {
-        stop_return = watch_page_return((how) => {
-            if (how === 'visible') void poller.tick();
-        });
-        poller.start();
-    });
-    onBeforeUnmount(() => {
-        stop_return();
-        poller.stop();
-    });
+    poll_while_mounted(poller);
     return rows;
 }

@@ -1,15 +1,14 @@
 /**
  * Which of the page's switches are on, for as long as the page is mounted. One read of `GET /features` answers for all of
  * them. What a switch says, and how often it is reread: owned by `agent-rack/feature-switch.ts` — see the note there.
- * Resting while hidden, and reading at once when the operator comes back: owned by `agent-rack/page-return.ts` — see the
- * note there.
+ * Reading at once when the operator comes back: owned by `poll-while-mounted.ts` — see the note there.
  */
-import { onBeforeUnmount, onMounted, ref, type Ref } from 'vue';
+import { ref, type Ref } from 'vue';
 
 import { FEATURES_ROUTE, FEATURE_SWITCH_POLL_MS, feature_switch_on, features_body } from '../agent-rack/feature-switch.ts';
-import { watch_page_return } from '../agent-rack/page-return.ts';
 import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from '../agent-rack/plugin-poller.ts';
 import type { BaseUrl } from '../agent-rack/worktree-client.ts';
+import { poll_while_mounted } from './poll-while-mounted.ts';
 
 export interface SectionSwitches {
     /** The keys that are on. Null until the bridge has answered once; a later failed read keeps the last answer. */
@@ -36,16 +35,6 @@ export function use_section_switches(base_url: BaseUrl, keys: readonly string[])
         wanted: () => !document.hidden,
         poll_interval_ms: FEATURE_SWITCH_POLL_MS,
     });
-    let stop_return = (): void => {};
-    onMounted(() => {
-        stop_return = watch_page_return((how) => {
-            if (how === 'visible') void poller.tick();
-        });
-        poller.start();
-    });
-    onBeforeUnmount(() => {
-        stop_return();
-        poller.stop();
-    });
+    poll_while_mounted(poller);
     return { on, asked, reread: () => void poller.tick() };
 }

@@ -5,7 +5,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import type { LessonRunsReply } from '@tldrack/schemas/lessons.ts';
 import { show_on_rack } from '../../src/agent-rack/rack-focus-ask.ts';
 import { local_fetch } from '../../src/engine/terminal/local-network-gate.ts';
@@ -81,6 +81,12 @@ afterEach(() => {
     vi.useRealTimers();
     vi.clearAllMocks();
 });
+
+/** Read before the first test: on a busy machine a section's first import alone can outlast the wait below. */
+beforeAll(async () => {
+    await import('../../src/findings-page/SectionTab.vue');
+    await Promise.all(Object.values(import.meta.glob('../../src/agent-rack/{LessonsBar,ReviewPanel,SharedMemoryBar,TrialArmsBar,ScriptRunsBar,ScriptRunTimeline}.vue')).map((load) => load()));
+}, 60_000);
 
 /** The section's own chunk is a dynamic import, so it is there a moment after the tab. */
 const drawn = (selector: string) => vi.waitFor(() => page.get(`[role=tabpanel] ${selector}`), { timeout: 2_000, interval: 10 });
