@@ -1511,6 +1511,58 @@ def test_a_human_prompt_resumes_a_paused_session_and_a_machine_line_does_not(res
     assert restorer.pauses.active() == {}
 
 
+def _family_live(monkeypatch, tmp):
+    """`lead` with its child `worker` and grandchild `helper`, and `other` on its own."""
+    parents = {"lead": None, "worker": "lead", "helper": "worker", "other": None}
+    panes = {
+        name: {
+            "title": None,
+            "attached": False,
+            "cwd": str(tmp),
+            "lineage": {"id": f"id-{name}", **({"parent_id": f"id-{parent}"} if parent else {})},
+        }
+        for name, parent in parents.items()
+    }
+    monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: panes)
+    monkeypatch.setattr(main_module, "list_tmux_clients", dict)
+
+
+def _pause_seen(h):
+    return sorted(row["session"] for row in h.snapshot_payload()["sessions"] if row.get("pause_seen"))
+
+
+def test_a_pause_answers_what_its_family_asks_now_and_nothing_it_asks_later(restorer, monkeypatch):
+    _family_live(monkeypatch, restorer.tmp)
+    for name in ("lead", "worker", "other"):
+        _hook(restorer, "Stop", {}, session=name)
+    _hook(restorer, "UserPromptSubmit", {"prompt": "go"}, session="helper")
+    assert _pause_seen(restorer) == []
+    _pause(restorer, "lead")
+    assert _pause_seen(restorer) == ["lead", "worker"], "a turn still running has shown nothing yet"
+    # The LEAD's watcher shell ending, or a second Stop, is no new ask.
+    _hook(restorer, "Stop", {}, session="lead")
+    assert _pause_seen(restorer) == ["lead", "worker"]
+    # A machine wakes it: the pause stands, and what the turn ends on is new.
+    _hook(restorer, "UserPromptSubmit", {"prompt": "<task-notification>\n</task-notification>"}, session="lead")
+    _hook(restorer, "Stop", {}, session="lead")
+    assert _star_row(restorer, "lead")["paused"] is True
+    assert _pause_seen(restorer) == ["worker"]
+    _hook(restorer, "PermissionRequest", {"tool_name": "Bash"}, session="worker")
+    assert _pause_seen(restorer) == []
+
+
+def test_a_turn_only_the_index_saw_is_new_too(restorer, monkeypatch):
+    _family_live(monkeypatch, restorer.tmp)
+    _hook(restorer, "Stop", {}, session="lead")
+    _pause(restorer, "lead")
+    assert "lead" in _pause_seen(restorer)
+    seq = restorer.store.versions()["lead"]["seq"]
+    restorer.store.correct("lead", seq, "background", None)
+    assert "lead" in _pause_seen(restorer)
+    restorer.store.correct("lead", restorer.store.versions()["lead"]["seq"], "busy", None)
+    assert "lead" not in _pause_seen(restorer)
+
+
 def test_a_bridge_without_pauses_answers_503_and_its_rows_carry_no_field(spawner, monkeypatch):
     monkeypatch.setattr(
         main_module, "list_tmux_sessions", lambda: {"vc-2": {"title": None, "attached": False, "cwd": str(spawner.tmp)}}

@@ -2,7 +2,7 @@
 
 import json
 
-from tldrack.pauses import MAX_PAUSE_SECONDS, SessionPauseStore, clean_pause, is_active
+from tldrack.pauses import MAX_PAUSE_SECONDS, SessionPauseStore, clean_pause, is_active, stirs
 
 NOW = 1_800_000_000.0
 DAY = 86400.0
@@ -124,3 +124,42 @@ def test_clean_pause_and_is_active_are_pure():
     assert is_active({"paused_at": 5.0}, 1e12) is True
     assert is_active({"paused_at": 5.0, "until": 9.0}, 8.9) is True
     assert is_active({"paused_at": 5.0, "until": 9.0}, 9.0) is False
+
+
+def test_what_the_press_saw_is_kept_until_that_session_stirs(tmp_path):
+    path = tmp_path / "pauses.json"
+    store = SessionPauseStore(path, clock=Clock())
+    store.set("lead", True, seen=["worker", "lead"])
+    handed_out = store.active()["lead"]
+    assert SessionPauseStore(path, clock=Clock()).active() == {"lead": {"paused_at": NOW, "seen": ["lead", "worker"]}}
+    assert store.note_stir("worker") is True
+    assert store.note_stir("worker") is False
+    assert store.active()["lead"]["seen"] == ["lead"]
+    assert handed_out["seen"] == ["lead", "worker"], "a copy already handed out never changes"
+    assert store.note_stir("lead") is True
+    assert SessionPauseStore(path, clock=Clock()).active() == {"lead": {"paused_at": NOW}}
+    # A press on a paused session has seen what is there now.
+    assert store.set("lead", True, seen=["lead"]) is True
+
+
+def test_a_seen_name_follows_a_rename_and_a_reused_name_was_never_seen(tmp_path):
+    store = SessionPauseStore(tmp_path / "pauses.json", clock=Clock())
+    store.set("lead", True, seen=["lead", "worker"])
+    assert store.rename("worker", "kernel") is False, "the worker holds no pause of its own"
+    assert store.active()["lead"]["seen"] == ["kernel", "lead"]
+    assert store.rename("lead", "head") is True
+    assert store.active() == {"head": {"paused_at": NOW, "seen": ["head", "kernel"]}}
+    assert store.forget("kernel") is False
+    assert store.active()["head"]["seen"] == ["head"]
+
+
+def test_a_turn_or_a_new_dialog_stirs_and_a_job_or_a_repeat_does_not():
+    assert stirs("free", "busy") and stirs(None, "busy")
+    assert stirs("background", "attention") and stirs(None, "attention")
+    assert not stirs("attention", "attention")
+    assert not any(stirs("free", state) for state in ("free", "background"))
+
+
+def test_a_damaged_seen_is_dropped_and_the_pause_stands():
+    assert clean_pause({"paused_at": NOW, "seen": "lead"}) == {"paused_at": NOW}
+    assert clean_pause({"paused_at": NOW, "seen": ["b", 7, "a", "bad name", "a"]}) == {"paused_at": NOW, "seen": ["a", "b"]}

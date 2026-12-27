@@ -170,6 +170,8 @@ export interface RackSession {
      *  one. Owner of the band they put a family in: `paused-sessions.ts`. */
     paused?: boolean;
     paused_until?: number;
+    /** A pause has seen what this row asks: it is no longer an ask (`paused-sessions.ts` rule 3). */
+    pause_seen?: true;
     /** The pane has ENDED (the bridge's `exited`): a finished plugin job kept on
      *  screen for its log, safe to close. Its readout rides `service`. */
     exited?: { code: number | null };
@@ -314,6 +316,8 @@ export interface RackRow {
     /** Carried from {@link RackSession.paused} and {@link RackSession.paused_until}. */
     paused?: boolean;
     paused_until?: number;
+    /** Carried from {@link RackSession.pause_seen}. */
+    pause_seen?: true;
     /** Carried from {@link RackSession.exited}, on a live row only. */
     exited?: { code: number | null };
     /** Carried from {@link RackSession.island}. */
@@ -700,6 +704,7 @@ export function build_rack_rows(input: RackInput): RackRow[] {
                     ...(entry.starred !== undefined ? { starred: entry.starred } : {}),
                     ...(entry.paused !== undefined ? { paused: entry.paused } : {}),
                     ...(entry.paused && entry.paused_until !== undefined ? { paused_until: entry.paused_until } : {}),
+                    ...(entry.pause_seen ? { pause_seen: true as const } : {}),
                     ...(entry.live && entry.exited ? { exited: entry.exited } : {}),
                     ...(entry.island ? { island: entry.island } : {}),
                     ...band,

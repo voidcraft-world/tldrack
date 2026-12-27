@@ -80,7 +80,7 @@ from tldrack.ledger.scheduler import INTERVAL_SECONDS as LEDGER_INTERVAL_SECONDS
 from tldrack.ledger.store import ledger_dir
 from tldrack.icons import ICON_TOKEN_RE, SessionIconStore, resolve_icons_path
 from tldrack.stars import SessionStarStore, resolve_stars_path
-from tldrack.pauses import SessionPauseStore, resolve_pauses_path
+from tldrack.pauses import SessionPauseStore, resolve_pauses_path, stirs
 from tldrack import quiet_turns
 from tldrack.status_server import StatusServer
 from tldrack.work_trees import SessionWorkTreeStore, TreeResolver, resolve_work_trees_path, row_field
@@ -670,6 +670,13 @@ class StatusStore:
         # Bumped on every write, so `correct` can compare-and-set: the state
         # arbiter must never overwrite a hook that landed after it looked.
         self._seq = 0
+        #: Told a session's name, outside the lock, when a write starts a turn or opens a dialog
+        #: (pauses.py `stirs`).
+        self.on_stir: Callable[[str], object] | None = None
+
+    def _tell_stir(self, session: str, previous: Mapping, state: str) -> None:
+        if self.on_stir is not None and stirs(previous.get("state"), state):
+            self.on_stir(session)
 
     def set(
         self,
@@ -752,7 +759,8 @@ class StatusStore:
             )
             if event:
                 entry["hook"] = (event, reported or state, entry["wall_at"])
-            return previous
+        self._tell_stir(session, previous, state)
+        return previous
 
     def note_subagent_work(
         self,
@@ -848,7 +856,8 @@ class StatusStore:
                 **self._stamp_locked("index"),
                 "reason": reason,
             }
-            return previous
+        self._tell_stir(session, previous, state)
+        return previous
 
     def restore_codex(self, session: str, profile: str, verdict: dict, pane: dict) -> bool:
         """Install the verified idle row and its verdict together. Any hook during the read wins."""
@@ -1439,16 +1448,27 @@ def build_status_handler(
         feature off, and nothing in this file assumes one is there."""
         return StatusHandler.plugins.get(name) if StatusHandler.plugins else None
 
+    def lineage_rows() -> list[dict]:
+        """Every live session with its state and lineage: tmux's stamps beside the store's states."""
+        states = {row["session"]: row["state"] for row in store.list()}
+        return [
+            {"session": name, "live": True, "state": states.get(name), "lineage": pane.get("lineage")}
+            for name, pane in list_tmux_sessions().items()
+        ]
+
     def children_now(rows: list[dict] | None = None) -> dict[str, int]:
-        """session → unfinished live descendants (attention.py § 1), from tmux's lineage stamps and
-        the store's states. `rows` reuses a snapshot's merged rows when the caller has them."""
-        if rows is None:
-            states = {row["session"]: row["state"] for row in store.list()}
-            rows = [
-                {"session": name, "live": True, "state": states.get(name), "lineage": pane.get("lineage")}
-                for name, pane in list_tmux_sessions().items()
-            ]
-        return running_descendants(rows)
+        """session → unfinished live descendants (attention.py § 1). `rows` reuses a snapshot's
+        merged rows when the caller has them."""
+        return running_descendants(lineage_rows() if rows is None else rows)
+
+    def seen_at_pause(session: str) -> list[str]:
+        """The sessions whose ask a pause of `session` answers (pauses.py § WHAT A PAUSE NEVER HIDES)."""
+        rows = lineage_rows()
+        family = [row for row in rows if row["session"] == session] + list(next_step_mod.descendants(rows).get(session, []))
+        return [row["session"] for row in family if row["state"] != "busy"]
+
+    if pauses is not None:
+        store.on_stir = pauses.note_stir
 
     def stuck_of(row: dict, inputs: dict[str, tuple[int, float]] | None = None) -> dict | None:
         return stuck.evaluate(row["session"], row.get("state"), transcripts.tool_events(row["session"]), inputs=inputs)
@@ -1715,14 +1735,18 @@ def build_status_handler(
             starred = stars.get_all()
             for row in sessions:
                 row["starred"] = row["session"] in starred
-        # Additive per-row `paused` on every row, and `paused_until` on a timed one (pauses.py).
+        # Additive per-row `paused` on every row, `paused_until` on a timed one, and `pause_seen: true` on
+        # a live row whose ask the operator had seen when they paused it or its head (pauses.py).
         if pauses is not None:
             paused = pauses.active()
+            pause_seen = {name for pause in paused.values() for name in pause.get("seen", [])}
             for row in sessions:
                 pause = paused.get(row["session"])
                 row["paused"] = pause is not None
                 if pause is not None and "until" in pause:
                     row["paused_until"] = pause["until"]
+                if row.get("live") and row["session"] in pause_seen:
+                    row["pause_seen"] = True
         # Who is alive, and which new children join their parent's mission (missions.py).
         if missions is not None:
             missions.observe_rows(sessions)
@@ -4403,7 +4427,7 @@ def build_status_handler(
                     self._send_json(404, {"error": f"no session named '{session}'"})
                     return
             ends = float(until) if paused and until is not None else None
-            if pauses.set(session, paused, ends):
+            if pauses.set(session, paused, ends, seen_at_pause(session) if paused else ()):
                 click.echo(f"  pause: {session}: {'on' if paused else 'off'}")
                 notify_snapshot()
             self._send_json(200, {"ok": True, "session": session, "paused": paused, "until": ends})
