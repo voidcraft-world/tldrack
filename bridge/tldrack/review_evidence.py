@@ -144,7 +144,7 @@ REVIEW_EVIDENCE_KINDS = ("request", "tasks", "reply", "change", "test", "test_re
 REVIEW_OMISSION_REASONS = ("missing", "truncated", "too_large", "secret", "unrelated", "unreadable")
 REVIEW_CHANGED_OVER = ("branch", "turn", "commit", "step", "run")
 REVIEW_CHANGED_FIELDS = ("over", "complete", "whole_work")
-REVIEW_NO_OFFER_REASONS = ("busy", "no_turn", "no_transcript", "ambiguous")
+REVIEW_NO_OFFER_REASONS = ("busy", "no_turn", "no_transcript", "unsupported_client", "ambiguous")
 
 LINE_MAX = 200
 
@@ -444,7 +444,8 @@ class ReviewSources:
     """Where the evidence comes from, all of it the bridge's own: nothing here is read from a request.
 
     `rows` are `/snapshot`'s session rows (`session`, `live`, `state`, `fresh`, `cwd`, `work_tree`, `lineage`), read anew
-    on every call. `conversation_of` is the conversation a session's hooks named (its session record)."""
+    on every call. `conversation_of` is the conversation a session's hooks named (its session record). `kind_of` is the
+    client a row's `profile` launches (`ProfileRegistry.kind_of`), None when nothing says."""
 
     rows: Callable[[], Iterable[Mapping[str, Any]]]
     conversation_of: Callable[[str], object]
@@ -452,6 +453,7 @@ class ReviewSources:
     checklists: ChecklistStore | None = None
     git: GitRunner = run_git
     clock: Callable[[], float] = time.time
+    kind_of: Callable[[object], str | None] = lambda _profile: None
 
 
 @dataclass(frozen=True)
@@ -509,6 +511,10 @@ def _session_of(sources: ReviewSources, row: Mapping[str, Any], lineage: str) ->
     """The row's conversation and its current turn, or `_NoTurn`. `over` is left to the caller to require: a later turn
     may run while an older one's freshness is asked."""
     name = row["session"]
+    # Only Claude Code's transcript is read as evidence. Another client's session is told so, and not that its file is
+    # broken: waiting or another turn never changes it. An unknown client is judged by its transcript, as before.
+    if sources.kind_of(row.get("profile")) not in (None, "claude"):
+        raise _NoTurn("unsupported_client")
     path = normalize_transcript_path(sources.transcripts.paths().get(name))
     if row.get("fresh"):
         raise _NoTurn("no_turn")

@@ -143,6 +143,7 @@ everything you asked for in that conversation. It names the branch, its commits 
 start. Pick **Only the last turn** to review that alone. A session on `main` or another base branch, with no work of its own on
 its branch, or in a checkout it shares with another live session has only its last turn to review. Only the local git is read:
 nothing is fetched. Files that keep secrets are never sent, and text that looks like a secret is removed.
+Only Claude Code sessions can be reviewed: the rack does not read the conversation of a Codex or Antigravity session as evidence.
 
 A review past the plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near the
 limit, and switching extra usage off there is the sure way. The rack refuses at 98% of either window, and also when it

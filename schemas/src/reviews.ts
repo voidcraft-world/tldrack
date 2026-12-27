@@ -321,8 +321,9 @@ const with_branch = { /** Absent when there is none to review, and from a bridge
 /**
  * What can be reviewed now. `branch`, where it is there, is the whole of the session's work; the rest is about
  * its last turn. `ready`: the turn, whole. `narrow`: the whole turn cannot be, and the operator picks one of
- * these or none; a page never picks for them. `none`: `busy` (the turn is not over), `no_turn`, `no_transcript`, or
- * `ambiguous` (not even a narrower scope is certain). `latest` is the newest audit of that target, so a page shows the
+ * these or none; a page never picks for them. `none`: `busy` (the turn is not over), `no_turn`, `no_transcript`,
+ * `unsupported_client` (not a Claude Code session, and no other's conversation is read), or `ambiguous` (not even a
+ * narrower scope is certain). `latest` is the newest audit of that target, so a page shows the
  * report it has before it offers another.
  */
 export const review_offer_schema = z.discriminatedUnion('state', [
@@ -346,7 +347,7 @@ export const review_offer_schema = z.discriminatedUnion('state', [
       path: ['choices'],
       message: 'the choices are parts of one turn',
     }),
-  z.object({ state: z.literal('none'), reason: z.enum(['busy', 'no_turn', 'no_transcript', 'ambiguous']) }),
+  z.object({ state: z.literal('none'), reason: z.enum(['busy', 'no_turn', 'no_transcript', 'unsupported_client', 'ambiguous']) }),
 ]);
 export type ReviewOffer = z.infer<typeof review_offer_schema>;
 
