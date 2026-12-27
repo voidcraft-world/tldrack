@@ -262,9 +262,16 @@ export const ungroup_action = ({ id, rev }: FindingRecord): FindingAction => ({ 
 
 // ── what is said ─────────────────────────────────────────────────────────────
 
-/** `owner/name#12` for a pull request on GitHub, a commit's first characters, or the text as it is. */
+const PULL_PATH = /^\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:\/(?:files|commits|checks))?\/?$/;
+
+/**
+ * `owner/name#12` for a pull request on GitHub, a commit's first characters, or the text as it is. Any session can claim a
+ * fix, so the short name is read from the address that a browser would open. One that a browser would rewrite (`/../`, also
+ * percent-encoded) is drawn whole: its short name could be another pull request's.
+ */
 export function fix_text(ref: string): string {
-    const pull = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:[/?#]|$)/.exec(ref);
+    const url = URL.canParse(ref) ? new URL(ref) : null;
+    const pull = url?.origin === 'https://github.com' && url.href === ref ? PULL_PATH.exec(url.pathname) : null;
     if (pull) return `${pull[1]}#${pull[2]}`;
     return /^[0-9a-f]{40}$/.test(ref) ? ref.slice(0, 12) : ref;
 }

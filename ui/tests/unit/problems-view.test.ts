@@ -230,6 +230,18 @@ describe('what is said', () => {
         assert.equal(fix_text('a'.repeat(40)), 'a'.repeat(12));
     });
 
+    test('a link that opens something else is never named after the pull request it starts with', () => {
+        for (const ref of [
+            `${PULL}/../../../../other/tool/pull/9`,
+            `${PULL}/%2e%2e/%2E%2E/%2e%2e/%2e%2e/other/tool/pull/9`,
+            `${PULL}/..%2f..%2f..%2f..%2fother/tool/pull/9`,
+            'https://github.com/../shop/pull/12',
+            'https://github.com.example.test/example/shop/pull/12',
+            'https://GitHub.com/example/shop/pull/12',
+        ]) assert.equal(fix_text(ref), ref);
+        assert.equal(fix_text(`${PULL}#issuecomment-1`), 'example/shop#12');
+    });
+
     test('only a stored press reads as one', () => {
         const head = { target: id_of(1), rev: 1 };
         const error = 'the reason why';
