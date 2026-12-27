@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -346,15 +347,44 @@ def unreadable_files(world: World, _job: str) -> None:
     world.pulls["12"]["changedFiles"] = 3001
 
 
+def came_back(world: World, job: str) -> None:
+    decides_on("resolve")(world, job)
+    world.clock.now += 60
+    repeated(world, job)
+
+
+def git_fails(*verbs: str) -> Callable[[World, str], None]:
+    """These words of git fail, and the merged pull requests have commits for it to read."""
+
+    def fail(world: World, _job: str) -> None:
+        git = world.finisher.rack.git
+        world.history = [{"mergeCommit": {"oid": "c" * 40}, "statusCheckRollup": GREEN}]
+        world.finisher.rack = replace(world.finisher.rack, git=lambda argv: (128, "") if argv[3] in verbs else git(argv))
+
+    return fail
+
+
+def moves_between_two_reads(world: World, _job: str) -> None:
+    """Pushed to after its checks were read and before its files are."""
+    world.during = lambda argv: world.pulls["12"].update(headRefOid=TWO) if "isCrossRepository" in argv[-1] else None
+
+
 #: What is missing, and the one word for it: at least one for each row of finish.py § WHAT MUST HOLD.
 MISSING: list[tuple[str, Callable[[World, str], None], str]] = [
     ("1 the operator dismissed the problem", decides_on("dismiss"), "decided"),
     ("1 it waits with another fix", another_fix, "other_fix"),
+    ("1 it was resolved and came back", came_back, "came_back"),
     ("2 it comes from another branch", pull(headRefName="somebody-elses"), "not_own"),
     ("2 it goes into another branch", pull(baseRefName="release"), "not_own"),
     ("2 a fork has a branch of that name", pull(isCrossRepository=True), "not_own"),
     ("2 the repository is not on GitHub", lambda world, _job: setattr(world, "on_github", False), "github"),
+    (
+        "2 it is of another repository",
+        lambda w, _j: setattr(w.finisher, "rack", replace(w.finisher.rack, slug=lambda _r: "a/b")),
+        "not_own",
+    ),
     ("3 it was pushed to since", pull(headRefOid=TWO), "pushed"),
+    ("3 it is pushed to while it is read", moves_between_two_reads, "pushed"),
     ("4 the turn runs", lambda world, job: world.turns(job, "busy"), "turn"),
     ("4 a question is open", lambda world, job: world.turns(job, "attention"), "asks"),
     ("4 the verdict is a reply", lambda world, job: world.turn_ends(job, done=False), "no_checkmark"),
@@ -372,11 +402,14 @@ MISSING: list[tuple[str, Callable[[World, str], None], str]] = [
     ("6 it changes what a workflow runs", files("tasks/verify.py"), "own_checks"),
     ("6 it takes a test away", files("tests/test_recipe.py", status="removed"), "own_checks"),
     ("6 not every file could be read", unreadable_files, "github"),
+    ("6 the workflows cannot be read", git_fails("ls-tree"), "github"),
+    ("6 how the repository merges cannot be read", git_fails("rev-list"), "github"),
     ("7 it is a draft", pull(isDraft=True), "draft"),
     ("7 it was closed", pull(state="CLOSED"), "closed"),
     ("7 somebody else merged it", pull(state="MERGED"), "merged"),
     ("7 a review is missing", pull(mergeStateStatus="BLOCKED"), "blocked"),
     ("7 GitHub works it out", pull(mergeable="UNKNOWN"), "checks"),
+    ("7 GitHub answers something else", lambda w, _j: w.pulls["12"].pop("isCrossRepository"), "github"),
     ("7 GitHub does not answer", lambda world, _job: setattr(world, "deaf", lambda _argv: True), "github"),
 ]
 
@@ -516,6 +549,24 @@ def test_with_its_session_gone_nobody_repairs(world):
     assert (world.waits(job), world.typed) == ("failing", [])
 
 
+def test_with_its_session_closed_after_it_was_asked_nobody_repairs(world):
+    job = world.ready()
+    world.pulls["12"]["statusCheckRollup"] = RED
+    world.looks()
+    assert world.waits(job) == "repairing"
+    world.closes_by_hand(job)
+    world.looks()
+    assert (world.waits(job), len(world.typed), world.merges) == ("failing", 1, [])
+
+
+def test_a_job_that_was_taken_back_meanwhile_is_not_asked_to_repair(world):
+    job = world.ready()
+    world.pulls["12"]["statusCheckRollup"] = RED
+    world.during = lambda argv: world.finishes.want(job, False) if argv[1:3] == ["pr", "view"] else None
+    world.looks()
+    assert (world.typed, world.job(job)["finish"]) == ([], None)
+
+
 def test_an_agent_that_repairs_nothing_is_the_operators(world):
     job = world.ready()
     world.pulls["12"]["statusCheckRollup"] = RED
@@ -620,6 +671,46 @@ def test_a_read_that_lags_behind_the_merge_is_waited_for(world):
     finished(world, job)
 
 
+def test_a_merge_that_was_given_up_and_landed_after_all_is_proven_and_not_sent_again(world):
+    job = world.ready()
+    world.merge_says = (1, "landed, but HTTP 502: Bad Gateway")
+    merged = world.pulls["12"]
+    stale = dict(merged)
+    world.deaf = lambda argv: argv[1:3] == ["pr", "view"] and merged["state"] == "MERGED"
+    world.looks()
+    world.deaf = lambda _argv: False
+    world.pulls["12"] = {**stale, "statusCheckRollup": RUNNING}
+    world.looks(20)
+    world.looks(finish.LAG_SECONDS + 1)
+    assert (world.waits(job), world.merges) == ("checks", ["12"])
+    world.pulls["12"] = merged
+    world.looks(3600)
+    finished(world, job)
+
+
+def test_a_sent_merge_is_asked_about_at_a_pace_and_an_answer_is_waited_for(world):
+    job = world.ready()
+    world.dies("after the merge was sent")
+    world.deaf = lambda _argv: True
+    world.looks()
+    assert (world.waits(job), world.merges) == ("merging", ["12"])
+    asked = len(world.gh_calls)
+    world.looks()
+    assert len(world.gh_calls) == asked
+    world.deaf = lambda _argv: False
+    world.looks(3600)
+    finished(world, job)
+
+
+def test_what_somebody_merged_at_another_commit_is_the_operators(world):
+    job = world.ready()
+    world.dies("before the merge is sent")
+    world.pulls["12"].update(state="MERGED", headRefOid=TWO)
+    world.looks()
+    world.looks(3600)
+    assert (world.waits(job), world.merges, world.standing(job)) == ("merged", [], "fix_waits")
+
+
 def test_a_merge_that_github_refuses_is_the_operators(world):
     job = world.ready()
     world.merge_says = (1, "the base branch policy prohibits the merge")
@@ -712,6 +803,45 @@ def test_switched_off_nothing_merges_and_nothing_is_asked(world):
     world.looks(3600)
     assert (world.gh_calls, world.merges) == ([], [])
     world.on = True
+    world.looks()
+    finished(world, job)
+
+
+def test_switched_off_between_the_mark_and_the_merge_nothing_is_sent(world, monkeypatch):
+    job = world.ready()
+    sending = FixFinishes.sending
+
+    def off_after(self: FixFinishes, one: Any) -> bool:
+        world.on = not sending(self, one)
+        return True
+
+    monkeypatch.setattr(FixFinishes, "sending", off_after)
+    world.looks()
+    assert (world.merges, world.standing(job)) == ([], "fix_waits")
+    monkeypatch.undo()
+    world.on = True
+    world.looks()
+    finished(world, job)
+
+
+def test_switched_off_in_a_pass_the_next_job_is_not_looked_at(world):
+    world.ready()
+    other = world.started(press="press-000002", finding=_another_problem(world))
+    world.pull(13, other)
+    world.says_ready(other, PULL.replace("12", "13"))
+    world.turn_ends(other)
+    world.during = lambda argv: setattr(world, "on", False)
+    world.looks()
+    assert world.merges == [] and not [argv for argv in world.gh_calls if argv[1:4] == ["pr", "view", "13"]][1:]
+
+
+def test_a_tmux_that_does_not_answer_leaves_the_close_for_later(world):
+    job = world.ready()
+    sessions = world.finisher.rack.sessions
+    world.finisher.rack = replace(world.finisher.rack, sessions=lambda: None if world.standing(job) == "resolved" else sessions())
+    world.looks()
+    assert (world.standing(job), world.closed) == ("resolved", [])
+    world.finisher.rack = replace(world.finisher.rack, sessions=sessions)
     world.looks()
     finished(world, job)
 
@@ -967,7 +1097,7 @@ def test_the_rung_keeps_every_row_index_and_trigger(tmp_path, monkeypatch):
 def test_the_file_itself_refuses_to_forget_how_a_job_finished(world, statement):
     world.ready()
     world.looks()
-    with sqlite3.connect(world.path) as conn, pytest.raises(sqlite3.IntegrityError):
+    with closing(sqlite3.connect(world.path)) as conn, pytest.raises(sqlite3.IntegrityError):
         conn.execute(statement)
 
 
