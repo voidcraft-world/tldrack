@@ -32,6 +32,34 @@ function with_scene(run: (scene: InstanceType<typeof AgentOfficeScene>) => void)
     const scene = new AgentOfficeScene();
     try { run(scene); } finally { scene.dispose(); globalThis.document = previous; }
 }
+test('one floor marker follows selection across decks, ignores hover and releases its GPU resources', () => {
+    let disposed = 0;
+    with_scene((scene) => {
+        const island = { path: '/worktrees/app/export', label: 'feat/export', title: 'Export' };
+        const sessions = [{ ...rows[0], island }, rows[1], { session: 'svc-test', live: true, state: 'unknown' as const }];
+        const select = (session: string | null) => scene.update(build_office(sessions, session));
+        const markers = () => objects(scene, object => object.name === 'selection-floor');
+        select('agent-a');
+        const marker = markers()[0] as unknown as import('three').Mesh;
+        marker.geometry.addEventListener('dispose', () => disposed++);
+        (marker.material as ShaderMaterial).addEventListener('dispose', () => disposed++);
+        scene.set_hovered('agent-b');
+        assert.equal(marker.parent, scene.group.getObjectByName('worktree-island')?.parent);
+        assert.ok(marker.getWorldPosition(new Vector3()).y > OFFICE_ISLAND_LIFT);
+        select('agent-b');
+        assert.equal(markers().length, 1);
+        assert.equal(markers()[0], marker);
+        assert.ok(marker.getWorldPosition(new Vector3()).y < OFFICE_ISLAND_LIFT);
+        const width = marker.scale.x;
+        select('svc-test');
+        assert.ok(marker.scale.x < width);
+        assert.equal(marker.position.z, 0);
+        select(null);
+        assert.equal(markers().length, 0);
+    });
+    assert.equal(disposed, 2);
+});
+
 test('selection glows through occluders, screens grow, and floor textures are cached and released', () => {
     with_scene((scene) => {
         const layout = build_office(rows, 'agent-a');

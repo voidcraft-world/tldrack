@@ -63,6 +63,7 @@ const hovered = shallowRef<OfficeAgent | null>(null);
 const tip = ref({ x: 0, y: 0 });
 const sent = ref<string | null>(null);
 const dismissed_map = ref<string | null>(null);
+const current_agent = computed(() => agent_for(rack.value?.focused ?? null));
 const inspected_session = computed(() => hovered.value?.session ?? rack.value?.focused ?? null);
 const inspected_agent = computed(() => {
     const session = inspected_session.value;
@@ -80,6 +81,7 @@ const quality = computed(() => prefs.value.office_quality);
 const help_id = useId();
 const help = ref<HTMLButtonElement | null>(null);
 const host = ref<HTMLDivElement | null>(null);
+const current_title = ref<HTMLDivElement | null>(null);
 let renderer: WebGLRenderer | null = null;
 let camera: PerspectiveCamera | null = null;
 let controls: OrbitControls | null = null;
@@ -106,7 +108,14 @@ function update_labels(now: number): void {
     if (!labels_dirty || now - last_labels_ms < 40 || !camera || !office || !host.value) return;
     last_labels_ms = now;
     labels_dirty = false;
-    office.update_labels(camera, host.value.clientWidth, host.value.clientHeight);
+    const title = current_title.value?.getBoundingClientRect();
+    const stage = host.value.getBoundingClientRect();
+    office.update_labels(
+        camera,
+        host.value.clientWidth,
+        host.value.clientHeight,
+        title && { left: title.left - stage.left, top: title.top - stage.top, width: title.width, height: title.height }
+    );
 }
 /** Can the rack take a click right now? */
 const usable = computed(() => rack.value?.reachable === true && !rack.value.frozen && !stale.value);
@@ -1242,6 +1251,16 @@ function state_color(agent: OfficeAgent): string {
                 </svg>
                 FIT
             </button>
+            <div
+                v-if="mode === 'office' && current_agent"
+                ref="current_title"
+                class="office__current"
+                role="status"
+                aria-label="Current session"
+            >
+                <span aria-hidden="true">▶</span>
+                <strong>{{ current_agent.label }}</strong>
+            </div>
         </div>
         <span
             v-if="stale || (rack && !rack.reachable)"
@@ -1406,6 +1425,7 @@ function state_color(agent: OfficeAgent): string {
 }
 .office__keys {
     position: absolute;
+    z-index: 1;
     display: none;
     top: 100%;
     right: 0;
@@ -1466,18 +1486,44 @@ function state_color(agent: OfficeAgent): string {
 .office__back {
     color: #ffbf57;
 }
+.office__current {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    box-sizing: border-box;
+    max-width: min(420px, 42cqw);
+    padding: 5px 12px;
+    background: var(--color-accent-green);
+    color: var(--fui-control-fill);
+    box-shadow: 0 0 0 2px var(--fui-control-fill);
+    border-radius: 3px;
+    font:
+        14px system-ui,
+        sans-serif;
+    pointer-events: none;
+}
+.office__current strong {
+    font-size: clamp(16px, 2.6cqw, 24px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 /* The two arrows come and go. A narrow pane has no room for them beside the lens, so they hang below. */
 @container (max-width: 520px) {
+    .office__current {
+        padding-inline: 8px;
+        max-width: calc(100cqw - 132px);
+    }
+    .office__tools:has(.office__views) .office__current {
+        top: calc(200% + 14px);
+    }
     .office__views {
         position: absolute;
         top: calc(100% + 6px);
         right: 0;
-    }
-}
-@container (max-width: 390px) {
-    .office__lens {
-        width: 99px;
-        padding: 0 3px;
     }
     .office__legend {
         display: grid;
@@ -1492,6 +1538,12 @@ function state_color(agent: OfficeAgent): string {
     .office__scale {
         grid-row: 1;
         width: 100%;
+    }
+}
+@container (max-width: 390px) {
+    .office__lens {
+        width: 99px;
+        padding: 0 3px;
     }
 }
 @container (max-width: 345px) {

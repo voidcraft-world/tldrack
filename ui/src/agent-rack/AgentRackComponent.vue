@@ -2738,6 +2738,7 @@ onUnmounted(() => {
                             'row--family': (row.child_count ?? 0) > 0,
                         },
                     ]"
+                    :aria-current="row.focused ? 'true' : undefined"
                     :style="family_depth_style(row)"
                     @click="
                         row.kind === 'session' && !row.dim && row.session && editing !== row.session ? send('select', row.session) : null
@@ -4469,11 +4470,14 @@ onUnmounted(() => {
 .row--session:hover {
     background: rgba(255, 255, 255, 0.06);
 }
-.row--focused {
-    outline: 1px solid var(--color-accent-green, #93ffd4);
+/* Keep the subgrid aligned. The solid rail grows inward and survives hover and warning outlines. */
+.row--session.row--focused {
+    --selection: var(--color-accent-green, #93ffd4);
+    outline: 1px solid var(--selection);
     outline-offset: -1px;
-    border-left-color: var(--color-accent-green, #93ffd4);
-    background: rgba(147, 255, 212, 0.08);
+    border-left-color: var(--selection);
+    box-shadow: inset 4px 0 var(--selection);
+    background: #153e37;
 }
 .row--dim {
     opacity: 0.55;
@@ -5467,6 +5471,14 @@ span.mark__open-work {
     font-size: 15px;
     font-weight: 550;
 }
+.row--focused .row__main .row__name {
+    background: var(--selection);
+    color: var(--fui-control-fill);
+    font-weight: 750;
+}
+.row--focused .row__name--door:hover:not(:disabled) {
+    background: white;
+}
 .row__who,
 .row__ctx-col {
     font-size: 11px;
@@ -5507,10 +5519,8 @@ span.mark__open-work {
 </style>
 
 <style scoped>
-.row:is(.row--family, .row--child) {
-    background-image: linear-gradient(color-mix(in srgb, var(--family-color) 7%, transparent) 0 100%);
-}
 .row:is(.row--family, .row--child):not(.row--focused) {
+    background-image: linear-gradient(color-mix(in srgb, var(--family-color) 7%, transparent) 0 100%);
     border-left-color: color-mix(in srgb, var(--family-color) 56%, transparent);
 }
 .row--family {

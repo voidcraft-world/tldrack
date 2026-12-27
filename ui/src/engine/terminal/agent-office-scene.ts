@@ -49,7 +49,7 @@ import {
 import { SERVICE_SESSION_EMOJI } from './service-sessions.ts';
 import { OfficeLinks } from './office-links.ts';
 import { SHADE, type OfficeVision } from './office-vision.ts';
-import { office_outline } from './office-outline.ts';
+import { office_outline, selection_floor } from './office-outline.ts';
 import { surface_hit } from '../../agent-office/office-surface.ts';
 import { place_office_labels, type LabelAnchor, type LabelRect, type LabelPlacement } from '../../agent-office/office-labels.ts';
 import { display_state_color, state_pulse_period_ms } from '../../config/terminal-status-flags.ts';
@@ -395,6 +395,15 @@ class OfficeRig {
     place(desk: OfficeDesk): void {
         this.root.position.set(desk.x, 0, desk.z);
         this.root.rotation.y = desk.facing === 1 ? 0 : Math.PI;
+    }
+
+    /** The marker rides the selected deck, including its island's lift and tilt. */
+    mark_floor(marker: Mesh): void {
+        const g = OFFICE_GEOMETRY;
+        const service = this.kind === 'service';
+        marker.scale.set(service ? g.server_pitch_x : g.desk_pitch_x, service ? g.server_depth + 0.55 : DESK_FOOTPRINT.depth + 0.2, 1);
+        marker.position.set(0, 0.012, service ? 0 : DESK_FOOTPRINT.centre_z);
+        if (marker.parent !== this.deck) this.deck.add(marker);
     }
 
     update(desk: OfficeDesk): void {
@@ -925,6 +934,7 @@ export class AgentOfficeScene {
     private readonly rooms_group = new Group();
     private readonly ground: Mesh;
     private rooms: { group: Group; dispose: () => void }[] = [];
+    private readonly marker = selection_floor();
     private readonly rigs = new Map<string, OfficeRig>();
     private geometry_key = '';
     private hovered: string | null = null;
@@ -976,7 +986,6 @@ export class AgentOfficeScene {
             for (const desk of room.desks) {
                 const session = desk.agent.session;
                 seen.add(session);
-                if (desk.agent.focused) this.focused = session;
                 let rig = this.rigs.get(session);
                 if (!rig) {
                     rig = new OfficeRig(session, desk.agent.kind, this.parts, this.shared, this.floating_names);
@@ -985,8 +994,13 @@ export class AgentOfficeScene {
                 }
                 rig.place(desk);
                 rig.update(desk);
+                if (desk.agent.focused) {
+                    this.focused = session;
+                    rig.mark_floor(this.marker);
+                }
             }
         }
+        if (!this.focused) this.marker.removeFromParent();
         for (const [session, rig] of this.rigs) {
             if (seen.has(session)) continue;
             this.group.remove(rig.root);
@@ -1043,7 +1057,7 @@ export class AgentOfficeScene {
     }
 
     /** Re-plan only on camera/layout changes; sprites still follow perspective on every frame. */
-    update_labels(camera: PerspectiveCamera, width: number, height: number): void {
+    update_labels(camera: PerspectiveCamera, width: number, height: number, title?: LabelRect): void {
         if (width <= 0 || height <= 0) return;
         camera.updateMatrixWorld();
         this.group.updateMatrixWorld(true);
@@ -1085,6 +1099,7 @@ export class AgentOfficeScene {
             if (anchor) anchors.push(anchor);
             rig.project_models(project);
         }
+        if (title) models.push(title);
         models.push({ left: width - 110, top: 0, width: 110, height: 50 });
         for (const placement of place_office_labels(anchors, width, height, models)) {
             this.rigs.get(placement.session)?.apply_label(placement, camera, width, height);
@@ -1201,6 +1216,8 @@ export class AgentOfficeScene {
         for (const room of this.rooms) room.dispose();
         for (const rig of this.rigs.values()) rig.dispose();
         this.rigs.clear();
+        this.marker.geometry.dispose();
+        this.marker.material.dispose();
         this.ground.geometry.dispose();
         (this.ground.material as Material).dispose();
         for (const geometry of Object.values(this.parts)) geometry.dispose();

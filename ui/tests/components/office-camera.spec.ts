@@ -203,9 +203,11 @@ test('links follow the first rack and release their geometry on a live effects c
     const repo = page.get('[aria-label="Office or repository view"]');
     await repo.trigger('click');
     expect(page.find(lens).exists()).toBe(false);
+    expect(page.find('.office__current').exists()).toBe(false);
     expect(page.emitted('repo')?.[0]).toEqual(['{"verb":"open"}']);
     await repo.trigger('click');
     expect(page.get<HTMLSelectElement>(lens).element.value).toBe('context');
+    expect(page.get('.office__current strong').text()).toBe('lead');
     page.unmount();
 });
 
@@ -273,6 +275,20 @@ test('right drag switches between a floor grab and looking in place as zoom chan
 
 const row = (session: string) => ({ session, state: 'busy' as const, live: true });
 const rack_of = (names: string[], focused: string | null) => ({ sessions: names.map(row), focused, reachable: names.length > 0, frozen: false });
+
+test('the Office title follows the current desk and clears when its session disappears', async () => {
+    const { page, rack } = mount_office(true);
+    const sessions = [{ ...row('alpha'), auto_name: 'Export logs' }, row('beta')];
+    const title = () => page.find('.office__current strong');
+    expect(title().exists()).toBe(false);
+    await page.setProps({ rack: { ...rack, sessions, focused: 'alpha' } });
+    expect(title().text()).toBe('Export logs');
+    await page.setProps({ rack: { ...rack, sessions, focused: 'beta' } });
+    expect(title().text()).toBe('beta');
+    await page.setProps({ rack: { ...rack, focused: 'beta' } });
+    expect(title().exists()).toBe(false);
+    page.unmount();
+});
 
 test('a focus the rack restores or re-adopts leaves the camera where it was; a pressed row moves it', async () => {
     const frame = setup_camera();

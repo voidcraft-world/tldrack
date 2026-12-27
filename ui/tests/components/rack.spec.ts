@@ -233,9 +233,12 @@ test('a stage chip shows only the sessions whose branch stands there, and lets g
 test('a press selects another session, then rename waits for the pane and validates the draft', async () => {
     const { view } = list();
     await update();
+    const current = () => view.findAll('.row--focused[aria-current="true"] .row__name').map((name) => name.text());
+    expect(current()).toEqual(['alpha']);
     await view.get('[aria-label="Show session beta in the terminal"]').trigger('click');
     expect(send.mock.calls.find(([action]) => action === 'select')?.[1]).toBe('beta');
     await update({ focused: 'beta', pane_loading: 'beta' });
+    expect(current()).toEqual(['beta']);
     await view.get('button.row__name').trigger('click');
     expect(view.find('.row__rename').exists()).toBe(false);
     await update({ focused: 'beta' });
