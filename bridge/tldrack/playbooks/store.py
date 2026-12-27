@@ -8,7 +8,7 @@ switch.
 
 ONE TRANSACTION PER WRITE. Each write reads what it depends on and changes it inside one `RackDb.write()`, so of two presses
 at one rev, in this process or another, the second sees what the first left. A refusal at any point rolls the whole write
-back. The unique indexes and triggers (`rack_db.py` V25) hold the same promises whatever this file does.
+back. The unique indexes and triggers (`rack_db.py` V25 and V29) hold the same promises whatever this file does.
 
 A STEP IS STARTED ONCE. `claim_ready` moves a `ready` step to `starting` and commits, with a lineage made here, BEFORE its
 session is started. Only a `ready` step is claimed, and one that is `starting` is `ready` again only through `lost`, which
@@ -31,6 +31,11 @@ A DRAFT IS NO PLAYBOOK. Any rack session may write one, so it is kept in a table
 reads. It never changes. The operator's `accept` is the only way from there to a playbook, or to a new version of the one it
 was written against, and only while that one is still at the rev the draft names. The same draft sent again by its session
 is the one that is there, so an answer that was lost can be asked for again.
+
+DELETE TAKES A PLAYBOOK WHOLE, and is the only way anything of one leaves: its versions, its runs with all they recorded and
+the drafts of a change to it, in one transaction. A run's rows are what says that a session still works in a directory
+(`engine.py`, A DIRECTORY IS BUSY), so a playbook stays while a run of it is open or a session of it is at work. A session
+that is idle by then is left alone, and holds no step any more.
 
 FULL IS A REFUSAL, NEVER AN EVICTION. A run counts from its start for the longest results its steps can end with, so an end
 never asks for room. A run that teaches by itself does, and ends all the same: what had no room stays on offer.
@@ -459,16 +464,29 @@ class PlaybookStore:
 
     def archive(self, action: ArchiveAction) -> Playbook:
         with self.db.write() as conn:
-            head = _head(conn, action["id"])
-            if head["rev"] != action["if_rev"]:
-                raise _stale(_playbook(head))
+            head = self._put_down(conn, action)
             if head["archived"]:
                 raise PlaybookRefused("bad_state", "the playbook is archived already")
-            if head["open_run"] is not None:
-                run = _whole(conn, _run(conn, head["open_run"]))
-                raise PlaybookRefused("run_open", "the playbook has an open run", {"run": run})
             conn.execute("UPDATE playbooks SET archived = 1 WHERE seq = ?", (head["seq"],))
             return _playbook(_head(conn, action["id"]))
+
+    def delete(self, action: ArchiveAction, working: Collection[str]) -> None:
+        """Remove a playbook and all that belongs to it. `working`: the lineages of the sessions that are at work."""
+        with self.db.write() as conn:
+            head = self._put_down(conn, action)
+            of_playbook = (head["seq"],)
+            runs = [(row["seq"],) for row in conn.execute("SELECT seq FROM playbook_runs WHERE playbook = ?", of_playbook)]
+            steps = "SELECT lineage FROM playbook_run_steps WHERE run IN (SELECT seq FROM playbook_runs WHERE playbook = ?)"
+            if any(row["lineage"] in working for row in conn.execute(steps, of_playbook)):
+                said = "a session of one of its runs is still at work: let it finish, or close it on the rack first"
+                raise PlaybookRefused("session_alive", said)
+            # What a row belongs to goes before it, and the commit refuses anything that is left: `rack_db.py` V29.
+            conn.execute("PRAGMA defer_foreign_keys = ON")
+            conn.execute("DELETE FROM playbooks WHERE seq = ?", of_playbook)
+            for table in ("playbook_drafts", "playbook_revisions", "playbook_runs"):
+                conn.execute(f"DELETE FROM {table} WHERE playbook = ?", of_playbook)
+            for table in ("playbook_run_steps", "playbook_sub_steps", "playbook_caveats"):
+                conn.executemany(f"DELETE FROM {table} WHERE run = ?", runs)
 
     def undo(self, action: UndoAction) -> Playbook:
         """Write the body of an earlier version as a new one, and bring an archived playbook back."""
@@ -852,7 +870,10 @@ class PlaybookStore:
             return []
         with self.db.read() as conn:
             conn.execute("BEGIN")
-            return _offers(conn, run, _playbook(_head(conn, run["playbook"])))
+            try:
+                return _offers(conn, run, _playbook(_head(conn, run["playbook"])))
+            except PlaybookRefused:  # deleted since the run was read
+                return []
 
     def past_runs(self, read: RunsRead) -> dict[str, Any]:
         """A page of one playbook's runs that are over, newest first."""
@@ -867,6 +888,17 @@ class PlaybookStore:
         return {"runs": runs, "next_before": runs[-1]["seq"] if len(rows) > len(runs) else None}
 
     # ── Inside the caller's transaction ──
+
+    @staticmethod
+    def _put_down(conn: sqlite3.Connection, action: ArchiveAction) -> sqlite3.Row:
+        """The playbook that `archive` or `delete` is about: at the rev it names, and with no open run."""
+        head = _head(conn, action["id"])
+        if head["rev"] != action["if_rev"]:
+            raise _stale(_playbook(head))
+        if head["open_run"] is not None:
+            run = _whole(conn, _run(conn, head["open_run"]))
+            raise PlaybookRefused("run_open", "the playbook has an open run", {"run": run})
+        return head
 
     def _fresh_id(self, conn: sqlite3.Connection, prefix: str, table: str) -> str:
         found = self.new_id(prefix)

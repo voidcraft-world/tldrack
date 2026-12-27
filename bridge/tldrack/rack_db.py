@@ -959,6 +959,39 @@ CREATE TRIGGER fix_presses_never_removed BEFORE DELETE ON fix_presses
 BEGIN SELECT RAISE(ABORT, 'a press is never removed'); END;
 """
 
+#: A playbook can be deleted, whole: V25's triggers kept every row of one for good. What belongs to a playbook goes only once
+#: the row it belongs to is gone, and the foreign keys, asked at the commit (`defer_foreign_keys`), let that row go only when
+#: all of it went. So no statement takes a run, a version or a line out of a playbook that stays. One with an open run stays.
+_SCHEMA_V29 = """
+DROP TRIGGER playbooks_never_removed;
+CREATE TRIGGER playbooks_kept_while_open BEFORE DELETE ON playbooks
+WHEN EXISTS (SELECT 1 FROM playbook_runs WHERE playbook = OLD.seq AND state = 'open')
+BEGIN SELECT RAISE(ABORT, 'a playbook with an open run is never removed'); END;
+DROP TRIGGER playbook_revisions_give_way;
+CREATE TRIGGER playbook_revisions_give_way BEFORE DELETE ON playbook_revisions
+WHEN EXISTS (SELECT 1 FROM playbooks WHERE seq = OLD.playbook) AND (
+    OLD.made_by <> 'operator' OR OLD.run IS NOT NULL OR OLD.back_to IS NOT NULL
+    OR EXISTS (SELECT 1 FROM playbook_revisions WHERE playbook = OLD.playbook AND rev > OLD.rev)
+)
+BEGIN SELECT RAISE(ABORT, 'only the newest plain save gives way to the next'); END;
+DROP TRIGGER playbook_runs_never_removed;
+CREATE TRIGGER playbook_runs_go_with_their_playbook BEFORE DELETE ON playbook_runs
+WHEN EXISTS (SELECT 1 FROM playbooks WHERE seq = OLD.playbook)
+BEGIN SELECT RAISE(ABORT, 'a playbook run goes only with its playbook'); END;
+DROP TRIGGER playbook_run_steps_never_removed;
+CREATE TRIGGER playbook_run_steps_go_with_their_run BEFORE DELETE ON playbook_run_steps
+WHEN EXISTS (SELECT 1 FROM playbook_runs WHERE seq = OLD.run)
+BEGIN SELECT RAISE(ABORT, 'a step of a playbook run goes only with its run'); END;
+DROP TRIGGER playbook_sub_steps_never_removed;
+CREATE TRIGGER playbook_sub_steps_go_with_their_step BEFORE DELETE ON playbook_sub_steps
+WHEN EXISTS (SELECT 1 FROM playbook_run_steps WHERE run = OLD.run AND ord = OLD.ord)
+BEGIN SELECT RAISE(ABORT, 'a sub-step goes only with its step'); END;
+DROP TRIGGER playbook_caveats_never_removed;
+CREATE TRIGGER playbook_caveats_go_with_their_step BEFORE DELETE ON playbook_caveats
+WHEN EXISTS (SELECT 1 FROM playbook_run_steps WHERE run = OLD.run AND ord = OLD.ord)
+BEGIN SELECT RAISE(ABORT, 'a caveat goes only with its step'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -988,6 +1021,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V26,
     _SCHEMA_V27,
     _SCHEMA_V28,
+    _SCHEMA_V29,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

@@ -48,7 +48,7 @@ from typing import Any, NamedTuple
 
 from tldrack.playbooks.questions import StepQuestions
 from tldrack.playbooks.store import Claimed, PlaybookStore, StoredRun, StoredStep
-from tldrack.playbooks.wire import PLAYBOOK_SESSIONS_MAX, OpenRunAction, any_line
+from tldrack.playbooks.wire import PLAYBOOK_SESSIONS_MAX, ArchiveAction, OpenRunAction, any_line
 from tldrack.profiles import PROMPT_KINDS
 from tldrack.session_engine import Close, LiveSession, SessionEngine, Sessions, close_while
 
@@ -239,19 +239,28 @@ class PlaybookEngine(SessionEngine):
             return None
         self.questions.held_by({session.name: lineage for lineage, session in live.items()})
         busy: dict[str, str] = {}
-        for lineage, session in live.items():
-            held = self.store.session_row(lineage)
-            run = self.store.run(held["run"]) if held is not None else None
-            if held is None or run is None:
-                continue
-            if self._works(session, next(step for step in run["steps"] if step["step"] == held["step"])):
-                directory = os.path.realpath(_work(run, held["step"])["directory"])
-                busy[directory] = held_by(HELD_UNKNOWN if session.state == "unknown" else HELD_LEFT_OVER, session.name)
+        for lineage, (run, step) in self._working(live).items():
+            directory = os.path.realpath(_work(run, step["step"])["directory"])
+            session = live[lineage]
+            busy[directory] = held_by(HELD_UNKNOWN if session.state == "unknown" else HELD_LEFT_OVER, session.name)
         runs = {run["id"]: run for run in reversed(self.store.open_runs())}
         for run in runs.values():
             for step in _at_work(run):
                 busy[os.path.realpath(_work(run, step["step"])["directory"])] = HELD_DIRECTORY
         return _View(runs, busy)
+
+    def _working(self, live: Mapping[str, LiveSession]) -> dict[str, tuple[StoredRun, StoredStep]]:
+        """By lineage, the step of each session that is at work for one, also of a run that is over."""
+        found = {}
+        for lineage, session in live.items():
+            held = self.store.session_row(lineage)
+            run = self.store.run(held["run"]) if held is not None else None
+            if held is None or run is None:
+                continue
+            step = next(step for step in run["steps"] if step["step"] == held["step"])
+            if self._works(session, step):
+                found[lineage] = (run, step)
+        return found
 
     def _works(self, session: LiveSession, step: StoredStep) -> bool:
         """Is the session of a step in the middle of its work, or about to begin it? A new session is idle for a moment."""
@@ -302,7 +311,15 @@ class PlaybookEngine(SessionEngine):
         self._refused[claimed.run, claimed.step] = (self.monotonic() + RETRY_SECONDS, why)
         return why
 
-    # ── What is closed ──
+    # ── What is deleted, and what is closed ──
+
+    def delete(self, action: ArchiveAction) -> bool:
+        """The operator's `delete`. False: tmux could not be read, so nobody knows who is at work, and nothing was deleted."""
+        live = self.rack.sessions()
+        if live is None:
+            return False
+        self.store.delete(action, self._working(live).keys())
+        return True
 
     def close_sessions(self, action: OpenRunAction) -> tuple[list[str], list[str]] | None:
         """The operator's `close_sessions`: the steps whose session was closed, and those whose session was left. One that is

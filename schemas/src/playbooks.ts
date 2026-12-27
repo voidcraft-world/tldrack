@@ -612,6 +612,11 @@ const of_step = { ...of_run, step: step_id_schema };
 export const playbook_save_schema = z.strictObject({ action: z.literal('save'), id: playbook_id_schema.optional(), if_rev: from_rev_schema, body: playbook_written_schema }).refine(...names_its_rev);
 /** Take a playbook out of the list. It writes no version. */
 export const playbook_archive_schema = z.strictObject({ action: z.literal('archive'), ...of_playbook });
+/**
+ * Remove a playbook for good, archived or not, with its versions, its runs and the drafts of a change to it. Nothing brings
+ * it back. It is refused while a run of it is open, or while the session of a step of any of its runs is at work.
+ */
+export const playbook_delete_schema = z.strictObject({ action: z.literal('delete'), ...of_playbook });
 /** Write the body of an earlier version, `to`, as a new one. It also brings an archived playbook back, whose newest version `to` may be. */
 export const playbook_undo_schema = z.strictObject({ action: z.literal('undo'), ...of_playbook, to: rev_schema });
 /**
@@ -653,11 +658,12 @@ export const playbook_describe_schema = z
   .strictObject({ action: z.literal('describe'), about: text_schema(PLAYBOOK_ABOUT_MAX), directory: directory_schema, id: playbook_id_schema.optional(), if_rev: from_rev_schema })
   .refine(...names_its_rev);
 
-export const PLAYBOOK_ACTIONS = ['save', 'archive', 'undo', 'run', 'done', 'skip', 'retry', 'stop', 'close_sessions', 'keep'] as const;
+export const PLAYBOOK_ACTIONS = ['save', 'archive', 'delete', 'undo', 'run', 'done', 'skip', 'retry', 'stop', 'close_sessions', 'keep'] as const;
 export const PLAYBOOK_DRAFT_ACTIONS = ['accept', 'discard', 'describe'] as const;
 export const playbook_action_schema = z.discriminatedUnion('action', [
   playbook_save_schema,
   playbook_archive_schema,
+  playbook_delete_schema,
   playbook_undo_schema,
   playbook_start_schema,
   playbook_done_schema,
@@ -688,7 +694,7 @@ export type PlaybookStartReply = z.infer<typeof playbook_start_reply_schema>;
 /** 200 for `close_sessions`: the steps whose session was closed, and those whose session is not idle. A session that is gone is in neither. */
 export const playbook_closed_reply_schema = z.object({ ok: z.literal(true), closed: z.array(step_id_schema).max(PLAYBOOK_STEPS_MAX), left: z.array(step_id_schema).max(PLAYBOOK_STEPS_MAX) });
 export type PlaybookClosedReply = z.infer<typeof playbook_closed_reply_schema>;
-/** 200 for `discard`. */
+/** 200 for `discard` and `delete`. */
 export const playbook_discarded_reply_schema = z.object({ ok: z.literal(true) });
 /** 200 for `describe`: the session that writes the draft. */
 export const playbook_described_reply_schema = z.object({ ok: z.literal(true), session: memory_author_schema.shape.name, directory: directory_schema });
@@ -885,12 +891,12 @@ export type PlaybookSkillsReply = z.infer<typeof playbook_skills_reply_schema>;
  * - `not_operator`: an action without the decision secret. `no_session`: a draft from no rack session. `no_step`: a verb
  *   from a session that holds no step, also one whose step was started again.
  * - `stale_rev`: what the action is about has moved past `if_rev`. `run_open`: this playbook has an open run, so another
- *   cannot start and it cannot be archived. Both carry the thing as it stands.
+ *   cannot start and it cannot be archived or deleted. Both carry the thing as it stands.
  * - `unknown_…`: no such thing. `unknown_directory` is one that is not a saved launch directory, `unknown_revision` also
  *   one that a later save took the place of.
  * - `bad_state`: the action does not apply to the state it is in (PLAYBOOK_STEP_CHANGES, an archived playbook, a run that
  *   is still open). `run_over`: the playbook run has ended.
- * - `session_alive`: a retry while the old session is there.
+ * - `session_alive`: a retry while the old session is there, or a delete while a session of the playbook is at work.
  * - `not_runnable`: no steps, or an agent step that says nothing. `not_offered`: a KEEP of a line the run does not offer.
  * - `cannot_start`: no session was started for DESCRIBE IT, such as when no account can. A step is `held` instead.
  * - `off`: the switch PLAYBOOKS_FEATURE. `full`: a cap would be passed.

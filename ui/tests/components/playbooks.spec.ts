@@ -161,7 +161,10 @@ test('drop two directories, draw and remove their line, then delete and restore 
     await page.get('.title').setValue('Two gardens');
     await saved();
     expect(bridge.playbooks).toHaveLength(3);
-    expect(bridge.playbooks[0].body).toMatchObject({ title: 'Two gardens', steps: [{ directory: directories[0] }, { directory: directories[1], after: [first.id] }] });
+    expect(bridge.playbooks[0].body).toMatchObject({
+        title: 'Two gardens',
+        steps: [{ directory: directories[0] }, { directory: directories[1], after: [first.id] }],
+    });
 });
 
 test('keyboard activation adds a step, Runs after connects it, and Delete then Ctrl+Z works even after focus is gone', async () => {
@@ -219,7 +222,11 @@ test('a step is offered the skills of the directory that is picked, and RUN says
         };
     });
     const offer = () => page.find('select[aria-label="Add a skill"]');
-    const offered = () => offer().findAll('option').slice(1).map((option) => (option.element as HTMLOptionElement).value);
+    const offered = () =>
+        offer()
+            .findAll('option')
+            .slice(1)
+            .map((option) => (option.element as HTMLOptionElement).value);
     await vi.waitFor(() => expect(offered()).toEqual(['prune', 'tidy'])); // check-deps is named already
     expect(offer().text()).toContain('only on some accounts');
     expect(offer().find('i').exists()).toBe(false);
@@ -253,7 +260,13 @@ test('from an empty page a dependency update over two directories is ready to ru
     const offered = (title: string) => page.findAll('.starter').find((item) => item.text().includes(title))!;
     await press(offered('Update dependencies'));
     expect(document.activeElement).toBe(page.get('.offer input').element);
-    const box = (path: string) => page.get(`.offer input[id="${page.findAll('.offer label').find((item) => item.text() === path)!.attributes('for')}"]`);
+    const box = (path: string) =>
+        page.get(
+            `.offer input[id="${page
+                .findAll('.offer label')
+                .find((item) => item.text() === path)!
+                .attributes('for')}"]`
+        );
     expect(button('Make the playbook').attributes('disabled')).toBeDefined();
     const pick = async (path: string) => {
         presses++;
@@ -407,7 +420,12 @@ test('a playbook that cannot run says why before anything is sent', async () => 
 test('a running board moves by itself, starts at the step that asks, and draws its text as text', async () => {
     const { page, reread } = await board_page([UPDATE], () => {
         const run = bridge.start(bridge.playbooks[0].id);
-        bridge.move(run, 'moss', { state: 'running', needs: 'asks', line: '<b>Old</b> or new guide?', sub_steps: [{ n: 1, text: 'Compare branches', state: 'done' }] });
+        bridge.move(run, 'moss', {
+            state: 'running',
+            needs: 'asks',
+            line: '<b>Old</b> or new guide?',
+            sub_steps: [{ n: 1, text: 'Compare branches', state: 'done' }],
+        });
         bridge.move(run, 'fern', { needs: 'held', line: 'Another session is at work' });
     });
     const step = (at: number) => page.findAll('.step')[at].text();
@@ -442,7 +460,9 @@ test('a press on a step opens its session on the rack, and one with no session o
     await page.findAll('.step')[1].trigger('click');
     expect(bridge.log.some(({ path }) => path === '/focus')).toBe(false);
     await page.get('.step').trigger('click');
-    await vi.waitFor(() => expect(open).toHaveBeenCalledWith(expect.stringMatching(/index\.html#session=vc-fern$/), 'tldrack-rack'), { timeout: 2000 });
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith(expect.stringMatching(/index\.html#session=vc-fern$/), 'tldrack-rack'), {
+        timeout: 2000,
+    });
     expect(bridge.log.find(({ path }) => path === '/focus')?.query).toEqual({ session: 'vc-fern', target: 'rack' });
     open.mockReturnValue(null);
     await page.get('.step').trigger('click');
@@ -483,7 +503,11 @@ test('a terminal sends the page to a playbook: its directory is marked on the bo
     });
     await vi.waitFor(() => expect(page.get<HTMLInputElement>('.title').element.value).toBe(UPDATE.title));
     expect(location.hash).toBe('');
-    const marked = (inside: string) => page.findAll(inside).filter((item) => item.find('.your-pane').exists()).map((item) => item.text());
+    const marked = (inside: string) =>
+        page
+            .findAll(inside)
+            .filter((item) => item.find('.your-pane').exists())
+            .map((item) => item.text());
     await vi.waitFor(() => expect(marked('.step')).toHaveLength(1));
     expect(marked('.step')[0]).toContain('Update the server');
     expect(marked('.tray')).toEqual([expect.stringContaining(directories[1])]);
@@ -503,7 +527,9 @@ test('a terminal with no playbook yet gets the starters, with its directory pick
     const { page } = await board_page([]);
     await vi.waitFor(() => expect(page.find('.starter').exists()).toBe(true));
     await page.get('.starter').trigger('click');
-    expect(page.findAll<HTMLInputElement>('.offer input').map(({ element }) => element.checked)).toEqual(directories.map((_, at) => at === 1));
+    expect(page.findAll<HTMLInputElement>('.offer input').map(({ element }) => element.checked)).toEqual(
+        directories.map((_, at) => at === 1)
+    );
     expect(page.get('.pick:has(.your-pane) label').text()).toBe(directories[1]);
     page.unmount();
     window.history.replaceState(null, '', '/');
@@ -511,7 +537,10 @@ test('a terminal with no playbook yet gets the starters, with its directory pick
 
 test('another playbook starts at its first step, and an empty one cannot run', async () => {
     const { page, button } = await board_page();
-    await page.findAll('.book').find((book) => book.text().includes(SYNC.title))!.trigger('click');
+    await page
+        .findAll('.book')
+        .find((book) => book.text().includes(SYNC.title))!
+        .trigger('click');
     await vi.waitFor(() => expect(page.get<HTMLInputElement>('.title').element.value).toBe(SYNC.title));
     expect(page.get<HTMLInputElement>('.details input').element.value).toBe(SYNC.steps[0].title);
     await button('+ New').trigger('click');
@@ -532,7 +561,12 @@ test('leaving the page saves at once, and a conflict can keep what is here', asy
     bridge.write({ ...UPDATE, title: 'Theirs' }, bridge.playbooks[0].id);
     await page.get('.title').setValue('Mine');
     await vi.waitFor(() => expect(page.text()).toContain('Keep mine'), { timeout: 2000 });
-    await button(page.findAll('button').find((item) => item.text().startsWith('Keep mine'))!.text()).trigger('click');
+    await button(
+        page
+            .findAll('button')
+            .find((item) => item.text().startsWith('Keep mine'))!
+            .text()
+    ).trigger('click');
     await saved();
     expect(bridge.playbooks[0].body.title).toBe('Mine');
 });
@@ -573,8 +607,12 @@ test('one drag covers a third directory, including the instruction, settings and
     const nodes = flow.props('nodes')!;
     expect(nodes).toHaveLength(4);
     expect(nodes[3].data).toMatchObject({
-        directory: directories[2], instruction: 'Update it.', skills: ['check-deps'], ask_first: true,
-        usual: ['Bring tools', 'Check soil'], caveats: ['<b>Gate</b>', 'Check rain'],
+        directory: directories[2],
+        instruction: 'Update it.',
+        skills: ['check-deps'],
+        ask_first: true,
+        usual: ['Bring tools', 'Check soil'],
+        caveats: ['<b>Gate</b>', 'Check rain'],
     });
     expect(nodes[2].data.after).toEqual(['fern', 'moss', nodes[3].id]);
     expect(page.find('.details b').exists()).toBe(false);
@@ -595,13 +633,21 @@ test('shift click selects a group, a drag moves the whole group and tidy follows
     expect(flow.props('nodes')).toMatchObject([{ selected: true }, { selected: true }, { selected: false }]);
     flow.vm.$emit('nodeDragStop', { node: { id: 'moss', position: { x: 60, y: 200 } } });
     await flushPromises();
-    const places = () => flow.props('nodes')!.map(node => node.position);
-    expect(places()).toEqual([{ x: 60, y: 40 }, { x: 60, y: 200 }, { x: 360, y: 80 }]);
+    const places = () => flow.props('nodes')!.map((node) => node.position);
+    expect(places()).toEqual([
+        { x: 60, y: 40 },
+        { x: 60, y: 200 },
+        { x: 360, y: 80 },
+    ]);
     await button('Tidy').trigger('click');
-    expect(places()).toEqual([{ x: 0, y: 0 }, { x: 0, y: 160 }, { x: 320, y: 0 }]);
+    expect(places()).toEqual([
+        { x: 0, y: 0 },
+        { x: 0, y: 160 },
+        { x: 320, y: 0 },
+    ]);
     await button('Undo').trigger('click');
     await button('Undo').trigger('click');
-    expect(places()).toEqual(UPDATE.steps.map(step => step.position));
+    expect(places()).toEqual(UPDATE.steps.map((step) => step.position));
     await button('Clear selection').trigger('click');
     expect(page.findAll('.step[aria-pressed=true]')).toHaveLength(0);
     flow.vm.$emit('paneClick', {});
@@ -637,6 +683,67 @@ test('touch selection and copy work across playbooks, and duplicate saves an ind
     expect(copy.body.steps[2].id).not.toBe(target.body.steps[2].id);
     expect(button('Undo').attributes('disabled')).toBeDefined();
     expect(bridge.runs).toHaveLength(0);
+});
+
+test('Archive takes two presses, and BRING BACK under Archived returns the playbook to the board', async () => {
+    const { page, button } = await board_page();
+    const titles = () => page.findAll('.book strong').map((title) => title.text());
+    expect(page.find('.archived').exists()).toBe(false);
+    await button('Archive').trigger('click');
+    await page.findAll('.book')[1].trigger('click');
+    expect(button('ARCHIVE? PRESS AGAIN')).toBeUndefined(); // it was armed for the other one
+    await page.findAll('.book')[0].trigger('click');
+    await vi.waitFor(() => expect(button('Archive')).toBeDefined());
+    await button('Archive').trigger('click');
+    expect(bridge.actions()).toEqual([]);
+    await button('ARCHIVE? PRESS AGAIN').trigger('click');
+    await vi.waitFor(() => expect(titles()).toEqual([SYNC.title]));
+    await button('Archived · 1').trigger('click');
+    await vi.waitFor(() => expect(page.get('.archived .row').text()).toContain(UPDATE.title));
+    bridge.state.refuse = { status: 422, body: { ok: false, code: 'full', error: 'no room' } };
+    await button('BRING BACK').trigger('click');
+    await vi.waitFor(() => expect(page.get('.archived [role=alert]').text()).toBe('no room'));
+    await button('BRING BACK').trigger('click');
+    await vi.waitFor(() => expect(titles()).toContain(UPDATE.title));
+    expect(page.get('.book[aria-pressed=true]').text()).toContain(UPDATE.title);
+    expect(page.find('.archived').exists()).toBe(false);
+});
+
+test('Delete playbook warns, takes two presses, and is also there for an archived one', async () => {
+    const { page, button } = await board_page();
+    await button('Archive').trigger('click');
+    await button('Delete playbook').trigger('click'); // another arm: the first one is off
+    expect(button('Archive')).toBeDefined();
+    expect(page.get('.for-good').text()).toContain('for good');
+    expect(bridge.actions()).toEqual([]);
+    await button('DELETE? PRESS AGAIN').trigger('click');
+    await vi.waitFor(() => expect(page.findAll('.book')).toHaveLength(1));
+    expect(bridge.playbooks.map(({ body }) => body.title)).toEqual([SYNC.title]);
+    await button('Archive').trigger('click');
+    await button('ARCHIVE? PRESS AGAIN').trigger('click');
+    await vi.waitFor(() => expect(button('Archived · 1')).toBeDefined());
+    await button('Archived · 1').trigger('click');
+    await vi.waitFor(() => expect(button('DELETE')).toBeDefined());
+    await button('DELETE').trigger('click');
+    expect(page.get('.archived .row [role=status]').text()).toContain('for good');
+    expect(bridge.playbooks).toHaveLength(1);
+    await button('DELETE? PRESS AGAIN').trigger('click');
+    await vi.waitFor(() => expect(page.find('.archived').exists()).toBe(false));
+    expect(bridge.playbooks).toHaveLength(0);
+    await vi.waitFor(() => expect(page.text()).toContain('No playbooks yet.'));
+});
+
+test('an archive that cannot be read says so, and is read again once it is opened again', async () => {
+    const { page, button } = await board_page([SYNC], () => (bridge.write(structuredClone(UPDATE)).archived = true));
+    bridge.state.down = true;
+    await button('Archived · 1').trigger('click');
+    await vi.waitFor(() => expect(page.find('.archived [role=alert]').exists()).toBe(true));
+    expect(page.find('.archived .row').exists()).toBe(false);
+    bridge.state.down = false;
+    await button('Archived · 1').trigger('click');
+    await button('Archived · 1').trigger('click');
+    await vi.waitFor(() => expect(page.get('.archived .row').text()).toContain(UPDATE.title));
+    expect(page.find('.archived [role=alert]').exists()).toBe(false);
 });
 
 test('the plain list names predecessors and supports keyboard copy, paste, move, delete, undo and redo', async () => {
@@ -718,29 +825,32 @@ test('moving a widened step keeps the pointer distance and saves no extra width'
     expect(nodes[2].position.x).toBe(1080);
 });
 
-test.each(['pointercancel', 'lostpointercapture'])('a drag that ends with %s keeps its width and lets go of the pointer', async (ending) => {
-    const { page } = await board_page();
-    const grip = () => page.get('[data-step=fern] [role=separator]');
-    const { element } = grip();
-    Object.defineProperty(element, 'setPointerCapture', { value: vi.fn() });
-    const pointer = async (type: string, clientX: number) => {
-        element.dispatchEvent(new PointerEvent(type, { pointerId: 1, clientX }));
+test.each(['pointercancel', 'lostpointercapture'])(
+    'a drag that ends with %s keeps its width and lets go of the pointer',
+    async (ending) => {
+        const { page } = await board_page();
+        const grip = () => page.get('[data-step=fern] [role=separator]');
+        const { element } = grip();
+        Object.defineProperty(element, 'setPointerCapture', { value: vi.fn() });
+        const pointer = async (type: string, clientX: number) => {
+            element.dispatchEvent(new PointerEvent(type, { pointerId: 1, clientX }));
+            await flushPromises();
+        };
+        await pointer('pointerdown', 100);
+        await pointer('pointermove', 220);
+        await pointer(ending, 220);
+        await pointer('pointermove', 400);
+        expect(grip().attributes('aria-valuenow')).toBe('360');
+        // Another playbook and back: the width is read from what the drag saved.
+        const books = page.findAll('.book:not(.draft)');
+        await books[1].trigger('click');
         await flushPromises();
-    };
-    await pointer('pointerdown', 100);
-    await pointer('pointermove', 220);
-    await pointer(ending, 220);
-    await pointer('pointermove', 400);
-    expect(grip().attributes('aria-valuenow')).toBe('360');
-    // Another playbook and back: the width is read from what the drag saved.
-    const books = page.findAll('.book:not(.draft)');
-    await books[1].trigger('click');
-    await flushPromises();
-    expect(grip().attributes('aria-valuenow')).toBe('240');
-    await books[0].trigger('click');
-    await flushPromises();
-    expect(grip().attributes('aria-valuenow')).toBe('360');
-});
+        expect(grip().attributes('aria-valuenow')).toBe('240');
+        await books[0].trigger('click');
+        await flushPromises();
+        expect(grip().attributes('aria-valuenow')).toBe('360');
+    }
+);
 
 test('the Left key narrows a widened step, and never below its own width', async () => {
     const { page } = await board_page();
@@ -775,8 +885,12 @@ test('width keys leave the selected step in place and persist only on this board
 test('a draft of a change is marked on the board and in the panel, field by field, as literal text', async () => {
     const { page, flow, button } = await draft_page();
     expect(page.get('.bar').text()).toContain('DRAFT');
-    expect(page.get('.bar').text().replace(/\s+/g, ' ')).toContain('by vc-9 · a change to Update dependencies, version 1 · 1 added, 1 changed, 1 removed');
-    const cards = page.findAll('.step').map((card) => [card.get('strong').text(), card.find('.change').exists() ? card.get('.change').text() : null]);
+    expect(page.get('.bar').text().replace(/\s+/g, ' ')).toContain(
+        'by vc-9 · a change to Update dependencies, version 1 · 1 added, 1 changed, 1 removed'
+    );
+    const cards = page
+        .findAll('.step')
+        .map((card) => [card.get('strong').text(), card.find('.change').exists() ? card.get('.change').text() : null]);
     expect(cards).toEqual([
         ['Update the client', '⚠ Changed'],
         ['Update the server', null],
@@ -784,12 +898,23 @@ test('a draft of a change is marked on the board and in the panel, field by fiel
         ['Review both changes', '⚠ Removed'],
     ]);
     const panel = page.get('.details');
-    for (const line of ['UPDATE ITSELF is switched on.', 'ASK FIRST is taken off.', 'The instruction is changed.', 'The skills are changed.', 'Your own step is removed.'])
+    for (const line of [
+        'UPDATE ITSELF is switched on.',
+        'ASK FIRST is taken off.',
+        'The instruction is changed.',
+        'The skills are changed.',
+        'Your own step is removed.',
+    ])
         expect(panel.text()).toContain(line);
     await page.get('.step').trigger('click');
     expect(panel.get('[aria-label="agent step"]').text()).toContain('Then push main.');
     expect(panel.find('dd b b').exists() || panel.html().includes('<b>Then push')).toBe(false);
-    expect(panel.get('[aria-label="agent step"]').findAll('.was').map((line) => line.text())).toEqual(['Was Update it.', 'Was /check-deps', 'Was On']);
+    expect(
+        panel
+            .get('[aria-label="agent step"]')
+            .findAll('.was')
+            .map((line) => line.text())
+    ).toEqual(['Was Update it.', 'Was /check-deps', 'Was On']);
     expect(panel.findAll('.now').map((line) => line.element.textContent)).toContain('Update it.\n<b>Then push main.</b>');
     expect(panel.text()).toContain('Of the playbook itself: After a run.');
     // It is only looked at: nothing here edits, saves or runs it.
@@ -830,7 +955,9 @@ test('a draft whose playbook moved on says so, stays, and only DISCARD is left, 
     const { page, button, reread, actions } = await draft_page();
     bridge.write({ ...UPDATE, summary: 'Weekly' }, bridge.playbooks[0].id);
     await button('ACCEPT').trigger('click');
-    await vi.waitFor(() => expect(page.get('.bar [role=alert]').text()).toContain('the playbook is at version 2 now, and this was written for version 1'));
+    await vi.waitFor(() =>
+        expect(page.get('.bar [role=alert]').text()).toContain('the playbook is at version 2 now, and this was written for version 1')
+    );
     expect(page.get('.details').text()).toContain('ASK FIRST is taken off.');
     expect(button('ACCEPT').attributes('disabled')).toBeDefined();
     await reread();

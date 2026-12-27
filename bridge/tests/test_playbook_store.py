@@ -199,6 +199,10 @@ class Replay:
         if kind == "discard":
             self.store.discard(action)
             return {}
+        if kind == "delete":
+            at_work = {at for at, one in self.live.items() if one["doing"] != "idle" or at in self.questions}
+            self.store.delete(action, at_work)
+            return {}
         if kind == "describe":
             if "id" in action:
                 self.store.changeable(action["id"], action["if_rev"])
@@ -846,6 +850,90 @@ def test_the_file_itself_refuses_to_rewrite_history(lived, sql):
     with pytest.raises(sqlite3.IntegrityError), RackDb(lived.path).write() as conn:
         conn.execute(sql)
     assert lived.rows() == before
+
+
+def whole_playbook(rack: Rack) -> tuple[PlaybookStore, str]:
+    """A playbook with a row in every table: two versions, a run that is over with its lines, and a draft of a change."""
+    store = rack.store()
+    run = started(store, body_of(agent("S1", rack.directory("a"))))
+    lineage = at_work(store, run).lineage
+    store.verb(lineage, {"verb": "sub", "text": "One part"})
+    store.verb(lineage, {"verb": "caveat", "text": "It drips", "again": True})
+    store.verb(lineage, {"verb": "done", "text": "Tidied."})
+    playbook = store.run(run)["playbook"]
+    lines = [{"step": "S1", "kind": "caveat", "text": "It drips"}]
+    store.keep(wire.check_action({"action": "keep", "run": run, "if_rev": 1, "items": lines}))
+    author = {"lineage": "b0b0b0b0-0000-4000-8000-000000000001", "name": "vc-9"}
+    said = {"id": playbook, "if_rev": 2, "body": body_of(you("S1"), title="Other")}
+    store.propose(wire.check_propose(said), author, [])
+    return store, playbook
+
+
+def test_a_delete_takes_every_row_of_one_playbook_and_none_of_another(rack):
+    store = rack.store()
+    other = started(store, body_of(agent("S1", rack.directory("b"))))
+    store.verb(at_work(store, other).lineage, {"verb": "caveat", "text": "It creaks", "again": False})
+    before = rack.rows()
+    store, playbook = whole_playbook(rack)
+    with RackDb(rack.path).read() as conn:
+        assert all(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in TABLES)
+    store.delete({"action": "delete", "id": playbook, "if_rev": 2}, ())
+    assert rack.rows() == before
+    assert store.start_run({"action": "run", "id": saved(store, body_of(you("S1"))), "if_rev": 1}, []).run["state"] == "open"
+
+
+def test_a_delete_makes_room_when_the_store_is_full(rack, monkeypatch):
+    store = rack.store()
+    monkeypatch.setattr(playbook_store, "PLAYBOOKS_MAX", 1)
+    playbook = saved(store, body_of(you("S1")))
+    store.archive({"action": "archive", "id": playbook, "if_rev": 1})
+    assert refusal(saved, store, body_of(you("S1"))).code == "full"
+    store.delete({"action": "delete", "id": playbook, "if_rev": 1}, ())
+    assert saved(store, body_of(you("S1")))
+
+
+def test_a_run_that_was_read_before_its_playbook_was_deleted_offers_nothing(rack):
+    store, playbook = whole_playbook(rack)
+    run = store.run("RUN-00000001")
+    store.delete({"action": "delete", "id": playbook, "if_rev": 2}, ())
+    assert store.learned(run) == []
+
+
+@pytest.mark.parametrize("table", TABLES[1:])
+def test_the_file_refuses_a_delete_that_leaves_a_part_behind(rack, table):
+    """Whatever the code does: a trigger refuses the next row, or the foreign keys refuse the commit."""
+    _, playbook = whole_playbook(rack)
+    before = rack.rows()
+    with pytest.raises(sqlite3.IntegrityError), RackDb(rack.path).write() as conn:
+        conn.execute("PRAGMA defer_foreign_keys = ON")
+        conn.execute("DELETE FROM playbooks WHERE id = ?", (playbook,))
+        for part in TABLES[1:]:
+            if part != table:
+                conn.execute(f"DELETE FROM {part}")
+    assert rack.rows() == before
+
+
+@pytest.mark.parametrize("table", TABLES[:-1])  # a draft has a DISCARD of its own
+def test_no_part_of_a_playbook_that_stays_can_be_deleted_with_the_keys_asked_later(lived, table):
+    """`lived` has an open run of one playbook and a run that is over of another."""
+    before = lived.rows()
+    with pytest.raises(sqlite3.IntegrityError), RackDb(lived.path).write() as conn:
+        conn.execute("PRAGMA defer_foreign_keys = ON")
+        conn.execute(f"DELETE FROM {table}")
+    assert lived.rows() == before
+
+
+def test_a_rack_from_before_the_delete_keeps_its_playbooks_and_can_delete_them(rack, monkeypatch):
+    with monkeypatch.context() as older:
+        older.setattr(rack_db, "SCHEMA_VERSION", 28)
+        _, playbook = whole_playbook(rack)
+        before = rack.rows()
+        with pytest.raises(sqlite3.IntegrityError, match="never removed"), RackDb(rack.path).write() as conn:
+            conn.execute("DELETE FROM playbooks")
+    store = rack.store()
+    assert store.detail({"id": playbook})["playbook"]["rev"] == 2 and rack.rows() == before
+    store.delete({"action": "delete", "id": playbook, "if_rev": 2}, ())
+    assert rack.rows() == []
 
 
 def test_a_version_gives_way_only_as_the_newest_plain_save_no_run_has_used(rack):

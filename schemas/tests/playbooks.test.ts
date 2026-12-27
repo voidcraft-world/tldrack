@@ -97,6 +97,7 @@ const ACTION_REPLIES: Record<string, z.ZodType> = {
   stop: playbooks.playbook_run_action_reply_schema,
   close_sessions: playbooks.playbook_closed_reply_schema,
   discard: playbooks.playbook_discarded_reply_schema,
+  delete: playbooks.playbook_discarded_reply_schema,
   describe: playbooks.playbook_described_reply_schema,
 };
 const VERB_REPLIES: Record<string, z.ZodType> = {

@@ -2,6 +2,7 @@ import { PLAYBOOK_NEEDS_OPERATOR, playbook_next_state, type PlaybookRunStep, typ
 
 export type StepPress = 'done' | 'skip' | 'retry' | 'close';
 export const ARM_MS = 4000;
+export const DELETE_WARNING = 'Its versions, runs and drafts go with it, for good.';
 
 export function needs_operator({ needs }: Pick<PlaybookRunStep, 'needs'>): boolean {
     return PLAYBOOK_NEEDS_OPERATOR.some((need) => need === needs);

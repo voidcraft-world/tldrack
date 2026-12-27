@@ -160,6 +160,7 @@ export class ReferencePlaybooks {
       case 'save':
         return action.id === undefined ? this.create(action.body, 'operator', at) : this.change(action.id, action.if_rev, action.body, { by: 'operator' }, at);
       case 'archive':
+      case 'delete':
       case 'undo':
       case 'run':
         return this.on_playbook(action, at);
@@ -178,7 +179,7 @@ export class ReferencePlaybooks {
     }
   }
 
-  private on_playbook(action: Extract<PlaybookAction, { action: 'archive' | 'undo' | 'run' }>, at: number): Answer {
+  private on_playbook(action: Extract<PlaybookAction, { action: 'archive' | 'delete' | 'undo' | 'run' }>, at: number): Answer {
     const target = this.held.get(action.id);
     if (target === undefined) return refuse('unknown_playbook');
     const { record } = target;
@@ -194,10 +195,22 @@ export class ReferencePlaybooks {
       return ok({ playbook: this.playbook(target) });
     }
     if (record.rev !== action.if_rev) return refuse('stale_rev', { playbook: this.playbook(target) });
-    if (record.archived) return refuse('bad_state');
     if (open !== undefined) return refuse('run_open', { run: this.whole(open) });
+    if (action.action === 'delete') return this.remove(action.id);
+    if (record.archived) return refuse('bad_state');
     record.archived = true;
     return ok({ playbook: this.playbook(target) });
+  }
+
+  /** A playbook goes with its runs and the drafts of a change to it, unless a session of it is at work. */
+  private remove(id: string): Answer {
+    const runs = [...this.runs.values()].filter(({ playbook }) => playbook === id);
+    const at_work = (lineage: string | null) => (this.live.get(lineage ?? '')?.doing ?? 'idle') !== 'idle' || this.questions.has(lineage ?? '');
+    if (runs.some(({ steps }) => steps.some(({ lineage }) => at_work(lineage)))) return refuse('session_alive');
+    for (const run of runs) this.runs.delete(run.id);
+    for (const draft of this.drafts.values()) if (draft.playbook === id) this.drafts.delete(draft.id);
+    this.held.delete(id);
+    return ok();
   }
 
   private start({ record }: Held, { if_rev, note: said, notes = [] }: Extract<PlaybookAction, { action: 'run' }>, at: number): Answer {
