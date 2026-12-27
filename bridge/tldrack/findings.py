@@ -56,7 +56,7 @@ from types import MappingProxyType
 from typing import Any
 
 from tldrack.plans import LINEAGE
-from tldrack.rack_db import RackDb
+from tldrack.rack_db import RackDb, where
 from tldrack.shared_memory import (
     AUTHOR_NAME_MAX,
     MEMORY_KEY_MAX,
@@ -961,14 +961,12 @@ class FindingStore:
 
     def page(self, read: FindingPageRead) -> FindingPage:
         """Newest first by `seq`, which a finding keeps for good: nothing written between two pages moves a row."""
-        wanted = [("state = ?", read.state), ("source_lineage = ?", read.lineage), ("seq < ?", read.before)]
-        held = [(clause, value) for clause, value in wanted if value is not None]
-        where = f" WHERE {' AND '.join(clause for clause, _ in held)}" if held else ""
+        among, held = where(("state = ?", read.state), ("source_lineage = ?", read.lineage), ("seq < ?", read.before))
         with self.db.read() as conn:
             conn.execute("BEGIN")  # one view of the file: the groups and trails are those of these rows
             rows = conn.execute(
-                f"SELECT {_COLUMNS} FROM findings{where} ORDER BY seq DESC LIMIT ?",
-                (*(value for _, value in held), read.limit + 1),
+                f"SELECT {_COLUMNS} FROM findings{among} ORDER BY seq DESC LIMIT ?",
+                (*held, read.limit + 1),
             ).fetchall()
             shown = rows[: read.limit]
             findings = _dressed(shown, _groups(conn), _trails(conn, [row["seq"] for row in shown])) if shown else ()

@@ -91,7 +91,7 @@ from tldrack.lessons.wire import (
     run_waits,
     standing,
 )
-from tldrack.rack_db import RackDb
+from tldrack.rack_db import RackDb, where
 from tldrack.review_wire import REVIEW_DIGEST_RE, digest_of
 
 #: The most an attempt can end with, as JSON: 40 rows of what was tried whose every character is escaped, the texts of a
@@ -599,19 +599,15 @@ class LessonStore:
     def page(self, read: PageRead) -> dict[str, Any]:
         """Newest first by `seq`, which a lesson keeps for good. `state` is a standing: `kept` leaves the expired ones out."""
         state, now = read.get("state"), self._now()
-        wanted = [
+        among, held = where(
             ("state = ?", "kept" if state == "expired" else state),
             ("expires_at > ?", now if state == "kept" else None),
             ("expires_at <= ?", now if state == "expired" else None),
             ("seq < ?", read.get("before")),
-        ]
-        held = [(clause, value) for clause, value in wanted if value is not None]
-        where = f" WHERE {' AND '.join(clause for clause, _ in held)}" if held else ""
+        )
         with self.db.read() as conn:
             conn.execute("BEGIN")
-            rows = conn.execute(
-                f"SELECT * FROM lessons{where} ORDER BY seq DESC LIMIT ?", (*(value for _, value in held), read["limit"] + 1)
-            ).fetchall()
+            rows = conn.execute(f"SELECT * FROM lessons{among} ORDER BY seq DESC LIMIT ?", (*held, read["limit"] + 1)).fetchall()
             unassigned = conn.execute("SELECT COALESCE(SUM(unassigned), 0) FROM lesson_switch").fetchone()[0]
         lessons = [_stored(row) for row in rows[: read["limit"]]]
         more = len(rows) > read["limit"]
