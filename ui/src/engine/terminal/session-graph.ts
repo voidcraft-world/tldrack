@@ -1,5 +1,6 @@
 import { groups_for_parent, type TaskGroup } from '../../agent-rack/task-groups.ts';
 import type { RackSession, SessionIsland } from './multi-terminal-layout.ts';
+import { lead_wait_mark } from './session-status-emoji.ts';
 import { session_families, flatten_family } from './session-families.ts';
 
 /** Layout ignores urgency: status updates must not move a graph under the cursor. */
@@ -16,6 +17,7 @@ export function session_graph(sessions: readonly RackSession[], groups?: readonl
             live: boolean;
             missing: boolean;
             fresh?: true;
+            wait?: NonNullable<ReturnType<typeof lead_wait_mark>>;
             island?: SessionIsland;
         };
     }[] = [];
@@ -23,6 +25,7 @@ export function session_graph(sessions: readonly RackSession[], groups?: readonl
     let row = 0;
     for (const root of roots) {
         for (const { node, depth, ancestors } of flatten_family(root)) {
+            const wait = node.entry.live ? lead_wait_mark(node.entry) : null;
             nodes.push({
                 id: node.id,
                 type: 'session',
@@ -33,6 +36,7 @@ export function session_graph(sessions: readonly RackSession[], groups?: readonl
                     state: node.entry.state,
                     live: node.entry.live,
                     missing: node.missing,
+                    ...(wait ? { wait } : {}),
                     ...(node.entry.fresh ? { fresh: true as const } : {}),
                     ...(node.entry.island ? { island: node.entry.island } : {}),
                 },

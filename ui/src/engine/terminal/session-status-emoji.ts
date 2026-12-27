@@ -16,6 +16,24 @@ import {
 import { SERVICE_SESSION_EMOJI, shows_service_mark } from './service-sessions.ts';
 import type { RackRow } from './multi-terminal-layout.ts';
 
+const LISTENING = {
+    emoji: '👂',
+    label: 'listening for updates',
+    title: 'Listening for worker updates. Safe to close. The lead will hear updates when you resume it.',
+};
+const HELD = {
+    emoji: '💤',
+    label: 'run paused',
+    title: 'Run paused. Safe to close. The pause is saved.',
+};
+
+type WaitRow = Partial<Pick<RackRow, 'state' | 'lead' | 'background_jobs'>>;
+
+export function lead_wait_mark(row: WaitRow) {
+    if (row.state !== 'background' || row.background_jobs !== 1 || !row.lead?.run || row.lead.wait_only !== true) return null;
+    return row.lead.hold ? HELD : LISTENING;
+}
+
 /** One precedence for the rack and 3D bots: dead, cut off, decisions waiting, fresh, service,
  *  unread answer, completed work, then ordinary state. The office relay resolves this before
  *  projecting away the verdict metadata, so a done turn is not mistaken for completed work.
@@ -24,7 +42,7 @@ import type { RackRow } from './multi-terminal-layout.ts';
  *  row that carries the count draws it, which today is a 3D bot's (`agent-office-link.ts`
  *  `waiting_decisions`). A cut-off lead keeps its cut-off mark: it cannot act on any answer. */
 export function session_status_emoji(
-    row: Partial<Pick<RackRow, 'session' | 'state' | 'dim' | 'stop_failure' | 'fresh' | 'inferred_job' | 'exited' | 'work_done'>> & {
+    row: WaitRow & Partial<Pick<RackRow, 'session' | 'dim' | 'stop_failure' | 'fresh' | 'inferred_job' | 'exited' | 'work_done'>> & {
         waiting_decisions?: number;
     },
     now_s: number
@@ -40,10 +58,12 @@ export function session_status_emoji(
     if (answer_to_read_shown(row.state, row.work_done, dead)) return ANSWER_TO_READ_EMOJI;
     if (answer_read_shown(row.state, row.work_done, dead)) return ANSWER_READ_EMOJI[row.state];
     if (work_done_shown(row.state, row.work_done ? true : null, dead)) return WORK_DONE_EMOJI[row.state];
-    return display_state_emoji(row.state ?? 'unknown');
+    return lead_wait_mark(row)?.emoji ?? display_state_emoji(row.state ?? 'unknown');
 }
 
 const STATUS_EMOJIS = new Set([
+    LISTENING.emoji,
+    HELD.emoji,
     ...(['attention', 'done', 'free', 'background', 'busy', 'unknown'] as const).map(display_state_emoji),
     DEAD_SESSION_EMOJI,
     FRESH_SESSION_EMOJI,

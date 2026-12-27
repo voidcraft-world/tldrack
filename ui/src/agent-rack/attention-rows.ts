@@ -70,7 +70,7 @@ export function attention_rows(
         result.push({
             kind: 'cohort',
             cohort: label,
-            text: `${label} · ${count}`,
+            text: label === PAUSED_COHORT_LABEL ? `${label} (${count})` : `${label} · ${count}`,
             dim: false,
             focused: false,
             actions: [],

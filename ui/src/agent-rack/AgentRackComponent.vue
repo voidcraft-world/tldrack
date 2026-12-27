@@ -33,7 +33,7 @@ import {
     type RowSegment,
 } from '../engine/terminal/multi-terminal-layout.ts';
 import { session_name_error } from '../engine/terminal/session-name.ts';
-import { session_status_emoji } from '../engine/terminal/session-status-emoji.ts';
+import { lead_wait_mark, session_status_emoji } from '../engine/terminal/session-status-emoji.ts';
 import { shows_service_mark } from '../engine/terminal/service-sessions.ts';
 import {
     OPEN_WORK_BADGE,
@@ -561,8 +561,7 @@ function shows_open_work(row: RackRow): boolean {
     return open_work_kind(row) === 'warning';
 }
 
-/** ⏳ beside a reply-ready / idle parent whose children still work. A background row's own
- *  mark is already ⏳, so it takes no badge. */
+/** ⏳ beside a reply-ready / idle parent whose children still work. Background rows have their own mark. */
 function shows_open_work_waiting(row: RackRow): boolean {
     return row.state !== 'background' && open_work_kind(row) === 'waiting';
 }
@@ -582,6 +581,8 @@ function dot_title(row: RackRow): string {
     const kind = open_work_kind(row);
     const seen = kind === 'seen' ? ` · ${OPEN_WORK_SEEN_TITLE}` : '';
     if (row.state === 'background') {
+        const wait = lead_wait_mark(row);
+        if (wait) return wait.title + seen;
         const jobs = background_jobs_label(row.background_jobs);
         return kind === 'waiting' ? `${jobs} · ${OPEN_WORK_WAITING_TITLE}` : jobs + seen;
     }
@@ -3475,7 +3476,7 @@ onUnmounted(() => {
                         "
                         @click.stop="paused_open = !paused_open"
                     >
-                        <span>{{ band_label(row) }}</span><span aria-hidden="true">{{ paused_expanded ? '▾' : '▸' }}</span>
+                        <span>{{ row.text }}</span><span aria-hidden="true">{{ paused_expanded ? '▾' : '▸' }}</span>
                     </button>
                     <button
                         v-else-if="row.kind === 'cohort' && row.cohort === 'Services'"

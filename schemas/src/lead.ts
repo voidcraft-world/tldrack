@@ -477,6 +477,8 @@ export const decision_answer_response_schema = z.object({
 
 /** Additive `/snapshot` row fields: `lead` on a lead session, `worker` on a worker session. Absent on any other row. */
 export const session_lead_schema = z.object({
+    /** The run's armed wait is this session's only background job. */
+    wait_only: z.literal(true).optional().catch(undefined),
     run: z.string().min(1).max(40).nullable(),
     open_decisions: z.number().int().min(0),
     /** LEAD STALLED, or null. Absent on an older bridge, which reads as never stalled; one this page cannot read
