@@ -81,8 +81,9 @@ describe('a problem that keeps being reported teaches a lesson', () => {
         const packet: LessonProblemPacket = lesson_problem_packet_schema.parse(review_double.packets()[0]);
         assert.deepEqual([packet.problem.id, packet.problem.reports, packet.problem.standing], [problem, 5, 'resolved']);
         assert.ok(packet.evidence.some(({ kind, text }) => kind === 'finding' && text.includes(BUG)));
-        assert.ok(packet.evidence.some(({ kind, text }) => kind === 'pr' && text.includes(PULL)));
-        assert.ok(packet.evidence.some(({ kind }) => kind === 'decision'));
+        const texts = (of: string): string[] => packet.evidence.filter(({ kind }) => kind === of).map(({ text }) => text);
+        assert.deepEqual(texts('pr'), [`Named as its fix by a session\n${PULL}`]);
+        assert.deepEqual(texts('decision'), [`The operator: resolve\nFixed by ${PULL}`]);
         const { session } = await stands();
         await shows(pane(), `Being read in ${session}`);
         review_double.answers(drafts(packet.evidence[0]!.id));
