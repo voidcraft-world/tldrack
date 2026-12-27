@@ -1,11 +1,11 @@
 /**
- * Where the fix of each subject stands, and what one press on FIX or APPLY would start (`FixDesk.vue`, `FixState.vue`,
+ * Where the fix of each subject stands, and what one press on FIX would start (`FixDesk.vue`, `FixState.vue`,
  * `StartFixes.vue`). A subject is a problem (`problem-fixes.ts`) or a lesson (`lesson-fixes.ts`), and nothing here asks which: what
  * is said of each differs, and is `fix-words.ts`. What a job is, and which one holds its subject: owned by `schemas/src/fixes.ts`
  * — see the notes there. When the jobs are read and how a press is sent: owned by `fix-jobs.ts`.
  *
  * FOUR STATES. To do, Working (a job waits for its turn or is at work), Ready for you (a pull request waits for the operator,
- * whoever claimed it), and Done (a problem that is resolved, a lesson that is applied). What is in none of them keeps its own
+ * whoever claimed it), and Done (a problem that is resolved, a lesson that is fixed). What is in none of them keeps its own
  * word: a problem that is deferred or dismissed, a lesson that is a draft, dropped or retired.
  *
  * FIX IS FOR WHAT IS TO DO. A fix whose pull request was set aside does not wait any more, although the subject still names it:
@@ -97,7 +97,8 @@ export interface FixesView {
     rows: ReadonlyMap<string, SubjectFix>;
     /** The press that is out: `fix-jobs.ts` has the names. */
     acting: string | null;
-    stop: (job: FixJob) => void;
+    /** What came of it; null when it was not sent. */
+    stop: (job: FixJob) => Promise<{ ok: boolean; text: string } | null>;
 }
 
 export const is_unsettled = ({ state }: FixJob): boolean => (FIX_UNSETTLED as readonly string[]).includes(state);

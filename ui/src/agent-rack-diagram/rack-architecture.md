@@ -219,7 +219,7 @@ progress. And findings, behind the same switch: a session reports a bug, or clai
 pane. The rack only counts what waits. On the findings page the operator groups reports of one
 problem and decides about them. A fix job is one agent on one problem, or on one kept lesson: only the operator starts it, and it
 ends in a pull request that waits, or in why there is none. It settles nothing: the operator resolves the problem, or marks the
-lesson applied, once GitHub says that the change has landed. When a
+lesson fixed, once GitHub says that the change has landed. When a
 problem's START asked for it, the bridge does both: it merges, proves it, resolves and closes.
 
 ```mermaid
@@ -278,7 +278,7 @@ flowchart TD
     finisher -->|"gh pr merge"| github
     finisher -->|"landed: resolved"| findings
     finisher -->|"repair · close"| fixer
-    lessonstore["LessonStore (rack.sqlite)<br/>APPLY: a kept lesson that becomes code"]
+    lessonstore["LessonStore (rack.sqlite)<br/>FIX: a kept lesson that becomes code"]
     fixjobs -->|"ready: the lesson's claim, the same way"| lessonstore
     checklists -->|"the source session's progress, by lineage"| findingroute
 ```
@@ -318,7 +318,7 @@ a worker only in its own brief, and its lead is not told. Off until the operator
 ```mermaid
 flowchart TD
     waits["Rack › TO REVIEW<br/>runs and drafts that wait"]
-    page["Findings page › LESSONS<br/>reflect · keep · drop · renew · retire<br/>APPLY starts a fix job · MARK APPLIED: two presses<br/>MARK ALL APPLIED: a list, then one press"]
+    page["Findings page › LESSONS<br/>one card at a time: reflect · keep · drop · renew · retire<br/>FIX starts a fix job · MARK FIXED: two presses<br/>MARK ALL FIXED: a list, then one press"]
     route["/lessons (bridge)<br/>loopback, no-store"]
     problem["Findings page › FINDINGS<br/>MAKE A LESSON in a problem with 3 reports or more"]
     service["LessonService<br/>one thread, one reading at a time"]

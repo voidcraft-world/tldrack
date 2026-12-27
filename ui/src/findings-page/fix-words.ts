@@ -1,5 +1,5 @@
 /**
- * What the page says of a fix job, where a problem and a lesson differ: FIX and RESOLVE ALL FIXED, or APPLY and MARK ALL APPLIED.
+ * What the page says of a fix job, where a problem and a lesson differ: RESOLVE ALL FIXED, or MARK ALL FIXED. FIX is one word for both.
  * Everything else of the two is one mechanism: owned by `fix-rows.ts`, `fix-jobs.ts` and `resolve-fixed.ts`.
  */
 import type { FixOutcome, FixSubjectKind } from '@tldrack/schemas/fixes.ts';
@@ -79,32 +79,30 @@ export const PROBLEM_WORDS: FixWords = {
 
 export const LESSON_WORDS: FixWords = {
     kind: 'lesson',
-    go: 'APPLY',
-    job: 'job',
-    does: 'It turns the lesson into a script, a test, a hook or a skill, in a new worktree, and ends with a pull request. Nothing is merged or marked applied by it.',
-    cannot: 'The agent could not apply it',
+    go: 'FIX',
+    job: 'fix job',
+    does: 'It turns the lesson into a script, a test, a hook or a skill, in a new worktree, and ends with a pull request. Nothing is merged or marked fixed by it.',
+    cannot: 'The agent could not fix it',
     taken: {
-        todo: 'This bridge cannot apply it.',
-        working: 'A job has it already.',
+        todo: 'This bridge cannot fix it.',
+        working: 'A fix job has it already.',
         ready: 'It has a pull request that waits for you.',
-        done: 'It is applied.',
+        done: 'It is fixed.',
     },
     left: {
         ...LEFT,
-        has_job: 'a job has it already',
         bad_state: 'it is not kept or paused any more',
-        full: 'there is no room for another pull request on it',
     },
     settle: {
-        all: 'MARK ALL APPLIED',
-        about: 'Shows every lesson here that waits with a pull request. It marks nothing yet.',
-        press: (count) => `MARK ${count} APPLIED`,
+        all: 'MARK ALL FIXED',
+        about: 'Shows every lesson that waits with a pull request. It marks nothing yet.',
+        press: (count) => `MARK ${count} FIXED`,
         doing: 'Marking',
-        unread: 'Every lesson here has to be read before these can be marked…',
+        unread: 'Every lesson has to be read before these can be marked…',
         records: 'The pull request takes the place of the lesson, and no later step is given it.',
-        none: 'No lesson here waits with a pull request.',
+        none: 'No lesson waits with a pull request.',
         again: 'Tick it to mark it as it is now.',
-        done: (done, of) => `Marked ${done} of ${counted(of, 'lesson')} applied.`,
+        done: (done, of) => `Marked ${done} of ${counted(of, 'lesson')} fixed.`,
         go_on: 'MARK',
     },
 };

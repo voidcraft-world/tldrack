@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * The head of a section under the rack's session list: its name, what it says at a glance, and the press that opens and
- * folds it. `LessonsBar.vue`, `ReviewPanel.vue`, `SharedMemoryBar.vue`, `TrialArmsBar.vue` and `ScriptRunsBar.vue` draw it.
+ * folds it. `ReviewPanel.vue`, `SharedMemoryBar.vue`, `TrialArmsBar.vue` and `ScriptRunsBar.vue` draw it.
  *
  * ON A PAGE OF ITS OWN A SECTION IS ALWAYS OPEN (`findings-page/SectionTab.vue`). There the head presses itself, once, when
  * nothing it waits for is still out, and is a line of text from then on. Once and no more: a section that was folded all the

@@ -1,9 +1,9 @@
 """The browser journeys in CI: one job's share of them run, timed, and read into a verdict.
 
-    python3 scripts/ci_journeys.py run --shard 1/3        # that share, one journey after another
-    python3 scripts/ci_journeys.py verdict --shard 1/3    # the journeys failed: into the run summary, exit 1 on any
-    python3 scripts/ci_journeys.py ran --shard 1/3        # every journey of the share ran, and the sanitize half: exit 1 otherwise
-    python3 scripts/ci_journeys.py budget --shard 1/3 --seconds 240   # what each journey took: exit 1 past the budget
+    python3 scripts/ci_journeys.py run --shard 1/6        # that share, one journey after another
+    python3 scripts/ci_journeys.py verdict --shard 1/6    # the journeys failed: into the run summary, exit 1 on any
+    python3 scripts/ci_journeys.py ran --shard 1/6        # every journey of the share ran, and the sanitize half: exit 1 otherwise
+    python3 scripts/ci_journeys.py budget --shard 1/6 --seconds 240   # what each journey took: exit 1 past the budget
 
 Run from the root, where `ui/tests/e2e/*.e2e.ts` is the inventory of journeys the tree holds. It reads two
 environment variables the workflow sets: `RESULTS`, the directory the runs wrote (`journeys.xml` and

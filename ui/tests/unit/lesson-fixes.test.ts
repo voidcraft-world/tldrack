@@ -1,5 +1,5 @@
 /**
- * A lesson as the subject of a fix job (`lesson-fixes.ts`): its states, what APPLY would start, and MARK APPLIED over many. What
+ * A lesson as the subject of a fix job (`lesson-fixes.ts`): its states, what FIX would start, and MARK ALL FIXED over many. What
  * is the same for a problem is in `fix-jobs.test.ts` and `resolve-fixed.test.ts`. Every text is invented.
  */
 import { describe, test } from 'node:test';
@@ -33,7 +33,7 @@ describe('where the code of a lesson stands', () => {
         subject_fixes(lesson_subjects([lesson], NOW), jobs.map((job, i) => make_job(i + 1, lesson.id, job)).reverse()).get(lesson.id)!;
     const said = ({ stage, word, can_fix }: SubjectFix) => [stage, word, can_fix];
 
-    test('the same four states, and APPLY only for one that is kept or paused', () => {
+    test('the same four states, and FIX only for one that is kept or paused', () => {
         const wrong = { run: KEPT.run!, step: 'S1', reason: 'It is wrong', at: 5 };
         assert.deepEqual(said(fix_of(kept(1))), ['todo', 'To do', true]);
         assert.deepEqual(said(fix_of(kept(1, { state: 'paused', reports: 1, wrong }))), ['todo', 'To do', true]);
@@ -88,17 +88,17 @@ describe('where the code of a lesson stands', () => {
         assert.equal(make_applied(older), null);
     });
 
-    test('a bridge that cannot apply a lesson is offered nothing, and nothing is said', () => {
+    test('a bridge that cannot turn a lesson into code is offered nothing, and nothing is said', () => {
         const { claim: _, ...older } = kept(1);
         assert.deepEqual(said(fix_of(older)), [null, 'Kept', false]);
         assert.equal(make_applied(older), null);
     });
 
-    test('APPLY comes back when the pull request is set aside, and one that ended short says why', () => {
+    test('FIX comes back when the pull request is set aside, and one that ended short says why', () => {
         const aside = fix_of(kept(1, { claim: claim(1) }), over(1, { state: 'stopped', pr: pull(1) }));
         assert.deepEqual([aside.stage, aside.can_fix, aside.is_aside], ['todo', true, true]);
         const short = fix_of(kept(1), over(1, { state: 'cannot', reason: 'It is a matter of taste' }));
-        assert.deepEqual([short_text(short.short!, LESSON_WORDS), short.can_fix], ['The agent could not apply it: It is a matter of taste', true]);
+        assert.deepEqual([short_text(short.short!, LESSON_WORDS), short.can_fix], ['The agent could not fix it: It is a matter of taste', true]);
     });
 
     test('a start names the lesson at the rev that was read, and one that moved loses its tick', () => {
@@ -115,7 +115,7 @@ describe('where the code of a lesson stands', () => {
     });
 });
 
-describe('MARK APPLIED', () => {
+describe('MARK ALL FIXED', () => {
     const landed = (...numbers: number[]) => new Map(numbers.map((n) => [pull(n), { ref: pull(n), state: 'landed', reason: null } as FixLanded]));
     const rows_of = (store: LessonRecord[], picks: FixedPicks = new Map()): FixedRow[] => fixed_rows(lesson_subjects(store, NOW), landed(1, 2, 3), picks);
     const claimed = (seq: number): LessonRecord => kept(seq, { claim: claim(seq) });
@@ -150,7 +150,7 @@ describe('MARK APPLIED', () => {
         assert.deepEqual(rows.map(({ id, ticked }) => [id, ticked]), [[id_of(1), true], [id_of(2), true], [id_of(9), false]]);
         assert.deepEqual(fixes_drawn(lesson_subjects(store, NOW)), [pull(1), pull(2), pull(9)], 'what is done is not asked about');
         const { sent, send } = bridge(store);
-        assert.equal(line(await mark_ticked(rows, store, send)), 'Marked 2 of 2 lessons applied.');
+        assert.equal(line(await mark_ticked(rows, store, send)), 'Marked 2 of 2 lessons fixed.');
         assert.deepEqual(sent[0], { do: 'send', action: { action: 'applied', id: id_of(1), if_rev: KEPT.rev, link: pull(1) } });
         assert.deepEqual(rows_of(store).map(({ id }) => id), [id_of(9)]);
     });
@@ -159,14 +159,14 @@ describe('MARK APPLIED', () => {
         for (const how of ['stale', 'gone', 'moved_on'] as const) {
             const store = [claimed(1), claimed(2), claimed(3)];
             const result = await mark_ticked(rows_of(store), store, bridge(store, { [id_of(2)]: how }).send);
-            assert.match(line(result), /^Marked 2 of 3 lessons applied\. Left 1 that changed meanwhile: “When .*Lesson 2”\.$/, how);
+            assert.match(line(result), /^Marked 2 of 3 lessons fixed\. Left 1 that changed meanwhile: “When .*Lesson 2”\.$/, how);
         }
         for (const [how, why] of [['off', /Not recorded: lessons are off\. MARK goes on from there\.$/], ['lost', /Not confirmed: no answer\./], ['hidden', /hidden/]] as const) {
             const store = [claimed(1), claimed(2), claimed(3)];
             const { sent, send } = bridge(store, { [id_of(2)]: how });
             const result = await mark_ticked(rows_of(store), store, send);
             assert.equal(sent.length, 2, how);
-            assert.match(line(result), /^Marked 1 of 3 lessons applied\. Stopped at “When .*Lesson 2”\./);
+            assert.match(line(result), /^Marked 1 of 3 lessons fixed\. Stopped at “When .*Lesson 2”\./);
             assert.match(line(result), why);
         }
     });

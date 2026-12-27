@@ -31,7 +31,7 @@ const when = (at: number): string => new Date(at * 1000).toLocaleString();
             <button
                 v-if="lesson.problem"
                 type="button"
-                class="lessons__press rack-panel-action"
+                class="rack-panel-action"
                 data-act="show-problem"
                 :disabled="disabled"
                 @click="emit('show_finding', lesson.problem)"
@@ -41,7 +41,7 @@ const when = (at: number): string => new Date(at * 1000).toLocaleString();
             <button
                 v-if="lesson.again_problems"
                 type="button"
-                class="lessons__press rack-panel-action"
+                class="rack-panel-action"
                 data-act="show-again"
                 :disabled="disabled"
                 @click="emit('show_finding', lesson.again_problems.problem)"
@@ -51,7 +51,7 @@ const when = (at: number): string => new Date(at * 1000).toLocaleString();
             <button
                 v-if="lesson.came_back_problems && lesson.came_back_problems.problem !== lesson.problem"
                 type="button"
-                class="lessons__press rack-panel-action"
+                class="rack-panel-action"
                 data-act="show-came-back"
                 :disabled="disabled"
                 @click="emit('show_finding', lesson.came_back_problems.problem)"
@@ -66,7 +66,8 @@ const when = (at: number): string => new Date(at * 1000).toLocaleString();
 .origin {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px;
+    gap: 6px;
+    margin-top: 6px;
 }
 .origin__line {
     flex: 1 1 100%;

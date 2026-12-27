@@ -928,7 +928,7 @@
           "lessons": "off"
         },
         {
-          "note": "APPLY while they are",
+          "note": "FIX while they are",
           "at": 1770300100,
           "as": "operator",
           "act": {"action":"start","press":"press-000031","subjects":[{"id":"L-00000001","if_rev":2,"repository":"recipe-box-0123abcd"}]},
@@ -948,7 +948,7 @@
           "reply": {"suggested":[{"subject":"L-00000001","repository":"recipe-box-0123abcd"}],"repositories":["recipe-box-0123abcd","tide-table-4567cdef"],"finish":true}
         },
         {
-          "note": "APPLY",
+          "note": "FIX",
           "at": 1770300130,
           "as": "operator",
           "act": {"action":"start","press":"press-000032","subjects":[{"id":"L-00000001","if_rev":2,"repository":"recipe-box-0123abcd"}]},
@@ -1017,7 +1017,7 @@
           "reply": {"ok":false,"code":"not_operator","error":"only the operator may do this"}
         },
         {
-          "note": "MARK APPLIED from a page that has not seen the claim",
+          "note": "MARK FIXED from a page that has not seen the claim",
           "at": 1770300220,
           "as": "operator",
           "lesson": {"act":{"action":"applied","id":"L-00000001","if_rev":2,"link":"https://github.com/sample-org/recipe-box/pull/31"}},
@@ -1025,7 +1025,7 @@
           "reply": {"ok":false,"code":"stale_rev","lesson":{"id":"L-00000001","seq":1,"rev":3,"repository":"recipe-box-0123abcd","run":"R0501-0a01","at":1770300030,"updated_at":1770300170,"state":"kept","expires_at":1775484050,"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]},"evidence":["e1"],"confidence":"medium","why":"One failure and its fix.","again":0,"reports":0,"wrong":null,"runs":3,"claim":{"link":"https://github.com/sample-org/recipe-box/pull/31","at":1770300170},"applied":null,"came_back":null,"again_problems":null,"came_back_problems":null,"back":null},"error":"the lesson has changed since that rev"}
         },
         {
-          "note": "MARK APPLIED: it is retired, and names what took its place",
+          "note": "MARK FIXED: it is retired, and names what took its place",
           "at": 1770300230,
           "as": "operator",
           "lesson": {"act":{"action":"applied","id":"L-00000001","if_rev":3,"link":"https://github.com/sample-org/recipe-box/pull/31","reason":"A test refuses it now"}},
@@ -1240,7 +1240,7 @@
           "reply": {"ok":true,"job":"FIX-00000004","pr":"https://github.com/sample-org/recipe-box/pull/33","replayed":false}
         },
         {
-          "note": "MARK APPLIED again from a page that has not seen that claim",
+          "note": "MARK FIXED again from a page that has not seen that claim",
           "at": 1770300520,
           "as": "operator",
           "lesson": {"act":{"action":"applied","id":"L-00000001","if_rev":5,"link":"https://github.com/sample-org/recipe-box/pull/33"}},
@@ -1248,7 +1248,7 @@
           "reply": {"ok":false,"code":"stale_rev","lesson":{"id":"L-00000001","seq":1,"rev":6,"repository":"recipe-box-0123abcd","run":"R0501-0a01","at":1770300030,"updated_at":1770300510,"state":"retired","expires_at":1775484050,"cue":"a step renames a column","lesson":"Search the views for the old name first.","scope":{"paths":[],"terms":["column"]},"evidence":["e1"],"confidence":"medium","why":"One failure and its fix.","again":2,"reports":0,"wrong":null,"runs":3,"claim":{"link":"https://github.com/sample-org/recipe-box/pull/33","at":1770300510},"applied":{"link":"https://github.com/sample-org/recipe-box/pull/31","at":1770300230},"came_back":{"runs":2,"run":"R0506-0a06","at":1770300300},"again_problems":null,"came_back_problems":null,"back":"applied_fix_waits"},"error":"the lesson has changed since that rev"}
         },
         {
-          "note": "MARK APPLIED again: it came back no more, and the history keeps both",
+          "note": "MARK FIXED again: it came back no more, and the history keeps both",
           "at": 1770300530,
           "as": "operator",
           "lesson": {"act":{"action":"applied","id":"L-00000001","if_rev":6,"link":"https://github.com/sample-org/recipe-box/pull/33","reason":"The test covers views too"}},
@@ -1387,7 +1387,7 @@
           "lesson": {"end":{"run":"R0603-0b03","title":"Run 3","repository":"recipe-box-0123abcd","friction":true}}
         },
         {
-          "note": "APPLY the first",
+          "note": "FIX the first",
           "at": 1770400100,
           "as": "operator",
           "act": {"action":"start","press":"press-000040","subjects":[{"id":"L-00000001","if_rev":2,"repository":"recipe-box-0123abcd"}]},

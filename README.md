@@ -169,7 +169,7 @@ most 2.00 USD at list price, and nothing is sent until you switch it on, add a l
 call past the plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near the limit, and
 switching extra usage off there is the sure way. **LEAD lessons**, off by default too, starts a session that reads a finished
 LEAD run and drafts at most one lesson from it, which you keep or drop. It is a session like any other, on your own plan, and
-only your press on REFLECT, or on MAKE A LESSON in a problem that keeps being reported, starts one. **APPLY** has an agent turn a
+only your press on REFLECT, or on MAKE A LESSON in a problem that keeps being reported, starts one. **FIX** has an agent turn a
 kept lesson into code. [How reviews are set up](bridge/README.md#adversarial-review-and-your-claude-plan) ·
 [How lessons work](bridge/README.md#lead-lessons).
 
