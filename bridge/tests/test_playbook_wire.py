@@ -220,6 +220,18 @@ def test_what_has_no_place_is_laid_out(case):
     assert given == case["steps"]
 
 
+@pytest.mark.parametrize("case", EXCHANGE["joins"], ids=lambda case: case["why"])
+def test_the_new_steps_of_a_draft_join_an_open_run(case):
+    run, base, draft = (
+        {"steps": [{"id": name, "after": after} for name, after in case[of].items()]} for of in ("run", "base", "draft")
+    )
+    before = copy.deepcopy(run)
+    got = wire.joined(run, case["states"], base, draft)
+    said = got and {"after": {step["id"]: step["after"] for step in got.body["steps"]}, "added": got.added, "waits": got.waits}
+    assert said == case["joined"]
+    assert run == before
+
+
 @pytest.mark.parametrize("case", EXCHANGE["folds"], ids=lambda case: case["why"])
 def test_a_save_folds_only_a_plain_one(case):
     assert wire.folds({**case, "at": 1000}, case["pinned"], 1000 + case["after"]) is case["folds"]

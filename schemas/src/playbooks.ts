@@ -430,6 +430,45 @@ export function playbook_freed(steps: ReadonlyArray<Pick<PlaybookStep, 'id' | 'a
   return steps.filter(({ id, after }) => states.get(id) === 'waiting' && after.every((name) => is_settled(states.get(name)))).map(({ id }) => id);
 }
 
+/** What JOIN makes of an open run: its body with the new steps at the end, their ids there, and the steps that now wait for one of them. */
+export interface PlaybookJoined {
+  body: PlaybookBody;
+  added: string[];
+  waits: string[];
+}
+/**
+ * The steps that are new in a draft, added to an open run. `base` is the version the draft was written against: a step is new
+ * when that one does not have it. Nothing else of the draft reaches the run, but for one thing: a step of the run that still
+ * waits also waits for the new ones that the draft puts before it. One that has begun does not. An id the run has already gets
+ * a number. Null: no step is new, one follows a step this run does not have, the run would have too many, or they would wait
+ * for each other.
+ */
+export function playbook_joined(run: PlaybookBody, states: ReadonlyMap<string, PlaybookStepState>, base: PlaybookBody, draft: PlaybookBody): PlaybookJoined | null {
+  const known = new Set(base.steps.map(({ id }) => id));
+  const there = new Set(run.steps.map(({ id }) => id));
+  const fresh = draft.steps.filter(({ id }) => !known.has(id));
+  const taken = new Set([...there, ...draft.steps.map(({ id }) => id)]);
+  const called = new Map<string, string>();
+  for (const { id } of fresh) {
+    let name = id;
+    for (let n = 2; there.has(id) && taken.has(name); n++) name = `${id.slice(0, 13)}-${n}`;
+    taken.add(name);
+    called.set(id, name);
+  }
+  if (fresh.length === 0 || run.steps.length + fresh.length > PLAYBOOK_STEPS_MAX) return null;
+  if (fresh.some(({ after }) => after.some((id) => !called.has(id) && !there.has(id)))) return null;
+  const waits: string[] = [];
+  const steps = run.steps.map((step) => {
+    const before = known.has(step.id) && states.get(step.id) === 'waiting' ? draft.steps.find(({ id }) => id === step.id)?.after.flatMap((id) => called.get(id) ?? []) : undefined;
+    if (!before?.length) return step;
+    waits.push(step.id);
+    return { ...step, after: [...step.after, ...before] };
+  });
+  const added = fresh.map((step) => ({ ...step, id: called.get(step.id)!, after: step.after.map((id) => called.get(id) ?? id) }));
+  const body = { ...run, steps: [...steps, ...added] };
+  return playbook_waves(body.steps) === null ? null : { body, added: added.map(({ id }) => id), waits };
+}
+
 /**
  * What a step waits for, and the one state it can be said of. `asks`: its session waits for an answer, or its agent said
  * so with `ask`. `stopped`: its turn ended with neither a question nor a `done`. `gone`: it has no session any more. `held`: its turn has come and it cannot start yet,
@@ -543,7 +582,7 @@ export const playbook_run_schema = z
     ...run_fields,
     /** 1 while it is open, 2 once it is over: a step has a rev of its own. */
     rev: rev_schema,
-    /** The playbook as it was run. */
+    /** The playbook as it was run, and after its steps the ones that were `added`. */
     body: playbook_body_schema,
     /** One for each step of `body`, in its order. */
     steps: z.array(playbook_run_step_schema).min(1).max(PLAYBOOK_STEPS_MAX),
@@ -551,6 +590,8 @@ export const playbook_run_schema = z
     learned: z.array(playbook_learned_schema),
     /** The versions it led to, newest first: by itself, or with KEEP. */
     taught: z.array(playbook_version_schema),
+    /** The steps the operator added to it alone with `join`, while it was open. Left out when there is none. It offers nothing of theirs. */
+    added: z.array(step_id_schema).min(1).max(PLAYBOOK_STEPS_MAX).optional(),
   })
   .refine(...has_an_end)
   .superRefine((run, ctx) => {
@@ -568,6 +609,7 @@ export const playbook_run_schema = z
     if ((run.state === 'open') !== (run.rev === 1)) issue(['rev'], 'a run has changed once it is over');
     if (run.state === 'open' && run.learned.length + run.taught.length > 0) issue(['learned'], 'a run teaches once it is over');
     if (run.taught.some((version) => version.run !== run.id)) issue(['taught'], 'names this run');
+    if (run.added && !same(run.added, run.steps.slice(-run.added.length).map(({ step }) => step))) issue(['added'], 'are its last steps, in order');
   });
 export type PlaybookRun = z.infer<typeof playbook_run_schema>;
 
@@ -651,15 +693,28 @@ export const playbook_keep_schema = z.strictObject({
 });
 /** Make a draft a playbook, or a version of the one it changes, as it is or as the operator edited it. `if_rev` is that playbook's, 0 for a new one. */
 export const playbook_accept_schema = z.strictObject({ action: z.literal('accept'), draft: playbook_draft_id_schema, if_rev: from_rev_schema, body: playbook_written_schema.optional() });
+/**
+ * JOIN: add the new steps of a draft to the open run of its playbook, once: owned by `playbook_joined`, see the note there.
+ * `if_rev` is the run's. `waits` are the steps that will wait for the new ones, as the operator saw them: when one has begun
+ * meanwhile this is `bad_state`. The playbook stays as it is unless `save` is true, which also accepts the draft. The draft goes.
+ */
+export const playbook_join_schema = z.strictObject({
+  action: z.literal('join'),
+  draft: playbook_draft_id_schema,
+  ...of_run,
+  waits: z.array(step_id_schema).max(PLAYBOOK_STEPS_MAX),
+  save: z.boolean(),
+  body: playbook_written_schema.optional(),
+});
 /** Delete a draft. It never changes, so there is no rev to name. */
 export const playbook_discard_schema = z.strictObject({ action: z.literal('discard'), draft: playbook_draft_id_schema });
-/** DESCRIBE IT: start a session in a saved directory that writes a draft, of a new playbook or of a change to one. The bridge writes its prompt. */
+/** DESCRIBE IT: start a session in a saved directory that writes a draft of a new playbook. With `id`, ASK: it answers a question about that one, or writes a change to it. The bridge writes its prompt. */
 export const playbook_describe_schema = z
   .strictObject({ action: z.literal('describe'), about: text_schema(PLAYBOOK_ABOUT_MAX), directory: directory_schema, id: playbook_id_schema.optional(), if_rev: from_rev_schema })
   .refine(...names_its_rev);
 
 export const PLAYBOOK_ACTIONS = ['save', 'archive', 'delete', 'undo', 'run', 'done', 'skip', 'retry', 'stop', 'close_sessions', 'keep'] as const;
-export const PLAYBOOK_DRAFT_ACTIONS = ['accept', 'discard', 'describe'] as const;
+export const PLAYBOOK_DRAFT_ACTIONS = ['accept', 'join', 'discard', 'describe'] as const;
 export const playbook_action_schema = z.discriminatedUnion('action', [
   playbook_save_schema,
   playbook_archive_schema,
@@ -671,6 +726,7 @@ export const playbook_action_schema = z.discriminatedUnion('action', [
   playbook_run_action_schema,
   playbook_keep_schema,
   playbook_accept_schema,
+  playbook_join_schema,
   playbook_discard_schema,
   playbook_describe_schema,
 ]);
@@ -680,7 +736,7 @@ export type PlaybookActionInput = z.input<typeof playbook_action_schema>;
 /** 200 for `save`, `archive`, `undo`, `keep` and `accept`: the playbook as it stands after it. */
 export const playbook_saved_reply_schema = z.object({ ok: z.literal(true), playbook: playbook_schema });
 export type PlaybookSavedReply = z.infer<typeof playbook_saved_reply_schema>;
-/** 200 for `done`, `skip`, `retry` and `stop`: the run as it stands after it. */
+/** 200 for `done`, `skip`, `retry`, `stop` and `join`: the run as it stands after it. */
 export const playbook_run_action_reply_schema = z.object({ ok: z.literal(true), run: playbook_run_schema });
 export type PlaybookRunActionReply = z.infer<typeof playbook_run_action_reply_schema>;
 /** 200 for `run`. `replayed`: it was open already. `missing`: skills a step names that its directory does not have. The run started all the same. */
@@ -761,8 +817,9 @@ export type PlaybookFinishReply = z.infer<typeof playbook_finish_reply_schema>;
 // ── A draft: POST /playbook/draft ─────────────────────────────────────────────────────────────────────────────
 
 /** Propose a playbook, or with `id` a change to one. `if_rev` is the rev it was written against, 0 for a new one. The same
- *  one again from the same session, while it waits, is the draft that is there: an answer that was lost can be asked for again. */
-export const playbook_propose_schema = z.strictObject({ id: playbook_id_schema.optional(), if_rev: from_rev_schema, body: playbook_written_schema }).refine(...names_its_rev);
+ *  one again from the same session, while it waits, is the draft that is there: an answer that was lost can be asked for again.
+ *  `replaces`: a draft of this session that still waits, of the same playbook. The new one takes its place. */
+export const playbook_propose_schema = z.strictObject({ id: playbook_id_schema.optional(), if_rev: from_rev_schema, body: playbook_written_schema, replaces: playbook_draft_id_schema.optional() }).refine(...names_its_rev);
 export type PlaybookPropose = z.infer<typeof playbook_propose_schema>;
 export const playbook_propose_reply_schema = z.object({ ok: z.literal(true), draft: playbook_draft_id_schema });
 export type PlaybookProposeReply = z.infer<typeof playbook_propose_reply_schema>;
@@ -823,12 +880,16 @@ export const playbook_row_schema = z
   .refine(...archive_is_idle);
 export type PlaybookRow = z.infer<typeof playbook_row_schema>;
 
-/** A session that DESCRIBE IT started, while no draft of it has come. `asks` waits for the operator's answers, `writing` works, and
- *  `idle` does neither. `label` is the rack's name for it. */
+/** A session that DESCRIBE IT started, while no draft of it has come, or one that ASK started about a `playbook`, for as long as
+ *  it is there: `drafted` says whether it has proposed. `asks` waits for the operator's answers, `writing` works, and `idle` does
+ *  neither. `label` is the rack's name for it. */
 export const playbook_writer_schema = z.object({
   session: z.string().min(1),
   label: z.string().nullable(),
   state: z.enum(['writing', 'asks', 'idle']),
+  /** Null: it writes a new one. So it is from a bridge that predates ASK. */
+  playbook: playbook_id_schema.nullable().default(null),
+  drafted: z.boolean().default(false),
 });
 export type PlaybookWriter = z.infer<typeof playbook_writer_schema>;
 

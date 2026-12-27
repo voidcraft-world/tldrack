@@ -1,5 +1,5 @@
 {
-  "about": "Every request, reply, refusal and state change of playbooks. Owner: schemas/src/playbooks.ts. `scenarios`: each starts from an empty store and is replayed in order; every status and reply must match (a refusal’s wording is the bridge’s own). A step is one request, or one thing the bridge does itself: act (POST /playbooks/action), verb (POST /playbook/step), propose (POST /playbook/draft), read (GET /playbooks?), skills (GET /playbooks/skills?), claim (the engine asks for a step to start, with the lineage made for it and the directories other work holds), start (that session is there: `up`, or never came: `lost`), live (every live session from now on, no reply), hears (what a session asks, no reply), hold (why a ready step does not start, no reply) and row (what the snapshot says of a session). `as` is who asks: the operator with the decision secret, a key of `sessions`, or a stranger. `at` is the clock. `off`: the switch is off for this step alone. `starts`: the session DESCRIBE IT gets, null when no account can start one. `times`: the verb is sent so often, with # in its text as the count from 1, and the reply is the last one’s. Ids are given from P-00000001, RUN-00000001 and DRAFT-00000001 onward. {\"$\": name} stands for a body of `bodies`: as it is `written` in a request, `whole` in a reply. `accepted` and `refused` change one place, `at`, of a request in `requests`: to `value`, to a text `repeat`ed, to a list `fill`ed with so many copies with # as the count from 1, or `absent`. `refused_at` is the place the refusal names. `reads` are queries every parser refuses. `others` are replies no scenario can lead to. `waves`, `layouts` and `folds` are three rules worked out. Playbooks, directories and text are invented.",
+  "about": "Every request, reply, refusal and state change of playbooks. Owner: schemas/src/playbooks.ts. `scenarios`: each starts from an empty store and is replayed in order; every status and reply must match (a refusal’s wording is the bridge’s own). A step is one request, or one thing the bridge does itself: act (POST /playbooks/action), verb (POST /playbook/step), propose (POST /playbook/draft), read (GET /playbooks?), skills (GET /playbooks/skills?), claim (the engine asks for a step to start, with the lineage made for it and the directories other work holds), start (that session is there: `up`, or never came: `lost`), live (every live session from now on, no reply), hears (what a session asks, no reply), hold (why a ready step does not start, no reply) and row (what the snapshot says of a session). `as` is who asks: the operator with the decision secret, a key of `sessions`, or a stranger. `at` is the clock. `off`: the switch is off for this step alone. `starts`: the session DESCRIBE IT gets, null when no account can start one. `times`: the verb is sent so often, with # in its text as the count from 1, and the reply is the last one’s. Ids are given from P-00000001, RUN-00000001 and DRAFT-00000001 onward. {\"$\": name} stands for a body of `bodies`: as it is `written` in a request, `whole` in a reply. `accepted` and `refused` change one place, `at`, of a request in `requests`: to `value`, to a text `repeat`ed, to a list `fill`ed with so many copies with # as the count from 1, or `absent`. `refused_at` is the place the refusal names. `reads` are queries every parser refuses. `others` are replies no scenario can lead to. `waves`, `layouts`, `joins` and `folds` are four rules worked out. Playbooks, directories and text are invented.",
   "world": {
     "directories": [{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}],
     "skills": {
@@ -76,6 +76,22 @@
     "proposed_change": {
       "written": {"format":"tldrack-playbook/1","title":"Press the flowers","steps":[{"id":"press","kind":"agent","title":"Press the flowers","directory":"/srv/projects/garden-map","instruction":"Press each flower.","ask_first":true},{"id":"label","kind":"agent","title":"Label them","directory":"/srv/projects/garden-map","instruction":"Name each flower.","after":["press"]},{"id":"frame","kind":"you","title":"Frame the best one","after":["label"]}]},
       "whole": {"format":"tldrack-playbook/1","title":"Press the flowers","summary":"","learn":"ask","steps":[{"kind":"agent","id":"press","title":"Press the flowers","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/garden-map","instruction":"Press each flower.","skills":[],"ask_first":true,"caveats":[],"usual":[]},{"kind":"agent","id":"label","title":"Label them","after":["press"],"position":{"x":320,"y":0},"directory":"/srv/projects/garden-map","instruction":"Name each flower.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"you","id":"frame","title":"Frame the best one","after":["label"],"position":{"x":640,"y":0}}]}
+    },
+    "joining": {
+      "written": {"format":"tldrack-playbook/1","title":"Tidy two projects","steps":[{"id":"S1","kind":"agent","title":"Tidy the recipe box","directory":"/srv/projects/recipe-box","instruction":"Sort the notes by name."},{"id":"S2","kind":"agent","title":"Tidy the tide table","directory":"/srv/projects/tide-table","instruction":"Sort the notes by date.","after":["S1"]},{"id":"S3","kind":"agent","title":"Weed the map","directory":"/srv/projects/garden-map","instruction":"Take out what is twice.","after":["S1"]}]},
+      "whole": {"format":"tldrack-playbook/1","title":"Tidy two projects","summary":"","learn":"ask","steps":[{"kind":"agent","id":"S1","title":"Tidy the recipe box","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort the notes by name.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"S2","title":"Tidy the tide table","after":["S1"],"position":{"x":320,"y":0},"directory":"/srv/projects/tide-table","instruction":"Sort the notes by date.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"S3","title":"Weed the map","after":["S1"],"position":{"x":320,"y":160},"directory":"/srv/projects/garden-map","instruction":"Take out what is twice.","skills":[],"ask_first":false,"caveats":[],"usual":[]}]}
+    },
+    "joining_between": {
+      "written": {"format":"tldrack-playbook/1","title":"Tidy two projects","steps":[{"id":"S1","kind":"agent","title":"Tidy the recipe box","directory":"/srv/projects/recipe-box","instruction":"Sort the notes by name."},{"id":"S2","kind":"agent","title":"Tidy the tide table","directory":"/srv/projects/tide-table","instruction":"Sort the notes by date.","after":["S1","S3"]},{"id":"S3","kind":"agent","title":"Weed the map","directory":"/srv/projects/garden-map","instruction":"Take out what is twice.","after":["S1"]}]},
+      "whole": {"format":"tldrack-playbook/1","title":"Tidy two projects","summary":"","learn":"ask","steps":[{"kind":"agent","id":"S1","title":"Tidy the recipe box","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort the notes by name.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"S2","title":"Tidy the tide table","after":["S1","S3"],"position":{"x":640,"y":0},"directory":"/srv/projects/tide-table","instruction":"Sort the notes by date.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"S3","title":"Weed the map","after":["S1"],"position":{"x":320,"y":0},"directory":"/srv/projects/garden-map","instruction":"Take out what is twice.","skills":[],"ask_first":false,"caveats":[],"usual":[]}]}
+    },
+    "joining_look": {
+      "written": {"format":"tldrack-playbook/1","title":"Tidy two projects","steps":[{"id":"S1","kind":"agent","title":"Tidy the recipe box","directory":"/srv/projects/recipe-box","instruction":"Sort the notes by name."},{"id":"S2","kind":"agent","title":"Tidy the tide table","directory":"/srv/projects/tide-table","instruction":"Sort the notes by date.","after":["S1"]},{"id":"S3","kind":"you","title":"Look at the recipes","after":["S1"]}]},
+      "whole": {"format":"tldrack-playbook/1","title":"Tidy two projects","summary":"","learn":"ask","steps":[{"kind":"agent","id":"S1","title":"Tidy the recipe box","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort the notes by name.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"S2","title":"Tidy the tide table","after":["S1"],"position":{"x":320,"y":0},"directory":"/srv/projects/tide-table","instruction":"Sort the notes by date.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"you","id":"S3","title":"Look at the recipes","after":["S1"],"position":{"x":320,"y":160}}]}
+    },
+    "joining_silent": {
+      "written": {"format":"tldrack-playbook/1","title":"Tidy two projects","steps":[{"id":"S1","kind":"agent","title":"Tidy the recipe box","directory":"/srv/projects/recipe-box","instruction":"Sort the notes by name."},{"id":"S2","kind":"agent","title":"Tidy the tide table","directory":"/srv/projects/tide-table","instruction":"Sort the notes by date.","after":["S1"]},{"id":"S4","kind":"agent","title":"Air the map","directory":"/srv/projects/garden-map","after":["S1"]}]},
+      "whole": {"format":"tldrack-playbook/1","title":"Tidy two projects","summary":"","learn":"ask","steps":[{"kind":"agent","id":"S1","title":"Tidy the recipe box","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort the notes by name.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"S2","title":"Tidy the tide table","after":["S1"],"position":{"x":320,"y":0},"directory":"/srv/projects/tide-table","instruction":"Sort the notes by date.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"S4","title":"Air the map","after":["S1"],"position":{"x":320,"y":160},"directory":"/srv/projects/garden-map","instruction":"","skills":[],"ask_first":false,"caveats":[],"usual":[]}]}
     }
   },
   "scenarios": [
@@ -2312,6 +2328,264 @@
       ]
     },
     {
+      "name": "A draft’s new steps join the open run",
+      "steps": [
+        {
+          "note": "The playbook to add to",
+          "at": 1770000010,
+          "as": "operator",
+          "act": {"action":"save","if_rev":0,"body":{"$":"two"}},
+          "status": 200,
+          "reply": {"ok":true,"playbook":{"id":"P-00000001","rev":1,"updated_at":1770000010,"archived":false,"open_run":null,"body":{"$":"two"}}}
+        },
+        {
+          "note": "It runs",
+          "at": 1770000020,
+          "as": "operator",
+          "act": {"action":"run","id":"P-00000001","if_rev":1},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"two"},"steps":[{"step":"S1","state":"ready","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"S2","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[]},"replayed":false,"missing":[]}
+        },
+        {
+          "note": "Its first step is claimed",
+          "at": 1770000030,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000001"},
+          "status": 200,
+          "reply": {"step":"S1"}
+        },
+        {
+          "note": "And starts",
+          "at": 1770000040,
+          "start": {"lineage":"a0a0a0a0-0000-4000-8000-000000000001","event":"up"},
+          "status": 200,
+          "reply": {"run":"RUN-00000001","step":"S1","state":"running"}
+        },
+        {
+          "note": "Its session works",
+          "at": 1770000050,
+          "live": [{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":"vc-1","doing":"working"}]
+        },
+        {
+          "note": "A draft adds a step after the first",
+          "at": 1770000060,
+          "as": "other",
+          "propose": {"id":"P-00000001","if_rev":1,"body":{"$":"joining"}},
+          "status": 200,
+          "reply": {"ok":true,"draft":"DRAFT-00000001"}
+        },
+        {
+          "note": "Another session cannot take its place",
+          "at": 1770000070,
+          "as": "agent-2",
+          "propose": {"id":"P-00000001","if_rev":1,"body":{"$":"joining_between"},"replaces":"DRAFT-00000001"},
+          "status": 422,
+          "reply": {"ok":false,"code":"unknown_draft","error":"a session replaces a draft of its own, of the same playbook"}
+        },
+        {
+          "note": "Its own session makes it over, now with the last step after the new one",
+          "at": 1770000080,
+          "as": "other",
+          "propose": {"id":"P-00000001","if_rev":1,"body":{"$":"joining_between"},"replaces":"DRAFT-00000001"},
+          "status": 200,
+          "reply": {"ok":true,"draft":"DRAFT-00000002"}
+        },
+        {
+          "note": "The draft it took the place of is gone",
+          "at": 1770000090,
+          "read": "draft=DRAFT-00000001",
+          "status": 200,
+          "reply": {"draft":null}
+        },
+        {
+          "note": "A session cannot add to a run",
+          "at": 1770000100,
+          "as": "other",
+          "act": {"action":"join","draft":"DRAFT-00000002","run":"RUN-00000001","if_rev":1,"waits":["S2"],"save":false},
+          "status": 403,
+          "reply": {"ok":false,"code":"not_operator","error":"an action needs the decision secret"}
+        },
+        {
+          "note": "A run that is not there gets no step",
+          "at": 1770000110,
+          "as": "operator",
+          "act": {"action":"join","draft":"DRAFT-00000002","run":"RUN-0000dead","if_rev":1,"waits":["S2"],"save":false},
+          "status": 422,
+          "reply": {"ok":false,"code":"unknown_run","error":"no such playbook run"}
+        },
+        {
+          "note": "Nor does one at another rev",
+          "at": 1770000120,
+          "as": "operator",
+          "act": {"action":"join","draft":"DRAFT-00000002","run":"RUN-00000001","if_rev":2,"waits":["S2"],"save":false},
+          "status": 409,
+          "reply": {"ok":false,"code":"stale_rev","run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"two"},"steps":[{"step":"S1","state":"running","rev":3,"attempt":1,"note":null,"result":null,"by":null,"started_at":1770000030,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":"vc-1"}},{"step":"S2","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[]},"error":"it has changed since that rev"}
+        },
+        {
+          "note": "The step that will wait was not the one on screen",
+          "at": 1770000130,
+          "as": "operator",
+          "act": {"action":"join","draft":"DRAFT-00000002","run":"RUN-00000001","if_rev":1,"waits":[],"save":false},
+          "status": 422,
+          "reply": {"ok":false,"code":"bad_state","error":"a step that was to wait for the new ones has begun"}
+        },
+        {
+          "note": "The new step joins the open run, and the last one waits for it too",
+          "at": 1770000140,
+          "as": "operator",
+          "act": {"action":"join","draft":"DRAFT-00000002","run":"RUN-00000001","if_rev":1,"waits":["S2"],"save":false},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"format":"tldrack-playbook/1","title":"Tidy two projects","summary":"","learn":"ask","steps":[{"kind":"agent","id":"S1","title":"Tidy the recipe box","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort the notes by name.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"S2","title":"Tidy the tide table","after":["S1","S3"],"position":{"x":320,"y":0},"directory":"/srv/projects/tide-table","instruction":"Sort the notes by date.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"S3","title":"Weed the map","after":["S1"],"position":{"x":320,"y":0},"directory":"/srv/projects/garden-map","instruction":"Take out what is twice.","skills":[],"ask_first":false,"caveats":[],"usual":[]}]},"steps":[{"step":"S1","state":"running","rev":3,"attempt":1,"note":null,"result":null,"by":null,"started_at":1770000030,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":"vc-1"}},{"step":"S2","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"S3","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"added":["S3"],"learned":[],"taught":[]}}
+        },
+        {
+          "note": "The playbook is as it was, and the draft is gone",
+          "at": 1770000150,
+          "read": "",
+          "status": 200,
+          "reply": {"playbooks":[{"id":"P-00000001","rev":1,"updated_at":1770000010,"archived":false,"open_run":"RUN-00000001","title":"Tidy two projects","summary":"","steps":2,"last_run":null}],"archived":0,"runs":[{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"title":"Tidy two projects","steps":[{"step":"S1","title":"Tidy the recipe box","state":"running","needs":null},{"step":"S2","title":"Tidy the tide table","state":"waiting","needs":null},{"step":"S3","title":"Weed the map","state":"waiting","needs":null}],"caveats":[]}],"drafts":[],"writers":[],"directories":[{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}]}
+        },
+        {
+          "note": "A step of the same name, by another draft",
+          "at": 1770000160,
+          "as": "other",
+          "propose": {"id":"P-00000001","if_rev":1,"body":{"$":"joining_look"}},
+          "status": 200,
+          "reply": {"ok":true,"draft":"DRAFT-00000003"}
+        },
+        {
+          "note": "A draft that only rewords",
+          "at": 1770000170,
+          "as": "other",
+          "propose": {"id":"P-00000001","if_rev":1,"body":{"$":"two_reworded"}},
+          "status": 200,
+          "reply": {"ok":true,"draft":"DRAFT-00000004"}
+        },
+        {
+          "note": "A new step that says nothing",
+          "at": 1770000180,
+          "as": "other",
+          "propose": {"id":"P-00000001","if_rev":1,"body":{"$":"joining_silent"}},
+          "status": 200,
+          "reply": {"ok":true,"draft":"DRAFT-00000005"}
+        },
+        {
+          "note": "A draft with no new step has nothing to add",
+          "at": 1770000190,
+          "as": "operator",
+          "act": {"action":"join","draft":"DRAFT-00000004","run":"RUN-00000001","if_rev":1,"waits":[],"save":false},
+          "status": 422,
+          "reply": {"ok":false,"code":"bad_state","error":"no new step of this draft can join the run"}
+        },
+        {
+          "note": "A step that says nothing cannot run",
+          "at": 1770000200,
+          "as": "operator",
+          "act": {"action":"join","draft":"DRAFT-00000005","run":"RUN-00000001","if_rev":1,"waits":[],"save":false},
+          "status": 422,
+          "reply": {"ok":false,"code":"not_runnable","steps":["S4"],"error":"each new step says what to do"}
+        },
+        {
+          "note": "It joins under a name of its own, and the playbook keeps it too",
+          "at": 1770000210,
+          "as": "operator",
+          "act": {"action":"join","draft":"DRAFT-00000003","run":"RUN-00000001","if_rev":1,"waits":[],"save":true},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"format":"tldrack-playbook/1","title":"Tidy two projects","summary":"","learn":"ask","steps":[{"kind":"agent","id":"S1","title":"Tidy the recipe box","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort the notes by name.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"S2","title":"Tidy the tide table","after":["S1","S3"],"position":{"x":320,"y":0},"directory":"/srv/projects/tide-table","instruction":"Sort the notes by date.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"S3","title":"Weed the map","after":["S1"],"position":{"x":320,"y":0},"directory":"/srv/projects/garden-map","instruction":"Take out what is twice.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"you","id":"S3-2","title":"Look at the recipes","after":["S1"],"position":{"x":320,"y":160}}]},"steps":[{"step":"S1","state":"running","rev":3,"attempt":1,"note":null,"result":null,"by":null,"started_at":1770000030,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":"vc-1"}},{"step":"S2","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"S3","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"S3-2","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"added":["S3","S3-2"],"learned":[],"taught":[]}}
+        },
+        {
+          "note": "The playbook has it as it was written",
+          "at": 1770000220,
+          "read": "id=P-00000001&rev=2",
+          "status": 200,
+          "reply": {"version":{"rev":2,"at":1770000210,"by":"draft","run":null,"back_to":null,"previous":1,"changes":{"fields":[],"steps":[{"step":"S3","title":"Look at the recipes","change":"added","fields":[]}]},"body":{"$":"joining_look"}}}
+        },
+        {
+          "note": "The draft beside it was written against the version before",
+          "at": 1770000230,
+          "as": "operator",
+          "act": {"action":"join","draft":"DRAFT-00000005","run":"RUN-00000001","if_rev":1,"waits":[],"save":false},
+          "status": 409,
+          "reply": {"ok":false,"code":"stale_rev","playbook":{"id":"P-00000001","rev":2,"updated_at":1770000210,"archived":false,"open_run":"RUN-00000001","body":{"$":"joining_look"}},"error":"it has changed since that rev"}
+        },
+        {
+          "note": "The first step is done",
+          "at": 1770000240,
+          "as": "agent-1",
+          "verb": {"verb":"done","text":"Sorted."},
+          "status": 200,
+          "reply": {"ok":true,"result":"Sorted.","open":[],"replayed":false}
+        },
+        {
+          "note": "Both new steps can start, and the last one waits for its own",
+          "at": 1770000250,
+          "read": "run=RUN-00000001",
+          "status": 200,
+          "reply": {"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"format":"tldrack-playbook/1","title":"Tidy two projects","summary":"","learn":"ask","steps":[{"kind":"agent","id":"S1","title":"Tidy the recipe box","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort the notes by name.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"S2","title":"Tidy the tide table","after":["S1","S3"],"position":{"x":320,"y":0},"directory":"/srv/projects/tide-table","instruction":"Sort the notes by date.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"S3","title":"Weed the map","after":["S1"],"position":{"x":320,"y":0},"directory":"/srv/projects/garden-map","instruction":"Take out what is twice.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"you","id":"S3-2","title":"Look at the recipes","after":["S1"],"position":{"x":320,"y":160}}]},"steps":[{"step":"S1","state":"done","rev":4,"attempt":1,"note":null,"result":"Sorted.","by":"agent","started_at":1770000030,"ended_at":1770000240,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":"vc-1"}},{"step":"S2","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"S3","state":"ready","rev":2,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"S3-2","state":"ready","rev":2,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":"you","line":null,"session":null}],"added":["S3","S3-2"],"learned":[],"taught":[]}}
+        },
+        {
+          "note": "The new agent step is claimed",
+          "at": 1770000260,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000002"},
+          "status": 200,
+          "reply": {"step":"S3"}
+        },
+        {
+          "note": "And starts too",
+          "at": 1770000270,
+          "start": {"lineage":"a0a0a0a0-0000-4000-8000-000000000002","event":"up"},
+          "status": 200,
+          "reply": {"run":"RUN-00000001","step":"S3","state":"running"}
+        },
+        {
+          "note": "It leaves a caveat",
+          "at": 1770000280,
+          "as": "agent-2",
+          "verb": {"verb":"caveat","text":"Two places have one name","again":true},
+          "status": 200,
+          "reply": {"ok":true,"caveat":{"text":"Two places have one name","again":true}}
+        },
+        {
+          "note": "It is done",
+          "at": 1770000290,
+          "as": "agent-2",
+          "verb": {"verb":"done","text":"Weeded."},
+          "status": 200,
+          "reply": {"ok":true,"result":"Weeded.","open":[],"replayed":false}
+        },
+        {
+          "note": "The operator looked",
+          "at": 1770000300,
+          "as": "operator",
+          "act": {"action":"done","run":"RUN-00000001","step":"S3-2","if_rev":2},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"format":"tldrack-playbook/1","title":"Tidy two projects","summary":"","learn":"ask","steps":[{"kind":"agent","id":"S1","title":"Tidy the recipe box","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort the notes by name.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"S2","title":"Tidy the tide table","after":["S1","S3"],"position":{"x":320,"y":0},"directory":"/srv/projects/tide-table","instruction":"Sort the notes by date.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"S3","title":"Weed the map","after":["S1"],"position":{"x":320,"y":0},"directory":"/srv/projects/garden-map","instruction":"Take out what is twice.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"you","id":"S3-2","title":"Look at the recipes","after":["S1"],"position":{"x":320,"y":160}}]},"steps":[{"step":"S1","state":"done","rev":4,"attempt":1,"note":null,"result":"Sorted.","by":"agent","started_at":1770000030,"ended_at":1770000240,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":"vc-1"}},{"step":"S2","state":"ready","rev":2,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"S3","state":"done","rev":5,"attempt":1,"note":null,"result":"Weeded.","by":"agent","started_at":1770000260,"ended_at":1770000290,"sub_steps":[],"caveats":[{"text":"Two places have one name","again":true}],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000002","name":null}},{"step":"S3-2","state":"done","rev":3,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000300,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"added":["S3","S3-2"],"learned":[],"taught":[]}}
+        },
+        {
+          "note": "And skips the last one: the run is over, and offers nothing of a step that joined",
+          "at": 1770000310,
+          "as": "operator",
+          "act": {"action":"skip","run":"RUN-00000001","step":"S2","if_rev":2},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"done","note":null,"started_at":1770000020,"ended_at":1770000310,"rev":2,"body":{"format":"tldrack-playbook/1","title":"Tidy two projects","summary":"","learn":"ask","steps":[{"kind":"agent","id":"S1","title":"Tidy the recipe box","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort the notes by name.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"S2","title":"Tidy the tide table","after":["S1","S3"],"position":{"x":320,"y":0},"directory":"/srv/projects/tide-table","instruction":"Sort the notes by date.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"S3","title":"Weed the map","after":["S1"],"position":{"x":320,"y":0},"directory":"/srv/projects/garden-map","instruction":"Take out what is twice.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"you","id":"S3-2","title":"Look at the recipes","after":["S1"],"position":{"x":320,"y":160}}]},"steps":[{"step":"S1","state":"done","rev":4,"attempt":1,"note":null,"result":"Sorted.","by":"agent","started_at":1770000030,"ended_at":1770000240,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":"vc-1"}},{"step":"S2","state":"skipped","rev":3,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000310,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"S3","state":"done","rev":5,"attempt":1,"note":null,"result":"Weeded.","by":"agent","started_at":1770000260,"ended_at":1770000290,"sub_steps":[],"caveats":[{"text":"Two places have one name","again":true}],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000002","name":null}},{"step":"S3-2","state":"done","rev":3,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000300,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"added":["S3","S3-2"],"learned":[],"taught":[]}}
+        },
+        {
+          "note": "A draft against the version that is there now",
+          "at": 1770000320,
+          "as": "other",
+          "propose": {"id":"P-00000001","if_rev":2,"body":{"$":"joining_silent"}},
+          "status": 200,
+          "reply": {"ok":true,"draft":"DRAFT-00000006"}
+        },
+        {
+          "note": "A run that is over gets no step",
+          "at": 1770000330,
+          "as": "operator",
+          "act": {"action":"join","draft":"DRAFT-00000006","run":"RUN-00000001","if_rev":2,"waits":[],"save":false},
+          "status": 422,
+          "reply": {"ok":false,"code":"run_over","error":"the playbook run has ended"}
+        }
+      ]
+    },
+    {
       "name": "The skills of a directory",
       "steps": [
         {
@@ -2429,6 +2703,7 @@
     "close_sessions": {"action":"close_sessions","run":"RUN-00000001","if_rev":2},
     "keep": {"action":"keep","run":"RUN-00000001","if_rev":1,"items":[{"step":"S1","kind":"caveat","text":"Two have no name"}]},
     "accept": {"action":"accept","draft":"DRAFT-00000001","if_rev":1,"body":{"format":"tldrack-playbook/1","title":"Sort everything","summary":"","learn":"ask","steps":[{"id":"S1","kind":"agent","title":"Sort the recipes","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort them.","skills":["tidy-notes"],"ask_first":false,"caveats":["One has no name"],"usual":["Sort the soups"]},{"id":"S2","kind":"you","title":"Look at it","after":["S1"],"position":{"x":320,"y":0}}]}},
+    "join": {"action":"join","draft":"DRAFT-00000001","run":"RUN-00000001","if_rev":1,"waits":["S2"],"save":false,"body":{"format":"tldrack-playbook/1","title":"Sort everything","summary":"","learn":"ask","steps":[{"id":"S1","kind":"agent","title":"Sort the recipes","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort them.","skills":["tidy-notes"],"ask_first":false,"caveats":["One has no name"],"usual":["Sort the soups"]},{"id":"S2","kind":"you","title":"Look at it","after":["S1"],"position":{"x":320,"y":0}}]}},
     "discard": {"action":"discard","draft":"DRAFT-00000001"},
     "describe": {"action":"describe","about":"Sort the soups.","directory":"/srv/projects/recipe-box","id":"P-00000001","if_rev":1},
     "brief": {"verb":"brief"},
@@ -2440,6 +2715,9 @@
     "propose": {"id":"P-00000001","if_rev":1,"body":{"format":"tldrack-playbook/1","title":"Sort everything","summary":"","learn":"ask","steps":[{"id":"S1","kind":"agent","title":"Sort the recipes","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort them.","skills":["tidy-notes"],"ask_first":false,"caveats":["One has no name"],"usual":["Sort the soups"]},{"id":"S2","kind":"you","title":"Look at it","after":["S1"],"position":{"x":320,"y":0}}]}}
   },
   "accepted": [
+    {"why":"A join that nothing waits for","of":"join","at":["waits"],"value":[]},
+    {"why":"A join of the draft as it is","of":"join","at":["body"],"absent":true},
+    {"why":"A draft in the place of another","of":"propose","at":["replaces"],"value":"DRAFT-00000001"},
     {"why":"A title at its most, counted in characters","of":"save","at":["body","title"],"repeat":["🍲",120]},
     {"why":"A summary at its most, counted in characters","of":"save","at":["body","summary"],"repeat":["🍲",1000]},
     {"why":"A summary, empty","of":"save","at":["body","summary"],"value":""},
@@ -2644,6 +2922,12 @@
     {"why":"A LEAD run’s id","of":"stop","at":["run"],"value":"R0412-0a1b","refused_at":"action.run"},
     {"why":"The id of a decision in the inbox","of":"discard","at":["draft"],"value":"D-00000001","refused_at":"action.draft"},
     {"why":"A malformed draft id","of":"discard","at":["draft"],"value":"P-00000001","refused_at":"action.draft"},
+    {"why":"A join that does not say what will wait","of":"join","at":["waits"],"absent":true,"refused_at":"action.waits"},
+    {"why":"A join that waits for no step id","of":"join","at":["waits"],"value":["no id"],"refused_at":"action.waits.0"},
+    {"why":"A join that does not say whether it stays","of":"join","at":["save"],"absent":true,"refused_at":"action.save"},
+    {"why":"A join of no run","of":"join","at":["run"],"absent":true,"refused_at":"action.run"},
+    {"why":"join that names its session","of":"join","at":["session"],"value":"a0a0a0a0-0000-4000-8000-000000000001","refused_at":"action"},
+    {"why":"A draft in the place of a playbook","of":"propose","at":["replaces"],"value":"P-00000001","refused_at":"draft.replaces"},
     {"why":"A line of a kind there is not","of":"keep","at":["items",0,"kind"],"value":"instruction","refused_at":"action.items.0.kind"},
     {"why":"save that names its session","of":"save","at":["session"],"value":"a0a0a0a0-0000-4000-8000-000000000001","refused_at":"action"},
     {"why":"archive that names its session","of":"archive","at":["session"],"value":"a0a0a0a0-0000-4000-8000-000000000001","refused_at":"action"},
@@ -2732,6 +3016,17 @@
     {"why":"a column for each wave, a row for each step in it","steps":[{"id":"A","after":[]},{"id":"B","after":[]},{"id":"C","after":["A"]},{"id":"D","after":["C"]}],"places":[[0,0],[0,160],[320,0],[640,0]]},
     {"why":"never on top of a step that has a place","steps":[{"id":"N","after":[]},{"id":"M","after":["A"]},{"id":"A","after":[],"position":{"x":10,"y":20}},{"id":"B","after":[],"position":{"x":-300,"y":200}}],"places":[[0,480],[320,320],[10,20],[-300,200]]},
     {"why":"two placed on one spot stay there","steps":[{"id":"A","after":[],"position":{"x":5,"y":5}},{"id":"B","after":["A"],"position":{"x":5,"y":5}}],"places":[[5,5],[5,5]]}
+  ],
+  "joins": [
+    {"why":"after a step that is there","run":{"A":[],"B":["A"]},"states":{"A":"running","B":"waiting"},"base":{"A":[],"B":["A"]},"draft":{"A":[],"B":["A"],"X":["A"]},"joined":{"after":{"A":[],"B":["A"],"X":["A"]},"added":["X"],"waits":[]}},
+    {"why":"before a step that still waits, which keeps what it waited for","run":{"A":[],"B":["A"]},"states":{"A":"running","B":"waiting"},"base":{"A":[],"B":["A"]},"draft":{"A":[],"B":["X"],"X":["A"]},"joined":{"after":{"A":[],"B":["A","X"],"X":["A"]},"added":["X"],"waits":["B"]}},
+    {"why":"before a step that has begun, which does not wait","run":{"A":[],"B":["A"]},"states":{"A":"done","B":"ready"},"base":{"A":[],"B":["A"]},"draft":{"A":[],"B":["A","X"],"X":["A"]},"joined":{"after":{"A":[],"B":["A"],"X":["A"]},"added":["X"],"waits":[]}},
+    {"why":"a name the run has already","run":{"A":[],"X":["A"]},"states":{"A":"done","X":"waiting"},"base":{"A":[]},"draft":{"A":["X"],"X":[],"Y":["X"]},"joined":{"after":{"A":[],"X":["A"],"X-2":[],"Y":["X-2"]},"added":["X-2","Y"],"waits":[]}},
+    {"why":"a long name the run has already, twice","run":{"ABCDEFGHIJKLMNOP":[],"ABCDEFGHIJKLM-2":[]},"states":{"ABCDEFGHIJKLMNOP":"done","ABCDEFGHIJKLM-2":"done"},"base":{},"draft":{"ABCDEFGHIJKLMNOP":[]},"joined":{"after":{"ABCDEFGHIJKLMNOP":[],"ABCDEFGHIJKLM-2":[],"ABCDEFGHIJKLM-3":[]},"added":["ABCDEFGHIJKLM-3"],"waits":[]}},
+    {"why":"after a step the run does not have","run":{"A":[]},"states":{"A":"running"},"base":{"A":[],"B":[]},"draft":{"A":[],"B":[],"X":["B"]},"joined":null},
+    {"why":"nothing new","run":{"A":[]},"states":{"A":"running"},"base":{"A":[]},"draft":{"A":[]},"joined":null},
+    {"why":"a loop with the order the run has","run":{"R":[],"A":["R"],"B":["A"]},"states":{"R":"running","A":"waiting","B":"waiting"},"base":{"R":[],"B":["R"],"A":["B"]},"draft":{"R":[],"B":["R"],"A":["B","X"],"X":["B"]},"joined":null},
+    {"why":"more steps than a run has room for","run":{"S0":[],"S1":[],"S2":[],"S3":[],"S4":[],"S5":[],"S6":[],"S7":[],"S8":[],"S9":[],"S10":[],"S11":[],"S12":[],"S13":[],"S14":[],"S15":[],"S16":[],"S17":[],"S18":[],"S19":[],"S20":[],"S21":[],"S22":[],"S23":[],"S24":[],"S25":[],"S26":[],"S27":[],"S28":[],"S29":[],"S30":[],"S31":[],"S32":[],"S33":[],"S34":[],"S35":[],"S36":[],"S37":[],"S38":[],"S39":[]},"states":{"S0":"running","S1":"running","S2":"running","S3":"running","S4":"running","S5":"running","S6":"running","S7":"running","S8":"running","S9":"running","S10":"running","S11":"running","S12":"running","S13":"running","S14":"running","S15":"running","S16":"running","S17":"running","S18":"running","S19":"running","S20":"running","S21":"running","S22":"running","S23":"running","S24":"running","S25":"running","S26":"running","S27":"running","S28":"running","S29":"running","S30":"running","S31":"running","S32":"running","S33":"running","S34":"running","S35":"running","S36":"running","S37":"running","S38":"running","S39":"running"},"base":{},"draft":{"X":[]},"joined":null}
   ],
   "folds": [
     {"why":"a save a moment ago","by":"operator","run":null,"back_to":null,"pinned":false,"after":0,"folds":true},

@@ -7,6 +7,7 @@ import {
     PLAYBOOK_FORMAT,
     playbook_action_schema,
     playbook_freed,
+    playbook_joined,
     playbook_written_schema,
     type Playbook,
     type PlaybookAction,
@@ -113,13 +114,13 @@ export function playbooks_bridge() {
         }
     }
 
+    const new_step = (step: string): PlaybookRunStep => ({
+        step, state: 'waiting', rev: 1, attempt: 0, note: null, needs: null, line: null, session: null, result: null, by: null,
+        started_at: null, ended_at: null, sub_steps: [], caveats: [],
+    });
+
     function start(playbook: Playbook, note: string | null = null, notes: { step: string; text: string }[] = []): PlaybookRun {
-        const steps = playbook.body.steps.map(
-            ({ id }): PlaybookRunStep => ({
-                step: id, state: 'waiting', rev: 1, attempt: 0, note: notes.find(({ step }) => step === id)?.text ?? null, needs: null, line: null,
-                session: null, result: null, by: null, started_at: null, ended_at: null, sub_steps: [], caveats: [],
-            })
-        );
+        const steps = playbook.body.steps.map(({ id }) => ({ ...new_step(id), note: notes.find(({ step }) => step === id)?.text ?? null }));
         const run: PlaybookRun = {
             id: next('RUN'), seq: runs.length + 1, playbook: playbook.id, playbook_rev: playbook.rev, state: 'open', note, started_at: seconds,
             ended_at: null, rev: 1, body: playbook.body, steps, learned: [], taught: [],
@@ -134,6 +135,24 @@ export function playbooks_bridge() {
         Object.assign(run, { state: how, ended_at: seconds, rev: 2 });
         for (const step of run.steps) Object.assign(step, { needs: null, line: null });
         find(run.playbook).open_run = null;
+    }
+
+    function join({ draft: id, run: run_id, waits, save, body }: Extract<PlaybookAction, { action: 'join' }>): Answer {
+        const draft = drafts.find((one) => one.id === id);
+        if (!draft) return refused(422, 'unknown_draft');
+        const [run, playbook] = [find_run(run_id), find(draft.playbook!)];
+        if (playbook.rev !== draft.rev) return refused(409, 'stale_rev', { playbook });
+        if (run.state !== 'open') return refused(422, 'run_over');
+        const states = new Map(run.steps.map(({ step, state: is }) => [step, is]));
+        const joined = playbook_joined(run.body, states, playbook.body, body ?? draft.body);
+        if (!joined || JSON.stringify(joined.waits) !== JSON.stringify(waits)) return refused(422, 'bad_state');
+        run.body = joined.body;
+        run.steps = [...run.steps, ...joined.added.map(new_step)];
+        run.added = [...(run.added ?? []), ...joined.added];
+        free(run);
+        drafts.splice(drafts.indexOf(draft), 1);
+        if (save) write(body ?? draft.body, playbook.id);
+        return { status: 200, body: { ok: true, run } };
     }
 
     function act(action: PlaybookAction): Answer {
@@ -173,10 +192,11 @@ export function playbooks_bridge() {
             return { status: 200, body: { ok: true, playbook: write(bodies.get(`${playbook.id}/${action.to}`)!, playbook.id) } };
         }
         if (action.action === 'accept' || action.action === 'discard') return settle(action);
+        if (action.action === 'join') return join(action);
         if (action.action === 'describe') {
             if (playbook && playbook.rev !== action.if_rev) return refused(409, 'stale_rev', { playbook });
             if (!directories.includes(action.directory)) return refused(422, 'unknown_directory');
-            if (state.starts !== null) state.writers.push({ session: state.starts, label: 'playbook-draft', state: 'writing' });
+            if (state.starts !== null) state.writers.push({ session: state.starts, label: 'playbook-draft', state: 'writing', playbook: action.id ?? null, drafted: false });
             return state.starts === null ? refused(503, 'cannot_start') : { status: 200, body: { ok: true, session: state.starts, directory: action.directory } };
         }
         if (action.action === 'stop') {
@@ -209,7 +229,7 @@ export function playbooks_bridge() {
         });
         const listed = runs
             .filter((run) => query.runs ? run.playbook === query.runs && run.state !== 'open' && (!query.before || run.seq < Number(query.before)) : run.state === 'open')
-            .map(({ body, steps, rev: _rev, learned: _learned, taught: _taught, ...more }) => ({
+            .map(({ body, steps, rev: _rev, learned: _learned, taught: _taught, added: _added, ...more }) => ({
                 ...more,
                 title: body.title,
                 steps: steps.map(({ step, state: is, needs }, at) => ({ step, title: body.steps[at]!.title, state: is, needs })),
@@ -230,6 +250,11 @@ export function playbooks_bridge() {
         log.push(entry);
         if (url.pathname === '/features') return { status: 200, body: { features: [{ key: 'playbooks', on: state.on }] } };
         if (url.pathname === '/decision-secret') return { status: 200, body: { secret: 'a'.repeat(64) } };
+        if (url.pathname === '/snapshot') return { status: 200, body: { bridge: { port: 7681 } } };
+        if (url.pathname === '/kill-session') {
+            state.writers = state.writers.filter(({ session }) => session !== query.session);
+            return { status: 200, body: { ok: true, killed: true } };
+        }
         if (url.pathname === '/focus') return { status: 200, body: { ok: true, delivered: state.delivered } };
         if (url.pathname === '/playbooks') return read(query);
         if (url.pathname === '/playbooks/skills') {

@@ -2930,10 +2930,12 @@ def build_status_handler(
         status, body = start_asked_session(text, fresh.get("cwd"), "PLANS page", stamp={"purpose": "plan"})
         return status, {**body, "text": text}
 
-    def start_describe_session(text: str, directory: str) -> tuple[int, dict]:
-        """DESCRIBE IT (playbooks/ask.py). Named by a fixed title: no model reads the operator's words for a label."""
-        stamp = {"purpose": playbook_writers.PURPOSE}
-        return start_asked_session(text, directory, "PLAYBOOKS page", stamp=stamp, title="playbook draft")
+    def start_describe_session(text: str, directory: str, playbook: str | None) -> tuple[int, dict]:
+        """DESCRIBE IT, and ASK about a playbook (playbooks/ask.py). Named by a fixed title: no model reads the operator's words
+        for a label."""
+        stamp = {"purpose": playbook_writers.PURPOSE, **({"playbook": playbook} if playbook is not None else {})}
+        title = "playbook request" if playbook is not None else "playbook draft"
+        return start_asked_session(text, directory, "PLAYBOOKS page", stamp=stamp, title=title)
 
     def describing_now() -> list[dict]:
         labels = auto_names.get_all() if auto_names is not None else {}

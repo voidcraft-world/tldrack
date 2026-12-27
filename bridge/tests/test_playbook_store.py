@@ -211,6 +211,8 @@ class Replay:
             if self.starts is None:
                 raise PlaybookRefused("cannot_start", "no account")
             return {"session": self.starts, "directory": action["directory"]}
+        if kind == "join":
+            return {"run": self.dressed(self.store.join(action, self.saved))}
         if kind in ("save", "archive", "undo", "keep", "accept"):
             return {"playbook": getattr(self.store, kind)(action)}
         if kind == "run":
@@ -926,14 +928,74 @@ def test_no_part_of_a_playbook_that_stays_can_be_deleted_with_the_keys_asked_lat
 def test_a_rack_from_before_the_delete_keeps_its_playbooks_and_can_delete_them(rack, monkeypatch):
     with monkeypatch.context() as older:
         older.setattr(rack_db, "SCHEMA_VERSION", 28)
+        # What a step says since V33. The rest of the store reads and writes that file as it was.
+        steps_then = "SELECT *, 0 AS added FROM playbook_run_steps WHERE run = ? ORDER BY ord"
+        older.setattr(playbook_store, "_steps", lambda conn, run: conn.execute(steps_then, (run["seq"],)).fetchall())
         _, playbook = whole_playbook(rack)
         before = rack.rows()
         with pytest.raises(sqlite3.IntegrityError, match="never removed"), RackDb(rack.path).write() as conn:
             conn.execute("DELETE FROM playbooks")
     store = rack.store()
-    assert store.detail({"id": playbook})["playbook"]["rev"] == 2 and rack.rows() == before
+    assert store.detail({"id": playbook})["playbook"]["rev"] == 2 and len(rack.rows()) == len(before)
     store.delete({"action": "delete", "id": playbook, "if_rev": 2}, ())
     assert rack.rows() == []
+
+
+def joinable(rack) -> tuple[PlaybookStore, dict]:
+    """An open run whose last step waits, and the join of a draft that puts a step before it."""
+    store = rack.store()
+    first, last = agent("S1", rack.directory("a")), agent("S2", rack.directory("b"), after=["S1"])
+    run = started(store, body_of(first, last))
+    body = wire.check_body(body_of(first, {**last, "after": ["S1", "S3"]}, agent("S3", rack.directory("c"), after=["S1"])))
+    playbook = store.run(run)["playbook"]
+    draft = store.propose({"id": playbook, "if_rev": 1, "body": body}, {"lineage": "l", "name": "vc-1"}, directories(body))
+    return store, {"action": "join", "draft": draft, "run": run, "if_rev": 1, "waits": ["S2"], "save": False}
+
+
+def test_a_join_pressed_twice_adds_its_steps_once(rack):
+    store, join = joinable(rack)
+    saved = [rack.directory("c")]
+    run = store.join(join, saved)
+    assert run["added"] == ["S3"] and [step["step"] for step in run["steps"]] == ["S1", "S2", "S3"]
+    assert refusal(store.join, join, saved).code == "unknown_draft"
+    assert store.run(join["run"]) == run
+
+
+def test_a_join_that_is_refused_leaves_the_run_and_the_draft(rack, monkeypatch):
+    store, join = joinable(rack)
+    before = rack.rows()
+    assert refusal(store.join, join, []).code == "unknown_directory"
+    with monkeypatch.context() as small:
+        small.setattr(playbook_store, "PLAYBOOK_STORE_MAX_BYTES", 1)
+        assert refusal(store.join, join, [rack.directory("c")]).code == "full"
+    # The step that was to wait has begun since the operator looked.
+    store.settle({"action": "skip", "run": join["run"], "step": "S1", "if_rev": 1})
+    moved = rack.rows()
+    assert refusal(store.join, join, [rack.directory("c")]).code == "bad_state"
+    assert rack.rows() == moved != before
+
+
+def test_a_step_that_joined_is_claimed_like_any_other(rack):
+    store, join = joinable(rack)
+    store.join(join, [rack.directory("c")])
+    store.settle({"action": "skip", "run": join["run"], "step": "S1", "if_rev": 1})
+    claimed = store.claim_ready(join["run"])
+    assert (claimed.step, claimed.directory) == ("S3", os.path.realpath(rack.directory("c")))
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UPDATE playbook_runs SET body = '{}', bytes = bytes + 1",
+        "UPDATE playbook_runs SET body = body || ' ', bytes = bytes",
+        "UPDATE playbook_runs SET note = 'other'",
+        "UPDATE playbook_run_steps SET added = 1 - added",
+    ],
+)
+def test_the_file_only_lets_an_open_run_grow(rack, sql):
+    joinable(rack)
+    with pytest.raises(sqlite3.IntegrityError), RackDb(rack.path).write() as conn:
+        conn.execute(sql)
 
 
 def test_a_version_gives_way_only_as_the_newest_plain_save_no_run_has_used(rack):

@@ -15,7 +15,7 @@ A DRAFT IS ALL THAT A SESSION CAN WRITE OF A PLAYBOOK. `guide`, `check`, `show` 
 The first three send nothing, and no command starts, accepts, edits or discards anything: that is the operator's, on the page.
 `check` asks the bridge only which directories are saved, so it lists what is wrong with the format also without one. A
 problem names its place in the file and never quotes it. The same draft again is the one that waits, so after an answer that
-was lost the same command is safe here too.
+was lost the same command is safe here too, also with `--replaces`.
 
 A SUB-STEP IS A LINE, NOT A SESSION. It belongs to its step and starts nothing: the agent does that part itself or gives it to
 a subagent.
@@ -36,6 +36,7 @@ from tldrack.playbooks.guide import GUIDE
 from tldrack.playbooks.step_routes import OFF
 from tldrack.playbooks.store import unsaved_steps, usable_directories
 from tldrack.playbooks.wire import (
+    PLAYBOOK_DRAFT_RE,
     PLAYBOOK_DRAFT_ROUTE,
     PLAYBOOK_ID_RE,
     PLAYBOOK_LINE_MAX,
@@ -46,6 +47,7 @@ from tldrack.playbooks.wire import (
     Playbook,
     PlaybookRow,
     Propose,
+    Run,
     SubStep,
     body_problems,
     check_propose,
@@ -237,11 +239,30 @@ def check_command(file: BinaryIO) -> None:
     click.echo("no problems. `tldrack playbook propose` sends it as a draft")
 
 
+def _run_view(run: Run) -> dict[str, Any]:
+    """A run as someone who is asked about it needs it: each step with how it stands, and no session's identity."""
+    steps = [
+        {
+            **{name: step[name] for name in ("id", "title", "kind", "after")},
+            **{
+                name: stands[name]
+                for name in ("state", "needs", "line", "result", "note", "sub_steps", "caveats")
+                if stands[name]
+            },
+        }
+        for step, stands in zip(run["body"]["steps"], cast("list[dict[str, Any]]", run["steps"]), strict=True)
+    ]
+    return {"run": run["id"], "of_rev": run["playbook_rev"], "note": run["note"], "added": run.get("added", []), "steps": steps}
+
+
 @playbook.command(name="show")
 @click.argument("playbook_id", metavar="[ID]", required=False)
-def show_command(playbook_id: str | None) -> None:
+@click.option("--run", "open_run", is_flag=True, help="Print the open run of ID instead: how each of its steps stands.")
+def show_command(playbook_id: str | None, open_run: bool) -> None:
     """Print playbook ID as the JSON that `propose` takes, to edit its "body". Without ID, list every playbook."""
     if playbook_id is None:
+        if open_run:
+            raise click.UsageError("--run is of one playbook: name its ID")
         rows = cast("list[PlaybookRow]", _reads()["playbooks"])
         for row in rows:
             click.echo(f"{row['id']}  {row['title']}")
@@ -253,6 +274,13 @@ def show_command(playbook_id: str | None) -> None:
     found = cast("Playbook | None", _reads(f"id={playbook_id}")["playbook"])
     if found is None:
         raise click.ClickException("no such playbook: `tldrack playbook show` lists them")
+    if open_run:
+        run = cast("Run | None", _reads(f"run={found['open_run']}")["run"]) if found["open_run"] is not None else None
+        if run is None:
+            click.echo("no run of it is open", err=True)
+        else:
+            click.echo(json.dumps(_run_view(run), ensure_ascii=False, indent=2))
+        return
     if found["archived"]:
         click.echo("archived: a change to it is refused until the operator brings it back", err=True)
     click.echo(json.dumps({"id": found["id"], "if_rev": found["rev"], "body": found["body"]}, ensure_ascii=False, indent=2))
@@ -260,15 +288,23 @@ def show_command(playbook_id: str | None) -> None:
 
 @playbook.command(name="propose")
 @click.argument("file", type=click.File("rb"))
-def propose_command(file: BinaryIO) -> None:
+@click.option("--replaces", metavar="DRAFT-ID", help="A draft of this session that still waits: the new one takes its place.")
+def propose_command(file: BinaryIO, replaces: str | None) -> None:
     """Check the playbook in FILE, then send it as a draft. It waits for the operator and cannot run before they accept it.
     With `-`, FILE is stdin.
 
     FILE is one playbook, or what `show ID` printed with its "body" edited: a change to that playbook."""
+    if replaces is not None and not PLAYBOOK_DRAFT_RE.fullmatch(replaces):
+        raise click.BadParameter("is DRAFT- and 8 hex digits, as `propose` printed it", param_hint="--replaces")
     draft = _checked(file)
+    if replaces is not None:
+        draft["replaces"] = replaces
     try:
         sent = call(PLAYBOOK_DRAFT_ROUTE, draft, missing=MISSING_DRAFTS)["draft"]
     except BridgeRefused as err:
+        if err.code == "unknown_draft":
+            said = f"{replaces} does not wait any more, or is not this session's. Nothing was sent: propose without --replaces"
+            raise click.ClickException(said) from err
         if err.code == "stale_rev":
             again = f"tldrack playbook show {draft['id']}"
             raise click.ClickException(f"{err.message}. Nothing was sent: run `{again}` again and redo the change on it") from err
@@ -278,3 +314,4 @@ def propose_command(file: BinaryIO) -> None:
     except BridgeUnreachable as err:
         raise click.ClickException(f"not confirmed: {err.message}. {DRAFT_AGAIN}") from err
     click.echo(f"{sent} waits for the operator on the PLAYBOOKS page. Nothing in it runs before they accept it")
+    click.echo(f"to make it over: `tldrack playbook propose FILE --replaces {sent}`")

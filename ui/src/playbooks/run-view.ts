@@ -2,6 +2,8 @@ import { PLAYBOOK_NEEDS_OPERATOR, playbook_next_state, type PlaybookRunStep, typ
 
 export type StepPress = 'done' | 'skip' | 'retry' | 'close';
 export const ARM_MS = 4000;
+/** What a session that DESCRIBE IT or ASK started does now, by the `state` of its line. */
+export const WRITER_WORDS = { asks: 'waits for your answers', writing: 'is writing', idle: 'has no draft yet' } as const;
 export const DELETE_WARNING = 'Its versions, runs and drafts go with it, for good.';
 
 export function needs_operator({ needs }: Pick<PlaybookRunStep, 'needs'>): boolean {

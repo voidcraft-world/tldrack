@@ -13,6 +13,9 @@ was given is no news either: when the operator took it out meanwhile, or undid t
 followed its brief must not put it back. The same goes for "twice in a row": a sub-step counts for the run before only when
 that run was not told to do it.
 
+A STEP THAT JOINED THE RUN ALONE OFFERS NOTHING. Its id is the run's, and the playbook may have given the same one to another step
+since, which auto would then write into.
+
 This file reads no database and no clock.
 """
 
@@ -48,7 +51,10 @@ def _news(run: StoredRun) -> list[Learned]:
             *(("usual", one["text"], False) for one in step["sub_steps"]),
         )
     ]
-    return [line for line in said if line["text"] not in given[line["step"]][FIELD_OF[line["kind"]]]]
+    joined = run.get("added", [])
+    return [
+        line for line in said if line["step"] not in joined and line["text"] not in given[line["step"]][FIELD_OF[line["kind"]]]
+    ]
 
 
 def learned(run: StoredRun, playbook: Playbook, before: StoredRun | None) -> list[Learned]:

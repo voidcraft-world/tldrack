@@ -7,6 +7,8 @@ import { afterEach, describe, test } from 'node:test';
 
 import { add_step, rename, undo } from '../../src/playbooks/board-model.ts';
 import { EVENT_GAP_MS, POLL_MS, SAVE_AFTER_MS, create_playbooks_desk, desk_problem, type Book } from '../../src/playbooks/playbooks-client.ts';
+import { proposals, touched } from '../../src/playbooks/proposals.ts';
+import type { PlaybookBody } from '@tldrack/schemas/playbooks';
 import { FERN, MOSS, SYNC, UPDATE, playbooks_bridge } from '../playbooks-bridge.ts';
 
 async function settle(): Promise<void> {
@@ -626,7 +628,8 @@ describe('drafts', () => {
 
     test('nothing is accepted before it could be compared', async () => {
         const d = await desk_on();
-        const { id } = d.bridge.playbooks[0]!;
+        // Not the one on the board: a draft of that one is read with it.
+        const { id } = d.bridge.playbooks[1]!;
         const draft = d.bridge.propose(structuredClone(changed_body), id);
         await d.poll();
         d.bridge.state.down = true;
@@ -643,6 +646,89 @@ describe('drafts', () => {
         await settle();
         assert.deepEqual([d.bridge.drafts, d.desk.view().drafts, d.shown().id], [[], [], d.id]);
         assert.equal(d.bridge.playbooks[0]!.rev, 1);
+    });
+});
+
+describe('a draft of the playbook on the board', () => {
+    const weed = { ...structuredClone(UPDATE.steps[0]!), id: 'weed', title: 'Weed it', after: ['fern'] };
+    /** A new step that the operator's own one is to wait for, beside one that is reworded. */
+    const asked: PlaybookBody = {
+        ...structuredClone(UPDATE),
+        steps: [UPDATE.steps[0]!, { ...UPDATE.steps[1]!, title: 'Update the server twice' }, { ...UPDATE.steps[2]!, after: ['fern', 'moss', 'weed'] }, weed],
+    };
+    async function proposed_on(running: boolean) {
+        const d = await desk_on();
+        const { id } = d.bridge.playbooks[0]!;
+        const run = running ? d.bridge.start(id) : null;
+        const draft = d.bridge.propose(structuredClone(asked), id);
+        await d.poll();
+        await d.poll();
+        const list = () => proposals(d.shown(), d.desk.view().drafts);
+        return { ...d, id, run, draft, list, joins: () => d.bridge.actions().filter(({ action }) => action === 'join') };
+    }
+
+    test('it is read while the playbook is shown, and its new step is a ghost with its lines', async () => {
+        const { list, shown, draft, id } = await proposed_on(false);
+        assert.equal(shown().id, id);
+        const [one] = list();
+        const ghost = `ghost/${draft.id}/weed`;
+        assert.deepEqual(one!.ghosts.map(({ id: is, of }) => [is, of]), [[ghost, 'weed']]);
+        assert.deepEqual(one!.edges.map(({ source, target }) => [source, target]), [[ghost, 'review'], ['fern', ghost]]);
+        assert.deepEqual([...touched(list())], [['moss', 'changed'], ['review', 'changed']]);
+        // No card lies under it: its place is that of the step it was copied from.
+        assert.notDeepEqual(one!.ghosts[0]!.step.position, UPDATE.steps[0]!.position);
+    });
+
+    test('it joins the open run alone: the run grows, and the playbook and its board stay', async () => {
+        const { desk, joins, bridge, draft, run, list, shown } = await proposed_on(true);
+        assert.deepEqual(list()[0]!.joined!.waits, ['review']);
+        await desk.join(draft.id, false);
+        await settle();
+        assert.deepEqual(joins(), [{ action: 'join', draft: draft.id, run: run!.id, if_rev: 1, waits: ['review'], save: false }]);
+        assert.deepEqual(shown().run!.body.steps.map(({ id, title }) => [id, title]).slice(1), [
+            ['moss', 'Update the server'], ['review', 'Review both changes'], ['weed', 'Weed it'],
+        ]);
+        assert.deepEqual([shown().run!.added, shown().notice, list()], [['weed'], '1 step added to this run only.', []]);
+        assert.equal(bridge.playbooks[0]!.rev, 1);
+    });
+
+    test('approved for both, it is the next version as well', async () => {
+        const { desk, bridge, draft, shown } = await proposed_on(true);
+        await desk.join(draft.id, true);
+        await settle();
+        assert.deepEqual([bridge.playbooks[0]!.rev, shown().run!.added], [2, ['weed']]);
+        assert.deepEqual(bridge.playbooks[0]!.body, asked);
+    });
+
+    test('a refused one stays with its reason, and one that is stale has no ghost', async () => {
+        const { desk, bridge, draft, list, poll, id } = await proposed_on(true);
+        bridge.state.refuse = { status: 422, body: { ok: false, code: 'bad_state', error: 'a step has begun' } };
+        await desk.join(draft.id, false);
+        await settle();
+        assert.match(list()[0]!.problem!, /Nothing was added: a step has begun/);
+        bridge.write({ ...UPDATE, summary: 'Weekly' }, id);
+        await poll();
+        assert.deepEqual([list()[0]!.draft.moved_to, list()[0]!.ghosts, list()[0]!.joined, touched(list()).size], [2, [], null, 0]);
+    });
+
+    test('a run that got a step somewhere else shows it', async () => {
+        const { run, poll, shown } = await proposed_on(true);
+        run!.body = { ...run!.body, steps: [...run!.body.steps, { ...weed, id: 'later' }] };
+        run!.steps.push({ ...structuredClone(run!.steps.at(-1)!), step: 'later' });
+        run!.added = ['later'];
+        await poll();
+        assert.equal(shown().run!.body.steps.at(-1)!.id, 'later');
+    });
+
+    test('a session that was asked keeps the page on the events, and ends when it is told to', async () => {
+        const d = await desk_on();
+        assert.equal(d.page.streams, 0);
+        const { session } = (await d.desk.describe('Weed it once.', FERN, d.shown().key)) as { session: string };
+        await d.poll();
+        assert.deepEqual([d.page.streams, d.desk.view().writers[0]!.playbook], [1, d.shown().id]);
+        assert.equal(await d.desk.end_chat(session), null);
+        await settle();
+        assert.deepEqual([d.page.streams, d.desk.view().writers], [0, []]);
     });
 });
 
@@ -839,7 +925,7 @@ describe('DESCRIBE IT', () => {
         assert.deepEqual(d.desk.view().writers, []);
         await d.desk.describe('Water it.', MOSS, null);
         await d.poll();
-        assert.deepEqual(d.desk.view().writers, [{ session: 'vc-7', label: 'playbook-draft', state: 'writing' }]);
+        assert.deepEqual(d.desk.view().writers, [{ session: 'vc-7', label: 'playbook-draft', state: 'writing', playbook: null, drafted: false }]);
         d.bridge.state.writers[0]!.state = 'asks';
         await d.poll();
         assert.equal(d.desk.view().writers[0]!.state, 'asks');

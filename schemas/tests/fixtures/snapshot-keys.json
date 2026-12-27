@@ -59,7 +59,7 @@
     "profile": "always",
     "repo": "always",
     "client_ttys": "always",
-    "lineage": "on a live row whose pane carries a lineage stamp (session_lineage.py), with optional purpose for dedicated plan, fix and skill launches",
+    "lineage": "on a live row whose pane carries a lineage stamp (session_lineage.py), with optional purpose for dedicated plan, fix and skill launches, and optional playbook, the id of the one this session was asked about (playbooks/writers.py)",
     "launch_permission_mode": "on a live row launched with a permission mode",
     "launch_model": "on a live row launched with a model",
     "subagent_model": "on a live row launched with a subagent model",

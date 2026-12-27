@@ -3,6 +3,9 @@
  * The board: every playbook of the bridge, the one that is shown as steps and lines, and its run while there is one. What is
  * read, how an edit is saved, and how RUN and STOP are sent: owned by `playbooks-client.ts` — see the note there.
  *
+ * What an agent proposes for the playbook that is shown is drawn on that same board, and the operator talks to it below:
+ * owned by `proposals.ts` and `PlaybookChat.vue`.
+ *
  * A run is drawn on the board it was started from, and nothing can be edited while it is there. A press on one of its steps
  * opens that step's session on the rack: owned by `agent-rack/rack-focus-ask.ts` — see the note there.
  */
@@ -16,6 +19,11 @@ import { local_event_source } from '../engine/terminal/local-network-gate.ts';
 import DescribePlaybook from './DescribePlaybook.vue';
 import DraftBar from './DraftBar.vue';
 import DraftPanel from './DraftPanel.vue';
+import GhostStep from './GhostStep.vue';
+import PlaybookChat from './PlaybookChat.vue';
+import ProposalHands from './ProposalHands.vue';
+import ProposalLine from './ProposalLine.vue';
+import { proposals, touched } from './proposals.ts';
 import { draft_view, removed_steps } from './draft-view.ts';
 import PlaybookList from './PlaybookList.vue';
 import PlaybookStep from './PlaybookStep.vue';
@@ -105,6 +113,20 @@ const cards = computed(() => [
         selected: false,
     })),
 ]);
+const proposed = computed(() => (current.value && !draft.value ? proposals(current.value, view.value.drafts) : []));
+const proposed_marks = computed(() => (run.value ? new Map<string, never>() : touched(proposed.value)));
+const joined = computed(() => new Set(run.value?.added));
+/** The draft whose changes are in the details column, and the step of it that is picked. */
+const looking = ref<{ key: string; step?: string } | null>(null);
+const reviewed = computed(() => proposed.value.find(({ key }) => key === looking.value?.key));
+function look(key: string, id?: string) {
+    if (looking.value?.key === key && id === undefined) {
+        looking.value = null;
+        return;
+    }
+    select('');
+    looking.value = { key, step: id };
+}
 const widths = ref(new Map<string, number>());
 const width_key = computed(() => 'tldrack:playbook-widths:' + (current.value?.id ?? current.value?.key));
 watch(
@@ -140,28 +162,54 @@ const axis = computed(() =>
         widths.value
     )
 );
-const nodes = computed(() =>
-    cards.value.map((card) => ({ ...card, position: { x: axis.value.display(card.position.x), y: card.position.y } }))
-);
+const nodes = computed(() => [
+    ...cards.value.map((card) => ({ ...card, position: { x: axis.value.display(card.position.x), y: card.position.y } })),
+    ...proposed.value.flatMap((proposal) =>
+        proposal.ghosts.map((ghost) => ({
+            id: ghost.id,
+            type: 'ghost',
+            position: { x: axis.value.display(ghost.step.position.x), y: ghost.step.position.y },
+            data: { ghost, proposal },
+            draggable: false,
+            connectable: false,
+        }))
+    ),
+]);
 const line = computed(() => graph.value.edges.find((edge) => edge.id === picked.value));
 const title = (id: string) => steps.value.find((item) => item.id === id)?.title ?? id;
-const edges = computed(() =>
-    graph.value.edges.map((edge) => ({
+const edges = computed(() => [
+    ...graph.value.edges.map((edge) => ({
         ...edge,
         markerEnd: MarkerType.ArrowClosed,
         ariaLabel: title(edge.source) + ' before ' + title(edge.target),
         class: picked.value === edge.id ? 'picked' : '',
         // The SVG group needs lowercase tabindex. Vue Flow's tabIndex alone leaves it out of the tab order.
         domAttributes: { 'data-line': edge.id, tabindex: 0, 'aria-keyshortcuts': 'Delete' },
-    }))
-);
-const { fitView, zoomIn, zoomOut, zoomTo, viewport, project } = useVueFlow();
+    })),
+    ...proposed.value.flatMap(({ edges: lines }) =>
+        lines.map((edge) => ({ ...edge, markerEnd: MarkerType.ArrowClosed, class: 'ghost-line', focusable: false }))
+    ),
+]);
+/** A press on a line. One of a ghost is not there yet. */
+function select_line(id: string) {
+    if (!id.startsWith('ghost/')) select(id);
+}
+const { fitView, zoomIn, zoomOut, zoomTo, viewport, project, dimensions } = useVueFlow();
 const dots = computed(() => ({
     backgroundPosition: `${viewport.value.x}px ${viewport.value.y}px`,
     backgroundSize: `${18 * viewport.value.zoom}px ${18 * viewport.value.zoom}px`,
 }));
 const fit = () => fitView({ padding: '32px', maxZoom: 1 });
 let needs_fit = true;
+/** The chat or a proposal's line is about to take room from the board, or give it back. A window that is resized keeps its zoom. */
+let resizing = false;
+watch(
+    () => dimensions.value.height,
+    () => {
+        if (resizing) void fit();
+        resizing = false;
+    }
+);
 
 function initialized() {
     if (needs_fit) void fit();
@@ -170,6 +218,7 @@ function initialized() {
 
 function select(id: string) {
     history_open.value = false;
+    looking.value = null;
     selection.value = id ? [id] : [];
     said.value = '';
     error.value = '';
@@ -197,6 +246,14 @@ watch([() => current.value?.key, () => body.value === null, () => run.value?.id]
     void nextTick(fit);
 });
 
+// A step that was just proposed can be anywhere on the board.
+watch(
+    () => proposed.value.reduce((count, { ghosts }) => count + ghosts.length, 0),
+    (count, before) => {
+        if (count > before) needs_fit = resizing = true;
+    }
+);
+
 /** What came of the last press on a step of a run, or on a session's mark on the rack. */
 const said = ref('');
 async function press_step(id: string, event?: MouseEvent) {
@@ -207,6 +264,50 @@ async function press_step(id: string, event?: MouseEvent) {
     if (!name) return;
     const answer = await show_on_rack(name, { base_url });
     if (owner === run.value?.id && picked.value === id) said.value = focus_text(answer, name);
+}
+
+/** ASK: open under the board. It stays open from one playbook to the next, on the sessions of the one that is shown. */
+const chatting = ref(false);
+const chat_session = ref<string | null>(null);
+const chats = computed(() => {
+    const id = current.value?.id ?? null;
+    return id === null ? [] : view.value.writers.filter(({ playbook }) => playbook === id);
+});
+const can_chat = computed(() => !!current.value?.id && !draft.value && !current.value.historical);
+/** What was written and not sent, by playbook. */
+const asked = ref<Record<string, string>>({});
+const chat_name = computed(() =>
+    chats.value.some(({ state }) => state === 'asks')
+        ? 'CHAT · ANSWERS WANTED'
+        : chats.value.length
+          ? `CHAT · ${chats.value.length}`
+          : 'ASK FOR A CHANGE'
+);
+/** Where its next session starts, unless the operator picks another: beside the pane they came from, or where its steps work. */
+const chat_directories = computed(() => {
+    const saved = view.value.directories;
+    const first = [marked.value, ...steps.value.map((one) => (one.kind === 'agent' ? one.directory : null))].find(
+        (path) => path !== null && saved.includes(path)
+    );
+    return first ? [first, ...saved.filter((path) => path !== first)] : saved;
+});
+function open_chat(name?: string) {
+    chat_session.value = name ?? chats.value.find(({ state }) => state === 'asks')?.session ?? chats.value[0]?.session ?? null;
+    chatting.value = true;
+}
+watch(
+    () => current.value?.key,
+    () => {
+        if (chatting.value) open_chat();
+    }
+);
+watch(chatting, () => (resizing = true));
+/** One that writes a new playbook has no board yet, so it opens on the rack. */
+function open_writer({ session, playbook }: { session: string; playbook: string | null }) {
+    const book = view.value.books.find(({ id }) => id !== null && id === playbook);
+    if (!book) return open_session(session);
+    desk.show(book.key);
+    void nextTick(() => open_chat(session));
 }
 
 const describing = ref(false);
@@ -374,7 +475,7 @@ function shortcut(event: KeyboardEvent) {
         locked.value ||
         !editor.value ||
         !(event.target instanceof Element) ||
-        event.target.closest('input, textarea, select, form, .history, [role=separator], [contenteditable]')
+        event.target.closest('input, textarea, select, form, .history, .chat, .proposal, .ghost, [role=separator], [contenteditable]')
     )
         return;
     const focused = event.target.getAttribute('data-line') ?? event.target.closest('[data-step]')?.getAttribute('data-step');
@@ -448,7 +549,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
             :marked="marked"
             :describing="describing"
             @describe="describing = !describing"
-            @open="open_session"
+            @open="open_writer"
             @select="desk.show"
             @add="add"
             @blank="desk.blank"
@@ -479,6 +580,15 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                     <button v-if="current.id" class="board-btn" :aria-pressed="history_open" @click="history_open = !history_open">
                         History
                     </button>
+                    <button
+                        v-if="can_chat"
+                        class="board-btn"
+                        :class="{ wanted: chats.some(({ state }) => state === 'asks') }"
+                        :aria-pressed="chatting"
+                        @click="chatting ? (chatting = false) : open_chat()"
+                    >
+                        {{ chat_name }}
+                    </button>
                     <RunBar
                         v-if="!draft"
                         :book="current"
@@ -501,6 +611,18 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                     @accept="desk.accept(current.key)"
                     @discard="desk.discard(current.key)"
                     @edit="desk.edit_draft(current.key, $event)"
+                />
+                <ProposalLine
+                    v-for="proposal in proposed"
+                    :key="proposal.key"
+                    :proposal="proposal"
+                    :looking="reviewed?.key === proposal.key"
+                    :chat="chats.some(({ session }) => session === proposal.draft.by)"
+                    @accept="desk.accept(proposal.key)"
+                    @join="desk.join(proposal.key, $event)"
+                    @dismiss="desk.discard(proposal.key)"
+                    @look="look(proposal.key)"
+                    @chat="open_chat(proposal.draft.by)"
                 />
                 <p v-if="save_error" class="wide" role="alert">{{ save_error }} What you wrote is still here.</p>
                 <div v-if="conflict" class="wide" role="alert">
@@ -571,7 +693,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                     @nodes-initialized="initialized"
                     @node-drag-stop="move"
                     @connect="link($event.source, $event.target)"
-                    @edge-click="select($event.edge.id)"
+                    @edge-click="select_line($event.edge.id)"
                     @pane-click="select('')"
                 >
                     <template #node-step="{ id, data }">
@@ -589,10 +711,24 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                                 :busy="!!current?.acting"
                                 :draft="draft?.of ? marks.get(id) : undefined"
                                 :marked="data.kind === 'agent' && data.directory === marked"
+                                :proposed="proposed_marks.get(id)"
+                                :joined="joined.has(id)"
                                 @select="press_step(id, $event)"
                                 @done="current && desk.act(current.key, id, 'done')"
                             />
                         </div>
+                    </template>
+                    <template #node-ghost="{ data }">
+                        <GhostStep
+                            :ghost="data.ghost"
+                            :proposal="data.proposal"
+                            :width="STEP_WIDTH"
+                            :picked="looking?.key === data.proposal.key && looking?.step === data.ghost.of"
+                            @look="look(data.proposal.key, data.ghost.of)"
+                            @accept="desk.accept(data.proposal.key)"
+                            @join="desk.join(data.proposal.key, $event)"
+                            @dismiss="desk.discard(data.proposal.key)"
+                        />
                     </template>
                 </VueFlow>
                 <StarterOffer
@@ -629,6 +765,19 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                     <button class="board-btn" @click="fit()">Fit</button>
                 </template>
             </div>
+            <PlaybookChat
+                v-if="chatting && can_chat"
+                :key="current!.key"
+                v-model:session="chat_session"
+                :about="asked[current!.key] ?? ''"
+                :book="current!"
+                :chats="chats"
+                :directories="chat_directories"
+                :desk="desk"
+                @update:about="asked[current!.key] = $event"
+                @open="open_session"
+                @close="chatting = false"
+            />
         </section>
         <RunHistory
             v-if="history_open && current?.id"
@@ -638,6 +787,15 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
             :desk="desk"
             @close="history_open = false"
         />
+        <div v-else-if="reviewed" class="details run-details">
+            <ProposalHands
+                :proposal="reviewed"
+                @accept="desk.accept(reviewed.key)"
+                @join="desk.join(reviewed.key, $event)"
+                @dismiss="desk.discard(reviewed.key)"
+            />
+            <DraftPanel :view="reviewed.view" :fresh="false" :picked="looking?.step" @select="look(reviewed.key, $event)" />
+        </div>
         <div v-else-if="run && current" :key="run.id + run.state" class="details run-details">
             <LearnedPanel v-if="run.state !== 'open'" :book="current" :run="run" :desk="desk" />
             <RunStepPanel
@@ -720,11 +878,11 @@ section {
     grid-template-columns: minmax(0, 1fr);
     overflow-wrap: anywhere;
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
     min-height: 0;
 }
 section:has(.tools) {
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto minmax(0, 1fr) auto auto;
 }
 .run-details {
     overflow: auto;
@@ -815,6 +973,7 @@ ol span {
     color: var(--muted);
     font-size: 13px;
 }
+.bar .wanted,
 .failed,
 .conflict,
 .wide {
@@ -832,6 +991,11 @@ ol span {
 }
 .bar button {
     padding: 7px 10px;
+}
+.bar > button[aria-pressed='true'] {
+    color: var(--accent);
+    background: var(--tint);
+    border-color: var(--accent);
 }
 .foot {
     border-top: 1px solid var(--line);
@@ -883,6 +1047,10 @@ ol span {
     stroke: var(--accent);
     stroke-width: 4;
 }
+.ground :deep(.vue-flow__edge.ghost-line .vue-flow__edge-path) {
+    stroke-dasharray: 6 5;
+    opacity: 0.6;
+}
 .ground :deep(marker polyline) {
     fill: var(--muted);
     stroke: var(--muted);
@@ -904,8 +1072,11 @@ ol span {
         flex-direction: column;
     }
     section {
-        height: 540px;
+        min-height: 540px;
         order: -1;
+    }
+    .ground {
+        min-height: 360px;
     }
 }
 </style>

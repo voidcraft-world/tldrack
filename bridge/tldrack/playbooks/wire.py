@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from types import MappingProxyType
-from typing import Any, TypedDict, cast
+from typing import Any, NamedTuple, TypedDict, cast
 
 from tldrack.findings import compact_json, utf8_bytes
 from tldrack.lessons.wire import LESSON_LINE_RE
@@ -114,7 +114,7 @@ PLAYBOOK_LEARNED_KINDS = ("caveat", "usual")
 PLAYBOOK_SKILL_SOURCES = ("directory", "account")
 
 PLAYBOOK_ACTIONS = ("save", "archive", "delete", "undo", "run", "done", "skip", "retry", "stop", "close_sessions", "keep")
-PLAYBOOK_DRAFT_ACTIONS = ("accept", "discard", "describe")
+PLAYBOOK_DRAFT_ACTIONS = ("accept", "join", "discard", "describe")
 PLAYBOOK_VERBS = ("brief", "sub", "caveat", "ask", "done")
 PLAYBOOK_REFUSALS: Mapping[str, int] = MappingProxyType(
     {
@@ -257,8 +257,8 @@ class Learned(TypedDict):
     again: bool
 
 
-class Run(TypedDict):
-    """A playbook run, whole."""
+class Run(TypedDict, total=False):
+    """A playbook run, whole. `added` alone can be missing."""
 
     id: str
     seq: int
@@ -273,6 +273,7 @@ class Run(TypedDict):
     steps: list[RunStep]
     learned: list[Learned]
     taught: list[Version]
+    added: list[str]
 
 
 class RunRowStep(TypedDict):
@@ -464,6 +465,16 @@ class AcceptAction(TypedDict, total=False):
     body: Body
 
 
+class JoinAction(TypedDict, total=False):
+    action: str
+    draft: str
+    run: str
+    if_rev: int
+    waits: list[str]
+    save: bool
+    body: Body
+
+
 class DiscardAction(TypedDict):
     action: str
     draft: str
@@ -507,6 +518,7 @@ class Propose(TypedDict, total=False):
     id: str
     if_rev: int
     body: Body
+    replaces: str
 
 
 class ListRead(TypedDict):
@@ -551,6 +563,7 @@ Action = (
     | OpenRunAction
     | KeepAction
     | AcceptAction
+    | JoinAction
     | DiscardAction
     | DescribeAction
 )
@@ -863,6 +876,17 @@ _ACTION_CHECKS: Mapping[str, Check] = {
         {"action": _said, "draft": _draft_id, "if_rev": _from_rev, "body": _written_body},
         optional=("body",),
     ),
+    "join": _record(
+        JoinAction,
+        {
+            **_of_run,
+            "draft": _draft_id,
+            "waits": _listing(_step_id, PLAYBOOK_STEPS_MAX),
+            "save": _flag,
+            "body": _written_body,
+        },
+        optional=("body",),
+    ),
     "discard": _record(DiscardAction, {"action": _said, "draft": _draft_id}),
     "describe": _record(
         DescribeAction,
@@ -899,8 +923,8 @@ _action = _by("action", _ACTION_CHECKS)
 _verb = _by("verb", _VERB_CHECKS)
 _propose = _record(
     Propose,
-    {"id": _playbook_id, "if_rev": _from_rev, "body": _written_body},
-    optional=("id",),
+    {"id": _playbook_id, "if_rev": _from_rev, "body": _written_body, "replaces": _draft_id},
+    optional=("id", "replaces"),
     rule=_names_its_rev,
 )
 
@@ -1052,3 +1076,40 @@ def freed(steps: Sequence[Mapping[str, Any]], states: Mapping[str, str]) -> list
         for step in steps
         if states[step["id"]] == "waiting" and all(states[name] in PLAYBOOK_SETTLED for name in step["after"])
     ]
+
+
+class Joined(NamedTuple):
+    """What JOIN makes of an open run: its body, the ids of the new steps in it, and the steps that now wait for one of them."""
+
+    body: Body
+    added: list[str]
+    waits: list[str]
+
+
+def joined(run: Body, states: Mapping[str, str], base: Body, draft: Body) -> Joined | None:
+    """The new steps of a draft added to an open run: owned by `playbooks.ts` `playbook_joined`, see the note there."""
+    known, there = {step["id"] for step in base["steps"]}, {step["id"] for step in run["steps"]}
+    drafted = {step["id"]: step for step in draft["steps"]}
+    fresh = [step for step in draft["steps"] if step["id"] not in known]
+    taken, called = there | drafted.keys(), {}
+    for step in fresh:
+        name, n = step["id"], 2
+        while step["id"] in there and name in taken:
+            name, n = f"{step['id'][:13]}-{n}", n + 1
+        taken.add(name)
+        called[step["id"]] = name
+    if not fresh or len(there) + len(fresh) > PLAYBOOK_STEPS_MAX:
+        return None
+    if any(name not in called and name not in there for step in fresh for name in step["after"]):
+        return None
+    steps, waits = [], []
+    for step in run["steps"]:
+        put = drafted.get(step["id"]) if step["id"] in known and states[step["id"]] == "waiting" else None
+        before = [called[name] for name in put["after"] if name in called] if put is not None else []
+        steps.append({**step, "after": [*step["after"], *before]} if before else step)
+        if before:
+            waits.append(step["id"])
+    steps += [{**step, "id": called[step["id"]], "after": [called.get(name, name) for name in step["after"]]} for step in fresh]
+    if waves(steps) is None:
+        return None
+    return Joined(cast(Body, {**run, "steps": steps}), [called[step["id"]] for step in fresh], waits)

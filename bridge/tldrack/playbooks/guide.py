@@ -57,6 +57,15 @@ A CHANGE TO ONE THAT EXISTS
     tldrack playbook show ID > FILE  {{ "id", "if_rev", "body" }}: edit "body" and leave the other two as they are
     tldrack playbook propose FILE    refused when the playbook was edited since: show it again and redo the change
 
+FOR THE OPEN RUN ALONE
+    tldrack playbook show ID --run   the run that is open: how each step stands
+    The operator can add the new steps of a draft to that run and leave the playbook as it is. So put work for this one time
+    in new steps, with `after` naming steps the run has, and change no other step. To put one before a step that still
+    waits, name it in that step's `after`
+
+A DRAFT THAT STILL WAITS
+    tldrack playbook propose FILE --replaces DRAFT-ID    yours, made over: the new one takes its place
+
 EXAMPLE
 {EXAMPLE}
 THE PLAYBOOK
@@ -85,6 +94,5 @@ AN AGENT STEP
     caveats      optional: known traps, at most {PLAYBOOK_LINES_MAX} lines of {PLAYBOOK_LINE_MAX} characters
     usual        optional: the usual sub-steps, as many
 
-Any other field is refused. Propose once: a session cannot change, accept or run a draft. Then tell the operator that it
-waits, and stop.
+Any other field is refused. A session cannot accept or run a draft. Tell the operator that it waits, and stop.
 """

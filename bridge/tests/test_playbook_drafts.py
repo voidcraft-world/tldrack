@@ -114,6 +114,36 @@ def test_a_change_goes_from_show_to_a_new_version_marked_as_a_drafts(bridge, tid
     assert [step["id"] for step in detail["playbook"]["body"]["steps"]] == ["sort", "look"]
 
 
+def test_a_draft_made_over_takes_the_place_of_the_one_it_names(bridge, tide, tmp_path):
+    first = proposed(bridge, written(tide))
+    file = in_file(tmp_path, {**written(tide), "title": "Tidy, made over"})
+    sent = says(bridge, "propose", file, "--replaces", first)
+    (row,) = bridge.read()[1]["drafts"]
+    assert sent.exit_code == 0 and row["id"] != first and f"--replaces {row['id']}" in sent.stdout
+    # An answer that was lost: the same command again is the draft that is there.
+    assert row["id"] in says(bridge, "propose", file, "--replaces", first).stdout
+    gone = says(bridge, "propose", in_file(tmp_path, written(tide)), "--replaces", first)
+    assert gone.exit_code == 1 and "propose without --replaces" in gone.stderr
+    assert says(bridge, "propose", file, "--replaces", "P-0000dead").exit_code == 2
+    assert [one["id"] for one in bridge.read()[1]["drafts"]] == [row["id"]]
+
+
+def test_show_run_says_how_each_step_of_the_open_run_stands(bridge, tide):
+    playbook_id = bridge.saved(you("look"), agent("sort", tide, after=["look"]))
+    none = says(bridge, "show", playbook_id, "--run")
+    assert (none.exit_code, none.stdout) == (0, "") and "no run of it is open" in none.stderr
+    run = bridge.act(action="run", id=playbook_id, if_rev=1)[1]["run"]
+    said = says(bridge, "show", playbook_id, "--run")
+    told = json.loads(said.stdout)
+    assert (told["run"], told["of_rev"], told["added"]) == (run["id"], 1, [])
+    assert [(one["id"], one["state"], one["after"]) for one in told["steps"]] == [
+        ("look", "ready", []),
+        ("sort", "waiting", ["look"]),
+    ]
+    assert "session" not in said.stdout and "lineage" not in said.stdout
+    assert says(bridge, "show", "--run").exit_code == 2
+
+
 # ── Nothing runs a draft ──────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -460,7 +490,7 @@ def test_a_refusal_that_is_no_lost_answer_is_the_bridges_sentence(monkeypatch, t
 def test_the_guide_names_every_field_and_command_and_its_example_holds():
     for name in {*wire.Body.__annotations__, *wire.AgentStep.__annotations__, *wire.YouStep.__annotations__}:
         assert f"\n    {name} " in GUIDE, name
-    for command in ("check FILE", "propose FILE", "show ID"):
+    for command in ("check FILE", "propose FILE", "show ID", "show ID --run", "propose FILE --replaces DRAFT-ID"):
         assert f"tldrack playbook {command}" in GUIDE
     assert EXAMPLE in GUIDE and wire.body_problems(json.loads(EXAMPLE)) == []
     assert all(line == line.rstrip() and len(line) <= 128 for line in GUIDE.splitlines())

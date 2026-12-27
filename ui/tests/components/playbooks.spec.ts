@@ -974,10 +974,10 @@ test('a session that writes a playbook is on the page with no form open, says wh
     on = true;
     bridge.state.delivered = 1;
     bridge.state.writers = [
-        { session: 'vc-7', label: 'playbook-draft', state: 'asks' },
-        { session: 'vc-8', label: null, state: 'writing' },
-        { session: 'vc-9', label: 'playbook-draft', state: 'idle' },
-    ];
+        { session: 'vc-7', label: 'playbook-draft', state: 'asks' as const },
+        { session: 'vc-8', label: null, state: 'writing' as const },
+        { session: 'vc-9', label: 'playbook-draft', state: 'idle' as const },
+    ].map((one) => ({ ...one, playbook: null, drafted: false }));
     const page = mount(PlaybooksPage);
     await vi.waitFor(() => expect(page.findAll('.writer')).toHaveLength(3));
     expect(page.find('form.describe').exists()).toBe(false);
@@ -1037,4 +1037,203 @@ test('a text that is too long is counted, never cut and never sent', async () =>
     expect(button('START A SESSION').attributes('disabled')).toBeDefined();
     await box.setValue('🌱'.repeat(20_000));
     expect(button('START A SESSION').attributes('disabled')).toBeUndefined();
+});
+
+/** UPDATE with a step more, that its last one is to wait for. */
+function one_more(): PlaybookBody {
+    const body = structuredClone(UPDATE);
+    const weed = {
+        ...structuredClone(body.steps[0]!),
+        id: 'weed',
+        title: 'Weed it <b>once</b>',
+        instruction: 'Pull the weeds.',
+        after: ['fern'],
+    };
+    body.steps[2]!.after.push('weed');
+    return { ...body, steps: [...body.steps, weed] } as PlaybookBody;
+}
+
+test('a proposed step is a ghost on the board of its playbook, is read there, and one press makes it real', async () => {
+    const { page, flow, button, reread } = await board_page();
+    expect(page.find('.ghost').exists()).toBe(false);
+    bridge.propose(one_more(), bridge.playbooks[0].id);
+    await reread();
+    await vi.waitFor(() => expect(page.find('.ghost').exists()).toBe(true));
+    const ghost = () => page.get('.ghost');
+    expect(ghost().get('strong').text()).toBe('Weed it <b>once</b>');
+    expect(ghost().text()).toContain('Pull the weeds.');
+    expect(page.get('.proposal').text().replace(/\s+/g, ' ')).toContain('by vc-9 · 1 added, 1 changed');
+    expect(page.get('[data-step=review]').text()).toContain('Change proposed');
+    expect(flow.props('edges')!.filter((edge) => edge.class === 'ghost-line')).toHaveLength(2);
+    // It is not a step of the board: nothing there moves, selects or deletes it.
+    expect(flow.props('nodes')!.find(({ type }) => type === 'ghost')).toMatchObject({ draggable: false, connectable: false });
+    await ghost().get('.look').trigger('click');
+    expect(page.get('.details [aria-label="agent step"]').text()).toContain('Pull the weeds.');
+    await ghost().get('.look').trigger('keydown', { key: 'Delete' });
+    expect(bridge.actions()).toEqual([]);
+    await button('APPROVE ALL 2').trigger('click');
+    await vi.waitFor(() => expect(page.find('.ghost').exists()).toBe(false));
+    expect(bridge.actions()).toEqual([{ action: 'accept', draft: expect.any(String), if_rev: 1 }]);
+    await vi.waitFor(() => expect(page.findAll('.step')).toHaveLength(4));
+    expect(page.find('.proposal').exists()).toBe(false);
+});
+
+test('a ghost is dismissed in two presses, and the playbook stays as it was', async () => {
+    const { page, reread } = await board_page();
+    bridge.propose(one_more(), bridge.playbooks[0].id);
+    await reread();
+    await vi.waitFor(() => expect(page.find('.ghost').exists()).toBe(true));
+    const dismiss = () => page.get('.ghost').findAll('button').at(-1)!;
+    await dismiss().trigger('click');
+    expect(dismiss().text()).toBe('DISMISS? PRESS AGAIN');
+    expect(bridge.drafts).toHaveLength(1);
+    await dismiss().trigger('click');
+    await vi.waitFor(() => expect(page.find('.ghost').exists()).toBe(false));
+    expect([bridge.drafts, bridge.playbooks[0].rev]).toEqual([[], 1]);
+});
+
+test('on an open run a ghost is approved for that run, for later ones or for both', async () => {
+    const { page, button, reread } = await board_page([SYNC, UPDATE], () => bridge.start(bridge.playbooks[0].id));
+    bridge.propose(one_more(), bridge.playbooks[0].id);
+    await reread();
+    await vi.waitFor(() => expect(page.find('.ghost').exists()).toBe(true));
+    expect(page.get('.proposal').text()).toContain('Review both changes will wait for it.');
+    for (const name of ['THIS RUN ONLY', 'LATER RUNS ONLY', 'BOTH', 'ADD TO THIS RUN']) expect(button(name)).toBeDefined();
+    await button('ADD TO THIS RUN').trigger('click');
+    await vi.waitFor(() => expect(page.text()).toContain('1 step added to this run only.'));
+    expect(bridge.actions()).toEqual([
+        { action: 'join', draft: expect.any(String), run: bridge.runs[0].id, if_rev: 1, waits: ['review'], save: false },
+    ]);
+    await vi.waitFor(() => expect(page.findAll('.step.live')).toHaveLength(4));
+    expect(page.get('[data-step=weed]').text()).toContain('Added while this run was open');
+    expect(bridge.playbooks[0].body.steps).toHaveLength(3);
+});
+
+test('ASK starts a session about the playbook on the board and shows its own terminal there, attach only', async () => {
+    set_bridge_origin(`http://localhost:${7700 + bridges}`); // a terminal is framed from this machine or a pinned one
+    const { page, button, reread } = await board_page();
+    await button('ASK FOR A CHANGE').trigger('click');
+    const chat = page.get('.chat');
+    await chat.get('textarea').setValue('Weed it, just this once.');
+    await chat.get('form').trigger('submit');
+    expect(bridge.actions()).toEqual([]);
+    await chat.get('form').trigger('submit');
+    await vi.waitFor(() => expect(page.find('.chat iframe').exists()).toBe(true));
+    const { id } = bridge.playbooks[0];
+    expect(bridge.actions()).toEqual([{ action: 'describe', about: 'Weed it, just this once.', directory: directories[0], id, if_rev: 1 }]);
+    const src = new URL(page.get('.chat iframe').attributes('src')!);
+    expect(src.origin).toBe('http://localhost:7681');
+    expect(src.searchParams.get('arg')).toBe('attach:vc-7');
+    // A draft came: the session stays here, and leaves the list of those that still write one.
+    bridge.state.writers = bridge.state.writers.map((one) => ({ ...one, drafted: true, state: 'idle' as const }));
+    await reread();
+    await vi.waitFor(() => expect(page.find('.writers').exists()).toBe(false));
+    expect(page.get('.chat .tabs').text()).toContain('proposed');
+    await button('END CHAT').trigger('click');
+    await button('END IT? PRESS AGAIN').trigger('click');
+    await vi.waitFor(() => expect(page.find('.chat iframe').exists()).toBe(false));
+    expect(bridge.state.writers).toEqual([]);
+    expect(page.find('.chat form').exists()).toBe(true);
+});
+
+test('a session asked about a playbook opens beside its board, from the list and from the line of its draft', async () => {
+    const about = (session: string, state: 'asks' | 'idle', at: number) => ({
+        session,
+        label: null,
+        state,
+        playbook: bridge.playbooks[at].id,
+        drafted: false,
+    });
+    set_bridge_origin(`http://localhost:${7800 + bridges}`);
+    const { page, button, reread } = await board_page([SYNC, UPDATE], () => {
+        bridge.state.writers = [about('vc-9', 'idle', 0), about('vc-3', 'asks', 1)];
+    });
+    const framed = () => new URL(page.get('.chat iframe').attributes('src')!).searchParams.get('arg');
+    // The one on the board has a chat; the other playbook's session is on that one's board.
+    await page.findAll('.writer button')[1]!.trigger('click');
+    await vi.waitFor(() => expect(page.find('.chat iframe').exists()).toBe(true));
+    expect([page.get('.book[aria-pressed=true]').text(), framed()]).toEqual([expect.stringContaining('Sync pull requests'), 'attach:vc-3']);
+    expect(button('CHAT · ANSWERS WANTED').classes()).toContain('wanted');
+    // The chat stays open from one playbook to the next.
+    await page.findAll('.book:not(.draft)')[0]!.trigger('click');
+    await vi.waitFor(() => expect(framed()).toBe('attach:vc-9'));
+    await button('CHAT · 1').trigger('click');
+    expect(page.find('.chat').exists()).toBe(false);
+
+    bridge.propose(one_more(), bridge.playbooks[0].id);
+    await reread();
+    await vi.waitFor(() => expect(page.find('.proposal').exists()).toBe(true));
+    await button('CHAT').trigger('click');
+    await vi.waitFor(() => expect(framed()).toBe('attach:vc-9'));
+    await button('REVIEW').trigger('click');
+    expect(page.get('.details').text()).toContain('What it changes');
+    await page.get('.details .touched').trigger('click');
+    expect(page.get('.details [aria-label="you step"]').text()).toContain('Weed it');
+    await button('REVIEW').trigger('click');
+    expect(page.get('.details').text()).not.toContain('What it changes');
+});
+
+test('a proposal for an older version draws no ghost, and only its dismissal is left', async () => {
+    const { page, button, reread } = await board_page();
+    bridge.propose(one_more(), bridge.playbooks[0].id);
+    bridge.write({ ...UPDATE, summary: 'Weekly' }, bridge.playbooks[0].id);
+    await reread();
+    await vi.waitFor(() => expect(page.find('.proposal [role=alert]').exists()).toBe(true));
+    expect(page.get('.proposal').text()).toContain('this was written for version 1');
+    expect([page.find('.ghost').exists(), button('APPROVE'), button('DISMISS') !== undefined]).toEqual([false, undefined, true]);
+});
+
+test('a terminal that cannot be found is said, and is asked for again', async () => {
+    // This bridge is on no address that a terminal may be framed from.
+    const { page, button } = await board_page([UPDATE], () => {
+        bridge.state.writers = [{ session: 'vc-9', label: null, state: 'idle', playbook: bridge.playbooks[0].id, drafted: true }];
+    });
+    await button('CHAT · 1').trigger('click');
+    await vi.waitFor(() => expect(page.find('.chat [role=alert]').exists()).toBe(true));
+    expect(page.find('.chat iframe').exists()).toBe(false);
+    set_bridge_origin(`http://localhost:${7900 + bridges}`);
+    await button('Try again').trigger('click');
+    await vi.waitFor(() => expect(page.find('.chat iframe').exists()).toBe(true));
+});
+
+test.each(['.proposal', '.details'])('every answer to a proposal works from %s as it does on its ghost', async (where) => {
+    const { page, button, reread } = await board_page([SYNC, UPDATE], () => bridge.start(bridge.playbooks[0].id));
+    const { id } = bridge.playbooks[0];
+    const answers = ['DISMISS', 'BOTH', 'LATER RUNS ONLY'];
+    for (const [at, name] of answers.entries()) {
+        const body = structuredClone(bridge.playbooks[0].body);
+        const more = { ...structuredClone(UPDATE.steps[0]!), id: `more-${at}`, title: `More ${at}` };
+        const { id: draft } = bridge.propose({ ...body, steps: [...body.steps, more] }, id);
+        await reread();
+        await vi.waitFor(() => expect(page.find('.ghost').text()).toContain(`More ${at}`));
+        await button('REVIEW').trigger('click');
+        const press = (text: string) => page.get(where).findAll('button').find((one) => one.text() === text)!.trigger('click'); // prettier-ignore
+        await press(name);
+        if (name === 'DISMISS') await press('DISMISS? PRESS AGAIN');
+        await vi.waitFor(() => expect(page.find('.ghost').exists()).toBe(false));
+        expect(bridge.actions().at(-1)).toMatchObject({ draft, action: ['discard', 'join', 'accept'][at] });
+    }
+    // BOTH put one into the run as well, and each of the two that were approved made a version.
+    expect([bridge.runs[0].added, bridge.playbooks[0].rev]).toEqual([['more-1'], 3]);
+});
+
+test('a chat that could not be ended stays, with why', async () => {
+    set_bridge_origin(`http://localhost:${8000 + bridges}`);
+    const { page, button } = await board_page([UPDATE], () => {
+        bridge.state.writers = [{ session: 'vc-9', label: null, state: 'idle', playbook: bridge.playbooks[0].id, drafted: true }];
+    });
+    await button('CHAT · 1').trigger('click');
+    await vi.waitFor(() => expect(page.find('.chat iframe').exists()).toBe(true));
+    vi.mocked(local_fetch).mockImplementation(async (input, init) =>
+        String(input).includes('/kill-session') ? new Response('{}', { status: 503 }) : bridge.fetch(input, init)
+    );
+    await button('END CHAT').trigger('click');
+    expect(page.get('.chat').text()).toContain('What it proposed stays on the board.');
+    await button('END IT? PRESS AGAIN').trigger('click');
+    await vi.waitFor(() => expect(page.get('.chat [role=alert]').text()).toContain('Could not confirm the close.'));
+    expect(page.find('.chat iframe').exists()).toBe(true);
+    await button('+ NEW REQUEST').trigger('click');
+    expect(page.find('.chat form').exists()).toBe(true);
+    await page.get('[aria-label="Close the chat"]').trigger('click');
+    expect(page.find('.chat').exists()).toBe(false);
 });

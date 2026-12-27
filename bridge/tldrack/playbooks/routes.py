@@ -26,11 +26,13 @@ version, and like every edit it moves no run: an open one goes on with the body 
 WHAT A RUN LEARNED is offered with each reply that has the run whole, and KEEP adds the lines the operator picked. UNDO of
 the version `previous` names takes them back, also those that a run added by itself. Owned by `learned.py`, see the note there.
 
-DRAFTS are listed beside the playbooks, `?draft=` is one whole, and ACCEPT or DISCARD ends one. A session's way in is a route
+DRAFTS are listed beside the playbooks, `?draft=` is one whole, and ACCEPT, JOIN or DISCARD ends one. JOIN adds its new steps to
+the run that is open, and the engine is woken for them. A session's way in is a route
 of its own (`step_routes.py`), and nothing here runs one: RUN takes a playbook's id. Owned by `store.py`, see the note there.
 
 DESCRIBE IT starts one session that writes a draft. The list names it until the draft comes: owned by `writers.py`, see the
-note there. It holds no step, so the engine knows nothing of it, and nothing of the request is stored but a long description's file, once the request itself was not refused. The words of its first prompt: owned by `ask.py`, see the note there.
+note there. With the id of a playbook the press is ASK, and its session stays listed for as long as it is there, since the page
+is where the operator talks to it. It holds no step, so the engine knows nothing of it, and nothing of the request is stored but a long description's file, once the request itself was not refused. The words of its first prompt: owned by `ask.py`, see the note there.
 """
 
 from __future__ import annotations
@@ -56,6 +58,7 @@ from tldrack.playbooks.wire import (
     DiscardAction,
     DoneAction,
     DraftRead,
+    JoinAction,
     KeepAction,
     ListRead,
     OpenRunAction,
@@ -90,13 +93,13 @@ class _NoTmux(Exception):
 @dataclass(frozen=True)
 class PlaybookRoutes:
     """Each answer is a status and a body. `directories` is `LaunchDirectories.view`, `accounts` the Claude ones, and
-    `describe` starts a session with a first prompt in a saved directory: `main.py` `start_asked_session`. `writers` are those
-    sessions while no draft of theirs has come (`writers.py`)."""
+    `describe` starts a session with a first prompt in a saved directory, about a playbook or none: `main.py`
+    `start_asked_session`. `writers` are those sessions (`writers.py`)."""
 
     engine: PlaybookEngine
     directories: Callable[[], Mapping[str, Any]]
     accounts: Callable[[], Accounts]
-    describe: Callable[[str, str], tuple[int, dict[str, Any]]]
+    describe: Callable[[str, str, str | None], tuple[int, dict[str, Any]]]
     writers: Callable[[], list[dict[str, Any]]] = list
 
     def refusal(self, not_operator: str | None = None) -> PlaybookRefused | None:
@@ -212,6 +215,10 @@ class PlaybookRoutes:
             return {"playbook": store.keep(cast(KeepAction, action))}
         if said == "accept":
             return {"playbook": store.accept(cast(AcceptAction, action))}
+        if said == "join":
+            grown = store.join(cast(JoinAction, action), self.saved_directories())
+            self._moved()
+            return {"run": self._run(grown, live)}
         if said == "discard":
             store.discard(cast(DiscardAction, action))
             return {}
@@ -246,7 +253,7 @@ class PlaybookRoutes:
             text = describe_text(action["about"], playbook)
         except PlanError as err:
             raise PlaybookRefused("cannot_start", str(err)) from err
-        status, started = self.describe(text, directory)
+        status, started = self.describe(text, directory, playbook)
         if status >= 400:
             raise PlaybookRefused("cannot_start", str(started.get("error") or "no session started"))
         return {"session": started["session"], "directory": directory}

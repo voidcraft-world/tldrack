@@ -214,6 +214,12 @@ For a custom procedure, choose **DESCRIBE IT**, describe the work, pick a direct
 An agent asks questions in that session and proposes a draft. Review it under **Drafts**. Only **ACCEPT** makes
 it a playbook. You still choose when to run it.
 
+To change a playbook, or ask about it, open it and press **ASK FOR A CHANGE**. An agent's terminal opens under
+the board, and you keep talking to it there. A step it proposes shows on the board as a gray, dashed **ghost**
+where it would go: **APPROVE** adds it, **DISMISS** drops it. This also works while the playbook runs. Then you choose
+**THIS RUN ONLY**, for a one-time step, **LATER RUNS ONLY** or **BOTH**. A step that has begun waits for nothing new.
+If you edit the playbook meanwhile, ask for the change again: a proposal is for the version it was written for.
+
 **Archive**, under the list, takes a playbook you no longer need off the page. Its versions and runs are kept:
 open **Archived** and press **BRING BACK** to return it. **Delete playbook** removes one for good, with its
 versions, runs and drafts. It waits until no run is open and no session of it is at work.
