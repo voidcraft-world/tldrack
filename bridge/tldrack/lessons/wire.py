@@ -39,6 +39,9 @@ LESSON_ASSIGNED_MAX = 2
 LESSON_EXCERPT_MAX = 1000
 LESSON_HISTORY_MAX = 500
 LESSON_WRONG_MAX = 100
+LESSON_CLAIMS_MAX = 50
+LESSON_RECURRING_RUNS = 3
+LESSON_RECURRING_AGAIN = 2
 LESSON_STORE_MAX = 2000
 LESSON_STORE_MAX_BYTES = 32 * 1024 * 1024
 LESSON_STORE_DECISION_BYTES = 2 * 1024 * 1024
@@ -115,12 +118,16 @@ LESSON_NO_PACKET_REASONS = ("no_steps", "too_large")
 LESSON_STATES = ("draft", "kept", "paused", "dropped", "retired")
 LESSON_STANDINGS = ("draft", "kept", "paused", "dropped", "retired", "expired")
 LESSON_DECISIONS = ("keep", "drop", "renew", "retire")
+#: Not taken yet: `check_action` and `read_request` refuse `applied` until the store can keep what it says.
+LESSON_DECIDED = ("keep", "drop", "renew", "retire", "applied")
+LESSON_PAGE_STATES = ("draft", "kept", "paused", "dropped", "retired", "expired", "applied")
 LESSON_TRANSITIONS: Mapping[str, Mapping[str, str]] = MappingProxyType(
     {
         "keep": {"draft": "kept", "paused": "kept"},
         "drop": {"draft": "dropped"},
         "renew": {"kept": "kept"},
         "retire": {"kept": "retired", "paused": "retired"},
+        "applied": {"kept": "retired", "paused": "retired"},
         "wrong": {"kept": "paused", "paused": "paused", "retired": "retired"},
     }
 )
@@ -262,6 +269,19 @@ class WrongReport(TypedDict):
     at: int
 
 
+class NamedChange(TypedDict):
+    """What took a lesson's place, and when it was named."""
+
+    link: str
+    at: int
+
+
+class CameBack(TypedDict):
+    runs: int
+    run: str
+    at: int
+
+
 class Stored(TypedDict):
     id: str
     seq: int
@@ -281,6 +301,10 @@ class Stored(TypedDict):
     again: int
     reports: int
     wrong: WrongReport | None
+    runs: NotRequired[int]
+    claim: NotRequired[NamedChange | None]
+    applied: NotRequired[NamedChange | None]
+    came_back: NotRequired[CameBack | None]
 
 
 class Cited(TypedDict):
