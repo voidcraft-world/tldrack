@@ -545,6 +545,8 @@ test('requests are acknowledged locally and new asks from the same session retur
     const view = mount(AgentRackWindow);
     const ask = { ...rows.sessions[0], state: 'attention' as const, message: 'Ready?' };
     const sessions = [ask, rows.sessions[1]];
+    await update({ sessions: [{ ...ask, paused: true, pause_seen: true }, sessions[1]], focused: 'beta' });
+    expect(view.get('.asks b').text()).toBe('0');
     await update({ sessions, focused: 'beta' });
     expect(view.get('.asks b').text()).toBe('1');
     await view.get('.asks').trigger('click');
