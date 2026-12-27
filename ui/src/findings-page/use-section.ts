@@ -1,0 +1,83 @@
+/**
+ * One of the rack's sections for as long as its tab is shown. The client is the rack's own: when it reads, what a late
+ * answer is worth and how a press is sent stay its business. It starts when the tab is drawn and is disposed with it, so a
+ * tab that is not shown asks nothing and holds nothing.
+ */
+import { onBeforeUnmount, onMounted, ref, shallowRef, type Ref, type ShallowRef } from 'vue';
+
+import { watch_page_return } from '../agent-rack/page-return.ts';
+import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from '../agent-rack/plugin-poller.ts';
+import type { SectionOwner } from '../agent-rack/switched-section.ts';
+import { bridge_origin } from '../config/bridge-origin.ts';
+import { is_live } from '../engine/terminal/terminal-status-logic.ts';
+import { snapshot_sessions } from '../utils/snapshot-sessions.ts';
+
+export const base_url = (path: string): string => `${bridge_origin()}${path}`;
+const visible = (): boolean => !document.hidden;
+
+/** What every client is started with here. */
+export interface SectionIo {
+    base_url: typeof base_url;
+    on_change: () => void;
+    visible: () => boolean;
+}
+
+export interface Section<View> {
+    /** Undefined until the bridge says that it serves the section, and again once it says that it does not. */
+    view: Readonly<ShallowRef<View | undefined>>;
+    act: (value: unknown) => void;
+}
+
+/** `on_gone`: it was drawn, and the bridge does not serve it any more. */
+export function use_section<View>(create: (io: SectionIo) => SectionOwner<View>, on_gone: () => void): Section<View> {
+    const view = shallowRef<View>();
+    let owner: SectionOwner<View> | null = null;
+    const on_change = (): void => {
+        const next = owner?.view();
+        const gone = view.value !== undefined && next === undefined;
+        view.value = next;
+        if (gone) on_gone();
+    };
+    owner = create({ base_url, on_change, visible });
+    onBeforeUnmount(() => owner.dispose());
+    return { view, act: owner.act };
+}
+
+/** A live row of the rack, under the name that it wears there. */
+export interface LiveRow {
+    session: string;
+    label: string;
+    lineage: string | null;
+}
+
+const ROWS_POLL_MS = 4_000;
+
+/** The rack's live rows, which name a session and say whether the rack can show it. Null until they were read. */
+export function use_live_rows(): Ref<readonly LiveRow[] | null> {
+    const rows = ref<readonly LiveRow[] | null>(null);
+    const poller: PluginPoller<LiveRow[]> = create_plugin_poller<LiveRow[]>({
+        fetch: async (do_fetch) => {
+            const sessions = await fetch_plugin_state(base_url, '/snapshot', snapshot_sessions, do_fetch);
+            if (sessions === null) return poller.state(); // no answer: the last one holds
+            return sessions
+                .filter(is_live)
+                .map(({ session, auto_name, lineage }) => ({ session, label: auto_name || session, lineage: lineage?.id ?? null }));
+        },
+        signature: (state) => JSON.stringify(state),
+        on_change: () => (rows.value = poller.state()),
+        wanted: visible,
+        poll_interval_ms: ROWS_POLL_MS,
+    });
+    let stop_return = (): void => {};
+    onMounted(() => {
+        stop_return = watch_page_return((how) => {
+            if (how === 'visible') void poller.tick();
+        });
+        poller.start();
+    });
+    onBeforeUnmount(() => {
+        stop_return();
+        poller.stop();
+    });
+    return rows;
+}

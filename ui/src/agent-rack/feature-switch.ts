@@ -15,7 +15,7 @@
  * RUNNER choice (`script-runs-client.ts`, key `script_runner`), the PLAYBOOKS button and page (`use-feature-switch.ts`,
  * key `playbooks`), the PLANS page's LEAD+RUNNER, which reads that
  * same key on its own poll (`read_feature_switch`), and the findings page's tabs, which take every key they need from one
- * read (`findings-page/section-switches.ts`).
+ * read (`findings-page/section-switches.ts`); its TRIAL tab reads its own (`findings-page/SectionTab.vue`).
  *
  * Free of the DOM, like `devices-client.ts`: it runs under bare `node --test`.
  */

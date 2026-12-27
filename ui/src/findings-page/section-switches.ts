@@ -16,6 +16,8 @@ export interface SectionSwitches {
     on: Ref<readonly string[] | null>;
     /** The first read came back, with or without an answer: until then the page claims nothing. */
     asked: Ref<boolean>;
+    /** Read them now: a section says that its own went off. */
+    reread: () => void;
 }
 
 export function use_section_switches(base_url: BaseUrl, keys: readonly string[]): SectionSwitches {
@@ -45,5 +47,5 @@ export function use_section_switches(base_url: BaseUrl, keys: readonly string[])
         stop_return();
         poller.stop();
     });
-    return { on, asked };
+    return { on, asked, reread: () => void poller.tick() };
 }

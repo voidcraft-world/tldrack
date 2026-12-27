@@ -10,7 +10,8 @@
 import './rack-panel-action.css';
 import { computed, nextTick, ref, watch } from 'vue';
 
-import { closed_ago } from './closed-client.ts';
+import { closed_ago } from './ago.ts';
+import SectionHead from './SectionHead.vue';
 // Types only: owned by `shared-memory-client.ts` — see OFF THE FIRST PAINT there.
 import type { FindingsView } from './findings-client.ts';
 import type { MemoryAction, MemoryRow, MemoryView } from './shared-memory-client.ts';
@@ -23,6 +24,8 @@ const props = defineProps<{
     reveal?: { key: string; at: number } | null;
     /** Where a note can be kept as a finding, and what came of the last one. Absent: no FINDINGS, so no PROMOTE. */
     findings?: FindingsView;
+    /** Drawn on a page of its own, always open: owned by `SectionHead.vue` — see the note there. */
+    always_open?: boolean;
 }>();
 const emit = defineEmits<{ act: [action: MemoryAction]; promote: [key: string, rev: number]; show_finding: [id: string] }>();
 
@@ -110,19 +113,16 @@ function toggle_row(key: string): void {
 
 <template>
     <section ref="root" class="memory" @click.stop @contextmenu.stop>
-        <button
-            type="button"
+        <SectionHead
             class="memory__head"
-            :aria-expanded="memory.open"
+            name="MEMORY"
+            :facts="memory.open && count ? `${count}${always_open ? ' shown' : ''}` : ''"
+            :open="memory.open"
             :disabled="disabled"
             :title="memory.open ? 'Hide shared memory (stops reading it)' : 'Show what the sessions on this rack recorded in shared memory'"
-            @click="emit('act', memory.open ? 'close' : 'open')"
-        >
-            <span
-                >MEMORY<template v-if="memory.open && count"> · {{ count }}</template></span
-            >
-            <span aria-hidden="true">{{ memory.open ? '▾' : '▸' }}</span>
-        </button>
+            :always_open="always_open"
+            @toggle="emit('act', memory.open ? 'close' : 'open')"
+        />
         <template v-if="memory.open">
             <div class="memory__listings" role="group" aria-label="Which keys">
                 <button

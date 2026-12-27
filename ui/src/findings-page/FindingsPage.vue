@@ -1,12 +1,13 @@
 <script setup lang="ts">
 /**
- * What the rack's agents reported and learned, on a page with room to read it: one tab per section, and empty for now.
- * Each section is still in the rack, under the agent list, and the page says so.
+ * What the rack's agents reported and learned, on a page with room to read it: one tab per section. Each section is still
+ * in the rack, under the agent list. What a tab draws: owned by `SectionTab.vue` — see the note there. FINDINGS is not here
+ * yet, and says so.
  *
  * Which tabs there are, and what an address opens: owned by `page-tabs.ts` — see the note there. A switch flipped while
  * the page is open is noticed without a reload (`section-switches.ts`).
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { RACK_PAGE, SETTINGS_PAGE } from '../config/pages.ts';
@@ -14,11 +15,14 @@ import { tab_for_key, tab_hash } from '../settings/settings-tabs.ts';
 import { SECTION_SWITCHES, page_view, tab_in_hash, tabs_on, type PageTabId } from './page-tabs.ts';
 import { use_section_switches } from './section-switches.ts';
 
+// Off the first load: the sections and their clients are read once a tab is drawn.
+const SectionTab = defineAsyncComponent(() => import('./SectionTab.vue'));
+
 const page = (name: string): string => new URL(name, window.location.href).href;
 const settings = page(SETTINGS_PAGE + tab_hash('features'));
 const tab_id = (id: PageTabId): string => `findings-tab-${id}`;
 
-const { on, asked } = use_section_switches(
+const { on, asked, reread } = use_section_switches(
     (path) => `${bridge_origin()}${path}`,
     SECTION_SWITCHES.map(({ key }) => key)
 );
@@ -33,19 +37,32 @@ watch(view, (now) => {
     if (now) wanted.value ??= now.tab.id;
 });
 
-function select(id: PageTabId): void {
+/** What one section asked another to show, until the reader moves on. */
+const target = ref<string | null>(null);
+
+function select(id: PageTabId, show: string | null = null): void {
     wanted.value = id;
+    target.value = show;
     window.history.replaceState(null, '', `#${id}`);
+}
+/** The press that asked is gone with its section, so the focus goes to the tab it opened. */
+function go(id: PageTabId, show: string): void {
+    select(id, show);
+    focus_tab(id);
+}
+function focus_tab(id: PageTabId): void {
+    void nextTick(() => document.getElementById(tab_id(id))?.focus());
 }
 function on_tab_key(event: KeyboardEvent, id: PageTabId): void {
     const next = tab_for_key(id, event.key, tabs.value);
     if (!next) return;
     event.preventDefault();
     select(next);
-    void nextTick(() => document.getElementById(tab_id(next))?.focus());
+    focus_tab(next);
 }
 function on_hash_change(): void {
     wanted.value = tab_in_hash(window.location.hash) ?? tabs.value[0]?.id ?? null;
+    target.value = null;
 }
 onMounted(() => window.addEventListener('hashchange', on_hash_change));
 onBeforeUnmount(() => window.removeEventListener('hashchange', on_hash_change));
@@ -83,7 +100,16 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', on_hash_change));
             <section v-if="view && !view.off" id="findings-panel" role="tabpanel" :aria-labelledby="tab_id(view.tab.id)" tabindex="0">
                 <h2 class="findings__section">{{ view.tab.label }}</h2>
                 <p class="findings__line">{{ view.tab.about }}</p>
-                <p class="findings__line">
+                <SectionTab
+                    v-if="view.tab.id !== 'findings'"
+                    :key="view.tab.id"
+                    :tab="view.tab"
+                    :target="target"
+                    :has_memory="tabs.some(({ id }) => id === 'memory')"
+                    @go="go"
+                    @gone="reread"
+                />
+                <p v-else class="findings__line">
                     This section is not on this page yet. Find it in <a :href="page(RACK_PAGE)">the rack</a>, under the agent list.
                 </p>
             </section>
@@ -122,6 +148,8 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', on_hash_change));
         --rack-muted: #526579;
         --fui-slate: #095e9c;
         --fui-warn: #925000;
+        --fui-bad: #b3261e;
+        --color-accent-green: #006a4c;
         --color-text-slate: var(--rack-text);
     }
 }

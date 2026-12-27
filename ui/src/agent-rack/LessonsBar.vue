@@ -20,9 +20,10 @@ import { computed, ref, watch } from 'vue';
 
 import { LESSON_DRAFT_MAX, lesson_run_waits, type LessonDecision, type LessonRun, type LessonScope } from '@tldrack/schemas/lessons.ts';
 
-import { closed_ago } from './closed-client.ts';
+import { closed_ago } from './ago.ts';
 import ExpandableText from './ExpandableText.vue';
 import LessonsComparison from './LessonsComparison.vue';
+import SectionHead from './SectionHead.vue';
 // Types only: owned by `shared-memory-client.ts` — see OFF THE FIRST PAINT there.
 import type { LessonsCommand, LessonsTab, LessonsView } from './lessons-client.ts';
 import {
@@ -63,7 +64,12 @@ import {
 } from './lessons-view.ts';
 import { use_section_focus } from './section-focus.ts';
 
-const props = defineProps<{ lessons: LessonsView; disabled?: boolean }>();
+const props = defineProps<{
+    lessons: LessonsView;
+    disabled?: boolean;
+    /** Drawn on a page of its own, always open: owned by `SectionHead.vue` — see the note there. */
+    always_open?: boolean;
+}>();
 const emit = defineEmits<{ act: [command: LessonsCommand] }>();
 
 const list = computed(() => props.lessons.list);
@@ -316,17 +322,18 @@ watch(
 
 <template>
     <section ref="root" class="lessons" @click.stop @contextmenu.stop>
-        <button
-            type="button"
+        <!-- What it opens on is up to the counts (`opening_tab`). -->
+        <SectionHead
             :class="['lessons__head', { 'lessons__head--nudge': nudge(lessons.count, now_s()) !== null }]"
-            :aria-expanded="list !== null"
+            name="LESSONS"
+            :facts="count_text(lessons.count, now_s())"
+            :open="list !== null"
             :disabled="disabled"
             :title="list ? 'Hide lessons' : 'Show finished runs to learn from, and the lessons that wait for you'"
-            @click="toggle"
-        >
-            <span>LESSONS · {{ count_text(lessons.count, now_s()) }}</span>
-            <span aria-hidden="true">{{ list ? '▾' : '▸' }}</span>
-        </button>
+            :always_open="always_open"
+            :waits="lessons.count.status === 'loading'"
+            @toggle="toggle"
+        />
         <template v-if="list">
             <div class="lessons__acts" role="group" aria-label="Which runs or lessons">
                 <button

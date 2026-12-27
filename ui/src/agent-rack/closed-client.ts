@@ -31,6 +31,7 @@ import {
     type RestorableSession,
 } from '@tldrack/schemas/closed-sessions.ts';
 import type { ClosedView, RestorableView } from '../engine/terminal/rack-view.ts';
+import { closed_ago } from './ago.ts';
 import { fetch_plugin_state } from './plugin-poller.ts';
 import { poller_io, type BaseUrl, type FetchImpl } from './worktree-client.ts';
 
@@ -144,15 +145,6 @@ export function restore_notice(outcome: Extract<RestoreOutcome, { ok: true }>): 
     const first = outcome.failed[0];
     const more = outcome.failed.length > 1 ? ` (+${outcome.failed.length - 1} more)` : '';
     return `Restored ${outcome.restored.length}; ${first.session} not: ${first.reason}${more}`;
-}
-
-/** How long ago, in the rack's mono shorthand: `now`, `12m`, `3h`, `2d`. */
-export function closed_ago(closed_at: number, now_ms: number): string {
-    const seconds = Math.max(0, now_ms / 1000 - closed_at);
-    if (seconds < 60) return 'now';
-    if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
-    if (seconds < 86_400) return `${Math.floor(seconds / 3600)}h`;
-    return `${Math.floor(seconds / 86_400)}d`;
 }
 
 /** The last path segment — a worktree's folder is its branch, which is what tells two rows apart. */

@@ -10,7 +10,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { VueFlow, useVueFlow, MarkerType, type NodeDragEvent } from '@vue-flow/core';
 import '@vue-flow/core/dist/style.css';
 import { PLAYBOOK_TITLE_MAX, type PlaybookPosition, type PlaybookStep as Step } from '@tldrack/schemas/playbooks';
-import { show_on_rack } from '../agent-rack/rack-focus-ask.ts';
+import { focus_text, show_on_rack } from '../agent-rack/rack-focus-ask.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { local_event_source } from '../engine/terminal/local-network-gate.ts';
 import DescribePlaybook from './DescribePlaybook.vue';
@@ -199,12 +199,6 @@ watch([() => current.value?.key, () => body.value === null, () => run.value?.id]
 
 /** What came of the last press on a step of a run, or on a session's mark on the rack. */
 const said = ref('');
-const SAID = {
-    shown: (name: string) => `${name} is open on the rack.`,
-    opened: () => '',
-    gone: (name: string) => `${name} is not on the rack any more.`,
-    blocked: (name: string) => `Your browser blocked the rack's window. Allow it for this page, or open ${name} on the rack.`,
-};
 async function press_step(id: string, event?: MouseEvent) {
     if (!locked.value && (multiple.value || event?.shiftKey || event?.metaKey || event?.ctrlKey)) return toggle(id);
     select(id);
@@ -212,14 +206,14 @@ async function press_step(id: string, event?: MouseEvent) {
     const name = progress.value.get(id)?.session?.name;
     if (!name) return;
     const answer = await show_on_rack(name, { base_url });
-    if (owner === run.value?.id && picked.value === id) said.value = SAID[answer](name);
+    if (owner === run.value?.id && picked.value === id) said.value = focus_text(answer, name);
 }
 
 const describing = ref(false);
 /** What was written there. It outlives the form, so closing it loses nothing. */
 const about = ref('');
 async function open_session(name: string) {
-    said.value = SAID[await show_on_rack(name, { base_url })](name);
+    said.value = focus_text(await show_on_rack(name, { base_url }), name);
 }
 
 /** Where the pane works that sent this page here. */

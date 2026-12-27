@@ -12,11 +12,17 @@
 import './rack-panel-action.css';
 import { computed } from 'vue';
 
-import { closed_ago } from './closed-client.ts';
+import { closed_ago } from './ago.ts';
+import SectionHead from './SectionHead.vue';
 // Types and constants only: owned by `trial-arms-client.ts` — see OFF THE FIRST PAINT there.
 import type { Figure, TrialAction, TrialArm, TrialArmsView, TrialSample } from './trial-arms-client.ts';
 
-const props = defineProps<{ trial: TrialArmsView; disabled?: boolean }>();
+const props = defineProps<{
+    trial: TrialArmsView;
+    disabled?: boolean;
+    /** Drawn on a page of its own, always open: owned by `SectionHead.vue` — see the note there. */
+    always_open?: boolean;
+}>();
 const emit = defineEmits<{ act: [action: TrialAction] }>();
 
 /** Drawn in this order; the client's `TRIAL_SAMPLES` names the same two (a value import would load it on first paint). */
@@ -108,6 +114,11 @@ const rows = computed<Row[]>(() => {
     return arms ? ROWS.map((build) => build([arms.on, arms.off])) : [];
 });
 
+const facts = computed(() => {
+    const arms = props.trial.open ? report.value?.arms : null;
+    return arms ? `${arms.on.conversations} on · ${arms.off.conversations} off` : '';
+});
+
 const day = (seconds: number): string => new Date(seconds * 1000).toISOString().slice(0, 10);
 const window_text = computed(() => {
     const window = report.value?.window;
@@ -123,21 +134,16 @@ const read_text = computed(() => {
 
 <template>
     <section class="trial" @click.stop @contextmenu.stop>
-        <button
-            type="button"
+        <SectionHead
             class="trial__head"
-            :aria-expanded="trial.open"
+            name="TRIAL"
+            :facts="facts"
+            :open="trial.open"
             :disabled="disabled"
             :title="trial.open ? 'Hide the runner trial' : 'Compare the runner trial\'s two arms, read from the session ledger'"
-            @click="emit('act', trial.open ? 'close' : 'open')"
-        >
-            <span
-                >TRIAL<template v-if="trial.open && report?.arms">
-                    · {{ report.arms.on.conversations }} on · {{ report.arms.off.conversations }} off</template
-                ></span
-            >
-            <span aria-hidden="true">{{ trial.open ? '▾' : '▸' }}</span>
-        </button>
+            :always_open="always_open"
+            @toggle="emit('act', trial.open ? 'close' : 'open')"
+        />
         <template v-if="trial.open">
             <div class="trial__tools" role="group" aria-label="Which sample">
                 <button
