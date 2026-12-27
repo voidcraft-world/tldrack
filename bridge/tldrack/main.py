@@ -211,8 +211,8 @@ from tldrack.lead.merge import run_gh
 from tldrack.lead.models import LeadModels
 from tldrack.lead.reviews import LeadReviews, ReviewCallbacks
 from tldrack.lead.step_review import StepReviews
-from tldrack.lead.runs import LeadRuns
-from tldrack.lead.service import BODY_MAX as LEAD_BODY_MAX, LEAD_VERBS, Bridge as LeadBridge, LeadService
+from tldrack.lead.runs import LeadError, LeadRuns
+from tldrack.lead.service import BODY_MAX as LEAD_BODY_MAX, LEAD_VERBS, WORKER_PERMISSION_MODE, Bridge as LeadBridge, LeadService
 from tldrack.lead.subscription import SubscriptionGate
 from tldrack.lessons.assign import StepLessons
 from tldrack.lessons.cli import lesson as lesson_group
@@ -228,7 +228,7 @@ from tldrack.lessons.wire import (
     LESSON_WRONG_ROUTE,
     LESSONS_ACTION_ROUTE,
 )
-from tldrack.pane_typist import PaneTypist
+from tldrack.pane_typist import FIRST_BRIEF_KIND, PaneTypist
 from tldrack.rack_db import RackDb, resolve_rack_db_path
 from tldrack.review_evidence import ReviewSources
 from tldrack.review_service import ReviewService
@@ -248,6 +248,23 @@ from tldrack.state_arbiter import StateArbiter, refine_turn_end, settled_state
 from tldrack.launch_pick import account_lines, pick_launch_profile, ranked_accounts
 from tldrack.launch_directories import LaunchDirectories
 from tldrack.finding_routes import FindingRoutes
+from tldrack.fixes.landed import LandedFixes
+from tldrack.fixes.cli import fix as fix_group
+from tldrack.fixes.service import FixService
+from tldrack.fixes.wire import (
+    FIX_BODY_MAX_BYTES,
+    FIX_SESSION_ROUTE,
+    FIXES_ACTION_ROUTE,
+    FIXES_COUNTS_ROUTE,
+    FIXES_LANDED_ROUTE,
+    FIXES_ROUTE,
+)
+from tldrack.fixes.engine import FIRST_LINE as FIX_FIRST_LINE
+from tldrack.fixes.engine import FixEngine
+from tldrack.fixes.engine import Rack as FixRack
+from tldrack.fixes.store import FixRefused, FixStore
+from tldrack.fixes.worktrees import Worktrees as FixWorktrees
+from tldrack.fixes.worktrees import session_name as fix_session_name
 from tldrack.findings import FINDING_BODY_MAX_BYTES, FINDINGS_ACTION_ROUTE, FindingRefused, FindingStore
 from tldrack.features import (
     CODE_WATCH,
@@ -1590,6 +1607,15 @@ def build_status_handler(
     # snapshot (rows' `lead` / `worker`) and the hook.
     lead_service: LeadService | None = None
     playbook_engine: PlaybookEngine | None = None
+    fix_engine: FixEngine | None = None
+    fix_service: FixService | None = None
+
+    def engines_look() -> None:
+        """A session ended, was renamed or ended its turn: an engine with open work looks at once (session_engine.py)."""
+        for engine in (playbook_engine, fix_engine):
+            if engine is not None:
+                engine.session_moved()
+
     playbook_routes: PlaybookRoutes | None = None
     # A session's own synced checklist (checklists.py), in the same rack.sqlite; absent with no `rack_db`, so the
     # checklist routes answer 503 and no row grows a checklist `plan`.
@@ -1961,8 +1987,8 @@ def build_status_handler(
     def record_transition(session: str, event: str, previous: dict, state: str, activity: object) -> None:
         """Ring-buffer + push a ticker entry when the report changed something
         user-visible (see history.py)."""
-        if state == "free" and playbook_engine is not None:  # a turn's end can be what a step waits for
-            playbook_engine.session_moved()
+        if state == "free":  # a turn's end can be what a step waits for
+            engines_look()
         # From here on, what the operator saw and sees (asks.py `shown_state`).
         state = asks.shown_state(state, store.ask_of(session)) or state
         previous = {**previous, "state": asks.shown_state(previous.get("state"), previous.get("ask"))}
@@ -2523,8 +2549,7 @@ def build_status_handler(
         stays (ENDED_ROWS_MAX owns why); the oldest ended past the bound are forgotten. One evicted
         name that holds a live session again (re-created outside /spawn) is not ended, so it keeps
         its row. `live` is the caller's tmux listing, when it has one."""
-        if playbook_engine is not None:
-            playbook_engine.session_moved()
+        engines_look()
         evicted = ended_rows.mark(session)
         if not evicted:
             return
@@ -2838,6 +2863,7 @@ def build_status_handler(
             role_of=lambda session: lead_service.role_of(session) if lead_service is not None else None,
             turn_of=running_turn,
             summaries=lambda: checklists.summaries() if checklists is not None else {},
+            landed=LandedFixes(run_gh, lambda key: lead_service.repository_root(key) if lead_service is not None else None),
         )
         if rack_db is not None
         else None
@@ -2919,8 +2945,9 @@ def build_status_handler(
     if rack_db is not None and profiles is not None:
         launch_profiles = profiles
 
-        def playbook_sessions() -> dict[str, LiveSession] | None:
-            """Off the tmux stamps and the reported states alone: a pass must not cost a whole snapshot."""
+        def stamped_sessions(purpose: str) -> dict[str, LiveSession] | None:
+            """The live sessions of this purpose by their lineage, for the two engines. Off the tmux stamps and the reported
+            states alone: a pass must not cost a whole snapshot."""
             panes = read_tmux_sessions()
             if panes is None:
                 return None
@@ -2928,16 +2955,16 @@ def build_status_handler(
             live = {}
             for name, pane in panes.items():
                 stamp, row = pane.get("lineage") or {}, reported.get(name) or {}
-                if stamp.get("purpose") == "playbook":
+                if stamp.get("purpose") == purpose:
                     state, prompted = row.get("state") or "unknown", bool(row.get("prompted"))
                     live[stamp["id"]] = LiveSession(name, state, prompted, ended=bool(pane.get("exited")))
             return live
 
-        def playbook_account(kinds: tuple[str, ...]) -> str | None:
+        def auto_account(kinds: tuple[str, ...], refusal: Callable[[str], str | None] = lambda _profile_id: None) -> str | None:
             """AUTO's account of these CLIs, or None. `pick_launch` names one that would refuse, or one with no room left,
-            when it has no better: an operator who presses can judge that, and a step that starts by itself waits."""
-            chosen = launch_profiles.pick_launch(kinds=kinds)
-            if chosen is None or launch_profiles.kind_of(chosen) not in kinds:
+            when it has no better: an operator who presses can judge that, and what an engine starts by itself waits."""
+            chosen = launch_profiles.pick_launch(kinds=kinds, hook_refusal=refusal)
+            if chosen is None or launch_profiles.kind_of(chosen) not in kinds or refusal(chosen) is not None:
                 return None
             ranking = (snapshot_payload().get("launch_pick") or {}).get("ranking") or []
             return None if any(row.get("id") == chosen and row.get("spent") for row in ranking) else chosen
@@ -2960,9 +2987,9 @@ def build_status_handler(
         playbook_engine = PlaybookEngine(
             PlaybookStore(rack_db),
             PlaybookRack(
-                sessions=playbook_sessions,
+                sessions=partial(stamped_sessions, "playbook"),
                 resolve=launch_directories.resolve,
-                pick=playbook_account,
+                pick=auto_account,
                 spawn=start_playbook_session,
                 close=lambda session, still: kill_session_now(session, "CLOSE SESSIONS of a playbook run", still),
                 on=lambda: switches.on(PLAYBOOKS),
@@ -3058,6 +3085,52 @@ def build_status_handler(
             log=lambda message: click.echo(message, err=True),
         ).plug()
 
+        # What starts the fix jobs (fixes/engine.py), under Shared memory's switch. STARTED only by start_status_server, as
+        # the playbooks' engine is. Its first line is typed by the LEAD watcher's flush, which takes every session's.
+        typist, subscription = lead_service.typist, lead_service.gate
+
+        def no_worker(profile_id: str) -> str | None:
+            """Why this account can start no worker: it is not a subscription's, or its CLI has no such permission mode."""
+            return subscription.refusal(profile_id) or profiles.permission_refusal(profile_id, WORKER_PERMISSION_MODE)
+
+        fix_worktrees = FixWorktrees(lambda: capability("worktree"), run_git)
+        fix_engine = FixEngine(
+            FixStore(lead_runs.db, fix_session_name),
+            FixRack(
+                sessions=partial(stamped_sessions, "fix"),
+                repositories=fix_worktrees.repositories,
+                account=lambda: auto_account(PROMPT_KINDS, no_worker),
+                start=fix_worktrees.start,
+                making=fix_worktrees.making,
+                tell=lambda session, lineage: typist.queue(session, lineage, FIRST_BRIEF_KIND, FIX_FIRST_LINE),
+                untell=lambda session: typist.drop_pending(session, "superseded", typed_too=True),
+                close=lambda session, still: kill_session_now(session, "CLOSE SESSIONS of fix jobs", still),
+                on=lambda: switches.on(SHARED_MEMORY),
+                changed=notify_snapshot,
+                log=lambda message: click.echo(message, err=True),
+            ),
+        )
+
+        def session_directories() -> dict[str, str]:
+            """Where each session that the rack still knows works or worked, by its lineage: a live one's own say comes last."""
+            # Read in the order that a session moves in: this pass itself files one that is gone.
+            live = [
+                {**row, "cwd": (row.get("work_tree") or {}).get("path") or row.get("cwd")}
+                for row in snapshot_payload().get("sessions") or []
+            ]
+            kept = list(records.not_live(()).values()) if records is not None else []
+            left = [entry for _id, entry in reversed(closed.entries())] if closed is not None else []
+            rows = [row for row in (*left, *kept, *live) if row.get("lineage") and row.get("cwd")]
+            return {row["lineage"]["id"]: row["cwd"] for row in rows}
+
+        def run_repository(run_id: str) -> str | None:
+            try:
+                return lead_runs.run(run_id).get("repo")
+            except LeadError:
+                return None  # an audit's stamp, or a store that was put back from before the run
+
+        fix_service = FixService(fix_engine, fix_worktrees.served, session_directories, run_repository)
+
     class StatusHandler(BridgeHandler):
         """The core's handler (guards, CORS, plugins, /snapshot) plus this
         bridge's own routes. Every route here runs behind the core's Host and
@@ -3136,6 +3209,9 @@ def build_status_handler(
             # Findings (findings.py): a page or one with its history, and the counts a folded section shows.
             "/findings": "_handle_get_findings",
             "/findings/counts": "_handle_finding_counts",
+            # Fix jobs (fixes/service.py): the newest job of each problem, a page of jobs, a problem's repository, the counts.
+            "/fixes": "_handle_get_fixes",
+            "/fixes/counts": "_handle_fix_counts",
             # Reviews of a finished turn (review_service.py). Only `/reviews?id=` serves a report.
             "/reviews": "_handle_get_reviews",
             "/reviews/capability": "_handle_get_reviews",
@@ -3216,6 +3292,12 @@ def build_status_handler(
             "/findings/fix": "_handle_finding_fix",
             "/findings/match": "_handle_finding_match",
             "/findings/action": "_handle_finding_action",
+            # Which fixes have landed (fixes/landed.py): a read, by POST so that no link is in a URL.
+            "/fixes/landed": "_handle_fixes_landed",
+            # The operator's start, stop, limit and close of fix jobs, behind the secret.
+            "/fixes/action": "_handle_fix_action",
+            # The agent of a fix job, known by its pane (fixes/service.py; `tldrack fix`).
+            "/fixes/session": "_handle_fix_session",
             # The operator's start, cancel, rerun and save retry of a review, behind the secret.
             "/reviews/action": "_handle_review_action",
             # The operator's reflect, keep, drop, renew and retire, behind the secret.
@@ -3324,6 +3406,11 @@ def build_status_handler(
                 "/findings/action",
                 "/findings/fix",
                 "/findings/match",
+                FIXES_LANDED_ROUTE,
+                FIXES_ROUTE,
+                FIXES_COUNTS_ROUTE,
+                FIXES_ACTION_ROUTE,
+                FIX_SESSION_ROUTE,
                 "/reviews",
                 "/reviews/capability",
                 "/reviews/offer",
@@ -3356,6 +3443,7 @@ def build_status_handler(
                 *OPERATOR_LEAD_VERBS,
                 "/lead/launch",  # when it names reviews (`_handle_lead_verb`)
                 FINDINGS_ACTION_ROUTE,
+                FIXES_ACTION_ROUTE,
                 REVIEWS_ACTION_ROUTE,
                 LESSONS_ACTION_ROUTE,
                 PLAYBOOKS_ACTION_ROUTE,
@@ -3860,7 +3948,7 @@ def build_status_handler(
             pr_asks.rename(old, new)
             if playbook_engine is not None:
                 playbook_engine.questions.renamed(old, new)
-                playbook_engine.session_moved()  # a look at tmux that began before the rename is taken again
+            engines_look()  # a look at tmux that began before the rename is taken again
             carry_on_rename(verdict_landed, old, new)
             carry_on_rename(judged_from, old, new)  # the turn the judge read (`judge_turn_end`)
             if auto_names is not None:
@@ -5486,6 +5574,10 @@ def build_status_handler(
                 lambda routes, author, body: routes.match(author, body), writes=lambda body: "submission_id" in body
             )
 
+        def _handle_fixes_landed(self) -> None:
+            """POST /fixes/landed {fixes: [{ref[, repository]}]}: has each one landed? A read, for a pane or none, as a match is."""
+            self._post_finding(lambda routes, _author, body: routes.landed.read(body), most=FIX_BODY_MAX_BYTES)
+
         def _store_from_pane(self, door: Callable[[FindingRoutes], Callable[[MemoryAuthor, object], dict]]) -> None:
             def store(routes: FindingRoutes, author: MemoryAuthor | None, body: dict) -> dict:
                 if author is None:  # as in _handle_post_memory
@@ -5495,13 +5587,17 @@ def build_status_handler(
             self._post_finding(store, writes=lambda _body: True)
 
         def _post_finding(
-            self, answer: Callable[[FindingRoutes, MemoryAuthor | None, dict], dict], *, writes: Callable[[dict], bool]
+            self,
+            answer: Callable[[FindingRoutes, MemoryAuthor | None, dict], dict],
+            *,
+            writes: Callable[[dict], bool] = lambda _body: False,
+            most: int = FINDING_BODY_MAX_BYTES,
         ) -> None:
             """Answer a post from a pane. `writes` says whether this body needs the session that sends it."""
             if not self._origin_allowed():
                 return
             routes = self._findings_ready()
-            body = self._read_json_object(FINDING_BODY_MAX_BYTES) if routes is not None else None
+            body = self._read_json_object(most) if routes is not None else None
             if routes is None or body is None:
                 return
 
@@ -5526,6 +5622,53 @@ def build_status_handler(
             body = self._read_json_object(FINDING_BODY_MAX_BYTES)
             if body is not None:
                 self._answer_finding(lambda: routes.act(body))
+
+        # ── Fix jobs ────────────────────────────────────────────────────────────────────────────────────────────
+        # What each answers: fixes/service.py. The switch is Shared memory's and is asked first, so every route answers `off`
+        # the same way. A read may look into the repositories, so a page that names no origin gets none.
+
+        def _fixes_ready(self) -> FixService | None:
+            """The service, or None once the refusal is sent."""
+            if self._memory_ready(code="off") is None or self._unavailable(fix_service, "store of fix jobs"):
+                return None
+            return fix_service
+
+        def _handle_get_fixes(self) -> None:
+            """GET /fixes?subjects= (the newest job of each), ?suggest= (the repository each is about, null when nobody can
+            tell) or ?[subject=][&state=][&limit=][&before=] (a page of jobs, newest first)."""
+            self._read_fixes(FixService.read)
+
+        def _handle_fix_counts(self) -> None:
+            """GET /fixes/counts: how many jobs wait, work and are over, and how many may work at once."""
+            self._read_fixes(FixService.counts)
+
+        def _read_fixes(self, read: Callable[[FixService, str], tuple[int, dict]]) -> None:
+            fixes = self._fixes_ready() if self._expensive_route_guard() else None
+            if fixes is not None:
+                self._send_json(*read(fixes, urlsplit(self.path).query))
+
+        def _handle_fix_action(self) -> None:
+            """POST /fixes/action {action: start|stop|stop_queued|limit|close_sessions, …}: the operator's, and no session's."""
+            fixes = self._fixes_ready() if self._origin_allowed() else None
+            if fixes is None:
+                return
+            why = answer_refusal(self.headers, secret, self._allows_origin)
+            if why is not None:
+                refused = FixRefused("not_operator", why)
+                self._send_json(refused.status, refused.reply())
+                return
+            body = self._read_json_object(FIX_BODY_MAX_BYTES)
+            if body is not None:
+                self._send_json(*fixes.act(body))
+
+        def _handle_fix_session(self) -> None:
+            """POST /fixes/session {verb: brief|ready|cannot, …}: what a job's agent asks or says. Which job is its pane's to
+            tell (X-VC-Pane)."""
+            fixes = self._fixes_ready() if self._origin_allowed() else None
+            body = self._read_json_object(FIX_BODY_MAX_BYTES) if fixes is not None else None
+            if fixes is not None and body is not None:
+                caller = self._pane_caller()
+                self._send_json(*fixes.said(body, caller[1] if caller is not None else None))
 
         # ── Reviews ─────────────────────────────────────────────────────────────────────────────────────────────
         # What each answers, and the order of a start: review_service.py. Here are the guards that read the request. A read
@@ -6375,6 +6518,7 @@ def build_status_handler(
     StatusHandler.reviews = review_service
     StatusHandler.lessons = lesson_service
     StatusHandler.playbooks = playbook_engine
+    StatusHandler.fixes = fix_engine
     StatusHandler.decision_secret = secret
     # Read by tests/test_churn_leaks.py only: a churned agent must leave it the size it was.
     StatusHandler.judged_from = judged_from
@@ -6469,9 +6613,10 @@ def start_status_server(
     if handler.lead is not None:
         handler.lead.start()
         click.echo(f"  LEAD + inbox:      {rack_path}")
-    if handler.playbooks is not None:
-        handler.playbooks.start()
-        atexit.register(handler.playbooks.stop)
+    for engine in (handler.playbooks, handler.fixes):
+        if engine is not None:
+            engine.start()
+            atexit.register(engine.stop)
     if handler.suggester is not None:
         handler.suggester.start()
         click.echo(
@@ -7782,6 +7927,7 @@ main.add_command(plan_group)
 main.add_command(repo_group)
 main.add_command(lead_group)
 main.add_command(lesson_group)
+main.add_command(fix_group)
 main.add_command(ledger_group)
 main.add_command(script_run_command)
 

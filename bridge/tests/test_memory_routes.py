@@ -105,9 +105,12 @@ def build_rack(tmp_path: Path, monkeypatch, *, on: bool = True, db: RackDb | Non
         control=ShutdownControl("status-only"),
         rack_db=db,
         profiles=registry,
-        pane_sessions=PaneSessionCache(read=lambda: dict(PANES)),
         features=switches,
-        **{"decision_secret": DecisionSecret("s" * 43), **parts},
+        **{
+            "pane_sessions": PaneSessionCache(read=lambda: dict(PANES)),
+            "decision_secret": DecisionSecret("s" * 43),
+            **parts,
+        },
     )
     # A session's run is what the LEAD service's roles say (lead/service.py `role_of`); the test hands them over.
     monkeypatch.setattr(handler.lead, "role_of", lambda session: ROLES.get(session))

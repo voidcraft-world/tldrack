@@ -698,6 +698,8 @@ test('density changes spacing while keeping session emojis and worktree status w
             expect(row.get('.mark .glyph').text()).toBe(emoji);
             expect(row.get('.island__status').text()).toBe(status);
             expect(row.get('.island').attributes('aria-label')).toContain('Worktree ' + i);
+            // In the name's own cell, so the two share a line wherever both fit.
+            expect(row.find('.row__title > .island').exists()).toBe(true);
             if (i) expect(row.get('.island__label').text()).toBe('feat/test-' + i);
         }
     }

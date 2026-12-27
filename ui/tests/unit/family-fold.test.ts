@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { build_rack_rows, type RackRow, type RackSession } from '../../src/engine/terminal/multi-terminal-layout.ts';
 import { search_rack_rows } from '../../src/agent-rack/rack-search.ts';
 import {
-    FAMILY_FOLD_MAX, choose_fold, family_finished, family_readout, family_readout_text, fold_rows, folded_families,
+    FAMILY_FOLD_MAX, choose_fold, family_finished, family_readout, family_readout_text, fold_asks, fold_rows, folded_families,
     prune_fold_choices, read_fold_choices, row_asks, write_fold_choices,
 } from '../../src/agent-rack/family-fold.ts';
 import { parse_task_groups, worker_stage_word, type TaskGroup } from '../../src/agent-rack/task-groups.ts';
@@ -97,6 +97,24 @@ describe('a fold never hides an ask', () => {
             agent('other', 4, 1)]);
         const shown = fold_rows(rows, new Set([PARENT]), (row) => row_asks(row, []));
         assert.deepEqual(sessions_of(shown), ['lead', 'mid', 'deep']);
+    });
+
+    test('an ended turn under a live coordinator stays folded; a question or a blocked worker does not', () => {
+        const ended = { w2: { state: 'free', open_work: { p: 0.9 } }, w3: { state: 'free', work_done: { p: 0.1, answer: true } } } as const;
+        const under = (lead: Partial<RackSession>, workers: Record<string, Partial<RackSession>>, groups: TaskGroup[] = []) => {
+            const [head, ...rest] = eleven('busy', workers);
+            const rows = rows_of([{ ...head, ...lead }, ...rest]);
+            const asks = fold_asks(rows, groups);
+            return { shown: sessions_of(fold_rows(rows, new Set([PARENT]), asks)),
+                words: family_readout_text(family_readout(rows.find((row) => row.session === 'lead')!, rows, groups, asks)) };
+        };
+        const lead = { run: 'R1', open_decisions: 0 } as RackSession['lead'];
+        assert.deepEqual(under({ lead }, ended), { shown: ['lead'], words: '11 workers · 9 busy' });
+        assert.deepEqual(under({ lead }, { ...ended, w4: { state: 'attention' } }).shown, ['lead', 'w4']);
+        assert.deepEqual(under({ lead }, ended, [group(1, [worker('w2', { stage: 'blocked' })])]).shown, ['lead', 'w2']);
+        // Nobody else answers for a plain parent's children, or for a coordinator that is gone.
+        assert.deepEqual(under({}, ended).shown, ['lead', 'w2', 'w3']);
+        assert.deepEqual(under({ lead, live: false }, ended).shown.filter((name) => name !== 'lead'), ['w2', 'w3']);
     });
 
     test('the focused session stays on screen under a fold', () => {

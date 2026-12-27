@@ -13,6 +13,7 @@ import {
     type FindingPageReply,
     type FindingRecord,
 } from '@tldrack/schemas/findings.ts';
+import type { FixLandedRequest, FixLandedState } from '@tldrack/schemas/fixes.ts';
 import { FINDINGS_OPEN_POLL_MS } from '../../src/agent-rack/findings-client.ts';
 import { show_on_rack } from '../../src/agent-rack/rack-focus-ask.ts';
 import { local_fetch } from '../../src/engine/terminal/local-network-gate.ts';
@@ -41,6 +42,8 @@ let instead: (() => Response | Promise<Response>) | null;
 /** The page read before this seq fails. */
 let broken_before: number | null;
 let matches: { id: string; strength: string }[] | null;
+/** What GitHub says of each fix, by its ref; null: a bridge from before that route. */
+let landed: Record<string, FixLandedState> | null;
 let page: VueWrapper;
 
 function report(seq: number, more: Partial<FindingRecord> = {}): FindingRecord {
@@ -108,6 +111,12 @@ const routes: Record<string, (query: URLSearchParams, init?: RequestInit) => unk
         matches === null
             ? status(404)
             : { matches: matches.map(({ id, strength }) => ({ id, strength, description: held(id).description, state: held(id).state, fix: null })) },
+    '/fixes/landed': (_, init) => {
+        const says = landed;
+        if (says === null) return status(404);
+        const { fixes } = JSON.parse(String(init!.body)) as FixLandedRequest;
+        return { fixes: fixes.map(({ ref }) => ({ ref, state: says[ref] ?? 'unknown', reason: says[ref] ? null : 'signed_out' })) };
+    },
     '/findings/action': (_, init) => {
         const answer = instead;
         instead = null;
@@ -117,6 +126,7 @@ const routes: Record<string, (query: URLSearchParams, init?: RequestInit) => unk
 
 beforeAll(async () => {
     await import('../../src/findings-page/ProblemsTab.vue');
+    await import('../../src/findings-page/ResolveFixed.vue');
 }, 60_000);
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
@@ -128,6 +138,7 @@ beforeEach(() => {
     instead = null;
     broken_before = null;
     matches = null;
+    landed = null;
     vi.mocked(local_fetch).mockImplementation(async (input, init) => {
         const url = new URL(String(input));
         const answer = (await routes[url.pathname]?.(url.searchParams, init)) ?? status(404);
@@ -398,6 +409,108 @@ test('a file is checked only against every finding, and one that is too long is 
     expect(page.get('.grouping [role=alert]').text()).toContain('over 1 MB');
 });
 
+// ── RESOLVE ALL FIXED (`ResolveFixed.vue`): what is ticked, and where a press stops, is in `unit/resolve-fixed.test.ts` ──
+
+const pull = (number: number) => `https://github.com/example/shop/pull/${number}`;
+const fixed = (seq: number, more: Partial<FindingRecord> = {}) => report(seq, { fix: { ref: pull(seq), at: 1_797_001_000, by: 'agent' }, ...more });
+const show_fixed = () => page.find('[data-act="show-fixed"]');
+const fixed_row = (seq: number) => page.get(`[data-fixed="${id_of(seq)}"]`);
+const is_ticked = (seq: number) => fixed_row(seq).get<HTMLInputElement>('input').element.checked;
+async function open_landed(): Promise<void> {
+    await open();
+    await vi.waitFor(() => expect(show_fixed().exists()).toBe(true), { timeout: 5_000, interval: 10 });
+}
+async function until_resolved(): Promise<void> {
+    await click('[data-act="resolve-fixed"]');
+    await vi.waitFor(() => page.get('.fixed__said'), { timeout: 5_000, interval: 5 });
+    await settle();
+}
+
+test('16 problems whose fix has landed are gone after two presses', async () => {
+    store = Array.from({ length: 16 }, (_, i) => fixed(i + 1));
+    landed = Object.fromEntries(store.map(({ fix }) => [fix!.ref, 'landed']));
+    await open_landed();
+    expect(show_fixed().text()).toBe('RESOLVE ALL FIXED · 16');
+    expect(page.get(`[data-problem="${HEAD}"] .problems__meta`).text()).toMatch(/fix example\/shop#1 · landed$/);
+    await show_fixed().trigger('click');
+    await settle();
+    expect(actions).toEqual([]);
+    expect(document.activeElement?.textContent).toBe('RESOLVE ALL FIXED');
+    expect(page.get('[data-act="resolve-fixed"]').text()).toBe('RESOLVE 16');
+    await until_resolved();
+    expect(page.get('.fixed__said').text()).toBe('Resolved 16 of 16 problems.');
+    expect(actions).toHaveLength(16);
+    expect(rows()).toEqual([]);
+    expect(page.find('.problems__said').exists()).toBe(false);
+    await click('[data-act="close-fixed"]');
+    expect([page.find('.fixed__panel').exists(), show_fixed().exists()]).toEqual([false, false]);
+});
+
+test('a stale one is left and named, and an open pull request or one nobody can tell about is only ticked by hand', async () => {
+    store = [1, 2, 3, 4, 5].map((seq) => fixed(seq));
+    landed = { [pull(1)]: 'landed', [pull(2)]: 'landed', [pull(3)]: 'landed', [pull(4)]: 'open' };
+    await open_landed();
+    expect(show_fixed().text()).toBe('RESOLVE ALL FIXED · 3');
+    const meta = (seq: number) => page.get(`[data-problem="${id_of(seq)}"] .problems__meta`).text();
+    expect(meta(4)).toMatch(/· pull request open$/);
+    expect(meta(5)).toMatch(/fix example\/shop#5$/);
+    await show_fixed().trigger('click');
+    await settle();
+    expect([1, 2, 3, 4, 5].map(is_ticked)).toEqual([true, true, true, false, false]);
+    expect(fixed_row(4).text()).toContain('Has not landed: pull request open.');
+    expect(fixed_row(5).text()).toContain('gh) is not logged in');
+    await fixed_row(5).get('input').setValue(true);
+    store.push(report(6, { same_as: id_of(2) })); // someone grouped another, and this page has not polled since
+    await until_resolved();
+    expect(page.get('.fixed__said').text()).toBe('Resolved 3 of 4 problems. Left 1 that changed meanwhile: “Bug 2”.');
+    expect(store.filter(({ state }) => state === 'open').map(({ seq }) => seq)).toEqual([2, 4, 6]);
+    expect(is_ticked(2)).toBe(false);
+    expect(fixed_row(2).text()).toContain('Changed since you opened this list: 1 report joined.');
+    await fixed_row(2).get('input').setValue(true);
+    await click('[data-act="resolve-fixed"]');
+    await vi.waitFor(() => expect(page.get('.fixed__said').text()).toBe('Resolved 1 of 1 problem.'));
+    expect(rows()).toEqual([[id_of(4), '1']]);
+});
+
+test('it stops at a press without an answer, and a second one goes on from there', async () => {
+    store = [1, 2, 3].map((seq) => fixed(seq));
+    landed = Object.fromEntries(store.map(({ fix }) => [fix!.ref, 'landed']));
+    await open_landed();
+    await show_fixed().trigger('click');
+    await settle();
+    instead = () => Promise.reject(new TypeError('Failed to fetch'));
+    await until_resolved();
+    expect(page.get('.fixed__said').text()).toMatch(/^Resolved 0 of 3 problems\. Stopped at “Bug 3”\. Not confirmed/);
+    expect(actions).toEqual([]);
+    await click('[data-act="resolve-fixed"]');
+    await vi.waitFor(() => expect(page.get('.fixed__said').text()).toBe('Resolved 3 of 3 problems.'));
+});
+
+test('a bridge that cannot say what has landed shows the rows as they were, and no button', async () => {
+    store = [fixed(1)];
+    await open();
+    const asked = () => vi.mocked(local_fetch).mock.calls.filter(([url]) => String(url).endsWith('/fixes/landed'));
+    await vi.waitFor(() => expect(asked()).toHaveLength(1), { timeout: 5_000, interval: 10 });
+    await settle();
+    await poll();
+    expect(asked()).toHaveLength(1);
+    expect(page.get('.fixed').text()).toBe('');
+    expect(page.get('.problems__meta').text()).toMatch(/fix example\/shop#1$/);
+});
+
+test('a failed read of what has landed is said, and is asked again by a press', async () => {
+    store = [fixed(1)];
+    landed = { [pull(1)]: 'landed' };
+    const answer = routes['/fixes/landed']!;
+    routes['/fixes/landed'] = () => status(500);
+    await open('[data-act="ask-landed"]');
+    routes['/fixes/landed'] = answer;
+    expect(page.get('.fixed').text()).toContain('Could not ask which fixes have landed: the bridge answered 500.');
+    expect(show_fixed().exists()).toBe(false);
+    await click('[data-act="ask-landed"]');
+    expect(show_fixed().text()).toBe('RESOLVE ALL FIXED · 1');
+});
+
 // ── the list ─────────────────────────────────────────────────────────────────
 
 test('a search finds a report under its problem, and says when nothing has the words', async () => {
@@ -442,14 +555,18 @@ test('an older bridge has no finding in a group, so nothing can be grouped and o
 
 test('markup in any text is drawn as text', async () => {
     const bad = '<img src=x onerror="alert(1)"><b>bold</b>';
+    landed = { [PULL]: 'landed' };
     store = [report(1, {
-        description: bad, impact: bad, next_check: bad, evidence: [{ text: bad }],
+        description: bad, impact: bad, next_check: bad, evidence: [{ text: bad }], fix: { ref: PULL, at: 1_797_001_000, by: 'agent' },
         source: { ...BASE.source, label: bad }, author: { ...BASE.author, name: bad },
     }), report(2, { same_as: HEAD, description: bad })];
     history[HEAD] = [{ kind: 'decided', rev: 1, at: 1, actor: { kind: 'operator' }, decision: 'reopen', from: 'deferred', to: 'open', reason: bad }];
     await open();
     await click(`[data-problem="${HEAD}"]`);
     await page.get('.problems__check').setValue(true);
+    await vi.waitFor(() => page.get('[data-act="show-fixed"]'), { timeout: 5_000, interval: 10 });
+    await click('[data-act="show-fixed"]');
+    expect(page.get('.fixed__line').text()).toBe(bad);
     expect(page.find('main img, main b:not(.problems__group > b)').exists()).toBe(false);
     expect(page.text().split(bad).length - 1).toBeGreaterThan(8);
 });

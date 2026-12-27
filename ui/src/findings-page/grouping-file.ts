@@ -19,9 +19,10 @@ import { z } from 'zod';
 
 import { FINDING_GROUP_MAX, FINDING_ID_RE, finding_attachment_schema, type FindingRecord } from '@tldrack/schemas/findings.ts';
 
-import type { FindingsCommand, FindingsOutcome } from '../agent-rack/findings-client.ts';
+import type { FindingsCommand } from '../agent-rack/findings-client.ts';
 import { make_fix } from '../agent-rack/findings-view.ts';
-import { counted, fix_text, group_problems, outcome_line, type Problem } from './problems-view.ts';
+import { counted, fix_text, group_problems, type Problem } from './problems-view.ts';
+import { send_in_turn, type SendSettled } from './send-in-turn.ts';
 
 export const GROUPING_FILE_MAX_BYTES = 1024 * 1024;
 /** Every group is drawn before it is applied, so a file holds no more than can be looked at. */
@@ -192,33 +193,15 @@ export interface Applied {
     stopped: { number: number; why: string } | null;
 }
 
-const NOT_SENT = 'This page was hidden or the section went away, so no more was sent.';
-
-/**
- * Send the groups that are ready, one press after another, each at the revs that were on screen at APPLY. It stops at the
- * first that is not stored: whatever stopped it may be true of the next one too. `send` settles with null when a press was
- * not sent.
- */
+/** Send the groups that are ready, each at the revs that were on screen at APPLY. When it stops: owned by `send-in-turn.ts`. */
 export async function apply_groups(
     groups: readonly CheckedGroup[],
-    send: (command: FindingsCommand) => Promise<FindingsOutcome | null>,
+    send: SendSettled,
     on_group: (number: number) => void = () => {}
 ): Promise<Applied> {
-    const ready = groups.filter(({ standing }) => standing === 'ready');
-    const done: number[] = [];
-    for (const { number, commands } of ready) {
-        on_group(number);
-        for (const command of commands) {
-            const outcome = await send(command);
-            const batch = outcome?.batch;
-            // The client may stop within a batch without a refusal. Then its last link is stored, and the rest was not sent.
-            if (outcome?.status === 'done' && (!batch || batch.done === batch.of)) continue;
-            const why = outcome === null || outcome.status === 'done' ? NOT_SENT : outcome_line(outcome);
-            return { of: ready.length, done, stopped: { number, why } };
-        }
-        done.push(number);
-    }
-    return { of: ready.length, done, stopped: null };
+    const ready = groups.filter(({ standing }) => standing === 'ready').map(({ number, commands }) => ({ key: number, commands }));
+    const { of, done, stopped } = await send_in_turn(ready, send, { on_job: on_group });
+    return { of, done, stopped: stopped && { number: stopped.key, why: stopped.why } };
 }
 
 /** What came of APPLY, in one line. */

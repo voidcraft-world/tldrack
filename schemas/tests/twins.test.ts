@@ -13,6 +13,7 @@ import {
 import * as findings from '../src/findings.ts';
 import { DEFAULT_CARD_REPO, GITHUB_REPO } from '../src/laya-review.ts';
 import * as lead from '../src/lead.ts';
+import * as fixes from '../src/fixes.ts';
 import * as lessons from '../src/lessons.ts';
 import { NEXT_STEP_ACTIONS } from '../src/next-step.ts';
 import { PLAN_ASK_ABOUT_MAX } from '../src/plan.ts';
@@ -52,7 +53,7 @@ function integer(source: string, name: string): number {
 
 /** `NAME = re.compile(r"…")` → the pattern, anchored the way the TypeScript twin is (Python uses `fullmatch`). */
 function pattern(source: string, name: string): string {
-  const match = new RegExp(`^${name}\\s*=\\s*re\\.compile\\(r"([^"]+)"\\)`, 'm').exec(source);
+  const match = new RegExp(`^${name}\\s*=\\s*re\\.compile\\(\\s*r"([^"]+)"\\s*\\)`, 'm').exec(source);
   assert.ok(match, `${name} is not a re.compile literal any more: update this pin`);
   return `^${match[1]}$`;
 }
@@ -303,6 +304,8 @@ describe('the Python twins', () => {
       Reflection: lessons.lesson_reflection_schema,
       Run: lessons.lesson_run_schema,
       WrongReport: lessons.lesson_record_schema.shape.wrong.unwrap(),
+      NamedChange: lessons.lesson_record_schema.shape.applied.unwrap().unwrap(),
+      CameBack: lessons.lesson_record_schema.shape.came_back.unwrap().unwrap(),
       Stored: lessons.lesson_record_schema,
       Cited: lessons.lesson_cited_schema,
       Source: lessons.lesson_source_schema,
@@ -332,6 +335,19 @@ describe('the Python twins', () => {
       Report: lessons.lesson_comparison_schema,
     };
     for (const [name, { shape }] of Object.entries(compared)) assert.deepEqual(fields(compare, name), Object.keys(shape), name);
+  });
+
+  it('fixes: bridge/tldrack/fixes/wire.py routes, bounds, patterns, words and tables', () => {
+    const wire = python('bridge/tldrack/fixes/wire.py');
+    // Every constant the wire exports is pinned by its kind, so a new one fails here until its twin is written.
+    for (const [name, value] of Object.entries(fixes).filter(([name]) => /^FIX(?:ES)?_[A-Z_]+$/.test(name))) {
+      if (typeof value === 'number') assert.equal(integer(wire, name), value, name);
+      else if (typeof value === 'string') assert.equal(string(wire, name), value, name);
+      else if (value instanceof RegExp) assert.equal(pattern(wire, name), value.source.replaceAll('\\/', '/'), name);
+      else if (Array.isArray(value)) assert.deepEqual(tuple(wire, name), [...value], name);
+      else if (name === 'FIX_REFUSALS') assert.deepEqual(numbers(wire, name), value, name);
+      else assert.deepEqual(table(wire, name), value, name);
+    }
   });
 
   it('playbooks: bridge/tldrack/playbooks/wire.py bounds, patterns, words, tables and fields', () => {

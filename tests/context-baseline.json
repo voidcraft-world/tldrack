@@ -1,5 +1,6 @@
 {
   "cli.brief-lessons": 322,
+  "cli.fix-brief": 2316,
   "cli.plan-guide": 8272,
   "cli.playbook-brief": 1829,
   "cli.playbook-guide": 3177,
@@ -7,7 +8,7 @@
   "deny.lead-ask": 176,
   "deny.lead-edit": 124,
   "deny.lead-fork": 283,
-  "guide.bridge": 93100,
+  "guide.bridge": 93829,
   "guide.root": 14084,
   "hook.canvas-nudge": 338,
   "hook.canvas-start": 1122,
@@ -21,6 +22,7 @@
   "hook.worker": 225,
   "prompt.canvas-draw": 170,
   "prompt.error-fix": 183,
+  "prompt.fix": 122,
   "prompt.lead": 152,
   "prompt.lead-plan": 447,
   "prompt.lead-resume": 230,

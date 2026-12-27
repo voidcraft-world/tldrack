@@ -63,9 +63,11 @@
                 :title="undo_title"
                 @undo="undo"
             />
-            <p v-if="view === 'recent' || three_way" class="lr-question">
-                Is this turn done, done with an answer for you to read, still working, or waiting on you?
-            </p>
+            <template v-if="view === 'recent' || three_way">
+                <p v-if="prefs.explain" class="lr-question">
+                    Is this turn done, done with an answer for you to read, still working, or waiting on you?
+                </p>
+            </template>
             <p v-else-if="stats?.question" class="lr-question">{{ stats.question }}</p>
         </header>
 
