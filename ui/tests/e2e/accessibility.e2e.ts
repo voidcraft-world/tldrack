@@ -5,8 +5,8 @@ import type { Page } from 'playwright';
 import { FINDINGS_PAGE, PLAYBOOKS_PAGE, REVIEW_PAGE, SETTINGS_PAGE, STATS_PAGE } from '../../src/config/pages.ts';
 import { report_table } from '../report-table.ts';
 import {
-    UI_TIMEOUT_MS, board_hands, build_playbook, open_page, open_rack, post_from_pane, save_directories, select_row, set_feature, spawn_shell, start_rack,
-    step_says, step_session_in, stop_rack,
+    UI_TIMEOUT_MS, board_hands, build_playbook, come_back, open_page, open_rack, origin_repository, post_from_pane, review_double, save_directories,
+    select_row, set_feature, spawn_shell, start_rack, step_says, step_session_in, stop_rack, taught_lesson,
 } from './harness.ts';
 
 async function scan(screen: string, page: Page) {
@@ -21,6 +21,50 @@ async function scan(screen: string, page: Page) {
     return { screen, violations };
 }
 
+/** What FIX, RESOLVE ALL FIXED, MAKE A LESSON and APPLY draw, on the open findings page: five screens. */
+async function scan_fixes(session: string, findings: Page, results: Awaited<ReturnType<typeof scan>>[]): Promise<void> {
+    const timeout = UI_TIMEOUT_MS;
+    const act = (name: string) => findings.locator(`[data-act="${name}"]`).first();
+    const tab = (name: string): Promise<void> => findings.getByRole('tab', { name }).click({ timeout });
+    const [again, fixed] = ['The first test fails while the database is down', 'The export clock is late'] as const;
+    const report = { impact: 'It costs a rerun', evidence: [{ text: 'Seen in the import' }], next_check: 'Repeat it' };
+    const saved = async (id: string, description: string, more: object = {}): Promise<string> =>
+        (await post_from_pane<{ id: string }>(session, '/findings', [{ ...report, submission_id: `journey-fixes-${id}`, description, ...more }]))[0]!.id;
+    origin_repository();
+    const pull = 'https://github.com/example/shop/pull/12';
+    review_double.github({ [pull]: 'landed' });
+    const problem = await saved('0001', again);
+    for (const id of ['0002', '0003']) await saved(id, again, { repeats: problem });
+    await post_from_pane(session, '/findings/fix', [{ submission_id: 'journey-claim-0001', id: await saved('0004', fixed), ref: pull }]);
+
+    await tab('FINDINGS');
+    await findings.locator('.problems__open', { hasText: again }).click({ timeout });
+    await findings.locator('[data-act="make-lesson"]:enabled').waitFor({ timeout });
+    results.push(await scan('Findings · MAKE A LESSON', findings));
+    await act('show-fixed').click({ timeout });
+    await findings.locator('.fixed__row', { hasText: fixed }).waitFor({ timeout });
+    results.push(await scan('Findings · RESOLVE ALL FIXED', findings));
+    await act('close-fixed').click({ timeout });
+
+    const lesson = await taught_lesson(problem, { cue: 'a step runs the tests', lesson: 'Start the database first.' });
+    review_double.hold(true); // the job stays at work
+    await act('fix-all').click({ timeout });
+    await findings.locator('[data-act="start-fixes"]:enabled').waitFor({ timeout });
+    results.push(await scan('Findings · What FIX starts', findings));
+    await act('start-fixes').click({ timeout });
+    await findings.locator('.problems__standing', { hasText: 'Working' }).first().waitFor({ timeout });
+    results.push(await scan('Findings · Fix jobs', findings));
+    await tab('LESSONS');
+    await come_back(findings);
+    await findings.locator('.lessons__tab', { hasText: 'Kept' }).click({ timeout });
+    await findings.locator(`[data-lesson="${lesson}"]`).waitFor({ timeout });
+    await act('fix').click({ timeout });
+    await findings.locator('[data-act="start-fixes"]:enabled').waitFor({ timeout });
+    results.push(await scan('Lessons · What APPLY starts', findings));
+    await act('close-start').click({ timeout });
+    review_double.hold(false);
+}
+
 describe('accessibility on the sealed rack', () => {
     before(async () => {
         await start_rack({ reviewer: 'double', lesson_draw: 0 }); // a playbook run needs an agent, and no model
@@ -29,7 +73,7 @@ describe('accessibility on the sealed rack', () => {
         await stop_rack();
     });
 
-    test('all thirteen screens can be inspected, violations are advisory', async () => {
+    test('all eighteen screens can be inspected, violations are advisory', async () => {
         const timeout = UI_TIMEOUT_MS;
         for (const key of ['shared_memory', 'lead_lessons', 'adversarial_review']) await set_feature(key, true);
         const rack = await open_rack();
@@ -60,6 +104,8 @@ describe('accessibility on the sealed rack', () => {
             await findings.getByText(words).waitFor({ timeout });
             results.push(await scan(`Findings page · ${tab}`, findings));
         }
+
+        await scan_fixes(session, findings, results);
 
         const settings = await open_page(SETTINGS_PAGE);
         await settings.getByRole('heading', { name: 'Directories' }).waitFor({ timeout });

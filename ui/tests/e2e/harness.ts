@@ -56,7 +56,9 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { after, afterEach } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type ConsoleMessage, type Frame, type Locator, type Page } from 'playwright';
+import { FIXES_ROUTE, fixes_query, type FixSuggestReply } from '@tldrack/schemas/fixes.ts';
 import { DECISION_SECRET_HEADER } from '@tldrack/schemas/lead.ts';
+import { lesson_answer_schema, lesson_problem_packet_schema, type LessonDetailReply, type LessonProblemReply } from '@tldrack/schemas/lessons.ts';
 
 import { REVIEW_COUNTS_POLL_MS } from '../../src/agent-rack/review-counts.ts';
 
@@ -244,6 +246,12 @@ export async function restart_bridge(): Promise<void> {
         { timeout_ms: 60_000, last: () => seen },
     );
 }
+
+/** What a page that stays open meets while the bridge restarts: a read while nothing listens. */
+export const NOBODY_THERE = /net::ERR_(CONNECTION|EMPTY_RESPONSE|INCOMPLETE_CHUNKED|SOCKET)|\[ttyd\] fetch \S+\/token:/;
+
+/** And its one press of `route` with the secret of the bridge before, which the page sends again (`src/agent-rack/section-reads.ts`). */
+export const stale_secret = (route: string): RegExp => new RegExp(`status of 403 .*${route}\\)$|POST \\S*${route}: 403$`);
 
 /** Close the browser, stop the rack, and remove its root unless a test failed. Safe to call twice. */
 export async function stop_rack(): Promise<void> {
@@ -620,11 +628,12 @@ export const review_double = {
     unavailable: (on: boolean): void => double_flag('unavailable', on),
     /** What it answers from now on; null: that every claim holds, or that a run teaches nothing. */
     answers(answer: object | null): void {
-        const path = double_file('answer.json');
-        rmSync(path, { force: true });
-        if (answer === null) return;
-        writeFileSync(`${path}.part`, JSON.stringify(answer));
-        renameSync(`${path}.part`, path);
+        if (answer === null) rmSync(double_file('answer.json'), { force: true });
+        else put_double_file('answer.json', answer);
+    },
+    /** What GitHub says of each pull request from now on, by its link. The bridge keeps an answer that is not `landed` for a minute. */
+    github(pulls: Record<string, 'landed' | 'open' | 'closed'>): void {
+        put_double_file('pulls.json', pulls);
     },
     /** What each launch was sent, oldest first. */
     packets(): unknown[] {
@@ -638,6 +647,13 @@ function double_file(name: string): string {
     const folder = join(current_rack().root, 'review-double');
     mkdirSync(join(folder, 'packets'), { recursive: true });
     return join(folder, name);
+}
+
+/** `value` as that file, whole at every moment. */
+function put_double_file(name: string, value: object): void {
+    const path = double_file(name);
+    writeFileSync(`${path}.part`, JSON.stringify(value));
+    renameSync(`${path}.part`, path);
 }
 
 function double_flag(name: string, on: boolean): void {
@@ -672,6 +688,26 @@ export async function set_feature(key: string, on: boolean): Promise<void> {
 /** A press of the operator's about a lesson, for one that the journey is not about. */
 export async function decide_lesson<T>(action: object): Promise<T> {
     return bridge_json<T>('/lessons/action', await operator_json(action));
+}
+
+/** A kept lesson that says `words`, for a journey that is not about how one is made: `problem`, of three reports or more, is read
+ *  by a session as MAKE A LESSON has it read, and the draft is kept. Its id. */
+export async function taught_lesson(problem: string, words: { cue: string; lesson: string }): Promise<string> {
+    const reading = async () => (await read_lessons<LessonProblemReply>({ problem })).problem!;
+    const { repositories } = await bridge_json<FixSuggestReply>(`${FIXES_ROUTE}?${fixes_query({ suggest: [problem] })}`);
+    const known = review_double.packets().length;
+    review_double.hold(true); // the answer cites the record, so it is written once the session was given that
+    await decide_lesson({ action: 'reflect_problem', problem, repository: repositories[0], if_rev: (await reading()).rev });
+    await eventually('its session has the record', async () => review_double.packets().length > known, { timeout_ms: STEP_START_MS });
+    const evidence = [lesson_problem_packet_schema.parse(review_double.packets().at(-1)).evidence[0]!.id];
+    const tried = [{ what: 'Started it by hand.', verdict: 'no_effect', why: 'The next session met it again.', evidence }];
+    const lesson = { ...words, evidence, confidence: 'high', why: 'Three sessions met it.', scope: { paths: ['store/**'], terms: ['tests'] } };
+    review_double.answers(lesson_answer_schema.parse({ tried, lesson }));
+    review_double.hold(false);
+    const id = await eventually('it gave a lesson', async () => (await reading()).reflection?.lesson, { timeout_ms: STEP_START_MS });
+    review_double.answers(null);
+    await decide_lesson({ action: 'keep', id, if_rev: (await read_lessons<LessonDetailReply>({ id })).lesson!.rev });
+    return id;
 }
 
 /** Make these directories in the rack's root, and save them as the launch directories, as the Settings page does: their paths. */

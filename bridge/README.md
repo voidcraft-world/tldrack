@@ -146,34 +146,54 @@ the page. Its tabs are FINDINGS, LESSONS, REVIEWS, MEMORY, TRIAL and SCRIPT RUNS
 2. **Only close wording stops a report.** The same bug told in other words may still be stored as new. Open a report to see
    what LOOKS ALIKE, or select the rows yourself, and press **GROUP**: they are one problem from then on. Nothing is grouped
    unless you do it, and **UNGROUP** takes a report out again.
-3. **A session claims a fix** with `tldrack memory fixed <id> --pr <url>`. The problem then says **Fix waits**, and is not
+3. **A session claims a fix** with `tldrack memory fixed <id> --pr <url>`. The problem then says **Ready for you**, and is not
    resolved until you press **RESOLVE**, which gives that pull request as the reason when you write none.
 4. **SOLVED** keeps each resolved problem with its fix. A repeat after that shows it as **Came back**. It still counts as
    resolved until you press **REOPEN**.
 
 Every decision needs a reason, except a RESOLVE that names a waiting fix. It stays in the problem's history.
 
-**FIX** has an agent fix one problem. It is on every row that is **To do**, and in the open problem. **FIX n** is for the rows
-you selected, and **FIX ALL** for every such row in the view. Each one first shows what it would start: how many agents, in
-which repositories and how many at once. **START** starts them. Only you can, and each one uses your plan as any other session
-does.
-
-A row then says **Working**, with its session and STOP, **Ready for you**, with its pull request, or **Done**. When an agent
-could not fix it, its row says why and has FIX AGAIN. The line above the list counts the jobs. **STOP QUEUED** stops those that
-wait for their turn, and **CLOSE n FINISHED** closes the idle sessions whose pull request has landed. Their worktrees stay for
-the rack's CLEANUP. When you closed a pull request without merging it, press **SET ASIDE** and FIX is back.
-
-- The job gets a worktree of its own, in the repository you confirm. The rack suggests one only when every report points at the
-  same repository, and leaves it empty otherwise.
-- Its agent reads the reports with `tldrack fix brief`. They reach it as quoted data, with the rules after them.
-- It ends with `tldrack fix ready --pr <url>`, and the problem says **Fix waits**, or with `tldrack fix cannot "<why>"`, which
-  leaves the problem as it was. Neither merges anything or resolves the problem: that stays yours.
-- The agent works with your own `git` and `gh`. The brief tells it never to merge or deploy, and to keep the words of a report
-  out of a public repository. That is an instruction, not a lock, so read the pull request before you merge it.
-
 **GROUP FROM A FILE** groups many reports at once from a JSON file that you or an agent prepared. The page shows each group
 before anything is stored, and **APPLY** stores them. A group that is refused says why and blocks no other, and you can press
 APPLY again: what is grouped already is left as it is. The format: [`grouping-file.ts`](../ui/src/findings-page/grouping-file.ts).
+
+#### What FIX does
+
+**FIX** has an agent fix one problem and open a pull request. You read that and merge it, and then you resolve the problem.
+Nothing starts, lands or is resolved by itself.
+
+| Button | A press starts | What it costs | What it never does |
+|---|---|---|---|
+| **FIX**, **FIX n**, **FIX ALL** | Nothing yet. A box shows how many agents, in which repositories and how many at once. Its **START** starts one session for each ticked problem | Each session counts against your plan like any other, on the account AUTO picks. It has no cap of its own | Merge, deploy or resolve |
+| **RESOLVE ALL FIXED** | No agent. It lists every problem that waits with a fix, and asks GitHub through your `gh` which have landed. **RESOLVE n** resolves the ticked ones | Nothing of your plan | Tick a fix that is not known to have landed. You can |
+| **MAKE A LESSON** | One session that reads the reports of a problem and drafts one lesson ([LEAD lessons](#lead-lessons)) | One session on your plan | Keep the lesson |
+| **APPLY** on a lesson | The same as FIX: the box, then one session for each lesson | The same as FIX | Merge, or mark the lesson applied |
+| **MARK APPLIED**, **MARK ALL APPLIED** | No agent. It retires the lesson for good, because code took its place | Nothing of your plan | Tick a pull request that is not known to have landed. You can |
+
+FIX is on every row that is **To do**, and in the open problem. **FIX n** is for the rows you selected, and **FIX ALL** for every
+such row in the view. At most three agents work at once, for problems and lessons together. You can set 1 to 6, and the others
+wait for their turn. Each works in a new worktree of the repository you confirm. The rack suggests one only when every report
+points at the same repository, and leaves it empty otherwise.
+
+| The row says | What it means | What you can press |
+|---|---|---|
+| **Working** | An agent has it, or it waits for its turn. The row says when the agent asks you something: answer in its session | **STOP** ends the job. Its session stays open |
+| **Ready for you** | A pull request waits, with what GitHub says of it | Merge it, then **RESOLVE** or **RESOLVE ALL FIXED**. Closed it without merging? **SET ASIDE**, and FIX is back |
+| **To do**, with a reason | The agent could not fix it, or its session ended | **FIX AGAIN** |
+| **Done** | You resolved it | |
+
+The line above the list counts the jobs. **STOP QUEUED** stops those that wait for their turn, and **CLOSE n FINISHED** closes the
+idle sessions whose pull request has landed. Their worktrees stay for the rack's CLEANUP. When the bridge restarts, the agents
+at work go on, the others keep their place, and none is started twice.
+
+The agent reads the reports with `tldrack fix brief`. They reach it as quoted data, with the rules after them. It ends with one of
+two commands, and neither resolves the problem:
+
+- `tldrack fix ready --pr <url>` names its pull request. That can be one that somebody else opened and that fixes it already.
+- `tldrack fix cannot "<why>"` leaves the problem as it was, with the reason.
+
+The agent works with your own `git` and `gh`. The brief tells it never to merge or deploy, and to keep the words of a report out
+of a public repository. That is an instruction, not a lock, so read the pull request before you merge it.
 
 ### Adversarial review and your Claude plan
 
@@ -229,7 +249,7 @@ result with its interval, or that the number is out of reach. Until the number i
 
 A lesson that keeps recurring is listed first and says in how many runs. **APPLY**, on a kept or a paused lesson, has an agent
 turn it into a script, a test, a hook or a skill. **APPLY ALL** does so for every such lesson in the tab that is shown. Both are
-fix jobs, so they need **Shared memory** on as well, and work as [FIX](#findings) does: the box that shows what would start, the
+fix jobs, so they need **Shared memory** on as well, and work as [FIX](#what-fix-does) does: the box that shows what would start, the
 states, STOP and SET ASIDE are the same. The line above the list counts every fix job, and says so when some are about problems.
 
 The agent ends with a pull request, which changes nothing about the lesson. Once it has landed, press **MARK APPLIED**, or **MARK

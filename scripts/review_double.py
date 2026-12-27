@@ -22,6 +22,9 @@ answer below with `tldrack lesson answer`, once. So `POST /lead/spawn` is real f
 bridge finds them first on its PATH, and each pane's shell reads its profile from the double's own directory (`ZDOTDIR`), which
 puts them first again: on this rack neither name reaches a program of the operator's.
 
+GITHUB IS A DOUBLE TOO (`GH`): a `gh` in that same directory, which knows the pull requests that a test named and reads nothing
+else. So no rack of this file asks GitHub about an invented repository with the operator's login.
+
 `--lesson-draw <0 up to 1>`, before the command, is what every draw of a held-out step gives (`lessons/assign.py` `_arm`), so a
 journey knows which of three matching steps goes without: 0 the first, 0.4 the second, 0.9 the third. A restart keeps it.
 
@@ -37,6 +40,9 @@ WHAT A TEST CONTROLS, in `<root>/review-double/`:
   of evidence, and a run teaches nothing (`none`);
 - `workers/<session>.json` appears once a worker ran the command its first line or its first prompt named: `cli`, `command`,
   `status`, `said`, which for a reflection are those of its answer. So the files are also the count of the agents that were started;
+- `pulls.json` is what GitHub says of each pull request, by its link: `landed`, `open` or `closed`. One that is not in it, and
+  anything else that `gh` is asked, fails as what the login cannot see does. The bridge keeps an answer that is not `landed` for
+  a minute (`fixes/landed.py`), and until a restart;
 - `unavailable`, while it exists, takes the login away: the capability is `no_login`, as on a normal bridge.
 """
 
@@ -205,6 +211,36 @@ while True:
     hook("Stop", last_assistant_message="Done.")
 """
 
+#: GitHub, as far as `fixes/landed.py` asks: what a pull request became, and whether its merge commit is on the default branch.
+#: That commit is the pull request's number as a hash. Everything else fails, so nothing is merged or opened here.
+GH = """\
+#!{python}
+import json, os, sys
+
+asked = sys.argv[1:]
+try:
+    with open(os.path.join({here!r}, "pulls.json"), encoding="utf-8") as file:
+        pulls = json.load(file)
+except FileNotFoundError:
+    pulls = dict()
+said = None
+if asked[:2] == ["pr", "view"] and "--repo" in asked[3:-1]:
+    link = "https://" + asked[asked.index("--repo") + 1] + "/pull/" + asked[2]
+    state = dict(landed="MERGED", open="OPEN", closed="CLOSED").get(pulls.get(link))
+    if state:
+        commit = dict(oid=format(int(asked[2]), "040x")) if state == "MERGED" else None
+        said = dict(number=int(asked[2]), url=link, state=state, mergeCommit=commit)
+elif asked[:1] == ["api"]:
+    path = next((one for one in asked if one.startswith("repos/")), "").partition("?")[0]
+    repository, _, commit = path.removeprefix("repos/").partition("/compare/HEAD...")
+    merged = [link for link, state in pulls.items() if state == "landed" and link.startswith("https://github.com/" + repository + "/pull/")]
+    if commit in [format(int(link.rpartition("/")[2]), "040x") for link in merged]:
+        said = dict(status="behind", base=commit)
+if said is None:
+    sys.exit("gh: Not Found (HTTP 404)")
+print(json.dumps(said))
+"""
+
 #: `tldrack` as a worker types it: this checkout's, whatever the machine has installed and whatever folder the worker is
 #: in (`-I`: owned by bridge/tldrack/own_python.py — see the note there).
 TLDRACK = """\
@@ -261,14 +297,15 @@ def write_program(path: Path, text: str) -> None:
 
 
 def double_workers(root: Path, environ: dict[str, str]) -> dict[str, str]:
-    """The variables that make every `claude`, `codex` and `tldrack` of the rack at `root` the double's, its programs written
-    on the way."""
+    """The variables that make every `claude`, `codex`, `gh` and `tldrack` of the rack at `root` the double's, its programs
+    written on the way."""
     here = root / FOLDER
     programs, profile = here / "bin", here / "zsh"
     for folder in (programs, profile, here / "workers"):
         folder.mkdir(parents=True, exist_ok=True)
     for cli in ("claude", "codex"):
         write_program(programs / cli, WORKER.format(python=sys.executable, here=str(here)))
+    write_program(programs / "gh", GH.format(python=sys.executable, here=str(here)))
     write_program(programs / "tldrack", TLDRACK.format(python=shlex.quote(sys.executable)))
     # Ubuntu's /etc/zsh/zshrc runs `compinit`, which stops at a question when anyone may write to a completion directory. On
     # GitHub's runners anyone may, so no agent CLI ever started in a pane there. This is that file's own way to say no.

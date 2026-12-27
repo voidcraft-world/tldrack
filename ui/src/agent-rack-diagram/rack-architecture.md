@@ -217,8 +217,9 @@ name in the request, and every write names the revision it read, so a stale one 
 it, each session's own checklist: synced from its Markdown, ticked by it or a verified child, drawn as its row's
 progress. And findings, behind the same switch: a session reports a bug, or claims that a pull request fixes one, from its
 pane. The rack only counts what waits. On the findings page the operator groups reports of one
-problem and decides about them. A fix job is one agent on one problem: only the operator starts it, and it ends in a pull
-request that waits, or in why there is none.
+problem and decides about them. A fix job is one agent on one problem, or on one kept lesson: only the operator starts it, and it
+ends in a pull request that waits, or in why there is none. It settles nothing: the operator resolves the problem, or marks the
+lesson applied, once GitHub says that the change has landed.
 
 ```mermaid
 flowchart TD
@@ -271,6 +272,8 @@ flowchart TD
     fixroute --> fixjobs
     fixjobs -->|"starts it, through the worktree plugin"| fixer
     fixjobs -->|"ready: the fix claim, in the same transaction"| findings
+    lessonstore["LessonStore (rack.sqlite)<br/>APPLY: a kept lesson that becomes code"]
+    fixjobs -->|"ready: the lesson's claim, the same way"| lessonstore
     checklists -->|"the source session's progress, by lineage"| findingroute
 ```
 
@@ -309,7 +312,7 @@ a worker only in its own brief, and its lead is not told. Off until the operator
 ```mermaid
 flowchart TD
     waits["Rack › TO REVIEW<br/>runs and drafts that wait"]
-    page["Findings page › LESSONS<br/>reflect · keep · drop · renew · retire<br/>APPLY starts a fix job · MARK APPLIED: two presses"]
+    page["Findings page › LESSONS<br/>reflect · keep · drop · renew · retire<br/>APPLY starts a fix job · MARK APPLIED: two presses<br/>MARK ALL APPLIED: a list, then one press"]
     route["/lessons (bridge)<br/>loopback, no-store"]
     problem["Findings page › FINDINGS<br/>MAKE A LESSON in a problem with 3 reports or more"]
     service["LessonService<br/>one thread, one reading at a time"]
