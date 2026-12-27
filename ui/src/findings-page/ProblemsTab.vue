@@ -9,6 +9,9 @@
  *
  * NOTHING IS RESOLVED BY ITSELF EITHER, also when its fix has landed: RESOLVE ALL FIXED takes two presses (`ResolveFixed.vue`).
  *
+ * NOTHING IS FIXED BY ITSELF. FIX shows what it would start, and START starts it (`FixDesk.vue`). Where the fix of each problem
+ * stands is the desk's to say. With a bridge that has no fix jobs the rows say where the problem stands, and have no FIX.
+ *
  * A LIST THAT WAS NOT READ TO ITS END SAYS SO, above the rows and in every count. So does a list too long to draw at once.
  *
  * Every text here is whatever some session wrote: interpolated, never bound as HTML.
@@ -19,6 +22,7 @@ import { computed, defineAsyncComponent, reactive, ref, shallowRef, watch } from
 import { create_findings_owner, type FindingsCommand } from '../agent-rack/findings-client.ts';
 import { focus_text, show_on_rack } from '../agent-rack/rack-focus-ask.ts';
 import { use_section_focus } from '../agent-rack/section-focus.ts';
+import type { FixesView } from './fix-rows.ts';
 import ProblemPane from './ProblemPane.vue';
 import {
     PROBLEM_VIEWS,
@@ -46,6 +50,9 @@ import { base_url, use_late, use_live_rows, use_section } from './use-section.ts
 const GroupingFile = defineAsyncComponent(() => import('./GroupingFile.vue'));
 // Read once a problem has a fix.
 const ResolveFixed = defineAsyncComponent(() => import('./ResolveFixed.vue'));
+// Beside the list, which does not wait for them.
+const FixDesk = defineAsyncComponent(() => import('./FixDesk.vue'));
+const FixState = defineAsyncComponent(() => import('./FixState.vue'));
 
 /** Rows drawn at once: a store holds up to ten thousand findings. */
 const ROWS_STEP = 100;
@@ -114,12 +121,23 @@ watch(
     (some) => (has_fixes.value ||= some),
     { immediate: true }
 );
+/** Where the fix of each problem stands. Null with a bridge that has no fix jobs, and until they were read. */
+const fixes = shallowRef<FixesView | null>(null);
+/** The pull requests of fix jobs that are worth asking about too. */
+const pulls = shallowRef<readonly string[]>([]);
+/** The problems that FIX was pressed for. */
+const to_fix = shallowRef<readonly string[] | null>(null);
+function ask_fix(ids: readonly string[] | null): void {
+    // The box that is sending has to hear what came of it.
+    if (fixes.value?.acting !== 'start') to_fix.value = ids;
+}
 const rows = computed(() =>
     listed.value.slice(0, most.value).map((problem) => ({
         id: problem.id,
         reports: problem.reports,
         line: one_line(problem.findings[0].description),
         standing: problem.standing,
+        progress: fixes.value?.rows.get(problem.id) ?? null,
         fix: problem.fix && fix_text(problem.fix.ref),
         landed: (problem.fix && landed_words.value.get(problem.fix.ref)) ?? null,
         places: problem.places.slice(0, 2).map(({ label }) => label),
@@ -203,6 +221,8 @@ watch(
 /** Selected rows by id. A search or another view does not drop one: the bar names every one that would be joined. */
 const selected = ref<string[]>([]);
 const chosen = computed(() => problems.value.filter(({ id }) => selected.value.includes(id)));
+const fixable = computed(() => chosen.value.filter(({ id }) => fixes.value?.rows.get(id)?.can_fix).map(({ id }) => id));
+const untick = (ids: readonly string[]): void => void (selected.value = selected.value.filter((id) => !ids.includes(id)));
 const picked = ref<string | null>(null);
 const under = computed({
     get: () => (chosen.value.some(({ id }) => id === picked.value) ? picked.value : default_head(chosen.value)),
@@ -323,9 +343,22 @@ async function show_session(session: string, label: string): Promise<void> {
                 Trying again.
             </p>
 
+            <FixDesk
+                v-if="list.status !== 'loading'"
+                :problems="problems"
+                :listed="listed"
+                :whole="whole"
+                :landed="landed_words"
+                :asked="to_fix"
+                @fixes="fixes = $event"
+                @pulls="pulls = $event"
+                @ask="ask_fix"
+                @queued="untick"
+            />
             <ResolveFixed
                 v-if="has_fixes"
                 :problems="problems"
+                :also="pulls"
                 :whole="whole"
                 :sending="sending"
                 :send="send_settled"
@@ -341,7 +374,7 @@ async function show_session(session: string, label: string): Promise<void> {
                 :send="send_settled"
                 @close="close_file"
             />
-            <div v-if="selected.length" class="problems__group" role="group" aria-label="Group problems">
+            <div v-if="selected.length" class="problems__group" role="group" aria-label="Selected problems">
                 <b>{{ counted(chosen.length, 'problem') }} selected</b>
                 <label v-if="chosen.length > 1" class="problems__under">
                     Join them under
@@ -354,6 +387,9 @@ async function show_session(session: string, label: string): Promise<void> {
                 <span v-else class="problems__note">Select the others that report the same bug.</span>
                 <button type="button" class="rack-panel-action" data-act="group" :disabled="sending || chosen.length < 2" @click="group">
                     GROUP
+                </button>
+                <button v-if="fixable.length" type="button" class="rack-panel-action" data-act="fix-ticked" @click="ask_fix(fixable)">
+                    FIX {{ fixable.length }}
                 </button>
                 <button type="button" class="rack-panel-action" :disabled="sending" @click="selected = []">CLEAR</button>
                 <span v-if="group_error" class="problems__note problems__note--bad" role="alert">{{ group_error }}</span>
@@ -377,14 +413,16 @@ async function show_session(session: string, label: string): Promise<void> {
                     </p>
                     <ul v-else class="problems__rows">
                         <li v-for="row in rows" :key="row.id" class="problems__row" :class="{ 'problems__row--open': row.id === open?.id }">
-                            <input
-                                v-model="selected"
-                                type="checkbox"
-                                class="problems__check"
-                                :value="row.id"
-                                :disabled="!row.groupable"
-                                :aria-label="`Select: ${row.line}`"
-                            />
+                            <label class="problems__tick">
+                                <input
+                                    v-model="selected"
+                                    type="checkbox"
+                                    class="problems__check"
+                                    :value="row.id"
+                                    :disabled="!row.groupable"
+                                    :aria-label="`Select: ${row.line}`"
+                                />
+                            </label>
                             <button
                                 type="button"
                                 class="problems__open"
@@ -394,16 +432,34 @@ async function show_session(session: string, label: string): Promise<void> {
                             >
                                 <span class="problems__count" :title="counted(row.reports, 'report')">{{ row.reports }}</span>
                                 <span class="problems__line">{{ row.line }}</span>
-                                <span class="problems__standing" :data-standing="row.standing">{{ STANDING_WORDS[row.standing] }}</span>
+                                <span class="problems__standing" :data-standing="row.standing" :data-stage="row.progress?.stage">{{
+                                    row.progress?.word ?? STANDING_WORDS[row.standing]
+                                }}</span>
                                 <span class="problems__meta">
                                     {{ row.places.join(', ') }}{{ row.more_places ? ` and ${row.more_places} more` : '' }} · {{ row.days }}
                                     <template v-if="view.id === 'solved'">
                                         · resolved {{ row.settled ?? 'on an unknown day' }} ·
                                         {{ row.fix ? `by ${row.fix}` : 'no fix recorded' }}
                                     </template>
-                                    <template v-else-if="row.fix"> · fix {{ row.fix }}{{ row.landed ? ` · ${row.landed}` : '' }}</template>
+                                    <template v-else-if="row.fix">
+                                        · fix {{ row.fix }}{{ row.landed ? ` · ${row.landed}` : ''
+                                        }}{{ row.progress?.is_aside ? ' · set aside' : '' }}</template
+                                    >
                                 </span>
                             </button>
+                            <FixState
+                                v-if="fixes && row.progress"
+                                class="problems__fix"
+                                :class="{ 'problems__fix--line': row.progress.jobs.length || row.progress.short }"
+                                :fix="row.progress"
+                                :line="row.line"
+                                :acting="fixes.acting"
+                                :live="live"
+                                :landed="landed_words"
+                                @fix="ask_fix([row.id])"
+                                @stop="fixes.stop"
+                                @show_session="show_session"
+                            />
                         </li>
                     </ul>
                     <button v-if="listed.length > most" type="button" class="rack-panel-action problems__more" @click="most += ROWS_STEP">
@@ -420,11 +476,25 @@ async function show_session(session: string, label: string): Promise<void> {
                     :sending="sending"
                     :alike="alike"
                     :live="live"
+                    :word="fixes?.rows.get(open.id)?.word"
                     @act="act"
                     @close="close_problem"
                     @select_both="select_both"
                     @show_session="show_session"
-                />
+                >
+                    <FixState
+                        v-if="fixes?.rows.get(open.id)"
+                        full
+                        :fix="fixes.rows.get(open.id)!"
+                        :line="one_line(open.findings[0].description)"
+                        :acting="fixes.acting"
+                        :live="live"
+                        :landed="landed_words"
+                        @fix="ask_fix([open.id])"
+                        @stop="fixes.stop"
+                        @show_session="show_session"
+                    />
+                </ProblemPane>
                 <section v-else-if="reading" class="problems__absent">
                     <p class="pane__title problems__note" tabindex="-1" role="status">
                         {{
@@ -561,7 +631,8 @@ async function show_session(session: string, label: string): Promise<void> {
 }
 .problems__row {
     display: flex;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 0 8px;
     padding: 0 8px;
     border-bottom: 1px solid color-mix(in srgb, var(--rack-muted) 25%, transparent);
 }
@@ -569,16 +640,19 @@ async function show_session(session: string, label: string): Promise<void> {
     background: var(--rack-raised);
     box-shadow: inset 3px 0 0 var(--fui-accent);
 }
-.problems__check {
+.problems__tick {
     flex: none;
+    padding-top: 14px;
+}
+.problems__check {
+    display: block;
     width: 16px;
-    margin: 14px 0 0;
-    align-self: flex-start;
+    margin: 0;
     accent-color: var(--fui-accent);
 }
 .problems__open {
     display: grid;
-    flex: 1;
+    flex: 1 1 0;
     grid-template-columns: 2.6em minmax(0, 1fr) auto;
     gap: 2px 10px;
     min-width: 0;
@@ -616,7 +690,11 @@ async function show_session(session: string, label: string): Promise<void> {
 .problems__standing[data-standing='came_back'] {
     color: var(--fui-bad, #ff7b72);
 }
-.problems__standing[data-standing='fix_waits'] {
+.problems__standing[data-stage='working'] {
+    color: var(--fui-accent);
+}
+.problems__standing[data-standing='fix_waits']:not([data-stage='todo'], [data-stage='working']),
+.problems__standing[data-stage='ready'] {
     color: var(--color-accent-green, #93ffd4);
 }
 .problems__meta {
@@ -625,8 +703,59 @@ async function show_session(session: string, label: string): Promise<void> {
     font-size: 0.85em;
     overflow-wrap: anywhere;
 }
+.problems__fix {
+    align-self: center;
+    padding: 6px 0;
+}
+/* What a job says is longer than a button, and goes under the text. */
+.problems__fix--line {
+    flex: 1 0 100%;
+    padding: 0 0 8px calc(24px + 2.6em + 10px);
+}
 .problems__more {
     margin: 10px 8px;
+}
+/* A phone: a row is one column, and every press is as large as a finger. */
+@media (max-width: 599.98px) {
+    .problems :deep(.rack-panel-action),
+    .problems :deep(select),
+    .problems :deep(.pane__link),
+    .problems__search {
+        min-width: 44px;
+        min-height: 44px;
+    }
+    .problems__row {
+        align-items: center;
+        padding-bottom: 6px;
+    }
+    .problems__open {
+        flex: 1 0 100%;
+        grid-template-columns: minmax(0, 1fr);
+        order: -1;
+    }
+    .problems__count {
+        grid-row: auto;
+        text-align: left;
+    }
+    .problems__meta {
+        grid-column: auto;
+    }
+    .problems__tick {
+        display: grid;
+        width: 44px;
+        height: 44px;
+        padding: 0;
+        place-items: center;
+    }
+    .problems__check {
+        width: 20px;
+        height: 20px;
+    }
+    .problems__fix {
+        flex: 1 1 0;
+        min-width: 0;
+        padding: 0;
+    }
 }
 .problems__absent {
     padding: 12px 16px;

@@ -111,11 +111,12 @@ def open_snapshot(path: Path) -> Iterator[sqlite3.Connection]:
             yield conn
 
 
-def known_that_fit(newest_first: Iterable[Known]) -> list[Known]:
-    """The newest of a repository's lessons, as many as may go in one packet, the oldest of them first."""
+def known_that_fit(first_to_last: Iterable[Known]) -> list[Known]:
+    """As many of a repository's lessons as may go in one packet, and the other way round: what came first is read last. Which
+    come first, and so are never the ones left out: owned by `store.py` `LessonStore.known`, see the note there."""
     kept: list[Known] = []
     room = KNOWN_MAX_BYTES
-    for known in newest_first:
+    for known in first_to_last:
         room -= utf8_bytes(compact_json(known)) + 1
         if room < 0:
             break

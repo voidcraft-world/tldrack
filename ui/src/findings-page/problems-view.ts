@@ -212,11 +212,16 @@ export function presses_for(problem: Problem): { decision: FindingDecision; ente
 }
 
 /**
- * What RESOLVE says when the operator wrote nothing: the fix that waits for this press. A fix that was there before the
- * problem came back, or before it was reopened or deferred, did not hold, and is not offered.
+ * The fix that waits for RESOLVE. One that was there before the problem came back, or before it was reopened or deferred, did
+ * not hold.
  */
-export function offered_reason({ standing, fix, last }: Problem): string | null {
-    if (fix === null || !(standing === 'fix_waits' || (standing === 'came_back' && fix.at > last))) return null;
+export const waiting_fix = ({ standing, fix, last }: Problem): FindingFix | null =>
+    fix !== null && (standing === 'fix_waits' || (standing === 'came_back' && fix.at > last)) ? fix : null;
+
+/** What RESOLVE says when the operator wrote nothing: the fix that waits for this press. */
+export function offered_reason(problem: Problem): string | null {
+    const fix = waiting_fix(problem);
+    if (fix === null) return null;
     const reason = `Fixed by ${fix.ref}`;
     return finding_reason_schema.safeParse(reason).success ? reason : null;
 }
@@ -283,6 +288,10 @@ export function fix_text(ref: string): string {
     if (pull) return `${pull[1]}#${pull[2]}`;
     return /^[0-9a-f]{40}$/.test(ref) ? ref.slice(0, 12) : ref;
 }
+
+/** What is said beside a fix that landed, and beside one that was closed unmerged: owned by `resolve-fixed.ts` (`landed_word`). */
+export const LANDED_WORD = 'landed';
+export const CLOSED_WORD = 'pull request closed';
 
 /** What came of a press that stored something. */
 function done_text({ action, batch }: FindingsOutcome): string {

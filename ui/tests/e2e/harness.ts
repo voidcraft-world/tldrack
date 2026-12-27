@@ -763,9 +763,9 @@ export async function open_from_count(count: Locator): Promise<Page> {
 }
 
 /** Another of the app's pages, by its file name (`src/config/pages.ts` owns them), beside the rack and watched the
- *  same way. */
-export async function open_page(name: string): Promise<Page> {
-    return open_watched(new URL(name, current_rack().url).href);
+ *  same way, on the desk or on the phone. */
+export async function open_page(name: string, screen: Screen = 'desk'): Promise<Page> {
+    return open_watched(new URL(name, current_rack().url).href, screen);
 }
 
 /** The operator comes back to `page` from another tab: what rested meanwhile is read at once, and not at its next poll

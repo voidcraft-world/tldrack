@@ -1,9 +1,9 @@
-"""`tldrack fix`: how the agent of a fix job reads its problem, names its pull request, or says that it cannot.
+"""`tldrack fix`: how the agent of a fix job reads its problem or its lesson, names its pull request, or says that it cannot.
 
 A client of the running bridge, never of the database. The pane header (`mission_cli.call`) is the caller's whole identity, so
 no command takes a job. What a verb does: `service.py` and `store.py`. What the brief says: `brief.py`.
 
-NO COMMAND STARTS OR STOPS A JOB, or closes a problem. That is the operator's, on the rack's page.
+NO COMMAND STARTS OR STOPS A JOB, closes a problem or retires a lesson. That is the operator's, on the rack's page.
 
 `ready` AND `cannot` ARE STORED ONCE, whoever sends them again. So after an answer that was lost the one safe thing is the same
 command, and that is what it says.
@@ -48,23 +48,23 @@ def _settle(**said: Any) -> dict[str, Any]:
 
 @click.group(name="fix")
 def fix() -> None:
-    """The problem this session was started to fix: read it, then name your pull request or say why there is none.
+    """What this session was started for, a problem or a lesson: read it, then name your pull request or say why there is none.
 
-    The operator starts and stops fix jobs on the rack's findings page. No command here starts one, or closes a problem."""
+    The operator starts and stops fix jobs on the rack's findings page. No command here starts one, closes a problem or retires a lesson."""
 
 
 @fix.command()
 def brief() -> None:
-    """Print every report of the problem, what to do and the rules. It can be read again at any time."""
+    """Print every report of the problem, or the lesson and its evidence, with what to do and the rules. It can be read again."""
     click.echo(brief_text(_say(verb="brief")))
 
 
 @fix.command()
 @click.option("--pr", "link", required=True, metavar="URL", help="The https link of the pull request on GitHub.")
 def ready(link: str) -> None:
-    """Say that the pull request at URL fixes the problem, and that its checks are what they should be.
+    """Say that the pull request at URL fixes the problem or makes the lesson code, and that its checks are what they should be.
 
-    The problem then waits for the operator with that link."""
+    It then waits for the operator with that link."""
     answer = _settle(verb="ready", pr=link)
     click.echo(f"{'ready already' if answer['replayed'] else 'ready'}: {answer['pr']}")
     click.echo("The operator decides about it. Do nothing more for this job.")

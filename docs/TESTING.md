@@ -247,7 +247,8 @@ a session on the default tmux server, where it would be a row on the operator's 
 A rack whose reviewer is a test double: `--tldrack "uv run --project bridge python scripts/review_double.py"`. What a test controls, and why no other bridge can do it: owned by
 `scripts/review_double.py`. A journey takes one with `start_rack({ reviewer: 'double' })` and switches
 `adversarial_review` or `lead_lessons` on itself: `reviews.e2e.ts`, `lead-review.e2e.ts` and `lessons.e2e.ts` do. With
-`lesson_draw` too, `POST /lead/spawn` starts a double of `claude` or `codex` and the bridge types it its brief. The steps
+`lesson_draw` too, `POST /lead/spawn` starts a double of `claude` or `codex` and the bridge types it its brief, and a FIX on
+the findings page starts one that reads `tldrack fix brief` (`fix-jobs.e2e.ts`). The steps
 of a playbook run are the same doubles, started by the bridge's own engine: each runs `tldrack playbook brief` by itself, and
 the journey types its `ask` and `done` into its pane (`playbooks.e2e.ts`, `playbooks-learned.e2e.ts`, and
 `accessibility.e2e.ts` for a board that runs). So is the session that REFLECT starts, which sends the answer the journey left

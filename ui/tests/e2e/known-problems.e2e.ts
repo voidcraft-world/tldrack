@@ -93,9 +93,9 @@ describe('two sessions meet the same bug', () => {
 
     test('the operator resolves it with that fix, and it is in SOLVED', async () => {
         await says('WAITING · 1');
-        await row(BUG).getByText('Fix waits').waitFor({ timeout });
+        await row(BUG).getByText('Ready for you').waitFor({ timeout });
         await row(BUG).locator('.problems__open').click({ timeout });
-        await says('Fix waits · 2 reports');
+        await says('Ready for you · 2 reports');
         await page.locator('.pane [aria-label="History"]').getByText(SAME_BUG).waitFor({ timeout }); // the repeat's own words
         await page.locator('.pane [data-act="resolve"]', { hasText: FIX }).waitFor({ timeout });
         await press('resolve');
@@ -123,7 +123,7 @@ describe('two sessions meet the same bug', () => {
         await page.locator('.pane__decide textarea').fill('The fix missed the export', { timeout });
         await press('reopen');
         await says('Recorded: Open.');
-        await says('Open · 3 reports');
+        await says('To do · 3 reports');
     });
 
     test('the same bug in other words is filed as new for the operator to join, and another bug with --new', async () => {
@@ -141,7 +141,7 @@ describe('two sessions meet the same bug', () => {
         await says('Grouped: 1 joined it.');
         await says('WAITING · 2');
         await page.locator(`.pane [data-report="${other}"]`).waitFor({ timeout });
-        await says('Open · 4 reports');
+        await says('To do · 4 reports');
         // The other bug is offered this one when it is opened, and stays its own.
         await row(NEAR_BUG).locator('.problems__open').click({ timeout });
         const alike = page.locator('.pane [aria-label="Looks alike"] li', { hasText: BUG });
