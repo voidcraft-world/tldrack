@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from test_findings import agent
 from test_findings import report as submission
-from test_lesson_routes import MARK, READER, Lessons, answer, fresh, until  # noqa: F401 — one is a fixture
+from test_lesson_routes import MARK, READER, Lessons, NoThread, answer, fresh, until  # noqa: F401 — one is a fixture
 from test_lesson_store import (
     DIGEST,
     FIXTURES,
@@ -49,7 +49,7 @@ from tldrack.findings import (
     FindingStore,
 )
 from tldrack.lessons import problem as problem_module
-from tldrack.lessons import wire
+from tldrack.lessons import service, wire
 from tldrack.lessons.store import Answered, LessonRefused, LessonStore, LessonSubjects, Unanswered
 from tldrack.rack_db import RackDb
 from tldrack.shared_memory import MemoryAuthor, MemoryScope, MemoryStore
@@ -661,6 +661,17 @@ def test_with_the_findings_off_no_problem_is_read(page, reports):
         assert (status, reply["code"], reply["feature"]) == (503, "off", SHARED_MEMORY)
     assert page.ask("GET", "/lessons")[0] == 200, "the lessons themselves are not off"
     assert page.launches == []
+
+
+def test_a_reading_that_cannot_start_says_so_at_once_and_can_be_pressed_again(page, reports, monkeypatch):
+    with monkeypatch.context() as patched:
+        patched.setattr(service.threading, "Thread", NoThread)
+        reply = pressed(page)[1]
+    reflection = reply["problem"]["reflection"]
+    assert (reflection["state"], reflection["reason"]) == ("failed", "bridge_error")
+    assert standing(page)["reflection"] == reflection and page.sessions.asked == []
+    assert pressed(page, if_rev=1)[0] == 200 and page.service.wait(20)
+    assert standing(page)["reflection"]["state"] == "lesson"
 
 
 def test_an_unknown_problem_is_no_404(page):
