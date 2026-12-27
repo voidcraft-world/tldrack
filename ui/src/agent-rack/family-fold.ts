@@ -10,9 +10,12 @@ import { groups_for_parent, worker_delivered, type TaskGroup } from './task-grou
  * many are busy, how many need you, and one meter for all its task groups together.
  *
  * Four rules, each pinned by `tests/unit/family-fold.test.ts`:
- * 1. **It never hides an ask.** A worker that needs the operator (`row_asks`) keeps its own row
+ * 1. **It never hides an ask.** A worker that needs the operator (`fold_asks`) keeps its own row
  *    under a folded parent, with the rows between it and the parent, so it never shows without the
  *    row that says whose it is. So does the focused session: you are looking at it.
+ *    A turn that merely ENDED is not one under a live COORDINATOR: each of its workers' turn ends
+ *    wakes it, and it answers. Laya's ⚠️ or an unread answer there drew the row for the minute the
+ *    coordinator took, so a folded family kept growing a row and losing it again (2026-12-26).
  * 2. **A finished family arrives folded.** Every worker free and every task group of the parent
  *    complete (`family_finished`). It is a default, so it is never stored.
  * 3. **A press by hand wins, and is the thing remembered**, per parent `node_id`, in localStorage
@@ -107,6 +110,10 @@ export function request_reason(
     groups: readonly TaskGroup[] | undefined
 ): string | null {
     if (session_asks(row)) return row.state === 'attention' ? 'Request' : row.work_done?.answer ? 'Answer ready' : 'Open work';
+    return worker_blocked(row, groups) ? 'Worker blocked' : null;
+}
+
+function worker_blocked(row: Pick<RackRow, 'session'>, groups: readonly TaskGroup[] | undefined): boolean {
     return (groups ?? []).some((group) =>
         group.workers.some(
             (worker) =>
@@ -114,9 +121,15 @@ export function request_reason(
                 !worker_delivered(worker) &&
                 (worker.stage === 'blocked' || worker.stage === 'failed' || !!worker.error)
         )
-    )
-        ? 'Worker blocked'
-        : null;
+    );
+}
+
+/** Which rows a fold must not hide (rule 1): `row_asks`, less the ended turns a live coordinator answers. */
+export function fold_asks(rows: readonly RackRow[], groups: readonly TaskGroup[] | undefined): (row: RackRow) => boolean {
+    const coordinators = new Set(rows.flatMap((row) => (row.kind === 'session' && row.lead && !row.dim && row.node_id ? [row.node_id] : [])));
+    return (row) =>
+        row_asks(row, groups) &&
+        (row.state === 'attention' || worker_blocked(row, groups) || !row.ancestors?.some((id) => coordinators.has(id)));
 }
 
 /** Every worker free and every task group of the parent complete (step 6.5's landed lanes count). */
