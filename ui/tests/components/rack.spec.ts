@@ -477,3 +477,135 @@ test('changing Terminal FX never replaces the iframe and the master switch suppr
     expect(view.get('iframe.rack-window__term').element).toBe(frame);
     view.unmount();
 });
+
+test('rack views keep one terminal, profile usage, both lower sections and the project layout', async () => {
+    const view = mount(AgentRackWindow, { attachTo: document.body, global: { stubs: { AgentOfficeView: true } } });
+    const frame = view.get('iframe.rack-window__term').element;
+    const profile = { ...rows.profiles![0], id: 'a', label: 'A', kind: 'claude' as const,
+        usage: { seven_day: { used_percentage: 41, resets_at: null }, five_hour: { used_percentage: 15, resets_at: null }, age_seconds: 1 } };
+    const sessions = rows.sessions.map(row => ({ ...row, profile: 'a', context_left: 68 }));
+    const problems = { open: 2, fix_waits: 0, came_back: 0 };
+    const findings = { status: 'ready', counts: { open: 2, deferred: 0, resolved: 0, dismissed: 0, problems } } as const;
+    await update({ profiles: [profile], sessions, devices: [], review_counts: { findings, lessons: { status: 'off' } } });
+    await flushPromises();
+    const click = (selector: string) => view.get(selector).trigger('click');
+    const command = async (label: string) => {
+        await click('[aria-label=Commands]');
+        const input = view.get('.chooser input');
+        await input.setValue(label);
+        await input.trigger('keydown.enter');
+    };
+    expect(view.get('.terminal-info').text()).toContain('68% context left');
+    expect(view.get('.rack__weekly-profile--current').text()).toContain('41%');
+    await click('.workspace button:nth-child(2)');
+    await nextTick();
+    expect(view.get('.rack-window__list').isVisible()).toBe(false);
+    await click('.focus-usage .rack__weekly-profile');
+    expect(view.get('.usage-dialog').text()).toContain('15% used');
+    await click('.usage-dialog button');
+    await view.get('.usage-dialog').trigger('close');
+    await click('.quiet');
+    await command('save project');
+    await click('.columns');
+    await click('.quiet');
+    expect(view.get('.canvas--column').isVisible()).toBe(true);
+    expect(view.get('.section-band__body').findAll('section').map(item => item.classes()[0])).toEqual(['review-counts', 'rack__devices']);
+    await command('restore project');
+    expect(view.get('.quiet').attributes('aria-pressed')).toBe('true');
+    expect(view.get('.rack-window__list').isVisible()).toBe(false);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await nextTick();
+    expect(view.get('.rack-window__list').isVisible()).toBe(true);
+    await click('.workspace button:first-child');
+    expect(view.get('.rack-window__screen').isVisible()).toBe(false);
+    await click('.workspace button:first-child');
+    expect(view.get('.rack-window__screen').isVisible()).toBe(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '3' }));
+    await nextTick();
+    expect(view.get('.workspace button:first-child').attributes('aria-pressed')).toBe('true');
+    await click('.columns');
+    await click('.canvas__view-toggle:nth-child(2)');
+    expect(view.find('agent-office-view-stub').exists()).toBe(false);
+    await click('.canvas__view-toggle:nth-child(2)');
+    view.getComponent({ name: 'AgentOfficeView' }).vm.$emit('focus');
+    await nextTick();
+    expect(view.get('.rack-window__list').isVisible()).toBe(false);
+    await command('Toggle 3 columns');
+    expect(view.get('iframe.rack-window__term').element).toBe(frame);
+    await command('Needs you');
+    expect(view.get('.chooser').text()).toContain('No requests waiting');
+    await click('.chooser header button');
+    await command('Search conversation history');
+    await vi.dynamicImportSettled();
+    expect(view.findComponent({ name: 'AgentHistoryPane' }).exists()).toBe(true);
+    view.unmount();
+});
+
+test('requests are acknowledged locally and new asks from the same session return to the queue', async () => {
+    const view = mount(AgentRackWindow);
+    const ask = { ...rows.sessions[0], state: 'attention' as const, message: 'Ready?' };
+    const sessions = [ask, rows.sessions[1]];
+    await update({ sessions, focused: 'beta' });
+    expect(view.get('.asks b').text()).toBe('1');
+    await view.get('.asks').trigger('click');
+    expect(view.get('.request').text()).toContain('Ready?');
+    const batch = async () => {
+        await view.get('.batch button').trigger('click');
+        await view.get('.batch button:nth-child(2)').trigger('click');
+    };
+    await batch();
+    await update({ sessions, focused: 'beta' });
+    expect(view.get('.asks b').text()).toBe('0');
+    await view.get('.batch button:last-child').trigger('click');
+    await batch();
+    await update({ sessions: [{ ...ask, message: 'Which branch?' }, sessions[1]], focused: 'beta' });
+    expect(view.get('.asks b').text()).toBe('1');
+    expect(send).not.toHaveBeenCalled();
+    await view.get('.request button').trigger('click');
+    expect(send).toHaveBeenCalledWith('select', 'alpha', undefined);
+    await update();
+    expect(view.find('.request').exists()).toBe(false);
+    view.unmount();
+});
+
+test('previous skips ended sessions and command shortcuts leave search typing alone', async () => {
+    const view = mount(AgentRackWindow, { attachTo: document.body });
+    await update();
+    await update({ focused: 'beta' });
+    const key = async (key: string, target: EventTarget = window) => {
+        target.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: key === 'P', bubbles: true }));
+        await nextTick();
+    };
+    expect(view.get('.recent').text()).toContain('alpha');
+    await key('P');
+    expect(send).toHaveBeenCalledWith('select', 'alpha', undefined);
+    await key('/', view.get('.rack input[type=search]').element);
+    expect(HTMLDialogElement.prototype.showModal).not.toHaveBeenCalled();
+    await key('/');
+    expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalledOnce();
+    await view.get('.chooser input').setValue('beta');
+    await view.get('.result').trigger('click');
+    expect(send).toHaveBeenCalledWith('select', 'beta', undefined);
+    await update({ sessions: [{ ...rows.sessions[0], live: false }, rows.sessions[1]], focused: 'beta', attached: false });
+    expect(view.find('.recent').exists()).toBe(false);
+    expect(view.get('.result').attributes('disabled')).toBeDefined();
+    view.unmount();
+});
+
+test('the offscreen session shortcut returns to the current row', async () => {
+    const { view } = list();
+    await update();
+    const scroll = view.get('.rack__list');
+    Object.defineProperty(scroll.element, 'clientHeight', { value: 150 });
+    vi.spyOn(scroll.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 10, 300, 150));
+    const rect = vi.spyOn(view.get('.row--focused').element, 'getBoundingClientRect');
+    rect.mockReturnValue(new DOMRect(0, 200, 300, 30));
+    await scroll.trigger('scroll');
+    expect(view.get('.rack__jump').text()).toContain('↓ alpha');
+    await view.get('.rack__jump').trigger('click');
+    expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalledWith({ block: 'center' });
+    rect.mockReturnValue(new DOMRect(0, 50, 300, 30));
+    await scroll.trigger('scroll');
+    expect(view.find('.rack__jump').exists()).toBe(false);
+    view.unmount();
+});

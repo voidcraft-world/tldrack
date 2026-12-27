@@ -485,3 +485,25 @@ test('a pinch travels past the point the camera orbits, toward what is between t
     expect(view.position.distanceTo(start)).toBeGreaterThan(20);
     page.unmount();
 });
+
+test('embedded overview follows the selected room, restores all desks and opens the terminal', async () => {
+    const { page, rack, tick } = mount_office(true);
+    const sessions = [{ ...rack.sessions[0], repo: 'one', cwd: '/projects/one' }, { ...rack.sessions[0], repo: 'two', session: 'beta', state: 'attention' as const }];
+    await page.setProps({ compact: true, rack: { ...rack, sessions, focused: 'alpha' } });
+    tick();
+    const summary = () => page.get('.office__summary');
+    expect(summary().text()).toContain('1 waiting');
+    await page.get('.office__directory').trigger('click');
+    expect(summary().text()).toContain('0 waiting');
+    await page.setProps({ rack: { ...rack, sessions, focused: 'beta' } });
+    tick();
+    expect(summary().text()).toContain('0 working');
+    await summary().get('button').trigger('click');
+    expect(summary().text()).toContain('1 working');
+    const wall = summary().get('button:last-child');
+    await wall.trigger('click');
+    expect(wall.attributes('aria-pressed')).toBe('true');
+    await page.get('.office__title').trigger('click');
+    expect(page.emitted('focus')).toHaveLength(1);
+    page.unmount();
+});

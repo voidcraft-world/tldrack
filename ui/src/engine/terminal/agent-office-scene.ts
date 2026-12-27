@@ -27,6 +27,8 @@
  */
 import {
     BoxGeometry,
+    RingGeometry,
+    DoubleSide,
     BufferAttribute,
     Color,
     Group,
@@ -191,6 +193,7 @@ function office_parts() {
         leg: shaded_box(0.1, ROBOT_LEG, 0.12, PALETTE.robot_dark),
         eye: shaded_box(0.07, 0.07, 0.02, PALETTE.eye),
         antenna: shaded_box(0.025, 0.16, 0.025, PALETTE.robot_dark),
+        beacon: new RingGeometry(0.105, 0.14, 24),
         lamp: shaded_box(0.11, 0.11, 0.11, 0xffffff),
         screen: new PlaneGeometry(0.64, 0.36),
         hitbox: new BoxGeometry(g.desk_width, 1.9, DESK_FOOTPRINT.depth),
@@ -249,6 +252,7 @@ class OfficeRig {
     private waiting = false;
     private readonly phase: number;
     private readonly legs: Mesh[] = [];
+    private readonly beacon: Mesh;
     private readonly lamp_material: MeshBasicMaterial;
     private readonly screen_material: MeshBasicMaterial;
     private nameplate: Sprite | null = null;
@@ -259,6 +263,7 @@ class OfficeRig {
     private readonly label_goal = new Vector3();
     private label_scale = 1;
     private label_alpha = 1;
+    private distant = false;
     private label_target_alpha = 1;
     private readonly leader = new Line(
         new BufferGeometry().setAttribute('position', new Float32BufferAttribute(new Float32Array(6), 3)),
@@ -279,7 +284,7 @@ class OfficeRig {
         session: string,
         kind: OfficeDesk['agent']['kind'],
         parts: OfficeParts,
-        shared: { hitbox: MeshBasicMaterial },
+        shared: { hitbox: MeshBasicMaterial; beacon: MeshBasicMaterial },
         floating_names: boolean
     ) {
         this.session = session;
@@ -292,6 +297,12 @@ class OfficeRig {
         this.furniture.name = 'furniture';
         this.deck.add(this.furniture);
         this.screen_material = new MeshBasicMaterial({ color: PALETTE.screen_off });
+        this.beacon = new Mesh(parts.beacon, shared.beacon);
+        this.beacon.name = 'request-beacon';
+        this.beacon.rotation.x = -Math.PI / 2;
+        this.beacon.position.y = 1.59;
+        this.beacon.raycast = () => {};
+        this.robot.add(this.beacon);
         this.lamp_material = new MeshBasicMaterial({ color: 0xffffff });
         const add = (geometry: BoxGeometry, x: number, y: number, z: number, parent: Object3D = this.furniture): Mesh<BoxGeometry> => {
             const mesh = new Mesh(geometry, solid);
@@ -448,6 +459,7 @@ class OfficeRig {
             this.hitbox.position.y = height / 2;
             this.hitbox.position.z = this.idle ? this.robot.position.z : DESK_FOOTPRINT.centre_z;
         }
+        this.beacon.visible = this.waiting;
         for (const leg of this.legs) leg.visible = standing;
         for (const arm of this.arms) arm.rotation.set(0, 0, 0);
         if (this.raised) {
@@ -558,6 +570,7 @@ class OfficeRig {
         const pixels = (height * camera.projectionMatrix.elements[5]) / (2 * depth);
         const w = this.label_size.x * world_scale.x * pixels,
             h = this.label_size.y * world_scale.y * pixels;
+        this.distant = h / this.label_lines < 16;
         return {
             session: this.session,
             depth,
@@ -620,10 +633,10 @@ class OfficeRig {
     }
 
     pick_label(): Sprite | null {
-        return this.nameplate?.visible && this.label_alpha >= 0.5 ? this.nameplate : null;
+        return this.nameplate?.visible && this.nameplate.material.opacity >= 0.5 ? this.nameplate : null;
     }
 
-    tick(now_ms: number, delta_ms: number): void {
+    tick(now_ms: number, delta_ms: number, adaptive: boolean, quiet: boolean): void {
         if (
             this.placement &&
             this.nameplate &&
@@ -632,20 +645,25 @@ class OfficeRig {
             this.advance_label(should_animate() ? 1 - Math.exp(-delta_ms / 125) : 1);
         }
         this.label_alpha += (this.label_target_alpha - this.label_alpha) * (1 - Math.exp(-delta_ms / 150));
-        if (this.nameplate) this.nameplate.material.opacity = this.label_alpha * (this.dim ? 0.35 : 1);
-        this.leader.material.opacity = this.label_alpha * 0.5;
+        const prominent = this.hovered || this.focused || (this.waiting && !quiet);
+        this.outline.material.color.setScalar(adaptive && this.idle && !prominent && this.outline.heat.value === SHADE.normal ? 0.46 : 1);
+        const alpha = adaptive && !prominent && (this.distant || quiet) ? 0 : this.label_alpha;
+        if (this.nameplate) this.nameplate.material.opacity = alpha * (this.dim ? 0.35 : 1);
+        this.leader.material.opacity = alpha * 0.5;
+        const animate = !quiet && should_animate();
+        this.beacon.visible = this.waiting && !quiet;
+        if (this.beacon.visible) this.beacon.scale.setScalar(animate ? 1.15 + 0.18 * Math.sin(now_ms / 360) : 1);
         if (this.pulse_ms) {
             const phase = (now_ms % this.pulse_ms) / this.pulse_ms;
-            const lift = 0.35 + 0.65 * (0.5 + 0.5 * Math.cos(phase * Math.PI * 2));
+            const lift = !animate ? 1 : 0.35 + 0.65 * (0.5 + 0.5 * Math.cos(phase * Math.PI * 2));
             this.lamp_material.color.setHex(this.state_hex).multiplyScalar(lift);
         }
-        if (this.typing && OFFICE_MOTION.typing) {
+        if (!quiet && this.typing && OFFICE_MOTION.typing) {
             // Two held positions, alternating arms: a keystroke, not a wave.
             const step = Math.floor(now_ms / OFFICE_MOTION.typing_step_ms) % 2;
             this.arms[0].rotation.x = step === 0 ? -1.05 : -0.8;
             this.arms[1].rotation.x = step === 0 ? -0.8 : -1.05;
         }
-        const animate = should_animate();
         if (this.waiting && this.raised) {
             const moving = animate && OFFICE_MOTION.hop;
             // In step with the lamp: the hop leaves the floor as the alarm peaks.
@@ -929,6 +947,7 @@ export class AgentOfficeScene {
     private readonly parts = office_parts();
     private readonly shared = {
         chrome: new LineBasicMaterial({ color: PALETTE.chrome, transparent: true, opacity: 0.55 }),
+        beacon: new MeshBasicMaterial({ color: 0xffbe68, side: DoubleSide }),
         hitbox: new MeshBasicMaterial({ visible: false }),
     };
     private readonly rooms_group = new Group();
@@ -962,7 +981,7 @@ export class AgentOfficeScene {
     update_board(layout: OfficeLayout, lines: readonly BoardLine[], machines: readonly OfficeMachine[] = [], stale = false): void {
         const shown = layout.rooms.length > 0;
         this.board.update(shown ? lines : [], layout);
-        const edge = this.board.right_edge();
+        const edge = lines.length ? this.board.right_edge() : { x: 0, z: -layout.depth / 2 - BOARD.gap };
         this.bench.update(shown ? machines : [], stale, edge.x + BENCH_GAP, edge.z + BENCH_GAP);
     }
 
@@ -1199,11 +1218,11 @@ export class AgentOfficeScene {
     }
 
     /** Advance the pulse and the typing. Call once a frame. */
-    tick(now_ms: number): void {
+    tick(now_ms: number, adaptive = false, quiet = false): void {
         const delta_ms = this.last_tick_ms === null ? 16 : Math.min(100, Math.max(0, now_ms - this.last_tick_ms));
         this.last_tick_ms = now_ms;
-        this.links?.tick(should_animate() ? now_ms : 0);
-        for (const rig of this.rigs.values()) rig.tick(now_ms, delta_ms);
+        this.links?.tick(!quiet && should_animate() ? now_ms : 0);
+        for (const rig of this.rigs.values()) rig.tick(now_ms, delta_ms, adaptive, quiet);
     }
 
     dispose(): void {

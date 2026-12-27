@@ -553,3 +553,23 @@ test('label size eases after zoom and settles while the camera is still', () => 
         } finally { FUI_MOTION_FLAGS.force_reduced_motion = false; }
     });
 });
+
+test('the overview keeps selection legible while quiet mode suppresses waiting beacons and other labels', () => {
+    with_scene(scene => {
+        scene.update(build_office(rows, 'agent-a'));
+        const beacons = () => objects(scene, object => object.name === 'request-beacon' && object.visible);
+        const labels = () => objects(scene, object => object.isSprite && object.material.opacity > 0);
+        const camera = new PerspectiveCamera(42, 1, 0.1, 2000);
+        camera.position.z = 100;
+        scene.update_labels(camera, 400, 400);
+        scene.tick(100, true);
+        assert.equal(beacons().length, 1);
+        const normal = labels().length;
+        scene.tick(200, true, true);
+        assert.equal(beacons().length, 0);
+        assert.equal(labels().length, normal - 1);
+        assert.ok(labels().length > 0);
+        scene.tick(300, true);
+        assert.equal(beacons().length, 1);
+    });
+});

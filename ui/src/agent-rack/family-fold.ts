@@ -99,7 +99,14 @@ function family_members(rows: readonly RackRow[], node_id: string): RackRow[] {
  */
 export function row_asks(row: RackRow, groups: readonly TaskGroup[] | undefined): boolean {
     if (row.kind !== 'session' || row.dim) return false;
-    if (session_asks(row)) return true;
+    return request_reason(row, groups) !== null;
+}
+
+export function request_reason(
+    row: Pick<RackRow, 'state' | 'session' | 'open_work' | 'work_done' | 'pause_seen'>,
+    groups: readonly TaskGroup[] | undefined
+): string | null {
+    if (session_asks(row)) return row.state === 'attention' ? 'Request' : row.work_done?.answer ? 'Answer ready' : 'Open work';
     return (groups ?? []).some((group) =>
         group.workers.some(
             (worker) =>
@@ -107,7 +114,9 @@ export function row_asks(row: RackRow, groups: readonly TaskGroup[] | undefined)
                 !worker_delivered(worker) &&
                 (worker.stage === 'blocked' || worker.stage === 'failed' || !!worker.error)
         )
-    );
+    )
+        ? 'Worker blocked'
+        : null;
 }
 
 /** Every worker free and every task group of the parent complete (step 6.5's landed lanes count). */

@@ -26,7 +26,8 @@
  * (slot props `open` and `bridge_origin`). This repository fills it with nothing.
  */
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
-import { useRackPrefs } from '../composables/useRackPrefs.ts';
+import RackTools from './RackTools.vue';
+import { set_office_enabled, useRackPrefs } from '../composables/useRackPrefs.ts';
 import { use_terminal_fx } from '../composables/useTerminalFx.ts';
 import { fx_active } from '../engine/terminal/terminal-fx.ts';
 import { provide_activity_history } from './use-activity-history.ts';
@@ -361,6 +362,7 @@ function on_term_load(): void {
 const terminal_find = create_terminal_find({ frame: () => term_frame.value?.contentWindow });
 
 function on_find(session: string, text: string): void {
+    if (wide_office.value) view.value = 'normal';
     if (payload.value?.focused !== session) rack_transport.send('select', session);
     terminal_find.ask(session, text);
 }
@@ -536,6 +538,34 @@ try {
 }
 const canvas_bridge_origin = remote?.bridge_origin ?? bridge_origin();
 const record_activity = provide_activity_history(canvas_bridge_origin);
+const view = ref<'normal' | 'office' | 'focus'>('normal');
+const focus_mode = computed(() => !narrow.value && view.value === 'focus');
+const wide_office = computed(() => !narrow.value && view.value === 'office' && canvas_layout.value === 'column');
+const quiet = ref(false);
+const usage_target = ref<HTMLElement | null>(null);
+const tools_height = useDevicePixelRail(46, () => 46).width;
+function toggle_focus(): void {
+    view.value = focus_mode.value ? 'normal' : 'focus';
+}
+function toggle_office_view(): void {
+    if (wide_office.value) {
+        view.value = 'normal';
+        return;
+    }
+    canvas_layout.value = 'column';
+    if (!browser_prefs.value.office) set_office_enabled(true);
+    view.value = 'office';
+}
+function toggle_columns(): void {
+    if (!focus_mode.value && !wide_office.value && canvas_layout.value === 'column') toggle_office_view();
+    else {
+        canvas_layout.value = 'column';
+        view.value = 'normal';
+    }
+}
+watch(canvas_layout, (value) => {
+    if (value !== 'column') view.value = 'normal';
+});
 const canvas_shown = computed<boolean>(() => !narrow.value && canvas_layout.value !== 'off');
 const canvas_src = computed<string | null>(() => canvas_page_url(canvas_bridge_origin, payload.value?.focused ?? null));
 const canvas_rack = computed(() => (payload.value ? office_rack(payload.value) : null));
@@ -553,6 +583,7 @@ function on_office_repo(value: string): void {
 const canvas_agent = computed(() => payload.value?.sessions.find((row) => row.session === payload.value?.focused) ?? null);
 const canvas_lead = computed(() => led_run(payload.value?.lead, canvas_agent.value?.lead));
 const step_alert = computed(() => (canvas_agent.value?.live ? step_warning(payload.value?.lead, canvas_agent.value.lead) : null));
+const terminal_profile = computed(() => payload.value?.profiles?.find((p) => p.id === canvas_agent.value?.profile)?.label);
 const alert_height = useDevicePixelRail(32, () => 32).width;
 const canvas_map_stale = computed(() => payload.value?.reachable !== true || payload.value?.attached === false);
 const fx_agent = computed(() => {
@@ -582,6 +613,36 @@ function measure_canvas(): void {
     );
 }
 
+// Project presets are local to this window. Only explicit restore changes the shared split preferences.
+const presets = ref(
+    new Map<
+        string,
+        { rail: number | null; sizes: CanvasSizes; placement: typeof canvas_layout.value; view: typeof view.value; quiet: boolean }
+    >()
+);
+const project = computed(() => canvas_agent.value?.repo || canvas_agent.value?.cwd || '');
+const has_preset = computed(() => presets.value.has(project.value));
+function save_preset(): void {
+    presets.value.set(project.value, {
+        rail: split_px.value,
+        sizes: { ...canvas_sizes.value },
+        placement: canvas_layout.value,
+        view: view.value,
+        quiet: quiet.value,
+    });
+}
+function restore_preset(): void {
+    const saved = presets.value.get(project.value);
+    if (!saved) return;
+    split_px.value = saved.rail;
+    canvas_sizes.value = { ...saved.sizes };
+    canvas_layout.value = saved.placement;
+    view.value = saved.view;
+    quiet.value = saved.quiet;
+    persist_split();
+    persist_canvas();
+    void nextTick(refit_canvas);
+}
 function persist_canvas(): void {
     try {
         localStorage.setItem(CANVAS_SIZE_KEY, JSON.stringify(canvas_sizes.value));
@@ -862,12 +923,39 @@ onBeforeUnmount(() => {
             v-else
             ref="split_body"
             class="rack-window__body"
+            :style="{
+                '--info': alert_height,
+                '--tools': narrow ? '0px' : tools_height,
+                '--rail': narrow || focus_mode ? '0px' : rack_width,
+            }"
             :class="{
+                'rack-window__body--focus': focus_mode,
+                'rack-window__body--office': wide_office,
+                'rack-window__body--quiet': quiet,
                 'rack-window__body--show-term': narrow && mobile_pane === 'terminal',
                 'rack-window__body--dragging': splitting || canvas_dragging,
             }"
         >
-            <div ref="list_column" class="rack-window__list" :style="{ flexBasis: narrow ? undefined : rack_width }">
+            <RackTools
+                v-if="!narrow"
+                :rack="payload"
+                :wide_office="wide_office"
+                :focus="focus_mode"
+                :columns="!focus_mode && !wide_office && canvas_layout === 'column'"
+                :quiet="quiet"
+                :saved="has_preset"
+                @office="toggle_office_view"
+                @focus="toggle_focus"
+                @columns="toggle_columns"
+                @quiet="quiet = !quiet"
+                @save="save_preset"
+                @restore="restore_preset"
+                @history="open_history"
+                @select="rack_transport.send('select', $event)"
+            >
+                <div v-if="focus_mode" ref="usage_target" class="focus-usage"></div>
+            </RackTools>
+            <div ref="list_column" v-show="!focus_mode" class="rack-window__list" :style="{ flexBasis: narrow ? undefined : rack_width }">
                 <!-- The rail is a wrapper, not noise. AgentRackComponent's root
                      is `height: 100%` on purpose; as a direct flex child beside
                      the dock bar that 100% would resolve against the WHOLE
@@ -878,8 +966,9 @@ onBeforeUnmount(() => {
                     <AgentRackComponent
                         :settings_window="!!remote"
                         :transport="rack_transport"
+                        :usage_target="usage_target"
                         :open_history="open_history"
-                        :metrics_visible="!history_open && (!narrow || mobile_pane === 'terminal')"
+                        :metrics_visible="!wide_office && !history_open && (!narrow || mobile_pane === 'terminal')"
                         :render_options="render_options"
                         :next_step_target="canvas_shown ? `#${NEXT_STEP_SLOT_ID}` : null"
                         :lead_decisions_target="canvas_shown ? `#${LEAD_DECISIONS_SLOT_ID}` : null"
@@ -927,6 +1016,8 @@ onBeforeUnmount(() => {
                 <AgentCanvasPane
                     v-if="canvas_shown && canvas_layout === 'under'"
                     layout="under"
+                    :quiet="quiet"
+                    @focus="toggle_focus"
                     :src="canvas_src"
                     :rack="canvas_rack"
                     :for_you_rev="payload?.for_you_rev"
@@ -1005,7 +1096,7 @@ onBeforeUnmount(() => {
                  border `.rack-window__list` already draws, so the seam stays
                  one line wide and only its colour changes on hover. -->
             <div
-                v-if="!narrow"
+                v-if="!narrow && !focus_mode"
                 class="rack-window__grip"
                 :style="{ left: rack_width }"
                 role="separator"
@@ -1024,24 +1115,39 @@ onBeforeUnmount(() => {
             ></div>
 
             <div
-                v-if="step_alert && !history_open && (!narrow || mobile_pane === 'terminal')"
-                class="rack-window__step-limit"
+                v-if="!history_open && (step_alert || (!narrow && canvas_agent && !wide_office)) && (!narrow || mobile_pane === 'terminal')"
+                :class="step_alert ? 'rack-window__step-limit' : 'terminal-info'"
                 role="status"
                 tabindex="0"
-                :aria-label="step_alert.title"
+                :aria-label="step_alert?.title ?? 'Current terminal'"
                 :style="{
                     height: alert_height,
-                    left: narrow ? '0' : rack_width,
-                    right: canvas_shown && canvas_layout === 'column' ? canvas_column_px + 'px' : '0',
+                    left: 'var(--rail)',
+                    top: 'var(--tools)',
+                    right: !focus_mode && !wide_office && canvas_shown && canvas_layout === 'column' ? canvas_column_px + 'px' : '0',
                 }"
             >
-                <strong>STEP LIMIT</strong> {{ step_alert.count }} · No new steps
-                <span class="rack-window__step-detail">{{ step_alert.title }}</span>
+                <template v-if="step_alert"
+                    ><strong>STEP LIMIT</strong> {{ step_alert.count }} · No new steps
+                    <span class="rack-window__step-detail">{{ step_alert.title }}</span></template
+                >
+                <template v-else-if="canvas_agent">
+                    <strong :title="focused_name">{{ focused_name }}</strong>
+                    <span v-if="canvas_agent.context_left != null">{{ canvas_agent.context_left }}% context left</span>
+                    <b>{{ terminal_profile }}</b>
+                    <button v-if="inspectable" type="button" aria-haspopup="dialog" @click="inspect_session = inspectable">Details</button>
+                </template>
             </div>
             <!-- ttyd's own page, at native DPI, in a frame. Not an xterm.js of this
                  page's own: ttyd already serves a terminal, and a second one here
                  would be a ~345 KB chunk and a second status subscriber. -->
-            <div class="rack-window__screen" :style="{ marginTop: step_alert ? alert_height : undefined }">
+            <div
+                v-show="!wide_office"
+                class="rack-window__screen"
+                :style="{
+                    marginTop: step_alert || (!narrow && canvas_agent) ? 'calc(var(--tools) + var(--info))' : 'var(--tools)',
+                }"
+            >
                 <iframe
                     ref="term_frame"
                     class="rack-window__term"
@@ -1072,6 +1178,10 @@ onBeforeUnmount(() => {
                 v-if="canvas_shown && canvas_layout === 'column'"
                 :inert="history_open"
                 layout="column"
+                :quiet="quiet"
+                @focus="toggle_focus"
+                v-show="!focus_mode"
+                :expanded="wide_office"
                 :src="canvas_src"
                 :rack="canvas_rack"
                 :for_you_rev="payload?.for_you_rev"
@@ -1080,7 +1190,7 @@ onBeforeUnmount(() => {
                 :stale="canvas_map_stale"
                 :session="payload?.focused ?? null"
                 :bridge_origin="canvas_bridge_origin"
-                :style="{ flex: `0 0 ${canvas_column_px}px` }"
+                :style="{ flex: wide_office ? '1 1 auto' : `0 0 ${canvas_column_px}px` }"
                 @select="rack_transport.send('select', $event)"
                 @find="on_find"
                 @office_action="on_office_action"
@@ -1108,7 +1218,7 @@ onBeforeUnmount(() => {
                 class="rack-window__history"
                 :key="history_query"
                 :initial_query="history_query"
-                :style="{ left: narrow ? '0' : rack_width }"
+                :style="{ left: 'var(--rail)' }"
                 :bridge_origin="canvas_bridge_origin"
                 @close="history_open = false"
             />
@@ -1192,6 +1302,7 @@ onBeforeUnmount(() => {
     white-space: nowrap;
     text-overflow: ellipsis;
 }
+.terminal-info button,
 .inspect-trigger {
     flex-shrink: 0;
     border: 0;
@@ -1201,10 +1312,12 @@ onBeforeUnmount(() => {
     font: inherit;
     cursor: pointer;
 }
+.terminal-info button:hover,
 .inspect-trigger:hover {
     background: var(--rack-raised);
 }
 @media (pointer: coarse) {
+    .terminal-info button,
     .inspect-trigger {
         min-height: 44px;
     }
@@ -1662,5 +1775,62 @@ onBeforeUnmount(() => {
 }
 .connect__hint code {
     color: #93ffd4;
+}
+
+.terminal-info {
+    position: absolute;
+    top: var(--tools);
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    padding-inline: 14px;
+    background: #11161d;
+    font: 13px system-ui;
+    color: #bac7d8;
+    overflow: hidden;
+    white-space: nowrap;
+    container-type: inline-size;
+}
+.terminal-info strong {
+    color: #edf3fc;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 14px;
+}
+.terminal-info b {
+    margin-left: auto;
+    color: #93ffd4;
+}
+@container (max-width: 340px) {
+    .terminal-info span {
+        display: none;
+    }
+}
+.rack-window__body--office:has(.rack-window__step-limit) > :deep(.canvas--column) {
+    margin-top: calc(var(--tools) + var(--info));
+}
+.rack-window__body > :deep(.canvas--column) {
+    margin-top: var(--tools);
+}
+.rack-window__body:has(> .recent) > :is(.rack-window__screen, .canvas--column) {
+    margin-bottom: 36px;
+}
+.rack-window__body--quiet :deep(.mark--attention),
+.rack-window__body--quiet :deep(.mark--background) {
+    animation: none;
+}
+.focus-usage {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    justify-content: safe center;
+    overflow: auto;
+}
+.rack-window__list {
+    --rack-surface: #191e26;
+    --rack-base: #11161d;
+    --rack-raised: #27303b;
+    --rack-muted: #afbdcf;
+    --rack-text: #e2e9f1;
 }
 </style>
