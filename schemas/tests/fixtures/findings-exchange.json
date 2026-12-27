@@ -790,6 +790,20 @@
         "reply": {"matches":[{"id":"f-000000000004","description":"A card shows its due time one hour late","state":"open","fix":{"ref":"https://example.com/pull/33","at":1797933760,"by":"agent"},"strength":"strong"}]}
       },
       {
+        "note": "B sends its report again after a lost answer: its own report does not stop it, and it gets the first receipt",
+        "as": "rs-dev-b",
+        "match": {"description":"A card shows its due time one hour late","submission_id":"sub-clock-01"},
+        "status": 200,
+        "reply": {"matches":[]}
+      },
+      {
+        "note": "The same words under the same id from A, which never sent them: known",
+        "as": "rs-dev-a",
+        "match": {"description":"A card shows its due time one hour late","submission_id":"sub-clock-01"},
+        "status": 200,
+        "reply": {"matches":[{"id":"f-000000000004","description":"A card shows its due time one hour late","state":"open","fix":{"ref":"https://example.com/pull/33","at":1797933760,"by":"agent"},"strength":"strong"}]}
+      },
+      {
         "note": "Nothing alike: an empty list, and the agent files as before",
         "as": "rs-dev-a",
         "match": {"description":"Exported pages have no page numbers"},
@@ -831,7 +845,8 @@
       {"why":"a claim of an unsafe link","fix":{"submission_id":"fix-invalid-01","id":"f-000000000001","ref":"http://example.com/pull/1"}},
       {"why":"a claim without a retry id","fix":{"id":"f-000000000001","ref":"https://example.com/pull/1"}},
       {"why":"a match for blank text","match":{"description":" \n"}},
-      {"why":"a match that asks for one state","match":{"description":"d","state":"open"}}
+      {"why":"a match that asks for one state","match":{"description":"d","state":"open"}},
+      {"why":"a match for a submission with no plain id","match":{"description":"d","submission_id":"x y"}}
     ]
   }
 }

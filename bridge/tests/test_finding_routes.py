@@ -76,6 +76,9 @@ class Findings:
     def fix(self, body: object, session: str | None = "rs-dev-a", **kwargs) -> tuple[int, dict]:
         return self.ask("POST", "/findings/fix", body, pane=PANE_OF[session] if session else None, **kwargs)
 
+    def match(self, body: object, session: str | None = "rs-dev-a", **kwargs) -> tuple[int, dict]:
+        return self.ask("POST", "/findings/match", body, pane=PANE_OF[session] if session else None, **kwargs)
+
     def act(self, body: object, headers: dict | None = None, **kwargs) -> tuple[int, dict]:
         return self.ask("POST", "/findings/action", body, headers=OPERATOR if headers is None else headers, **kwargs)
 
@@ -185,15 +188,20 @@ def test_the_exchange_replays_over_http(build, tmp_path, steps, as_said):
                 want = {**want, "progress": None}  # the route's own: no session here keeps a checklist
         assert got[0] == step["status"], (step["note"], got)
         assert as_said(without_note_times(got[1])) == without_note_times(want), step["note"]
+    if steps is EXCHANGE["problems"]["steps"]:
+        for each in EXCHANGE["problems"]["matches"]:
+            assert findings.match(each["match"], each["as"]) == (each["status"], each["reply"]), each["note"]
 
 
-INVALID = [case for case in EXCHANGE["invalid"] + EXCHANGE["problems"]["invalid"] if "match" not in case]
+INVALID = EXCHANGE["invalid"] + EXCHANGE["problems"]["invalid"]
 
 
 @pytest.mark.parametrize("case", INVALID, ids=lambda case: case["why"])
 def test_what_the_wire_refuses_is_a_400_that_stores_nothing(rack, case):
     if "submit" in case:
         status, reply = rack.submit(case["submit"])
+    elif "match" in case:
+        status, reply = rack.match(case["match"])
     else:
         status, reply = rack.fix(case["fix"]) if "fix" in case else rack.act(case["act"])
     assert (status, reply["code"]) == (400, "invalid") and rack.everything() == []
@@ -271,6 +279,40 @@ def test_a_retry_answers_with_the_first_receipt_and_another_body_is_a_conflict(r
     assert rack.submit(report()) == (200, {**first, "replayed": True})
     status, reply = rack.submit(report(impact="Something else"))
     assert (status, reply["code"], reply["id"]) == (409, "submission_conflict", first["id"])
+
+
+# ── what is known already ───────────────────────────────────────────────────────────────────────────────────────
+
+SAID = {"description": report()["description"]}
+
+
+def test_a_match_takes_a_pane_or_none_stores_nothing_and_answers_with_the_problem(rack):
+    finding = rack.made()
+    before = rack.everything()
+    known = {"id": finding, "description": SAID["description"], "state": "open", "fix": None, "strength": "strong"}
+    for session in ("rs-dev-a", "rs-dev-b", None):
+        assert rack.match(SAID, session) == (200, {"matches": [known]})
+    assert rack.match({"description": "Exported pages have no numbers"}) == (200, {"matches": []})
+    status, reply = rack.ask("POST", "/findings/match", SAID, pane="%99")
+    assert (status, reply["code"]) == (403, "no_writer") and rack.everything() == before
+
+
+def test_a_match_for_a_submission_is_its_senders(rack):
+    """Sent before by this session: its receipt is one more send away. The same id from another session is another report."""
+    rack.made()
+    asked = {**SAID, "submission_id": "sub-label-01"}
+    assert rack.match(asked) == (200, {"matches": []})
+    assert len(rack.match(asked, "rs-dev-b")[1]["matches"]) == 1
+    for pane in (None, "%5"):  # nobody, and a session with no lineage: it could not submit either
+        status, reply = rack.ask("POST", "/findings/match", asked, pane=pane)
+        assert (status, reply["code"]) == (403, "no_writer")
+
+
+def test_a_match_is_refused_while_memory_is_off(rack):
+    rack.made()
+    rack.rack.switches.save({"set": {SHARED_MEMORY: False}})
+    status, reply = rack.match(SAID)
+    assert (status, reply["code"]) == (503, "off")
 
 
 # ── who decides ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -474,6 +516,7 @@ def test_another_site_reaches_no_route(rack, wrong):
         ("GET", "/findings/counts", None),
         ("POST", "/findings", report("sub-label-02")),
         ("POST", "/findings/fix", claim(finding)),
+        ("POST", "/findings/match", SAID),
         ("POST", "/findings/action", decide("resolve", finding, 1)),
     ):
         status, reply = rack.ask(method, path, body, pane="%1", headers={**OPERATOR, **wrong})
@@ -488,7 +531,7 @@ def test_only_the_action_routes_preflight_allows_the_secret(rack):
         return response.status, response.getheader("Access-Control-Allow-Headers")
 
     assert allowed("/findings/action", PAGE) == (204, f"Content-Type, {SECRET_HEADER}")
-    for path in (*READS, "/findings/fix", "/findings/action/x"):
+    for path in (*READS, "/findings/fix", "/findings/match", "/findings/action/x"):
         assert allowed(path, PAGE) == (204, "Content-Type"), path
     assert allowed("/findings/action", EVIL["Origin"]) == (403, None)
 

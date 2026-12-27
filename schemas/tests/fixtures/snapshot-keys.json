@@ -249,6 +249,7 @@
       "/findings",
       "/findings/action",
       "/findings/fix",
+      "/findings/match",
       "/reviews/action",
       "/lessons/action",
       "/lead/lesson",

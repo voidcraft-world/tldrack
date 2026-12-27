@@ -3161,6 +3161,7 @@ def build_status_handler(
             # A session's finding and its fix claim, from its pane; the operator's grouping and decisions, behind the secret.
             "/findings": "_handle_post_finding",
             "/findings/fix": "_handle_finding_fix",
+            "/findings/match": "_handle_finding_match",
             "/findings/action": "_handle_finding_action",
             # The operator's start, cancel, rerun and save retry of a review, behind the secret.
             "/reviews/action": "_handle_review_action",
@@ -3267,6 +3268,7 @@ def build_status_handler(
                 "/findings/counts",
                 "/findings/action",
                 "/findings/fix",
+                "/findings/match",
                 "/reviews",
                 "/reviews/capability",
                 "/reviews/offer",
@@ -5380,8 +5382,8 @@ def build_status_handler(
         # What each answers: finding_routes.py, over the store and the parsers of findings.py. Here are the guards that
         # read the request: the Shared memory switch, asked on every one, the caller's pane, resolved as for a note
         # (§ Shared memory), and for an action the decision secret, asked before the body is read. An action asks for no
-        # pane. Nothing here tells the snapshot or logs: a finding's text is served by `GET /findings`, an operator's
-        # own action and its 409, and by nothing else.
+        # pane. Nothing here tells the snapshot or logs: a finding's text is served by `GET /findings`, a match, an
+        # operator's own action and its 409, and by nothing else.
 
         def _findings_ready(self) -> FindingRoutes | None:
             """The routes' answers, or None once the refusal is sent: `_memory_ready`'s, with the wire's `off`."""
@@ -5421,7 +5423,25 @@ def build_status_handler(
             """POST /findings/fix: a session's claim that a pull request fixes a finding, stamped the same way."""
             self._store_from_pane(lambda routes: routes.claim)
 
+        def _handle_finding_match(self) -> None:
+            """POST /findings/match {description[, submission_id]}: the known problems it looks like. A read, so it takes a
+            pane or none, as GET /findings does; one that names a submission is about its sender, so it needs that session."""
+            self._post_finding(
+                lambda routes, author, body: routes.match(author, body), writes=lambda body: "submission_id" in body
+            )
+
         def _store_from_pane(self, door: Callable[[FindingRoutes], Callable[[MemoryAuthor, object], dict]]) -> None:
+            def store(routes: FindingRoutes, author: MemoryAuthor | None, body: dict) -> dict:
+                if author is None:  # as in _handle_post_memory
+                    raise FindingRefused("no_writer", "a submission needs its author")
+                return door(routes)(author, body)
+
+            self._post_finding(store, writes=lambda _body: True)
+
+        def _post_finding(
+            self, answer: Callable[[FindingRoutes, MemoryAuthor | None, dict], dict], *, writes: Callable[[dict], bool]
+        ) -> None:
+            """Answer a post from a pane. `writes` says whether this body needs the session that sends it."""
             if not self._origin_allowed():
                 return
             routes = self._findings_ready()
@@ -5429,13 +5449,11 @@ def build_status_handler(
             if routes is None or body is None:
                 return
 
-            def answer() -> dict:
-                _scope, author = self._memory_scope("rack", write=True)
-                if author is None:  # as in _handle_post_memory
-                    raise FindingRefused("no_writer", "a submission needs its author")
-                return door(routes)(author, body)
+            def said() -> dict:
+                _scope, author = self._memory_scope("rack", write=writes(body))
+                return answer(routes, author, body)
 
-            self._answer_finding(answer)
+            self._answer_finding(said)
 
         def _handle_finding_action(self) -> None:
             """POST /findings/action: the operator's promote, link, ungroup, defer, resolve, dismiss or reopen."""

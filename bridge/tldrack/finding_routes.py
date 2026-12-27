@@ -3,7 +3,7 @@
 THREE DOORS. A submission, or a fix claim, comes from a session's pane and is stamped with that session: the caller hands over the author
 it resolved, and a request that says who or where is refused by its parser. An action is the operator's: the caller
 checks the decision secret first (decision_secret.py) and no pane is asked for. A read is the operator's page, or a pane,
-as a read of the rack's notes is. The guards that need the request itself (Host, Origin, the switch, the pane, the
+as a read of the rack's notes is; so is a match, which asks what is known before a report is filed. The guards that need the request itself (Host, Origin, the switch, the pane, the
 secret) are `main.py` § Findings.
 
 A REVIEWER HAS NO DOOR HERE. Every submission through this file is an agent's own. An audit stores its report inside the
@@ -35,6 +35,7 @@ from tldrack.findings import (
     action_request,
     claim_request,
     counts_request,
+    match_request,
     read_request,
     submission_request,
 )
@@ -66,6 +67,12 @@ class FindingRoutes:
     def claim(self, author: MemoryAuthor, body: object) -> dict[str, Any]:
         """`POST /findings/fix`: a receipt, stamped as a submission is. It moves no state."""
         return self.store.claim(claim_request(body), self._producer(author)).wire()
+
+    def match(self, author: MemoryAuthor | None, body: object) -> dict[str, Any]:
+        """`POST /findings/match`: the known problems that a description looks like. It stores nothing. `author` is the session
+        that is about to send the submission it names, None when it names none."""
+        found = self.store.match(match_request(body), author.lineage if author is not None else None)
+        return {"matches": [each.wire() for each in found]}
 
     def act(self, body: object) -> dict[str, Any]:
         """`POST /findings/action`, once the caller has checked the decision secret."""

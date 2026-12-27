@@ -142,7 +142,7 @@ def test_the_command_it_names_is_there_and_shows_the_form():
     assert named[:2] == ["tldrack", "memory"] and len(FINDING_CUE) < 170
     shown = CliRunner().invoke(memory, named[2:])
     assert shown.exit_code == 0
-    for field in ("description", "impact", "evidence", "next_check", "repeats", "--retry-id"):
+    for field in ("description", "impact", "evidence", "next_check", "repeats", "--retry-id", "--new"):
         assert field in shown.stdout
 
 
