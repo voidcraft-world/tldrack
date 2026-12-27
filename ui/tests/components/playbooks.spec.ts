@@ -1,3 +1,4 @@
+import type { PlaybookBody } from '@tldrack/schemas/playbooks';
 import { VueFlow } from '@vue-flow/core';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -678,7 +679,7 @@ function proposed_change() {
 }
 
 /** The board with one draft on it. */
-async function draft_page(body = proposed_change(), change = true) {
+async function draft_page(body: PlaybookBody = proposed_change(), change = true) {
     const made = await board_page([SYNC, UPDATE], () => bridge.propose(body, change ? bridge.playbooks[0].id : undefined));
     await vi.waitFor(() => expect(made.page.find('.book.draft').exists()).toBe(true));
     await made.page.get('.book.draft').trigger('click');
@@ -715,6 +716,41 @@ test('moving a widened step keeps the pointer distance and saves no extra width'
     expect(nodes[0].data.position).toEqual({ x: 80, y: 40 });
     expect(nodes[2].data.position).toEqual({ x: 360, y: 80 });
     expect(nodes[2].position.x).toBe(1080);
+});
+
+test.each(['pointercancel', 'lostpointercapture'])('a drag that ends with %s keeps its width and lets go of the pointer', async (ending) => {
+    const { page } = await board_page();
+    const grip = () => page.get('[data-step=fern] [role=separator]');
+    const { element } = grip();
+    Object.defineProperty(element, 'setPointerCapture', { value: vi.fn() });
+    const pointer = async (type: string, clientX: number) => {
+        element.dispatchEvent(new PointerEvent(type, { pointerId: 1, clientX }));
+        await flushPromises();
+    };
+    await pointer('pointerdown', 100);
+    await pointer('pointermove', 220);
+    await pointer(ending, 220);
+    await pointer('pointermove', 400);
+    expect(grip().attributes('aria-valuenow')).toBe('360');
+    // Another playbook and back: the width is read from what the drag saved.
+    const books = page.findAll('.book:not(.draft)');
+    await books[1].trigger('click');
+    await flushPromises();
+    expect(grip().attributes('aria-valuenow')).toBe('240');
+    await books[0].trigger('click');
+    await flushPromises();
+    expect(grip().attributes('aria-valuenow')).toBe('360');
+});
+
+test('the Left key narrows a widened step, and never below its own width', async () => {
+    const { page } = await board_page();
+    const grip = page.get('[data-step=fern] [role=separator]');
+    const widths: (string | undefined)[] = [];
+    for (const key of ['ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft']) {
+        await grip.trigger('keydown', { key });
+        widths.push(grip.attributes('aria-valuenow'));
+    }
+    expect(widths).toEqual(['264', '288', '264', '240', '240']);
 });
 
 test('width keys leave the selected step in place and persist only on this board', async () => {
