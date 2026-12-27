@@ -20,6 +20,9 @@
  * WHAT IS STARTED IS WHAT WAS SHOWN. A subject that changes while the box is open loses its tick and says so. One that got a
  * job or a fix meanwhile cannot be ticked.
  *
+ * A JOB THAT FINISHES BY ITSELF is not ready for the operator while the bridge sees to it: it is still Working, under a word of its
+ * own. What that is, and why one waits: owned by `fix-finish.ts`.
+ *
  * Pure: it runs under bare `node --test`.
  */
 import {
@@ -33,6 +36,7 @@ import {
     type FixStart,
 } from '@tldrack/schemas/fixes.ts';
 
+import { finish_step, resolved_by } from './fix-finish.ts';
 import type { FixWords } from './fix-words.ts';
 import { LANDED_WORD, counted, type ReadRevs } from './problems-view.ts';
 
@@ -62,6 +66,8 @@ export interface FixSubject {
     rest: 'todo' | 'done' | null;
     /** The operator is done with it. */
     settled: boolean;
+    /** When it was, in epoch seconds; null when it is not, or nobody says. */
+    settled_at: number | null;
     /** A job can be started on it from here once it is to do. */
     startable: boolean;
     /** The newest fix that was claimed, whether it is what the subject waits with, and whether one press settles it with that. */
@@ -89,6 +95,8 @@ export interface SubjectFix {
     can_fix: boolean;
     /** The pull request that it still names was set aside. */
     is_aside: boolean;
+    /** A job resolved it, because its START said so. */
+    by_itself: boolean;
 }
 
 /** What the desk tells the list. */
@@ -99,6 +107,8 @@ export interface FixesView {
     acting: string | null;
     /** What came of it; null when it was not sent. */
     stop: (job: FixJob) => Promise<{ ok: boolean; text: string } | null>;
+    /** Have a job finish by itself, or not. */
+    finish: (job: FixJob, on: boolean) => void;
 }
 
 export const is_unsettled = ({ state }: FixJob): boolean => (FIX_UNSETTLED as readonly string[]).includes(state);
@@ -117,10 +127,16 @@ const is_set_aside = ({ fix, waits }: FixSubject, about: readonly FixJob[]): boo
     fix !== null &&
     about.some(({ state, pr, settled_at }) => state === 'stopped' && pr === fix.ref && (settled_at ?? 0) >= fix.at);
 
-function stage_of({ settled, rest, waits }: FixSubject, holding: readonly FixJob[], is_aside: boolean): FixStage | null {
-    if (settled) return rest;
-    if (holding.some(is_unsettled)) return 'working';
-    return holding.length || (waits && !is_aside) ? 'ready' : rest;
+/** Its stage, and what that is called when a job that finishes by itself has a word for it. */
+function stage_of(
+    { settled, rest, waits }: FixSubject,
+    holding: readonly FixJob[],
+    is_aside: boolean
+): { stage: FixStage | null; word?: string } {
+    if (settled) return { stage: rest };
+    if (holding.some(is_unsettled)) return { stage: 'working' };
+    const step = holding.map(finish_step).find((one) => one !== null && one.stage !== 'ready');
+    return step ?? { stage: holding.length || (waits && !is_aside) ? 'ready' : rest };
 }
 
 function fix_of(subject: FixSubject, about: readonly FixJob[]): SubjectFix {
@@ -128,16 +144,17 @@ function fix_of(subject: FixSubject, about: readonly FixJob[]): SubjectFix {
     const may_hold = fix_subject_kind(subject.id) === 'lesson' ? about.slice(0, 1) : about;
     const jobs = may_hold.filter((job) => holds(job, subject));
     const is_aside = jobs.length === 0 && is_set_aside(subject, about);
-    const stage = stage_of(subject, jobs, is_aside);
+    const { stage, word } = stage_of(subject, jobs, is_aside);
     const [last] = about;
     const is_short = last !== undefined && (last.state === 'cannot' || last.state === 'ended');
     return {
         stage,
-        word: `${stage === null ? subject.word : STAGE_WORDS[stage]}${subject.beside}`,
+        word: `${word ?? (stage === null ? subject.word : STAGE_WORDS[stage])}${subject.beside}`,
         jobs: settled ? jobs.filter(is_unsettled) : jobs,
         short: is_short && jobs.length === 0 && !settled && stage !== 'ready' ? last : null,
         can_fix: stage === 'todo' && subject.startable,
         is_aside,
+        by_itself: settled && about.some((job) => resolved_by(job, subject.settled_at)),
     };
 }
 
@@ -265,14 +282,19 @@ export function start_text(rows: readonly StartRow[], limit: number | null, amon
     return `Starts ${counted(ticked.length, 'agent')} ${where}${queue}.`;
 }
 
-/** One press for each page of the ticked rows, each with an id of its own. */
-export function start_presses(rows: readonly StartRow[], new_press: () => string): FixStart[] {
+/** One press for each page of the ticked rows, each with an id of its own. `then_merge`: every job finishes by itself. */
+export function start_presses(rows: readonly StartRow[], new_press: () => string, then_merge = false): FixStart[] {
     const subjects = rows.flatMap(({ id, subject, repository, ticked }) =>
         ticked && repository !== null ? [{ id, if_rev: subject.rev, repository }] : []
     );
     const presses: FixStart[] = [];
     for (let at = 0; at < subjects.length; at += FIX_SUBJECTS_MAX) {
-        presses.push({ action: 'start', press: new_press(), subjects: subjects.slice(at, at + FIX_SUBJECTS_MAX) });
+        presses.push({
+            action: 'start',
+            press: new_press(),
+            subjects: subjects.slice(at, at + FIX_SUBJECTS_MAX),
+            ...(then_merge ? { finish: true as const } : {}),
+        });
     }
     return presses;
 }

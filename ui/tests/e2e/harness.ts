@@ -392,12 +392,14 @@ function rack_repository(): string {
     return root;
 }
 
-/** Give that repository an `origin`, a directory beside it: `POST /lead/spawn` cuts a worker's branch from there. */
-export function origin_repository(): void {
+/** Give that repository an `origin`, a directory beside it: `POST /lead/spawn` cuts a worker's branch from there. `slug`: it reads as
+ *  that repository on the double's GitHub, and is fetched from the same directory (`scripts/review_double.py` `SSH`). */
+export function origin_repository(slug?: string): void {
     const root = rack_repository();
     const origin = join(root, 'origin.git');
     git_in(root, 'clone', '-q', '--bare', root, origin);
-    git_in(root, 'remote', 'add', 'origin', origin);
+    git_in(root, 'remote', 'add', 'origin', slug === undefined ? origin : `git@github.com:${slug}.git`);
+    if (slug !== undefined) git_in(root, 'config', 'core.sshCommand', double_file(join('bin', 'ssh')));
 }
 
 /** What one worker of `POST /lead/spawn`, or the agent of a playbook step, did with the first words it was given. */
@@ -636,6 +638,15 @@ export function agent_session(session: string, cwd: string): AgentSession {
     };
 }
 
+/** A pull request that the double's GitHub may merge: green and clean unless it is said otherwise. */
+export interface MergeablePull {
+    state: 'landed' | 'open';
+    /** The job that opened it, and its commit. */
+    branch: string;
+    head: string;
+    checks?: 'green' | 'red' | 'running' | 'none';
+}
+
 /** The reviewer of a rack started with one, which also reads finished runs for their lessons. What each file does: owned by `scripts/review_double.py`. */
 export const review_double = {
     /** Keep the next client waiting once it has its packet, or let it and the ones after it answer. */
@@ -648,9 +659,11 @@ export const review_double = {
         else put_double_file('answer.json', answer);
     },
     /** What GitHub says of each pull request from now on, by its link. The bridge keeps an answer that is not `landed` for a minute. */
-    github(pulls: Record<string, 'landed' | 'open' | 'closed'>): void {
+    github(pulls: Record<string, 'landed' | 'open' | 'closed' | MergeablePull>): void {
         put_double_file('pulls.json', pulls);
     },
+    /** Every turn that ends from now on draws the ✅ on its row, or none is judged. */
+    checkmark: (on: boolean): void => double_flag('checkmark', on),
     /** What each launch was sent, oldest first. */
     packets(): unknown[] {
         const folder = double_file('packets');

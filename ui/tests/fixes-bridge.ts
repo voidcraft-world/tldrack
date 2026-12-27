@@ -3,9 +3,10 @@
  * and every reply is checked against the wire. No job starts here by itself: a test moves one. Every text is invented.
  */
 import {
-    FIX_AT_WORK, FIX_LIMIT_DEFAULT, fix_action_schema, fix_can_start, fix_closed_reply_schema, fix_counts_reply_schema, fix_job_holds,
+    FIX_AT_WORK, FIX_LIMIT_DEFAULT, FIX_UNSETTLED, fix_action_schema, fix_can_start, fix_checks_reply_schema, fix_closed_reply_schema, fix_counts_reply_schema,
+    fix_finish_off_reply_schema, fix_finish_reply_schema, fix_job_holds,
     fix_job_schema, fix_page_reply_schema, fix_start_reply_schema, fix_suggest_reply_schema, parse_fixes_query,
-    type FixAction, type FixJob, type FixStanding,
+    type FixAction, type FixFinish, type FixJob, type FixStanding,
 } from '@tldrack/schemas/fixes.ts';
 
 export const SHOP = 'shop-0123abcd';
@@ -18,6 +19,10 @@ export type Stands = (subject: string) => { rev: number; standing: FixStanding }
 export interface FixesBridge {
     jobs: FixJob[];
     limit: number;
+    /** It can finish a job by itself, and says so. Off: a bridge from before that. */
+    finishes: boolean;
+    /** Whether the pull requests of a repository get checks: they do unless it says another. */
+    checks: Record<string, boolean | null>;
     /** Each action that arrived, in order. */
     actions: FixAction[];
     repositories: string[];
@@ -38,6 +43,8 @@ export function make_job(seq: number, subject: string, more: Partial<FixJob> = {
         pr: null, reason: null, at: 1_797_003_000 + seq, started_at: null, settled_at: null, ...more,
     });
 }
+/** A job that finishes by itself, as far as it is. */
+export const finish_of = (more: Partial<FixFinish> = {}): FixFinish => ({ asked_at: 1_797_003_050, waits: null, repairs: 0, merged_at: null, resolved_at: null, ...more });
 const session_of = (seq: number, now: 'busy' | 'asks' | 'idle' | 'gone' = 'busy'): FixJob['session'] => ({
     lineage: lineage_of(seq), name: `fix-${seq}`, now,
 });
@@ -55,7 +62,11 @@ export function fixes_bridge(stands: Stands): FixesBridge {
     const by_id = (id: string | null) => bridge.jobs.find((job) => job.id === id) ?? null;
     const many = (...states: string[]) => bridge.jobs.filter(({ state }) => states.includes(state)).length;
 
-    function start({ press, subjects }: Extract<FixAction, { action: 'start' }>): unknown {
+    /** What a job says of finishing by itself, with a bridge that can. */
+    const wish = (on: boolean): Partial<FixJob> => (bridge.finishes ? { finish: on ? finish_of() : null } : {});
+    const is_open = ({ state, finish }: FixJob): boolean => (state === 'ready' || (FIX_UNSETTLED as readonly string[]).includes(state)) && !finish?.merged_at;
+
+    function start({ press, subjects, finish }: Extract<FixAction, { action: 'start' }>): unknown {
         const before = presses.get(press);
         const made = before ?? subjects.map(({ id, if_rev, repository }) => {
             const now = stands(id);
@@ -66,7 +77,7 @@ export function fixes_bridge(stands: Stands): FixesBridge {
             if (now.rev !== if_rev) return say('stale_rev');
             if (!fix_can_start(now.standing)) return say('bad_state');
             if (!bridge.repositories.includes(repository)) return say('unknown_repository');
-            const job = make_job(bridge.jobs.length + 1, id, { repository });
+            const job = make_job(bridge.jobs.length + 1, id, { repository, ...wish(finish === true) });
             bridge.jobs.push(job);
             return say('queued', job.id);
         });
@@ -87,6 +98,17 @@ export function fixes_bridge(stands: Stands): FixesBridge {
                 for (const { subject } of queued) bridge.move(subject, { state: 'stopped', held: null, settled_at: 1_797_009_000 });
                 return { ok: true, stopped: queued.length };
             }
+            case 'finish': {
+                const job = by_id(action.job)!;
+                return fix_finish_reply_schema.parse({ ok: true, job: bridge.move(job.subject, wish(action.on)) });
+            }
+            case 'finish_off': {
+                const asked = bridge.jobs.filter((job) => job.finish && is_open(job));
+                const left = asked.filter(({ finish }) => finish!.waits === 'merging');
+                const off = asked.filter((job) => !left.includes(job));
+                for (const { subject } of off) bridge.move(subject, wish(false));
+                return fix_finish_off_reply_schema.parse({ ok: true, off: off.length, left: left.map(({ id }) => id) });
+            }
             case 'limit':
                 bridge.limit = action.limit;
                 return { ok: true, limit: action.limit };
@@ -101,6 +123,8 @@ export function fixes_bridge(stands: Stands): FixesBridge {
     const bridge: FixesBridge = {
         jobs: [],
         limit: FIX_LIMIT_DEFAULT,
+        finishes: false,
+        checks: {},
         actions: [],
         repositories: [SHOP, TIDES],
         suggests: {},
@@ -118,9 +142,10 @@ export function fixes_bridge(stands: Stands): FixesBridge {
             const asked = parse_fixes_query(query).data!;
             if ('suggest' in asked) {
                 const suggested = asked.suggest.map((subject) => ({ subject, repository: subject in bridge.suggests ? bridge.suggests[subject]! : (bridge.repositories[0] ?? null) }));
-                return fix_suggest_reply_schema.parse({ suggested, repositories: bridge.repositories });
+                return fix_suggest_reply_schema.parse({ suggested, repositories: bridge.repositories, ...(bridge.finishes ? { finish: true } : {}) });
             }
-            if ('subjects' in asked || 'checks' in asked) throw new Error('this page reads whole pages');
+            if ('checks' in asked) return fix_checks_reply_schema.parse({ checks: asked.checks.map((repository) => ({ repository, checks: bridge.checks[repository] ?? (repository in bridge.checks ? null : true) })) });
+            if ('subjects' in asked) throw new Error('this page reads whole pages');
             const { limit, before = Number.MAX_SAFE_INTEGER } = asked;
             const rest = bridge.jobs.filter(({ seq }) => seq < before).sort((a, b) => b.seq - a.seq);
             return fix_page_reply_schema.parse({ jobs: rest.slice(0, limit), next_before: rest.length > limit ? rest[limit - 1]!.seq : null });

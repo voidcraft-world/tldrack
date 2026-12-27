@@ -14,8 +14,9 @@ export interface FixWords {
     /** The press that starts a job, and what the job is called. */
     go: string;
     job: string;
-    /** What each agent does, and what it never does, in the box that starts it. */
+    /** What each agent does, in the box that starts it, and what is left to the operator after an ordinary job. */
     does: string;
+    leaves: string;
     /** Before the agent's own reason. */
     cannot: string;
     /** Why no job can be started on it now, by its stage. */
@@ -54,7 +55,8 @@ export const PROBLEM_WORDS: FixWords = {
     kind: 'problem',
     go: 'FIX',
     job: 'fix job',
-    does: 'It works in a new worktree and ends with a pull request. Nothing is merged or resolved by it.',
+    does: 'It works in a new worktree and ends with a pull request.',
+    leaves: 'Nothing is merged or resolved by it.',
     cannot: 'The agent could not fix it',
     taken: {
         todo: 'Its main report was not read.',
@@ -81,7 +83,8 @@ export const LESSON_WORDS: FixWords = {
     kind: 'lesson',
     go: 'FIX',
     job: 'fix job',
-    does: 'It turns the lesson into a script, a test, a hook or a skill, in a new worktree, and ends with a pull request. Nothing is merged or marked fixed by it.',
+    does: 'It turns the lesson into a script, a test, a hook or a skill, in a new worktree, and ends with a pull request.',
+    leaves: 'Nothing is merged or marked fixed by it.',
     cannot: 'The agent could not fix it',
     taken: {
         todo: 'This bridge cannot fix it.',

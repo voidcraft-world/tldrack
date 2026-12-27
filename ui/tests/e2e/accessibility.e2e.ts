@@ -21,7 +21,7 @@ async function scan(screen: string, page: Page) {
     return { screen, violations };
 }
 
-/** What FIX, RESOLVE ALL FIXED, MAKE A LESSON and the FIX of a lesson draw, on the open findings page: five screens. */
+/** What FIX, RESOLVE ALL FIXED, MAKE A LESSON and the FIX of a lesson draw, on the open findings page: seven screens. */
 async function scan_fixes(session: string, findings: Page, results: Awaited<ReturnType<typeof scan>>[]): Promise<void> {
     const timeout = UI_TIMEOUT_MS;
     const act = (name: string) => findings.locator(`[data-act="${name}"]`).first();
@@ -51,8 +51,12 @@ async function scan_fixes(session: string, findings: Page, results: Awaited<Retu
     await act('fix-all').click({ timeout });
     await findings.locator('[data-act="start-fixes"]:enabled').waitFor({ timeout });
     results.push(await scan('Findings · What FIX starts', findings));
+    await act('then-merge').check({ timeout });
+    await findings.locator('[data-act="start-fixes"]:enabled', { hasText: 'THEN MERGE' }).waitFor({ timeout });
+    results.push(await scan('Findings · What FIX starts, then merges', findings));
     await act('start-fixes').click({ timeout });
     await findings.locator('.problems__standing', { hasText: 'Working' }).first().waitFor({ timeout });
+    await act('dont-merge').waitFor({ timeout });
     results.push(await scan('Findings · Fix jobs', findings));
     await tab('LESSONS');
     await come_back(findings);
@@ -74,7 +78,7 @@ describe('accessibility on the sealed rack', () => {
         await stop_rack();
     });
 
-    test('all nineteen screens can be inspected, violations are advisory', async () => {
+    test('all twenty screens can be inspected, violations are advisory', async () => {
         const timeout = UI_TIMEOUT_MS;
         for (const key of ['shared_memory', 'lead_lessons', 'adversarial_review']) await set_feature(key, true);
         const rack = await open_rack();
