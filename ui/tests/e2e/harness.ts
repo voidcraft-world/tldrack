@@ -330,11 +330,24 @@ function lead_double(...args: string[]): string {
     return ran_ok(`lead_double.py ${args[0]}`, spawnSync('uv', argv, { encoding: 'utf8', timeout: 60_000 })).trim();
 }
 
-function run_session(session: string, key = ''): RunSession {
+/** The header that says which pane asks, as every `tldrack` command run in it sends. */
+function pane_headers(session: string): Record<string, string> {
     const { TMUX: _live, ...env } = process.env;
     const asked = ['list-panes', '-t', `=${session}:`, '-F', '#{pane_id}'];
     const pane = ran_ok(`the pane of ${session}`, spawnSync('tmux', asked, { encoding: 'utf8', timeout: 10_000, env: { ...env, TMUX_TMPDIR: join(current_rack().root, 'tmux') } })).trim();
-    const headers = { 'Content-Type': 'application/json', 'X-VC-Pane': pane, ...(key ? { 'X-VC-Lead-Key': key } : {}) };
+    return { 'Content-Type': 'application/json', 'X-VC-Pane': pane };
+}
+
+/** POST each of `bodies` to `path` as `session` does from its pane, one after another, without a shell for each. */
+export async function post_from_pane<T>(session: string, path: string, bodies: readonly object[]): Promise<T[]> {
+    const headers = pane_headers(session);
+    const answers: T[] = [];
+    for (const body of bodies) answers.push(await bridge_json<T>(path, { method: 'POST', headers, body: JSON.stringify(body) }));
+    return answers;
+}
+
+function run_session(session: string, key = ''): RunSession {
+    const headers = { ...pane_headers(session), ...(key ? { 'X-VC-Lead-Key': key } : {}) };
     return { session, lead: (verb, body = {}) => bridge_json(`/lead/${verb}`, { method: 'POST', headers, body: JSON.stringify(body) }, [200, 201, 202]) };
 }
 

@@ -19,6 +19,7 @@ import {
 } from '@tldrack/schemas/findings.ts';
 
 import {
+    FINDINGS_EVERY_POLLS,
     FINDINGS_FOLDED_POLL_MS,
     FINDINGS_OPEN_POLL_MS,
     create_findings_owner,
@@ -718,4 +719,283 @@ test('a press is one of the commands, as JSON, and nothing else', () => {
         ...[{ do: 'toggle' }, { do: 'open', lineage: '' }, { do: 'open', scope: 'run' }, { do: 'read', id: '../memory' }, { do: 'send', action: unreasoned }].map((one) => JSON.stringify(one)),
     ];
     for (const value of refused) assert.equal(parse_findings_command(value), null, JSON.stringify(value));
+});
+
+// ── every finding, as problems ──────────────────────────────────────────────
+
+const LIMIT = String(FINDINGS_PAGE_MAX);
+const COUNTS_NOW = { ...COUNTS, open: 4 };
+
+/** Open on every finding: two pages, read to the end. */
+async function read_whole(): Promise<Rack> {
+    const r = await folded();
+    await r.act({ do: 'every' });
+    await r.answer('/findings/counts', COUNTS);
+    await r.answer('/findings', page(findings(150, 51), 51), 200, { limit: LIMIT });
+    await r.answer('/findings', page(findings(50, 1), null), 200, { before: '51' });
+    return r;
+}
+const seqs = (r: Rack): number[] => r.list().findings.map(({ seq }) => seq);
+/** The reads of findings since `from`: each one's `before`, or `new` for the newest page. */
+const pages_read = (r: Rack, from: number): string[] =>
+    r.log.slice(from).filter(({ path, query }) => path === '/findings' && query.id === undefined).map(({ query }) => query.before ?? 'new');
+/** One poll, its count and its newest page answered. */
+async function quiet_poll(r: Rack, counts = COUNTS): Promise<void> {
+    await r.poll();
+    await r.answer('/findings/counts', counts);
+    await r.answer('/findings', page(findings(150, 51), 51));
+}
+
+describe('every finding', () => {
+    test('is read to the oldest, and is whole only then', async () => {
+        const r = await folded();
+        await r.act({ do: 'every' });
+        assert.deepEqual([r.list().status, r.list().whole], ['loading', false]);
+        await r.answer('/findings/counts', COUNTS);
+        await r.answer('/findings', page(findings(150, 51), 51), 200, { limit: LIMIT });
+        assert.deepEqual([r.list().status, r.list().findings.length], ['loading', 0]);
+        await r.answer('/findings', page(findings(50, 1), null), 200, { before: '51', limit: LIMIT });
+        assert.deepEqual([r.list().status, r.list().whole, r.list().findings.length], ['ready', true, 150]);
+        assert.deepEqual(r.waiting, []);
+    });
+
+    test('an empty store is whole', async () => {
+        const r = await folded();
+        await r.act({ do: 'every' });
+        await r.answer('/findings', page([], null));
+        assert.deepEqual([r.list().status, r.list().whole], ['ready', true]);
+    });
+
+    test('a poll reads the newest page, and all of them again when a count moved or a minute went by', async () => {
+        const r = await read_whole();
+        let from = r.log.length;
+        await quiet_poll(r);
+        assert.deepEqual(pages_read(r, from), ['new']);
+        assert.equal(seqs(r).length, 150);
+        await quiet_poll(r, COUNTS_NOW);
+        from = r.log.length;
+        await quiet_poll(r, COUNTS_NOW);
+        assert.deepEqual(pages_read(r, from), ['new', '51'], 'a decision made elsewhere may be about any of them');
+        await r.answer('/findings', page(findings(50, 2), null), 200, { before: '51' });
+        assert.equal(seqs(r).length, 149);
+        for (let i = 1; i < FINDINGS_EVERY_POLLS; i++) await quiet_poll(r, COUNTS_NOW);
+        from = r.log.length;
+        await quiet_poll(r, COUNTS_NOW);
+        assert.deepEqual(pages_read(r, from), ['new', '51']);
+    });
+
+    test('a page that fails leaves a list that says it is not whole, and is asked for again from there', async () => {
+        const r = await folded();
+        await r.act({ do: 'every' });
+        await r.answer('/findings/counts', COUNTS);
+        await r.answer('/findings', page(findings(150, 51), 51));
+        await r.fail('/findings');
+        assert.deepEqual([r.list().status, r.list().whole, r.list().findings.length], ['failed', false, 100]);
+        assert.match(r.list().error ?? '', /did not answer/);
+        await quiet_poll(r);
+        assert.equal(r.list().whole, false);
+        await r.answer('/findings', page(findings(50, 1), null), 200, { before: '51' });
+        assert.deepEqual([r.list().status, r.list().whole, r.list().findings.length], ['ready', true, 150]);
+    });
+
+    test('a reread that fails keeps what was read before it, and is tried again whole', async () => {
+        const r = await read_whole();
+        await r.come_back();
+        await r.answer('/findings/counts', COUNTS);
+        await r.answer('/findings', page(findings(150, 51), 51));
+        await r.fail('/findings');
+        assert.deepEqual([r.list().status, r.list().whole, r.list().findings.length], ['failed', true, 150]);
+        const from = r.log.length;
+        await quiet_poll(r);
+        assert.deepEqual(pages_read(r, from), ['new', '51']);
+    });
+
+    test('more new findings than one page has leave no gap', async () => {
+        const r = await read_whole();
+        await r.poll();
+        await r.answer('/findings', page(findings(300, 201), 201));
+        await r.answer('/findings', page(findings(200, 101), 101), 200, { before: '201' });
+        await r.answer('/findings', page(findings(100, 1), null), 200, { before: '101' });
+        assert.deepEqual([r.list().whole, seqs(r).length], [true, 300]);
+    });
+
+    test('folding stops the reading, and an older bridge is said once', async () => {
+        const r = await folded();
+        await r.act({ do: 'every' });
+        await r.act({ do: 'fold' });
+        const from = r.log.length;
+        await r.answer('/findings', page(findings(150, 51), 51));
+        assert.deepEqual(pages_read(r, from), []);
+        assert.equal(r.view().list, null);
+        await r.act({ do: 'every' });
+        await r.answer('/findings', {}, 404);
+        assert.deepEqual([r.list().status, r.list().whole], ['missing', false]);
+    });
+
+    test('a head that is grouped moves what is under it, at the same rev', async () => {
+        const r = await read_whole();
+        const before = r.state.changes;
+        await r.poll();
+        await r.answer('/findings', page(findings(150, 51, { same_as: finding_id(1) }), 51));
+        assert.ok(r.state.changes > before);
+        assert.equal(r.list().findings[0]!.same_as, finding_id(1));
+    });
+});
+
+/** A problem of three: 1, with 2 and 3 under it. */
+const HEAD = findings(1, 1, { same_as: null })[0]!;
+const MEMBERS = findings(3, 2, { same_as: HEAD.id });
+const WHOLE_DECISION: Extract<FindingsCommand, { do: 'send' }> = {
+    do: 'send',
+    action: { action: 'dismiss', id: HEAD.id, if_rev: HEAD.rev, reason: 'Not a bug', group: true, members: MEMBERS.map(({ id, rev }) => ({ id, if_rev: rev })) },
+};
+const settled_as = (finding: FindingRecord): FindingRecord => ({ ...finding, state: 'dismissed', rev: finding.rev + 1, decided_at: finding.updated_at + 5 });
+
+async function read_problem(): Promise<Rack> {
+    const r = await folded();
+    await r.act({ do: 'every' });
+    await r.answer('/findings/counts', COUNTS);
+    await r.answer('/findings', page([...MEMBERS, HEAD], null));
+    return r;
+}
+async function press(r: Rack, command: FindingsCommand, body: unknown, status = 200): Promise<Request> {
+    await r.act(command);
+    await r.answer('/decision-secret', SECRET);
+    return r.answer('/findings/action', body, status);
+}
+const states = (r: Rack) => r.list().findings.map(({ state }) => state);
+
+describe('a decision about a whole problem', () => {
+    test('one press moves every finding of it at once, and then all are read again', async () => {
+        const r = await read_problem();
+        const from = r.log.length;
+        const sent = await press(r, WHOLE_DECISION, { ok: true, finding: settled_as(HEAD), members: MEMBERS.map(settled_as) });
+        assert.deepEqual(JSON.parse(String(sent.init?.body)), WHOLE_DECISION.action);
+        assert.deepEqual([r.view().outcome?.status, states(r)], ['done', ['dismissed', 'dismissed', 'dismissed']]);
+        assert.equal(r.log.slice(from).filter(({ path }) => path === '/findings/action').length, 1);
+        assert.deepEqual(pages_read(r, from), ['new']);
+    });
+
+    test('an answer about the head alone is not a success', async () => {
+        const r = await read_problem();
+        await press(r, WHOLE_DECISION, { ok: true, finding: settled_as(HEAD) });
+        assert.equal(r.view().outcome?.status, 'unknown');
+        assert.deepEqual(new Set(states(r)), new Set(states(await read_problem())));
+    });
+
+    test('no answer is unknown, never sent again', async () => {
+        const r = await read_problem();
+        await r.act(WHOLE_DECISION);
+        await r.answer('/decision-secret', SECRET);
+        await r.fail('/findings/action');
+        assert.equal(r.view().outcome?.status, 'unknown');
+        assert.equal(r.log.filter(({ path }) => path === '/findings/action').length, 1);
+    });
+
+    test('a stale one stores nothing and shows the problem as it stands: who joined, who left and what moved', async () => {
+        const r = await read_problem();
+        const [third, second] = MEMBERS as [FindingRecord, FindingRecord];
+        const [joined] = findings(4, 4, { same_as: HEAD.id }) as [FindingRecord];
+        const current = [HEAD, joined, { ...second, rev: second.rev + 1 }];
+        await press(r, WHOLE_DECISION, { ok: false, code: 'stale_group', error: 'this problem has changed', current }, 409);
+        const { outcome } = r.view();
+        assert.ok(outcome?.status === 'group_conflict');
+        assert.deepEqual(outcome.current.map(({ id }) => id), current.map(({ id }) => id));
+        assert.deepEqual(
+            r.list().findings.map(({ id, rev, same_as }) => [id, rev, same_as]),
+            [[joined.id, joined.rev, HEAD.id], [third.id, third.rev, null], [second.id, second.rev + 1, HEAD.id], [HEAD.id, HEAD.rev, null]],
+        );
+    });
+});
+
+const GROUP: FindingsCommand = { do: 'group', under: finding_id(1), findings: [{ id: finding_id(3), if_rev: 1 }, { id: finding_id(2), if_rev: 1 }] };
+const LOOSE = findings(3, 1, { same_as: null, rev: 1, repeats: 0 });
+const linked = (seq: number): FindingRecord => ({ ...LOOSE.find((one) => one.seq === seq)!, rev: 2, same_as: finding_id(1) });
+
+describe('grouping several', () => {
+    async function read_loose(): Promise<Rack> {
+        const r = await folded();
+        await r.act({ do: 'every' });
+        await r.answer('/findings/counts', COUNTS);
+        await r.answer('/findings', page(LOOSE, null));
+        return r;
+    }
+
+    test('sends one link after another, each at the rev that was read', async () => {
+        const r = await read_loose();
+        const first = await press(r, GROUP, { ok: true, finding: linked(3) });
+        assert.deepEqual(JSON.parse(String(first.init?.body)), { action: 'link', id: finding_id(3), if_rev: 1, link: { kind: 'repeat', finding: finding_id(1) } });
+        assert.deepEqual([r.view().outcome?.status, r.view().outcome?.batch], ['sending', { done: 1, of: 2 }]);
+        await r.answer('/findings/action', { ok: true, finding: linked(2) });
+        assert.deepEqual([r.view().outcome?.status, r.view().outcome?.batch], ['done', { done: 2, of: 2 }]);
+        assert.deepEqual(r.list().findings.map(({ same_as }) => same_as), [finding_id(1), finding_id(1), null]);
+    });
+
+    test('ends at the first that is not stored, and says how many were', async () => {
+        const r = await read_loose();
+        await press(r, GROUP, { ok: true, finding: linked(3) });
+        const moved = { ...LOOSE[1]!, rev: 2 };
+        await r.answer('/findings/action', { ok: false, code: 'stale_rev', error: 'it moved', current: moved }, 409);
+        assert.deepEqual([r.view().outcome?.status, r.view().outcome?.batch], ['finding_conflict', { done: 1, of: 2 }]);
+        const again = await read_loose();
+        await press(again, GROUP, { ok: false, code: 'full', error: 'no room' }, 507);
+        assert.deepEqual([again.view().outcome?.status, again.view().outcome?.batch], ['refused', { done: 0, of: 2 }]);
+        assert.equal(again.log.filter(({ path }) => path === '/findings/action').length, 1);
+    });
+
+    test('a list read before a link was stored does not undo it', async () => {
+        const r = await read_loose();
+        await r.poll();
+        await press(r, GROUP, { ok: true, finding: linked(3) });
+        await r.answer('/findings', page(LOOSE, null));
+        assert.equal(r.list().findings[0]!.same_as, finding_id(1));
+    });
+
+    test('folding ends it where it is', async () => {
+        const r = await read_loose();
+        await r.act(GROUP);
+        await r.answer('/decision-secret', SECRET);
+        await r.act({ do: 'fold' });
+        await r.answer('/findings/action', { ok: true, finding: linked(3) });
+        assert.equal(r.log.filter(({ path }) => path === '/findings/action').length, 1);
+        assert.equal(r.view().outcome, null);
+    });
+});
+
+describe('what a finding looks like', () => {
+    const MATCHES = [{ id: finding_id(1), description: 'The same bug', state: 'resolved', fix: null, strength: 'strong' }];
+
+    test('is asked once, in a body and not in a URL, and is not asked again by a poll', async () => {
+        const r = await read_problem();
+        await r.act({ do: 'match', id: MEMBERS[0]!.id });
+        assert.equal(r.list().alike?.status, 'loading');
+        const asked = await r.answer('/findings/match', { matches: MATCHES });
+        assert.deepEqual([asked.init?.method, asked.query, JSON.parse(String(asked.init?.body))], ['POST', {}, { description: MEMBERS[0]!.description }]);
+        assert.deepEqual(r.list().alike, { id: MEMBERS[0]!.id, status: 'ready', matches: MATCHES });
+        await r.poll();
+        await r.act({ do: 'match', id: MEMBERS[0]!.id });
+        assert.equal(r.log.filter(({ path }) => path === '/findings/match').length, 1);
+    });
+
+    test('a bridge without the route says nothing about the findings themselves', async () => {
+        const r = await read_problem();
+        await r.act({ do: 'match', id: HEAD.id });
+        await r.answer('/findings/match', {}, 404);
+        assert.deepEqual([r.list().alike?.status, r.list().status], ['missing', 'ready']);
+        const asked = () => r.log.filter(({ path }) => path === '/findings/match').length;
+        await r.act({ do: 'match', id: MEMBERS[0]!.id });
+        assert.deepEqual([r.list().alike?.id, r.list().alike?.status, asked()], [MEMBERS[0]!.id, 'missing', 1]);
+        await r.come_back();
+        assert.equal(asked(), 2);
+    });
+
+    test('an answer that came too late for the page is asked for again', async () => {
+        const r = await read_problem();
+        await r.act({ do: 'match', id: HEAD.id });
+        await r.act({ do: 'read', id: HEAD.id });
+        await r.answer('/findings/match', { matches: MATCHES });
+        assert.equal(r.list().alike?.status, 'loading');
+        await r.answer('/findings/match', { matches: MATCHES });
+        assert.equal(r.list().alike?.status, 'ready');
+    });
 });

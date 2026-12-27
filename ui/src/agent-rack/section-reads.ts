@@ -24,7 +24,7 @@ import { z } from 'zod';
 import { decision_secret_cache, post_with_secret, with_decision_secret } from './lead-client.ts';
 import { read_checked } from './paged-reads.ts';
 import type { SectionBrowser, SectionBrowserDeps } from './switched-section.ts';
-import { poller_io } from './worktree-client.ts';
+import { poller_io, type FetchImpl } from './worktree-client.ts';
 
 /** An error sentence, as drawn. */
 const ERROR_CHARS = 200;
@@ -121,8 +121,8 @@ export interface SectionReadsDeps<Code extends string> extends SectionBrowserDep
 export interface SectionReads {
     may_ask: () => boolean;
     is_disposed: () => boolean;
-    /** One GET, checked. Never throws. */
-    read: <T>(route: string, query: string, schema: z.ZodType<T>, timeout_ms?: number) => Promise<Read<T>>;
+    /** One read, checked: a GET, or a POST of `body` for a question whose text belongs in no URL. Never throws. */
+    read: <T>(route: string, query: string, schema: z.ZodType<T>, how?: { timeout_ms?: number; body?: unknown }) => Promise<Read<T>>;
     /** Ask for what is shown, unless a poll is out already, and `use` the answers if they are not too late. */
     ask_quiet: <T>(slot: string, read: () => Promise<T>, use: (answer: T) => void) => Promise<void>;
     /** `ask_quiet` for a button: it is drawn as out, and again as over. */
@@ -167,9 +167,24 @@ export function create_section_reads<Code extends string>(deps: SectionReadsDeps
         deps.poll();
     }
 
-    async function read<T>(route: string, query: string, schema: z.ZodType<T>, timeout_ms?: number): Promise<Read<T>> {
+    async function read<T>(
+        route: string,
+        query: string,
+        schema: z.ZodType<T>,
+        { timeout_ms, body }: { timeout_ms?: number; body?: unknown } = {}
+    ): Promise<Read<T>> {
         const url = deps.base_url(query === '' ? route : `${route}?${query}`);
-        const answer = await read_checked(url, schema, do_fetch, timeout_ms);
+        const ask_with: FetchImpl =
+            body === undefined
+                ? do_fetch
+                : (input, init) =>
+                      do_fetch(input, {
+                          ...init,
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify(body),
+                      });
+        const answer = await read_checked(url, schema, ask_with, timeout_ms);
         if (answer.kind !== 'refused') return answer;
         const { code, error } = refusal(deps.refusals, answer.status, answer.body);
         return { kind: code === 'off' ? 'off' : 'failed', error };
