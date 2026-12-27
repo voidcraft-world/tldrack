@@ -1,5 +1,5 @@
 /**
- * What the LESSONS section says and sends (`lessons-view.ts`): its head and the nudge, the words of each state and each
+ * What the LESSONS section says and sends (`lessons-view.ts`): the words of each state and each
  * failure, and what a form holds after a press that was not recorded. When the client asks is `lessons-client.test.ts`.
  */
 import { describe, test } from 'node:test';
@@ -13,7 +13,6 @@ import {
     LESSON_STANDINGS,
     LESSON_TEXT_MAX,
     type LessonAction,
-    type LessonCounts,
     type LessonDetailReply,
     type LessonFailedReason,
     type LessonPreviewReply,
@@ -22,17 +21,12 @@ import {
     type LessonRun,
 } from '@tldrack/schemas/lessons.ts';
 
-import { LESSONS_TABS, type LessonsCount, type LessonsOutcome } from '../../src/agent-rack/lessons-client.ts';
+import type { LessonsOutcome } from '../../src/agent-rack/lessons-client.ts';
 import {
     FAILED_WORDS,
-    NUDGE_SECONDS,
-    SHOWN_TABS,
     STANDING_WORDS,
-    TAB_WORDS,
     came_back_text,
-    count_text,
     decisions_for,
-    empty_text,
     entry_text,
     form_reason,
     form_words,
@@ -44,9 +38,7 @@ import {
     make_reflect,
     make_reflect_all,
     match_text,
-    nudge,
     older_reports_text,
-    opening_tab,
     outcome_for,
     outcome_text,
     press_text,
@@ -58,87 +50,18 @@ import {
     scope_of,
     scope_text,
     standing_text,
-    tab_count,
     unassigned_text,
 } from '../../src/agent-rack/lessons-view.ts';
 import { DRAFT, HISTORY, KEPT, WAITING_RUN, reply, step } from '../lessons-exchange.ts';
 
 const NOW = 1_770_000_000;
 const DAY = 24 * 60 * 60;
-const NONE: LessonCounts = { waiting: 0, oldest_waiting_at: null, drafts: 0, paused: 0, expired: 0 };
-const ready = (counts: Partial<LessonCounts>): LessonsCount => ({ status: 'ready', counts: { ...NONE, ...counts } });
-const waiting = (runs: number, seconds: number): LessonsCount => ready({ waiting: runs, oldest_waiting_at: NOW - seconds });
-const UNKNOWN_COUNTS: LessonsCount[] = [{ status: 'loading' }, { status: 'missing' }, { status: 'failed', error: '0' }];
 
-describe('the head', () => {
-    test('the nudge is on from 3 runs that wait, or from 7 days for the oldest', () => {
-        assert.equal(nudge(waiting(2, DAY), NOW), null);
-        assert.equal(nudge(waiting(3, DAY), NOW), '3 runs to reflect on · oldest 1 day');
-        assert.equal(nudge(waiting(3, 60), NOW), '3 runs to reflect on · oldest under a day');
-        assert.equal(nudge(waiting(1, NUDGE_SECONDS - 1), NOW), null);
-        assert.equal(nudge(waiting(1, NUDGE_SECONDS), NOW), '1 run to reflect on · oldest 7 days');
-        assert.equal(nudge(waiting(4, 9 * DAY + 5), NOW), '4 runs to reflect on · oldest 9 days');
-        assert.equal(nudge(ready({ drafts: 9 }), NOW), null, 'none waits');
-        assert.equal(nudge(waiting(3, -60), NOW), '3 runs to reflect on · oldest under a day', 'a clock that runs behind the bridge');
-        for (const count of UNKNOWN_COUNTS) assert.equal(nudge(count, NOW), null);
-    });
-
-    test('says what waits for the operator, and the nudge in its place', () => {
-        assert.equal(count_text(ready({}), NOW), 'nothing to decide');
-        assert.equal(count_text(waiting(2, DAY), NOW), '2 runs to reflect on');
-        const both = ready({ waiting: 4, oldest_waiting_at: NOW - 9 * DAY, drafts: 1, paused: 2, expired: 1 });
-        assert.equal(count_text(both, NOW), '1 draft to decide · 2 paused · 1 expired · 4 runs to reflect on · oldest 9 days');
-    });
-
-    test('says what was pressed and is not over, apart from what waits for a press', () => {
-        assert.equal(count_text(ready({ queued: 2, reading: 1 }), NOW), '1 being read · 2 queued');
-        assert.equal(count_text(ready({ waiting: 1, oldest_waiting_at: NOW - 60, queued: 0, reading: 1 }), NOW), '1 being read · 1 run to reflect on');
-    });
-
-    test('says which runs stopped at their cap, until none is left', () => {
-        assert.equal(count_text(ready({ waiting: 1, oldest_waiting_at: NOW - 60, stopped: 1 }), NOW), '1 run to reflect on · 1 stopped at its cap');
-        const many = ready({ waiting: 4, oldest_waiting_at: NOW - 9 * DAY, drafts: 1, stopped: 3 });
-        assert.equal(count_text(many, NOW), '1 draft to decide · 4 runs to reflect on · oldest 9 days · 3 stopped at their cap');
-        assert.equal(count_text(ready({ waiting: 1, oldest_waiting_at: NOW - 60, stopped: 0 }), NOW), '1 run to reflect on');
-        for (const [note, said] of [
-            ['It waits again, and is counted as stopped at its cap', true],
-            ['Pressed again, it is not counted as stopped any more', false],
-        ] as const) {
-            assert.equal(count_text(ready(reply<LessonCounts>(note)), NOW).includes('stopped at its cap'), said, note);
-        }
-    });
-
-    test('only a ready count holds a digit', () => {
-        for (const count of UNKNOWN_COUNTS) {
-            assert.doesNotMatch(count_text(count, NOW), /\d/);
-            for (const tab of LESSONS_TABS) assert.equal(tab_count(count, tab), '');
-        }
-        assert.equal(tab_count(ready({}), 'draft'), ' · 0');
-        assert.equal(tab_count(waiting(2, DAY), 'waiting'), ' · 2');
-        assert.equal(tab_count(ready({}), 'kept'), '', 'the bridge does not count these');
-    });
-
-    test('every standing and every tab has a word of its own', () => {
-        for (const [words, names] of [[STANDING_WORDS, LESSON_STANDINGS], [TAB_WORDS, LESSONS_TABS]] as const) {
-            const said = Object.values(words);
-            assert.equal(said.length, names.length);
-            assert.equal(new Set(said).size, names.length);
-            assert.ok(said.every(Boolean));
-        }
-    });
-});
-
-describe('the tabs', () => {
-    test('it opens on what waits for a decision first, then on the runs', () => {
-        assert.equal(opening_tab(ready({ drafts: 1, paused: 1, expired: 1 })), 'draft');
-        assert.equal(opening_tab(ready({ paused: 1, expired: 1 })), 'paused');
-        assert.equal(opening_tab(ready({ expired: 1 })), 'expired');
-        for (const count of [waiting(3, DAY), ready({}), ...UNKNOWN_COUNTS]) assert.equal(opening_tab(count), 'waiting');
-    });
-
-    test('every tab that is drawn says so when it is empty, in words of its own', () => {
-        assert.equal(new Set(SHOWN_TABS.map(empty_text)).size, SHOWN_TABS.length);
-    });
+test('every standing has a word of its own', () => {
+    const said = Object.values(STANDING_WORDS);
+    assert.equal(said.length, LESSON_STANDINGS.length);
+    assert.equal(new Set(said).size, said.length);
+    assert.ok(said.every(Boolean));
 });
 
 describe('a run', () => {
@@ -246,9 +169,9 @@ describe('what became code, and what keeps recurring', () => {
     test('one that came back is on top, then what keeps recurring in the most runs, then the newest', () => {
         const back = applied(1, 50, { again: 1, came_back: { runs: 1, run: 'R0502-0b02', at: 60 } });
         const store = [kept(9), kept(8, { runs: 3 }), kept(7, { again: 2 }), kept(6, { runs: 5 }), kept(5, { runs: 3, again: 1 }), kept(4, { runs: 2, again: 1 }), kept(3, { state: 'dropped', runs: 9 }), back];
-        assert.deepEqual(seqs(in_order('lessons', store)), [1, 6, 5, 8, 7, 9, 4, 3]);
-        assert.deepEqual(seqs(in_order('applied', [applied(3, 10), applied(2, 30), back])), [1, 2, 3]);
-        assert.deepEqual(seqs(in_order('kept', [])), []);
+        assert.deepEqual(seqs(in_order(store)), [1, 6, 5, 8, 7, 9, 4, 3]);
+        assert.deepEqual(seqs(in_order([applied(3, 10), applied(2, 30), back])), [1, 2, 3]);
+        assert.deepEqual(seqs(in_order([])), []);
     });
 
     test('it says in how many runs, and nothing for one that does not recur, is over, or whose bridge does not count', () => {
@@ -260,8 +183,8 @@ describe('what became code, and what keeps recurring', () => {
 
     test('one that came back names the newest run that taught it again', () => {
         const ago = (at: number) => `${at} s ago`;
-        assert.equal(came_back_text({ came_back: { runs: 1, run: 'R0502-0b02', at: 6 } }, ago), 'Came back after it was applied: R0502-0b02 taught it again, 6 s ago');
-        assert.equal(came_back_text({ came_back: { runs: 3, run: 'R0502-0b02', at: 6 } }, ago), 'Came back after it was applied: 3 later runs taught it again, the newest R0502-0b02, 6 s ago');
+        assert.equal(came_back_text({ came_back: { runs: 1, run: 'R0502-0b02', at: 6 } }, ago), 'R0502-0b02 taught it again, 6 s ago.');
+        assert.equal(came_back_text({ came_back: { runs: 3, run: 'R0502-0b02', at: 6 } }, ago), '3 later runs taught it again, the newest R0502-0b02, 6 s ago.');
         for (const came_back of [null, undefined]) assert.equal(came_back_text({ came_back }, ago), null);
     });
 
@@ -273,22 +196,22 @@ describe('what became code, and what keeps recurring', () => {
             recurring_text(kept(1, { runs: 3, again: 1, again_problems: by(1) })),
             'Keeps recurring: in 3 runs, taught again by 1 later run and 1 reported problem'
         );
-        assert.equal(came_back_text({ came_back_problems: by(1) }, ago), 'Came back after it was applied: its problem was reported again, 6 s ago');
+        assert.equal(came_back_text({ came_back_problems: by(1) }, ago), 'Its problem was reported again, 6 s ago.');
         assert.equal(
             came_back_text({ came_back: { runs: 1, run: 'R0502-0b02', at: 6 }, came_back_problems: by(2, 9) }, ago),
-            'Came back after it was applied: R0502-0b02 taught it again, 6 s ago; 2 of its problems were reported again, 9 s ago'
+            'R0502-0b02 taught it again, 6 s ago. 2 of its problems were reported again, 9 s ago.'
         );
         const store = [applied(1, 40), applied(2, 30, { came_back_problems: by(1, 50) }), applied(3, 20, { came_back: { runs: 1, run: 'R0502-0b02', at: 60 }, again: 1 })];
-        assert.deepEqual(seqs(in_order('applied', store)), [3, 2, 1]);
+        assert.deepEqual(seqs(in_order(store)), [3, 2, 1]);
     });
 
-    test('an applied lesson is never called retired', () => {
+    test('one that became code is called fixed, never retired', () => {
         const lesson = applied(1, 5);
-        assert.equal(standing_text(lesson, NOW), 'Applied');
+        assert.equal(standing_text(lesson, NOW), 'Fixed');
         assert.equal(standing_text({ ...lesson, applied: null }, NOW), 'Retired');
-        assert.equal(entry_text({ kind: 'decided', rev: 3, at: 5, decision: 'applied', from: 'paused', to: 'retired', reason: null, words: null, expires_at: 9, link: LINK }), 'Paused → Applied');
+        assert.equal(entry_text({ kind: 'decided', rev: 3, at: 5, decision: 'applied', from: 'paused', to: 'retired', reason: null, words: null, expires_at: 9, link: LINK }), 'Paused → Fixed');
         const sent = { action: 'applied', id: lesson.id, if_rev: 2, link: LINK } as const;
-        assert.equal(outcome_text({ sent, status: 'done', current: { kind: 'lesson', lesson }, replayed: false }), 'Recorded: Applied.');
+        assert.equal(outcome_text({ sent, status: 'done', current: { kind: 'lesson', lesson }, replayed: false }), 'Fixed.');
     });
 });
 
@@ -414,7 +337,7 @@ describe('what came of it', () => {
         assert.equal(outcome_for(null, DRAFT.id), null);
         assert.equal(outcome_text(run), 'It was pressed already.');
         assert.equal(outcome_text({ sent: typed, status: 'sending' }), 'Sending…');
-        assert.equal(outcome_text({ sent: typed, status: 'done', current: { kind: 'lesson', lesson: KEPT }, replayed: false }), 'Recorded: Kept.');
+        assert.equal(outcome_text({ sent: typed, status: 'done', current: { kind: 'lesson', lesson: KEPT }, replayed: false }), 'Kept.');
         assert.match(outcome_text({ sent: typed, status: 'unknown', error: 'no answer' }), /^Not confirmed/);
         assert.match(outcome_text({ sent: typed, status: 'refused', error: 'full' }), /^Not recorded: full/);
         assert.match(outcome_text({ sent: make_reflect(WAITING_RUN), status: 'conflict', error: '', current: { kind: 'run', run: WAITING_RUN } }), /^Not started/);

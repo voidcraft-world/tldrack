@@ -453,6 +453,22 @@ export async function close_step(lead: RunSession, worker: { agent: AgentSession
     }));
 }
 
+/** An invented run of one report step, from its launch to its end: its id, and what its lead was told at the end. The worker's
+ *  `question` is what makes it worth a session: a run with no question, correction or failing check ends as `none` without one. */
+export async function ended_run(name: string, question: string): Promise<{ run: string; told: object }> {
+    const lead = await launched_lead(name);
+    const { run } = await lead.lead<{ run: string }>('start', { title: `The ${name} run`, plan_text: `# ${name}\n\nRename the column.` });
+    await lead.lead('step', { steps: [{ id: 'S1', title: 'Who reads the column', brief: 'List what reads it.', kind: 'report' }] });
+    const worker = await spawned_worker(`${name}-s1`, lead, run, 'S1');
+    const asked = await worker.lead<{ question: string }>('ask', { text: question, blocking: false, assume: 'I list it' });
+    await lead.lead('tell', { step: 'S1', question: asked.question, text: 'Yes, in the same commit.' });
+    await worker.lead('report', { text: '# Found\n\nThe weekly menu reads it.\n' });
+    await close_step(lead, worker, 'S1');
+    const { run: ended, ...told } = await lead.lead<{ run: string }>('end');
+    if (ended !== run) throw new Error(`the lead of ${run} ended ${ended}`);
+    return { run, told };
+}
+
 /** What one `tldrack` command in a pane did. */
 export interface PaneCommand {
     status: number;

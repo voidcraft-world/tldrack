@@ -1,0 +1,124 @@
+/* What every part of LESSONS draws with (`LessonsTab.vue`), the two of `agent-rack/` that only it hosts included. Body text is 14px
+   or more, and a label is 13px and bold. */
+.lessons {
+    font-size: 14px;
+    line-height: 1.45;
+}
+.lesson-state {
+    display: inline-flex;
+    align-items: baseline;
+    color: var(--lesson-hue);
+    font-size: 13px;
+    font-weight: 700;
+}
+.lesson-state::before {
+    content: '';
+    flex: none;
+    align-self: center;
+    box-sizing: border-box;
+    width: 8px;
+    height: 8px;
+    margin-right: 6px;
+    border-radius: 50%;
+    background: currentColor;
+}
+.lessons [data-hue] {
+    --lesson-hue: var(--rack-text);
+}
+.lessons [data-hue='bad'] {
+    --lesson-hue: var(--fui-bad, #ff7b72);
+}
+.lessons [data-hue='warn'] {
+    --lesson-hue: var(--fui-warn, #f8c146);
+}
+.lessons [data-hue='ok'] {
+    --lesson-hue: var(--color-accent-green, #93ffd4);
+}
+.lessons [data-hue='work'] {
+    --lesson-hue: var(--fui-accent);
+}
+.lessons .rack-panel-action {
+    min-height: 30px;
+    padding: 3px 12px;
+    color: var(--rack-text);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+}
+.lessons .rack-panel-action:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+}
+.lessons .rack-panel-input {
+    font-size: 15px;
+    line-height: 1.45;
+}
+/* A closed part of the page: its name says how much is in it. */
+.lessons__fold {
+    border-top: 1px solid color-mix(in srgb, var(--rack-muted) 35%, transparent);
+}
+.lessons__fold > summary {
+    padding: 11px 0;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+}
+.lessons__fold[open] {
+    padding-bottom: 12px;
+}
+.lessons__text,
+.lessons__meta,
+.lessons__note {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+.lessons__text {
+    white-space: pre-wrap;
+}
+.lessons__meta,
+.lessons__note {
+    color: var(--rack-muted);
+    font-variant-numeric: tabular-nums;
+}
+.lessons__note--warn {
+    color: var(--fui-warn, #f8c146);
+}
+.lessons__note--bad {
+    color: var(--fui-bad, #ff7b72);
+}
+.lessons__sub {
+    margin: 8px 0 2px;
+    font-size: 13px;
+    font-weight: 700;
+}
+.lessons__list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.lessons__acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+}
+.lessons :focus-visible {
+    outline: 2px solid var(--fui-accent);
+    outline-offset: 2px;
+}
+/* A phone: every press is as large as a finger. */
+@media (max-width: 599.98px) {
+    .lessons .rack-panel-action,
+    .lessons select,
+    .lessons input[type='search'] {
+        min-width: 44px;
+        min-height: 44px;
+    }
+    .lessons__fold > summary {
+        padding: 13px 0;
+    }
+}

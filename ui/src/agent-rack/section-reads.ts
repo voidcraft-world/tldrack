@@ -62,13 +62,13 @@ export const has_older = ({ status }: { status: string }, { next_before }: { nex
  * Read a list to its oldest item: the newest page over what is held in `from`, then whatever lies past it. It stops at the first
  * read that fails, whose result it returns beside what was read, and once nobody waits for the rest (`goes_on`).
  */
-export async function read_to_end<T, Reply>(
-    from: Pages<T>,
-    get: (before?: number) => Promise<Read<Reply>>,
-    page_of: (reply: Reply) => Pages<T>,
-    place: (item: T) => number,
+export async function read_to_end<T, Reply, At extends number | string = number>(
+    from: Pages<T, At>,
+    get: (before?: At) => Promise<Read<Reply>>,
+    page_of: (reply: Reply) => Pages<T, At>,
+    place: (item: T) => At,
     goes_on: () => boolean
-): Promise<{ pages: Pages<T>; result: Read<Reply> }> {
+): Promise<{ pages: Pages<T, At>; result: Read<Reply> }> {
     let pages = from;
     let result = await get();
     for (let fold: typeof fold_head = fold_head; result.kind === 'ok'; fold = fold_tail) {

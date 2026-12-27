@@ -1,9 +1,9 @@
 /**
- * What the LESSONS section says and sends: its head, the nudge, the words of each state and each failure, and the
- * actions a press makes. When the bridge is asked and what an outcome means: owned by `lessons-client.ts` — see the note
- * there. What a decision applies to, and the bounds: owned by `schemas/src/lessons.ts`.
+ * What the LESSONS section says and sends: the words of each state and each failure, and the actions a press makes. When the
+ * bridge is asked and what an outcome means: owned by `lessons-client.ts` — see the note there. What a decision applies to, and
+ * the bounds: owned by `schemas/src/lessons.ts`. Which card is drawn, and what can be pressed on it: `findings-page/lesson-cards.ts`.
  *
- * A COUNT THAT IS NOT KNOWN IS NEVER DRAWN AS A NUMBER, and never nudges.
+ * A LESSON THAT BECAME CODE IS CALLED FIXED, as a problem is. The wire's word for it is `applied`.
  *
  * EVERY FAILURE SAYS WHAT TO DO ABOUT IT. A reflection that reached its cap is not one of them: it says nothing about the
  * run, so it reads as stopped, with what it used. Only the capped call from before rack sessions could end so.
@@ -48,60 +48,13 @@ import {
     type LessonWords,
 } from '@tldrack/schemas/lessons.ts';
 
-import type { LessonsCommand, LessonsCount, LessonsDetail, LessonsOutcome, LessonsPress, LessonsTab } from './lessons-client.ts';
+import type { LessonsCommand, LessonsDetail, LessonsOutcome, LessonsPress } from './lessons-client.ts';
 import { plural } from './review-basics.ts';
 import { usage_text } from './review-view.ts';
 import { INCOMPLETE_WORDS, UNAVAILABLE_WORDS } from './review-words.ts';
 
 const DAY_SECONDS = 24 * 60 * 60;
-/** Finished runs that wait before the section asks for a press. */
-const NUDGE_RUNS = 3;
-/** Or how long the oldest one has waited: 7 days. */
-export const NUDGE_SECONDS = 7 * DAY_SECONDS;
-
-// ── the head ─────────────────────────────────────────────────────────────────
-
 const days = (seconds: number): number => Math.max(0, Math.floor(seconds / DAY_SECONDS));
-/** Not "waiting": nothing happens to these until the operator presses, and what was pressed is said on its own. */
-const waiting_text = (waiting: number): string => `${plural(waiting, 'run')} to reflect on`;
-
-/** Why to press REFLECT now, as `4 runs to reflect on · oldest 9 days`, or null while there is no need, or no count. */
-export function nudge(count: LessonsCount, now: number): string | null {
-    if (count.status !== 'ready') return null;
-    const { waiting, oldest_waiting_at } = count.counts;
-    if (oldest_waiting_at === null) return null;
-    const waited = now - oldest_waiting_at;
-    if (waiting < NUDGE_RUNS && waited < NUDGE_SECONDS) return null;
-    return `${waiting_text(waiting)} · oldest ${days(waited) === 0 ? 'under a day' : plural(days(waited), 'day')}`;
-}
-
-/**
- * The head's readout, folded or open: what was pressed and is not over, then what waits for the operator. With the nudge on it is in here, in its words. Runs that
- * stopped at their cap are among those that wait, and are named until each is pressed again.
- */
-export function count_text(count: LessonsCount, now: number): string {
-    switch (count.status) {
-        case 'loading':
-            return 'counting…';
-        case 'missing':
-            return 'not on this bridge';
-        case 'failed':
-            return 'count unavailable';
-        case 'ready': {
-            const { waiting, drafts, paused, expired, stopped = 0, queued = 0, reading = 0 } = count.counts;
-            const parts = [
-                reading > 0 ? `${reading} being read` : '',
-                queued > 0 ? `${queued} queued` : '',
-                drafts > 0 ? `${plural(drafts, 'draft')} to decide` : '',
-                paused > 0 ? `${paused} paused` : '',
-                expired > 0 ? `${expired} expired` : '',
-                waiting > 0 ? (nudge(count, now) ?? waiting_text(waiting)) : '',
-                stopped > 0 ? `${stopped} stopped at ${stopped === 1 ? 'its' : 'their'} cap` : '',
-            ].filter(Boolean);
-            return parts.length > 0 ? parts.join(' · ') : 'nothing to decide';
-        }
-    }
-}
 
 export const STANDING_WORDS: Readonly<Record<LessonStanding, string>> = {
     draft: 'Draft',
@@ -112,56 +65,9 @@ export const STANDING_WORDS: Readonly<Record<LessonStanding, string>> = {
     expired: 'Expired',
 };
 
-export const TAB_WORDS: Readonly<Record<LessonsTab, string>> = {
-    ...STANDING_WORDS,
-    waiting: 'To reflect on',
-    runs: 'All runs',
-    lessons: 'All lessons',
-    draft: 'Drafts',
-    applied: 'Applied',
-};
-
-/** A tab's number, or nothing while it is not known or the bridge does not count it. */
-export function tab_count(count: LessonsCount, tab: LessonsTab): string {
-    if (count.status !== 'ready') return '';
-    const { waiting, drafts, paused, expired } = count.counts;
-    const numbers: Partial<Record<LessonsTab, number>> = { waiting, draft: drafts, paused, expired };
-    const number = numbers[tab];
-    return number === undefined ? '' : ` · ${number}`;
-}
-
-/** The tabs drawn, in order. A dropped lesson, or one retired for no code, waits for nobody, so it is read among all of them. */
-export const SHOWN_TABS = [
-    'waiting',
-    'draft',
-    'kept',
-    'paused',
-    'expired',
-    'applied',
-    'runs',
-    'lessons',
-] as const satisfies readonly LessonsTab[];
-
-/** Where the section opens: the first that holds something for the operator, in the order the head says them. */
-export function opening_tab(count: LessonsCount): LessonsTab {
-    if (count.status !== 'ready') return 'waiting';
-    const { drafts, paused, expired } = count.counts;
-    return drafts > 0 ? 'draft' : paused > 0 ? 'paused' : expired > 0 ? 'expired' : 'waiting';
-}
-
 /** What a lesson is called: its standing, or that it became code. */
 export const standing_word = (lesson: Pick<LessonRecord, 'state' | 'expires_at' | 'applied'>, now: number): string =>
-    lesson.applied ? 'Applied' : STANDING_WORDS[lesson_standing(lesson, now)];
-
-const EMPTY_WORDS: Readonly<Partial<Record<LessonsTab, string>>> = {
-    waiting: 'No finished run to reflect on.',
-    runs: 'No LEAD run has ended since lessons were switched on.',
-    lessons: 'No lessons yet. REFLECT on a finished run drafts one, when it has something to teach.',
-    draft: 'No draft waits for a decision.',
-    applied: 'No lesson has become code yet. APPLY on a kept one starts an agent that turns it into a script, a test, a hook or a skill.',
-};
-export const empty_text = (tab: LessonsTab): string =>
-    EMPTY_WORDS[tab] ?? `No ${STANDING_WORDS[tab as LessonStanding].toLowerCase()} lessons.`;
+    lesson.applied ? 'Fixed' : STANDING_WORDS[lesson_standing(lesson, now)];
 
 // ── a run ────────────────────────────────────────────────────────────────────
 
@@ -252,11 +158,11 @@ export function reflect_cost({ friction }: Pick<LessonRun, 'friction'>): string 
     return friction ? 'Starts one session, on your plan' : 'No question, correction or failing check on record: starts no session';
 }
 
-/** What the second press of REFLECT ALL does. `older`: runs that are not on this page yet. */
-export function reflect_all_text({ runs, sessions }: ReturnType<typeof make_reflect_all>, older: boolean): string {
+/** What the second press of REFLECT ALL does. `others`: more runs wait than one press takes, or than were read. */
+export function reflect_all_text({ runs, sessions }: ReturnType<typeof make_reflect_all>, others: boolean): string {
     const cost =
         sessions === 0 ? 'no session' : sessions === 1 ? '1 session, on your plan' : `${sessions} sessions on your plan, one after another`;
-    return `Press again to read ${plural(runs.length, 'run')}: ${cost}.${older ? ' Older runs are not among them.' : ''}`;
+    return `Press again to read ${plural(runs.length, 'run')}: ${cost}.${others ? ' Older runs are not among them.' : ''}`;
 }
 
 /** REFLECT ALL on these: the runs a press can start, as many as one press takes, and how many of them start a session. */
@@ -278,20 +184,14 @@ const times_again = ({ again, again_problems }: LessonRecord): number => again +
 const came_back_at = ({ came_back, came_back_problems }: LessonRecord): number => Math.max(came_back?.at ?? 0, came_back_problems?.at ?? 0);
 
 /**
- * The order they are drawn in: one that came back after it became code, then what keeps recurring, in the most runs first, then the
- * rest as the bridge sent them, newest first. Those that became code go by when they did.
+ * The order of lessons that wait for the same thing: the newest that came back, then what keeps recurring, in the most runs first,
+ * then the newest that became code, then the rest as the bridge sent them, newest first.
  */
-export function in_order(tab: LessonsTab, lessons: readonly LessonRecord[]): LessonRecord[] {
+export function in_order(lessons: readonly LessonRecord[]): LessonRecord[] {
     const place = (lesson: LessonRecord): number[] => {
         const { runs = 0, applied } = lesson;
         const recurs = is_live(lesson) && lesson_is_recurring(lesson);
-        return [
-            came_back_at(lesson),
-            recurs ? 1 : 0,
-            recurs ? runs : 0,
-            recurs ? times_again(lesson) : 0,
-            tab === 'applied' ? (applied?.at ?? 0) : 0,
-        ];
+        return [came_back_at(lesson), recurs ? 1 : 0, recurs ? runs : 0, recurs ? times_again(lesson) : 0, applied?.at ?? 0];
     };
     return lessons
         .map((lesson) => ({ lesson, at: place(lesson) }))
@@ -323,9 +223,9 @@ export function came_back_text(
     }
     if (came_back_problems) {
         const { problems, at } = came_back_problems;
-        said.push(`${problems === 1 ? 'its problem was' : `${problems} of its problems were`} reported again, ${ago(at)}`);
+        said.push(`${problems === 1 ? 'Its problem was' : `${problems} of its problems were`} reported again, ${ago(at)}`);
     }
-    return said.length ? `Came back after it was applied: ${said.join('; ')}` : null;
+    return said.length ? `${said.join('. ')}.` : null;
 }
 
 /** `Kept · 12 days left`. Only a kept lesson says its date: the rest reach no brief. */
@@ -355,7 +255,7 @@ export function entry_text(entry: LessonEntry): string {
     if (entry.kind === 'reported') return `Reported wrong by ${entry.run} ${entry.step}`;
     if (entry.kind === 'claimed') return 'Pull request opened';
     if (entry.decision === 'renew') return 'Renewed';
-    if (entry.decision === 'applied') return `${STANDING_WORDS[entry.from]} → Applied`;
+    if (entry.decision === 'applied') return `${STANDING_WORDS[entry.from]} → Fixed`;
     return `${STANDING_WORDS[entry.from]} → ${STANDING_WORDS[entry.to]}`;
 }
 
@@ -588,18 +488,21 @@ export function form_reason({ id }: Pick<LessonRecord, 'id'>, outcome: LessonsOu
     return sent !== null && 'reason' in sent ? (sent.reason ?? '') : '';
 }
 
+/** What a press that was stored did, in a word or two. */
+export function done_text({ sent, current, replayed }: Extract<LessonsOutcome, { status: 'done' }>): string {
+    if (current.kind === 'lesson')
+        return sent.action === 'renew' ? 'Renewed' : current.lesson.applied ? 'Fixed' : STANDING_WORDS[current.lesson.state];
+    if (current.run.reflection?.state === 'none') return run_reading(current.run).text;
+    return replayed ? 'It was pressed already' : 'Queued to be read';
+}
+
 /** One outcome in one line. */
 export function outcome_text(outcome: LessonsOutcome): string {
     switch (outcome.status) {
         case 'sending':
             return 'Sending…';
-        case 'done': {
-            const { current, replayed } = outcome;
-            if (current.kind === 'run')
-                return replayed ? 'It was pressed already.' : 'Pressed. It is read as soon as the runs before it are.';
-            if (outcome.sent.action === 'renew') return 'Recorded: Renewed.';
-            return `Recorded: ${current.lesson.applied ? 'Applied' : STANDING_WORDS[current.lesson.state]}.`;
-        }
+        case 'done':
+            return `${done_text(outcome)}.`;
         case 'conflict':
             return outcome.current.kind === 'run'
                 ? 'Not started: the run was read meanwhile. This is how it stands now.'

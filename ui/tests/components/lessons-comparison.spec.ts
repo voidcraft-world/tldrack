@@ -1,11 +1,9 @@
 import { mount } from '@vue/test-utils';
 import { expect, test } from 'vitest';
 import type { LessonComparisonReply } from '@tldrack/schemas/lessons.ts';
-import LessonsBar from '../../src/agent-rack/LessonsBar.vue';
 import LessonsComparison from '../../src/agent-rack/LessonsComparison.vue';
-import type { LessonsComparison as Comparison, LessonsList, LessonsView } from '../../src/agent-rack/lessons-client.ts';
+import type { LessonsComparison as Comparison } from '../../src/agent-rack/lessons-client.ts';
 import { COMPARED, report_of } from '../lesson-comparisons.ts';
-import { DRAFT } from '../lessons-exchange.ts';
 
 const ready = (reply: LessonComparisonReply): Comparison => ({ status: 'ready', ...reply });
 const draw = (comparison: Comparison | null, more = {}) => mount(LessonsComparison, { props: { comparison, ...more } });
@@ -16,7 +14,7 @@ const cells = (view: View, label: string) =>
 
 test('folded it draws its question and no figure; the head opens and folds it', async () => {
     const view = draw(null);
-    expect(view.text()).toBe('DO LESSONS HELP? ▸');
+    expect(view.text()).toBe('DO LESSONS HELP?');
     await view.get('.compared__head').trigger('click');
     await view.setProps({ comparison: ready(COMPARED.too_few) });
     expect(view.get('.compared__head').attributes('aria-expanded')).toBe('true');
@@ -82,20 +80,4 @@ test('more than one repository is a choice, and the one that is shown is marked'
     expect(view.findAll('button').every((button) => button.attributes('disabled') !== undefined)).toBe(true);
     await view.setProps({ comparison: ready(COMPARED.reached) });
     expect(view.find('.compared__repository').exists()).toBe(false);
-});
-
-test('it stands over the list of an open section, passes its presses on, and is not on a lesson or an older bridge', async () => {
-    const list: LessonsList = { tab: 'draft', status: 'ready', runs: [], lessons: [DRAFT], whole: true, more: false, more_loading: false, detail: null, comparison: null };
-    const lessons = (more: Partial<LessonsList> = {}): LessonsView => ({ count: { status: 'loading' }, list: { ...list, ...more }, press: null, busy: false });
-    const view = mount(LessonsBar, { props: { lessons: lessons() } });
-    await view.get('.compared__head').trigger('click');
-    expect(view.emitted('act')).toEqual([[{ do: 'compare' }]]);
-    await view.setProps({ lessons: lessons({ comparison: ready(COMPARED.reached) }) });
-    expect(view.text()).toContain(report_of('reached').words);
-    expect(view.findAll('.lessons__open')).toHaveLength(1);
-    await view.setProps({ lessons: lessons({ status: 'missing' }) });
-    expect(view.find('.compared').exists()).toBe(false);
-    const detail = { id: DRAFT.id, status: 'loading' as const, lesson: DRAFT, source: null, history: [], more: false, more_loading: false, steps: null, preview: null };
-    await view.setProps({ lessons: lessons({ detail }) });
-    expect(view.find('.compared').exists()).toBe(false);
 });

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * RESOLVE ALL FIXED above the problems (`ProblemsTab.vue`), and MARK ALL APPLIED above the lessons (`LessonsTab.vue`): the first
+ * RESOLVE ALL FIXED above the problems (`ProblemsTab.vue`), and MARK ALL FIXED above the lessons (`LessonsTab.vue`): the first
  * press shows every one that waits with a fix, and the second settles the ticked ones. What is ticked and when GitHub is asked:
  * owned by `resolve-fixed.ts` — see the notes there. What is sent is the list's (`settle`).
  *
@@ -48,7 +48,11 @@ const props = defineProps<{
     settle: (rows: readonly FixedRow[], on_row: () => boolean) => Promise<SentInTurn<FixedRow>>;
 }>();
 /** What to say beside each fix in the list, by its `ref`. */
-const emit = defineEmits<{ landed: [words: ReadonlyMap<string, string>] }>();
+const emit = defineEmits<{
+    landed: [words: ReadonlyMap<string, string>];
+    /** The list was put away, after `settled` of the ticked ones were settled. */
+    closed: [settled: readonly string[]];
+}>();
 
 let gone = false;
 let stop_return = (): void => {};
@@ -119,6 +123,7 @@ const title = ref<HTMLElement | null>(null);
 async function open(): Promise<void> {
     picks.value = new Map();
     result.value = null;
+    settled.value = [];
     shown.value = true;
     reader.refresh();
     // The button that was pressed is gone, and the next press is not to be the one that resolves.
@@ -129,12 +134,15 @@ async function close(): Promise<void> {
     shown.value = false;
     await nextTick();
     opener.value?.focus();
+    emit('closed', settled.value);
 }
 function pick(row: FixedRow, event: Event): void {
     picks.value = pick_row(row, (event.target as HTMLInputElement).checked, picks.value);
 }
 
 const total = ref(0);
+/** Every one that was settled since the list was opened. */
+const settled = ref<readonly string[]>([]);
 async function settle_ticked(): Promise<void> {
     if (at.value !== null || props.sending || !props.whole || !ticked.value.length) return;
     result.value = null;
@@ -145,6 +153,7 @@ async function settle_ticked(): Promise<void> {
         return !gone;
     });
     at.value = null;
+    settled.value = [...settled.value, ...result.value.done.map(({ id }) => id)];
     // The button was disabled meanwhile, or went away with the last row.
     await nextTick();
     if (document.activeElement === document.body) title.value?.focus();

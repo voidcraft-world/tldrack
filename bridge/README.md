@@ -167,8 +167,8 @@ Nothing starts, lands or is resolved by itself.
 | **FIX**, **FIX n**, **FIX ALL** | Nothing yet. A box shows how many agents, in which repositories and how many at once. Its **START** starts one session for each ticked problem | Each session counts against your plan like any other, on the account AUTO picks. It has no cap of its own | Merge, deploy or resolve |
 | **RESOLVE ALL FIXED** | No agent. It lists every problem that waits with a fix, and asks GitHub through your `gh` which have landed. **RESOLVE n** resolves the ticked ones | Nothing of your plan | Tick a fix that is not known to have landed. You can |
 | **MAKE A LESSON** | One session that reads the reports of a problem and drafts one lesson ([LEAD lessons](#lead-lessons)) | One session on your plan | Keep the lesson |
-| **APPLY** on a lesson | The same as FIX: the box, then one session for each lesson | The same as FIX | Merge, or mark the lesson applied |
-| **MARK APPLIED**, **MARK ALL APPLIED** | No agent. It retires the lesson for good, because code took its place | Nothing of your plan | Tick a pull request that is not known to have landed. You can |
+| **FIX**, **FIX ALL** on a lesson | The same: the box, then one session for each lesson | The same | Merge, or mark the lesson fixed |
+| **MARK FIXED**, **MARK ALL FIXED** | No agent. It takes the lesson out of every brief, because code took its place. One that comes back can be [fixed again](#lead-lessons) | Nothing of your plan | Tick a pull request that is not known to have landed. You can |
 
 FIX is on every row that is **To do**, and in the open problem. **FIX n** is for the rows you selected, and **FIX ALL** for every
 such row in the view. At most three agents work at once, for problems and lessons together. You can set 1 to 6, and the others
@@ -240,36 +240,54 @@ A change step that starts later in the same repository is given the kept lessons
 them in `tldrack lead brief`, as hypotheses to check: the brief, your decisions and the repository's rules come first. One of
 every three steps that a lesson fits goes without, so that the two groups can be compared. The lead is told nothing of either.
 A lesson you retire leaves every brief at once. One that is paused or expired stays only with the steps that already have it.
-Open a lesson under LESSONS on the findings page to see the steps that got it and those that went without, what matched, whether the brief
-was read, and who reported it wrong.
+**GIVEN TO** on its card names the steps that got it and those that went without, what matched, whether the brief was read, and who
+reported it wrong.
 
-**DO LESSONS HELP?** in the same tab puts the two groups side by side: how many steps finished with no correction, how many
+**LESSONS** on the findings page shows one card at a time: when the lesson applies, what to do, a few numbers, and what needs you.
+What waits comes in the order of what to decide: a lesson that came back, one whose pull request landed or is ready, one that
+an agent could not fix, paused, expired, drafts, kept, and then the runs you can read. The numbered squares above the card are all
+of them. After a press the next card comes, and one line says what was done, with **BACK TO IT**. When a press is refused, the card
+stays and says why.
+
+| Key | Press | What it does |
+|---|---|---|
+| K · E · D | **KEEP** · **EDIT** · **DROP** | Decide about a draft, or a paused lesson. DROP asks for a reason you may leave out |
+| N · T | **RENEW** · **RETIRE** | Keep it for longer, or take it out of every later brief |
+| F | **FIX** | Opens the box that shows what would start. No key starts an agent |
+| M | **MARK FIXED** | Press it twice: code took its place |
+| R | **REFLECT** | Has a session read the finished run on the card |
+| S | **SKIP** | The next card. Nothing is stored |
+
+**ALL LESSONS** under the card finds any lesson by its words, its repository or its state, also those that are fixed, dropped or retired.
+**AT WORK** lists the fix jobs and the runs that are being read, each with its session.
+
+**DO LESSONS HELP?**, last on the page, puts the two groups side by side: how many steps finished with no correction, how many
 were corrected, and how many are unknown or were abandoned. It says how many steps are still needed and about when, or the one
 result with its interval, or that the number is out of reach. Until the number is reached it claims nothing.
 
-A lesson that keeps recurring is listed first and says in how many runs. **APPLY**, on a kept or a paused lesson, has an agent
-turn it into a script, a test, a hook or a skill. **APPLY ALL** does so for every such lesson in the tab that is shown. Both are
+A lesson that keeps recurring comes before the others in its state and says in how many runs. **FIX**, on a kept or a paused lesson, has an agent
+turn it into a script, a test, a hook or a skill. **FIX ALL** does so for every such lesson. Both are
 fix jobs, so they need **Shared memory** on as well, and work as [FIX](#what-fix-does) does: the box that shows what would start, the
-states, STOP and SET ASIDE are the same. The line above the list counts every fix job, and says so when some are about problems.
+states, STOP and SET ASIDE are the same. The line above the card counts every fix job, and says so when some are about problems.
 
-The agent ends with a pull request, which changes nothing about the lesson. Once it has landed, press **MARK APPLIED**, or **MARK
-ALL APPLIED** for every one in the tab. An open lesson can be marked before GitHub says that it landed. The lesson then leaves
-every brief, for good, and **APPLIED** lists it with the link to what took its place. When a later run teaches it again, it is on
-top there and names that run: the code did not hold. Such a lesson, and no other that is settled, can be fixed again. Its agent
-is told which change was made and what came after it, and the lesson stays applied meanwhile. Once the new pull request has
-landed, mark it applied again: from then on only what comes after that brings it back, and the history keeps both.
+The agent ends with a pull request, which changes nothing about the lesson. Once it has landed, press **MARK FIXED**, or **MARK
+ALL FIXED** for every one that landed. The card's own button works before GitHub says that it landed. The lesson then leaves
+every brief, and ALL LESSONS shows it as **Fixed**, with the link to what took its place. When a later run teaches it again,
+it is the first card and names that run: the code did not hold. Such a lesson, and no other that is settled, has **FIX AGAIN**. Its agent
+is told which change was made and what came after it, and the lesson stays out of every brief meanwhile. Once the new pull request has
+landed, mark it fixed again: from then on only what comes after that brings it back, and the history keeps both.
 
 Switch on **LEAD lessons** in Settings → Features. It needs no login of its own. Nothing starts until you press **REFLECT**
 on a run:
 
 - One press starts one session in the rack, on the account AUTO picks and in the run's repository. It has no cap of its own:
   it counts against that account's plan like any session.
-- Runs are read one at a time. LESSONS says which are queued and which session reads one, and **SHOW SESSION** opens it.
+- Runs are read one at a time. AT WORK says which are queued and which session reads one, and **SHOW SESSION** opens it.
 - The session answers with `tldrack lesson answer`. The bridge checks the answer, and one that breaks a rule is sent back to it.
 - It is a normal session with normal tools, told to change nothing. Closing it ends the reflection. Once it has answered it
   stays open until you close it.
 - A run with no question, correction or failing check starts no session: it says there is nothing to learn from.
-- A reflection that fails says why, and you can press again. A restart ends one that was running or queued and starts nothing.
+- A reflection that fails says why on its card, and you can press again. A restart ends one that was running or queued and starts nothing.
 - Runs that ended before you first switched this on are not offered.
 
 **MAKE A LESSON** does the same with a problem under FINDINGS that has three reports or more, also once it is resolved. It needs

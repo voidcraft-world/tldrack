@@ -109,7 +109,7 @@ function act(action: FindingAction): Response {
 const status = (code: number) => Response.json({}, { status: code });
 const routes: Record<string, (query: URLSearchParams, init?: RequestInit) => unknown> = {
     '/features': () => ({ features: [{ key: 'shared_memory', on: true }, { key: 'lead_lessons', on: lesson !== null }] }),
-    '/lessons': (query) => (query.has('problem') ? { problem: lesson } : query.has('id') ? DRAFT_OF_A_PROBLEM : { runs: [], next_before_run: null }),
+    '/lessons': (query) => (query.has('problem') ? { problem: lesson } : query.has('id') ? DRAFT_OF_A_PROBLEM : query.has('runs') ? { runs: [], next_before_run: null } : { lessons: [], next_before: null, unassigned: 0 }),
     '/lessons/counts': () => ({ waiting: 0, oldest_waiting_at: null, drafts: 0, paused: 0, expired: 0 }),
     '/lessons/action': (_, init) => {
         made.push(JSON.parse(String(init!.body)));
@@ -158,7 +158,7 @@ beforeAll(async () => {
     await import('../../src/findings-page/FixState.vue');
     await import('../../src/findings-page/MakeLesson.vue');
     await import('../../src/findings-page/SectionTab.vue');
-    await import('../../src/agent-rack/LessonsBar.vue');
+    await import('../../src/findings-page/LessonsTab.vue');
 }, 60_000);
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
@@ -906,9 +906,9 @@ test('a resolved problem can teach too, and its lesson opens in LESSONS, from wh
     await click(`[data-problem="${HEAD}"]`);
     expect(teach().text()).toContain(`Gave the lesson ${TAUGHT.reflection!.lesson}`);
     await click('[data-act="show-lesson"]');
-    await vi.waitFor(() => page.get('.lessons__detail .origin'), { timeout: 2_000, interval: 10 });
+    await vi.waitFor(() => page.get('.card .origin'), { timeout: 2_000, interval: 10 });
     expect(page.get('[role=tab][aria-selected=true]').text()).toBe('LESSONS');
-    expect(page.get('.lessons__words').text()).toBe(DRAFT_OF_A_PROBLEM.lesson!.lesson);
+    expect(page.get('#lesson-card-title').text()).toBe(DRAFT_OF_A_PROBLEM.lesson!.lesson);
     // The exchange's lesson names the exchange's problem, which has this page's first id.
     expect(DRAFT_OF_A_PROBLEM.lesson!.problem).toBe(HEAD);
     await click('[data-act="show-problem"]');

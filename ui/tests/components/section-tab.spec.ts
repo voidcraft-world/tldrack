@@ -55,7 +55,7 @@ beforeEach(() => {
             ],
         }),
         '/lessons/counts': () => reply('One run waits'),
-        '/lessons': (query) => (query.has('id') ? reply('The draft, what its run tried') : reply('The runs that wait')),
+        '/lessons': (query) => (query.has('id') ? reply('The draft, what its run tried') : query.has('runs') ? reply('The runs that wait') : { lessons: [], next_before: null, unassigned: 0 }),
         '/reviews/capability': () => capability[0].reply,
         '/reviews': (query) => (query.has('id') ? audit : { reviews: [audit.review], next_before: null }),
         '/reviews/status': () => ({ review: audit.review }),
@@ -86,7 +86,7 @@ afterEach(() => {
 beforeAll(async () => {
     await import('../../src/findings-page/SectionTab.vue');
     await import('../../src/findings-page/LessonsTab.vue');
-    await Promise.all(Object.values(import.meta.glob('../../src/agent-rack/{LessonsBar,ReviewPanel,SharedMemoryBar,TrialArmsBar,ScriptRunsBar,ScriptRunTimeline}.vue')).map((load) => load()));
+    await Promise.all(Object.values(import.meta.glob('../../src/agent-rack/{ReviewPanel,SharedMemoryBar,TrialArmsBar,ScriptRunsBar,ScriptRunTimeline}.vue')).map((load) => load()));
 }, 60_000);
 
 /** The section's own chunk is a dynamic import, so it is there a moment after the tab. */
@@ -114,7 +114,7 @@ const paths = (from = 0) => [...new Set(asked.slice(from).map(({ path }) => path
 const posts = () => asked.filter(({ method }) => method !== 'GET');
 
 const SECTIONS: [PageTabId, string, string[]][] = [
-    ['lessons', '[data-run]', ['/fixes', '/fixes/counts', '/lessons', '/lessons/counts', '/snapshot']],
+    ['lessons', '.card', ['/fixes', '/fixes/counts', '/lessons', '/lessons/counts', '/snapshot']],
     ['reviews', '[data-review]', ['/reviews', '/reviews/capability', '/snapshot']],
     ['memory', '[data-key]', ['/findings/counts', '/memory']],
     ['trial', '.trial__note--bad', ['/ledger/trial-arms']],
@@ -134,7 +134,7 @@ test.each(SECTIONS)('%s opens by itself, asks its own routes alone, and stops wh
 });
 
 test('a hidden page rests, and reads again when the operator comes back', async () => {
-    await open('lessons', '[data-run]');
+    await open('lessons', '.card');
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
     const left = asked.length;
     await wait(60_000);
@@ -160,12 +160,13 @@ test('LESSONS opens on what waits for a decision, and KEEP is one press there', 
     routes['/lessons/counts'] = () => reply('A draft to decide');
     routes['/lessons'] = (query) => {
         if (query.has('id')) return reply('The draft, what its run tried');
+        if (query.has('runs')) return { runs: [], next_before_run: null };
         return query.has('preview') ? reply('Which past steps its own scope fits') : { lessons: [DRAFT], next_before: null, unassigned: 0 };
     };
     routes['/lessons/action'] = () => reply('KEEP with an edited lesson');
-    await open('lessons', '.lessons__open');
-    await page.get('.lessons__open').trigger('click');
+    await open('lessons', '.card');
     await flushPromises();
+    expect(page.get('#lesson-card-title').text()).toBe(DRAFT.lesson);
     await page.get('[data-act="keep"]').trigger('click');
     await flushPromises();
     expect(posts().map(({ body }) => body)).toEqual([{ action: 'keep', id: DRAFT.id, if_rev: DRAFT.rev }]);
