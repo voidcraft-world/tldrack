@@ -343,7 +343,7 @@ Small JSON values the rack's sessions keep under a key, in one of three scopes: 
   - `GET /findings` is a page, or with `?id=` one finding and its history; with `?id=` or `?lineage=` it says that session's checklist `progress` (null: unknown). `GET /findings/counts` opens no report. An unknown id is no 404: that is an older bridge.
   - `POST /fixes/landed` asks GitHub which fixes are on their default branch: owned by `tldrack/fixes/landed.py` — see the note there.
 
-- **A fix job** is one agent on one problem, from the operator's FIX to its pull request, under the same switch (wire: `schemas/src/fixes.ts`; package map: `tldrack/fixes/__init__.py`). It merges nothing and closes no finding. Only `tldrack/fixes/engine.py` starts one, in turn and never more than the limit, through the worktree plugin; STOP leaves its session open.
+- **A fix job** is one agent on one problem, from the operator's FIX to its pull request; it merges nothing and closes no finding. Only `tldrack/fixes/engine.py` starts one: owned there (package map: `tldrack/fixes/__init__.py`).
 
 Tests: `tests/test_fixes_store.py`, `tests/test_fixes_engine.py`, `tests/test_findings.py`, `tests/test_shared_memory.py` (the stores), `tests/test_memory_cli.py`, `tests/test_finding_hooks.py`, `tests/test_finding_match.py`, `tests/test_finding_routes.py`, `tests/test_memory_routes.py` (over real HTTP, replaying the two exchanges of `schemas/tests/fixtures/`).
 
