@@ -159,7 +159,9 @@ process count means the rack could not check.
 
 **Shared memory**, also off by default, lets agents record a bug they notice outside their task. **TO REVIEW** in the rack counts
 what waits for you, and opens the findings page: there you group reports of one bug, confirm a fix and see when a solved
-problem comes back. [How findings work](bridge/README.md#findings).
+problem comes back. **FIX** there has an agent open a pull request for a problem. It is a session on your own plan, it starts
+only when you press, and it merges and resolves nothing. [How findings work](bridge/README.md#findings) ·
+[What FIX does](bridge/README.md#what-fix-does).
 
 **Adversarial review**, also off by default, has a second model challenge what a session did: its whole branch, as a pull
 request would show it, or its last finished turn. A review is one call on your own login, at
@@ -167,7 +169,8 @@ most 2.00 USD at list price, and nothing is sent until you switch it on, add a l
 call past the plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near the limit, and
 switching extra usage off there is the sure way. **LEAD lessons**, off by default too, starts a session that reads a finished
 LEAD run and drafts at most one lesson from it, which you keep or drop. It is a session like any other, on your own plan, and
-only your press on REFLECT starts one. [How reviews are set up](bridge/README.md#adversarial-review-and-your-claude-plan) ·
+only your press on REFLECT, or on MAKE A LESSON in a problem that keeps being reported, starts one. **APPLY** has an agent turn a
+kept lesson into code. [How reviews are set up](bridge/README.md#adversarial-review-and-your-claude-plan) ·
 [How lessons work](bridge/README.md#lead-lessons).
 
 Choose **Replay** on an incident, or run `tldrack replay ID` using an ID from `tldrack inspect SESSION`.

@@ -444,6 +444,21 @@ def test_a_gh_that_answers(fake_gh):
     assert Asker(gh=run_gh).read(pull(12)) == [("landed", None)]
 
 
+def test_the_double_of_a_sealed_rack_is_a_gh(tmp_path, monkeypatch):
+    """`scripts/review_double.py` `GH`: what a journey says of each pull request is what the bridge reads."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts"))
+    import review_double
+
+    env = review_double.double_workers(tmp_path, {"PATH": "/usr/bin:/bin"})
+    monkeypatch.setenv("PATH", env["PATH"])
+    says = {pull(12): "landed", pull(13): "open", pull(14): "closed"}
+    (tmp_path / review_double.FOLDER / "pulls.json").write_text(json.dumps(says), encoding="utf-8")
+    known = Asker(gh=run_gh).read(*says, commit(format(12, "040x")))
+    assert known == [("landed", None), ("open", None), ("closed", None), ("landed", None)]
+    strangers = Asker(gh=run_gh).read(pull(15), pull(12, "sample-org/tea"), commit(format(13, "040x")))
+    assert strangers == [("unknown", "not_readable")] * 3
+
+
 # ── the route ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 

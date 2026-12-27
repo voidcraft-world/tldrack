@@ -224,3 +224,9 @@ def test_the_shipped_bridge_names_the_double_nowhere_but_in_one_note():
     package = SCRIPTS.parent / "bridge" / "tldrack"
     named = {path.name: path.read_text(encoding="utf-8").count("review_double") for path in package.rglob("*.py")}
     assert {name: count for name, count in named.items() if count} == {"main.py": 1}
+
+
+def test_its_github_merges_and_opens_nothing(workers):
+    for argv in (["pr", "merge", "12", "--repo", "example/shop"], ["pr", "create"], ["pr", "view"], ["api", "user"], []):
+        ran = subprocess.run(["gh", *argv], env=workers, capture_output=True, text=True, timeout=30)
+        assert (ran.returncode, ran.stdout) == (1, ""), argv
