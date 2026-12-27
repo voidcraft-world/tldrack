@@ -13,23 +13,24 @@ THE PLAN HEARS IT FROM THE RUN, NOT FROM THE WORKER. `reconcile` reads the run's
 holds them and moves the plan to match:
 
 - a step with a worker on it (spawning to published) claims its plan step for that worker;
-- a **closed** report step marks its plan step done; a closed **change** step only once its own PR is
-  verified merged (`merge_proof`, which `/lead/state` serves), with that PR as the proof. A change closed on
-  an open PR is said and left, and ticks on the pass after the bridge sees it merge
-  (`lead/close.py` § MERGE EVIDENCE owns the rule);
+- a closed report proves its work. A closed change needs its own verified merge (`merge_proof`
+  from `/lead/state`, owned by `lead/close.py`). A change closed on an open PR waits for that proof.
 - an abandoned step gives back the claim its worker held.
 
-`lead/close.py` verifies a close against the pushed branch or the merged PR, so "done" in a plan a
-LEAD runs means verified, which a worker's own tick could not. That is why `led_step` exists: `tldrack
-plan done` on a step a run delivers is refused, and the verified merge ticks it instead.
+THE OPERATOR'S VERDICT. Proof ticks an ungated step. On an operator gate it releases the worker's
+claim and goes in the plan's notes. The note survives `plan reopen` and tells the next pass that the
+proof was already announced. The step stays open and its dependents wait. Only on the operator's
+own words does the lead run `tldrack plan done <id> "<verdict>"`. Until the run step closes with
+proof, `led_step` refuses that hand tick. NEXT reads the same gate from the mirror, so the lead
+can still spawn a worker for evidence without being prompted to do so.
 
 It is one idempotent pass and not a hook on each verb: the lead's CLI runs it after `status`,
 `spawn`, `close` and `abandon`, and a pass that found nothing to do writes nothing. A crash between
 the bridge's close and the tick therefore heals on the next `lead status`. The CLI runs it, not the
 bridge: the bridge never opens the plan file (`plans.py` owns why).
 
-A closed step whose plan step still follows something unfinished is reported and left: the plan's
-order is the plan's (`plan_doc.mark_done`), and the tick lands once what it follows does.
+An ungated step that still follows something unfinished waits for the plan's order
+(`plan_doc.mark_done`). Its tick lands once what it follows does.
 
 A NOTE ADDED AFTER THE STEP WAS REGISTERED. `lead step add --plan-step` stores the brief the plan
 gave at that moment, and the bridge serves that stored text. A note written later (`tldrack plan
@@ -46,7 +47,7 @@ the note pushes it, and `lead spawn` pushes it again before the worker starts (`
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 
 from tldrack import plan_doc
 from tldrack.lead.close import merge_proof
@@ -122,7 +123,7 @@ def picked_plan(payload: dict, get_plan: Callable[[object], dict | None] | None)
 
 
 def proof_of(run_step: Mapping) -> str | None:
-    """What earns a closed run step its plan tick, as the done note, or None (module note). A report step: its
+    """Proof of a closed run step's work, or None (module note). A report step: its
     saved report, named by the PR, branch or step. A change step: its verified merge alone. Reads a step as
     `/lead/state` serves it (`merge_proof`) or as the store holds it."""
     if kind_token(run_step.get("kind")) == "report":
@@ -134,8 +135,7 @@ def proof_of(run_step: Mapping) -> str | None:
 
 
 def led_step(run_steps: list[Mapping], plan: Mapping, plan_step_id: str) -> Mapping | None:
-    """The run step that delivers `plan_step_id` and has not earned its tick, or None: a tick by hand is then
-    fine. A change closed before its PR merged is still led: its merge ticks it, never a hand."""
+    """The run step that still owes work or proof for `plan_step_id`, blocking even a verdict by hand."""
     return next(
         (
             step
@@ -145,6 +145,26 @@ def led_step(run_steps: list[Mapping], plan: Mapping, plan_step_id: str) -> Mapp
         ),
         None,
     )
+
+
+def operator_holds(run_steps: Sequence[Mapping], plan: Mapping | None) -> dict[str, str]:
+    """NEXT lines for steps with an open operator gate or waiting directly on one. Advisory only."""
+    if not plan:
+        return {}
+    gates = {s["id"] for s in plan["steps"] if s.get("gate") == "operator" and s["state"] not in plan_doc.SETTLED}
+    if not gates:
+        return {}
+    holds = {}
+    for step in run_steps:
+        linked = plan_step_of(step, plan)
+        if linked is None:
+            continue
+        sid = step["step_id"]
+        if linked in gates:
+            holds[sid] = f"{sid} is with the operator"
+        elif waiting := [dep for dep in plan_doc.step_of(plan, linked)["after"] if dep in gates]:
+            holds[sid] = f"{sid} waits for the operator's verdict on {', '.join(waiting)}"
+    return holds
 
 
 def reconcile(plan: dict, run_steps: list[Mapping], *, now: str, today: str) -> list[str]:
@@ -168,6 +188,12 @@ def reconcile(plan: dict, run_steps: list[Mapping], *, now: str, today: str) -> 
                     said.append(
                         f"plan: {plan_step_id} not ticked ({run_step.get('step_id')} is closed; its PR is not verified merged yet)"
                     )
+                elif step.get("gate") == "operator":
+                    if not plan_doc.add_note(plan, plan_step_id, f"Work complete · {proof}"):
+                        continue
+                    if step["state"] == "doing":
+                        plan_doc.reopen(plan, plan_step_id)
+                    said.append(f"plan: {plan_step_id} work is in · {proof} · awaiting the operator's verdict")
                 else:
                     plan_doc.mark_done(plan, plan_step_id, proof, today)
                     said.append(f"plan: {plan_step_id} done · {proof}")

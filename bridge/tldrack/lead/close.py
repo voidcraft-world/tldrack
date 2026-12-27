@@ -36,10 +36,9 @@ the plan ticked the step done: the plan said "landed" about a PR nobody had merg
    lives on to fix it. One override: `lead close --open-pr` passes the OPEN refusal alone, after GitHub
    confirmed the PR is the step's own and open (the lead needs the worker's slot while the PR waits on the
    operator). Under MANUAL-MERGE the close is as before: the operator merges later.
-2. In either mode a change step earns its plan tick only from proof (`merge_proof`), never from `closed`. A
-   step closed before its merge is verified again later (service.py `_settle_merges`, on the watcher's tick
-   and on `lead status`) once the PR merges, and the proof lands on the step then; `lead/plan_link.py` ticks
-   on it. A report step still ticks on its saved report.
+2. In either mode a change closed before its merge is verified again later (service.py `_settle_merges`,
+   on the watcher's tick and on `lead status`). How the plan uses that proof (`merge_proof`) or a saved
+   report is owned by `lead/plan_link.py` — see the note there.
 
 The proof is the step's `merged` record, the column `lead merge` already wrote, so a merge verified at the
 close or after it reads exactly like one the bridge made (runs.py `merged_overlay`). A close record from

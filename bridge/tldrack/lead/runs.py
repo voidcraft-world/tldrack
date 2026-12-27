@@ -1658,6 +1658,7 @@ def next_actions(
     questions: Sequence[Mapping],
     merge: str = DEFAULT_MERGE,
     dirty: Mapping[str, str] | None = None,
+    operator_holds: Mapping[str, str] | None = None,
 ) -> list[dict]:
     """What the lead should do now, worked out from stored and live facts alone. Pure.
 
@@ -1707,7 +1708,9 @@ def next_actions(
                 continue
             if not deps_met(s, by_id, merged):
                 continue
-            if room > 0 and spare > 0:
+            if operator_holds and sid in operator_holds:
+                actions.append({"verb": "hold", "step": sid, "why": "operator gate", "line": operator_holds[sid]})
+            elif room > 0 and spare > 0:
                 actions.append({"verb": "spawn", "step": sid, "why": "dependencies met" if s["after"] else "ready to start"})
                 room -= 1
                 spare -= 1

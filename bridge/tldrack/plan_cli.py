@@ -327,7 +327,12 @@ def claim(step_id: str, name: str | None, plan_arg: str | None) -> None:
 @click.argument("note", default="")
 @plan_option
 def done(step_id: str, note: str, plan_arg: str | None) -> None:
-    """Mark a step done with its proof (a PR, a branch). Refused while a step it follows is not done."""
+    """Mark a step done after its dependencies settle. NOTE records the proof.
+
+    For an operator gate, NOTE must give the verdict. A lead runs
+    `tldrack plan done <id> "<verdict>"` only on the operator's own words
+    after the run step closes with proof, never because a PR merged.
+    """
     path = resolve(plan_arg)
     refuse_a_led_step(path, step_id)
     before = {step["id"] for step in plan_doc.ready_steps(load(path))}
@@ -372,8 +377,7 @@ def reopen(step_id: str, plan_arg: str | None) -> None:
 
 
 def refuse_a_led_step(path: Path, step_id: str) -> None:
-    """A step a LEAD run delivers is ticked by that run's verified close, never by its worker: owned by
-    `lead/plan_link.py` — see the note there. Asks the bridge; a bridge that is down refuses nothing."""
+    """Ask the bridge whether the run still owes proof (lead/plan_link.py). A bridge that is down refuses nothing."""
     session = own_session()
     if session is None:
         return
@@ -383,6 +387,6 @@ def refuse_a_led_step(path: Path, step_id: str) -> None:
         return
     if answer.get("led"):
         raise click.ClickException(
-            f"{step_id} is step {answer.get('run_step')} of LEAD run {answer.get('run')}: your lead closes it, and the close ticks "
-            "the plan. Finish with `tldrack lead ready`."
+            f"{step_id} is step {answer.get('run_step')} of LEAD run {answer.get('run')}: the run step must close with proof "
+            "first. Workers finish with `tldrack lead ready`."
         )
