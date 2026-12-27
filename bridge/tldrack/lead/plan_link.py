@@ -47,7 +47,7 @@ the note pushes it, and `lead spawn` pushes it again before the worker starts (`
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 
 from tldrack import plan_doc
 from tldrack.lead.close import merge_proof
@@ -147,7 +147,7 @@ def led_step(run_steps: list[Mapping], plan: Mapping, plan_step_id: str) -> Mapp
     )
 
 
-def operator_holds(run_steps: list[Mapping], plan: Mapping | None) -> dict[str, str]:
+def operator_holds(run_steps: Sequence[Mapping], plan: Mapping | None) -> dict[str, str]:
     """NEXT lines for steps with an open operator gate or waiting directly on one. Advisory only."""
     if not plan:
         return {}
