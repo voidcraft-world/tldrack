@@ -12,12 +12,10 @@
  * that lists a run's decisions borrows its verbs, and it runs under bare `node --test`.
  */
 import {
-    DECISION_SECRET_HEADER,
     decision_answer_request_schema,
     decision_answer_response_schema,
     decision_defer_request_schema,
     decision_dismiss_request_schema,
-    decision_secret_response_schema,
     lead_launch_request_schema,
     lead_launch_response_schema,
     lead_ended_run_schema,
@@ -33,17 +31,26 @@ import {
     type SessionLead,
 } from '@tldrack/schemas/lead.ts';
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
+import { decision_secret_cache, decision_secret_headers, with_decision_secret } from './decision-secret.ts';
 import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from './plugin-poller.ts';
 import type { LaunchNotice } from './spawn-client.ts';
 import type { BaseUrl, FetchImpl, IslandFocus, PollerIoDeps } from './worktree-client.ts';
 
+// A host page takes the decision secret from this module, the one the package publishes.
+export {
+    create_decision_secret_cache,
+    decision_secret_cache,
+    decision_secret_headers,
+    fetch_decision_secret,
+    with_decision_secret,
+} from './decision-secret.ts';
+export type { DecisionSecretCache, SecretResult } from './decision-secret.ts';
 export type { Decision, LeadHold, LeadModels, LeadRun, LeadStalled, LeadState, SessionLead };
 
 export const LEAD_POLL_MS = 4000;
 /** The bridge answers 201 once tmux holds the lead's session; the agent boots after. */
 const LAUNCH_TIMEOUT_MS = 15_000;
 const VERB_TIMEOUT_MS = 5000;
-const SECRET_TIMEOUT_MS = 2500;
 /** 404 has one meaning on this bridge: it predates the route. */
 const RESTART_BRIDGE = 'Restart the bridge to use coordinators';
 
@@ -379,88 +386,6 @@ export function decision_route(request: DecisionRequest): { path: string; body: 
     return { path: `/inbox/${verb}`, body };
 }
 
-// ── the per-launch secret ───────────────────────────────────────────────────
-//
-// Every verb carries `X-VC-Decision-Secret`. The bridge mints it at start and hands it only to a
-// browser fetch (an allowed `Origin` plus `Sec-Fetch-Site`), so it is fetched once per document and
-// held in memory, never stored. A restarted bridge holds a new one: a 403 refetches it once and
-// retries once. Why the secret is friction and not a wall: owned by `bridge/tldrack/decision_secret.py`.
-
-export type SecretResult = { ok: true; secret: string } | { ok: false; error: string };
-
-export interface DecisionSecretCache {
-    get: () => Promise<SecretResult>;
-    invalidate: () => void;
-}
-
-/** A failure is not cached: the next press asks again, so a bridge restarted meanwhile just works. */
-export function create_decision_secret_cache(fetch_secret: () => Promise<SecretResult>): DecisionSecretCache {
-    let pending: Promise<SecretResult> | null = null;
-    return {
-        get: () => {
-            if (!pending) {
-                const attempt = fetch_secret().then((result) => {
-                    if (!result.ok && pending === attempt) pending = null;
-                    return result;
-                });
-                pending = attempt;
-            }
-            return pending;
-        },
-        invalidate: () => {
-            pending = null;
-        },
-    };
-}
-
-export async function fetch_decision_secret(
-    base_url: BaseUrl,
-    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
-): Promise<SecretResult> {
-    try {
-        const response = await fetch_impl(base_url('/decision-secret'), { signal: AbortSignal.timeout(SECRET_TIMEOUT_MS) });
-        if (response.status === 404) return { ok: false, error: RESTART_BRIDGE };
-        if (response.status === 403) return { ok: false, error: 'the bridge would not hand this page the decision secret' };
-        if (!response.ok) return { ok: false, error: `decision secret: bridge responded ${response.status}` };
-        const parsed = decision_secret_response_schema.safeParse(await response.json());
-        return parsed.success ? { ok: true, secret: parsed.data.secret } : { ok: false, error: 'decision secret: malformed answer' };
-    } catch {
-        return { ok: false, error: 'Bridge not reachable' };
-    }
-}
-
-/** One cache per bridge per document — module state IS "per document". */
-const secret_caches = new Map<string, DecisionSecretCache>();
-
-export function decision_secret_cache(base_url: BaseUrl, fetch_impl?: FetchImpl): DecisionSecretCache {
-    const key = base_url('/decision-secret');
-    let cache = secret_caches.get(key);
-    if (!cache) {
-        cache = create_decision_secret_cache(() => fetch_decision_secret(base_url, fetch_impl));
-        secret_caches.set(key, cache);
-    }
-    return cache;
-}
-
-/** `send` with the secret; on a refusal (`refused`), refetch the secret once and send once more. */
-export async function with_decision_secret<T>(
-    cache: DecisionSecretCache,
-    send: (secret: string) => Promise<T>,
-    refused: (result: T) => boolean
-): Promise<{ ok: true; result: T } | { ok: false; error: string }> {
-    for (let attempt = 0; ; attempt += 1) {
-        const secret = await cache.get();
-        if (!secret.ok) return secret;
-        const result = await send(secret.secret);
-        if (attempt > 0 || !refused(result)) return { ok: true, result };
-        cache.invalidate();
-    }
-}
-
-export function decision_secret_headers(secret: string): Record<string, string> {
-    return { [DECISION_SECRET_HEADER]: secret };
-}
-
 /** One JSON POST. Status 0 is no answer. Never throws. */
 async function post_json(
     url: string,
@@ -597,23 +522,17 @@ function launch_outcome(request: LeadLaunchRequest, status: number, body: unknow
 }
 
 /**
- * Start a coordinator. One that may use reviews can spend on the operator's plan, so it carries the decision secret, as
- * their other verbs do: a 403 started nothing, and is sent once more with a fresh one. A launch without reviews is sent
- * as it always was.
+ * Start a coordinator. The operator's alone, as their other verbs are (`bridge/tldrack/main.py` `OPERATOR_LEAD_VERBS`):
+ * it carries the decision secret. A 403 started nothing, and is sent once more with a fresh one.
  */
 export async function post_lead_launch(
     base_url: BaseUrl,
     request: LeadLaunchRequest,
     fetch_impl: FetchImpl = (...args) => local_fetch(...args)
 ): Promise<LeadLaunchResult> {
-    const send = (headers: Record<string, string>) => post_json(base_url('/lead/launch'), request, headers, fetch_impl, LAUNCH_TIMEOUT_MS);
-    if (!request.reviews) {
-        const { status, body } = await send({});
-        return launch_outcome(request, status, body);
-    }
     const sent = await with_decision_secret(
         decision_secret_cache(base_url, fetch_impl),
-        (secret) => send(decision_secret_headers(secret)),
+        (secret) => post_with_secret(base_url('/lead/launch'), request, secret, fetch_impl, LAUNCH_TIMEOUT_MS),
         (result) => result.status === 403
     );
     return sent.ok ? launch_outcome(request, sent.result.status, sent.result.body) : { ok: false, error: sent.error };

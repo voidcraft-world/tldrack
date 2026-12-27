@@ -102,10 +102,7 @@ class PlaybookRoutes:
     def refusal(self, not_operator: str | None = None) -> PlaybookRefused | None:
         """Why a request is refused before it is read: the switch is off, or `not_operator`, why it is not the operator's."""
         if not self.engine.rack.on():
-            said = (
-                "playbooks are off: switch on Playbooks on the rack's Settings page,"
-                f' or POST /features {{"set": {{"{PLAYBOOKS_FEATURE}": true}}}}'
-            )
+            said = "playbooks are off: the operator switches on Playbooks on the rack's Settings page"
             return PlaybookRefused("off", said, {"feature": PLAYBOOKS_FEATURE})
         return PlaybookRefused("not_operator", not_operator) if not_operator is not None else None
 

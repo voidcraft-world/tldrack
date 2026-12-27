@@ -16,6 +16,7 @@ can import the same modules as a package.
 | `playbooks.html` | [PLAYBOOKS](../README.md#playbooks) · build a procedure, review drafts and follow a run on the same board |
 | `findings.html` | What the rack's agents reported and learned: a tab each for findings, lessons, reviews, memory, the trial and script runs. TO REVIEW in the rack counts what waits there |
 | `decisions.html` | Every decision a lead has waiting on you, whole and at reading size (POP OUT on a lead's DECISIONS card) |
+| `stats.html` | What TLDRack itself uses: its own model calls, Laya calls, CPU and memory |
 
 ## Build and run
 
@@ -167,7 +168,9 @@ VITE_ALLOWED_REMOTE_HOSTS=mymac.tail1234.ts.net npm run build
 ```
 
 It is an exact-host list and it is empty by default. `src/agent-rack/rack-remote.ts` owns why
-a suffix rule is not safe.
+a suffix rule is not safe, and why a page its bridge serves on this machine takes no other
+address of this machine: only the dev server above, and a page opened from an address that is
+not loopback, do.
 
 ## As a package
 

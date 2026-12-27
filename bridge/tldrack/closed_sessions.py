@@ -42,7 +42,9 @@ A reopen hands the star back.
 
 `label` is the rack's first-prompt name for a `vc-N` session
 (`session_names.py`), taken at close time: it is the only thing that tells two
-closed `vc-*` rows apart, and a reopen hands it back.
+closed `vc-*` rows apart, and a reopen hands it back. `label_named` goes with it
+when something named the session, so a reopen does not take a prompt's words for a
+name (`session_names.py` owns the difference).
 
 The conversation id never leaves the bridge: `GET /closed` rows say
 `resumable`, exactly as `GET /restorable` does.
@@ -81,13 +83,14 @@ ENTRY_FIELDS = (
     "agent_session_id",
     *RECORD_SPARSE_FIELDS,
     "label",
+    "label_named",
     "starred_at",
     "closed_at",
     "how",
 )
 #: Optional fields written only when set: the record's own (`session_records.optional_fields`), the
 #: label, and the star.
-SPARSE_FIELDS = (*RECORD_SPARSE_FIELDS, "label", "starred_at")
+SPARSE_FIELDS = (*RECORD_SPARSE_FIELDS, "label", "label_named", "starred_at")
 #: How far `reopen_name` counts before giving up on a free name.
 MAX_NAME_SUFFIX = 99
 
@@ -161,6 +164,7 @@ def clean_entry(raw: object) -> dict | None:
         "agent_session_id": agent_id if isinstance(agent_id, str) and AGENT_SESSION_ID_RE.fullmatch(agent_id) else None,
         **optional_fields(raw),
         **({"label": label} if label else {}),
+        **({"label_named": True} if label and raw.get("label_named") is True else {}),
         **({"starred_at": starred_at} if starred_at else {}),
         "closed_at": float(closed_at),
         "how": raw.get("how") if raw.get("how") in CLOSE_KINDS else "gone",
@@ -247,7 +251,16 @@ class ClosedSessionStore(SessionStateFile[dict]):
             return dict(entry) if entry is not None else None
 
     # -- writes ---------------------------------------------------------------
-    def add(self, session: str, record: Mapping | None, how: str, label: object = None, starred_at: object = None) -> str | None:
+    def add(
+        self,
+        session: str,
+        record: Mapping | None,
+        how: str,
+        label: object = None,
+        starred_at: object = None,
+        *,
+        label_named: bool = False,
+    ) -> str | None:
         """File one close from the record `session_records` is about to drop.
         `starred_at` is the star the session closed with (`stars.py` `take`).
         Returns the new id, or None when the record cannot be reopened (no
@@ -256,7 +269,15 @@ class ClosedSessionStore(SessionStateFile[dict]):
             return None
         now = self._clock()
         entry = clean_entry(
-            {**record, "session": session, "label": label, "starred_at": starred_at, "closed_at": now, "how": how}
+            {
+                **record,
+                "session": session,
+                "label": label,
+                "label_named": label_named,
+                "starred_at": starred_at,
+                "closed_at": now,
+                "how": how,
+            }
         )
         if entry is None or (how == "gone" and entry["agent_session_id"] is None):
             return None

@@ -310,7 +310,7 @@ def ask_topic(
     refusal = TopicResult(error="no Claude account on a subscription — the placeholder stays")
     for profile in subscription_profiles(profiles):
         request = {
-            "agent": {"profile": profile, "budget_usd": topic_budget(model)},
+            "agent": {"profile": profile, "budget_usd": topic_budget(model), "feature": "names"},
             "messages": [
                 {"role": "system", "content": TOPIC_SYSTEM_PROMPT},
                 {"role": "user", "content": build_topic_prompt(prompt, taken, directories)},

@@ -28,7 +28,7 @@ from tldrack.main import (
 )
 from tldrack.models import SessionModelStore
 from tldrack.session_names import SessionNameStore
-from dev_page import DEV_SETTINGS
+from dev_page import DEV_SECRET, DEV_SETTINGS
 
 
 class Recorder:
@@ -189,6 +189,7 @@ def spawner(tmp_path):
         permissions=PermissionLedger(None),
         pane_sessions=PaneSessionCache(read=lambda: {"%7": "vc-2"}),
         settings=DEV_SETTINGS,
+        decision_secret=DEV_SECRET,
     )
     h = object.__new__(cls)
     rec = Recorder()
@@ -1009,6 +1010,26 @@ def test_a_killed_session_lands_on_the_closed_list_with_its_label(restorer, monk
     assert row["how"] == "killed" and row["ok"] is True and row["resumable"] is True
     assert SID not in json.dumps(restorer.recorded.body)
     assert restorer.snapshot_payload()["closed"] == 1
+
+
+@pytest.mark.parametrize("read", ["get_all", "named_labels"])
+def test_a_topic_that_lands_during_a_close_never_files_the_prompt_as_a_name(restorer, monkeypatch, read):
+    """The namer answers on its own thread. Whichever of the store's reads the close makes first, it lands after it."""
+    names, lands = restorer.names, []
+    real = getattr(names, read)
+
+    def then_the_topic():
+        said = real()
+        if lands:
+            names.adopt("vc-2", lands.pop(), named=True)
+        return said
+
+    monkeypatch.setattr(names, read, then_the_topic)
+    note = names.note_prompt
+    monkeypatch.setattr(names, "note_prompt", lambda *said: (note(*said), lands.append("nav-fix"))[0])
+    _killed(restorer, monkeypatch)
+    ((_id, entry),) = restorer.closed.entries()
+    assert (entry["label"], entry.get("label_named", False)) != ("fix the nav sidebar", True)
 
 
 def test_reopen_resumes_the_conversation_under_the_old_name(restorer, monkeypatch):
@@ -1952,7 +1973,7 @@ def test_a_first_prompt_gets_a_topic_label_unique_against_the_rack(tmp_path, mon
     h.headers = {"Origin": "http://127.0.0.1:5173"}
     h.recorded = Recorder()
     h._send_json = lambda status, body: setattr(h.recorded, "status", status)
-    names.adopt("vc-9", "old-replays")  # a session that ended by itself: its label is not in the rack
+    names.adopt("vc-9", "old-replays", named=True)  # a session that ended by itself: its label is not in the rack
 
     assert _hook(h, "UserPromptSubmit", {"prompt": '<rack-wake run="R1" n="1"/> 1 event'}) == 200
     assert cls.topics.drain() == 0, "a line the rack typed asks for nothing"

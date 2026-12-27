@@ -41,6 +41,17 @@ def test_a_close_is_kept_with_how_and_label_and_survives_a_reload(tmp_path):
     assert entry["closed_at"] == 1_800_000_000.0
 
 
+def test_a_close_keeps_whether_something_named_its_label(tmp_path):
+    path = tmp_path / "closed.json"
+    store = ClosedSessionStore(path, clock=Clock())
+    prompt = store.add("vc-3", _record(sid=None), "killed", "draft the merger memo")
+    named = store.add("vc-4", _record(), "killed", "memo-draft", label_named=True)
+    nothing = store.add("vc-5", _record(sid=None), "killed", None, label_named=True)
+    kept = dict(ClosedSessionStore(path, clock=Clock()).entries())
+    assert kept[named]["label_named"] is True
+    assert "label_named" not in kept[prompt] and "label_named" not in kept[nothing]
+
+
 def test_no_record_or_no_cwd_files_nothing(tmp_path):
     store = ClosedSessionStore(tmp_path / "closed.json", clock=Clock())
     assert store.add("vc-3", None, "killed") is None

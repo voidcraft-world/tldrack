@@ -271,7 +271,7 @@ def test_a_failed_spawn_leaves_no_approval(policy):
 # ── Over HTTP: whose choice it is ────────────────────────────────────────────
 
 
-def test_only_the_operators_page_may_name_reviews(tmp_path, monkeypatch):
+def test_only_the_operators_page_starts_a_lead_with_or_without_reviews(tmp_path, monkeypatch):
     plans = PlanStore(tmp_path / "plans")
     rack, httpd = build_rack(tmp_path, monkeypatch, plans=plans)
     try:
@@ -287,16 +287,17 @@ def test_only_the_operators_page_may_name_reviews(tmp_path, monkeypatch):
         secret = {SECRET_HEADER: "s" * 43}
         asked = {"profile": "auto", "plan": key, "reviews": CHOICE}
         for headers in ({}, page, secret, {**page, SECRET_HEADER: "x" * 43}, {**EVIL, **secret}):
-            for reviews in (CHOICE, None, {}):  # an empty one is held to it too
-                response, _ = rack.call("POST", "/lead/launch", {**asked, "reviews": reviews}, headers=headers)
+            for body in (*({**asked, "reviews": reviews} for reviews in (CHOICE, None, {})), {"profile": "auto"}):
+                response, _ = rack.call("POST", "/lead/launch", body, headers=headers)
                 assert response.status == 403, headers
+            assert rack.call("POST", "/lead/models", {"model": "opus"}, headers=headers)[0].status == 403, headers
         assert heard == []
         response, text = rack.call(
             "POST", "/lead/launch", {**asked, "plan_path": "/work/forged.html"}, headers={**page, **secret}
         )
         assert response.status == 201, text
         assert heard == [{"profile": "auto", "reviews": CHOICE, "plan_path": PLAN["path"]}], "the path is the mirror's"
-        assert rack.call("POST", "/lead/launch", {"profile": "auto"})[0].status == 201, "any other launch is as it was"
+        assert rack.call("POST", "/lead/launch", {"profile": "auto"}, headers={**page, **secret})[0].status == 201
         preflight = {**page, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": SECRET_HEADER}
         response, _ = rack.call("OPTIONS", "/lead/launch", headers=preflight)
         assert SECRET_HEADER.lower() in response.getheader("Access-Control-Allow-Headers").lower()

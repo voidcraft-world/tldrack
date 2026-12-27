@@ -17,6 +17,10 @@ only thing that starts a process (a test swaps in a fake). Four rules live here:
 - **What the keeper trusts is parsed, never searched.** A reverse tunnel's Mac side is read with adb's own
   socket-spec grammar (`reaches_bridge`), and a paired phone is a GUID read out of adb's pairing record
   (`parse_known_hosts`), matched exactly. A substring test there is a door: `adb` is a substring of every GUID.
+- **A phone writes part of its own line in the device list**, so a line proves nothing by what it holds, only by
+  where. adb prints the serial, the state and the USB path itself, in that order, and the phone's words (its
+  product, its model) after them. `parse_devices` splits lines on adb's own separator alone and drops a line that
+  holds any other control character; `transport_of` says `usb` only for a USB path in adb's own place.
 
 `adb` is found past PATH because a bridge started outside a login shell has no Homebrew on its PATH.
 """
@@ -70,6 +74,8 @@ MODEL_COMMAND = "getprop ro.product.model"
 #: Wireless debugging's connect service on mDNS, and the file adb records paired phones in.
 TLS_CONNECT_SERVICE = "_adb-tls-connect._tcp"
 KNOWN_HOSTS_FILE = "adb_known_hosts.pb"
+#: How adb writes the port of a phone on a cable, in the device list and in `get-devpath`.
+USB_PATH_PREFIX = "usb:"
 
 _SERIAL = re.compile(r"[A-Za-z0-9._:%@\[\]-]{1,128}")
 _NETWORK_SERIAL = re.compile(r".+:[0-9]{1,5}")
@@ -181,24 +187,37 @@ def read_frames(stream: BinaryIO) -> Iterator[str]:
         yield payload.decode("utf-8", "replace")
 
 
-def transport_of(serial: str, attrs: Mapping[str, str]) -> str:
-    if "usb" in attrs:
-        return "usb"
-    if TLS_CONNECT_SERVICE in serial or _NETWORK_SERIAL.fullmatch(serial):
-        return "wifi"
-    return "usb"
+def is_usb_path(text: str) -> bool:
+    """Whether adb's own word for where a device is attached names a USB port (`usb:1-1`)."""
+    return text.startswith(USB_PATH_PREFIX) and len(text) > len(USB_PATH_PREFIX)
+
+
+def is_network_serial(serial: str) -> bool:
+    """Whether adb reaches this one over the network, by the name it gave it: an mDNS service or `host:port`."""
+    return TLS_CONNECT_SERVICE in serial or _NETWORK_SERIAL.fullmatch(serial) is not None
+
+
+def transport_of(serial: str, attached_at: str) -> str:
+    """`usb` only when adb says so, in the one place the phone cannot write: the word after the state. Everything
+    else is `wifi`, which is never handed the token: a network name, an emulator, a list without USB paths."""
+    return "usb" if is_usb_path(attached_at) and not is_network_serial(serial) else "wifi"
 
 
 def parse_devices(payload: str) -> list[Seen]:
-    """One line per device: `serial state [key:value …]` (the `-l` form), or the bare `serial\\tstate`."""
+    """One line per device: `serial state [usb:path] [key:value …]` (the `-l` form), or the bare `serial\\tstate`.
+
+    Split on `\\n` alone, never `splitlines()`: that also breaks a line at `\\v`, `\\f`, `\\x85` and others that adb
+    passes through from the phone's own words, and the second half would read as another device."""
     seen: list[Seen] = []
-    for line in payload.splitlines():
+    for line in payload.split("\n"):
+        if not line.replace("\t", " ").isprintable():
+            continue
         parts = line.split()
         if len(parts) < 2 or not _SERIAL.fullmatch(parts[0]):
             continue
         attrs = dict(part.split(":", 1) for part in parts[2:] if ":" in part)
         model = attrs.get("model", "").replace("_", " ").strip() or None
-        seen.append(Seen(parts[0], parts[1], model, transport_of(parts[0], attrs)))
+        seen.append(Seen(parts[0], parts[1], model, transport_of(parts[0], parts[2] if len(parts) > 2 else "")))
     return seen
 
 
@@ -315,8 +334,8 @@ def known_hosts(env: Mapping[str, str] | None = None, home: Path | None = None) 
     """The phones paired with this Mac over Wireless debugging (`adb pair`), by the GUID each one advertises.
 
     Used only to decide whether a phone advertising itself on the network is one of OURS, by EXACT name, the
-    check adb's own auto-connect makes (`adb_wifi_is_known_host`). Connecting any other advertiser would hand
-    it a tunnel to the link.
+    check adb's own auto-connect makes (`adb_wifi_is_known_host`). Connecting any other advertiser would open an
+    adb session with a stranger's device; what a connected one gets is owned by keeper.py.
     """
     env = os.environ if env is None else env
     folder = Path(env["ANDROID_USER_HOME"]) if env.get("ANDROID_USER_HOME") else (home or Path.home()) / ".android"
@@ -385,6 +404,10 @@ class Adb:
 
     def read_token(self, serial: str) -> Result:
         return self._runner.run(self._on(serial, "shell", "-T", self._read))
+
+    def devpath(self, serial: str) -> Result:
+        """Where the transport `serial` really names is plugged in, in adb's own words (`is_usb_path` reads them)."""
+        return self._runner.run(self._on(serial, "get-devpath"))
 
     def push_token(self, serial: str, token: str) -> Result:
         return self._runner.run(self._on(serial, "shell", "-T", self._push), stdin=token.encode("ascii"), timeout=PUSH_TIMEOUT_S)

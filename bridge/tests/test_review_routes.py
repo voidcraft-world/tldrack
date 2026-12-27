@@ -623,7 +623,7 @@ def test_a_bridge_that_just_started_sends_only_with_a_fresh_reading_of_the_plan(
 
 
 def switch(reviews: Reviews, on: bool) -> None:
-    response, _ = reviews.rack.call("POST", "/features", {"set": {ADVERSARIAL_REVIEW: on}}, headers={"Origin": PAGE})
+    response, _ = reviews.rack.call("POST", "/features", {"set": {ADVERSARIAL_REVIEW: on}}, headers=OPERATOR)
     assert response.status == 200
 
 
@@ -692,7 +692,7 @@ def test_switching_off_cancels_the_review_that_runs(reviews: Reviews) -> None:
 def test_another_switch_leaves_a_review_alone(reviews: Reviews) -> None:
     reviews.turn()
     audit = reviews.running()
-    assert reviews.rack.call("POST", "/features", {"set": {SHARED_MEMORY: False}}, headers={"Origin": PAGE})[0].status == 200
+    assert reviews.rack.call("POST", "/features", {"set": {SHARED_MEMORY: False}}, headers=OPERATOR)[0].status == 200
     reviews.hold(False)
     assert reviews.ended(audit)["state"] == "complete"
 

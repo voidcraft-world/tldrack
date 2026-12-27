@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { DECISION_SECRET_HEADER } from '@tldrack/schemas/lead.ts';
+
 import { set_bridge_origin } from '../../src/config/bridge-origin.ts';
 import { MAX_INCOMING, UPDATE_ACTIONS, parse_update, post_update, read_update, update_reply } from '../../src/update/update-client.ts';
 
@@ -23,6 +25,7 @@ function wire(over: Record<string, unknown> = {}): Record<string, unknown> {
         blocked: null,
         page: { id: '9f2c1a', source: 'current' },
         code: 'current',
+        packages: 'current',
         available: true,
         phase: 'idle',
         waiting: null,
@@ -56,6 +59,7 @@ test('every key but `supported` may be absent or null, and reads as the quiet an
         blocked: null,
         page: { id: null, source: 'unknown' },
         code: 'unknown',
+        packages: 'unknown',
         available: false,
         phase: 'idle',
         waiting: null,
@@ -139,6 +143,7 @@ test('an answer is one of four shapes: 404 and 503 are "no support here", never 
 // ── the wire ─────────────────────────────────────────────────────────────────
 // A non-loopback origin, so the request skips the local-access gate and reaches the stubbed `fetch`.
 const ORIGIN = 'https://machine.example';
+const SECRET = 's'.repeat(32);
 
 async function with_fetch<T>(stub: (url: string, init?: RequestInit) => Promise<Response>, run: () => Promise<T>): Promise<T> {
     const real = globalThis.fetch;
@@ -154,6 +159,8 @@ async function with_fetch<T>(stub: (url: string, init?: RequestInit) => Promise<
 test('GET /update answers the view; POST /update sends {"action": …} and its 202 is the view too', async () => {
     const calls: Array<{ url: string; method: string; body: unknown }> = [];
     const stub = async (url: string, init?: RequestInit): Promise<Response> => {
+        if (url === `${ORIGIN}/decision-secret`) return Response.json({ secret: SECRET });
+        if (init?.method === 'POST') assert.equal(new Headers(init.headers).get(DECISION_SECRET_HEADER), SECRET);
         calls.push({ url, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : null });
         return Response.json(wire({ phase: init?.method === 'POST' ? 'pulling' : 'idle' }), { status: init?.method === 'POST' ? 202 : 200 });
     };

@@ -21,10 +21,12 @@ while [ -L "$SELF" ]; do                      # run through a symlink on PATH: f
 done
 PLUGIN="$(cd "$(dirname "$SELF")/.." && pwd)"  # plugins/claude-skills
 
+LAUNCH='import sys; sys.path.insert(0, sys.argv.pop(1)); from claude_skills.link import main; sys.exit(main())'
 for py in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
   command -v "$py" >/dev/null 2>&1 || continue
-  "$py" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null || continue
-  PYTHONPATH="$PLUGIN${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -m claude_skills.link "$@"
+  "$py" -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null || continue
+  # Never `python -m`, which imports from the caller's directory first: owned by plugins/worktree/scripts/wt.
+  exec "$py" -I -c "$LAUNCH" "$PLUGIN" "$@"
 done
 
 echo "link-skills: no python >= 3.10 found" >&2

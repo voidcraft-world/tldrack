@@ -36,7 +36,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Generic, TypeVar
 
-from tldrack import headless
+from tldrack import headless, rack_stats
 from tldrack.claude_cli import (
     CALL_TIMEOUT_SECONDS,
     MAX_TURN_BUDGET_USD,
@@ -49,7 +49,7 @@ from tldrack.claude_cli import (
 )
 from tldrack.review_clients import recorded_client
 from tldrack.review_plan import FiveHourLimit, Usage, nothing_said, plan_room
-from tldrack.review_sandbox import Isolation, Room, Seatbelt, canary_holds
+from tldrack.review_sandbox import Ended, Isolation, Room, Seatbelt, canary_holds
 from tldrack.shared_memory import MEMORY_REV_MAX
 
 T = TypeVar("T")
@@ -88,10 +88,12 @@ class AnswerRefused(ValueError):
 @dataclass(frozen=True)
 class CallKind:
     """What one kind of report asks, the same for every packet: a constant of the caller's module. `schema` is what the
-    client holds the reply to, so a model can correct itself within its turns; the validator is the check that counts."""
+    client holds the reply to, so a model can correct itself within its turns; the validator is the check that counts.
+    `feature` is who asks, for the rack's own usage (`rack_stats.FEATURES`)."""
 
     instruction: str
     schema: Mapping[str, Any]
+    feature: str
 
 
 @dataclass(frozen=True)
@@ -274,6 +276,13 @@ def run_call(
             stderr_max=limits.stderr_bytes,
             cancel=cancel,
         )
+    run = _read_run(ended, validate, setup, login)
+    rack_stats.note_used(kind.feature, login.account, model, run.usage, ok=run.reason is None)
+    return run
+
+
+def _read_run(ended: Ended, validate: Callable[[object], T], setup: CallSetup, login: CallLogin) -> CallRun[T]:
+    """What the client left behind, as the call's outcome. Its plan reading is kept whatever the outcome."""
     try:
         events = _read_events(ended.stdout)
     except (ValueError, RecursionError, OverflowError):

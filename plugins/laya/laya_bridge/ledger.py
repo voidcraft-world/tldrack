@@ -749,6 +749,28 @@ def active_code(base: Path, surface: str) -> str:
     return files.shared_tail(base / LEDGER_DIRNAME / f"{surface}.jsonl", READ_MAX_BYTES).read()[0]
 
 
+def daily(base: Path | None, days: int, now: datetime | None = None) -> list[dict]:
+    """`{day, surface, calls, ms}` per local calendar day of the last `days`, today included, oldest first: how often
+    Laya was asked, and how long it took in all. A day can lack rows a rotated segment took with it (`KEEP_SEGMENTS`)."""
+    if base is None:
+        return []
+    today = (now or utc_now()).astimezone()
+    first = (today - timedelta(days=days - 1)).date()
+    since = rows.utc_stamp((today - timedelta(days=days)).astimezone(timezone.utc))
+    counts: dict[tuple[str, str], list[int]] = {}
+    for surface in surfaces(base):
+        for row in iter_rows(base, surface, since=since):
+            if row["kind"] != "decision":
+                continue
+            day = datetime.fromisoformat(row["at"]).astimezone().date()
+            if day < first:
+                continue
+            held = counts.setdefault((day.isoformat(), surface), [0, 0])
+            held[0] += 1
+            held[1] += row["ms"] if type(row.get("ms")) is int else 0
+    return [{"day": day, "surface": surface, "calls": calls, "ms": ms} for (day, surface), (calls, ms) in sorted(counts.items())]
+
+
 def summary(base: Path | None, days: int, now: datetime | None = None) -> dict[str, dict]:
     """`{surface: {decisions, shown, dismissed, accepted, converted, expired, last_at}}` over the
     decisions made in the last `days` (their reactions counted whenever they came). Surfaces with

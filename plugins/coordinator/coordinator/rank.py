@@ -288,10 +288,12 @@ def run_rank(
                 env=call["env"],
             )
     except subprocess.TimeoutExpired:
+        _note(profiles, call, None)
         return {}, f"the classification pass timed out after {timeout}s — findings are unranked"
     except OSError as exc:
         return {}, f"could not run the classification pass ({type(exc).__name__}) — findings are unranked"
 
+    _note(profiles, call, completed.stdout)
     envelope = _extract_json(completed.stdout)
     if completed.returncode != 0:
         # The CLI writes its envelope on stdout even when it exits non-zero (a
@@ -307,6 +309,13 @@ def run_rank(
     if not ranking:
         return {}, "the classification pass returned nothing usable — findings are unranked"
     return ranking, None
+
+
+def _note(profiles: object, call: dict, stdout: str | None) -> None:
+    """Tell the host what the call used, for its STATS page. A host that keeps no count has no `note_call`."""
+    note = getattr(profiles, "note_call", None)
+    if callable(note):
+        note("ranking", call, stdout)
 
 
 def _extract_json(text: object):

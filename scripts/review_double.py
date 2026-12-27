@@ -205,10 +205,11 @@ while True:
     hook("Stop", last_assistant_message="Done.")
 """
 
-#: `tldrack` as a worker types it: this checkout's, whatever the machine has installed.
+#: `tldrack` as a worker types it: this checkout's, whatever the machine has installed and whatever folder the worker is
+#: in (`-I`: owned by bridge/tldrack/own_python.py — see the note there).
 TLDRACK = """\
 #!/bin/sh
-exec {python} -m tldrack.main "$@"
+exec {python} -I -m tldrack.main "$@"
 """
 
 
@@ -326,7 +327,8 @@ def main() -> None:
 
     def bridge_argv(python: str, *rest: Any) -> list[str]:
         """`up` starts the bridge through this file, with the arguments it would have had."""
-        _python, _dash_m, _module, *given = real_argv(python, *rest)
+        argv = real_argv(python, *rest)
+        given = argv[argv.index("tldrack.main") + 1 :]
         return [python, str(Path(__file__).resolve()), *mine, *given]
 
     ensure.bridge_argv = bridge_argv

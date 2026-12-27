@@ -38,6 +38,7 @@ export default defineConfig({
                 playbooks: page('playbooks.html'),
                 findings: page('findings.html'),
                 decisions: page('decisions.html'),
+                stats: page('stats.html'),
             },
         },
     },

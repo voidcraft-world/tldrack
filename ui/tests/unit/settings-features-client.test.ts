@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { DECISION_SECRET_HEADER } from '@tldrack/schemas/lead.ts';
+
+import { decision_secret_cache } from '../../src/agent-rack/decision-secret.ts';
+
 import { set_bridge_origin } from '../../src/config/bridge-origin.ts';
 import {
     changes_needed,
@@ -179,10 +183,14 @@ async function with_fetch<T>(stub: (url: string, init?: RequestInit) => Promise<
     }
 }
 
-test('GET /features answers the view; POST /features sends {"set": …} and answers the view after it', async () => {
-    const calls: Array<{ url: string; method: string; body: unknown }> = [];
+const SECRET = 's'.repeat(32);
+
+test('GET /features answers the view; POST /features sends {"set": …} with the decision secret and answers the view after it', async () => {
+    const calls: Array<{ url: string; method: string; body: unknown; secret: string | null }> = [];
     const stub = async (url: string, init?: RequestInit): Promise<Response> => {
-        calls.push({ url, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : null });
+        if (url === `${ORIGIN}/decision-secret`) return Response.json({ secret: SECRET });
+        const secret = new Headers(init?.headers).get(DECISION_SECRET_HEADER);
+        calls.push({ url, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : null, secret });
         return Response.json({ features: [row({ on: init?.method !== 'POST' })], error: null });
     };
     const read = await with_fetch(stub, fetch_features);
@@ -192,13 +200,43 @@ test('GET /features answers the view; POST /features sends {"set": …} and answ
     assert.ok(written.ok);
     assert.equal(written.data.features[0]?.on, false);
     assert.deepEqual(calls, [
-        { url: `${ORIGIN}/features`, method: 'GET', body: null },
-        { url: `${ORIGIN}/features`, method: 'POST', body: { set: { code_watch: false } } },
+        { url: `${ORIGIN}/features`, method: 'GET', body: null, secret: null },
+        { url: `${ORIGIN}/features`, method: 'POST', body: { set: { code_watch: false } }, secret: SECRET },
     ]);
 });
 
+test('a write the bridge refuses the page is sent once more with a fresh secret, and then says why', async () => {
+    const sent: (string | null)[] = [];
+    let handed = 0;
+    const restarted = (answers: number[]) => async (url: string, init?: RequestInit): Promise<Response> => {
+        if (url.endsWith('/decision-secret')) return Response.json({ secret: String(++handed).repeat(32) });
+        sent.push(new Headers(init?.headers).get(DECISION_SECRET_HEADER));
+        return Response.json({ features: [row({})], error: 'wrong decision secret' }, { status: answers.shift() });
+    };
+    // The secret of the test above is still held: the bridge restarted since.
+    assert.ok((await with_fetch(restarted([403, 200]), () => set_features({ code_watch: true }))).ok);
+    assert.deepEqual(sent, [SECRET, '1'.repeat(32)]);
+    const shut = await with_fetch(restarted([403, 403]), () => set_features({ code_watch: true }));
+    assert.deepEqual([!shut.ok && shut.kind, !shut.ok && shut.status, sent.length], ['refused', 403, 4]);
+});
+
+test('with no secret nothing is written, and a dead bridge is told from one that will not hand it over', async () => {
+    const asked: string[] = [];
+    const no_secret = (answer: () => Response) => async (url: string): Promise<Response> => {
+        asked.push(new URL(url).pathname);
+        return answer();
+    };
+    set_bridge_origin(ORIGIN);
+    decision_secret_cache((path) => `${ORIGIN}${path}`).invalidate();
+    const refused = await with_fetch(no_secret(() => Response.json({}, { status: 403 })), () => set_features({ code_watch: true }));
+    assert.deepEqual([!refused.ok && refused.kind, !refused.ok && refused.status], ['refused', 403]);
+    const dead = await with_fetch(no_secret(() => { throw new TypeError('fetch failed'); }), () => set_features({ code_watch: true }));
+    assert.deepEqual([!dead.ok && dead.kind, !dead.ok && dead.status], ['unreachable', 0]);
+    assert.deepEqual(new Set(asked), new Set(['/decision-secret']));
+});
+
 test('a refusal carries the bridge’s sentence, an older bridge is "missing", silence is "unreachable"', async () => {
-    const refused = await with_fetch(async () => Response.json({ error: 'unknown feature: nope' }, { status: 400 }), () => set_features({ nope: true }));
+    const refused = await with_fetch(async (url) => url.endsWith('/decision-secret') ? Response.json({ secret: SECRET }) : Response.json({ error: 'unknown feature: nope' }, { status: 400 }), () => set_features({ nope: true }));
     assert.deepEqual([refused.ok, !refused.ok && refused.kind, !refused.ok && refused.error], [false, 'refused', 'unknown feature: nope']);
 
     const missing = await with_fetch(async () => Response.json({ error: 'not found' }, { status: 404 }), fetch_features);
@@ -216,4 +254,19 @@ test('a 200 that is not a feature list is "invalid", never data', async () => {
     const result = await with_fetch(async () => Response.json({ sections: [] }), fetch_features);
     assert.equal(!result.ok && result.kind, 'invalid');
     assert.match(!result.ok ? result.error : '', /a feature list this page cannot read/);
+});
+
+test('a press an older bridge’s preflight stops goes once more without the secret, and one a current bridge took is not made twice', async () => {
+    const pressed: boolean[] = [];
+    const across = (plain: () => Response) => async (url: string, init?: RequestInit): Promise<Response> => {
+        if (url.endsWith('/decision-secret')) return Response.json({ secret: SECRET });
+        pressed.push(new Headers(init?.headers).has(DECISION_SECRET_HEADER));
+        if (pressed.at(-1)) throw new TypeError('fetch failed'); // the preflight, or an answer that was lost on the way
+        return plain();
+    };
+    const older = await with_fetch(across(() => Response.json({ features: [row({ on: false })], error: null })), () => set_features({ code_watch: false }));
+    assert.ok(older.ok && older.data.features[0]?.on === false);
+    const lost = await with_fetch(across(() => Response.json({}, { status: 403 })), () => set_features({ code_watch: false }));
+    assert.deepEqual([!lost.ok && lost.kind, !lost.ok && lost.status], ['unreachable', 0], 'the first press is the one reported');
+    assert.deepEqual(pressed, [true, false, true, false]);
 });

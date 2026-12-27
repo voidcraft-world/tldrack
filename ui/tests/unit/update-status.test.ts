@@ -507,3 +507,12 @@ test('how long ago the remote was asked', () => {
     assert.equal(at(47 * 3600), 'checked 47 h ago');
     assert.equal(at(72 * 3600), 'checked 3 days ago');
 });
+
+test('packages behind the lock are named, and are a step of their own before the restart', () => {
+    const due = view({ available: true, packages: 'stale' });
+    assert.deepEqual(plan_steps(due), ["install the bridge's packages", 'restart the bridge']);
+    const state = after_reply(initial_update_state(true), got(due), T0);
+    assert.equal(update_notice(state)?.detail, "install the bridge's packages · restart the bridge");
+    assert.match(update_headline(state, T0)?.line ?? '', /older packages than its lock pins/);
+    assert.equal(view().packages, 'unknown', 'a bridge that predates the key');
+});
