@@ -608,6 +608,14 @@ def next_text(plan: Mapping, plan_path: str) -> str:
 #: Where a brief's rules begin and where they end: `brief_text` writes both, `without_rules` reads them back.
 RULES_HEADING = "## Rules for every step"
 WHEN_DONE = "When the done-when line holds: "
+#: How a LEAD worker's brief ends, by whether its step has an operator gate: `brief_text` writes one, `is_led_brief` reads both.
+LED_ENDINGS = {
+    gated: f"{WHEN_DONE}finish with `tldrack lead ready`. {instruction}"
+    for gated, instruction in (
+        (True, "The operator decides. Do not tick it."),
+        (False, "Your lead's close ticks the plan; do not tick it."),
+    )
+}
 
 
 def brief_text(plan: Mapping, step_id: str, plan_path: str, *, led: bool = False, rules: bool = True) -> str:
@@ -644,8 +652,7 @@ def brief_text(plan: Mapping, step_id: str, plan_path: str, *, led: bool = False
     elif plan.get("rules"):
         lines += ["", f"The plan's rules for every step: tldrack plan brief {step['id']} --plan {plan_path}"]
     if led:
-        instruction = "The operator decides. Do not tick it." if gated else "Your lead's close ticks the plan; do not tick it."
-        lines += ["", f"{WHEN_DONE}finish with `tldrack lead ready`. {instruction}"]
+        lines += ["", LED_ENDINGS[gated]]
     elif gated:
         lines += [
             "",
@@ -654,6 +661,12 @@ def brief_text(plan: Mapping, step_id: str, plan_path: str, *, led: bool = False
     else:
         lines += ["", f'{WHEN_DONE}tldrack plan done {step["id"]} "<the PR or branch>" --plan {plan_path}']
     return "\n".join(lines)
+
+
+def is_led_brief(text: str, step_id: str) -> bool:
+    """Whether `text` is `brief_text(…, led=True)` of `step_id` as some state of its plan gave it, and not a brief
+    somebody wrote or changed the end of."""
+    return text.startswith(f"# Step {step_id} · ") and text.endswith(tuple(LED_ENDINGS.values()))
 
 
 def without_rules(brief: str, instead: str) -> str:

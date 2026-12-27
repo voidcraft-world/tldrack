@@ -42,6 +42,23 @@ it. Line against line, never a substring: a stored brief rendered from the plan 
 (`plan_doc.add_note`), so every note shows exactly once whether it came before the registration or
 after it, and a brief the lead wrote by hand gets the plan's notes too. The mirror is current because
 the note pushes it, and `lead spawn` pushes it again before the worker starts (`lead/cli.py`).
+
+A STEP STARTS ON WHAT THE PLAN SAYS NOW. A tell is typed once the worker's turn is over (pane_typist.py §
+WHEN IT IS SAFE), so a correction sent after the spawn meets finished work. What a worker must know before it
+starts is in its brief or it comes too late. So a first spawn, right after its CLI pushed the plan
+(`plan_current`), does two things (`lead/service.py` `_spawn`):
+
+- It gives the step the brief the plan gives now (`led_brief`), in place of the one stored at the
+  registration, so a `change` corrected since then reaches the worker. Only a brief the plan gave is replaced
+  (`plan_doc.is_led_brief`): one the lead wrote is the lead's.
+- It refuses while the brief says the step follows something unfinished and no note says why it may start
+  (`unexplained`). A waived gate is the usual one: the brief reads `WAITS ON 1.2`, and only the lead knows it
+  was waived. The note opens with that step's id. What the run's own order holds is not asked about: the
+  bridge spawns nothing before that has landed. An operator gate is, since its work can land with no verdict.
+
+A plan that could not be pushed changes nothing here: the mirror may be older than the stored brief. That a
+pin never moved, or that an earlier step did part of the work, no check can see: `before_it_starts` tells a
+lead who sends it to a starting worker where it belongs.
 """
 
 from __future__ import annotations
@@ -51,7 +68,7 @@ from collections.abc import Callable, Mapping, Sequence
 
 from tldrack import plan_doc
 from tldrack.lead.close import merge_proof
-from tldrack.lead.runs import kind_token
+from tldrack.lead.runs import MAX_BRIEF, kind_token
 from tldrack.plan_doc import PlanError
 
 #: A worker is on the step, or its work is waiting on the lead.
@@ -90,6 +107,60 @@ def notes_to_add(run_step: Mapping, stored_brief: str, plan: Mapping | None) -> 
             carried.add(line[len(plan_doc.NOTES_LEAD) :].strip())
     notes = plan_doc.note_lines(plan_doc.step_of(plan, plan_step_id).get("notes"))
     return [note for note in dict.fromkeys(notes) if note not in carried]
+
+
+def led_brief(plan: Mapping, plan_step_id: str, plan_path: str) -> str:
+    """The brief a run step gets from its plan step. One too long for the store says where the rules are instead."""
+    text = plan_doc.brief_text(plan, plan_step_id, plan_path, led=True)
+    return text if len(text) <= MAX_BRIEF else plan_doc.brief_text(plan, plan_step_id, plan_path, led=True, rules=False)
+
+
+def current_brief(run_step: Mapping, plan: Mapping, plan_path: str) -> str | None:
+    """The step's brief as the plan gives it now, or None to keep the stored one (module note: a step starts on what
+    the plan says now)."""
+    plan_step_id = plan_step_of(run_step, plan)
+    if plan_step_id is None or not plan_doc.is_led_brief(run_step["brief"], plan_step_id):
+        return None
+    text = led_brief(plan, plan_step_id, plan_path)
+    return text if text != run_step["brief"] and len(text) <= MAX_BRIEF else None
+
+
+def unexplained(run_step: Mapping, run_steps: Sequence[Mapping], plan: Mapping) -> list[str]:
+    """The unfinished plan steps this one follows with no note that opens with their id (module note: a step starts
+    on what the plan says now). Empty for a brief the lead wrote: it does not say that the step waits."""
+    plan_step_id = plan_step_of(run_step, plan)
+    if plan_step_id is None or not plan_doc.is_led_brief(run_step["brief"], plan_step_id):
+        return []
+    step = plan_doc.step_of(plan, plan_step_id)
+    if step["state"] in plan_doc.SETTLED:  # it takes no note, so none is asked for
+        return []
+    gates = {row["id"] for row in plan["steps"] if row.get("gate") == "operator"}
+    ordered = {plan_step_of(row, plan) for row in run_steps if row["step_id"] in run_step["after"]} - gates
+    explained = {token for line in plan_doc.note_lines(step.get("notes")) for token in leading_tokens(line)}
+    return [dep for dep in plan_doc.waits_on(plan, step) if dep not in ordered and dep not in explained]
+
+
+def unexplained_refusal(run_step: Mapping, plan: Mapping, deps: Sequence[str]) -> str:
+    """Why a spawn waits for a note on each of `deps`, with the command that writes it."""
+    target = plan_step_of(run_step, plan)
+    notes = "; ".join(f'`tldrack plan note {target} "{dep}: <why {target} may start now>"`' for dep in deps)
+    return (
+        f"plan step {target} follows {', '.join(deps)}, not done in the plan, and its brief does not say why it may start. "
+        f"A tell after the spawn comes too late. If it may start, say so first: {notes}. Then spawn it again"
+    )
+
+
+def before_it_starts(run_step: Mapping, plan: Mapping | None, tell: str) -> str:
+    """What a lead hears when it tells a worker that is still starting (module note: a step starts on what the plan
+    says now)."""
+    late = f"{run_step['step_id']} reads this only when its first turn ends."
+    target = plan_step_of(run_step, plan) if plan is not None else None
+    if target is None:
+        return late
+    return (
+        f'{late} Must it know this before it starts? `tldrack plan note {target} "…"` now: its brief carries every note '
+        f"written before it runs `tldrack lead brief`. Then `tldrack lead drop {tell}`."
+    )
 
 
 def annotate(state: dict, plan_for_path: Callable[[object], dict | None]) -> dict:

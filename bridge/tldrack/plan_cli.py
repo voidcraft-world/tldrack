@@ -70,8 +70,8 @@ def resolve(plan_arg: str | None) -> Path:
     raise click.ClickException(f"name the plan: --plan <file> (or ${PLAN_ENV}). The rack knows no plan this session follows")
 
 
-def tell_rack(path: Path, plan: dict, page: str, *, required: bool = False) -> None:
-    """Push the plan as written. Never fails a tick (module note); `sync` passes `required`."""
+def tell_rack(path: Path, plan: dict, page: str, *, required: bool = False) -> bool:
+    """Push the plan as written, and say whether it landed. Never fails a tick (module note); `sync` passes `required`."""
     body = {"path": str(path), "plan": plan, "page": page, "session": own_session()}
     try:
         bridge_call("/plan", body, missing=MISSING, timeout=PUSH_TIMEOUT)
@@ -79,6 +79,8 @@ def tell_rack(path: Path, plan: dict, page: str, *, required: bool = False) -> N
         if required:
             raise
         click.echo(f"the rack was not told ({err.message}). The file is written; `tldrack plan sync` tells it later.", err=True)
+        return False
+    return True
 
 
 def changed(path: Path, mutate: Callable[[dict], T], *, restamp: bool = False) -> tuple[dict, T]:
