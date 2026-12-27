@@ -70,7 +70,7 @@ describe('one bug, reported 25 times', () => {
 
     test('one press resolves all 25, and SOLVED shows the pull request', async () => {
         await post_from_pane(SESSION, '/findings/fix', [{ submission_id: 'journey-fix-0001', id: ids[9], ref: PULL }]);
-        await row(BUG).getByText('Fix waits').waitFor({ timeout });
+        await row(BUG).getByText('Ready for you').waitFor({ timeout });
         await row(BUG).locator('.problems__open').click({ timeout });
         await page.locator('.pane [data-act="resolve"]', { hasText: 'example/shop#12' }).waitFor({ timeout });
         await press('resolve');

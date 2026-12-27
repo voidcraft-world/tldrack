@@ -36,6 +36,8 @@ import { base_url } from './use-section.ts';
 
 const props = defineProps<{
     problems: readonly Problem[];
+    /** Pull requests to ask about beside theirs: those of fix jobs whose session is still open. */
+    also: readonly string[];
     /** Every finding was read, so every problem here is whole. */
     whole: boolean;
     /** A press is out, from here or from elsewhere on the page. */
@@ -64,7 +66,7 @@ const reader = create_landed_reader({
         if (!gone) landed.value = reader.view();
     },
 });
-const drawn = computed(() => fixes_drawn(props.problems));
+const drawn = computed(() => [...new Set([...fixes_drawn(props.problems), ...props.also])]);
 watch(
     () => drawn.value.join('\n'),
     () => reader.want(drawn.value),

@@ -29,6 +29,8 @@ import {
 import type { FindingsOutcome } from '../agent-rack/findings-client.ts';
 import type { Answer } from '../agent-rack/paged-reads.ts';
 import {
+    CLOSED_WORD,
+    LANDED_WORD,
     change_since,
     counted,
     decide_problem,
@@ -142,8 +144,8 @@ const misleads = (ref: string): boolean => ref.startsWith('https:') && !opens_as
 /** Beside a fix in the list. Null when it is not known: nothing is said there that may be false. */
 export function landed_word({ ref, state }: FixLanded): string | null {
     if (state === 'unknown' || misleads(ref)) return null;
-    if (state === 'landed') return 'landed';
-    if (state === 'closed') return 'pull request closed';
+    if (state === 'landed') return LANDED_WORD;
+    if (state === 'closed') return CLOSED_WORD;
     const change = fix_change(ref);
     return typeof change === 'object' && change.kind === 'pull' ? 'pull request open' : 'not on the default branch';
 }

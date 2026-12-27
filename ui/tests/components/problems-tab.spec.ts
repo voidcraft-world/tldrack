@@ -19,6 +19,8 @@ import { show_on_rack } from '../../src/agent-rack/rack-focus-ask.ts';
 import { local_fetch } from '../../src/engine/terminal/local-network-gate.ts';
 import FindingsPage from '../../src/findings-page/FindingsPage.vue';
 import ProblemsTab from '../../src/findings-page/ProblemsTab.vue';
+import { problems_in } from '../../src/findings-page/problems-view.ts';
+import { SHOP, TIDES, at_work, fixes_bridge, lineage_of, make_job, over, type FixesBridge } from '../fixes-bridge.ts';
 
 vi.mock('../../src/engine/terminal/local-network-gate.ts', () => ({ local_fetch: vi.fn() }));
 vi.mock('../../src/agent-rack/rack-focus-ask.ts', async (load) => ({ ...(await load<object>()), show_on_rack: vi.fn() }));
@@ -44,6 +46,10 @@ let broken_before: number | null;
 let matches: { id: string; strength: string }[] | null;
 /** What GitHub says of each fix, by its ref; null: a bridge from before that route. */
 let landed: Record<string, FixLandedState> | null;
+/** The fix jobs; null: a bridge from before them. */
+let fixes: FixesBridge | null;
+/** Live rows of the rack beside the one that reports. */
+let sessions: object[];
 let page: VueWrapper;
 
 function report(seq: number, more: Partial<FindingRecord> = {}): FindingRecord {
@@ -93,7 +99,7 @@ const status = (code: number) => Response.json({}, { status: code });
 const routes: Record<string, (query: URLSearchParams, init?: RequestInit) => unknown> = {
     '/features': () => ({ features: [{ key: 'shared_memory', on: true }] }),
     '/decision-secret': () => ({ secret: 'c'.repeat(64) }),
-    '/snapshot': () => ({ sessions: [{ session: 's1', auto_name: 'Rename board', state: 'idle', lineage: { id: BASE.source.lineage, created_at: 1 } }] }),
+    '/snapshot': () => ({ sessions: [{ session: 's1', auto_name: 'Rename board', state: 'idle', lineage: { id: BASE.source.lineage, created_at: 1 } }, ...sessions] }),
     '/findings/counts': () => ({ open: store.filter(({ state }) => state === 'open').length, deferred: 0, resolved: 0, dismissed: 0 }),
     '/findings': (query) => {
         const id = query.get('id');
@@ -117,6 +123,9 @@ const routes: Record<string, (query: URLSearchParams, init?: RequestInit) => unk
         const { fixes } = JSON.parse(String(init!.body)) as FixLandedRequest;
         return { fixes: fixes.map(({ ref }) => ({ ref, state: says[ref] ?? 'unknown', reason: says[ref] ? null : 'signed_out' })) };
     },
+    '/fixes': (query) => (fixes ? fixes.get('/fixes', query) : status(404)),
+    '/fixes/counts': (query) => (fixes ? fixes.get('/fixes/counts', query) : status(404)),
+    '/fixes/action': (_, init) => (fixes ? fixes.act(JSON.parse(String(init!.body))) : status(404)),
     '/findings/action': (_, init) => {
         const answer = instead;
         instead = null;
@@ -127,6 +136,8 @@ const routes: Record<string, (query: URLSearchParams, init?: RequestInit) => unk
 beforeAll(async () => {
     await import('../../src/findings-page/ProblemsTab.vue');
     await import('../../src/findings-page/ResolveFixed.vue');
+    await import('../../src/findings-page/FixDesk.vue');
+    await import('../../src/findings-page/FixState.vue');
 }, 60_000);
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
@@ -139,6 +150,8 @@ beforeEach(() => {
     broken_before = null;
     matches = null;
     landed = null;
+    fixes = null;
+    sessions = [];
     vi.mocked(local_fetch).mockImplementation(async (input, init) => {
         const url = new URL(String(input));
         const answer = (await routes[url.pathname]?.(url.searchParams, init)) ?? status(404);
@@ -509,6 +522,236 @@ test('a failed read of what has landed is said, and is asked again by a press', 
     expect(show_fixed().exists()).toBe(false);
     await click('[data-act="ask-landed"]');
     expect(show_fixed().text()).toBe('RESOLVE ALL FIXED · 1');
+});
+
+// ── FIX (`FixDesk.vue`): when a job is read and what a lost answer is worth is in `unit/fix-jobs.test.ts` ──
+
+/** A bridge with fix jobs over the problems of `store`, as a press finds them. */
+function with_fixes(): FixesBridge {
+    fixes = fixes_bridge((subject) => {
+        const problem = problems_in(store).find(({ id }) => id === subject);
+        return problem && { rev: held(subject).rev, standing: problem.standing };
+    });
+    return fixes;
+}
+async function open_fixes(): Promise<void> {
+    await open();
+    await vi.waitFor(() => page.get('.desk'), { timeout: 5_000, interval: 10 });
+    await settle();
+}
+const line_row = (seq: number) => page.findAll('.problems__row').find((one) => one.find(`[data-problem="${id_of(seq)}"]`).exists())!;
+const word = (seq: number) => line_row(seq).get('.problems__standing').text();
+const words = () => page.findAll('.problems__standing').reduce<Record<string, number>>((said, one) => ({ ...said, [one.text()]: (said[one.text()] ?? 0) + 1 }), {});
+const start_row = (seq: number) => page.get(`[data-start="${id_of(seq)}"]`);
+const has = (act_name: string) => page.find(`[data-act="${act_name}"]`).exists();
+const press_in = async (seq: number, act_name: string) => {
+    await line_row(seq).get(`[data-act="${act_name}"]`).trigger('click');
+    await settle();
+};
+
+test('one fix is started with two presses, and its row works until its pull request is there', async () => {
+    store = [report(1), report(2)];
+    const bridge = with_fixes();
+    await open_fixes();
+    expect(words()).toEqual({ 'To do': 2 });
+    await press_in(1, 'fix');
+    expect(bridge.actions).toEqual([]);
+    expect(document.activeElement?.textContent).toBe('FIX 1 problem');
+    expect(page.get('.start__what').text()).toMatch(/^Starts 1 agent in shop\. Each agent is a session of its own and uses your plan\./);
+    expect(page.get<HTMLSelectElement>('.start [data-act="fix-limit"]').element.value).toBe('3');
+    await click('[data-act="start-fixes"]');
+    expect(bridge.actions).toMatchObject([{ action: 'start', subjects: [{ id: HEAD, if_rev: 1, repository: SHOP }] }]);
+    expect(page.find('.start').exists()).toBe(false);
+    expect(page.get('.desk__said').text()).toBe('1 fix job queued.');
+    expect(document.activeElement?.textContent).toBe('1 fix job queued.');
+    expect([word(1), word(2), line_row(1).get('.fix').text()]).toEqual(['Working', 'To do', expect.stringMatching(/^queued\s*STOP$/)]);
+
+    bridge.work(HEAD);
+    sessions = [{ session: 'fix-1', state: 'busy', lineage: { id: lineage_of(1), created_at: 1 } }];
+    await poll();
+    expect(page.get('.desk__line').text()).toBe('1 working · 0 queued · 0 ready');
+    await line_row(1).get('.fix__session').trigger('click');
+    expect(vi.mocked(show_on_rack).mock.calls.map(([session]) => session)).toEqual(['fix-1']);
+
+    bridge.move(HEAD, over(1, { state: 'ready', pr: PULL }));
+    await poll();
+    expect([word(1), line_row(1).find('[data-act]').exists()]).toEqual(['Ready for you', false]);
+    landed = { [PULL]: 'open' };
+    change(HEAD, { fix: { ref: PULL, at: 1_797_003_200, by: 'agent' } });
+    await poll();
+    await vi.waitFor(() => expect(line_row(1).text()).toContain('fix example/shop#12 · pull request open'), { timeout: 5_000, interval: 10 });
+});
+
+test('60 problems are started from one box, three at once, and what another page took meanwhile is left out', async () => {
+    store = Array.from({ length: 60 }, (_, i) => report(i + 1));
+    const bridge = with_fixes();
+    bridge.suggests = { [id_of(7)]: null, [id_of(8)]: null };
+    await open_fixes();
+    expect(page.get('[data-act="fix-all"]').text()).toBe('FIX ALL · 60');
+    await click('[data-act="fix-all"]');
+    expect(page.get('.start__what').text()).toContain('Starts 58 agents in shop, at most 3 at once.');
+    await page.get('[data-act="where-all"]').setValue(TIDES);
+    expect(page.get('.start__what').text()).toContain('Starts 60 agents in shop, tide-table, at most 3 at once.');
+
+    bridge.jobs.push(make_job(1, id_of(9), at_work(1)));
+    change(id_of(10), { repeats: 1 });
+    await poll();
+    expect(start_row(9).text()).toContain('A fix job has it already.');
+    expect(start_row(10).text()).toContain('Changed since you opened this list: 1 report changed.');
+    bridge.jobs.push(make_job(2, id_of(11), at_work(2))); // and this page has not polled since
+    expect(page.get('[data-act="start-fixes"]').text()).toBe('START 58');
+    await click('[data-act="start-fixes"]');
+    expect(page.get('.start__said').text()).toBe('57 of 58 fix jobs queued. Left 1: “Bug 11” (a fix job has it already).');
+    expect(words()).toEqual({ Working: 59, 'To do': 1 });
+    expect(page.get('.desk__line').text()).toBe('2 working · 57 queued · 0 ready');
+    expect(bridge.jobs.filter(({ repository }) => repository === TIDES).map(({ subject }) => subject).sort()).toEqual([id_of(7), id_of(8)]);
+    await page.get('.start [data-act="fix-limit"]').setValue('5');
+    await settle();
+    expect(bridge.limit).toBe(5);
+
+    await click('[data-act="close-start"]');
+    await click('[data-act="stop-queued"]');
+    expect(bridge.actions.some(({ action }) => action === 'stop_queued')).toBe(false);
+    expect(page.get('[data-act="stop-queued"]').text()).toBe('STOP QUEUED? PRESS AGAIN');
+    await click('[data-act="stop-queued"]');
+    expect(page.get('.desk__said').text()).toBe('Stopped 57 queued jobs. What is at work goes on.');
+    expect(words()).toEqual({ Working: 2, 'To do': 58 });
+});
+
+test('a start without an answer is sent again only by a press, and as the same press', async () => {
+    store = [report(1), report(2)];
+    const bridge = with_fixes();
+    bridge.instead = ['dropped'];
+    await open_fixes();
+    for (const seq of [1, 2]) await page.get(`input[aria-label="Select: Bug ${seq}"]`).setValue(true);
+    expect(page.get('[data-act="fix-ticked"]').text()).toBe('FIX 2');
+    await click('[data-act="fix-ticked"]');
+    await start_row(2).get('input').setValue(false);
+    await click('[data-act="start-fixes"]');
+    expect(page.get('.start__said').text()).toContain('The bridge did not answer');
+    expect(start_row(2).get('input').attributes('disabled')).toBeDefined();
+    await poll();
+    await poll();
+    expect([bridge.actions.length, bridge.jobs.length, has('start-fixes')]).toEqual([1, 0, false]);
+    await click('[data-act="send-again"]');
+    expect(bridge.actions[1]).toEqual(bridge.actions[0]);
+    expect([bridge.jobs.length, page.find('.start').exists()]).toEqual([1, false]);
+    // What was started is not selected any more.
+    expect(page.get('.problems__group').text()).toContain('1 problem selected');
+});
+
+test('a problem without a repository is left out until the operator chooses one', async () => {
+    store = [report(1)];
+    const bridge = with_fixes();
+    bridge.suggests = { [HEAD]: null };
+    await open_fixes();
+    await click(`[data-problem="${HEAD}"]`);
+    await click('.pane [data-act="fix"]');
+    const start = () => page.get('[data-act="start-fixes"]');
+    expect([start().text(), start().attributes('disabled')]).toEqual(['START 0', '']);
+    await start_row(1).get('select').setValue(TIDES);
+    expect(start().text()).toBe('START 1');
+    await click('[data-act="start-fixes"]');
+    expect(bridge.jobs.map(({ repository }) => repository)).toEqual([TIDES]);
+    expect(pane().get('.pane__title').text()).toBe('Working · 1 report');
+});
+
+test('where it would be fixed is asked again by a press, and a rack that serves nothing says so', async () => {
+    store = [report(1)];
+    const bridge = with_fixes();
+    const get = bridge.get;
+    bridge.get = (path, query) => (query.has('suggest') ? status(500) : get(path, query));
+    await open_fixes();
+    await press_in(1, 'fix');
+    expect(page.get('.start').text()).toContain('Could not ask where these would be fixed: the bridge answered 500.');
+    Object.assign(bridge, { get, repositories: [] });
+    await click('[data-act="ask-where"]');
+    expect(page.get('.start').text()).toContain('The rack serves no repository that a job can work in.');
+    await click('[data-act="close-start"]');
+    expect(document.activeElement?.textContent).toContain('FIX ALL');
+});
+
+test('a job that ended short says why as text, and can be started again', async () => {
+    const bad = '<img src=x onerror="alert(1)">';
+    store = [report(1), report(2)];
+    const bridge = with_fixes();
+    bridge.jobs = [make_job(1, HEAD, over(1, { state: 'cannot', reason: bad })), make_job(2, id_of(2), over(2, { state: 'ended' }, 'gone'))];
+    await open_fixes();
+    expect(line_row(1).get('.fix__short').text()).toBe(`The agent could not fix it: ${bad}`);
+    expect(line_row(2).get('.fix__short').text()).toBe('Its session ended without a pull request.');
+    expect(page.find('main img').exists()).toBe(false);
+    expect(line_row(1).get('[data-act="fix"]').text()).toBe('FIX AGAIN');
+    expect(page.get('.desk__line').text()).toBe('0 working · 0 queued · 0 ready · 2 ended without a fix');
+});
+
+test('a pull request that was closed is set aside with two presses, and FIX is back', async () => {
+    store = [fixed(1), fixed(2)];
+    landed = { [pull(1)]: 'closed', [pull(2)]: 'open' };
+    const bridge = with_fixes();
+    bridge.jobs = [1, 2].map((seq) => make_job(seq, id_of(seq), over(seq, { state: 'ready', pr: pull(seq), settled_at: 1_797_001_000 })));
+    await open_fixes();
+    await vi.waitFor(() => expect(line_row(1).text()).toContain('pull request closed'), { timeout: 5_000, interval: 10 });
+    expect(line_row(2).find('[data-act="stop-fix"]').exists()).toBe(false);
+    await press_in(1, 'stop-fix');
+    expect([bridge.actions.length, line_row(1).get('[data-act="stop-fix"]').text()]).toEqual([0, 'SET ASIDE? PRESS AGAIN']);
+    await press_in(1, 'stop-fix');
+    expect(bridge.actions).toEqual([{ action: 'stop', job: bridge.jobs[0]!.id }]);
+    expect(page.get('.desk__said').text()).toContain('Set aside. Its pull request stays as it is on GitHub');
+    expect([word(1), line_row(1).get('[data-act="fix"]').text()]).toEqual(['To do', 'FIX']);
+    await click(`[data-problem="${id_of(2)}"]`);
+    expect(pane().get('[data-act="stop-fix"]').text()).toBe('SET ASIDE');
+    expect(pane().get('.fix').text()).toContain('example/shop#2 · pull request open');
+});
+
+test('sessions whose pull request has landed are closed together, also of what is resolved, and GitHub is asked once', async () => {
+    store = [fixed(1), fixed(2, { state: 'resolved', rev: 2, decided_at: 1_797_002_000 }), fixed(3)];
+    landed = { [pull(1)]: 'landed', [pull(2)]: 'landed', [pull(3)]: 'landed' };
+    const bridge = with_fixes();
+    bridge.jobs = [1, 2, 3].map((seq) => make_job(seq, id_of(seq), over(seq, { state: 'ready', pr: pull(seq), settled_at: 1_797_001_000 }, seq === 3 ? 'busy' : 'idle')));
+    await open_fixes();
+    await vi.waitFor(() => expect(page.get('[data-act="close-finished"]').text()).toBe('CLOSE 2 FINISHED'), { timeout: 5_000, interval: 10 });
+    const asked = vi.mocked(local_fetch).mock.calls.filter(([url]) => String(url).endsWith('/fixes/landed')).flatMap(([, init]) => (JSON.parse(String(init!.body)) as FixLandedRequest).fixes.map(({ ref }) => ref));
+    expect(asked.sort()).toEqual([pull(1), pull(2), pull(3)]);
+    await click('[data-act="close-finished"]');
+    expect(page.get('.desk').text()).toContain('Only idle sessions are closed');
+    await click('[data-act="close-finished"]');
+    expect(bridge.actions).toEqual([{ action: 'close_sessions', jobs: [bridge.jobs[1]!.id, bridge.jobs[0]!.id] }]);
+    expect(page.get('.desk__said').text()).toBe('Closed 2 sessions.');
+    expect(has('close-finished')).toBe(false);
+});
+
+test('a job at work is stopped with two presses, and a new session asks for the operator in its row', async () => {
+    store = [report(1)];
+    const bridge = with_fixes();
+    bridge.jobs = [make_job(1, HEAD, at_work(1, 'asks'))];
+    await open_fixes();
+    expect(line_row(1).get('.fix').text()).toMatch(/fix-1.*waits for an answer from you/s);
+    await press_in(1, 'stop-fix');
+    await press_in(1, 'stop-fix');
+    expect(page.get('.desk__said').text()).toContain('The session fix-1 stays open');
+    expect(word(1)).toBe('To do');
+});
+
+test('a bridge without fix jobs shows no FIX, and one that cannot read them says so', async () => {
+    store = [report(1), fixed(2)];
+    await open();
+    await poll();
+    expect([has('fix'), has('fix-all'), page.find('.desk').exists()]).toEqual([false, false, false]);
+    expect(words()).toEqual({ Open: 1, 'Fix waits': 1 });
+    page.unmount();
+    const bridge = with_fixes();
+    const get = bridge.get;
+    bridge.get = () => status(500);
+    await open('.desk__note');
+    expect(page.get('.desk__note').text()).toBe('Could not read the fix jobs: the bridge answered 500. Trying again.');
+    expect(has('fix')).toBe(false);
+    bridge.get = get;
+    await poll();
+    expect(has('fix')).toBe(true);
+    bridge.get = () => status(500);
+    await poll();
+    expect(page.get('.desk').text()).toContain('This is what was read before.');
+    expect(has('fix')).toBe(true);
 });
 
 // ── the list ─────────────────────────────────────────────────────────────────

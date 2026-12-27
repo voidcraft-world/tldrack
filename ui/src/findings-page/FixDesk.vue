@@ -1,0 +1,217 @@
+<script setup lang="ts">
+/**
+ * The fix jobs of the page, above the list (`ProblemsTab.vue`): how many work, wait and are ready, what is pressed about many of
+ * them, and the box that shows what FIX would start (`StartFixes.vue`). It tells the list where the fix of each problem stands.
+ * When the jobs are read and how a press is sent: owned by `fix-jobs.ts`. What a row says: owned by `fix-rows.ts`.
+ *
+ * A bridge from before the jobs draws nothing here, and the list is as it was: there is no FIX to press.
+ *
+ * CLOSE FINISHED closes the sessions of jobs whose pull request has landed, and only idle ones: owned by
+ * `bridge/tldrack/fixes/engine.py` — see the note there. Whether one landed is what the list's own reader of GitHub said.
+ */
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+
+import { watch_page_return } from '../agent-rack/page-return.ts';
+import { useArmedAction } from '../composables/useArmedAction.ts';
+import { create_fix_jobs, type FixJobsView } from './fix-jobs.ts';
+import { ARM_MS, finished_jobs, open_pulls, problem_fixes, type FixesView } from './fix-rows.ts';
+import FixLimit from './FixLimit.vue';
+import { at_least, counted, type Problem } from './problems-view.ts';
+import StartFixes from './StartFixes.vue';
+import { base_url } from './use-section.ts';
+
+const props = defineProps<{
+    problems: readonly Problem[];
+    /** Those in the view, with the search: what FIX ALL is about. */
+    listed: readonly Problem[];
+    /** Every finding was read. */
+    whole: boolean;
+    /** What is said beside each pull request, by its link. */
+    landed: ReadonlyMap<string, string>;
+    /** The problems that FIX was pressed for; a new list is a new press. */
+    asked: readonly string[] | null;
+}>();
+const emit = defineEmits<{
+    /** Null: the bridge has no fix jobs, or they were not read yet. */
+    fixes: [fixes: FixesView | null];
+    /** The pull requests worth asking about, beside those of the problems that wait. */
+    pulls: [refs: readonly string[]];
+    ask: [ids: readonly string[] | null];
+    queued: [ids: readonly string[]];
+}>();
+
+let gone = false;
+const view = shallowRef<FixJobsView | null>(null);
+const desk = create_fix_jobs({
+    base_url,
+    visible: () => !document.hidden,
+    on_change: () => {
+        if (!gone) view.value = desk.view();
+    },
+});
+let stop_return = (): void => {};
+onMounted(() => {
+    stop_return = watch_page_return((how) => {
+        if (how === 'visible') desk.refresh();
+    });
+    desk.refresh();
+});
+onBeforeUnmount(() => {
+    gone = true;
+    stop_return();
+    desk.dispose();
+});
+
+// ── what the list is told ────────────────────────────────────────────────────
+
+/** Until every job was read, nobody knows that a problem has none. */
+const known = computed(() => (view.value?.whole ? view.value : null));
+const jobs = computed(() => known.value?.jobs ?? []);
+const acting = computed(() => view.value?.acting ?? null);
+const fixes = computed(() => (known.value ? problem_fixes(props.problems, jobs.value) : null));
+watch([fixes, acting], () => emit('fixes', fixes.value && { rows: fixes.value, acting: acting.value, stop: (job) => void desk.stop(job) }));
+watch(
+    () => open_pulls(jobs.value).join('\n'),
+    (refs) => emit('pulls', refs ? refs.split('\n') : [])
+);
+
+// ── the line ─────────────────────────────────────────────────────────────────
+
+const counts = computed(() => view.value?.counts ?? null);
+const line = computed(() => {
+    if (!counts.value) return '';
+    const { working, queued, ready, short } = counts.value;
+    if (!working && !queued && !ready && !short) return '';
+    return `${working} working · ${queued} queued · ${ready} ready${short ? ` · ${short} ended without a fix` : ''}`;
+});
+const startable = computed(() => props.listed.filter(({ id }) => fixes.value?.get(id)?.can_fix).map(({ id }) => id));
+const finished = computed(() => finished_jobs(jobs.value, props.landed));
+
+const { armed, press, disarm } = useArmedAction(ARM_MS);
+watch(acting, disarm);
+
+// ── the box ──────────────────────────────────────────────────────────────────
+
+/** What came of a start that left nothing to decide. The next press puts it away. */
+const done = ref('');
+watch(acting, (now) => {
+    if (now !== null) done.value = '';
+});
+const said = computed(() => (done.value ? { ok: true, text: done.value } : view.value?.said));
+const status_line = ref<HTMLElement | null>(null);
+const said_line = ref<HTMLElement | null>(null);
+const all_button = ref<HTMLElement | null>(null);
+async function close(text = ''): Promise<void> {
+    done.value = text;
+    emit('ask', null);
+    // The button that was pressed is gone.
+    await nextTick();
+    (said_line.value ?? all_button.value ?? status_line.value)?.focus();
+}
+/** Which press on FIX the box is about, so that another one opens it afresh. */
+const opened = ref(0);
+watch(
+    () => props.asked,
+    (ids) => {
+        if (ids !== null) opened.value += 1;
+    }
+);
+</script>
+
+<template>
+    <div v-if="view && known" class="desk">
+        <div class="problems__acts">
+            <span ref="status_line" class="desk__line" role="status" tabindex="-1">{{ line }}</span>
+            <button
+                v-if="startable.length && !asked"
+                ref="all_button"
+                type="button"
+                class="rack-panel-action desk__go"
+                data-act="fix-all"
+                title="Shows what it would start. It starts nothing yet."
+                @click="emit('ask', startable)"
+            >
+                FIX ALL · {{ at_least(startable.length, whole) }}
+            </button>
+            <button
+                v-if="counts?.queued"
+                type="button"
+                class="rack-panel-action"
+                data-act="stop-queued"
+                title="What is at work goes on."
+                :disabled="acting !== null"
+                @click="press('queued', () => desk.stop_queued())"
+            >
+                {{ acting === 'stop_queued' ? 'STOPPING…' : armed === 'queued' ? 'STOP QUEUED? PRESS AGAIN' : 'STOP QUEUED' }}
+            </button>
+            <button
+                v-if="finished.length"
+                type="button"
+                class="rack-panel-action"
+                data-act="close-finished"
+                :disabled="acting !== null"
+                @click="press('close', () => desk.close_sessions(finished))"
+            >
+                {{ acting === 'close' ? 'CLOSING…' : `CLOSE ${finished.length} FINISHED${armed === 'close' ? '? PRESS AGAIN' : ''}` }}
+            </button>
+            <FixLimit
+                v-if="counts && (counts.queued || counts.working) && !asked"
+                :limit="counts.limit"
+                :disabled="acting !== null"
+                @limit="desk.set_limit"
+            />
+        </div>
+        <p v-if="armed === 'close'" class="desk__note">
+            The pull request of {{ counted(finished.length, 'job') }} has landed. Only idle sessions are closed, and their worktrees stay
+            for the rack's CLEANUP.
+        </p>
+        <p v-if="view.status === 'failed'" class="desk__note desk__note--warn" role="status">
+            Could not read the fix jobs again: {{ view.error }}. This is what was read before. Trying again.
+        </p>
+        <p v-if="said" ref="said_line" class="desk__note desk__said" tabindex="-1" :class="{ 'desk__note--warn': !said.ok }" role="status">
+            {{ said.text }}
+        </p>
+        <StartFixes
+            v-if="asked && fixes"
+            :key="opened"
+            :ids="asked"
+            :problems="problems"
+            :fixes="fixes"
+            :limit="counts?.limit ?? null"
+            :acting="acting !== null"
+            :start="desk.start"
+            :suggest="desk.suggest"
+            @close="close()"
+            @done="close"
+            @limit="desk.set_limit"
+            @queued="emit('queued', $event)"
+        />
+    </div>
+    <p v-else-if="view?.status === 'failed'" class="desk__note desk__note--warn" role="status">
+        Could not read the fix jobs: {{ view.error }}. Trying again.
+    </p>
+</template>
+
+<style scoped>
+.desk {
+    margin: 8px 0;
+}
+.desk__line {
+    font-variant-numeric: tabular-nums;
+}
+.desk__line:empty {
+    display: none;
+}
+.desk__go {
+    border-color: var(--fui-accent);
+    color: var(--rack-text);
+}
+.desk__note {
+    margin: 6px 2px;
+    color: var(--rack-muted);
+    overflow-wrap: anywhere;
+}
+.desk__note--warn {
+    color: var(--fui-warn);
+}
+</style>
