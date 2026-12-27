@@ -62,6 +62,7 @@ export interface DeviceSample {
     jobs: HostJobs | null;
     /** This machine only, null until its first read: who holds each slot of the resource lease (`schemas/src/resource-lease.ts`). */
     lease: LeaseStatus | null;
+    vitals_failed?: boolean;
     /** How full its disk is; null until its first check, and where the plugin predates it. */
     disk: DeviceDisk | null;
     /** Its battery; null on a device without one, until the first check, and where the plugin predates it. */
@@ -309,6 +310,12 @@ export function parse_thermal(raw: unknown): DeviceThermal | null {
     return cpu_c === null && battery_c === null ? null : { cpu_c, battery_c, age_s: num_or_null(doc.age_s) };
 }
 
+// The same check reads all three sensors. /state carries its error on disk, separate from the CPU stream's error.
+function vitals_failed(row: Record<string, unknown>): boolean {
+    const disk = row.disk as Record<string, unknown> | null;
+    return typeof disk?.error === 'string' && disk.error !== '';
+}
+
 /**
  * `/vitals`'s body (or `/disk`'s, which is its disks alone), or null when it is not one (the plugin is not
  * mounted, or predates the route).
@@ -320,6 +327,7 @@ export function parse_vitals(body: unknown): VitalsState | null {
     return {
         devices: doc.devices.flatMap((raw: unknown) => {
             const row = (raw ?? {}) as Record<string, unknown>;
+            if ((typeof row.error === 'string' && row.error) || vitals_failed(row)) return [];
             return typeof row.name === 'string' && row.name !== ''
                 ? [{ name: row.name, disk: parse_disk(row.disk), power: parse_power(row.power), thermal: parse_thermal(row.thermal) }]
                 : [];
@@ -352,6 +360,7 @@ function parse_device(raw: unknown): DeviceSample | null {
         session_memory: parse_session_memory(row.session_memory),
         jobs: parse_jobs(row.jobs),
         lease: parse_lease(row.lease),
+        ...(vitals_failed(row) ? { vitals_failed: true } : {}),
         disk: parse_disk(row.disk),
         power: parse_power(row.power),
         thermal: parse_thermal(row.thermal),
@@ -746,8 +755,8 @@ function disk_bad(disk: DeviceDisk): boolean {
 }
 
 /** `disk 884/995 GB used (89%), 111 GB left`, and how old the reading is once that is worth saying. */
-function disk_sentence(disk: DeviceDisk): string {
-    const aged = disk.age_s !== null && disk.age_s >= DISK_AGED_S ? `, checked ${span_text(disk.age_s)} ago` : '';
+function disk_sentence(disk: DeviceDisk, cached = false): string {
+    const aged = disk.age_s !== null && (cached || disk.age_s >= DISK_AGED_S) ? checked(disk.age_s) : '';
     return `disk ${disk_text(disk)} used (${disk_used_pct(disk)}%), ${disk_amount(disk.free)} left${aged}`;
 }
 
@@ -813,9 +822,9 @@ function battery_eta(power: DevicePower): DeviceSide | null {
 }
 
 /** `battery 41%, draining on AC at 9.5 W, about 2h left at 18% an hour`. */
-function battery_sentence(power: DevicePower): string {
+function battery_sentence(power: DevicePower, cached = false): string {
     const flow = power.watts === null || power.watts === 0 ? '' : ` at ${Math.abs(power.watts).toFixed(1)} W`;
-    const eta = battery_eta(power);
+    const eta = cached ? null : battery_eta(power);
     return `battery ${Math.round(power.pct)}%, ${battery_words(power)}${flow}${eta ? `, ${eta.title}` : ''}`;
 }
 
@@ -935,7 +944,11 @@ export function vitals_signature(state: VitalsState | null): string {
     return state ? JSON.stringify(vitals_flag(state)) : '';
 }
 
-function sentence(label: string, device: DeviceSample, meters: DeviceMeter[], status: string | null): string {
+function checked(age_s: number | null): string {
+    return age_s === null ? '' : `, checked ${span_text(age_s)} ago`;
+}
+
+function sentence(label: string, device: DeviceSample, meters: DeviceMeter[], status: string | null, cached: boolean): string {
     const parts = [label];
     if (device.os) parts.push(device.os);
     for (const meter of meters) {
@@ -944,9 +957,10 @@ function sentence(label: string, device: DeviceSample, meters: DeviceMeter[], st
         parts.push(meter.label === 'CPU' ? `${meter.text} cores busy${pct}` : `${meter.text} memory used${pct}`);
         if (meter.side) parts.push(meter.side.title);
     }
-    if (device.disk) parts.push(disk_sentence(device.disk));
-    if (device.power) parts.push(battery_sentence(device.power));
-    if (device.thermal) parts.push(thermal_sentence(device.thermal));
+    const reading = (text: string, age_s: number | null = null) => (cached ? `last known ${text}${checked(age_s)}` : text);
+    if (device.disk) parts.push(reading(disk_sentence(device.disk, cached)));
+    if (device.power) parts.push(reading(battery_sentence(device.power, cached), device.power.age_s));
+    if (device.thermal) parts.push(reading(thermal_sentence(device.thermal), device.thermal.age_s));
     if (status) parts.push(status.toLowerCase());
     if (device.error) parts.push(device.error);
     return parts.join(' · ');
@@ -959,14 +973,16 @@ export function device_rows(state: DevicesState, labels?: ReadonlyMap<string, st
     return state.devices.map((device) => {
         const label = host_label(device.name);
         const sampled = device.state === 'down' ? [] : [cpu_meter(device), ram_meter(device)].filter((m): m is DeviceMeter => m !== null);
-        // A low disk, a flat battery and a hot CPU outlive their device going down: a host that filled up,
-        // drained or cooked and stopped answering still says why.
-        const slow = [
-            device.disk ? disk_meter(device.disk) : null,
-            device.power ? battery_meter(device.power) : null,
-            device.thermal ? temp_meter(device.thermal) : null,
-        ].filter((m): m is DeviceMeter => m !== null);
-        const meters = [...sampled, ...slow];
+        const cached = device.state === 'down' || device.vitals_failed === true;
+        const meters = [...sampled];
+        if (!cached) {
+            const disk = device.disk && disk_meter(device.disk);
+            const battery = device.power && battery_meter(device.power);
+            const temp = device.thermal && temp_meter(device.thermal);
+            if (disk) meters.push(disk);
+            if (battery) meters.push(battery);
+            if (temp) meters.push(temp);
+        }
         let tone: DeviceTone = 'ok';
         let status: string | null = null;
         if (device.state === 'down') {
@@ -981,7 +997,7 @@ export function device_rows(state: DevicesState, labels?: ReadonlyMap<string, st
             tone = 'wait';
             status = 'STALE';
         }
-        const row: DeviceRow = { key: device.name, label, tone, status, meters, title: sentence(label, device, meters, status) };
+        const row: DeviceRow = { key: device.name, label, tone, status, meters, title: sentence(label, device, meters, status, cached) };
         if (device.session_memory && device.state !== 'down') row.memory = device_memory(device.session_memory, labels);
         if (device.jobs && device.state !== 'down') row.jobs = device_jobs(device.name, device.jobs);
         if (device.lease && device.state !== 'down') row.lease = device_lease(device.lease);

@@ -485,11 +485,11 @@ describe('a disk is drawn only while it is low', () => {
         assert.doesNotMatch(title(device()), /disk/);
     });
 
-    test('a low disk outlives its device going down: the host that filled up still says so', () => {
+    test('a disconnected host keeps the last disk check in its title only', () => {
         const [row] = device_rows(state(device({ name: 'box-2', local: false, state: 'down', error: 'ssh: connect timed out', disk: disk(495, 500, 7200) })));
         assert.deepEqual([row.status, row.tone], ['OFFLINE', 'bad']);
-        assert.deepEqual(row.meters.map((meter) => [meter.label, meter.pct, meter.bad]), [['DISK', 99, true]]);
-        assert.match(row.title, /BOX-2 · Darwin arm64 · disk 495\/500 GB used \(99%\), 5\.0 GB left, checked 2h ago · offline · ssh: connect timed out$/);
+        assert.deepEqual(row.meters, []);
+        assert.match(row.title, /BOX-2 · Darwin arm64 · last known disk 495\/500 GB used \(99%\), 5\.0 GB left, checked 2h ago · offline · ssh: connect timed out$/);
         const [roomy] = device_rows(state(device({ state: 'down', disk: disk(100, 500) })));
         assert.deepEqual(roomy.meters, []);
     });
