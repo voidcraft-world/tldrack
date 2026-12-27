@@ -11,15 +11,24 @@ import { island_status } from '../engine/terminal/island-status.ts';
 import type { SessionIsland } from '../engine/terminal/multi-terminal-layout.ts';
 import IslandGlyph from './IslandGlyph.vue';
 
-const props = defineProps<{ island: SessionIsland }>();
+/** `fit`: beside a name on one line. The branch then asks for no width of its own and takes what is left. */
+const props = defineProps<{ island: SessionIsland; fit?: boolean }>();
 const status = computed(() => island_status(props.island));
 </script>
 
 <template>
-    <span class="island" :style="{ color: status.color }" role="img" :title="island.title" :aria-label="island.title">
+    <span
+        :class="['island', { 'island--fit': fit }]"
+        :style="{ color: status.color }"
+        role="img"
+        :title="island.title"
+        :aria-label="island.title"
+    >
         <IslandGlyph />
         <span class="island__status"><span v-if="status.merged" aria-hidden="true">✓ </span>{{ status.label }}</span>
-        <span v-if="island.label" class="island__label">{{ island.label }}</span>
+        <span v-if="island.label" class="island__slot"
+            ><span class="island__label">{{ island.label }}</span></span
+        >
     </span>
 </template>
 
@@ -40,13 +49,32 @@ const status = computed(() => island_status(props.island));
         sans-serif;
     color: color-mix(in srgb, currentColor 68%, white);
 }
-.island__label {
-    color: var(--rack-muted, #b8c6d5);
+.island__slot {
     min-width: 0;
+    font-size: 0.68rem;
+}
+.island__label {
+    display: block;
+    color: var(--rack-muted, #b8c6d5);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 0.68rem;
     letter-spacing: 0.04em;
+}
+/* A size container adds nothing to the width the mark asks for, so the glyph and status alone decide
+   whether it fits beside the name. The host can ask room for the branch too (`--island-label-min`): a
+   width, not a floor, so a line of its own that is narrower still cuts the branch. A sliver too short to read draws nothing. */
+.island--fit {
+    flex: 1 1 auto;
+}
+.island--fit .island__slot {
+    flex: 1 1 auto;
+    width: var(--island-label-min, 0px);
+    container-type: inline-size;
+}
+@container (max-width: 6ch) {
+    .island--fit .island__label {
+        display: none;
+    }
 }
 </style>

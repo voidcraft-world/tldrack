@@ -144,6 +144,7 @@ import {
     FAMILY_FOLD_KEY,
     choose_fold,
     family_readout,
+    fold_asks,
     fold_rows,
     folded_families,
     prune_fold_choices,
@@ -1870,12 +1871,14 @@ function toggle_family(row: RackRow): void {
 function asks_now(row: RackRow): boolean {
     return row_asks(row, payload.value?.task_groups);
 }
+/** What a fold must not hide: owned by `family-fold.ts` (rule 1) — see the note there. */
+const asks_through_fold = computed(() => fold_asks(rows.value, payload.value?.task_groups));
 const fold_readouts = computed<Map<string, FamilyFoldReadout>>(
     () =>
         new Map(
             rows.value.flatMap((row) =>
                 row.kind === 'session' && row.node_id && folded.value.has(row.node_id)
-                    ? [[row.node_id, family_readout(row, rows.value, payload.value?.task_groups, asks_now)] as const]
+                    ? [[row.node_id, family_readout(row, rows.value, payload.value?.task_groups, asks_through_fold.value)] as const]
                     : []
             )
         )
@@ -1911,7 +1914,7 @@ const shown_rows = computed<RackRow[]>(() => {
         ? search_rack_rows(base, session_search.value, chat_matches.value)
         : filter_active.value
           ? base
-          : fold_rows(base, folded.value, asks_now);
+          : fold_rows(base, folded.value, asks_through_fold.value);
     return held_order.value ? hold_row_order(held_order.value, visible) : visible;
 });
 const list_el = ref<HTMLElement | null>(null);
@@ -3026,25 +3029,30 @@ onUnmounted(() => {
                              still take the press it queues. -->
                             <template v-else>
                                 <span v-if="row.focused" class="row__mark" aria-hidden="true">▶</span>
-                                <button
-                                    v-if="can_rename(row)"
-                                    type="button"
-                                    class="row__name"
-                                    :class="{ 'row__name--door': name_renames(row), 'row__name--locked': name_locked(row) }"
-                                    :disabled="frozen || row.session === payload?.spawning"
-                                    :title="name_title(row)"
-                                    :aria-label="
-                                        name_locked(row)
-                                            ? name_title(row)
-                                            : name_renames(row)
-                                              ? `Rename session ${row.session}`
-                                              : `Show session ${row.session} in the terminal`
-                                    "
-                                    @click.stop="on_name_click(row, $event)"
-                                >
-                                    {{ row.auto_name || row.session }}
-                                </button>
-                                <span v-else class="row__name row__name--static">{{ row.auto_name || row.session }}</span>
+                                <!-- The name, then its worktree and PR status: on one line when both fit,
+                                 the status under the name when they do not. -->
+                                <span class="row__title">
+                                    <button
+                                        v-if="can_rename(row)"
+                                        type="button"
+                                        class="row__name"
+                                        :class="{ 'row__name--door': name_renames(row), 'row__name--locked': name_locked(row) }"
+                                        :disabled="frozen || row.session === payload?.spawning"
+                                        :title="name_title(row)"
+                                        :aria-label="
+                                            name_locked(row)
+                                                ? name_title(row)
+                                                : name_renames(row)
+                                                  ? `Rename session ${row.session}`
+                                                  : `Show session ${row.session} in the terminal`
+                                        "
+                                        @click.stop="on_name_click(row, $event)"
+                                    >
+                                        {{ row.auto_name || row.session }}
+                                    </button>
+                                    <span v-else class="row__name row__name--static">{{ row.auto_name || row.session }}</span>
+                                    <IslandMark v-if="row.island" :island="row.island" fit />
+                                </span>
                                 <span
                                     v-if="row.node_id && !fold_readouts.has(row.node_id) && row_groups.get(row.node_id)?.blocked"
                                     class="fui-tag fui-tag--warn"
@@ -3291,7 +3299,6 @@ onUnmounted(() => {
                             >
                         </span>
 
-                        <IslandMark v-if="row.island && editing !== row.session" class="row__line2" :island="row.island" />
                         <!-- One slot under the name for whatever the
                          row has to say at length — the rename error, the attention
                          message, the cut-off reason, or create progress. A long
@@ -4561,7 +4568,7 @@ onUnmounted(() => {
 .row--dim {
     opacity: 0.55;
 }
-.row__main:has(.row__step-limit) .row__name {
+.row__main:has(.row__step-limit) .row__title {
     flex-basis: min(15ch, 80%);
 }
 .row__step-limit {
@@ -4660,8 +4667,10 @@ onUnmounted(() => {
 .row--service .row__main {
     grid-column: 2 / -1;
 }
-.row--service .row__name {
+.row--service .row__title {
     flex: 0 1 auto;
+}
+.row--service .row__name {
     overflow-wrap: anywhere;
     white-space: normal;
 }
@@ -4674,6 +4683,11 @@ onUnmounted(() => {
 }
 .rack--compact .row__main {
     row-gap: 1px;
+}
+/* Compact spends the branch name before it spends a line: the status alone still fits, and the
+   mark's tooltip has the branch in full. */
+.rack--compact .row__title {
+    --island-label-min: 0px;
 }
 .rack--compact .row--cohort {
     margin-top: 4px;
@@ -4725,12 +4739,27 @@ onUnmounted(() => {
     white-space: nowrap;
 }
 
+.row__title {
+    /* A branch shorter than this wraps the status under the name rather than cutting it: `IslandMark.vue`. */
+    --island-label-min: 14ch;
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1px 8px;
+}
+/* The name asks for its whole width, so the status joins its line only where it cuts nothing. */
+.row__title:has(> .island) > .row__name {
+    flex-grow: 0;
+}
+
 /* The session name, boxed: the rename door. Same frame and padding as the
    `.row__rename` input it turns into, so a click swaps one for the other
    without the row moving. Neutral ink at rest, the input's mint on hover —
    the box is chrome until you reach for it. */
 .row__name {
-    flex: 1 1 0;
+    flex: 1 1 auto;
     min-width: 0;
     max-width: 100%;
     overflow: hidden;
