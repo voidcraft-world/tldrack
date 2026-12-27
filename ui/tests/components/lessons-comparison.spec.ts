@@ -14,7 +14,7 @@ const cells = (view: View, label: string) =>
 
 test('folded it draws its question and no figure; the head opens and folds it', async () => {
     const view = draw(null);
-    expect(view.text()).toBe('▸ DO LESSONS HELP?');
+    expect(view.text()).toBe('DO LESSONS HELP?');
     await view.get('.compared__head').trigger('click');
     await view.setProps({ comparison: ready(COMPARED.too_few) });
     expect(view.get('.compared__head').attributes('aria-expanded')).toBe('true');

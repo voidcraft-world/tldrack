@@ -186,7 +186,7 @@ test.each([
     p.bridge.instead = [answer];
     await p.key('k');
     expect(p.shown()).toEqual(['draft', 'Lesson 2']);
-    expect(p.card().get('.lesson-card__said').text()).toContain(said);
+    expect(p.card().get('.card__said').text()).toContain(said);
     expect(p.told()).toBe('');
     expect(p.bridge.actions).toEqual([]);
 });
@@ -371,7 +371,7 @@ test('a card at work shows its session and stops its job, and one that is refuse
     p.bridge.fixes!.instead = ['dropped'];
     await p.twice('stop');
     expect(p.shown()).toEqual(['working', 'Lesson 1']);
-    expect(p.card().get('.lesson-card__said').text()).not.toBe('');
+    expect(p.card().get('.card__said').text()).not.toBe('');
     await p.twice('stop');
     expect(p.bridge.fixes!.jobs[0]!.state).toBe('stopped');
     expect(p.told()).toContain('When cue 1: Lesson 1');
@@ -415,7 +415,7 @@ test('one can be marked before GitHub says that it landed, and a refusal is said
     await p.open();
     p.bridge.instead = [refused(422, 'bad_transition', 'it is retired')];
     await p.twice('mark');
-    expect(p.card().get('.lesson-card__said').text()).toBe('Not recorded: it is retired');
+    expect(p.card().get('.card__said').text()).toBe('Not recorded: it is retired');
     expect(p.bridge.actions).toEqual([]);
     await p.twice('mark');
     expect(p.bridge.actions).toHaveLength(1);

@@ -89,7 +89,7 @@ export function lessons_page() {
             await fold.trigger('toggle');
             await settle();
         },
-        acts: () => page().findAll('.card__foot [data-act]').map((one) => one.attributes('data-act')),
+        acts: () => page().findAll('.card__foot .card__press[data-act]').map((one) => one.attributes('data-act')),
         /** The state and the lesson, or the title, of the open card. */
         shown: () => [card().attributes('data-stage'), card().get('#lesson-card-title').text()],
         at: () => page().get('.queue__at').text(),

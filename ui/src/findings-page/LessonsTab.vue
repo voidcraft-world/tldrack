@@ -44,6 +44,7 @@ import AtWork from './AtWork.vue';
 import CardQueue from './CardQueue.vue';
 import { ARM_MS, type FixSubject, type FixesView } from './fix-rows.ts';
 import { LESSON_WORDS } from './fix-words.ts';
+import CodeText from './CodeText.vue';
 import FixDesk from './FixDesk.vue';
 import {
     at_work,
@@ -478,7 +479,7 @@ watch(
             <!-- It is there from the start, so that what is put in it is read out. -->
             <div class="lessons__told" :class="{ 'lessons__note--warn': told && !told.ok }">
                 <div role="status">
-                    <p v-if="told" class="lessons__text">{{ told.text }}</p>
+                    <p v-if="told" class="lessons__text"><CodeText :text="told.text" /></p>
                     <p v-for="line in told?.lines" :key="line" class="lessons__text">{{ line }}</p>
                 </div>
                 <button
@@ -592,6 +593,10 @@ watch(
     flex-wrap: wrap;
     align-items: center;
     gap: 0 12px;
+    margin-bottom: 8px;
+}
+.lessons__desk :deep(.fixed__meta) {
+    font-size: 13px;
 }
 .lessons__desk > :deep(:has(.problems__box)) {
     flex: 1 0 100%;
@@ -611,9 +616,23 @@ watch(
 .lessons__told:has(.lessons__text) {
     margin: 4px 0 12px;
 }
+/* One line: the lesson it names is a press away. */
 .lessons__told > div {
     flex: 0 1 auto;
     min-width: 0;
+}
+.lessons__told:not(.lessons__note--warn) {
+    flex-wrap: nowrap;
+}
+.lessons__told:not(.lessons__note--warn) .lessons__text:first-child {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+}
+.lessons__told > button {
+    flex: none;
 }
 .lessons__path {
     display: grid;
@@ -662,11 +681,18 @@ watch(
     margin-top: 26px;
 }
 @media (max-width: 599.98px) {
-    .lessons__path {
-        grid-template-columns: minmax(0, 1fr);
+    .lessons__desk :deep(.desk__go),
+    .lessons__desk :deep(.fixed__go),
+    .lessons__desk :deep(.start__go) {
+        min-height: 44px;
     }
-    .lessons__path > li + li {
-        border-top: 1px solid color-mix(in srgb, var(--rack-muted) 35%, transparent);
+    .lessons__path {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .lessons__path > li {
+        padding: 8px 10px;
+    }
+    .lessons__path > li:nth-child(3) {
         border-left: 0;
     }
 }

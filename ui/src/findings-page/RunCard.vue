@@ -48,14 +48,11 @@ const used = computed(() => {
         <p v-if="used" class="run-card__line lessons__meta">Used {{ used }}</p>
         <p v-if="card.stage === 'to_read'" class="run-card__line lessons__meta">{{ reflect_cost(run) }}</p>
         <p v-if="cost" class="run-card__line lessons__note--warn" role="status">{{ cost }}</p>
-        <p
-            v-if="outcome && outcome.status !== 'done'"
-            class="run-card__line"
-            :class="{ 'lessons__note--warn': outcome.status !== 'sending' }"
-            role="status"
-        >
-            {{ outcome_text(outcome) }}
-        </p>
+        <template #said>
+            <p v-if="outcome && outcome.status !== 'done'" :class="{ 'lessons__note--warn': outcome.status !== 'sending' }">
+                {{ outcome_text(outcome) }}
+            </p>
+        </template>
     </CardFrame>
 </template>
 

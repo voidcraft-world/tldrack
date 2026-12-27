@@ -11,6 +11,7 @@ import { computed, ref, watch } from 'vue';
 import { closed_ago } from '../agent-rack/ago.ts';
 import type { LessonsRuns } from '../agent-rack/lessons-client.ts';
 import { recurring_text, run_reading } from '../agent-rack/lessons-view.ts';
+import CodeText from './CodeText.vue';
 import { repository_name } from './fix-rows.ts';
 import { run_card, said_ago, search_cards, stage_counts, stage_word, type CardStage, type LessonCard } from './lesson-cards.ts';
 import { at_least, one_line } from './problems-view.ts';
@@ -98,7 +99,7 @@ function toggle_runs(event: Event): void {
                     @click="emit('open', card.key)"
                 >
                     <span class="lesson-state" :data-hue="card.hue">{{ card.word }}</span>
-                    <span class="all__line">{{ line }}</span>
+                    <span class="all__line"><CodeText :text="line" /></span>
                     <span class="lessons__meta all__meta">{{ meta }}</span>
                 </button>
             </li>
@@ -124,7 +125,7 @@ function toggle_runs(event: Event): void {
                     @click="emit('open', card.key)"
                 >
                     <span class="lesson-state" :data-hue="card.hue">{{ card.word }}</span>
-                    <span class="all__line">{{ card.line }}</span>
+                    <span class="all__line"><CodeText :text="card.line" /></span>
                     <span class="lessons__meta all__meta">{{ run.run }} · ended {{ ago(run.ended_at) }} · {{ reading.text }}</span>
                 </button>
             </li>
@@ -176,6 +177,7 @@ function toggle_runs(event: Event): void {
     display: grid;
     grid-template-columns: 116px minmax(0, 1fr);
     gap: 2px 12px;
+    align-items: start;
     width: 100%;
     padding: 10px 4px;
     border: 0;

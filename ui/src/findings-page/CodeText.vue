@@ -22,7 +22,7 @@ const parts = computed(() => code_parts(props.text));
     background: color-mix(in srgb, var(--rack-muted) 20%, transparent);
     color: inherit;
     font-family: var(--fui-mono);
-    font-size: 0.88em;
+    font-size: max(0.88em, 13px);
     font-weight: inherit;
     overflow-wrap: anywhere;
     -webkit-box-decoration-break: clone;

@@ -16,7 +16,8 @@ defineProps<{
     off: (act: CardAct) => boolean;
 }>();
 const emit = defineEmits<{ press: [act: CardAct] }>();
-defineSlots<{ default: () => unknown; foot?: () => unknown }>();
+/** `said`: why a press was refused, or cannot be made. It is by the buttons, which stay in sight. */
+defineSlots<{ default: () => unknown; said?: () => unknown; foot?: () => unknown }>();
 </script>
 
 <template>
@@ -28,6 +29,8 @@ defineSlots<{ default: () => unknown; foot?: () => unknown }>();
             <slot />
         </div>
         <footer v-if="$slots.foot || presses.length" class="card__foot">
+            <!-- It is there from the start, so that what is put in it is read out. -->
+            <div class="card__said" role="status"><slot name="said" /></div>
             <slot name="foot">
                 <button
                     v-for="one in presses"
@@ -79,6 +82,25 @@ defineSlots<{ default: () => unknown; foot?: () => unknown }>();
     border-top: 1px solid color-mix(in srgb, var(--rack-muted) 35%, transparent);
     border-radius: 0 0 6px 6px;
     background: var(--rack-surface);
+}
+.card__said {
+    display: flex;
+    flex: 1 0 100%;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 15px;
+    overflow-wrap: anywhere;
+}
+/* It takes no line while it says nothing, and stays for a screen reader. */
+.card__said:not(:has(p)) {
+    position: absolute;
+}
+.card__said > :deep(p) {
+    margin: 0;
+}
+/* What gets the focus is not under the buttons. */
+.card__body :deep(:is(textarea, summary, a, button)) {
+    scroll-margin-bottom: 150px;
 }
 .card__foot :deep(.card__press) {
     display: inline-flex;

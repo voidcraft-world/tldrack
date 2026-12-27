@@ -6,6 +6,7 @@
 import type { FixJob } from '@tldrack/schemas/fixes.ts';
 
 import { run_reading } from '../agent-rack/lessons-view.ts';
+import CodeText from './CodeText.vue';
 import { LESSON_WORDS } from './fix-words.ts';
 import FixState from './FixState.vue';
 import type { Card } from './lesson-cards.ts';
@@ -28,7 +29,7 @@ const emit = defineEmits<{ open: [key: string]; stop: [key: string, job: FixJob]
         <ul class="work__rows">
             <li v-for="card in cards" :key="card.key" class="work__row" :data-work="card.key">
                 <span class="lesson-state" :data-hue="card.hue">{{ card.word }}</span>
-                <button type="button" class="work__open" @click="emit('open', card.key)">{{ one_line(card.line) }}</button>
+                <button type="button" class="work__open" @click="emit('open', card.key)"><CodeText :text="one_line(card.line)" /></button>
                 <FixState
                     v-if="card.kind === 'lesson' && card.fix"
                     :words="LESSON_WORDS"

@@ -41,7 +41,7 @@ const NO_REPORT = {
             :disabled="disabled"
             @click="emit('act', { do: comparison ? 'uncompare' : 'compare' })"
         >
-            <span aria-hidden="true">{{ comparison ? '▾' : '▸' }}</span> DO LESSONS HELP?
+            DO LESSONS HELP?
         </button>
         <template v-if="comparison">
             <div v-if="comparison.repositories.length > 1" class="lessons__acts" role="group" aria-label="Which repository">
@@ -119,6 +119,24 @@ const NO_REPORT = {
     letter-spacing: 0.02em;
     text-align: left;
     cursor: pointer;
+}
+/* The marker of the parts beside it. */
+.compared__head::before {
+    content: '';
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 5px;
+    background: currentColor;
+    clip-path: polygon(0 0, 88% 50%, 0 100%);
+}
+.compared__head[aria-expanded='true']::before {
+    clip-path: polygon(0 0, 100% 0, 50% 88%);
+}
+@media (max-width: 599.98px) {
+    .compared__head {
+        padding: 13px 0;
+    }
 }
 /* A repository's name, as it is written. */
 .compared .compared__repository {

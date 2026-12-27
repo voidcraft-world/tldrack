@@ -117,11 +117,6 @@ function escape_form(event: KeyboardEvent): void {
                 </h3>
             </template>
 
-            <p v-if="moved" class="lesson-card__moved lessons__note--warn" role="status">
-                This lesson changed while you were reading it. This is how it stands now{{ writing ? ', under what you typed' : '' }}.
-                <button type="button" class="rack-panel-action" data-act="accept" @click="emit('accept')">I READ REV {{ lesson.rev }}</button>
-            </p>
-
             <div v-if="now_said" class="lesson-card__now">
                 <p v-if="back" class="lessons__note--bad">
                     {{ back }}
@@ -150,13 +145,13 @@ function escape_form(event: KeyboardEvent): void {
                     <p class="lesson-card__why"><CodeText :text="lesson.wrong.reason" /></p>
                 </template>
             </div>
-            <p v-if="fits && preview_text(fits).broad && !writing" class="lessons__note lessons__note--warn">{{ preview_text(fits).text }}</p>
-
             <ul v-if="!editing" class="lesson-card__numbers" aria-label="In numbers">
                 <li v-for="one in numbers" :key="one.small" :title="one.about">
                     <b>{{ one.big }}</b> {{ one.small }}
                 </li>
             </ul>
+
+            <p v-if="fits && preview_text(fits).broad && !writing" class="lesson-card__broad lessons__note--warn">{{ preview_text(fits).text }}</p>
 
             <div v-if="writing" class="lesson-card__form">
                 <template v-if="editing">
@@ -198,19 +193,7 @@ function escape_form(event: KeyboardEvent): void {
                         @input="typed('reason', $event)"
                     ></textarea>
                 </label>
-                <p v-if="!applies" class="lessons__note lessons__note--warn" role="status">
-                    {{ writing.act.toUpperCase() }} does not apply to it as it stands now.
-                </p>
-                <p v-if="writing.error" class="lessons__note lessons__note--bad" role="alert">{{ writing.error }}</p>
             </div>
-
-            <p v-if="outcome && outcome.status !== 'done'" class="lesson-card__said" :class="{ 'lessons__note--warn': outcome.status !== 'sending' }" role="status">
-                {{ outcome_text(outcome) }}
-            </p>
-            <p v-if="refused" class="lesson-card__said lessons__note--warn" role="status">{{ refused }}</p>
-            <p v-if="detail?.status === 'failed'" class="lessons__note lessons__note--bad" role="status">
-                Could not read all of it: {{ detail.error }}. Trying again.
-            </p>
 
             <LessonFolds
                 :lesson="lesson"
@@ -220,6 +203,23 @@ function escape_form(event: KeyboardEvent): void {
                 @show_finding="emit('show_finding', $event)"
                 @more_history="emit('more_history')"
             />
+            <template #said>
+                <p v-if="moved" class="lessons__note--warn">
+                    This lesson changed while you were reading it. This is how it stands now{{ writing ? ', under what you typed' : '' }}.
+                    <button type="button" class="rack-panel-action" data-act="accept" @click="emit('accept')">I READ REV {{ lesson.rev }}</button>
+                </p>
+                <p v-if="writing && !applies" class="lessons__note--warn">
+                    {{ writing.act.toUpperCase() }} does not apply to it as it stands now.
+                </p>
+                <p v-if="writing?.error" class="lessons__note--bad">{{ writing.error }}</p>
+                <p v-if="outcome && outcome.status !== 'done'" :class="{ 'lessons__note--warn': outcome.status !== 'sending' }">
+                    {{ outcome_text(outcome) }}
+                </p>
+                <p v-if="refused" class="lesson-card__said lessons__note--warn">{{ refused }}</p>
+                <p v-if="detail?.status === 'failed'" class="lessons__note--bad">
+                    Could not read all of it: {{ detail.error }}. Trying again.
+                </p>
+            </template>
             <template v-if="writing" #foot>
                 <button type="submit" class="card__press card__press--main" :disabled="!can_decide || !applies">
                     {{ editing ? 'KEEP AS EDITED' : `${writing.act.toUpperCase()} LESSON` }}
@@ -252,7 +252,7 @@ function escape_form(event: KeyboardEvent): void {
 .lesson-card__edit {
     font-size: 17px;
 }
-.lesson-card__moved {
+.lesson-card__broad {
     margin: 0 0 14px;
 }
 .lesson-card__now {
@@ -301,11 +301,6 @@ function escape_form(event: KeyboardEvent): void {
 .lesson-card__input {
     padding: 8px 10px;
     font-weight: 400;
-}
-.lesson-card__said {
-    margin: 0 0 12px;
-    font-size: 15px;
-    font-weight: 600;
 }
 @media (max-width: 599.98px) {
     .lesson-card__cue {

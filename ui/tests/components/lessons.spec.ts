@@ -150,11 +150,11 @@ test('EDIT has the cue, the lesson and the scope, tries the scope, warns when it
     expect(p.text()).toContain(`${LESSON_DRAFT_MAX + 5} of ${LESSON_DRAFT_MAX} characters`);
     await p.press('KEEP AS EDITED');
     await p.page().get('form').trigger('submit');
-    expect(p.page().get('[role=alert]').text()).toContain('at most 400 characters');
+    expect(p.page().get('.card__said').text()).toContain('at most 400 characters');
     await p.write('lesson', 'Lesson 1');
     await p.write('paths', '/etc/**');
     await p.page().get('.lesson-card__form [data-act="try-scope"]').trigger('click');
-    expect(p.page().get('[role=alert]').text()).toContain('A path is a glob');
+    expect(p.page().get('.card__said').text()).toContain('A path is a glob');
     expect(p.bridge.actions).toEqual([]);
     await p.write('paths', 'store/**\npages/*.html');
     await p.page().get('form').trigger('submit');
@@ -197,8 +197,8 @@ test('a lesson that changed while it was edited stops the form, keeps what was t
     p.bridge.change(1, { lesson: 'Lesson 1, and more' });
     await p.page().get('form').trigger('submit');
     await settle();
-    expect(p.card().get('.lesson-card__said').text()).toContain('what you typed is kept');
-    expect(p.text()).toContain('This is how it stands now, under what you typed.');
+    expect(p.card().get('.card__said').text()).toContain('what you typed is kept');
+    expect(p.card().get('.card__said').text()).toContain('This is how it stands now, under what you typed.');
     const value = (field: string) => p.page().get<HTMLTextAreaElement>(`[data-field="${field}"]`).element.value;
     expect([value('cue'), value('lesson')]).toEqual(['a step moves a column', 'Lesson 1, and more']);
     await p.page().get('form').trigger('submit');
@@ -217,7 +217,7 @@ test('retired in another window, KEEP is not a decision about it any more', asyn
     await p.key('e');
     p.bridge.change(1, { state: 'retired' });
     await p.poll();
-    expect(p.page().get('.lesson-card__form').text()).toContain('KEEP does not apply to it as it stands now.');
+    expect(p.card().get('.card__said').text()).toContain('KEEP does not apply to it as it stands now.');
     await p.press('accept');
     expect(p.button('KEEP AS EDITED').attributes('disabled')).toBeDefined();
 });
@@ -230,7 +230,7 @@ test('what was typed stays while another card is open, and after a refusal', asy
     p.bridge.instead = [() => status(507, { ok: false, code: 'full', error: 'the store is full' })];
     await p.page().get('form').trigger('submit');
     await settle();
-    expect(p.card().get('.lesson-card__said').text()).toContain('the store is full');
+    expect(p.card().get('.card__said').text()).toContain('the store is full');
     for (const seq of [1, 2]) {
         await p.page().get(`[data-square="${id_of(seq)}"]`).trigger('click');
         await settle();
@@ -370,7 +370,7 @@ test('markup in any text stays text', async () => {
     await p.press('cancel');
     p.bridge.instead = [() => status(507, { ok: false, code: 'full', error: hostile })];
     await p.press('keep');
-    expect(p.card().get('.lesson-card__said').text()).toContain(hostile);
+    expect(p.card().get('.card__said').text()).toContain(hostile);
     clean();
     await p.press('skip');
     expect(p.card().get('#lesson-card-title').text()).toBe(hostile);
