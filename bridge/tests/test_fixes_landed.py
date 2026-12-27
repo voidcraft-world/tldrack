@@ -55,7 +55,7 @@ class Hub:
         self.timeouts.add(timeout)
         self.during()
         if argv[:3] == ["gh", "pr", "view"]:
-            assert argv[4] == "--repo" and argv[5].startswith("github.com/"), "never another host, whatever GH_HOST says"
+            assert argv[4:6] == ["--repo", f"github.com/{REPO}"], "never another host, whatever GH_HOST says"
             return self.fails.get(argv[3]) or self._pull(argv[3])
         assert argv[:4] == ["gh", "api", "--hostname", "github.com"]
         path = next(arg for arg in argv if arg.startswith("repos/"))
