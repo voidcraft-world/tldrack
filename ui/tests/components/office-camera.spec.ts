@@ -291,6 +291,30 @@ test('the bottom row follows the current desk and clears when its session disapp
     page.unmount();
 });
 
+test('the bottom row shows the selected folder and its full path, including linked worktrees', async () => {
+    const { page, rack } = mount_office(true);
+    const directory = () => page.find('.office__directory');
+    const island = { path: '~/worktrees/app-wt-3', label: 'feat/export', title: 'Export' };
+    const sessions = [
+        { ...row('alpha'), cwd: '/projects/app/reports/', repo: 'app' },
+        { ...row('beta'), cwd: '/projects/app', repo: 'app', island },
+        { ...row('gamma'), repo: 'docs' },
+        row('delta'),
+    ];
+    const select = (focused: string) => page.setProps({ rack: { ...rack, sessions, focused } });
+    await select('alpha');
+    expect(directory().text()).toBe('reports');
+    expect(directory().attributes('title')).toBe('/projects/app/reports/');
+    await select('beta');
+    expect(directory().text()).toBe('app-wt-3');
+    expect(directory().attributes('title')).toBe(island.path);
+    await select('gamma');
+    expect(directory().text()).toBe('docs');
+    await select('delta');
+    expect(directory().exists()).toBe(false);
+    page.unmount();
+});
+
 test('a focus the rack restores or re-adopts leaves the camera where it was; a pressed row moves it', async () => {
     const frame = setup_camera();
     let now = performance.now();
