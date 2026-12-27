@@ -17,8 +17,9 @@ THE RECORD IS A FILE, because it can be larger than what an agent's shell shows.
 once the attempt is over. An answer is held to the packet in memory, so an edit of the file changes nothing.
 
 AN ANSWER THAT IS REFUSED ENDS NOTHING: the agent hears which rule it broke and sends another. The first one that holds is the
-one. The attempt also ends when its session is gone or its CLI has exited, and when it is cancelled. A cancelled session is left
-open, as every session is: only the operator closes one.
+one, and another that comes after it is refused, so no session is told that an answer was taken when it was not. The attempt
+also ends when its session is gone or its CLI has exited, and when it is cancelled. A cancelled session is left open, as every
+session is: only the operator closes one.
 
 IT BLOCKS ITS CALLER, which is the one thread of `service.py`: so runs are read one at a time, and a bridge that restarts ends
 the attempt as `interrupted`. What its session still says then finds an attempt that is over.
@@ -159,10 +160,10 @@ class SessionReader:
         except AnswerRefused as refused:
             raise LessonRefused("invalid", str(refused)) from None
         with self._lock:
-            if not any(opened is one for one in self._open.values()):
+            taken = opened.answers[0] if opened.answers else answer
+            if taken != answer or not any(opened is one for one in self._open.values()):
                 raise LessonRefused("no_reflection", OVER)
-            if not opened.answers:
-                opened.answers.append(answer)
+            opened.answers[:] = [taken]
         opened.over.set()
         return {"ok": True}
 
