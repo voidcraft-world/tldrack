@@ -19,10 +19,13 @@ nobody anything. A hook speaks up only when it happens, and a skill is read only
 read by every agent in every session, so it comes last, and a pull request says why the ones before it did not do. A lesson can
 be wrong: then `cannot`, with the proof, is the good end.
 
+A CHANGE THAT DID NOT HOLD IS NOT MADE AGAIN. An applied lesson that came back says which change took its place and what came
+after: how many runs and problems, and the reports of those problems. The agent finds out why before it builds.
+
 WHAT A LESSON'S BRIEF LEAVES OUT: the run and the step of a thing, for the same reason as above, and that any step went without.
 
 THE SAME PROBLEM HAS THE SAME BRIEF: it is built from the reply alone, so an agent that lost its context can read it again.
-Its size is held by `scripts/context_budget.py` (`cli.fix-brief`, `cli.fix-brief-lesson`), so keep each sentence short.
+Its size is held by `scripts/context_budget.py` (`cli.fix-brief` and the two of `cli.fix-brief-lesson`), so keep each sentence short.
 """
 
 from __future__ import annotations
@@ -101,13 +104,22 @@ before it does not fit.
 tldrack fix ready --pr '<the link of the pull request>'
 
 If it cannot become code, {_CANNOT}"""
-LESSON_RULES = (
+APPLIED_BEFORE = "## The change that was made for it, and did not hold"
+WHY_FIRST = (
+    "Find out first why it did not hold: it may never have landed, miss this case, or be gone again. Do not make the same change"
+    " again, and say in the pull request why this one will hold."
+)
+_ENDS_IT = (
+    "- Only the operator ends the lesson, and until then steps are still given it. Do not report it wrong: that is `cannot`."
+)
+_ENDS_IT_AGAIN = "- Only the operator says that it is applied again. No step is given it meanwhile."
+_LESSON_RULES = (
     _STAY,
     "- Unless you know that the repository is private: its branch, commits and pull request hold no quoted word, no run id, and no"
     " name of a private repository or path of this machine. Say what goes wrong in the code, in your own words.",
-    "- Only the operator ends the lesson, and until then steps are still given it. Do not report it wrong: that is `cannot`.",
-    *_ENDS,
 )
+LESSON_RULES = (*_LESSON_RULES, _ENDS_IT, *_ENDS)
+LESSON_RULES_AGAIN = (*_LESSON_RULES, _ENDS_IT_AGAIN, *_ENDS)
 #: What each verdict on what a run tried is called here.
 _VERDICTS = {
     "helped": "It helped",
@@ -127,10 +139,10 @@ def _day(at: int) -> str:
     return time.strftime("%Y-%m-%d", time.gmtime(at))
 
 
-def _report(number: int, report: Mapping[str, Any]) -> list[str]:
+def _report(number: int, report: Mapping[str, Any], since: str = "") -> list[str]:
     evidence = [line for item in report["evidence"] for line in _labelled("Seen:", item["text"], item.get("link"))]
     return [
-        f"## Report {number}, {_day(report['at'])}",
+        f"## Report {number}{since}, {_day(report['at'])}",
         *_labelled("What is wrong:", report["description"]),
         *_labelled("What it costs:", report["impact"]),
         *evidence,
@@ -156,10 +168,33 @@ def _entry(entry: Mapping[str, Any], now: Mapping[str, Any]) -> list[str]:
     if kind == "reported":
         return _labelled(f"{day}, a worker that was given it said that it is wrong:", entry["reason"])
     words = entry["words"]
-    said = [f"{day}, {'drafted' if kind == 'drafted' else 'the operator: ' + entry['decision']}"]
+    decided = f"the operator: {entry['decision']}{' again' if entry.get('again') else ''}" if kind == "decided" else kind
+    said = [f"{day}, {decided}"]
     if words is not None and any(words[name] != now[name] for name in ("cue", "lesson", "scope")):
         said += ["It said then:", *_said_in(words)]
     return [*said, *_labelled("Why:", entry.get("reason")), *_labelled("What took its place:", entry.get("link"))]
+
+
+def _came_back(about: Mapping[str, Any]) -> list[str]:
+    """The change that an applied lesson became, and what came after it. Nothing of a lesson that did not come back."""
+    lesson, since = about["lesson"], about.get("since") or {"reports": [], "left_out": 0}
+    if not lesson.get("back"):
+        return []
+    applied, runs, problems = lesson["applied"], lesson["came_back"], lesson["came_back_problems"]
+    return [
+        APPLIED_BEFORE,
+        WHY_FIRST,
+        *_labelled(f"{_day(applied['at'])}, this took its place:", applied["link"]),
+        *([f"Runs after it that taught the lesson again: {runs['runs']}, the newest {_day(runs['at'])}"] if runs else []),
+        *(
+            [f"Its problems that were reported again: {problems['problems']}, the newest {_day(problems['at'])}"]
+            if problems
+            else []
+        ),
+        "",
+        *(line for number, report in enumerate(since["reports"], 1) for line in _report(number, report, " after it")),
+        *([f"Older reports after it that did not fit here: {since['left_out']}", ""] if since["left_out"] else []),
+    ]
 
 
 def _lesson(about: Mapping[str, Any]) -> list[str]:
@@ -196,6 +231,7 @@ def _lesson(about: Mapping[str, Any]) -> list[str]:
         *([f"Later runs that taught it again: {lesson['again']}"] if lesson["again"] else []),
         *([f"Reported problems that taught it again: {again['problems']}"] if again else []),
         "",
+        *_came_back(about),
         "## What was done about the problem it comes from" if lesson.get("problem") else "## What the run it comes from tried",
         *tried,
         "",
@@ -213,7 +249,8 @@ def _lesson(about: Mapping[str, Any]) -> list[str]:
 def brief_text(brief: Mapping[str, Any]) -> str:
     """The brief, from what the route answers for `brief`."""
     if brief.get("lesson") is not None:
-        return _brief(brief["job"], LESSON_JOB, LESSON_DATA, _lesson(brief["lesson"]), LESSON_STEPS, LESSON_RULES)
+        rules = LESSON_RULES_AGAIN if brief["lesson"]["lesson"].get("back") else LESSON_RULES
+        return _brief(brief["job"], LESSON_JOB, LESSON_DATA, _lesson(brief["lesson"]), LESSON_STEPS, rules)
     problem = brief["problem"]
     fix, left_out = problem["fix"], problem["left_out"]
     about = [

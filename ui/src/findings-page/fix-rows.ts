@@ -14,6 +14,9 @@
  * THE TWO LISTS ARE READ APART, so a job can be ready before this page has read its claim. Such a job holds its subject. Else
  * the row would offer FIX for what was just fixed.
  *
+ * OF A LESSON ONLY THE NEWEST JOB CAN HOLD IT. The one before is ready for good, with a pull request that was applied and did not
+ * hold. Problems that were grouped can have a ready job each, so all of theirs are asked.
+ *
  * WHAT IS STARTED IS WHAT WAS SHOWN. A subject that changes while the box is open loses its tick and says so. One that got a
  * job or a fix meanwhile cannot be ticked.
  *
@@ -121,7 +124,8 @@ function stage_of({ settled, rest, waits }: FixSubject, holding: readonly FixJob
 
 function fix_of(subject: FixSubject, about: readonly FixJob[]): SubjectFix {
     const { settled } = subject;
-    const jobs = about.filter((job) => holds(job, subject));
+    const may_hold = fix_subject_kind(subject.id) === 'lesson' ? about.slice(0, 1) : about;
+    const jobs = may_hold.filter((job) => holds(job, subject));
     const is_aside = jobs.length === 0 && is_set_aside(subject, about);
     const stage = stage_of(subject, jobs, is_aside);
     const [last] = about;

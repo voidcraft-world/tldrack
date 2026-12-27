@@ -6,10 +6,10 @@
  * What is stored:
  *
  * - **A fix job** is about one *subject*, in one repository. The subject is a problem, named by its head finding
- *   (findings.ts), or a lesson that is kept or paused (lessons.ts). An id says which it is by its first letter.
+ *   (findings.ts), or a lesson that is kept, paused, or applied and come back (lessons.ts). An id says which it is by its first letter.
  * - **One job at a time.** A subject has at most one job that holds it (`fix_job_holds`): one that is not settled, or a
  *   `ready` one whose pull request is what the subject waits with. After any other a press makes a new job, and the old one
- *   stays in the history. A problem's jobs are those about any of its findings, so a job is found again after a grouping.
+ *   stays in the history. Of a lesson only the newest job can hold it: the pull request of one before was applied. A problem's jobs are those about any of its findings, so a job is found again after a grouping.
  * - **A job moves as FIX_CHANGES says and in no other way.** An idle session that has said nothing is still `working`. A
  *   queued job that cannot start yet stays queued, says why (`held`) and is tried again.
  * - **At most `limit` jobs are at work**, `starting` and `working` together. Lowering it stops nothing.
@@ -54,6 +54,8 @@ import {
   LESSON_ASSIGNMENTS_SHOWN,
   LESSON_HISTORY_PAGE,
   LESSON_REPOSITORY_RE,
+  type LessonBack,
+  type LessonRecord,
   type LessonState,
   lesson_assignment_schema,
   lesson_entry_schema,
@@ -169,19 +171,21 @@ export function fix_next_state(state: FixState, event: FixEvent): FixState | nul
   return FIX_CHANGES[event][state] ?? null;
 }
 
-/** Where a subject stands: a problem by `finding_problem`, a lesson by its state. */
-export type FixStanding = FindingStanding | LessonState;
+/** Where a subject stands: a problem by `finding_problem`, a lesson by `fix_lesson_standing`. */
+export type FixStanding = FindingStanding | LessonState | LessonBack;
+/** A lesson's state, or where one that came back stands. The bridge asks it in the transaction that starts a job, never the page. */
+export const fix_lesson_standing = ({ state, back }: Pick<LessonRecord, 'state' | 'back'>): FixStanding => back ?? state;
 /** The standings a job can be started from. In any other the subject is settled, or is a draft. */
-export const FIX_STARTS = ['came_back', 'fix_waits', 'open', 'deferred', 'kept', 'paused'] as const satisfies readonly FixStanding[];
+export const FIX_STARTS = ['came_back', 'fix_waits', 'open', 'deferred', 'kept', 'paused', 'applied_came_back', 'applied_fix_waits'] as const satisfies readonly FixStanding[];
 /** Those in which the pull request of a `ready` job is what the subject waits with. After a reopen, or once it came back, it is not. */
-export const FIX_READY_HOLDS = ['fix_waits', 'kept', 'paused'] as const satisfies readonly FixStanding[];
+export const FIX_READY_HOLDS = ['fix_waits', 'kept', 'paused', 'applied_fix_waits'] as const satisfies readonly FixStanding[];
 
 const is_one_of = (names: readonly string[], value: string) => names.includes(value);
 
 /** Whether a job can be started on a subject that no job holds. */
 export const fix_can_start = (standing: FixStanding): boolean => is_one_of(FIX_STARTS, standing);
 
-/** Whether a job keeps another from being started on its subject. */
+/** Whether a job keeps another from being started on its subject. Of a lesson, ask it of the newest job alone (file header). */
 export function fix_job_holds(state: FixState, standing: FixStanding): boolean {
   return is_one_of(FIX_UNSETTLED, state) || (state === 'ready' && is_one_of(FIX_READY_HOLDS, standing));
 }
@@ -330,6 +334,8 @@ export const fix_lesson_schema = z.object({
   lesson: lesson_record_schema.refine(({ runs }) => runs === undefined, { path: ['runs'], message: 'counts the steps that went without' }),
   source: lesson_source_schema,
   history: z.array(lesson_entry_schema).min(1).max(LESSON_HISTORY_PAGE),
+  /** Of one that came back: the reports, newest first, that the problems it was learned from got since it was applied. `left_out` did not fit. */
+  since: z.object({ reports: z.array(fix_report_schema).max(FIX_REPORTS_MAX), left_out: z.int().min(0).max(MEMORY_REV_MAX) }).optional(),
   given: z.array(z.object({ run: assigned.run, step: assigned.step, title: assigned.title, at: assigned.at, match: lesson_match_schema })).max(LESSON_ASSIGNMENTS_SHOWN),
 });
 export type FixLesson = z.infer<typeof fix_lesson_schema>;
