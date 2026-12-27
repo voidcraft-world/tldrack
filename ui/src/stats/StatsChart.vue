@@ -133,9 +133,10 @@ function on_move(event: PointerEvent): void {
 }
 function on_key(event: KeyboardEvent): void {
     const next = arrow_step(event.key, at.value, stops.value.length - 1);
-    if (next === undefined) return;
-    at.value = next;
-    event.preventDefault();
+    if (next !== undefined) {
+        event.preventDefault();
+        at.value = next;
+    }
 }
 const cell = (value: number | null): string => (value === null ? '–' : props.format(value));
 </script>

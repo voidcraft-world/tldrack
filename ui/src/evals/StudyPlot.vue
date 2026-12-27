@@ -3,8 +3,7 @@ import { computed, ref } from 'vue';
 import { STUDY_MISS_LIMIT as limit } from '@tldrack/schemas/study-results.ts';
 
 import ChartTip from './ChartTip.vue';
-import { arrow_keys } from './arrow-keys.ts';
-import { line_path } from './chart-geometry.ts';
+import { arrow_step, line_path } from './chart-geometry.ts';
 import { fmt_count } from './evals-model.ts';
 import { study_geometry, PLOT_BOTTOM as bottom, PLOT_TOP as top } from './study-geometry.ts';
 import { paint_order, type Plot } from './study-model.ts';
@@ -19,7 +18,12 @@ const at = ref<number | null>(null);
 const tip = computed(() => (at.value === null ? null : props.plot.marks[at.value]));
 const selected = computed(() => tip.value?.name ?? props.focus);
 
-const on_key = arrow_keys(at, () => props.plot.marks.length - 1);
+function on_key(event: KeyboardEvent) {
+    const next = arrow_step(event.key, at.value, props.plot.marks.length - 1);
+    if (next === undefined) return;
+    event.preventDefault();
+    at.value = next;
+}
 </script>
 
 <template>
