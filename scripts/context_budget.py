@@ -25,9 +25,9 @@ note there.
 
 HOW A BUILT TEXT IS MEASURED. A hook's answer and a prompt are built by the bridge's and the plugins'
 own functions, so those are what is called, never a copy of their words: `RENDERED` names each one. A
-template is filled with the fixed values of `FIXTURE`, and the two paths a text embeds (the lead skill,
-the canvas directory) are pinned to short relative names before anything is imported, so the count is
-the same in every checkout and on every machine. The functions run in the bridge's own environment
+template is filled with the fixed values of `FIXTURE`. The lead skill and canvas directory are pinned
+before import. The canvas hook derives its registration command from its own file, so we count the
+script path relative to the checkout. The functions run in the bridge's own environment
 (`uv run --project bridge`), because that is the one place all of them import.
 
 The number is exact: the same tree always gives the same bytes, so the slack is zero (`docs/TESTING.md`
@@ -64,7 +64,7 @@ GUIDES = {"guide.root": Path("CLAUDE.md"), "guide.bridge": Path("bridge") / "CLA
 PRINTED = {"cli.run-api": Path("bridge") / "tldrack" / "rack_script" / "rack.d.ts"}
 #: Where the built texts' functions are imported from, besides the bridge's own environment.
 PLUGIN_PATHS = (Path("bridge"), Path("plugins") / "agent-canvas")
-#: The two paths a built text embeds, pinned so a checkout's location is not counted.
+#: Paths configured through the environment.
 PINNED = {"TLDRACK_LEAD_SKILL": "skills/lead/SKILL.md", "AGENT_CANVAS_DIR": "canvas"}
 #: The values a template is filled with. Short and fixed: what is held is the template around them.
 FIXTURE: dict[str, Any] = {
@@ -145,6 +145,12 @@ def _of(module: str) -> Any:
     return importlib.import_module(module)
 
 
+def _canvas_start(f: Mapping[str, Any]) -> str:
+    start = _of("agent_canvas.session_start")
+    script = start.REGISTER_SCRIPT
+    return start.session_start_text(f["canvas"]).replace(str(script), script.relative_to(ROOT).as_posix())
+
+
 #: Every built text: its key, and the call that builds it from the fixture, as the tree itself does.
 RENDERED: dict[str, Callable[[Mapping[str, Any]], str]] = {
     "hook.for-you": lambda f: _of("tldrack.for_you").HINT,
@@ -155,7 +161,7 @@ RENDERED: dict[str, Callable[[Mapping[str, Any]], str]] = {
     "hook.worker": lambda f: _of("tldrack.lead.brief").worker_context(f["run"]["id"], f["step"]["step_id"]),
     "hook.mission-rules": lambda f: _of("tldrack.missions")._RULES,
     "hook.script-runner": lambda f: _of("tldrack.rack_script.trial").RUNNER_PROMPT,
-    "hook.canvas-start": lambda f: _of("agent_canvas.session_start").session_start_text(f["canvas"]),
+    "hook.canvas-start": _canvas_start,
     "hook.canvas-nudge": lambda f: _of("agent_canvas.nudge").reminder(f["made"], f["canvas"]),
     "deny.lead-edit": lambda f: _of("tldrack.lead.brief").EDIT_DENIAL,
     "deny.lead-fork": lambda f: _of("tldrack.lead.brief").FORK_DENIAL,

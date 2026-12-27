@@ -60,6 +60,18 @@ def test_bytes_are_utf8_not_characters() -> None:
     assert size("") == 0
 
 
+def test_canvas_start_counts_the_script_path_relative_to_the_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(context_budget.ROOT / "plugins" / "agent-canvas"))
+    start = context_budget._of("agent_canvas.session_start")
+    script = start.REGISTER_SCRIPT.relative_to(context_budget.ROOT)
+    monkeypatch.setattr(start, "REGISTER_SCRIPT", script)
+    expected = start.session_start_text(context_budget.FIXTURE["canvas"])
+    for root in (tmp_path / "a", tmp_path / "a longer checkout"):
+        monkeypatch.setattr(context_budget, "ROOT", root)
+        monkeypatch.setattr(start, "REGISTER_SCRIPT", root / script)
+        assert RENDERED["hook.canvas-start"](context_budget.FIXTURE) == expected
+
+
 def test_every_file_text_is_counted_under_its_key(tree: Path) -> None:
     sizes = files(tree)
     frontmatter, body = split_skill(POTTING)
