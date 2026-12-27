@@ -1,5 +1,5 @@
 """A lesson from a problem that keeps being reported: what a press starts and what it is refused, the packet of a problem, what
-such a lesson says of itself, and the rung that made room for it (`rack_db.py` V29).
+such a lesson says of itself, and the rung that made room for it (`rack_db.py` V30).
 
 `schemas/tests/fixtures/lesson-problems.json` is the wire's exchange of it, replayed here step for step: its `about` says how. Over
 HTTP a double reads one, as in `test_lesson_routes.py`. No agent is started and no model is called. All of it is invented."""
@@ -191,7 +191,7 @@ def test_an_invalid_request_is_refused(case):
 
 # ── The rung ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-(BEFORE,) = [n for n, rung in enumerate(rack_db.MIGRATIONS) if "CREATE TABLE lessons_v29 " in rung]
+(BEFORE,) = [n for n, rung in enumerate(rack_db.MIGRATIONS) if "CREATE TABLE lessons_v30 " in rung]
 MOVED = ("lessons", "lesson_entries", "lesson_reflections")
 
 
@@ -241,17 +241,20 @@ def test_the_rung_keeps_every_row_index_and_trigger(tmp_path, world, monkeypatch
     path = tmp_path / "before.sqlite"
     as_before(world, path, BEFORE, monkeypatch)
     version, made, rows = everything(path)
-    assert version == BEFORE == 28
+    assert version == BEFORE
     assert {row["state"] for row in rows["lessons"]} == set(wire.LESSON_STATES)
     assert {row["state"] for row in rows["lesson_reflections"]} == set(wire.LESSON_REFLECTION_STATES)
     kinds = {json.loads(row["entry"])["kind"] for row in rows["lesson_entries"]}
     assert kinds == {"drafted", "decided", "reported", "claimed"}
 
+    # Up to this rung and no further, so a later one changes nothing here.
+    monkeypatch.setattr(rack_db, "MIGRATIONS", rack_db.MIGRATIONS[: BEFORE + 1])
+    monkeypatch.setattr(rack_db, "SCHEMA_VERSION", BEFORE + 1)
     with RackDb(path).read() as conn:
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     version, made_after, rows_after = everything(path)
-    assert version == BEFORE + 1 == rack_db.SCHEMA_VERSION
+    assert version == BEFORE + 1
     added = {"lessons": {"problem"}, "lesson_reflections": {"problem", "repository"}}
     for name, stored in rows.items():
         new = dict.fromkeys(added.get(name, ()))

@@ -646,6 +646,183 @@ describe('drafts', () => {
     });
 });
 
+describe('ARCHIVE', () => {
+    test('it saves what was typed, takes the playbook out of the list, and BRING BACK returns it whole', async () => {
+        const d = await desk_on();
+        d.type('Update all');
+        const { key, id } = d.shown();
+        await d.desk.archive(key);
+        await settle();
+        assert.deepEqual(d.bridge.actions().map(({ action }) => action), ['save', 'archive']);
+        assert.deepEqual([d.desk.view().books.map(({ title }) => title), d.desk.view().archived, d.shown().title], [[SYNC.title], 1, SYNC.title]);
+        const read = await d.desk.archived_books();
+        assert.ok(read.kind === 'ok');
+        assert.deepEqual(read.reply.playbooks.map((row) => [row.id, row.title, row.rev]), [[id, 'Update all', 2]]);
+        assert.equal(await d.desk.unarchive(id!, 2), null);
+        await settle();
+        assert.deepEqual([d.shown().id, d.shown().title, d.shown().rev, d.desk.view().archived], [id, 'Update all', 3, 0]);
+        assert.equal(d.desk.view().books.length, 2);
+    });
+
+    test('the last one leaves an empty list', async () => {
+        const d = await desk_on([UPDATE]);
+        await d.desk.archive(d.shown().key);
+        await settle();
+        assert.deepEqual([d.desk.view().books, d.desk.view().shown, d.desk.view().archived], [[], null, 1]);
+    });
+
+    test('one that a run was started of, or that was changed, somewhere else stays and says why', async () => {
+        const d = await desk_on();
+        const { key, id } = d.shown();
+        d.bridge.write({ ...UPDATE, title: 'Theirs' }, id!);
+        await d.desk.archive(key);
+        assert.match(d.shown().problem!, /changed somewhere else/);
+        assert.equal(d.shown().title, 'Theirs');
+        const run = d.bridge.start(id!);
+        await d.desk.archive(key);
+        assert.match(d.shown().problem!, /Stop it first/);
+        assert.equal(d.shown().run!.id, run.id);
+        assert.equal(d.desk.view().archived, 0);
+    });
+
+    test('nothing is archived while the last change cannot be saved, or when it is refused', async () => {
+        const d = await desk_on();
+        d.bridge.state.refuse = { status: 422, body: { ok: false, code: 'full', error: 'no room' } };
+        await d.desk.archive(d.shown().key);
+        assert.match(d.shown().problem!, /Nothing was archived: no room/);
+        d.type('Update all');
+        d.bridge.state.down = true;
+        await d.desk.archive(d.shown().key);
+        assert.match(d.shown().problem!, /not saved yet/);
+        assert.equal(d.shown().title, 'Update all');
+        assert.ok(!d.bridge.playbooks.some(({ archived }) => archived));
+    });
+
+    test('a lost answer claims nothing, and the next press finds it archived', async () => {
+        const d = await desk_on();
+        const { key, id } = d.shown();
+        d.bridge.state.lose_answer = true;
+        await d.desk.archive(key);
+        assert.match(d.shown().problem!, /may be archived/);
+        await settle();
+        assert.equal(d.desk.view().archived, 1);
+        await d.desk.archive(key);
+        await settle();
+        assert.deepEqual([d.shown().title, d.desk.view().archived], [SYNC.title, 1]);
+        d.bridge.state.lose_answer = true;
+        assert.match((await d.desk.unarchive(id!, 1))!, /No answer/);
+        await settle();
+        assert.deepEqual([d.desk.view().books.length, d.desk.view().archived], [2, 0]);
+        assert.match((await d.desk.unarchive(id!, 1))!, /changed somewhere else/);
+    });
+});
+
+describe('DELETE', () => {
+    test('it sends one request, saves nothing first, and shows the neighbour', async () => {
+        const d = await desk_on();
+        const { key, id } = d.shown();
+        d.type('Not worth keeping');
+        await d.desk.remove(key);
+        await d.rest();
+        assert.deepEqual(d.bridge.actions(), [{ action: 'delete', id, if_rev: 1 }]);
+        assert.deepEqual([d.desk.view().books.map(({ title }) => title), d.shown().title, d.desk.unsaved()], [[SYNC.title], SYNC.title, false]);
+    });
+
+    test('a refusal keeps what was typed, says why, and saves it after all', async () => {
+        const d = await desk_on();
+        d.type('Update all');
+        d.bridge.state.refuse = { status: 422, body: { ok: false, code: 'session_alive', error: 'a session is still at work' } };
+        await d.desk.remove(d.shown().key);
+        assert.match(d.shown().problem!, /Nothing was deleted: a session is still at work/);
+        await settle();
+        assert.deepEqual([d.shown().title, d.shown().save.status, d.bridge.playbooks[0]!.body.title], ['Update all', 'saved', 'Update all']);
+    });
+
+    test('one that moved on, or runs, somewhere else stays; what was typed becomes a conflict to settle', async () => {
+        const d = await desk_on();
+        const { key, id } = d.shown();
+        d.bridge.write({ ...UPDATE, title: 'Theirs' }, id!);
+        await d.desk.remove(key);
+        assert.match(d.shown().problem!, /changed somewhere else/);
+        assert.equal(d.shown().title, 'Theirs');
+        d.type('Mine');
+        d.bridge.write({ ...UPDATE, title: 'Theirs again' }, id!);
+        await d.desk.remove(key);
+        assert.deepEqual([d.shown().save.status, d.shown().title], ['conflict', 'Mine']);
+        d.desk.keep(key, 'theirs');
+        const run = d.bridge.start(id!);
+        await d.desk.remove(key);
+        assert.match(d.shown().problem!, /Stop it first/);
+        assert.equal(d.shown().run!.id, run.id);
+        assert.equal(d.bridge.playbooks.length, 2);
+    });
+
+    test('a lost answer claims nothing, and the next press finds it gone', async () => {
+        const d = await desk_on();
+        const { key } = d.shown();
+        d.bridge.state.lose_answer = true;
+        await d.desk.remove(key);
+        assert.match(d.shown().problem!, /may be deleted/);
+        await d.desk.remove(key);
+        assert.equal(d.shown().title, SYNC.title);
+    });
+
+    test('with tmux unread, or an odd answer, nothing is claimed either', async () => {
+        const d = await desk_on();
+        d.bridge.state.refuse = { status: 503, body: { ok: false, error: 'tmux did not answer' } };
+        await d.desk.remove(d.shown().key);
+        assert.match(d.shown().problem!, /could not read tmux. Nothing was deleted/);
+        d.bridge.state.refuse = { status: 200, body: {} };
+        await d.desk.remove(d.shown().key);
+        assert.match(d.shown().problem!, /may be deleted/);
+    });
+
+    test('a new one that the store never took goes with no request, and one nobody knows of stays', async () => {
+        const d = await desk_on([UPDATE]);
+        d.bridge.state.refuse = { status: 507, body: { ok: false, code: 'full', error: 'no room' } };
+        d.desk.blank();
+        await d.rest();
+        assert.equal(d.shown().save.status, 'failed');
+        await d.desk.remove(d.shown().key);
+        assert.deepEqual([d.shown().title, d.desk.view().books.length], [UPDATE.title, 1]);
+        d.desk.blank();
+        d.bridge.state.lose_answer = true;
+        const { key } = d.shown();
+        const saving = d.rest();
+        await d.desk.remove(key);
+        await saving;
+        assert.ok(!d.bridge.actions().some(({ action }) => action === 'delete'));
+    });
+
+    test('a save that is out ends first, and no other one follows it', async () => {
+        const d = await desk_on();
+        const { key, id } = d.shown();
+        let go = () => {};
+        d.bridge.state.hold = new Promise<void>((resolve) => (go = resolve));
+        d.type('One');
+        await d.rest();
+        d.type('Two');
+        const removing = d.desk.remove(key);
+        d.bridge.state.hold = null;
+        go();
+        await removing;
+        await d.rest();
+        assert.deepEqual(d.bridge.actions().map((sent) => [sent.action, 'if_rev' in sent && sent.if_rev]), [['save', 1], ['delete', 2]]);
+        assert.ok(!d.bridge.playbooks.some((one) => one.id === id));
+    });
+
+    test('an archived one is deleted from the archive, and a refusal leaves it there', async () => {
+        const d = await desk_on();
+        const { key, id } = d.shown();
+        await d.desk.archive(key);
+        assert.match((await d.desk.remove_archived(id!, 7))!, /changed somewhere else/);
+        assert.equal(d.desk.view().archived, 1);
+        assert.equal(await d.desk.remove_archived(id!, 1), null);
+        await settle();
+        assert.deepEqual([d.desk.view().archived, d.bridge.playbooks.length], [0, 1]);
+    });
+});
+
 describe('DESCRIBE IT', () => {
     test('a change saves what is on the board first, and names that rev', async () => {
         const d = await desk_on();

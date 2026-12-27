@@ -153,6 +153,25 @@ export function playbooks_bridge() {
             );
             return { status: 200, body: { ok: true, run: start(playbook, action.note, action.notes), replayed: false, missing } };
         }
+        if (action.action === 'archive' && playbook) {
+            if (playbook.rev !== action.if_rev) return refused(409, 'stale_rev', { playbook });
+            if (playbook.archived) return refused(422, 'bad_state');
+            if (playbook.open_run) return refused(409, 'run_open', { run: find_run(playbook.open_run) });
+            playbook.archived = true;
+            return { status: 200, body: { ok: true, playbook } };
+        }
+        if (action.action === 'delete') {
+            if (!playbook) return refused(422, 'unknown_playbook');
+            if (playbook.rev !== action.if_rev) return refused(409, 'stale_rev', { playbook });
+            if (playbook.open_run) return refused(409, 'run_open', { run: find_run(playbook.open_run) });
+            playbooks.splice(playbooks.indexOf(playbook), 1);
+            for (const list of [runs, drafts]) list.splice(0, list.length, ...(list.filter((one) => one.playbook !== playbook.id) as never[]));
+            return { status: 200, body: { ok: true } };
+        }
+        if (action.action === 'undo' && playbook) {
+            if (playbook.rev !== action.if_rev) return refused(409, 'stale_rev', { playbook });
+            return { status: 200, body: { ok: true, playbook: write(bodies.get(`${playbook.id}/${action.to}`)!, playbook.id) } };
+        }
         if (action.action === 'accept' || action.action === 'discard') return settle(action);
         if (action.action === 'describe') {
             if (playbook && playbook.rev !== action.if_rev) return refused(409, 'stale_rev', { playbook });
@@ -183,7 +202,7 @@ export function playbooks_bridge() {
             const next_before = older.length > versions.length ? versions.at(-1)!.rev : null;
             return { status: 200, body: { playbook: find(query.id) ?? null, versions, next_before } };
         }
-        const rows = playbooks.map(({ body, ...more }) => {
+        const rows = playbooks.filter(({ archived }) => archived === (query.show === 'archived')).map(({ body, ...more }) => {
             const last = runs.find((run) => run.playbook === more.id && run.state !== 'open');
             const last_run = last ? { id: last.id, state: last.state, ended_at: last.ended_at } : null;
             return { ...more, title: body.title, summary: body.summary, steps: body.steps.length, last_run };
@@ -201,7 +220,7 @@ export function playbooks_bridge() {
             return { status: 200, body: { runs: past, next_before: listed.length > past.length ? past.at(-1)!.seq : null } };
         }
         const places = directories.map((path) => ({ label: path.slice(8), path }));
-        return { status: 200, body: { playbooks: rows, archived: 0, runs: listed, drafts: drafts.map(({ body, ...row }) => ({ ...row, title: body.title })), writers: state.writers, directories: places } };
+        return { status: 200, body: { playbooks: rows, archived: playbooks.filter(({ archived }) => archived).length, runs: listed, drafts: drafts.map(({ body, ...row }) => ({ ...row, title: body.title })), writers: state.writers, directories: places } };
     }
 
     async function answer(url: URL, init?: RequestInit): Promise<Answer> {

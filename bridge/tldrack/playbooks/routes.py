@@ -13,8 +13,8 @@ A CHANGE OF A RUN IS TOLD AT ONCE. RUN, STOP, DONE, SKIP and RETRY send the snap
 and wake the engine: it starts the first steps, those that a settled step freed, the one that is tried again, or those that
 waited for a directory which a stopped run let go of. A session that is closed tells of itself, as every close does.
 
-RETRY AND CLOSE SESSIONS ASK WHO IS THERE. When tmux cannot be read they are refused, with no `code`: a session nobody can see
-may still be at work, and a second one beside it is what RETRY must never start.
+RETRY, CLOSE SESSIONS AND DELETE ASK WHO IS THERE. When tmux cannot be read they are refused, with no `code`: a session nobody
+can see may still be at work, and a second one beside it is what RETRY, or a run after a DELETE, must never start.
 
 SKILLS. Only a saved directory is read. RUN names the skills that its steps' directories do not have, and starts all the same.
 Where they are looked for, and what is not seen: owned by `skills.py`, see the note there.
@@ -201,6 +201,11 @@ class PlaybookRoutes:
             return {"playbook": store.save(cast(SaveAction, action))}
         if said == "archive":
             return {"playbook": store.archive(cast(ArchiveAction, action))}
+        if said == "delete":
+            if not self.engine.delete(cast(ArchiveAction, action)):
+                raise _NoTmux
+            self.engine.rack.changed()
+            return {}
         if said == "undo":
             return {"playbook": store.undo(cast(UndoAction, action))}
         if said == "keep":

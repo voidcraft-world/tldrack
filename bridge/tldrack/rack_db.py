@@ -959,14 +959,47 @@ CREATE TRIGGER fix_presses_never_removed BEFORE DELETE ON fix_presses
 BEGIN SELECT RAISE(ABORT, 'a press is never removed'); END;
 """
 
+#: A playbook can be deleted, whole: V25's triggers kept every row of one for good. What belongs to a playbook goes only once
+#: the row it belongs to is gone, and the foreign keys, asked at the commit (`defer_foreign_keys`), let that row go only when
+#: all of it went. So no statement takes a run, a version or a line out of a playbook that stays. One with an open run stays.
+_SCHEMA_V29 = """
+DROP TRIGGER playbooks_never_removed;
+CREATE TRIGGER playbooks_kept_while_open BEFORE DELETE ON playbooks
+WHEN EXISTS (SELECT 1 FROM playbook_runs WHERE playbook = OLD.seq AND state = 'open')
+BEGIN SELECT RAISE(ABORT, 'a playbook with an open run is never removed'); END;
+DROP TRIGGER playbook_revisions_give_way;
+CREATE TRIGGER playbook_revisions_give_way BEFORE DELETE ON playbook_revisions
+WHEN EXISTS (SELECT 1 FROM playbooks WHERE seq = OLD.playbook) AND (
+    OLD.made_by <> 'operator' OR OLD.run IS NOT NULL OR OLD.back_to IS NOT NULL
+    OR EXISTS (SELECT 1 FROM playbook_revisions WHERE playbook = OLD.playbook AND rev > OLD.rev)
+)
+BEGIN SELECT RAISE(ABORT, 'only the newest plain save gives way to the next'); END;
+DROP TRIGGER playbook_runs_never_removed;
+CREATE TRIGGER playbook_runs_go_with_their_playbook BEFORE DELETE ON playbook_runs
+WHEN EXISTS (SELECT 1 FROM playbooks WHERE seq = OLD.playbook)
+BEGIN SELECT RAISE(ABORT, 'a playbook run goes only with its playbook'); END;
+DROP TRIGGER playbook_run_steps_never_removed;
+CREATE TRIGGER playbook_run_steps_go_with_their_run BEFORE DELETE ON playbook_run_steps
+WHEN EXISTS (SELECT 1 FROM playbook_runs WHERE seq = OLD.run)
+BEGIN SELECT RAISE(ABORT, 'a step of a playbook run goes only with its run'); END;
+DROP TRIGGER playbook_sub_steps_never_removed;
+CREATE TRIGGER playbook_sub_steps_go_with_their_step BEFORE DELETE ON playbook_sub_steps
+WHEN EXISTS (SELECT 1 FROM playbook_run_steps WHERE run = OLD.run AND ord = OLD.ord)
+BEGIN SELECT RAISE(ABORT, 'a sub-step goes only with its step'); END;
+DROP TRIGGER playbook_caveats_never_removed;
+CREATE TRIGGER playbook_caveats_go_with_their_step BEFORE DELETE ON playbook_caveats
+WHEN EXISTS (SELECT 1 FROM playbook_run_steps WHERE run = OLD.run AND ord = OLD.ord)
+BEGIN SELECT RAISE(ABORT, 'a caveat goes only with its step'); END;
+"""
+
 #: A lesson comes from a run or from a problem (lessons/problem.py): each of `lessons` and `lesson_reflections` says one of the two,
 #: and a reading of a problem says the repository it is for, which a run has in its own row. SQLite cannot drop a NOT NULL, so
 #: both are made again. So is `lesson_entries`, as it was: it refers to `lessons`, and a table that rows refer to cannot be
 #: dropped while foreign keys are held, which no transaction can switch off. Every row, index and trigger is kept.
-_SCHEMA_V29 = """
+_SCHEMA_V30 = """
 -- jscpd:ignore-start
 -- V23's and V27's tables as they stood at this rung: a rung is never edited, so nothing is shared.
-CREATE TABLE lessons_v29 (
+CREATE TABLE lessons_v30 (
     seq INTEGER PRIMARY KEY,
     id TEXT NOT NULL UNIQUE,
     repository TEXT NOT NULL,
@@ -989,8 +1022,8 @@ CREATE TABLE lessons_v29 (
     CHECK ((reports > 0) = (wrong IS NOT NULL)),
     CHECK (state <> 'paused' OR reports > 0)
 );
-CREATE TABLE lesson_entries_v29 (
-    lesson INTEGER NOT NULL REFERENCES lessons_v29(seq),
+CREATE TABLE lesson_entries_v30 (
+    lesson INTEGER NOT NULL REFERENCES lessons_v30(seq),
     rev INTEGER NOT NULL CHECK (rev > 0),
     at INTEGER NOT NULL,
     run_id TEXT,
@@ -1000,7 +1033,7 @@ CREATE TABLE lesson_entries_v29 (
     bytes INTEGER NOT NULL CHECK (bytes > 0),
     PRIMARY KEY (lesson, rev)
 );
-CREATE TABLE lesson_reflections_v29 (
+CREATE TABLE lesson_reflections_v30 (
     seq INTEGER PRIMARY KEY,
     run_id TEXT,
     problem TEXT,
@@ -1009,7 +1042,7 @@ CREATE TABLE lesson_reflections_v29 (
     state TEXT NOT NULL CHECK (state IN ('running', 'lesson', 'same_as', 'none', 'failed')),
     reason TEXT,
     said TEXT,
-    lesson TEXT REFERENCES lessons_v29(id),
+    lesson TEXT REFERENCES lessons_v30(id),
     packet_digest TEXT,
     started_at INTEGER NOT NULL,
     sent_at INTEGER,
@@ -1025,15 +1058,15 @@ CREATE TABLE lesson_reflections_v29 (
     CHECK (sent_at IS NULL OR packet_digest IS NOT NULL),
     CHECK (usage IS NULL OR sent_at IS NOT NULL)
 );
-INSERT INTO lessons_v29 (
+INSERT INTO lessons_v30 (
     seq, id, repository, run_id, state, rev, expires_at, words, again, reports, wrong, created_at, updated_at, made,
     bytes
 ) SELECT
     seq, id, repository, run_id, state, rev, expires_at, words, again, reports, wrong, created_at, updated_at, made,
     bytes
 FROM lessons;
-INSERT INTO lesson_entries_v29 SELECT * FROM lesson_entries;
-INSERT INTO lesson_reflections_v29 (
+INSERT INTO lesson_entries_v30 SELECT * FROM lesson_entries;
+INSERT INTO lesson_reflections_v30 (
     seq, run_id, attempt, state, reason, said, lesson, packet_digest, started_at, sent_at, ended_at, usage, bytes
 ) SELECT
     seq, run_id, attempt, state, reason, said, lesson, packet_digest, started_at, sent_at, ended_at, usage, bytes
@@ -1041,9 +1074,9 @@ FROM lesson_reflections;
 DROP TABLE lesson_entries;
 DROP TABLE lesson_reflections;
 DROP TABLE lessons;
-ALTER TABLE lessons_v29 RENAME TO lessons;
-ALTER TABLE lesson_entries_v29 RENAME TO lesson_entries;
-ALTER TABLE lesson_reflections_v29 RENAME TO lesson_reflections;
+ALTER TABLE lessons_v30 RENAME TO lessons;
+ALTER TABLE lesson_entries_v30 RENAME TO lesson_entries;
+ALTER TABLE lesson_reflections_v30 RENAME TO lesson_reflections;
 CREATE UNIQUE INDEX lessons_run ON lessons(run_id);
 CREATE UNIQUE INDEX lessons_problem ON lessons(problem);
 CREATE INDEX lessons_state ON lessons(state, expires_at);
@@ -1109,6 +1142,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V27,
     _SCHEMA_V28,
     _SCHEMA_V29,
+    _SCHEMA_V30,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

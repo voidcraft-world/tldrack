@@ -441,6 +441,8 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
             :books="view.books"
             :drafts="view.drafts"
             :writers="view.writers"
+            :archived="view.archived"
+            :desk="desk"
             :shown="current"
             :directories="view.directories"
             :marked="marked"

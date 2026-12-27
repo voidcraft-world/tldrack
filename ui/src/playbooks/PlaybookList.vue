@@ -1,12 +1,18 @@
 <script setup lang="ts">
 import { mdiFolderOutline, mdiRobotOutline, mdiAccountOutline, mdiDragVertical } from '@mdi/js';
-import { computed } from 'vue';
-import type { Book, Desk } from './playbooks-client.ts';
+import { computed, watch } from 'vue';
+import { useArmedAction } from '../composables/useArmedAction.ts';
+import ArchivedPlaybooks from './ArchivedPlaybooks.vue';
+import type { Book, Desk, PlaybooksDesk } from './playbooks-client.ts';
+import { ARM_MS, DELETE_WARNING } from './run-view.ts';
 
 const props = defineProps<{
     books: readonly Book[];
     drafts: readonly Book[];
     writers: Desk['writers'];
+    /** How many are archived. */
+    archived: number;
+    desk: PlaybooksDesk;
     shown: Book | null;
     directories: readonly string[];
     /** The one that the pane works in which sent the page here. */
@@ -25,6 +31,8 @@ const emit = defineEmits<{
 const WRITER_WORDS = { asks: 'waits for your answers', writing: 'is writing', idle: 'has no draft yet' } as const;
 /** A draft can be built on once EDIT FIRST was pressed, and a run not at all. */
 const building = computed(() => !!props.shown?.editor && !props.shown.run && (props.shown.draft?.editing ?? true));
+const { armed, press, disarm } = useArmedAction(ARM_MS);
+watch([() => props.shown?.key, () => props.shown?.acting, building], disarm);
 const tray = computed(() => [
     { label: 'Agent', icon: mdiRobotOutline, directory: props.directories[0] },
     { label: 'You', icon: mdiAccountOutline, directory: null },
@@ -86,10 +94,23 @@ function drag(event: DragEvent, directory: string | null) {
                 {{ new Date(book.last_run.ended_at * 1000).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) }}
             </span>
         </button>
-        <template v-if="building">
-            <button v-if="!shown?.draft" class="board-btn duplicate" :disabled="!!shown?.acting" @click="emit('duplicate')">
-                Duplicate
+        <div v-if="building && shown && !shown.draft" class="hands">
+            <button class="board-btn" :disabled="!!shown.acting" @click="emit('duplicate')">Duplicate</button>
+            <button
+                class="board-btn"
+                :disabled="!!shown.acting"
+                title="Takes this playbook out of the list. You can bring it back."
+                @click="press('archive', () => desk.archive(shown!.key))"
+            >
+                {{ shown.acting === 'archive' ? 'ARCHIVING…' : armed === 'archive' ? 'ARCHIVE? PRESS AGAIN' : 'Archive' }}
             </button>
+            <button class="board-btn" :disabled="!!shown.acting" @click="press('delete', () => desk.remove(shown!.key))">
+                {{ shown.acting === 'delete' ? 'DELETING…' : armed === 'delete' ? 'DELETE? PRESS AGAIN' : 'Delete playbook' }}
+            </button>
+            <p v-if="armed === 'delete'" class="for-good" role="status">{{ DELETE_WARNING }}</p>
+        </div>
+        <ArchivedPlaybooks v-if="archived" :count="archived" :desk="desk" />
+        <template v-if="building">
             <h2 class="add">Add a step</h2>
             <p>Click to add or drag onto the board. Drop a directory on an agent step to copy it.</p>
             <template v-for="(item, index) in tray" :key="item.label">
@@ -138,7 +159,8 @@ h2 {
 .writers {
     margin-bottom: 18px;
 }
-.writer {
+.writer,
+.archived :deep(.row) {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -163,8 +185,18 @@ h2 {
 h2.rest {
     margin-top: 18px;
 }
-.duplicate {
+.hands {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
     margin-top: 6px;
+}
+.hands .for-good {
+    flex-basis: 100%;
+    margin: 0;
+    color: var(--warn);
+}
+.hands button {
     padding: 7px 10px;
 }
 h2.add {

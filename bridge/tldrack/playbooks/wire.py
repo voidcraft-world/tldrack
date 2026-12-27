@@ -113,7 +113,7 @@ PLAYBOOK_SUB_STEP_MOVES = ("doing", "done")
 PLAYBOOK_LEARNED_KINDS = ("caveat", "usual")
 PLAYBOOK_SKILL_SOURCES = ("directory", "account")
 
-PLAYBOOK_ACTIONS = ("save", "archive", "undo", "run", "done", "skip", "retry", "stop", "close_sessions", "keep")
+PLAYBOOK_ACTIONS = ("save", "archive", "delete", "undo", "run", "done", "skip", "retry", "stop", "close_sessions", "keep")
 PLAYBOOK_DRAFT_ACTIONS = ("accept", "discard", "describe")
 PLAYBOOK_VERBS = ("brief", "sub", "caveat", "ask", "done")
 PLAYBOOK_REFUSALS: Mapping[str, int] = MappingProxyType(
@@ -392,6 +392,8 @@ class SaveAction(TypedDict, total=False):
 
 
 class ArchiveAction(TypedDict):
+    """`archive`, and `delete`, which names the same."""
+
     action: str
     id: str
     if_rev: int
@@ -835,6 +837,7 @@ _ACTION_CHECKS: Mapping[str, Check] = {
         rule=_names_its_rev,
     ),
     "archive": _record(ArchiveAction, _of_playbook),
+    "delete": _record(ArchiveAction, _of_playbook),
     "undo": _record(UndoAction, {**_of_playbook, "to": _rev}),
     "run": _record(
         RunAction,
