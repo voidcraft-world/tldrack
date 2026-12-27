@@ -94,7 +94,10 @@ const view = computed(() => {
         cpu_chart: load_chart(read_stats, 'cpu'),
         memory_chart: load_chart(read_stats, 'memory'),
         namer: read_stats.namer === null ? 'off' : (FAMILIES[read_stats.namer] ?? read_stats.namer),
-        since: read_stats.since === null ? null : new Date(read_stats.since * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }),
+        since:
+            read_stats.since === null
+                ? null
+                : new Date(read_stats.since * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }),
     };
 });
 const calls_chart = computed(() => (stats.value ? call_chart(stats.value, metric.value) : { stops: [], series: [] }));
@@ -107,7 +110,9 @@ const used = (window: { used_percentage: number } | undefined): string => (windo
             <span class="fui-corner tl"></span><span class="fui-corner br"></span>
             <h1 class="fui-techtext stats__title">STATS</h1>
             <div class="stats__pick" role="group" aria-label="Range">
-                <button v-for="range in RANGES" :key="range" type="button" :aria-pressed="days === range" @click="days = range">{{ range }} days</button>
+                <button v-for="range in RANGES" :key="range" type="button" :aria-pressed="days === range" @click="days = range">
+                    {{ range }} days
+                </button>
             </div>
             <span class="stats__grow"></span>
             <a class="board-btn" :href="page(RACK_PAGE)" title="Back to the rack"
@@ -120,7 +125,8 @@ const used = (window: { used_percentage: number } | undefined): string => (windo
         </p>
         <p v-else-if="stats === null" class="st-empty" role="status">Reading…</p>
         <p v-if="stats && !stats.recording" class="fui-callout stats__line">
-            Nothing new is being counted. Switch on <b>Rack stats</b> in <a :href="`${page(SETTINGS_PAGE)}#features`">Settings → Features</a>.
+            Nothing new is being counted. Switch on <b>Rack stats</b> in
+            <a :href="`${page(SETTINGS_PAGE)}#features`">Settings → Features</a>.
         </p>
 
         <main v-if="stats && view" class="stats__body">
@@ -132,7 +138,10 @@ const used = (window: { used_percentage: number } | undefined): string => (windo
                         <span>{{ fmt_compact(view.totals.tokens) }} tokens · {{ fmt_count(view.totals.failed) }} failed</span>
                     </dd>
                 </div>
-                <div class="st-tile" title="What these calls would cost at list price. They run on your subscription, so this is not a charge.">
+                <div
+                    class="st-tile"
+                    title="What these calls would cost at list price. They run on your subscription, so this is not a charge."
+                >
                     <dt>At list price</dt>
                     <dd>
                         <b>{{ fmt_usd(view.totals.list_usd) }}</b>
@@ -148,7 +157,9 @@ const used = (window: { used_percentage: number } | undefined): string => (windo
                     <dd>
                         <b>{{ view.laya ? fmt_count(view.laya.calls) : '–' }}</b>
                         <span v-if="!view.laya">Laya is not mounted</span>
-                        <span v-else-if="view.laya.mean_ms !== null">{{ fmt_seconds(view.laya.mean_ms) }} on average, on this computer</span>
+                        <span v-else-if="view.laya.mean_ms !== null"
+                            >{{ fmt_seconds(view.laya.mean_ms) }} on average, on this computer</span
+                        >
                         <span v-else>none in this range</span>
                     </dd>
                 </div>
@@ -157,7 +168,9 @@ const used = (window: { used_percentage: number } | undefined): string => (windo
                     <dd>
                         <b>{{ view.now ? fmt_percent(view.now.cpu_percent) : '–' }}</b>
                         <span v-if="!view.now">ready a minute after the bridge starts</span>
-                        <span v-else-if="view.now.cpu_share !== null">of one core · {{ fmt_percent(view.now.cpu_share) }} of this computer</span>
+                        <span v-else-if="view.now.cpu_share !== null"
+                            >of one core · {{ fmt_percent(view.now.cpu_share) }} of this computer</span
+                        >
                         <span v-else>of one core</span>
                     </dd>
                 </div>
@@ -165,7 +178,9 @@ const used = (window: { used_percentage: number } | undefined): string => (windo
                     <dt>Memory now</dt>
                     <dd>
                         <b>{{ view.now ? format_bytes(view.now.rss_bytes) : '–' }}</b>
-                        <span v-if="view.now && view.now.memory_share !== null">{{ fmt_percent(view.now.memory_share) }} of this computer</span>
+                        <span v-if="view.now && view.now.memory_share !== null"
+                            >{{ fmt_percent(view.now.memory_share) }} of this computer</span
+                        >
                     </dd>
                 </div>
             </dl>
@@ -179,7 +194,13 @@ const used = (window: { used_percentage: number } | undefined): string => (windo
             >
                 <template #controls>
                     <div class="stats__pick" role="group" aria-label="Measure">
-                        <button v-for="(entry, key) in CALL_METRICS" :key="key" type="button" :aria-pressed="metric === key" @click="metric = key">
+                        <button
+                            v-for="(entry, key) in CALL_METRICS"
+                            :key="key"
+                            type="button"
+                            :aria-pressed="metric === key"
+                            @click="metric = key"
+                        >
                             {{ entry.label }}
                         </button>
                     </div>
@@ -196,8 +217,12 @@ const used = (window: { used_percentage: number } | undefined): string => (windo
                                     <th scope="col">Account</th>
                                     <th scope="col" class="st-num">TLDRack’s calls</th>
                                     <th scope="col" class="st-num">List price</th>
-                                    <th scope="col" class="st-num" title="Of the account’s 5-hour limit, by everything that uses it">5 h used</th>
-                                    <th scope="col" class="st-num" title="Of the account’s weekly limit, by everything that uses it">Week used</th>
+                                    <th scope="col" class="st-num" title="Of the account’s 5-hour limit, by everything that uses it">
+                                        5 h used
+                                    </th>
+                                    <th scope="col" class="st-num" title="Of the account’s weekly limit, by everything that uses it">
+                                        Week used
+                                    </th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -215,7 +240,9 @@ const used = (window: { used_percentage: number } | undefined): string => (windo
                 <section class="st-chart" aria-label="Calls by model">
                     <header class="st-chart__head">
                         <h2>Calls by model</h2>
-                        <span class="stats__aside" title="settings.json, `session_namer`: true is Haiku, or name a family such as &quot;opus&quot;">Session names: {{ view.namer }}</span>
+                        <span class="stats__aside" title='settings.json, `session_namer`: true is Haiku, or name a family such as "opus"'
+                            >Session names: {{ view.namer }}</span
+                        >
                     </header>
                     <p v-if="view.lines.length === 0" class="st-empty">No call in this range.</p>
                     <div v-else class="st-scroll" tabindex="0" role="region" aria-label="Calls by model, as a table">
@@ -280,8 +307,8 @@ const used = (window: { used_percentage: number } | undefined): string => (windo
                     >. Terminals are the panes you have open here; helpers are the short commands the bridge runs, such as git.
                 </p>
                 <p>
-                    Your agents’ own CPU and memory are not in these numbers, and neither is this browser tab. Memory shared by two processes is
-                    counted in both, so the total reads a little high.
+                    Your agents’ own CPU and memory are not in these numbers, and neither is this browser tab. Memory shared by two
+                    processes is counted in both, so the total reads a little high.
                 </p>
                 <p v-if="view.since">Counting since {{ view.since }}. Kept for 90 days, on this computer only.</p>
             </footer>

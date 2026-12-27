@@ -61,7 +61,12 @@ const x_labels = computed(() =>
     labelled(xs.value, LABEL_WIDTH.value).map((i) => {
         const half = LABEL_WIDTH.value / 2;
         const anchor = xs.value[i] + half > width.value ? 'end' : xs.value[i] - half < 0 ? 'start' : 'middle';
-        return { i, x: anchor === 'end' ? Math.min(width.value, xs.value[i] + BAR_MAX / 2) : xs.value[i], anchor, label: stops.value[i].label };
+        return {
+            i,
+            x: anchor === 'end' ? Math.min(width.value, xs.value[i] + BAR_MAX / 2) : xs.value[i],
+            anchor,
+            label: stops.value[i].label,
+        };
     })
 );
 
@@ -81,7 +86,11 @@ const bars = computed(() => {
             const is_end = place === filled.length - 1;
             const up = y.value(base) + (is_end ? 0 : GAP);
             // A value too small for its own pixel still shows one.
-            return { key: `${entry.key} ${i}`, color: entry.color, d: segment(xs.value[i] - wide / 2, Math.min(up, from - 1), wide, Math.max(1, from - up), is_end) };
+            return {
+                key: `${entry.key} ${i}`,
+                color: entry.color,
+                d: segment(xs.value[i] - wide / 2, Math.min(up, from - 1), wide, Math.max(1, from - up), is_end),
+            };
         });
     });
 });
@@ -93,7 +102,10 @@ const lines = computed(() =>
         return {
             key: entry.key,
             color: entry.color,
-            d: runs.filter((run) => run.length > 1).map((run) => line_path(run.map(place))).join(''),
+            d: runs
+                .filter((run) => run.length > 1)
+                .map((run) => line_path(run.map(place)))
+                .join(''),
             // A run of one has no line to draw.
             dots: runs.filter((run) => run.length === 1).map(([i]) => place(i)),
         };
@@ -106,7 +118,13 @@ const readout = computed(() => {
     if (i === null || i >= stops.value.length) return null;
     const rows = series.value.filter((entry) => entry.values[i] !== null && (props.kind === 'lines' || entry.values[i] !== 0));
     const x = xs.value[i];
-    return { i, x, label: stops.value[i].label, rows, side: x > width.value / 2 ? { right: `${width.value - x + 14}px` } : { left: `${x + 14}px` } };
+    return {
+        i,
+        x,
+        label: stops.value[i].label,
+        rows,
+        side: x > width.value / 2 ? { right: `${width.value - x + 14}px` } : { left: `${x + 14}px` },
+    };
 });
 function on_move(event: PointerEvent): void {
     const left = (event.currentTarget as SVGElement).getBoundingClientRect().left;
@@ -152,7 +170,9 @@ const cell = (value: number | null): string => (value === null ? '–' : props.f
                         <line class="st-grid" :x1="MARGIN.left" :x2="right" :y1="y(tick)" :y2="y(tick)" />
                         <text :x="MARGIN.left - 8" :y="y(tick)" dy="0.35em" text-anchor="end">{{ format(tick) }}</text>
                     </g>
-                    <text v-for="tick in x_labels" :key="tick.i" :x="tick.x" :y="bottom + 18" :text-anchor="tick.anchor">{{ tick.label }}</text>
+                    <text v-for="tick in x_labels" :key="tick.i" :x="tick.x" :y="bottom + 18" :text-anchor="tick.anchor">
+                        {{ tick.label }}
+                    </text>
                     <line v-if="readout" class="st-cross" :x1="readout.x" :x2="readout.x" :y1="MARGIN.top" :y2="bottom" />
                     <template v-if="kind === 'bars'">
                         <path v-for="bar in bars" :key="bar.key" class="st-bar" :d="bar.d" :fill="bar.color" />
@@ -160,7 +180,15 @@ const cell = (value: number | null): string => (value === null ? '–' : props.f
                     <template v-else>
                         <g v-for="line in lines" :key="line.key">
                             <path class="st-line" :d="line.d" :stroke="line.color" />
-                            <circle v-for="dot in line.dots" :key="dot[0]" class="st-dot" :cx="dot[0]" :cy="dot[1]" r="4" :fill="line.color" />
+                            <circle
+                                v-for="dot in line.dots"
+                                :key="dot[0]"
+                                class="st-dot"
+                                :cx="dot[0]"
+                                :cy="dot[1]"
+                                r="4"
+                                :fill="line.color"
+                            />
                         </g>
                         <template v-if="readout">
                             <circle
@@ -183,7 +211,9 @@ const cell = (value: number | null): string => (value === null ? '–' : props.f
                         <i :class="`st-key st-key--${kind}`" :style="{ background: entry.color }"></i>{{ entry.label }}
                         <span>{{ cell(entry.values[readout.i]) }}</span>
                     </p>
-                    <p v-if="readout.rows.length > 1" class="st-tip__total">Total <span>{{ format(total_at(readout.i)) }}</span></p>
+                    <p v-if="readout.rows.length > 1" class="st-tip__total">
+                        Total <span>{{ format(total_at(readout.i)) }}</span>
+                    </p>
                 </div>
             </div>
             <details class="st-details">

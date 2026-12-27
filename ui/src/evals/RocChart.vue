@@ -4,7 +4,8 @@ import { computed, ref } from 'vue';
 import { use_voters, type VoterChartProps } from './use-voters.ts';
 import ChartTip from './ChartTip.vue';
 import VoterLegend from './VoterLegend.vue';
-import { arrow_step, clamp, line_path, nearest_index, type Point } from './chart-geometry.ts';
+import { arrow_keys } from './arrow-keys.ts';
+import { clamp, line_path, nearest_index, type Point } from './chart-geometry.ts';
 import { fmt_fixed, fmt_interval, fmt_share, draw_order, roc_point_at, roc_tpr_at } from './evals-model.ts';
 import { use_unit_plot } from './use-unit-plot.ts';
 import UnitGrid from './UnitGrid.vue';
@@ -54,12 +55,7 @@ function on_move(event: PointerEvent): void {
     at.value = nearest_index(stops.value, clamp((event.clientX - left - MARGIN.left) / inner.value, 0, 1));
 }
 
-function on_key(event: KeyboardEvent): void {
-    const next = arrow_step(event.key, at.value, stops.value.length - 1);
-    if (next === undefined) return;
-    at.value = next;
-    event.preventDefault();
-}
+const on_key = arrow_keys(at, () => stops.value.length - 1);
 
 const columns = computed(() => [
     {

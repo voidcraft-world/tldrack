@@ -49,7 +49,7 @@ from tldrack.claude_cli import (
 )
 from tldrack.review_clients import recorded_client
 from tldrack.review_plan import FiveHourLimit, Usage, nothing_said, plan_room
-from tldrack.review_sandbox import Isolation, Room, Seatbelt, canary_holds
+from tldrack.review_sandbox import Ended, Isolation, Room, Seatbelt, canary_holds
 from tldrack.shared_memory import MEMORY_REV_MAX
 
 T = TypeVar("T")
@@ -228,28 +228,6 @@ def run_call(
     on_sending: Callable[[], None] = lambda: None,
     cancel: threading.Event | None = None,
 ) -> CallRun[T]:
-    """`_run_call`, whose note says what each argument is, and one row of the rack's own usage when anything was sent."""
-    ended = _run_call(
-        kind, packet, validate, model, setup, on=on, limits=limits, session_id=session_id, on_sending=on_sending, cancel=cancel
-    )
-    if ended.sent and setup.login is not None:
-        rack_stats.note_used(kind.feature, setup.login.account, model, ended.usage, ok=ended.reason is None)
-    return ended
-
-
-def _run_call(
-    kind: CallKind,
-    packet: bytes,
-    validate: Callable[[object], T],
-    model: str,
-    setup: CallSetup,
-    *,
-    on: Callable[[], bool],
-    limits: CallLimits,
-    session_id: str,
-    on_sending: Callable[[], None] = lambda: None,
-    cancel: threading.Event | None = None,
-) -> CallRun[T]:
     """One call, start to end, on the calling thread. Every failure is a `CallRun` with its reason.
 
     `validate` gets the structured answer and returns what the caller keeps of it, or raises `AnswerRefused`. `model` is one
@@ -298,6 +276,13 @@ def _run_call(
             stderr_max=limits.stderr_bytes,
             cancel=cancel,
         )
+    run = _read_run(ended, validate, setup, login)
+    rack_stats.note_used(kind.feature, login.account, model, run.usage, ok=run.reason is None)
+    return run
+
+
+def _read_run(ended: Ended, validate: Callable[[object], T], setup: CallSetup, login: CallLogin) -> CallRun[T]:
+    """What the client left behind, as the call's outcome. Its plan reading is kept whatever the outcome."""
     try:
         events = _read_events(ended.stdout)
     except (ValueError, RecursionError, OverflowError):

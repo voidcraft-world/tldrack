@@ -4,7 +4,8 @@ import { computed, ref } from 'vue';
 import { use_voters, type VoterChartProps } from './use-voters.ts';
 import ChartTip from './ChartTip.vue';
 import VoterLegend from './VoterLegend.vue';
-import { arrow_step, clamp, line_path, type Point } from './chart-geometry.ts';
+import { arrow_keys } from './arrow-keys.ts';
+import { clamp, line_path, type Point } from './chart-geometry.ts';
 import { fmt_count, fmt_fixed, fmt_interval, draw_order } from './evals-model.ts';
 import { use_unit_plot } from './use-unit-plot.ts';
 import UnitGrid from './UnitGrid.vue';
@@ -79,12 +80,7 @@ function on_move(event: PointerEvent): void {
     at.value = found === -1 ? null : found;
 }
 
-function on_key(event: KeyboardEvent): void {
-    const next = arrow_step(event.key, at.value, bins.value.length - 1);
-    if (next === undefined) return;
-    at.value = next;
-    event.preventDefault();
-}
+const on_key = arrow_keys(at, () => bins.value.length - 1);
 
 const columns = computed(() => [
     { head: 'ECE', cells: Object.fromEntries(scored.value.map(({ voter, score }) => [voter.name, fmt_fixed(score.ece.value, 3)])) },
