@@ -16,6 +16,7 @@ from tldrack import open_work
 from tldrack.agent_index import IndexEntry
 from tldrack.codex_closing import NO_TURN, fold_codex_turn
 from tldrack.transcript import CLOSING_OPENING_MAX_CHARS, CLOSING_TEXT_MAX_CHARS, NO_CLOSING, closing_of, fold_closing
+from tldrack.fixes.engine import FIRST_LINE as FIX_FIRST_LINE
 from tldrack.icons import SessionIconStore
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
@@ -1666,6 +1667,16 @@ def test_codex_restart_requires_the_same_idle_session(codex, change):
     assert snapshot()["open_work"] is None
     if change in ("busy", "attention"):
         assert store.get("vc-1")["state"] == change
+
+
+@pytest.mark.parametrize(("score", "opened", "done"), [(0.05, False, True), (0.5, False, False), (0.95, True, False)])
+def test_a_fix_turn_keeps_layas_three_bands_and_can_be_graded(bridge, tmp_path, score, opened, done):
+    bridge.laya.p = lambda state: score
+    path = _codex_rollout(tmp_path, CODEX_SESSION, CODEX_STARTED, _codex_user(FIX_FIRST_LINE), _codex_final("PR opened."))
+    bridge.post("/hook", "Stop", {"session_id": CODEX_SESSION, "transcript_path": str(path)})
+    assert marks(bridge.wait_for(opened)) == (opened, done, False, False)
+    bridge.laya.label(decision_id(1), False, None)
+    assert marks(bridge.store.get("vc-1")) == (False, True, False, False)
 
 
 def test_a_codex_turn_a_question_opened_carries_the_answer_mark(bridge, tmp_path):

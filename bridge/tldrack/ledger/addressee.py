@@ -18,6 +18,10 @@ A turn's addressee is decided by the nearest turn at or before it that a PROMPT 
   alike: a LEAD woken by "S2 ready" is working its run's loop with its workers, and what it needs from the
   operator reaches them as a decision in the inbox, not as a turn end.
 
+A fix job is the exception. The rack types its `<rack-fix/>` prompt on the operator's behalf, and the
+operator reviews the result. The prompt stays machine-authored (`relay` or `peer`), but the reply and
+any turns it wakes belong in the operator's review. Reading the marker here covers already linked verdicts.
+
 The operator typing into a worker's or a LEAD's pane makes that turn, and the ones it wakes, `operator`
 again: the rule follows the prompt, not the session's role. A conversation no prompt ever opened has no
 addressee (None): nothing to exclude it on.
@@ -47,6 +51,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from tldrack.ledger.relay import prompt_body
 from tldrack.ledger.store import DB_NAME, connect
 
 OPERATOR = "operator"
@@ -62,6 +67,17 @@ def addressee_of(origin: str | None) -> str | None:
     if origin in ("peer", "relay"):
         return AGENT
     return None
+
+
+def _fix_turns(conn: sqlite3.Connection, file_id: int) -> set[int]:
+    """Fix prompts in this file. A relayed prompt keeps its original message role in the ledger."""
+    marker = "<rack-fix/>"
+    rows = conn.execute(
+        "SELECT turn_idx, substr(text, 1, 200) FROM messages WHERE file_id = ? AND role IN ('human', 'peer') "
+        "AND instr(substr(text, 1, 200), ?) > 0",
+        (file_id, marker),
+    )
+    return {idx for idx, head in rows if prompt_body(head).startswith(marker)}
 
 
 def addressees(conn: sqlite3.Connection) -> dict[str, str]:
@@ -80,7 +96,8 @@ def addressees(conn: sqlite3.Connection) -> dict[str, str]:
                 f"SELECT idx, origin FROM turns WHERE file_id = ? AND origin IN ({marks}) ORDER BY idx",
                 (file_id, *PROMPT_ORIGINS),
             ).fetchall()
-            openers[file_id] = [(row[0], addressee_of(row[1])) for row in rows]
+            fixes = _fix_turns(conn, file_id) if any(origin in ("relay", "peer") for _, origin in rows) else set()
+            openers[file_id] = [(at, OPERATOR if at in fixes else addressee_of(origin)) for at, origin in rows]
         found = next((who for at, who in reversed(openers[file_id]) if at <= idx), None)
         if found is not None:
             out[decision_id] = found

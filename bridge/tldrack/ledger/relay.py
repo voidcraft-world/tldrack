@@ -56,11 +56,16 @@ _SPACE = re.compile(r"\s+")
 _PASTE_OPENER = re.compile(r"\s*<pasted_content\b[^>]{0,80}>\s*")
 
 
-def rack_tag(text: str | None) -> str | None:
-    """The rack marker (`pane_typist.RACK_TAGS`) a prompt opens with, through one paste wrapper, or None. Pure."""
+def prompt_body(text: str | None) -> str:
+    """The prompt after any leading space or single paste wrapper."""
     body = text or ""
     opener = _PASTE_OPENER.match(body)
-    body = body[opener.end() :] if opener else body.lstrip()
+    return body[opener.end() :] if opener else body.lstrip()
+
+
+def rack_tag(text: str | None) -> str | None:
+    """The rack marker (`pane_typist.RACK_TAGS`) a prompt opens with, through one paste wrapper, or None. Pure."""
+    body = prompt_body(text)
     return next((tag for tag in RACK_TAGS if body.startswith(tag)), None)
 
 
