@@ -22,6 +22,15 @@ function is_answer(value: unknown, bridge: string, session: string): value is Fo
  *  session is not live there. `blocked`: the browser refused the new window. */
 export type RackFocus = 'shown' | 'opened' | 'gone' | 'blocked';
 
+const FOCUS_WORDS: Readonly<Record<RackFocus, (name: string) => string>> = {
+    shown: (name) => `${name} is open on the rack.`,
+    opened: () => '',
+    gone: (name) => `${name} is not on the rack any more.`,
+    blocked: (name) => `Your browser blocked the rack's window. Allow it for this page, or open ${name} on the rack.`,
+};
+/** What the asking page says of it, by the name that the page gives the session. Nothing when the rack came to the front. */
+export const focus_text = (answer: RackFocus, name: string): string => FOCUS_WORDS[answer](name);
+
 export interface RackFocusDeps {
     base_url: BaseUrl;
     fetch_impl?: FetchImpl;

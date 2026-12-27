@@ -1,8 +1,8 @@
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { closed_ago } from '../../src/agent-rack/ago.ts';
 import {
-    closed_ago,
     closed_place,
     closed_rows_view,
     create_closed_list,

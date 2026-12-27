@@ -19,7 +19,7 @@ import { computed, ref, watch } from 'vue';
 
 import type { FindingDecision, FindingRecord, FindingState } from '@tldrack/schemas/findings.ts';
 
-import { closed_ago } from './closed-client.ts';
+import { closed_ago } from './ago.ts';
 // Types only: owned by `shared-memory-client.ts` — see OFF THE FIRST PAINT there.
 import type { FindingsCommand, FindingsView } from './findings-client.ts';
 import {

@@ -68,6 +68,7 @@ test('the page claims nothing before an answer, says when none came, and keeps i
 test('one read of the switches answers for every tab, and the page asks nothing else', async () => {
     on = ALL;
     await open();
+    expect(page.get('main a').attributes('href')).toBe(new URL(RACK_PAGE, location.href).href);
     expect(vi.mocked(local_fetch).mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/features']);
 });
 
@@ -75,7 +76,6 @@ test('a hash opens its tab, a press and a new hash move to another, and each tab
     on = ALL;
     await open('#lessons');
     expect([selected(), section()]).toEqual([['LESSONS'], 'LESSONS']);
-    expect(page.get('main a').attributes('href')).toBe(new URL(RACK_PAGE, location.href).href);
     for (const tab of page.findAll('[role=tab]')) {
         await tab.trigger('click');
         expect([selected(), section()]).toEqual([[tab.text()], tab.text()]);

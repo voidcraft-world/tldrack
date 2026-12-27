@@ -3,7 +3,7 @@
  * off the page draws no section and asks no `/lessons` route, and a run ends in the same words as with it on. Then a run ends,
  * waits, is read while the page says so, and drafts a lesson that the operator edits and keeps. The bridge restarts, and the
  * lesson is there as it was kept. The next run's first reading fails with its reason, its second drafts a lesson that is
- * dropped, and a third run teaches nothing.
+ * dropped, and a third run, read on the findings page, teaches nothing.
  *
  * Then the kept lesson reaches the workers of a later run: one Claude and one Codex, spawned before a restart of the bridge and
  * briefed after it. A third step it fits goes without, and the page alone says so. The Codex worker reports the lesson wrong,
@@ -28,8 +28,9 @@ import {
     lesson_answer_issue, lesson_answer_schema, lesson_packet_schema, type LessonAnswer, type LessonDetailReply, type LessonPacket, type LessonPageReply,
     type LessonRunsReply,
 } from '@tldrack/schemas/lessons.ts';
+import { FINDINGS_PAGE } from '../../src/config/pages.ts';
 import {
-    UI_TIMEOUT_MS, close_session, close_step, eventually, has_brief, launched_lead, open_rack, origin_repository, read_lessons, restart_bridge,
+    UI_TIMEOUT_MS, close_session, close_step, eventually, has_brief, launched_lead, open_page, open_rack, origin_repository, read_lessons, restart_bridge,
     review_double, run_in_pane, set_feature, spawned_worker, start_rack, stop_rack, watch, worker_brief, type RunSession,
 } from './harness.ts';
 
@@ -215,10 +216,14 @@ describe('a finished run teaches a lesson', () => {
         await shows(section, 'Recorded: Dropped.');
     });
 
-    test('a run that teaches nothing gives none, in the model’s words', async () => {
+    test('read on the findings page, a run that teaches nothing gives none, in the model’s words', async () => {
         const { run } = await ended_run('spice');
         review_double.answers(null);
-        const section = await open_lessons(page, /1 run waiting/);
+        const findings = await open_page(`${FINDINGS_PAGE}#lessons`);
+        const section = findings.locator('.lessons');
+        await shows(section, '1 run waiting');
+        await section.locator(`[data-run="${run}"]`).waitFor({ timeout: UI_TIMEOUT_MS });
+        assert.equal(review_double.packets().length, 3, 'it opens by itself, and reads no run by itself');
         await press(section, 'REFLECT');
         await sent(4);
         await press(section, 'SEE HOW IT GOES');
@@ -229,7 +234,8 @@ describe('a finished run teaches a lesson', () => {
         assert.deepEqual(runs.map(({ reflection }) => [reflection!.attempt, reflection!.state]), [[1, 'none'], [2, 'lesson'], [1, 'lesson']]);
         const { lessons } = await read_lessons<LessonPageReply>();
         assert.deepEqual(lessons.map(({ state }) => state), ['dropped', 'kept']);
-        assert.deepEqual(problems(page), []);
+        assert.deepEqual([...problems(page), ...problems(findings)], []);
+        await findings.close();
     });
 
     let lead: RunSession;

@@ -18,7 +18,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 
 import { review_unsaved, type ReviewConcernKind, type ReviewModel, type ReviewStatus } from '@tldrack/schemas/reviews.ts';
 
-import { closed_ago } from './closed-client.ts';
+import { closed_ago } from './ago.ts';
 // Types only: owned by `shared-memory-client.ts` — see OFF THE FIRST PAINT there.
 import type { OfferedTarget, ReviewsCommand, ReviewsView } from './review-client.ts';
 import ReviewLine from './ReviewLine.vue';
@@ -42,6 +42,7 @@ import {
     usage_text,
     type ReviewSources,
 } from './review-view.ts';
+import SectionHead from './SectionHead.vue';
 
 const props = defineProps<{
     reviews: ReviewsView;
@@ -50,6 +51,8 @@ const props = defineProps<{
     /** FINDINGS is on this page, so a saved defect can be opened there. */
     has_findings?: boolean;
     disabled?: boolean;
+    /** Drawn on a page of its own, always open: owned by `SectionHead.vue` — see the note there. */
+    always_open?: boolean;
 }>();
 const emit = defineEmits<{ act: [command: ReviewsCommand]; select: [session: string]; show_finding: [id: string] }>();
 
@@ -142,17 +145,16 @@ function leave(id: string): void {
 
 <template>
     <section ref="root" class="reviews" @click.stop @contextmenu.stop>
-        <button
-            type="button"
+        <SectionHead
             class="reviews__head"
-            :aria-expanded="panel !== null"
+            name="REVIEWS"
+            :facts="head_text(reviews)"
+            :open="panel !== null"
             :disabled="disabled"
             :title="panel ? 'Hide reviews' : 'Show work that a second model challenged, closed sessions included'"
-            @click="emit('act', { do: panel ? 'fold' : 'open' })"
-        >
-            <span>REVIEWS · {{ head_text(reviews) }}</span>
-            <span aria-hidden="true">{{ panel ? '▾' : '▸' }}</span>
-        </button>
+            :always_open="always_open"
+            @toggle="emit('act', { do: panel ? 'fold' : 'open' })"
+        />
         <template v-if="panel">
             <p v-if="said" class="reviews__note reviews__note--warn" role="status">{{ said }}</p>
 
@@ -410,7 +412,9 @@ function leave(id: string): void {
                     Could not read reviews: {{ panel.list.error }}. Trying again.
                 </p>
                 <p v-else-if="!panel.list.reviews.length" class="reviews__note">
-                    None yet.<template v-if="!source"> Start one with REVIEW on a finished session’s row.</template>
+                    None yet.<template v-if="!source">
+                        Start one with REVIEW on a finished session’s row{{ always_open ? ' in the rack' : '' }}.</template
+                    >
                 </p>
                 <ul v-if="panel.list.reviews.length" class="reviews__list">
                     <li v-for="row in panel.list.reviews" :key="row.id">

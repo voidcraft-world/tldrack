@@ -2,7 +2,7 @@
  * Journey: the page loads. On an empty sealed rack the page answers, the rack mounts, it offers a
  * new session, and it stays clean: no console error, no failed request, no dialog. The PLAYBOOKS page is off on a new
  * rack: it says so, and the rack draws no button for it until its switch is on. The findings page draws a tab for each
- * section that is on, and its address opens one.
+ * section that is on, its address opens one, and a tab asks the bridge only while it is shown.
  *
  * The planted break: `throw` at the top of `mount_rack_window` in `src/agent-rack/mount.ts` fails
  * this at "the rack mounts" and leaves a screenshot under `ui/output/e2e/`.
@@ -109,7 +109,20 @@ describe('the page loads', () => {
         await come_back();
         await section('LESSONS');
         assert.deepEqual(await names(), ['FINDINGS', 'LESSONS', 'REVIEWS', 'MEMORY', 'TRIAL', 'SCRIPT RUNS']);
+        // Each is the rack's own section, open without a press. TRIAL is not here: a new rack has no ledger, and says so with a 503.
+        const asked: string[] = [];
+        findings.on('request', (request) => asked.push(new URL(request.url()).pathname));
+        for (const [tab, words] of [
+            ['LESSONS', 'No finished run waits to be read.'],
+            ['REVIEWS', 'None yet. Start one with REVIEW on a finished session’s row in the rack.'],
+            ['MEMORY', 'No observations yet. ALL shows every key.'],
+        ] as const) {
+            await findings.getByRole('tab', { name: tab }).click();
+            await findings.getByText(words).waitFor({ timeout: UI_TIMEOUT_MS });
+        }
+        assert.deepEqual(asked.filter((path) => path.startsWith('/script-runs') || path.startsWith('/ledger')), [], 'a tab that is not shown asks nothing');
         await findings.getByRole('tab', { name: 'SCRIPT RUNS' }).click();
+        await findings.getByText('No script has run since the bridge started.').waitFor({ timeout: UI_TIMEOUT_MS });
         await section('SCRIPT RUNS');
         assert.equal(new URL(findings.url()).hash, '#script-runs');
         assert.deepEqual(watch(findings).problems(), []);

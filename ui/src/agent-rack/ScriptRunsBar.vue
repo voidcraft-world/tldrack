@@ -12,6 +12,7 @@ import './rack-panel-action.css';
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue';
 
 import { display_state_color_css } from '../config/terminal-status-flags.ts';
+import SectionHead from './SectionHead.vue';
 // Types only: owned by `script-runs-client.ts` — see OFF THE FIRST PAINT there.
 import type { ScriptRunsView } from './script-runs-client.ts';
 import {
@@ -36,6 +37,8 @@ const ScriptRunTimeline = defineAsyncComponent(() => import('./ScriptRunTimeline
 const props = defineProps<
     ScriptRunContext & {
         runs: ScriptRunsView;
+        /** Drawn on a page of its own, always open: owned by `SectionHead.vue` — see the note there. */
+        always_open?: boolean;
     }
 >();
 const emit = defineEmits<ScriptRunEvents>();
@@ -143,14 +146,15 @@ function toggle_row(id: string): void {
     <!-- The busy hue rides a custom property, not CSS `v-bind()`: that would add Vue's `useCssVars` to the runtime
          chunk every page loads first (`scripts/bundle_size.py`). -->
     <section class="script-runs" :style="{ '--run-busy': RACK_HUES.busy }" @click.stop @contextmenu.stop>
-        <button
-            type="button"
+        <SectionHead
             class="script-runs__head"
             :data-running="head.running ? '' : undefined"
-            :aria-expanded="runs.open"
+            name="SCRIPT RUNS"
+            :open="runs.open"
             :disabled="disabled"
             :title="runs.open ? 'Hide script runs (stops reading their traces)' : 'Show what each rack script is doing'"
-            @click="emit('act', runs.open ? 'close' : 'open')"
+            :always_open="always_open"
+            @toggle="emit('act', runs.open ? 'close' : 'open')"
         >
             <span class="script-runs__title">
                 SCRIPT RUNS
@@ -177,8 +181,7 @@ function toggle_row(id: string): void {
                     {{ head.share }}%
                 </span>
             </span>
-            <span aria-hidden="true">{{ runs.open ? '▾' : '▸' }}</span>
-        </button>
+        </SectionHead>
         <template v-if="runs.open">
             <p v-if="runs.status === 'loading'" class="script-runs__note">reading…</p>
             <p v-else-if="runs.status === 'failed'" class="script-runs__note script-runs__note--bad" role="status">
