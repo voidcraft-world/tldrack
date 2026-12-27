@@ -2,9 +2,9 @@
  * A bridge's `/lessons` for tests, over the lessons, the runs and the fix jobs that a test holds: it lists, decides and claims as the real one
  * does, and every action and every reply is checked against the wire. Its fix jobs are `fixes-bridge.ts`. Every text is invented.
  */
-import type { FixLandedRequest, FixLandedState } from '@tldrack/schemas/fixes.ts';
+import { fix_lesson_standing, type FixLandedRequest, type FixLandedState } from '@tldrack/schemas/fixes.ts';
 import {
-    lesson_action_schema, lesson_detail_reply_schema, lesson_next_state, lesson_page_reply_schema, lesson_preview_reply_schema, lesson_record_schema, lesson_run_listed,
+    lesson_action_schema, lesson_applied_again, lesson_detail_reply_schema, lesson_next_state, lesson_page_reply_schema, lesson_preview_reply_schema, lesson_record_schema, lesson_run_listed,
     lesson_runs_reply_schema, type LessonAction, type LessonDetailReply, type LessonPreviewReply, type LessonRecord, type LessonRun,
 } from '@tldrack/schemas/lessons.ts';
 
@@ -20,7 +20,7 @@ export const id_of = (seq: number): string => `L-${seq.toString(16).padStart(8, 
 export const pull = (number: number): string => `https://github.com/example/shop/pull/${number}`;
 export const claim = (number: number, at = T + 200) => ({ link: pull(number), at });
 
-const KNOWN = { again: 0, runs: 0, claim: null, applied: null, came_back: null };
+const KNOWN = { again: 0, runs: 0, claim: null, applied: null, came_back: null, back: null };
 export const kept = (seq: number, more: Partial<LessonRecord> = {}): LessonRecord =>
     lesson_record_schema.parse({ ...KEPT, id: id_of(seq), seq, expires_at: 4_000_000_000, cue: `cue ${seq}`, lesson: `Lesson ${seq}`, ...KNOWN, ...more });
 export const draft = (seq: number, more: Partial<LessonRecord> = {}): LessonRecord =>
@@ -30,7 +30,8 @@ export const paused = (seq: number, reason = 'The view is gone'): LessonRecord =
 /** It became code. */
 export const fixed = (seq: number, number: number, more: Partial<LessonRecord> = {}): LessonRecord =>
     kept(seq, { state: 'retired', claim: claim(number, T - 1), applied: claim(number, T), ...more });
-export const back = (seq: number, number: number): LessonRecord => fixed(seq, number, { again: 1, came_back: { runs: 1, run: KEPT.run!, at: T + 5 } });
+export const back = (seq: number, number: number, more: Partial<LessonRecord> = {}): LessonRecord =>
+    fixed(seq, number, { again: 1, came_back: { runs: 1, run: KEPT.run!, at: T + 5 }, back: 'applied_came_back', ...more });
 export const run_of = (n: number, more: Partial<LessonRun> = {}): LessonRun => ({
     ...WAITING_RUN, run: `R0500-${n.toString(16).padStart(4, '0')}`, title: `Run ${n}`, ended_at: T + n, ...more,
 });
@@ -72,7 +73,7 @@ export function lessons_bridge(): LessonsBridge {
     const at = (id: string) => bridge.store.findIndex((one) => one.id === id);
     const drawn = (lesson: LessonRecord): Partial<LessonRecord> => {
         if (!bridge.older) return lesson;
-        const { runs: _runs, claim: _claim, applied: _applied, came_back: _back, ...known } = lesson;
+        const { runs: _runs, claim: _claim, applied: _applied, came_back: _came_back, back: _back, ...known } = lesson;
         return known;
     };
     const change = (id: string, more: Partial<LessonRecord>): LessonRecord => {
@@ -95,9 +96,9 @@ export function lessons_bridge(): LessonsBridge {
         const lesson = bridge.store[at(action.id)];
         if (!lesson) return refused('unknown_lesson', 'no such lesson');
         if (lesson.rev !== action.if_rev) return status(409, { ok: false, code: 'stale_rev', error: 'it has changed', lesson: drawn(lesson) });
-        const state = lesson_next_state(lesson.state, action.action);
+        const state = lesson_applied_again(lesson, action.action) ? lesson.state : lesson_next_state(lesson.state, action.action);
         if (state === null) return refused('bad_transition', `it is ${lesson.state}`);
-        if (action.action === 'applied') return { ok: true, lesson: change(lesson.id, { state, applied: { link: action.link, at: T + 900 } }) };
+        if (action.action === 'applied') return { ok: true, lesson: change(lesson.id, { state, applied: { link: action.link, at: T + 900 }, came_back: null, back: null }) };
         const words = action.action === 'keep' ? { cue: action.cue ?? lesson.cue, lesson: action.lesson ?? lesson.lesson, scope: action.scope ?? lesson.scope } : {};
         return { ok: true, lesson: change(lesson.id, { ...words, state, ...(state === 'kept' ? { expires_at: 4_000_000_000 } : {}) }) };
     }
@@ -119,7 +120,7 @@ export function lessons_bridge(): LessonsBridge {
         claims: (seq, number) => {
             const job = bridge.fixes!.jobs.find(({ subject }) => subject === id_of(seq))!;
             bridge.fixes!.move(id_of(seq), over(job.seq, { state: 'ready', pr: pull(number) }));
-            change(id_of(seq), { claim: claim(number) });
+            change(id_of(seq), { claim: claim(number), ...(bridge.lesson(seq).back ? { back: 'applied_fix_waits' } : {}) });
         },
         reads: (n, session) => {
             const { run, reflection } = bridge.runs.find((one) => one.run === run_of(n).run)!;
@@ -179,7 +180,7 @@ export function lessons_bridge(): LessonsBridge {
     };
     bridge.fixes = fixes_bridge((id) => {
         const lesson = bridge.store[at(id)];
-        return lesson && { rev: lesson.rev, standing: lesson.state };
+        return lesson && { rev: lesson.rev, standing: fix_lesson_standing(lesson) };
     });
     return bridge;
 }

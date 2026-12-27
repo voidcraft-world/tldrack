@@ -38,6 +38,7 @@ import {
   fix_action_schema,
   fix_can_start,
   fix_job_holds,
+  fix_lesson_standing,
   fix_next_state,
   fix_pull_request,
   fix_subject_kind,
@@ -246,7 +247,9 @@ export class ReferenceFixes {
     const found = this.subject(subject);
     if (found === undefined) return said('unknown_subject');
     const { rev, standing } = found;
-    const holding = standing && this.jobs_of(subject).findLast((job) => fix_job_holds(job.state, standing));
+    const about = this.jobs_of(subject);
+    const may_hold = fix_subject_kind(subject) === 'lesson' ? about.slice(-1) : about;
+    const holding = standing && may_hold.findLast((job) => fix_job_holds(job.state, standing));
     if (holding) return said('has_job', holding.id);
     if (rev !== if_rev) return said('stale_rev');
     if (standing === null || !fix_can_start(standing)) return said('bad_state');
@@ -311,7 +314,7 @@ export class ReferenceFixes {
 
   private subject(id: string): Subject | undefined {
     const lesson = this.lessons.find(id);
-    if (lesson !== undefined) return { rev: lesson.rev, standing: lesson.state, ids: [id] };
+    if (lesson !== undefined) return { rev: lesson.rev, standing: fix_lesson_standing(lesson), ids: [id] };
     const finding = this.all().find((one) => one.id === id);
     if (finding === undefined) return undefined;
     if (finding.same_as) return { rev: finding.rev, standing: null, ids: [id] };

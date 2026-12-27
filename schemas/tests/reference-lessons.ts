@@ -31,6 +31,7 @@ import {
   type LessonSource,
   type LessonWords,
   type LessonWrong,
+  lesson_applied_again,
   lesson_can_reflect,
   lesson_edited,
   lesson_excerpt,
@@ -127,14 +128,16 @@ export class ReferenceLessons {
     const { record } = target;
     if (record.rev !== action.if_rev) return refuse('stale_rev', { lesson: record });
     const decision = action.action;
-    const to = lesson_next_state(record.state, decision);
+    const again = lesson_applied_again(record, decision);
+    const from = again ? target.history.flatMap((entry) => (entry.kind === 'decided' && entry.decision === 'applied' ? [entry.from] : [])).at(-1)! : record.state;
+    const to = lesson_next_state(from, decision);
     if (to === null) return refuse('bad_transition');
     const words = action.action === 'keep' ? lesson_edited(record, action) : null;
     if (action.action === 'keep' && words === null) return refuse('invalid');
     const reason = action.action === 'keep' ? null : (action.reason ?? null);
     const expires_at = lesson_expires_at(record, decision, at);
     const link = action.action === 'applied' ? action.link : undefined;
-    this.append(target, { kind: 'decided', decision, from: record.state, to, reason, words, expires_at, ...(link && { link }) }, at, { ...words, state: to, expires_at, ...(link && { applied: { link, at } }) });
+    this.append(target, { kind: 'decided', decision, from, to, reason, words, expires_at, ...(link && { link }), ...(again && { again }) }, at, { ...words, state: to, expires_at, ...(link && { applied: { link, at }, came_back: null }) });
     return ok({ ok: true, lesson: target.record });
   }
 
@@ -150,6 +153,7 @@ export class ReferenceLessons {
       const { again, applied, came_back } = known.record;
       const back = applied && run.ended_at > applied.at && { came_back: { runs: (came_back?.runs ?? 0) + 1, run: id, at: run.ended_at } };
       known.record = { ...known.record, again: again + 1, ...back };
+      this.stand(known);
       run.reflection = { ...attempt, state: 'same_as', lesson: answer.same_as };
     } else {
       run.reflection = { ...attempt, state: 'lesson', lesson: this.draft(run, answer, evidence!, at) };
@@ -255,7 +259,7 @@ export class ReferenceLessons {
     const kept = evidence.filter((item) => ids.has(item.id)).map(({ digest: _digest, text, ...item }) => ({ ...item, ...lesson_excerpt(text) }));
     const made = { id, seq, rev: 1, repository: run.repository, run: run.run, at, updated_at: at, state: 'draft', expires_at: null } as const;
     this.held.set(id, {
-      record: { ...made, ...words, evidence: cited, confidence, why, again: 0, reports: 0, wrong: null, ...(this.applies && { runs: 0, claim: null, applied: null, came_back: null, again_problems: null, came_back_problems: null }) },
+      record: { ...made, ...words, evidence: cited, confidence, why, again: 0, reports: 0, wrong: null, ...(this.applies && { runs: 0, claim: null, applied: null, came_back: null, again_problems: null, came_back_problems: null, back: null }) },
       history: [{ kind: 'drafted', rev: 1, at, words }],
       source: { attempt: run.rev, tried, cited: kept },
     });
@@ -266,6 +270,14 @@ export class ReferenceLessons {
     const rev = target.record.rev + 1;
     target.history.push({ ...entry, rev, at });
     target.record = { ...target.record, ...change, rev, updated_at: at };
+    this.stand(target);
+  }
+
+  /** Where it stands once it came back: by which came last, its newest `applied` or a claim. */
+  private stand({ record, history }: Held): void {
+    if (!this.applies) return;
+    const last = history.findLast((entry) => entry.kind === 'claimed' || (entry.kind === 'decided' && entry.decision === 'applied'));
+    record.back = !record.came_back ? null : last?.kind === 'claimed' ? 'applied_fix_waits' : 'applied_came_back';
   }
 
   private detail(id: string, before: number | undefined): Answer {

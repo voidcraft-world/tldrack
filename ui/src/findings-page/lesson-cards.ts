@@ -79,6 +79,9 @@ export type Card = LessonCard | RunCard;
 /** The job that is at work on it or waits for its turn, else the one whose pull request waits. */
 export const job_of = ({ fix }: LessonCard): FixJob | null => fix?.jobs[0] ?? null;
 
+/** The change that waits, or that took its place. A ready job knows it before its claim is read. */
+export const change_of = ({ subject, fix }: Pick<LessonCard, 'subject' | 'fix'>): string | null => fix?.jobs[0]?.pr ?? subject.fix?.ref ?? null;
+
 function lesson_stage({ lesson, subject, fix, came_back }: Omit<LessonCard, keyof CardLook>, landed: boolean, now: number): CardStage {
     if (fix?.jobs.some(is_unsettled)) return 'working';
     if (fix ? fix.stage === 'ready' : subject.waits) return landed ? 'landed' : 'ready';
@@ -95,8 +98,7 @@ export function lesson_card(
     now: number
 ): LessonCard {
     const parts = { kind: 'lesson' as const, lesson, subject, fix, came_back: came_back_text(lesson, String) !== null };
-    const change = fix?.jobs[0]?.pr ?? subject.fix?.ref ?? '';
-    const stage = lesson_stage(parts, landed.get(change) === LANDED_WORD, now);
+    const stage = lesson_stage(parts, landed.get(change_of(parts) ?? '') === LANDED_WORD, now);
     const look = STAGE_LOOKS[stage];
     const word = stage === 'working' && fix?.jobs[0]?.state === 'queued' ? 'Queued' : look.word;
     return { ...parts, key: lesson.id, stage, word, hue: look.hue, line: lesson_line(lesson) };

@@ -1,7 +1,6 @@
 /**
  * LESSONS as one card at a time (`lesson-cards.ts`): which card a lesson or a run is, what waits and in what order, the next one after a
- * press, the buttons of each state and their keys, and the search. FIX AGAIN on one that came back is held with an invented subject: what
- * `lesson-fixes.ts` says of such a lesson is that file's own. Every text is invented.
+ * press, the buttons of each state and their keys, and the search. Every text is invented.
  */
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +10,7 @@ import { lesson_record_schema, type LessonRecord, type LessonReflection, type Le
 
 import { subject_fixes, type FixSubject } from '../../src/findings-page/fix-rows.ts';
 import {
-    CARD_STAGES, WAITING_STAGES, at_work, code_parts, job_of, lesson_cards, next_key, path_steps, press_for_key, presses_of, queue_of, run_card, said_ago,
+    CARD_STAGES, WAITING_STAGES, at_work, change_of, code_parts, job_of, lesson_cards, next_key, path_steps, press_for_key, presses_of, queue_of, run_card, said_ago,
     search_cards, stage_counts, stage_word, type CardPlace, type LessonCard,
 } from '../../src/findings-page/lesson-cards.ts';
 import { lesson_subject } from '../../src/findings-page/lesson-fixes.ts';
@@ -22,13 +21,13 @@ import { DRAFT, KEPT, WAITING_RUN, reply } from '../lessons-exchange.ts';
 const NOW = KEPT.updated_at + 60;
 const id_of = (seq: number): string => `L-${seq.toString(16).padStart(8, '0')}`;
 const pull = (number: number): string => `https://github.com/example/shop/pull/${number}`;
-const KNOWN = { again: 0, runs: 0, claim: null, applied: null, came_back: null };
+const KNOWN = { again: 0, runs: 0, claim: null, applied: null, came_back: null, back: null };
 const kept = (seq: number, more: Partial<LessonRecord> = {}): LessonRecord =>
     lesson_record_schema.parse({ ...KEPT, id: id_of(seq), seq, cue: `cue ${seq}`, lesson: `Lesson ${seq}`, ...KNOWN, ...more });
 const draft = (seq: number): LessonRecord => ({ ...DRAFT, ...KNOWN, id: id_of(seq), seq });
 const claim = (number: number, at = 5) => ({ link: pull(number), at });
 const fixed = (seq: number, more: Partial<LessonRecord> = {}) => kept(seq, { state: 'retired', claim: claim(seq), applied: claim(seq, 9), ...more });
-const back = (seq: number) => fixed(seq, { again: 1, came_back: { runs: 1, run: KEPT.run!, at: 10 } });
+const back = (seq: number, more: Partial<LessonRecord> = {}) => fixed(seq, { again: 1, came_back: { runs: 1, run: KEPT.run!, at: 10 }, back: 'applied_came_back', ...more });
 const WRONG = { run: KEPT.run!, step: 'S1', reason: 'The view is gone', at: 5 };
 const dropped = (seq: number): LessonRecord => ({ ...draft(seq), state: 'dropped' });
 const paused = (seq: number) => kept(seq, { state: 'paused', reports: 1, wrong: WRONG });
@@ -166,14 +165,19 @@ describe('the buttons', () => {
         assert.deepEqual(acts(card_of(older as LessonRecord)), ['RENEW', 'RETIRE', 'SKIP']);
     });
 
-    test('one that came back has FIX AGAIN as soon as it can be started, and none while it cannot', () => {
-        const held = subject_of(back(1));
-        const can: typeof subject_of = () => ({ ...held, rest: 'todo' });
-        const card = card_of(back(1), [], [], can);
+    test('one that came back has FIX AGAIN, and its new fix waits, lands and is marked like the first', () => {
+        const card = card_of(back(1));
         assert.deepEqual([card.stage, acts(card)], ['came_back', ['FIX AGAIN', 'SKIP']]);
         assert.equal(presses_of(card, HERE)[0]?.main, true);
-        const cannot: typeof subject_of = () => ({ ...held, rest: 'done' });
-        assert.deepEqual(acts(card_of(back(1), [], [], cannot)), ['SKIP']);
+        const { back: _back, ...older } = back(1);
+        assert.deepEqual(acts(card_of(older as LessonRecord)), ['SKIP'], 'a bridge that cannot fix one again');
+
+        const waits = back(1, { claim: claim(2, 20), back: 'applied_fix_waits' });
+        const jobs = [make_job(2, id_of(1), over(2, { state: 'ready', pr: pull(2) })), make_job(1, id_of(1), over(1, { state: 'ready', pr: pull(1) }))];
+        const ready = card_of(waits, jobs, [1]);
+        assert.deepEqual([ready.stage, change_of(ready), acts(ready)], ['ready', pull(2), ['MARK FIXED', 'SET ASIDE', 'SKIP']], 'the change that did not hold has landed, and that says nothing');
+        assert.equal(card_of(waits, jobs, [2]).stage, 'landed');
+        assert.equal(card_of(back(1), [make_job(2, id_of(1), working(2)), jobs[1]!]).stage, 'working');
     });
 
     test('of a run', () => {

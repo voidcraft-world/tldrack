@@ -49,6 +49,45 @@ describe('where the code of a lesson stands', () => {
         assert.deepEqual(said(fix_of({ ...DRAFT, ...KNOWN })), [null, 'Draft', false]);
     });
 
+    test('one that came back is to do again, and only its newest job can hold it', () => {
+        const came_back = { runs: 1, run: KEPT.run!, at: SETTLED + 20 };
+        const first = over(1, { state: 'ready', pr: pull(1), settled_at: SETTLED });
+        const again = { ...applied, claim: claim(1), applied: claim(1, SETTLED + 9), again: 1, came_back };
+        const back = kept(1, { ...again, back: 'applied_came_back' });
+        const waits = kept(1, { ...again, claim: claim(2, SETTLED + 40), back: 'applied_fix_waits' });
+        const second = (job: Partial<FixJob>) => over(1, { pr: pull(2), settled_at: SETTLED + 40, ...job });
+
+        const fresh = fix_of(back, first);
+        assert.deepEqual([said(fresh), fresh.jobs], [['todo', 'To do · came back', true], []]);
+        assert.deepEqual(said(fix_of(back, first, at_work(1))), ['working', 'Working · came back', false]);
+        assert.deepEqual(said(fix_of(back, first, second({ state: 'ready' }))), ['ready', 'Ready for you · came back', false], 'its claim was not read yet');
+        const ready = fix_of(waits, first, second({ state: 'ready' }));
+        assert.deepEqual([said(ready), ready.jobs.map(({ pr }) => pr)], [['ready', 'Ready for you · came back', false], [pull(2)]]);
+        const aside = fix_of(waits, first, second({ state: 'stopped' }));
+        assert.deepEqual([said(aside), aside.is_aside, aside.jobs], [['todo', 'To do · came back', true], true, []]);
+        const short = fix_of(back, first, over(1, { state: 'cannot', reason: 'It is a matter of taste' }));
+        assert.deepEqual([said(short), short.short?.reason], [['todo', 'To do · came back', true], 'It is a matter of taste']);
+        assert.deepEqual(said(fix_of(kept(1, { ...applied, back: null }), first)), ['done', 'Done', false], 'applied again, it is done');
+    });
+
+    test('what is said of its fix is the change that did not hold, until a newer claim waits', () => {
+        const came_back = { runs: 1, run: KEPT.run!, at: 20 };
+        const back = kept(1, { ...applied, again: 1, came_back, back: 'applied_came_back' });
+        const waits = kept(2, { ...applied, claim: claim(2, 30), again: 1, came_back, back: 'applied_fix_waits' });
+        const facts = lesson_subjects([back, waits], NOW).map(({ standing, fix, waits, settles }) => [standing, fix?.ref, waits, settles]);
+        assert.deepEqual(facts, [['applied_came_back', pull(1), false, false], ['applied_fix_waits', pull(2), true, true]]);
+        assert.equal(make_applied(back), null, 'the change that did not hold is not marked again');
+        assert.deepEqual(make_applied(waits), { do: 'send', action: { action: 'applied', id: waits.id, if_rev: waits.rev, link: pull(2) } });
+        assert.equal(make_applied(kept(3, applied)), null);
+    });
+
+    test('a bridge that cannot fix one again leaves it done, whatever was claimed since', () => {
+        const older = kept(1, { ...applied, claim: claim(2, 30), again: 1, came_back: { runs: 1, run: KEPT.run!, at: 20 } });
+        assert.ok(!('back' in older));
+        assert.deepEqual(said(fix_of(older)), ['done', 'Done · came back', false]);
+        assert.equal(make_applied(older), null);
+    });
+
     test('a bridge that cannot turn a lesson into code is offered nothing, and nothing is said', () => {
         const { claim: _, ...older } = kept(1);
         assert.deepEqual(said(fix_of(older)), [null, 'Kept', false]);

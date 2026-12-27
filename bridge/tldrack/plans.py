@@ -61,6 +61,7 @@ from tldrack.plan_doc import PlanError
 
 #: The mirror is also the rack's list of plans (the PLANS page), so it is sized as a library: a
 #: finished plan stays findable until the operator forgets it (`forget`) or the cap pushes it out.
+#: The pages read this many and no more (`schemas/src/plan.ts` `PLANS_MAX`), so the two move together.
 MAX_PLANS = 200
 MAX_FOLLOWERS = 64
 #: The page as pushed. `plan_file.MAX_PAGE_BYTES` is the same number on the writing side.

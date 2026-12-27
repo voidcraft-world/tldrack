@@ -1,4 +1,4 @@
-"""Fix jobs: one agent on one problem or one kept lesson, from the operator's FIX to its pull request.
+"""Fix jobs: one agent on one problem or one lesson, from the operator's FIX to its pull request.
 
 The rule this package follows: only the operator starts a job, and a job ends in a pull request. It resolves no finding
 and retires no lesson.

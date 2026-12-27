@@ -47,8 +47,8 @@ FIX_CHANGES = MappingProxyType(
         "stop": {"queued": "stopped", "starting": "stopped", "working": "stopped", "ready": "stopped"},
     }
 )
-FIX_STARTS = ("came_back", "fix_waits", "open", "deferred", "kept", "paused")
-FIX_READY_HOLDS = ("fix_waits", "kept", "paused")
+FIX_STARTS = ("came_back", "fix_waits", "open", "deferred", "kept", "paused", "applied_came_back", "applied_fix_waits")
+FIX_READY_HOLDS = ("fix_waits", "kept", "paused", "applied_fix_waits")
 FIX_HELD = ("no_account", "no_worktrees", "not_served", "failed")
 FIX_SESSION_STATES = ("busy", "asks", "idle", "gone")
 
@@ -102,7 +102,7 @@ def fix_can_start(standing: str) -> bool:
 
 
 def fix_job_holds(state: str, standing: str) -> bool:
-    """Whether a job keeps another from being started on its subject."""
+    """Whether a job keeps another from being started on its subject. Of a lesson, ask it of the newest job alone."""
     return state in FIX_UNSETTLED or (state == "ready" and standing in FIX_READY_HOLDS)
 
 

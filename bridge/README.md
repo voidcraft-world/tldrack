@@ -60,8 +60,8 @@ network request you did not press a button for. Two switches, both off to start:
 
 `GET /update` is what the card reads; `POST /update {"action": "check" | "apply"}` is its two buttons,
 and takes a press from the rack's own page only (`tldrack/decision_secret.py`).
-`"restart"` is the same route's third action: the PLUGINS tab's RESTART BRIDGE, the end of an update
-alone (step 3 when packages are behind, then the restart). The view's `last_run` says which kind of run wrote its `error` and `waiting`.
+`"restart"` is the same route's third action, which a shell on this machine may send too: the
+PLUGINS tab's RESTART BRIDGE, the end of an update alone (step 3 when packages are behind, then the restart). The view's `last_run` says which kind of run wrote its `error` and `waiting`.
 
 The page does the rest. **Settings** (the ⚙ in the rack, or `/settings.html`) shows the same checks
 as `tldrack doctor` with a button beside each one a request can fix, installs the hooks and Laya,
@@ -235,7 +235,9 @@ states, STOP and SET ASIDE are the same. The line above the list counts every fi
 The agent ends with a pull request, which changes nothing about the lesson. Once it has landed, press **MARK APPLIED**, or **MARK
 ALL APPLIED** for every one in the tab. An open lesson can be marked before GitHub says that it landed. The lesson then leaves
 every brief, for good, and **APPLIED** lists it with the link to what took its place. When a later run teaches it again, it is on
-top there and names that run: the code did not hold.
+top there and names that run: the code did not hold. Such a lesson, and no other that is settled, can be fixed again. Its agent
+is told which change was made and what came after it, and the lesson stays applied meanwhile. Once the new pull request has
+landed, mark it applied again: from then on only what comes after that brings it back, and the history keeps both.
 
 Switch on **LEAD lessons** in Settings → Features. It needs no login of its own. Nothing starts until you press **REFLECT**
 on a run:

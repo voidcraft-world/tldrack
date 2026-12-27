@@ -206,13 +206,14 @@ def answer(rack: Rack, store: LessonStore, step: dict) -> tuple[int, object]:
 
 def before_applied(reply: dict) -> dict:
     """A reply as `EXCHANGE` has it, which is from before a lesson could be applied or come from a problem
-    (`schemas/tests/reference-lessons.ts`): each lesson in it without the six fields that say so. All six are always there."""
+    (`schemas/tests/reference-lessons.ts`): each lesson in it without the seven fields that say so. All seven are always there."""
     for lesson in (reply.get("lesson"), *(reply.get("lessons") or [])):
         if isinstance(lesson, dict) and "seq" in lesson:
             fate = [
-                lesson.pop(name) for name in ("runs", "claim", "applied", "came_back", "again_problems", "came_back_problems")
+                lesson.pop(name)
+                for name in ("runs", "claim", "applied", "came_back", "again_problems", "came_back_problems", "back")
             ]
-            assert isinstance(fate[0], int) and fate[1:] == [None] * 5
+            assert isinstance(fate[0], int) and fate[1:] == [None] * 6
     return reply
 
 

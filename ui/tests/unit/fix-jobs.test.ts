@@ -93,6 +93,12 @@ describe('where the fix of a problem stands', () => {
         assert.deepEqual([fix.word, fix.jobs.map(({ seq }) => seq), fix.short], ['Working', [1], null]);
     });
 
+    test('each ready job of a group holds it, unlike those of a lesson', () => {
+        const problems = listed(finding(1, { fix: claim(2, SETTLED) }), finding(2, { same_as: id_of(1) }));
+        const jobs = [make_job(2, id_of(1), over(2, { state: 'ready', pr: pull(2) })), make_job(1, id_of(2), over(1, { state: 'ready', pr: pull(1) }))];
+        assert.deepEqual(problem_fixes(problems, jobs).get(id_of(1))!.jobs.map(({ seq }) => seq), [2, 1]);
+    });
+
     test('a job that is still at work on a resolved problem can be stopped', () => {
         assert.deepEqual(said(of({ state: 'resolved', decided_at: 9 }, at_work(1))), ['Done', false, 1]);
     });

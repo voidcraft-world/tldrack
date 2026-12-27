@@ -11,7 +11,8 @@ limit, and a job that its session settled. The open pages are told to look, and 
 THE BRIEF IS READ, NEVER STORED. It holds the reports of the problem as it stands when it is asked for. The head's own comes
 first, because it is what the operator pressed FIX on, then the newest. The oldest are left out past the bounds, and counted. A
 report says nothing of who wrote it or in which run: what an agent does not know it cannot put in a public pull request.
-A lesson's comes with its history, its evidence and where it was given (`lessons/store.py` `for_a_job`).
+A lesson's comes with its history, its evidence and where it was given (`lessons/store.py` `for_a_job`). One that came back has the
+reports since it was applied too, inside the same bounds: they are what shows why the change did not hold.
 
 TEXT STAYS ON ITS ROUTE. Nothing here logs, and no refusal quotes what it refused.
 """
@@ -168,22 +169,17 @@ class FixService:
         """The lesson that a job is about, as its brief has it."""
         with self.engine.store.db.read() as conn:
             conn.execute("BEGIN")
-            return LessonSubjects(conn).for_a_job(subject)
+            lessons = LessonSubjects(conn)
+            about = lessons.for_a_job(subject)
+            shown, left_out = _that_fit(lessons.reported_since(subject))
+            return {**about, "since": {"reports": shown, "left_out": left_out}} if shown or left_out else about
 
     def _problem(self, subject: str) -> dict[str, Any]:
         """The problem that a job is about, as its brief has it (`fix_brief_reply_schema`)."""
-        shown: list[dict[str, Any]] = []
-        size, left_out = 2, 0
         with self.engine.store.db.read() as conn:
             conn.execute("BEGIN")
             problems = FindingProblems(conn)
-            for sighting in problems.reports(subject):
-                report = _report(sighting)
-                size += utf8_bytes(compact_json(report)) + 1
-                if left_out or len(shown) == FIX_REPORTS_MAX or size > FIX_REPORTS_MAX_BYTES:
-                    left_out += 1  # and so is every older one, whatever its size
-                else:
-                    shown.append(report)
+            shown, left_out = _that_fit(problems.reports(subject))
             return {"reports": shown, "left_out": left_out, "fix": problems.fix(subject)}
 
 
@@ -194,6 +190,20 @@ class _NoTmux(Exception):
 def _report(sighting: FindingSighting) -> dict[str, Any]:
     said = {name: sighting.said[name] for name in ("description", "impact", "evidence", "next_check")}
     return {"finding": sighting.finding, "at": sighting.at, **said}
+
+
+def _that_fit(sightings: Iterable[FindingSighting]) -> tuple[list[dict[str, Any]], int]:
+    """The first of these reports that a brief has room for, and how many it has not."""
+    shown: list[dict[str, Any]] = []
+    size, left_out = 2, 0
+    for sighting in sightings:
+        report = _report(sighting)
+        size += utf8_bytes(compact_json(report)) + 1
+        if left_out or len(shown) == FIX_REPORTS_MAX or size > FIX_REPORTS_MAX_BYTES:
+            left_out += 1  # and so is every older one, whatever its size
+        else:
+            shown.append(report)
+    return shown, left_out
 
 
 def _answer(answer: Callable[[], dict[str, Any]]) -> Answer:

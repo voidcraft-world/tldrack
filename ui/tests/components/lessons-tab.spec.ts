@@ -358,6 +358,29 @@ test('a job that ended short says why, and FIX AGAIN starts it again', async () 
     expect(p.shown()).toEqual(['working', 'Lesson 1']);
 });
 
+test('one that came back is fixed again: its card names the change that did not hold, then the new one, and MARK FIXED takes it', async () => {
+    p.bridge.store = [back(1, 40)];
+    p.bridge.landed = { [pull(40)]: 'landed' };
+    await p.open();
+    const now = () => p.card().get('.lesson-card__now').text();
+    expect([...p.shown(), ...p.acts()]).toEqual(['came_back', 'Lesson 1', 'fix']);
+    expect(p.button('fix').text()).toContain('FIX AGAIN');
+    expect(now()).toContain('example/shop#40 did not stop it.');
+    await p.key('f');
+    await p.press('start-fixes');
+    p.bridge.claims(1, 41);
+    p.bridge.landed[pull(41)] = 'landed';
+    await p.poll();
+    expect(p.shown()).toEqual(['landed', 'Lesson 1']);
+    expect(now()).toContain('example/shop#40 did not stop it.');
+    expect(now()).toContain('Pull request example/shop#41 · landed');
+    await p.twice('mark');
+    expect(p.bridge.actions).toMatchObject([{ action: 'applied', id: id_of(1), link: pull(41) }]);
+    await p.press('back');
+    expect(p.shown()).toEqual(['fixed', 'Lesson 1']);
+    expect(now()).toBe('Became code in example/shop#41 · landed');
+});
+
 test('a card at work shows its session and stops its job, and one that is refused stays', async () => {
     p.bridge.store = [kept(1), kept(2)];
     p.bridge.fixes!.jobs = [make_job(1, id_of(1), at_work(1))];

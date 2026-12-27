@@ -206,7 +206,14 @@ from tldrack.presence import PresenceStore, parse_presence
 from tldrack.closed_sessions import ClosedSessionStore, is_closed_id, reopen_name, resolve_closed_path
 from tldrack.restore import find_transcript, open_conversations, plan_restore, restore_argv
 from tldrack.session_lineage import lineage_args
-from tldrack.decision_secret import SECRET_HEADER, DecisionSecret, answer_refusal, browser_origin, secret_refusal
+from tldrack.decision_secret import (
+    SECRET_HEADER,
+    DecisionSecret,
+    answer_refusal,
+    browser_origin,
+    from_local_shell,
+    secret_refusal,
+)
 from tldrack import decision_files
 from tldrack.inbox import Inbox, InboxError
 from tldrack.for_you import OperatorTasks
@@ -3895,16 +3902,20 @@ def build_status_handler(
             self._send_json(200, updater.view())
 
         def _handle_post_update(self) -> None:
-            """POST /update `{"action": "check" | "apply"}`: look at the remote, or pull, rebuild the
-            page and restart as due. Behind the decision secret: it runs git and npm and can restart the bridge.
+            """POST /update `{"action": "check" | "apply" | "restart"}`: look at the remote, or pull, rebuild the
+            page and restart as due, or restart alone. Behind the decision secret: it runs git and npm. A shell on this
+            machine may send `restart` without it: owned by decision_secret.py — see the note there.
             The body names an action and nothing else; what is pulled is read from the checkout."""
-            if not self._origin_allowed() or self._not_the_operator("an update is"):
+            local_shell = from_local_shell(self.headers)
+            if not self._origin_allowed() or (not local_shell and self._not_the_operator("an update is")):
                 return
             if updater is None:
                 self._send_json(503, {"error": "this bridge cannot update itself"})
                 return
             body = self._read_json_object()
             if body is None:
+                return
+            if local_shell and body.get("action") != "restart" and self._not_the_operator("an update is"):
                 return
             status, payload = updater.request(body.get("action"))
             if status == 202:

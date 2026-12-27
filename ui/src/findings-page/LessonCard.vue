@@ -20,7 +20,7 @@ import CardFrame from './CardFrame.vue';
 import CodeText from './CodeText.vue';
 import { job_text, short_text } from './fix-rows.ts';
 import { LESSON_WORDS } from './fix-words.ts';
-import { job_of, said_ago, type CardAct, type CardPress, type LessonCard } from './lesson-cards.ts';
+import { change_of, job_of, said_ago, type CardAct, type CardPress, type LessonCard } from './lesson-cards.ts';
 import type { LessonField, LessonForm } from './lesson-form.ts';
 import LessonFolds from './LessonFolds.vue';
 import { counted, fix_text } from './problems-view.ts';
@@ -77,13 +77,13 @@ const numbers = computed(() => {
 // ── what needs saying now ────────────────────────────────────────────────────
 
 const job = computed(() => job_of(props.card));
-/** The change that waits, or that took its place. A ready job knows it before its claim is read. */
-const change = computed(() => {
-    const link = props.card.subject.fix?.ref ?? job.value?.pr;
-    if (!link) return null;
-    return { link, word: props.landed.get(link) ?? '', aside: props.card.fix?.is_aside === true };
-});
 const back = computed(() => came_back_text(lesson.value, ago));
+const change = computed(() => {
+    const link = change_of(props.card);
+    // Of one that came back, the change that did not hold is named with what brought it back.
+    if (!link || (back.value && link === lesson.value.applied?.link)) return null;
+    return { link, holds: link === lesson.value.applied?.link, word: props.landed.get(link) ?? '', aside: props.card.fix?.is_aside === true };
+});
 const now_said = computed(() => Boolean(change.value || job.value || back.value || props.card.fix?.short || lesson.value.wrong));
 
 const FIELDS: readonly { field: LessonField; label: string; rows: number; is_line?: boolean; placeholder?: string }[] = [
@@ -131,8 +131,8 @@ function escape_form(event: KeyboardEvent): void {
                         >: <span :class="{ 'lessons__note--warn': job.held || job.session?.now === 'asks' }">{{ job_text(job) }}</span></template
                     >.
                 </p>
-                <p v-if="change && !back">
-                    {{ lesson.applied ? 'Became code in' : 'Pull request' }}
+                <p v-if="change">
+                    {{ change.holds ? 'Became code in' : 'Pull request' }}
                     <SafeLink :text="change.link" :label="fix_text(change.link)" />{{ change.word ? ` · ${change.word}` : ''
                     }}{{ change.aside ? ' · set aside' : '' }}
                 </p>

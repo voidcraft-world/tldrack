@@ -452,6 +452,34 @@ def test_an_applied_lesson_comes_back_with_the_next_report_of_a_problem_that_tau
     assert head(store, lesson)["came_back_problems"]["problems"] == 1
 
 
+def test_one_that_a_report_brought_back_is_a_subject_again_with_the_reports_since(world):
+    store = world.store()
+    world.reported()
+    lesson = read(store)["lesson"]
+    decide(store, "keep", lesson, 1)
+    world.clock.now += 5
+    decide(store, "applied", lesson, 2, link=PULL)
+    other = world.reported(description="Of another problem")
+
+    def asked() -> tuple[str, list[str]]:
+        with store.db.read() as conn:
+            subjects = LessonSubjects(conn)
+            since = [one.said["description"] for one in subjects.reported_since(lesson)]
+            return subjects.standings([lesson])[lesson], since
+
+    assert asked() == ("retired", [])
+    world.report("c", P, description="It is back")
+    world.report("d", P, description="And once more")
+    assert asked() == ("applied_came_back", ["And once more", "It is back"])
+    world.group(other, P)
+    assert len(asked()[1]) == 7, "what is one problem by now counts too"
+    world.clock.now += 5
+    decide(store, "applied", lesson, 3, link=f"{PULL}3")
+    assert asked() == ("retired", []) and head(store, lesson)["came_back_problems"] is None
+    world.report("c", P, description="A third time")
+    assert asked() == ("applied_came_back", ["A third time"])
+
+
 def test_one_retired_by_hand_does_not_come_back(world):
     store = world.store()
     world.reported()

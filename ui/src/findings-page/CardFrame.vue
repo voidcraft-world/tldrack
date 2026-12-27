@@ -16,12 +16,17 @@ defineProps<{
     off: (act: CardAct) => boolean;
 }>();
 const emit = defineEmits<{ press: [act: CardAct] }>();
+/** What gets the focus is not left under the buttons, which stay in sight. Not on a click: the page would move under it. */
+function in_sight({ target }: FocusEvent): void {
+    const at = target as HTMLElement;
+    if (at.closest('.card__body') && (at.id === 'lesson-card-title' || at.matches(':focus-visible'))) at.scrollIntoView?.({ block: 'nearest' });
+}
 /** `said`: why a press was refused, or cannot be made. It is by the buttons, which stay in sight. */
 defineSlots<{ default: () => unknown; said?: () => unknown; foot?: () => unknown }>();
 </script>
 
 <template>
-    <article class="card" :data-card="card.key" :data-stage="card.stage" aria-labelledby="lesson-card-title">
+    <article class="card" :data-card="card.key" :data-stage="card.stage" aria-labelledby="lesson-card-title" @focusin="in_sight">
         <div class="card__body">
             <p id="lesson-card-state" class="card__state lesson-state" :data-hue="card.hue">
                 {{ card.word }}<span v-if="beside" class="card__beside">{{ beside }}</span>
@@ -98,9 +103,9 @@ defineSlots<{ default: () => unknown; said?: () => unknown; foot?: () => unknown
 .card__said > :deep(p) {
     margin: 0;
 }
-/* What gets the focus is not under the buttons. */
-.card__body :deep(:is(textarea, summary, a, button)) {
-    scroll-margin-bottom: 150px;
+/* As high as the buttons under it (`in_sight`). */
+.card__body :deep(:is(h3, textarea, summary, a, button)) {
+    scroll-margin-bottom: 170px;
 }
 .card__foot :deep(.card__press) {
     display: inline-flex;

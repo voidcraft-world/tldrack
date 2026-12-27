@@ -15,6 +15,9 @@ lineage. So a bridge that is killed at any moment leaves a job that says which s
 A PULL REQUEST AND ITS CLAIM ARE ONE WRITE. `ready` moves the job and adds the claim to its finding or its lesson in the same
 transaction, so neither is ever there alone. A claim is taken whatever became of a lesson meanwhile, and changes no state.
 
+AN APPLIED LESSON THAT CAME BACK IS A SUBJECT AGAIN (`lessons/store.py` `_whole` owns when). Its first job is `ready` for good, with
+a pull request that was applied, so of a lesson only the newest job can hold it.
+
 WHILE LESSONS ARE OFF a press on one starts nothing (`off`). A job that was pressed before goes on: STOP is what ends it.
 
 TEXT STAYS ON ITS ROUTE. Nothing here logs, no refusal quotes what it refused, and no text of a finding or a lesson is read.
@@ -184,9 +187,10 @@ class _Subjects:
         """None: there is no such subject."""
         return self._of(subject).rev(subject)
 
-    def standing(self, subject: str) -> str:
-        """Of a known subject: where its problem stands, or the lesson's state."""
-        return self.lessons.state(subject) if wire.fix_is_lesson(subject) else self.problems.standing(subject)
+    def standings(self, subjects: Collection[str]) -> dict[str, str]:
+        """Of known subjects: where the problem of each stands, or the lesson."""
+        problems = {one: self.problems.standing(one) for one in subjects if not wire.fix_is_lesson(one)}
+        return {**problems, **self.lessons.standings([one for one in subjects if one not in problems])}
 
     def takes_a_claim(self, subject: str) -> bool:
         return self._of(subject).takes_a_claim(subject)
@@ -392,7 +396,7 @@ class FixStore:
                 for row in conn.execute("SELECT subject, state FROM fix_jobs ORDER BY seq")
             }
             over = {head: state for head, state in newest.items() if state in ("ready", "cannot", "ended")}
-            standing = {head: subjects.standing(head) for head in over}
+            standing = subjects.standings(over)
             return {
                 "queued": _how_many(conn, ("queued",)),
                 "working": _how_many(conn, FIX_AT_WORK),
@@ -416,9 +420,11 @@ class FixStore:
         if rev is None:
             return Outcome(subject, "unknown_subject", None)
         is_head = subjects.head(subject) == subject
-        standing = subjects.standing(subject)
+        standing = subjects.standings([subject])[subject]
         if is_head:
-            held = [job for job in _about(conn, subjects.ids(subject)) if wire.fix_job_holds(job["state"], standing)]
+            about = _about(conn, subjects.ids(subject))
+            may_hold = about[-1:] if wire.fix_is_lesson(subject) else about
+            held = [job for job in may_hold if wire.fix_job_holds(job["state"], standing)]
             if held:
                 return Outcome(subject, "has_job", held[-1])
         if rev != asked.if_rev:
