@@ -16,6 +16,7 @@ from test_shared_memory import Clock, HeldDb
 
 from tldrack import findings, rack_db
 from tldrack.finding_routes import FindingRoutes
+from tldrack.fixes.landed import LandedFixes
 from tldrack.findings import (
     FINDING_STATES,
     FindingDecision,
@@ -118,7 +119,8 @@ def producer_of(wire: dict) -> FindingProducer:
 
 def routes(store: FindingStore) -> FindingRoutes:
     """The routes' answers, for what each action replies."""
-    return FindingRoutes(store, role_of=lambda _: None, turn_of=lambda _: None, summaries=dict)
+    landed = LandedFixes(lambda _argv, _timeout: (127, ""), lambda _key: None)
+    return FindingRoutes(store, role_of=lambda _: None, turn_of=lambda _: None, summaries=dict, landed=landed)
 
 
 def answer(store: FindingStore, memory: MemoryStore, step: dict) -> tuple[int, dict]:

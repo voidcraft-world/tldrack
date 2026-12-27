@@ -254,6 +254,10 @@ flowchart TD
     page -->|"POST /findings/action, with the decision secret"| findingroute
     page -->|"GET /findings · counts · POST /findings/match"| findingroute
     waits -->|"GET /findings/counts"| findingroute
+    landed["POST /fixes/landed (bridge)<br/>is the fix on its default branch?<br/>landed is kept, the rest is asked again after a pause"]
+    github["GitHub<br/>the operator's own gh, reads only"]
+    switch -->|"off: 503"| landed
+    landed -->|"only while a page asks, bounded"| github
     findingroute --> findings
     checklists -->|"the source session's progress, by lineage"| findingroute
 ```

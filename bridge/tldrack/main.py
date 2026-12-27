@@ -248,6 +248,8 @@ from tldrack.state_arbiter import StateArbiter, refine_turn_end, settled_state
 from tldrack.launch_pick import account_lines, pick_launch_profile, ranked_accounts
 from tldrack.launch_directories import LaunchDirectories
 from tldrack.finding_routes import FindingRoutes
+from tldrack.fixes.landed import LandedFixes
+from tldrack.fixes.wire import FIX_BODY_MAX_BYTES, FIXES_LANDED_ROUTE
 from tldrack.findings import FINDING_BODY_MAX_BYTES, FINDINGS_ACTION_ROUTE, FindingRefused, FindingStore
 from tldrack.features import (
     CODE_WATCH,
@@ -2838,6 +2840,7 @@ def build_status_handler(
             role_of=lambda session: lead_service.role_of(session) if lead_service is not None else None,
             turn_of=running_turn,
             summaries=lambda: checklists.summaries() if checklists is not None else {},
+            landed=LandedFixes(run_gh, lambda key: lead_service.repository_root(key) if lead_service is not None else None),
         )
         if rack_db is not None
         else None
@@ -3216,6 +3219,8 @@ def build_status_handler(
             "/findings/fix": "_handle_finding_fix",
             "/findings/match": "_handle_finding_match",
             "/findings/action": "_handle_finding_action",
+            # Which fixes have landed (fixes/landed.py): a read, by POST so that no link is in a URL.
+            "/fixes/landed": "_handle_fixes_landed",
             # The operator's start, cancel, rerun and save retry of a review, behind the secret.
             "/reviews/action": "_handle_review_action",
             # The operator's reflect, keep, drop, renew and retire, behind the secret.
@@ -3324,6 +3329,7 @@ def build_status_handler(
                 "/findings/action",
                 "/findings/fix",
                 "/findings/match",
+                FIXES_LANDED_ROUTE,
                 "/reviews",
                 "/reviews/capability",
                 "/reviews/offer",
@@ -5486,6 +5492,10 @@ def build_status_handler(
                 lambda routes, author, body: routes.match(author, body), writes=lambda body: "submission_id" in body
             )
 
+        def _handle_fixes_landed(self) -> None:
+            """POST /fixes/landed {fixes: [{ref[, repository]}]}: has each one landed? A read, for a pane or none, as a match is."""
+            self._post_finding(lambda routes, _author, body: routes.landed.read(body), most=FIX_BODY_MAX_BYTES)
+
         def _store_from_pane(self, door: Callable[[FindingRoutes], Callable[[MemoryAuthor, object], dict]]) -> None:
             def store(routes: FindingRoutes, author: MemoryAuthor | None, body: dict) -> dict:
                 if author is None:  # as in _handle_post_memory
@@ -5495,13 +5505,17 @@ def build_status_handler(
             self._post_finding(store, writes=lambda _body: True)
 
         def _post_finding(
-            self, answer: Callable[[FindingRoutes, MemoryAuthor | None, dict], dict], *, writes: Callable[[dict], bool]
+            self,
+            answer: Callable[[FindingRoutes, MemoryAuthor | None, dict], dict],
+            *,
+            writes: Callable[[dict], bool] = lambda _body: False,
+            most: int = FINDING_BODY_MAX_BYTES,
         ) -> None:
             """Answer a post from a pane. `writes` says whether this body needs the session that sends it."""
             if not self._origin_allowed():
                 return
             routes = self._findings_ready()
-            body = self._read_json_object(FINDING_BODY_MAX_BYTES) if routes is not None else None
+            body = self._read_json_object(most) if routes is not None else None
             if routes is None or body is None:
                 return
 
