@@ -94,6 +94,11 @@ look (the worker overlay, the history, the PR), and none of those can outrun the
 method is first worked out (`habit`), at most `METHOD_GIT_CALLS` calls; the rest is the bridge's own store.
 So `MERGE_CLI_TIMEOUT` is the end, that git, and `CLI_SLACK` for the local work and the HTTP round trip.
 Two `lead merge` calls of one step never run at once (service.py `verb_merge` answers `merging`).
+
+── THE OTHER ONE THAT MERGES ─────────────────────────────────────────────────
+A fix job that the operator started to finish by itself is merged by `fixes/finish.py`, which owns when. It asks the same table
+(`decide_merge`), with the same reads (`read_checked`), method (`MergedHistory`) and command (`merge_argv`). So what a
+pull request must be to be merged is said here once.
 """
 
 from __future__ import annotations
@@ -103,7 +108,7 @@ import os
 import re
 import shutil
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 from tldrack.lead.close import GIT_TIMEOUT
@@ -122,6 +127,8 @@ SHA_RE = re.compile(r"[0-9a-f]{40}")
 PR_FIELDS = "number,url,state,isDraft,mergeable,mergeStateStatus,headRefName,headRefOid,baseRefName,statusCheckRollup"
 #: How many of the repository's last merged PRs say what its habit is.
 HABIT_SAMPLE = 10
+#: How long a list of merged PRs that gh could not give is not asked for again by a reader that takes a kept one.
+HISTORY_RETRY_SECONDS = 60.0
 #: (`gh pr merge` flag, `gh repo view` field that allows it), in the order a repository with no history uses.
 METHODS = (("--merge", "mergeCommitAllowed"), ("--squash", "squashMergeAllowed"), ("--rebase", "rebaseMergeAllowed"))
 #: GitHub's `mergeStateStatus` values that refuse, and why (the rest are CLEAN, HAS_HOOKS, UNSTABLE).
@@ -394,6 +401,131 @@ def habit(allowed: Mapping[str, object], parents: list[int]) -> str | None:
             if flag in permitted:
                 return flag
     return permitted[0]
+
+
+#: `run_gh` as a caller holds it: one `gh` call as (exit code, stdout), or (code, the end of its error).
+Gh = Callable[[list[str]], tuple[int, str]]
+
+
+def read_pull(gh: Gh, slug: str, number: str) -> tuple[dict | None, str]:
+    """A pull request as `pr_facts` has it, or None and why gh could not say."""
+    code, out = gh(["gh", "pr", "view", number, "--repo", slug, "--json", PR_FIELDS])
+    if code:
+        return None, out
+    return pr_facts(out), "an answer gh pr view does not give"
+
+
+def merge_argv(slug: str, number: str, method: str, head: str) -> list[str]:
+    """The one command that merges. Never --admin, --auto or a bypass; --match-head-commit: GitHub refuses if anything was
+    pushed after the checks were read."""
+    return ["gh", "pr", "merge", number, "--repo", slug, method, "--match-head-commit", head]
+
+
+class MergedHistory:
+    """The last `HABIT_SAMPLE` merged PRs of a repository into a base, each with its merge commit (the method's habit) and its
+    check rollup (§ CHECKS THAT NEVER STARTED): ONE `gh pr list` serves both."""
+
+    def __init__(self, gh: Gh, clock: Callable[[], float]) -> None:
+        self._gh, self._clock = gh, clock
+        self._kept: dict[tuple[str, str], tuple[float, list | None]] = {}
+        self._errors: dict[tuple[str, str], str] = {}
+
+    def listed(self, slug: str, base: str, *, max_age: float) -> list | None:
+        """None when gh could not say. A read younger than `max_age` is reused; a failed one is retried after
+        `HISTORY_RETRY_SECONDS`, so a gh outage costs the watcher one call a minute, not one a tick."""
+        now = self._clock()
+        kept = self._kept.get((slug, base))
+        if kept is not None:
+            at, listed = kept
+            if now - at < (max_age if listed is not None else min(max_age, HISTORY_RETRY_SECONDS)):
+                return listed
+        argv = ["gh", "pr", "list", "--repo", slug, "--state", "merged", "--base", base]
+        code, out = self._gh([*argv, "--limit", str(HABIT_SAMPLE), "--json", "mergeCommit,statusCheckRollup"])
+        if code and out == GH_NO_TIME:  # not asked, so no answer: status, NEXT and the watcher keep what they had
+            self._errors[(slug, base)] = out
+            return None
+        try:
+            value = json.loads(out) if code == 0 else None
+        except ValueError:
+            value = None
+        listed = value if isinstance(value, list) else None
+        self._kept[(slug, base)] = (now, listed)
+        if listed is None:
+            self._errors[(slug, base)] = (out if code else "an answer gh pr list does not give")[:200]
+        return listed
+
+    def why(self, slug: str, base: str) -> str:
+        """Why the last read of this one failed."""
+        return self._errors.get((slug, base), "no answer")
+
+    def checks(self, slug: str, base: str, *, max_age: float) -> bool | None:
+        """Do the repository's recent merged PRs into `base` carry checks? None when gh cannot say."""
+        return gets_checks(self.listed(slug, base, max_age=max_age))
+
+    def method(
+        self, slug: str, base: str, *, git: Gh, root: Callable[[], str], fetch: Callable[[], str | None]
+    ) -> tuple[str | None, str, bool]:
+        """(the `gh pr merge` flag, "", False) for the repository's habit (§ THE METHOD IS THE REPOSITORY'S HABIT), or
+        (None, why, whether a later try may read it): never a method from a failed read. `root`: its checkout here. `fetch`
+        fetches origin's base into it, and says why it could not."""
+        code, out = self._gh(["gh", "repo", "view", slug, "--json", ",".join(key for _flag, key in METHODS)])
+        allowed = _json_object(out) if code == 0 else None
+        if not allowed:
+            return None, f"gh could not read how {slug} merges: {out[:200]}", transient(out)
+        # The read `read_checked` may just have made serves here too: one `gh pr list` per merge, not two. A failed
+        # one is read again at once: only an answer says the habit.
+        kept = self._kept.get((slug, base))
+        fresh = HISTORY_RETRY_SECONDS if kept is not None and kept[1] is not None else 0
+        listed = self.listed(slug, base, max_age=fresh)
+        if listed is None:
+            said = self.why(slug, base)
+            return None, f"gh could not list {slug}'s merged pull requests, which say its habit: {said}", transient(said)
+        oids = [
+            item["mergeCommit"]["oid"]
+            for item in listed
+            if isinstance(item, dict)
+            and isinstance(item.get("mergeCommit"), dict)
+            and SHA_RE.fullmatch(str(item["mergeCommit"].get("oid") or ""))
+        ]
+        parents: list[int] = []
+        if oids:
+            argv = ["git", "-C", root(), "rev-list", "--no-walk", "--parents", *oids]
+            code, out = git(argv)
+            if code:  # the merge commits are on origin's base: fetch it once and ask again
+                failed = fetch()
+                if failed is not None:
+                    return None, f"{failed}, which holds the merge commits that say {slug}'s habit", True
+                code, out = git(argv)
+            if code:
+                return None, f"git could not read the merge commits of {slug}'s last merged pull requests", True
+            parents = [len(line.split()) - 1 for line in out.splitlines() if line.strip()]
+        method = habit(allowed, parents)
+        if method is None:
+            return None, f"{slug} allows no merge method gh can use", False
+        return method, "", False
+
+
+def read_checked(facts: MergeFacts, slug: str, number: str, gh: Gh, history: MergedHistory) -> MergeFacts:
+    """`facts` with GitHub's own view of the pull request laid in, and of whether the repository's get checks when it has none."""
+    facts.pr, error = read_pull(gh, slug, number)
+    if facts.pr is None:
+        facts.gh_error = error[:300]
+        return facts
+    facts.checks = facts.pr["checks"]
+    if not (facts.checks["failing"] or facts.checks["pending"] or facts.checks["passing"]):
+        # No check at all: has it none, or have they not started? (§ CHECKS THAT NEVER STARTED)
+        facts.repo_checks = history.checks(slug, facts.base, max_age=0)
+        if facts.repo_checks is None:
+            facts.gh_error = f"gh pr list of {slug}'s merged pull requests failed: {history.why(slug, facts.base)}"
+    return facts
+
+
+def _json_object(text: str) -> dict:
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def repo_of(url: str) -> tuple[str, str] | None:

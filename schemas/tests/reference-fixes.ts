@@ -20,11 +20,13 @@ import {
   FIXES_FEATURE,
   FIX_AT_WORK,
   FIX_LIMIT_DEFAULT,
+  FIX_READY_HOLDS,
   FIX_REFUSALS,
   FIX_UNSETTLED,
   type FixAction,
   type FixCounts,
   type FixEvent,
+  type FixFinish,
   type FixHeld,
   type FixJob,
   type FixReadRequest,
@@ -35,6 +37,7 @@ import {
   type FixStart,
   type FixStarted,
   type FixVerb,
+  type FixWait,
   fix_action_schema,
   fix_can_start,
   fix_job_holds,
@@ -80,6 +83,7 @@ export interface Step {
   came?: { session: string; event: 'up' | 'lost' };
   hold?: { job: string; why: FixHeld };
   now?: { session: string; now: FixSessionState | null };
+  finisher?: { job: string; event: 'waits' | 'repair' | 'sent' | 'merged'; why?: FixWait };
   lessons?: 'on' | 'off';
   status?: number;
   reply?: Record<string, unknown>;
@@ -94,6 +98,7 @@ interface Subject {
 
 const ok = (reply: Record<string, unknown>): Answer => ({ status: 200, reply });
 const refuse = (code: FixRefusal, more: Record<string, unknown> = {}): Answer => ({ status: FIX_REFUSALS[code], reply: { ok: false, code, ...more } });
+const asked = (at: number): FixFinish => ({ asked_at: at, waits: null, repairs: 0, merged_at: null, resolved_at: null });
 const is_one_of = (names: readonly string[], value: string) => names.includes(value);
 
 const OFF = refuse('off', { feature: FIXES_FEATURE });
@@ -106,6 +111,9 @@ export class ReferenceFixes {
   private readonly world: World;
   private readonly findings: ReferenceFindings;
   private readonly lessons: ReferenceLessons;
+  /** The finding revs that each job's first `ready` found, and the jobs whose merge was sent. */
+  private readonly found = new Map<string, Record<string, number>>();
+  private readonly sent = new Set<string>();
   /** Set while lessons are off. */
   lessons_off = false;
 
@@ -129,6 +137,23 @@ export class ReferenceFixes {
         const queued = this.jobs.filter(({ state }) => state === 'queued');
         for (const job of queued) this.move(job, 'stop', at);
         return ok({ ok: true, stopped: queued.length });
+      }
+      case 'finish': {
+        const job = this.jobs.find(({ id }) => id === action.job);
+        if (job === undefined) return refuse('unknown_job');
+        if ((job.finish !== null) !== action.on) {
+          if (job.finish?.merged_at || fix_subject_kind(job.subject) === 'lesson' || !is_one_of([...FIX_UNSETTLED, 'ready'], job.state)) return refuse('bad_state', { state: job.state });
+          if (this.sent.has(job.id)) return refuse('merging');
+          job.finish = action.on ? asked(at) : null;
+        }
+        return ok({ ok: true, job: { ...job } });
+      }
+      case 'finish_off': {
+        const wanted = this.jobs.filter(({ state, finish }) => finish && finish.merged_at === null && is_one_of([...FIX_UNSETTLED, 'ready'], state));
+        const left = wanted.filter(({ id }) => this.sent.has(id));
+        const off = wanted.filter((job) => !left.includes(job));
+        for (const job of off) job.finish = null;
+        return ok({ ok: true, off: off.length, left: left.map(({ id }) => id) });
       }
       case 'limit':
         this.limit = action.limit;
@@ -158,6 +183,7 @@ export class ReferenceFixes {
     }
     const pr = fix_pull_request(verb.pr);
     if (pr === null) return refuse('not_a_pull_request');
+    if (job.pr === pr && job.finish && job.finish.merged_at === null) job.finish = { ...job.finish, waits: null };
     if (job.state === 'ready') return job.pr === pr ? ok({ ok: true, job: job.id, pr, replayed: true }) : refuse('other_pull_request', { pr: job.pr });
     this.move(job, 'ready', at);
     job.pr = pr;
@@ -166,8 +192,37 @@ export class ReferenceFixes {
       const observer = { kind: 'agent', ...session } as const;
       const place = { source: { lineage: session.lineage, label: session.name }, run: null, turn: null, revision: null };
       this.findings.claim({ submission_id: job.id, id: job.subject, ref: pr }, { observer, place }, at);
+      this.found.set(job.id, this.revs(job.subject));
     }
     return ok({ ok: true, job: job.id, pr, replayed: false });
+  }
+
+  /** What the finisher learned of a `ready` job that finishes by itself. `merged`: it is proven, so the problem is resolved if it is as it was. */
+  finisher(id: string, event: 'waits' | 'repair' | 'sent' | 'merged', why: FixWait | undefined, at: number): void {
+    const job = this.jobs.find((one) => one.id === id)!;
+    const finish = job.finish!;
+    if (event === 'waits') job.finish = { ...finish, waits: why! };
+    if (event === 'repair') job.finish = { ...finish, waits: 'repairing', repairs: finish.repairs + 1 };
+    if (event === 'sent') {
+      this.sent.add(id);
+      job.finish = { ...finish, waits: 'merging' };
+    }
+    if (event !== 'merged') return;
+    this.sent.delete(id);
+    const head = this.head(job.subject);
+    const { fix, standing } = finding_problem(this.problem(head));
+    let left: FixWait | null = null;
+    if (standing === 'came_back') left = 'came_back';
+    else if (fix?.ref !== job.pr) left = 'other_fix';
+    else if (!is_one_of(FIX_READY_HOLDS, standing)) left = 'decided';
+    else if (!isDeepStrictEqual(Object.keys(this.revs(head)).sort(), Object.keys(this.found.get(id)!).sort())) left = 'grouped';
+    else if (!isDeepStrictEqual(this.revs(head), this.found.get(id))) left = 'new_report';
+    if (left === null) this.findings.resolve(head, job.pr!, { job: id, asked_at: finish.asked_at }, at);
+    job.finish = { ...finish, waits: left, merged_at: at, resolved_at: left === null ? at : null };
+  }
+
+  private revs(subject: string): Record<string, number> {
+    return Object.fromEntries(this.problem(this.head(subject)).map(({ id, rev }) => [id, rev]));
   }
 
   /** The engine asks for the next job, with the session it would start. Null: none is queued, or the limit is reached. */
@@ -210,7 +265,8 @@ export class ReferenceFixes {
         }),
       });
     }
-    if ('suggest' in request) return ok({ suggested: request.suggest.map((subject) => ({ subject, repository: this.suggested(subject) })), repositories: this.world.repositories });
+    if ('suggest' in request) return ok({ suggested: request.suggest.map((subject) => ({ subject, repository: this.suggested(subject) })), repositories: this.world.repositories, finish: true });
+    if ('checks' in request) return ok({ checks: request.checks.map((repository) => ({ repository, checks: null })) });
     const { subject, state, limit, before } = request;
     const matching = (subject === undefined ? [...this.jobs] : this.jobs_of(subject)).filter((job) => (state === undefined || job.state === state) && (before === undefined || job.seq < before)).reverse();
     const jobs = matching.slice(0, limit).map((job) => ({ ...job }));
@@ -235,13 +291,13 @@ export class ReferenceFixes {
   private start(body: FixStart, at: number): Answer {
     const before = this.presses.get(body.press);
     if (before !== undefined && !isDeepStrictEqual(before.body, body)) return refuse('press_conflict');
-    const made = before?.made ?? body.subjects.map((asked) => this.start_one(asked, at));
+    const made = before?.made ?? body.subjects.map((one) => this.start_one(one, body.finish ? asked(at) : null, at));
     if (made.some(({ outcome }) => outcome === 'queued')) this.presses.set(body.press, { body, made });
     const subjects = made.map((one) => ({ ...one, job: one.job === null ? null : { ...this.jobs.find(({ id }) => id === one.job)! } }));
     return ok({ ok: true, subjects, replayed: before !== undefined });
   }
 
-  private start_one({ id: subject, if_rev, repository }: FixStart['subjects'][number], at: number) {
+  private start_one({ id: subject, if_rev, repository }: FixStart['subjects'][number], finish: FixFinish | null, at: number) {
     const said = (outcome: FixStarted['outcome'], job: string | null = null) => ({ subject, outcome, job });
     if (this.lessons_off && fix_subject_kind(subject) === 'lesson') return said('off');
     const found = this.subject(subject);
@@ -256,7 +312,7 @@ export class ReferenceFixes {
     if (!this.world.repositories.includes(repository)) return said('unknown_repository');
     const seq = this.jobs.length + 1;
     const id = `FIX-${String(seq).padStart(8, '0')}`;
-    this.jobs.push({ id, seq, subject, repository, state: 'queued', held: null, session: null, pr: null, reason: null, at, started_at: null, settled_at: null });
+    this.jobs.push({ id, seq, subject, repository, state: 'queued', held: null, session: null, pr: null, reason: null, at, started_at: null, settled_at: null, finish });
     return said('queued', id);
   }
 
@@ -355,6 +411,7 @@ export class ReferenceRack {
     if (step.came !== undefined) this.fixes.came(this.sessions[step.came.session]!.lineage, step.came.event, at);
     if (step.hold !== undefined) this.fixes.hold(step.hold.job, step.hold.why);
     if (step.now !== undefined) this.fixes.now(this.sessions[step.now.session]!.lineage, step.now.now, at);
+    if (step.finisher !== undefined) this.fixes.finisher(step.finisher.job, step.finisher.event, step.finisher.why, at);
     if (step.lessons !== undefined) this.fixes.lessons_off = step.lessons === 'off';
     return null;
   }

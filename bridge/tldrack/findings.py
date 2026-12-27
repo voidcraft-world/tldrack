@@ -871,8 +871,8 @@ class FindingSighting(NamedTuple):
 
 
 class FindingMove(NamedTuple):
-    """What was done about a problem: a change named as its fix (`ref`, by a session or by the operator), or the operator's
-    `decision` with its `reason`."""
+    """What was done about a problem: a change named as its fix (`ref`, by a session or by the operator), or a `decision` with
+    its `reason`: the operator's, or the rack's (`by`) on the strength of their START (`resolve_in`)."""
 
     at: float
     by: str
@@ -951,6 +951,7 @@ class FindingProblems:
             if entry["kind"] == "decided":
                 press = (row["at"], entry["decision"], entry["reason"], entry.get("group"))
                 if entry.get("group") is None or press not in together:
+                    by = "rack" if "by_itself" in entry else by
                     moves.append(FindingMove(row["at"], by, None, entry["decision"], entry["reason"]))
                 together.add(press)
             elif (ref := entry.get("ref") or entry.get("link", {}).get("ref")) is not None:
@@ -1126,6 +1127,18 @@ class FindingStore:
                 raise FindingRefused("bad_transition", "that decision does not apply to any finding of the problem")
             self._append(conn, *changes)
             return _problem(conn, groups, head)
+
+    def resolve_in(self, conn: sqlite3.Connection, head: str, reason: str, by_itself: Mapping[str, Any]) -> None:
+        """Resolve the whole problem of this head inside the caller's transaction, which has asked whether it is still the
+        one that was fixed: a fix job that finishes by itself (fixes/finishes.py). `by_itself` is that job and when the
+        operator asked for it, and stays in the history, so that it never reads as a press that nobody made."""
+        decision = FindingDecision("resolve", head, 1, reason, ())
+        problem = [_known(conn, finding) for finding in _groups(conn).tree(head)]
+        more = {"group": head, "by_itself": dict(by_itself)}
+        changes = [change for found in problem if (change := _decided(found, decision, more)) is not None]
+        if not changes:
+            raise FindingRefused("bad_transition", "that decision does not apply to any finding of the problem")
+        self._append(conn, *changes)
 
     # ── Reads ──
 

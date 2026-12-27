@@ -15,6 +15,7 @@ FIX_SUBJECTS_MAX = 100
 FIX_LIMIT_MIN = 1
 FIX_LIMIT_MAX = 6
 FIX_LIMIT_DEFAULT = 3
+FIX_REPAIRS_MAX = 2
 FIX_LINKS_MAX = 100
 FIX_REPOSITORY_MAX = 300
 FIX_REASON_MAX_BYTES = 2048
@@ -52,7 +53,34 @@ FIX_READY_HOLDS = ("fix_waits", "kept", "paused", "applied_fix_waits")
 FIX_HELD = ("no_account", "no_worktrees", "not_served", "failed")
 FIX_SESSION_STATES = ("busy", "asks", "idle", "gone")
 
-FIX_ACTIONS = ("start", "stop", "stop_queued", "limit", "close_sessions")
+FIX_WAITS_ITSELF = ("turn", "checks", "repairing", "merging")
+FIX_WAITS_OPERATOR = (
+    "asks",
+    "no_checkmark",
+    "not_ready_again",
+    "head_unknown",
+    "pushed",
+    "not_own",
+    "own_checks",
+    "draft",
+    "closed",
+    "merged",
+    "failing",
+    "conflict",
+    "gave_up",
+    "never_started",
+    "blocked",
+    "refused",
+    "github",
+    "decided",
+    "other_fix",
+    "came_back",
+    "grouped",
+    "new_report",
+    "full",
+)
+
+FIX_ACTIONS = ("start", "stop", "stop_queued", "limit", "close_sessions", "finish", "finish_off")
 FIX_OUTCOMES = ("queued", "off", "unknown_subject", "has_job", "stale_rev", "bad_state", "unknown_repository", "full")
 FIX_VERBS = ("brief", "ready", "cannot")
 
@@ -76,6 +104,7 @@ FIX_REFUSALS = MappingProxyType(
         "no_job": 403,
         "press_conflict": 409,
         "other_pull_request": 409,
+        "merging": 409,
         "unknown_job": 422,
         "job_over": 422,
         "bad_state": 422,

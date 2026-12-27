@@ -1,7 +1,8 @@
 """Fix jobs: one agent on one problem or one lesson, from the operator's FIX to its pull request.
 
-The rule this package follows: only the operator starts a job, and a job ends in a pull request. It resolves no finding
-and retires no lesson.
+The rule this package follows: only the operator starts a job, and a job ends in a pull request. Nothing merges unless the
+START that made the job said so (`finish.py`): then the bridge merges it and resolves its problem, never the agent. No lesson
+is retired here.
 
 Who owns what here:
 
@@ -10,6 +11,9 @@ Who owns what here:
 - `landed.py`: `POST /fixes/landed`, whether a fix is on its default branch. Asked of GitHub, only while a page asks.
 - `store.py`: the jobs, their moves, the operator's presses and the limit, in rack.sqlite. It starts nothing.
 - `engine.py`: the one thing that starts a job's session, and what it says of the sessions that are there.
+- `finish.py`: the one thing that merges: what must hold, the pace, the repairs, and what follows the merge.
+- `finishes.py`: what is kept of that, so that it survives a stop at any moment.
+- `own_checks.py`: whether a pull request changes what its own checks take their verdict from.
 - `worktrees.py`: how a job gets its worktree and its session from the worktree plugin.
 - `requests.py`: what a request may say.
 - `service.py`: what every other route answers: the operator's presses, a page's reads, and a job's session by its pane.

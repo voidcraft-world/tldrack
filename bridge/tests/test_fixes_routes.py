@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import sqlite3
+import subprocess
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -19,7 +21,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 from test_finding_routes import OPERATOR, PAGE, decide, repeat, report
-from test_fixes_store import BOX, EXCHANGE, PULL, Replay, everything
+from test_fixes_store import BOX, EXCHANGE, HEAD, PULL, Replay, everything
 from test_memory_routes import EVIL, PANE_OF, PANES, build_rack
 
 from tldrack import main as main_module
@@ -30,21 +32,25 @@ from tldrack.findings import FINDING_REPEATS_MAX, FindingStore, compact_json
 from tldrack.fixes import cli, wire
 from tldrack.fixes import worktrees as fix_worktrees
 from tldrack.fixes.engine import FIRST_LINE
+from tldrack.fixes.finish import REPAIR_LINES
+from tldrack.fixes.finishes import FixFinishes
 from tldrack.fixes.requests import fix_action, fix_read, fix_verb
 from tldrack.fixes.service import NO_STORE, NO_TMUX
 from tldrack.fixes.store import FixRefused
 from tldrack.fixes.worktrees import session_name
+from tldrack.lead.merge import run_gh
 from tldrack.lead.subscription import SubscriptionGate
 from tldrack.lessons.service import LessonService
 from tldrack.profiles import ProfileRegistry
 from tldrack.session_engine import LiveSession
 from tldrack.session_records import SessionRecordStore
+from tldrack.main import StatusStore
 from tldrack.snapshot import PaneSessionCache
 
 TIDE = "tide-table-4567cdef"
 #: In every text of a report that a test writes, and in nothing else.
 MARK = "quagga"
-READS = ("/fixes", "/fixes/counts", "/fixes?subjects=f-000000000001", "/fixes?suggest=f-000000000001")
+READS = ("/fixes", "/fixes/counts", f"/fixes?checks={BOX}", "/fixes?subjects=f-000000000001", "/fixes?suggest=f-000000000001")
 SOURCES = {"rs-dev-a": "recipe-box", "rs-dev-b": "tide-table", "rs-dev-c": "garden-map"}
 
 
@@ -81,7 +87,9 @@ class Fixes:
     def __init__(self, rack, live: dict[str, dict], plugin: Plugin, panes: PaneSessionCache) -> None:
         self.rack, self.live, self.plugin, self.panes, self.engine = rack, live, plugin, panes, rack.handler.fixes
         self.woken: list[str] = []
+        self.finisher = rack.handler.finisher
         self.engine.wake = lambda: self.woken.append("engine")
+        self.finisher.wake = lambda: self.woken.append("finisher")
         self.engine.rack = replace(self.engine.rack, changed=lambda: self.woken.append("pages"))
 
     @property
@@ -139,6 +147,13 @@ class Fixes:
         return CliRunner().invoke(cli.fix, list(args), env=env, input=stdin)
 
 
+def no_github(argv: list[str], _seconds: float = 0) -> tuple[int, str]:
+    """`gh` that can read one thing: the commit of a pull request."""
+    if argv[1:3] != ["pr", "view"]:
+        return 1, "no such answer in this test"
+    return 0, json.dumps({"number": int(argv[3]), "state": "OPEN", "headRefOid": HEAD})
+
+
 def pane_of(session: str) -> str:
     """The pane of a session, one that a test's engine started included."""
     if session not in PANE_OF:
@@ -153,7 +168,8 @@ def build(tmp_path, monkeypatch) -> Iterator:
     monkeypatch.setattr(SubscriptionGate, "refusal", lambda _gate, _profile: None)
     monkeypatch.setattr(ProfileRegistry, "permission_refusal", lambda *_asked: None)
 
-    def make(**parts) -> Fixes:
+    def make(github=no_github, **parts) -> Fixes:
+        monkeypatch.setattr(main_module, "run_gh", github)
         panes = PaneSessionCache(read=lambda: dict(PANES))
         rack, httpd = build_rack(tmp_path, monkeypatch, pane_sessions=panes, **parts)
         servers.append(httpd)
@@ -209,6 +225,7 @@ class OverHttp(Replay):
         super().open()
         engine = self.bridge.engine
         engine.store = replace(self.store, lessons_on=lambda: self.bridge.rack.switches.on(LEAD_LESSONS))
+        self.bridge.finisher.finishes = FixFinishes(engine.store)
         self.bridge.rack.handler.lessons.store = self.lessons
         engine.rack = replace(engine.rack, sessions=self.sessions, close=lambda _name, still: (200, {"killed": still()}))
 
@@ -321,7 +338,8 @@ def test_only_the_operators_page_presses(fixes, tmp_path):
     }
     before = everything(tmp_path / "rack.sqlite")
     for headers in ({}, {"Origin": PAGE}, {"Origin": PAGE, SECRET_HEADER: "x" * 43}, {SECRET_HEADER: OPERATOR[SECRET_HEADER]}):
-        for body in (start, {"action": "stop_queued"}, {"action": "limit", "limit": 6}):
+        finishes = ({"action": "finish", "job": "FIX-00000001", "on": True}, {"action": "finish_off"}, {**start, "finish": True})
+        for body in (start, {"action": "stop_queued"}, {"action": "limit", "limit": 6}, *finishes):
             status, reply = fixes.ask("POST", "/fixes/action", body, headers=headers, pane=PANE_OF["rs-dev-a"])
             assert (status, reply["code"]) == (403, "not_operator")
     assert everything(tmp_path / "rack.sqlite") == before and fixes.woken == []
@@ -392,7 +410,7 @@ def test_whatever_makes_room_or_work_wakes_the_engine_and_a_read_does_not(fixes)
         call()
         return fixes.woken
 
-    both = ["engine", "pages"]
+    both = ["engine", "finisher", "pages"]
     jobs: list[str] = []
     assert woken(lambda: jobs.extend(fixes.pressed(one, two))) == both
     fixes.engine.advance()
@@ -401,7 +419,9 @@ def test_whatever_makes_room_or_work_wakes_the_engine_and_a_read_does_not(fixes)
     assert woken(lambda: fixes.act(action="stop_queued")) == both
     assert woken(lambda: fixes.verb(sessions[0], verb="ready", pr=PULL)) == both
     assert woken(lambda: fixes.verb(sessions[1], verb="cannot", reason="It is on purpose")) == both
-    assert woken(lambda: fixes.verb(sessions[0], verb="ready", pr=PULL)) == []  # said before
+    assert woken(lambda: fixes.verb(sessions[0], verb="ready", pr=PULL)) == ["finisher"]  # said before, of another commit
+    assert woken(lambda: fixes.act(action="finish", job=jobs[0], on=True)) == both
+    assert woken(lambda: fixes.act(action="finish_off")) == both
     assert woken(lambda: fixes.act(action="stop", job=jobs[0])) == both
     assert woken(lambda: [fixes.ask("GET", path) for path in READS]) == []
     assert woken(lambda: fixes.act(action="stop", job=jobs[1])) == []  # refused
@@ -416,6 +436,7 @@ def test_a_press_names_a_repository_that_is_served_now(fixes):
     assert fixes.read("suggest=" + subject["id"]) == {
         "suggested": [{"subject": subject["id"], "repository": None}],
         "repositories": [],
+        "finish": True,
     }
 
 
@@ -445,6 +466,118 @@ def test_a_press_ends_in_a_problem_that_waits_with_its_fix(fixes):
     assert again.exit_code == 0 and again.stdout.startswith("ready already")
     assert fixes.finding(finding) == detail
     assert [entry["kind"] for entry in detail["history"]] == ["claimed", "captured"]
+
+
+@pytest.fixture
+def doubled(build, tmp_path, monkeypatch) -> Iterator[Fixes]:
+    """The bridge on the GitHub of `scripts/review_double.py`, with the one merge it takes and the ✅ it draws."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts"))
+    import review_double
+
+    for name, value in review_double.double_workers(tmp_path, {"PATH": os.environ["PATH"]}).items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(StatusStore, "begin_open_work", StatusStore.begin_open_work)  # so that it is put back
+    review_double.draw_checkmarks(StatusStore, tmp_path / "checkmark")
+    made = build(run_gh)
+    shop = tmp_path / "recipe-box"
+    (shop / ".git").rmdir()
+    for argv in (
+        ["init", "-q", "-b", "main"],
+        ["-c", "user.name=a", "-c", "user.email=a@example.org", "commit", "-q", "--allow-empty", "-m", "Start"],
+        ["clone", "-q", "--bare", str(shop), str(tmp_path / "origin.git")],
+        ["remote", "add", "origin", "git@github.com:sample-org/recipe-box.git"],
+        ["config", "core.sshCommand", str(tmp_path / "review-double" / "bin" / "ssh")],
+    ):
+        subprocess.run(["git", "-C", str(shop), *argv], check=True, capture_output=True)
+    yield made
+
+
+def described(root: Path, job: str, **changes) -> None:
+    """Have the double's GitHub hold this job's pull request, green and open unless it is said otherwise."""
+    said = {"state": "open", "branch": job, "head": HEAD, **changes}
+    (root / "review-double" / "pulls.json").write_text(json.dumps({PULL: said}), encoding="utf-8")
+
+
+def test_one_press_ends_in_a_resolved_problem(doubled, tmp_path, monkeypatch):
+    """START, ready, ✅, green checks, merged, resolved, session closed: no press in between."""
+    fixes, finding = doubled, doubled.reported()
+    (tmp_path / "checkmark").touch()
+    asked = {"action": "start", "press": "press-000001", "subjects": [{"id": finding, "if_rev": 1, "repository": BOX}]}
+    status, reply = fixes.act(**asked, finish=True)
+    assert status == 200 and reply["subjects"][0]["job"]["finish"]["waits"] is None, reply
+    job = reply["subjects"][0]["job"]["id"]
+    fixes.engine.advance()
+    session = session_name(job)
+    monkeypatch.setitem(PANES, "%77", session)
+    fixes.panes.invalidate()
+    described(tmp_path, job)
+
+    def hook(event: str) -> None:
+        response, _ = fixes.rack.call("POST", f"/hook?event={event}", {"session_id": "x"}, pane="%77")
+        assert response.status == 200
+
+    def now() -> dict:
+        return fixes.read(f"subjects={finding}")["jobs"][0]["job"]
+
+    hook("UserPromptSubmit")
+    said = fixes.says(session, "ready", "--pr", PULL)
+    assert said.exit_code == 0 and "merge" not in said.output.lower(), said.output
+    fixes.finisher.advance()
+    assert now()["finish"]["waits"] == "turn"
+    closed: list[str] = []
+    fixes.engine.rack = replace(fixes.engine.rack, close=lambda name, _still: (200, {"killed": closed.append(name) is None}))
+    hook("Stop")
+    assert fixes.read(f"checks={BOX}") == {"checks": [{"repository": BOX, "checks": True}]}
+    fixes.finisher.advance()
+    done = now()["finish"]
+    assert done["waits"] is None and done["merged_at"] is not None and done["resolved_at"] is not None, done
+    kept = fixes.finding(finding)
+    assert kept["finding"]["state"] == "resolved"
+    assert kept["history"][0]["by_itself"] == {"job": job, "asked_at": done["asked_at"]}
+    assert closed == [session]
+
+
+def test_without_a_checkmark_the_same_job_waits_for_the_operator(doubled, tmp_path, monkeypatch):
+    fixes = doubled
+    job, session = fixes.working(fixes.reported())
+    fixes.act(action="finish", job=job, on=True)
+    monkeypatch.setitem(PANES, "%77", session)
+    fixes.panes.invalidate()
+    described(tmp_path, job)
+    fixes.rack.call("POST", "/hook?event=UserPromptSubmit", {"session_id": "x"}, pane="%77")
+    fixes.says(session, "ready", "--pr", PULL)
+    fixes.rack.call("POST", "/hook?event=Stop", {"session_id": "x"}, pane="%77")
+    fixes.finisher.advance()
+    (one,) = fixes.read()["jobs"]
+    assert (one["state"], one["finish"]["waits"]) == ("ready", "no_checkmark")
+    assert "MERGED" not in (tmp_path / "review-double" / "pulls.json").read_text(encoding="utf-8")
+
+
+def test_a_repair_is_typed_by_the_one_that_types(doubled, tmp_path, monkeypatch):
+    """The line waits in the queue of `pane_typist.py`, for the session that this job started."""
+    fixes = doubled
+    (tmp_path / "checkmark").touch()
+    job, session = fixes.working(fixes.reported())
+    fixes.act(action="finish", job=job, on=True)
+    monkeypatch.setitem(PANES, "%77", session)
+    fixes.panes.invalidate()
+    described(tmp_path, job, checks="red")
+    fixes.says(session, "ready", "--pr", PULL)
+    fixes.rack.call("POST", "/hook?event=Stop", {"session_id": "x"}, pane="%77")
+    fixes.finisher.advance()
+    (one,) = fixes.read()["jobs"]
+    assert (one["finish"]["waits"], one["finish"]["repairs"]) == ("repairing", 1)
+    with fixes.store.db.read() as conn:
+        lines = [row["text"] for row in conn.execute("SELECT text FROM typed_queue WHERE session = ?", (session,))]
+    assert lines[-1] == REPAIR_LINES["failing"] and len(lines) == 2
+
+
+def test_an_agent_has_no_word_that_asks_for_a_merge(fixes):
+    job, session = fixes.working(fixes.reported())
+    assert "never merge" in fixes.says(session, "brief").output.lower()
+    for verb in ({"verb": "finish"}, {"verb": "ready", "pr": PULL, "finish": True}):
+        assert fixes.verb(session, **verb)[0] == 400
+    assert fixes.read()["jobs"][0]["finish"] is None and not {"finish", "merge"} & set(cli.fix.commands), job
 
 
 def test_a_cannot_leaves_the_finding_as_it_was(fixes):

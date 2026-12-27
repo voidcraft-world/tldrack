@@ -3,7 +3,8 @@ sessions it started.
 
 `advance()` IS THE ONE FUNCTION THAT STARTS A JOB. It queues none: that is the operator's FIX. One thread calls it, started only
 by `start_status_server` (when it looks: `session_engine.py`, see the note there). With no job that is queued or at work, or with
-the switch off, it asks tmux nothing and starts nothing. No model is called here, and a pass closes no session.
+the switch off, it asks tmux nothing and starts nothing. No model is called here, and a pass closes no session and merges nothing:
+a job that finishes by itself is `finish.py`'s, on a thread of its own.
 
 A JOB IS STARTED ONCE, whenever the bridge stops. The claim is on disk with a lineage before the worktree plugin is asked, and
 the session wears that lineage from its first moment. So the lineage alone says what became of a job that is `starting`:
@@ -25,7 +26,7 @@ THE FIRST LINE is FIRST_LINE, the same for every job: what the job is about is n
 as a LEAD's worker gets its brief (`pane_typist.py`), pinned to the job's lineage, and queued BEFORE the session is asked for. So
 no session is ever there without it, and one of a start that never came goes to nobody.
 
-CLOSE SESSIONS (`close_sessions`) is the operator's press. It closes the session of a job that is settled, only while it is
+CLOSE SESSIONS (`close_sessions`) is the operator's press, and the last step of a job that finished by itself. It closes the session of a job that is settled, only while it is
 known to be idle, and looks again right before.
 
 TEXT STAYS ON ITS ROUTE. A log line here has the type of an error and nothing else.

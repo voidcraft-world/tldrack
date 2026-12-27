@@ -90,4 +90,5 @@ def _report(report: FindingSighting, heading: str) -> str:
 def _move(move: FindingMove) -> str:
     if move.ref is not None:
         return f"Named as its fix by {'the operator' if move.by == 'operator' else 'a session'}\n{move.ref}"
-    return f"The operator: {move.decision}\n{move.reason}"
+    who = "The operator" if move.by == "operator" else "The rack, once the pull request had merged, as the operator's START asked"
+    return f"{who}: {move.decision}\n{move.reason}"

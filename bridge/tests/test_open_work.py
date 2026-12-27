@@ -1286,6 +1286,37 @@ def test_a_stop_with_open_work_paints_the_row_and_the_next_prompt_clears_it(brid
     assert bridge.store.get("vc-1")["open_work"] is None
 
 
+def test_the_latest_turn_says_when_it_ended_and_whether_it_drew_the_checkmark(bridge):
+    """What a fix job that finishes by itself asks (fixes/finish.py § THE CHECKMARK)."""
+    assert bridge.store.latest_turn("vc-1") == (None, False)
+    bridge.hook("UserPromptSubmit")
+    before = time.time()
+    bridge.say("All done, tests pass.", "msg_1")
+    bridge.hook("Stop", session_id=CONVERSATION)
+    bridge.wait_for(False)
+    ended_at, done = bridge.store.latest_turn("vc-1")
+    assert done and before <= ended_at <= time.time()
+    kept = json.loads(bridge.verdict_path.read_text())
+    assert f'"ended_at": {ended_at}' in json.dumps(kept), "a restart brings back the time that the turn ended, not its own"
+
+    bridge.hook("UserPromptSubmit")
+    assert bridge.store.latest_turn("vc-1") == (None, False), "a turn that runs has not ended"
+    bridge.say("Phases A and B are done. Phase C is not started.", "msg_2")
+    bridge.hook("Stop")
+    bridge.wait_for(True)
+    again, done = bridge.store.latest_turn("vc-1")
+    assert again >= ended_at and not done
+
+
+def test_a_verdict_that_a_restart_brings_back_is_of_no_newer_turn():
+    store = StatusStore()
+    store.set("vc-1", "free", None)
+    done = {"p": 0.0, "v": 1, "model": "m", "at": 0.7, "done_at": 0.4}
+    for ended_at, verdict in ((50.0, {**done, "ended_at": 50.0}), (0.0, done)):
+        assert store.set_open_work("vc-1", store.begin_open_work("vc-1", ended_at), verdict)
+        assert store.latest_turn("vc-1") == (ended_at, True)
+
+
 @pytest.mark.parametrize(
     ("text", "open_work", "work_done"),
     [

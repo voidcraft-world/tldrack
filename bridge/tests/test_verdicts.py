@@ -74,6 +74,8 @@ def test_the_answer_to_read_stamps_are_kept_and_an_old_verdict_reads_as_asking_n
     old = {key: value for key, value in verdict().items() if key not in ("asked", "read")}
     assert (clean_verdict(old)["asked"], clean_verdict(old)["read"]) == (False, False)
     assert clean_verdict(verdict(asked=True))["asked"] is True
+    assert "ended_at" not in clean_verdict(old) and clean_verdict(verdict(ended_at=5.5))["ended_at"] == 5.5
+    assert clean_verdict(verdict(ended_at="5")) is None and clean_verdict(verdict(ended_at=-1.0)) is None
     assert clean_verdict(verdict(asked="yes")) is None and clean_verdict(verdict(read=1)) is None
 
 

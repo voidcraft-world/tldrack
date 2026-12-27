@@ -22,8 +22,10 @@ answer below with `tldrack lesson answer`, once. So `POST /lead/spawn` is real f
 bridge finds them first on its PATH, and each pane's shell reads its profile from the double's own directory (`ZDOTDIR`), which
 puts them first again: on this rack neither name reaches a program of the operator's.
 
-GITHUB IS A DOUBLE TOO (`GH`): a `gh` in that same directory, which knows the pull requests that a test named and reads nothing
-else. So no rack of this file asks GitHub about an invented repository with the operator's login.
+GITHUB IS A DOUBLE TOO (`GH`, `SSH`): a `gh` in that same directory, which knows the pull requests that a test named, merges one
+that a test described, and does nothing else. So no rack of this file asks GitHub about an invented repository with the
+operator's login. A repository whose `core.sshCommand` is that
+`ssh`, and whose origin reads `git@github.com:…`, is fetched from the rack's own `origin.git`.
 
 `--lesson-draw <0 up to 1>`, before the command, is what every draw of a held-out step gives (`lessons/assign.py` `_arm`), so a
 journey knows which of three matching steps goes without: 0 the first, 0.4 the second, 0.9 the third. A restart keeps it.
@@ -42,7 +44,10 @@ WHAT A TEST CONTROLS, in `<root>/review-double/`:
   `status`, `said`, which for a reflection are those of its answer. So the files are also the count of the agents that were started;
 - `pulls.json` is what GitHub says of each pull request, by its link: `landed`, `open` or `closed`. One that is not in it, and
   anything else that `gh` is asked, fails as what the login cannot see does. The bridge keeps an answer that is not `landed` for
-  a minute (`fixes/landed.py`), and until a restart;
+  a minute (`fixes/landed.py`), and until a restart. One that a fix job may merge is described instead: `{"state": "open",
+  "branch": "FIX-…", "head": "<40 hex>"}`, with `checks` (`green`, `red`, `running` or `none`), `merges: false` for a conflict and
+  the `files` it changes, where a test wants another than green, true and one source file. Its merge makes it `landed`;
+- `checkmark`, while it exists, stands in for Laya: every turn that ends draws the ✅ on its row. Absent, none is judged;
 - `unavailable`, while it exists, takes the login away: the capability is `no_login`, as on a normal bridge.
 """
 
@@ -211,34 +216,96 @@ while True:
     hook("Stop", last_assistant_message="Done.")
 """
 
-#: GitHub, as far as `fixes/landed.py` asks: what a pull request became, and whether its merge commit is on the default branch.
-#: That commit is the pull request's number as a hash. Everything else fails, so nothing is merged or opened here.
+#: GitHub, as far as `fixes/landed.py` and `fixes/finish.py` ask: what a pull request became, whether its merge commit is on the
+#: default branch, and what decides whether one may merge. That commit is the pull request's number as a hash. It takes a merge
+#: of a pull request that a test described, at the commit named there, open and with green checks. Everything else fails.
 GH = """\
 #!{python}
 import json, os, sys
 
-asked = sys.argv[1:]
+HOST, STATES = "https://github.com/", dict(landed="MERGED", open="OPEN", closed="CLOSED")
+CHECKS = dict(green=("COMPLETED", "SUCCESS"), red=("COMPLETED", "FAILURE"), running=("IN_PROGRESS", ""))
+asked, file_of = sys.argv[1:], os.path.join({here!r}, "pulls.json")
 try:
-    with open(os.path.join({here!r}, "pulls.json"), encoding="utf-8") as file:
-        pulls = json.load(file)
+    with open(file_of, encoding="utf-8") as file:
+        pulls = {{link: one if isinstance(one, dict) else dict(state=one) for link, one in json.load(file).items()}}
 except FileNotFoundError:
     pulls = dict()
-said = None
-if asked[:2] == ["pr", "view"] and "--repo" in asked[3:-1]:
-    link = "https://" + asked[asked.index("--repo") + 1] + "/pull/" + asked[2]
-    state = dict(landed="MERGED", open="OPEN", closed="CLOSED").get(pulls.get(link))
-    if state:
-        commit = dict(oid=format(int(asked[2]), "040x")) if state == "MERGED" else None
-        said = dict(number=int(asked[2]), url=link, state=state, mergeCommit=commit)
-elif asked[:1] == ["api"]:
-    path = next((one for one in asked if one.startswith("repos/")), "").partition("?")[0]
-    repository, _, commit = path.removeprefix("repos/").partition("/compare/HEAD...")
-    merged = [link for link, state in pulls.items() if state == "landed" and link.startswith("https://github.com/" + repository + "/pull/")]
-    if commit in [format(int(link.rpartition("/")[2]), "040x") for link in merged]:
-        said = dict(status="behind", base=commit)
+
+
+def option(name):
+    return asked[asked.index(name) + 1] if name in asked[:-1] else None
+
+
+def rollup(one):
+    status, conclusion = CHECKS.get(one.get("checks", "green"), (None, None))
+    return [dict(name="tests", status=status, conclusion=conclusion)] if status else []
+
+
+def commit(link):
+    return format(int(link.rpartition("/")[2]), "040x")
+
+
+def answer():
+    what, repository = asked[:2], (option("--repo") or "").removeprefix("github.com/")
+    if what[:1] == ["api"]:
+        path = next((one for one in asked if one.startswith("repos/")), "").partition("?")[0].removeprefix("repos/")
+        repository, compared, wanted = path.partition("/compare/HEAD...")
+        if compared:
+            merged = [link for link, one in pulls.items() if one["state"] == "landed" and link.startswith(HOST + repository + "/pull/")]
+            return json.dumps(dict(status="behind", base=wanted)) if wanted in map(commit, merged) else None
+        one = pulls.get(HOST + path.removesuffix("/files").replace("/pulls/", "/pull/"))
+        described = one if one and "branch" in one and path.endswith("/files") else None
+        return "\\n".join(json.dumps(["modified", name, None]) for name in files(described)) if described else None
+    described = [one for link, one in pulls.items() if "branch" in one and link.startswith(HOST + (repository or asked[2]) + "/pull/")]
+    if what == ["repo", "view"] and any(link.startswith(HOST + asked[2] + "/pull/") for link in pulls):
+        return json.dumps(dict(defaultBranchRef=dict(name="main"), squashMergeAllowed=True))
+    if what == ["pr", "list"] and described:
+        return json.dumps([dict(mergeCommit=None, statusCheckRollup=rollup(dict()))])
+    link = HOST + repository + "/pull/" + asked[2]
+    one = pulls.get(link)
+    if one is None or one["state"] not in STATES:
+        return None
+    if what == ["pr", "merge"]:
+        fits = "branch" in one and one["state"] == "open" and rollup(one) == rollup(dict())
+        if not fits or option("--match-head-commit") != one["head"] or "--admin" in asked or "--auto" in asked:
+            return None
+        one["state"] = "landed"
+        with open(file_of + ".part", "w", encoding="utf-8") as file:
+            json.dump(pulls, file)
+        os.replace(file_of + ".part", file_of)
+        return ""
+    if what != ["pr", "view"]:
+        return None
+    said = dict(number=int(asked[2]), url=link, state=STATES[one["state"]], mergeCommit=None)
+    if one["state"] == "landed":
+        said["mergeCommit"] = dict(oid=commit(link))
+    if "branch" in one:
+        merges = one.get("merges", True)
+        said.update(headRefName=one["branch"], headRefOid=one["head"], baseRefName="main", isDraft=False, isCrossRepository=False)
+        said.update(mergeable="MERGEABLE" if merges else "CONFLICTING", mergeStateStatus="CLEAN" if merges else "DIRTY")
+        said.update(statusCheckRollup=rollup(one), changedFiles=len(files(one)))
+    return json.dumps(said)
+
+
+def files(one):
+    return one.get("files", ["src/shop.py"])
+
+
+said = answer() if len(asked) > 2 else None
 if said is None:
     sys.exit("gh: Not Found (HTTP 404)")
-print(json.dumps(said))
+print(said)
+"""
+
+#: An `ssh` that reaches one place: what git fetches by it is the rack's own `origin.git`. A repository names it in its own
+#: `core.sshCommand`, because the bridge runs git on a PATH of its own (`lead/close.py` `run_git`).
+SSH = """\
+#!/bin/sh
+for said; do :; done
+case "$said" in "git-upload-pack "*) exec git upload-pack {origin} ;; esac
+echo "ssh: this rack reaches no other machine" >&2
+exit 255
 """
 
 #: `tldrack` as a worker types it: this checkout's, whatever the machine has installed and whatever folder the worker is
@@ -306,6 +373,7 @@ def double_workers(root: Path, environ: dict[str, str]) -> dict[str, str]:
     for cli in ("claude", "codex"):
         write_program(programs / cli, WORKER.format(python=sys.executable, here=str(here)))
     write_program(programs / "gh", GH.format(python=sys.executable, here=str(here)))
+    write_program(programs / "ssh", SSH.format(origin=shlex.quote(str(root / "origin.git"))))
     write_program(programs / "tldrack", TLDRACK.format(python=shlex.quote(sys.executable)))
     # Ubuntu's /etc/zsh/zshrc runs `compinit`, which stops at a question when anyone may write to a completion directory. On
     # GitHub's runners anyone may, so no agent CLI ever started in a pane there. This is that file's own way to say no.
@@ -347,6 +415,20 @@ def double_setup(root: Path, plans: Any) -> Any:
     )
 
 
+def draw_checkmarks(store: Any, flag: Path) -> None:
+    """Judge every turn that ends as done while `flag` is there: the verdict lands on the row as Laya's would."""
+    begin = store.begin_open_work
+
+    def begin_open_work(self: Any, session: str, *when: Any) -> int | None:
+        token = begin(self, session, *when)
+        if token is not None and flag.exists():
+            verdict = {"p": 0.0, "v": 1, "model": "review-double", "at": 0.5, "done_at": 0.5, "decision_id": None}
+            self.set_open_work(session, token, {**verdict, "ended_at": self.turn_ended(session, token)})
+        return token
+
+    store.begin_open_work = begin_open_work
+
+
 def main() -> None:
     environ = dict(os.environ)
     try:
@@ -375,6 +457,7 @@ def main() -> None:
     if draw is not None:
         bridge.StepLessons = functools.partial(bridge.StepLessons, chance=lambda: draw)
     bridge.bridge_review_setup = lambda _profiles, plans, _usage: double_setup(root, plans)
+    draw_checkmarks(bridge.StatusStore, root / FOLDER / "checkmark")
     bridge.main()
 
 

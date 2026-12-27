@@ -1117,6 +1117,58 @@ _SCHEMA_V31 = """
 ALTER TABLE lead_steps ADD COLUMN progress TEXT;
 """
 
+#: Fix jobs that finish by themselves (fixes/finishes.py): what the operator asked for, the commit that each `ready` stood for,
+#: what was sent to GitHub and what came of it. A row for each problem's job that said `ready` or was asked to finish; one without
+#: `asked_at` finishes nothing. `waits` names no words here: they are the wire's (`FIX_WAITS`), and a new one needs no rung.
+_SCHEMA_V32 = """
+CREATE TABLE fix_finishes (
+    job INTEGER PRIMARY KEY REFERENCES fix_jobs(seq),
+    asked_at INTEGER,
+    head TEXT,
+    ready_at REAL,
+    problem TEXT,
+    repairs INTEGER NOT NULL DEFAULT 0 CHECK (repairs BETWEEN 0 AND 2),
+    repair TEXT CHECK (repair IN ('failing', 'conflict')),
+    repaired_at REAL,
+    sent_head TEXT,
+    flight TEXT CHECK (flight IN ('sent', 'taken')),
+    waits TEXT,
+    merged_at INTEGER,
+    over_at INTEGER,
+    closed_at INTEGER,
+    CHECK (head IS NULL OR (ready_at IS NOT NULL AND problem IS NOT NULL)),
+    CHECK ((repairs = 0) = (repair IS NULL) AND (repairs = 0) = (repaired_at IS NULL)),
+    CHECK (flight IS NULL OR (sent_head IS NOT NULL AND asked_at IS NOT NULL AND merged_at IS NULL)),
+    CHECK (merged_at IS NULL OR (sent_head IS NOT NULL AND asked_at IS NOT NULL)),
+    CHECK (over_at IS NULL OR merged_at IS NOT NULL OR waits IS NOT NULL),
+    CHECK (closed_at IS NULL OR over_at IS NOT NULL)
+);
+CREATE TABLE fix_finish_moves (
+    job INTEGER NOT NULL REFERENCES fix_jobs(seq),
+    n INTEGER NOT NULL CHECK (n > 0),
+    event TEXT NOT NULL CHECK (event IN (
+        'asked', 'withdrawn', 'ready', 'repair', 'sent', 'taken', 'not_merged', 'merged', 'resolved', 'left', 'closed'
+    )),
+    detail TEXT,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (job, n)
+);
+CREATE TRIGGER fix_finishes_never_removed BEFORE DELETE ON fix_finishes
+BEGIN SELECT RAISE(ABORT, 'how a fix job finished is never removed'); END;
+CREATE TRIGGER fix_finishes_merged_once BEFORE UPDATE ON fix_finishes
+WHEN OLD.merged_at IS NOT NULL AND (
+    NEW.merged_at IS NOT OLD.merged_at OR NEW.sent_head IS NOT OLD.sent_head OR NEW.asked_at IS NOT OLD.asked_at
+    OR (OLD.over_at IS NOT NULL AND (NEW.over_at IS NOT OLD.over_at OR NEW.waits IS NOT OLD.waits))
+)
+BEGIN SELECT RAISE(ABORT, 'a merge that was proven never changes'); END;
+CREATE TRIGGER fix_finishes_repairs_count_up BEFORE UPDATE OF repairs ON fix_finishes WHEN NEW.repairs < OLD.repairs
+BEGIN SELECT RAISE(ABORT, 'a repair that was asked for stays counted'); END;
+CREATE TRIGGER fix_finish_moves_never_edited BEFORE UPDATE ON fix_finish_moves
+BEGIN SELECT RAISE(ABORT, 'a move of a fix job is never edited'); END;
+CREATE TRIGGER fix_finish_moves_never_removed BEFORE DELETE ON fix_finish_moves
+BEGIN SELECT RAISE(ABORT, 'a move of a fix job is never removed'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1149,6 +1201,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V29,
     _SCHEMA_V30,
     _SCHEMA_V31,
+    _SCHEMA_V32,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

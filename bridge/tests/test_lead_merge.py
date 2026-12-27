@@ -1009,11 +1009,11 @@ def test_a_gh_call_that_could_end_past_the_end_is_not_made(flaky):
 def test_a_history_read_skipped_for_time_is_never_cached(flaky):
     f = flaky
     good = [{"mergeCommit": {"oid": "e" * 40}, "statusCheckRollup": [{"name": "ci-ok"}]}]
-    f.service._history[("o/r", "main")] = (f.service._clock(), good)
+    f.service._history._kept[("o/r", "main")] = (f.service._clock(), good)
     f.service._gh_end.at = f.service._clock() + GH_TIMEOUT - 1  # a merge with too little time left
-    assert f.service._merged_history("o/r", "main", max_age=0) is None
+    assert f.service._history.listed("o/r", "main", max_age=0) is None
     f.service._gh_end.at = None
-    assert f.service._history[("o/r", "main")][1] == good, "status, NEXT and the watcher keep the read they had"
+    assert f.service._history._kept[("o/r", "main")][1] == good, "status, NEXT and the watcher keep the read they had"
     assert f.service._repo_checks("https://github.com/o/r/pull/7", "main", max_age=600) is True
     assert not any(argv[1:3] == ["pr", "list"] for argv in f.fake.gh.calls), "no call was made, none is cached"
 

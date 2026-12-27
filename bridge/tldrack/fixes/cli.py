@@ -18,16 +18,21 @@ import click
 
 from tldrack.fixes.brief import brief_text
 from tldrack.fixes.wire import FIX_REASON_MAX_BYTES, FIX_SESSION_ROUTE
-from tldrack.mission_cli import BridgeRefused, BridgeUnreachable, call
+from tldrack.mission_cli import BRIDGE_TIMEOUT_SECONDS, BridgeRefused, BridgeUnreachable, call
 
 MISSING = "this bridge is older than fix jobs: it takes them after a restart"
 OFF = "shared memory is off, so a fix job has no brief and takes no answer: only the operator switches it on"
 AGAIN = "It may be stored or not. Run the same command again: it is stored once."
 
 
+#: The bridge asks GitHub for the commit that a `ready` stands for, and gives up in less (`finish.py` HEAD_SECONDS).
+READY_SECONDS = 30.0
+
+
 def _say(**said: Any) -> dict[str, Any]:
+    timeout = READY_SECONDS if said["verb"] == "ready" else BRIDGE_TIMEOUT_SECONDS
     try:
-        return call(FIX_SESSION_ROUTE, said, missing=MISSING)
+        return call(FIX_SESSION_ROUTE, said, missing=MISSING, timeout=timeout)
     except BridgeRefused as err:
         if err.code != "off":
             raise

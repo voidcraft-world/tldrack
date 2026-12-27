@@ -15,7 +15,11 @@
  * - **At most `limit` jobs are at work**, `starting` and `working` together. Lowering it stops nothing.
  * - **A job ends in a pull request, and settles nothing.** `ready` adds a claim to the problem or the lesson, in the same
  *   transaction, with the job's id as a finding claim's `submission_id`. So it is there once, also when the reply was lost.
- *   Only the operator resolves a problem or applies a lesson.
+ *   Only the operator applies a lesson, and resolves a problem, by a press or by the START of a job that finishes by itself.
+ * - **Nothing merges unless the START said so.** The operator can ask that a problem's job *finishes by itself* (`finish`), with
+ *   the START or later, and can take it away until it has merged. Then the bridge merges the pull request once all of
+ *   `bridge/tldrack/fixes/finish.py` § WHAT MUST HOLD does, proves that it landed, resolves the problem and closes the session.
+ *   While something is missing the job stays `ready` and says what, in one word (`waits`). No agent can ask for it or merge.
  *
  * Who asks, and for what:
  *
@@ -29,7 +33,8 @@
  * - **STOP closes no session.** One that is stopped while it starts may still come up. Its first verb tells it to do nothing.
  * - **Text is data.** The reports, a lesson and the reason of a `cannot` are answered on these routes only: never in a
  *   refusal, the snapshot, an event, a log, a URL, or the name of a branch or a session. Those are named by the job's id.
- * - **An older bridge** answers 404 on these routes. Then there is no FIX to press, and nothing is known to have landed.
+ * - **An older bridge** answers 404 on these routes. Then there is no FIX to press, and nothing is known to have landed. One
+ *   that finishes nothing by itself says no `finish` with what it suggests, and refuses a START that asks for it as `invalid`.
  *
  * Every time is in whole seconds since the epoch, on the bridge's clock.
  */
@@ -89,6 +94,8 @@ export const FIX_SUBJECTS_MAX = 100;
 export const FIX_LIMIT_MIN = 1;
 export const FIX_LIMIT_MAX = 6;
 export const FIX_LIMIT_DEFAULT = 3;
+/** How often the agent of a job that finishes by itself is asked to repair its pull request. */
+export const FIX_REPAIRS_MAX = 2;
 /** Links in one read of what has landed. */
 export const FIX_LINKS_MAX = 100;
 /** A repository's key: a directory's name and a hash. */
@@ -201,6 +208,49 @@ export type FixHeld = (typeof FIX_HELD)[number];
 export const FIX_SESSION_STATES = ['busy', 'asks', 'idle', 'gone'] as const;
 export type FixSessionState = (typeof FIX_SESSION_STATES)[number];
 
+/**
+ * What a `ready` job that finishes by itself waits for, and the bridge sees to it. `turn`: its session's turn has to end.
+ * `checks`: they run, or GitHub is still working out whether it merges. `repairing`: its agent was asked to repair it, and has
+ * to say `ready` again. `merging`: the merge was sent, and is not proven yet.
+ */
+export const FIX_WAITS_ITSELF = ['turn', 'checks', 'repairing', 'merging'] as const;
+/**
+ * What it waits for the operator with. Most of them end by themselves when what they name does, or with another `ready`.
+ *
+ * - Its session: `asks` a question. `no_checkmark`: the latest turn has no ✅, or nothing judges turns here.
+ *   `not_ready_again`: it was asked to repair and said no `ready` after that.
+ * - Its pull request: `head_unknown`: nobody could read its commit when `ready` was said. `pushed`: it has another commit since.
+ *   `not_own`: it is in another repository, from another branch or into another one than the bridge made for the job.
+ *   `own_checks`: it changes what its checks take their verdict from. `draft`. `closed`: and not merged. `merged`: by somebody else.
+ * - Its merge: `failing` checks or a `conflict`, with nobody left to repair it. `gave_up`: after FIX_REPAIRS_MAX repairs.
+ *   `never_started`: it has no checks, where others have. `blocked`: a rule of the repository, a review for one. `refused`: GitHub
+ *   did not take the merge. `github`: it cannot say.
+ * - Its problem, before the merge or after it: `decided` by the operator, `other_fix`: it waits with another one,
+ *   `came_back`, `grouped` with others or taken apart, `new_report`: since the first `ready`. `full`: its history has no room.
+ */
+export const FIX_WAITS_OPERATOR = [
+  'asks', 'no_checkmark', 'not_ready_again',
+  'head_unknown', 'pushed', 'not_own', 'own_checks', 'draft', 'closed', 'merged',
+  'failing', 'conflict', 'gave_up', 'never_started', 'blocked', 'refused', 'github',
+  'decided', 'other_fix', 'came_back', 'grouped', 'new_report', 'full',
+] as const;
+export type FixWait = (typeof FIX_WAITS_ITSELF)[number] | (typeof FIX_WAITS_OPERATOR)[number];
+
+/** How a job finishes by itself. `asked_at` is when the operator asked for it: the START's time, or that of a later press. */
+export const fix_finish_schema = z
+  .object({
+    asked_at: at_schema,
+    /** Of a `ready` job. Null: nothing was looked at yet, or it is resolved. With `merged_at`: why the problem was not resolved. */
+    waits: z.enum([...FIX_WAITS_ITSELF, ...FIX_WAITS_OPERATOR]).nullable(),
+    repairs: z.int().min(0).max(FIX_REPAIRS_MAX),
+    /** When the merge was proven: by the bridge, at the commit of the last `ready`, and on the default branch. */
+    merged_at: at_schema.nullable(),
+    /** When the problem was resolved, by itself. */
+    resolved_at: at_schema.nullable(),
+  })
+  .refine(({ waits, merged_at, resolved_at }) => resolved_at === null || (merged_at !== null && waits === null), { path: ['resolved_at'], message: 'a problem is resolved once its fix has merged' });
+export type FixFinish = z.infer<typeof fix_finish_schema>;
+
 export const fix_job_schema = z
   .object({
     id: fix_job_id_schema,
@@ -225,6 +275,8 @@ export const fix_job_schema = z
     at: at_schema,
     started_at: at_schema.nullable(),
     settled_at: at_schema.nullable(),
+    /** Null: it ends in its pull request, and the operator does the rest. Absent: a bridge that finishes nothing by itself. */
+    finish: fix_finish_schema.nullable().optional(),
   })
   .superRefine((job, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
@@ -235,6 +287,8 @@ export const fix_job_schema = z
     if (state === 'ready' ? job.pr === null : job.pr !== null && state !== 'stopped') issue('pr', 'a ready job, or one that was, has a pull request');
     if ((state === 'cannot') !== (job.reason !== null)) issue('reason', 'an agent that cannot says why');
     if (job.held !== null && state !== 'queued') issue('held', 'only a queued job is held');
+    if (job.finish && fix_subject_kind(job.subject) === 'lesson') issue('finish', 'only the fix of a problem finishes by itself');
+    if (job.finish && job.finish.waits !== null && state !== 'ready') issue('finish', 'only a ready job waits to be finished');
   });
 export type FixJob = z.infer<typeof fix_job_schema>;
 
@@ -242,17 +296,21 @@ export type FixJob = z.infer<typeof fix_job_schema>;
 
 /**
  * Start a job on each subject. `if_rev` is the rev of the head finding or of the lesson that was read. The repository is the
- * suggested one or the operator's choice, and is always named: a press starts nothing in a place it did not show.
+ * suggested one or the operator's choice, and is always named: a press starts nothing in a place it did not show. `finish`: each
+ * job that it makes finishes by itself. It is said or left out, and problems alone can be asked for so.
  */
-export const fix_start_schema = z.strictObject({
-  action: z.literal('start'),
-  press: finding_submission_id_schema,
-  subjects: z
-    .array(z.strictObject({ id: fix_subject_schema, if_rev: z.int().min(1).max(FINDING_HISTORY_MAX), repository: fix_repository_schema }))
-    .min(1)
-    .max(FIX_SUBJECTS_MAX)
-    .refine((subjects) => distinct(subjects.map(({ id }) => id)), 'a subject is named once'),
-});
+export const fix_start_schema = z
+  .strictObject({
+    action: z.literal('start'),
+    press: finding_submission_id_schema,
+    subjects: z
+      .array(z.strictObject({ id: fix_subject_schema, if_rev: z.int().min(1).max(FINDING_HISTORY_MAX), repository: fix_repository_schema }))
+      .min(1)
+      .max(FIX_SUBJECTS_MAX)
+      .refine((subjects) => distinct(subjects.map(({ id }) => id)), 'a subject is named once'),
+    finish: z.literal(true).optional(),
+  })
+  .refine(({ finish, subjects }) => finish === undefined || subjects.every(({ id }) => fix_subject_kind(id) === 'problem'), { path: ['finish'], message: 'only the fix of a problem finishes by itself' });
 export type FixStart = z.infer<typeof fix_start_schema>;
 /** Stop one job. One that is stopped already stays so, and that is no refusal. */
 export const fix_stop_schema = z.strictObject({ action: z.literal('stop'), job: fix_job_id_schema });
@@ -265,9 +323,21 @@ export const fix_close_sessions_schema = z.strictObject({
   action: z.literal('close_sessions'),
   jobs: z.array(fix_job_id_schema).min(1).max(FIX_SUBJECTS_MAX).refine(distinct, 'a job is named once'),
 });
+/** Have a problem's job finish by itself, or not. It can be asked until the job has merged, or is over. The same again changes nothing. */
+export const fix_finish_action_schema = z.strictObject({ action: z.literal('finish'), job: fix_job_id_schema, on: z.boolean() });
+/** Take it away from every job that has not merged. */
+export const fix_finish_off_schema = z.strictObject({ action: z.literal('finish_off') });
 
-export const FIX_ACTIONS = ['start', 'stop', 'stop_queued', 'limit', 'close_sessions'] as const;
-export const fix_action_schema = z.discriminatedUnion('action', [fix_start_schema, fix_stop_schema, fix_stop_queued_schema, fix_limit_schema, fix_close_sessions_schema]);
+export const FIX_ACTIONS = ['start', 'stop', 'stop_queued', 'limit', 'close_sessions', 'finish', 'finish_off'] as const;
+export const fix_action_schema = z.discriminatedUnion('action', [
+  fix_start_schema,
+  fix_stop_schema,
+  fix_stop_queued_schema,
+  fix_limit_schema,
+  fix_close_sessions_schema,
+  fix_finish_action_schema,
+  fix_finish_off_schema,
+]);
 export type FixAction = z.infer<typeof fix_action_schema>;
 
 /**
@@ -300,6 +370,12 @@ export type FixLimitReply = z.infer<typeof fix_limit_reply_schema>;
 /** 200 for `close_sessions`: the jobs whose session was closed, and those whose session is open still. One that was gone is in neither. */
 export const fix_closed_reply_schema = z.object({ ok: z.literal(true), closed: z.array(fix_job_id_schema).max(FIX_SUBJECTS_MAX), left: z.array(fix_job_id_schema).max(FIX_SUBJECTS_MAX) });
 export type FixClosedReply = z.infer<typeof fix_closed_reply_schema>;
+/** 200 for `finish`: the job as it stands after it. */
+export const fix_finish_reply_schema = fix_stop_reply_schema;
+export type FixFinishReply = z.infer<typeof fix_finish_reply_schema>;
+/** 200 for `finish_off`: from how many it was taken away, and the jobs whose merge was sent already. */
+export const fix_finish_off_reply_schema = z.object({ ok: z.literal(true), off: count_schema, left: z.array(fix_job_id_schema).max(FIX_JOBS_MAX) });
+export type FixFinishOffReply = z.infer<typeof fix_finish_off_reply_schema>;
 
 // ── A verb: POST /fixes/session ───────────────────────────────────────────────────────────────────────────────
 
@@ -418,6 +494,8 @@ export function fix_change(ref: string): FixChange | Extract<FixUnknownReason, '
 export const fix_subjects_request_schema = z.strictObject({ subjects: subjects_schema });
 /** `?suggest=a,b,…`: which repository each is about. It may look into the repositories, so a page asks when FIX is pressed. */
 export const fix_suggest_request_schema = z.strictObject({ suggest: subjects_schema });
+/** `?checks=a,b,…`: whether the pull requests of each repository get checks. It asks GitHub, so a page asks before START and no sooner. */
+export const fix_checks_request_schema = z.strictObject({ checks: z.array(fix_repository_schema).min(1).max(FIX_SUBJECTS_MAX).refine(distinct, 'a repository is named once') });
 /** `?[subject=][&state=][&limit=][&before=]`: jobs, newest first; `before` is the last reply's `next_before`, a `seq`. */
 export const fix_page_request_schema = z.strictObject({
   subject: fix_subject_schema.optional(),
@@ -425,14 +503,14 @@ export const fix_page_request_schema = z.strictObject({
   limit: z.int().min(1).max(FIXES_PAGE_MAX).default(FIXES_PAGE_DEFAULT),
   before: seq_schema.optional(),
 });
-export const fix_read_request_schema = z.union([fix_subjects_request_schema, fix_suggest_request_schema, fix_page_request_schema]);
+export const fix_read_request_schema = z.union([fix_subjects_request_schema, fix_suggest_request_schema, fix_checks_request_schema, fix_page_request_schema]);
 export type FixReadRequest = z.infer<typeof fix_read_request_schema>;
 export type FixReadRequestInput = z.input<typeof fix_read_request_schema>;
 
 /** A `GET /fixes` request from its query string: owned by shared-memory.ts `query_fields` — see the note there. */
 export function parse_fixes_query(params: URLSearchParams): z.ZodSafeParseResult<FixReadRequest> {
   const raw = query_fields(params, ['limit', 'before']);
-  for (const name of ['subjects', 'suggest']) {
+  for (const name of ['subjects', 'suggest', 'checks']) {
     const list = raw[name];
     // One given twice is a list already, which must not pass for the subjects of one.
     if (list !== undefined) raw[name] = typeof list === 'string' ? list.split(',') : null;
@@ -440,9 +518,10 @@ export function parse_fixes_query(params: URLSearchParams): z.ZodSafeParseResult
   return fix_read_request_schema.safeParse(raw);
 }
 
-/** The query string (no `?`) for any of the three reads. What is undefined is left out. */
+/** The query string (no `?`) for any of the four reads. What is undefined is left out. */
 export function fixes_query(request: FixReadRequestInput): string {
   if ('subjects' in request) return query_string({ subjects: request.subjects.join(',') });
+  if ('checks' in request) return query_string({ checks: request.checks.join(',') });
   return query_string('suggest' in request ? { suggest: request.suggest.join(',') } : request);
 }
 
@@ -455,11 +534,19 @@ export type FixSubjectsReply = z.infer<typeof fix_subjects_reply_schema>;
 /**
  * 200 for `suggest`, one for each subject and in their order. Null: the bridge cannot tell, so the operator picks one of
  * `repositories`, all that a job can work in. It is no guess: a lesson's is its own, and a problem's is one its reports agree on.
+ * `finish`: a START may ask for a job that finishes by itself. Absent: this bridge has none of that.
  */
 export const fix_suggest_reply_schema = z
-  .object({ suggested: z.array(z.object({ subject: fix_subject_schema, repository: fix_repository_schema.nullable() })).max(FIX_SUBJECTS_MAX), repositories: z.array(fix_repository_schema).refine(distinct, 'a repository is there once') })
+  .object({ suggested: z.array(z.object({ subject: fix_subject_schema, repository: fix_repository_schema.nullable() })).max(FIX_SUBJECTS_MAX), repositories: z.array(fix_repository_schema).refine(distinct, 'a repository is there once'), finish: z.literal(true).optional() })
   .refine(({ suggested, repositories }) => suggested.every(({ repository }) => repository === null || repositories.includes(repository)), { path: ['suggested'], message: 'a job can work in what is suggested' });
 export type FixSuggestReply = z.infer<typeof fix_suggest_reply_schema>;
+
+/**
+ * 200 for `checks`, one for each repository and in their order. False: its pull requests get none, so a job that finishes by
+ * itself there merges on the ✅ alone, and the page says so before START. Null: GitHub cannot say, or it is not there.
+ */
+export const fix_checks_reply_schema = z.object({ checks: z.array(z.object({ repository: fix_repository_schema, checks: z.boolean().nullable() })).min(1).max(FIX_SUBJECTS_MAX) });
+export type FixChecksReply = z.infer<typeof fix_checks_reply_schema>;
 
 /** 200 for a page. `next_before` is null when this page reached the oldest job. With `subject`, a problem's jobs are those about any of its findings. */
 export const fix_page_reply_schema = z
@@ -485,7 +572,9 @@ export type FixCounts = z.infer<typeof fix_counts_reply_schema>;
  * - `not_operator`: an action without the decision secret. `no_job`: a verb from a pane that has no job.
  * - `press_conflict`: this press was used for other subjects. `unknown_job`: no such job.
  * - `job_over`: a verb of a session whose job `cannot`, `ended` or was `stopped`. It should do no more. `state` says which.
- * - `bad_state`: a `stop` of a job that `cannot` or `ended`, or a `cannot` after `ready`.
+ * - `bad_state`: a `stop` of a job that `cannot` or `ended`, a `cannot` after `ready`, or a `finish` that is new to a job that has
+ *   merged, is over, or is a lesson's.
+ * - `merging`: a `finish` taken away while the merge is on its way, and nobody can say what came of it.
  * - `not_a_pull_request`: `ready` with a link that is not one on GitHub. `other_pull_request`: the job is ready with another
  *   one, which `pr` names.
  * - `full`: the finding or the lesson took the last claim it may while the session worked.
@@ -496,6 +585,7 @@ export const FIX_REFUSALS = {
   no_job: 403,
   press_conflict: 409,
   other_pull_request: 409,
+  merging: 409,
   unknown_job: 422,
   job_over: 422,
   bad_state: 422,

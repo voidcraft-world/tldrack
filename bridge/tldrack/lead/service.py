@@ -106,19 +106,17 @@ from tldrack.lead.close import (
 )
 from tldrack.lead.merge import (
     GH_NO_TIME,
-    HABIT_SAMPLE,
     MERGE_BUDGET,
     MERGE_DEADLINE,
-    METHODS,
-    PR_FIELDS,
+    MergedHistory,
     MergeFacts,
     Retries,
     decide_merge,
-    gets_checks,
     gh_fits,
+    merge_argv,
     merge_fits,
-    habit,
-    pr_facts,
+    read_checked,
+    read_pull,
     repo_of,
     retry_reason,
     retry_wait,
@@ -223,9 +221,9 @@ def refused_copy(text: str) -> str:
     return text if len(text) <= REFUSED_COPY_CHARS else f"{text[:REFUSED_COPY_CHARS]}… ({len(text)} characters)"
 
 
-#: How long a read of a repository's merged PRs (`_merged_history`) serves `lead status` and the watcher, and how
-#: soon a failed read is tried again. `lead merge` always reads afresh (lead/merge.py § CHECKS THAT NEVER STARTED).
-HISTORY_SECONDS, HISTORY_RETRY_SECONDS = 600.0, 60.0
+#: How long a read of a repository's merged PRs (lead/merge.py `MergedHistory`) serves `lead status` and the watcher.
+#: `lead merge` always reads afresh (lead/merge.py § CHECKS THAT NEVER STARTED).
+HISTORY_SECONDS = 600.0
 #: How soon a closed change step with no merge proof is asked of GitHub again when the task group's record cannot
 #: say it merged (`_settle_merges`; lead/close.py § MERGE EVIDENCE). Its record saying merged asks at once.
 SETTLE_RETRY_SECONDS = 300.0
@@ -451,9 +449,7 @@ class LeadService:
         # Open run id → its `/snapshot` `plan` chip, or None with no eligible step: `plan_progress`, folded once a
         # refresh from the steps `_refresh_roles` already reads, so a snapshot poll never queries a step.
         self._progress: dict[str, dict | None] = {}
-        # (owner/name, base) → (when read, its last merged PRs or None when gh could not say): `_merged_history`.
-        self._history: dict[tuple[str, str], tuple[float, list | None]] = {}
-        self._history_errors: dict[tuple[str, str], str] = {}  # what gh said when that read last failed
+        self._history = MergedHistory(self._gh, clock)
         # (run, step) → when `_settle_merges` last asked GitHub about that closed step's PR, and what it saw merged.
         self._settled: dict[tuple[str, str], tuple[float, bool]] = {}
         self._lock = threading.Lock()
@@ -725,33 +721,7 @@ class LeadService:
         """Do the repository's recent merged PRs into `base` carry checks? None when gh cannot say (lead/merge.py
         § CHECKS THAT NEVER STARTED)."""
         where = repo_of(pr_url)
-        return gets_checks(self._merged_history(where[0], base, max_age=max_age)) if where else None
-
-    def _merged_history(self, slug: str, base: str, *, max_age: float) -> list | None:
-        """The repository's last `HABIT_SAMPLE` merged PRs into `base`, each with its merge commit (the method's
-        habit) and its check rollup (§ CHECKS THAT NEVER STARTED): ONE `gh pr list` serves both. None when gh
-        could not say. A read younger than `max_age` is reused; a failed one is retried after
-        `HISTORY_RETRY_SECONDS`, so a gh outage costs the watcher one call a minute, not one a tick."""
-        now = self._clock()
-        cached = self._history.get((slug, base))
-        if cached is not None:
-            at, listed = cached
-            if now - at < (max_age if listed is not None else min(max_age, HISTORY_RETRY_SECONDS)):
-                return listed
-        argv = ["gh", "pr", "list", "--repo", slug, "--state", "merged", "--base", base]
-        code, out = self._gh([*argv, "--limit", str(HABIT_SAMPLE), "--json", "mergeCommit,statusCheckRollup"])
-        if code and out == GH_NO_TIME:  # not asked, so no answer: status, NEXT and the watcher keep what they had
-            self._history_errors[(slug, base)] = out
-            return None
-        try:
-            value = json.loads(out) if code == 0 else None
-        except ValueError:
-            value = None
-        listed = value if isinstance(value, list) else None
-        self._history[(slug, base)] = (now, listed)
-        if listed is None:
-            self._history_errors[(slug, base)] = (out if code else "an answer gh pr list does not give")[:200]
-        return listed
+        return self._history.checks(where[0], base, max_age=max_age) if where else None
 
     def _trees(self, repo: str | None = None) -> dict[str, dict]:
         status, payload = self._wt("GET", "/state", repo=repo)
@@ -2664,8 +2634,7 @@ class LeadService:
             hold = self.runs.run(run["id"]).get("hold")
             if hold:  # a `lead hold` that landed while this read the PR or waited to retry (runs.py § A HELD RUN)
                 return refuse(409, "held", f"PR {number} is not merged: {held_refusal(hold)}")
-            # Never --admin, --auto or a bypass; --match-head-commit: GitHub refuses if anything landed after the checks.
-            exit_code, out = self._gh(["gh", "pr", "merge", number, "--repo", slug, method, "--match-head-commit", claim])
+            exit_code, out = self._gh(merge_argv(slug, number, method, claim))
             if exit_code == 0:
                 return self._record_merge(run, step_id, facts, method, retries)
             if not transient(out):
@@ -2685,8 +2654,7 @@ class LeadService:
         not GitHub's passing trouble: then the merge may have landed, and that is the answer."""
         facts, method, head = sent
         slug, number = repo_of(facts.pr_url or "") or ("", "")
-        code, out = self._gh(["gh", "pr", "view", number, "--repo", slug, "--json", PR_FIELDS])
-        pr = pr_facts(out) if code == 0 else None
+        pr, out = read_pull(self._gh, slug, number)
         if pr is None:
             if not final and transient(out):
                 return None
@@ -2779,63 +2747,19 @@ class LeadService:
         where = repo_of(facts.pr_url or "")
         if facts.mode != AUTO_MERGE or facts.kind != "change" or facts.already_merged or where is None:
             return facts
-        code, out = self._gh(["gh", "pr", "view", where[1], "--repo", where[0], "--json", PR_FIELDS])
-        if code:
-            facts.gh_error = out[:300]
-            return facts
-        facts.pr = pr_facts(out)
-        if facts.pr is None:
-            facts.gh_error = "an answer gh pr view does not give"
-            return facts
-        facts.checks = facts.pr["checks"]
-        if not (facts.checks["failing"] or facts.checks["pending"] or facts.checks["passing"]):
-            # No check at all: has it none, or have they not started? (merge.py § CHECKS THAT NEVER STARTED)
-            facts.repo_checks = gets_checks(self._merged_history(where[0], facts.base, max_age=0))
-            if facts.repo_checks is None:
-                said = self._history_errors.get((where[0], facts.base), "no answer")
-                facts.gh_error = f"gh pr list of {where[0]}'s merged pull requests failed: {said}"
-        return facts
+        return read_checked(facts, where[0], where[1], self._gh, self._history)
 
     def _merge_method(self, run: Mapping, slug: str) -> tuple[str | None, str, bool]:
-        """(the `gh pr merge` flag, "", False) for the repository's habit (lead/merge.py § THE METHOD IS THE
-        REPOSITORY'S HABIT), or (None, why, whether a later try may read it): never a method from a failed read."""
-        fields = ",".join(key for _flag, key in METHODS)
-        code, out = self._gh(["gh", "repo", "view", slug, "--json", fields])
-        allowed = _json_object(out) if code == 0 else None
-        if not allowed:
-            return None, f"gh could not read how {slug} merges: {out[:200]}", transient(out)
-        # The read `merge_facts` may just have made serves here too: one `gh pr list` per merge, not two. A failed
-        # one is read again at once: only an answer says the habit.
-        cached = self._history.get((slug, run["base"]))
-        fresh = HISTORY_RETRY_SECONDS if cached is not None and cached[1] is not None else 0
-        listed = self._merged_history(slug, run["base"], max_age=fresh)
-        if listed is None:
-            said = self._history_errors.get((slug, run["base"]), "no answer")
-            return None, f"gh could not list {slug}'s merged pull requests, which say its habit: {said}", transient(said)
-        oids = [
-            item["mergeCommit"]["oid"]
-            for item in listed
-            if isinstance(item, dict)
-            and isinstance(item.get("mergeCommit"), dict)
-            and SHA_RE.fullmatch(str(item["mergeCommit"].get("oid") or ""))
-        ]
-        parents: list[int] = []
-        if oids:
-            root = self._repo_root(run)
-            code, out = self.bridge.git(["git", "-C", root, "rev-list", "--no-walk", "--parents", *oids])
-            if code:  # the merge commits are on origin's base: fetch it once and ask again
-                try:
-                    self._origin_base(run)
-                except LeadError as err:
-                    return None, f"{err}, which holds the merge commits that say {slug}'s habit", True
-                code, out = self.bridge.git(["git", "-C", root, "rev-list", "--no-walk", "--parents", *oids])
-            if code:
-                return None, f"git could not read the merge commits of {slug}'s last merged pull requests", True
-            parents = [len(line.split()) - 1 for line in out.splitlines() if line.strip()]
-        method = habit(allowed, parents)
-        if method is None:
-            return None, f"{slug} allows no merge method gh can use", False
-        return method, "", False
+        """How this repository merges: owned by lead/merge.py `MergedHistory.method` — see the note there."""
+
+        def fetch() -> str | None:
+            try:
+                self._origin_base(run)
+            except LeadError as err:
+                return str(err)
+            return None
+
+        return self._history.method(slug, run["base"], git=self.bridge.git, root=lambda: self._repo_root(run), fetch=fetch)
 
     def _operator_lead(self, payload: Mapping[str, Any], caller: Caller, what: str) -> tuple[str, str]:
         """(session, identity) of the live LEAD an operator setting on its pane names. Refused from a rack pane:

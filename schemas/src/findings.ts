@@ -482,6 +482,8 @@ export const finding_entry_schema = z
       reason: finding_reason_schema,
       /** The head of the problem it was decided with, on each finding of it. Absent when it was decided alone. */
       group: finding_id_schema.optional(),
+      /** A fix job that finished by itself: it was resolved because the operator asked for that at `asked_at`, once its pull request had merged. */
+      by_itself: z.object({ job: finding_submission_id_schema, asked_at: at_schema }).optional(),
     }),
   ])
   .superRefine((entry, ctx) => {
