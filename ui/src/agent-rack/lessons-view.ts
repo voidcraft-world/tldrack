@@ -139,7 +139,7 @@ export function opening_tab(count: LessonsCount): LessonsTab {
 }
 
 const EMPTY_WORDS: Readonly<Partial<Record<LessonsTab, string>>> = {
-    waiting: 'Every finished run was read.',
+    waiting: 'No finished run to reflect on.',
     runs: 'No LEAD run has ended since lessons were switched on.',
     lessons: 'No lessons yet. REFLECT on a finished run drafts one, when it has something to teach.',
     draft: 'No draft waits for a decision.',

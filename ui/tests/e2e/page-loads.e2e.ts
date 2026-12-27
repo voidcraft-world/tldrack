@@ -113,7 +113,7 @@ describe('the page loads', () => {
         const asked: string[] = [];
         findings.on('request', (request) => asked.push(new URL(request.url()).pathname));
         for (const [tab, words] of [
-            ['LESSONS', 'No finished run waits to be read.'],
+            ['LESSONS', 'No finished run to reflect on.'],
             ['REVIEWS', 'None yet. Start one with REVIEW on a finished session’s row in the rack.'],
             ['MEMORY', 'No observations yet. ALL shows every key.'],
         ] as const) {

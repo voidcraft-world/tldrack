@@ -42,7 +42,7 @@ from tldrack.lessons.wire import Answer, LessonInvalid, Packet, check_packet, ch
 from tldrack.sandboxed_call import AnswerRefused
 
 #: How often the attempt looks whether its session is still there.
-LOOK_SECONDS = 2.0
+LOOK_SECONDS = 1.0
 #: A session is gone once it was missing for this many looks in a row: one listing can miss it.
 MISSING_LOOKS = 3
 FIRST_PROMPT = (

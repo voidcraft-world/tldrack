@@ -3221,7 +3221,7 @@ def build_status_handler(
             # The operator's reflect, keep, drop, renew and retire, behind the secret.
             "/lessons/action": "_handle_lesson_action",
             # The session that reads a finished run, known by its pane (lessons/session.py; `tldrack lesson`).
-            LESSON_SESSION_ROUTE: "_handle_lesson_session",
+            "/lessons/session": "_handle_lesson_session",
             # The operator's presses on a playbook and its runs, behind the secret.
             "/playbooks/action": "_handle_playbook_action",
             # An agent's word that its turn has nothing for the operator (quiet_turns.py `QUIET_ROUTE`; `tldrack turn
