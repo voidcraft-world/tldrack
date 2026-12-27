@@ -6,7 +6,7 @@ const { FUI_MOTION_FLAGS } = await import('../../src/config/fui-motion-flags.ts'
 const { TERMINAL_STATUS_FLAGS } = await import('../../src/config/terminal-status-flags.ts');
 const { OFFICE_ISLAND_FLOAT, OFFICE_ISLAND_LIFT } = await import('../../src/engine/terminal/office-island.ts');
 const { build_office } = await import('../../src/engine/terminal/agent-office-logic.ts');
-const { Vector3, PerspectiveCamera, Raycaster } = await import('three');
+const { Vector3, PerspectiveCamera, Raycaster, ShaderLib } = await import('three');
 const rows = [{ session: 'agent-a', live: true, state: 'busy' as const, repo: 'app' }, { session: 'agent-b', live: true, state: 'attention' as const, repo: 'app' }];
 /** What this test reads off a three.js object, whatever its class. */
 interface Drawn {
@@ -32,7 +32,7 @@ function with_scene(run: (scene: InstanceType<typeof AgentOfficeScene>) => void)
     const scene = new AgentOfficeScene();
     try { run(scene); } finally { scene.dispose(); globalThis.document = previous; }
 }
-test('one floor marker follows selection across decks, ignores hover and releases its GPU resources', () => {
+test('one spotlight and floor marker follow selection across decks, ignore hover and release their GPU resources', () => {
     let disposed = 0;
     with_scene((scene) => {
         const island = { path: '/worktrees/app/export', label: 'feat/export', title: 'Export' };
@@ -41,8 +41,21 @@ test('one floor marker follows selection across decks, ignores hover and release
         const markers = () => objects(scene, object => object.name === 'selection-floor');
         select('agent-a');
         const marker = markers()[0] as unknown as import('three').Mesh;
-        marker.geometry.addEventListener('dispose', () => disposed++);
-        (marker.material as ShaderMaterial).addEventListener('dispose', () => disposed++);
+        const beam = marker.getObjectByName('selection-spotlight') as import('three').Mesh;
+        assert.equal(objects(scene, object => object.name === beam.name).length, 1);
+        for (const mesh of [marker, beam]) {
+            mesh.geometry.addEventListener('dispose', () => disposed++);
+            const material = mesh.material as ShaderMaterial;
+            material.addEventListener('dispose', () => disposed++);
+            assert.equal(material.depthWrite, false);
+            assert.equal(material.depthTest, true);
+            assert.equal(material.transparent, true);
+        }
+        const origin = marker.getWorldPosition(new Vector3());
+        const centre = beam.getWorldPosition(new Vector3());
+        assert.ok(centre.y > origin.y && Math.hypot(centre.x - origin.x, centre.z - origin.z) < 1e-6);
+        const ray = new Raycaster(centre.clone().add(new Vector3(0, 0, 3)), new Vector3(0, 0, -1));
+        assert.equal(ray.intersectObject(beam).length, 0, 'the beam cannot intercept camera controls');
         scene.set_hovered('agent-b');
         assert.equal(marker.parent, scene.group.getObjectByName('worktree-island')?.parent);
         assert.ok(marker.getWorldPosition(new Vector3()).y > OFFICE_ISLAND_LIFT);
@@ -56,8 +69,25 @@ test('one floor marker follows selection across decks, ignores hover and release
         assert.equal(marker.position.z, 0);
         select(null);
         assert.equal(markers().length, 0);
+        assert.equal(scene.group.getObjectByName(beam.name), undefined);
     });
-    assert.equal(disposed, 2);
+    assert.equal(disposed, 4);
+});
+
+test('thermal vision shades the selected furniture independently of its overhead light', () => {
+    with_scene((scene) => {
+        scene.update(build_office([rows[0]], 'agent-a'));
+        const desk = scene.group.getObjectByName('furniture')!.children[0] as import('three').Mesh;
+        const solid = desk.material as MeshBasicMaterial;
+        const shader = { ...ShaderLib.basic, uniforms: {} } as Parameters<typeof solid.onBeforeCompile>[0];
+        solid.onBeforeCompile(shader, {} as import('three').WebGLRenderer);
+        const light = scene.group.getObjectByName('selection-spotlight') as import('three').Mesh;
+        scene.set_vision({ shades: new Map([['agent-a', 0.75]]), links: [], readings: new Map() });
+        assert.equal(shader.uniforms.office_heat.value, 0.75);
+        assert.match(shader.fragmentShader, /uniform float office_heat/);
+        assert.equal(scene.group.getObjectByName('selection-spotlight'), light);
+        assert.equal((light.material as ShaderMaterial).uniforms.office_heat, undefined);
+    });
 });
 
 test('selection glows through occluders, screens grow, and floor textures are cached and released', () => {

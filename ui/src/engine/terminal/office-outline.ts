@@ -1,5 +1,5 @@
 import { SHADE } from './office-vision.ts';
-import { Color, Mesh, MeshBasicMaterial, PlaneGeometry, ShaderMaterial } from 'three';
+import { Color, CylinderGeometry, Mesh, MeshBasicMaterial, PlaneGeometry, ShaderMaterial } from 'three';
 
 const BORDER_DISTANCE = `
     vec2 edge = min(office_uv, 1.0 - office_uv) / max(fwidth(office_uv), vec2(0.00001));
@@ -102,6 +102,43 @@ export function office_outline(color: number) {
     return { material, glow, strength, heat };
 }
 
+/** The open cone draws only its near face. Fade at grazing angles and overhead
+ * so the beam has soft edges and never puts a lid over the selected desk. */
+function spotlight() {
+    const height = 8;
+    const cone = new CylinderGeometry(0.09, 0.52, height, 32, 1, true);
+    const beam = new Mesh(
+        cone,
+        new ShaderMaterial({
+            transparent: true,
+            depthWrite: false,
+            vertexShader: `
+                varying vec2 beam;
+                void main() {
+                    vec4 eye = modelViewMatrix * vec4(position, 1.0);
+                    float facing = dot(normalize(normalMatrix * normal), normalize(-eye.xyz));
+                    beam = vec2(smoothstep(0.0, 0.55, facing), uv.y);
+                    gl_Position = projectionMatrix * eye;
+                }
+            `,
+            fragmentShader: `
+                varying vec2 beam;
+                void main() {
+                    float alpha = 0.21 * beam.x * (1.0 - smoothstep(0.45, 1.0, beam.y));
+                    gl_FragColor = vec4(0.55, 1.0, 0.83, alpha);
+                    #include <tonemapping_fragment>
+                    #include <colorspace_fragment>
+                }
+            `,
+        })
+    );
+    beam.name = 'selection-spotlight';
+    beam.rotation.x = Math.PI / 2;
+    beam.position.z = height / 2;
+    beam.raycast = () => {};
+    return beam;
+}
+
 /** One stationary pool of light with a dark outer edge to separate it from island foam.
  * The rim keeps a minimum screen width when FIT shrinks a crowded room. */
 export function selection_floor() {
@@ -141,5 +178,13 @@ export function selection_floor() {
     mesh.name = 'selection-floor';
     mesh.rotation.x = -Math.PI / 2;
     mesh.raycast = () => {};
-    return mesh;
+    const light = spotlight();
+    mesh.add(light);
+    function dispose(): void {
+        mesh.geometry.dispose();
+        material.dispose();
+        light.geometry.dispose();
+        light.material.dispose();
+    }
+    return { mesh, dispose };
 }

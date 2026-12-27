@@ -996,11 +996,11 @@ export class AgentOfficeScene {
                 rig.update(desk);
                 if (desk.agent.focused) {
                     this.focused = session;
-                    rig.mark_floor(this.marker);
+                    rig.mark_floor(this.marker.mesh);
                 }
             }
         }
-        if (!this.focused) this.marker.removeFromParent();
+        if (!this.focused) this.marker.mesh.removeFromParent();
         for (const [session, rig] of this.rigs) {
             if (seen.has(session)) continue;
             this.group.remove(rig.root);
@@ -1216,8 +1216,7 @@ export class AgentOfficeScene {
         for (const room of this.rooms) room.dispose();
         for (const rig of this.rigs.values()) rig.dispose();
         this.rigs.clear();
-        this.marker.geometry.dispose();
-        this.marker.material.dispose();
+        this.marker.dispose();
         this.ground.geometry.dispose();
         (this.ground.material as Material).dispose();
         for (const geometry of Object.values(this.parts)) geometry.dispose();
