@@ -20,7 +20,7 @@ from tldrack.fixes.brief import brief_text
 from tldrack.fixes.wire import FIX_REASON_MAX_BYTES, FIX_SESSION_ROUTE
 from tldrack.mission_cli import BridgeRefused, BridgeUnreachable, call
 
-MISSING = "this bridge is older than fix jobs: it takes them once the operator restarts it"
+MISSING = "this bridge is older than fix jobs: it takes them after a restart"
 OFF = "shared memory is off, so a fix job has no brief and takes no answer: only the operator switches it on"
 AGAIN = "It may be stored or not. Run the same command again: it is stored once."
 

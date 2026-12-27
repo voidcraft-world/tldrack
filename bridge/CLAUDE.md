@@ -34,8 +34,8 @@ tldrack laya --help                        # install and status commands from pl
 ```
 
 - **Tests never touch the real home.** An autouse fixture in `tests/conftest.py` gives every test its own empty config, state and data directories.
-- **Never stop the operator's live bridge** (ports 7681 and 7682). Use the [sealed dev rack](../docs/TESTING.md#the-sealed-rack) for development.
-- A restart is `tldrack kill && tldrack up`, and it is the operator's call. Every session reattaches. The bridge restarts itself in two cases, both `tldrack/update.py`'s: as the last step of an update the operator pressed or switched to automatic, and when the operator presses RESTART BRIDGE on the Settings page (the PLUGINS tab's head, or a SETUP check whose fix ends in a restart; twice: the first press arms it).
+- **Never kill the live bridge** (7681 and 7682); an agent may restart it in place: owned by the root `CLAUDE.md` — see the note there. Use the [sealed dev rack](../docs/TESTING.md#the-sealed-rack) for development.
+- The operator's restart by hand is `tldrack kill && tldrack up`. Every session reattaches. The bridge restarts itself in two cases, both `tldrack/update.py`'s: as the last step of an update the operator pressed or switched to automatic, and when the operator presses RESTART BRIDGE on the Settings page (the PLUGINS tab's head, or a SETUP check whose fix ends in a restart; twice: the first press arms it).
 - **CLI dispatch.** Bare `tldrack` runs the foreground server. Check `tldrack <command> --help`
   for each command's port options. `main` resolves paths and settings before dispatch except
   for `doctor`, which must be able to report a broken `paths.json` or `settings.json`.

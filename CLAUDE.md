@@ -72,11 +72,18 @@ before editing. Coordinate overlaps, rebase on `main`, run affected tests and op
   A change the rack needs from the core is a core release, made in that repository through its own
   `scripts/release.py` and nowhere else.
 - **Two ports.** ttyd serves the terminals on 7681; the bridge's HTTP API listens on the status port,
-  7682 (default port + 1). The operator's live bridge holds both: never stop it and never start a
-  second one there. Use `python3 scripts/dev_rack.py start` for a sealed dev rack on 7781/7791
-  with its own tmux server and directories.
+  7682 (default port + 1). The operator's live bridge holds both: never start a second one there.
+  Dev and test work uses `python3 scripts/dev_rack.py start`: a sealed rack on 7781/7791 with its own
+  tmux server and directories.
 - **An agent gets a bridge through the CLI's `up` subcommand.** It answers at once when one is up,
-  starts a down one, and never stops a running one. Never hand-run a bridge, never kill one.
+  starts a down one, and never stops a running one. Never hand-run a bridge, never kill the live one
+  (`tldrack kill` or its process). **Restart it in place, without asking, when your task needs it**
+  (changed settings or plugins); tmux sessions keep running:
+  `curl -s -X POST -H 'Content-Type: application/json' -d '{"action":"restart"}' http://127.0.0.1:7682/update`.
+  It checks first that the code starts and the settings parse, and holds while a plugin is busy. Poll
+  `GET /update` until `boot_id` changes, then say in one line that you restarted it and why. `error` or
+  `waiting` set instead, or a 403 (this bridge takes it from the operator's page only), means refused or
+  held: report it, never force it with a kill or forged headers.
 - **A ttyd URL is a constructor.** `?arg=<name>` attaches or *creates* the tmux session; only the rack's
   live pane uses it, because `+ NEW` needs it. `?arg=attach:<name>` attaches only, and is what anything
   that saves or replays a URL must use, or it resurrects sessions the operator killed. A failed attach
