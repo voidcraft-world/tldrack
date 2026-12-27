@@ -639,6 +639,43 @@ test('touch selection and copy work across playbooks, and duplicate saves an ind
     expect(bridge.runs).toHaveLength(0);
 });
 
+test('Archive takes two presses, and BRING BACK under Archived returns the playbook to the board', async () => {
+    const { page, button } = await board_page();
+    const titles = () => page.findAll('.book strong').map((title) => title.text());
+    expect(page.find('.archived').exists()).toBe(false);
+    await button('Archive').trigger('click');
+    await page.findAll('.book')[1].trigger('click');
+    expect(button('ARCHIVE? PRESS AGAIN')).toBeUndefined(); // it was armed for the other one
+    await page.findAll('.book')[0].trigger('click');
+    await vi.waitFor(() => expect(button('Archive')).toBeDefined());
+    await button('Archive').trigger('click');
+    expect(bridge.actions()).toEqual([]);
+    await button('ARCHIVE? PRESS AGAIN').trigger('click');
+    await vi.waitFor(() => expect(titles()).toEqual([SYNC.title]));
+    await button('Archived · 1').trigger('click');
+    await vi.waitFor(() => expect(page.get('.archived .row').text()).toContain(UPDATE.title));
+    bridge.state.refuse = { status: 422, body: { ok: false, code: 'full', error: 'no room' } };
+    await button('BRING BACK').trigger('click');
+    await vi.waitFor(() => expect(page.get('.archived [role=alert]').text()).toBe('no room'));
+    await button('BRING BACK').trigger('click');
+    await vi.waitFor(() => expect(titles()).toContain(UPDATE.title));
+    expect(page.get('.book[aria-pressed=true]').text()).toContain(UPDATE.title);
+    expect(page.find('.archived').exists()).toBe(false);
+});
+
+test('an archive that cannot be read says so, and is read again once it is opened again', async () => {
+    const { page, button } = await board_page([SYNC], () => (bridge.write(structuredClone(UPDATE)).archived = true));
+    bridge.state.down = true;
+    await button('Archived · 1').trigger('click');
+    await vi.waitFor(() => expect(page.find('.archived [role=alert]').exists()).toBe(true));
+    expect(page.find('.archived .row').exists()).toBe(false);
+    bridge.state.down = false;
+    await button('Archived · 1').trigger('click');
+    await button('Archived · 1').trigger('click');
+    await vi.waitFor(() => expect(page.get('.archived .row').text()).toContain(UPDATE.title));
+    expect(page.find('.archived [role=alert]').exists()).toBe(false);
+});
+
 test('the plain list names predecessors and supports keyboard copy, paste, move, delete, undo and redo', async () => {
     const { page, flow, button } = await board_page();
     await button('List').trigger('click', { detail: 0 });

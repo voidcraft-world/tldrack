@@ -211,6 +211,9 @@ For a custom procedure, choose **DESCRIBE IT**, describe the work, pick a direct
 An agent asks questions in that session and proposes a draft. Review it under **Drafts**. Only **ACCEPT** makes
 it a playbook. You still choose when to run it.
 
+**Archive**, under the list, takes a playbook you no longer need off the page. Its versions and runs are kept:
+open **Archived** and press **BRING BACK** to return it.
+
 The terminal's **PLAYBOOKS** menu replaces **SYNC** and **DEPS**. A green dot marks a running playbook.
 Choosing one opens its board with the matching directory marked **Your pane**. It starts nothing.
 [How to request the skills by name](plugins/claude-skills/README.md#tiers).

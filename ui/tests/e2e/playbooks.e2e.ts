@@ -218,6 +218,19 @@ describe('a playbook of two directories and a step after both', { timeout: 240_0
         await board.getByLabel('Playbook title').waitFor({ timeout: UI_TIMEOUT_MS });
     });
 
+    test('it is archived in two presses, and BRING BACK returns it with its steps', async () => {
+        await press('Archive');
+        await press('ARCHIVE? PRESS AGAIN');
+        await board.locator('.book').waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
+        await board.reload();
+        await press('Archived · 1');
+        await press('BRING BACK');
+        await step(DIARY).waitFor({ timeout: UI_TIMEOUT_MS });
+        assert.equal(await board.locator('.step').count(), 3);
+        assert.equal(await board.getByLabel('Playbook title').inputValue(), 'Morning round');
+        assert.equal(await board.locator('.archived').count(), 0);
+    });
+
     test('a step is offered the skills of its own directory, and RUN says when one is not there', async () => {
         mkdirSync(join(moss, '.claude/skills/mist-well'), { recursive: true });
         writeFileSync(join(moss, '.claude/skills/mist-well/SKILL.md'), '---\ndescription: Mist it from below.\n---\n');
