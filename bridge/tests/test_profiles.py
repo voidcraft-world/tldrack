@@ -138,6 +138,8 @@ def test_pick_launch_walks_past_an_account_that_cannot_start_what_was_asked():
     assert registry.pick_launch() == "codex"  # nothing asked: the freest account
     assert registry.pick_launch(model="opus") == "b"  # a Codex account takes no launch model; spent goes last
     assert registry.pick_launch(model="no-such-model") == "codex"  # nobody can: the spawn refuses with a reason
+    assert registry.launch_order() == ["codex", *registry.launch_order(kinds=("claude",))]
+    assert registry.launch_order(kinds=("claude",))[0] == "b", "freest first, a spent account last"
 
 
 def test_pick_launch_with_a_first_prompt_walks_past_a_cli_that_takes_none():

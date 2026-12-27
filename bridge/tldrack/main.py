@@ -332,7 +332,7 @@ from tldrack.usage import UsageLimitsStore, parse_usage_limits, resolve_usage_pa
 from tldrack.images import MAX_IMAGE_BODY_BYTES, save_image
 from tldrack.session_images import Prompt, SessionImages, Source, read_prompt, record_kind
 from tldrack.session_names import SessionNameStore, is_generated, next_generated_name, resolve_names_path, valid_title
-from tldrack.session_topics import TOPIC_MODEL, TopicNamer, TopicResult, ask_topic, title_label
+from tldrack.session_topics import TOPIC_MODEL, TopicNamer, TopicResult, ask_topic, directory_names, title_label
 from tldrack.topic_labels import VERDICTS as TOPIC_VERDICTS, TopicLabels, resolve_topic_labels_path
 from tldrack.ws_proxy import (
     ProxySlot,
@@ -1291,7 +1291,7 @@ def build_status_handler(
     judge_worker: bool = False,
     ledger: LedgerScheduler | None = None,
     activity_log: ActivityLog | None = None,
-    topic_ask: Callable[[str, list[str]], TopicResult] | None = None,
+    topic_ask: Callable[[str, list[str], list[str]], TopicResult] | None = None,
     verdicts: SessionVerdictStore | None = None,
     work_trees: SessionWorkTreeStore | None = None,
     rack_metrics: RackMetrics | None = None,
@@ -2418,25 +2418,31 @@ def build_status_handler(
         held.update(name for name in live if name != session and not is_generated(name))
         return sorted(held, key=str.casefold)
 
+    def topic_directories(session: str) -> list[str]:
+        """The names of the directories a session runs in: its pane's, and the one its hooks last named."""
+        pane = list_tmux_sessions().get(session, {}).get("cwd")
+        return directory_names([pane, *(row.get("cwd") for row in store.list() if row["session"] == session)])
+
     def on_topic(session: str, epoch: int, result: TopicResult) -> None:
         if result.label and auto_names is not None and auto_names.settle_topic(session, epoch, result.label):
             click.echo(f"  name: {session} → {result.label}")
             if topic_labels is not None and result.request:
-                model = result.model or TOPIC_MODEL
+                model = result.model or settings.session_namer or TOPIC_MODEL
                 topic_labels.named(session, result.label, result.request, model=model, profile=result.profile)
             notify_snapshot()
         elif result.error:
             click.echo(f"  name: {session}: {result.error}", err=True)
 
     # Off until the operator turns it on (settings.py `session_namer`): it is a model call per session.
-    if topic_ask is None and judge_worker and profiles is not None and settings.session_namer:
+    namer_model = settings.session_namer
+    if topic_ask is None and judge_worker and profiles is not None and namer_model is not None:
         topic_plans = PlanLedger()  # gate 2's memory of each account's plan (claude_cli.py)
 
-        def topic_ask(prompt: str, taken: list[str]) -> TopicResult:
-            return ask_topic(profiles, prompt, taken, plans=topic_plans)
+        def topic_ask(prompt: str, taken: list[str], directories: list[str]) -> TopicResult:
+            return ask_topic(profiles, prompt, taken, directories, plans=topic_plans, model=namer_model)
 
     topic_namer = (
-        TopicNamer(topic_ask, topic_taken, on_topic, worker=judge_worker)
+        TopicNamer(topic_ask, topic_taken, on_topic, directories=topic_directories, worker=judge_worker)
         if auto_names is not None and topic_ask is not None
         else None
     )
@@ -2451,7 +2457,7 @@ def build_status_handler(
 
     def label_from_title(session: str, title: str) -> str | None:
         """A LEAD's label from its run's title: the topic rules with no model call (session_topics.py)."""
-        label = title_label(title, topic_taken(session)) if auto_names is not None else None
+        label = title_label(title, topic_taken(session), topic_directories(session)) if auto_names is not None else None
         if label is None or not auto_names.title(session, label):
             return None
         click.echo(f"  name: {session} → {label} (run title)")
@@ -2736,7 +2742,8 @@ def build_status_handler(
         if runner_trial:
             body["runner_trial"] = True
         if title is not None and auto_names is not None:
-            auto_names.title(name, title_label(title, topic_taken(name)) or title_label("playbook step", topic_taken(name)))
+            taken = topic_taken(name)
+            auto_names.title(name, title_label(title, taken, topic_directories(name)) or title_label("playbook step", taken))
         elif prompt:
             note_prompt(name, prompt)
         if prompt:
