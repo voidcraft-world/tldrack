@@ -115,3 +115,17 @@ test('Blocking only preserves drafts, held runs and the total while the last blo
     expect(page.get<HTMLInputElement>('.lead__answer input').element.value).toBe('Draft');
     expect(post_decision).not.toHaveBeenCalled();
 });
+
+test('showing a file leaves the pending choice intact, including when Finder refuses', async () => {
+    const run = waiting.runs[0];
+    const question = { ...run.decisions[0], detail: 'Inspect docs/store.md.' };
+    const page = await open_decisions({ runs: [{ ...run, decisions: [question] }] });
+    await page.get('.lead__btn--option').trigger('click');
+    vi.mocked(post_decision).mockResolvedValue({ ok: false, error: 'File unavailable', reopened: [] });
+    await page.get('.decision-path').trigger('click');
+    await flushPromises();
+    expect(vi.mocked(post_decision).mock.calls[0][1]).toEqual({ verb: 'reveal', key: 'store', path: 'docs/store.md' });
+    expect(page.get('[role=alert]').text()).toContain('Could not show in Finder');
+    expect(page.get('.lead__btn--option').attributes('aria-pressed')).toBe('true');
+    page.unmount();
+});

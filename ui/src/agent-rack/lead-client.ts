@@ -16,6 +16,7 @@ import {
     decision_answer_response_schema,
     decision_defer_request_schema,
     decision_dismiss_request_schema,
+    decision_reveal_request_schema,
     lead_launch_request_schema,
     lead_launch_response_schema,
     lead_ended_run_schema,
@@ -346,6 +347,7 @@ export function defer_presets(now: Date): DeferPreset[] {
 /** One verb. It crosses the rack transport as a JSON string (`RackTransport.send` says why). */
 export type DecisionRequest =
     | { verb: 'answer'; key: string; kind: 'keep' | 'option' | 'text'; answer?: string }
+    | { verb: 'reveal'; key: string; path: string }
     | { verb: 'defer'; key: string; until: number }
     | { verb: 'dismiss'; key: string; reason: string };
 
@@ -367,6 +369,10 @@ export function parse_decision_request(value: unknown): DecisionRequest | null {
         if (kind === 'keep') return { verb, key, kind };
         const words = answer?.trim();
         return words ? { verb, key, kind, answer: words } : null;
+    }
+    if (verb === 'reveal') {
+        const parsed = decision_reveal_request_schema.safeParse(raw);
+        return parsed.success ? { verb, ...parsed.data } : null;
     }
     if (verb === 'defer') {
         const parsed = decision_defer_request_schema.safeParse(raw);
@@ -457,7 +463,8 @@ export async function post_decision(
 }
 
 /** The line a verb leaves on the rack's notice strip: a refusal, or the steps an answer reopened. */
-export function decision_notice(result: DecisionResult): string | null {
+export function decision_notice(result: DecisionResult, verb?: DecisionRequest['verb']): string | null {
+    if (verb === 'reveal') return result.ok ? null : `Could not show in Finder — ${result.error ?? 'the bridge refused it'}`;
     if (!result.ok) return `decision not recorded — ${result.error ?? 'the bridge refused it'}`;
     return result.reopened.length > 0 ? `answered — reopened ${result.reopened.join(', ')}` : null;
 }
@@ -605,7 +612,7 @@ export function handle_lead_action(action: string, value: unknown, deps: LeadAct
         const request = parse_decision_request(value);
         if (request) {
             void post_decision(deps.base_url, request, deps.fetch_impl).then((result) => {
-                const notice = decision_notice(result);
+                const notice = decision_notice(result, request.verb);
                 if (notice) deps.launch_notice.show(notice);
                 deps.tick_lead();
             });

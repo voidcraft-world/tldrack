@@ -59,7 +59,13 @@ watch(
 
 <template>
     <div class="xt">
-        <p ref="body" class="xt__body" :class="{ 'xt__body--cut': cut }" :style="{ '--xt-lines': lines, '--xt-line': LINE }">
+        <p
+            ref="body"
+            class="xt__body"
+            @focusin="open = true"
+            :class="{ 'xt__body--cut': cut }"
+            :style="{ '--xt-lines': lines, '--xt-line': LINE }"
+        >
             <slot>{{ text }}</slot>
         </p>
         <button

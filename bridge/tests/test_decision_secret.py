@@ -173,3 +173,79 @@ def test_canvas_tasks_arrive_without_laya_and_only_the_browser_ticks(server, mon
     assert call(port, "POST", tasks, {"ids": [item["id"]], "done": True}, allowed)[1]["changed"] is True
     assert call(port, "GET", tasks)[1]["items"][0]["done"] is not None
     assert call(port, "GET", "/inbox")[1]["decisions"] == []
+
+
+def test_reveal_requires_an_operator_and_an_open_decision_mentioning_the_file(server, tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from tldrack import decision_files
+
+    port, inbox = server
+    target = tmp_path / "A report; final.md"
+    target.touch()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    path = f"~/{target.name}"
+    key = inbox.ask(source="lead", title="Read this?", detail=f"See `{path}` and ./report.md", blocking=True)["key"]
+    allowed = {**BROWSER, "X-VC-Decision-Secret": SECRET}
+    command = Mock()
+    monkeypatch.setattr(decision_files.subprocess, "run", command)
+
+    def show(value, headers=allowed):
+        return call(port, "POST", "/inbox/reveal", {"key": key, "path": value}, headers)
+
+    assert show(path, BROWSER)[0] == 403
+    assert show(path, {"X-VC-Decision-Secret": SECRET})[0] == 403
+    for bad in (None, [], "", "~/other.md", "./report", "report.md", "bad\x00"):
+        assert show(bad)[0] == 400
+    monkeypatch.setattr(decision_files.sys, "platform", "linux")
+    assert show(path)[0] == 501
+    monkeypatch.setattr(decision_files.sys, "platform", "darwin")
+    assert show("./report.md")[0] == 409
+    command.assert_not_called()
+    assert show(path) == (200, {"ok": True})
+    command.assert_called_once_with(["/usr/bin/open", "-R", str(target.resolve())], check=True, capture_output=True, timeout=3)
+    assert inbox.get(key)["state"] == "open"
+    command.side_effect = OSError
+    assert show(path)[0] == 503
+    target.unlink()
+    assert show(path)[0] == 422
+    inbox.answer(key, "text", "done")
+    assert show(path)[0] == 409
+
+
+def test_reveal_uses_the_run_checkout_and_refuses_relative_escapes(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from lead_fakes import build, launch_and_start, repo_row
+    from tldrack import decision_files
+    from tldrack.inbox import InboxError
+
+    service, fake, _ = build(tmp_path)
+    repo = tmp_path / "checkout"
+    repo.mkdir()
+    fake.worktree.repos = [repo_row("project", str(repo), default=True)]
+    _, run = launch_and_start(service, fake)
+    (repo / "notes.md").touch()
+    (repo / "escape").symlink_to(tmp_path)
+    key = service.inbox.ask(
+        source="lead",
+        run_id=run,
+        title="Read notes.md:4:3?",
+        detail="escape/ and ../checkout/",
+        blocking=False,
+        assumption=str(repo),
+        options=["./notes.md", "Later"],
+    )["key"]
+    command = Mock()
+    monkeypatch.setattr(decision_files.sys, "platform", "darwin")
+    monkeypatch.setattr(decision_files.subprocess, "run", command)
+    for path in ("escape/", "../checkout/"):
+        with pytest.raises(InboxError):
+            decision_files.reveal(service.inbox, service, key, path)
+    command.assert_not_called()
+    for path in ("notes.md", "./notes.md", str(repo)):
+        decision_files.reveal(service.inbox, service, key, path)
+        assert command.call_args.args[0] == ["/usr/bin/open", "-R", str((repo / path).resolve())]
+    stale = service.inbox.ask(source="lead", run_id="gone", title="Use notes.md?", detail="", blocking=True)
+    with pytest.raises(InboxError, match="Run no longer available"):
+        decision_files.reveal(service.inbox, service, stale["key"], "notes.md")

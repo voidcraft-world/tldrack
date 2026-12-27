@@ -233,6 +233,7 @@
       "/inbox/answer",
       "/inbox/defer",
       "/inbox/dismiss",
+      "/inbox/reveal",
       "/lead/nudge",
       "/session-pause",
       "/lead/whoami",
