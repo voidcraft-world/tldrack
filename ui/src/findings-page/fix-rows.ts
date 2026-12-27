@@ -1,18 +1,20 @@
 /**
- * Where the fix of each problem stands, and what one press on FIX would start (`FixDesk.vue`, `FixState.vue`,
- * `StartFixes.vue`). What a job is, and which one holds its problem: owned by `schemas/src/fixes.ts` — see the notes there. When
- * the jobs are read and how a press is sent: owned by `fix-jobs.ts`.
+ * Where the fix of each subject stands, and what one press on FIX or APPLY would start (`FixDesk.vue`, `FixState.vue`,
+ * `StartFixes.vue`). A subject is a problem (`problem-fixes.ts`) or a lesson (`lesson-fixes.ts`), and nothing here asks which: what
+ * is said of each differs, and is `fix-words.ts`. What a job is, and which one holds its subject: owned by `schemas/src/fixes.ts`
+ * — see the notes there. When the jobs are read and how a press is sent: owned by `fix-jobs.ts`.
  *
- * FOUR STATES. To do, Working (a job waits for its turn or is at work), Ready for you (a fix waits for RESOLVE, whoever
- * claimed it), and Done (resolved). A problem that is deferred or dismissed is in none of them, and keeps its own word.
+ * FOUR STATES. To do, Working (a job waits for its turn or is at work), Ready for you (a pull request waits for the operator,
+ * whoever claimed it), and Done (a problem that is resolved, a lesson that is applied). What is in none of them keeps its own
+ * word: a problem that is deferred or dismissed, a lesson that is a draft, dropped or retired.
  *
- * FIX IS FOR WHAT IS TO DO. A fix whose pull request was set aside does not wait any more, although the problem still names it:
+ * FIX IS FOR WHAT IS TO DO. A fix whose pull request was set aside does not wait any more, although the subject still names it:
  * that is how FIX comes back after a pull request was closed unmerged.
  *
- * THE TWO LISTS ARE READ APART, so a job can be ready before this page has read its claim. Such a job holds its problem. Else
+ * THE TWO LISTS ARE READ APART, so a job can be ready before this page has read its claim. Such a job holds its subject. Else
  * the row would offer FIX for what was just fixed.
  *
- * WHAT IS STARTED IS WHAT WAS SHOWN. A problem that changes while the box is open loses its tick and says so. One that got a
+ * WHAT IS STARTED IS WHAT WAS SHOWN. A subject that changes while the box is open loses its tick and says so. One that got a
  * job or a fix meanwhile cannot be ticked.
  *
  * Pure: it runs under bare `node --test`.
@@ -21,30 +23,51 @@ import {
     FIX_SUBJECTS_MAX,
     FIX_UNSETTLED,
     fix_job_holds,
+    fix_subject_kind,
     type FixHeld,
     type FixJob,
-    type FixOutcome,
+    type FixStanding,
     type FixStart,
 } from '@tldrack/schemas/fixes.ts';
 
-import {
-    LANDED_WORD,
-    STANDING_WORDS,
-    change_since,
-    counted,
-    one_line,
-    revs_of,
-    waiting_fix,
-    type Problem,
-    type ReadRevs,
-} from './problems-view.ts';
+import type { FixWords } from './fix-words.ts';
+import { LANDED_WORD, counted, type ReadRevs } from './problems-view.ts';
 
 /** How long the second press of STOP and of CLOSE FINISHED is waited for. */
 export const ARM_MS = 4_000;
 
-// ── where a problem's fix stands ─────────────────────────────────────────────
+// ── where the fix of a subject stands ────────────────────────────────────────
 
-type FixStage = 'todo' | 'working' | 'ready' | 'done';
+/** What a job can be about, as its list was read. */
+export interface FixSubject {
+    id: string;
+    /** Every id that a job about it may name. */
+    names: readonly string[];
+    /** It in one line, and what is said under that. */
+    line: string;
+    about: string;
+    /** What a start names. */
+    rev: number;
+    /** What the operator reads of it, and what moved since they did; null when nothing. */
+    revs: ReadRevs;
+    changed: (read: ReadRevs) => string | null;
+    standing: FixStanding;
+    /** What it is called where no stage is said, and what is said after either. */
+    word: string;
+    beside: string;
+    /** Its stage while no fix is there. Null: none of the four. */
+    rest: 'todo' | 'done' | null;
+    /** The operator is done with it. */
+    settled: boolean;
+    /** A job can be started on it from here once it is to do. */
+    startable: boolean;
+    /** The newest fix that was claimed, whether it is what the subject waits with, and whether one press settles it with that. */
+    fix: { ref: string; at: number } | null;
+    waits: boolean;
+    settles: boolean;
+}
+
+export type FixStage = 'todo' | 'working' | 'ready' | 'done';
 const STAGE_WORDS: Readonly<Record<FixStage, string>> = {
     todo: 'To do',
     working: 'Working',
@@ -52,8 +75,8 @@ const STAGE_WORDS: Readonly<Record<FixStage, string>> = {
     done: 'Done',
 };
 
-export interface ProblemFix {
-    /** Null: deferred or dismissed. */
+export interface SubjectFix {
+    /** Null: none of the four. */
     stage: FixStage | null;
     word: string;
     /** The jobs that hold it, the newest first. More than one only after problems were grouped. */
@@ -67,8 +90,8 @@ export interface ProblemFix {
 
 /** What the desk tells the list. */
 export interface FixesView {
-    /** By the problem's id. */
-    rows: ReadonlyMap<string, ProblemFix>;
+    /** By the subject's id. */
+    rows: ReadonlyMap<string, SubjectFix>;
     /** The press that is out: `fix-jobs.ts` has the names. */
     acting: string | null;
     stop: (job: FixJob) => void;
@@ -76,57 +99,52 @@ export interface FixesView {
 
 export const is_unsettled = ({ state }: FixJob): boolean => (FIX_UNSETTLED as readonly string[]).includes(state);
 
-/** Whether a job holds its problem, by what this page has read of both (file header). */
-function holds(job: FixJob, problem: Problem): boolean {
+/** Whether a job holds its subject, by what this page has read of both (file header). */
+function holds(job: FixJob, { standing, fix, waits }: FixSubject): boolean {
     if (is_unsettled(job)) return true;
     if (job.state !== 'ready' || job.settled_at === null) return false;
-    const { fix, standing } = problem;
     if (fix_job_holds(job.state, standing) || fix === null || fix.at < job.settled_at) return true;
-    return waiting_fix(problem)?.ref === job.pr;
+    return waits && fix.ref === job.pr;
 }
 
 /** The fix that waits was set aside after it was claimed. The same one claimed again after that waits again. */
-function is_set_aside(problem: Problem, about: readonly FixJob[]): boolean {
-    const fix = waiting_fix(problem);
-    return about.some(({ state, pr, settled_at }) => state === 'stopped' && pr !== null && pr === fix?.ref && (settled_at ?? 0) >= fix.at);
-}
+const is_set_aside = ({ fix, waits }: FixSubject, about: readonly FixJob[]): boolean =>
+    waits &&
+    fix !== null &&
+    about.some(({ state, pr, settled_at }) => state === 'stopped' && pr === fix.ref && (settled_at ?? 0) >= fix.at);
 
-function stage_of(problem: Problem, holding: readonly FixJob[], is_aside: boolean): FixStage | null {
-    const { standing } = problem;
-    if (standing === 'resolved') return 'done';
-    if (standing === 'dismissed') return null;
+function stage_of({ settled, rest, waits }: FixSubject, holding: readonly FixJob[], is_aside: boolean): FixStage | null {
+    if (settled) return rest;
     if (holding.some(is_unsettled)) return 'working';
-    if (holding.length) return 'ready';
-    if (waiting_fix(problem) !== null && !is_aside) return 'ready';
-    return standing === 'deferred' ? null : 'todo';
+    return holding.length || (waits && !is_aside) ? 'ready' : rest;
 }
 
-function fix_of(problem: Problem, about: readonly FixJob[]): ProblemFix {
-    const jobs = about.filter((job) => holds(job, problem));
-    const is_aside = jobs.length === 0 && is_set_aside(problem, about);
-    const stage = stage_of(problem, jobs, is_aside);
+function fix_of(subject: FixSubject, about: readonly FixJob[]): SubjectFix {
+    const { settled } = subject;
+    const jobs = about.filter((job) => holds(job, subject));
+    const is_aside = jobs.length === 0 && is_set_aside(subject, about);
+    const stage = stage_of(subject, jobs, is_aside);
     const [last] = about;
     const is_short = last !== undefined && (last.state === 'cannot' || last.state === 'ended');
-    const word = stage === null ? STANDING_WORDS[problem.standing] : STAGE_WORDS[stage];
     return {
         stage,
-        word: stage !== 'done' && problem.standing === 'came_back' ? `${word} · came back` : word,
-        jobs: problem.standing === 'resolved' || problem.standing === 'dismissed' ? jobs.filter(is_unsettled) : jobs,
-        short: is_short && jobs.length === 0 && (stage === 'todo' || problem.standing === 'deferred') ? last : null,
-        can_fix: stage === 'todo' && !problem.headless,
+        word: `${stage === null ? subject.word : STAGE_WORDS[stage]}${subject.beside}`,
+        jobs: settled ? jobs.filter(is_unsettled) : jobs,
+        short: is_short && jobs.length === 0 && !settled && stage !== 'ready' ? last : null,
+        can_fix: stage === 'todo' && subject.startable,
         is_aside,
     };
 }
 
-/** Every problem's fix, by the problem's id. `jobs` is newest first. A job goes with its finding wherever that is grouped. */
-export function problem_fixes(problems: readonly Problem[], jobs: readonly FixJob[]): Map<string, ProblemFix> {
-    const problem_of = new Map(problems.flatMap(({ id, findings }) => findings.map((finding) => [finding.id, id] as const)));
+/** The fix of every subject, by its id. `jobs` is newest first. A job goes with its finding wherever that is grouped. */
+export function subject_fixes(subjects: readonly FixSubject[], jobs: readonly FixJob[]): Map<string, SubjectFix> {
+    const subject_of = new Map(subjects.flatMap(({ id, names }) => names.map((name) => [name, id] as const)));
     const about = new Map<string, FixJob[]>();
     for (const job of jobs) {
-        const id = problem_of.get(job.subject);
+        const id = subject_of.get(job.subject);
         if (id !== undefined) about.set(id, [...(about.get(id) ?? []), job]);
     }
-    return new Map(problems.map((problem) => [problem.id, fix_of(problem, about.get(problem.id) ?? [])]));
+    return new Map(subjects.map((subject) => [subject.id, fix_of(subject, about.get(subject.id) ?? [])]));
 }
 
 // ── what is said of a job ────────────────────────────────────────────────────
@@ -152,8 +170,12 @@ export function job_text({ state, held, session }: FixJob): string {
 }
 
 /** Why a job ended with no pull request. */
-export const short_text = ({ reason }: FixJob): string =>
-    reason === null ? 'Its session ended without a pull request.' : `The agent could not fix it: ${reason}`;
+export const short_text = ({ reason }: FixJob, { cannot }: FixWords): string =>
+    reason === null ? 'Its session ended without a pull request.' : `${cannot}: ${reason}`;
+
+/** What the counts, STOP QUEUED and CLOSE FINISHED are about, when that is more than the kind this tab lists: they are of every job. */
+export const jobs_of = (jobs: readonly FixJob[], { kind }: FixWords): string =>
+    jobs.some(({ subject }) => fix_subject_kind(subject) !== kind) ? 'problems and lessons together' : '';
 
 /** The jobs whose pull request has landed and whose session is idle: what CLOSE FINISHED closes. */
 export function finished_jobs(jobs: readonly FixJob[], landed: ReadonlyMap<string, string>): string[] {
@@ -162,7 +184,7 @@ export function finished_jobs(jobs: readonly FixJob[], landed: ReadonlyMap<strin
     );
 }
 
-/** The pull requests of ready jobs whose session is still open: whether they landed is worth asking also once the problem is settled. */
+/** The pull requests of ready jobs whose session is still open: whether they landed is worth asking also once the subject is settled. */
 export const open_pulls = (jobs: readonly FixJob[]): string[] =>
     jobs.flatMap(({ state, pr, session }) => (state === 'ready' && pr !== null && session?.now !== 'gone' ? [pr] : []));
 
@@ -185,8 +207,7 @@ export type StartPicks = ReadonlyMap<string, StartPick>;
 
 export interface StartRow {
     id: string;
-    problem: Problem;
-    line: string;
+    subject: FixSubject;
     repository: string | null;
     ticked: boolean;
     /** Why no job can be started on it now. */
@@ -195,43 +216,38 @@ export interface StartRow {
     changed: string | null;
 }
 
-const TAKEN_WORDS: Readonly<Record<FixStage, string>> = {
-    todo: 'Its main report was not read.',
-    working: 'A fix job has it already.',
-    ready: 'It has a fix that waits for you.',
-    done: 'It is resolved.',
-};
-
-/** Each problem that FIX was pressed for and that is still listed as one, in the order of the list. */
+/** Each subject that FIX was pressed for and that is still listed as one, in the order of the list. */
 export function start_rows(
     ids: readonly string[],
-    problems: readonly Problem[],
-    fixes: ReadonlyMap<string, ProblemFix>,
+    subjects: readonly FixSubject[],
+    fixes: ReadonlyMap<string, SubjectFix>,
     suggested: ReadonlyMap<string, string>,
-    picks: StartPicks
+    picks: StartPicks,
+    { taken: taken_words }: FixWords
 ): StartRow[] {
     const asked = new Set(ids);
-    return problems.flatMap((problem): StartRow[] => {
-        const fix = fixes.get(problem.id);
-        if (!asked.has(problem.id) || fix === undefined) return [];
-        const pick = picks.get(problem.id);
-        const repository = pick?.repository ?? suggested.get(problem.id) ?? null;
-        const taken = fix.can_fix ? null : fix.stage === null ? `It is ${fix.word.toLowerCase()}.` : TAKEN_WORDS[fix.stage];
-        const changed = taken === null && pick ? change_since(pick.revs, problem) : null;
+    return subjects.flatMap((subject): StartRow[] => {
+        const { id } = subject;
+        const fix = fixes.get(id);
+        if (!asked.has(id) || fix === undefined) return [];
+        const pick = picks.get(id);
+        const repository = pick?.repository ?? suggested.get(id) ?? null;
+        const taken = fix.can_fix ? null : fix.stage === null ? `It is ${fix.word.toLowerCase()}.` : taken_words[fix.stage];
+        const changed = taken === null && pick ? subject.changed(pick.revs) : null;
         const ticked = taken === null && changed === null && repository !== null && (pick?.on ?? true);
-        return [{ id: problem.id, problem, line: one_line(problem.findings[0].description), repository, ticked, taken, changed }];
+        return [{ id, subject, repository, ticked, taken, changed }];
     });
 }
 
-/** `picks` with each problem that was not read before, as it stands now. */
-export function read_picks(ids: readonly string[], problems: readonly Problem[], picks: StartPicks): StartPicks {
-    const read = problems.filter(({ id }) => ids.includes(id) && !picks.has(id));
-    return new Map([...picks, ...read.map((problem) => [problem.id, { on: true, revs: revs_of(problem), repository: null }] as const)]);
+/** `picks` with each subject that was not read before, as it stands now. */
+export function read_picks(ids: readonly string[], subjects: readonly FixSubject[], picks: StartPicks): StartPicks {
+    const read = subjects.filter(({ id }) => ids.includes(id) && !picks.has(id));
+    return new Map([...picks, ...read.map(({ id, revs }) => [id, { on: true, revs, repository: null }] as const)]);
 }
 
 /** `picks` after the operator ticked a row, took its tick, or chose its repository, which ticks it. */
-export function pick_start({ id, problem }: StartRow, chose: { on: boolean } | { repository: string }, picks: StartPicks): StartPicks {
-    return new Map([...picks, [id, { on: true, repository: picks.get(id)?.repository ?? null, ...chose, revs: revs_of(problem) }]]);
+export function pick_start({ id, subject }: StartRow, chose: { on: boolean } | { repository: string }, picks: StartPicks): StartPicks {
+    return new Map([...picks, [id, { on: true, repository: picks.get(id)?.repository ?? null, ...chose, revs: subject.revs }]]);
 }
 
 /** `Starts 3 agents in 2 repositories, 2 at once.` What waits for its turn is said too. */
@@ -246,8 +262,8 @@ export function start_text(rows: readonly StartRow[], limit: number | null, amon
 
 /** One press for each page of the ticked rows, each with an id of its own. */
 export function start_presses(rows: readonly StartRow[], new_press: () => string): FixStart[] {
-    const subjects = rows.flatMap(({ id, problem, repository, ticked }) =>
-        ticked && repository !== null ? [{ id, if_rev: problem.findings[0].rev, repository }] : []
+    const subjects = rows.flatMap(({ id, subject, repository, ticked }) =>
+        ticked && repository !== null ? [{ id, if_rev: subject.rev, repository }] : []
     );
     const presses: FixStart[] = [];
     for (let at = 0; at < subjects.length; at += FIX_SUBJECTS_MAX) {
@@ -255,14 +271,3 @@ export function start_presses(rows: readonly StartRow[], new_press: () => string
     }
     return presses;
 }
-
-/** Why a subject of a press got no job. */
-export const LEFT_WORDS: Readonly<Record<Exclude<FixOutcome, 'queued'>, string>> = {
-    off: 'its part of the rack is switched off',
-    unknown_subject: 'it is not in the store any more',
-    has_job: 'a fix job has it already',
-    stale_rev: 'it changed since you read it',
-    bad_state: 'it is settled, or grouped under another one',
-    unknown_repository: 'the rack does not serve that repository now',
-    full: 'there is no room for another fix on it',
-};

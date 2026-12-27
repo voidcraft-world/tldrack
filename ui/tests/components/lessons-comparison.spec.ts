@@ -85,7 +85,7 @@ test('more than one repository is a choice, and the one that is shown is marked'
 });
 
 test('it stands over the list of an open section, passes its presses on, and is not on a lesson or an older bridge', async () => {
-    const list: LessonsList = { tab: 'draft', status: 'ready', runs: [], lessons: [DRAFT], more: false, more_loading: false, detail: null, comparison: null };
+    const list: LessonsList = { tab: 'draft', status: 'ready', runs: [], lessons: [DRAFT], whole: true, more: false, more_loading: false, detail: null, comparison: null };
     const lessons = (more: Partial<LessonsList> = {}): LessonsView => ({ count: { status: 'loading' }, list: { ...list, ...more }, press: null, busy: false });
     const view = mount(LessonsBar, { props: { lessons: lessons() } });
     await view.get('.compared__head').trigger('click');

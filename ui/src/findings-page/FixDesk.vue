@@ -1,8 +1,12 @@
 <script setup lang="ts">
 /**
- * The fix jobs of the page, above the list (`ProblemsTab.vue`): how many work, wait and are ready, what is pressed about many of
- * them, and the box that shows what FIX would start (`StartFixes.vue`). It tells the list where the fix of each problem stands.
- * When the jobs are read and how a press is sent: owned by `fix-jobs.ts`. What a row says: owned by `fix-rows.ts`.
+ * The fix jobs of the page, above a list of problems (`ProblemsTab.vue`) or of lessons (`LessonsTab.vue`): how many work, wait and
+ * are ready, what is pressed about many of them, and the box that shows what FIX would start (`StartFixes.vue`). It tells the list
+ * where the fix of each subject stands. When the jobs are read and how a press is sent: owned by `fix-jobs.ts`. What a row says:
+ * owned by `fix-rows.ts`.
+ *
+ * THE NUMBERS ARE OF EVERY JOB, and so are STOP QUEUED and CLOSE FINISHED: one queue has one limit. When there are jobs of the
+ * other kind, the line and both presses say that problems and lessons are counted together.
  *
  * A bridge from before the jobs draws nothing here, and the list is as it was: there is no FIX to press.
  *
@@ -14,27 +18,29 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { watch_page_return } from '../agent-rack/page-return.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import { create_fix_jobs, type FixJobsView } from './fix-jobs.ts';
-import { ARM_MS, finished_jobs, open_pulls, problem_fixes, type FixesView } from './fix-rows.ts';
+import { ARM_MS, finished_jobs, jobs_of, open_pulls, subject_fixes, type FixSubject, type FixesView } from './fix-rows.ts';
+import type { FixWords } from './fix-words.ts';
 import FixLimit from './FixLimit.vue';
-import { at_least, counted, type Problem } from './problems-view.ts';
+import { at_least, counted } from './problems-view.ts';
 import StartFixes from './StartFixes.vue';
 import { base_url } from './use-section.ts';
 
 const props = defineProps<{
-    problems: readonly Problem[];
-    /** Those in the view, with the search: what FIX ALL is about. */
-    listed: readonly Problem[];
-    /** Every finding was read. */
+    words: FixWords;
+    subjects: readonly FixSubject[];
+    /** The ids of those in the view, with the search: what FIX ALL is about. */
+    listed: readonly string[];
+    /** All of them were read. */
     whole: boolean;
     /** What is said beside each pull request, by its link. */
     landed: ReadonlyMap<string, string>;
-    /** The problems that FIX was pressed for; a new list is a new press. */
+    /** The ids that FIX was pressed for; a new list is a new press. */
     asked: readonly string[] | null;
 }>();
 const emit = defineEmits<{
     /** Null: the bridge has no fix jobs, or they were not read yet. */
     fixes: [fixes: FixesView | null];
-    /** The pull requests worth asking about, beside those of the problems that wait. */
+    /** The pull requests worth asking about, beside those of the subjects that wait. */
     pulls: [refs: readonly string[]];
     ask: [ids: readonly string[] | null];
     queued: [ids: readonly string[]];
@@ -44,6 +50,7 @@ let gone = false;
 const view = shallowRef<FixJobsView | null>(null);
 const desk = create_fix_jobs({
     base_url,
+    words: props.words,
     visible: () => !document.hidden,
     on_change: () => {
         if (!gone) view.value = desk.view();
@@ -64,11 +71,11 @@ onBeforeUnmount(() => {
 
 // ── what the list is told ────────────────────────────────────────────────────
 
-/** Until every job was read, nobody knows that a problem has none. */
+/** Until every job was read, nobody knows that a subject has none. */
 const known = computed(() => (view.value?.whole ? view.value : null));
 const jobs = computed(() => known.value?.jobs ?? []);
 const acting = computed(() => view.value?.acting ?? null);
-const fixes = computed(() => (known.value ? problem_fixes(props.problems, jobs.value) : null));
+const fixes = computed(() => (known.value ? subject_fixes(props.subjects, jobs.value) : null));
 watch([fixes, acting], () => emit('fixes', fixes.value && { rows: fixes.value, acting: acting.value, stop: (job) => void desk.stop(job) }));
 watch(
     () => open_pulls(jobs.value).join('\n'),
@@ -82,9 +89,11 @@ const line = computed(() => {
     if (!counts.value) return '';
     const { working, queued, ready, short } = counts.value;
     if (!working && !queued && !ready && !short) return '';
-    return `${working} working · ${queued} queued · ${ready} ready${short ? ` · ${short} ended without a fix` : ''}`;
+    const numbers = `${working} working · ${queued} queued · ${ready} ready${short ? ` · ${short} ended without a fix` : ''}`;
+    return numbers + (together.value ? ` · ${together.value}` : '');
 });
-const startable = computed(() => props.listed.filter(({ id }) => fixes.value?.get(id)?.can_fix).map(({ id }) => id));
+const together = computed(() => jobs_of(jobs.value, props.words));
+const startable = computed(() => props.listed.filter((id) => fixes.value?.get(id)?.can_fix));
 const finished = computed(() => finished_jobs(jobs.value, props.landed));
 
 const { armed, press, disarm } = useArmedAction(ARM_MS);
@@ -131,14 +140,14 @@ watch(
                 title="Shows what it would start. It starts nothing yet."
                 @click="emit('ask', startable)"
             >
-                FIX ALL · {{ at_least(startable.length, whole) }}
+                {{ words.go }} ALL · {{ at_least(startable.length, whole) }}
             </button>
             <button
                 v-if="counts?.queued"
                 type="button"
                 class="rack-panel-action"
                 data-act="stop-queued"
-                title="What is at work goes on."
+                :title="`What is at work goes on.${together ? ' It stops those of problems and of lessons.' : ''}`"
                 :disabled="acting !== null"
                 @click="press('queued', () => desk.stop_queued())"
             >
@@ -162,8 +171,8 @@ watch(
             />
         </div>
         <p v-if="armed === 'close'" class="desk__note">
-            The pull request of {{ counted(finished.length, 'job') }} has landed. Only idle sessions are closed, and their worktrees stay
-            for the rack's CLEANUP.
+            The pull request of {{ counted(finished.length, 'job') }} has landed{{ together ? `, ${together}` : '' }}. Only idle sessions
+            are closed, and their worktrees stay for the rack's CLEANUP.
         </p>
         <p v-if="view.status === 'failed'" class="desk__note desk__note--warn" role="status">
             Could not read the fix jobs again: {{ view.error }}. This is what was read before. Trying again.
@@ -175,7 +184,8 @@ watch(
             v-if="asked && fixes"
             :key="opened"
             :ids="asked"
-            :problems="problems"
+            :words="words"
+            :subjects="subjects"
             :fixes="fixes"
             :limit="counts?.limit ?? null"
             :acting="acting !== null"

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
- * RESOLVE ALL FIXED, above the list (`ProblemsTab.vue`): the first press shows every problem that waits with a fix, and the
- * second resolves the ticked ones. What is ticked, when GitHub is asked and what is sent: owned by `resolve-fixed.ts` — see
- * the notes there.
+ * RESOLVE ALL FIXED above the problems (`ProblemsTab.vue`), and MARK ALL APPLIED above the lessons (`LessonsTab.vue`): the first
+ * press shows every one that waits with a fix, and the second settles the ticked ones. What is ticked and when GitHub is asked:
+ * owned by `resolve-fixed.ts` — see the notes there. What is sent is the list's (`settle`).
  *
  * A bridge that cannot say what has landed gets no button, and the rows are as they were.
  *
@@ -15,7 +15,9 @@ import { FIXES_LANDED_ROUTE, fix_landed_reply_schema } from '@tldrack/schemas/fi
 import { watch_page_return } from '../agent-rack/page-return.ts';
 import { posting, read_checked } from '../agent-rack/paged-reads.ts';
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
-import { at_least, counted, fix_text, type Problem } from './problems-view.ts';
+import type { FixSubject } from './fix-rows.ts';
+import type { FixWords } from './fix-words.ts';
+import { at_least, counted, fix_text } from './problems-view.ts';
 import {
     LANDED_TIMEOUT_MS,
     create_landed_reader,
@@ -24,25 +26,26 @@ import {
     landed_word,
     pick_row,
     read_rows,
-    resolve_ticked,
-    resolved_line,
+    settled_line,
     type FixedPicks,
     type FixedRow,
     type LandedView,
 } from './resolve-fixed.ts';
 import SafeLink from './SafeLink.vue';
-import type { SendSettled, SentInTurn } from './send-in-turn.ts';
+import type { SentInTurn } from './send-in-turn.ts';
 import { base_url } from './use-section.ts';
 
 const props = defineProps<{
-    problems: readonly Problem[];
+    words: FixWords;
+    subjects: readonly FixSubject[];
     /** Pull requests to ask about beside theirs: those of fix jobs whose session is still open. */
     also: readonly string[];
-    /** Every finding was read, so every problem here is whole. */
+    /** All of the list was read, so every subject here is whole. */
     whole: boolean;
     /** A press is out, from here or from elsewhere on the page. */
     sending: boolean;
-    send: SendSettled;
+    /** Settle the ticked ones, one after another. `on_row` is told before each, and says whether anyone waits for it still. */
+    settle: (rows: readonly FixedRow[], on_row: () => boolean) => Promise<SentInTurn<FixedRow>>;
 }>();
 /** What to say beside each fix in the list, by its `ref`. */
 const emit = defineEmits<{ landed: [words: ReadonlyMap<string, string>] }>();
@@ -66,7 +69,7 @@ const reader = create_landed_reader({
         if (!gone) landed.value = reader.view();
     },
 });
-const drawn = computed(() => [...new Set([...fixes_drawn(props.problems), ...props.also])]);
+const drawn = computed(() => [...new Set([...fixes_drawn(props.subjects), ...props.also])]);
 watch(
     () => drawn.value.join('\n'),
     () => reader.want(drawn.value),
@@ -96,7 +99,7 @@ onBeforeUnmount(() => {
 
 const shown = ref(false);
 const picks = shallowRef<FixedPicks>(new Map());
-const rows = computed(() => fixed_rows(props.problems, landed.value.fixes, picks.value));
+const rows = computed(() => fixed_rows(props.subjects, landed.value.fixes, picks.value));
 const ticked = computed(() => rows.value.filter((row) => row.ticked));
 /** Some answer came, so the count is one. */
 const answered = computed(() => rows.value.some(({ ref: fix }) => landed.value.fixes.has(fix)));
@@ -132,13 +135,15 @@ function pick(row: FixedRow, event: Event): void {
 }
 
 const total = ref(0);
-async function resolve(): Promise<void> {
+async function settle_ticked(): Promise<void> {
     if (at.value !== null || props.sending || !props.whole || !ticked.value.length) return;
     result.value = null;
     total.value = ticked.value.length;
     at.value = 0;
-    const send: SendSettled = async (command) => (gone ? null : props.send(command));
-    result.value = await resolve_ticked(ticked.value, send, () => (at.value = (at.value ?? 0) + 1));
+    result.value = await props.settle(ticked.value, () => {
+        at.value = (at.value ?? 0) + 1;
+        return !gone;
+    });
     at.value = null;
     // The button was disabled meanwhile, or went away with the last row.
     await nextTick();
@@ -155,10 +160,10 @@ async function resolve(): Promise<void> {
                 type="button"
                 class="rack-panel-action fixed__go"
                 data-act="show-fixed"
-                title="Shows every problem that waits with a fix. It resolves nothing yet."
+                :title="words.settle.about"
                 @click="open"
             >
-                RESOLVE ALL FIXED · {{ count }}
+                {{ words.settle.all }} · {{ count }}
             </button>
             <span v-if="landed.asking" class="fixed__note" role="status">asking GitHub which fixes have landed…</span>
         </div>
@@ -167,9 +172,9 @@ async function resolve(): Promise<void> {
             <button type="button" class="rack-panel-action" data-act="ask-landed" @click="reader.refresh">ASK AGAIN</button>
         </p>
 
-        <section v-if="shown" class="fixed__panel problems__box" aria-label="Resolve all fixed">
+        <section v-if="shown" class="fixed__panel problems__box" :aria-label="words.settle.all">
             <header class="fixed__head problems__acts">
-                <h3 ref="title" class="fixed__title" tabindex="-1">RESOLVE ALL FIXED</h3>
+                <h3 ref="title" class="fixed__title" tabindex="-1">{{ words.settle.all }}</h3>
                 <button type="button" class="rack-panel-action" data-act="close-fixed" :disabled="at !== null" @click="close">CLOSE</button>
             </header>
             <div class="problems__acts">
@@ -179,35 +184,35 @@ async function resolve(): Promise<void> {
                     class="rack-panel-action fixed__go"
                     data-act="resolve-fixed"
                     :disabled="sending || at !== null || !whole || !ticked.length"
-                    @click="resolve"
+                    @click="settle_ticked"
                 >
-                    RESOLVE {{ at === null ? ticked.length : total }}
+                    {{ words.settle.press(at === null ? ticked.length : total) }}
                 </button>
                 <span class="fixed__note fixed__sum" role="status">
-                    <template v-if="at !== null">Resolving {{ at }} of {{ total }}…</template>
-                    <template v-else-if="!whole">Every finding has to be read before these can be resolved…</template>
+                    <template v-if="at !== null">{{ words.settle.doing }} {{ at }} of {{ total }}…</template>
+                    <template v-else-if="!whole">{{ words.settle.unread }}</template>
                     <template v-else-if="landed.asking">asking GitHub which fixes have landed…</template>
                     <template v-else-if="rows.length">
-                        {{ ticked.length }} of {{ counted(rows.length, 'problem') }} ticked. The fix is the reason that is recorded.
+                        {{ ticked.length }} of {{ counted(rows.length, words.kind) }} ticked. {{ words.settle.records }}
                     </template>
-                    <template v-else>No problem waits with a fix.</template>
+                    <template v-else>{{ words.settle.none }}</template>
                 </span>
             </div>
             <p v-if="result" class="fixed__note fixed__said" :class="{ 'fixed__note--warn': result.done.length < result.of }" role="status">
-                {{ resolved_line(result) }}
+                {{ settled_line(result, words) }}
             </p>
             <ul class="fixed__rows">
                 <li v-for="row in rows" :key="row.id" class="fixed__row" :data-fixed="row.id">
                     <label class="fixed__line">
                         <input type="checkbox" :checked="row.ticked" :disabled="at !== null" @change="pick(row, $event)" />
-                        <span>{{ row.line }}</span>
+                        <span>{{ row.subject.line }}</span>
                     </label>
                     <p class="fixed__meta">
-                        {{ counted(row.problem.reports, 'report') }} · fix <SafeLink :text="row.ref" :label="fix_text(row.ref)" /> ·
+                        {{ row.subject.about }} · fix <SafeLink :text="row.ref" :label="fix_text(row.ref)" /> ·
                         <template v-if="row.landed">landed</template>
                         <template v-else>{{ row.waits }}</template>
                         <span v-if="row.changed" class="fixed__note--warn">
-                            Changed since you opened this list: {{ row.changed }}. Tick it to resolve it as it is now.
+                            Changed since you opened this list: {{ row.changed }}. {{ words.settle.again }}
                         </span>
                     </p>
                 </li>

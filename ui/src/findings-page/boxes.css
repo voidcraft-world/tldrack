@@ -1,0 +1,19 @@
+/* What the tabs of problems and of lessons share: a box above the list that a press is made from, and a row of presses. */
+.problems__group,
+.problems__box {
+    margin: 8px 0;
+    padding: 8px 10px;
+    border: 1px solid color-mix(in srgb, var(--fui-accent) 55%, transparent);
+    border-radius: 4px;
+    background: var(--rack-surface);
+}
+.problems__box {
+    margin-bottom: 14px;
+    padding: 10px 14px;
+}
+.problems__acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+}

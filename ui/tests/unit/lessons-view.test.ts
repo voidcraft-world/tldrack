@@ -29,12 +29,14 @@ import {
     SHOWN_TABS,
     STANDING_WORDS,
     TAB_WORDS,
+    came_back_text,
     count_text,
     decisions_for,
     empty_text,
     entry_text,
     form_reason,
     form_words,
+    in_order,
     lesson_uses,
     make_decision,
     make_keep,
@@ -49,10 +51,12 @@ import {
     outcome_text,
     press_text,
     preview_text,
+    recurring_text,
     reflect_all_text,
     reflect_cost,
     run_reading,
     scope_of,
+    scope_text,
     standing_text,
     tab_count,
     unassigned_text,
@@ -214,6 +218,7 @@ describe('a lesson', () => {
     });
 
     test('its history, a match and a preview are said in words', () => {
+        assert.equal(scope_text({ paths: ['store/**'], terms: ['column'] }), 'store/** · says “column”');
         const said = HISTORY.map(entry_text);
         assert.equal(said.at(-1), 'Drafted');
         assert.ok(said.includes('Draft → Kept'));
@@ -227,6 +232,46 @@ describe('a lesson', () => {
         const wide = preview_text(reply<LessonPreviewReply>('A wider scope'));
         assert.deepEqual([wide.broad, wide.text], [true, 'Fits 3 of 4 past steps. That is over a third: narrow it']);
         assert.equal(preview_text({ steps: 0, matched: 0 }).broad, false);
+    });
+});
+
+describe('what became code, and what keeps recurring', () => {
+    const LINK = 'https://github.com/example/shop/pull/7';
+    const kept = (seq: number, more: Partial<LessonRecord> = {}): LessonRecord => ({
+        ...KEPT, id: `L-${seq.toString(16).padStart(8, '0')}`, seq, again: 0, runs: 0, claim: null, applied: null, came_back: null, ...more,
+    });
+    const applied = (seq: number, at: number, more: Partial<LessonRecord> = {}) => kept(seq, { state: 'retired', applied: { link: LINK, at }, ...more });
+    const seqs = (lessons: LessonRecord[]) => lessons.map(({ seq }) => seq);
+
+    test('one that came back is on top, then what keeps recurring in the most runs, then the newest', () => {
+        const back = applied(1, 50, { again: 1, came_back: { runs: 1, run: 'R0502-0b02', at: 60 } });
+        const store = [kept(9), kept(8, { runs: 3 }), kept(7, { again: 2 }), kept(6, { runs: 5 }), kept(5, { runs: 3, again: 1 }), kept(4, { runs: 2, again: 1 }), kept(3, { state: 'dropped', runs: 9 }), back];
+        assert.deepEqual(seqs(in_order('lessons', store)), [1, 6, 5, 8, 7, 9, 4, 3]);
+        assert.deepEqual(seqs(in_order('applied', [applied(3, 10), applied(2, 30), back])), [1, 2, 3]);
+        assert.deepEqual(seqs(in_order('kept', [])), []);
+    });
+
+    test('it says in how many runs, and nothing for one that does not recur, is over, or whose bridge does not count', () => {
+        assert.equal(recurring_text(kept(1, { runs: 5, again: 2 })), 'Keeps recurring: in 5 runs, taught again by 2 later runs');
+        assert.equal(recurring_text(kept(1, { runs: 3 })), 'Keeps recurring: in 3 runs');
+        assert.equal(recurring_text(kept(1, { runs: undefined, again: 2 })), 'Keeps recurring: taught again by 2 later runs');
+        for (const lesson of [kept(1, { runs: 2, again: 1 }), kept(1, { state: 'dropped', runs: 9 }), applied(1, 5, { runs: 9 })]) assert.equal(recurring_text(lesson), null);
+    });
+
+    test('one that came back names the newest run that taught it again', () => {
+        const ago = (at: number) => `${at} s ago`;
+        assert.equal(came_back_text({ came_back: { runs: 1, run: 'R0502-0b02', at: 6 } }, ago), 'Came back after it was applied: R0502-0b02 taught it again, 6 s ago');
+        assert.equal(came_back_text({ came_back: { runs: 3, run: 'R0502-0b02', at: 6 } }, ago), 'Came back after it was applied: 3 later runs taught it again, the newest R0502-0b02, 6 s ago');
+        for (const came_back of [null, undefined]) assert.equal(came_back_text({ came_back }, ago), null);
+    });
+
+    test('an applied lesson is never called retired', () => {
+        const lesson = applied(1, 5);
+        assert.equal(standing_text(lesson, NOW), 'Applied');
+        assert.equal(standing_text({ ...lesson, applied: null }, NOW), 'Retired');
+        assert.equal(entry_text({ kind: 'decided', rev: 3, at: 5, decision: 'applied', from: 'paused', to: 'retired', reason: null, words: null, expires_at: 9, link: LINK }), 'Paused → Applied');
+        const sent = { action: 'applied', id: lesson.id, if_rev: 2, link: LINK } as const;
+        assert.equal(outcome_text({ sent, status: 'done', current: { kind: 'lesson', lesson }, replayed: false }), 'Recorded: Applied.');
     });
 });
 
@@ -351,6 +396,7 @@ describe('what came of it', () => {
         assert.equal(outcome_for(press, 'L-0000eeee'), null);
         assert.equal(outcome_for(null, DRAFT.id), null);
         assert.equal(outcome_text(run), 'It was pressed already.');
+        assert.equal(outcome_text({ sent: typed, status: 'sending' }), 'Sending…');
         assert.equal(outcome_text({ sent: typed, status: 'done', current: { kind: 'lesson', lesson: KEPT }, replayed: false }), 'Recorded: Kept.');
         assert.match(outcome_text({ sent: typed, status: 'unknown', error: 'no answer' }), /^Not confirmed/);
         assert.match(outcome_text({ sent: typed, status: 'refused', error: 'full' }), /^Not recorded: full/);

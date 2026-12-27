@@ -1,6 +1,6 @@
 /**
  * The fix jobs of the findings page: what is read and when, what a lost answer is worth, and which problems a press starts
- * (`fix-jobs.ts`, `fix-rows.ts`). The bridge is `tests/fixes-bridge.ts`, and every text is invented.
+ * (`fix-jobs.ts`, `fix-rows.ts`, `problem-fixes.ts`). A lesson as a subject: `lesson-fixes.test.ts`. The bridge is `tests/fixes-bridge.ts`, and every text is invented.
  */
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,11 +9,13 @@ import { readFileSync } from 'node:fs';
 import type { FindingPageReply, FindingRecord } from '@tldrack/schemas/findings.ts';
 import { FIX_HELD, FIX_SUBJECTS_MAX, type FixJob, type FixStart } from '@tldrack/schemas/fixes.ts';
 
-import { CLOSE_AT_ONCE, FIX_EVERY_POLLS, create_fix_jobs, new_press, send_starts, sent_text, type FixJobs } from '../../src/findings-page/fix-jobs.ts';
+import { CLOSE_AT_ONCE, FIX_EVERY_POLLS, create_fix_jobs, new_press, send_starts, sent_text as sent_text_of, type FixJobs, type SentStarts } from '../../src/findings-page/fix-jobs.ts';
 import {
-    finished_jobs, job_text, open_pulls, pick_start, problem_fixes, read_picks, repository_name, short_text, start_presses, start_rows, start_text,
-    type ProblemFix, type StartPicks, type StartRow,
+    finished_jobs, job_text, jobs_of, open_pulls, pick_start, read_picks, repository_name, short_text as short_text_of, start_presses, start_rows, start_text,
+    subject_fixes, type StartPicks, type StartRow, type SubjectFix,
 } from '../../src/findings-page/fix-rows.ts';
+import { LESSON_WORDS, PROBLEM_WORDS } from '../../src/findings-page/fix-words.ts';
+import { problem_subjects } from '../../src/findings-page/problem-fixes.ts';
 import { problems_in, type Problem } from '../../src/findings-page/problems-view.ts';
 import { SHOP, TIDES, at_work, fixes_bridge, make_job, over, type FixesBridge } from '../fixes-bridge.ts';
 
@@ -33,6 +35,9 @@ function finding(seq: number, more: Partial<FindingRecord> = {}): FindingRecord 
         created_at: seq, updated_at: seq, seen_at: seq, description: `Bug ${seq}`, ...more,
     };
 }
+const problem_fixes = (problems: readonly Problem[], jobs: readonly FixJob[]) => subject_fixes(problem_subjects(problems), jobs);
+const short_text = (job: FixJob): string => short_text_of(job, PROBLEM_WORDS);
+const sent_text = (sent: SentStarts, line_of: (id: string) => string): string => sent_text_of(sent, line_of, PROBLEM_WORDS);
 const listed = (...store: FindingRecord[]): Problem[] => problems_in([...store].sort((a, b) => b.seq - a.seq));
 const many = (count: number): Problem[] => listed(...Array.from({ length: count }, (_, i) => finding(i + 1)));
 
@@ -40,9 +45,9 @@ const many = (count: number): Problem[] => listed(...Array.from({ length: count 
 
 describe('where the fix of a problem stands', () => {
     /** Its one row, with these jobs about it. */
-    const of = (more: Partial<FindingRecord>, ...jobs: Partial<FixJob>[]): ProblemFix =>
+    const of = (more: Partial<FindingRecord>, ...jobs: Partial<FixJob>[]): SubjectFix =>
         problem_fixes(listed(finding(1, more)), jobs.map((job, i) => make_job(i + 1, id_of(1), job)).reverse()).get(id_of(1))!;
-    const said = ({ word, can_fix, jobs }: ProblemFix) => [word, can_fix, jobs.length];
+    const said = ({ word, can_fix, jobs }: SubjectFix) => [word, can_fix, jobs.length];
 
     test('four words, and FIX only for what is to do', () => {
         assert.deepEqual(said(of({})), ['To do', true, 0]);
@@ -107,6 +112,12 @@ describe('where the fix of a problem stands', () => {
         assert.deepEqual(finished_jobs(jobs, landed), [jobs[0]!.id]);
         assert.deepEqual(open_pulls(jobs), [pull(1), pull(2), pull(3)]);
     });
+
+    test('the numbers say so when they are of the other kind too', () => {
+        const [problem, lesson] = [make_job(1, id_of(1)), make_job(2, 'L-00000001')];
+        assert.deepEqual([jobs_of([problem], PROBLEM_WORDS), jobs_of([lesson], LESSON_WORDS), jobs_of([], LESSON_WORDS)], ['', '', '']);
+        assert.deepEqual([jobs_of([problem, lesson], PROBLEM_WORDS), jobs_of([problem], LESSON_WORDS)], Array(2).fill('problems and lessons together'));
+    });
 });
 
 // ── what a press would start ─────────────────────────────────────────────────
@@ -115,13 +126,13 @@ describe('what START would start', () => {
     const where = (problems: readonly Problem[], repository = SHOP) => new Map(problems.map(({ id }) => [id, repository]));
     const ids = (problems: readonly Problem[]) => problems.map(({ id }) => id);
     const rows_of = (problems: readonly Problem[], suggested: ReadonlyMap<string, string>, picks: StartPicks, jobs: readonly FixJob[] = []): StartRow[] =>
-        start_rows(ids(many(problems.length)), problems, problem_fixes(problems, jobs), suggested, picks);
+        start_rows(ids(many(problems.length)), problem_subjects(problems), problem_fixes(problems, jobs), suggested, picks, PROBLEM_WORDS);
     let press = 0;
     const next_press = () => `press-${String((press += 1)).padStart(6, '0')}`;
 
     test('it says how many agents, where, and how many at once', () => {
         const problems = many(60);
-        const picks = read_picks(ids(problems), problems, new Map());
+        const picks = read_picks(ids(problems), problem_subjects(problems), new Map());
         const rows = rows_of(problems, where(problems), picks);
         assert.equal(start_text(rows, 3, [SHOP, TIDES]), 'Starts 60 agents in shop, at most 3 at once. The others wait for their turn.');
         assert.equal(start_text(rows.slice(0, 1), 3, [SHOP]), 'Starts 1 agent in shop.');
@@ -134,7 +145,7 @@ describe('what START would start', () => {
     test('a row with no repository is left out until one is chosen', () => {
         const problems = many(2);
         const suggested = new Map([[id_of(1), SHOP]]);
-        let picks = read_picks(ids(problems), problems, new Map());
+        let picks = read_picks(ids(problems), problem_subjects(problems), new Map());
         const ticks = () => rows_of(problems, suggested, picks).map(({ id, ticked, repository }) => [id, ticked, repository]);
         assert.deepEqual(ticks(), [[id_of(2), false, null], [id_of(1), true, SHOP]]);
         picks = pick_start(rows_of(problems, suggested, picks)[0]!, { repository: TIDES }, picks);
@@ -146,7 +157,7 @@ describe('what START would start', () => {
 
     test('one that changed loses its tick, and one that got a job or a fix meanwhile cannot be ticked', () => {
         const before = many(5);
-        const picks = read_picks(ids(before), before, new Map());
+        const picks = read_picks(ids(before), problem_subjects(before), new Map());
         const now = listed(finding(1, { rev: 2, repeats: 1 }), finding(2), finding(3, { fix: claim(3, 5) }), finding(4), finding(5, { state: 'dismissed', decided_at: 9 }));
         const rows = new Map(rows_of(now, where(now), picks, [make_job(1, id_of(2))]).map((row) => [row.id, row]));
         const said = (seq: number) => { const { ticked, taken, changed } = rows.get(id_of(seq))!; return [ticked, taken ?? changed]; };
@@ -186,6 +197,7 @@ async function open(prepare: (bridge: FixesBridge) => void = () => {}, before: D
     const origin = `http://bridge-${(origins += 1)}.test`;
     const desk = create_fix_jobs({
         base_url: (path) => origin + path,
+        words: PROBLEM_WORDS,
         visible: () => page.visible,
         on_change: () => {},
         set_interval: (fn) => { poll = fn; return 1 as never; },

@@ -42,7 +42,7 @@ const paused: LessonRecord = {
 const NONE: LessonCounts = { waiting: 0, oldest_waiting_at: null, drafts: 0, paused: 0, expired: 0 };
 const ready = (counts: Partial<LessonCounts> = {}): LessonsCount => ({ status: 'ready', counts: { ...NONE, ...counts } });
 const folded: LessonsView = { count: ready({ drafts: 1 }), list: null, press: null, busy: false };
-const base_list: LessonsList = { tab: 'draft', status: 'ready', runs: [], lessons: [DRAFT], more: false, more_loading: false, detail: null, comparison: null };
+const base_list: LessonsList = { tab: 'draft', status: 'ready', runs: [], lessons: [DRAFT], whole: true, more: false, more_loading: false, detail: null, comparison: null };
 const listed = (list: Partial<LessonsList> = {}, more: Partial<LessonsView> = {}): LessonsView => ({ ...folded, list: { ...base_list, ...list }, ...more });
 const base_detail: LessonsDetail = {
     id: DRAFT.id,
@@ -540,4 +540,18 @@ test('from a finished run to a kept lesson on the page alone, over a scripted br
     } finally {
         owner.dispose();
     }
+});
+
+// ── what became code: what the host adds is in `lessons-tab.spec.ts` ─────────
+
+test('without a host that draws it, the change that took a lesson\'s place is text and no address', async () => {
+    const link = 'https://github.com/example/shop/pull/7';
+    const at = KEPT.updated_at + 9;
+    const applied: LessonRecord = { ...KEPT, state: 'retired', rev: KEPT.rev + 1, runs: 0, claim: null, applied: { link, at }, came_back: null };
+    const entry = { kind: 'decided', rev: applied.rev, at, decision: 'applied', from: 'kept', to: 'retired', reason: null, words: null, expires_at: KEPT.expires_at, link } as const;
+    const view = bar(reading({ id: applied.id, lesson: applied, history: [entry] }));
+    expect(view.get('.lessons__title').text()).toContain('Applied');
+    expect(view.text()).toContain('Kept → Applied');
+    expect(view.get('ol').text()).toContain(link);
+    expect(view.findAll('a')).toHaveLength(0);
 });

@@ -22,7 +22,7 @@ import { FINDING_GROUP_MAX, FINDING_ID_RE, finding_attachment_schema, type Findi
 import type { FindingsCommand } from '../agent-rack/findings-client.ts';
 import { make_fix } from '../agent-rack/findings-view.ts';
 import { counted, fix_text, group_problems, type Problem } from './problems-view.ts';
-import { send_in_turn, type SendSettled } from './send-in-turn.ts';
+import { FINDINGS_TURN, send_in_turn, type SendSettled } from './send-in-turn.ts';
 
 export const GROUPING_FILE_MAX_BYTES = 1024 * 1024;
 /** Every group is drawn before it is applied, so a file holds no more than can be looked at. */
@@ -200,7 +200,7 @@ export async function apply_groups(
     on_group: (number: number) => void = () => {}
 ): Promise<Applied> {
     const ready = groups.filter(({ standing }) => standing === 'ready').map(({ number, commands }) => ({ key: number, commands }));
-    const { of, done, stopped } = await send_in_turn(ready, send, { on_job: on_group });
+    const { of, done, stopped } = await send_in_turn(ready, send, FINDINGS_TURN, on_group);
     return { of, done, stopped: stopped && { number: stopped.key, why: stopped.why } };
 }
 

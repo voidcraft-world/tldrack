@@ -19,6 +19,7 @@ import {
     lesson_can_reflect,
     lesson_decide_schema,
     lesson_edited,
+    lesson_is_recurring,
     lesson_keep_schema,
     lesson_next_state,
     lesson_run_stopped,
@@ -117,6 +118,7 @@ export const TAB_WORDS: Readonly<Record<LessonsTab, string>> = {
     runs: 'All runs',
     lessons: 'All lessons',
     draft: 'Drafts',
+    applied: 'Applied',
 };
 
 /** A tab's number, or nothing while it is not known or the bridge does not count it. */
@@ -128,8 +130,17 @@ export function tab_count(count: LessonsCount, tab: LessonsTab): string {
     return number === undefined ? '' : ` · ${number}`;
 }
 
-/** The tabs drawn, in order. A dropped or a retired lesson waits for nobody, so it is read among all of them. */
-export const SHOWN_TABS = ['waiting', 'draft', 'kept', 'paused', 'expired', 'runs', 'lessons'] as const satisfies readonly LessonsTab[];
+/** The tabs drawn, in order. A dropped lesson, or one retired for no code, waits for nobody, so it is read among all of them. */
+export const SHOWN_TABS = [
+    'waiting',
+    'draft',
+    'kept',
+    'paused',
+    'expired',
+    'applied',
+    'runs',
+    'lessons',
+] as const satisfies readonly LessonsTab[];
 
 /** Where the section opens: the first that holds something for the operator, in the order the head says them. */
 export function opening_tab(count: LessonsCount): LessonsTab {
@@ -138,11 +149,16 @@ export function opening_tab(count: LessonsCount): LessonsTab {
     return drafts > 0 ? 'draft' : paused > 0 ? 'paused' : expired > 0 ? 'expired' : 'waiting';
 }
 
+/** What a lesson is called: its standing, or that it became code. */
+export const standing_word = (lesson: Pick<LessonRecord, 'state' | 'expires_at' | 'applied'>, now: number): string =>
+    lesson.applied ? 'Applied' : STANDING_WORDS[lesson_standing(lesson, now)];
+
 const EMPTY_WORDS: Readonly<Partial<Record<LessonsTab, string>>> = {
     waiting: 'No finished run to reflect on.',
     runs: 'No LEAD run has ended since lessons were switched on.',
     lessons: 'No lessons yet. REFLECT on a finished run drafts one, when it has something to teach.',
     draft: 'No draft waits for a decision.',
+    applied: 'No lesson has become code yet. APPLY on a kept one starts an agent that turns it into a script, a test, a hook or a skill.',
 };
 export const empty_text = (tab: LessonsTab): string =>
     EMPTY_WORDS[tab] ?? `No ${STANDING_WORDS[tab as LessonStanding].toLowerCase()} lessons.`;
@@ -248,10 +264,54 @@ export function make_reflect_all(runs: readonly LessonRun[]): { runs: { run: str
 
 // ── a lesson ─────────────────────────────────────────────────────────────────
 
+/** What a lesson says, in one line. */
+export const lesson_line = ({ cue, lesson }: Pick<LessonRecord, 'cue' | 'lesson'>): string => `When ${cue}: ${lesson}`;
+
+/** One that is given to steps, or may be: what keeps recurring among these is worth a decision. */
+const is_live = ({ state }: LessonRecord): boolean => state === 'draft' || state === 'kept' || state === 'paused';
+
+/**
+ * The order they are drawn in: one that came back after it became code, then what keeps recurring, in the most runs first, then the
+ * rest as the bridge sent them, newest first. Those that became code go by when they did.
+ */
+export function in_order(tab: LessonsTab, lessons: readonly LessonRecord[]): LessonRecord[] {
+    const place = (lesson: LessonRecord): number[] => {
+        const { came_back, runs = 0, again, applied } = lesson;
+        const recurs = is_live(lesson) && lesson_is_recurring(lesson);
+        return [
+            came_back ? came_back.at : 0,
+            recurs ? 1 : 0,
+            recurs ? runs : 0,
+            recurs ? again : 0,
+            tab === 'applied' ? (applied?.at ?? 0) : 0,
+        ];
+    };
+    return lessons
+        .map((lesson) => ({ lesson, at: place(lesson) }))
+        .sort((a, b) => b.at.map((there, i) => there - (a.at[i] ?? 0)).find((by) => by !== 0) ?? 0)
+        .map(({ lesson }) => lesson);
+}
+
+/** `Keeps recurring: in 5 runs, taught again by 2 later runs`, or null while it does not. */
+export function recurring_text(lesson: LessonRecord): string | null {
+    if (!is_live(lesson) || !lesson_is_recurring(lesson)) return null;
+    const { runs = 0, again } = lesson;
+    const said = [runs ? `in ${plural(runs, 'run')}` : '', again ? `taught again by ${plural(again, 'later run')}` : ''];
+    return `Keeps recurring: ${said.filter(Boolean).join(', ')}`;
+}
+
+/** That later runs taught it again after it became code, so that the code did not hold. Null while none did. */
+export function came_back_text({ came_back }: Pick<LessonRecord, 'came_back'>, ago: (at: number) => string): string | null {
+    if (!came_back) return null;
+    const { runs, run, at } = came_back;
+    const who = runs === 1 ? `${run} taught it again` : `${runs} later runs taught it again, the newest ${run}`;
+    return `Came back after it was applied: ${who}, ${ago(at)}`;
+}
+
 /** `Kept · 12 days left`. Only a kept lesson says its date: the rest reach no brief. */
-export function standing_text(lesson: Pick<LessonRecord, 'state' | 'expires_at'>, now: number): string {
+export function standing_text(lesson: Pick<LessonRecord, 'state' | 'expires_at' | 'applied'>, now: number): string {
     const standing = lesson_standing(lesson, now);
-    if (standing !== 'kept' || lesson.expires_at === null) return STANDING_WORDS[standing];
+    if (standing !== 'kept' || lesson.expires_at === null) return standing_word(lesson, now);
     const left = days(lesson.expires_at - now);
     return `${STANDING_WORDS.kept} · ${left === 0 ? 'under a day' : plural(left, 'day')} left`;
 }
@@ -275,6 +335,7 @@ export function entry_text(entry: LessonEntry): string {
     if (entry.kind === 'reported') return `Reported wrong by ${entry.run} ${entry.step}`;
     if (entry.kind === 'claimed') return 'Pull request opened';
     if (entry.decision === 'renew') return 'Renewed';
+    if (entry.decision === 'applied') return `${STANDING_WORDS[entry.from]} → Applied`;
     return `${STANDING_WORDS[entry.from]} → ${STANDING_WORDS[entry.to]}`;
 }
 
@@ -513,7 +574,8 @@ export function outcome_text(outcome: LessonsOutcome): string {
             const { current, replayed } = outcome;
             if (current.kind === 'run')
                 return replayed ? 'It was pressed already.' : 'Pressed. It is read as soon as the runs before it are.';
-            return outcome.sent.action === 'renew' ? 'Recorded: Renewed.' : `Recorded: ${STANDING_WORDS[current.lesson.state]}.`;
+            if (outcome.sent.action === 'renew') return 'Recorded: Renewed.';
+            return `Recorded: ${current.lesson.applied ? 'Applied' : STANDING_WORDS[current.lesson.state]}.`;
         }
         case 'conflict':
             return outcome.current.kind === 'run'
