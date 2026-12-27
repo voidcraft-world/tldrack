@@ -225,11 +225,14 @@ function on_review_command(command: ReviewsCommand): void {
     rack_transport.send('reviews', undefined, JSON.stringify(command));
     if (command.do !== 'send') show_reviews();
 }
-const review_note = computed<string>(() => {
+const review_label = computed<string>(() => {
     const capability = payload.value?.reviews?.capability;
-    return capability?.status === 'ready' && capability.capability.state === 'unavailable'
-        ? 'Cannot run here yet: why'
-        : 'Challenge its branch, or its last turn';
+    return capability?.status === 'ready' && capability.capability.state === 'unavailable' ? 'Review: cannot run yet' : 'Review';
+});
+/** The focused session as its row names it. The tmux name stays what every request carries. */
+const focused_name = computed<string>(() => {
+    const focused = payload.value?.focused ?? '';
+    return payload.value?.sessions.find((row) => row.session === focused)?.auto_name || focused;
 });
 /** The main window has nothing registered to service an action. Structurally
  *  impossible on the HTTP feed, where the bridge answers directly and the
@@ -893,28 +896,29 @@ onBeforeUnmount(() => {
                         @update:render_options="apply_render"
                     >
                         <template #inspector>
-                            <button
-                                v-if="inspectable"
-                                class="inspect-trigger"
-                                type="button"
-                                aria-haspopup="dialog"
-                                :title="`Inspect ${inspectable}`"
-                                @click="inspect_session = inspectable"
-                            >
-                                <strong>Inspect</strong><span>{{ inspectable }}</span>
-                                <span>{{ payload?.diagnostics?.mode === 'capture' ? 'Incidents' : 'Why this state?' }} →</span>
-                            </button>
-                            <button
-                                v-if="reviewable_lineage(payload, payload?.focused)"
-                                class="inspect-trigger"
-                                type="button"
-                                :disabled="frozen"
-                                :title="`Adversarial review of ${payload?.focused}: a second model tries to prove its branch, or its last turn, wrong. Nothing starts yet`"
-                                @click="on_review(payload?.focused)"
-                            >
-                                <strong>Review</strong><span>{{ payload?.focused }}</span>
-                                <span>{{ review_note }} →</span>
-                            </button>
+                            <div v-if="inspectable || reviewable_lineage(payload, payload?.focused)" class="inspect-band">
+                                <strong class="inspect-band__name" :title="focused_name">{{ focused_name }}</strong>
+                                <button
+                                    v-if="inspectable"
+                                    class="inspect-trigger"
+                                    type="button"
+                                    aria-haspopup="dialog"
+                                    :title="`Inspect ${focused_name}: why it is in this state`"
+                                    @click="inspect_session = inspectable"
+                                >
+                                    {{ payload?.diagnostics?.mode === 'capture' ? 'Incidents' : 'Inspect' }} →
+                                </button>
+                                <button
+                                    v-if="reviewable_lineage(payload, payload?.focused)"
+                                    class="inspect-trigger"
+                                    type="button"
+                                    :disabled="frozen"
+                                    :title="`Adversarial review of ${focused_name}: a second model tries to prove its branch, or its last turn, wrong. Nothing starts yet`"
+                                    @click="on_review(payload?.focused)"
+                                >
+                                    {{ review_label }} →
+                                </button>
+                            </div>
                         </template>
                         <template #settings="{ open }">
                             <label v-if="!narrow" class="rack-window__placement"
@@ -1179,32 +1183,34 @@ onBeforeUnmount(() => {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-.inspect-trigger {
+.inspect-band {
     display: flex;
-    gap: 8px;
-    align-items: center;
+    align-items: stretch;
+    flex-shrink: 0;
+    border-bottom: 1px solid var(--rack-raised);
+    color: var(--rack-text);
+    font-size: 0.82rem;
+}
+.inspect-band__name {
+    flex: 1;
+    min-width: 0;
+    align-self: center;
+    padding: 7px 10px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.inspect-trigger {
     flex-shrink: 0;
     border: 0;
-    border-bottom: 1px solid var(--rack-raised);
     padding: 7px 10px;
-    color: var(--rack-text);
+    color: var(--color-accent-green);
     background: none;
-    font-family: inherit;
-    font-size: 0.82rem;
+    font: inherit;
     cursor: pointer;
 }
 .inspect-trigger:hover {
     background: var(--rack-raised);
-}
-.inspect-trigger span:first-of-type {
-    flex: 1;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    text-align: left;
-}
-.inspect-trigger span:last-of-type {
-    color: var(--color-accent-green);
 }
 @media (pointer: coarse) {
     .inspect-trigger {

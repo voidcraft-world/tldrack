@@ -418,11 +418,18 @@ test('the focused session’s band and Inspect ask by the same lineage, whatever
     const diagnostics = { mode: 'explain', ended: ['gone'] } as unknown as RackPayload['diagnostics'];
     await deliver({ focused: 's1', diagnostics });
     const band = () => view.findAll('.inspect-trigger');
-    expect(band()[1]!.text()).toContain('Challenge its branch, or its last turn');
+    expect(view.findAll('.inspect-band')).toHaveLength(1);
+    expect(band().map((entry) => entry.text())).toEqual(['Inspect →', 'Review →']);
     await band()[1]!.trigger('click');
     expect(sent()).toContainEqual(asked_for(lineage));
     await deliver({ focused: 's1', diagnostics, reviews: { ...folded, capability: no_login! } });
-    expect(band()[1]!.text()).toContain('Cannot run here yet');
+    expect(band()[1]!.text()).toBe('Review: cannot run yet →');
+    // Named as its row is, and by its tmux name only until it has one.
+    const { sessions } = rack_payload();
+    expect(view.get('.inspect-band__name').text()).toBe('s1');
+    await deliver({ focused: 's1', diagnostics, sessions: sessions.map((row) => ({ ...row, auto_name: `named-${row.session}` })) });
+    expect(view.get('.inspect-band__name').text()).toBe('named-s1');
+    expect(band()[0]!.attributes('title')).toContain('named-s1');
 
     send.mockClear();
     await band()[0]!.trigger('click');
