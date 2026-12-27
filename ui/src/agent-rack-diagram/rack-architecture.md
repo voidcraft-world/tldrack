@@ -242,7 +242,7 @@ flowchart TD
     checklists -->|"summaries in memory"| row
     pane["An agent in its own pane<br/>what it saw, its impact, evidence, the next check"]
     waits["Rack › TO REVIEW<br/>numbers only, every 15 s<br/>each opens its tab of the findings page"]
-    page["Findings page › FINDINGS<br/>group · link · ungroup · defer · resolve · dismiss · reopen"]
+    page["Findings page › FINDINGS<br/>group · link · ungroup · defer · resolve · dismiss · reopen<br/>RESOLVE ALL FIXED: two presses, one decision each"]
     findingroute["/findings (bridge)<br/>author, source and run from the pane"]
     findings["FindingStore (rack.sqlite)<br/>append-only: reports, fix claims, groups, decisions<br/>no memory key reaches it"]
     switch -->|"off: 503"| findingroute
@@ -257,6 +257,7 @@ flowchart TD
     landed["POST /fixes/landed (bridge)<br/>is the fix on its default branch?<br/>landed is kept, the rest is asked again after a pause"]
     github["GitHub<br/>the operator's own gh, reads only"]
     switch -->|"off: 503"| landed
+    page -->|"POST /fixes/landed, for the fixes it draws"| landed
     landed -->|"only while a page asks, bounded"| github
     findingroute --> findings
     checklists -->|"the source session's progress, by lineage"| findingroute

@@ -262,6 +262,9 @@ export const ungroup_action = ({ id, rev }: FindingRecord): FindingAction => ({ 
 
 // ── what is said ─────────────────────────────────────────────────────────────
 
+/** The start of a report on one line. */
+export const one_line = (text: string, most = 300): string => text.replace(/\s+/g, ' ').slice(0, most);
+
 const PULL_PATH = /^\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:\/(?:files|commits|checks))?\/?$/;
 
 /**
