@@ -361,7 +361,7 @@
     {"unit":"🙂","times":1025,"keeps":1024}
   ],
   "problems": {
-    "about": "A second store from empty, on the same producers: groups, fix claims, whole-problem decisions and what comes back. Every reply is exact, the new fields included. Two more steps: fix (POST /findings/fix) and, in `matches`, match (POST /findings/match). An act as a session is one with no decision secret; a fix as the operator is one from no pane. `matches` are asked after the last step. A real matcher finds more than these: they are the same words, and words with nothing in common, so any matcher answers them alike.",
+    "about": "A second store from empty, on the same producers: groups, fix claims, whole-problem decisions and what comes back. Every reply is exact, the new fields included. Two more steps: fix (POST /findings/fix) and, in `matches`, match (POST /findings/match). An act as a session is one with no decision secret; a fix as the operator is one from no pane. `matches` are asked after the last step. A real matcher finds more than these: they are the same words, and words with nothing in common, so any matcher answers them alike. `standings` says where a problem stands: `findings` is what each of its findings says, the head first, and `state`, `standing` and `fix` what they say together (`finding_problem`).",
     "steps": [
       {
         "note": "A reports the lost filter",
@@ -796,6 +796,25 @@
         "status": 200,
         "reply": {"matches":[]}
       }
+    ],
+    "standings": [
+      {"why":"new","findings":[{"state":"open","created_at":1,"seen_at":1,"fix":null,"decided_at":null}],"state":"open","standing":"open","fix":null},
+      {"why":"a fix on a member","findings":[{"state":"open","created_at":1,"seen_at":1,"fix":null,"decided_at":null},{"state":"open","created_at":1,"seen_at":1,"fix":{"ref":"https://example.com/pull/1","at":3,"by":"agent"},"decided_at":null}],"state":"open","standing":"fix_waits","fix":{"ref":"https://example.com/pull/1","at":3,"by":"agent"}},
+      {"why":"a fix newer than the defer","findings":[{"state":"deferred","created_at":1,"seen_at":1,"fix":{"ref":"https://example.com/pull/1","at":3,"by":"agent"},"decided_at":2}],"state":"deferred","standing":"fix_waits","fix":{"ref":"https://example.com/pull/1","at":3,"by":"agent"}},
+      {"why":"deferred with the fix in sight","findings":[{"state":"deferred","created_at":1,"seen_at":1,"fix":{"ref":"https://example.com/pull/1","at":3,"by":"agent"},"decided_at":4}],"state":"deferred","standing":"deferred","fix":{"ref":"https://example.com/pull/1","at":3,"by":"agent"}},
+      {"why":"reopened after the fix","findings":[{"state":"open","created_at":1,"seen_at":1,"fix":{"ref":"https://example.com/pull/1","at":3,"by":"agent"},"decided_at":5},{"state":"open","created_at":1,"seen_at":1,"fix":null,"decided_at":null}],"state":"open","standing":"open","fix":{"ref":"https://example.com/pull/1","at":3,"by":"agent"}},
+      {"why":"one member dismissed after the fix","findings":[{"state":"open","created_at":1,"seen_at":1,"fix":{"ref":"https://example.com/pull/1","at":3,"by":"agent"},"decided_at":null},{"state":"dismissed","created_at":1,"seen_at":1,"fix":null,"decided_at":4}],"state":"open","standing":"fix_waits","fix":{"ref":"https://example.com/pull/1","at":3,"by":"agent"}},
+      {"why":"a fix claimed on a resolved one","findings":[{"state":"resolved","created_at":1,"seen_at":1,"fix":{"ref":"https://example.com/pull/1","at":3,"by":"agent"},"decided_at":2}],"state":"resolved","standing":"resolved","fix":{"ref":"https://example.com/pull/1","at":3,"by":"agent"}},
+      {"why":"repeated after the resolve","findings":[{"state":"resolved","created_at":1,"seen_at":3,"fix":null,"decided_at":2}],"state":"resolved","standing":"came_back","fix":null},
+      {"why":"repeated at the moment of the resolve","findings":[{"state":"resolved","created_at":1,"seen_at":3,"fix":null,"decided_at":3}],"state":"resolved","standing":"resolved","fix":null},
+      {"why":"an old report grouped late","findings":[{"state":"resolved","created_at":1,"seen_at":1,"fix":null,"decided_at":2},{"state":"open","created_at":1,"seen_at":1,"fix":null,"decided_at":null}],"state":"open","standing":"open","fix":null},
+      {"why":"a new report","findings":[{"state":"resolved","created_at":1,"seen_at":1,"fix":null,"decided_at":2},{"state":"open","created_at":3,"seen_at":3,"fix":null,"decided_at":null}],"state":"open","standing":"came_back","fix":null},
+      {"why":"a new report with a fix","findings":[{"state":"resolved","created_at":1,"seen_at":1,"fix":null,"decided_at":2},{"state":"open","created_at":3,"seen_at":3,"fix":{"ref":"https://example.com/pull/1","at":4,"by":"agent"},"decided_at":null}],"state":"open","standing":"came_back","fix":{"ref":"https://example.com/pull/1","at":4,"by":"agent"}},
+      {"why":"a new report that was then dismissed","findings":[{"state":"resolved","created_at":1,"seen_at":1,"fix":null,"decided_at":2},{"state":"dismissed","created_at":3,"seen_at":3,"fix":null,"decided_at":4}],"state":"resolved","standing":"resolved","fix":null},
+      {"why":"repeated, then reopened","findings":[{"state":"open","created_at":1,"seen_at":3,"fix":null,"decided_at":4}],"state":"open","standing":"open","fix":null},
+      {"why":"repeated on a dismissed one","findings":[{"state":"dismissed","created_at":1,"seen_at":3,"fix":null,"decided_at":2}],"state":"dismissed","standing":"dismissed","fix":null},
+      {"why":"settled two ways: the head says","findings":[{"state":"dismissed","created_at":1,"seen_at":1,"fix":null,"decided_at":2},{"state":"resolved","created_at":1,"seen_at":1,"fix":null,"decided_at":2}],"state":"dismissed","standing":"dismissed","fix":null},
+      {"why":"the newest fix of any of them","findings":[{"state":"open","created_at":1,"seen_at":1,"fix":{"ref":"https://example.com/pull/1","at":2,"by":"agent"},"decided_at":null},{"state":"open","created_at":1,"seen_at":1,"fix":{"ref":"https://example.com/pull/1","at":5,"by":"agent"},"decided_at":null},{"state":"open","created_at":1,"seen_at":1,"fix":null,"decided_at":null}],"state":"open","standing":"fix_waits","fix":{"ref":"https://example.com/pull/1","at":5,"by":"agent"}}
     ],
     "invalid": [
       {"why":"a group decision that does not say which members were read","act":{"action":"resolve","id":"f-000000000001","if_rev":1,"reason":"r","group":true}},

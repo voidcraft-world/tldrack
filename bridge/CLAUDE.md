@@ -339,8 +339,10 @@ Small JSON values the rack's sessions keep under a key, in one of three scopes: 
 - **Values stay on their route**: never in a hook reply, the snapshot, the SSE stream or a log line. Responses are `no-store`.
 - **A finding is not a note**: a reported bug and the operator's decisions, append-only, in tables no memory key reaches. Same switch, `no-store`, and text that stays on its route. Wire: `schemas/src/findings.ts`; store: `tldrack/findings.py`; what each route answers: `tldrack/finding_routes.py`.
   - `POST /findings` is a session's submission, stamped from its pane; the reply is a receipt. A reviewer has no route. `tldrack memory finding` is its CLI, safe to retry: owned by `tldrack/memory_cli.py` — see the note there. `/hook` names it once per conversation (`FINDING_CUE`) to every session while the switch is on.
-  - `POST /findings/action` is the operator's: no pane, but the decision secret and an allowed Origin, as an inbox answer.
-  - `GET /findings` is a page, or with `?id=` one finding and its history. With `?id=` or `?lineage=` it says that session's checklist `progress` (null: unknown). `GET /findings/counts` opens no finding. An unknown id is never a 404: that is an older bridge.
+  - `POST /findings/fix` is a session's claim that a pull request fixes a finding: stamped and receipted the same way, and it changes no state.
+  - `POST /findings/action` is the operator's: no pane, but the decision secret and an allowed Origin, as an inbox answer. It also groups findings into one problem, ungroups them, and decides about a problem whole or not at all.
+  - A group, the newest fix and "came back" are read from the history and stored nowhere: owned by `tldrack/findings.py` — see the note there.
+  - `GET /findings` is a page, or with `?id=` one finding and its history. With `?id=` or `?lineage=` it says that session's checklist `progress` (null: unknown). `GET /findings/counts` opens no report. An unknown id is never a 404: that is an older bridge.
 
 Tests: `tests/test_findings.py`, `tests/test_shared_memory.py` (the stores), `tests/test_memory_cli.py`, `tests/test_finding_hooks.py` (the cue), `tests/test_finding_routes.py`, `tests/test_memory_routes.py` (the routes over real HTTP, replaying `findings-exchange.json` and `shared-memory-exchange.json` of `schemas/tests/fixtures/`).
 

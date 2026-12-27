@@ -15,12 +15,16 @@ import pytest
 from test_shared_memory import Clock, HeldDb
 
 from tldrack import findings, rack_db
+from tldrack.finding_routes import FindingRoutes
 from tldrack.findings import (
     FINDING_STATES,
     FindingDecision,
     FindingDetailRead,
     FindingEvidence,
+    FindingFacts,
+    FindingFixClaim,
     FindingLink,
+    FindingMember,
     FindingObserver,
     FindingPageRead,
     FindingProducer,
@@ -29,10 +33,13 @@ from tldrack.findings import (
     FindingRefused,
     FindingStore,
     FindingSubmission,
+    FindingUngroup,
     action_request,
+    claim_request,
     counts_request,
     finding_next_state,
     finding_note_description,
+    finding_problem,
     read_request,
     submission_request,
 )
@@ -108,22 +115,20 @@ def producer_of(wire: dict) -> FindingProducer:
     )
 
 
-def act(store: FindingStore, body: object) -> dict:
-    action = action_request(body)
-    if isinstance(action, FindingPromotion):
-        finding = store.promote(action)
-    else:
-        finding = store.link(action) if isinstance(action, FindingLink) else store.transition(action)
-    return {"ok": True, "finding": finding.wire()}
+def routes(store: FindingStore) -> FindingRoutes:
+    """The routes' answers, for what each action replies."""
+    return FindingRoutes(store, role_of=lambda _: None, turn_of=lambda _: None, summaries=dict)
 
 
 def answer(store: FindingStore, memory: MemoryStore, step: dict) -> tuple[int, dict]:
     try:
-        if "submit" in step:
+        if "submit" in step or "fix" in step:
             producer = producer_of(EXCHANGE["producers"][step["as"]])
+            if "fix" in step:
+                return 200, store.claim(claim_request(step["fix"]), producer).wire()
             return 200, store.capture(submission_request(step["submit"]), producer).wire()
         if "act" in step:
-            return 200, act(store, step["act"])
+            return 200, routes(store).act(step["act"])
         if "count" in step:
             return 200, store.counts(counts_request(step["count"]))
         if "read" in step:
@@ -141,8 +146,32 @@ def answer(store: FindingStore, memory: MemoryStore, step: dict) -> tuple[int, d
         return refused.status, refused.reply()
 
 
+def from_before_problems(reply: dict) -> dict:
+    """A reply as a bridge from before problems gives it, which is what `steps` hold: schemas/tests/findings.test.ts."""
+
+    def older(finding: dict | None) -> dict | None:
+        added = ("same_as", "fix", "decided_at", "seen_at")
+        return finding and {name: value for name, value in finding.items() if name not in added}
+
+    said = {name: value for name, value in reply.items() if name != "problems"}
+    said.update({name: older(said[name]) for name in ("finding", "current") if name in said})
+    if "findings" in said:
+        said["findings"] = [older(finding) for finding in said["findings"]]
+    return said
+
+
+def at_the_store(step: dict) -> bool:
+    """Not a step the route refuses for who asks: an action with no secret, a claim from no pane (test_finding_routes.py)."""
+    return step["reply"].get("code") not in ("not_operator", "no_writer")
+
+
 @pytest.mark.parametrize("reopened", [False, True], ids=["one bridge", "a restart before every step"])
-def test_the_wire_exchange_replays_against_the_store(path, reopened):
+@pytest.mark.parametrize(
+    "steps, as_said",
+    [(EXCHANGE["steps"], from_before_problems), (EXCHANGE["problems"]["steps"], dict)],
+    ids=["from before problems", "problems"],
+)
+def test_the_wire_exchange_replays_against_the_store(path, reopened, steps, as_said):
     """Every status and every reply, field for field, but for a refusal's wording."""
     ids = count(1)
     clock = Clock()
@@ -152,22 +181,36 @@ def test_the_wire_exchange_replays_against_the_store(path, reopened):
         return FindingStore(db, clock=clock, new_id=lambda: f"f-{next(ids):012d}"), MemoryStore(db, clock=clock)
 
     store, memory = opened()
-    for step in EXCHANGE["steps"]:
+    for step in filter(at_the_store, steps):
         if reopened:
             store, memory = opened()
         clock.now = step["at"]
         status, reply = answer(store, memory, step)
         error = reply.pop("error", None)
         expected = {name: value for name, value in step["reply"].items() if name != "error"}
-        assert (status, reply) == (step["status"], expected), step["note"]
+        assert (status, as_said(reply)) == (step["status"], expected), step["note"]
         assert (error is None) == (status == 200), step["note"]
         assert len(error or "") <= findings.FINDING_ERROR_MAX
 
 
-@pytest.mark.parametrize("invalid", EXCHANGE["invalid"], ids=lambda invalid: invalid["why"])
-def test_every_invalid_request_of_the_wire_is_refused(invalid):
-    call, body = (submission_request, invalid["submit"]) if "submit" in invalid else (action_request, invalid["act"])
-    assert refusal(call, body).code == "invalid"
+PARSERS = {"submit": submission_request, "act": action_request, "fix": claim_request}
+INVALID = [
+    (each["why"], door, each[door])
+    for each in EXCHANGE["invalid"] + EXCHANGE["problems"]["invalid"]
+    for door in PARSERS
+    if door in each  # a `match` is asked of a route this bridge does not have yet
+]
+
+
+@pytest.mark.parametrize("_why, door, body", INVALID, ids=[why for why, _, _ in INVALID])
+def test_every_invalid_request_of_the_wire_is_refused(_why, door, body):
+    assert refusal(PARSERS[door], body).code == "invalid"
+
+
+@pytest.mark.parametrize("case", EXCHANGE["problems"]["standings"], ids=lambda case: case["why"])
+def test_a_problem_stands_where_the_wire_says(case):
+    said = finding_problem([FindingFacts(**each) for each in case["findings"]])
+    assert (said.state, said.standing, said.fix) == (case["state"], case["standing"], case["fix"])
 
 
 @pytest.mark.parametrize("cut", EXCHANGE["descriptions"], ids=lambda cut: f"{ord(cut['unit'][0]):x} x {cut['times']}")
@@ -406,6 +449,7 @@ def test_a_write_that_fails_leaves_no_partial_history(path, store):
         lambda: cut.capture(report("sub-label-03", repeats=made), B),
         lambda: cut.promote(FindingPromotion(NOTE, 1)),
         lambda: cut.link(FindingLink(made, 1, "fix", "a" * 40)),
+        lambda: cut.claim(FindingFixClaim("fix-label-01", made, PULL), B),
         lambda: cut.transition(FindingDecision("resolve", made, 1, "Fixed")),
     ):
         with pytest.raises(OSError, match="no space left"):
@@ -491,9 +535,11 @@ def test_a_long_history_reads_in_pages(store):
     assert rest.history[-1]["kind"] == "captured"
 
 
-def test_counts_read_no_text(path, store):
-    """The SQLite authorizer sees every column a statement reads: none of them holds what anyone wrote."""
-    store.capture(report(), A)
+def test_counts_open_no_report(path, store):
+    """The SQLite authorizer sees every column a statement reads: no report is among them, and only numbers come back."""
+    made = store.capture(report(), A).id
+    store.capture(report(repeats=made), B)
+    store.claim(FindingFixClaim("fix-label-01", made, PULL), B)
     read: set[tuple[str, str]] = set()
 
     class Watched(RackDb):
@@ -510,10 +556,12 @@ def test_counts_read_no_text(path, store):
 
     watched = FindingStore(Watched(path))
     read.clear()
-    assert watched.counts() == {"open": 1, "deferred": 0, "resolved": 0, "dismissed": 0}
-    assert watched.counts(LINEAGE_B)["open"] == 0
+    none = {"open": 0, "deferred": 0, "resolved": 0, "dismissed": 0}
+    waits = {"open": 0, "fix_waits": 1, "came_back": 0}
+    assert watched.counts() == {**none, "open": 1, "problems": waits}
+    assert watched.counts(LINEAGE_B) == {**none, "problems": {**waits, "fix_waits": 0}}, "a repeat is no finding of B's"
     columns = {column for table, column in read if table == "findings" and column}
-    assert columns == {"state", "source_lineage"} and not any(table == "finding_entries" for table, _ in read)
+    assert columns == {"id", "seq", "state", "source_lineage", "created_at"}
 
 
 @pytest.mark.parametrize(
@@ -532,6 +580,226 @@ def test_a_read_is_a_page_or_one_finding():
     assert counts_request("") is None and counts_request(f"lineage={LINEAGE_A}") == LINEAGE_A
     for query in ("state=open", "lineage=", "limit=5"):
         assert refusal(counts_request, query).code == "invalid"
+
+
+# ── Problems ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+PULL = "https://example.com/pull/7"
+
+
+def several(store: FindingStore, number: int) -> list[str]:
+    return [
+        store.capture(report(f"sub-group-{n:03d}"), agent(f"{n:08d}-0000-4000-8000-000000000000", "rs-dev")).id
+        for n in range(number)
+    ]
+
+
+def standing(store: FindingStore, finding: str):
+    found = store.detail(FindingDetailRead(finding)).finding
+    assert found is not None
+    return found
+
+
+def join(store: FindingStore, finding: str, other: str):
+    return store.link(FindingLink(finding, standing(store, finding).rev, "repeat", other))
+
+
+def grouped(store: FindingStore, number: int) -> list[str]:
+    """A problem of `number` findings, its head first."""
+    head, *members = several(store, number)
+    for member in members:
+        join(store, member, head)
+    return [head, *members]
+
+
+def whole(store: FindingStore, problem: list[str], decision: str = "resolve", reason: str = "Fixed") -> FindingDecision:
+    """A decision about a problem, as someone who reads it now sends it."""
+    head, *members = [standing(store, finding) for finding in problem]
+    return FindingDecision(decision, head.id, head.rev, reason, tuple(FindingMember(each.id, each.rev) for each in members))
+
+
+def test_a_full_problem_is_resolved_whole_in_one_moment(store):
+    problem = grouped(store, findings.FINDING_GROUP_MAX)
+    head, *members = store.decide_problem(whole(store, problem))
+    assert head.id == problem[0] and [each.id for each in members] == problem[:0:-1], "the head, then newest first"
+    assert {(each.state, each.rev) for each in members} == {("resolved", 3)} and head.rev == 2
+    assert len({each.decided_at for each in (head, *members)}) == 1
+    assert store.counts()["resolved"] == len(problem)
+    assert store.detail(FindingDetailRead(problem[-1])).history[0]["group"] == head.id
+
+
+@pytest.mark.parametrize("cap, code", [("FINDING_HISTORY_MAX", "full"), ("FINDING_STORE_MAX_BYTES", "full")])
+def test_a_problem_that_cannot_be_resolved_whole_is_not_resolved_at_all(path, store, monkeypatch, cap, code):
+    """One member's history is full, or the store has room for some of the entries and not for all."""
+    problem = grouped(store, 5)
+    decision = whole(store, problem)
+    if cap == "FINDING_HISTORY_MAX":
+        store.link(FindingLink(problem[2], 2, "fix", "a" * 40))
+        decision, limit = whole(store, problem), 3
+    else:
+        with RackDb(path).read() as conn:
+            limit = conn.execute("SELECT SUM(bytes) FROM finding_entries").fetchone()[0] + 500  # an entry is about 170 bytes
+    before = everything(path)
+    monkeypatch.setattr(findings, cap, limit)
+    assert refusal(store.decide_problem, decision).code == code
+    assert everything(path) == before
+
+
+def test_an_entry_that_fails_halfway_takes_the_whole_decision_with_it(path, store):
+    problem = grouped(store, 5)
+    decision, before = whole(store, problem), everything(path)
+    with RackDb(path).write() as conn:
+        conn.execute(
+            "CREATE TRIGGER cut BEFORE INSERT ON finding_entries WHEN NEW.finding = 4 BEGIN SELECT RAISE(ABORT, 'cut'); END"
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="cut"):
+        store.decide_problem(decision)
+    assert everything(path) == before
+
+
+def test_two_operators_who_read_one_problem_have_one_winner(path, store):
+    problem = grouped(store, 3)
+    resolve, dismiss = whole(store, problem), whole(store, problem, "dismiss", "Expected")
+    won, lost = race(
+        path,
+        lambda db: store_at(path, db).decide_problem(resolve),
+        lambda db: store_at(path, db).decide_problem(dismiss),
+    )
+    assert {each.state for each in won} == {"resolved"}
+    assert (lost.code, lost.status) == ("stale_group", 409)
+    assert lost.reply()["current"] == [each.wire() for each in won]
+
+
+def test_a_member_that_joined_left_or_moved_makes_a_decision_stale(path, store):
+    head, first, second, other = several(store, 4)
+    join(store, first, head), join(store, second, head)
+    for change in (
+        lambda: join(store, other, head),
+        lambda: store.ungroup(FindingUngroup(other, standing(store, other).rev)),
+        lambda: store.claim(FindingFixClaim("fix-label-01", first, PULL), B),
+        lambda: store.capture(report("sub-again-01", repeats=second), B),
+        lambda: store.transition(FindingDecision("defer", first, standing(store, first).rev, "Later")),
+    ):
+        now = [each["id"] for each in refusal(store.decide_problem, FindingDecision("resolve", head, 1, "x", ())).more["current"]]
+        decision = whole(store, now)
+        change()
+        before = everything(path)
+        assert refusal(store.decide_problem, decision).code == "stale_group"
+        assert everything(path) == before
+    assert {each.state for each in store.decide_problem(whole(store, [head, first, second]))} == {"resolved"}
+
+
+def test_a_problem_never_passes_its_cap_with_what_a_head_brings(path, store, monkeypatch):
+    monkeypatch.setattr(findings, "FINDING_GROUP_MAX", 4)
+    a, a1, b, b1, b2 = several(store, 5)
+    join(store, a1, a), join(store, b1, b), join(store, b2, b)
+    before = everything(path)
+    assert refusal(join, store, a, b).code == "full" and refusal(join, store, b, a1).code == "full"
+    assert everything(path) == before
+    store.ungroup(FindingUngroup(b2, 2))
+    assert join(store, b, a1).same_as == a
+    assert [standing(store, each).same_as for each in (a1, b1, b2)] == [a, a, None]
+    assert join(store, b1, a).rev == 3, "a full problem still takes a link that adds nothing to it"
+
+
+def test_a_head_takes_its_members_along_and_back(store):
+    a, b, b1, c = several(store, 4)
+    join(store, b1, b), join(store, b, a), join(store, a, c)
+    assert [standing(store, each).same_as for each in (a, b, b1, c)] == [c, c, c, None]
+    assert store.ungroup(FindingUngroup(b, 2)).same_as is None
+    assert [standing(store, each).same_as for each in (a, b1)] == [c, b]
+    assert store.detail(FindingDetailRead(b)).history[0]["finding"] == c, "the head it was served with"
+
+
+def unchecked(path: Path, finding: str, other: str) -> None:
+    """A `repeat` link as a bridge from before problems stored it: whatever it named, with no check."""
+    entry = {"kind": "linked", "actor": {"kind": "operator"}, "link": {"kind": "repeat", "finding": other}}
+    text = json.dumps(entry, separators=(",", ":"))
+    with RackDb(path).write() as conn:
+        seq, rev = conn.execute("UPDATE findings SET rev = rev + 1 WHERE id = ? RETURNING seq, rev", (finding,)).fetchone()
+        conn.execute(
+            "INSERT INTO finding_entries (finding, rev, at, bytes, entry) VALUES (?, ?, 5, ?, ?)", (seq, rev, len(text), text)
+        )
+
+
+def test_the_links_of_an_older_bridge_group_in_the_order_they_were_made(path, store):
+    a, b, c, d, e = several(store, 5)
+    for finding, other in ((a, b), (b, c), (c, a), (d, a), (e, d)):
+        unchecked(path, finding, other)
+    # c → a would close a loop, so c stays the head; every other link lands on it.
+    assert [standing(store, each).same_as for each in (a, b, c, d, e)] == [c, c, None, c, c]
+    assert {each.same_as for each in store.page(FindingPageRead()).findings} == {None, c}
+    assert store.counts()["problems"]["open"] == 1
+    assert {each.state for each in store.decide_problem(whole(store, [c, a, b, d, e]))} == {"resolved"}
+    assert store.ungroup(FindingUngroup(b, 3)).same_as is None
+    assert standing(store, a).same_as == b, "a was linked to b before b joined c, so it leaves with b"
+
+
+def test_an_older_bridges_links_never_make_a_problem_the_wire_cannot_hold(path, store, monkeypatch):
+    monkeypatch.setattr(findings, "FINDING_GROUP_MAX", 3)
+    head, *others = several(store, 5)
+    for other in others:
+        unchecked(path, other, head)
+    assert [standing(store, each).same_as for each in others] == [head, head, None, None]
+    assert len(refusal(store.decide_problem, FindingDecision("resolve", head, 1, "x", ())).more["current"]) == 3
+
+
+def test_a_claim_and_a_report_share_their_producers_retry_ids(path, store):
+    made = store.capture(report("sub-label-01"), A).id
+    claimed = store.claim(FindingFixClaim("fix-label-01", made, PULL), A)
+    before = everything(path)
+    assert store.claim(FindingFixClaim("fix-label-01", made, PULL), A) == FindingReceipt(made, claimed.rev, replayed=True)
+    for call, body in (
+        (store.claim, FindingFixClaim("sub-label-01", made, PULL)),
+        (store.claim, FindingFixClaim("fix-label-01", made, f"{PULL}1")),
+        (store.capture, report("fix-label-01")),
+    ):
+        refused = refusal(call, body, A)
+        assert (refused.code, refused.more) == ("submission_conflict", {"id": made})
+    assert everything(path) == before
+
+
+def test_a_claim_moves_no_state_and_no_reviewer_makes_one(path, store):
+    made = store.capture(report(), A).id
+    store.transition(FindingDecision("defer", made, 1, "Later"))
+    store.claim(FindingFixClaim("fix-label-01", made, PULL), B)
+    now = standing(store, made)
+    assert (now.state, now.repeats, now.rev) == ("deferred", 0, 3) and now.seen_at == now.created_at
+    assert now.fix is not None and (now.fix["ref"], now.fix["by"]) == (PULL, "agent")
+    before = everything(path)
+    audit = producer_of(EXCHANGE["producers"]["audit-1"])
+    assert refusal(store.claim, FindingFixClaim("fix-label-02", made, PULL), audit).code == "no_writer"
+    assert refusal(store.claim, FindingFixClaim("fix-label-02", MISSING, PULL), B).code == "unknown_finding"
+    assert everything(path) == before
+
+
+def test_the_newest_fix_is_the_last_one_whoever_named_it(store):
+    made = store.capture(report(), A).id
+    store.claim(FindingFixClaim("fix-label-01", made, PULL), B)
+    assert store.link(FindingLink(made, 2, "fix", "a" * 40)).wire()["fix"]["by"] == "operator"
+    store.claim(FindingFixClaim("fix-label-02", made, f"{PULL}1"), B)
+    fix = standing(store, made).fix
+    assert fix is not None and (fix["ref"], fix["by"]) == (f"{PULL}1", "agent")
+
+
+@pytest.mark.parametrize("number", [2, 40])
+def test_a_read_asks_as_many_questions_of_one_finding_as_of_a_page(path, store, number):
+    problem = grouped(store, number)
+    store.claim(FindingFixClaim("fix-label-01", problem[1], PULL), B)
+    asked: list[str] = []
+
+    class Counted(RackDb):
+        def _open(self):
+            conn = super()._open()
+            conn.set_trace_callback(asked.append)
+            return conn
+
+    counted = FindingStore(Counted(path))
+    counted.page(FindingPageRead(limit=1))  # opens the file
+    for read in (lambda: counted.page(FindingPageRead(limit=100)), counted.counts):
+        asked.clear()
+        read()
+        assert len([each for each in asked if each.startswith("SELECT")]) == 3, asked
 
 
 # ── Caps refuse, and never evict ──────────────────────────────────────────────────────────────────────────────
@@ -559,6 +827,25 @@ def test_a_finding_that_holds_every_repeat_still_takes_a_decision(store, monkeyp
     store.capture(report("sub-again-01", repeats=made), B)
     assert refusal(store.capture, report("sub-again-02", repeats=made), B).code == "full"
     assert store.transition(FindingDecision("resolve", made, 2, "Fixed")).rev == 3
+
+
+def test_a_finding_that_holds_every_claim_still_takes_a_repeat_and_a_decision(store, monkeypatch):
+    monkeypatch.setattr(findings, "FINDING_CLAIMS_MAX", 1)
+    made = store.capture(report(), A).id
+    store.claim(FindingFixClaim("fix-label-01", made, PULL), B)
+    assert refusal(store.claim, FindingFixClaim("fix-label-02", made, PULL), B).code == "full"
+    assert store.claim(FindingFixClaim("fix-label-01", made, PULL), B).replayed, "a retry still answers"
+    assert store.capture(report("sub-again-01", repeats=made), B).rev == 3
+    assert store.transition(FindingDecision("resolve", made, 3, "Fixed")).rev == 4
+
+
+def test_a_producers_claims_count_with_its_reports(store, monkeypatch):
+    monkeypatch.setattr(findings, "FINDING_PRODUCER_MAX", 2)
+    made = store.capture(report(), A).id
+    store.claim(FindingFixClaim("fix-label-01", made, PULL), A)
+    assert refusal(store.claim, FindingFixClaim("fix-label-02", made, PULL), A).code == "full"
+    assert refusal(store.capture, report("sub-label-02"), A).code == "full"
+    assert store.claim(FindingFixClaim("fix-label-02", made, PULL), B).rev == 3
 
 
 def test_a_full_history_refuses_a_decision_and_keeps_the_last_one(path, store, monkeypatch):
@@ -600,6 +887,7 @@ def test_a_store_full_of_reports_still_takes_the_operators_decisions(path, store
             (store.capture, report("sub-label-03"), A),
             (store.capture, report("sub-label-04", repeats=made), B),
             (store.promote, FindingPromotion(NOTE, 1)),
+            (store.claim, FindingFixClaim("fix-label-01", made, PULL), B),
         ):
             assert refusal(write, *args).code == "full"
 
@@ -609,8 +897,10 @@ def test_a_store_full_of_reports_still_takes_the_operators_decisions(path, store
     assert store.transition(FindingDecision("resolve", made, 1, "Fixed")).state == "resolved"
     assert store.transition(FindingDecision("reopen", made, 2, "Still there")).state == "open"
     assert store.link(FindingLink(made, 3, "repeat", other)).rev == 4
+    assert [each.rev for each in store.decide_problem(whole(store, [other, made]))] == [2, 5]
+    assert store.ungroup(FindingUngroup(made, 5)).rev == 6
     reports_are_refused()
-    assert store_at(path).detail(FindingDetailRead(made)).finding.rev == 4
+    assert store_at(path).detail(FindingDetailRead(made)).finding.rev == 6
 
 
 def test_a_report_may_fill_the_store_up_to_the_reserve(path, store, monkeypatch):
@@ -685,6 +975,24 @@ def test_a_bad_action_is_invalid(body):
     assert refusal(action_request, body).code == "invalid"
 
 
+def test_a_problem_past_its_cap_or_named_twice_is_no_decision(store):
+    """The parser refuses too many before it reads any; the decision itself holds the same bounds, whoever makes it."""
+    names = [f"f-{n:012d}" for n in range(findings.FINDING_GROUP_MAX)]
+    body = {"action": "resolve", "id": MISSING, "if_rev": 1, "reason": "r", "group": True}
+    assert refusal(action_request, {**body, "members": [{"id": each, "if_rev": 1} for each in names]}).code == "invalid"
+    full = action_request({**body, "members": [{"id": each, "if_rev": 1} for each in names[1:]]})
+    assert isinstance(full, FindingDecision) and full.members is not None and len(full.members) == len(names) - 1
+    everyone = tuple(FindingMember(each, 1) for each in names)
+    for members in (everyone, (everyone[0], everyone[0]), (FindingMember(MISSING, 1),)):
+        assert refusal(FindingDecision, "resolve", MISSING, 1, "r", members).code == "invalid"
+    with pytest.raises(ValueError, match="decide_problem"):
+        store.transition(full)
+
+
+def test_a_claim_needs_a_retry_id_of_the_wires():
+    assert refusal(FindingFixClaim, "short", MISSING, PULL).code == "invalid"
+
+
 def test_a_decision_is_one_of_the_four():
     assert refusal(FindingDecision, "delete", MISSING, 1, "r").code == "invalid"
 
@@ -718,7 +1026,8 @@ def test_a_rack_db_from_before_the_store_is_migrated_in_place_and_reopens(path):
     conn.close()
 
     upgraded = store_at(path)
-    assert upgraded.counts() == dict.fromkeys(FINDING_STATES, 0)
+    none_wait = {"open": 0, "fix_waits": 0, "came_back": 0}
+    assert upgraded.counts() == {**dict.fromkeys(FINDING_STATES, 0), "problems": none_wait}
     made = upgraded.promote(FindingPromotion(NOTE, 4))
     assert made.wire()["note"] == {"key": NOTE, "rev": 4, "text": "written before", "updated_at": 7}
     decided = upgraded.transition(FindingDecision("dismiss", made.id, 1, "Expected"))

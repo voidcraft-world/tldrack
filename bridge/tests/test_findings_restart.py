@@ -59,7 +59,8 @@ class Launch(Findings):
 
     def beside(self, lineage: str) -> tuple[dict | None, dict]:
         """What the page draws for one session: its checklist, and its findings by state."""
-        return self.read(f"lineage={lineage}")[1]["progress"], self.counts(f"lineage={lineage}")[1]
+        counted = self.counts(f"lineage={lineage}")[1]
+        return self.read(f"lineage={lineage}")[1]["progress"], {state: counted[state] for state in NONE_HELD}
 
 
 @pytest.fixture

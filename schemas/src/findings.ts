@@ -30,7 +30,7 @@
  *   link that would put a head under its own problem is refused (`group_cycle`). A head that joins another problem brings
  *   its members, and takes them along when it is ungrouped. Each finding keeps its own observer, history and state.
  *   A store may hold `repeat` links from before problems, which nothing checked. They group too, taken in the order they
- *   were made; one that would close a loop groups nothing.
+ *   were made; one that would close a loop, or pass FINDING_GROUP_MAX, groups nothing.
  * - **A problem is decided whole, or not at all.** A decision with `group: true` names the head and every member, each at
  *   the rev that was read. One that has moved, joined or left since makes it stale (`stale_group`), and the 409 carries
  *   the problem as it stands. In one transaction the decision then enters every finding whose state it applies to; one
