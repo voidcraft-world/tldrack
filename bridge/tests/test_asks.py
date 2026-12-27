@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import time
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 import pytest
 
@@ -247,11 +248,12 @@ def test_the_row_asks_until_the_answer_and_then_is_what_the_hooks_say(rack):
 
 
 def test_three_sleeps_are_one_notice(rack):
-    hook(rack, prompt("plant one"), ASK)
-    first = row_of(rack)["age_seconds"]
-    time.sleep(0.25)
-    row = hook(rack, SLEEP, SLEEP, SLEEP)
-    assert row["age_seconds"] >= first + 0.2, "a sleep restarted the wait, so the phone's grace would never pass"
+    with patch.object(main_module, "time", wraps=time) as clock:
+        clock.monotonic.return_value = NOW
+        hook(rack, prompt("plant one"), ASK)
+        clock.monotonic.return_value = NOW + 3
+        row = hook(rack, SLEEP, SLEEP, SLEEP)
+    assert row["age_seconds"] == 3, "a sleep restarted the wait, so the phone's grace would never pass"
     assert moves(rack).count("attention") == 1
 
 
