@@ -1933,9 +1933,20 @@ function reveal_current(): void {
 }
 watch(list_el, (list, _, cleanup) => {
     if (!list) return;
-    const resize = new ResizeObserver(measure_current);
+    // Showing the shortcut resizes this list. Measure after the observer finishes delivering this frame.
+    let frame: number | undefined;
+    const resize = new ResizeObserver(() => {
+        if (frame === undefined)
+            frame = requestAnimationFrame(() => {
+                frame = undefined;
+                measure_current();
+            });
+    });
     resize.observe(list);
-    cleanup(() => resize.disconnect());
+    cleanup(() => {
+        resize.disconnect();
+        if (frame !== undefined) cancelAnimationFrame(frame);
+    });
 });
 watch(() => shown_rows.value.findIndex((row) => row.focused), measure_current, { flush: 'post' });
 const pr_panel_prefix = useId();
@@ -5046,7 +5057,7 @@ span.mark__open-work {
         opacity: 1;
     }
     50% {
-        opacity: 0.35;
+        opacity: 0.78;
     }
 }
 .mark--background {
@@ -5058,7 +5069,14 @@ span.mark__open-work {
         opacity: 1;
     }
     50% {
-        opacity: 0.55;
+        opacity: 0.86;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .mark--attention,
+    .mark--background {
+        animation: none;
     }
 }
 

@@ -595,6 +595,21 @@ test('previous skips ended sessions and command shortcuts leave search typing al
 });
 
 test('the offscreen session shortcut returns to the current row', async () => {
+    let resized!: () => void;
+    vi.stubGlobal('ResizeObserver', class {
+        private notify: () => void;
+        constructor(notify: () => void) {
+            this.notify = notify;
+        }
+        observe(target: Element) {
+            if (target.matches('.rack__list')) resized = this.notify;
+        }
+        unobserve() {}
+        disconnect() {}
+    });
+    const schedule = vi.fn((_fn: FrameRequestCallback) => 42);
+    vi.stubGlobal('requestAnimationFrame', schedule);
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
     const { view } = list();
     await update();
     const scroll = view.get('.rack__list');
@@ -602,14 +617,21 @@ test('the offscreen session shortcut returns to the current row', async () => {
     vi.spyOn(scroll.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 10, 300, 150));
     const rect = vi.spyOn(view.get('.row--focused').element, 'getBoundingClientRect');
     rect.mockReturnValue(new DOMRect(0, 200, 300, 30));
-    await scroll.trigger('scroll');
+    schedule.mockClear();
+    resized();
+    resized();
+    expect(schedule).toHaveBeenCalledOnce();
+    schedule.mock.calls[0][0](0);
+    await nextTick();
     expect(view.get('.rack__jump').text()).toContain('↓ alpha');
     await view.get('.rack__jump').trigger('click');
     expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalledWith({ block: 'center' });
     rect.mockReturnValue(new DOMRect(0, 50, 300, 30));
     await scroll.trigger('scroll');
     expect(view.find('.rack__jump').exists()).toBe(false);
+    resized();
     view.unmount();
+    expect(cancelAnimationFrame).toHaveBeenCalledWith(42);
 });
 
 test('density changes spacing while keeping session emojis and worktree status words', async () => {
