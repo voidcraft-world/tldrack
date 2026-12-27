@@ -139,7 +139,7 @@ export function opening_tab(count: LessonsCount): LessonsTab {
 }
 
 const EMPTY_WORDS: Readonly<Partial<Record<LessonsTab, string>>> = {
-    waiting: 'Every finished run was read.',
+    waiting: 'No finished run to reflect on.',
     runs: 'No LEAD run has ended since lessons were switched on.',
     lessons: 'No lessons yet. REFLECT on a finished run drafts one, when it has something to teach.',
     draft: 'No draft waits for a decision.',
@@ -235,7 +235,8 @@ export function reflect_cost({ friction }: Pick<LessonRun, 'friction'>): string 
 
 /** What the second press of REFLECT ALL does. `older`: runs that are not on this page yet. */
 export function reflect_all_text({ runs, sessions }: ReturnType<typeof make_reflect_all>, older: boolean): string {
-    const cost = sessions === 0 ? 'no session' : sessions === 1 ? '1 session, on your plan' : `${sessions} sessions on your plan, one after another`;
+    const cost =
+        sessions === 0 ? 'no session' : sessions === 1 ? '1 session, on your plan' : `${sessions} sessions on your plan, one after another`;
     return `Press again to read ${plural(runs.length, 'run')}: ${cost}.${older ? ' Older runs are not among them.' : ''}`;
 }
 
@@ -509,7 +510,8 @@ export function outcome_text(outcome: LessonsOutcome): string {
             return 'Sending…';
         case 'done': {
             const { current, replayed } = outcome;
-            if (current.kind === 'run') return replayed ? 'It was pressed already.' : 'Pressed. It is read as soon as the runs before it are.';
+            if (current.kind === 'run')
+                return replayed ? 'It was pressed already.' : 'Pressed. It is read as soon as the runs before it are.';
             return outcome.sent.action === 'renew' ? 'Recorded: Renewed.' : `Recorded: ${STANDING_WORDS[current.lesson.state]}.`;
         }
         case 'conflict':

@@ -842,6 +842,8 @@ BEGIN SELECT RAISE(ABORT, 'a draft never changes'); END;
 #: the session's own. SQLite cannot drop a CHECK, so V23's table is made again without that one, with the same rows, indexes
 #: and triggers. No table refers to it.
 _SCHEMA_V27 = """
+-- jscpd:ignore-start
+-- V23's table, less one CHECK, as it stood at this rung: a rung is never edited, so nothing is shared.
 CREATE TABLE lesson_reflections_v27 (
     seq INTEGER PRIMARY KEY,
     run_id TEXT NOT NULL,
@@ -879,6 +881,7 @@ WHEN OLD.sent_at IS NOT NULL
 BEGIN SELECT RAISE(ABORT, 'an attempt is sent once'); END;
 CREATE TRIGGER lesson_reflections_end_once BEFORE UPDATE ON lesson_reflections WHEN OLD.state <> 'running'
 BEGIN SELECT RAISE(ABORT, 'an attempt that is over never changes'); END;
+-- jscpd:ignore-end
 """
 
 MIGRATIONS: tuple[str, ...] = (
