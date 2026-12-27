@@ -41,7 +41,13 @@ export const STATE_WORDS: Readonly<Record<FindingState, string>> = {
     dismissed: 'Dismissed',
 };
 
-const ENTRY_WORDS = { captured: 'Reported', promoted: 'Kept from a note', repeated: 'Seen again' } as const;
+const ENTRY_WORDS = {
+    captured: 'Reported',
+    promoted: 'Kept from a note',
+    repeated: 'Seen again',
+    ungrouped: 'Taken out of its problem',
+    claimed: 'Fix claimed',
+} as const;
 
 /** The head's readout, folded or open. */
 export function count_text(count: FindingsCount): string {

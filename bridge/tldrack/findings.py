@@ -64,6 +64,8 @@ from tldrack.shared_memory import (
 FINDINGS_ROUTE = "/findings"
 FINDINGS_COUNTS_ROUTE = "/findings/counts"
 FINDINGS_ACTION_ROUTE = "/findings/action"
+FINDINGS_FIX_ROUTE = "/findings/fix"
+FINDINGS_MATCH_ROUTE = "/findings/match"
 
 FINDING_DESCRIPTION_MAX_BYTES = 4096
 FINDING_NOTE_MAX_BYTES = 2048
@@ -74,6 +76,8 @@ FINDING_SUBMISSION_MAX_BYTES = 16 * 1024
 FINDING_BODY_MAX_BYTES = 36 * 1024
 FINDING_HISTORY_MAX = 500
 FINDING_REPEATS_MAX = 100
+FINDING_CLAIMS_MAX = 50
+FINDING_GROUP_MAX = 100
 FINDING_PRODUCER_MAX = 200
 FINDING_STORE_MAX = 10_000
 FINDING_STORE_MAX_BYTES = 64 * 1024 * 1024
@@ -81,6 +85,7 @@ FINDING_STORE_DECISION_BYTES = 4 * 1024 * 1024
 FINDINGS_PAGE_DEFAULT = 25
 FINDINGS_PAGE_MAX = 100
 FINDING_HISTORY_PAGE = 50
+FINDING_MATCHES_MAX = 5
 FINDING_ERROR_MAX = 500
 
 FINDING_ID_RE = re.compile(r"f-[0-9a-f]{12}")
@@ -92,6 +97,8 @@ FINDING_NOTE_PREFIX = "observations/"
 
 FINDING_STATES = ("open", "deferred", "resolved", "dismissed")
 FINDING_DECISIONS = ("defer", "resolve", "dismiss", "reopen")
+FINDING_STANDINGS = ("came_back", "fix_waits", "open", "deferred", "resolved", "dismissed")
+FINDING_STRENGTHS = ("strong", "weak")
 #: What each decision applies to, and the state it leaves.
 FINDING_TRANSITIONS: Mapping[str, tuple[tuple[str, ...], str]] = MappingProxyType(
     {
@@ -107,10 +114,13 @@ FINDING_REFUSALS: Mapping[str, int] = MappingProxyType(
         "no_writer": 403,
         "not_operator": 403,
         "stale_rev": 409,
+        "stale_group": 409,
         "stale_note": 409,
         "submission_conflict": 409,
         "unknown_finding": 422,
         "bad_transition": 422,
+        "group_cycle": 422,
+        "not_grouped": 422,
         "not_a_note": 422,
         "off": 503,
         "full": 507,
