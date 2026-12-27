@@ -17,7 +17,7 @@ import test_findings
 from test_findings import agent, report
 from test_shared_memory import Clock, HeldDb
 
-from tldrack import rack_db
+from tldrack import findings, rack_db
 from tldrack.findings import FINDING_CLAIMS_MAX, FindingFixClaim, FindingRefused, FindingStore
 from tldrack.fixes import wire
 from tldrack.fixes.engine import FixEngine, Rack, wire_job
@@ -252,6 +252,12 @@ def test_a_pull_request_is_written_the_one_way(link):
 # ── One press, one job ───────────────────────────────────────────────────────────────────────────────────────────
 
 
+def test_an_id_that_is_taken_is_not_given_again(path):
+    ids = iter(["FIX-00000001", "FIX-00000001", "FIX-00000002"])
+    store = FixStore(RackDb(path), lambda job: job, new_id=lambda: next(ids))
+    assert queued(store, path, 2) == ["FIX-00000001", "FIX-00000002"]
+
+
 def test_a_press_that_made_no_job_is_not_kept(path):
     store = store_at(path)
     (one,) = problems(path)
@@ -391,6 +397,28 @@ def test_ready_and_its_claim_are_one_write(path, monkeypatch):
     assert everything(path) == before
     assert store.ready(claimed.lineage, "wt", PULL).job["pr"] == PULL
     assert moves(path, job)[-1] == ("ready", "ready", claimed.lineage)
+
+
+def test_a_claim_that_is_refused_for_another_reason_is_not_called_full(path, monkeypatch):
+    store = store_at(path)
+    queued(store, path)
+    lineage = store.claim().lineage
+
+    def refuses(*_args):
+        raise FindingRefused("no_writer", "a fix is claimed by a session")
+
+    monkeypatch.setattr(FindingStore, "claim_in", refuses)
+    with pytest.raises(FindingRefused):
+        store.ready(lineage, "wt", PULL)
+    with pytest.raises(ValueError):
+        FixRefused("zebra", "not a refusal of the wire")
+
+
+def test_a_store_with_no_room_for_a_claim_starts_no_job(path, monkeypatch):
+    (one,) = problems(path)
+    monkeypatch.setattr(findings, "FINDING_STORE_MAX_BYTES", 1)
+    (said,) = store_at(path).start("press-000001", [Asked(one, 1, BOX)], [BOX]).subjects
+    assert said.outcome == "full"
 
 
 def test_a_refusal_quotes_nothing_it_was_given(path):

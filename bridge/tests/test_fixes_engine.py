@@ -442,6 +442,13 @@ def test_no_job_is_started_by_an_engine_that_was_stopped(world):
     assert world.starts == []
 
 
+def test_an_engine_that_is_stopped_in_a_pass_starts_no_more_of_it(world):
+    jobs = queued(world.store, world.path, 3)
+    world.before_start = world.engine.stop
+    world.advance()
+    assert [start.job for start in world.starts] == jobs[:1]
+
+
 # ── The thread ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 

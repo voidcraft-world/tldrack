@@ -71,10 +71,9 @@ class SessionEngine:
 
     def advance(self) -> None:
         """One pass: start what can start now."""
-        raise NotImplementedError
 
     def _log(self, line: str) -> None:
-        raise NotImplementedError
+        """Say this line in the bridge's log."""
 
     # ── When it looks ──
 

@@ -45,12 +45,13 @@ class Worktrees:
 
     def repositories(self) -> list[str] | None:
         """The keys of the repositories that are served, or None: there is no plugin that can start a job."""
-        rows = self._rows()
+        rows = self._rows(self.plugin())
         return list(rows) if rows is not None else None
 
     def start(self, start: Start) -> str | None:
         """Have the session made. None: it is under way. Else why not, as the wire's `held`: nothing was started then."""
-        rows = self._rows()
+        plugin = self.plugin()
+        rows = self._rows(plugin)
         if rows is None:
             return "no_worktrees"
         row = rows.get(start.repository)
@@ -65,9 +66,6 @@ class Worktrees:
             "profile": start.profile,
             "permission_mode": WORKER_PERMISSION_MODE,
         }
-        plugin = self.plugin()
-        if plugin is None:
-            return "no_worktrees"
         status, said = plugin.create_session({**body, "base": base}, start.lineage)[:2]
         if status == 409:  # an earlier start of this job left its branch
             status, said = plugin.create_session({**body, "existing": True}, start.lineage)[:2]
@@ -80,8 +78,8 @@ class Worktrees:
         said = plugin.create_status(repository, job) if hasattr(plugin, "create_status") else None
         return said if isinstance(said, str) else None
 
-    def _rows(self) -> dict[str, dict[str, Any]] | None:
-        plugin = self.plugin()
+    @staticmethod
+    def _rows(plugin: Any) -> dict[str, dict[str, Any]] | None:
         if not hasattr(plugin, "create_session"):
             return None
         status, said = plugin.handle_get("/repos", {})[:2]
