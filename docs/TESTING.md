@@ -251,8 +251,8 @@ A rack whose reviewer is a test double: `--tldrack "uv run --project bridge pyth
 the findings page starts one that reads `tldrack fix brief` (`fix-jobs.e2e.ts`). The steps
 of a playbook run are the same doubles, started by the bridge's own engine: each runs `tldrack playbook brief` by itself, and
 the journey types its `ask` and `done` into its pane (`playbooks.e2e.ts`, `playbooks-learned.e2e.ts`, and
-`accessibility.e2e.ts` for a board that runs). So is the session that REFLECT starts, which sends the answer the journey left
-for it (`lessons.e2e.ts`). A double proves the transport and never what a model finds, nor whether a
+`accessibility.e2e.ts` for a board that runs). So is the session that REFLECT or MAKE A LESSON starts, which sends the answer the journey left
+for it (`lessons.e2e.ts`, `problem-lesson.e2e.ts`). A double proves the transport and never what a model finds, nor whether a
 lesson is any good. The invented cases and the
 score to hold a real answer to: `scripts/review_cases.py`. Two scripts ask a real model, only with `--send`, and no test
 runs either with a login: `scripts/review_trial.py`, now at its second round of at most two calls, and

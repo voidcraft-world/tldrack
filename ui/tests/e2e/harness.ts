@@ -669,6 +669,11 @@ export async function set_feature(key: string, on: boolean): Promise<void> {
     await bridge_json('/features', await operator_json({ set: { [key]: on } }));
 }
 
+/** A press of the operator's about a lesson, for one that the journey is not about. */
+export async function decide_lesson<T>(action: object): Promise<T> {
+    return bridge_json<T>('/lessons/action', await operator_json(action));
+}
+
 /** Make these directories in the rack's root, and save them as the launch directories, as the Settings page does: their paths. */
 export async function save_directories(...names: string[]): Promise<string[]> {
     const paths = names.map((name) => join(current_rack().root, name));

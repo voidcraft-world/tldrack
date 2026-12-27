@@ -53,6 +53,8 @@ const ResolveFixed = defineAsyncComponent(() => import('./ResolveFixed.vue'));
 // Beside the list, which does not wait for them.
 const FixDesk = defineAsyncComponent(() => import('./FixDesk.vue'));
 const FixState = defineAsyncComponent(() => import('./FixState.vue'));
+// Read once a problem is opened with lessons on.
+const MakeLesson = defineAsyncComponent(() => import('./MakeLesson.vue'));
 
 /** Rows drawn at once: a store holds up to ten thousand findings. */
 const ROWS_STEP = 100;
@@ -60,8 +62,10 @@ const ROWS_STEP = 100;
 const props = defineProps<{
     /** The finding that another section asked to see. */
     target: string | null;
+    /** LESSONS has a tab, so a problem can teach one, and it opens there. */
+    has_lessons?: boolean;
 }>();
-const emit = defineEmits<{ gone: [] }>();
+const emit = defineEmits<{ gone: []; show_lesson: [id: string] }>();
 
 const section = use_section(create_findings_owner, () => emit('gone'));
 /** The last press was one of many from one box above the list, which says itself what came of it. */
@@ -492,6 +496,15 @@ async function show_session(session: string, label: string): Promise<void> {
                         :landed="landed_words"
                         @fix="ask_fix([open.id])"
                         @stop="fixes.stop"
+                        @show_session="show_session"
+                    />
+                    <MakeLesson
+                        v-if="has_lessons"
+                        :id="open.id"
+                        :key="open.id"
+                        :reports="open.reports"
+                        :live="live"
+                        @show_lesson="emit('show_lesson', $event)"
                         @show_session="show_session"
                     />
                 </ProblemPane>

@@ -11,7 +11,7 @@ import { computed, defineAsyncComponent, ref } from 'vue';
 
 import { create_feature_switch } from '../agent-rack/feature-switch.ts';
 import { create_findings_owner } from '../agent-rack/findings-client.ts';
-import { create_lessons_owner } from '../agent-rack/lessons-client.ts';
+import { create_lessons_owner, type LessonsCommand } from '../agent-rack/lessons-client.ts';
 import { focus_text, show_on_rack } from '../agent-rack/rack-focus-ask.ts';
 import { create_review_owner, type ReviewsCommand } from '../agent-rack/review-client.ts';
 import { create_script_runs_owner } from '../agent-rack/script-runs-client.ts';
@@ -29,7 +29,7 @@ const ScriptRunsBar = defineAsyncComponent(() => import('../agent-rack/ScriptRun
 
 const props = defineProps<{
     tab: PageTab;
-    /** What was asked to be seen here: in MEMORY, a key; in REVIEWS, the address that asked. */
+    /** What was asked to be seen here: in LESSONS, a lesson; in MEMORY, a key; in REVIEWS, the address that asked. */
     target: string | null;
     /** MEMORY has a tab, so a key can open in it. FINDINGS has the same switch. */
     has_memory: boolean;
@@ -80,6 +80,15 @@ async function select(session: string): Promise<void> {
     said.value = focus_text(await show_on_rack(session, { base_url }), name);
 }
 
+/** The section opens itself, once: then it opens on the lesson that was asked for. */
+let lesson_ask = props.target;
+function act_lessons(command: LessonsCommand): void {
+    lessons?.act(JSON.stringify(command));
+    if (command.do !== 'open' || lesson_ask === null) return;
+    lessons?.act(JSON.stringify({ do: 'read', id: lesson_ask } satisfies LessonsCommand));
+    lesson_ask = null;
+}
+
 const reveal = ref<{ key: string; at: number } | null>(null);
 /** A key that was asked for may be any key, so MEMORY then opens on all of them. */
 function act_memory(action: string): void {
@@ -108,9 +117,11 @@ const promote = (key: string, rev: number): void =>
         <LessonsBar
             v-else-if="lessons?.view.value"
             :lessons="lessons.view.value"
+            :has_findings="has_memory"
             always_open
-            @act="(command) => lessons?.act(JSON.stringify(command))"
+            @act="act_lessons"
             @select="select"
+            @show_finding="(id) => emit('go', 'findings', id)"
         />
         <ReviewPanel
             v-else-if="reviews?.view.value"

@@ -354,9 +354,11 @@ A model challenges a session's branch or last turn from pinned evidence (`review
 
 ## LEAD lessons
 
-A rack session reads one finished LEAD run and drafts at most one lesson, which the operator keeps or drops (wire: `schemas/src/lessons.ts`; package map: `tldrack/lessons/__init__.py`). Off by default (`features.py` `lead_lessons`): off, every `/lessons` route is a 503. `GET /lessons` and `/lessons/counts` read; `GET /lessons/comparison` also stores, once each (`tldrack/lessons/compare.py`); `POST /lessons/action` is the operator's, behind the decision secret. `POST /lead/lesson` (`tldrack lead lesson`) is a worker's report that a lesson its step was given is wrong, by its pane alone. `POST /lessons/session`: `lessons/session.py`.
+A rack session reads one finished LEAD run, or one problem that keeps being reported, and drafts at most one lesson, which the operator keeps or drops (wire: `schemas/src/lessons.ts`; package map: `tldrack/lessons/__init__.py`). Off by default (`features.py` `lead_lessons`): off, every `/lessons` route is a 503. `GET /lessons` and `/lessons/counts` read; `GET /lessons/comparison` also stores, once each (`tldrack/lessons/compare.py`); `POST /lessons/action` is the operator's, behind the decision secret. `POST /lead/lesson` (`tldrack lead lesson`) is a worker's report that a lesson its step was given is wrong, by its pane alone. `POST /lessons/session`: `lessons/session.py`.
 
 - **Only a press starts a session, and ending a run never touches this**: add nothing of it to `verb_end` or `LeadRuns.end`. Owned by `tldrack/lessons/service.py` — see the note there.
+- **A problem's lesson counts in no run's place**, and a press on one needs `shared_memory` too. What of a problem is read:
+  owned by `tldrack/lessons/problem.py` — see the note there.
 - **A change step's lessons are chosen once, at its first spawn, and its lead must not learn of them**: nothing about them in a lead's status, event, wake, tell or reply. A fault in choosing never stops the spawn. Owned by `tldrack/lessons/assign.py` — see the note there.
 - **Only the operator's `applied` retires a lesson that became code**, never the pull request that claims it. Owned by `tldrack/lessons/store.py` — see the note there.
 - **Run text and lesson text stay on their routes**: never in a log, push, snapshot, event or hook reply.

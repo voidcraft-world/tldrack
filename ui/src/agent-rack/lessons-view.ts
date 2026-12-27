@@ -149,10 +149,11 @@ export const empty_text = (tab: LessonsTab): string =>
 
 // ── a run ────────────────────────────────────────────────────────────────────
 
-const TRY_AGAIN = 'Press REFLECT to try again.';
-const THEN_AGAIN = 'Then press REFLECT again.';
+const REFLECT = 'REFLECT';
+const TRY_AGAIN = `Press ${REFLECT} to try again.`;
+const THEN_AGAIN = `Then press ${REFLECT} again.`;
 const SAME_AGAIN = 'Nothing to do: another try would give the same.';
-const FAULT = 'Press REFLECT again. If it stays so, this is a fault in the bridge: update tldrack and restart it.';
+const FAULT = `Press ${REFLECT} again. If it stays so, this is a fault in the bridge: update tldrack and restart it.`;
 
 /** Why an attempt failed, and what to do about it. Those of the call that read runs before rack sessions did share a review's words. */
 export const FAILED_WORDS: Readonly<Record<LessonFailedReason, { why: string; fix: string }>> = {
@@ -168,15 +169,15 @@ export const FAILED_WORDS: Readonly<Record<LessonFailedReason, { why: string; fi
     canary_failed: { why: UNAVAILABLE_WORDS.canary_failed, fix: `Run \`tldrack review prove\` to see where. ${THEN_AGAIN}` },
     plan_unknown: { why: UNAVAILABLE_WORDS.plan_unknown, fix: THEN_AGAIN },
     plan_window: { why: UNAVAILABLE_WORDS.plan_window, fix: `Wait until the plan’s window resets. ${THEN_AGAIN}` },
-    no_steps: { why: 'the run has no steps to read', fix: SAME_AGAIN },
-    too_large: { why: 'the run is too large to send, even with its longest texts left out', fix: SAME_AGAIN },
-    invalid_packet: { why: 'the bridge made a summary of the run that it may not send', fix: FAULT },
+    no_steps: { why: 'it has no steps to read', fix: SAME_AGAIN },
+    too_large: { why: 'it is too large to send, even with its longest texts left out', fix: SAME_AGAIN },
+    invalid_packet: { why: 'the bridge made a summary of it that it may not send', fix: FAULT },
     no_session: { why: 'no rack session could be started', fix: `Check that an account can start one with + NEW. ${THEN_AGAIN}` },
     session_closed: { why: 'its session closed before it answered', fix: TRY_AGAIN },
     cancelled: { why: 'it was cancelled, as when lessons are switched off', fix: TRY_AGAIN },
     interrupted: { why: INCOMPLETE_WORDS.interrupted, fix: TRY_AGAIN },
     timeout: { why: 'it ran out of time', fix: TRY_AGAIN },
-    limit_reached: { why: 'it reached its cap, which says nothing about the run', fix: TRY_AGAIN },
+    limit_reached: { why: 'it reached its cap, which says nothing about what it read', fix: TRY_AGAIN },
     output_too_large: { why: 'the model wrote more than is accepted', fix: TRY_AGAIN },
     client_error: { why: INCOMPLETE_WORDS.client_error, fix: TRY_AGAIN },
     no_answer: { why: 'the model returned no answer that can be read', fix: TRY_AGAIN },
@@ -189,19 +190,20 @@ const NONE_WORDS: Readonly<Record<LessonNoneReason, string>> = {
     nothing_new: 'No lesson: nothing new',
 };
 
-/** How the newest attempt to read a run stands. `stopped` reached its cap; `fix` is what to do about it, if anything. */
+/** How the newest attempt to read a run or a problem stands. `stopped` reached its cap; `fix` is what to do about it, if anything. */
 export interface RunReading {
     tone: 'waiting' | 'running' | 'read' | 'stopped' | 'failed';
     text: string;
     fix: string | null;
 }
 
-export function run_reading({ reflection, session }: Pick<LessonRun, 'reflection' | 'session'>): RunReading {
+/** `press`: what the button that reads it again is called. */
+export function run_reading({ reflection, session }: Pick<LessonRun, 'reflection' | 'session'>, press = REFLECT): RunReading {
     if (reflection === null) return { tone: 'waiting', text: 'Not read yet', fix: null };
     const { state, reason, lesson } = reflection;
     switch (state) {
         case 'running':
-            if (reflection.sent_at === null) return { tone: 'running', text: 'Queued: runs are read one at a time', fix: null };
+            if (reflection.sent_at === null) return { tone: 'running', text: 'Queued: one is read at a time', fix: null };
             return { tone: 'running', text: session ? `Being read in ${session}` : 'Being read…', fix: null };
         case 'lesson':
             return { tone: 'read', text: `Gave the lesson ${lesson}`, fix: null };
@@ -210,7 +212,8 @@ export function run_reading({ reflection, session }: Pick<LessonRun, 'reflection
         case 'none':
             return { tone: 'read', text: NONE_WORDS[reason as LessonNoneReason], fix: null };
         case 'failed': {
-            const { why, fix } = FAILED_WORDS[reason as LessonFailedReason];
+            const { why, fix: words } = FAILED_WORDS[reason as LessonFailedReason];
+            const fix = words.replace(REFLECT, press);
             return lesson_run_stopped({ reflection })
                 ? { tone: 'stopped', text: `Stopped: ${why}. Used ${attempt_usage(reflection)}`, fix }
                 : { tone: 'failed', text: `Not read: ${why}`, fix };
@@ -478,8 +481,11 @@ export function make_decision(
 
 // ── what came of it ──────────────────────────────────────────────────────────
 
-/** The run or the lesson an action is about. */
-const target_of = (action: LessonAction): string => (action.action === 'reflect' ? action.run : action.id);
+/** The run, the problem or the lesson an action is about. */
+function target_of(action: LessonAction): string {
+    if (action.action === 'reflect') return action.run;
+    return action.action === 'reflect_problem' ? action.problem : action.id;
+}
 
 /** The last press's outcome about one run or lesson; null when it was about something else. */
 export function outcome_for(press: LessonsPress | null, id: string): LessonsOutcome | null {

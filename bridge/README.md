@@ -240,6 +240,11 @@ on a run:
 - A reflection that fails says why, and you can press again. A restart ends one that was running or queued and starts nothing.
 - Runs that ended before you first switched this on are not offered.
 
+**MAKE A LESSON** does the same with a problem under FINDINGS that has three reports or more, also once it is resolved. It needs
+**Shared memory** too. The session gets the reports, the fix, your decisions and the lessons of the repository that you choose
+beside the button, and answers why so many sessions met the problem and what would have stopped it. A problem is read once. If it
+is reported again after its lesson became code, the lesson says that the change did not stop it.
+
 A reflection never holds up or changes how a run ends.
 
 ## What runs where

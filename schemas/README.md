@@ -27,7 +27,7 @@ and on-disk rows are strict.
 | `script-runs` | Recent script runs, call traces and source replies |
 | `agent-history` | The session ledger's search, conversations and REVIEW thread join |
 | `lead` | LEAD runs, steps, the reviews a run may use, and the decision inbox |
-| `lessons` | What a reflection on one finished LEAD run reads and answers, and the wire of `/lessons`: stored lessons and their states, the operator's actions, what a step was given, wrong reports, counts and pages. It also says when a lesson became code (`applied`), whether it came back, and whether it keeps recurring, which no bridge sends yet. The bridge serves the reads and the operator's actions; a kept lesson reaches a step in its worker's brief |
+| `lessons` | What a reflection on one finished LEAD run, or on one reported problem, reads and answers, and the wire of `/lessons`: stored lessons and their states, the operator's actions, what a step was given, wrong reports, counts and pages. It also says when a lesson became code (`applied`), whether it came back, and whether it keeps recurring, which no bridge sends yet. The bridge serves the reads and the operator's actions; a kept lesson reaches a step in its worker's brief |
 | `next-step` | The suggested next step on a finished turn |
 | `resource-lease` | The lease on a machine's GPU memory, Claude login and CPU |
 | `closed-sessions` | Recent closes the rack can reopen |

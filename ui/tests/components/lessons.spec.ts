@@ -22,6 +22,7 @@ import {
     type LessonsPreview,
     type LessonsView,
 } from '../../src/agent-rack/lessons-client.ts';
+import { CAME_BACK, DRAFT_OF_A_PROBLEM, TAUGHT_AGAIN } from '../lesson-problems.ts';
 import { DRAFT, KEPT, WAITING_RUN, reply } from '../lessons-exchange.ts';
 
 const DAY = 24 * 60 * 60;
@@ -540,4 +541,26 @@ test('from a finished run to a kept lesson on the page alone, over a scripted br
     } finally {
         owner.dispose();
     }
+});
+
+// ── a lesson from a problem ─────────────────────────────────────────────────
+
+test('a lesson of a problem says so, and leads to every problem it is about; a page without FINDINGS only says it', async () => {
+    const lesson = DRAFT_OF_A_PROBLEM.lesson!;
+    const view = bar(reading({ id: lesson.id, lesson, source: DRAFT_OF_A_PROBLEM.source, history: DRAFT_OF_A_PROBLEM.history, preview: null }), { has_findings: true });
+    expect(view.get('.origin').text()).toContain(`From the reported problem ${lesson.problem} in ${lesson.repository}`);
+    expect(view.text()).toContain('WHAT WAS TRIED');
+    expect(view.text()).not.toContain('null');
+    await act(view, 'show-problem').trigger('click');
+    const show = (record: LessonRecord) => view.setProps({ lessons: reading({ id: record.id, lesson: record, preview: null }) });
+    await show(TAUGHT_AGAIN);
+    expect(view.get('.origin').text()).toContain('taught again by 1 reported problem');
+    await act(view, 'show-again').trigger('click');
+    await show(CAME_BACK);
+    expect(view.get('.origin__line--bad').text()).toContain('after it became code');
+    expect(view.emitted('show_finding')).toEqual([[lesson.problem], [TAUGHT_AGAIN.again_problems!.problem]]);
+    await view.setProps({ has_findings: false });
+    expect(view.findAll('.origin button')).toEqual([]);
+    await view.setProps({ lessons: reading() });
+    expect(view.get('.origin').text()).toContain(`From ${DRAFT.run} in`);
 });

@@ -212,8 +212,8 @@ const lessons_command_schema = z.discriminatedUnion('do', [
     /** Open the comparison, or read it again, of this repository or of the bridge's own choice. */
     z.strictObject({ do: z.literal('compare'), repository: lesson_comparison_request_schema.shape.repo }),
     z.strictObject({ do: z.literal('uncompare') }),
-    /** Reflect on one run, or decide about one lesson. */
-    z.strictObject({ do: z.literal('send'), action: lesson_action_schema }),
+    /** Reflect on one run, or decide about one lesson. A problem is pressed where it is drawn (`findings-page/problem-lesson.ts`). */
+    z.strictObject({ do: z.literal('send'), action: lesson_action_schema.refine(({ action }) => action !== 'reflect_problem') }),
     z.strictObject({
         do: z.literal('reflect_all'),
         runs: z
@@ -255,8 +255,11 @@ function tab_holds(tab: LessonsTab, { state }: LessonRecord): boolean {
 const UNKNOWN_ERROR = 'no answer: it may have been recorded, so look at what stands before pressing again';
 
 /** `current` when it is what the action is about, else null. */
-function about(action: LessonAction, reply: { run: LessonRun } | { lesson: LessonRecord } | undefined): LessonsCurrent | null {
-    if (reply === undefined) return null;
+function about(
+    action: LessonAction,
+    reply: { run: LessonRun } | { lesson: LessonRecord } | { problem: unknown } | undefined
+): LessonsCurrent | null {
+    if (reply === undefined || 'problem' in reply || action.action === 'reflect_problem') return null;
     if ('run' in reply) return action.action === 'reflect' && reply.run.run === action.run ? { kind: 'run', run: reply.run } : null;
     return action.action !== 'reflect' && reply.lesson.id === action.id ? { kind: 'lesson', lesson: reply.lesson } : null;
 }

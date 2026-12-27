@@ -121,7 +121,13 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', on_hash_change));
                     @go="go"
                     @gone="reread"
                 />
-                <ProblemsTab v-else :target="target" @gone="reread" />
+                <ProblemsTab
+                    v-else
+                    :target="target"
+                    :has_lessons="tabs.some(({ id }) => id === 'lessons')"
+                    @show_lesson="go('lessons', $event)"
+                    @gone="reread"
+                />
             </section>
             <p v-else-if="view" class="findings__line" role="status">
                 {{ view.tab.label }} is off. Switch on <b>{{ view.tab.needs.title }}</b> in <a :href="settings">Settings → Features</a>.

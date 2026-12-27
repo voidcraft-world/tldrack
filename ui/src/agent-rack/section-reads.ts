@@ -41,7 +41,8 @@ export type Read<T> =
     | { kind: 'missing' }
     /** The bridge says the switch is off, before this page has read that. */
     | { kind: 'off'; error: string }
-    | { kind: 'failed'; error: string };
+    /** `code`: the bridge refused, and named why. */
+    | { kind: 'failed'; error: string; code?: string };
 
 export function count_of<Counts>(result: Read<Counts>): SectionCount<Counts> {
     if (result.kind === 'ok') return { status: 'ready', counts: result.reply };
@@ -176,7 +177,7 @@ export function create_section_reads<Code extends string>(deps: SectionReadsDeps
         const answer = await read_checked(url, schema, body === undefined ? do_fetch : posting(do_fetch, body), timeout_ms);
         if (answer.kind !== 'refused') return answer;
         const { code, error } = refusal(deps.refusals, answer.status, answer.body);
-        return { kind: code === 'off' ? 'off' : 'failed', error };
+        return code === 'off' ? { kind: 'off', error } : { kind: 'failed', error, ...(code === undefined ? {} : { code }) };
     }
 
     async function ask<T>(slot: string, get: () => Promise<T>, use: (answer: T) => void): Promise<void> {
