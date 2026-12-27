@@ -107,7 +107,7 @@ quota floors still take precedence over AUTO.
 | Session ledger ingest | no timed ingest; INGEST NOW still works | at once |
 | Session inspector | live explanations and execution chains are hidden | at once |
 | Incident capture | collection stops and retained incidents are cleared | at once |
-| Shared memory | no FINDINGS and no MEMORY on the findings page, and agents can record nothing. What is stored stays | at once |
+| Shared memory | no FINDINGS and no MEMORY on the findings page, agents can record nothing, and no fix job starts or answers. What is stored stays | at once |
 | Adversarial review | no REVIEW, and no review can start; one that is running is cancelled. Stored reports stay | at once |
 | LEAD lessons | no LESSONS on the findings page, no lesson in a worker's brief, and no reflection can start; one that is running is cancelled, and its session stays open. Stored lessons stay | at once |
 | [Playbooks](../README.md#playbooks) | hides the board and refuses playbook requests. Open runs wait, existing sessions continue | at once |
@@ -152,6 +152,17 @@ the page. Its tabs are FINDINGS, LESSONS, REVIEWS, MEMORY, TRIAL and SCRIPT RUNS
    resolved until you press **REOPEN**.
 
 Every decision needs a reason, except a RESOLVE that names a waiting fix. It stays in the problem's history.
+
+**A fix job** is one agent on one problem. The bridge has the jobs and their commands; the FIX button on the findings page comes
+with a later change. Only you start one, and it uses your plan as any other session does.
+
+- The job gets a worktree of its own, in the repository you confirm. The rack suggests one only when every report points at the
+  same repository, and leaves it empty otherwise.
+- Its agent reads the reports with `tldrack fix brief`. They reach it as quoted data, with the rules after them.
+- It ends with `tldrack fix ready --pr <url>`, and the problem says **Fix waits**, or with `tldrack fix cannot "<why>"`, which
+  leaves the problem as it was. Neither merges anything or resolves the problem: that stays yours.
+- The agent works with your own `git` and `gh`. The brief tells it never to merge or deploy, and to keep the words of a report
+  out of a public repository. That is an instruction, not a lock, so read the pull request before you merge it.
 
 **GROUP FROM A FILE** groups many reports at once from a JSON file that you or an agent prepared. The page shows each group
 before anything is stored, and **APPLY** stores them. A group that is refused says why and blocks no other, and you can press
@@ -331,7 +342,7 @@ All off until you turn them on. `tldrack doctor` lists each one.
 | Part | Turn on |
 |---|---|
 | A hosted page may call the bridge | `settings.json`: `"allowed_origins": ["https://rack.example"]` |
-| A small model names each session from its first prompt | `settings.json`: `"session_namer": true` |
+| A model names each session from its first prompt, never after its directory | `settings.json`: `"session_namer": true` for Haiku, or a family: `"opus"`, `"sonnet"`, `"fable"`. Calls run on your Claude subscription only |
 | A local model suggests the next step for a finished session | Settings → Features or `tldrack next-step --mode live`. Use `shadow` to log suggestions without showing them. |
 | Phone pushes when an agent has waited a while | `tldrack notify --init` once, then the switch in Settings → Features |
 | An app of yours owns and restarts the bridge | `settings.json`: `"supervisor_url": "myapp://bridge/start"` |

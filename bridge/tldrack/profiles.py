@@ -1216,14 +1216,7 @@ class ProfileRegistry:
             return None
         if model is None and subagent_model is None and permission_mode is None and kinds is None and hook_refusal is None:
             return chosen
-        ranking = pick.get("ranking") if isinstance(pick.get("ranking"), list) else []
-        rows = [row for row in ranking if isinstance(row, dict) and row.get("id") in self._by_id]
-        ordered = [chosen, *(row["id"] for row in rows if not row.get("spent")), *(row["id"] for row in rows if row.get("spent"))]
-        for candidate in dict.fromkeys(ordered):
-            if self.launch_refusal(candidate):
-                continue
-            if kinds is not None and self.kind_of(candidate) not in kinds:
-                continue
+        for candidate in self._walk(pick, chosen, kinds):
             if hook_refusal and hook_refusal(candidate):
                 continue
             if self.model_refusal(candidate, model, subagent_model) is not None:
@@ -1232,6 +1225,25 @@ class ProfileRegistry:
                 continue
             return candidate
         return chosen
+
+    def _walk(self, pick: Mapping[str, object], chosen: str, kinds: tuple[str, ...] | None) -> list[str]:
+        """The launchable profiles of `kinds`: AUTO's pick, then its ranking, spent accounts last."""
+        ranked = pick.get("ranking")
+        ranking = ranked if isinstance(ranked, list) else []
+        rows = [row for row in ranking if isinstance(row, dict) and row.get("id") in self._by_id]
+        ordered = [chosen, *(row["id"] for row in rows if not row.get("spent")), *(row["id"] for row in rows if row.get("spent"))]
+        return [
+            candidate
+            for candidate in dict.fromkeys(ordered)
+            if not self.launch_refusal(candidate) and (kinds is None or self.kind_of(candidate) in kinds)
+        ]
+
+    def launch_order(self, *, kinds: tuple[str, ...] | None = None) -> list[str]:
+        """Every launchable profile of `kinds`, freest first: for a caller that may go on to the next account
+        when one has no room (`session_topics.py`). Empty when AUTO has no pick."""
+        pick = self._launch_picker() if self._launch_picker is not None else None
+        chosen = pick.get("id") if isinstance(pick, dict) else None
+        return self._walk(pick, chosen, kinds) if isinstance(chosen, str) and chosen in self._by_id else []
 
     # -- roots ----------------------------------------------------------------
     def claude_roots(self) -> list[str]:

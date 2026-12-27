@@ -1950,9 +1950,9 @@ def test_a_first_prompt_gets_a_topic_label_unique_against_the_rack(tmp_path, mon
 
     asked = []
 
-    def topic_ask(prompt, taken):
-        asked.append((prompt, list(taken)))
-        return TopicResult(label=pick_unique(["docs-voice", "docs-voice-lines"], taken))
+    def topic_ask(prompt, taken, directories):
+        asked.append((prompt, list(taken), directories))
+        return TopicResult(label=pick_unique(["tldrack", "docs-voice", "docs-voice-lines"], taken, directories))
 
     names = SessionNameStore(tmp_path / "names.json")
     cls = build_status_handler(
@@ -1966,7 +1966,9 @@ def test_a_first_prompt_gets_a_topic_label_unique_against_the_rack(tmp_path, mon
         topic_ask=topic_ask,
         settings=DEV_SETTINGS,
     )
-    monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: {"docs-voice": {}, "vc-2": {}, "vc-3": {}})
+    monkeypatch.setattr(
+        main_module, "list_tmux_sessions", lambda: {"docs-voice": {}, "vc-2": {"cwd": "/work/tldrack"}, "vc-3": {}}
+    )
     h = object.__new__(cls)
     h.headers = {"Origin": "http://127.0.0.1:5173"}
     h.recorded = Recorder()
@@ -1978,5 +1980,5 @@ def test_a_first_prompt_gets_a_topic_label_unique_against_the_rack(tmp_path, mon
     assert _hook(h, "UserPromptSubmit", {"prompt": "Fix the voice lines in the docs"}) == 200
     assert names.get_all() == {"vc-2": "Fix the voice lines in the docs", "vc-9": "old-replays"}
     assert cls.topics.drain() == 1
-    assert asked == [("Fix the voice lines in the docs", ["docs-voice"])]
+    assert asked == [("Fix the voice lines in the docs", ["docs-voice"], ["tldrack"])]
     assert names.get_all()["vc-2"] == "docs-voice-lines"

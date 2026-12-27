@@ -64,7 +64,7 @@ Use the three role directories for tests unless a test needs to redirect just on
 | `supervisor_url` | `tldrack up` starts the bridge in tmux | it asks that URL's app first |
 | `supervisor_process` | no launcher reads as a supervisor | a bridge whose parent is one of those process names reports `launched_by.kind` `menubar` (a frozen wire name; `identity.py`) |
 | `ui_dist` | the page is served from the checkout's `ui/dist` | from this directory |
-| `session_namer` | a session keeps the name it was given | a small-model call names it from its first prompt |
+| `session_namer` | a session keeps the name it was given | a model names it: `true` is Haiku, or a family (`"opus"`) |
 | `lease_module` | live marks are not written (`live_marks.py`) | that file's lease functions are used |
 | `decision_docs` | `tldrack decisions import` reads nothing | those globs, under `--root` (default `.`) |
 | `standing_missions` | no standing mission is minted | each is minted once (`missions.py`) |
@@ -230,7 +230,7 @@ An agent CLI draws a pasted picture as the text `[Image #N]`. The picture and it
 - **`quiet`**: a turn-over row whose agent said, with `tldrack turn quiet` (`POST /turn/quiet {}`, the caller is its pane), that the turn has nothing for the operator. Only a turn the operator did not start may be declared; the rack then does not mark its end as a reply to read, and Laya judges it like any other, so a ⚠️ still draws. Experimental and off by default (`features.py` `quiet_turns`): off, the route is 503 and no session hears of the command. Owned by `tldrack/quiet_turns.py`.
 - **The PR ask**: with `auto_pr` on (`features.py`; off by default, since the answer is a push), a main-thread `Stop` in a worktree whose branch holds work and has no open PR is answered `{"decision": "block", "reason"}`, once per conversation and branch: the agent opens the PR or says why not, and the row stays `busy` because the turn did not end. Codex's `Stop` cannot be answered, so it hears the rule beside a prompt. Never a LEAD or its workers. What the tree owes comes from the worktree plugin in process (`pull_request_view`), with no network on the hook. Owned by `tldrack/pr_ask.py`.
 - **`next_step`**: a suggested next step for a turn-over row, never an act (`tldrack/next_step.py`). Modes `off` (default), `shadow`, `live`; only `live` adds the per-row `next_step`. `GET /next-step`, `POST /next-step/event` (the page reports what was shown or pressed; nothing is performed), `POST /next-step/settings {mode}`.
-- **Topic names** (`session_names.py`, `session_topics.py`): a GENERATED session name (`vc-N`, a LEAD's `lead-<profile>-MMDD-HHMM`) gets a placeholder label at its first main-thread prompt. With settings `session_namer` on, one small-model `claude -p` call replaces it with the shortest topic slug unique among the live rows, such as `docs-voice`. The call goes through `claude_cli.run_agent`'s three gates: a subscription login, a plan with room, never overage. A line the rack typed (`pane_typist.RACK_TAGS`) names nothing. **The tmux name never changes**: the rack database keys runs and queues on it; `/snapshot` carries `auto_name`. An explicit rename suppresses the label.
+- **Topic names** (`session_names.py`, `session_topics.py`): a GENERATED session name (`vc-N`, a LEAD's `lead-<profile>-MMDD-HHMM`) gets a placeholder label at its first main-thread prompt. With settings `session_namer` on, one `claude -p` call replaces it with a short unique topic slug, never its directory's name. The call goes through `claude_cli.run_agent`'s three gates: a subscription login, a plan with room (or the next account's), no overage. A line the rack typed (`pane_typist.RACK_TAGS`) names nothing. **The tmux name never changes**: the rack database keys runs and queues on it; `/snapshot` carries `auto_name`. An explicit rename suppresses the label.
 - **Name labels** (`tldrack/topic_labels.py`): each landed topic is logged with its request, and the operator's ✓/✗ arrives through `GET` / `POST /topic-labels` or a rename of an auto-named row.
 
 ### `/focus` and `/presence`
@@ -344,8 +344,9 @@ Small JSON values the rack's sessions keep under a key, in one of three scopes: 
   - `POST /fixes/landed` asks GitHub which fixes are on their default branch: owned by `tldrack/fixes/landed.py` — see the note there.
 
 - **A fix job** is one agent on one problem, from the operator's FIX to its pull request; it merges nothing and closes no finding. Only `tldrack/fixes/engine.py` starts one: owned there (package map: `tldrack/fixes/__init__.py`).
+  - `POST /fixes/action` is the operator's (start, stop, limit, close), behind the decision secret; `GET /fixes` and `/fixes/counts` read. `POST /fixes/session` is its agent's (`tldrack fix brief|ready|cannot`), whose pane says which job. Only that brief holds a report's text. Owned by `tldrack/fixes/service.py` — see the note there.
 
-Tests: `tests/test_fixes_store.py`, `tests/test_fixes_engine.py`, `tests/test_findings.py`, `tests/test_shared_memory.py` (the stores), `tests/test_memory_cli.py`, `tests/test_finding_hooks.py`, `tests/test_finding_match.py`, `tests/test_finding_routes.py`, `tests/test_memory_routes.py` (over real HTTP, replaying the two exchanges of `schemas/tests/fixtures/`).
+Tests: `tests/test_fixes_*.py`, `tests/test_findings.py`, `tests/test_shared_memory.py` (the stores), `tests/test_memory_cli.py`, `tests/test_finding_hooks.py`, `tests/test_finding_match.py`, `tests/test_finding_routes.py`, `tests/test_memory_routes.py` (over real HTTP, replaying the two exchanges of `schemas/tests/fixtures/`).
 
 ## The reviewer
 

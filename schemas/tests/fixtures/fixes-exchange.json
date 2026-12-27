@@ -615,6 +615,14 @@
           "reply": {"ok":false,"code":"not_a_pull_request","error":"a link to a pull request on GitHub"}
         },
         {
+          "note": "Nor is one that a browser would open as another",
+          "at": 1770200135,
+          "as": "fixer-1",
+          "verb": {"verb":"ready","pr":"https://github.com/sample-org/recipe-box/pull/12/../../../tide-table/pull/2"},
+          "status": 422,
+          "reply": {"ok":false,"code":"not_a_pull_request","error":"a link to a pull request on GitHub"}
+        },
+        {
           "note": "The job works on",
           "at": 1770200140,
           "read": "subjects=f-000000000001",
@@ -1348,6 +1356,18 @@
     {"ref":"https://github.com/sample-org/recipe-box/pulls","change":"not_a_change","pull_request":null},
     {"ref":"https://github.com/sample-org/recipe-box/commit/main","change":"not_a_change","pull_request":null},
     {"ref":"https://github.com/sample-org/../pull/12","change":"not_a_change","pull_request":null},
+    {"ref":"https://github.com/sample-org/recipe-box/pull/12/../../../tide-table/pull/2","change":"not_a_change","pull_request":null},
+    {"ref":"https://github.com/sample-org/recipe-box/pull/12/%2e%2E/3","change":"not_a_change","pull_request":null},
+    {"ref":"https://github.com/sample-org/recipe-box/pull/12/files/.%2e/../../pull/3","change":"not_a_change","pull_request":null},
+    {"ref":"https://github.com/sample-org/recipe-box/pull/12/..#x","change":"not_a_change","pull_request":null},
+    {"ref":"https://github.com/sample-org/recipe-box/pull/12/..?x=1","change":"not_a_change","pull_request":null},
+    {"ref":"https://github.com/sample-org/recipe-box/pull/12/./files","change":"not_a_change","pull_request":null},
+    {"ref":"https://github.com/sample-org/recipe-box/pull/12/a\\..\\..\\3","change":"not_a_change","pull_request":null},
+    {"ref":"https://github.com/sample-org/recipe-box/commit/0123456/../../pull/3","change":"not_a_change","pull_request":null},
+    {"ref":"https://github.com/sample-org/recipe-box/commit/0123456/%2e%2e/89abcde","change":"not_a_change","pull_request":null},
+    {"ref":"https://github.com/sample-org/recipe-box/pull/12/files?from=/../x","change":{"kind":"pull","repository":"sample-org/recipe-box","number":12},"pull_request":"https://github.com/sample-org/recipe-box/pull/12"},
+    {"ref":"https://github.com/sample-org/recipe-box/pull/12#/../x","change":{"kind":"pull","repository":"sample-org/recipe-box","number":12},"pull_request":"https://github.com/sample-org/recipe-box/pull/12"},
+    {"ref":"https://github.com/sample-org/recipe-box/pull/12/a..b/...","change":{"kind":"pull","repository":"sample-org/recipe-box","number":12},"pull_request":"https://github.com/sample-org/recipe-box/pull/12"},
     {"ref":"https://github.com/-R/recipe-box/pull/12","change":"not_a_change","pull_request":null},
     {"ref":"https://github.com/sample-org/.github/pull/3","change":{"kind":"pull","repository":"sample-org/.github","number":3},"pull_request":"https://github.com/sample-org/.github/pull/3"},
     {"ref":"https://github.com.example.org/sample-org/recipe-box/pull/12","change":"not_github","pull_request":null},
@@ -1363,9 +1383,9 @@
     },
     {
       "note": "What the link alone says: nothing is asked",
-      "request": {"fixes":[{"ref":"https://git.example.org/sample-org/recipe-box/pull/12"},{"ref":"https://github.com/sample-org/recipe-box/issues/12"},{"ref":"0123456789abcdef0123456789abcdef01234567"},{"ref":"0123456789abcdef0123456789abcdef01234567","repository":"garden-map-89ab0123"}]},
+      "request": {"fixes":[{"ref":"https://git.example.org/sample-org/recipe-box/pull/12"},{"ref":"https://github.com/sample-org/recipe-box/issues/12"},{"ref":"https://github.com/sample-org/recipe-box/pull/12/../../../tide-table/pull/2"},{"ref":"0123456789abcdef0123456789abcdef01234567"},{"ref":"0123456789abcdef0123456789abcdef01234567","repository":"garden-map-89ab0123"}]},
       "status": 200,
-      "reply": {"fixes":[{"ref":"https://git.example.org/sample-org/recipe-box/pull/12","state":"unknown","reason":"not_github"},{"ref":"https://github.com/sample-org/recipe-box/issues/12","state":"unknown","reason":"not_a_change"},{"ref":"0123456789abcdef0123456789abcdef01234567","state":"unknown","reason":"no_repository"},{"ref":"0123456789abcdef0123456789abcdef01234567","state":"unknown","reason":"no_repository"}]}
+      "reply": {"fixes":[{"ref":"https://git.example.org/sample-org/recipe-box/pull/12","state":"unknown","reason":"not_github"},{"ref":"https://github.com/sample-org/recipe-box/issues/12","state":"unknown","reason":"not_a_change"},{"ref":"https://github.com/sample-org/recipe-box/pull/12/../../../tide-table/pull/2","state":"unknown","reason":"not_a_change"},{"ref":"0123456789abcdef0123456789abcdef01234567","state":"unknown","reason":"no_repository"},{"ref":"0123456789abcdef0123456789abcdef01234567","state":"unknown","reason":"no_repository"}]}
     },
     {
       "note": "What GitHub did not say, each for another reason",

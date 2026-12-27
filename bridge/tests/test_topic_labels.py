@@ -128,7 +128,7 @@ class Recorder:
 def bridge(tmp_path, monkeypatch, labels):
     names = SessionNameStore(tmp_path / "names.json")
 
-    def topic_ask(prompt, taken):
+    def topic_ask(prompt, taken, directories):
         return TopicResult(label="rack-names")
 
     cls = build_status_handler(

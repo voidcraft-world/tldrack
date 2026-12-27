@@ -15,6 +15,8 @@ import {
     fresh_session_shown,
     session_state_emoji,
 } from '../../src/config/terminal-status-flags.ts';
+import { session_status_emoji, parse_status_emoji } from '../../src/engine/terminal/session-status-emoji.ts';
+import { session_graph } from '../../src/engine/terminal/session-graph.ts';
 import { SERVICE_SESSION_EMOJI } from '../../src/engine/terminal/service-sessions.ts';
 import { build_rack_rows, type RackSession, type RackState } from '../../src/engine/terminal/multi-terminal-layout.ts';
 
@@ -30,9 +32,28 @@ test('every mark the rack can draw has a row in the README legend', () => {
         ...Object.values(ANSWER_READ_EMOJI),
         ...Object.values(STOP_FAILURE_EMOJI),
         ANSWER_TO_READ_EMOJI, DEAD_SESSION_EMOJI, FRESH_SESSION_EMOJI, SERVICE_SESSION_EMOJI,
-        OPEN_WORK_BADGE, OPEN_WORK_WAITING_BADGE, STUCK_BADGE,
+        OPEN_WORK_BADGE, OPEN_WORK_WAITING_BADGE, STUCK_BADGE, '👂', '💤',
     ];
     for (const mark of marks) assert.ok(legend.includes(mark), `${mark} has no row in the README legend`);
+});
+
+test('only the confirmed single wait replaces the hourglass, and only a run hold puts it to sleep', () => {
+    const lead = { run: 'R1', open_decisions: 0, wait_only: true as const };
+    const session = { session: 'a', live: true, state: 'background' as const, lead, background_jobs: 1 };
+    const hold = { at: 100, by: 'a', reason: 'break', waiting: { events: 0, questions: 0, blocking: 0, decisions: 0 } };
+    const held = { ...session, lead: { ...lead, hold } };
+    const aside = { ...session, paused: true };
+    assert.equal(session_status_emoji(aside, 0), '👂');
+    assert.equal(session_status_emoji(held, 0), '💤');
+    assert.equal(session_graph([held]).nodes[0].data.wait?.emoji, '💤');
+    for (const mark of ['👂', '💤']) assert.equal(parse_status_emoji(mark), mark);
+    for (const background_jobs of [2, 0, null, undefined]) {
+        assert.equal(session_status_emoji({ ...held, background_jobs }, 0), '⏳');
+    }
+    assert.equal(session_status_emoji({ ...held, lead: { ...lead, hold, wait_only: undefined } }, 0), '⏳');
+    assert.equal(session_status_emoji({ ...held, state: 'busy' }, 0), '🤔');
+    assert.equal(session_status_emoji({ ...held, dim: true }, 0), DEAD_SESSION_EMOJI);
+    assert.equal(session_status_emoji({ ...held, waiting_decisions: 1 }, 0), '🙋');
 });
 
 test('every state has its own glyph, and gone is none of them', () => {

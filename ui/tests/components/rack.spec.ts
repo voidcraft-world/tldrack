@@ -182,6 +182,43 @@ test('an inferred job stays in Services while focused and leaves when an agent r
     view.unmount();
 });
 
+test.each(['off', 'on'])('Paused counts sessions folded and open with stats %s', async (stats) => {
+    localStorage.setItem('tldrack:rack-session-stats', stats);
+    const { view, names } = list();
+    const sessions = rows.sessions.map((s) => ({ ...s, paused: true, state: 'free' as const }));
+    await update({ sessions });
+    const fold = view.get('.row__fold');
+    expect(fold.text()).toContain('Paused (2)');
+    expect(names()).toHaveLength(0);
+    await fold.trigger('click');
+    expect(fold.text()).toContain('Paused (2)');
+    expect(names()).toHaveLength(2);
+    await update({ sessions: [sessions[0]] });
+    expect(view.get('.row__fold').text()).toContain('Paused (1)');
+    view.unmount();
+});
+
+test('the lead mark and accessible title distinguish listening, a held run and other jobs', async () => {
+    const { view } = list();
+    const lead = { run: 'R1', open_decisions: 0, wait_only: true as const };
+    const hold = { at: 100, by: 'alpha', reason: 'break', waiting: { events: 0, questions: 0, blocking: 0, decisions: 0 } };
+    const session = { session: 'alpha', live: true, state: 'background' as const, background_jobs: 1, lead };
+    const glyph = () => view.get('.mark .glyph');
+    await update({ sessions: [session] });
+    expect(glyph().text()).toBe('👂');
+    expect(glyph().attributes('aria-label')).toContain('Listening for worker updates');
+    expect(view.text()).toContain('listening for updates');
+    const held = { ...session, lead: { ...lead, hold } };
+    await update({ sessions: [held] });
+    expect(glyph().text()).toBe('💤');
+    expect(glyph().attributes('title')).toContain('Run paused. Safe to close');
+    expect(view.text()).toContain('run paused');
+    await update({ sessions: [{ ...held, background_jobs: 2 }] });
+    expect(glyph().text()).toBe('⏳');
+    expect(glyph().attributes('aria-label')).toContain('2 background jobs');
+    view.unmount();
+});
+
 test('a search temporarily reveals folded rows and Enter carries the query to history', async () => {
     const { view, names, open_history } = list();
     await update();
@@ -688,6 +725,8 @@ test('density changes spacing while keeping session emojis and worktree status w
             expect(row.get('.mark .glyph').text()).toBe(emoji);
             expect(row.get('.island__status').text()).toBe(status);
             expect(row.get('.island').attributes('aria-label')).toContain('Worktree ' + i);
+            // In the name's own cell, so the two share a line wherever both fit.
+            expect(row.find('.row__title > .island').exists()).toBe(true);
             if (i) expect(row.get('.island__label').text()).toBe('feat/test-' + i);
         }
     }

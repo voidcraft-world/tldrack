@@ -213,7 +213,7 @@ from tldrack.lead.merge import run_gh
 from tldrack.lead.models import LeadModels
 from tldrack.lead.reviews import LeadReviews, ReviewCallbacks
 from tldrack.lead.step_review import StepReviews
-from tldrack.lead.runs import LeadRuns
+from tldrack.lead.runs import LeadError, LeadRuns
 from tldrack.lead.service import BODY_MAX as LEAD_BODY_MAX, LEAD_VERBS, WORKER_PERMISSION_MODE, Bridge as LeadBridge, LeadService
 from tldrack.lead.subscription import SubscriptionGate
 from tldrack.lessons.assign import StepLessons
@@ -251,11 +251,20 @@ from tldrack.launch_pick import account_lines, pick_launch_profile, ranked_accou
 from tldrack.launch_directories import LaunchDirectories
 from tldrack.finding_routes import FindingRoutes
 from tldrack.fixes.landed import LandedFixes
-from tldrack.fixes.wire import FIX_BODY_MAX_BYTES, FIXES_LANDED_ROUTE
+from tldrack.fixes.cli import fix as fix_group
+from tldrack.fixes.service import FixService
+from tldrack.fixes.wire import (
+    FIX_BODY_MAX_BYTES,
+    FIX_SESSION_ROUTE,
+    FIXES_ACTION_ROUTE,
+    FIXES_COUNTS_ROUTE,
+    FIXES_LANDED_ROUTE,
+    FIXES_ROUTE,
+)
 from tldrack.fixes.engine import FIRST_LINE as FIX_FIRST_LINE
 from tldrack.fixes.engine import FixEngine
 from tldrack.fixes.engine import Rack as FixRack
-from tldrack.fixes.store import FixStore
+from tldrack.fixes.store import FixRefused, FixStore
 from tldrack.fixes.worktrees import Worktrees as FixWorktrees
 from tldrack.fixes.worktrees import session_name as fix_session_name
 from tldrack.findings import FINDING_BODY_MAX_BYTES, FINDINGS_ACTION_ROUTE, FindingRefused, FindingStore
@@ -342,7 +351,7 @@ from tldrack.usage import UsageLimitsStore, parse_usage_limits, resolve_usage_pa
 from tldrack.images import MAX_IMAGE_BODY_BYTES, save_image
 from tldrack.session_images import Prompt, SessionImages, Source, read_prompt, record_kind
 from tldrack.session_names import SessionNameStore, is_generated, next_generated_name, resolve_names_path, valid_title
-from tldrack.session_topics import TOPIC_MODEL, TopicNamer, TopicResult, ask_topic, title_label
+from tldrack.session_topics import TOPIC_MODEL, TopicNamer, TopicResult, ask_topic, directory_names, title_label
 from tldrack.topic_labels import VERDICTS as TOPIC_VERDICTS, TopicLabels, resolve_topic_labels_path
 from tldrack.ws_proxy import (
     ProxySlot,
@@ -1302,7 +1311,7 @@ def build_status_handler(
     judge_worker: bool = False,
     ledger: LedgerScheduler | None = None,
     activity_log: ActivityLog | None = None,
-    topic_ask: Callable[[str, list[str]], TopicResult] | None = None,
+    topic_ask: Callable[[str, list[str], list[str]], TopicResult] | None = None,
     verdicts: SessionVerdictStore | None = None,
     work_trees: SessionWorkTreeStore | None = None,
     rack_metrics: RackMetrics | None = None,
@@ -1610,6 +1619,7 @@ def build_status_handler(
     lead_service: LeadService | None = None
     playbook_engine: PlaybookEngine | None = None
     fix_engine: FixEngine | None = None
+    fix_service: FixService | None = None
 
     def engines_look() -> None:
         """A session ended, was renamed or ended its turn: an engine with open work looks at once (session_engine.py)."""
@@ -1673,7 +1683,7 @@ def build_status_handler(
         # children the arbiter counted last tick plus the transcript's open
         # background agents. None when the state is known and the count is not
         # (agent_index.py § BACKGROUND WORK owns why each source is which).
-        work = arbiter.last_work()
+        work, wait_shells = arbiter.background_work()
         for row in sessions:
             if row.get("live") and row.get("state") == "background":
                 jobs = work.get(row["session"], 0) + transcripts.open_agents(row["session"])
@@ -1724,7 +1734,7 @@ def build_status_handler(
             if (reading := stuck_of(row, capture_inputs)) is not None:
                 row["stuck"] = reading
             if lead_service is not None:  # `lead` on a lead row, `worker` on a worker row (lead/service.py)
-                row.update(lead_service.row_fields(row))
+                row.update(lead_service.row_fields(row, wait_shell=row["session"] in wait_shells))
             # Additive `plan` `{done, total, current, title}` from the session's own synced checklist (checklists.py),
             # read off an in-memory summary: never a query per row. A LEAD's run progress, written above, wins.
             owner = (row.get("lineage") or {}).get("id")
@@ -2447,25 +2457,31 @@ def build_status_handler(
         held.update(name for name in live if name != session and not is_generated(name))
         return sorted(held, key=str.casefold)
 
+    def topic_directories(session: str) -> list[str]:
+        """The names of the directories a session runs in: its pane's, and the one its hooks last named."""
+        pane = list_tmux_sessions().get(session, {}).get("cwd")
+        return directory_names([pane, *(row.get("cwd") for row in store.list() if row["session"] == session)])
+
     def on_topic(session: str, epoch: int, result: TopicResult) -> None:
         if result.label and auto_names is not None and auto_names.settle_topic(session, epoch, result.label):
             click.echo(f"  name: {session} → {result.label}")
             if topic_labels is not None and result.request:
-                model = result.model or TOPIC_MODEL
+                model = result.model or settings.session_namer or TOPIC_MODEL
                 topic_labels.named(session, result.label, result.request, model=model, profile=result.profile)
             notify_snapshot()
         elif result.error:
             click.echo(f"  name: {session}: {result.error}", err=True)
 
     # Off until the operator turns it on (settings.py `session_namer`): it is a model call per session.
-    if topic_ask is None and judge_worker and profiles is not None and settings.session_namer:
+    namer_model = settings.session_namer
+    if topic_ask is None and judge_worker and profiles is not None and namer_model is not None:
         topic_plans = PlanLedger()  # gate 2's memory of each account's plan (claude_cli.py)
 
-        def topic_ask(prompt: str, taken: list[str]) -> TopicResult:
-            return ask_topic(profiles, prompt, taken, plans=topic_plans)
+        def topic_ask(prompt: str, taken: list[str], directories: list[str]) -> TopicResult:
+            return ask_topic(profiles, prompt, taken, directories, plans=topic_plans, model=namer_model)
 
     topic_namer = (
-        TopicNamer(topic_ask, topic_taken, on_topic, worker=judge_worker)
+        TopicNamer(topic_ask, topic_taken, on_topic, directories=topic_directories, worker=judge_worker)
         if auto_names is not None and topic_ask is not None
         else None
     )
@@ -2480,7 +2496,7 @@ def build_status_handler(
 
     def label_from_title(session: str, title: str) -> str | None:
         """A LEAD's label from its run's title: the topic rules with no model call (session_topics.py)."""
-        label = title_label(title, topic_taken(session)) if auto_names is not None else None
+        label = title_label(title, topic_taken(session), topic_directories(session)) if auto_names is not None else None
         if label is None or not auto_names.title(session, label):
             return None
         click.echo(f"  name: {session} → {label} (run title)")
@@ -2764,7 +2780,8 @@ def build_status_handler(
         if runner_trial:
             body["runner_trial"] = True
         if title is not None and auto_names is not None:
-            auto_names.title(name, title_label(title, topic_taken(name)) or title_label("playbook step", topic_taken(name)))
+            taken = topic_taken(name)
+            auto_names.title(name, title_label(title, taken, topic_directories(name)) or title_label("playbook step", taken))
         elif prompt:
             note_prompt(name, prompt)
         if prompt:
@@ -3115,6 +3132,26 @@ def build_status_handler(
             ),
         )
 
+        def session_directories() -> dict[str, str]:
+            """Where each session that the rack still knows works or worked, by its lineage: a live one's own say comes last."""
+            # Read in the order that a session moves in: this pass itself files one that is gone.
+            live = [
+                {**row, "cwd": (row.get("work_tree") or {}).get("path") or row.get("cwd")}
+                for row in snapshot_payload().get("sessions") or []
+            ]
+            kept = list(records.not_live(()).values()) if records is not None else []
+            left = [entry for _id, entry in reversed(closed.entries())] if closed is not None else []
+            rows = [row for row in (*left, *kept, *live) if row.get("lineage") and row.get("cwd")]
+            return {row["lineage"]["id"]: row["cwd"] for row in rows}
+
+        def run_repository(run_id: str) -> str | None:
+            try:
+                return lead_runs.run(run_id).get("repo")
+            except LeadError:
+                return None  # an audit's stamp, or a store that was put back from before the run
+
+        fix_service = FixService(fix_engine, fix_worktrees.served, session_directories, run_repository)
+
     class StatusHandler(BridgeHandler):
         """The core's handler (guards, CORS, plugins, /snapshot) plus this
         bridge's own routes. Every route here runs behind the core's Host and
@@ -3193,6 +3230,9 @@ def build_status_handler(
             # Findings (findings.py): a page or one with its history, and the counts a folded section shows.
             "/findings": "_handle_get_findings",
             "/findings/counts": "_handle_finding_counts",
+            # Fix jobs (fixes/service.py): the newest job of each problem, a page of jobs, a problem's repository, the counts.
+            "/fixes": "_handle_get_fixes",
+            "/fixes/counts": "_handle_fix_counts",
             # Reviews of a finished turn (review_service.py). Only `/reviews?id=` serves a report.
             "/reviews": "_handle_get_reviews",
             "/reviews/capability": "_handle_get_reviews",
@@ -3275,6 +3315,10 @@ def build_status_handler(
             "/findings/action": "_handle_finding_action",
             # Which fixes have landed (fixes/landed.py): a read, by POST so that no link is in a URL.
             "/fixes/landed": "_handle_fixes_landed",
+            # The operator's start, stop, limit and close of fix jobs, behind the secret.
+            "/fixes/action": "_handle_fix_action",
+            # The agent of a fix job, known by its pane (fixes/service.py; `tldrack fix`).
+            "/fixes/session": "_handle_fix_session",
             # The operator's start, cancel, rerun and save retry of a review, behind the secret.
             "/reviews/action": "_handle_review_action",
             # The operator's reflect, keep, drop, renew and retire, behind the secret.
@@ -3384,6 +3428,10 @@ def build_status_handler(
                 "/findings/fix",
                 "/findings/match",
                 FIXES_LANDED_ROUTE,
+                FIXES_ROUTE,
+                FIXES_COUNTS_ROUTE,
+                FIXES_ACTION_ROUTE,
+                FIX_SESSION_ROUTE,
                 "/reviews",
                 "/reviews/capability",
                 "/reviews/offer",
@@ -3417,6 +3465,7 @@ def build_status_handler(
                 "/features",
                 "/update",
                 FINDINGS_ACTION_ROUTE,
+                FIXES_ACTION_ROUTE,
                 REVIEWS_ACTION_ROUTE,
                 LESSONS_ACTION_ROUTE,
                 PLAYBOOKS_ACTION_ROUTE,
@@ -5593,6 +5642,53 @@ def build_status_handler(
             body = self._read_json_object(FINDING_BODY_MAX_BYTES)
             if body is not None:
                 self._answer_finding(lambda: routes.act(body))
+
+        # ── Fix jobs ────────────────────────────────────────────────────────────────────────────────────────────
+        # What each answers: fixes/service.py. The switch is Shared memory's and is asked first, so every route answers `off`
+        # the same way. A read may look into the repositories, so a page that names no origin gets none.
+
+        def _fixes_ready(self) -> FixService | None:
+            """The service, or None once the refusal is sent."""
+            if self._memory_ready(code="off") is None or self._unavailable(fix_service, "store of fix jobs"):
+                return None
+            return fix_service
+
+        def _handle_get_fixes(self) -> None:
+            """GET /fixes?subjects= (the newest job of each), ?suggest= (the repository each is about, null when nobody can
+            tell) or ?[subject=][&state=][&limit=][&before=] (a page of jobs, newest first)."""
+            self._read_fixes(FixService.read)
+
+        def _handle_fix_counts(self) -> None:
+            """GET /fixes/counts: how many jobs wait, work and are over, and how many may work at once."""
+            self._read_fixes(FixService.counts)
+
+        def _read_fixes(self, read: Callable[[FixService, str], tuple[int, dict]]) -> None:
+            fixes = self._fixes_ready() if self._expensive_route_guard() else None
+            if fixes is not None:
+                self._send_json(*read(fixes, urlsplit(self.path).query))
+
+        def _handle_fix_action(self) -> None:
+            """POST /fixes/action {action: start|stop|stop_queued|limit|close_sessions, …}: the operator's, and no session's."""
+            fixes = self._fixes_ready() if self._origin_allowed() else None
+            if fixes is None:
+                return
+            why = answer_refusal(self.headers, secret, self._allows_origin)
+            if why is not None:
+                refused = FixRefused("not_operator", why)
+                self._send_json(refused.status, refused.reply())
+                return
+            body = self._read_json_object(FIX_BODY_MAX_BYTES)
+            if body is not None:
+                self._send_json(*fixes.act(body))
+
+        def _handle_fix_session(self) -> None:
+            """POST /fixes/session {verb: brief|ready|cannot, …}: what a job's agent asks or says. Which job is its pane's to
+            tell (X-VC-Pane)."""
+            fixes = self._fixes_ready() if self._origin_allowed() else None
+            body = self._read_json_object(FIX_BODY_MAX_BYTES) if fixes is not None else None
+            if fixes is not None and body is not None:
+                caller = self._pane_caller()
+                self._send_json(*fixes.said(body, caller[1] if caller is not None else None))
 
         # ── Reviews ─────────────────────────────────────────────────────────────────────────────────────────────
         # What each answers, and the order of a start: review_service.py. Here are the guards that read the request. A read
@@ -7885,6 +7981,7 @@ main.add_command(plan_group)
 main.add_command(repo_group)
 main.add_command(lead_group)
 main.add_command(lesson_group)
+main.add_command(fix_group)
 main.add_command(ledger_group)
 main.add_command(script_run_command)
 

@@ -1,6 +1,7 @@
 """settings.py: every optional part is off until the operator's settings.json turns it on."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -38,7 +39,7 @@ def test_a_full_file_parses(tmp_path):
     assert settings.allowed_origins == frozenset({"https://rack.example"}), "the browser's spelling"
     assert settings.supervisor_url == "myapp://bridge/start" and settings.ui_dist == dist
     assert settings.supervisor_process == frozenset({"MyApp"})
-    assert settings.session_namer and settings.lease_module == lease
+    assert settings.session_namer == "haiku" and settings.lease_module == lease
     assert settings.decision_docs == ("docs/**/*.md",) and settings.standing_missions[0]["key"] == "docs"
     assert settings.enabled() == {"session namer": True, "live marks": True, "supervisor": True, "extra origins": True}
 
@@ -51,7 +52,8 @@ def test_a_full_file_parses(tmp_path):
         ({"allowed_origins": ["https://rack.example/app"]}, "allowed_origins"),
         ({"allowed_origins": ["*"]}, "allowed_origins"),
         ({"supervisor_url": "not a url"}, "supervisor_url must be a URL"),
-        ({"session_namer": "yes"}, "session_namer must be true or false"),
+        ({"session_namer": "yes"}, "session_namer must be true, false or one of sonnet, opus, fable, haiku"),
+        ({"session_namer": ["opus"]}, "session_namer must be true, false or one of"),
         ({"supervisor_process": "MyApp"}, "supervisor_process must be a list"),
         ({"ui_dist": "relative"}, "ui_dist must be an absolute path"),
         ({"lease_module": "/nowhere/lease.py"}, "lease_module is not a file"),
@@ -100,3 +102,9 @@ def test_plugin_objects_are_shape_checked_and_handed_out_as_copies(tmp_path):
 def test_a_malformed_plugins_key_is_a_message(tmp_path, body, needle):
     with pytest.raises(SettingsError, match=needle):
         parse_settings(body, tmp_path / "settings.json")
+
+
+@pytest.mark.parametrize("said,model", [(True, "haiku"), (False, None), ("opus", "opus"), ("sonnet", "sonnet")])
+def test_the_session_namer_is_a_switch_or_a_model_family(said, model):
+    settings = parse_settings({"session_namer": said}, Path("settings.json"))
+    assert settings.session_namer == model and settings.enabled()["session namer"] is (model is not None)
