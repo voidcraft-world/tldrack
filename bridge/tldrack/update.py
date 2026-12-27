@@ -35,6 +35,9 @@ restart's hold is also only true while the plugin is busy, and nothing retries i
 drops that sentence once nothing is busy (`_held_passed`): the dot must not stay amber for a
 reason that has passed.
 
+WHO PRESSES. The operator's page, or an agent's shell on this machine (`decision_secret.py` owns the gate). To this
+module the two are one press.
+
 ── What it will not do ────────────────────────────────────────────────────
 It only ever FAST-FORWARDS the remote's default branch, and only when the checkout is on that
 branch, has no uncommitted change to a tracked file, and has no commit the remote lacks. Anything

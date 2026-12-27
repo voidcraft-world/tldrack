@@ -10,6 +10,9 @@ limits (`/lead/merge-mode`, `/lead/ceiling`, main.py `OPERATOR_LEAD_VERBS`): the
 may merge and how many workers it may run, so the lead's own shell must not change them. So must the launch of one,
 which takes the operator's standing merge setting, the feature switches (`/features`) and `/update`: each hands an
 agent more than the operator gave it. No refusal an agent reads may name a request that would lift it.
+One action of `/update` is an agent's too: `restart`, from a shell on this machine (`from_local_shell`). It pulls and
+builds nothing, and it starts only on code and settings that pass its checks (update.py). When an agent may: the root
+`CLAUDE.md`. A page, and a client on another machine, still needs the secret for it.
 So must an action on a finding (`/findings/action`): the agent that reported one never settles it. And one on a review
 (`/reviews/action`): it can spend the operator's plan, and no session starts a review of itself.
 And one on a playbook (`/playbooks/action`): RUN starts agents that may merge and push.
@@ -26,6 +29,8 @@ from __future__ import annotations
 import hmac
 import secrets
 from collections.abc import Callable, Mapping
+
+from voidcraft_world_bridge.guards import LOOPBACK_HOSTS, host_header_hostname
 
 SECRET_HEADER = "X-VC-Decision-Secret"
 SECRET_BYTES = 32
@@ -52,6 +57,14 @@ def browser_origin(headers: Mapping[str, str], origin_allowed: Callable[[str | N
     if not origin or origin == "null" or not origin_allowed(origin):
         return None
     return origin
+
+
+def from_local_shell(headers: Mapping[str, str]) -> bool:
+    """Whether this is a plain client on this machine: no header only a browser sends, and a loopback Host (a proxy
+    that lets another machine in keeps the name it was asked by)."""
+    if _header(headers, "Origin") is not None or _header(headers, "Sec-Fetch-Site") is not None:
+        return False
+    return host_header_hostname(_header(headers, "Host") or "") in LOOPBACK_HOSTS
 
 
 def secret_refusal(headers: Mapping[str, str], origin_allowed: Callable[[str | None], bool]) -> str | None:

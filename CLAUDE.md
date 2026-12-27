@@ -82,8 +82,8 @@ before editing. Coordinate overlaps, rebase on `main`, run affected tests and op
   `curl -s -X POST -H 'Content-Type: application/json' -d '{"action":"restart"}' http://127.0.0.1:7682/update`.
   It checks first that the code starts and the settings parse, and holds while a plugin is busy. Poll
   `GET /update` until `boot_id` changes, then say in one line that you restarted it and why. `error` or
-  `waiting` set instead, or a 403 (this bridge takes it from the operator's page only), means refused or
-  held: report it, never force it with a kill or forged headers.
+  `waiting` set instead, or an HTTP error, means refused or held: report it, never force it with a kill
+  or forged headers.
 - **A ttyd URL is a constructor.** `?arg=<name>` attaches or *creates* the tmux session; only the rack's
   live pane uses it, because `+ NEW` needs it. `?arg=attach:<name>` attaches only, and is what anything
   that saves or replays a URL must use, or it resurrects sessions the operator killed. A failed attach
