@@ -47,7 +47,6 @@ import {
     answer_to_read_shown,
     answer_to_read_title,
     display_state_color_css,
-    display_state_emoji,
     fresh_session_shown,
     open_work_badge_title,
     open_work_children_title,
@@ -470,7 +469,7 @@ const session_directories = computed(
 const use_state_emoji = TERMINAL_STATUS_FLAGS.state_emoji;
 
 function dot_class(row: RackRow): string {
-    const base = dot_glyph(row) ? 'glyph' : 'dot';
+    const base = use_state_emoji ? 'glyph' : 'dot';
     if (row.state === 'attention') return `${base} mark--attention`;
     if (row.state === 'background') return `${base} mark--background`;
     if (!use_state_emoji && is_fresh(row)) return `${base} dot--fresh`;
@@ -482,7 +481,7 @@ function dot_style(row: RackRow): Record<string, string> {
     const color = display_state_color_css(row.state ?? 'unknown');
     // A fresh session's dot is the free colour HOLLOWED: same state, no turn yet.
     const fill: Record<string, string> = is_fresh(row) ? { color } : { background: color };
-    const style: Record<string, string> = dot_glyph(row) ? {} : { ...fill };
+    const style: Record<string, string> = use_state_emoji ? {} : { ...fill };
     if (period !== null) style.animationDuration = `${period}ms`;
     return style;
 }
@@ -549,8 +548,7 @@ watch(
 
 /** Status mark precedence: owned by session-status-emoji.ts — see the note there. */
 function dot_glyph(row: RackRow): string {
-    const glyph = session_status_emoji(row, now_s.value);
-    return use_state_emoji && (density.value === 'comfortable' || glyph !== display_state_emoji(row.state ?? 'unknown')) ? glyph : '';
+    return use_state_emoji ? session_status_emoji(row, now_s.value) : '';
 }
 
 /** What Laya's verdict draws on this row — the rule is `open_work_mark_kind`'s. */
@@ -3053,10 +3051,6 @@ onUnmounted(() => {
                                 >
                                     <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPauseCircle" /></svg>
                                 </span>
-                                <!-- Beside the NAME, not out by the actions: the point is
-                                 to read "this agent is not in your checkout" with the
-                                 name it belongs to. Owner: `IslandMark.vue`. -->
-                                <IslandMark v-if="row.island" :island="row.island" />
                                 <span
                                     v-if="mission_title(row.session)"
                                     class="row__mission"
@@ -3286,7 +3280,8 @@ onUnmounted(() => {
                             >
                         </span>
 
-                        <!-- THE SECOND LINE: one slot under the name for whatever the
+                        <IslandMark v-if="row.island && editing !== row.session" class="row__line2" :island="row.island" />
+                        <!-- One slot under the name for whatever the
                          row has to say at length — the rename error, the attention
                          message, the cut-off reason, or create progress. A long
                          string squeezed into the row strip would ellipsize the

@@ -294,7 +294,7 @@ test('the bottom row follows the current desk and clears when its session disapp
 test('the bottom row shows the selected folder and its full path, including linked worktrees', async () => {
     const { page, rack } = mount_office(true);
     const directory = () => page.find('.office__directory');
-    const island = { path: '~/worktrees/app-wt-3', label: 'feat/export', title: 'Export' };
+    const island = { path: '~/worktrees/app-wt-3', label: 'feat/export', title: 'Export', pr_state: 'open' as const };
     const sessions = [
         { ...row('alpha'), cwd: '/projects/app/reports/', repo: 'app' },
         { ...row('beta'), cwd: '/projects/app', repo: 'app', island },
@@ -308,7 +308,9 @@ test('the bottom row shows the selected folder and its full path, including link
     await select('beta');
     expect(directory().text()).toBe('app-wt-3');
     expect(directory().attributes('title')).toBe(island.path);
+    expect(page.get('.office__worktree').text()).toBe('PR OPEN');
     await select('gamma');
+    expect(page.find('.office__worktree').exists()).toBe(false);
     expect(directory().text()).toBe('docs');
     await select('delta');
     expect(directory().exists()).toBe(false);

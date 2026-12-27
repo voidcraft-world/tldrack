@@ -1449,6 +1449,7 @@ function state_color(agent: OfficeAgent): string {
                 </svg>
                 <bdi>{{ current_directory.name }}</bdi>
             </button>
+            <span v-if="current_agent.island" class="office__worktree">{{ island_status(current_agent.island).label }}</span>
         </div>
     </div>
 </template>
@@ -1647,6 +1648,25 @@ function state_color(agent: OfficeAgent): string {
     border-left: 1px solid #09141955;
     color: #14483e;
     font: 600 clamp(14px, 2cqw, 17px) var(--fui-mono);
+}
+.office__worktree {
+    flex: none;
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: 700;
+    background: #14483e18;
+    border-radius: 4px;
+    padding: 3px 6px;
+}
+@container (max-width: 480px) {
+    .office__current:has(.office__worktree) {
+        flex-wrap: wrap;
+        row-gap: 1px;
+    }
+    .office__current:has(.office__worktree) .office__title {
+        flex-basis: 100%;
+        justify-content: center;
+    }
 }
 .office__directory svg {
     flex: none;

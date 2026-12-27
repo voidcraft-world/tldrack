@@ -6,17 +6,19 @@
  *
  * Island colour and merge status: owned by `island-status.ts` — see the note there.
  */
+import { computed } from 'vue';
 import { island_status } from '../engine/terminal/island-status.ts';
 import type { SessionIsland } from '../engine/terminal/multi-terminal-layout.ts';
 import IslandGlyph from './IslandGlyph.vue';
 
-defineProps<{ island: SessionIsland }>();
+const props = defineProps<{ island: SessionIsland }>();
+const status = computed(() => island_status(props.island));
 </script>
 
 <template>
-    <span class="island" :style="{ color: island_status(island).color }" role="img" :title="island.title" :aria-label="island.title">
+    <span class="island" :style="{ color: status.color }" role="img" :title="island.title" :aria-label="island.title">
         <IslandGlyph />
-        <span v-if="island_status(island).merged" aria-hidden="true">✓</span>
+        <span class="island__status"><span v-if="status.merged" aria-hidden="true">✓ </span>{{ status.label }}</span>
         <span v-if="island.label" class="island__label">{{ island.label }}</span>
     </span>
 </template>
@@ -27,11 +29,20 @@ defineProps<{ island: SessionIsland }>();
     min-width: 0;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
     color: var(--color-accent-green, #93ffd4);
 }
+.island__status {
+    flex: none;
+    white-space: nowrap;
+    font:
+        700 11px/1.35 system-ui,
+        sans-serif;
+    color: color-mix(in srgb, currentColor 68%, white);
+}
 .island__label {
-    max-width: 16ch;
+    color: var(--rack-muted, #b8c6d5);
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

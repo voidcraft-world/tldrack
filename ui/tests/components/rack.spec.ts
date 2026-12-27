@@ -609,3 +609,36 @@ test('the offscreen session shortcut returns to the current row', async () => {
     expect(view.find('.rack__jump').exists()).toBe(false);
     view.unmount();
 });
+
+test('density changes spacing while keeping session emojis and worktree status words', async () => {
+    const { view } = list();
+    const cases = [
+        ['attention', '🙋', { pr_state: 'none' }, 'NO PR'],
+        ['busy', '🤔', { pr_state: 'open' }, 'PR OPEN'],
+        ['done', '💬', { pr_state: 'merged' }, '✓ PR MERGED'],
+        ['background', '⏳', { pr_state: 'closed' }, 'PR CLOSED'],
+        ['free', '○', { landed: true }, '✓ LANDED'],
+        ['busy', '🤔', { pr: 'handled' }, 'PR OPEN / MERGED'],
+        ['free', '○', { idle: true }, 'NOTHING TO PR'],
+        ['busy', '🤔', {}, 'PR UNKNOWN'],
+    ] as const;
+    const sessions = cases.map(([state, , island], i) => ({
+        session: 'session-' + i, live: true, state, repo: 'project',
+        island: { path: '~/w/' + i, title: 'Worktree ' + i, label: i ? 'feat/test-' + i : null, ...island },
+    }));
+    await update({ sessions, focused: 'session-0' });
+    await view.get('[aria-label="Quick view"]').trigger('click');
+    for (const density of ['dense', 'compact', 'comfortable']) {
+        await view.get('#rack-density').setValue(density);
+        const list_rows = view.findAll('.row--session');
+        expect(list_rows).toHaveLength(cases.length);
+        for (const [i, [, emoji, , status]] of cases.entries()) {
+            const row = list_rows.find(item => item.get('.row__name').text() === sessions[i].session)!;
+            expect(row.get('.mark .glyph').text()).toBe(emoji);
+            expect(row.get('.island__status').text()).toBe(status);
+            expect(row.get('.island').attributes('aria-label')).toContain('Worktree ' + i);
+            if (i) expect(row.get('.island__label').text()).toBe('feat/test-' + i);
+        }
+    }
+    view.unmount();
+});
