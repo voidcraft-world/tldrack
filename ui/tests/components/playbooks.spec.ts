@@ -687,6 +687,55 @@ async function draft_page(body = proposed_change(), change = true) {
     return { ...made, actions };
 }
 
+test('a draft can be widened with the pointer and reset without accepting or editing it', async () => {
+    const { page, flow } = await draft_page(UPDATE, false);
+    const grip = page.get('[data-step=fern] [role=separator]');
+    expect(page.get('[data-step=fern] .path').attributes('title')).toBe(directories[0]);
+    Object.defineProperty(grip.element, 'setPointerCapture', { value: vi.fn() });
+    const pointer = (type: string, clientX: number) => grip.element.dispatchEvent(new PointerEvent(type, { pointerId: 1, clientX }));
+    pointer('pointerdown', 100);
+    pointer('pointermove', 220);
+    pointer('pointerup', 220);
+    await flushPromises();
+    expect(grip.attributes('aria-valuenow')).toBe('360');
+    expect(page.get('[data-step=moss] .step').attributes('style')).toContain('240px');
+    expect(flow.props('nodes')![2].position.x).toBe(480);
+    await grip.trigger('dblclick');
+    expect(grip.attributes('aria-valuenow')).toBe('240');
+    expect(flow.props('nodes')![2].position.x).toBe(360);
+    expect(bridge.actions()).toEqual([]);
+});
+
+test('moving a widened step keeps the pointer distance and saves no extra width', async () => {
+    const { page, flow } = await board_page();
+    await page.get('[data-step=fern] [role=separator]').trigger('keydown', { key: 'End' });
+    flow.vm.$emit('nodeDragStop', { node: { id: 'fern', position: { x: 80, y: 40 } } });
+    await flushPromises();
+    const nodes = flow.props('nodes')!;
+    expect(nodes[0].data.position).toEqual({ x: 80, y: 40 });
+    expect(nodes[2].data.position).toEqual({ x: 360, y: 80 });
+    expect(nodes[2].position.x).toBe(1080);
+});
+
+test('width keys leave the selected step in place and persist only on this board', async () => {
+    const { page } = await board_page();
+    const grip = () => page.get('[data-step=fern] [role=separator]');
+    await page.get('.step').trigger('click');
+    await grip().trigger('keydown', { key: 'ArrowRight' });
+    expect(grip().attributes('aria-valuenow')).toBe('264');
+    const books = page.findAll('.book:not(.draft)');
+    await books[1].trigger('click');
+    await flushPromises();
+    expect(grip().attributes('aria-valuenow')).toBe('240');
+    await books[0].trigger('click');
+    await flushPromises();
+    expect(grip().attributes('aria-valuenow')).toBe('264');
+    await grip().trigger('keydown', { key: 'Home' });
+    expect(grip().attributes('aria-valuenow')).toBe('240');
+    expect(page.get('.saved').text()).toBe('Saved');
+    expect(bridge.actions()).toEqual([]);
+});
+
 test('a draft of a change is marked on the board and in the panel, field by field, as literal text', async () => {
     const { page, flow, button } = await draft_page();
     expect(page.get('.bar').text()).toContain('DRAFT');

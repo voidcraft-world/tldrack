@@ -37,6 +37,38 @@ export function to_board({ steps, ...header }: PlaybookBody) {
     };
 }
 
+export const STEP_WIDTH = 240;
+export const MAX_STEP_WIDTH = 960;
+
+export function step_width(value: number) {
+    return Number.isFinite(value) ? Math.max(STEP_WIDTH, Math.min(MAX_STEP_WIDTH, Math.round(value))) : STEP_WIDTH;
+}
+
+/** Stretch each occupied horizontal interval once, even when several rows share it.
+ * The inverse keeps drops and drag deltas in the saved board's coordinates. */
+export function board_axis(steps: PlaybookStep[], widths: ReadonlyMap<string, number>) {
+    const wide = steps.flatMap(({ id, position: { x } }) => {
+        const width = widths.get(id) ?? STEP_WIDTH;
+        return width > STEP_WIDTH ? [{ x, width }] : [];
+    });
+    const stops = [...new Set(wide.flatMap(({ x }) => [x, x + STEP_WIDTH]))].sort((a, b) => a - b);
+    const spans = stops.slice(1).map((end, i) => {
+        const start = stops[i];
+        const covering = wide.filter(({ x }) => x <= start && x + STEP_WIDTH >= end);
+        const scale = Math.max(STEP_WIDTH, ...covering.map(({ width }) => width)) / STEP_WIDTH;
+        return { start, length: end - start, scale };
+    });
+    function convert(x: number, reverse: boolean) {
+        let extra = 0;
+        for (const { start, length, scale } of spans) {
+            const into = reverse ? (x - start - extra) / scale : x - start;
+            extra += Math.max(0, Math.min(length, into)) * (scale - 1);
+        }
+        return reverse ? x - extra : x + extra;
+    }
+    return { display: (x: number) => convert(x, false), saved: (x: number) => convert(x, true) };
+}
+
 type Board = ReturnType<typeof to_board>;
 
 function coordinate(value: number) {
