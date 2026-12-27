@@ -42,9 +42,10 @@ export function lead_wait_mark(row: WaitRow) {
  *  row that carries the count draws it, which today is a 3D bot's (`agent-office-link.ts`
  *  `waiting_decisions`). A cut-off lead keeps its cut-off mark: it cannot act on any answer. */
 export function session_status_emoji(
-    row: WaitRow & Partial<Pick<RackRow, 'session' | 'dim' | 'stop_failure' | 'fresh' | 'inferred_job' | 'exited' | 'work_done'>> & {
-        waiting_decisions?: number;
-    },
+    row: WaitRow &
+        Partial<Pick<RackRow, 'session' | 'dim' | 'stop_failure' | 'fresh' | 'inferred_job' | 'exited' | 'work_done'>> & {
+            waiting_decisions?: number;
+        },
     now_s: number
 ): string {
     const dead = row.dim === true;
