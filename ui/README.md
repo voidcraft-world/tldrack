@@ -167,7 +167,8 @@ VITE_ALLOWED_REMOTE_HOSTS=mymac.tail1234.ts.net npm run build
 ```
 
 It is an exact-host list and it is empty by default. `src/agent-rack/rack-remote.ts` owns why
-a suffix rule is not safe.
+a suffix rule is not safe, and why a page its bridge serves on this machine takes no other
+address of this machine: only the dev server above does.
 
 ## As a package
 

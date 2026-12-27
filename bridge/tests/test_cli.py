@@ -2,7 +2,10 @@
 Each runs in the test's own empty directories (conftest.py); none starts a bridge."""
 
 import json
+import os
+import socket
 
+import pytest
 from click.testing import CliRunner
 
 from tldrack import main, paths
@@ -106,3 +109,57 @@ def test_a_cmd_override_needs_ttyd_alone(monkeypatch):
     monkeypatch.setattr("shutil.which", lambda name, *_a, **_k: None)
     result = run("--port", "7781", "--status-port", "7791", "--cmd", "true")
     assert result.exit_code == 1 and "✗ ttyd" in result.output and "zsh" not in result.output and "tmux" not in result.output
+
+
+# --- what already holds the terminal port ----------------------------------
+
+
+def start_beside(monkeypatch, *held, holders):
+    """Start on 7781/7791 with `held` ports taken and `holders` (pid → name) on the terminal port. Answers the
+    result and the ports `serve_status` was asked to serve: status-only mode is what serves beside a stranger."""
+    served = []
+
+    def serve(port, status_port, *_rest):
+        served.append((port, status_port))
+        raise OSError("the test stops here")
+
+    monkeypatch.setattr("shutil.which", lambda name, *_a, **_k: f"/x/{name}")
+    monkeypatch.setattr(main.doctor_mod, "missing_required", lambda _tools: [])
+    monkeypatch.setattr(main, "shed_pane_identity", lambda _env: [])
+    monkeypatch.setattr(main, "port_in_use", lambda port: port in held)
+    monkeypatch.setattr(main, "listening_pids", lambda _port: list(holders))
+    monkeypatch.setattr(main, "is_ttyd", lambda pid: holders[pid] == "ttyd")
+    monkeypatch.setattr("tldrack.ensure.process_command", lambda pid: f"/bin/{holders[pid]} --port 7781")
+    monkeypatch.setattr(main, "serve_status", serve)
+    return run("--port", "7781", "--status-port", "7791"), served
+
+
+@pytest.mark.parametrize("holders", [{41: "node"}, {40: "ttyd", 41: "node"}])
+def test_a_start_never_serves_beside_a_terminal_port_that_is_not_ttyds(monkeypatch, holders):
+    result, served = start_beside(monkeypatch, 7781, holders=holders)
+    assert result.exit_code == 1 and served == []
+    assert "pid 41 (/bin/node --port 7781)" in result.output and "--port" in result.output
+
+
+def test_a_listener_nobody_can_name_is_refused_too(monkeypatch):
+    result, served = start_beside(monkeypatch, 7781, holders={})
+    assert result.exit_code == 1 and served == [] and "cannot name" in result.output
+
+
+def test_a_real_ttyd_keeps_status_only_mode(monkeypatch):
+    _result, served = start_beside(monkeypatch, 7781, holders={40: "ttyd"})
+    assert served == [(7781, 7791)]
+
+
+def test_a_second_start_beside_a_running_bridge_is_still_a_clean_exit(monkeypatch):
+    """The bridge holds its own terminal port (ttyd_front.py), and it is no ttyd."""
+    result, served = start_beside(monkeypatch, 7781, 7791, holders={41: "python"})
+    assert result.exit_code == 0 and served == [] and "already listening" in result.output
+
+
+def test_every_listener_of_a_port_is_named_and_none_of_them_is_taken_for_ttyd():
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        port = listener.getsockname()[1]
+        assert main.listening_pids(port) == [os.getpid()] and not main.is_ttyd(os.getpid())
+        assert f"pid {os.getpid()}" in (main.terminal_port_refusal(port) or "")
+    assert main.listening_pids(port) == []

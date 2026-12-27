@@ -28,7 +28,7 @@ from tldrack.main import (
 )
 from tldrack.models import SessionModelStore
 from tldrack.session_names import SessionNameStore
-from dev_page import DEV_SETTINGS
+from dev_page import DEV_SECRET, DEV_SETTINGS
 
 
 class Recorder:
@@ -189,6 +189,7 @@ def spawner(tmp_path):
         permissions=PermissionLedger(None),
         pane_sessions=PaneSessionCache(read=lambda: {"%7": "vc-2"}),
         settings=DEV_SETTINGS,
+        decision_secret=DEV_SECRET,
     )
     h = object.__new__(cls)
     rec = Recorder()
@@ -1950,7 +1951,7 @@ def test_a_first_prompt_gets_a_topic_label_unique_against_the_rack(tmp_path, mon
     h.headers = {"Origin": "http://127.0.0.1:5173"}
     h.recorded = Recorder()
     h._send_json = lambda status, body: setattr(h.recorded, "status", status)
-    names.adopt("vc-9", "old-replays")  # a session that ended by itself: its label is not in the rack
+    names.adopt("vc-9", "old-replays", named=True)  # a session that ended by itself: its label is not in the rack
 
     assert _hook(h, "UserPromptSubmit", {"prompt": '<rack-wake run="R1" n="1"/> 1 event'}) == 200
     assert cls.topics.drain() == 0, "a line the rack typed asks for nothing"

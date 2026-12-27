@@ -66,9 +66,10 @@ genuinely different rules — not duplication to be collapsed later.
 Session names and counts, and for a LEAD's overdue wake (lead/stall.py `push_text`) also the run's
 id, how many minutes it has waited, and the reason in the BRIDGE's own fixed words (a typist hold
 such as "a draft is in the input box", or "no live session leads this run"). That is the whole
-list. A name is the one the rack shows: the row's
-`label` (its auto title, a few words) when it has one, else the tmux name, because `vc-3` on a
-phone names nothing. See `sinks/ntfy.py` for why
+list. A name is the row's `label` when something NAMED the session (a topic of one to three words, a
+title someone wrote), because `vc-3` on a phone names nothing; else the tmux name. A row's label may
+also be the first words of its prompt, and that is the operator's text, so it is never one of these:
+`session_names.py` `named_labels` owns which is which, and main.py `push_labels` hands them over. See `sinks/ntfy.py` for why
 (short version: on hosted ntfy.sh the topic name is the only secret, so anyone
 who guesses it reads everything sent). In particular **never** include the
 `message` field of an `attention` row — that is Claude's own text, and it
@@ -413,7 +414,8 @@ def waiting_now(sessions: Sequence[Mapping]) -> set[str]:
 
 
 def shown_names(sessions: Sequence[Mapping]) -> dict[str, str]:
-    """session → the name a message prints for it: the row's `label` when it carries one
+    """session → the name a message prints for it: the row's `label` when it carries one, which its caller
+    has held to names alone
     (§ WHAT MAY GO IN A MESSAGE). The ledger, the cooldown and the episode stay keyed by session."""
     return {
         row["session"]: row["label"].strip()

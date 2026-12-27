@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AgentRackComponent from '../../src/agent-rack/AgentRackComponent.vue';
 import { CANVAS_LAYOUT_KEY, CANVAS_SIZE_KEY, LEAD_DECISIONS_SLOT_ID, PLAN_SLOT_ID } from '../../src/agent-rack/agent-canvas.ts';
 import { SPLIT_STORAGE_KEY } from '../../src/agent-rack/rack-window-geometry.ts';
+import { REMOTE_STORAGE_KEY } from '../../src/agent-rack/rack-remote.ts';
 import { set_office_enabled } from '../../src/composables/useRackPrefs.ts';
 import AgentRackWindow from '../../src/agent-rack/AgentRackWindow.vue';
 import { to_rack_session } from '../../src/engine/terminal/rack-view.ts';
@@ -24,6 +25,14 @@ const transport = {
     },
 };
 vi.mock('../../src/agent-rack/rack-http-transport.ts', () => ({ create_http_transport: () => transport }));
+
+const page_env = vi.hoisted(() => ({ dev: true }));
+vi.mock('../../src/global/environment.ts', async (original) => ({
+    ...(await original<typeof import('../../src/global/environment.ts')>()),
+    get DEV_SERVER() {
+        return page_env.dev;
+    },
+}));
 
 const rows: RackPayload = {
     focused: 'alpha',
@@ -346,6 +355,24 @@ test('the window keeps a single live frame, follows focus and persists split cho
     view.unmount();
     expect(dispose).toHaveBeenCalledOnce();
     expect(listeners.size).toBe(0);
+});
+
+test('a bridge that did not serve the page is named with its port, and a built page takes no other from a link', async () => {
+    const link = '?remote=' + encodeURIComponent('http://127.0.0.1:7791');
+    window.history.replaceState(null, '', link);
+    page_env.dev = true;
+    const dev = mount(AgentRackWindow);
+    await update();
+    expect(dev.get('.rack-window__tag--remote').text()).toBe('127.0.0.1:7791');
+    expect(dev.text()).toContain('SWITCH MACHINE');
+    dev.unmount();
+    page_env.dev = false; // the bridge serves this page: the link, and the machine an earlier link left stored
+    const built = mount(AgentRackWindow);
+    await update();
+    expect(built.find('.rack-window__tag--remote').exists()).toBe(false);
+    expect(localStorage.getItem(REMOTE_STORAGE_KEY)).toBeNull();
+    built.unmount();
+    window.history.replaceState(null, '', window.location.pathname);
 });
 
 test('a narrow rack exposes soft keys only on the terminal pane', async () => {

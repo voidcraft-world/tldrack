@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+export { DECISION_SECRET_HEADER, decision_secret_response_schema } from './decision-secret.ts';
 import { PLAN_ID, type SyncedPlan, synced_plan_schema } from './plan.ts';
 import {
     REVIEW_DIGEST_RE,
@@ -427,8 +428,8 @@ export const lead_launch_request_schema = z
         /** LEAD+RUNNER: the lead starts in the script runner trial, its workers never. Only ever asked, so only `true`;
          *  a RESUME keeps its run's choice. Owned by `bridge/tldrack/lead/runs.py` § THE SCRIPT RUNNER TRIAL. */
         runner_trial: z.literal(true).optional(),
-        /** The reviews this run may use (§ REVIEWS A LEAD RUN MAY ASK FOR). A launch that names any carries
-         *  DECISION_SECRET_HEADER. */
+        /** The reviews this run may use (§ REVIEWS A LEAD RUN MAY ASK FOR). Every launch carries
+         *  DECISION_SECRET_HEADER, with reviews or without. */
         reviews: requested_lead_reviews_schema.optional(),
         ...model_pair_fields,
     })
@@ -468,7 +469,6 @@ export const decision_dismiss_request_schema = z.object({
     key: z.string().min(1).max(80),
     reason: z.string().min(1).max(400),
 });
-export const decision_secret_response_schema = z.object({ secret: z.string().min(32).max(128) });
 /** `POST /inbox/answer` → 200. `reopened` names the steps the answer moved to `reopened` (a contradicted assumption). */
 export const decision_answer_response_schema = z.object({
     ok: z.literal(true),
@@ -491,5 +491,3 @@ export const session_worker_schema = z.object({
     step: z.string().min(1).max(40),
 });
 export type SessionWorker = z.infer<typeof session_worker_schema>;
-
-export const DECISION_SECRET_HEADER = 'X-VC-Decision-Secret';

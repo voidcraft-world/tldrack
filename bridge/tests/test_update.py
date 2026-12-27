@@ -15,12 +15,14 @@ import pytest
 from tldrack import main, paths, update
 from tldrack.features import AUTO_UPDATE, UPDATE_CHECK, FeatureSwitches
 from tldrack.icons import SessionIconStore
+from tldrack.locked_deps import Drift
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
+from tldrack.own_python import restart_argv
 from tldrack.update import GitState, Updater
 from test_freshness import monitor_for, tree, write  # noqa: F401
 from test_session_routes import Recorder, _with_body
-from dev_page import DEV_PAGE, DEV_SETTINGS
+from dev_page import DEV_OPERATOR, DEV_SECRET, DEV_SETTINGS, NOT_THE_OPERATOR, NOT_THE_OPERATOR_IDS
 
 GIT_ENV = {
     **os.environ,
@@ -77,6 +79,13 @@ class Rack:
         self.busy: list[str] = []
         self.can_restart = True
         self.restarts = 0
+        #: What the environment lacks of the lock, and what uv does about it.
+        self.drift: list[Drift] = []
+        self.uv_exit = 0
+        self.uv_mends = True
+        self.uv: str | None = "uv"
+        self.project_venv = True
+        self.checked_unchanged = 0
 
     def land(self, path: str, text: str, message: str) -> None:
         """A commit reaches the remote's main branch."""
@@ -91,7 +100,11 @@ class Rack:
             out = Path(argv[argv.index("--outDir") + 1])
             write(out / "index.html", f"<html>{(cwd / 'src' / 'app.ts').read_text()}</html>\n")
             return 0, "built"
-        if argv[0] in ("npm", "uv"):
+        if argv[0] == "uv":
+            if self.uv_exit == 0 and self.uv_mends and argv[1] != "export":
+                self.drift = []
+            return self.uv_exit, "error: no such package" if self.uv_exit else ""
+        if argv[0] == "npm":
             return 0, ""
         done = subprocess.run(argv, cwd=cwd, env=GIT_ENV, capture_output=True, text=True, check=False)
         return done.returncode, done.stdout + done.stderr
@@ -103,19 +116,24 @@ class Rack:
         self.restarts += 1
         return self.can_restart
 
+    def check_tree(self, always: bool) -> tuple[bool, str | None, str | None]:
+        self.checked_unchanged += always and not self.stale
+        return (self.stale, *self.preflight) if self.stale or always else (False, None, None)
+
     def updater(self, switches: FeatureSwitches, *, bound: bool = True) -> Updater:
         updater = Updater(
             self.root,
             switches=switches,
             find_ui=lambda: self.root / "ui" / "dist" if (self.root / "ui" / "dist" / "index.html").is_file() else None,
             run=self.run,
-            which=lambda name: name,
-            project_venv=lambda root: True,
+            which=lambda name: self.uv if name == "uv" else name,
+            project_venv=lambda root: self.project_venv,
+            drift=lambda root: list(self.drift),
         )
         if bound:
             updater.bind(
                 stale=lambda: self.stale,
-                preflight=lambda: (self.stale, *self.preflight) if self.stale else (False, None, None),
+                preflight=self.check_tree,
                 busy=lambda: list(self.busy),
                 restart=self.restart,
             )
@@ -351,14 +369,89 @@ def test_a_bridge_that_cannot_restart_itself_says_how(rack, switches):
     assert updater.auto_due() is False  # the timer cannot do it either, so it does not keep trying
 
 
-def test_changed_dependencies_are_installed_before_the_check(rack, switches):
+OLD_CORE = Drift("the-core", "1.0.0", "2.0.0")
+NEW_CORE = Drift("the-core", "3.0.0", "2.0.0")
+
+
+@pytest.mark.parametrize("project_venv", [True, False])
+def test_changed_dependencies_are_installed_where_the_bridge_runs_before_the_check(rack, switches, project_venv):
+    """`uv sync` writes bridge/.venv alone, and the Quickstart's bridge does not run there."""
     updater = rack.updater(switches)
     rack.land("bridge/uv.lock", "version = 2\n", "A new dependency")
-    rack.stale = True
+    rack.stale, rack.drift, rack.project_venv = True, [OLD_CORE], project_venv
     updater.apply()
-    sync = next(i for i, call in enumerate(rack.calls) if call[:2] == ["uv", "sync"])
-    assert rack.calls[sync] == ["uv", "sync", "--locked", "--project", str(rack.root / "bridge")]
+    uv = [call for call in rack.calls if call[0] == "uv"]
+    bridge = str(rack.root / "bridge")
+    if project_venv:
+        assert uv == [["uv", "sync", "--locked", "--project", bridge]]
+    else:
+        export, install = uv
+        assert export[:5] == ["uv", "export", "--locked", "--project", bridge] and "--no-emit-project" in export
+        assert install[:5] == ["uv", "pip", "install", "--python", sys.executable] and "--require-hashes" in install
+        assert install[-1] == export[-1] and not Path(export[-1]).exists(), "the export goes when the run does"
     assert rack.restarts == 1
+
+
+def test_new_packages_under_an_unchanged_tree_are_checked_and_restarted_into(rack, switches):
+    updater = rack.updater(switches)
+    rack.land("bridge/uv.lock", "version = 2\n", "A new dependency")
+    rack.drift = [OLD_CORE]
+    updater.apply()
+    assert rack.ran("uv", "sync") and rack.checked_unchanged == 1 and rack.restarts == 1
+    rack.drift, rack.preflight = [OLD_CORE], ("failed", "ImportError: the-core")
+    after = rack.updater(switches)
+    after.apply()
+    assert "does not start" in after.view()["error"] and rack.restarts == 1
+
+
+def test_an_install_that_failed_is_due_again_at_the_next_press_and_never_restarts_without_it(rack, switches):
+    updater = rack.updater(switches)
+    rack.land("bridge/uv.lock", "version = 2\n", "A new dependency")
+    rack.stale, rack.drift, rack.uv_exit = True, [OLD_CORE], 2
+    updater.apply()
+    view = updater.view()
+    assert "`uv sync` failed" in view["error"] and "no such package" in view["error"]
+    assert rack.restarts == 0 and view["available"] is True
+    updater.restart()
+    assert "`uv sync` failed" in updater.view()["error"] and rack.restarts == 0, "a pressed restart starts on them too"
+    rack.uv_exit = 0
+    updater.apply()  # nothing is pulled this time
+    assert updater.view()["error"] is None and rack.restarts == 1
+
+
+def test_a_missing_uv_is_said_and_nothing_restarts(rack, switches):
+    updater = rack.updater(switches)
+    rack.land("bridge/uv.lock", "version = 2\n", "A new dependency")
+    rack.stale, rack.drift, rack.uv = True, [OLD_CORE], None
+    updater.apply()
+    view = updater.view()
+    assert "uv was not found" in view["error"] and "the-core 1.0.0 (the lock has 2.0.0)" in view["error"]
+    assert rack.restarts == 0 and view["phase"] == "idle"
+
+
+def test_an_install_that_changed_nothing_is_not_called_one(rack, switches):
+    updater = rack.updater(switches)
+    rack.drift, rack.uv_mends = [OLD_CORE], False
+    updater.apply()
+    assert "still does not have what its lock pins" in updater.view()["error"] and rack.restarts == 0
+
+
+def test_a_later_version_than_the_lock_waits_for_a_pull_that_moves_it(rack, switches):
+    """What a fresh install resolves (locked_deps.py): no dot, no install, no restart, until the lock itself moves."""
+    updater = rack.updater(switches)
+    rack.drift = [NEW_CORE]
+    assert updater.view()["available"] is False
+    updater.apply()
+    updater.restart()
+    assert not rack.ran("uv") and rack.restarts == 1, "the press alone"
+    after = rack.updater(switches)
+    rack.land("bridge/uv.lock", "version = 2\n", "Back to the release before it")
+    rack.uv_exit = 2
+    after.apply()
+    assert rack.ran("uv", "sync") and after.view()["available"] is True and rack.restarts == 1
+    rack.uv_exit = 0
+    after.apply()
+    assert rack.drift == [] and rack.restarts == 2
 
 
 def test_a_changed_lockfile_reinstalls_the_page_dependencies(rack, switches):
@@ -528,7 +621,7 @@ def test_restart_in_place_re_executes_this_command_line_and_only_when_asked(monk
     assert calls == []  # an ordinary exit stays an exit
     control.trigger_restart()
     main.restart_in_place(control)
-    assert calls == [(sys.executable, [sys.executable, *sys.orig_argv[1:]])]
+    assert calls == [(sys.executable, restart_argv(sys.executable, sys.orig_argv))]
 
 
 # --- a restart the operator pressed --------------------------------------------
@@ -549,7 +642,7 @@ def test_a_pressed_restart_needs_no_checkout(switches):
     updater = Updater(None, switches=switches)
     assert updater.supported() is not None and updater.request("apply")[0] == 409
     updater.bind(
-        stale=lambda: False, preflight=lambda: (False, None, None), busy=list, restart=lambda: restarts.append(1) or True
+        stale=lambda: False, preflight=lambda _always: (False, None, None), busy=list, restart=lambda: restarts.append(1) or True
     )
     updater.restart()
     view = updater.view()
@@ -614,7 +707,7 @@ def test_a_pressed_restarts_hold_is_dropped_once_nothing_is_busy(rack, switches)
     held = rack.updater(switches)
     rack.stale, rack.busy = False, ["creating worktree feat-z"]
     held.restart()
-    held.bind(stale=lambda: False, preflight=lambda: (False, None, None), busy=explode, restart=rack.restart)
+    held.bind(stale=lambda: False, preflight=lambda _always: (False, None, None), busy=explode, restart=rack.restart)
     assert held.view()["waiting"].startswith(update.RESTART_HELD)
 
 
@@ -687,7 +780,7 @@ def test_a_restart_that_crashes_is_a_sentence_not_a_dead_thread(rack, switches):
     def explode() -> list[str]:
         raise RuntimeError("probe died")
 
-    updater.bind(stale=lambda: False, preflight=lambda: (False, None, None), busy=explode, restart=rack.restart)
+    updater.bind(stale=lambda: False, preflight=lambda _always: (False, None, None), busy=explode, restart=rack.restart)
     updater.restart()
     view = updater.view()
     assert (
@@ -785,6 +878,7 @@ def handler_for(tmp_path: Path, updater: Updater | None):
         control=ShutdownControl("status-only"),
         updater=updater,
         settings=DEV_SETTINGS,
+        decision_secret=DEV_SECRET,
     )
     handler = object.__new__(cls)
     handler.recorded = Recorder()
@@ -792,7 +886,7 @@ def handler_for(tmp_path: Path, updater: Updater | None):
         setattr(handler.recorded, "status", status),
         setattr(handler.recorded, "body", body),
     )
-    handler.headers = {"Origin": DEV_PAGE}
+    handler.headers = DEV_OPERATOR
     handler.path = "/update"
     return handler
 
@@ -810,11 +904,13 @@ def test_the_update_routes_answer_the_view_and_start_a_run(rack, switches, tmp_p
     assert handler.recorded.status == 400
 
 
-def test_an_update_needs_an_allowed_origin(rack, switches, tmp_path):
+@pytest.mark.parametrize("sent", NOT_THE_OPERATOR, ids=NOT_THE_OPERATOR_IDS)
+def test_only_the_operators_page_presses_an_update(rack, switches, tmp_path, sent):
     handler = handler_for(tmp_path, rack.updater(switches))
-    handler.headers = {"Origin": "https://hostile.example"}
-    _with_body(handler, {"action": "apply"})._handle_post_update()
-    assert handler.recorded.status == 403 and rack.calls == []
+    for action in update.ACTIONS:
+        handler.headers = sent
+        _with_body(handler, {"action": action})._handle_post_update()
+        assert handler.recorded.status == 403 and rack.calls == [] and rack.restarts == 0
 
 
 def test_the_restart_action_is_behind_the_same_gate_and_takes_the_word_alone(rack, switches, tmp_path):
@@ -823,7 +919,7 @@ def test_the_restart_action_is_behind_the_same_gate_and_takes_the_word_alone(rac
     handler.headers = {"Origin": "https://hostile.example"}
     _with_body(handler, {"action": "restart"})._handle_post_update()
     assert handler.recorded.status == 403 and updater.view()["phase"] == "idle" and rack.restarts == 0
-    handler.headers = {"Origin": DEV_PAGE}
+    handler.headers = DEV_OPERATOR
     for body in ({"action": "restart --force"}, {"action": ["restart"]}, {"restart": True}):
         _with_body(handler, body)._handle_post_update()
         assert handler.recorded.status == 400 and rack.restarts == 0

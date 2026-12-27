@@ -30,6 +30,7 @@ async function open_settings(tab: string, handlers: Record<string, () => Respons
         if (reply) return reply();
         if (path === '/update') return Response.json(update);
         if (path === '/features') return Response.json({ features: [] });
+        if (path === '/decision-secret') return Response.json({ secret: 's'.repeat(32) });
         return Response.json({}, { status: 404 });
     });
     history.replaceState(null, '', '/settings.html#' + tab);

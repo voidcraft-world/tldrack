@@ -43,11 +43,12 @@ import {
     clear_remote_config,
     is_loopback_host,
     parse_host_list,
+    own_loopback,
     resolve_remote_config,
     resolved_ttyd_origin,
     same_origin_config,
 } from './rack-remote.ts';
-import { ALLOWED_REMOTE_HOSTS } from '../global/environment.ts';
+import { ALLOWED_REMOTE_HOSTS, DEV_SERVER } from '../global/environment.ts';
 import { useRackWindowGeometry } from './useRackWindowGeometry.ts';
 import { useCompanionLifecycle } from '../companion/useCompanionLifecycle.ts';
 import { useWindowBus } from '../composables/useWindowBus.ts';
@@ -149,7 +150,8 @@ const allowed_hosts = parse_host_list(ALLOWED_REMOTE_HOSTS);
  * component's whole lifetime, which is what makes the conditional composable calls legal.
  */
 const remote =
-    resolve_remote_config(window.location.search, allowed_hosts) ?? (props.feed === 'bridge' ? same_origin_config(window.location) : null);
+    resolve_remote_config(window.location.search, allowed_hosts, own_loopback(window.location, DEV_SERVER)) ??
+    (props.feed === 'bridge' ? same_origin_config(window.location) : null);
 /** True when `remote` is the origin that served this page: there is no other machine to name or forget. */
 const same_origin = remote !== null && remote.bridge_origin === window.location.origin;
 // Every other client on this page (Laya's, the name card's) calls the same bridge.
@@ -276,19 +278,20 @@ function connect_to(host: string): void {
 
 /** Which machine this page is driving. Worth surfacing: the whole point of the
  *  remote path is that the rack is somewhere else, and a rack with no host on
- *  it looks exactly like a local one. */
+ *  it looks exactly like a local one. This machine has many bridges' ports, so there the port is the name. */
 const remote_host = computed<string>(() => {
     if (!remote) return '';
     try {
-        return new URL(remote.ttyd_origin).hostname;
+        const { host, hostname } = new URL(remote.ttyd_origin);
+        return is_loopback_host(hostname) ? host : hostname;
     } catch {
         return remote.ttyd_origin;
     }
 });
 
-/** The bridge is this machine, or the origin that served the page. The host tag would print
- *  `127.0.0.1`, which says nothing, and "forget this machine" has nowhere to go, so both drop. */
-const remote_local = computed<boolean>(() => !!remote && (same_origin || is_loopback_host(remote_host.value)));
+/** The bridge is the origin that served the page: there is no other to name, and "forget this machine" has nowhere to
+ *  go, so both drop. Any other is named, this machine's too: an address came from a link once, and is remembered. */
+const remote_local = computed<boolean>(() => !!remote && same_origin);
 
 /** The dockbar draws only when it has something to say; an empty bordered strip
  *  under the list is chrome carrying zero bits. */

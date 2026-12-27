@@ -73,10 +73,7 @@ Json = dict[str, Any]
 END_AGAIN_SECONDS = (1.0, 5.0, 20.0)
 #: How long a stopping bridge waits for its thread.
 STOP_SECONDS = 3.0
-OFF = (
-    "LEAD lessons are off: switch on LEAD lessons on the rack's Settings page,"
-    f' or POST /features {{"set": {{"{LESSONS_FEATURE}": true}}}}'
-)
+OFF = "LEAD lessons are off: the operator switches on LEAD lessons on the rack's Settings page"
 
 
 class Reader(Protocol):

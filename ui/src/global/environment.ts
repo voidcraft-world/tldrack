@@ -1,5 +1,5 @@
 /**
- * The one build-time setting the pages read.
+ * What the pages read of their build: one setting, and who serves them.
  *
  * `VITE_ALLOWED_REMOTE_HOSTS`: comma-separated machines a rack page may be pointed at with
  * `?remote=<host>`, for example `mymac.tail1234.ts.net`. Parsed by
@@ -14,3 +14,7 @@
  * (`rack-remote.ts` `same_origin_config`).
  */
 export const ALLOWED_REMOTE_HOSTS: string = import.meta.env?.VITE_ALLOWED_REMOTE_HOSTS ?? '';
+
+/** Whether a dev server serves this page, so it is no bridge and must be told where one is: `rack-remote.ts`
+ *  `own_loopback`. Off in every build, and where nothing defines it. */
+export const DEV_SERVER: boolean = import.meta.env?.DEV ?? false;

@@ -24,7 +24,7 @@
  */
 import { z } from 'zod';
 
-import { bridge_read, bridge_write, type BridgeResult } from '../settings/bridge-call.ts';
+import { bridge_read, operator_write, type BridgeResult } from '../settings/bridge-call.ts';
 
 /** `restart` is the last step of `apply` alone, pressed: the settings page's PLUGINS tab sends it. */
 export const UPDATE_ACTIONS = ['check', 'apply', 'restart'] as const;
@@ -173,5 +173,5 @@ export async function read_update(): Promise<UpdateReply> {
 
 /** Ask for a check, a run or a restart. The bridge answers at once (202) with the view; the work runs behind it. */
 export async function post_update(action: UpdateAction): Promise<UpdateReply> {
-    return update_reply(await bridge_write('/update', { action }, update_schema, WHAT));
+    return update_reply(await operator_write('/update', { action }, update_schema, WHAT));
 }

@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+    REMOTE_STORAGE_KEY,
     page_bridge_origin,
+    resolve_page_bridge,
+    resolve_remote_config,
     resolved_ttyd_origin,
     same_origin_config,
     BRIDGE_PARAM,
@@ -10,6 +13,7 @@ import {
     derive_bridge_origin,
     is_allowed_remote,
     normalize_remote_origin,
+    own_loopback,
     parse_host_list,
     parse_remote_config,
     parse_stored_config,
@@ -59,10 +63,76 @@ test('accepts the pinned host over https', () => {
     assert.equal(normalize_remote_origin(`${TAILNET}:8443`, PINNED), `${TAILNET}:8443`);
 });
 
-test('accepts loopback regardless of the pin, so desktop dev is unaffected', () => {
+test('accepts loopback regardless of the pin, for a page that is told where its bridge is', () => {
     assert.equal(normalize_remote_origin('http://localhost:7681', NO_HOSTS), 'http://localhost:7681');
     assert.equal(normalize_remote_origin('http://127.0.0.1:7682', NO_HOSTS), 'http://127.0.0.1:7682');
     assert.equal(normalize_remote_origin('http://[::1]:7681', NO_HOSTS), 'http://[::1]:7681');
+});
+
+// ── a page a bridge serves ──────────────────────────────────────────────────
+
+const at = (href: string) => new URL(href) as unknown as Location;
+const own_page = at('http://127.0.0.1:7682/');
+const OWN = own_loopback(own_page, false);
+/** Another program on this machine: a dev server, a container's port, a page an agent serves. */
+const STRANGER = 'http://127.0.0.1:3000';
+
+test('a page a bridge serves on loopback takes its own bridge and its terminal, and no other loopback address', () => {
+    for (const own of ['http://127.0.0.1:7682', 'http://localhost:7682', 'http://127.0.0.1:7681', 'http://localhost:7681']) {
+        assert.equal(normalize_remote_origin(own, NO_HOSTS, OWN), own);
+    }
+    for (const other of [STRANGER, 'http://localhost:3000', 'http://[::1]:7682', 'https://127.0.0.1:7682', 'http://127.0.0.1', 'http://127.0.0.1:7683']) {
+        assert.equal(normalize_remote_origin(other, PINNED, OWN), null, other);
+    }
+    assert.equal(normalize_remote_origin(TAILNET, PINNED, OWN), TAILNET, 'a machine the build named is still one');
+    assert.ok(own_loopback(at('http://[::1]:7682/'), false)?.includes('http://[::1]:7682'));
+});
+
+test('a dev server’s page and a hosted one keep any loopback address: neither is a bridge', () => {
+    assert.equal(own_loopback(at('http://localhost:5173/'), true), null);
+    assert.equal(own_loopback(at('https://rack.example/'), false), null);
+    assert.equal(own_loopback(at('https://mymac.tail1234.ts.net:8443/'), false), null);
+});
+
+/** `run` with `stored` under the rack's key, and what is stored after it. */
+function with_storage<T>(stored: string | null, run: () => T): { result: T; stored: string | null } {
+    const held = new Map(stored === null ? [] : [[REMOTE_STORAGE_KEY, stored]]);
+    const localStorage = {
+        getItem: (key: string) => held.get(key) ?? null,
+        setItem: (key: string, value: string) => void held.set(key, value),
+        removeItem: (key: string) => void held.delete(key),
+    };
+    const real = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage } });
+    try {
+        return { result: run(), stored: held.get(REMOTE_STORAGE_KEY) ?? null };
+    } finally {
+        if (real) Object.defineProperty(globalThis, 'window', real);
+        else Reflect.deleteProperty(globalThis, 'window');
+    }
+}
+
+test('a link that names another loopback address leaves a bridge’s own page as it was, and stores nothing', () => {
+    for (const [ttyd, bridge] of [[STRANGER, STRANGER], [STRANGER, 'http://127.0.0.1:7682'], ['http://127.0.0.1:7681', STRANGER]]) {
+        const link = `?${REMOTE_PARAM}=${encodeURIComponent(ttyd)}&${BRIDGE_PARAM}=${encodeURIComponent(bridge)}`;
+        assert.deepEqual(with_storage(null, () => resolve_remote_config(link, NO_HOSTS, OWN)), { result: null, stored: null });
+        assert.notEqual(with_storage(null, () => resolve_remote_config(link, NO_HOSTS)).stored, null, 'the dev server keeps it');
+    }
+});
+
+test('one an older page stored is not used, on the rack or on any other page', () => {
+    const swapped = JSON.stringify({ ttyd_origin: STRANGER, bridge_origin: 'http://127.0.0.1:7682' });
+    const stranger = JSON.stringify({ ttyd_origin: STRANGER, bridge_origin: STRANGER });
+    for (const stored of [swapped, stranger]) {
+        assert.equal(with_storage(stored, () => resolve_remote_config('', NO_HOSTS, OWN)).result, null);
+        assert.equal(with_storage(stored, () => resolve_page_bridge(at('http://127.0.0.1:7682/settings.html'), NO_HOSTS, false)).result, 'http://127.0.0.1:7682');
+    }
+    assert.equal(with_storage(stranger, () => resolve_page_bridge(at('http://localhost:5174/settings.html'), NO_HOSTS, true)).result, STRANGER);
+});
+
+test('a page of a second bridge that is named a stranger keeps its own bridge, not the default one', () => {
+    const page = at(`http://127.0.0.1:7791/settings.html?${BRIDGE_PARAM}=${encodeURIComponent(STRANGER)}`);
+    assert.equal(with_storage(null, () => resolve_page_bridge(page, NO_HOSTS, false)).result, 'http://127.0.0.1:7791');
 });
 
 test('a bare hostname gets an implicit https, since it is typed on a phone', () => {
@@ -255,9 +325,11 @@ test('resolved_ttyd_origin: on loopback the bridge names its ttyd port; elsewher
     // Behind a proxy the bridge's local port is not the public one.
     const tailnet = { ttyd_origin: 'https://mymac.tail1234.ts.net', bridge_origin: 'https://mymac.tail1234.ts.net:8443' };
     assert.equal(resolved_ttyd_origin(tailnet, 7681), 'https://mymac.tail1234.ts.net');
-    // Two different hosts: nothing says the bridge's port means anything on the other one.
-    const split = { ttyd_origin: 'http://localhost:7681', bridge_origin: 'http://127.0.0.1:7682' };
-    assert.equal(resolved_ttyd_origin(split, 9000), 'http://localhost:7681');
+    // Two names for this machine: the port the bridge says is still its ttyd's, and any other is another program's.
+    const split = { ttyd_origin: 'http://localhost:3000', bridge_origin: 'http://127.0.0.1:7682' };
+    assert.equal(resolved_ttyd_origin(split, 7681), 'http://localhost:7681');
+    // Two machines: nothing says the bridge's port means anything on the other one.
+    assert.equal(resolved_ttyd_origin({ ...tailnet, bridge_origin: 'http://127.0.0.1:7682' }, 9000), 'https://mymac.tail1234.ts.net');
 });
 
 test('page_bridge_origin: the page\'s own origin, unless an allowed ?bridge= names another', () => {

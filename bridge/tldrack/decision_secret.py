@@ -6,7 +6,9 @@ The bridge mints 32 random bytes at start; nothing persists it. A browser page f
 default. Every decision answer (`/inbox/answer`, `/inbox/defer`, `/inbox/dismiss`) must then carry it
 in `X-VC-Decision-Secret`, compared in constant time, with an allowed Origin present. So must a LEAD's
 limits (`/lead/merge-mode`, `/lead/ceiling`, main.py `OPERATOR_LEAD_VERBS`): they decide whether that lead
-may merge and how many workers it may run, so the lead's own shell must not change them.
+may merge and how many workers it may run, so the lead's own shell must not change them. So must the launch of one,
+which takes the operator's standing merge setting, the feature switches (`/features`) and `/update`: each hands an
+agent more than the operator gave it. No refusal an agent reads may name a request that would lift it.
 So must an action on a finding (`/findings/action`): the agent that reported one never settles it. And one on a review
 (`/reviews/action`): it can spend the operator's plan, and no session starts a review of itself.
 And one on a playbook (`/playbooks/action`): RUN starts agents that may merge and push.

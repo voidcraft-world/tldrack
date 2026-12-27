@@ -250,3 +250,11 @@ def test_a_script_runner_without_a_usable_node_is_a_fact_while_off_and_a_part_mi
     assert missing.level == WARN and "not found" in missing.detail and "brew install node" in missing.fix
     assert doctor.script_runner_check(True, "v22.0.0").level == OK
     assert doctor.verdict(doctor.run_checks(facts(node_version=None)))[0] == 0
+
+
+def test_packages_behind_the_lock_are_a_warning_that_names_them():
+    assert "packages" not in levels(doctor.run_checks(facts())), "no checkout to ask"
+    assert levels(doctor.run_checks(facts(packages_behind=())))["packages"] == OK
+    behind = doctor.run_checks(facts(packages_behind=("the-core 1.0.0 (the lock has 2.0.0)",)))
+    line = next(check for _, checks in behind for check in checks if check.name == "packages")
+    assert line.level == WARN and "the-core 1.0.0" in line.detail and "uv" in line.fix and doctor.verdict(behind)[0] == 0
