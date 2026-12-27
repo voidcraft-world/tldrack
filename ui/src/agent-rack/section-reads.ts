@@ -23,7 +23,7 @@ import { z } from 'zod';
 
 import { decision_secret_cache, with_decision_secret } from './decision-secret.ts';
 import { post_with_secret } from './lead-client.ts';
-import { posting, read_checked } from './paged-reads.ts';
+import { fold_head, fold_tail, posting, read_checked, type Pages } from './paged-reads.ts';
 import type { SectionBrowser, SectionBrowserDeps } from './switched-section.ts';
 import { poller_io } from './worktree-client.ts';
 
@@ -57,6 +57,27 @@ export function only<T>(result: Read<T>, asked: (reply: T) => boolean, error: st
 /** Whether MORE has anything to ask for. */
 export const has_older = ({ status }: { status: string }, { next_before }: { next_before: unknown }): boolean =>
     status === 'ready' && next_before !== null;
+
+/**
+ * Read a list to its oldest item: the newest page over what is held in `from`, then whatever lies past it. It stops at the first
+ * read that fails, whose result it returns beside what was read, and once nobody waits for the rest (`goes_on`).
+ */
+export async function read_to_end<T, Reply>(
+    from: Pages<T>,
+    get: (before?: number) => Promise<Read<Reply>>,
+    page_of: (reply: Reply) => Pages<T>,
+    place: (item: T) => number,
+    goes_on: () => boolean
+): Promise<{ pages: Pages<T>; result: Read<Reply> }> {
+    let pages = from;
+    let result = await get();
+    for (let fold: typeof fold_head = fold_head; result.kind === 'ok'; fold = fold_tail) {
+        pages = fold(pages, page_of(result.reply), place);
+        if (pages.next_before === null || !goes_on()) break;
+        result = await get(pages.next_before);
+    }
+    return { pages, result };
+}
 
 /** A read that failed is said, and what was read before it stays. */
 export function settle_status(held: { status: string; error?: string }, result: Read<unknown>): void {

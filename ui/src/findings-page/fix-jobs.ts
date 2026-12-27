@@ -1,11 +1,12 @@
 /**
- * The fix jobs of the findings page (`FixDesk.vue`): when they are read, and how a press is sent. What a job is, the routes and
- * the refusals: owned by `schemas/src/fixes.ts` — see the notes there. What a problem's row says of them: `fix-rows.ts`. Which
- * late answers are dropped, and how a press gets the decision secret: owned by `agent-rack/section-reads.ts`.
+ * The fix jobs of the findings page (`FixDesk.vue`), whatever each is about: when they are read, and how a press is sent. What a
+ * job is, the routes and the refusals: owned by `schemas/src/fixes.ts` — see the notes there. What a row says of them:
+ * `fix-rows.ts`. Which late answers are dropped, and how a press gets the decision secret: owned by `agent-rack/section-reads.ts`.
  *
  * WHAT IS ASKED. The counts and the newest page of jobs, every FIX_POLL_MS while the page is on screen. The rest of the jobs is
  * read once, and again when a count moved, after a press, or after FIX_EVERY_POLLS polls: an older job can move too. Until the
- * oldest was read `whole` is false, and nobody knows that a problem has no job. A bridge from before the routes is `missing`.
+ * oldest was read `whole` is false, and nobody knows that a problem or a lesson has no job. A bridge from before the routes is
+ * `missing`.
  *
  * ONE PRESS IS OUT AT A TIME. A second one meanwhile does nothing.
  *
@@ -37,16 +38,17 @@ import {
     type FixAction,
     type FixCounts,
     type FixJob,
+    type FixOutcome,
     type FixPageReply,
     type FixStart,
     type FixStarted,
 } from '@tldrack/schemas/fixes.ts';
 
-import { NO_PAGES, fold_head, fold_tail, type Pages } from '../agent-rack/paged-reads.ts';
-import { create_section_reads, only, read_failure, settle_status, type Read } from '../agent-rack/section-reads.ts';
+import { NO_PAGES, fold_head, type Pages } from '../agent-rack/paged-reads.ts';
+import { create_section_reads, only, read_failure, read_to_end, settle_status, type Read } from '../agent-rack/section-reads.ts';
 import type { PollerIoDeps } from '../agent-rack/plugin-poller.ts';
 import type { BaseUrl } from '../agent-rack/worktree-client.ts';
-import { LEFT_WORDS } from './fix-rows.ts';
+import type { FixWords } from './fix-words.ts';
 import { counted, one_line } from './problems-view.ts';
 
 export const FIX_POLL_MS = 5_000;
@@ -76,7 +78,7 @@ export interface FixJobsView {
 /** What one start got back. `lost`: no answer, so it may have started. `refused`: nothing was started. */
 export type Started = { kind: 'ok'; subjects: readonly FixStarted[] } | { kind: 'lost' | 'refused'; error: string };
 
-/** Where each problem would be fixed, as far as the bridge can tell, and every repository that a job can work in. */
+/** Where each subject would be fixed, as far as the bridge can tell, and every repository that a job can work in. */
 export interface Suggested {
     repositories: readonly string[];
     by_id: ReadonlyMap<string, string>;
@@ -98,6 +100,7 @@ export interface FixJobs {
 
 export interface FixJobsDeps extends PollerIoDeps {
     base_url: BaseUrl;
+    words: FixWords;
     on_change: () => void;
     visible: () => boolean;
 }
@@ -106,6 +109,7 @@ const by_seq = ({ seq }: FixJob): number => seq;
 const NO_ANSWER = 'No answer. It may have been carried out: look at what shows here before you press again.';
 
 export function create_fix_jobs(deps: FixJobsDeps): FixJobs {
+    const { words } = deps;
     let status: FixJobsView['status'] = 'loading';
     let error: string | undefined;
     let pages: Pages<FixJob> = NO_PAGES;
@@ -119,7 +123,7 @@ export function create_fix_jobs(deps: FixJobsDeps): FixJobs {
 
     const reads = create_section_reads({
         ...deps,
-        // The tab is drawn only while the switch is on.
+        // It is drawn only while the switch is on: owned by the tab that hosts it.
         enabled: () => true,
         on_failure: () => {},
         refusals: fix_error_reply_schema,
@@ -139,17 +143,9 @@ export function create_fix_jobs(deps: FixJobsDeps): FixJobs {
     const read_page = (before?: number): Promise<Read<FixPageReply>> =>
         reads.read(FIXES_ROUTE, fixes_query({ limit: FIXES_PAGE_MAX, before }), fix_page_reply_schema);
 
-    /** Read the jobs to the oldest: all of them again, or else the newest page and whatever was never reached. */
-    async function read_jobs(all: boolean): Promise<{ read: Pages<FixJob>; result: Read<FixPageReply> }> {
-        let read: Pages<FixJob> = all ? NO_PAGES : pages;
-        let result = await read_page();
-        for (let fold: typeof fold_head = fold_head; result.kind === 'ok'; fold = fold_tail) {
-            read = fold(read, { items: result.reply.jobs, next_before: result.reply.next_before }, by_seq);
-            if (read.next_before === null || !reads.may_ask()) break;
-            result = await read_page(read.next_before);
-        }
-        return { read, result };
-    }
+    /** The jobs to the oldest: all of them again, or else the newest page and whatever was never reached. */
+    const read_jobs = (all: boolean): Promise<{ pages: Pages<FixJob>; result: Read<FixPageReply> }> =>
+        read_to_end(all ? NO_PAGES : pages, read_page, ({ jobs, next_before }) => ({ items: jobs, next_before }), by_seq, reads.may_ask);
 
     async function poll(): Promise<void> {
         if (!reads.may_ask() || reads.is_out('jobs')) return;
@@ -160,7 +156,7 @@ export function create_fix_jobs(deps: FixJobsDeps): FixJobs {
         await reads.ask_quiet(
             'jobs',
             () => Promise.all([reads.read(FIXES_COUNTS_ROUTE, '', fix_counts_reply_schema), read_jobs(all)]),
-            ([counted_now, { read, result }]) => {
+            ([counted_now, { pages: read, result }]) => {
                 used = true;
                 const closed = reads.closed([counted_now, result]);
                 if (closed !== null) {
@@ -259,7 +255,7 @@ export function create_fix_jobs(deps: FixJobsDeps): FixJobs {
         stop: ({ id, state }) =>
             tell(id, { action: 'stop', job: id }, fix_stop_reply_schema, ({ job }) => {
                 show([job]);
-                if (state === 'ready') return 'Set aside. Its pull request stays as it is on GitHub, and FIX can be pressed again.';
+                if (state === 'ready') return `Set aside. Its pull request stays as it is on GitHub, and ${words.go} can be pressed again.`;
                 return job.session === null
                     ? 'Stopped before it was started.'
                     : `Stopped. The session ${job.session.name} stays open, and is told to do no more for it.`;
@@ -307,7 +303,7 @@ export function create_fix_jobs(deps: FixJobsDeps): FixJobs {
                 const answer = only(
                     await reads.read(FIXES_ROUTE, fixes_query({ suggest }), fix_suggest_reply_schema, { timeout_ms: SUGGEST_TIMEOUT_MS }),
                     ({ suggested }) => suggested.length === suggest.length && suggested.every(({ subject }, i) => subject === suggest[i]),
-                    'the bridge answered about other problems'
+                    `the bridge answered about other ${words.kind}s`
                 );
                 if (answer.kind !== 'ok') return { ok: false, error: answer.kind === 'missing' ? 'this bridge cannot tell' : answer.error };
                 ({ repositories } = answer.reply);
@@ -328,9 +324,9 @@ export function create_fix_jobs(deps: FixJobsDeps): FixJobs {
 /** What came of START, so far. */
 export interface SentStarts {
     of: number;
-    /** The problems that have a new job. */
+    /** The subjects that have a new job. */
     queued: readonly string[];
-    left: readonly { id: string; why: string }[];
+    left: readonly { id: string; outcome: Exclude<FixOutcome, 'queued'> }[];
     /** Where it stopped, and why. `rest` was not answered: when it is `lost`, the first of it may have started. */
     stopped: { lost: boolean; error: string; rest: readonly FixStart[] } | null;
 }
@@ -359,16 +355,17 @@ export async function send_starts(
         }
         for (const { subject, outcome } of answer.subjects) {
             if (outcome === 'queued') queued.push(subject);
-            else left.push({ id: subject, why: LEFT_WORDS[outcome] });
+            else left.push({ id: subject, outcome });
         }
     }
     return { of, queued, left, stopped: null };
 }
 
-/** What came of START, in one line. `line_of`: the start of a problem's report. */
-export function sent_text({ of, queued, left, stopped }: SentStarts, line_of: (id: string) => string): string {
-    const said = [`${queued.length} of ${counted(of, 'fix job')} queued.`];
-    if (left.length) said.push(`Left ${left.length}: ${left.map(({ id, why }) => `“${one_line(line_of(id), 80)}” (${why})`).join(', ')}.`);
+/** What came of START, in one line. `line_of`: a subject in one line. */
+export function sent_text({ of, queued, left, stopped }: SentStarts, line_of: (id: string) => string, words: FixWords): string {
+    const said = [`${queued.length} of ${counted(of, words.job)} queued.`];
+    const named = left.map(({ id, outcome }) => `“${one_line(line_of(id), 80)}” (${words.left[outcome]})`);
+    if (named.length) said.push(`Left ${named.length}: ${named.join(', ')}.`);
     if (stopped?.lost)
         said.push('The bridge did not answer, so the rest may be queued too. SEND AGAIN repeats the same press, and starts nothing twice.');
     else if (stopped) said.push(`Then it stopped: ${stopped.error.replace(/\.$/, '')}. SEND AGAIN goes on from there.`);

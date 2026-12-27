@@ -1,14 +1,14 @@
 /**
- * RESOLVE ALL FIXED (`ResolveFixed.vue`): which fixes have landed, which problems one press may resolve, and what came of it.
- * What landed means, and the reasons that it is not known: owned by `schemas/src/fixes.ts` — see the note there. Which fix is
- * a problem's reason to be resolved: owned by `problems-view.ts` (`offered_reason`).
+ * RESOLVE ALL FIXED and MARK ALL APPLIED (`ResolveFixed.vue`): which fixes have landed, which subjects one press may settle, and
+ * what came of it. What landed means, and the reasons that it is not known: owned by `schemas/src/fixes.ts` — see the note there.
+ * What a subject is, and which fix it can be settled with (`settles`): `problem-fixes.ts` and `lesson-fixes.ts`, which also send.
  *
  * ONLY WHAT IS KNOWN TO HAVE LANDED IS TICKED BY ITSELF. The operator may tick any other, which says why it is not.
  *
  * WHAT LANDED IS WHAT THE LINK OPENS. The bridge reads a pull request from the text of a link. When a browser would open
  * something else (`problems-view.ts` `opens_as_written`), the answer is about another change, and is not used.
  *
- * A TICK IS ABOUT WHAT WAS READ. A problem that changes while the list is open loses its tick and says so, until it is ticked
+ * A TICK IS ABOUT WHAT WAS READ. A subject that changes while the list is open loses its tick and says so, until it is ticked
  * again. One that changed and was not seen here yet is refused by the bridge. It is passed over, and the rest goes on.
  *
  * WHEN GITHUB IS ASKED. A read asks about part of a page only (`bridge/tldrack/fixes/landed.py`), so what it left for `later`
@@ -26,23 +26,11 @@ import {
     type FixUnknownReason,
 } from '@tldrack/schemas/fixes.ts';
 
-import type { FindingsOutcome } from '../agent-rack/findings-client.ts';
 import type { Answer } from '../agent-rack/paged-reads.ts';
-import {
-    CLOSED_WORD,
-    LANDED_WORD,
-    change_since,
-    counted,
-    decide_problem,
-    offered_reason,
-    one_line,
-    opens_as_written,
-    presses_for,
-    revs_of,
-    type Problem,
-    type ReadRevs,
-} from './problems-view.ts';
-import { send_in_turn, type SendJob, type SendSettled, type SentInTurn } from './send-in-turn.ts';
+import type { FixSubject } from './fix-rows.ts';
+import type { FixWords } from './fix-words.ts';
+import { CLOSED_WORD, LANDED_WORD, one_line, opens_as_written, type ReadRevs } from './problems-view.ts';
+import type { SentInTurn } from './send-in-turn.ts';
 
 // ── what has landed ──────────────────────────────────────────────────────────
 
@@ -132,11 +120,10 @@ export function create_landed_reader(deps: {
     };
 }
 
-/** The fixes to ask about: those of every problem that is not settled, each once, in the order of review. */
-export function fixes_drawn(problems: readonly Problem[]): string[] {
-    const waiting = problems.filter(({ standing }) => standing !== 'resolved' && standing !== 'dismissed');
-    return [...new Set(waiting.flatMap(({ fix }) => (fix ? [fix.ref] : [])))];
-}
+/** The fixes to ask about: those of every subject that is not settled, each once, in the order of the list. */
+export const fixes_drawn = (subjects: readonly FixSubject[]): string[] => [
+    ...new Set(subjects.flatMap(({ fix, settled }) => (fix && !settled ? [fix.ref] : []))),
+];
 
 /** It is a link, and what was answered may be about something else than it opens. A bare commit is no link. */
 const misleads = (ref: string): boolean => ref.startsWith('https:') && !opens_as_written(ref);
@@ -172,7 +159,7 @@ function why_waits(ref: string, fix: FixLanded | undefined): string | null {
 
 // ── the list ─────────────────────────────────────────────────────────────────
 
-/** What the operator read of a problem, and what they did with its tick: null when nothing. */
+/** What the operator read of a subject, and what they did with its tick: null when nothing. */
 export interface FixedPick {
     on: boolean | null;
     revs: ReadRevs;
@@ -181,8 +168,7 @@ export type FixedPicks = ReadonlyMap<string, FixedPick>;
 
 export interface FixedRow {
     id: string;
-    problem: Problem;
-    line: string;
+    subject: FixSubject;
     ref: string;
     landed: boolean;
     ticked: boolean;
@@ -192,56 +178,36 @@ export interface FixedRow {
     changed: string | null;
 }
 
-/** Every problem that RESOLVE would settle by its fix, what has landed first. */
-export function fixed_rows(problems: readonly Problem[], fixes: LandedFixes, picks: FixedPicks): FixedRow[] {
-    const rows = problems.flatMap((problem): FixedRow[] => {
-        const { id, fix, findings } = problem;
-        const resolves = presses_for(problem).some(({ decision }) => decision === 'resolve');
-        if (fix === null || !resolves || offered_reason(problem) === null) return [];
+/** Every subject that one press would settle by its fix, what has landed first. */
+export function fixed_rows(subjects: readonly FixSubject[], fixes: LandedFixes, picks: FixedPicks): FixedRow[] {
+    const rows = subjects.flatMap((subject): FixedRow[] => {
+        const { id, fix, settles } = subject;
+        if (fix === null || !settles) return [];
         const waits = why_waits(fix.ref, fixes.get(fix.ref));
         const pick = picks.get(id);
-        const changed = pick ? change_since(pick.revs, problem) : null;
+        const changed = pick ? subject.changed(pick.revs) : null;
         const ticked = changed === null && (pick?.on ?? waits === null);
-        return [{ id, problem, line: one_line(findings[0].description), ref: fix.ref, landed: waits === null, ticked, waits, changed }];
+        return [{ id, subject, ref: fix.ref, landed: waits === null, ticked, waits, changed }];
     });
     return [...rows.filter(({ landed }) => landed), ...rows.filter(({ landed }) => !landed)];
 }
 
 /** `picks` with each row that was not read before, as it stands now. */
 export const read_rows = (rows: readonly FixedRow[], picks: FixedPicks): FixedPicks =>
-    new Map([...rows.map(({ id, problem }) => [id, { on: null, revs: revs_of(problem) }] as const), ...picks]);
+    new Map([...rows.map(({ id, subject }) => [id, { on: null, revs: subject.revs }] as const), ...picks]);
 
 /** `picks` after the operator ticked a row, or took its tick. */
-export const pick_row = ({ id, problem }: FixedRow, on: boolean, picks: FixedPicks): FixedPicks =>
-    new Map([...picks, [id, { on, revs: revs_of(problem) }]]);
+export const pick_row = ({ id, subject }: FixedRow, on: boolean, picks: FixedPicks): FixedPicks =>
+    new Map([...picks, [id, { on, revs: subject.revs }]]);
 
-// ── resolving ────────────────────────────────────────────────────────────────
+// ── what came of it ──────────────────────────────────────────────────────────
 
-/** About this problem and no other, so the next one can still be resolved: it moved, it is gone, or it is settled. */
-const is_changed = (outcome: FindingsOutcome): boolean =>
-    outcome.status === 'finding_conflict' ||
-    outcome.status === 'group_conflict' ||
-    (outcome.status === 'refused' && (outcome.code === 'unknown_finding' || outcome.code === 'bad_transition'));
+const quoted = ({ subject }: FixedRow): string => `“${one_line(subject.line, 80)}”`;
 
-/** Resolve the rows that are ticked, one decision each, with the fix as its reason. When it stops: owned by `send-in-turn.ts`. */
-export function resolve_ticked(
-    rows: readonly FixedRow[],
-    send: SendSettled,
-    on_row: (row: FixedRow) => void = () => {}
-): Promise<SentInTurn<FixedRow>> {
-    const jobs = rows.flatMap((row): SendJob<FixedRow>[] => {
-        const made = row.ticked ? decide_problem(row.problem, 'resolve', '') : null;
-        return made?.ok ? [{ key: row, commands: [{ do: 'send', action: made.action }] }] : [];
-    });
-    return send_in_turn(jobs, send, { on_job: on_row, passes_over: is_changed });
-}
-
-const quoted = ({ line }: FixedRow): string => `“${one_line(line, 80)}”`;
-
-/** What came of RESOLVE, in one line. */
-export function resolved_line({ of, done, passed, stopped }: SentInTurn<FixedRow>): string {
-    const said = [`Resolved ${done.length} of ${counted(of, 'problem')}.`];
+/** What came of settling them, in one line. */
+export function settled_line({ of, done, passed, stopped }: SentInTurn<FixedRow>, { settle }: FixWords): string {
+    const said = [settle.done(done.length, of)];
     if (passed.length) said.push(`Left ${passed.length} that changed meanwhile: ${passed.map(quoted).join(', ')}.`);
-    if (stopped) said.push(`Stopped at ${quoted(stopped.key)}. ${stopped.why.replace(/\.$/, '')}. RESOLVE goes on from there.`);
+    if (stopped) said.push(`Stopped at ${quoted(stopped.key)}. ${stopped.why.replace(/\.$/, '')}. ${settle.go_on} goes on from there.`);
     return said.join(' ');
 }

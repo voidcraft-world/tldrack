@@ -227,6 +227,16 @@ was read, and who reported it wrong.
 were corrected, and how many are unknown or were abandoned. It says how many steps are still needed and about when, or the one
 result with its interval, or that the number is out of reach. Until the number is reached it claims nothing.
 
+A lesson that keeps recurring is listed first and says in how many runs. **APPLY**, on a kept or a paused lesson, has an agent
+turn it into a script, a test, a hook or a skill. **APPLY ALL** does so for every such lesson in the tab that is shown. Both are
+fix jobs, so they need **Shared memory** on as well, and work as [FIX](#findings) does: the box that shows what would start, the
+states, STOP and SET ASIDE are the same. The line above the list counts every fix job, and says so when some are about problems.
+
+The agent ends with a pull request, which changes nothing about the lesson. Once it has landed, press **MARK APPLIED**, or **MARK
+ALL APPLIED** for every one in the tab. An open lesson can be marked before GitHub says that it landed. The lesson then leaves
+every brief, for good, and **APPLIED** lists it with the link to what took its place. When a later run teaches it again, it is on
+top there and names that run: the code did not hold.
+
 Switch on **LEAD lessons** in Settings → Features. It needs no login of its own. Nothing starts until you press **REFLECT**
 on a run:
 

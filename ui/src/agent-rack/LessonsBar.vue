@@ -6,7 +6,11 @@
  * sends: owned by `lessons-view.ts`.
  *
  * EVERY VALUE IS TEXT. A lesson is a model's words about whatever agents and people wrote: interpolated, never bound as
- * HTML, and never made an address.
+ * HTML, and never made an address. A change that took a lesson's place is drawn as text too, unless who hosts this draws it
+ * (the slot `link`).
+ *
+ * WHAT BECOMES CODE IS THE HOST'S. Applying a lesson is a fix job, which this section knows nothing of: the host puts it above
+ * the list (`desk`), under a row (`row`) and in the open lesson (`lesson`). Owned by `findings-page/LessonsTab.vue`.
  *
  * A DRAFT THAT NEEDS NO EDIT IS ONE PRESS, so that press must mean what is on screen. A decision goes out at the rev the
  * operator read, its evidence included, and a lesson that moved since waits until they say they have read what stands
@@ -18,7 +22,14 @@
 import './rack-panel-action.css';
 import { computed, ref, watch } from 'vue';
 
-import { LESSON_DRAFT_MAX, lesson_run_waits, type LessonDecision, type LessonRun, type LessonScope } from '@tldrack/schemas/lessons.ts';
+import {
+    LESSON_DRAFT_MAX,
+    lesson_run_waits,
+    type LessonDecision,
+    type LessonRecord,
+    type LessonRun,
+    type LessonScope,
+} from '@tldrack/schemas/lessons.ts';
 
 import { closed_ago } from './ago.ts';
 import ExpandableText from './ExpandableText.vue';
@@ -33,12 +44,15 @@ import {
     TAB_WORDS,
     VERDICT_WORDS,
     attempt_usage,
+    came_back_text,
     count_text,
     decisions_for,
     empty_text,
     entry_text,
     form_reason,
     form_words,
+    in_order,
+    lesson_line,
     lesson_uses,
     make_decision,
     make_keep,
@@ -53,6 +67,7 @@ import {
     outcome_text,
     press_text,
     preview_text,
+    recurring_text,
     reflect_all_text,
     reflect_cost,
     run_reading,
@@ -74,6 +89,13 @@ const props = defineProps<{
     has_findings?: boolean;
 }>();
 const emit = defineEmits<{ act: [command: LessonsCommand]; select: [session: string]; show_finding: [id: string] }>();
+defineSlots<{
+    desk?: () => unknown;
+    row?: (slot: { lesson: LessonRecord }) => unknown;
+    /** `ready`: what stands was read, so it can be decided about. */
+    lesson?: (slot: { lesson: LessonRecord; ready: boolean }) => unknown;
+    link?: (slot: { link: string }) => unknown;
+}>();
 
 const list = computed(() => props.lessons.list);
 const detail = computed(() => list.value?.detail ?? null);
@@ -171,9 +193,12 @@ const run_press = computed(() => {
 // ── lessons ──────────────────────────────────────────────────────────────────
 
 const rows = computed(() =>
-    (list.value?.lessons ?? []).map((row) => ({
+    in_order(list.value?.tab ?? 'lessons', list.value?.lessons ?? []).map((row) => ({
         id: row.id,
-        line: `When ${row.cue}: ${row.lesson}`,
+        lesson: row,
+        line: lesson_line(row),
+        came_back: came_back_text(row, ago),
+        recurs: recurring_text(row),
         meta: [standing_text(row, now_s()), CONFIDENCE_WORDS[row.confidence], row.repository, ago(row.updated_at)].join(' · '),
     }))
 );
@@ -353,12 +378,17 @@ watch(
             </div>
             <p v-if="list.status === 'loading'" class="lessons__note">reading…</p>
             <p v-else-if="list.status === 'missing'" class="lessons__note">
-                This bridge has no lessons route. Update it to read lessons here.
+                {{
+                    list.tab === 'applied'
+                        ? 'This bridge cannot say which lessons became code. Update it to see them here.'
+                        : 'This bridge has no lessons route. Update it to read lessons here.'
+                }}
             </p>
             <p v-else-if="list.status === 'failed'" class="lessons__note lessons__note--bad" role="status">
                 Could not read them: {{ list.error }}. Trying again.
             </p>
             <p v-if="unassigned" class="lessons__note lessons__note--warn lessons__unassigned">{{ unassigned }}</p>
+            <slot name="desk" />
 
             <article v-if="detail" class="lessons__detail">
                 <button
@@ -380,6 +410,8 @@ watch(
                     <p v-if="detail.status === 'failed'" class="lessons__note lessons__note--bad" role="status">
                         Could not reread it: {{ detail.error }}. Trying again.
                     </p>
+                    <p v-if="came_back_text(lesson, ago)" class="lessons__note lessons__note--bad">{{ came_back_text(lesson, ago) }}</p>
+                    <p v-if="recurring_text(lesson)" class="lessons__note lessons__recurs">{{ recurring_text(lesson) }}</p>
                     <div v-if="lesson.wrong" class="lessons__wrong">
                         <span class="lessons__meta" :title="when(lesson.wrong.at)"
                             >REPORTED WRONG by {{ lesson.wrong.run }} {{ lesson.wrong.step }} · {{ ago(lesson.wrong.at)
@@ -544,6 +576,7 @@ watch(
                     >
                         {{ outcome_text(outcome) }}
                     </p>
+                    <slot name="lesson" :lesson="lesson" :ready="can_decide" />
 
                     <template v-if="fits?.shown.length">
                         <h4 class="lessons__sub">
@@ -632,6 +665,9 @@ watch(
                             <span class="lessons__meta" :title="when(entry.at)"
                                 >r{{ entry.rev }} · {{ entry_text(entry) }} · {{ ago(entry.at) }}</span
                             >
+                            <span v-if="'link' in entry && entry.link" class="lessons__text">
+                                <slot name="link" :link="entry.link">{{ entry.link }}</slot>
+                            </span>
                             <p v-if="'reason' in entry && entry.reason" class="lessons__text">{{ entry.reason }}</p>
                             <p v-if="'words' in entry && entry.words" class="lessons__text">
                                 When {{ entry.words.cue }}: {{ entry.words.lesson }} (fits {{ scope_text(entry.words.scope) }})
@@ -733,11 +769,14 @@ watch(
                     </li>
                 </ul>
                 <ul v-if="rows.length" class="lessons__list">
-                    <li v-for="row in rows" :key="row.id">
+                    <li v-for="row in rows" :key="row.id" :data-came-back="row.came_back !== null">
                         <button type="button" class="lessons__open" :data-lesson="row.id" :disabled="disabled" @click="read_lesson(row.id)">
                             <span class="lessons__line">{{ row.line }}</span>
+                            <span v-if="row.came_back" class="lessons__meta lessons__back-again">{{ row.came_back }}</span>
+                            <span v-if="row.recurs" class="lessons__meta lessons__recurs">{{ row.recurs }}</span>
                             <span class="lessons__meta">{{ row.meta }}</span>
                         </button>
+                        <slot name="row" :lesson="row.lesson" />
                     </li>
                 </ul>
                 <button
@@ -826,7 +865,8 @@ watch(
 }
 :deep(.lessons__note--bad),
 .lessons__reading--failed,
-.lessons__verdict--hurt {
+.lessons__verdict--hurt,
+.lessons__back-again {
     color: var(--fui-bad, #ff7b72);
 }
 .lessons__verdict--helped {
@@ -875,6 +915,9 @@ watch(
     color: var(--rack-muted);
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
+}
+.lessons__recurs {
+    color: var(--rack-text);
 }
 .lessons__detail {
     display: flex;

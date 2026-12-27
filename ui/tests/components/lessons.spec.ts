@@ -43,7 +43,7 @@ const paused: LessonRecord = {
 const NONE: LessonCounts = { waiting: 0, oldest_waiting_at: null, drafts: 0, paused: 0, expired: 0 };
 const ready = (counts: Partial<LessonCounts> = {}): LessonsCount => ({ status: 'ready', counts: { ...NONE, ...counts } });
 const folded: LessonsView = { count: ready({ drafts: 1 }), list: null, press: null, busy: false };
-const base_list: LessonsList = { tab: 'draft', status: 'ready', runs: [], lessons: [DRAFT], more: false, more_loading: false, detail: null, comparison: null };
+const base_list: LessonsList = { tab: 'draft', status: 'ready', runs: [], lessons: [DRAFT], whole: true, more: false, more_loading: false, detail: null, comparison: null };
 const listed = (list: Partial<LessonsList> = {}, more: Partial<LessonsView> = {}): LessonsView => ({ ...folded, list: { ...base_list, ...list }, ...more });
 const base_detail: LessonsDetail = {
     id: DRAFT.id,
@@ -557,10 +557,24 @@ test('a lesson of a problem says so, and leads to every problem it is about; a p
     expect(view.get('.origin').text()).toContain('taught again by 1 reported problem');
     await act(view, 'show-again').trigger('click');
     await show(CAME_BACK);
-    expect(view.get('.origin__line--bad').text()).toContain('after it became code');
+    expect(view.get('.lessons__note--bad').text()).toContain('Came back after it was applied: its problem was reported again');
     expect(view.emitted('show_finding')).toEqual([[lesson.problem], [TAUGHT_AGAIN.again_problems!.problem]]);
     await view.setProps({ has_findings: false });
     expect(view.findAll('.origin button')).toEqual([]);
     await view.setProps({ lessons: reading() });
     expect(view.get('.origin').text()).toContain(`From ${DRAFT.run} in`);
+});
+
+// ── what became code: what the host adds is in `lessons-tab.spec.ts` ─────────
+
+test('without a host that draws it, the change that took a lesson\'s place is text and no address', async () => {
+    const link = 'https://github.com/example/shop/pull/7';
+    const at = KEPT.updated_at + 9;
+    const applied: LessonRecord = { ...KEPT, state: 'retired', rev: KEPT.rev + 1, runs: 0, claim: null, applied: { link, at }, came_back: null };
+    const entry = { kind: 'decided', rev: applied.rev, at, decision: 'applied', from: 'kept', to: 'retired', reason: null, words: null, expires_at: KEPT.expires_at, link } as const;
+    const view = bar(reading({ id: applied.id, lesson: applied, history: [entry] }));
+    expect(view.get('.lessons__title').text()).toContain('Applied');
+    expect(view.text()).toContain('Kept → Applied');
+    expect(view.get('ol').text()).toContain(link);
+    expect(view.findAll('a')).toHaveLength(0);
 });

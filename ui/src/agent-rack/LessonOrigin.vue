@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
- * Where an open lesson comes from: the LEAD run or the reported problem that taught it, what taught it again, and the problem that
- * was reported once more after the lesson became code. A run and a problem are counted apart: owned by `schemas/src/lessons.ts` —
- * see the note there. A problem is a press that opens it, when who hosts this shows the findings too.
+ * Where an open lesson comes from: the LEAD run or the reported problem that taught it, and what taught it again. A run and a
+ * problem are counted apart: owned by `schemas/src/lessons.ts` — see the note there. A problem is a press that opens it, when who
+ * hosts this shows the findings too. So is the one that brought it back, which `came_back_text` says.
  */
 import type { LessonRecord } from '@tldrack/schemas/lessons.ts';
 
@@ -26,10 +26,6 @@ const when = (at: number): string => new Date(at * 1000).toLocaleString();
             From {{ lesson.run ?? `the reported problem ${lesson.problem}` }} in {{ lesson.repository }} · {{ ago(lesson.at) }} · rests on
             {{ lesson.evidence.join(', ') }}{{ lesson.again ? ` · seen again in ${plural(lesson.again, 'later run')}` : ''
             }}{{ lesson.again_problems ? ` · taught again by ${plural(lesson.again_problems.problems, 'reported problem')}` : '' }}
-        </p>
-        <p v-if="lesson.came_back_problems" class="origin__line origin__line--bad" :title="when(lesson.came_back_problems.at)">
-            Reported again {{ ago(lesson.came_back_problems.at) }}, after it became code: the change did not stop
-            {{ lesson.came_back_problems.problems === 1 ? 'it' : `${lesson.came_back_problems.problems} problems` }}.
         </p>
         <template v-if="has_findings">
             <button
@@ -78,8 +74,5 @@ const when = (at: number): string => new Date(at * 1000).toLocaleString();
     color: var(--rack-muted);
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
-}
-.origin__line--bad {
-    color: var(--fui-bad, #ff7b72);
 }
 </style>

@@ -11,7 +11,7 @@ import { computed, defineAsyncComponent, ref } from 'vue';
 
 import { create_feature_switch } from '../agent-rack/feature-switch.ts';
 import { create_findings_owner } from '../agent-rack/findings-client.ts';
-import { create_lessons_owner, type LessonsCommand } from '../agent-rack/lessons-client.ts';
+import { create_lessons_owner } from '../agent-rack/lessons-client.ts';
 import { focus_text, show_on_rack } from '../agent-rack/rack-focus-ask.ts';
 import { create_review_owner, type ReviewsCommand } from '../agent-rack/review-client.ts';
 import { create_script_runs_owner } from '../agent-rack/script-runs-client.ts';
@@ -21,7 +21,7 @@ import { review_in_hash, type PageTab, type PageTabId } from './page-tabs.ts';
 import { base_url, use_late, use_live_rows, use_section } from './use-section.ts';
 
 // One chunk each: a tab reads the code of its own section.
-const LessonsBar = defineAsyncComponent(() => import('../agent-rack/LessonsBar.vue'));
+const LessonsTab = defineAsyncComponent(() => import('./LessonsTab.vue'));
 const ReviewPanel = defineAsyncComponent(() => import('../agent-rack/ReviewPanel.vue'));
 const SharedMemoryBar = defineAsyncComponent(() => import('../agent-rack/SharedMemoryBar.vue'));
 const TrialArmsBar = defineAsyncComponent(() => import('../agent-rack/TrialArmsBar.vue'));
@@ -31,7 +31,7 @@ const props = defineProps<{
     tab: PageTab;
     /** What was asked to be seen here: in LESSONS, a lesson; in MEMORY, a key; in REVIEWS, the address that asked. */
     target: string | null;
-    /** MEMORY has a tab, so a key can open in it. FINDINGS has the same switch. */
+    /** MEMORY has a tab, so a key can open in it. FINDINGS and the fix jobs have the same switch. */
     has_memory: boolean;
 }>();
 const emit = defineEmits<{ go: [tab: PageTabId, target: string]; gone: [] }>();
@@ -60,33 +60,24 @@ const trial = only(['trial'], () =>
     }, gone)
 );
 
-const rows = only(['reviews', 'script-runs'], use_live_rows);
+const rows = only(['lessons', 'reviews', 'script-runs'], use_live_rows);
 const labels = computed(() => Object.fromEntries((rows?.value ?? []).map(({ session, label }) => [session, label])));
 const sources = computed(() =>
     Object.fromEntries((rows?.value ?? []).flatMap(({ session, label, lineage }) => (lineage ? [[lineage, { session, label }]] : [])))
 );
 
-/** Something is drawn. Without the live rows every session would read as closed, so those two wait for them. */
+/** Something is drawn. Without the live rows every session of REVIEWS and SCRIPT RUNS would read as closed, so those two wait for them. */
 const ready = computed(() => {
     const section = lessons ?? reviews ?? memory ?? trial ?? script_runs;
-    return section?.view.value !== undefined && rows?.value !== null;
+    return section?.view.value !== undefined && (lessons !== null || rows?.value !== null);
 });
 const late = use_late();
 
 const said = ref('');
-async function select(session: string): Promise<void> {
-    const name = labels.value[session] ?? session;
+async function select(session: string, label?: string): Promise<void> {
+    const name = label ?? labels.value[session] ?? session;
     said.value = '';
     said.value = focus_text(await show_on_rack(session, { base_url }), name);
-}
-
-/** The section opens itself, once: then it opens on the lesson that was asked for. */
-let lesson_ask = props.target;
-function act_lessons(command: LessonsCommand): void {
-    lessons?.act(JSON.stringify(command));
-    if (command.do !== 'open' || lesson_ask === null) return;
-    lessons?.act(JSON.stringify({ do: 'read', id: lesson_ask } satisfies LessonsCommand));
-    lesson_ask = null;
 }
 
 const reveal = ref<{ key: string; at: number } | null>(null);
@@ -114,12 +105,12 @@ const promote = (key: string, rev: number): void =>
         <p v-if="!ready" class="section-tab__line" role="status">
             {{ late ? 'The bridge has not answered for this section. An older bridge does not have it.' : 'reading…' }}
         </p>
-        <LessonsBar
+        <LessonsTab
             v-else-if="lessons?.view.value"
-            :lessons="lessons.view.value"
-            :has_findings="has_memory"
-            always_open
-            @act="act_lessons"
+            :section="lessons"
+            :target="target"
+            :live="rows ?? null"
+            :has_fixes="has_memory"
             @select="select"
             @show_finding="(id) => emit('go', 'findings', id)"
         />

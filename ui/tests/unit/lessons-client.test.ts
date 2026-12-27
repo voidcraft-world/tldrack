@@ -19,6 +19,7 @@ import {
 } from '@tldrack/schemas/lessons.ts';
 
 import {
+    LESSONS_EVERY_POLLS,
     LESSONS_FOLDED_POLL_MS,
     LESSONS_OPEN_POLL_MS,
     create_lessons_owner,
@@ -187,7 +188,7 @@ describe('an open section', () => {
         const asks: [LessonsTab, Record<string, string>, unknown][] = [
             ['waiting', { runs: 'waiting' }, WAITING],
             ['runs', { runs: 'all' }, NEWEST_RUNS],
-            ['lessons', {}, reply('The newest lesson of two')],
+            ['lessons', {}, { ...reply<LessonPageReply>('The newest lesson of two'), next_before: null }],
             ['paused', { state: 'paused' }, reply('The paused lessons')],
             ['kept', { state: 'kept' }, reply('One second before its date')],
             ['expired', { state: 'expired' }, reply('The expired lessons')],
@@ -200,7 +201,7 @@ describe('an open section', () => {
             assert.deepEqual(r.paths(from).sort(), ['/lessons', '/lessons/counts']);
             await r.answer('/lessons/counts', COUNTS);
             const asked = await r.answer('/lessons', body);
-            assert.deepEqual(asked.query, { ...query, limit: String(LESSONS_PAGE_DEFAULT) }, tab);
+            assert.deepEqual(asked.query, { ...query, limit: String('runs' in query ? LESSONS_PAGE_DEFAULT : LESSONS_PAGE_MAX) }, tab);
             const { runs = [], lessons = [] } = body as { runs?: LessonRun[]; lessons?: LessonRecord[] };
             assert.equal(r.list().status, 'ready', tab);
             assert.deepEqual([r.list().runs, r.list().lessons], [runs, lessons], tab);
@@ -299,16 +300,93 @@ describe('older rows', () => {
         assert.equal(r.list().more, true);
     });
 
-    test('lessons go on by seq, and a reread covers as many as are held', async () => {
-        const down = (from: number, to: number): LessonRecord[] => Array.from({ length: from - to + 1 }, (_, i) => draft(from - i));
-        const r = await opened('draft', page(down(200, 101), 101));
-        await r.act({ do: 'more' });
-        assert.equal((await r.answer('/lessons', page(down(100, 76), 76))).query.before, '101');
+    const down = (from: number, to: number): LessonRecord[] => Array.from({ length: from - to + 1 }, (_, i) => draft(from - i));
+    /** 140 drafts, read to the oldest. */
+    async function all_read(): Promise<Rack> {
+        const r = await opened('draft', page(down(140, 41), 41));
+        assert.deepEqual([r.list().status, r.list().whole], ['loading', false], 'half a list is not drawn as the list');
+        assert.equal((await r.answer('/lessons', page(down(40, 1)))).query.before, '41');
+        return r;
+    }
+
+    test('lessons are read to the oldest without a press, and a poll then asks for the newest page alone', async () => {
+        const r = await all_read();
+        assert.deepEqual([r.list().lessons, r.list().whole, r.list().more], [down(140, 1), true, false]);
         await r.poll();
         await r.answer('/lessons/counts', COUNTS);
-        const asked = await r.answer('/lessons', page(down(200, 101), 101));
-        assert.equal(asked.query.limit, String(LESSONS_PAGE_MAX));
-        assert.deepEqual(r.list().lessons, down(200, 76));
+        await r.answer('/lessons', page(down(140, 41), 41));
+        assert.equal(r.waiting.length, 0);
+        assert.deepEqual([r.list().lessons, r.list().whole], [down(140, 1), true]);
+    });
+
+    test('an older one that moved is found after a minute, or as soon as a count moves', async () => {
+        const moved = { ...draft(7), again: 3 };
+        const older = [...down(40, 8), moved, ...down(6, 1)];
+        const again = (r: Rack) => r.list().lessons.find(({ seq }) => seq === 7)?.again;
+        const reread = async (r: Rack, counts: LessonCounts): Promise<boolean> => {
+            await r.poll();
+            await r.answer('/lessons/counts', counts);
+            await r.answer('/lessons', page(down(140, 41), 41));
+            const all = r.waiting.length > 0;
+            if (all) await r.answer('/lessons', page(older));
+            return all;
+        };
+        const r = await all_read();
+        let polls = 1;
+        while (!(await reread(r, COUNTS))) polls += 1;
+        assert.equal(polls, LESSONS_EVERY_POLLS);
+        assert.equal(again(r), 3);
+        await reread(r, { ...COUNTS, drafts: COUNTS.drafts + 1 });
+        assert.equal(await reread(r, { ...COUNTS, drafts: COUNTS.drafts + 1 }), true);
+    });
+
+    test('a list that was not read to its end says so, and goes on from there', async () => {
+        const r = await opened('draft', page(down(140, 41), 41));
+        await r.fail('/lessons');
+        assert.deepEqual([r.list().status, r.list().whole, r.list().lessons.length], ['failed', false, 100]);
+        await r.poll();
+        await r.answer('/lessons/counts', COUNTS);
+        await r.answer('/lessons', page(down(140, 41), 41));
+        assert.equal((await r.answer('/lessons', page(down(40, 1)))).query.before, '41');
+        assert.deepEqual([r.list().status, r.list().whole, r.list().lessons.length], ['ready', true, 140]);
+    });
+});
+
+describe('what became code', () => {
+    const LINK = 'https://github.com/example/shop/pull/7';
+    const claimed: LessonRecord = { ...KEPT, rev: KEPT.rev + 1, runs: 4, claim: { link: LINK, at: KEPT.updated_at }, applied: null, came_back: null };
+    const applied: LessonRecord = { ...claimed, state: 'retired', rev: claimed.rev + 1, applied: { link: LINK, at: KEPT.updated_at + 9 } };
+    const MARK: LessonAction = { action: 'applied', id: KEPT.id, if_rev: claimed.rev, link: LINK };
+
+    test('MARK APPLIED goes out at the rev that was read, and the lesson leaves the kept ones', async () => {
+        const r = await opened('kept', page([claimed]));
+        await r.act(send(MARK));
+        await r.answer('/decision-secret', SECRET);
+        assert.deepEqual(JSON.parse(String(r.posts()[0]!.init?.body)), MARK);
+        await r.answer('/lessons/action', { ok: true, lesson: applied });
+        assert.equal(r.outcomes()[0]?.status, 'done');
+        assert.deepEqual(r.list().lessons, []);
+    });
+
+    test('they are a page of their own, and one that is retired for no code is refused there', async () => {
+        const r = await opened('applied', page([applied]));
+        assert.deepEqual([r.list().status, r.list().lessons], ['ready', [applied]]);
+        assert.equal(r.log.at(-1)?.query.state, 'applied');
+        const other = await opened('applied', page([{ ...applied, applied: null }]));
+        assert.deepEqual([other.list().status, other.list().lessons], ['failed', []]);
+    });
+
+    test('a bridge that knows no applied lesson lacks that tab alone', async () => {
+        const r = await folded();
+        await r.act({ do: 'open', tab: 'applied' });
+        await r.answer('/lessons/counts', COUNTS);
+        await r.answer('/lessons', { ok: false, code: 'invalid', error: 'state is not one' }, 400);
+        assert.equal(r.list().status, 'missing');
+        assert.equal(r.view().count.status, 'ready');
+        await r.act({ do: 'open', tab: 'kept' });
+        await r.answer('/lessons/counts', COUNTS);
+        await r.answer('/lessons', page([KEPT]));
+        assert.deepEqual([r.list().status, r.list().lessons], ['ready', [KEPT]]);
     });
 });
 

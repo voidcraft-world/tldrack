@@ -17,12 +17,15 @@
  * Every text here is whatever some session wrote: interpolated, never bound as HTML.
  */
 import '../agent-rack/rack-panel-action.css';
+import './boxes.css';
 import { computed, defineAsyncComponent, reactive, ref, shallowRef, watch } from 'vue';
 
 import { create_findings_owner, type FindingsCommand } from '../agent-rack/findings-client.ts';
 import { focus_text, show_on_rack } from '../agent-rack/rack-focus-ask.ts';
 import { use_section_focus } from '../agent-rack/section-focus.ts';
 import type { FixesView } from './fix-rows.ts';
+import { PROBLEM_WORDS } from './fix-words.ts';
+import { problem_subjects, resolve_ticked } from './problem-fixes.ts';
 import ProblemPane from './ProblemPane.vue';
 import {
     PROBLEM_VIEWS,
@@ -43,8 +46,8 @@ import {
     type ProblemDraft,
     type ProblemViewId,
 } from './problems-view.ts';
-import type { SendSettled } from './send-in-turn.ts';
-import { base_url, use_late, use_live_rows, use_section } from './use-section.ts';
+import type { FixedRow } from './resolve-fixed.ts';
+import { base_url, settled_send, use_late, use_live_rows, use_section } from './use-section.ts';
 
 // Read once a file is picked, which most visits never do.
 const GroupingFile = defineAsyncComponent(() => import('./GroupingFile.vue'));
@@ -116,6 +119,9 @@ function days(problem: Problem): string {
     const [first, last] = [day(problem.first), day(problem.last)];
     return first === last ? first : `${first} to ${last}`;
 }
+/** The problems as what a fix job is about, and those in the view. */
+const subjects = computed(() => problem_subjects(problems.value));
+const listed_ids = computed(() => listed.value.map(({ id }) => id));
 /** What is said beside a fix, by its `ref`. Empty while it is not known, and with a bridge that cannot tell. */
 const landed_words = shallowRef<ReadonlyMap<string, string>>(new Map());
 /** Some problem had a fix. It stays, so that the box can say what came of the last one. */
@@ -258,24 +264,15 @@ function close_file(): void {
     picked_file.value = null;
     file_button.value?.focus();
 }
-const send_settled: SendSettled = async (command) => {
-    if (sending.value) return null;
-    act(command);
-    // A press that went out is drawn as sending at once.
-    if (!sending.value) return null;
-    by_many.value = true;
-    return new Promise((resolve) => {
-        const settled = watch(
-            outcome,
-            (now) => {
-                if (now?.status === 'sending') return;
-                settled();
-                resolve(now);
-            },
-            { flush: 'sync' }
-        );
-    });
-};
+const send_settled = settled_send(
+    (command: FindingsCommand) => {
+        act(command);
+        if (sending.value) by_many.value = true;
+    },
+    () => sending.value,
+    () => outcome.value
+);
+const settle_fixed = (rows: readonly FixedRow[], on_row: () => boolean) => resolve_ticked(rows, problems.value, send_settled, on_row);
 
 // ── what is said, and the rack ───────────────────────────────────────────────
 
@@ -349,8 +346,9 @@ async function show_session(session: string, label: string): Promise<void> {
 
             <FixDesk
                 v-if="list.status !== 'loading'"
-                :problems="problems"
-                :listed="listed"
+                :words="PROBLEM_WORDS"
+                :subjects="subjects"
+                :listed="listed_ids"
                 :whole="whole"
                 :landed="landed_words"
                 :asked="to_fix"
@@ -361,11 +359,12 @@ async function show_session(session: string, label: string): Promise<void> {
             />
             <ResolveFixed
                 v-if="has_fixes"
-                :problems="problems"
+                :words="PROBLEM_WORDS"
+                :subjects="subjects"
                 :also="pulls"
                 :whole="whole"
                 :sending="sending"
-                :send="send_settled"
+                :settle="settle_fixed"
                 @landed="landed_words = $event"
             />
             <GroupingFile
@@ -453,6 +452,7 @@ async function show_session(session: string, label: string): Promise<void> {
                             </button>
                             <FixState
                                 v-if="fixes && row.progress"
+                                :words="PROBLEM_WORDS"
                                 class="problems__fix"
                                 :class="{ 'problems__fix--line': row.progress.jobs.length || row.progress.short }"
                                 :fix="row.progress"
@@ -489,6 +489,7 @@ async function show_session(session: string, label: string): Promise<void> {
                     <FixState
                         v-if="fixes?.rows.get(open.id)"
                         full
+                        :words="PROBLEM_WORDS"
                         :fix="fixes.rows.get(open.id)!"
                         :line="one_line(open.findings[0].description)"
                         :acting="fixes.acting"
@@ -574,25 +575,6 @@ async function show_session(session: string, label: string): Promise<void> {
 .problems__view[aria-pressed='true'] {
     background: var(--rack-raised);
     color: var(--rack-text);
-}
-/* A box above the list that a press is made from: this one, a grouping file and RESOLVE ALL FIXED. */
-.problems__group,
-.problems :deep(.problems__box) {
-    margin: 8px 0;
-    padding: 8px 10px;
-    border: 1px solid color-mix(in srgb, var(--fui-accent) 55%, transparent);
-    border-radius: 4px;
-    background: var(--rack-surface);
-}
-.problems :deep(.problems__box) {
-    margin-bottom: 14px;
-    padding: 10px 14px;
-}
-.problems :deep(.problems__acts) {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 12px;
 }
 .problems__under {
     display: flex;
