@@ -75,9 +75,9 @@ you write a step, and "show me the plan and wait" at the end. Do both. Do not st
 
 ## Under a LEAD
 
-The lead adds each step with `tldrack lead step add S1 --plan-step 1.2`. Its worker does not tick
-anything: it finishes with `tldrack lead ready`, and the lead's verified close marks the plan step
-done with the PR. `tldrack plan done` on such a step is refused for that reason.
+Add with `tldrack lead step add S1 --plan-step 1.2`. Workers report, never tick. Verified work
+ticks ungated steps. At an operator gate only the operator's words let the lead run
+`tldrack plan done 1.2 "<verdict>"` after close with proof.
 
 ## An existing Markdown plan
 

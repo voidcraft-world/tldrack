@@ -387,7 +387,7 @@ def start(
     through_wave: int | None,
 ) -> None:
     """Start a run from a plan. The bridge keeps a frozen copy and its hash. A tldrack plan is checked and
-    pushed to the rack first, and the run then ticks it (lead/plan_link.py). A Markdown plan with
+    pushed to the rack first, and the run updates it (lead/plan_link.py). A Markdown plan with
     `### [ ] 1.1 · Title` steps is converted to one beside itself first, unless --no-import. The run keeps the
     operator's boundary, --whole-plan or --through-wave N, and refuses a step past it (lead/runs.py § THE
     OPERATOR'S BOUNDARY)."""
@@ -440,7 +440,7 @@ def step() -> None:
 @click.option(
     "--plan-step",
     help="The step of the run's tldrack plan this step delivers (24.2). Title, brief and --after come from it "
-    "unless given, and the step's verified close ticks the plan.",
+    "unless given. A verified close ticks only ungated steps.",
 )
 @click.option(
     "--kind",
@@ -605,14 +605,15 @@ def escalate(
     "open_pr",
     is_flag=True,
     help="AUTO-MERGE only: close although the step's own PR is still open (GitHub must confirm it is the step's "
-    "and open). The plan ticks the step only once that PR merges.",
+    "and open). The plan waits for that PR to merge.",
 )
 def close(step_id: str, open_pr: bool) -> None:
     """End a worker session once the bridge verifies its work (free, no question, no children, clean
     tree, the claimed commit on its pushed branch or a saved report). A change step with no `ready`
     report also closes once its own PR has merged and the tree's HEAD is that PR's head (delivered by hand).
     Under AUTO-MERGE a change step closes only once its own PR is verified merged: `lead merge` it first.
-    A change step ticks the plan only on that verified merge (lead/close.py § MERGE EVIDENCE)."""
+    A verified merge or closed report ticks an ungated step. At an operator gate, it records
+    evidence. Run `tldrack plan done <id> "<verdict>"` only on the operator's own words."""
     show(post("close", {"step": step_id, **({"open_pr": True} if open_pr else {})}, timeout=CLOSE_CLI_TIMEOUT))
     reconcile_plan()
 
