@@ -3095,7 +3095,7 @@ def build_status_handler(
 
         fix_worktrees = FixWorktrees(lambda: capability("worktree"), run_git)
         fix_engine = FixEngine(
-            FixStore(lead_runs.db, fix_session_name),
+            FixStore(lead_runs.db, fix_session_name, lessons_on=lambda: switches.on(LEAD_LESSONS)),
             FixRack(
                 sessions=partial(stamped_sessions, "fix"),
                 repositories=fix_worktrees.repositories,
@@ -5729,7 +5729,7 @@ def build_status_handler(
                 self._answer_lesson(partial(lessons.read, asked.path, asked.query))
 
         def _handle_lesson_action(self) -> None:
-            """POST /lessons/action {action: reflect|keep|drop|renew|retire, …}: the operator's, and no session's."""
+            """POST /lessons/action {action: reflect|keep|drop|renew|retire|applied, …}: the operator's, and no session's."""
             lessons = self._lessons_ready() if self._origin_allowed() else None
             if lessons is None:
                 return

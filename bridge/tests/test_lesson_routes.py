@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 from test_lesson_compare import CORRECTED, Trial, by_chance
 from test_lesson_reflector import ANSWERS
-from test_lesson_store import EXCHANGE, FIXTURES, HERE, T0, THERE, exchange_rack, settle
+from test_lesson_store import EXCHANGE, FIXTURES, HERE, T0, THERE, before_applied, exchange_rack, settle
 from test_lesson_store import Rack as Rows
 from test_memory_routes import EVIL, LINEAGES, PANE_OF, Rack, bare, build_rack  # noqa: F401 — `bare` is a fixture
 from test_reviewer import TOKEN
@@ -583,7 +583,7 @@ def test_the_wires_exchange_replays_over_http(fresh: Lessons, monkeypatch) -> No
             expected = dict(step["reply"])
             if status != 200:
                 assert reply.pop("error") and expected.pop("error")
-            assert (status, reply) == (step["status"], expected), step["note"]
+            assert (status, before_applied(reply)) == (step["status"], expected), step["note"]
             asked += 1
     assert asked == sum(bool({"act", "wrong", "read", "count"} & step.keys()) for step in EXCHANGE["steps"]) > 50
 

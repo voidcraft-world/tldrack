@@ -11,6 +11,7 @@ limit, and a job that its session settled. The open pages are told to look, and 
 THE BRIEF IS READ, NEVER STORED. It holds the reports of the problem as it stands when it is asked for. The head's own comes
 first, because it is what the operator pressed FIX on, then the newest. The oldest are left out past the bounds, and counted. A
 report says nothing of who wrote it or in which run: what an agent does not know it cannot put in a public pull request.
+A lesson's comes with its history, its evidence and where it was given (`lessons/store.py` `for_a_job`).
 
 TEXT STAYS ON ITS ROUTE. Nothing here logs, and no refusal quotes what it refused.
 """
@@ -28,6 +29,7 @@ from tldrack.fixes.repository import Served, suggested
 from tldrack.fixes.requests import fix_action, fix_read, fix_verb, invalid
 from tldrack.fixes.store import Asked, FixRefused, StoredJob
 from tldrack.fixes.wire import FIX_REPORTS_MAX, FIX_REPORTS_MAX_BYTES, fix_is_lesson
+from tldrack.lessons.store import LessonSubjects
 
 NO_TMUX = "tmux did not answer, so the rack cannot tell which fix job is yours: run the same command again"
 NO_STORE = "the store of fix jobs cannot be used right now"
@@ -121,7 +123,11 @@ class FixService:
         lineage = next((held for held, one in live.items() if one.name == session), None)
         if verb["verb"] == "brief":
             job = store.of_session(lineage)
-            about = {"problem": self._problem(job["subject"]), "lesson": None}
+            subject, is_lesson = job["subject"], fix_is_lesson(job["subject"])
+            about = {
+                "problem": None if is_lesson else self._problem(subject),
+                "lesson": self._lesson(subject) if is_lesson else None,
+            }
             return {"ok": True, "job": job["id"], "repository": job["repository"], **about}
         if verb["verb"] == "ready":
             said = store.ready(lineage, session or "", verb["pr"])
@@ -145,15 +151,24 @@ class FixService:
     def _suggest(self, subjects: Iterable[str], served: Served) -> list[dict[str, str | None]]:
         directories = self.directories()
 
-        def about(subject: str, problems: FindingProblems) -> str | None:
-            if fix_is_lesson(subject) or problems.rev(subject) is None:
+        def about(subject: str, problems: FindingProblems, lessons: LessonSubjects) -> str | None:
+            if fix_is_lesson(subject):
+                own = lessons.repository(subject)
+                return own if own in served else None
+            if problems.rev(subject) is None:
                 return None
             return suggested(problems.reports(subject), served, directories, self.run_repository)
 
         with self.engine.store.db.read() as conn:
             conn.execute("BEGIN")  # one view of the file
-            problems = FindingProblems(conn)
-            return [{"subject": subject, "repository": about(subject, problems)} for subject in subjects]
+            known = FindingProblems(conn), LessonSubjects(conn)
+            return [{"subject": subject, "repository": about(subject, *known)} for subject in subjects]
+
+    def _lesson(self, subject: str) -> dict[str, Any]:
+        """The lesson that a job is about, as its brief has it."""
+        with self.engine.store.db.read() as conn:
+            conn.execute("BEGIN")
+            return LessonSubjects(conn).for_a_job(subject)
 
     def _problem(self, subject: str) -> dict[str, Any]:
         """The problem that a job is about, as its brief has it (`fix_brief_reply_schema`)."""
