@@ -212,6 +212,19 @@ test('search reveals completed plans, distinguishes no matches and closes an ope
     expect(page.findAll('article')).toHaveLength(2);
 });
 
+test('a full mirror is drawn whole, and search finds the plan pushed longest ago', async () => {
+    const mirrored = Array.from({ length: vectors.mirror_max }, (_, at) => ({
+        ...NEW_PLAN,
+        key: at.toString(16).padStart(16, '0'),
+        path: `/work/${at}/plan.html`,
+        synced_at: 1000 - at,
+    }));
+    const { page } = await plans(true, mirrored);
+    expect(page.findAll('article')).toHaveLength(vectors.mirror_max);
+    await page.get('input[type=search]').setValue(`/work/${vectors.mirror_max - 1}/`);
+    expect(page.findAll('article')).toHaveLength(1);
+});
+
 // ── a run's reviews ─────────────────────────────────────────────────────────
 
 const REVIEWED_PLAN = lead_reviews.plan;

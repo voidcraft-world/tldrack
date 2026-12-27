@@ -31,6 +31,7 @@ interface Case {
 }
 interface Vectors {
   base: unknown;
+  mirror_max: number;
   valid: Case[];
   invalid: Case[];
 }
@@ -96,6 +97,10 @@ describe('the plan contract', () => {
     for (const completed_at of [null, 1764300001.5]) {
       assert.equal(plans_state_schema.parse({ plans: [{ ...body.plans[0], completed_at }] }).plans[0]!.completed_at, completed_at);
     }
+    // Every plan a full mirror holds, and no more.
+    const mirror = (count: number) => ({ plans: Array.from({ length: count }, () => body.plans[0]) });
+    assert.equal(plans_state_schema.safeParse(mirror(vectors.mirror_max)).success, true);
+    assert.equal(plans_state_schema.safeParse(mirror(vectors.mirror_max + 1)).success, false);
   });
 });
 
