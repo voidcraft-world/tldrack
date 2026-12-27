@@ -255,3 +255,18 @@ test('a 200 that is not a feature list is "invalid", never data', async () => {
     assert.equal(!result.ok && result.kind, 'invalid');
     assert.match(!result.ok ? result.error : '', /a feature list this page cannot read/);
 });
+
+test('a press an older bridge’s preflight stops goes once more without the secret, and one a current bridge took is not made twice', async () => {
+    const pressed: boolean[] = [];
+    const across = (plain: () => Response) => async (url: string, init?: RequestInit): Promise<Response> => {
+        if (url.endsWith('/decision-secret')) return Response.json({ secret: SECRET });
+        pressed.push(new Headers(init?.headers).has(DECISION_SECRET_HEADER));
+        if (pressed.at(-1)) throw new TypeError('fetch failed'); // the preflight, or an answer that was lost on the way
+        return plain();
+    };
+    const older = await with_fetch(across(() => Response.json({ features: [row({ on: false })], error: null })), () => set_features({ code_watch: false }));
+    assert.ok(older.ok && older.data.features[0]?.on === false);
+    const lost = await with_fetch(across(() => Response.json({}, { status: 403 })), () => set_features({ code_watch: false }));
+    assert.deepEqual([!lost.ok && lost.kind, !lost.ok && lost.status], ['unreachable', 0], 'the first press is the one reported');
+    assert.deepEqual(pressed, [true, false, true, false]);
+});

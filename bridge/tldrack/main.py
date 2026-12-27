@@ -1488,10 +1488,12 @@ def build_status_handler(
         return stuck.evaluate(row["session"], row.get("state"), transcripts.tool_events(row["session"]), inputs=inputs)
 
     def push_labels() -> dict[str, str]:
-        """session → the name a phone push prints for it; the tmux name stands for any other. Never a prompt's own
-        words (session_names.py `named_labels`), and what looks like a credential goes even from a name someone wrote:
-        a push leaves this machine for a server anyone may read who knows the topic (notify.py § WHAT MAY GO)."""
-        return {} if auto_names is None else {name: redact(label) for name, label in auto_names.named_labels().items()}
+        """session → the name a phone push prints for it; the tmux name stands for any other. Never a placeholder,
+        which is a prompt's first words (session_names.py `named_labels`), and never a name that reads like it holds
+        a credential: a push leaves this machine for a server anyone may read who knows the topic (notify.py § WHAT
+        MAY GO)."""
+        named = auto_names.named_labels() if auto_names is not None else {}
+        return {name: label for name, label in named.items() if redact(label) == label}
 
     def notify_rows() -> list[dict]:
         """What the phone policy reads: the store's rows for LIVE sessions, each carrying `stuck`. A
@@ -1928,9 +1930,10 @@ def build_status_handler(
             pauses.forget(session)
         if closed is None:
             return
-        label = auto_names.get_all().get(session) if auto_names is not None else None
-        named = auto_names is not None and session in auto_names.named_labels()
-        closed.add(session, record, how, label, starred_at, label_named=named)
+        # One value says both: a topic that lands between two reads must not pass a prompt's words off as a name.
+        name = auto_names.named_labels().get(session) if auto_names is not None else None
+        label = name or (auto_names.get_all().get(session) if auto_names is not None else None)
+        closed.add(session, record, how, label, starred_at, label_named=name is not None)
 
     def closed_plans(*, check_transcript: bool) -> list[tuple[str, dict, object]]:
         """`(id, entry, plan)` per close the rack can still offer, newest first.
@@ -7675,7 +7678,8 @@ def notify(init: bool, send_test: bool, port: int, status_port: int | None) -> N
         click.echo("")
         click.echo("  TREAT THIS LIKE A PASSWORD. Hosted ntfy.sh has no access control:")
         click.echo("  anyone who knows the topic can read your alerts AND publish to them.")
-        click.echo("  An alert says a session's name and how long it waited, never your prompt or an agent's text.")
+        click.echo("  An alert says a session's name and how long it waited, not your prompt or an agent's message.")
+        click.echo("  With the session namer on, that name is one to three words taken from your first prompt.")
         click.echo("")
         click.echo("  Restart the bridge to pick it up.")
         return

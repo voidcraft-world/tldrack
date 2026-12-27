@@ -205,10 +205,11 @@ while True:
     hook("Stop", last_assistant_message="Done.")
 """
 
-#: `tldrack` as a worker types it: this checkout's, whatever the machine has installed.
+#: `tldrack` as a worker types it: this checkout's, whatever the machine has installed and whatever folder the worker is
+#: in (`-I`: owned by bridge/tldrack/own_python.py — see the note there).
 TLDRACK = """\
 #!/bin/sh
-exec {python} -m tldrack.main "$@"
+exec {python} -I -m tldrack.main "$@"
 """
 
 

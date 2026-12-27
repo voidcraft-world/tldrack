@@ -14,7 +14,7 @@ the remote every five minutes (the dot), and `auto_update` asks and then does th
 no click.
 
 ── Every restart the bridge makes of itself is made here ──────────────────
-`POST /update {"action": "restart"}` is step 3 alone, pressed: the Settings page's PLUGINS tab
+`POST /update {"action": "restart"}` is step 3 and its packages alone, pressed: the Settings page's PLUGINS tab
 offers it when a saved plugin switch waits for the next start (`features.py`). It pulls nothing
 and builds nothing, so it needs no checkout and no git; the packages the lock pins it installs
 when they are behind, because it is about to start on them. It is the same restart an update ends
@@ -68,7 +68,8 @@ the lock when a package is missing or older, or when this pull moved the lock at
 of the environment, so an install that failed is due again at the next press, and one made by hand
 is not. No install, no restart: a missing `uv` and a failed install both stop the run and say so.
 New packages are new code even when tldrack's own files stand still: they are checked, and the
-bridge restarts to load them.
+bridge restarts to load them. Until it has, every run checks them again and the view says the running
+code is stale, so a restart that a plugin held or a check refused is not forgotten.
 
 ── The page's stamp ───────────────────────────────────────────────────────
 A build made here writes `tldrack-build.json` into the build: the git tree ids of `ui/` and
@@ -442,8 +443,10 @@ class Updater:
         self._clock = clock
         self._project_venv = project_venv
         self._drift = drift
-        #: An install that was due and did not happen (module docstring § The dependencies).
+        #: An install that was due and has not happened yet (module docstring § The dependencies).
         self._install_owed = False
+        #: Packages were replaced under this process, which still runs the ones it imported. Only a new process clears it.
+        self._packages_new = False
         self._config_problem = config_problem
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -502,9 +505,9 @@ class Updater:
             # The first reader before the first check: what the checkout says now, with no fetch.
             state = self._look()
         source = UNKNOWN if reason else self._page_source(state)
-        stale = None if reason else self._stale()
+        packages_behind = reason is None and bool(self._install_due())
+        stale = None if reason else (self._packages_new or self._stale())
         code = UNKNOWN if stale is None else (STALE if stale else CURRENT)
-        behind_lock = reason is None and self._packages_behind()
         blocked = None if reason else why_blocked(state)
         return {
             "supported": reason is None,
@@ -520,8 +523,9 @@ class Updater:
             "blocked": blocked,
             "page": {"id": page_id(self._find_ui()), "source": source},
             "code": code,
+            "packages": UNKNOWN if reason else (STALE if packages_behind else CURRENT),
             "available": reason is None
-            and ((state.behind > 0 and blocked is None) or source == STALE or code == STALE or behind_lock),
+            and ((state.behind > 0 and blocked is None) or source == STALE or code == STALE or packages_behind),
             "phase": phase,
             "waiting": waiting,
             "error": error,
@@ -708,6 +712,8 @@ class Updater:
                 raise UpdateFailed(f"the pull failed and the checkout is as it was: {tail(output)}")
             pulled = True
             state = self._look()
+            if self._lock_moved(before, state) and self._drift(root):
+                self._install_owed = True  # noted before the page build, which may end this run
             self._log(
                 f"  update: pulled {before.head} → {state.head} ({before.behind} commit{'s' if before.behind != 1 else ''})"
             )
@@ -722,22 +728,25 @@ class Updater:
             build_page(root, self._run, npm, state.trees)
             self._log("  update: rebuilt the page")
 
-        synced = self._sync(moved=pulled and self._lock_moved(before, state))
-        return self._verify_and_restart(pressed=False, pulled=pulled, synced=synced)
+        return self._verify_and_restart(pressed=False, pulled=pulled, new_packages=self._sync())
 
-    def _packages_behind(self) -> bool:
+    def _install_due(self) -> list[locked_deps.Drift]:
+        """What an install is due for; empty when none is (module docstring § The dependencies)."""
         assert self.root is not None
-        return self._install_owed or any(package.behind for package in self._drift(self.root))
+        wrong = self._drift(self.root)
+        if self._install_owed and not wrong:  # somebody made it by hand, under this process
+            self._install_owed, self._packages_new = False, True
+        return wrong if self._install_owed or any(package.behind for package in wrong) else []
 
-    def _sync(self, *, moved: bool) -> bool:
-        """Install what the lock pins when it is due (module docstring § The dependencies): whether it did. `moved` is a
-        lock this run's pull changed, so any difference from it is due, a later version than it pins included."""
+    def _sync(self) -> bool:
+        """Install what the lock pins when it is due (module docstring § The dependencies): whether this process runs
+        older packages than are installed now, by this run or by an earlier one whose restart did not happen."""
         root = self.root
         if root is None:
             return False
-        wrong = self._drift(root)
-        if not (self._packages_behind() or (moved and wrong)):
-            return False
+        wrong = self._install_due()
+        if not wrong:
+            return self._packages_new
         self._install_owed = True
         self._set_phase(SYNCING)
         said = "; ".join(str(package) for package in wrong[:3])
@@ -758,23 +767,23 @@ class Updater:
             raise UpdateFailed(
                 f"uv finished and the bridge still does not have what its lock pins: {'; '.join(map(str, left[:3]))}"
             )
-        self._install_owed = False
+        self._install_owed, self._packages_new = False, True
         self._log(f"  update: installed the bridge's dependencies ({said})")
         return True
 
-    def _verify_and_restart(self, *, pressed: bool, pulled: bool = False, synced: bool = False) -> tuple[str | None, bool]:
-        """The last step of every run → the same pair as `_apply_steps`. The three rules are the module docstring's: the tree is checked first, a
-        busy plugin holds the restart, and the restart is in place. `pressed` is a restart the
+    def _verify_and_restart(self, *, pressed: bool, pulled: bool = False, new_packages: bool = False) -> tuple[str | None, bool]:
+        """The last step of every run → the same pair as `_apply_steps`. The three rules are the module docstring's: the
+        tree is checked first, a busy plugin holds the restart, and the restart is in place. `pressed` is a restart the
         operator asked for by name: it restarts a tree that has not changed too (a tree that is the
         one running has already started, so there is nothing to check), and it speaks in its own
-        sentences, which the timer does not act on. `synced`: other packages lie under the same tree,
-        so it is checked and restarted into as a changed one is."""
+        sentences, which the timer does not act on. `new_packages` (`_sync`): the same tree would start
+        on other packages, so it is checked and restarted into as a changed one is."""
         by_hand = RESTART_NOT_IN_PLACE if pressed else RESTART_BY_HAND
         self._set_phase(VERIFYING)
         if self._preflight is None:
-            return (by_hand if pressed or pulled or synced else None), False
-        stale, status, problem = self._preflight(synced)
-        stale = stale or synced
+            return (by_hand if pressed or pulled or new_packages else None), False
+        stale, status, problem = self._preflight(new_packages)
+        stale = stale or new_packages
         if not stale and not pressed:
             return None, False
         if stale and status != "ok":
@@ -808,7 +817,7 @@ class Updater:
         self._run_steps(self._restart_steps, what=RESTART_RUN, settles=False)
 
     def _restart_steps(self) -> tuple[str | None, bool]:
-        return self._verify_and_restart(pressed=True, synced=self._sync(moved=False))
+        return self._verify_and_restart(pressed=True, new_packages=self._sync())
 
     def _lock_moved(self, before: GitState, after: GitState) -> bool:
         """Whether a pull changed the bridge's dependencies."""

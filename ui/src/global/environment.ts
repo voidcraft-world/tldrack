@@ -16,5 +16,6 @@
 export const ALLOWED_REMOTE_HOSTS: string = import.meta.env?.VITE_ALLOWED_REMOTE_HOSTS ?? '';
 
 /** Whether a dev server serves this page, so it is no bridge and must be told where one is: `rack-remote.ts`
- *  `own_loopback`. Off in every build, and where nothing defines it. */
-export const DEV_SERVER: boolean = import.meta.env?.DEV ?? false;
+ *  `takes_loopback`. Asked of the hot-reload context, which only a running dev server gives: `import.meta.env.DEV` is
+ *  also true in a BUILD made with `NODE_ENV=development`. */
+export const DEV_SERVER: boolean = import.meta.hot !== undefined;

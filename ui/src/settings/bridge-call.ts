@@ -88,11 +88,20 @@ const on_bridge = (path: string): string => `${bridge_origin()}${path}`;
 /**
  * POST `body` to `path`, a route that is the operator's alone: with the decision secret
  * (`agent-rack/decision-secret.ts`). No secret, nothing is sent, and the failure says why.
+ *
+ * A bridge older than this page lets the browser send no such header to these routes from another origin, so the press
+ * never leaves, and RESTART BRIDGE is the press that would close the gap. So one that got no answer goes once more
+ * without it: that bridge takes it, and one that knows the secret refuses it and does nothing twice.
  */
 export async function operator_write<T>(path: string, body: unknown, schema: z.ZodType<T>, what: string): Promise<BridgeResult<T>> {
     const sent = await with_decision_secret(
         decision_secret_cache(on_bridge),
-        (secret) => bridge_write(path, body, schema, what, WRITE_TIMEOUT_MS, decision_secret_headers(secret)),
+        async (secret) => {
+            const first = await bridge_write(path, body, schema, what, WRITE_TIMEOUT_MS, decision_secret_headers(secret));
+            if (first.ok || first.status !== 0) return first;
+            const plain = await bridge_write(path, body, schema, what);
+            return plain.ok || (plain.status !== 0 && plain.status !== 403) ? plain : first;
+        },
         (result) => !result.ok && result.status === 403
     );
     if (sent.ok) return sent.result;

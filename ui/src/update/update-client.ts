@@ -13,7 +13,7 @@
  *
  *   phase       any short word. One this page has no words for still means "a run is going"
  *               (`update-status.ts` `phase_words`), which is the half that matters.
- *   freshness   `page.source` and `code`: a word that is not `current` or `stale` is `unknown`.
+ *   freshness   `page.source`, `code` and `packages`: a word that is not `current` or `stale` is `unknown`.
  *
  * NO SUPPORT IS AN ANSWER, NOT A FAILURE. A bridge that predates the route says 404, and one
  * that cannot update itself says 503. Both come back as `unsupported`, so the rack draws nothing
@@ -26,7 +26,8 @@ import { z } from 'zod';
 
 import { bridge_read, operator_write, type BridgeResult } from '../settings/bridge-call.ts';
 
-/** `restart` is the last step of `apply` alone, pressed: the settings page's PLUGINS tab sends it. */
+/** `restart` is the end of `apply` alone, pressed (packages that are behind, then the restart): the settings page's
+ *  PLUGINS tab sends it. */
 export const UPDATE_ACTIONS = ['check', 'apply', 'restart'] as const;
 export type UpdateAction = (typeof UPDATE_ACTIONS)[number];
 
@@ -108,6 +109,8 @@ const update_schema = z.object({
     page: page_schema,
     /** Is the running bridge the code on disk. */
     code: freshness,
+    /** Are the Python packages the bridge's lock pins installed. */
+    packages: freshness,
     /** An UPDATE press would do something right now. */
     available: flag(false),
     phase: z

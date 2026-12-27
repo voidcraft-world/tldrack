@@ -402,6 +402,47 @@ def test_new_packages_under_an_unchanged_tree_are_checked_and_restarted_into(rac
     after = rack.updater(switches)
     after.apply()
     assert "does not start" in after.view()["error"] and rack.restarts == 1
+    for press in (after.restart, after.apply):  # nothing is due any more, and what is installed still does not start
+        press()
+        assert "does not start" in after.view()["error"] and rack.restarts == 1
+    rack.preflight = ("ok", None)
+    after.apply()
+    assert rack.restarts == 2
+
+
+def test_a_restart_a_plugin_held_after_an_install_is_made_when_it_is_idle(rack, switches):
+    switches.save({"set": {AUTO_UPDATE: True}})
+    updater = rack.updater(switches)
+    rack.drift, rack.busy = [OLD_CORE], ["laya: a job"]
+    updater.tick()
+    view = updater.view()
+    assert rack.ran("uv", "sync") and view["waiting"].startswith(update.RESTART_WAITS) and rack.restarts == 0
+    assert view["available"] is True and view["code"] == "stale" and view["packages"] == "current"
+    rack.busy = []
+    updater.tick()
+    assert rack.restarts == 1 and len([call for call in rack.calls if call[0] == "uv"]) == 1
+
+
+def test_packages_installed_by_hand_are_restarted_into_and_ask_for_no_uv(rack, switches):
+    updater = rack.updater(switches)
+    rack.drift, rack.uv = [OLD_CORE], None
+    updater.restart()
+    assert "uv was not found" in updater.view()["error"] and updater.view()["packages"] == "stale"
+    rack.drift = []
+    updater.restart()
+    assert updater.view()["error"] is None and rack.restarts == 1 and rack.checked_unchanged == 1
+
+
+def test_a_moved_lock_is_remembered_through_a_page_build_that_failed(rack, switches):
+    updater = rack.updater(switches)
+    rack.land("bridge/uv.lock", "version = 2\n", "Back to the release before it")
+    rack.land("ui/src/app.ts", "export const page = 2;\n", "And a new page")
+    rack.stale, rack.drift, rack.build_exit = True, [NEW_CORE], 2
+    updater.apply()
+    assert "the page build failed" in updater.view()["error"] and not rack.ran("uv")
+    rack.build_exit = 0
+    updater.apply()
+    assert rack.ran("uv", "sync") and rack.restarts == 1
 
 
 def test_an_install_that_failed_is_due_again_at_the_next_press_and_never_restarts_without_it(rack, switches):

@@ -1012,6 +1012,26 @@ def test_a_killed_session_lands_on_the_closed_list_with_its_label(restorer, monk
     assert restorer.snapshot_payload()["closed"] == 1
 
 
+@pytest.mark.parametrize("read", ["get_all", "named_labels"])
+def test_a_topic_that_lands_during_a_close_never_files_the_prompt_as_a_name(restorer, monkeypatch, read):
+    """The namer answers on its own thread. Whichever of the store's reads the close makes first, it lands after it."""
+    names, lands = restorer.names, []
+    real = getattr(names, read)
+
+    def then_the_topic():
+        said = real()
+        if lands:
+            names.adopt("vc-2", lands.pop(), named=True)
+        return said
+
+    monkeypatch.setattr(names, read, then_the_topic)
+    note = names.note_prompt
+    monkeypatch.setattr(names, "note_prompt", lambda *said: (note(*said), lands.append("nav-fix"))[0])
+    _killed(restorer, monkeypatch)
+    ((_id, entry),) = restorer.closed.entries()
+    assert (entry["label"], entry.get("label_named", False)) != ("fix the nav sidebar", True)
+
+
 def test_reopen_resumes_the_conversation_under_the_old_name(restorer, monkeypatch):
     _killed(restorer, monkeypatch)
     calls = _record_tmux(monkeypatch)

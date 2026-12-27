@@ -192,12 +192,15 @@ def is_usb_path(text: str) -> bool:
     return text.startswith(USB_PATH_PREFIX) and len(text) > len(USB_PATH_PREFIX)
 
 
+def is_network_serial(serial: str) -> bool:
+    """Whether adb reaches this one over the network, by the name it gave it: an mDNS service or `host:port`."""
+    return TLS_CONNECT_SERVICE in serial or _NETWORK_SERIAL.fullmatch(serial) is not None
+
+
 def transport_of(serial: str, attached_at: str) -> str:
     """`usb` only when adb says so, in the one place the phone cannot write: the word after the state. Everything
     else is `wifi`, which is never handed the token: a network name, an emulator, a list without USB paths."""
-    if TLS_CONNECT_SERVICE in serial or _NETWORK_SERIAL.fullmatch(serial):
-        return "wifi"
-    return "usb" if is_usb_path(attached_at) else "wifi"
+    return "usb" if is_usb_path(attached_at) and not is_network_serial(serial) else "wifi"
 
 
 def parse_devices(payload: str) -> list[Seen]:
@@ -331,8 +334,8 @@ def known_hosts(env: Mapping[str, str] | None = None, home: Path | None = None) 
     """The phones paired with this Mac over Wireless debugging (`adb pair`), by the GUID each one advertises.
 
     Used only to decide whether a phone advertising itself on the network is one of OURS, by EXACT name, the
-    check adb's own auto-connect makes (`adb_wifi_is_known_host`). Connecting any other advertiser would hand
-    it a tunnel to the link.
+    check adb's own auto-connect makes (`adb_wifi_is_known_host`). Connecting any other advertiser would open an
+    adb session with a stranger's device; what a connected one gets is owned by keeper.py.
     """
     env = os.environ if env is None else env
     folder = Path(env["ANDROID_USER_HOME"]) if env.get("ANDROID_USER_HOME") else (home or Path.home()) / ".android"
@@ -402,10 +405,9 @@ class Adb:
     def read_token(self, serial: str) -> Result:
         return self._runner.run(self._on(serial, "shell", "-T", self._read))
 
-    def on_usb(self, serial: str) -> bool:
-        """Asked of adb about the transport `serial` really names, right before the token goes to it."""
-        result = self._runner.run(self._on(serial, "get-devpath"))
-        return result.ok and is_usb_path(result.out.strip())
+    def devpath(self, serial: str) -> Result:
+        """Where the transport `serial` really names is plugged in, in adb's own words (`is_usb_path` reads them)."""
+        return self._runner.run(self._on(serial, "get-devpath"))
 
     def push_token(self, serial: str, token: str) -> Result:
         return self._runner.run(self._on(serial, "shell", "-T", self._push), stdin=token.encode("ascii"), timeout=PUSH_TIMEOUT_S)

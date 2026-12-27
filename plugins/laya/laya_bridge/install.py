@@ -80,7 +80,8 @@ def sync_argv(uv: str, runtime_dir: Path = RUNTIME_DIR) -> list[str]:
 
 
 def fetch_argv(runtime_dir: Path = RUNTIME_DIR) -> list[str]:
-    return [str(venv_python(runtime_dir)), "-c", FETCH_SCRIPT, BASE_REPO, REVISION, *FETCH_PATTERNS]
+    """`-I`: the child starts in the folder the bridge was started from, and must import nothing from it."""
+    return [str(venv_python(runtime_dir)), "-I", "-c", FETCH_SCRIPT, BASE_REPO, REVISION, *FETCH_PATTERNS]
 
 
 def _call(argv: Sequence[str], out: IO[Any] | int | None, timeout: float) -> int:

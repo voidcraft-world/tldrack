@@ -358,7 +358,7 @@ test('the window keeps a single live frame, follows focus and persists split cho
 });
 
 test('a bridge that did not serve the page is named with its port, and a built page takes no other from a link', async () => {
-    const link = '?remote=' + encodeURIComponent('http://127.0.0.1:7791');
+    const link = `?remote=${encodeURIComponent('http://127.0.0.1:7781')}&bridge=${encodeURIComponent('http://127.0.0.1:7791')}`;
     window.history.replaceState(null, '', link);
     page_env.dev = true;
     const dev = mount(AgentRackWindow);

@@ -87,7 +87,7 @@ def test_a_push_says_a_name_once_there_is_one_and_no_credential_in_it(phone):
     assert names.settle_topic("vc-1", epoch, "memo-draft") and "memo-draft needs you" in push(["vc-1"])
     assert names.adopt("vc-2", f"key {KEY}", named=True)
     sent = push(["vc-2"])
-    assert KEY not in sent and "key" in sent
+    assert KEY not in sent and "vc-2 needs you" in sent
 
 
 def test_the_digest_names_sessions_the_same_way(phone, monkeypatch):

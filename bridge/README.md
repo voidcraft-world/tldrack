@@ -60,8 +60,8 @@ network request you did not press a button for. Two switches, both off to start:
 
 `GET /update` is what the card reads; `POST /update {"action": "check" | "apply"}` is its two buttons,
 and takes a press from the rack's own page only (`tldrack/decision_secret.py`).
-`"restart"` is the same route's third action: the PLUGINS tab's RESTART BRIDGE, the update's last step
-alone. The view's `last_run` says which kind of run wrote its `error` and `waiting`.
+`"restart"` is the same route's third action: the PLUGINS tab's RESTART BRIDGE, the end of an update
+alone (step 3 when packages are behind, then the restart). The view's `last_run` says which kind of run wrote its `error` and `waiting`.
 
 The page does the rest. **Settings** (the ⚙ in the rack, or `/settings.html`) shows the same checks
 as `tldrack doctor` with a button beside each one a request can fix, installs the hooks and Laya,

@@ -1,9 +1,10 @@
 """The per-launch decision secret (ladder rung 3): what an answer must carry to count as the operator's.
 
 The bridge mints 32 random bytes at start; nothing persists it. A browser page fetches it from
-`GET /decision-secret`, which answers only a request carrying an allowed `Origin` AND
-`Sec-Fetch-Site` — headers every browser fetch sends and curl from an agent shell does not by
-default. Every decision answer (`/inbox/answer`, `/inbox/defer`, `/inbox/dismiss`) must then carry it
+`GET /decision-secret`, which answers only a request carrying `Sec-Fetch-Site` AND an allowed `Origin`, or
+the word `same-origin` in its place: a browser leaves `Origin` off a same-origin GET, which is what the rack's page
+sends when the bridge serves it under its tailnet name (own_page.py states one for a loopback name alone). curl from
+an agent shell sends neither by default. Every decision answer (`/inbox/answer`, `/inbox/defer`, `/inbox/dismiss`) must then carry it
 in `X-VC-Decision-Secret`, compared in constant time, with an allowed Origin present. So must a LEAD's
 limits (`/lead/merge-mode`, `/lead/ceiling`, main.py `OPERATOR_LEAD_VERBS`): they decide whether that lead
 may merge and how many workers it may run, so the lead's own shell must not change them. So must the launch of one,
@@ -55,6 +56,8 @@ def browser_origin(headers: Mapping[str, str], origin_allowed: Callable[[str | N
 
 def secret_refusal(headers: Mapping[str, str], origin_allowed: Callable[[str | None], bool]) -> str | None:
     """Why `GET /decision-secret` refuses this request, or None to hand the secret over."""
+    if not _header(headers, "Origin") and (_header(headers, "Sec-Fetch-Site") or "").strip().lower() == "same-origin":
+        return None  # this bridge's own page, by a name the Host guard has already let through
     if browser_origin(headers, origin_allowed) is None:
         return "the decision secret is served to an allowed browser origin only"
     if not _header(headers, "Sec-Fetch-Site"):

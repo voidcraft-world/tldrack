@@ -37,10 +37,11 @@
  * AND LOOPBACK IS NOT ONE MACHINE'S WORD
  *
  * Every program on this machine can listen on some loopback port: a dev server, a container's published port, a page an
- * agent serves. So a page the bridge itself serves on loopback takes no other loopback address from a link or from
- * storage (`own_loopback`): it has its bridge already, and a link that names another would swap the operator's terminal
- * for that program's page, and keep it swapped. Two pages do need the wider rule and have it: a dev server's, which is
- * no bridge and must be told where one is, and one hosted off this machine.
+ * agent serves. So a page the bridge itself serves on loopback takes no loopback address from a link or from storage
+ * (`takes_loopback`), its own included: it has its bridge already, and a link that names another would swap the
+ * operator's terminal for that program's page, and keep it swapped. A built page cannot tell whether a bridge served it,
+ * so every built page on a loopback address counts as one that was. Two pages do take them: a dev server's, which is no
+ * bridge and must be told where one is, and one opened from an address that is not loopback.
  *
  * No `import.meta` here: `node --test` runs this file directly. The host list is PASSED IN by
  * the caller (which reads it from `global/environment.ts`), and storage access is confined to
@@ -99,24 +100,12 @@ export function parse_host_list(raw: string | null | undefined): string[] {
 /** `window.location`, as much of it as says where a page came from. */
 export type PageLocation = Pick<Location, 'protocol' | 'hostname' | 'port' | 'origin'>;
 
-/** The loopback origins a page may be pointed at, or null for any of them. */
-export type LoopbackRule = readonly string[] | null;
-
 /**
- * The loopback rule of the page at `location` (file header § LOOPBACK): its own bridge and that bridge's terminal, under
- * each name this machine has for itself. `dev` is whether a dev server serves it (`global/environment.ts`).
+ * Whether a link or storage may point the page at `location` at a loopback address (file header § LOOPBACK). `dev` is
+ * whether a dev server serves it (`global/environment.ts`).
  */
-export function own_loopback(location: PageLocation, dev: boolean): LoopbackRule {
-    if (dev || !is_loopback_host(location.hostname)) return null;
-    const own = same_origin_config(location);
-    const origins = own ? [own.bridge_origin, own.ttyd_origin] : [location.origin];
-    return ['127.0.0.1', 'localhost', location.hostname].flatMap((hostname) =>
-        origins.map((origin) => {
-            const url = new URL(origin);
-            url.hostname = hostname;
-            return url.origin;
-        })
-    );
+export function takes_loopback(location: Pick<Location, 'hostname'>, dev: boolean): boolean {
+    return dev || !is_loopback_host(location.hostname);
 }
 
 export interface RemoteConfig {
@@ -169,13 +158,9 @@ function with_implicit_scheme(raw: string): string {
  * means callers cannot accidentally use the raw input string, which is the
  * shape of bug where a check passes on one value and a fetch uses another.
  *
- * `loopback` narrows this machine's own addresses to the ones it lists (`own_loopback`).
+ * `loopback` is whether this machine's own addresses are taken at all (`takes_loopback`).
  */
-export function normalize_remote_origin(
-    candidate: unknown,
-    allowed_hosts: readonly string[],
-    loopback: LoopbackRule = null
-): string | null {
+export function normalize_remote_origin(candidate: unknown, allowed_hosts: readonly string[], loopback = true): string | null {
     if (typeof candidate !== 'string') return null;
     const trimmed = candidate.trim();
     if (trimmed === '') return null;
@@ -199,7 +184,7 @@ export function normalize_remote_origin(
     if ((url.pathname !== '/' && url.pathname !== '') || url.search !== '' || url.hash !== '') return null;
 
     const host = url.hostname.toLowerCase();
-    if (is_loopback_host(host) && loopback !== null && !loopback.includes(url.origin)) return null;
+    if (is_loopback_host(host) && !loopback) return null;
 
     if (url.protocol === 'https:') {
         // A pinned machine (the documented path — `tailscale serve` issues a real
@@ -264,14 +249,14 @@ export function same_origin_config(location: { protocol: string; hostname: strin
  * bridge is. Without it such a page asks the origin that served it, which answers nothing. The
  * caller passes what `load_remote_config` read, so it has been through the allowlist again.
  *
- * With a `loopback` rule the page is a bridge's own, so a name it refuses leaves that bridge, never the default one: on
+ * Without `loopback` the page is a bridge's own, so a name it refuses leaves that bridge, never the default one: on
  * a second bridge's page the default is another rack.
  */
 export function page_bridge_origin(
     location: { protocol: string; origin: string; search: string },
     allowed_hosts: readonly string[],
     remembered: RemoteConfig | null = null,
-    loopback: LoopbackRule = null
+    loopback = true
 ): string | null {
     let named: string | null = null;
     try {
@@ -279,7 +264,7 @@ export function page_bridge_origin(
     } catch {
         named = null;
     }
-    if (named !== null) return normalize_remote_origin(named, allowed_hosts, loopback) ?? (loopback === null ? null : location.origin);
+    if (named !== null) return normalize_remote_origin(named, allowed_hosts, loopback) ?? (loopback ? null : location.origin);
     if (remembered !== null) return remembered.bridge_origin;
     return location.protocol === 'http:' || location.protocol === 'https:' ? location.origin : null;
 }
@@ -290,8 +275,8 @@ export function page_bridge_origin(
  *
  * On loopback the bridge's word wins over the configured guess, however the two addresses spell this machine: a bridge
  * started with its own `--port` and `--status-port` need not keep them adjacent, and a port that is not its ttyd's is
- * another program's page. Only the PORT moves; the host stays the validated loopback one. Off loopback the configured origin stands, because behind a proxy
- * the bridge's local port is not the public one.
+ * another program's page. Only the PORT moves; the host stays the validated loopback one. Off loopback the configured
+ * origin stands, because behind a proxy the bridge's local port is not the public one.
  */
 export function resolved_ttyd_origin(config: RemoteConfig, ttyd_port: number | undefined): string {
     if (ttyd_port === undefined || !Number.isInteger(ttyd_port) || ttyd_port < 1 || ttyd_port > 65535) {
@@ -343,7 +328,7 @@ export function derive_bridge_origin(ttyd_origin: string): string | null {
  * `derive_bridge_origin` could, and this is not the place to rely on that
  * staying true.
  */
-export function parse_remote_config(search: string, allowed_hosts: readonly string[], loopback: LoopbackRule = null): RemoteConfig | null {
+export function parse_remote_config(search: string, allowed_hosts: readonly string[], loopback = true): RemoteConfig | null {
     let params: URLSearchParams;
     try {
         params = new URLSearchParams(search);
@@ -372,11 +357,7 @@ export function parse_remote_config(search: string, allowed_hosts: readonly stri
  * CHANGE between builds, which must retire a stored origin that is no longer
  * approved rather than grandfather it forever. So must an address an older page took from a link that this one refuses.
  */
-export function parse_stored_config(
-    raw: string | null,
-    allowed_hosts: readonly string[],
-    loopback: LoopbackRule = null
-): RemoteConfig | null {
+export function parse_stored_config(raw: string | null, allowed_hosts: readonly string[], loopback = true): RemoteConfig | null {
     const candidate = parse_json_object(raw);
     if (candidate === null) return null;
     const ttyd_origin = normalize_remote_origin(candidate.ttyd_origin, allowed_hosts, loopback);
@@ -387,7 +368,7 @@ export function parse_stored_config(
 
 // ── storage (the only impure functions in this module) ──────────────────────
 
-export function load_remote_config(allowed_hosts: readonly string[], loopback: LoopbackRule = null): RemoteConfig | null {
+export function load_remote_config(allowed_hosts: readonly string[], loopback = true): RemoteConfig | null {
     try {
         return parse_stored_config(window.localStorage.getItem(REMOTE_STORAGE_KEY), allowed_hosts, loopback);
     } catch {
@@ -402,7 +383,7 @@ export function resolve_page_bridge(
     allowed_hosts: readonly string[],
     dev: boolean
 ): string | null {
-    const loopback = own_loopback(location, dev);
+    const loopback = takes_loopback(location, dev);
     return page_bridge_origin(location, allowed_hosts, load_remote_config(allowed_hosts, loopback), loopback);
 }
 
@@ -432,11 +413,7 @@ export function clear_remote_config(): void {
  * who followed a hostile link would see a working rack and reasonably conclude
  * the link was fine. A page its own bridge serves has that bridge to fall back to, and the caller does.
  */
-export function resolve_remote_config(
-    search: string,
-    allowed_hosts: readonly string[],
-    loopback: LoopbackRule = null
-): RemoteConfig | null {
+export function resolve_remote_config(search: string, allowed_hosts: readonly string[], loopback = true): RemoteConfig | null {
     let has_param = false;
     try {
         has_param = new URLSearchParams(search).has(REMOTE_PARAM);

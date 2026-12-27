@@ -182,7 +182,7 @@ const next_step_lines = computed<DetailLine[]>(() => [
 const notify_lines = computed<DetailLine[]>(() => [
     {
         label: '',
-        text: "A push to your phone, through ntfy, when an agent is blocked on you. It says the session's name and how long it waited, never your prompt or the agent's words.",
+        text: "A push to your phone, through ntfy, when an agent is blocked on you. It says the session's name and how long it waited, not your prompt or the agent's message. With the session namer on, that name is one to three words taken from your first prompt.",
     },
     ...(notify.data && !notify.data.configured ? [{ label: 'Waits', text: no_topic_words(`\`${NOTIFY_INIT_COMMAND}\``) }] : []),
 ]);

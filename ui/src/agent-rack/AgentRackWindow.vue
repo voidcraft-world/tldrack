@@ -10,7 +10,8 @@
  *   • `bus`: the page is a satellite of a host application's main window on this machine. The
  *     rack arrives over the window bus (`rack-bus-transport.ts`) and every action goes home. In
  *     this mode the window does no work: it never polls and never opens an EventSource, because
- *     the main window owns the one status poller and its notifications. `?remote=` still wins.
+ *     the main window owns the one status poller and its notifications. `?remote=` still wins,
+ *     where `rack-remote.ts` takes the address.
  *
  * ONE-LIVE-TERMINAL RULE: `ttyd_src` stays `about:blank` until the first payload lands. On the
  * bus a main window stands its own pane down on our HELLO, so that ordering is what guarantees
@@ -43,7 +44,7 @@ import {
     clear_remote_config,
     is_loopback_host,
     parse_host_list,
-    own_loopback,
+    takes_loopback,
     resolve_remote_config,
     resolved_ttyd_origin,
     same_origin_config,
@@ -150,7 +151,7 @@ const allowed_hosts = parse_host_list(ALLOWED_REMOTE_HOSTS);
  * component's whole lifetime, which is what makes the conditional composable calls legal.
  */
 const remote =
-    resolve_remote_config(window.location.search, allowed_hosts, own_loopback(window.location, DEV_SERVER)) ??
+    resolve_remote_config(window.location.search, allowed_hosts, takes_loopback(window.location, DEV_SERVER)) ??
     (props.feed === 'bridge' ? same_origin_config(window.location) : null);
 /** True when `remote` is the origin that served this page: there is no other machine to name or forget. */
 const same_origin = remote !== null && remote.bridge_origin === window.location.origin;
@@ -282,10 +283,10 @@ function connect_to(host: string): void {
 const remote_host = computed<string>(() => {
     if (!remote) return '';
     try {
-        const { host, hostname } = new URL(remote.ttyd_origin);
+        const { host, hostname } = new URL(remote.bridge_origin);
         return is_loopback_host(hostname) ? host : hostname;
     } catch {
-        return remote.ttyd_origin;
+        return remote.bridge_origin;
     }
 });
 

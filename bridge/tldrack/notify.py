@@ -68,7 +68,8 @@ id, how many minutes it has waited, and the reason in the BRIDGE's own fixed wor
 such as "a draft is in the input box", or "no live session leads this run"). That is the whole
 list. A name is the row's `label` when something NAMED the session (a topic of one to three words, a
 title someone wrote), because `vc-3` on a phone names nothing; else the tmux name. A row's label may
-also be the first words of its prompt, and that is the operator's text, so it is never one of these:
+also be the first words of its prompt, and that is the operator's text, so it is never one of these
+(nor is a LEAD worker's, the title of its step: an agent wrote it, and it may be a sentence):
 `session_names.py` `named_labels` owns which is which, and main.py `push_labels` hands them over. See `sinks/ntfy.py` for why
 (short version: on hosted ntfy.sh the topic name is the only secret, so anyone
 who guesses it reads everything sent). In particular **never** include the
