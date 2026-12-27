@@ -22,7 +22,7 @@ import FindingsPage from '../../src/findings-page/FindingsPage.vue';
 import ProblemsTab from '../../src/findings-page/ProblemsTab.vue';
 import { problems_in } from '../../src/findings-page/problems-view.ts';
 import { DRAFT_OF_A_PROBLEM, NEVER_READ, READING, TAUGHT, TWO_REPORTS } from '../lesson-problems.ts';
-import { SHOP, TIDES, at_work, fixes_bridge, lineage_of, make_job, over, type FixesBridge } from '../fixes-bridge.ts';
+import { SHOP, TIDES, at_work, finish_of, fixes_bridge, lineage_of, make_job, over, type FixesBridge } from '../fixes-bridge.ts';
 
 vi.mock('../../src/engine/terminal/local-network-gate.ts', () => ({ local_fetch: vi.fn() }));
 vi.mock('../../src/agent-rack/rack-focus-ask.ts', async (load) => ({ ...(await load<object>()), show_on_rack: vi.fn() }));
@@ -175,6 +175,7 @@ beforeEach(() => {
     lesson = null;
     made = [];
     sessions = [];
+    localStorage.clear();
     vi.mocked(local_fetch).mockImplementation(async (input, init) => {
         const url = new URL(String(input));
         const answer = (await routes[url.pathname]?.(url.searchParams, init)) ?? status(404);
@@ -775,6 +776,124 @@ test('a bridge without fix jobs shows no FIX, and one that cannot read them says
     await poll();
     expect(page.get('.desk').text()).toContain('This is what was read before.');
     expect(has('fix')).toBe(true);
+});
+
+// ── a fix that finishes by itself: every word and wait is in `unit/fix-finish.test.ts` ──
+
+const then_merge = () => page.find<HTMLInputElement>('[data-act="then-merge"]');
+const start = () => page.get('[data-act="start-fixes"]');
+/** A `ready` job on each of these problems, with this of its finish. */
+function ready_jobs(bridge: FixesBridge, ...finishes: (Parameters<typeof finish_of>[0] | null)[]): void {
+    bridge.finishes = true;
+    bridge.jobs = finishes.map((finish, i) => make_job(i + 1, id_of(i + 1), over(i + 1, { state: 'ready', pr: pull(i + 1), settled_at: 1_797_001_000, finish: finish && finish_of(finish) })));
+}
+
+test('one switch makes START merge and resolve, says what that is in these repositories, and is remembered from START', async () => {
+    store = [report(1), report(2), report(3)];
+    const bridge = with_fixes();
+    Object.assign(bridge, { finishes: true, checks: { [TIDES]: false }, suggests: { [id_of(2)]: TIDES } });
+    await open_fixes();
+    await press_in(1, 'fix');
+    expect([then_merge().element.checked, start().text()]).toEqual([false, 'START 1']);
+    expect(page.get('.start__what').text()).toContain('Nothing is merged or resolved by it.');
+    await then_merge().setValue(true);
+    await click('[data-act="close-start"]');
+    await click('[data-act="fix-all"]');
+    expect(then_merge().element.checked).toBe(false); // nothing was started with it
+
+    const get = bridge.get;
+    let answer = (): void => {};
+    bridge.get = (path, query) => (query.has('checks') ? new Promise((done) => (answer = () => done(get(path, query)))) : get(path, query));
+    await then_merge().setValue(true);
+    await settle();
+    expect(page.get('#start-merge').text()).toContain('Asking GitHub');
+    expect(start().attributes('disabled')).toBeDefined();
+    answer();
+    await settle();
+    expect(page.get('#start-merge').text()).toMatch(/^Each is merged once it has its ✅ and its checks pass.* Pull requests in tide-table get no checks: there the ✅ alone is asked\.$/);
+    expect(page.get('.start__what').text()).not.toContain('Nothing is merged');
+    expect(start().text()).toBe('START 3 · THEN MERGE');
+    await click('[data-act="start-fixes"]');
+    expect(bridge.actions).toMatchObject([{ action: 'start', finish: true }]);
+    expect(line_row(1).get('.fix').text()).toContain('then merges by itself');
+
+    bridge.get = get;
+    bridge.jobs = [];
+    await poll();
+    await press_in(1, 'fix');
+    expect([then_merge().element.checked, start().text()]).toEqual([true, 'START 1 · THEN MERGE']);
+});
+
+test('a bridge that finishes nothing by itself gets no switch, also when this browser remembers one', async () => {
+    localStorage.setItem('tldrack:fix-then-merge', 'on');
+    store = [fixed(1), report(2)];
+    const bridge = with_fixes();
+    bridge.jobs = [make_job(1, HEAD, over(1, { state: 'ready', pr: pull(1), settled_at: 1_797_001_000 }))];
+    await open_fixes();
+    expect([has('merge-when-green'), has('dont-merge'), has('finish-off')]).toEqual([false, false, false]);
+    await press_in(2, 'fix');
+    expect([then_merge().exists(), start().text()]).toEqual([false, 'START 1']);
+    await click('[data-act="start-fixes"]');
+    expect(bridge.actions[0]).not.toHaveProperty('finish');
+});
+
+test('a row says how far its merge is, and one that waits says why and has its link and SET ASIDE', async () => {
+    store = [1, 2, 3, 4].map((seq) => fixed(seq));
+    const bridge = with_fixes();
+    ready_jobs(bridge, { waits: 'checks' }, { waits: 'repairing', repairs: 1 }, { waits: 'merging' }, { waits: 'no_checkmark' });
+    await open_fixes();
+    expect([1, 2, 3, 4].map(word)).toEqual(['Checks run', 'Repairs it (1 of 2)', 'Merging', 'Ready for you']);
+    expect(page.get('.desk__line').text()).toBe('0 working · 0 queued · 1 ready · 3 finishing by themselves');
+    expect(line_row(4).get('.fix').text()).toContain('Waits for you: its last turn has no ✅.');
+    expect(line_row(4).get('.fix a').attributes('href')).toBe(pull(4));
+    expect([1, 4].map((seq) => line_row(seq).find('[data-act="stop-fix"]').exists())).toEqual([false, true]);
+    expect([1, 2, 3, 4].map((seq) => line_row(seq).find('[data-act="dont-merge"]').exists())).toEqual([true, true, false, true]);
+    landed = { [pull(4)]: 'landed' };
+    page.unmount();
+    await open_fixes();
+    await vi.waitFor(() => expect(line_row(4).get('.fix').text()).toContain('it has landed, so RESOLVE it.'), { timeout: 5_000, interval: 10 });
+});
+
+test('MERGE WHEN GREEN takes two presses, DON’T MERGE one, and one more takes all of them back', async () => {
+    store = [1, 2].map((seq) => fixed(seq));
+    const bridge = with_fixes();
+    ready_jobs(bridge, null, { waits: 'checks' });
+    await open_fixes();
+    const press = () => line_row(1).get('[data-act="merge-when-green"], [data-act="dont-merge"]');
+    expect(press().attributes('aria-label')).toBe('MERGE WHEN GREEN: Bug 1');
+    await press_in(1, 'merge-when-green');
+    expect([bridge.actions.length, press().text()]).toEqual([0, 'MERGE WHEN GREEN? PRESS AGAIN']);
+    expect(line_row(1).get('[role=status]').text()).toContain('Where a repository has no checks, the ✅ is enough.');
+    await press_in(1, 'merge-when-green');
+    expect(bridge.actions).toEqual([{ action: 'finish', job: bridge.jobs[0]!.id, on: true }]);
+    expect(press().text()).toBe('DON’T MERGE');
+    await press_in(1, 'dont-merge');
+    expect([bridge.actions[1], word(1)]).toEqual([{ action: 'finish', job: bridge.jobs[0]!.id, on: false }, 'Ready for you']);
+    (page.get('[data-act="finish-off"]').element as HTMLElement).focus();
+    await click('[data-act="finish-off"]');
+    expect(bridge.jobs.map(({ finish }) => finish)).toEqual([null, null]);
+    expect(has('finish-off')).toBe(false);
+    expect(document.activeElement?.textContent?.trim()).toBe('Taken back from 1 fix job. What they open is yours to merge.');
+});
+
+test('what was done by itself is counted until the operator has looked, and SOLVED says which it was', async () => {
+    const at = 1_797_002_000;
+    store = [1, 2].map((seq) => fixed(seq, { state: 'resolved', rev: 2, decided_at: at }));
+    history[HEAD] = [{ kind: 'decided', rev: 2, at, actor: { kind: 'operator' }, decision: 'resolve', from: 'open', to: 'resolved', reason: `Fixed by ${pull(1)}`, by_itself: { job: 'FIX-00000001', asked_at: 1 } }];
+    const bridge = with_fixes();
+    ready_jobs(bridge, { merged_at: at, resolved_at: at }, null);
+    await open_fixes();
+    expect(page.get('.desk__line').text()).toContain('1 merged and resolved since you last looked');
+    await view('solved').trigger('click');
+    expect(line_row(1).get('.problems__meta').text()).toMatch(/by example\/shop#1 · by itself$/);
+    expect(line_row(2).get('.problems__meta').text()).toMatch(/by example\/shop#2$/);
+    await click(`[data-problem="${HEAD}"]`);
+    expect(pane().text()).toContain('Open → Resolved by itself, as asked');
+    await poll();
+    expect(page.get('.desk__line').text()).toContain('1 merged and resolved'); // for as long as they look
+    page.unmount();
+    await open_fixes();
+    expect(page.get('.desk__line').text()).not.toContain('merged and resolved');
 });
 
 // ── the list ─────────────────────────────────────────────────────────────────

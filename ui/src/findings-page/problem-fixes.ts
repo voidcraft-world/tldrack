@@ -36,6 +36,7 @@ function problem_subject(problem: Problem): FixSubject {
         beside: standing === 'came_back' ? ' · came back' : '',
         rest: standing === 'resolved' ? 'done' : standing === 'dismissed' || standing === 'deferred' ? null : 'todo',
         settled: standing === 'resolved' || standing === 'dismissed',
+        settled_at: standing === 'resolved' ? problem.settled : null,
         startable: !headless,
         fix,
         waits: waiting_fix(problem) !== null,

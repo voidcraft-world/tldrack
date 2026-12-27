@@ -8,6 +8,9 @@
  * THE NUMBERS ARE OF EVERY JOB, and so are STOP QUEUED and CLOSE FINISHED: one queue has one limit. When there are jobs of the
  * other kind, the line and both presses say that problems and lessons are counted together.
  *
+ * WHAT FINISHES BY ITSELF has two places in the line: how many the bridge still sees to, and, above the problems, how many were merged
+ * and resolved since the operator last looked. DON'T MERGE ANY takes it back from all of them in one press.
+ *
  * A bridge from before the jobs draws nothing here, and the list is as it was: there is no FIX to press.
  *
  * CLOSE FINISHED closes the sessions of jobs whose pull request has landed, and only idle ones: owned by
@@ -19,6 +22,7 @@ import type { FixJob } from '@tldrack/schemas/fixes.ts';
 
 import { watch_page_return } from '../agent-rack/page-return.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
+import { can_take_back, finished_since, is_finishing, keep_seen, last_finished, read_seen } from './fix-finish.ts';
 import { create_fix_jobs, type FixJobsView } from './fix-jobs.ts';
 import { ARM_MS, finished_jobs, jobs_of, open_pulls, subject_fixes, type FixSubject, type FixesView } from './fix-rows.ts';
 import type { FixWords } from './fix-words.ts';
@@ -67,12 +71,17 @@ const desk = create_fix_jobs({
 let stop_return = (): void => {};
 onMounted(() => {
     stop_return = watch_page_return((how) => {
-        if (how === 'visible') desk.refresh();
+        if (how !== 'visible') return;
+        seen.value = read_seen();
+        desk.refresh();
     });
+    document.addEventListener('visibilitychange', leave);
     desk.refresh();
 });
 onBeforeUnmount(() => {
     gone = true;
+    document.removeEventListener('visibilitychange', leave);
+    look_away();
     stop_return();
     desk.dispose();
 });
@@ -83,6 +92,15 @@ onBeforeUnmount(() => {
 const known = computed(() => (view.value?.whole ? view.value : null));
 const jobs = computed(() => known.value?.jobs ?? []);
 const acting = computed(() => view.value?.acting ?? null);
+/** What was resolved by itself up to here was on screen when the operator last left. */
+const seen = ref(read_seen());
+const is_problems = props.words.kind === 'problem';
+function look_away(): void {
+    if (is_problems) keep_seen(last_finished(jobs.value));
+}
+function leave(): void {
+    if (document.hidden) look_away();
+}
 /** The last press was STOP on one job, and the list says what came of it. */
 const told = ref(false);
 async function stop_one(job: FixJob): ReturnType<FixesView['stop']> {
@@ -97,7 +115,9 @@ watch(
     { immediate: true }
 );
 const fixes = computed(() => (known.value ? subject_fixes(props.subjects, jobs.value) : null));
-watch([fixes, acting], () => emit('fixes', fixes.value && { rows: fixes.value, acting: acting.value, stop: stop_one }));
+watch([fixes, acting], () =>
+    emit('fixes', fixes.value && { rows: fixes.value, acting: acting.value, stop: stop_one, finish: desk.finish })
+);
 watch(
     () => open_pulls(jobs.value).join('\n'),
     (refs) => emit('pulls', refs ? refs.split('\n') : [])
@@ -116,13 +136,31 @@ watch(
 const line = computed(() => {
     if (!counts.value) return '';
     const { working, queued, ready, short } = counts.value;
-    if (!working && !queued && !ready && !short) return '';
-    const numbers = `${working} working · ${queued} queued · ${ready} ready${short ? ` · ${short} ended without a fix` : ''}`;
-    return numbers + (together.value ? ` · ${together.value}` : '');
+    const finishing = jobs.value.filter(is_finishing).length;
+    const done = is_problems ? finished_since(jobs.value, seen.value) : 0;
+    const any = working || queued || ready || short;
+    return [
+        any && `${working} working · ${queued} queued · ${Math.max(0, ready - finishing)} ready`,
+        any && finishing && `${finishing} finishing by ${finishing === 1 ? 'itself' : 'themselves'}`,
+        any && short && `${short} ended without a fix`,
+        any && together.value,
+        done && `${done} merged and resolved since you last looked`,
+    ]
+        .filter(Boolean)
+        .join(' · ');
 });
 const together = computed(() => jobs_of(jobs.value, props.words));
 const startable = computed(() => props.listed.filter((id) => fixes.value?.get(id)?.can_fix));
 const finished = computed(() => finished_jobs(jobs.value, props.landed));
+
+/** Some job is on its way to a merge that nobody will press for. */
+const can_take_all_back = computed(() => is_problems && jobs.value.some(can_take_back));
+async function take_all_back(): Promise<void> {
+    await desk.finish_off();
+    // The button went away with the last of them.
+    await nextTick();
+    if (document.activeElement === document.body) said_line.value?.focus();
+}
 
 const { armed, press, disarm } = useArmedAction(ARM_MS);
 watch(acting, disarm);
@@ -186,6 +224,17 @@ watch(
                 {{ acting === 'stop_queued' ? 'STOPPING…' : armed === 'queued' ? 'STOP QUEUED? PRESS AGAIN' : 'STOP QUEUED' }}
             </button>
             <button
+                v-if="can_take_all_back"
+                type="button"
+                class="rack-panel-action"
+                data-act="finish-off"
+                title="The jobs go on, and their pull requests are yours to merge."
+                :disabled="acting !== null"
+                @click="take_all_back"
+            >
+                {{ acting === 'finish_off' ? 'TAKING BACK…' : 'DON’T MERGE ANY' }}
+            </button>
+            <button
                 v-if="finished.length"
                 type="button"
                 class="rack-panel-action"
@@ -223,6 +272,7 @@ watch(
             :acting="acting !== null"
             :start="desk.start"
             :suggest="desk.suggest"
+            :checks="desk.checks"
             @close="close()"
             @done="close"
             @limit="desk.set_limit"

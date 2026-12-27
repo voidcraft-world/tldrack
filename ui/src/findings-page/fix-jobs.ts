@@ -25,9 +25,12 @@ import {
     FIXES_PAGE_MAX,
     FIXES_ROUTE,
     FIX_SUBJECTS_MAX,
+    fix_checks_reply_schema,
     fix_closed_reply_schema,
     fix_counts_reply_schema,
     fix_error_reply_schema,
+    fix_finish_off_reply_schema,
+    fix_finish_reply_schema,
     fix_limit_reply_schema,
     fix_page_reply_schema,
     fix_start_reply_schema,
@@ -48,6 +51,7 @@ import { NO_PAGES, fold_head, type Pages } from '../agent-rack/paged-reads.ts';
 import { create_section_reads, only, read_failure, read_to_end, settle_status, type Read } from '../agent-rack/section-reads.ts';
 import type { PollerIoDeps } from '../agent-rack/plugin-poller.ts';
 import type { BaseUrl } from '../agent-rack/worktree-client.ts';
+import { can_take_back, type RepositoryChecks } from './fix-finish.ts';
 import type { FixWords } from './fix-words.ts';
 import { counted, one_line } from './problems-view.ts';
 
@@ -56,11 +60,14 @@ export const FIX_POLL_MS = 5_000;
 export const FIX_EVERY_POLLS = 12;
 /** The bridge looks into the repositories for it. */
 const SUGGEST_TIMEOUT_MS = 30_000;
+/** The bridge asks GitHub for it. */
+const CHECKS_TIMEOUT_MS = 30_000;
 /** Sessions in one request to close: each takes tmux a moment, and a request has five seconds. */
 export const CLOSE_AT_ONCE = 10;
 
-/** Which press is out: one of these, or the id of the job that is being stopped. */
-type FixActing = 'start' | 'limit' | 'stop_queued' | 'close' | FixJob['id'];
+/** Which press is out: one of these, the id of the job that is being stopped, or `finishing` of the one that is to finish by itself or not. */
+type FixActing = 'start' | 'limit' | 'stop_queued' | 'close' | 'finish_off' | FixJob['id'];
+export const finishing = (id: FixJob['id']): FixActing => `finish ${id}`;
 
 export interface FixJobsView {
     status: 'loading' | 'ready' | 'missing' | 'failed';
@@ -82,6 +89,8 @@ export type Started = { kind: 'ok'; subjects: readonly FixStarted[] } | { kind: 
 export interface Suggested {
     repositories: readonly string[];
     by_id: ReadonlyMap<string, string>;
+    /** A START may ask that its jobs finish by themselves. */
+    can_finish: boolean;
 }
 
 export interface FixJobs {
@@ -91,9 +100,15 @@ export interface FixJobs {
     /** What came of it; null when it was not sent. */
     stop: (job: FixJob) => Promise<FixJobsView['said']>;
     stop_queued: () => Promise<void>;
+    /** Have a job finish by itself, or not. */
+    finish: (job: FixJob, on: boolean) => Promise<void>;
+    /** Take it away from every job. */
+    finish_off: () => Promise<void>;
     set_limit: (limit: number) => Promise<void>;
     close_sessions: (jobs: readonly string[]) => Promise<void>;
     suggest: (ids: readonly string[]) => Promise<{ ok: true; suggested: Suggested } | { ok: false; error: string }>;
+    /** Whether the pull requests of each repository get checks. No answer is one that GitHub cannot say. */
+    checks: (repositories: readonly string[]) => Promise<RepositoryChecks>;
     /** Read everything now: the page was opened, or is come back to. */
     refresh: () => void;
     dispose: () => void;
@@ -275,6 +290,21 @@ export function create_fix_jobs(deps: FixJobsDeps): FixJobs {
                 ({ stopped }) => `Stopped ${counted(stopped, 'queued job')}. What is at work goes on.`
             );
         },
+        finish: async ({ id }, on) => {
+            await tell(finishing(id), { action: 'finish', job: id, on }, fix_finish_reply_schema, ({ job }) => {
+                show([job]);
+                return on
+                    ? 'It is merged once it has its ✅ and its checks pass, and then its problem is resolved.'
+                    : 'Taken back. Its pull request is yours to merge.';
+            });
+        },
+        finish_off: async () => {
+            await tell('finish_off', { action: 'finish_off' }, fix_finish_off_reply_schema, ({ off, left }) => {
+                show(pages.items.filter((job) => can_take_back(job) && !left.includes(job.id)).map((job) => ({ ...job, finish: null })));
+                const sent = left.length ? ` The merge of ${counted(left.length, 'other')} was sent already.` : '';
+                return `Taken back from ${counted(off, words.job)}. What they open is yours to merge.${sent}`;
+            });
+        },
         set_limit: async (limit) => {
             await tell('limit', { action: 'limit', limit }, fix_limit_reply_schema, (reply) => {
                 if (counts) counts = { ...counts, limit: reply.limit };
@@ -307,6 +337,7 @@ export function create_fix_jobs(deps: FixJobsDeps): FixJobs {
         suggest: async (ids) => {
             const by_id = new Map<string, string>();
             let repositories: readonly string[] = [];
+            let can_finish = false;
             for (let at = 0; at < ids.length; at += FIX_SUBJECTS_MAX) {
                 const suggest = ids.slice(at, at + FIX_SUBJECTS_MAX);
                 const answer = only(
@@ -316,9 +347,20 @@ export function create_fix_jobs(deps: FixJobsDeps): FixJobs {
                 );
                 if (answer.kind !== 'ok') return { ok: false, error: answer.kind === 'missing' ? 'this bridge cannot tell' : answer.error };
                 ({ repositories } = answer.reply);
+                can_finish = answer.reply.finish === true;
                 for (const { subject, repository } of answer.reply.suggested) if (repository !== null) by_id.set(subject, repository);
             }
-            return { ok: true, suggested: { repositories, by_id } };
+            return { ok: true, suggested: { repositories, by_id, can_finish } };
+        },
+        checks: async (repositories) => {
+            const checks = [...repositories];
+            const answer = only(
+                await reads.read(FIXES_ROUTE, fixes_query({ checks }), fix_checks_reply_schema, { timeout_ms: CHECKS_TIMEOUT_MS }),
+                ({ checks: said }) => said.length === checks.length && said.every(({ repository }, i) => repository === checks[i]),
+                'the bridge answered about other repositories'
+            );
+            const said = answer.kind === 'ok' ? answer.reply.checks : checks.map((repository) => ({ repository, checks: null }));
+            return new Map(said.map((one) => [one.repository, one.checks]));
         },
         refresh: () => {
             due = true;

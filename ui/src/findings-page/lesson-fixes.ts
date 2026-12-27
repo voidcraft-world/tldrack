@@ -43,6 +43,7 @@ export function lesson_subject(lesson: LessonRecord, now: number): FixSubject {
         beside: came_back_text(lesson, String) === null ? '' : ' · came back',
         rest: back || (is_kept && is_known) ? 'todo' : applied ? 'done' : null,
         settled: !back && (state === 'retired' || state === 'dropped'),
+        settled_at: null, // only the operator marks a lesson fixed
         startable: is_known,
         fix: change && { ref: change.link, at: change.at },
         waits,

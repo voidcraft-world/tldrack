@@ -46,7 +46,8 @@ export function actor_text(actor: FindingObserver | { kind: 'operator' }): strin
 
 /** What one history entry did. Its reason, link and evidence are drawn beside it. */
 export function entry_text(entry: FindingEntry): string {
-    if (entry.kind === 'decided') return `${STATE_WORDS[entry.from]} → ${STATE_WORDS[entry.to]}`;
+    if (entry.kind === 'decided')
+        return `${STATE_WORDS[entry.from]} → ${STATE_WORDS[entry.to]}${entry.by_itself ? ' by itself, as asked' : ''}`;
     if (entry.kind === 'linked') return entry.link.kind === 'fix' ? 'Proposed fix' : 'Same bug as';
     return ENTRY_WORDS[entry.kind];
 }

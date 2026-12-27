@@ -7,7 +7,8 @@
  * NOTHING IS GROUPED BY ITSELF. The operator selects rows and presses GROUP, or picks a file of groups and presses APPLY
  * (`GroupingFile.vue`). What looks alike is only offered.
  *
- * NOTHING IS RESOLVED BY ITSELF EITHER, also when its fix has landed: RESOLVE ALL FIXED takes two presses (`ResolveFixed.vue`).
+ * NOTHING IS RESOLVED BY ITSELF EITHER, also when its fix has landed: RESOLVE ALL FIXED takes two presses (`ResolveFixed.vue`). But a
+ * START can say that its jobs merge and resolve by themselves, and then SOLVED says so of each.
  *
  * NOTHING IS FIXED BY ITSELF. FIX shows what it would start, and START starts it (`FixDesk.vue`). Where the fix of each problem
  * stands is the desk's to say. With a bridge that has no fix jobs the rows say where the problem stands, and have no FIX.
@@ -442,7 +443,8 @@ async function show_session(session: string, label: string): Promise<void> {
                                     {{ row.places.join(', ') }}{{ row.more_places ? ` and ${row.more_places} more` : '' }} · {{ row.days }}
                                     <template v-if="view.id === 'solved'">
                                         · resolved {{ row.settled ?? 'on an unknown day' }} ·
-                                        {{ row.fix ? `by ${row.fix}` : 'no fix recorded' }}
+                                        {{ row.fix ? `by ${row.fix}` : 'no fix recorded'
+                                        }}{{ row.progress?.by_itself ? ' · by itself' : '' }}
                                     </template>
                                     <template v-else-if="row.fix">
                                         · fix {{ row.fix }}{{ row.landed ? ` · ${row.landed}` : ''
@@ -462,6 +464,7 @@ async function show_session(session: string, label: string): Promise<void> {
                                 :landed="landed_words"
                                 @fix="ask_fix([row.id])"
                                 @stop="fixes.stop"
+                                @finish="fixes.finish"
                                 @show_session="show_session"
                             />
                         </li>
@@ -497,6 +500,7 @@ async function show_session(session: string, label: string): Promise<void> {
                         :landed="landed_words"
                         @fix="ask_fix([open.id])"
                         @stop="fixes.stop"
+                        @finish="fixes.finish"
                         @show_session="show_session"
                     />
                     <MakeLesson
@@ -704,6 +708,7 @@ async function show_session(session: string, label: string): Promise<void> {
 }
 /* What a job says is longer than a button, and goes under the text. */
 .problems__fix--line {
+    box-sizing: border-box;
     flex: 1 0 100%;
     padding: 0 0 8px calc(24px + 2.6em + 10px);
 }

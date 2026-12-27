@@ -8,6 +8,10 @@
  * WHERE is asked once, when the box opens. One whose repository the bridge cannot tell is left out until the operator
  * chooses one, and any other choice is theirs too.
  *
+ * THEN MERGE AND RESOLVE is one switch for every job of the press, and START says it. It is there for problems, with a bridge that
+ * can. What it means for these repositories is said before START can be pressed, so GitHub is asked first whether they have checks,
+ * and only while the switch is on. The last START's choice is the next one's.
+ *
  * Every text here is from some session: interpolated, never bound as HTML.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
@@ -27,6 +31,7 @@ import {
     type StartRow,
     type SubjectFix,
 } from './fix-rows.ts';
+import { finish_text, keep_then_merge, read_then_merge, type RepositoryChecks } from './fix-finish.ts';
 import type { FixWords } from './fix-words.ts';
 import FixLimit from './FixLimit.vue';
 import { counted, one_line } from './problems-view.ts';
@@ -43,6 +48,7 @@ const props = defineProps<{
     acting: boolean;
     start: FixJobs['start'];
     suggest: FixJobs['suggest'];
+    checks: FixJobs['checks'];
 }>();
 const emit = defineEmits<{ close: []; limit: [limit: number]; queued: [ids: readonly string[]]; done: [text: string] }>();
 
@@ -51,7 +57,7 @@ onBeforeUnmount(() => (gone = true));
 
 // ── where ────────────────────────────────────────────────────────────────────
 
-const NOWHERE: Suggested = { repositories: [], by_id: new Map() };
+const NOWHERE: Suggested = { repositories: [], by_id: new Map(), can_finish: false };
 const suggested = shallowRef(NOWHERE);
 const asking = ref(true);
 const ask_error = ref('');
@@ -93,6 +99,26 @@ function choose(chosen: readonly StartRow[], event: Event): void {
     if (repository) picks.value = chosen.reduce((held, row) => pick_start(row, { repository }, held), picks.value);
 }
 
+// ── then merge ───────────────────────────────────────────────────────────────
+
+const wanted = ref(read_then_merge());
+const can_finish = computed(() => props.words.kind === 'problem' && suggested.value.can_finish);
+const then_merge = computed(() => can_finish.value && wanted.value);
+const places = computed(() => [...new Set(ticked.value.flatMap(({ repository }) => repository ?? []))]);
+const known_checks = shallowRef<RepositoryChecks>(new Map());
+/** Repositories that nobody has asked about yet, or whose answer is still out. */
+const unasked = computed(() => (then_merge.value ? places.value.filter((key) => !known_checks.value.has(key)) : []));
+const asking_checks = ref(false);
+async function ask_checks(): Promise<void> {
+    if (asking_checks.value) return;
+    asking_checks.value = true;
+    while (unasked.value.length && !gone) known_checks.value = new Map([...known_checks.value, ...(await props.checks(unasked.value))]);
+    asking_checks.value = false;
+}
+watch(unasked, (keys) => {
+    if (keys.length) void ask_checks();
+});
+
 // ── START ────────────────────────────────────────────────────────────────────
 
 const sending = ref(false);
@@ -115,7 +141,10 @@ async function send(presses: readonly FixStart[], before?: SentStarts): Promise<
     await nextTick();
     if (document.activeElement === document.body) title.value?.focus();
 }
-const start_ticked = (): Promise<void> => send(start_presses(rows.value, new_press));
+function start_ticked(): Promise<void> {
+    if (can_finish.value) keep_then_merge(wanted.value);
+    return send(start_presses(rows.value, new_press, then_merge.value));
+}
 const send_again = (): Promise<void> => send(rest.value, sent.value ?? undefined);
 </script>
 
@@ -128,6 +157,7 @@ const send_again = (): Promise<void> => send(rest.value, sent.value ?? undefined
         <p class="start__what">
             {{ asking ? 'Looking for the repository of each…' : start_text(rows, limit, repositories) }}
             Each agent is a session of its own and uses your plan. {{ words.does }}
+            {{ then_merge ? '' : words.leaves }}
         </p>
         <p v-if="ask_error" class="start__note--warn" role="status">
             Could not ask where these would be fixed: {{ ask_error }}.
@@ -136,6 +166,21 @@ const send_again = (): Promise<void> => send(rest.value, sent.value ?? undefined
         <p v-else-if="!asking && !repositories.length" class="start__note--warn" role="status">
             The rack serves no repository that a job can work in. The worktree plugin has them.
         </p>
+        <div v-if="can_finish" class="start__merge">
+            <label class="start__line">
+                <input v-model="wanted" type="checkbox" data-act="then-merge" :disabled="locked" aria-describedby="start-merge" />
+                <span>Then merge and resolve</span>
+            </label>
+            <p id="start-merge" class="start__meta" role="status">
+                <template v-if="then_merge">
+                    {{
+                        unasked.length
+                            ? 'Asking GitHub whether pull requests there get checks…'
+                            : finish_text(places, known_checks, name_of)
+                    }}
+                </template>
+            </p>
+        </div>
         <div class="problems__acts">
             <button
                 v-if="rest.length"
@@ -152,10 +197,10 @@ const send_again = (): Promise<void> => send(rest.value, sent.value ?? undefined
                 type="button"
                 class="rack-panel-action start__go"
                 data-act="start-fixes"
-                :disabled="sending || acting || asking || !ticked.length"
+                :disabled="sending || acting || asking || !ticked.length || unasked.length > 0"
                 @click="start_ticked"
             >
-                {{ sending ? 'STARTING…' : `START ${ticked.length}` }}
+                {{ sending ? 'STARTING…' : `START ${ticked.length}${then_merge ? ' · THEN MERGE' : ''}` }}
             </button>
             <FixLimit v-if="limit !== null" :limit="limit" :disabled="sending || acting" @limit="emit('limit', $event)" />
             <label v-if="nowhere.length > 1 && repositories.length" class="start__where">
@@ -224,6 +269,12 @@ const send_again = (): Promise<void> => send(rest.value, sent.value ?? undefined
 .start__meta {
     color: var(--rack-muted);
     font-size: 0.85em;
+}
+.start__merge {
+    margin: 0 0 10px;
+}
+.start__merge .start__meta {
+    margin: 2px 0 0 24px;
 }
 .start .start__note--warn {
     color: var(--fui-warn);

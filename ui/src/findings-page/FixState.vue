@@ -6,14 +6,20 @@
  * STOP takes two presses. Of a ready job it sets the pull request aside, and is called that. A row offers it only when the pull
  * request was closed. The open one offers it always, because GitHub may not have said.
  *
+ * MERGE WHEN GREEN takes two presses too, because a merge cannot be taken back. DON'T MERGE takes one. Which job has either, and
+ * what is said of one that finishes by itself: owned by `fix-finish.ts`. When it waits for the operator, the row has what an ordinary
+ * pull request has where it is open: its link and SET ASIDE.
+ *
  * A job's reason is an agent's text: interpolated, never bound as HTML.
  */
 import type { FixJob } from '@tldrack/schemas/fixes.ts';
 
 import { useArmedAction } from '../composables/useArmedAction.ts';
+import { can_ask_finish, can_take_back, finish_step } from './fix-finish.ts';
+import { finishing } from './fix-jobs.ts';
 import { ARM_MS, is_unsettled, job_text, short_text, type SubjectFix } from './fix-rows.ts';
 import type { FixWords } from './fix-words.ts';
-import { CLOSED_WORD, fix_text, one_line } from './problems-view.ts';
+import { CLOSED_WORD, LANDED_WORD, fix_text, one_line } from './problems-view.ts';
 import SafeLink from './SafeLink.vue';
 import type { LiveRow } from './use-section.ts';
 
@@ -29,16 +35,44 @@ const props = defineProps<{
     landed: ReadonlyMap<string, string>;
     full?: boolean;
 }>();
-const emit = defineEmits<{ fix: []; stop: [job: FixJob]; show_session: [session: string, label: string] }>();
+const emit = defineEmits<{
+    fix: [];
+    stop: [job: FixJob];
+    finish: [job: FixJob, on: boolean];
+    show_session: [session: string, label: string];
+}>();
 
 const { armed, press } = useArmedAction(ARM_MS);
 const row_of = ({ session }: FixJob): LiveRow | undefined => props.live?.find(({ lineage }) => lineage === session?.lineage);
 const word_of = ({ pr }: FixJob): string => props.landed.get(pr ?? '') ?? '';
-const may_stop = (job: FixJob): boolean => is_unsettled(job) || props.full || word_of(job) === CLOSED_WORD;
+/** It was to finish by itself, and is the operator's now. */
+const is_left = (job: FixJob): boolean => finish_step(job)?.stage === 'ready';
+const may_stop = (job: FixJob): boolean => is_unsettled(job) || props.full || word_of(job) === CLOSED_WORD || is_left(job);
 function stop_text(job: FixJob): string {
     const verb = is_unsettled(job) ? 'STOP' : 'SET ASIDE';
     if (props.acting === job.id) return `${verb}…`;
     return armed.value === job.id ? `${verb}? PRESS AGAIN` : verb;
+}
+function finish_note(job: FixJob): string {
+    // Merged by hand, which the bridge does not look for while something else is missing.
+    if (is_left(job) && job.finish?.merged_at === null && word_of(job) === LANDED_WORD)
+        return 'Waits for you: it has landed, so RESOLVE it.';
+    return finish_step(job)?.note ?? '';
+}
+/** What a press would do about finishing by itself: null when there is no such press. */
+function finish_press(job: FixJob): { on: boolean; key: string; text: string } | null {
+    const on = can_ask_finish(job) && word_of(job) !== LANDED_WORD && word_of(job) !== CLOSED_WORD;
+    if (!on && !can_take_back(job)) return null;
+    const key = finishing(job.id);
+    const verb = on ? 'MERGE WHEN GREEN' : 'DON’T MERGE';
+    return { on, key, text: props.acting === key ? `${verb}…` : armed.value === key ? `${verb}? PRESS AGAIN` : verb };
+}
+function press_finish(job: FixJob): void {
+    const now = finish_press(job);
+    // It is not disabled while its own press is out, so that it keeps the focus.
+    if (now === null || props.acting !== null) return;
+    if (now.on) press(now.key, () => emit('finish', job, true));
+    else emit('finish', job, false);
 }
 const short_line = (job: FixJob): string => (props.full ? short_text(job, props.words) : one_line(short_text(job, props.words), 200));
 </script>
@@ -57,8 +91,9 @@ const short_line = (job: FixJob): string => (props.full ? short_text(job, props.
             </button>
             <span v-else-if="job.session && is_unsettled(job)">{{ job.session.name }}</span>
             <span v-if="job_text(job)" :class="{ 'fix__note--warn': job.held || job.session?.now === 'asks' }">{{ job_text(job) }}</span>
-            <span v-if="full && job.pr">
-                <SafeLink :text="job.pr" :label="fix_text(job.pr)" />{{ word_of(job) ? ` · ${word_of(job)}` : '' }}
+            <span v-if="finish_note(job)" :class="{ 'fix__note--warn': is_left(job) }">{{ finish_note(job) }}</span>
+            <span v-if="(full || is_left(job)) && job.pr">
+                <SafeLink :text="job.pr" :label="fix_text(job.pr)" />{{ full && word_of(job) ? ` · ${word_of(job)}` : '' }}
             </span>
             <button
                 v-if="may_stop(job)"
@@ -76,6 +111,21 @@ const short_line = (job: FixJob): string => (props.full ? short_text(job, props.
             >
                 {{ stop_text(job) }}
             </button>
+            <button
+                v-if="finish_press(job)"
+                type="button"
+                class="rack-panel-action"
+                :data-act="finish_press(job)!.on ? 'merge-when-green' : 'dont-merge'"
+                :aria-label="`${finish_press(job)!.text}: ${line}`"
+                :disabled="acting !== null && acting !== finish_press(job)!.key"
+                @click="press_finish(job)"
+            >
+                {{ finish_press(job)!.text }}
+            </button>
+            <span v-if="armed === finishing(job.id)" role="status">
+                Merges it once it has its ✅ and its checks pass, and resolves the problem. Where a repository has no checks, the ✅ is
+                enough.
+            </span>
         </div>
         <p v-if="fix.short" class="fix__short">{{ short_line(fix.short) }}</p>
         <button

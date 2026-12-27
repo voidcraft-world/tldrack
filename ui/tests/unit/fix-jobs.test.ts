@@ -17,7 +17,7 @@ import {
 import { LESSON_WORDS, PROBLEM_WORDS } from '../../src/findings-page/fix-words.ts';
 import { problem_subjects } from '../../src/findings-page/problem-fixes.ts';
 import { problems_in, type Problem } from '../../src/findings-page/problems-view.ts';
-import { SHOP, TIDES, at_work, fixes_bridge, make_job, over, type FixesBridge } from '../fixes-bridge.ts';
+import { SHOP, TIDES, at_work, finish_of, fixes_bridge, make_job, over, type FixesBridge } from '../fixes-bridge.ts';
 
 const { steps } = JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/findings-exchange.json', import.meta.url), 'utf8')) as {
     steps: { read?: string; reply: unknown }[];
@@ -363,6 +363,39 @@ describe('a press', () => {
         assert.deepEqual(await desk.suggest([id_of(1)]), { ok: false, error: 'the bridge answered about other problems' });
         answer.with = () => new Response(null, { status: 404 });
         assert.deepEqual(await desk.suggest([id_of(1)]), { ok: false, error: 'this bridge cannot tell' });
+    });
+
+    test('a job is asked to finish by itself and taken back, and one whose merge was sent is left', async () => {
+        const { desk, bridge } = await open((one) => {
+            one.finishes = true;
+            one.jobs = [1, 2, 3].map((seq) => make_job(seq, id_of(seq), over(seq, { state: 'ready', pr: pull(seq), finish: seq === 3 ? finish_of({ waits: 'merging' }) : null })));
+        });
+        const job = (seq: number) => desk.view().jobs.find((one) => one.seq === seq)!;
+        const said = () => desk.view().said;
+        for (const seq of [1, 2]) await desk.finish(job(seq), true);
+        assert.deepEqual([job(1).finish?.waits, said()?.ok, said()?.text], [null, true, 'It is merged once it has its ✅ and its checks pass, and then its problem is resolved.']);
+        await desk.finish(job(1), false);
+        assert.deepEqual([job(1).finish, said()?.text], [null, 'Taken back. Its pull request is yours to merge.']);
+        await desk.finish_off();
+        assert.equal(said()?.text, 'Taken back from 1 fix job. What they open is yours to merge. The merge of 1 other was sent already.');
+        assert.deepEqual(bridge.actions.map(({ action }) => action), ['finish', 'finish', 'finish', 'finish_off']);
+        bridge.instead = [Response.json({ ok: false, code: 'merging', error: 'its merge was sent' }, { status: 409 })];
+        await desk.finish(job(3), false);
+        assert.deepEqual(said(), { ok: false, text: 'Nothing was done: its merge was sent' });
+    });
+
+    test('whether a repository has checks is null when nobody can say, and an older bridge has no switch', async () => {
+        const { desk, bridge, answer } = await open((one) => { one.checks = { [TIDES]: false }; });
+        assert.deepEqual([...(await desk.checks([SHOP, TIDES]))], [[SHOP, true], [TIDES, false]]);
+        for (const reply of [() => Response.json({ checks: [{ repository: TIDES, checks: true }] }), () => new Response(null, { status: 500 })]) {
+            answer.with = reply;
+            assert.deepEqual([...(await desk.checks([SHOP]))], [[SHOP, null]]);
+        }
+        answer.with = null;
+        const can = async () => { const said = await desk.suggest([id_of(1)]); return said.ok && said.suggested.can_finish; };
+        assert.equal(await can(), false);
+        bridge.finishes = true;
+        assert.equal(await can(), true);
     });
 
     test('nothing is drawn or sent after the page went away', async () => {
