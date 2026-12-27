@@ -97,6 +97,17 @@ async function reading(run: string): Promise<string> {
     return session!;
 }
 
+/** Once `run` is read, or its reading failed: the list again, at once and not at the page's next poll. */
+async function read_again(section: Locator, run: string): Promise<void> {
+    await eventually(`the reading of ${run} is over`, async () => {
+        const { runs } = await read_lessons<LessonRunsReply>({ runs: 'all' });
+        const state = runs.find((row) => row.run === run)?.reflection?.state;
+        return state !== undefined && state !== 'running';
+    });
+    // A press on the tab that is open reads nothing.
+    for (const hasText of ['Kept', 'All runs']) await section.locator('.lessons__tab', { hasText }).click({ timeout: UI_TIMEOUT_MS });
+}
+
 const shows = (within: Locator, text: string | RegExp): Promise<void> => within.getByText(text).first().waitFor({ timeout: UI_TIMEOUT_MS });
 const press = (within: Locator, name: string): Promise<void> => within.getByRole('button', { name, exact: true }).click({ timeout: UI_TIMEOUT_MS });
 
@@ -114,7 +125,7 @@ async function open_lessons(page: Page, head: RegExp): Promise<Locator> {
 
 /** From a press on REFLECT to the draft that it gave of `run`, open. An earlier run's row has an OPEN LESSON too. */
 async function open_draft(section: Locator, run: string): Promise<void> {
-    await press(section, 'SEE HOW IT GOES');
+    await read_again(section, run);
     await section.locator(`[data-run="${run}"]`).getByRole('button', { name: 'OPEN LESSON' }).click({ timeout: UI_TIMEOUT_MS });
     await shows(section, /^Draft · L-/);
 }
@@ -175,10 +186,11 @@ describe('a finished run teaches a lesson', () => {
         const asked = packet.evidence.find((item) => item.kind === 'question')!;
         assert.ok(asked.text.includes(QUESTION));
         const session = await reading(menu.run);
-        await shows(section.locator(`[data-run="${menu.run}"]`), `Being read in ${session}`);
         await press(section, 'SEE HOW IT GOES');
+        await shows(section.locator(`[data-run="${menu.run}"]`), `Being read in ${session}`);
         review_double.answers(drafts(asked.id));
         review_double.hold(false);
+        await read_again(section, menu.run);
         await section.getByRole('button', { name: 'OPEN LESSON' }).click({ timeout: UI_TIMEOUT_MS });
         await shows(section, /^Draft · L-/);
         await shows(section, `When ${CUE}:`);
@@ -206,7 +218,7 @@ describe('a finished run teaches a lesson', () => {
         const again = await open_lessons(page, /nothing to decide/);
         await again.locator('.lessons__tab', { hasText: 'Kept' }).click({ timeout: UI_TIMEOUT_MS });
         await again.locator(`[data-lesson="${kept.lesson!.id}"]`).click({ timeout: UI_TIMEOUT_MS });
-        await shows(again, /^Kept · 59 days left · L-/);
+        await shows(again, /^Kept · (59|60) days left · L-/); // 60 within the second it was kept in
         assert.equal(await again.locator('.lessons__words').innerText(), EDITED);
         await shows(again, /^r2 · Draft → Kept/);
         assert.equal(review_double.packets().length, 1, 'a restart reads nothing again');
@@ -227,6 +239,7 @@ describe('a finished run teaches a lesson', () => {
         assert.ok(refused.status !== 0 && refused.said.includes('evidence'), refused.said);
         assert.equal((await reading(run)), session, 'a refused answer ends nothing');
         await close_session(session);
+        await read_again(section, run);
         await shows(section.locator(`[data-run="${run}"]`), 'Not read: its session closed before it answered');
         await shows(section.locator(`[data-run="${run}"]`), 'Press REFLECT to try again.');
         review_double.answers(drafts('e1'));
@@ -249,7 +262,7 @@ describe('a finished run teaches a lesson', () => {
         assert.equal(review_double.packets().length, 3, 'it opens by itself, and reads no run by itself');
         await press(section, 'REFLECT');
         await sent(4);
-        await press(section, 'SEE HOW IT GOES');
+        await read_again(section, run);
         const row = section.locator(`[data-run="${run}"]`);
         await shows(row, 'No lesson: nothing new');
         await shows(row, 'A test double looked and found nothing new');
