@@ -47,6 +47,13 @@ describe('an overdue LEAD wake', () => {
 
 /** The operator's hold on the wire (`bridge/tldrack/lead/runs.py` § A HELD RUN): additive, like the stall. */
 describe('a held LEAD run', () => {
+    it('only trusts a literal true for the wait and keeps the lead on malformed input', () => {
+        const row = { run: 'R1', open_decisions: 0 };
+        assert.equal(session_lead_schema.parse({ ...row, wait_only: true }).wait_only, true);
+        assert.equal(session_lead_schema.parse({ ...row, wait_only: 'yes' }).wait_only, undefined);
+        assert.equal(session_lead_schema.parse(row).wait_only, undefined);
+    });
+
     const hold = {
         at: 1764300000, by: 'lead-one', reason: 'operator: stop after S3',
         waiting: { events: 2, questions: 1, blocking: 1, decisions: 0 },

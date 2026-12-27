@@ -42,11 +42,11 @@ const { fitView, zoomIn, zoomOut } = useVueFlow();
                     class="fui-panel session-graph__node nodrag"
                     :class="{ 'session-graph__node--focused': data.session === focused }"
                     :disabled="disabled || !data.live || data.missing"
-                    :title="`${data.label} · ${data.missing ? 'parent closed' : data.state}`"
+                    :title="data.wait?.title ?? `${data.label} · ${data.missing ? 'parent closed' : data.state}`"
                     @click="emit('select', data.session)"
                 >
                     <span :style="{ color: display_state_color_css(data.state) }">{{
-                        session_state_emoji(data.state, data.fresh, !data.live)
+                        data.wait?.emoji ?? session_state_emoji(data.state, data.fresh, !data.live)
                     }}</span>
                     <span class="session-graph__label">{{ data.label }}</span>
                     <small>{{
@@ -56,7 +56,7 @@ const { fitView, zoomIn, zoomOut } = useVueFlow();
                               ? 'session gone'
                               : fresh_session_shown(data.state, data.fresh, false)
                                 ? 'new'
-                                : data.state
+                                : (data.wait?.label ?? data.state)
                     }}</small>
                     <IslandMark v-if="data.island" class="session-graph__island" :island="data.island" />
                 </button>

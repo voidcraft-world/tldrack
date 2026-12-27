@@ -1672,7 +1672,7 @@ def build_status_handler(
         # children the arbiter counted last tick plus the transcript's open
         # background agents. None when the state is known and the count is not
         # (agent_index.py § BACKGROUND WORK owns why each source is which).
-        work = arbiter.last_work()
+        work, wait_shells = arbiter.background_work()
         for row in sessions:
             if row.get("live") and row.get("state") == "background":
                 jobs = work.get(row["session"], 0) + transcripts.open_agents(row["session"])
@@ -1723,7 +1723,7 @@ def build_status_handler(
             if (reading := stuck_of(row, capture_inputs)) is not None:
                 row["stuck"] = reading
             if lead_service is not None:  # `lead` on a lead row, `worker` on a worker row (lead/service.py)
-                row.update(lead_service.row_fields(row))
+                row.update(lead_service.row_fields(row, wait_shell=row["session"] in wait_shells))
             # Additive `plan` `{done, total, current, title}` from the session's own synced checklist (checklists.py),
             # read off an in-memory summary: never a query per row. A LEAD's run progress, written above, wins.
             owner = (row.get("lineage") or {}).get("id")
