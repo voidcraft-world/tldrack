@@ -13,8 +13,8 @@ Who owns what here:
 - `worktrees.py`: how a job gets its worktree and its session from the worktree plugin.
 - `requests.py`: what a request may say.
 - `service.py`: what every other route answers: the operator's presses, a page's reads, and a job's session by its pane.
-- `repository.py`: which repository a problem is about, or that nobody can tell.
-- `brief.py`: what a job's agent reads, its reports and its rules.
+- `repository.py`: which repository a problem is about, or that nobody can tell. A lesson has its own.
+- `brief.py`: what a job's agent reads: the reports or the lesson, and its rules.
 - `cli.py`: `tldrack fix`, the agent's half.
 
 A new module adds its line here.

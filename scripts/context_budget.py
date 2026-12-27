@@ -108,6 +108,26 @@ FIXTURE: dict[str, Any] = {
             "fix": {"ref": "https://example.org/1"},
         },
     },
+    "fix_lesson": {
+        "job": "FIX-00000001",
+        "lesson": {
+            "lesson": {
+                "cue": "a case",
+                "lesson": "a line",
+                "scope": {"paths": ["src/**"], "terms": ["a term"]},
+                "evidence": ["e1"],
+                "confidence": "medium",
+                "why": "a reason",
+                "again": 1,
+            },
+            "source": {
+                "tried": [{"what": "a try", "verdict": "hurt", "why": "a reason", "evidence": ["e1"]}],
+                "cited": [{"id": "e1", "kind": "ci", "at": 0, "text": "a line", "cut": True}],
+            },
+            "history": [{"kind": "claimed", "rev": 2, "at": 0, "link": "https://example.org/1"}],
+            "given": [{"title": "a step", "at": 0, "match": {"paths": [], "terms": ["a term"]}}],
+        },
+    },
 }
 #: When an agent receives each family, for the summary: the first part of a key names its family.
 WHEN = {
@@ -153,6 +173,7 @@ RENDERED: dict[str, Callable[[Mapping[str, Any]], str]] = {
     "prompt.canvas-draw": lambda f: _of("agent_canvas.draw").draw_request(f["canvas"]),
     "cli.brief-lessons": lambda f: _of("tldrack.lead.brief").LESSONS_HEAD,
     "cli.fix-brief": lambda f: _of("tldrack.fixes.brief").brief_text(f["fix"]),
+    "cli.fix-brief-lesson": lambda f: _of("tldrack.fixes.brief").brief_text(f["fix_lesson"]),
     "cli.playbook-brief": lambda f: _of("tldrack.playbooks.brief").brief_text(f["playbook"]),
     "cli.playbook-guide": lambda f: _of("tldrack.playbooks.guide").GUIDE,
     "cli.plan-guide": lambda f: _of("tldrack.plan_guide").GUIDE,

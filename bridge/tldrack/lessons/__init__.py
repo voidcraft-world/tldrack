@@ -12,7 +12,8 @@ Who owns what here:
 - `session.py`: the rack session that a press starts, what it is told, and how it answers. `cli.py` is its two commands.
 - `reflector.py`: what a reader is asked, the check of what it answered, and the sandboxed call that the backtest drafts with.
 - `outcome.py`: whether a step was corrected after its first `ready`, and whether a run has anything to learn from.
-- `store.py`: the attempts, the lessons, their history and what each step was given, in rack.sqlite.
+- `store.py`: the attempts, the lessons, their history and what each step was given, in rack.sqlite. A fix job that turns a
+  lesson into code (`tldrack/fixes/`) reads and claims it there.
 - `service.py`: a press, from the attempt it stores to the end it gets, and what `/lessons` answers.
 - `match.py`: which lessons fit a step, by fixed rules, and what matched. It owns the glob dialect.
 - `assign.py`: what a step is given at its first spawn, and which steps go without, for the comparison.

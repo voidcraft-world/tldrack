@@ -317,6 +317,7 @@ describe('the Python twins', () => {
       ReflectAction: lessons.lesson_reflect_schema,
       KeepAction: lessons.lesson_keep_schema,
       DecideAction: lessons.lesson_decide_schema,
+      AppliedAction: lessons.lesson_applied_schema,
       Wrong: lessons.lesson_wrong_schema,
       PageRead: lessons.lesson_page_request_schema,
       RunsRead: lessons.lesson_runs_request_schema,

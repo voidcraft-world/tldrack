@@ -343,10 +343,10 @@ Small JSON values the rack's sessions keep under a key, in one of three scopes: 
   - `GET /findings` is a page, or with `?id=` one finding and its history; with `?id=` or `?lineage=` it says that session's checklist `progress` (null: unknown). `GET /findings/counts` opens no report. An unknown id is no 404: that is an older bridge.
   - `POST /fixes/landed` asks GitHub which fixes are on their default branch: owned by `tldrack/fixes/landed.py` — see the note there.
 
-- **A fix job** is one agent on one problem, from the operator's FIX to its pull request; it merges nothing and closes no finding. Only `tldrack/fixes/engine.py` starts one: owned there (package map: `tldrack/fixes/__init__.py`).
-  - `POST /fixes/action` is the operator's (start, stop, limit, close), behind the decision secret; `GET /fixes` and `/fixes/counts` read. `POST /fixes/session` is its agent's (`tldrack fix brief|ready|cannot`), whose pane says which job. Only that brief holds a report's text. Owned by `tldrack/fixes/service.py` — see the note there.
+- **A fix job** is one agent on one problem or one kept lesson, from the operator's press to its pull request; it merges nothing, closes no finding and retires no lesson. Only `tldrack/fixes/engine.py` starts one: owned there (package map: `tldrack/fixes/__init__.py`).
+  - `POST /fixes/action` is the operator's (start, stop, limit, close), behind the decision secret; `GET /fixes` and `/fixes/counts` read. `POST /fixes/session` is its agent's (`tldrack fix brief|ready|cannot`), whose pane says which job. Only that brief holds the text of a report or a lesson. Owned by `tldrack/fixes/service.py` — see the note there.
 
-Tests: `tests/test_fixes_*.py`, `tests/test_findings.py`, `tests/test_shared_memory.py` (the stores), `tests/test_memory_cli.py`, `tests/test_finding_hooks.py`, `tests/test_finding_match.py`, `tests/test_finding_routes.py`, `tests/test_memory_routes.py` (over real HTTP, replaying the two exchanges of `schemas/tests/fixtures/`).
+Tests: `tests/test_fixes_*.py`, `tests/test_lesson_apply.py`, `tests/test_findings.py`, `tests/test_shared_memory.py` (the stores), `tests/test_memory_cli.py`, `tests/test_finding_hooks.py`, `tests/test_finding_match.py`, `tests/test_finding_routes.py`, `tests/test_memory_routes.py` (over real HTTP, replaying the two exchanges of `schemas/tests/fixtures/`).
 
 ## The reviewer
 
@@ -358,6 +358,7 @@ A rack session reads one finished LEAD run and drafts at most one lesson, which 
 
 - **Only a press starts a session, and ending a run never touches this**: add nothing of it to `verb_end` or `LeadRuns.end`. Owned by `tldrack/lessons/service.py` — see the note there.
 - **A change step's lessons are chosen once, at its first spawn, and its lead must not learn of them**: nothing about them in a lead's status, event, wake, tell or reply. A fault in choosing never stops the spawn. Owned by `tldrack/lessons/assign.py` — see the note there.
+- **Only the operator's `applied` retires a lesson that became code**, never the pull request that claims it. Owned by `tldrack/lessons/store.py` — see the note there.
 - **Run text and lesson text stay on their routes**: never in a log, push, snapshot, event or hook reply.
 
 ## Playbooks
