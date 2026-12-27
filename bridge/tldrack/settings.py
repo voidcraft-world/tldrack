@@ -26,7 +26,7 @@ message and not a feature that silently stays off.
 | `supervisor_url` | `tldrack up` starts the bridge itself, in tmux | it asks that URL's app first |
 | `supervisor_process` | no launcher reads as a supervisor | a bridge whose parent is one says so (identity.py) |
 | `ui_dist` | the UI is served from the checkout's `ui/dist` | from this directory |
-| `session_namer` | a session keeps the name it was given | a small model names it from its first prompt |
+| `session_namer` | a session keeps the name it was given | a model names it from its first prompt: `true` is Haiku, `"opus"` or another family is that one |
 | `lease_module` | live marks are not written | that file's lease functions are used |
 | `decision_docs` | `decisions import` reads nothing | those globs, under `--root` |
 | `standing_missions` | no mission is minted | each is minted once (missions.py) |
@@ -56,6 +56,8 @@ from voidcraft_world_bridge.guards import canonical_origins
 from voidcraft_world_bridge.plugins import PLUGIN_NAME_RE
 
 from tldrack import paths
+from tldrack.claude_cli import MODEL_ALIASES
+from tldrack.session_topics import TOPIC_MODEL
 
 SETTINGS_FILE = "settings.json"
 MAX_STANDING_MISSIONS = 16
@@ -76,7 +78,8 @@ class Settings:
     #: Process names of the operator's supervisor app, for `tldrack status` (identity.py).
     supervisor_process: frozenset[str] = frozenset()
     ui_dist: Path | None = None
-    session_namer: bool = False
+    #: The model family that names sessions; None is off. `true` in the file is `TOPIC_MODEL`.
+    session_namer: str | None = None
     lease_module: Path | None = None
     decision_docs: tuple[str, ...] = ()
     #: Raw seed objects; missions.py owns their shape and checks them (`standing_seeds`).
@@ -92,7 +95,7 @@ class Settings:
     def enabled(self) -> dict[str, bool]:
         """The optional parts and whether each is on, for `doctor` and the startup lines."""
         return {
-            "session namer": self.session_namer,
+            "session namer": self.session_namer is not None,
             "live marks": self.lease_module is not None,
             "supervisor": self.supervisor_url is not None,
             "extra origins": bool(self.allowed_origins),
@@ -146,9 +149,10 @@ def parse_settings(body: object, source: Path) -> Settings:
     if body.get("ui_dist") is not None:
         out["ui_dist"] = _abs_path(body["ui_dist"], "ui_dist", source, want_dir=True)
     if "session_namer" in body:
-        if not isinstance(body["session_namer"], bool):
-            raise SettingsError(f"{source}: session_namer must be true or false")
-        out["session_namer"] = body["session_namer"]
+        namer = body["session_namer"]
+        if not isinstance(namer, bool) and namer not in MODEL_ALIASES:
+            raise SettingsError(f"{source}: session_namer must be true, false or one of {', '.join(MODEL_ALIASES)}")
+        out["session_namer"] = (TOPIC_MODEL if namer else None) if isinstance(namer, bool) else namer
     if body.get("lease_module") is not None:
         out["lease_module"] = _abs_path(body["lease_module"], "lease_module", source, want_dir=False)
     if "decision_docs" in body:
