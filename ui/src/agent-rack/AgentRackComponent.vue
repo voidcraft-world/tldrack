@@ -4099,6 +4099,7 @@ onUnmounted(() => {
     margin: 0;
     padding: 0;
     overflow-y: auto;
+    scrollbar-width: none;
     flex: 1 1 auto;
     /* Without it a flex item never shrinks below its content, so a long rack
        overflowed the clipped `.rack` instead of scrolling inside the list. */
@@ -4120,6 +4121,9 @@ onUnmounted(() => {
     /* One family level. Family depth: owned by `.row__indent` (template) — see the note there. */
     --rack-depth-mark-step: 9px;
     --rack-depth-name-step: 14px;
+}
+.rack__list::-webkit-scrollbar {
+    display: none;
 }
 .rack__list--profiles {
     grid-template-columns: auto minmax(0, 1fr) auto auto;
