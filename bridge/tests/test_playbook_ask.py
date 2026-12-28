@@ -100,7 +100,10 @@ def test_the_words_are_in_no_log_and_no_label(bridge, capsys):  # noqa: F811
 
 
 def writers(bridge) -> list[dict]:  # noqa: F811
-    return bridge.read()[1]["writers"]
+    """Without the lineage that each line has."""
+    lines = bridge.read()[1]["writers"]
+    assert all(line.pop("lineage") == bridge.tmux.panes[line["session"]]["id"] for line in lines)
+    return lines
 
 
 def hook(bridge, session: str, event: str, **payload) -> None:  # noqa: F811

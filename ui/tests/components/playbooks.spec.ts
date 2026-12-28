@@ -1217,6 +1217,46 @@ test.each(['.proposal', '.details'])('every answer to a proposal works from %s a
     expect([bridge.runs[0].added, bridge.playbooks[0].rev]).toEqual([[{ step: 'more-1', saved_as: 'more-1' }], 3]);
 });
 
+test('the strip over a chat says what waits, and only a press brings back a terminal that was put away', async () => {
+    set_bridge_origin(`http://localhost:${8100 + bridges}`);
+    const say = (state: 'asks' | 'writing' | 'idle') => {
+        const lineage = 'b0b0b0b0-0000-4000-8000-000000000001'; // who proposes in `playbooks-bridge.ts`, renamed since
+        bridge.state.writers = [{ session: 'fern-chat', lineage, label: null, state, playbook: bridge.playbooks[0].id, drafted: true }];
+    };
+    const { page, button, reread } = await board_page([UPDATE], () => say('writing'));
+    await button('CHAT · 1').trigger('click');
+    const terminal = () => page.find('.chat iframe').exists();
+    await vi.waitFor(() => expect(terminal()).toBe(true));
+    const strip = () => page.get('.strip [role=status]').text();
+    expect(strip()).toBe('It is working. Nothing waits for you.');
+    await button('HIDE TERMINAL').trigger('click');
+    expect([terminal(), button('SHOW TERMINAL').attributes('aria-expanded')]).toEqual([false, 'false']);
+
+    bridge.propose(one_more(), bridge.playbooks[0].id);
+    say('idle');
+    await reread();
+    await vi.waitFor(() => expect(strip()).toBe('1 proposal waits on the board.'));
+    expect(terminal()).toBe(false);
+    for (let press = 0; press < 2; press++) {
+        await button('SHOW IT').trigger('click');
+        expect(page.get('.details').text()).toContain('What it changes');
+    }
+    await button('History').trigger('click');
+    expect(page.get('.details').text()).not.toContain('What it changes');
+    await button('SHOW IT').trigger('click');
+    expect(page.get('.details').text()).toContain('What it changes');
+
+    say('asks');
+    await reread();
+    await vi.waitFor(() => expect(strip()).toContain('Your turn: it waits for an answer in the terminal.'));
+    await flushPromises();
+    expect(terminal()).toBe(false); // it would take the keyboard from whoever types on the board
+    await button('SHOW TERMINAL').trigger('click');
+    expect(terminal()).toBe(true);
+    await button('+ NEW REQUEST').trigger('click');
+    expect(page.find('.strip').exists()).toBe(false);
+});
+
 test('a chat that could not be ended stays, with why', async () => {
     set_bridge_origin(`http://localhost:${8000 + bridges}`);
     const { page, button } = await board_page([UPDATE], () => {

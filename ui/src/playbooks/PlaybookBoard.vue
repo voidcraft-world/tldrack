@@ -291,6 +291,14 @@ const chat_directories = computed(() => {
     );
     return first ? [first, ...saved.filter((path) => path !== first)] : saved;
 });
+/** The name that the session of a draft has now, while it is one of the chats. */
+function chat_of(draft: { by: string; by_lineage: string }): string | undefined {
+    return chats.value.find(({ session, lineage }) => (lineage ? lineage === draft.by_lineage : session === draft.by))?.session;
+}
+function show_proposal(key: string) {
+    history_open.value = false;
+    if (looking.value?.key !== key) look(key);
+}
 function open_chat(name?: string) {
     chat_session.value = name ?? chats.value.find(({ state }) => state === 'asks')?.session ?? chats.value[0]?.session ?? null;
     chatting.value = true;
@@ -617,12 +625,12 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                     :key="proposal.key"
                     :proposal="proposal"
                     :looking="reviewed?.key === proposal.key"
-                    :chat="chats.some(({ session }) => session === proposal.draft.by)"
+                    :chat="chat_of(proposal.draft) !== undefined"
                     @accept="desk.accept(proposal.key)"
                     @join="desk.join(proposal.key, $event)"
                     @dismiss="desk.discard(proposal.key)"
                     @look="look(proposal.key)"
-                    @chat="open_chat(proposal.draft.by)"
+                    @chat="open_chat(chat_of(proposal.draft))"
                 />
                 <p v-if="save_error" class="wide" role="alert">{{ save_error }} What you wrote is still here.</p>
                 <div v-if="conflict" class="wide" role="alert">
@@ -772,10 +780,13 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                 :about="asked[current!.key] ?? ''"
                 :book="current!"
                 :chats="chats"
+                :proposals="proposed.map(({ key, draft }) => ({ key, by: chat_of(draft) }))"
                 :directories="chat_directories"
                 :desk="desk"
                 @update:about="asked[current!.key] = $event"
                 @open="open_session"
+                @look="show_proposal"
+                @resize="resizing = true"
                 @close="chatting = false"
             />
         </section>
