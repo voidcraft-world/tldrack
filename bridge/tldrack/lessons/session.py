@@ -19,8 +19,8 @@ once the attempt is over. An answer is held to the packet in memory, so an edit 
 
 AN ANSWER THAT IS REFUSED ENDS NOTHING: the agent hears which rule it broke and sends another. The first one that holds is the
 one, and another that comes after it is refused, so no session is told that an answer was taken when it was not. The attempt
-also ends when its session is gone or its CLI has exited, and when it is cancelled. A cancelled session is left open, as every
-session is: only the operator closes one.
+also ends when its session is gone or its CLI has exited, and when it is cancelled. A cancelled session is left open. One whose
+answer was taken has nothing left to do, and the rack closes it: owned by `closer.py` — see the note there.
 
 IT BLOCKS ITS CALLER, which is the one thread of `service.py`: so they are read one at a time, and a bridge that restarts ends
 the attempt as `interrupted`. What its session still says then finds an attempt that is over.
@@ -68,10 +68,12 @@ class Rack:
     - `start`: a session with this first prompt and lineage, in the repository of this key: a status and a body, as
       `POST /spawn` has them. From 400 on, nothing was started.
     - `live`: the names of the live sessions, by the id of their lineage. None: tmux could not be read.
+    - `answered`: the answer of the session with this lineage was taken, so it can go.
     """
 
     start: Callable[[str, Mapping[str, str], str], tuple[int, Mapping[str, Any]]]
     live: Callable[[], Mapping[str, str] | None]
+    answered: Callable[[str], None]
 
 
 @dataclass(frozen=True)
@@ -111,6 +113,8 @@ class SessionReader:
             with self._lock:  # an answer that was taken counts, whatever happened beside it
                 answer = opened.answers[0] if opened.answers else None
                 self._open.pop(lineage)
+            if answer is not None:
+                self._rack.answered(lineage)
             return Reflection(None if answer else reason, sent=True, answer=answer)
         finally:
             with self._lock:
@@ -184,6 +188,6 @@ def brief_text(packet: AnyPacket, path: Path) -> str:
         f"The record of {kind} {subject_of(packet)} is the JSON file '{path}'. Read all of it, in parts if it is long.\n\n"
         f"The answer is one JSON object that holds to this schema:\n{schema}\n\n"
         "Write it to a file in a temporary folder and send it with `tldrack lesson answer <file>`. If it is refused, fix the rule "
-        "it names and send it again. Once it is taken, tell the operator in one or two sentences what you answered, and stop: "
-        "a lesson waits as a draft under LESSONS on the findings page, and only the operator keeps it."
+        "it names and send it again. Once it is taken, say in one or two sentences what you answered, and stop. Ask the operator "
+        "nothing: the rack closes this session a minute later, and a lesson waits as a draft under LESSONS on the findings page."
     )

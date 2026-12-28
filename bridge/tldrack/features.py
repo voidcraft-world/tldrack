@@ -322,7 +322,7 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "steps goes without, for comparison.",
         "Each reflection is one session on an account that AUTO picks, with no cap of its own: it counts against that plan like "
         "any session, and closing it ends the reflection. Nothing starts until you press REFLECT, runs are read one at a time, "
-        "and a run with no question, correction or failing check starts none. The session stays open until you close it.",
+        "and a run with no question, correction or failing check starts none. A minute after it has answered, its session closes.",
         "No LESSONS on the findings page, no lesson in a worker's brief, and nothing can start a reflection. One that is running is cancelled; its session stays open. "
         "Lessons already stored stay on disk for when it is back on. A run that ended before the first time this was on is never offered.",
         lite=True,

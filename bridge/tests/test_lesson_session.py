@@ -33,7 +33,8 @@ class Reading:
         self.folder = tmp_path / "reflections"
         self.lineage, self.looks = "", 0
         self.up, self.cancel = threading.Event(), threading.Event()
-        self.reader = SessionReader(Rack(self._start, self._live), self.folder, look_seconds=0.01)
+        self.answered: list[str] = []
+        self.reader = SessionReader(Rack(self._start, self._live, self.answered.append), self.folder, look_seconds=0.01)
         self.answers = live or (lambda lineage: {lineage: "vc-3"})
         self.ended: list = []
         self.folder.mkdir()
@@ -80,6 +81,7 @@ def test_its_brief_names_a_private_file_that_holds_the_record_and_quotes_none_of
     assert reading.reader.said([reading.lineage], {"verb": "answer", "answer": ANSWERS["lesson"]}) == {"ok": True}
     ended = reading.end()
     assert (ended.reason, ended.answer, ended.usage) == (None, ANSWERS["lesson"], None)
+    assert reading.answered == [reading.lineage], "its session can go"
     assert reading.reader.sessions() == {} and reading.refused({"verb": "brief"}).code == "no_reflection"
 
 
@@ -99,7 +101,7 @@ def test_a_session_that_is_gone_ends_it_and_a_tmux_that_cannot_be_read_does_not(
 def test_a_cancel_ends_it_at_once_and_its_answer_comes_too_late(tmp_path) -> None:
     reading = Reading(tmp_path)
     reading.cancel.set()
-    assert reading.end().reason == "cancelled"
+    assert reading.end().reason == "cancelled" and reading.answered == []
     assert reading.refused({"verb": "answer", "answer": ANSWERS["lesson"]}).code == "no_reflection"
 
 
