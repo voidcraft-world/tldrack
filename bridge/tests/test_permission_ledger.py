@@ -58,6 +58,13 @@ def test_redact_strips_credentials_and_keeps_the_shape():
     assert redact("npm test -- tests/unit/a.test.ts") == "npm test -- tests/unit/a.test.ts"
 
 
+def test_redact_masks_json_credentials_and_keeps_neighboring_fields():
+    command = r'push {"password": "plum", "api_key":"two \"more\" words", "port": 80}'
+    assert redact(command) == f'push {{"password": {REDACTED}, "api_key":{REDACTED}, "port": 80}}'
+    nested = '{"auth":{"token":123,"password":"two words"}}'
+    assert redact(nested) == nested.replace("123", REDACTED).replace('"two words"', REDACTED)
+
+
 def test_summary_never_carries_a_files_contents():
     assert summarize("Write", {"file_path": "/r/a.ts", "content": "SECRET BODY"}) == "/r/a.ts"
     assert summarize("Edit", {"file_path": "/r/a.ts", "old_string": "x", "new_string": "y"}) == "/r/a.ts"

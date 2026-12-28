@@ -78,8 +78,10 @@ SUMMARY_MAX = 160
 ROTATE_BYTES = 8 * 1024 * 1024
 
 _SECRET_ASSIGN = re.compile(
-    r"(?i)\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|AUTH|CREDENTIAL)[A-Z0-9_]*)(\s*[=:]\s*)"
-    r"(?!(?:bearer|basic|token)\s)(\"[^\"]*\"|'[^']*'|\S+)"
+    r"(?i)\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|AUTH|CREDENTIAL)[A-Z0-9_]*)"
+    r"""((?P<quoted>["'])?\s*[=:]\s*)(?!(?:bearer|basic|token)\s)"""
+    # Stop at JSON delimiters so the shell fallback cannot swallow the next or a nested key.
+    r"""(?:"(?:[^"\\]|\\.)*"|'[^']*'|(?(quoted)[^\s,{}\[\]]+|\S+))"""
 )
 _BEARER = re.compile(r"(?i)\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{8,}")
 _URL_USERINFO = re.compile(r"(\w+://)[^/\s:@]+:[^@\s]+@")
