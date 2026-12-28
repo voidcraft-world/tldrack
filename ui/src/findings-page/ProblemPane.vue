@@ -17,7 +17,7 @@ import type { FindingDecision, FindingFix, FindingRecord } from '@tldrack/schema
 
 import { closed_ago } from '../agent-rack/ago.ts';
 import type { FindingsCommand, FindingsDetail, FindingsOutcome } from '../agent-rack/findings-client.ts';
-import { STATE_WORDS, actor_text, entry_text, link_text, make_fix, progress_text } from '../agent-rack/findings-view.ts';
+import { STATE_WORDS, type SessionLabel, actor_text, entry_text, link_text, make_fix, progress_text } from '../agent-rack/findings-view.ts';
 import {
     STANDING_WORDS,
     change_since,
@@ -47,6 +47,7 @@ const props = defineProps<{
     alike: readonly { problem: Problem; strength: 'strong' | 'weak' }[];
     /** The rack's live rows; null until they were read. */
     live: readonly LiveRow[] | null;
+    session_label: SessionLabel;
     /** Where its fix stands, in place of where it stands. Absent with a bridge that has no fix jobs. */
     word?: string;
 }>();
@@ -160,11 +161,11 @@ function read(finding: FindingRecord): void {
                         type="button"
                         class="pane__link"
                         title="Show this session on the rack"
-                        @click="emit('show_session', row_of(place.lineage)!.session, row_of(place.lineage)!.label)"
+                        @click="emit('show_session', row_of(place.lineage)!.session, session_label(place.lineage, place.label))"
                     >
-                        {{ row_of(place.lineage)!.label }}
+                        {{ session_label(place.lineage, place.label) }}
                     </button>
-                    <span v-else>{{ place.label }}{{ live ? ' (closed)' : '' }}</span>
+                    <span v-else>{{ session_label(place.lineage, place.label) }}{{ live ? ' (closed)' : '' }}</span>
                 </template>
             </dd>
             <dt>REPORTED</dt>
@@ -277,7 +278,8 @@ function read(finding: FindingRecord): void {
                 </template>
                 <dt>REPORTED BY</dt>
                 <dd :title="when(report.created_at)">
-                    {{ actor_text(report.author) }} · {{ ago(report.created_at) }} · in {{ report.source.label }},
+                    {{ report.author.kind === 'agent' ? 'agent' : actor_text(report.author, session_label) }} ·
+                    {{ ago(report.created_at) }} · in {{ session_label(report.source.lineage, report.source.label) }},
                     {{ progress_text(reading.progress)
                     }}<template v-if="report.run"> · run {{ report.run.id }}{{ report.run.step ? ` ${report.run.step}` : '' }}</template
                     ><template v-if="report.revision"> · at {{ report.revision }}</template>
@@ -302,8 +304,8 @@ function read(finding: FindingRecord): void {
                     >
                         <span class="pane__line">{{ finding.description }}</span>
                         <span class="pane__meta">
-                            {{ STATE_WORDS[finding.state] }} · {{ finding.source.label }} · {{ ago(finding.created_at)
-                            }}{{ finding.repeats ? ` · seen ×${finding.repeats + 1}` : '' }}
+                            {{ STATE_WORDS[finding.state] }} · {{ session_label(finding.source.lineage, finding.source.label) }} ·
+                            {{ ago(finding.created_at) }}{{ finding.repeats ? ` · seen ×${finding.repeats + 1}` : '' }}
                         </span>
                     </button>
                     <button
@@ -327,7 +329,7 @@ function read(finding: FindingRecord): void {
             <ol class="pane__list">
                 <li v-for="entry in reading.history" :key="entry.rev">
                     <span class="pane__meta" :title="when(entry.at)"
-                        >{{ entry_text(entry) }} · {{ actor_text(entry.actor) }} · {{ ago(entry.at) }}</span
+                        >{{ entry_text(entry) }} · {{ actor_text(entry.actor, session_label) }} · {{ ago(entry.at) }}</span
                     >
                     <p v-if="entry.kind === 'decided'" class="pane__text">{{ entry.reason }}</p>
                     <p v-else-if="entry.kind === 'linked' || entry.kind === 'claimed'" class="pane__text">
@@ -389,7 +391,9 @@ function read(finding: FindingRecord): void {
 }
 .pane__what {
     margin: 8px 0;
-    font-size: 1.1em;
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1.4;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
@@ -507,6 +511,8 @@ function read(finding: FindingRecord): void {
     display: block;
 }
 .pane__line {
+    font-size: 15px;
+    font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

@@ -14,6 +14,7 @@
  */
 import type { FixJob } from '@tldrack/schemas/fixes.ts';
 
+import type { SessionLabel } from '../agent-rack/findings-view.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import { can_ask_finish, can_take_back, finish_step } from './fix-finish.ts';
 import { finishing } from './fix-jobs.ts';
@@ -31,6 +32,7 @@ const props = defineProps<{
     /** The press that is out. */
     acting: string | null;
     live: readonly LiveRow[] | null;
+    session_label?: SessionLabel;
     /** What is said beside each pull request, by its link. */
     landed: ReadonlyMap<string, string>;
     full?: boolean;
@@ -44,6 +46,10 @@ const emit = defineEmits<{
 
 const { armed, press } = useArmedAction(ARM_MS);
 const row_of = ({ session }: FixJob): LiveRow | undefined => props.live?.find(({ lineage }) => lineage === session?.lineage);
+function job_label(job: FixJob): string {
+    const session = job.session!;
+    return props.session_label?.(session.lineage, session.name) ?? row_of(job)?.label ?? session.name;
+}
 const word_of = ({ pr }: FixJob): string => props.landed.get(pr ?? '') ?? '';
 /** It was to finish by itself, and is the operator's now. */
 const is_left = (job: FixJob): boolean => finish_step(job)?.stage === 'ready';
@@ -85,11 +91,11 @@ const short_line = (job: FixJob): string => (props.full ? short_text(job, props.
                 type="button"
                 class="fix__session"
                 title="Show this session on the rack"
-                @click="emit('show_session', row_of(job)!.session, row_of(job)!.label)"
+                @click="emit('show_session', row_of(job)!.session, job_label(job))"
             >
-                {{ row_of(job)!.label }}
+                {{ job_label(job) }}
             </button>
-            <span v-else-if="job.session && is_unsettled(job)">{{ job.session.name }}</span>
+            <span v-else-if="job.session && is_unsettled(job)">{{ job_label(job) }}</span>
             <span v-if="job_text(job)" :class="{ 'fix__note--warn': job.held || job.session?.now === 'asks' }">{{ job_text(job) }}</span>
             <span v-if="finish_note(job)" :class="{ 'fix__note--warn': is_left(job) }">{{ finish_note(job) }}</span>
             <span v-if="(full || is_left(job)) && job.pr">

@@ -114,6 +114,15 @@ describe('order and counts', () => {
         assert.deepEqual(in_view(problems, view('solved')).map(({ id, settled }) => [id, settled]), [[solved_later.id, 6000], [solved.id, 4000]]);
     });
 
+    test('most recent ranks by the last report across groups, ahead of status, decisions and fix dates', () => {
+        const member = finding(9, { same_as: once.id, seen_at: 3100, repeats: 1 });
+        const grouped = problems_in(newest_first(member, once, often, fix_waits, came_back, solved_later));
+        const recent = (id: ProblemViewId) => in_view(grouped, view(id), 'recent').map(({ id }) => id);
+        assert.deepEqual(recent('waiting'), [once.id, came_back.id, often.id, fix_waits.id]);
+        assert.deepEqual(recent('all'), [once.id, came_back.id, solved_later.id, often.id, fix_waits.id]);
+        assert.equal(grouped[0]!.id, came_back.id);
+    });
+
     test('a count from a list that was not read to its end says so', () => {
         assert.deepEqual([at_least(12, true), at_least(12, false), at_least(0, false)], ['12', '12+', '0+']);
     });
