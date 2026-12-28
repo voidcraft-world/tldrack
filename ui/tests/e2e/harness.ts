@@ -439,10 +439,16 @@ export async function spawned_worker(session: string, lead: RunSession, run_id: 
     lead_double('spawned', run_id, step, session, await session_lineage(session));
     const agent = agent_session(session, tree);
     await agent.ask('Take the step.');
-    // The bridge looks for a pane it does not know at most every half second (snapshot.py `PaneSessionCache`): a real agent
-    // takes longer than that to say its first word.
-    await new Promise((later) => setTimeout(later, 600));
-    return { ...run_session(session), agent };
+    // A named hook can arrive before the bridge recognises the pane. Reading the brief checks the same live
+    // worker as asking a question, without risking a second question.
+    const worker = run_session(session);
+    const pending = /no tmux pane was named|is not a live rack session with a lineage stamp/;
+    let refusal = '';
+    await eventually(`${session} can read its brief`, () => worker.lead('brief').catch((error: Error) => {
+        if (!error.message.startsWith('POST /lead/brief: 403 ') || !pending.test(error.message)) throw error;
+        refusal = error.message;
+    }), { last: () => refusal });
+    return { ...worker, agent };
 }
 
 /** `worker`'s turn is over, and `lead` closes its step. */

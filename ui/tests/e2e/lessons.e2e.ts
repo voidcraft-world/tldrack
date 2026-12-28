@@ -148,13 +148,28 @@ describe('a finished run teaches a lesson', () => {
         if (!step.passed) broken ||= step.name;
     });
 
-    test('with the feature off a run ends, and the rack counts nothing and asks nothing', async () => {
+    test('with the feature off a run ends, and the rack counts nothing and asks nothing', async (t) => {
         rack = await open_rack();
         const asked: string[] = [];
         rack.on('request', (request) => asked.push(new URL(request.url()).pathname));
         const of_lessons = (): string[] => asked.filter((path) => path.startsWith('/lessons'));
         await rack.reload({ waitUntil: 'load' });
+        // The first worker reaches the bridge before its pane resolves, then before its session is live.
+        const send = globalThis.fetch;
+        const attempts: string[] = [];
+        const delayed = t.mock.method(globalThis, 'fetch', (input: URL, init: RequestInit) => {
+            if (input.pathname === '/lead/brief' || input.pathname === '/lead/ask') {
+                attempts.push(input.pathname);
+                if (attempts.length <= 2) {
+                    const body = attempts.length === 1 ? init.body : JSON.stringify({ session: 'pending' });
+                    return send(input, { ...init, headers: { 'Content-Type': 'application/json' }, body });
+                }
+            }
+            return send(input, init);
+        });
         off = await run_named('early');
+        delayed.mock.restore();
+        assert.deepEqual(attempts.filter((path) => path === '/lead/ask'), ['/lead/ask'], 'the question is sent only once');
         await eventually('the page read the switches', async () => asked.includes('/features'));
         assert.deepEqual([of_lessons(), await rack.locator('.review-counts').count()], [[], 0]);
         await assert.rejects(read_lessons(), /503/);
