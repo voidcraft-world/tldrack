@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * DESCRIBE IT: the operator's own words, and two presses that start a session which asks its questions and writes a draft. What
+ * DESCRIBE IT, and ASK about one playbook (`of`): the operator's own words, and two presses that start a session which asks its questions and writes a draft. What
  * that session is told, and how a long text reaches it: owned by `bridge/tldrack/playbooks/ask.py` — see the note there. The
  * text goes only when a session has started, so a refused press can be sent again; the board keeps it while this is closed.
  *
@@ -12,14 +12,20 @@ import { useArmedAction } from '../composables/useArmedAction.ts';
 import { ARM_MS } from './run-view.ts';
 import type { Book, PlaybooksDesk } from './playbooks-client.ts';
 
-const props = defineProps<{ books: readonly Book[]; directories: readonly string[]; describe: PlaybooksDesk['describe'] }>();
-const emit = defineEmits<{ close: []; open: [session: string] }>();
+const props = defineProps<{
+    books: readonly Book[];
+    directories: readonly string[];
+    describe: PlaybooksDesk['describe'];
+    /** The one it is about. Without it the operator says which, or that it is a new one. */
+    of?: Book;
+}>();
+const emit = defineEmits<{ close: []; open: [session: string]; started: [session: string] }>();
 const about = defineModel<string>('about', { required: true });
 
 const id = useId();
 const box = ref<HTMLTextAreaElement>();
 /** The key of the playbook to change. Empty: a new one. */
-const change = ref('');
+const change = ref(props.of?.key ?? '');
 const picked = ref('');
 /** One may be removed in Settings while this is open. */
 const directory = computed(() => (props.directories.includes(picked.value) ? picked.value : (props.directories[0] ?? '')));
@@ -48,6 +54,7 @@ async function send() {
     else {
         started.value = answer.session;
         about.value = '';
+        emit('started', answer.session);
     }
 }
 function submit() {
@@ -61,9 +68,16 @@ function chord(event: KeyboardEvent) {
 </script>
 
 <template>
-    <form class="describe" aria-label="Describe a playbook" @submit.prevent="submit" @keydown.esc="emit('close')">
+    <form
+        class="describe"
+        :aria-label="of ? 'Ask about this playbook' : 'Describe a playbook'"
+        @submit.prevent="submit"
+        @keydown.esc="emit('close')"
+    >
         <div class="words">
-            <label :for="`${id}-about`">What do you do, and in which order?</label>
+            <label :for="`${id}-about`">{{
+                of ? `What do you want to know or change about ${of.title}?` : 'What do you do, and in which order?'
+            }}</label>
             <span v-if="used" :class="{ over }" :role="over ? 'alert' : undefined">
                 {{ used.toLocaleString() }} / {{ PLAYBOOK_ABOUT_MAX.toLocaleString()
                 }}{{ over ? ` · ${over.toLocaleString()} too many. Nothing was cut: shorten it to send it.` : '' }}
@@ -73,14 +87,18 @@ function chord(event: KeyboardEvent) {
             :id="`${id}-about`"
             ref="box"
             v-model="about"
-            rows="5"
+            :rows="of ? 3 : 5"
             :disabled="sending"
             autocomplete="off"
-            placeholder="In your own words. For example: every Friday I update both projects, look at what changed, then write the notes."
+            :placeholder="
+                of
+                    ? 'For example: why does the second step wait? Or: just this once, also check the links before I review.'
+                    : 'In your own words. For example: every Friday I update both projects, look at what changed, then write the notes.'
+            "
             @keydown.enter="chord"
         ></textarea>
         <div class="picks">
-            <div>
+            <div v-if="!of">
                 <label :for="`${id}-change`">Write</label>
                 <select :id="`${id}-change`" v-model="change" :disabled="sending">
                     <option value="">A new playbook</option>
@@ -101,7 +119,7 @@ function chord(event: KeyboardEvent) {
             <button type="submit" class="board-btn" :class="{ armed }" :disabled="!ready">
                 {{ sending ? 'STARTING…' : armed ? 'START IT? PRESS AGAIN' : 'START A SESSION' }}
             </button>
-            <button type="button" class="board-btn" @click="emit('close')">Close</button>
+            <button v-if="!of" type="button" class="board-btn" @click="emit('close')">Close</button>
         </div>
         <p v-if="problem" class="problem" role="alert">{{ problem }} What you wrote is still here.</p>
         <p v-else-if="started" role="status">
@@ -109,6 +127,10 @@ function chord(event: KeyboardEvent) {
             <button type="button" class="board-btn" @click="emit('open', started)">Open {{ started }}</button>
         </p>
         <p v-else-if="!directories.length" class="problem">It needs a saved directory. Add one in Settings → Directories.</p>
+        <p v-else-if="of">
+            Starts an agent on one of your accounts, and its terminal opens here. A change it proposes shows on the board as a ghost, and is
+            in no playbook and no run until you approve it.
+        </p>
         <p v-else>
             Starts an agent on one of your accounts. It asks you first, then proposes a draft. It is told to start nothing, and a draft
             cannot run until you accept it.

@@ -113,7 +113,7 @@ def test_the_list_says_who_writes_and_who_waits_until_the_session_is_gone(bridge
     bridge.saves(tide)
     assert writers(bridge) == []
     session = bridge.act(action="describe", about="Water the fern.", directory=tide, if_rev=0)[1]["session"]
-    line = {"session": session, "label": "playbook-draft"}
+    line = {"session": session, "label": "playbook-draft", "playbook": None, "drafted": False}
     assert writers(bridge) == [{**line, "state": "idle"}]  # it has not reported yet
     hook(bridge, session, "UserPromptSubmit", prompt="go")
     assert writers(bridge) == [{**line, "state": "writing"}]
@@ -141,6 +141,25 @@ def test_the_draft_takes_the_line_away_for_good(bridge):  # noqa: F811
     assert writers(bridge) == [] and bridge.tmux.panes[author] == stamp
     assert bridge.act(action="discard", draft=reply["draft"])[0] == 200
     assert writers(bridge) == []
+
+
+def test_a_session_asked_about_a_playbook_stays_on_the_list_after_its_draft(bridge):  # noqa: F811
+    tide = bridge.directory("tide")
+    bridge.saves(tide)
+    body = {"format": wire.PLAYBOOK_FORMAT, "title": "Garden", "steps": [agent("t", tide)]}
+    playbook = bridge.act(action="save", if_rev=0, body=body)[1]["playbook"]["id"]
+    session = bridge.act(action="describe", about="Water it twice.", directory=tide, id=playbook, if_rev=1)[1]["session"]
+    stamp = json.loads(bridge.tmux.spawned[-1][-1])
+    assert (stamp["purpose"], stamp["playbook"]) == ("describe", playbook)
+    (line,) = writers(bridge)
+    assert line == {"session": session, "label": "playbook-request", "state": "idle", "playbook": playbook, "drafted": False}
+    author = "rs-dev-a"
+    bridge.tmux.panes[author] = {**stamp, "id": LINEAGES[author]}
+    changed = {**body, "title": "Garden, twice"}
+    said = {"id": playbook, "if_rev": 1, "body": changed}
+    assert bridge.ask("POST", wire.PLAYBOOK_DRAFT_ROUTE, said, pane=PANE_OF[author])[0] == 200
+    assert {one["session"]: one["drafted"] for one in writers(bridge)} == {session: False, author: True}
+    assert bridge.tmux.panes[author] == {"id": LINEAGES[author], "playbook": playbook}
 
 
 def refused(bridge, **more):  # noqa: F811

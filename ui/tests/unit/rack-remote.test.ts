@@ -5,6 +5,7 @@ import {
     page_bridge_origin,
     resolve_page_bridge,
     resolve_remote_config,
+    page_ttyd_origin,
     resolved_ttyd_origin,
     same_origin_config,
     BRIDGE_PARAM,
@@ -369,4 +370,12 @@ test('page_bridge_origin: a page opened by bare name talks to the bridge the rac
     assert.equal(page_bridge_origin(page('http://localhost:5174/review.html?bridge=https://evil.example'), [], remembered), null);
     // Nothing remembered: the page's own origin, as a bridge-served page has always had it.
     assert.equal(page_bridge_origin(page('http://127.0.0.1:7682/settings.html'), [], null), 'http://127.0.0.1:7682');
+});
+
+test('page_ttyd_origin: beside the bridge the page talks to, never beside another one this device remembers', () => {
+    const pinned = { ttyd_origin: 'https://mac.example.ts.net', bridge_origin: 'https://mac.example.ts.net:8443' };
+    assert.equal(page_ttyd_origin('http://127.0.0.1:7791', 7781, null), 'http://127.0.0.1:7781');
+    assert.equal(page_ttyd_origin('http://127.0.0.1:7791', 7781, pinned), 'http://127.0.0.1:7781');
+    assert.equal(page_ttyd_origin(pinned.bridge_origin, 7681, pinned), pinned.ttyd_origin);
+    assert.equal(page_ttyd_origin('http://elsewhere.example:7682', 7681, null), null);
 });

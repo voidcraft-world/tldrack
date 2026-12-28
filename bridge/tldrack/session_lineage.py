@@ -18,10 +18,12 @@ import uuid
 
 LINEAGE_OPTION = "@vc_lineage"
 #: `playbook`: the session of one step of a playbook run (playbooks/engine.py). The step holds this lineage's id.
-#: `describe`: the session DESCRIBE IT started, until its draft arrives (playbooks/writers.py).
+#: `describe`: the session DESCRIBE IT or ASK started, until its draft arrives. `playbook` beside it names the one ASK was pressed
+#: on, and stays (playbooks/writers.py).
 PURPOSES = ("plan", "fix", "skill", "playbook", "describe")
 _lock = threading.Lock()
 _name = re.compile(r"[A-Za-z0-9_-]{1,200}")
+_playbook = re.compile(r"P-[0-9a-f]{8}")
 
 
 def clean_lineage(raw: object) -> dict | None:
@@ -38,6 +40,9 @@ def clean_lineage(raw: object) -> dict | None:
     out = {"id": raw["id"]}
     if raw.get("purpose") in PURPOSES:
         out["purpose"] = raw["purpose"]
+    about = raw.get("playbook")
+    if isinstance(about, str) and _playbook.fullmatch(about):
+        out["playbook"] = about
     parent = raw.get("parent_id")
     if valid_id(parent) and parent != raw["id"]:
         out["parent_id"] = parent

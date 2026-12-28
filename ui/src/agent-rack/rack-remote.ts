@@ -295,6 +295,15 @@ export function resolved_ttyd_origin(config: RemoteConfig, ttyd_port: number | u
     return ttyd.origin;
 }
 
+/**
+ * The terminal's origin for a page OTHER than the rack that frames one: beside the bridge that page talks to, once that has
+ * said its terminal's port. `null`: neither this device's rack nor the bridge's own address says where that is.
+ */
+export function page_ttyd_origin(bridge: string, ttyd_port: number | undefined, remembered: RemoteConfig | null): string | null {
+    const config = remembered?.bridge_origin === bridge ? remembered : same_origin_config(new URL(bridge));
+    return config && resolved_ttyd_origin(config, ttyd_port);
+}
+
 /** Convenience predicate. `normalize_remote_origin` is the real check. */
 export function is_allowed_remote(candidate: unknown, allowed_hosts: readonly string[]): boolean {
     return normalize_remote_origin(candidate, allowed_hosts) !== null;

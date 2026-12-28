@@ -348,9 +348,10 @@ flowchart TD
 
 ## Playbooks
 
-Switch on Playbooks in Settings → Features. DESCRIBE IT starts an agent to propose a draft. Only ACCEPT makes it
-a playbook and only the operator's RUN starts a run. The engine starts each agent step once its predecessors are
-done or skipped. YOU steps wait for the operator. STOP leaves active sessions running and starts no more steps.
+Switch on Playbooks in Settings → Features. DESCRIBE IT starts an agent to propose a draft. ASK starts one about
+the playbook on the board, with its terminal below it, and what it proposes is drawn there as ghosts. Only ACCEPT
+makes a draft a playbook, only JOIN adds its new steps to an open run, and only the operator's RUN starts a run.
+The engine starts each agent step once its predecessors are done or skipped. YOU steps wait for the operator. STOP leaves active sessions running and starts no more steps.
 ASK FIRST and the brief's rules instruct the agent. The rack does not enforce them.
 
 ```mermaid
@@ -365,11 +366,12 @@ flowchart LR
     action["POST /playbooks/action<br/>decision secret"]
     skills["GET /playbooks/skills<br/>?directory="]
     page -->|"poll and reread on /events<br/>no run text in events"| reads
-    page -->|"save · ACCEPT · RUN · STOP"| action
+    page -->|"save · ACCEPT · JOIN · RUN · STOP"| action
     page -->|"saved directory"| skills
 
     author["Drafting agent"]
-    action -->|"DESCRIBE IT"| author
+    action -->|"DESCRIBE IT · ASK"| author
+    page <-->|"its terminal, attach only"| author
     author -->|"tldrack playbook propose"| draft["POST /playbook/draft<br/>any rack session"]
     store["PlaybookStore<br/>rack.sqlite"]
     draft -->|"draft for review"| store

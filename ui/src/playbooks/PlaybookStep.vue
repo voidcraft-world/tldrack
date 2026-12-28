@@ -20,6 +20,10 @@ const props = defineProps<{
     busy: boolean;
     /** What a draft does to it. */
     draft?: StepView;
+    /** What a draft that waits would do to it, on the playbook's own board. */
+    proposed?: 'changed' | 'removed';
+    /** The operator added it while the run was open. */
+    joined?: boolean;
     /** The pane that sent the page here works in its directory. */
     marked?: boolean;
 }>();
@@ -65,8 +69,10 @@ const caveats = computed(() => props.progress?.caveats.length ?? 0);
                 {{ step.kind }}
                 <span v-if="state" class="state" :class="state">{{ state === 'you' ? 'Needs you' : state }} {{ going }}</span>
                 <span v-else-if="draft?.change" class="change">{{ draft.loud.length ? '⚠ ' : '' }}{{ MARKS[draft.change] }}</span>
+                <span v-else-if="proposed" class="change">{{ proposed === 'removed' ? 'Removal' : 'Change' }} proposed</span>
             </span>
             <strong>{{ step.title }}</strong>
+            <span v-if="joined" class="joined">Added while this run was open</span>
             <span v-if="step.kind === 'agent'" class="meta">
                 <span class="path" :title="step.directory">{{ step.directory }}</span>
                 <span v-if="marked" class="your-pane">Your pane</span>
@@ -195,6 +201,10 @@ strong {
 }
 .removed .change {
     color: var(--warn);
+}
+.joined {
+    color: var(--muted);
+    font-size: 12px;
 }
 .removed strong {
     text-decoration: line-through;

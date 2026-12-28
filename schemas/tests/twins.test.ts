@@ -410,6 +410,8 @@ describe('the Python twins', () => {
       KeptItem: playbooks.playbook_keep_schema.shape.items.element,
       KeepAction: playbooks.playbook_keep_schema,
       AcceptAction: playbooks.playbook_accept_schema,
+      Added: playbooks.playbook_run_schema.shape.added.unwrap().element,
+      JoinAction: playbooks.playbook_join_schema,
       DiscardAction: playbooks.playbook_discard_schema,
       DescribeAction: playbooks.playbook_describe_schema,
       BriefVerb: playbooks.playbook_brief_schema,

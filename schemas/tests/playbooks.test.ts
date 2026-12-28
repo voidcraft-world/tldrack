@@ -45,6 +45,8 @@ interface Fold extends Pick<playbooks.PlaybookVersion, 'by' | 'run' | 'back_to'>
   after: number;
   folds: boolean;
 }
+/** A step of the operator's by its id: what it waits for, its title when that is not its id, and its place when that is not 0, 0. */
+type Cards = Record<string, { after: string[]; title?: string; at?: [number, number] }>;
 type Body = { written: playbooks.PlaybookWritten; whole: playbooks.PlaybookBody };
 const exchange = JSON.parse(readFileSync(new URL('./fixtures/playbooks-exchange.json', import.meta.url), 'utf8')) as {
   world: World;
@@ -59,6 +61,7 @@ const exchange = JSON.parse(readFileSync(new URL('./fixtures/playbooks-exchange.
   waves: Array<{ why: string; after: Record<string, string[]>; waves: Record<string, number> | null }>;
   layouts: Array<{ why: string; steps: Array<Pick<playbooks.PlaybookStep, 'id' | 'after'> & { position?: playbooks.PlaybookPosition }>; places: Array<[number, number]> }>;
   folds: Fold[];
+  joins: Array<{ why: string; run: Cards; added?: playbooks.PlaybookAdded[]; states: Record<string, playbooks.PlaybookStepState>; base: Cards; draft: Cards; joined: { after: Record<string, string[]>; places: number[][]; added: string[]; waits: string[]; ids: Record<string, string> } | null }>;
 };
 
 /** A value with the bodies it names put in. */
@@ -94,6 +97,7 @@ const ACTION_REPLIES: Record<string, z.ZodType> = {
   done: playbooks.playbook_run_action_reply_schema,
   skip: playbooks.playbook_run_action_reply_schema,
   retry: playbooks.playbook_run_action_reply_schema,
+  join: playbooks.playbook_run_action_reply_schema,
   stop: playbooks.playbook_run_action_reply_schema,
   close_sessions: playbooks.playbook_closed_reply_schema,
   discard: playbooks.playbook_discarded_reply_schema,
@@ -274,6 +278,15 @@ describe('the order of the steps', () => {
     assert.deepEqual(freed('done', 'skipped', 'ready'), []);
   });
 
+  it('takes the new steps of a draft into a run that is open', () => {
+    const body = (steps: Cards) => ({ steps: Object.entries(steps).map(([id, { after, title = id, at: [x, y] = [0, 0] }]) => ({ id, kind: 'you', title, after, position: { x, y } })) }) as playbooks.PlaybookBody;
+    for (const { why, run, added, states, base, draft, joined } of exchange.joins) {
+      const got = playbooks.playbook_joined({ body: body(run), added }, new Map(Object.entries(states)), body(base), body(draft));
+      const places = got?.body.steps.slice(-got.added.length).map(({ position: { x, y } }) => [x, y]);
+      assert.deepEqual(got && { after: Object.fromEntries(got.body.steps.map(({ id, after }) => [id, after])), places, added: got.added, waits: got.waits, ids: Object.fromEntries(got.ids) }, joined, why);
+    }
+  });
+
   it('lays out what has no place, and leaves the rest', () => {
     for (const { why, steps: loose, places } of exchange.layouts) {
       const placed = playbooks.playbook_laid_out(loose.map((step) => ({ kind: 'you' as const, title: 'Look', ...step })));
@@ -325,6 +338,7 @@ describe('a step’s states', () => {
       ['a done step nobody settled', with_step(over, 0, { by: null })],
       ['an agent that says nothing', with_step(over, 0, { result: null })],
       ['a skip by an agent', with_step(over, 0, { state: 'skipped', result: null })],
+      ['a joined step that is not its last', { ...run, added: [{ step: run!.steps[0]!.step, saved_as: null }] }],
       ['a time with a fraction', { ...run, started_at: 1.5 }],
       ['sub-steps out of order', with_step(over, 0, { sub_steps: [...over!.steps[0]!.sub_steps].reverse() })],
     ];

@@ -4,7 +4,7 @@ import { computed, watch } from 'vue';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import ArchivedPlaybooks from './ArchivedPlaybooks.vue';
 import type { Book, Desk, PlaybooksDesk } from './playbooks-client.ts';
-import { ARM_MS, DELETE_WARNING } from './run-view.ts';
+import { ARM_MS, DELETE_WARNING, WRITER_WORDS } from './run-view.ts';
 
 const props = defineProps<{
     books: readonly Book[];
@@ -26,9 +26,10 @@ const emit = defineEmits<{
     blank: [];
     describe: [];
     duplicate: [];
-    open: [session: string];
+    open: [writer: Desk['writers'][number]];
 }>();
-const WRITER_WORDS = { asks: 'waits for your answers', writing: 'is writing', idle: 'has no draft yet' } as const;
+/** One that was asked about a playbook stays listed after its draft, for the chat on that board. */
+const writing = computed(() => props.writers.filter(({ drafted }) => !drafted));
 /** A draft can be built on once EDIT FIRST was pressed, and a run not at all. */
 const building = computed(() => !!props.shown?.editor && !props.shown.run && (props.shown.draft?.editing ?? true));
 const { armed, press, disarm } = useArmedAction(ARM_MS);
@@ -53,14 +54,14 @@ function drag(event: DragEvent, directory: string | null) {
             <button class="board-btn" @click="emit('blank')">+ New</button>
             <button class="board-btn" :aria-expanded="describing" @click="emit('describe')">DESCRIBE IT</button>
         </div>
-        <section v-if="writers.length" class="writers" aria-label="Being written">
-            <h2>Being written · {{ writers.length }}</h2>
-            <div v-for="writer in writers" :key="writer.session" class="writer">
+        <section v-if="writing.length" class="writers" aria-label="Being written">
+            <h2>Being written · {{ writing.length }}</h2>
+            <div v-for="writer in writing" :key="writer.session" class="writer">
                 <span
                     ><strong>{{ writer.label ?? writer.session }}</strong>
                     <b :class="{ ask: writer.state === 'asks', idle: writer.state === 'idle' }">{{ WRITER_WORDS[writer.state] }}</b></span
                 >
-                <button class="board-btn" @click="emit('open', writer.session)">Open {{ writer.session }}</button>
+                <button class="board-btn" @click="emit('open', writer)">Open {{ writer.session }}</button>
             </div>
         </section>
         <template v-if="drafts.length">
