@@ -293,3 +293,10 @@ export function open_envelopes(text: string): string {
     if (!text.includes('</')) return text;
     return open_task_result(open_blocks(text));
 }
+
+/** The inside of a task notification's `<result>`, already out of its tags (`machine-notice.ts`): JSON as the markdown it
+ *  holds, anything else read as a message. */
+export function open_report(body: string): string {
+    const read = read_cut_json(body);
+    return (read === null ? null : decoded(read))?.trim() ?? open_envelopes(body);
+}

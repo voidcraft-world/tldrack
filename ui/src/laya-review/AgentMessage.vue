@@ -13,14 +13,14 @@
         <!-- A message with pastes: its own words in order, each paste folded to one line (`paste-blocks.ts`). -->
         <div v-if="parts" ref="body_el" class="am__body am__body--parts">
             <template v-for="part in parts" :key="part.key">
-                <details v-if="part.kind === 'paste' && mode === 'full'" class="am-paste" @click.stop @keydown.enter.stop>
-                    <summary class="am-paste__head" :title="paste_title(part.paste)">{{ paste_label(part.paste) }}</summary>
-                    <pre class="am-paste__text">{{ part.paste.text }}</pre>
-                </details>
-                <!-- Here a press opens the message around it, not the paste: its tip says the size and promises nothing. -->
-                <div v-else-if="part.kind === 'paste'" class="am-paste__head am-paste__head--line" :title="paste_size_title(part.paste)">
-                    {{ paste_label(part.paste) }}
-                </div>
+                <!-- Clipped, a press opens the message around it, not the paste: its tip says the size and promises nothing. -->
+                <TextFold
+                    v-if="part.kind === 'paste'"
+                    :label="paste_label(part.paste)"
+                    :title="mode === 'full' ? paste_title(part.paste) : paste_size_title(part.paste)"
+                    :text="part.paste.text"
+                    :bare="mode !== 'full'"
+                />
                 <div v-else-if="part.html !== null" class="am__part" v-sanitized-prose="part.html"></div>
                 <div v-else class="am__part am__body--plain">{{ part.text }}</div>
             </template>
@@ -68,11 +68,13 @@ function load_renderer(): Promise<AgentMarkdown> {
  * a paste renders exactly as before, as one body.
  *
  * `whole`: `text` begins where the message begins, so no fence is reopened at its top (owned by `agent-markdown.ts`
- * `repair_tail` — see the note there).
+ * `repair_tail` — see the note there). `report`: `text` is the inside of a task notification's `<result>`, which may be
+ * JSON holding the report (owned by `envelope-json.ts` — see the note there).
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 
 import { vSanitizedProse, type SanitizedProse } from '../utils/trusted-html.ts';
+import TextFold from './TextFold.vue';
 import {
     paste_label,
     paste_size_title,
@@ -91,6 +93,7 @@ const props = withDefaults(
         head_lines?: number;
         clipped?: boolean;
         whole?: boolean;
+        report?: boolean;
     }>(),
     {
         mode: 'full',
@@ -98,6 +101,7 @@ const props = withDefaults(
         head_lines: 2,
         clipped: false,
         whole: false,
+        report: false,
     }
 );
 
@@ -139,6 +143,7 @@ function paint(mod: AgentMarkdown): void {
     if (!pasted.value) {
         const { source, cut } = mod.agent_message_source(body_text.value, props.mode === 'tail' ? props.tail_lines : null, {
             whole: props.whole,
+            report: props.report,
         });
         rendered.value = { html: mod.render_agent_markdown(source), cut };
         rendered_parts.value = null;
@@ -168,7 +173,7 @@ function paint(mod: AgentMarkdown): void {
 }
 
 watch(
-    () => [props.text, props.mode, props.tail_lines, props.clipped, props.whole] as const,
+    () => [props.text, props.mode, props.tail_lines, props.clipped, props.whole, props.report] as const,
     () => {
         const mine = ++seq;
         if (loaded) {
@@ -247,55 +252,6 @@ onBeforeUnmount(() => {
 }
 .am__part > :deep(:last-child) {
     margin-bottom: 0;
-}
-
-/* A folded paste: one quiet mono line, the operator's words around it at full ink. */
-.am-paste__head {
-    display: inline-block;
-    max-width: 100%;
-    padding: 0 8px;
-    border: 1px solid var(--lr-well-line);
-    border-radius: 2px;
-    color: var(--lr-ink-2);
-    font: 0.72rem/1.6 var(--fui-mono);
-    letter-spacing: 0.04em;
-}
-summary.am-paste__head {
-    list-style: none;
-    cursor: pointer;
-    user-select: none;
-}
-summary.am-paste__head::-webkit-details-marker {
-    display: none;
-}
-summary.am-paste__head::before {
-    content: '▸ ';
-}
-.am-paste[open] > summary.am-paste__head::before {
-    content: '▾ ';
-}
-summary.am-paste__head:hover {
-    color: var(--lr-ink);
-    border-color: var(--lr-rule);
-}
-summary.am-paste__head:focus-visible {
-    outline: 2px solid var(--fui-accent);
-    outline-offset: 1px;
-}
-/* Opened: the paste verbatim, in a well that scrolls inside itself. `.am` raises it over the markdown `pre` rule. */
-.am .am-paste__text {
-    max-height: 24rem;
-    margin: 0.35em 0 0;
-    padding: 8px 10px;
-    overflow: auto;
-    overscroll-behavior: contain;
-    border: 1px solid var(--lr-well-line);
-    border-radius: 3px;
-    background: var(--lr-well);
-    color: var(--lr-ink-2);
-    font: 0.8rem/1.5 var(--fui-mono);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
 }
 
 /* Tail: the last lines, anchored to the bottom; the overflow falls off the top. */

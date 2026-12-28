@@ -209,22 +209,29 @@ function count(n: number, one: string, many: string, at_least = false): string {
     return `${COUNT.format(n)}${at_least ? '+' : ''} ${n === 1 && !at_least ? one : many}`;
 }
 
-/** The folded line: `PASTED · 42 lines`; `PASTED · 3 lines · 4.2K chars` when its lines are long paragraphs;
- *  `26+ lines` for a paste the clip cut. */
-export function paste_label(seg: Pick<PasteBlock, 'lines' | 'chars' | 'cut'>): string {
+export type FoldSize = Pick<PasteBlock, 'lines' | 'chars' | 'cut'>;
+
+/** A folded text's size, for its line: `42 lines`; `3 lines · 4.2K chars` when its lines are long paragraphs;
+ *  `26+ lines` for a text the clip cut. */
+export function fold_size(seg: FoldSize): string {
     const long = seg.chars > Math.max(1, seg.lines) * LONG_LINE_CHARS;
-    return `PASTED · ${count(seg.lines, 'line', 'lines', seg.cut)}${long ? ` · ${COMPACT.format(seg.chars)}${seg.cut ? '+' : ''} chars` : ''}`;
+    return `${count(seg.lines, 'line', 'lines', seg.cut)}${long ? ` · ${COMPACT.format(seg.chars)}${seg.cut ? '+' : ''} chars` : ''}`;
+}
+
+/** The folded line: `PASTED · 42 lines`. */
+export function paste_label(seg: FoldSize): string {
+    return `PASTED · ${fold_size(seg)}`;
 }
 
 /** Its size in words, exact: `Pasted text, 42 lines, 3,104 characters`. The tooltip of the bare folded line, where a
  *  press opens the message around it, not the paste. */
-export function paste_size_title(seg: Pick<PasteBlock, 'lines' | 'chars' | 'cut'>): string {
+export function paste_size_title(seg: FoldSize): string {
     if (seg.cut)
         return `Pasted text, at least ${count(seg.lines, 'line', 'lines')} and ${count(seg.chars, 'character', 'characters')}: the message was clipped here`;
     return `Pasted text, ${count(seg.lines, 'line', 'lines')}, ${count(seg.chars, 'character', 'characters')}`;
 }
 
 /** The fold's own tooltip, where a press does open it. */
-export function paste_title(seg: Pick<PasteBlock, 'lines' | 'chars' | 'cut'>): string {
+export function paste_title(seg: FoldSize): string {
     return `${paste_size_title(seg)}: press to show it`;
 }
