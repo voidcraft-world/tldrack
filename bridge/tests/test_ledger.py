@@ -15,9 +15,11 @@ import pytest
 from tldrack.ledger import archive
 from tldrack.ledger import ingest as ingest_module
 from tldrack.ledger.claude_fold import fold_claude
+from tldrack.ledger.codex_fold import _tool_row as codex_tool_row
 from tldrack.ledger.codex_fold import fold_codex
 from tldrack.ledger.export import export_decisions, export_pairs, search
 from tldrack.ledger.ingest import AlreadyRunning, IngestLock, Root, discover_roots, ingest, ledger_status
+from tldrack.ledger.relay import mark_relayed_prompts
 from tldrack.ledger.side_ledgers import SideLedger, parse_row
 from tldrack.ledger.store import DB_NAME, RAW_DIRNAME, connect
 
@@ -531,6 +533,67 @@ def test_relay_marks_prompts_another_agent_typed(tmp_path: Path):
     assert [(r["actor"], r["scope"]) for r in rows] == [("human", None), ("machine", "relay"), ("human", None), ("human", None)]
     assert conn.execute("SELECT human_turns FROM sessions WHERE session_id = 's-2'").fetchone()[0] == 2
     conn.close()
+
+
+HANDOFF = "The base moved while you were working: rebase onto main, then push the branch again."
+#: Longer than a plain command's summary, as a scratch directory's path is.
+SCRATCH = "/scratch/" + "nested-directory/" * 9
+
+
+def bash(at: float, call: str, command: str) -> list[dict]:
+    """One shell call and its result a second later."""
+    block = {"type": "tool_use", "id": call, "name": "Bash", "input": {"command": command}}
+    return [assistant(at, [block], mid=call), tool_result(at + 1, call, "ok")]
+
+
+@pytest.mark.parametrize(
+    ("asked", "write", "lands", "turn_ends", "relayed"),
+    [
+        # A helper script types the file 132 s after the call that wrote it; neither command says send-keys.
+        ("tell the lane", f"mkdir -p {SCRATCH} && cat > {SCRATCH}note.txt <<'EOF'\n{HANDOFF}\nEOF", 142, 160, 1),
+        # One command does both, and the clip cuts the typing off its end.
+        ("tell the lane", f"cat > n.txt <<'EOF'\n{HANDOFF}\n{'more ' * 300}\nEOF\ntmux send-keys -t wt-lane", 12, 160, 1),
+        # The turn that wrote the brief had closed: the operator pasted it.
+        ("write me a brief", f"cat > note.txt <<'EOF'\n{HANDOFF}\nEOF", 142, 20, 0),
+        # The operator gave both sessions the same prompt, and the first one wrote it down.
+        (HANDOFF, f"cat > note.txt <<'EOF'\n{HANDOFF}\nEOF", 142, 160, 0),
+        # Too long before.
+        ("tell the lane", f"cat > note.txt <<'EOF'\n{HANDOFF}\nEOF", 400, 500, 0),
+    ],
+    ids=["helper-script", "clipped-typing", "turn-closed", "operator-said-it-twice", "outside-window"],
+)
+def test_relay_marks_a_prompt_whose_text_another_agents_command_wrote(tmp_path, asked, write, lands, turn_ends, relayed):
+    root = tmp_path / ".claude"
+    proj = root / "projects" / "-repo"
+    proj.mkdir(parents=True)
+    sender = [user(0, asked), *bash(10, "t1", write)]
+    sender.append(assistant(turn_ends, [{"type": "text", "text": "Done."}], mid="end"))
+    (proj / "a.jsonl").write_bytes(b"".join(line(r) for r in sender))
+    (proj / "b.jsonl").write_bytes(line({**user(lands, HANDOFF + "\n\nThanks."), "sessionId": "s-2"}))
+    ledger = tmp_path / "agent-ledger"
+    totals = ingest(ledger, roots=[Root("claude", "claude", root, ("projects",))], side=[])
+    assert totals["relayed"] == relayed
+    conn = connect(ledger)
+    assert mark_relayed_prompts(conn) == relayed  # a second pass reverts its own marks and finds them again
+    origins = conn.execute("SELECT origin FROM turns t JOIN sessions s USING (file_id) WHERE session_id = 's-2'").fetchall()
+    assert [row[0] for row in origins] == ["relay" if relayed else "human"]
+    assert conn.execute("SELECT human_turns FROM sessions WHERE session_id = 's-2'").fetchone()[0] == 1 - relayed
+    conn.close()
+
+
+@pytest.mark.parametrize(("command", "kept"), [(f"cat > {SCRATCH}n.txt <<'EOF'\n{HANDOFF}\nEOF", True), ("x " * 300, False)])
+def test_a_codex_heredoc_keeps_the_text_it_carries(command, kept):
+    tool, summary = codex_tool_row({"type": "CommandExecution", "command": ["zsh", "-lc", command]})
+    assert (tool, HANDOFF in summary, len(summary) > 160) == ("shell", kept, kept)
+
+
+def test_a_heredocs_text_stays_out_of_the_event_an_export_carries():
+    call, result = bash(10, "t1", f"mkdir -p {SCRATCH} && cat > {SCRATCH}n.txt <<'EOF'\n{HANDOFF}\nEOF")
+    result["permissionDecision"] = {"decision": "accept", "source": "user_temporary"}
+    fold = fold_claude([line(r) for r in (user(0, "tell the lane"), call, result)], path="/x/projects/p/s-1.jsonl")
+    [event] = [e for e in fold.events if e["kind"] == "permission"]
+    assert HANDOFF in fold.tool_calls[0]["summary"]
+    assert HANDOFF not in event["summary"] and len(event["summary"]) <= 160
 
 
 def test_side_rows_dedupe_across_rotation():
