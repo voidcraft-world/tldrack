@@ -109,10 +109,8 @@ WHY_FIRST = (
     "Find out first why it did not hold: it may never have landed, miss this case, or be gone again. Do not make the same change"
     " again, and say in the pull request why this one will hold."
 )
-_ENDS_IT = (
-    "- Only the operator ends the lesson, and until then steps are still given it. Do not report it wrong: that is `cannot`."
-)
-_ENDS_IT_AGAIN = "- Only the operator says that it is applied again. No step is given it meanwhile."
+_ENDS_IT = "- The rack applies the lesson after a verified merge. Do not report it wrong: that is `cannot`."
+_ENDS_IT_AGAIN = "- The rack verifies the new merge. No step is given it meanwhile."
 _LESSON_RULES = (
     _STAY,
     "- Unless you know that the repository is private: its branch, commits and pull request hold no quoted word, no run id, and no"

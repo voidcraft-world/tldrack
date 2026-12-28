@@ -156,6 +156,15 @@ function escape_form(event: KeyboardEvent): void {
                     <p class="lesson-card__why"><CodeText :text="lesson.wrong.reason" /></p>
                 </template>
             </div>
+            <p v-if="!writing && card.stage === 'draft'" class="lessons__note lesson-card__hint">
+                KEEP makes this advice available to matching workers for 60 days. It starts no fix job.
+            </p>
+            <p v-else-if="!writing && card.stage === 'kept' && card.fix?.can_fix" class="lessons__note lesson-card__hint">
+                FIX previews a job to turn this advice into code.
+            </p>
+            <p v-else-if="!writing && (card.stage === 'ready' || card.stage === 'landed') && job" class="lessons__note lesson-card__hint">
+                The rack moves this lesson to History once it verifies the merge. MARK FIXED is a manual override.
+            </p>
             <ul v-if="!editing" class="lesson-card__numbers" aria-label="In numbers">
                 <li v-for="one in numbers" :key="one.small" :title="one.about">
                     <b>{{ one.big }}</b> {{ one.small }}
@@ -254,6 +263,9 @@ function escape_form(event: KeyboardEvent): void {
 </template>
 
 <style scoped>
+.lesson-card__hint {
+    margin-bottom: 12px;
+}
 .lesson-card__cue {
     margin: 0 0 6px;
     font-size: 17px;

@@ -1,18 +1,18 @@
 <script setup lang="ts">
 /**
- * LESSONS on the findings page: one card at a time. What waits for the operator is a line of cards (`CardQueue.vue`), one of them is
- * open with its presses under it (`LessonCard.vue`, `RunCard.vue`), and a press brings the next. What is a card, their order, the presses, the
+ * LESSONS on the findings page: a searchable list and one open detail. `CardQueue.vue` lists the choices. The open row has
+ * its actions under it (`LessonCard.vue`, `RunCard.vue`), and a press brings the next. What is a card, their order, the presses, the
  * keys and which one comes next: owned by `lesson-cards.ts` — see the notes there. When the bridge is asked, and what an outcome is
  * worth: owned by `agent-rack/lessons-client.ts`.
  *
- * A CARD CHANGES ONLY BY A PRESS. A reread may move the squares and what the open card says, and never which card is open. The first
+ * A CARD CHANGES ONLY BY A PRESS. A reread may move the rows and what the open card says, and never which card is open. The first
  * one is opened once the lessons, the runs and the fix jobs were read, because before that the order is not known.
  *
  * AFTER A PRESS THAT WAS STORED the next card comes with the focus on its title, and one line says what was done, with a way back. After one
  * that was refused, or that nobody answered, the card stays and says why.
  *
  * THE PARTS OF A FIX ARE THOSE OF THE PROBLEMS (`ProblemsTab.vue`): the jobs, FIX ALL and the box with START (`FixDesk.vue`), and MARK ALL
- * FIXED (`ResolveFixed.vue`). Both are about every lesson.
+ * FIXED (`ResolveFixed.vue`). FIX ALL follows the visible filters. MARK ALL FIXED reviews all claims.
  *
  * FIX JOBS HAVE A SWITCH OF THEIR OWN, Shared memory. While it is off nothing asks for a job, or for what has landed. A lesson with a
  * claim can still be marked, because that is a decision about the lesson.
@@ -39,7 +39,7 @@ import {
     unassigned_text,
 } from '../agent-rack/lessons-view.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
-import AllLessons from './AllLessons.vue';
+import FinishedRuns from './FinishedRuns.vue';
 import AtWork from './AtWork.vue';
 import CardQueue from './CardQueue.vue';
 import { ARM_MS, type FixSubject, type FixesView } from './fix-rows.ts';
@@ -57,13 +57,18 @@ import {
     presses_of,
     queue_of,
     run_card,
+    search_cards,
+    stage_counts,
+    stage_word,
+    waits,
+    type CardStage,
     type Card,
     type CardAct,
 } from './lesson-cards.ts';
 import { lesson_subject, make_applied, mark_ticked } from './lesson-fixes.ts';
 import { use_lesson_form } from './lesson-form.ts';
 import LessonCard from './LessonCard.vue';
-import { counted, one_line } from './problems-view.ts';
+import { at_least, counted, one_line } from './problems-view.ts';
 import type { FixedRow } from './resolve-fixed.ts';
 import ResolveFixed from './ResolveFixed.vue';
 import RunCard from './RunCard.vue';
@@ -130,10 +135,34 @@ watch(
 const cards = computed(() => lesson_cards(lessons.value, subject_of, fixes.value?.rows ?? null, landed.value, now_s()));
 const run_cards = computed(() => (list.value?.waiting ?? []).map(run_card));
 const queue = computed(() => queue_of(cards.value, run_cards.value));
-const queue_keys = computed(() => queue.value.map(({ key }) => key));
+
 const working = computed(() => at_work(cards.value, run_cards.value));
 const no_lesson = computed(() => whole.value && !lessons.value.length);
 
+const query = ref('');
+const stage = ref<CardStage | ''>('');
+type ListTab = 'waiting' | 'working' | 'history' | 'all';
+const tab = ref<ListTab>('waiting');
+const history = computed(() =>
+    cards.value
+        .filter(({ lesson }) => lesson.state === 'retired' || lesson.state === 'dropped')
+        .sort((a, b) => (b.lesson.applied?.at ?? b.lesson.updated_at) - (a.lesson.applied?.at ?? a.lesson.updated_at))
+);
+const views = computed(() =>
+    (
+        [
+            { id: 'waiting', label: 'Waiting', rows: queue.value },
+            { id: 'working', label: 'In progress', rows: working.value },
+            { id: 'history', label: 'History', rows: history.value },
+            { id: 'all', label: 'All', rows: [...cards.value, ...run_cards.value] },
+        ] satisfies { id: ListTab; label: string; rows: Card[] }[]
+    ).map(({ id, label, rows }) => ({ id, label, rows: search_cards(rows, query.value) }))
+);
+const found = computed(() => views.value.find((one) => one.id === tab.value)?.rows ?? []);
+const states = computed(() => stage_counts(found.value));
+const listed = computed(() => found.value.filter((one) => !stage.value || one.stage === stage.value));
+// A decision or SKIP must never bring up a waiting item hidden by the search.
+const queue_keys = computed(() => listed.value.filter(waits).map(({ key }) => key));
 const current = ref<string | null>(null);
 /** The open run as it was last read: one that was read meanwhile is among those that wait no more. */
 const last_run = shallowRef<LessonRun | null>(null);
@@ -183,14 +212,38 @@ function show(key: string | null): void {
     if (key !== null && LESSON_ID_RE.test(key)) act({ do: 'read', id: key });
     else act({ do: 'unread' });
 }
-/** Open a card that was pressed: a square, a row, or the way back. */
+function filter_list(id: ListTab, reset_stage = true): void {
+    if (is_waiting.value) left = { keys: queue_keys.value, key: current.value };
+    tab.value = id;
+    if (reset_stage) stage.value = '';
+    if (!listed.value.some((one) => one.key === current.value)) show(listed.value[0]?.key ?? null);
+}
+function search(event: Event): void {
+    query.value = (event.target as HTMLInputElement).value;
+    filter_list(tab.value, false);
+}
+/** Open a row, including a link from another view or the receipt of a decision. */
 function open(key: string): void {
     if (is_waiting.value) left = { keys: queue_keys.value, key: current.value };
+    if (!listed.value.some((one) => one.key === key)) {
+        query.value = '';
+        stage.value = '';
+        tab.value = history.value.some((one) => one.key === key)
+            ? 'history'
+            : working.value.some((one) => one.key === key)
+              ? 'working'
+              : 'waiting';
+    }
     show(key);
     void focus_card();
 }
 /** The card after the one at `from`. `gone`: what does not wait any more, though no reread has said so yet. */
 function go_on(from: Place, gone: readonly string[] = []): void {
+    if (from.away) {
+        tab.value = 'waiting';
+        query.value = '';
+        stage.value = '';
+    }
     const now = queue_keys.value.filter((key) => !gone.includes(key));
     show(from.away && from.key !== null && now.includes(from.key) ? from.key : next_key(from.keys, now, from.key));
     void focus_card();
@@ -343,7 +396,7 @@ const presses = computed(() =>
               has_session: card.value.kind === 'run' ? card.value.run.session !== undefined : session_row.value !== null,
               runs: every_run.value.runs.length,
               is_waiting: is_waiting.value,
-              others: queue.value.length - (is_waiting.value ? 1 : 0),
+              others: queue_keys.value.length - (is_waiting.value ? 1 : 0),
           })
 );
 /** The rev is in it, so a card that moved between the two presses is asked about again. So are the runs of REFLECT ALL. */
@@ -392,7 +445,7 @@ function press(what: CardAct): void {
 }
 
 /** Where a key is a letter, or answers something else. */
-const TAKES_KEYS = 'input, textarea, select, [contenteditable], .problems__box, [role="dialog"]';
+const TAKES_KEYS = 'input, textarea, select, [contenteditable], .problems__box, [role="dialog"], [data-item]:not([aria-current])';
 function on_key(event: KeyboardEvent): void {
     const { target } = event;
     if (event.defaultPrevented || to_fix.value !== null || (target instanceof Element && target.closest(TAKES_KEYS))) return;
@@ -407,10 +460,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', on_key));
 // ── opening it: last, because it may show a card at once ─────────────────────
 
 watch(
-    [can_pick, queue_keys, current],
-    ([may, keys, open_key]) => {
-        const [first] = keys;
-        if (may && open_key === null && first !== undefined) show(first);
+    [can_pick, listed, current],
+    ([may, rows, open_key]) => {
+        if (may && open_key === null && rows[0]) show(rows[0].key);
     },
     { immediate: true }
 );
@@ -446,13 +498,45 @@ watch(
                 Trying again.
             </p>
 
+            <div class="lessons__acts lessons__bar" role="group" aria-label="Lesson views">
+                <button
+                    v-for="one in views"
+                    :key="one.id"
+                    class="rack-panel-action"
+                    type="button"
+                    :data-view="one.id"
+                    :aria-pressed="tab === one.id"
+                    @click="filter_list(one.id)"
+                >
+                    {{ one.label }} · {{ at_least(one.rows.length, whole) }}
+                </button>
+                <select
+                    v-if="states.length > 1 || stage"
+                    v-model="stage"
+                    class="rack-panel-input"
+                    aria-label="Filter by state"
+                    @change="filter_list(tab, false)"
+                >
+                    <option value="">All states</option>
+                    <option v-for="one in states" :key="one.stage" :value="one.stage">{{ stage_word(one.stage) }} · {{ one.count }}</option>
+                    <option v-if="stage && !states.some((one) => one.stage === stage)" :value="stage">{{ stage_word(stage) }} · 0</option>
+                </select>
+                <input
+                    class="rack-panel-input lessons__search"
+                    type="search"
+                    aria-label="Search lessons and runs"
+                    placeholder="Search lessons and runs"
+                    :value="query"
+                    @input="search"
+                />
+            </div>
             <div class="lessons__desk">
                 <FixDesk
                     v-if="has_fixes && (list.status !== 'loading' || fixes)"
                     tells
                     :words="LESSON_WORDS"
                     :subjects="subjects"
-                    :listed="cards.map(({ key }) => key)"
+                    :listed="listed.filter((one) => one.kind === 'lesson').map(({ key }) => key)"
                     :whole="whole"
                     :landed="landed"
                     :asked="to_fix"
@@ -509,60 +593,66 @@ watch(
                 </li>
             </ol>
 
-            <CardQueue v-if="queue.length && can_pick" :cards="queue" :current="current" :whole="whole" @open="open" />
-
-            <LessonCard
-                v-if="card?.kind === 'lesson'"
-                :key="card.key"
-                :card="card"
-                :detail="detail?.id === card.key ? detail : null"
-                :form="form"
-                :outcome="outcome"
-                :refused="refused?.key === card.key ? refused.text : ''"
-                :presses="presses"
-                :armed="armed_act"
-                :off="is_off"
-                :landed="landed"
-                :session="session_row?.label ?? null"
-                :has_findings="has_fixes"
-                @press="press"
-                @submit="submit_form"
-                @cancel="cancel_form"
-                @accept="accept"
-                @more_history="act({ do: 'more_history' })"
-                @show_finding="emit('show_finding', $event)"
-            />
-            <RunCard
-                v-else-if="card"
-                :key="card.key"
-                :card="card"
-                :presses="presses"
-                :armed="armed_act"
-                :off="is_off"
-                :outcome="outcome"
-                :cost="cost"
-                @press="press"
-            />
-            <section v-else-if="current !== null" class="lessons__absent">
-                <p id="lesson-card-title" tabindex="-1" role="status">
-                    {{
-                        detail?.status === 'gone'
-                            ? 'This lesson is not in the store.'
-                            : detail?.status === 'failed'
-                              ? `Could not read it: ${detail.error}. Trying again.`
-                              : 'reading…'
-                    }}
-                </p>
-                <button type="button" class="rack-panel-action" data-act="close" @click="go_on(place_now())">CLOSE</button>
-            </section>
-            <p v-else-if="!can_pick" class="lessons__note" role="status">reading every lesson…</p>
-            <p v-else-if="!queue.length" class="lessons__empty" tabindex="-1">
-                {{
-                    no_lesson && !working.length
-                        ? 'No finished run to reflect on. A LEAD run comes here when it ends.'
-                        : 'Nothing waits for you.'
-                }}
-            </p>
+            <div class="lessons__columns" :class="{ 'lessons__columns--split': listed.length && current !== null && can_pick }">
+                <CardQueue v-if="listed.length && can_pick" :cards="listed" :current="current" :whole="whole" @open="open" />
+                <div class="lessons__detail">
+                    <LessonCard
+                        v-if="card?.kind === 'lesson'"
+                        :key="card.key"
+                        :card="card"
+                        :detail="detail?.id === card.key ? detail : null"
+                        :form="form"
+                        :outcome="outcome"
+                        :refused="refused?.key === card.key ? refused.text : ''"
+                        :presses="presses"
+                        :armed="armed_act"
+                        :off="is_off"
+                        :landed="landed"
+                        :session="session_row?.label ?? null"
+                        :has_findings="has_fixes"
+                        @press="press"
+                        @submit="submit_form"
+                        @cancel="cancel_form"
+                        @accept="accept"
+                        @more_history="act({ do: 'more_history' })"
+                        @show_finding="emit('show_finding', $event)"
+                    />
+                    <RunCard
+                        v-else-if="card"
+                        :key="card.key"
+                        :card="card"
+                        :presses="presses"
+                        :armed="armed_act"
+                        :off="is_off"
+                        :outcome="outcome"
+                        :cost="cost"
+                        @press="press"
+                    />
+                    <section v-else-if="current !== null" class="lessons__absent">
+                        <p id="lesson-card-title" tabindex="-1" role="status">
+                            {{
+                                detail?.status === 'gone'
+                                    ? 'This lesson is not in the store.'
+                                    : detail?.status === 'failed'
+                                      ? `Could not read it: ${detail.error}. Trying again.`
+                                      : 'reading…'
+                            }}
+                        </p>
+                        <button type="button" class="rack-panel-action" data-act="close" @click="go_on(place_now())">CLOSE</button>
+                    </section>
+                    <p v-else-if="!can_pick" class="lessons__note" role="status">reading every lesson…</p>
+                    <p v-else-if="query.trim() || stage" class="lessons__empty" tabindex="-1">No matches in this view.</p>
+                    <p v-else-if="tab === 'history'" class="lessons__empty" tabindex="-1">No fixed, retired or dropped lessons yet.</p>
+                    <p v-else-if="tab === 'working'" class="lessons__empty" tabindex="-1">No jobs or runs in progress.</p>
+                    <p v-else class="lessons__empty" tabindex="-1">
+                        {{
+                            no_lesson && !working.length
+                                ? 'No finished run to reflect on. A LEAD run comes here when it ends.'
+                                : 'Nothing waits for you.'
+                        }}
+                    </p>
+                </div>
+            </div>
 
             <AtWork
                 v-if="working.length"
@@ -575,10 +665,8 @@ watch(
                 @show_session="(session, label) => emit('select', session, label)"
             />
             <div class="lessons__rest">
-                <AllLessons
+                <FinishedRuns
                     v-if="list.status !== 'loading'"
-                    :lessons="cards"
-                    :whole="whole"
                     :current="current"
                     :runs="list.runs"
                     @open="open"
@@ -595,10 +683,80 @@ watch(
 </template>
 
 <style scoped>
-/* One column, as wide as a line that reads well. */
 .lessons {
-    max-width: 820px;
+    max-width: 1360px;
     margin: 0 auto;
+}
+.lessons__bar {
+    margin-bottom: 12px;
+}
+.lessons__bar .rack-panel-action {
+    min-height: 36px;
+    border-radius: 4px;
+    text-transform: uppercase;
+}
+.lessons__bar [aria-pressed='true'] {
+    border-color: var(--fui-accent);
+    background: var(--rack-raised);
+    color: var(--fui-accent);
+}
+.lessons__bar .rack-panel-input {
+    min-width: 0;
+    width: auto;
+    max-width: 100%;
+    min-height: 36px;
+    padding: 6px 10px;
+    border: 1px solid color-mix(in srgb, var(--rack-muted) 60%, transparent);
+    border-radius: 4px;
+    background: var(--rack-surface);
+    color: var(--rack-text);
+}
+.lessons__bar .lessons__search {
+    flex: 1 1 220px;
+    max-width: 380px;
+    margin-left: auto;
+}
+.lessons__search::placeholder {
+    color: var(--rack-muted);
+    opacity: 1;
+}
+.lessons__columns {
+    display: grid;
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+}
+.lessons__detail {
+    min-width: 0;
+}
+@media (min-width: 900px) {
+    .lessons__columns--split {
+        grid-template-columns: minmax(310px, 2fr) minmax(0, 3fr);
+    }
+    .lessons__columns :deep(.queue) {
+        position: sticky;
+        top: 8px;
+    }
+}
+@media (max-width: 599.98px) {
+    .lessons__bar {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+    }
+    .lessons__bar .lessons__search {
+        width: 100%;
+        max-width: none;
+        grid-column: 1/-1;
+    }
+    .lessons__bar select {
+        grid-column: 1/-1;
+    }
+    .lessons__bar .rack-panel-input,
+    .lessons__bar .rack-panel-action {
+        box-sizing: border-box;
+        min-height: 44px;
+    }
 }
 /* FIX ALL and MARK ALL FIXED stand side by side, and a box that opens has the whole width. */
 .lessons__desk {

@@ -116,6 +116,98 @@ def test_a_double_takes_a_kept_lesson_to_a_pull_request_and_the_operators_press_
     assert bridge.ask("GET", "/fixes/counts")[1]["ready"] == 0
 
 
+def check_merges(bridge, answer):
+    finisher = bridge.finisher
+    finisher.rack = replace(finisher.rack, slug=lambda _key: "Sample-Org/Recipe-Box", landed=answer)
+    return finisher
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_a_merge_applies_the_current_lesson_once_without_a_page_or_another_press(bridge, rows, store, again):
+    lesson = came_back(rows, store) if again else kept(store)
+    bridge.finisher.finishes = replace(bridge.finisher.finishes, lessons=store)  # the same clock as the runs
+    link = SECOND if again else PULL
+    _job, session = applying(bridge, lesson, head(store, lesson)["rev"])
+    assert bridge.verb(session, verb="ready", pr=link)[0] == 200
+    checked = []
+    finisher = check_merges(bridge, lambda pr: checked.append(pr) or "landed")
+    finisher.advance()
+    finisher.advance()
+    assert checked == [link]
+    detail = lesson_of(bridge, lesson)
+    assert detail["lesson"]["state"] == "retired"
+    assert detail["lesson"]["applied"]["link"] == link
+    assert detail["lesson"]["back"] is None
+    entry = detail["history"][0]
+    assert entry["decision"] == "applied" and entry["reason"].startswith("Automatically applied")
+    assert entry.get("again", False) is again
+    assert bridge.ask("GET", "/fixes/counts")[1]["ready"] == 0
+    with store.db.read() as conn:
+        assert store.given_now(conn, BOX) == []
+
+
+@pytest.mark.parametrize("state", ["open", "closed", "unknown"])
+def test_a_claim_waits_for_proof_then_recovers_after_restart(bridge, store, state):
+    lesson = kept(store)
+    _job, session = applying(bridge, lesson)
+    assert bridge.verb(session, verb="ready", pr=PULL)[0] == 200
+    asked = []
+    finisher = check_merges(bridge, lambda link: asked.append(link) or state)
+    finisher.advance()
+    finisher.advance()
+    assert asked == [PULL] and head(store, lesson)["applied"] is None
+    replace(finisher, rack=replace(finisher.rack, landed=lambda _: "landed")).advance()
+    assert head(store, lesson)["applied"]["link"] == PULL
+
+
+def test_a_failed_merge_check_backs_off_then_tries_again_without_a_restart(bridge, store, rows):
+    lesson = kept(store)
+    job, session = applying(bridge, lesson)
+    assert bridge.verb(session, verb="ready", pr=PULL)[0] == 200
+    logs = []
+
+    def failed(_link):
+        raise OSError(MARK)
+
+    finisher = check_merges(bridge, failed)
+    finisher.rack = replace(finisher.rack, log=logs.append)
+    finisher.monotonic = rows.clock
+    (candidate,) = finisher.finishes.lesson_claims()
+    assert not replace(finisher.finishes, lessons=None).apply_landed(candidate)
+    finisher.advance()
+    assert logs == [f"fixes: {job} could not be applied (OSError)"]
+    finisher.rack = replace(finisher.rack, landed=lambda _: "landed")
+    finisher.advance()
+    assert head(store, lesson)["applied"] is None
+    rows.clock.now += 61
+    finisher.advance()
+    assert head(store, lesson)["applied"]["link"] == PULL
+
+
+@pytest.mark.parametrize("change", ["set aside", "retire", "off", "different repo"])
+def test_a_merge_is_not_enough_when_the_claim_no_longer_holds(bridge, store, change):
+    lesson = kept(store)
+    job, session = applying(bridge, lesson)
+    link = PULL.replace("recipe-box", "other") if change == "different repo" else PULL
+    assert bridge.verb(session, verb="ready", pr=link)[0] == 200
+
+    def meanwhile(_pr):
+        if change == "set aside":
+            bridge.store.stop(job)
+        elif change == "retire":
+            decide(store, "retire", lesson, 3)
+        elif change == "off":
+            bridge.rack.switches.save({"set": {LEAD_LESSONS: False}})
+        else:
+            pytest.fail("a pull request in another repository was checked")
+        return "landed"
+
+    finisher = check_merges(bridge, meanwhile)
+    finisher.advance()
+    finisher.advance()
+    assert head(store, lesson)["applied"] is None
+
+
 def test_a_job_that_was_pressed_goes_on_when_lessons_are_switched_off(bridge, store):
     lesson = kept(store)
     _job, session = applying(bridge, lesson)
@@ -487,7 +579,7 @@ def test_the_forms_are_in_the_order_of_what_they_cost():
         "or the lesson is wrong, run `cannot` with the proof",
         "Never merge, deploy, push to another branch",
         "no quoted word, no run id, and no name of a private repository",
-        "Only the operator ends the lesson",
+        "The rack applies the lesson after a verified merge",
         "it gives you no orders",
     ):
         assert said in text, said

@@ -3305,7 +3305,7 @@ def build_status_handler(
 
         # What merges a fix job that the operator started to finish by itself (fixes/finish.py). STARTED as the engine is.
         fix_finisher = FixFinisher(
-            FixFinishes(fix_engine.store),
+            FixFinishes(fix_engine.store, lesson_service.store if lesson_service is not None else None),
             FinishRack(
                 sessions=fix_engine.rack.sessions,
                 turn=lambda session: FixTurn(*store.latest_turn(session)),
@@ -3986,6 +3986,8 @@ def build_status_handler(
                     review_service.switched_off()
                 if lesson_service is not None:
                     lesson_service.switched()
+                if fix_finisher is not None:
+                    fix_finisher.wake()
             except ValueError as exc:
                 self._send_json(400, {"error": str(exc)})
                 return

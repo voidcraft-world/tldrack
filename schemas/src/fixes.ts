@@ -15,7 +15,7 @@
  * - **At most `limit` jobs are at work**, `starting` and `working` together. Lowering it stops nothing.
  * - **A job ends in a pull request, and settles nothing.** `ready` adds a claim to the problem or the lesson, in the same
  *   transaction, with the job's id as a finding claim's `submission_id`. So it is there once, also when the reply was lost.
- *   Only the operator applies a lesson, and resolves a problem, by a press or by the START of a job that finishes by itself.
+ *   Applying a lesson after a verified merge: owned by `bridge/tldrack/fixes/finish.py` — see the note there.
  * - **Nothing merges unless the START said so.** The operator can ask that a problem's job *finishes by itself* (`finish`), with
  *   the START or later, and can take it away until it has merged. Then the bridge merges the pull request once all of
  *   `bridge/tldrack/fixes/finish.py` § WHAT MUST HOLD does, proves that it landed, resolves the problem and closes the session.

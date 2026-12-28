@@ -93,7 +93,7 @@ export function lessons_page() {
         /** The state and the lesson, or the title, of the open card. */
         shown: () => [card().attributes('data-stage'), card().get('#lesson-card-title').text()],
         at: () => page().get('.queue__at').text(),
-        squares: () => page().findAll('[data-square]').map((one) => one.attributes('data-square')),
+        items: () => page().findAll('[data-item]').map((one) => one.attributes('data-item')),
         told: () => page().get('.lessons__told [role=status]').text(),
         text: () => section().text(),
         close(): void {

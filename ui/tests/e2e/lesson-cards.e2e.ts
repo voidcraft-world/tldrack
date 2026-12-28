@@ -1,11 +1,11 @@
 /**
- * Journey: LESSONS as one card at a time, with a finished run taken all the way twice. On the desk by its keys, from a page with no
- * lesson that says how one comes to be: REFLECT, the draft, KEEP, FIX, its pull request, that it landed, MARK FIXED. On a phone by
+ * Journey: LESSONS from the waiting list to History, with a finished run taken all the way twice. On the desk by its keys, from a page with no
+ * lesson that says how one comes to be: REFLECT, the draft, KEEP, FIX, its pull request, that it landed, HISTORY. On a phone by
  * touch, the same. After each press the next card is there with the focus on its title, and one line says what was done.
  *
  * The bridge, the sessions, their worktrees and the store are real. The agents and GitHub are doubles: owned by
  * `scripts/review_double.py`. Every state of a card, and each refusal: `ui/tests/components/lessons-tab.spec.ts`. EDIT, DROP, a
- * reading that fails, and the briefs a lesson reaches: `lessons.e2e.ts`. MARK ALL FIXED: `fixes.e2e.ts`.
+ * reading that fails, and the briefs a lesson reaches: `lessons.e2e.ts`. Applying a lesson from a finding: `fixes.e2e.ts`.
  *
  * Planted breaks: `return null` in `press_for_key` (`src/findings-page/lesson-cards.ts`) fails this at the desk's REFLECT;
  * `min-height: 30px` for `.card__press` (`src/findings-page/CardFrame.vue`) fails it at "as large as a finger".
@@ -32,7 +32,7 @@ interface Hands {
     press: (act: string) => Promise<void>;
 }
 
-describe('one card at a time', { timeout: 300_000 }, () => {
+describe('review lessons from the list', { timeout: 300_000 }, () => {
     let page: Page;
     let read = 0;
     const card = (on: Page, stage: string): Locator => on.locator(`.card[data-stage="${stage}"]`);
@@ -46,7 +46,7 @@ describe('one card at a time', { timeout: 300_000 }, () => {
 
     before(async () => {
         await start_rack({ reviewer: 'double', lesson_draw: 0 });
-        origin_repository();
+        origin_repository('example/shop');
         for (const key of ['shared_memory', 'lead_lessons']) await set_feature(key, true);
         review_double.github({ [pull(12)]: 'open', [pull(13)]: 'landed' });
     });
@@ -88,18 +88,20 @@ describe('one card at a time', { timeout: 300_000 }, () => {
         assert.equal(status, 0, stderr);
     }
 
-    /** MARK FIXED, pressed twice, and the lesson found again. */
-    async function to_fixed({ page, press }: Hands, id: string, link: string, cue: string): Promise<void> {
-        await card(page, 'landed').locator('.lesson-card__now', { hasText: '· landed' }).waitFor({ timeout });
-        await press('mark');
-        await page.locator('[data-act="mark"]', { hasText: 'PRESS AGAIN' }).waitFor({ timeout });
-        assert.equal((await read_lessons<LessonDetailReply>({ id })).lesson!.applied, null, 'one press marks nothing');
-        await press('mark');
-        await told(page, `Fixed: When ${cue}`);
-        await page.getByText('0 queued · 1 ready').waitFor({ state: 'hidden', timeout: 3_000 }); // before the next poll says so
-        assert.equal((await read_lessons<LessonDetailReply>({ id })).lesson!.applied?.link, link);
-        await page.locator('[data-act="back"]').click({ timeout });
-        await card(page, 'fixed').locator('.lesson-card__now', { hasText: 'Became code in' }).waitFor({ timeout });
+    /** The bridge verifies the merge without a manual decision. History retains the change and how it was applied. */
+    async function to_fixed(on: Page, id: string, link: string): Promise<void> {
+        await eventually(
+            'the bridge applied the lesson',
+            async () => (await read_lessons<LessonDetailReply>({ id })).lesson?.applied?.link === link,
+            { timeout_ms: START_MS }
+        );
+        await come_back(on);
+        await on.locator('[data-view="history"]').click({ timeout });
+        await on.locator(`[data-item="${id}"]`).click({ timeout });
+        await card(on, 'fixed').locator('.lesson-card__now', { hasText: 'Became code in' }).waitFor({ timeout });
+        const history = card(on, 'fixed').locator('[data-fold="history"]');
+        await history.locator('summary').click({ timeout });
+        await history.getByText('Automatically applied', { exact: false }).waitFor({ timeout });
     }
 
     test('on the desk, by its keys, from no lesson to one that is code', async () => {
@@ -114,7 +116,7 @@ describe('one card at a time', { timeout: 300_000 }, () => {
             },
         };
         await page.locator('.lessons__path').waitFor({ timeout });
-        assert.deepEqual(await page.locator('.lessons__path b').allInnerTexts(), ['1 REFLECT', '2 KEEP', '3 FIX', '4 MARK FIXED']);
+        assert.deepEqual(await page.locator('.lessons__path b').allInnerTexts(), ['1 REFLECT', '2 KEEP', '3 FIX', '4 HISTORY']);
         const words = { cue: 'a step renames a column', lesson: 'Search the views for the old name first.' };
         const id = await to_kept(hands, run, words);
         assert.equal(await page.locator('.lessons__path').count(), 0, 'there is a lesson now');
@@ -124,9 +126,7 @@ describe('one card at a time', { timeout: 300_000 }, () => {
 
         review_double.github({ [pull(12)]: 'landed', [pull(13)]: 'landed' });
         await restart_bridge(); // which forgets that it was open
-        await come_back(page); // as from the pull request that was merged
-        await to_fixed(hands, id, pull(12), words.cue);
-        await focus_on_title(page);
+        await to_fixed(page, id, pull(12));
         assert.deepEqual(problems(page), []);
         await page.close();
     });
@@ -151,10 +151,10 @@ describe('one card at a time', { timeout: 300_000 }, () => {
         const words = { cue: 'a step counts a shelf', lesson: 'Count the lower shelf first.' };
         const id = await to_kept(hands, run, words);
         await focus_on_title(page);
-        await page.locator('[data-fold="all"] > summary').tap({ timeout });
+        await page.locator('[data-view="all"]').tap({ timeout });
         await fits('a kept lesson, and all of them');
         await to_ready(hands, id, pull(13));
-        await to_fixed(hands, id, pull(13), words.cue);
+        await to_fixed(page, id, pull(13));
         await fits('a fixed one');
         assert.deepEqual(problems(page), []);
     });

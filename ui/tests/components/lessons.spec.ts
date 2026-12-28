@@ -28,7 +28,8 @@ const fold = (name: string) => p.card().get(`[data-fold="${name}"]`);
 /** Open one from ALL LESSONS: it waits for nothing. */
 async function open_card(id: string): Promise<void> {
     await p.open();
-    await p.page().get(`[data-lesson="${id}"]`).trigger('click');
+    await p.page().get('[data-view="all"]').trigger('click');
+    await p.page().get(`[data-item="${id}"]`).trigger('click');
     await settle();
 }
 const folds = () => p.card().findAll('details').map((one) => one.get('summary').text());
@@ -240,7 +241,7 @@ test('what was typed stays while another card is open, and after a refusal', asy
     await settle();
     expect(p.card().get('.card__said').text()).toContain('the store is full');
     for (const seq of [1, 2]) {
-        await p.page().get(`[data-square="${id_of(seq)}"]`).trigger('click');
+        await p.page().get(`[data-item="${id_of(seq)}"]`).trigger('click');
         await settle();
     }
     expect(p.page().get<HTMLTextAreaElement>('[data-field="reason"]').element.value).toBe('Too narrow.');
@@ -267,7 +268,8 @@ test('it lists the steps that got it and those held back, with why, whether the 
     expect(p.text()).not.toContain('older wrong report');
     p.bridge.details[WHOLE.lesson!.id] = { ...steps, history: history.slice(0, 1), next_before: history[0]!.rev };
     await p.press('skip');
-    await p.page().get(`[data-lesson="${WHOLE.lesson!.id}"]`).trigger('click');
+    await p.page().get('[data-view="all"]').trigger('click');
+    await p.page().get(`[data-item="${WHOLE.lesson!.id}"]`).trigger('click');
     await settle();
     expect(p.text()).toContain('3 older wrong reports not read yet');
 });

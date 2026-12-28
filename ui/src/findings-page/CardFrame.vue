@@ -133,10 +133,16 @@ defineSlots<{ default: () => unknown; said?: () => unknown; foot?: () => unknown
     background: var(--rack-raised);
 }
 .card__foot :deep(.card__press--main) {
-    border-color: var(--fui-accent);
-    background: color-mix(in srgb, var(--fui-accent) 16%, transparent);
+    background: var(--color-accent-green, #93ffd4);
+    border-color: transparent;
+    color: var(--rack-base);
 }
-.card__foot :deep(.card__press--armed) {
+.card__foot :deep(.card__press--main:hover:not(:disabled)) {
+    background: color-mix(in srgb, var(--color-accent-green, #93ffd4) 85%, var(--rack-base));
+}
+.card__foot :deep(.card__press--armed),
+.card__foot :deep(.card__press--armed:hover:not(:disabled)) {
+    background: transparent;
     border-color: var(--fui-warn);
     color: var(--fui-warn);
 }
@@ -162,6 +168,7 @@ kbd {
         padding: 16px 14px 8px;
     }
     .card__foot {
+        position: static;
         padding: 10px 14px;
     }
     .card__foot :deep(.card__press) {
