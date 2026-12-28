@@ -1289,11 +1289,6 @@ function state_color(agent: OfficeAgent): string {
                 FIT
             </button>
         </div>
-        <span
-            v-if="stale || (rack && !rack.reachable)"
-            :class="['fui-tag', 'fui-tag--warn', 'office__stale', { 'office__stale--top': mode === 'repo' }]"
-            >{{ stale ? 'STALE' : 'BRIDGE' }}</span
-        >
 
         <section v-if="unavailable" class="fui-panel office__notice" role="status">3D unavailable · WebGL could not start</section>
         <section v-else-if="notice" class="fui-panel office__notice" role="status">
@@ -1307,17 +1302,24 @@ function state_color(agent: OfficeAgent): string {
             </p>
         </section>
 
-        <aside v-if="!embedded && !closeup && inspected_agent" class="fui-panel office__map" aria-label="Selected agent activity">
-            <button
-                class="fui-btn office__map-close"
-                type="button"
-                aria-label="Close activity map"
-                @click="dismissed_map = inspected_session"
+        <div class="office__dock">
+            <span
+                v-if="stale || (rack && !rack.reachable)"
+                :class="['fui-tag', 'fui-tag--warn', 'office__stale', { 'office__stale--top': mode === 'repo' }]"
+                >{{ stale ? 'STALE' : 'BRIDGE' }}</span
             >
-                ×
-            </button>
-            <AgentActivityMap :agent="inspected_agent" :stale="stale || !rack?.reachable || rack?.frozen" />
-        </aside>
+            <aside v-if="!embedded && !closeup && inspected_agent" class="fui-panel office__map" aria-label="Selected agent activity">
+                <button
+                    class="fui-btn office__map-close"
+                    type="button"
+                    aria-label="Close activity map"
+                    @click="dismissed_map = inspected_session"
+                >
+                    ×
+                </button>
+                <AgentActivityMap :agent="inspected_agent" :stale="stale || !rack?.reachable || rack?.frozen" />
+            </aside>
+        </div>
 
         <!-- The right-click menu. Entries and words: owned by office-menu.ts — see the note there. -->
         <div
@@ -1467,9 +1469,8 @@ function state_color(agent: OfficeAgent): string {
 }
 /* Give the camera and its overlays the space above the session row, even in a short pane. */
 .office__stage,
-.office__map,
-.office__stale {
-    grid-row: 1 / 2;
+.office__dock {
+    grid-area: 1 / 1;
 }
 .office__stage {
     position: absolute;
@@ -1726,15 +1727,44 @@ function state_color(agent: OfficeAgent): string {
 .office__switch {
     min-height: 32px;
 }
+/* The bottom edge has one owner: the tag at its left, the map at its right, and the tag above the map where the row is too
+   narrow for both. Not positioned, so the repository's tag can leave it. */
+.office__dock {
+    z-index: 1;
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+    min-height: 0;
+    padding: 0 10px 10px 8px;
+    pointer-events: none;
+}
+/* The controls' room at the top. The tag alone needs none, and a short embedded pane has none to give. */
+.office__dock:has(.office__map) {
+    padding-top: 60px;
+}
 .office__stale {
-    position: absolute;
-    left: 8px;
-    bottom: 8px;
+    flex: none;
 }
 /* The verb bar holds the bottom edge in the repository. */
 .office__stale--top {
+    position: absolute;
     top: 8px;
-    bottom: auto;
+    left: 8px;
+}
+@container (max-width: 480px) {
+    .office__dock {
+        flex-direction: column;
+        justify-content: flex-end;
+    }
+    .office__stale {
+        align-self: flex-start;
+    }
+}
+/* The lens is on a second line here. */
+@container (max-width: 345px) {
+    .office__dock:has(.office__map) {
+        padding-top: 104px;
+    }
 }
 @media (pointer: coarse) {
     .office__fit,
@@ -1774,13 +1804,14 @@ function state_color(agent: OfficeAgent): string {
     opacity: 0.8;
 }
 .office__map {
-    position: absolute;
-    right: 10px;
-    bottom: 10px;
-    width: min(390px, calc(100% - 20px));
-    max-height: calc(100% - 70px);
+    box-sizing: border-box;
+    width: min(390px, 100%);
+    min-height: 0;
+    max-height: 100%;
+    margin-left: auto;
     display: flex;
     flex-direction: column;
+    pointer-events: auto;
 }
 .office__map > .activity-map {
     max-height: min(480px, calc(100dvh - 110px));
