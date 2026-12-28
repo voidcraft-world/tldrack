@@ -37,6 +37,8 @@
     --fui-control-line: #2b4446;
     --fui-control-dim: #4d6466;
 
-    /* The mono stack of every head, tag and readout. */
-    --fui-mono: "SF Mono", "Monaco", "Cascadia Code", "Roboto Mono", Consolas, monospace;
+    /* The mono stack of every head, tag and readout. JetBrains Mono is bundled (mono-fonts.css), so its
+       bold is real everywhere. "SF Mono" is not named: Chrome does not match it, and the old stack
+       fell to Monaco, which has one weight and a smeared bold. */
+    --fui-mono: 'JetBrains Mono', Menlo, 'Cascadia Code', Consolas, monospace;
 }

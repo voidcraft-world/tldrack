@@ -71,7 +71,7 @@
             <li class="st-row">
                 <div class="st-row__body">
                     <label class="st-row__title" for="st-family">Typeface</label>
-                    <p class="st-row__text">Missing fonts fall back to the next available typeface.</p>
+                    <p class="st-row__text">JetBrains, Plex and Atkinson come with the rack. Expressway needs your own installed copy.</p>
                 </div>
                 <!-- Bound to the STACK, so a stored value the menu does not offer leaves the control blank
                      and never claims to be the default (the rack's FAMILY menu keeps the same rule). -->
@@ -81,7 +81,9 @@
                     :value="options.font_family"
                     @change="apply({ font_family: ($event.target as HTMLSelectElement).value })"
                 >
-                    <option v-for="font in TERMINAL_FONT_FAMILIES" :key="font.stack" :value="font.stack">{{ font.label }}</option>
+                    <option v-for="font in font_families" :key="font.stack" :value="font.stack" :disabled="font.disabled">
+                        {{ font.label }}
+                    </option>
                 </select>
             </li>
             <li class="st-row">
@@ -120,7 +122,6 @@ import {
     MAX_TERMINAL_FONT_SIZE,
     MIN_TERMINAL_FONT_SIZE,
     RENDER_OPTIONS_STORAGE_KEY,
-    TERMINAL_FONT_FAMILIES,
     TERMINAL_FONT_STEP_PX,
     TERMINAL_RENDERERS,
     TERMINAL_THEMES,
@@ -128,11 +129,14 @@ import {
     clamp_font_size,
     clamp_render_options,
     load_render_options,
+    offered_font_families,
     save_render_options,
     type TerminalRenderOptions,
 } from '../engine/terminal/terminal-render-options.ts';
+import { is_proportional_font_installed } from '../engine/terminal/terminal-fonts.ts';
 
 const options = ref<TerminalRenderOptions>(load_render_options());
+const font_families = offered_font_families(is_proportional_font_installed);
 
 /** Every edit goes through the clamp, then the store: a value the terminal could not draw is never saved. */
 function apply(patch: Partial<TerminalRenderOptions>): void {

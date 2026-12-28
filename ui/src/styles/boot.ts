@@ -24,6 +24,7 @@
  * shared classes (`fui-panel.css` owns the full note).
  */
 import './roboto.css';
+import './mono-fonts.css';
 import './tokens.css';
 import './fui-panel.css';
 import '../config/fui-motion-flags.ts';

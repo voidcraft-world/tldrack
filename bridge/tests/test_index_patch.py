@@ -3,6 +3,7 @@ import json
 import re
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -97,6 +98,37 @@ def test_osc52_handler_is_installed_and_never_writes_to_the_pty():
     # A clipboard escape must only ever reach the clipboard — never typed back into the shell.
     for forbidden in ("term.input", "term.paste", "postMessage"):
         assert forbidden not in handler
+
+
+# ── The bundled typefaces ────────────────────────────────────────────────
+
+
+def test_the_bundled_fonts_are_the_ones_the_build_ships():
+    owner = Path(__file__).resolve().parents[2] / "ui/src/engine/terminal/terminal-fonts.ts"
+    declared = re.search(r"BUNDLED_TERMINAL_FONTS = \[(.*?)\]", owner.read_text(encoding="utf-8"), re.DOTALL)
+    listed = re.search(r"var WEB_FONTS = \[(.*?)\]", INJECTED_SCRIPT, re.DOTALL)
+    assert declared and listed
+    names = re.findall(r"'([^']+)'", declared.group(1))
+    assert names
+    assert re.findall(r"'([^']+)'", listed.group(1)) == names
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_only_a_bundled_family_at_the_head_of_the_stack_is_fetched():
+    source = _slice("var WEB_FONTS", "function load_web_font")
+    searches = {
+        "?fontFamily=%22JetBrains%20Mono%22%2C%20Menlo%2C%20monospace": "JetBrains Mono",
+        "?arg=a&fontFamily=IBM+Plex+Mono": "IBM Plex Mono",
+        "?fontFamily=Menlo%2C%20%22JetBrains%20Mono%22": None,
+        "?fontFamily=..%2F..%2Fsnapshot": None,
+        "?fontFamily=": None,
+        "": None,
+    }
+    program = source + "\nprocess.stdout.write(JSON.stringify(JSON.parse(process.argv[1]).map(picked_web_font)));"
+    result = subprocess.run(
+        ["node", "-e", program, json.dumps(list(searches))], capture_output=True, text=True, timeout=20, check=True
+    )
+    assert json.loads(result.stdout) == list(searches.values())
 
 
 # ── Find on screen (a FOR YOU task's text) ───────────────────────────────

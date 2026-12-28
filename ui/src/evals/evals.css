@@ -49,7 +49,7 @@
     --ev-rest-3: #bebdb4;
 
     --ev-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-    --ev-mono: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, monospace;
+    --ev-mono: Menlo, 'Cascadia Code', Consolas, monospace;
 }
 
 @media (prefers-color-scheme: dark) {

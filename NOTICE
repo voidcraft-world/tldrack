@@ -74,6 +74,15 @@ lockfile is the record for any later release.
   @fontsource/roboto 5.3
                      OFL-1.1 for the font files: Copyright 2011 The Roboto
                      Project Authors (https://github.com/googlefonts/roboto-classic)
+  @fontsource/jetbrains-mono 5.3
+                     OFL-1.1 for the font files: Copyright 2020 The JetBrains
+                     Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+  @fontsource/ibm-plex-mono 5.3
+                     OFL-1.1 for the font files: Copyright 2017 IBM Corp.
+  @fontsource/atkinson-hyperlegible-mono 5.3
+                     OFL-1.1 for the font files: Copyright 2020-2024 The Atkinson
+                     Hyperlegible Mono Project Authors
+                     (https://github.com/googlefonts/atkinson-hyperlegible-next-mono)
   zod 4.6            MIT            Copyright (c) 2025 Colin McDonnell
 
 Each package's full licence text is in its own LICENSE file in node_modules

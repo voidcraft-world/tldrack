@@ -2,7 +2,7 @@
 .rack-tools {
     position: fixed; inset: 4px 8px auto; z-index: 20; pointer-events: none;
     display: grid; grid-template-columns: 1fr auto 1fr; align-items: start;
-    font: 12px "SF Mono", Menlo, Consolas, monospace; color: #dce9eb;
+    font: 12px Menlo, Consolas, monospace; color: #dce9eb;
 }
 .rack-tools [hidden], .rack-choices [hidden] { display: none !important; }
 .rack-tools button, .rack-limit, .rack-notice { pointer-events: auto; }
