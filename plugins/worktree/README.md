@@ -77,10 +77,12 @@ No new plugin registration or model-based supervisor is required.
 
 **release `each`** publishes a worker the tick it is ready (no error, no PR, `auto_pr` on), whatever
 its siblings are doing; the seal is not needed and one worker's failure stays on that worker. A worker
-with an OPEN PR that re-reports ready with a new tested head is a **follow-up**: the runner preflights
+with an OPEN PR that re-reports ready with a new tested head, title or body is a **follow-up**: the runner preflights
 it as a first publication, reads the PR (`gh pr view`), proves the PR head is an ancestor of the new
 head (`git merge-base --is-ancestor`) and pushes without `--force`; else the worker's error reads
-`a follow-up must fast-forward the open PR`. A merged or closed PR is recorded, never pushed to. Each
+`a follow-up must fast-forward the open PR`. The PR then gets the reported title and body, unless its text
+is no longer what the last report left (somebody edited it on GitHub): that text stays and the worker's row
+says `pr_text_kept`. A merged or closed PR is recorded, never pushed to. Each
 followed PR's `statusCheckRollup` is read at most once a minute (`ship.summarize_checks`); a failed
 read keeps the last one. `batch` groups get none of this and publish exactly as before.
 `capabilities.task_group_modes` (on `/state` and `/groups`) says all of it is here.

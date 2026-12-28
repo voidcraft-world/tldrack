@@ -20,6 +20,7 @@ from worktree.task_groups import (
     publishable,
     release_of,
     summary,
+    text_mark,
 )
 
 PARENT = {"parent_id": str(uuid.uuid4()), "parent_name": "lead"}
@@ -42,7 +43,10 @@ def run_group(store, workers=(), **modes):
     )
 
 
-def ready(store, group_id, branch, head=SHA):
+BODY = "What and how it was tested."
+
+
+def ready(store, group_id, branch, head=SHA, body=BODY):
     return store.report(
         group_id,
         {
@@ -51,7 +55,7 @@ def ready(store, group_id, branch, head=SHA):
             "head": head,
             "validated": True,
             "title": "Step",
-            "body": "What and how it was tested.",
+            "body": body,
         },
     )
 
@@ -291,11 +295,15 @@ def published(tmp_path):
     return path, origin, base, h1, git(path, "rev-parse", "HEAD")
 
 
-def gh_fake(monkeypatch, view=None, listed=None):
+def gh_fake(monkeypatch, view=None, listed=None, edits=None):
     original = runner.checked
     pushes = []
 
     def checked(command, cwd, timeout=10):
+        if command[:3] == ["gh", "pr", "edit"] and edits is not None:
+            assert command[3] == URL and command[4] == "--title" and command[6] == "--body-file"
+            edits.append((command[5], Path(command[7]).read_text()))
+            return URL
         if command[:2] == ["git", "push"]:
             pushes.append(command)
         if command[:3] == ["gh", "pr", "view"]:
@@ -310,25 +318,28 @@ def gh_fake(monkeypatch, view=None, listed=None):
     return pushes
 
 
-def follow_up_fixture(store, published):
+def follow_up_fixture(store, published, body=BODY):
     path, origin, base, h1, h2 = published
     group = run_group(store)
     group = store.join(group["id"], {"branch": "lead/s1", "start_sha": base})
-    group = ready(store, group["id"], "lead/s1", h2)
-    store.worker_result(group["id"], "lead/s1", pr_url=URL, pr_status="open", pr_state="open", pr_head=h1)
+    group = ready(store, group["id"], "lead/s1", h2, body)
+    opened_with = {"pr_head": h1, "pr_text": text_mark("Step", BODY)}
+    store.worker_result(group["id"], "lead/s1", pr_url=URL, pr_status="open", pr_state="open", **opened_with)
     group = store.get(group["id"])
     return group, group["workers"][0], [{"branch": "lead/s1", "path": str(path)}]
 
 
-def open_view(head):
-    return {"state": "OPEN", "headRefOid": head, "headRefName": "lead/s1", "baseRefName": "main"}
+def open_view(head, body=BODY):
+    refs = {"headRefOid": head, "headRefName": "lead/s1", "baseRefName": "main"}
+    return {"state": "OPEN", **refs, "title": "Step", "body": body}
 
 
 def test_follow_up_fast_forwards_the_open_pr_without_force(store, published, monkeypatch):
     path, origin, _base, h1, h2 = published
     group, member, managed = follow_up_fixture(store, published)
     pushes = gh_fake(monkeypatch, view=open_view(h1))
-    assert runner.follow_up(group, member, managed, "main") == {"pr_head": h2, "pr_state": "open", "error": None}
+    result = runner.follow_up(group, member, managed, "main")
+    assert (result["pr_head"], result["pr_state"], result["error"]) == (h2, "open", None)
     assert pushes == [["git", "push", "--no-follow-tags", "origin", f"{h2}:refs/heads/lead/s1"]]
     assert git(origin, "rev-parse", "refs/heads/lead/s1") == h2
 
@@ -356,6 +367,51 @@ def test_follow_up_on_a_finished_pr_records_it_and_never_pushes(store, published
     assert result["pr_state"] == state.lower() and "new step" in result["error"]
     assert ("closed_seen_at" in result) == (state == "CLOSED")
     assert pushes == [] and git(origin, "rev-parse", "refs/heads/lead/s1") == h1
+
+
+# GitHub answers a body saved in its own editor with CRLF, and may drop the last newline.
+@pytest.mark.parametrize("on_pr", [BODY, BODY + "\r\n"])
+def test_follow_up_gives_the_open_pr_the_re_reported_text(store, published, monkeypatch, on_pr):
+    _path, origin, _base, h1, h2 = published
+    group, member, managed = follow_up_fixture(store, published, body="What the review changed.")
+    edits = []
+    gh_fake(monkeypatch, view=open_view(h1, on_pr), edits=edits)
+    result = runner.follow_up(group, member, managed, "main")
+    assert edits == [("Step", "What the review changed.")] and git(origin, "rev-parse", "refs/heads/lead/s1") == h2
+    assert (result["pr_text"], result["pr_text_kept"]) == (text_mark("Step", "What the review changed."), False)
+
+
+def test_follow_up_with_the_same_text_edits_nothing(store, published, monkeypatch):
+    group, member, managed = follow_up_fixture(store, published)
+    gh_fake(monkeypatch, view=open_view(published[3]))  # an edit fails the test
+    assert runner.follow_up(group, member, managed, "main")["pr_text_kept"] is False
+
+
+def test_follow_up_keeps_a_description_edited_on_github(store, published, monkeypatch):
+    _path, origin, _base, h1, h2 = published
+    group, member, managed = follow_up_fixture(store, published, body="What the review changed.")
+    gh_fake(monkeypatch, view=open_view(h1, "The operator's own words."))  # an edit fails the test
+    result = runner.follow_up(group, member, managed, "main")
+    assert result["pr_text_kept"] is True and git(origin, "rev-parse", "refs/heads/lead/s1") == h2
+
+
+def test_a_new_text_alone_is_followed_up_once(store, published, monkeypatch):
+    path, _origin, base, _h1, h2 = published
+    group = store.join(run_group(store)["id"], {"branch": "lead/s1", "start_sha": base})
+    ready(store, group["id"], "lead/s1", h2)
+    listed = [{"url": URL, "headRefOid": h2, "headRefName": "lead/s1", "baseRefName": "main"}]
+    edits = []
+    pushes = gh_fake(monkeypatch, view=open_view(h2), listed=listed, edits=edits)
+    runs = runner.GroupRunner(store, lambda: [{"branch": "lead/s1", "path": str(path)}], path, "main", print, clock=lambda: 0.0)
+    runs.tick()  # the first publication
+    runs.tick()
+    assert edits == []
+    ready(store, group["id"], "lead/s1", h2, "With the links of the runs.")
+    runs.tick()
+    runs.tick()
+    after = store.get(group["id"])["workers"][0]
+    assert edits == [("Step", "With the links of the runs.")] and pushes == []
+    assert (after["pr_status"], after["error"], after["pr_text_kept"]) == ("open", None, False)
 
 
 def test_follow_up_still_runs_the_preflight(store, published, monkeypatch):

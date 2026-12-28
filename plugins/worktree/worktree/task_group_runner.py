@@ -7,6 +7,8 @@ Outcomes are read through rack/OPS polling; never send terminal input for status
 
 A follow-up head is pushed WITHOUT `--force`, after proving the open PR's head is its
 ancestor: an agent can add commits to its PR, never rewrite what a reviewer has seen.
+Its title and body follow the report too, but only over the text the last report left there:
+a description somebody edited on GitHub since is theirs, and stays (`pr_text_kept`).
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from worktree.task_groups import (
     publishable,
     releasable,
     release_of,
+    text_mark,
 )
 
 #: The least time between two CI reads of one worker's PR.
@@ -144,8 +147,25 @@ def publish(group, worker, managed, base):
     return url
 
 
+def carry_text(path, worker, view) -> dict:
+    """Give the open PR the re-reported title and body, unless its text is no longer the last report's."""
+    reported, on_pr = text_mark(worker["title"], worker["body"]), text_mark(view.get("title"), view.get("body"))
+    kept = on_pr not in (reported, worker.get("pr_text"))
+    if on_pr != reported and not kept:
+        with tempfile.NamedTemporaryFile("w", suffix=".md") as body:
+            body.write(worker["body"])
+            body.flush()
+            checked(
+                ["gh", "pr", "edit", worker["pr_url"], "--title", worker["title"], "--body-file", body.name],
+                path,
+                pr.NETWORK_TIMEOUT_SECONDS,
+            )
+    # Settled either way: a kept text is not tried again until the worker reports another one.
+    return {"pr_text": reported, "pr_text_kept": kept}
+
+
 def follow_up(group, worker, managed, base) -> dict:
-    """Push a re-reported tested head onto the worker's open PR → the worker's new fields.
+    """Push a re-reported tested head, and its PR text, onto the worker's open PR → the worker's new fields.
 
     The PR is read first: a branch whose PR merged may already be deleted, and a push
     would silently recreate it.
@@ -153,7 +173,7 @@ def follow_up(group, worker, managed, base) -> dict:
     path, branch = preflight(group, worker, managed, base)
     view = json.loads(
         checked(
-            ["gh", "pr", "view", worker["pr_url"], "--json", "state,headRefOid,headRefName,baseRefName"],
+            ["gh", "pr", "view", worker["pr_url"], "--json", "state,headRefOid,headRefName,baseRefName,title,body"],
             path,
             pr.NETWORK_TIMEOUT_SECONDS,
         )
@@ -166,7 +186,7 @@ def follow_up(group, worker, managed, base) -> dict:
     if state != "open":
         raise ValueError("the open PR no longer heads the publication branch")
     fast_forward(path, branch, view.get("headRefOid"), worker["head"])
-    return {"pr_head": worker["head"], "pr_state": "open", "error": None}
+    return {"pr_head": worker["head"], "pr_state": "open", "error": None, **carry_text(path, worker, view)}
 
 
 def pr_state_fields(state: str) -> dict:
@@ -320,7 +340,14 @@ class GroupRunner:
             else:
                 url = publish(latest, worker, managed, latest.get("base", self.base))
                 self.store.worker_result(
-                    group_id, worker["branch"], pr_url=url, pr_status="open", pr_state="open", pr_head=worker["head"], error=None
+                    group_id,
+                    worker["branch"],
+                    pr_url=url,
+                    pr_status="open",
+                    pr_state="open",
+                    pr_head=worker["head"],
+                    pr_text=text_mark(worker["title"], worker["body"]),
+                    error=None,
                 )
         except Exception as exc:
             self.store.worker_result(
