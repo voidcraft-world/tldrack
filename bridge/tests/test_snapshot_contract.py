@@ -75,6 +75,7 @@ CUT_OFF_ID = "2d3e4f50-6172-4c83-9d94-bea09f8b7c63"
 CIRCLING_ID = "3e4f5061-7283-4d94-aea5-cfb1a09c8d74"
 CLOSING_ID = "4f506172-8394-4ea5-bfb6-d0c2b1a09e85"
 STEP_ID = "50617283-94a5-4fb6-80c7-e1d3c2b1af96"
+OPEN_STEP_ID = "61728394-a5b6-4c7d-91d8-f2e4d3c2ba07"
 SOURCES = {"/fixture/agents-root": {"mode": "private", "checked_at": 1764300000.0, "agrees": True, "detail": None}}
 
 
@@ -99,6 +100,7 @@ def tmux_state(cwd: Path, tree: Path, *, with_closing: bool) -> dict:
         "vc-5": dict(pane),
         "vc-6": {**pane, "profile": "claude-a"},
         "vc-7": {**pane, "profile": "claude-a", "lineage": {"id": STEP_ID, "purpose": "playbook"}},
+        "vc-10": {**pane, "profile": "claude-a", "lineage": {"id": OPEN_STEP_ID, "purpose": "playbook"}},
         "vc-8": {**pane, "job_command": True, "exited": True, "exit_code": 3},
     }
     if with_closing:
@@ -155,17 +157,22 @@ def circle(transcript: Path) -> None:
         handle.write("".join(json.dumps(line) + "\n" for line in lines))
 
 
-def finish_a_playbook_run(directory: Path) -> None:
-    """One playbook run whose only step `STEP_ID` holds, and it is done. So the run is over, and the bridge's engine starts
-    nothing for it."""
-    store = PlaybookStore(RackDb(resolve_rack_db_path()), new_lineage=lambda: STEP_ID)
+def start_playbook_runs(directory: Path) -> None:
+    """Two playbook runs of one agent step each: the one `STEP_ID` holds is done, the one `OPEN_STEP_ID` holds is at work. No
+    step is ready, so the bridge's engine starts nothing for them."""
+    start_a_playbook_run(directory, STEP_ID).verb(STEP_ID, {"verb": "done", "text": "Tidied."})
+    start_a_playbook_run(directory, OPEN_STEP_ID)  # second: a step at work holds the directory
+
+
+def start_a_playbook_run(directory: Path, lineage: str) -> PlaybookStore:
+    store = PlaybookStore(RackDb(resolve_rack_db_path()), new_lineage=lambda: lineage)
     step = {"id": "shelf", "kind": "agent", "title": "Tidy the shelf", "directory": str(directory), "instruction": "Tidy it."}
     body = check_body({"format": PLAYBOOK_FORMAT, "title": "Morning round", "steps": [step]})
     playbook = store.save({"action": "save", "if_rev": 0, "body": body})["id"]
     run = store.start_run({"action": "run", "id": playbook, "if_rev": 1}, [str(directory)]).run["id"]
     assert store.claim_ready(run, {}) is not None
-    store.up(STEP_ID)
-    store.verb(STEP_ID, {"verb": "done", "text": "Tidied."})
+    store.up(lineage)
+    return store
 
 
 def git(*args: str, cwd: Path) -> None:
@@ -224,7 +231,7 @@ def primed_snapshot(tmp_path_factory) -> dict:
         SessionRecordStore(resolve_records_path()).observe_live(
             [{"session": "vc-3", "live": True, "cwd": str(tmp), "profile": "shell"}], lambda _profile: "shell"
         )
-        finish_a_playbook_run(tmp)
+        start_playbook_runs(tmp)
     finally:
         os.environ.clear()
         os.environ.update(previous)

@@ -74,6 +74,13 @@ describe('is_complete_session', () => {
         for (const more of held) assert.equal(is_complete_session({ ...step, ...more }), false, JSON.stringify(more));
     });
 
+    test('a playbook step its run still waits for is not complete, though its turn is over and nothing else holds it', () => {
+        const step = done({ session: 'step', step_open: true });
+        assert.equal(is_complete_session(step), false);
+        assert.equal(is_complete_session({ ...step, step_open: undefined, step_done: true }), true, 'done');
+        assert.equal(is_complete_session({ ...step, step_open: undefined }), true, 'skipped, or its run was stopped');
+    });
+
     test('no Laya verdict, or one that left work open, is not complete', () => {
         assert.equal(is_complete_session(done({ session: 'a', work_done: undefined })), false);
         assert.equal(is_complete_session(done({ session: 'a', open_work: { p: 0.9 } })), false);
@@ -216,7 +223,8 @@ describe('from the /snapshot row to the band', () => {
             playbook: { run: 'RUN-0a1b2c3d', playbook: 'P-0a1b2c3d', step: session, title: 'Morning round', step_title: session },
             ...more,
         });
-        assert.ok(row?.work_tree, 'the fixture is on a tree');
+        assert.ok(row, 'the fixture is a row');
+        assert.equal(row.work_tree?.path, 'work_tree' in more ? undefined : path);
         return with_island(to_rack_session({ ...row, display: 'free', open_work_seen: undefined } as never), islands);
     }
 
@@ -224,6 +232,18 @@ describe('from the /snapshot row to the band', () => {
         const rows = rows_of([shown('compare', { step_done: true }), shown('iterate', {}), shown('older', { step_done: 'yes' })]);
         assert.deepEqual(names(rows, (row) => row.complete === true), ['compare']);
         assert.equal(rows.find((row) => row.session === 'compare')?.island?.path, path);
+    });
+
+    test('with no tree at all, a step its run waits for stays out of the band, and a skipped one joins it', () => {
+        const on_main = { work_tree: undefined };
+        const rows = rows_of([
+            shown('iterate', { ...on_main, step_open: true }),
+            shown('compare', { ...on_main, step_done: true }),
+            shown('skipped', on_main),
+            shown('older', { ...on_main, step_open: 'yes' }),
+        ]);
+        assert.deepEqual(names(rows, (row) => row.complete === true), ['compare', 'older', 'skipped']);
+        assert.ok(names(rows).includes('iterate'));
     });
 });
 

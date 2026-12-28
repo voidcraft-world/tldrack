@@ -156,6 +156,8 @@ export interface RackSession {
     worker?: SessionWorker;
     /** The step of a playbook run this session holds. Absent on every other row. */
     playbook?: PlaybookSession;
+    /** Its run still waits for that step, so the row is not finished (`complete-sessions.ts` rule 6). */
+    step_open?: true;
     /** Its step is done and it has not gone back into a worktree since (`complete-sessions.ts` rule 3). */
     step_done?: true;
     /** The last turn was CUT OFF by an API error, mostly the session limit — the

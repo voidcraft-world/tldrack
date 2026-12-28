@@ -1838,6 +1838,7 @@ def build_status_handler(
                 if row["session"] in names:
                     row["auto_name"] = names[row["session"]]
         # Additive per-row `playbook` on a live row that holds a step of a playbook run (playbooks/engine.py `on_rows`).
+        # Additive `step_open: true` beside it, from there too, while its run waits for that step.
         # Additive `step_done: true` beside it once that step is `done` and no later turn worked in a linked worktree: what
         # lets the row be finished though its run's tree is still there (work_trees.py § WHOSE TREE IT IS).
         if playbook_engine is not None:

@@ -34,7 +34,7 @@ def git(*args: str, cwd) -> None:
 
 
 class Step:
-    """One session that holds the one step of a run, standing in the main checkout beside the run's worktree."""
+    """One session that holds the first step of a run, standing in the main checkout beside the run's worktree."""
 
     def __init__(self, tmp_path, monkeypatch) -> None:
         self.tmp, self.now = tmp_path, time.time()
@@ -76,7 +76,9 @@ class Step:
 
     def run(self) -> None:
         step = {"id": "compare", "kind": "agent", "title": "Compare", "directory": str(self.main), "instruction": "Compare."}
-        body = check_body({"format": PLAYBOOK_FORMAT, "title": "Morning round", "steps": [step]})
+        # A step after it keeps the run open once this one is settled.
+        after = {"id": "read", "kind": "you", "title": "Read it", "after": ["compare"]}
+        body = check_body({"format": PLAYBOOK_FORMAT, "title": "Morning round", "steps": [step, after]})
         playbook = self.store.save({"action": "save", "if_rev": 0, "body": body})["id"]
         run = self.store.start_run({"action": "run", "id": playbook, "if_rev": 1}, [str(self.main)]).run["id"]
         assert self.store.claim_ready(run, {}) is not None
@@ -125,10 +127,35 @@ def test_a_step_that_read_the_tree_of_its_run_is_done_once_it_says_so(step):
     step.bash(f"cd {step.tree} && git log")
     step.hook("Stop", last_assistant_message="Half of it is compared.")
     assert step.row()["work_tree"]["by"] == "cd" and "step_done" not in step.row(), "a turn that ended is no step that is done"
+    assert step.row()["step_open"] is True, "and its run still waits for it"
     step.done()
     row = step.row()
-    assert row["step_done"] is True and row["playbook"]["step"] == "compare"
+    assert row["step_done"] is True and "step_open" not in row and row["playbook"]["step"] == "compare"
     assert row["work_tree"]["path"] == str(step.tree), "the row still says where it worked"
+
+
+@pytest.mark.parametrize("ends", ["skip", "stop"])
+def test_a_step_nobody_waits_for_any_more_is_neither_open_nor_done(step, ends):
+    step.run()
+    step.prompt()
+    step.hook("Stop", last_assistant_message="Half of it is compared.")
+    assert step.row()["step_open"] is True
+    (run,) = step.store.open_runs()
+    if ends == "skip":
+        step.store.settle({"action": "skip", "run": run["id"], "step": "compare", "if_rev": run["steps"][0]["rev"]})
+    else:
+        step.store.stop({"action": "stop", "run": run["id"], "if_rev": run["rev"]})
+    row = step.row()
+    assert row["playbook"]["step"] == "compare" and "step_open" not in row and "step_done" not in row
+
+
+def test_a_follow_up_in_the_tree_does_not_open_a_done_step_again(step):
+    step.finished_after_reading_the_tree()
+    step.prompt("Fix it there.")
+    step.bash(f"cd {step.tree} && make")
+    step.hook("Stop")
+    row = step.row()
+    assert "step_done" not in row and "step_open" not in row
 
 
 def test_what_the_same_turn_does_after_done_belongs_to_the_step(step):
@@ -194,4 +221,4 @@ def test_with_playbooks_off_the_row_says_nothing_of_it(step):
     step.finished_after_reading_the_tree()
     FeatureSwitches().save({"set": {PLAYBOOKS: False}})
     step.restart()
-    assert "step_done" not in step.row() and "playbook" not in step.row()
+    assert not {"step_done", "step_open", "playbook"} & step.row().keys()
