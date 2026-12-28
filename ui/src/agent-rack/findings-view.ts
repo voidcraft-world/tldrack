@@ -40,8 +40,21 @@ export function progress_text(progress: PlanProgress | null | undefined): string
     return progress ? `${progress.done} of ${progress.total} done` : 'steps unknown';
 }
 
-export function actor_text(actor: FindingObserver | { kind: 'operator' }): string {
-    return actor.kind === 'operator' ? 'operator' : `${actor.kind} ${actor.name}`;
+/** Session names can be reused. Only a lineage match can supply a current rack title for a saved name. */
+export type SessionLabel = (lineage: string, saved: string) => string;
+
+export function readable_name(name: string): string {
+    if (/^wt-fix-[a-f0-9]{8}$/i.test(name)) return 'Fix worker';
+    const worker = /^wt-lead-r\d{4}-[a-f0-9]{4}-(.+)$/i.exec(name);
+    if (worker) return 'LEAD worker · ' + worker[1].replace(/^s(?=\d)/, 'step ').replaceAll('-', ' ');
+    if (/^vc-\d+$/.test(name)) return 'Rack session';
+    if (/^lead-.+-\d{4}-\d{4}(-\d+)?$/.test(name)) return 'LEAD session';
+    return name;
+}
+
+export function actor_text(actor: FindingObserver | { kind: 'operator' }, label: SessionLabel): string {
+    if (actor.kind === 'operator') return 'operator';
+    return actor.kind === 'agent' ? 'agent ' + label(actor.lineage, actor.name) : 'reviewer ' + actor.name;
 }
 
 /** What one history entry did. Its reason, link and evidence are drawn beside it. */

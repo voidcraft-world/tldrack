@@ -98,9 +98,11 @@ export function use_live_rows(): Ref<readonly LiveRow[] | null> {
         fetch: async (do_fetch) => {
             const sessions = await fetch_plugin_state(base_url, '/snapshot', snapshot_sessions, do_fetch);
             if (sessions === null) return poller.state(); // no answer: the last one holds
-            return sessions
-                .filter(is_live)
-                .map(({ session, auto_name, lineage }) => ({ session, label: auto_name || session, lineage: lineage?.id ?? null }));
+            return sessions.filter(is_live).map(({ session, auto_name, lineage, playbook }) => ({
+                session,
+                label: auto_name ? (playbook?.step_title ?? auto_name) : session,
+                lineage: lineage?.id ?? null,
+            }));
         },
         signature: (state) => JSON.stringify(state),
         on_change: () => (rows.value = poller.state()),

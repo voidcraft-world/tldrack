@@ -22,6 +22,7 @@ import './boxes.css';
 import { computed, defineAsyncComponent, reactive, ref, shallowRef, watch } from 'vue';
 
 import { create_findings_owner, type FindingsCommand } from '../agent-rack/findings-client.ts';
+import { readable_name, type SessionLabel } from '../agent-rack/findings-view.ts';
 import { focus_text, show_on_rack } from '../agent-rack/rack-focus-ask.ts';
 import { use_section_focus } from '../agent-rack/section-focus.ts';
 import type { FixesView } from './fix-rows.ts';
@@ -45,6 +46,7 @@ import {
     search_problems,
     type Problem,
     type ProblemDraft,
+    type ProblemOrder,
     type ProblemViewId,
 } from './problems-view.ts';
 import type { FixedRow } from './resolve-fixed.ts';
@@ -105,18 +107,32 @@ const late = use_late();
 
 // ── the list ─────────────────────────────────────────────────────────────────
 
+const live = use_live_rows();
+const raw = ref(false);
+const by_lineage = computed(() => new Map(live.value?.map((row) => [row.lineage, row])));
+const rack_label: SessionLabel = (lineage, saved) => {
+    const row = by_lineage.value.get(lineage);
+    if (row && row.label !== row.session) return row.label;
+    return readable_name(row?.session ?? saved);
+};
+
+const session_label: SessionLabel = (lineage, saved) => (raw.value ? saved : rack_label(lineage, saved));
+
 const problems = computed(() => problems_in(list.value?.findings ?? []));
 const view_id = ref<ProblemViewId>('waiting');
 const view = computed(() => PROBLEM_VIEWS.find(({ id }) => id === view_id.value) ?? PROBLEM_VIEWS[0]);
 const query = ref('');
-const found = computed(() => search_problems(problems.value, query.value));
+const order = ref<ProblemOrder>('default');
+const found = computed(() => search_problems(problems.value, query.value, rack_label));
 const views = computed(() => PROBLEM_VIEWS.map((one) => ({ ...one, count: at_least(in_view(found.value, one).length, whole.value) })));
-const listed = computed(() => in_view(found.value, view.value));
+const listed = computed(() => in_view(found.value, view.value, order.value));
 const most = ref(ROWS_STEP);
-watch([view_id, query], () => (most.value = ROWS_STEP));
+watch([view_id, query, order], () => (most.value = ROWS_STEP));
 
 const day = (at: number): string => new Date(at * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' });
 function days(problem: Problem): string {
+    if (order.value === 'recent')
+        return new Date(problem.last * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
     const [first, last] = [day(problem.first), day(problem.last)];
     return first === last ? first : `${first} to ${last}`;
 }
@@ -151,7 +167,7 @@ const rows = computed(() =>
         progress: fixes.value?.rows.get(problem.id) ?? null,
         fix: problem.fix && fix_text(problem.fix.ref),
         landed: (problem.fix && landed_words.value.get(problem.fix.ref)) ?? null,
-        places: problem.places.slice(0, 2).map(({ label }) => label),
+        places: problem.places.slice(0, 2).map(({ lineage, label }) => session_label(lineage, label)),
         more_places: Math.max(0, problem.places.length - 2),
         days: days(problem),
         settled: problem.settled === null ? null : day(problem.settled),
@@ -286,7 +302,6 @@ const said = computed(() =>
     outcome.value && !by_many.value && (outcome.value.batch || !in_pane.value) ? outcome_line(outcome.value) : ''
 );
 
-const live = use_live_rows();
 const focused = ref('');
 async function show_session(session: string, label: string): Promise<void> {
     focused.value = '';
@@ -326,6 +341,25 @@ async function show_session(session: string, label: string): Promise<void> {
                     autocomplete="off"
                     spellcheck="false"
                 />
+                <label class="problems__sort">
+                    Sort
+                    <select v-model="order" class="rack-panel-input">
+                        <option value="default">
+                            {{ view.id === 'solved' || view.id === 'dismissed' ? 'Latest decision' : 'Review order' }}
+                        </option>
+                        <option value="recent">Most recent</option>
+                    </select>
+                </label>
+                <button
+                    type="button"
+                    class="rack-panel-action problems__view"
+                    :aria-pressed="raw"
+                    data-act="session-ids"
+                    title="Show the original session names for debugging"
+                    @click="raw = !raw"
+                >
+                    SESSION IDS
+                </button>
                 <button
                     ref="file_button"
                     type="button"
@@ -434,22 +468,28 @@ async function show_session(session: string, label: string): Promise<void> {
                                 :aria-current="row.id === open?.id"
                                 @click="open_problem(row.id)"
                             >
-                                <span class="problems__count" :title="counted(row.reports, 'report')">{{ row.reports }}</span>
                                 <span class="problems__line">{{ row.line }}</span>
-                                <span class="problems__standing" :data-standing="row.standing" :data-stage="row.progress?.stage">{{
-                                    row.progress?.word ?? STANDING_WORDS[row.standing]
-                                }}</span>
-                                <span class="problems__meta">
-                                    {{ row.places.join(', ') }}{{ row.more_places ? ` and ${row.more_places} more` : '' }} · {{ row.days }}
-                                    <template v-if="view.id === 'solved'">
-                                        · resolved {{ row.settled ?? 'on an unknown day' }} ·
-                                        {{ row.fix ? `by ${row.fix}` : 'no fix recorded'
-                                        }}{{ row.progress?.by_itself ? ' · by itself' : '' }}
-                                    </template>
-                                    <template v-else-if="row.fix">
-                                        · fix {{ row.fix }}{{ row.landed ? ` · ${row.landed}` : ''
-                                        }}{{ row.progress?.is_aside ? ' · set aside' : '' }}</template
+                                <span class="problems__details">
+                                    <span class="problems__standing" :data-standing="row.standing" :data-stage="row.progress?.stage">{{
+                                        row.progress?.word ?? STANDING_WORDS[row.standing]
+                                    }}</span>
+                                    <span class="problems__reports"
+                                        ><span class="problems__count">{{ row.reports }}</span>
+                                        {{ row.reports === 1 ? 'report' : 'reports' }}</span
                                     >
+                                    <span class="problems__meta">
+                                        {{ row.places.join(', ') }}{{ row.more_places ? ` and ${row.more_places} more` : '' }} ·
+                                        {{ row.days }}
+                                        <template v-if="view.id === 'solved'">
+                                            · resolved {{ row.settled ?? 'on an unknown day' }} ·
+                                            {{ row.fix ? `by ${row.fix}` : 'no fix recorded'
+                                            }}{{ row.progress?.by_itself ? ' · by itself' : '' }}
+                                        </template>
+                                        <template v-else-if="row.fix">
+                                            · fix {{ row.fix }}{{ row.landed ? ` · ${row.landed}` : ''
+                                            }}{{ row.progress?.is_aside ? ' · set aside' : '' }}</template
+                                        >
+                                    </span>
                                 </span>
                             </button>
                             <FixState
@@ -461,6 +501,7 @@ async function show_session(session: string, label: string): Promise<void> {
                                 :line="row.line"
                                 :acting="fixes.acting"
                                 :live="live"
+                                :session_label="session_label"
                                 :landed="landed_words"
                                 @fix="ask_fix([row.id])"
                                 @stop="fixes.stop"
@@ -483,6 +524,7 @@ async function show_session(session: string, label: string): Promise<void> {
                     :sending="sending"
                     :alike="alike"
                     :live="live"
+                    :session_label="session_label"
                     :word="fixes?.rows.get(open.id)?.word"
                     @act="act"
                     @close="close_problem"
@@ -497,6 +539,7 @@ async function show_session(session: string, label: string): Promise<void> {
                         :line="one_line(open.findings[0].description)"
                         :acting="fixes.acting"
                         :live="live"
+                        :session_label="session_label"
                         :landed="landed_words"
                         @fix="ask_fix([open.id])"
                         @stop="fixes.stop"
@@ -566,8 +609,20 @@ async function show_session(session: string, label: string): Promise<void> {
     justify-content: space-between;
     margin-bottom: 8px;
 }
+.problems__sort {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--rack-muted);
+}
+.problems__sort select {
+    width: auto;
+    min-height: 30px;
+    color: var(--rack-text);
+}
 .problems__search {
-    flex: 0 1 320px;
+    flex: 1 1 200px;
+    max-width: 360px;
     margin-left: auto;
     min-height: 30px;
 }
@@ -592,6 +647,7 @@ async function show_session(session: string, label: string): Promise<void> {
     min-height: 28px;
 }
 /* The list of a select is the system's own, on its own paper. */
+.problems__sort option,
 .problems__under option {
     background: var(--rack-surface);
     color: var(--rack-text);
@@ -627,13 +683,18 @@ async function show_session(session: string, label: string): Promise<void> {
     margin: 0;
     padding: 0;
     list-style: none;
+    background: var(--rack-surface);
+    border: 1px solid color-mix(in srgb, var(--rack-muted) 30%, transparent);
+    border-radius: 6px;
 }
 .problems__row {
     display: flex;
     flex-wrap: wrap;
     gap: 0 8px;
-    padding: 0 8px;
-    border-bottom: 1px solid color-mix(in srgb, var(--rack-muted) 25%, transparent);
+    padding: 0 12px;
+}
+.problems__row + .problems__row {
+    border-top: 1px solid color-mix(in srgb, var(--rack-muted) 25%, transparent);
 }
 .problems__row--open {
     background: var(--rack-raised);
@@ -641,7 +702,7 @@ async function show_session(session: string, label: string): Promise<void> {
 }
 .problems__tick {
     flex: none;
-    padding-top: 14px;
+    padding-top: 16px;
 }
 .problems__check {
     display: block;
@@ -652,10 +713,10 @@ async function show_session(session: string, label: string): Promise<void> {
 .problems__open {
     display: grid;
     flex: 1 1 0;
-    grid-template-columns: 2.6em minmax(0, 1fr) auto;
-    gap: 2px 10px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
     min-width: 0;
-    padding: 10px 0;
+    padding: 12px 0;
     border: 0;
     background: none;
     color: inherit;
@@ -666,24 +727,29 @@ async function show_session(session: string, label: string): Promise<void> {
 .problems__open:hover .problems__line {
     text-decoration: underline;
 }
-.problems__count {
-    grid-row: span 2;
-    font-size: 1.35em;
-    font-weight: 600;
+.problems__details {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px 14px;
+    color: var(--rack-muted);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+.problems__reports {
     font-variant-numeric: tabular-nums;
-    text-align: right;
 }
 .problems__line {
     display: -webkit-box;
     overflow: hidden;
+    font-size: 17px;
+    font-weight: 600;
     line-height: 1.4;
     overflow-wrap: anywhere;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
 }
 .problems__standing {
-    color: var(--rack-muted);
-    font-size: 0.85em;
+    font-weight: 600;
     white-space: nowrap;
 }
 .problems__standing[data-standing='came_back'] {
@@ -696,12 +762,6 @@ async function show_session(session: string, label: string): Promise<void> {
 .problems__standing[data-stage='ready'] {
     color: var(--color-accent-green, #93ffd4);
 }
-.problems__meta {
-    grid-column: 2 / -1;
-    color: var(--rack-muted);
-    font-size: 0.85em;
-    overflow-wrap: anywhere;
-}
 .problems__fix {
     align-self: center;
     padding: 6px 0;
@@ -710,7 +770,7 @@ async function show_session(session: string, label: string): Promise<void> {
 .problems__fix--line {
     box-sizing: border-box;
     flex: 1 0 100%;
-    padding: 0 0 8px calc(24px + 2.6em + 10px);
+    padding: 0 0 8px 24px;
 }
 .problems__more {
     margin: 10px 8px;
@@ -730,15 +790,7 @@ async function show_session(session: string, label: string): Promise<void> {
     }
     .problems__open {
         flex: 1 0 100%;
-        grid-template-columns: minmax(0, 1fr);
         order: -1;
-    }
-    .problems__count {
-        grid-row: auto;
-        text-align: left;
-    }
-    .problems__meta {
-        grid-column: auto;
     }
     .problems__tick {
         display: grid;

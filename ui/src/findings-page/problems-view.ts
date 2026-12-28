@@ -26,7 +26,7 @@ import {
 } from '@tldrack/schemas/findings.ts';
 
 import type { FindingsCommand, FindingsOutcome } from '../agent-rack/findings-client.ts';
-import { STATE_WORDS, make_decision } from '../agent-rack/findings-view.ts';
+import { STATE_WORDS, make_decision, type SessionLabel } from '../agent-rack/findings-view.ts';
 
 /** Several reports of one bug, in one row. */
 export interface Problem {
@@ -130,10 +130,13 @@ export const PROBLEM_VIEWS = [
 export type ProblemView = (typeof PROBLEM_VIEWS)[number];
 export type ProblemViewId = ProblemView['id'];
 
-/** The problems of one view. What is settled is a record, so there the newest decision comes first. */
-export function in_view(problems: readonly Problem[], view: ProblemView): Problem[] {
+export type ProblemOrder = 'default' | 'recent';
+
+/** By default the settled views show the newest decision first. Recency always means the latest report, including repeats. */
+export function in_view(problems: readonly Problem[], view: ProblemView, order: ProblemOrder = 'default'): Problem[] {
     const standings: readonly FindingStanding[] = view.standings;
     const listed = problems.filter(({ standing }) => standings.includes(standing));
+    if (order === 'recent') return listed.sort((a, b) => b.last - a.last);
     return view.id === 'solved' || view.id === 'dismissed' ? listed.sort((a, b) => (b.settled ?? 0) - (a.settled ?? 0)) : listed;
 }
 
@@ -167,9 +170,16 @@ function text_of(finding: FindingRecord): string {
 }
 
 /** The problems with every word of `query` in their text, whatever report each is in. No word finds them all. */
-export function search_problems(problems: readonly Problem[], query: string): Problem[] {
+export function search_problems(problems: readonly Problem[], query: string, label?: SessionLabel): Problem[] {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    return problems.filter(({ findings }) => words.every((word) => findings.some((finding) => text_of(finding).includes(word))));
+    if (!words.length) return [...problems];
+    return problems.filter(({ findings, places }) =>
+        words.every(
+            (word) =>
+                findings.some((finding) => text_of(finding).includes(word)) ||
+                places.some((place) => label?.(place.lineage, place.label).toLowerCase().includes(word))
+        )
+    );
 }
 
 // ── deciding ─────────────────────────────────────────────────────────────────

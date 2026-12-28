@@ -912,6 +912,47 @@ test('a search finds a report under its problem, and says when nothing has the w
     expect(page.get('.problems__list').text()).toBe('Nothing here has all of these words.');
 });
 
+test('most recent works across views and keeps the open problem and checked row', async () => {
+    store = [...twenty_five(), report(26)];
+    await open();
+    expect(rows()).toEqual([[HEAD, '25'], [id_of(26), '1']]);
+    await page.get('.problems__check').setValue(true);
+    await click('[data-problem]');
+    await page.get('.problems__sort select').setValue('recent');
+    expect(rows()).toEqual([[id_of(26), '1'], [HEAD, '25']]);
+    expect(pane().get('.pane__what').text()).toBe('Bug 1');
+    expect(line_row(1).get<HTMLInputElement>('input').element.checked).toBe(true);
+    await view('all').trigger('click');
+    expect(rows()[0]![0]).toBe(id_of(26));
+    await page.get('.problems__sort select').setValue('default');
+    expect(rows()[0]![0]).toBe(HEAD);
+});
+
+test('the list, detail and history use rack titles by lineage, with saved session names available on request', async () => {
+    const name = 'wt-lead-r0101-abcd-s9';
+    const other = 'wt-fix-abcd1234';
+    const author = { kind: 'agent' as const, lineage: BASE.source.lineage, name };
+    const lineage = lineage_of(2);
+    store = [
+        report(1, { source: { lineage: author.lineage, label: name }, author }),
+        report(2, { same_as: HEAD, source: { lineage, label: other }, author: { kind: 'agent', lineage, name: other } }),
+    ];
+    history[HEAD] = [{ kind: 'captured', rev: 1, at: store[0]!.created_at, actor: author }];
+    sessions = [{ session: other, auto_name: 'Unrelated namesake', state: 'idle', lineage: { id: lineage_of(3), created_at: 1 } }];
+    await open();
+    expect(page.get('.problems__meta').text()).toContain('Rename board, Fix worker');
+    await page.get('.problems__search').setValue('rename board');
+    await click('[data-problem]');
+    expect(pane().get('.pane__places').text()).toContain('Fix worker (closed)');
+    expect(pane().get('[aria-label="History"]').text()).toContain('agent Rename board');
+    expect(page.text()).not.toMatch(/wt-|Unrelated namesake/);
+    await click('[data-act="session-ids"]');
+    expect(page.get('.problems__meta').text()).toContain(name + ', ' + other);
+    expect(pane().get('[aria-label="History"]').text()).toContain(name);
+    await click('[data-act="session-ids"]');
+    expect(page.text()).not.toContain('wt-');
+});
+
 test('a list that could not be read to its end never looks whole', async () => {
     store = Array.from({ length: 150 }, (_, i) => report(i + 1));
     broken_before = 51;

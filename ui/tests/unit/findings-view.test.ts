@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 
 import { FINDING_NOTE_MAX_BYTES, type FindingDetailReply } from '@tldrack/schemas/findings.ts';
 
-import { entry_text, link_href, make_decision, make_fix, progress_text } from '../../src/agent-rack/findings-view.ts';
+import { readable_name, entry_text, link_href, make_decision, make_fix, progress_text } from '../../src/agent-rack/findings-view.ts';
 
 const { steps, problems } = JSON.parse(
     readFileSync(new URL('../../../schemas/tests/fixtures/findings-exchange.json', import.meta.url), 'utf8'),
@@ -19,6 +19,13 @@ const ID = DETAIL.finding!.id;
 const FOUR = { done: 4, total: 4, current: null, title: 'Rename' };
 
 describe('what is said of a finding', () => {
+    test('generated worker names have readable fallbacks without changing ordinary names', () => {
+        assert.equal(readable_name('wt-lead-r0101-abcd-s9'), 'LEAD worker · step 9');
+        assert.equal(readable_name('wt-fix-abcd1234'), 'Fix worker');
+        assert.equal(readable_name('wt-fix-sidebar'), 'wt-fix-sidebar');
+        assert.equal(readable_name('Board import'), 'Board import');
+    });
+
     test('its session’s steps are counted or said to be unknown, never guessed', () => {
         assert.equal(progress_text(FOUR), '4 of 4 done');
         assert.equal(progress_text(undefined), 'steps unknown');

@@ -47,6 +47,7 @@ import {
     type FixStarted,
 } from '@tldrack/schemas/fixes.ts';
 
+import { readable_name } from '../agent-rack/findings-view.ts';
 import { NO_PAGES, fold_head, type Pages } from '../agent-rack/paged-reads.ts';
 import { create_section_reads, only, read_failure, read_to_end, settle_status, type Read } from '../agent-rack/section-reads.ts';
 import type { PollerIoDeps } from '../agent-rack/plugin-poller.ts';
@@ -280,7 +281,7 @@ export function create_fix_jobs(deps: FixJobsDeps): FixJobs {
                 if (state === 'ready') return `Set aside. Its pull request stays as it is on GitHub, and ${words.go} can be pressed again.`;
                 return job.session === null
                     ? 'Stopped before it was started.'
-                    : `Stopped. The session ${job.session.name} stays open, and is told to do no more for it.`;
+                    : `Stopped. The session ${readable_name(job.session.name)} stays open, and is told to do no more for it.`;
             }),
         stop_queued: async () => {
             await tell(
