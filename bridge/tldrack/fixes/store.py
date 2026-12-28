@@ -361,7 +361,7 @@ class FixStore:
         with self.db.read() as conn:
             return self._speaking(conn, lineage)
 
-    def ready(self, lineage: str | None, name: str, link: str, head: str | None = None) -> Said:
+    def ready(self, lineage: str | None, name: str, link: str, head: str | None = None, *, already_merged: bool = False) -> Said:
         """This session's pull request is ready: it is stored, and claimed on the finding or the lesson that the job is about.
         `name`: what the session is called now. `head`: the commit the pull request was at when this was said, None when nobody
         could read it. Said again of the same pull request it is no second claim, but it stands for the commit of now."""
@@ -380,6 +380,10 @@ class FixStore:
             self._move(conn, job, "ready", pr=pr)
             self._claim_fix(conn, job, name, pr)
             self._stands_for(conn, job, head)
+            if already_merged and head and not wire.fix_is_lesson(job["subject"]):
+                # Only the first ready can identify an existing fix. A replay cannot undo a withdrawal.
+                asked_at = job["finish"]["asked_at"] if job["finish"] else job["at"]
+                set_finish(conn, job["seq"], already_merged=1, asked_at=asked_at)
             return Said(known_job(conn, job["id"]), False)
 
     def cannot(self, lineage: str | None, reason: str) -> Said:
@@ -535,8 +539,10 @@ class FixStore:
         in no brief that the agent read. Once the merge is proven nothing of it moves."""
         if wire.fix_is_lesson(job["subject"]):
             return
-        before = conn.execute("SELECT problem, merged_at FROM fix_finishes WHERE job = ?", (job["seq"],)).fetchone()
-        if before is not None and before["merged_at"] is not None:
+        before = conn.execute(
+            "SELECT problem, merged_at, already_merged FROM fix_finishes WHERE job = ?", (job["seq"],)
+        ).fetchone()
+        if before is not None and (before["merged_at"] is not None or before["already_merged"]):
             return
         problem = (before["problem"] if before is not None else None) or compact_json(problem_revs(conn, job["subject"]))
         said = {"head": head, "ready_at": self.clock(), "problem": problem, "waits": None, "over_at": None}

@@ -1186,6 +1186,12 @@ WHEN NEW.added <> OLD.added OR OLD.saved_as IS NOT NULL
 BEGIN SELECT RAISE(ABORT, 'how a step came to its run never changes'); END;
 """
 
+#: A PR that was merged at the first ready can only be verified, never sent for merge or repair.
+_SCHEMA_V34 = """
+ALTER TABLE fix_finishes ADD COLUMN already_merged INTEGER NOT NULL DEFAULT 0
+    CHECK (already_merged = 0 OR (already_merged = 1 AND flight IS NULL AND repairs = 0));
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1220,6 +1226,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V31,
     _SCHEMA_V32,
     _SCHEMA_V33,
+    _SCHEMA_V34,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

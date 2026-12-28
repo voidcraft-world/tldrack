@@ -13,9 +13,10 @@
  * - **A job moves as FIX_CHANGES says and in no other way.** An idle session that has said nothing is still `working`. A
  *   queued job that cannot start yet stays queued, says why (`held`) and is tried again.
  * - **At most `limit` jobs are at work**, `starting` and `working` together. Lowering it stops nothing.
- * - **A job ends in a pull request, and settles nothing.** `ready` adds a claim to the problem or the lesson, in the same
+ * - **A job names its pull request.** `ready` adds a claim to the problem or the lesson, in the same
  *   transaction, with the job's id as a finding claim's `submission_id`. So it is there once, also when the reply was lost.
- *   Applying a lesson after a verified merge: owned by `bridge/tldrack/fixes/finish.py` — see the note there.
+ *   If the pull request was already merged at the first `ready`, the bridge can verify it and resolve the problem even
+ *   with automatic merging off. Applying a lesson after a verified merge is covered in `bridge/tldrack/fixes/finish.py`.
  * - **Nothing merges unless the START said so.** The operator can ask that a problem's job *finishes by itself* (`finish`), with
  *   the START or later, and can take it away until it has merged. Then the bridge merges the pull request once all of
  *   `bridge/tldrack/fixes/finish.py` § WHAT MUST HOLD does, proves that it landed, resolves the problem and closes the session.
@@ -237,7 +238,7 @@ export const FIX_WAITS_OPERATOR = [
 ] as const;
 export type FixWait = (typeof FIX_WAITS_ITSELF)[number] | (typeof FIX_WAITS_OPERATOR)[number];
 
-/** How a job finishes by itself. `asked_at` is when the operator asked for it: the START's time, or that of a later press. */
+/** How a job finishes by itself. `asked_at` is the START time for an existing fix or the time a merge was requested. */
 export const fix_finish_schema = z
   .object({
     asked_at: at_schema,

@@ -343,9 +343,9 @@ Small JSON values the rack's sessions keep under a key, in one of three scopes: 
   - `GET /findings` is a page, or with `?id=` one finding and its history; with `?id=` or `?lineage=` it says that session's checklist `progress` (null: unknown). `GET /findings/counts` opens no report. An unknown id is no 404: that is an older bridge.
   - `POST /fixes/landed` asks GitHub which fixes are on their default branch: owned by `tldrack/fixes/landed.py` — see the note there.
 
-- **A fix job** is one agent on one problem or one lesson, from the operator's press to its pull request; it merges nothing unless its START said so. Only `tldrack/fixes/engine.py` starts one: owned there (package map: `tldrack/fixes/__init__.py`).
+- **A fix job** is one agent on one problem or one lesson, from the operator's press to its pull request. Only `tldrack/fixes/engine.py` starts one (package map in `tldrack/fixes/__init__.py`).
   - `POST /fixes/action` is the operator's (start, stop, limit, close), behind the decision secret; `GET /fixes` and `/fixes/counts` read. `POST /fixes/session` is its agent's (`tldrack fix brief|ready|cannot`), whose pane says which job. Only that brief holds the text of a report or a lesson. Owned by `tldrack/fixes/service.py` — see the note there.
-  - **A job that finishes by itself** (`finish` with the START, or the actions `finish` and `finish_off`) is merged, resolved and closed by the bridge. No agent can ask for it. What must hold, and why it waits: owned by `tldrack/fixes/finish.py` — see the note there.
+  - **Already fixed** jobs resolve and close after verification. Only the operator can request a merge (`finish` at START or later). What must hold, and why it waits: owned by `tldrack/fixes/finish.py` — see the note there.
 
 Tests: `tests/test_fixes_*.py`, `tests/test_lesson_apply.py`, `tests/test_findings.py`, `tests/test_shared_memory.py` (the stores), `tests/test_memory_cli.py`, `tests/test_finding_hooks.py`, `tests/test_finding_match.py`, `tests/test_finding_routes.py`, `tests/test_memory_routes.py` (over real HTTP, replaying the two exchanges of `schemas/tests/fixtures/`).
 

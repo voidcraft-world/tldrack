@@ -3,13 +3,17 @@
 Nothing merges unless the START that made the job said so, or the operator said it later on the same page. An agent cannot ask for
 it, and is told that it never merges. `finishes.py` keeps what this needs to survive a stop at any moment.
 
+ALREADY FIXED. When GitHub shows a merged pull request at the first `ready`, START alone asks the bridge to verify it.
+It can be from another branch of the repository. This path can only prove a merge, never send one or ask for a repair.
+It keeps the same checks on the problem, turn, repository, base, head and landing as a merge by hand.
+
 WHAT MUST HOLD, asked at the moment it merges (`_look`). The first that does not hold is why it waits, one word of
 `FIX_WAITS_ITSELF` or `FIX_WAITS_OPERATOR` (schemas/src/fixes.ts):
 
 1. The job is `ready`, and its problem still waits with this pull request and no other.
 2. The pull request is the job's own: in its repository, from the branch the bridge made for it, into the default branch. An
-   agent may name one that somebody else opened, and that one is the operator's.
-3. Its head is the commit that was there when `tldrack fix ready` was said, which the bridge read then (`head_of`).
+   agent may name an open one that somebody else owns. Only the operator may merge it.
+3. Its head is the commit that was there when `tldrack fix ready` was said, which the bridge read then (`ready`).
 4. THE WARNING. A turn ended after that `ready`, it was judged, and its row draws no ⚠️: neither Laya nor the operator's own
    label says that work is left. A turn that nothing judged is not one without a ⚠️. The ✅ is not asked. It means that Laya is
    sure, and most good fixes end in the band between the two marks: of the first 13 jobs that asked for this, 8 did, and each
@@ -64,7 +68,7 @@ from tldrack.fixes.engine import session_now
 from tldrack.fixes.finishes import Finish, FixFinishes, LessonClaim, Tell
 from tldrack.fixes.landed import PAUSE_SECONDS, GitHub
 from tldrack.fixes.own_checks import Changed, decides
-from tldrack.fixes.store import StoredJob
+from tldrack.fixes.store import Said
 from tldrack.fixes.wire import FIX_REPAIRS_MAX, fix_is_lesson, fix_pull_request
 from tldrack.lead.merge import (
     GH_TIMEOUT,
@@ -188,18 +192,21 @@ class FixFinisher(SessionEngine):
 
     # ── What a request asks ──
 
-    def head_of(self, job: StoredJob, link: str) -> str | None:
-        """The commit that a pull request is at now, for the `ready` that is being said of it, or None. Asked whether or not the
-        job finishes by itself: the operator can ask for that later, and nobody can read then what it was."""
+    def ready(self, lineage: str | None, session: str, link: str) -> Said:
+        """Record GitHub's view with the claim. No session-supplied field can say that a PR was already merged."""
+        store = self.finishes.store
+        job = store.of_session(lineage)
         pr = fix_pull_request(link)
         where = repo_of(pr) if pr is not None and not fix_is_lesson(job["subject"]) else None
-        if where is None:
-            return None
-        for _ in range(2):
-            pull, error = read_pull(lambda argv: self.rack.gh(argv, HEAD_SECONDS), *where)
-            if pull is not None or not transient(error):
-                return pull["head_sha"] or None if pull is not None else None
-        return None
+        pull = None
+        if where is not None:
+            for _ in range(2):
+                pull, error = read_pull(lambda argv: self.rack.gh(argv, HEAD_SECONDS), *where)
+                if pull is not None or not transient(error):
+                    break
+        head = (pull["head_sha"] or None) if pull else None
+        merged = pull is not None and pull["state"] == "MERGED"
+        return store.ready(lineage, session, link, head, already_merged=merged)
 
     def checks(self, repositories: Collection[str]) -> list[dict[str, Any]]:
         """Do the pull requests of each of these repositories get checks? None: nobody can say."""
@@ -327,6 +334,13 @@ class FixFinisher(SessionEngine):
         base = self._base(slug)
         if base is None:
             return self._said(one, about, "github")
+        if one.already_merged:
+            pull, _error = read_pull(self._gh, slug, number)
+            if pull is None or pull["state"] != "MERGED":
+                return self._said(one, about, "github")
+            if pull["base"] != base or pull["head_sha"] != one.head:
+                return self._said(one, about, "not_own")
+            return self._by_hand(one, about, slug, number)
         asked = MergeFacts(AUTO_MERGE, "change", one.job["pr"], branch=one.job["id"], base=base, claim_head=one.head)
         facts = read_checked(asked, slug, number, self._gh, self._history)
         refused, _why = decide_merge(facts)
@@ -334,9 +348,7 @@ class FixFinisher(SessionEngine):
         if merged_head is not None and merged_head == one.sent_head:
             return self._prove(one, about)  # the merge that was sent landed after a read that said it had not
         if merged_head is not None and merged_head == one.head:  # by hand
-            said = self._about(slug, number, one.head)
-            why = "github" if said is None else "not_own" if said["isCrossRepository"] is not False else None
-            return self._prove(one, about) if why is None else self._said(one, about, why)
+            return self._by_hand(one, about, slug, number)
         if refused == "blocked" and (facts.checks["failing"] or facts.checks["pending"]):
             refused = "checks_failing" if facts.checks["failing"] else "checks_pending"  # a required check is what blocks it
         if refused is not None:
@@ -356,6 +368,11 @@ class FixFinisher(SessionEngine):
         if method is None:
             return self._said(one, about, "github")
         return self._merge(one, about, merge_argv(slug, number, method, one.head or ""))
+
+    def _by_hand(self, one: Finish, about: tuple[object, ...], slug: str, number: str) -> bool:
+        said = self._about(slug, number, one.head)
+        why = "github" if said is None else "not_own" if said["isCrossRepository"] is not False else None
+        return self._prove(one, about) if why is None else self._said(one, about, why)
 
     def _refused(self, one: Finish, session: LiveSession | None, about: tuple[object, ...], why: str) -> bool:
         if why == "merged":
@@ -461,9 +478,7 @@ class FixFinisher(SessionEngine):
         """It is merged at the commit that was sent, or by hand at that of the last `ready`. On the default branch too?"""
         if self.rack.landed(one.job["pr"] or "") != "landed":
             return self._said(one, about, "merging")
-        self.finishes.merged(one)
-        self._after(one)
-        return True
+        return self.finishes.merged(one) and self._after(one)
 
     def _after(self, one: Finish) -> bool:
         """The merge is proven: resolve the problem, then close the session. Both can be all that a stopped bridge left."""
