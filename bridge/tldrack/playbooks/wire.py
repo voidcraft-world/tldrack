@@ -82,6 +82,7 @@ PLAYBOOK_CHANGED_STEP_FIELDS = (
     "ask_first",
     "caveats",
     "usual",
+    "artifact",
 )
 PLAYBOOK_STEP_CHANGE_KINDS = ("added", "removed", "changed")
 PLAYBOOK_AUTHORS = ("operator", "run", "draft")
@@ -174,6 +175,7 @@ class AgentStep(TypedDict):
     ask_first: bool
     caveats: list[str]
     usual: list[str]
+    artifact: NotRequired[str]
 
 
 class Body(TypedDict):
@@ -233,8 +235,15 @@ class StepSession(TypedDict):
     name: str | None
 
 
+class Delivery(TypedDict):
+    key: str
+    id: str
+    revision: str
+
+
 class RunStep(TypedDict):
     step: str
+    delivery: NotRequired[Delivery]
     state: str
     rev: int
     attempt: int
@@ -288,6 +297,8 @@ class RunRowStep(TypedDict):
     title: str
     state: str
     needs: str | None
+    artifact: NotRequired[str]
+    delivery: NotRequired[Delivery]
 
 
 class RunRowCaveat(TypedDict):
@@ -397,6 +408,7 @@ class Brief(TypedDict):
     ask_first: bool
     caveats: list[str]
     usual: list[str]
+    artifact: NotRequired[str]
     run_note: str | None
     note: str | None
     before: list[Before]
@@ -537,6 +549,12 @@ class LineVerb(TypedDict):
     text: str
 
 
+class FinishVerb(TypedDict):
+    verb: str
+    text: str
+    artifact: NotRequired[str]
+
+
 class Propose(TypedDict, total=False):
     id: str
     if_rev: int
@@ -590,7 +608,7 @@ Action = (
     | DiscardAction
     | DescribeAction
 )
-Verb = BriefVerb | SubVerb | CaveatVerb | LineVerb
+Verb = BriefVerb | SubVerb | CaveatVerb | LineVerb | FinishVerb
 Read = ListRead | DetailRead | VersionRead | RunRead | RunsRead | DraftRead
 
 
@@ -757,6 +775,7 @@ _AGENT_CHECKS: Mapping[str, Check] = {
     "ask_first": _flag,
     "caveats": _lines,
     "usual": _lines,
+    "artifact": _title,
 }
 _written_step = _by(
     "kind",
@@ -764,7 +783,7 @@ _written_step = _by(
         "agent": _record(
             AgentStep,
             _AGENT_CHECKS,
-            optional=("after", "position", "instruction", "skills", "ask_first", "caveats", "usual"),
+            optional=("after", "position", "instruction", "skills", "ask_first", "caveats", "usual", "artifact"),
         ),
         "you": _record(YouStep, _STEP_CHECKS, optional=("after", "position")),
     },
@@ -817,7 +836,7 @@ def _whole_body(written: Mapping[str, Any]) -> Body:
             shape = AgentStep
             defaults = {"after": [], "instruction": "", "skills": [], "ask_first": False, "caveats": [], "usual": []}
         whole = {**defaults, **step, "position": {"x": step["position"]["x"], "y": step["position"]["y"]}}
-        steps.append({name: whole[name] for name in shape.__annotations__})
+        steps.append({name: whole[name] for name in shape.__annotations__ if name in whole})
     return Body(
         format=written["format"],
         title=written["title"],
@@ -940,7 +959,11 @@ _VERB_CHECKS: Mapping[str, Check] = {
     ),
     "caveat": _record(CaveatVerb, {"verb": _said, "text": _agent_line, "again": _flag}, optional=("again",)),
     "ask": _line_verb,
-    "done": _line_verb,
+    "done": _record(
+        FinishVerb,
+        {"verb": _said, "text": _agent_line, "artifact": _text(PLAYBOOK_DIRECTORY_MAX, shape=PLAYBOOK_DIRECTORY_RE)},
+        optional=("artifact",),
+    ),
 }
 _action = _by("action", _ACTION_CHECKS)
 _verb = _by("verb", _VERB_CHECKS)
@@ -1112,7 +1135,7 @@ class Joined(NamedTuple):
 
 
 def _same_work(one: Mapping[str, Any], other: Mapping[str, Any]) -> bool:
-    return all(one.get(name) == other.get(name) for name in ("kind", "title", "directory", "instruction"))
+    return all(one.get(name) == other.get(name) for name in ("kind", "title", "directory", "instruction", "artifact"))
 
 
 def clear_place(position: Position, there: list[Position]) -> Position:

@@ -29,6 +29,7 @@ describe('what a draft changes', () => {
             ask_first: (step) => (step.ask_first = false),
             caveats: (step) => (step.caveats = ['Slow']),
             usual: (step) => (step.usual = ['List']),
+            artifact: (step) => (step.artifact = 'Report'),
         };
         for (const field of PLAYBOOK_CHANGED_STEP_FIELDS) {
             const view = draft_view(UPDATE, edited((body) => others[field](fern(body), body)));

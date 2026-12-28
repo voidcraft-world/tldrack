@@ -318,7 +318,10 @@ export function playbooks_bridge() {
             .map(({ body, steps, rev: _rev, learned: _learned, taught: _taught, added: _added, ...more }) => ({
                 ...more,
                 title: body.title,
-                steps: steps.map(({ step, state: is, needs }, at) => ({ step, title: body.steps[at]!.title, state: is, needs })),
+                steps: steps.map(({ step, state: is, needs, delivery }, at) => {
+                    const work = body.steps[at]!;
+                    return { step, title: work.title, state: is, needs, artifact: work.kind === 'agent' ? work.artifact : undefined, delivery };
+                }),
                 caveats: [],
             }));
         if (query.runs) {

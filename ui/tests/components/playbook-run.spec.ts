@@ -11,7 +11,7 @@ import { UPDATE, playbooks_bridge } from '../playbooks-bridge.ts';
 vi.mock('../../src/engine/terminal/local-network-gate.ts', () => ({ local_fetch: vi.fn(), local_event_source: () => null }));
 afterEach(() => vi.unstubAllGlobals());
 let id = 0;
-async function running() {
+async function running(artifact?: string) {
     vi.stubGlobal('ResizeObserver', class {
         observe() {}
         unobserve() {}
@@ -20,7 +20,10 @@ async function running() {
     const origin = `http://run-${++id}.test:7682`;
     set_bridge_origin(origin);
     const bridge = playbooks_bridge();
-    const run = bridge.start(bridge.write(structuredClone(UPDATE)).id);
+    const body = structuredClone(UPDATE);
+    const work = body.steps[0]!;
+    if (artifact && work.kind === 'agent') work.artifact = artifact;
+    const run = bridge.start(bridge.write(body).id);
     const killed: string[] = [];
     vi.mocked(local_fetch).mockImplementation(async (input, init) => {
         const url = new URL(String(input));
@@ -47,6 +50,31 @@ async function running() {
     };
     return { page, run, bridge, click, read, killed, origin };
 }
+
+test('a missing output holds the producer and its exact link survives in history', async () => {
+    const { page, run, bridge, read, click, origin } = await running('Before and after');
+    bridge.move(run, 'fern', { state: 'running', needs: 'stopped' });
+    await read();
+    expect(page.get('.outputs .artifact').text()).toContain('Missing');
+    expect(page.get('.details').text()).toContain('SKIP');
+    expect(page.get('.details').text()).not.toContain('DONE');
+    expect(page.find('.details .result').exists()).toBe(false);
+    const delivery = { key: '17-1234', id: 'a'.repeat(24), revision: 'b'.repeat(64) };
+    bridge.move(run, 'fern', { state: 'done', delivery });
+    run.steps[0].session!.name = null;
+    await read();
+    const url = origin + '/plugin/agent-canvas/artifact?key=17-1234&id=' + delivery.id + '&revision=' + delivery.revision;
+    expect(page.get('.outputs a.artifact').attributes('href')).toBe(url);
+    expect(page.get('.vue-flow__node a.artifact').attributes('href')).toBe(url);
+    for (const step of ['moss', 'review']) bridge.move(run, step, { state: 'done' });
+    await read();
+    await click('History');
+    const link = page.get('.history a.artifact');
+    expect(link.text()).toContain('Before and after');
+    expect(link.attributes('href')).toBe(url);
+    expect(link.element.closest('button')).toBeNull();
+    page.unmount();
+});
 
 const hostile = '<img src=x onerror=alert(1)>' + 'g'.repeat(460);
 

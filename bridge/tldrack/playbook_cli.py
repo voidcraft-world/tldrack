@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Collection
+from pathlib import Path
 from typing import Any, BinaryIO, cast
 
 import click
@@ -132,12 +133,13 @@ def ask_command(text: str) -> None:
 
 @playbook.command(name="done", context_settings={"ignore_unknown_options": True})  # a line may begin with a dash
 @click.argument("text")
-def done_command(text: str) -> None:
+@click.option("--artifact", type=click.Path(path_type=Path), help="Deliver the planned file from this session’s workspace.")
+def done_command(text: str, artifact: Path | None) -> None:
     """Say that this step is done, with TEXT: one line on what came of it. The steps after it read that line.
     With `-`, TEXT is read from stdin."""
     line = one_line(text)
     try:
-        answer = step_verb("done", text=line)
+        answer = step_verb("done", text=line, **({"artifact": str(artifact.absolute())} if artifact else {}))
     except BridgeRefused as err:
         if err.status != 500:  # refused before anything was written
             raise
@@ -242,7 +244,11 @@ def check_command(file: BinaryIO) -> None:
 def _run_view(run: Run) -> dict[str, Any]:
     """A run as someone who is asked about it needs it: each step with how it stands, and no session's identity."""
     added = {one["step"] for one in run.get("added", [])}
-    work = ("directory", "instruction")  # of a step that no version of the playbook has, for a draft that builds on it
+    work = (
+        "directory",
+        "instruction",
+        "artifact",
+    )  # of a step that no version of the playbook has, for a draft that builds on it
     steps = [
         {
             **{name: step[name] for name in ("id", "title", "kind", "after")},

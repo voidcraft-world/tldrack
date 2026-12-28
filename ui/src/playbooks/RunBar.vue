@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ArtifactCard from './ArtifactCard.vue';
 /**
  * RUN and STOP of the playbook on the board, two presses each. The first press on RUN opens a sheet: what will start and
  * where, and the notes for this one run. The second is in the sheet. When it is sent, and what each answer means: owned by
@@ -20,6 +21,14 @@ const { armed, press, disarm } = useArmedAction(ARM_MS);
 const open = ref(false);
 const sheet = ref<HTMLElement>();
 const run = computed(() => props.book.run);
+const outputs = computed(() => {
+    const current = run.value;
+    return (
+        current?.body.steps.flatMap((step, i) =>
+            step.kind === 'agent' && step.artifact ? [{ id: step.id, label: step.artifact, progress: current.steps[i] }] : []
+        ) ?? []
+    );
+});
 const waiting = computed(() => attention(run.value?.steps ?? [], props.picked));
 const steps = computed(() => props.book.editor?.body.steps ?? []);
 /** Why it cannot run as it is, so that nobody writes notes for nothing. */
@@ -51,6 +60,9 @@ function note_step(id: string, text: string) {
 
 <template>
     <template v-if="run">
+        <div v-if="outputs.length" class="outputs" aria-label="Run artifacts">
+            <ArtifactCard v-for="output in outputs" :key="output.id" :label="output.label" :progress="output.progress" />
+        </div>
         <button v-if="waiting.next" class="board-btn next" @click="emit('select', waiting.next)">
             ! {{ waiting.count }} {{ waiting.count === 1 ? 'needs' : 'need' }} you · Next →
         </button>
@@ -110,6 +122,7 @@ function note_step(id: string, text: string) {
                 >{{ step.title }}
                 <span
                     >{{ step.kind === 'agent' ? step.directory : 'You do this step' }}
+                    <b v-if="step.kind === 'agent' && step.artifact"> · Required artifact · {{ step.artifact }}</b>
                     <b v-if="step.kind === 'agent' && step.directory === marked" class="your-pane">Your pane</b></span
                 >
                 <textarea
@@ -137,6 +150,15 @@ function note_step(id: string, text: string) {
 </template>
 
 <style scoped>
+.outputs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+    flex-basis: 100%;
+    min-width: 0;
+    gap: 4px;
+    max-height: 104px;
+    overflow: auto;
+}
 .run {
     font: 600 12px var(--fui-mono);
     color: var(--good);

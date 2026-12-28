@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PLAYBOOK_NEEDS, PLAYBOOK_STEP_STATES, type PlaybookNeed, type PlaybookStepState } from '@tldrack/schemas/playbooks';
+import { playbook_run_schema, PLAYBOOK_NEEDS, PLAYBOOK_STEP_STATES, type PlaybookNeed, type PlaybookStepState } from '@tldrack/schemas/playbooks';
 import { attention, chat_waits, controls, needs_operator, room_below, session_closed } from '../../src/playbooks/run-view.ts';
 import { UPDATE, playbooks_bridge } from '../playbooks-bridge.ts';
 
@@ -17,6 +17,35 @@ test('every step state offers only its available presses, with no retry during a
         assert.deepEqual(controls({ ...first, state }), buttons[state]);
     }
     assert.equal(needs_operator(first), false);
+});
+
+test('a planned file leaves skip available and reserves space for its card', () => {
+    const work = run.body.steps[0]!;
+    assert.equal(work.kind, 'agent');
+    const output = { ...work, artifact: 'Report' };
+    assert.deepEqual(controls(first, output), ['skip']);
+    const below = { ...work, position: { ...work.position, y: work.position.y + 184 } };
+    assert.equal(room_below(output, [below]), room_below(work, [below]) - 1);
+});
+
+test('a completed run keeps the exact file even when its session has closed', () => {
+    const rack = playbooks_bridge();
+    const body = structuredClone(UPDATE);
+    const work = body.steps[0]!;
+    assert.equal(work.kind, 'agent');
+    work.artifact = 'Report';
+    body.steps = [work];
+    const report = rack.start(rack.write(body).id);
+    rack.move(report, work.id, { state: 'running' });
+    rack.move(report, work.id, { state: 'done' });
+    assert.equal(playbook_run_schema.safeParse(report).success, false);
+    const delivery = { key: '1-123', id: 'a'.repeat(24), revision: 'b'.repeat(64) };
+    const step = report.steps[0]!;
+    step.delivery = delivery;
+    step.session!.name = null;
+    assert.deepEqual(playbook_run_schema.parse(report).steps[0]?.delivery, delivery);
+    step.delivery = { ...delivery, key: 'https://example.org' };
+    assert.equal(playbook_run_schema.safeParse(report).success, false);
 });
 
 test('a hold releases itself, and only a stopped session can be closed', () => {

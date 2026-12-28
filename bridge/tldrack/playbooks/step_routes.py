@@ -17,13 +17,14 @@ with a draft (`store.py`, A DRAFT IS NO PLAYBOOK).
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections.abc import Callable, Iterable
 from typing import Any, cast
 
 from tldrack.playbooks.engine import PlaybookEngine
 from tldrack.playbooks.store import PlaybookRefused
-from tldrack.playbooks.wire import PLAYBOOKS_FEATURE, DraftAuthor, LineVerb, PlaybookInvalid, check_propose, check_verb
+from tldrack.playbooks.wire import PLAYBOOKS_FEATURE, Delivery, DraftAuthor, LineVerb, PlaybookInvalid, check_propose, check_verb
 
 OFF = "playbooks are off: only the operator switches them on, on the rack's Settings page"
 NO_TMUX = "tmux did not answer, so the rack cannot tell which step is yours: run the same command again"
@@ -59,7 +60,23 @@ def answer_draft(
     return _answer(engine, propose)
 
 
-def answer_verb(engine: PlaybookEngine, body: object, session: str | None) -> tuple[int, dict[str, Any]]:
+def _receipt(reply: tuple[int, dict]) -> Delivery:
+    status, value = reply
+    if status != 200:
+        raise PlaybookRefused("bad_state", "artifact not delivered: " + str(value.get("error", "try again")))
+    row = value.get("artifact") if isinstance(value.get("artifact"), dict) else {}
+    key, identifier, revision = value.get("key"), row.get("id"), row.get("revision")
+    if not all(
+        isinstance(text, str) and re.fullmatch(pattern, text)
+        for pattern, text in ((r"[0-9]{1,6}-[0-9]{1,12}", key), (r"[a-f0-9]{24}", identifier), (r"[a-f0-9]{64}", revision))
+    ):
+        raise PlaybookRefused("bad_state", "invalid Canvas artifact receipt")
+    return Delivery(key=key, id=identifier, revision=revision)
+
+
+def answer_verb(
+    engine: PlaybookEngine, body: object, session: str | None, register: Callable[[str, str], tuple[int, dict]] | None = None
+) -> tuple[int, dict[str, Any]]:
     """`session`: the one the caller's pane is in, None when its pane is in none."""
 
     def say() -> tuple[int, dict[str, Any]]:
@@ -68,7 +85,12 @@ def answer_verb(engine: PlaybookEngine, body: object, session: str | None) -> tu
         if live is None:
             return 503, {"ok": False, "error": NO_TMUX}
         lineage = next((held for held, one in live.items() if one.name == session), None)
-        answer = engine.store.verb(lineage, said)
+
+        def deliver(path: str) -> Delivery:
+            assert register is not None and session is not None
+            return _receipt(register(session, path))
+
+        answer = engine.store.verb(lineage, said, deliver if register else None)
         if said["verb"] == "ask" and session is not None and lineage is not None:
             engine.questions.said(session, lineage, cast(LineVerb, said)["text"])
         if not answer.get("replayed"):

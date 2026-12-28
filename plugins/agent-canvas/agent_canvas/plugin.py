@@ -290,7 +290,13 @@ class AgentCanvasPlugin:
         data = json.dumps(output).encode("utf-8") if output else b""
         return 200, data, "application/json"
 
-    def _register_artifact(self, body: dict | None) -> tuple:
+    def deliver_artifact(self, session: str, path: str, headers: dict) -> tuple:
+        """The bridge supplies the playbook step's pane identity. Only native callers may register files."""
+        if not native_caller(headers):
+            return 403, {"error": "artifact delivery requires the native CLI"}
+        return self._register_artifact({"session": session, "path": path}, delivery=True)
+
+    def _register_artifact(self, body: dict | None, *, delivery: bool = False) -> tuple:
         if not isinstance(body, dict):
             return 400, {"error": "JSON body required"}
         session, path = body.get("session"), body.get("path")
@@ -303,7 +309,7 @@ class AgentCanvasPlugin:
         if key is None or workspace is None:
             return 404, {"error": "session workspace unavailable"}
         try:
-            row = self._artifacts.register(key, workspace, path)
+            row = self._artifacts.register(key, workspace, path, delivery=delivery)
         except (OSError, ValueError) as exc:
             return 400, {"error": str(exc)}
         return 200, {"key": key, "artifact": row}

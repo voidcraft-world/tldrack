@@ -57,10 +57,20 @@ SAY_CAVEAT = (
     "- Record a caveat only when it changed what you did, with `--again` after `caveat` if the next run will meet it too."
     f"\n{_on_stdin('caveat', '<one line: what you ran into>')}"
 )
-SAY_DONE = (
-    "- When the job is finished, run this. The steps after this one read that line. A finished turn is not a finished step. If"
-    f" you cannot finish, say why in this session and do not run it.\n{_on_stdin('done', '<one line: what came of it>')}"
-)
+
+
+def _done(artifact: bool) -> list[str]:
+    command = "done --artifact FILE" if artifact else "done"
+    directions = (
+        ["- Save the required artifact in this workspace. Replace FILE with its quoted path to deliver it."] if artifact else []
+    )
+    return [
+        *directions,
+        (
+            "- When the job is finished, run this. The steps after this one read that line. A finished turn is not a finished step. If"
+            f" you cannot finish, say why in this session and do not run it.\n{_on_stdin(command, '<one line: what came of it>')}"
+        ),
+    ]
 
 
 def quoted(text: str) -> list[str]:
@@ -95,6 +105,7 @@ def brief_text(brief: Brief) -> str:
         [
             *_section("Your step", [brief["title"], f"in the playbook: {brief['playbook']}"]),
             *_section("What to do", [brief["instruction"]]),
+            *_section("Required artifact", [brief.get("artifact", "")]),
             *_section("Skills to use", [f"/{name}" for name in brief["skills"]]),
             *_section("Known caveats", _listed(brief["caveats"])),
             *_section("Usual sub-steps", _listed(brief["usual"])),
@@ -113,6 +124,6 @@ def brief_text(brief: Brief) -> str:
             DIRECTORY_RULES,
             LIST_PARTS,
             SAY_CAVEAT,
-            SAY_DONE,
+            *_done("artifact" in brief),
         ]
     )

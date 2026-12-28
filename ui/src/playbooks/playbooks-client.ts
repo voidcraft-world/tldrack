@@ -753,7 +753,8 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             posted = await post({ action, run: run.id, if_rev: run.rev });
         } else {
             const step = run.steps.find((item) => item.step === id);
-            if (!step || !controls(step).includes(action)) return null;
+            const work = run.body.steps.find((item) => item.id === id);
+            if (!step || !work || !controls(step, work).includes(action)) return null;
             if (action === 'close') {
                 const name = step.session?.name;
                 if (!name) return null;

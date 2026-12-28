@@ -7,15 +7,16 @@ Raw HTML is never served on the bridge origin: artifact_page.py owns the preview
 
 ── WHICH OLD VERSIONS ARE KEPT ────────────────────────────────────────────
 An agent rewrites a file many times between two looks, so "the previous version" is rarely the one
-the operator knows. Two pointers on a row name the versions worth keeping beside the current one:
+the operator knows. Three pointers on a row name the versions worth keeping beside the current one:
 
 - `seen`: the version the operator last had on screen.
 - `base`: the version CHANGES compares with: the one they looked at before this visit, or the one
   they sent comments on.
+- `delivered`: the exact file a playbook step delivered, independent of later edits and visits.
 
-The rack page decides what they are (`ui/src/agent-rack/canvas-artifacts.ts` § WHAT CHANGES COMPARES
+The rack page decides the first two (`ui/src/agent-rack/canvas-artifacts.ts` § WHAT CHANGES COMPARES
 WITH) and says so through `mark`; this store only holds them. Every other version goes at the next
-write, so a file costs at most three copies. A file nobody opened keeps one, as before.
+write, so a file costs at most four copies. An unopened file outside a playbook still keeps one.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ ARTIFACT_ID = re.compile(r"[a-f0-9]{24}")
 REVISION = re.compile(r"[a-f0-9]{64}")
 #: A row's optional pointers to older versions (module note).
 POINTERS = ("seen", "base")
+KEPT = (*POINTERS, "delivered")
 #: `ArtifactStore.list` hides the builtin from the annotations below it.
 Rows = list[dict]
 FILE_TYPES = {
@@ -146,7 +148,7 @@ class ArtifactStore:
                 or row.get("mime") not in FILE_TYPES.values()
                 or not isinstance(row.get("name"), str)
                 or not isinstance(row.get("path"), str)
-                or any(name in row and not REVISION.fullmatch(str(row[name])) for name in POINTERS)
+                or any(name in row and not REVISION.fullmatch(str(row[name])) for name in KEPT)
             ):
                 raise ValueError("invalid artifact entry")
         return rows
@@ -163,7 +165,7 @@ class ArtifactStore:
                 result.append(item)
             return result
 
-    def register(self, key: str, workspace: Path, raw: str) -> dict:
+    def register(self, key: str, workspace: Path, raw: str, *, delivery: bool = False) -> dict:
         relative, data = read_source(workspace, raw)
         if len(str(relative)) > 2048:
             raise ValueError("artifact path is too long")
@@ -181,7 +183,9 @@ class ArtifactStore:
         with self._lock:
             rows = self._index(key)
             previous = next((r for r in rows if r["id"] == artifact_id), None)
-            if previous and previous["revision"] == revision:
+            if delivery and previous and previous.get("delivered", revision) != revision:
+                raise ValueError("a different revision was already delivered")
+            if previous and previous["revision"] == revision and (not delivery or "delivered" in previous):
                 try:
                     if self.read(key, artifact_id)[1] == data:
                         return previous
@@ -190,7 +194,9 @@ class ArtifactStore:
             rows = [r for r in rows if r["id"] != artifact_id]
             if len(rows) >= MAX_ARTIFACTS:
                 raise ValueError("artifact shelf is full (32 files)")
-            row.update({name: previous[name] for name in POINTERS if previous and name in previous})
+            row.update({name: previous[name] for name in KEPT if previous and name in previous})
+            if delivery:
+                row["delivered"] = revision
             directory = self.directory(key, create=True)
             atomic_write(directory / f"{artifact_id}-{revision}.bin", data)
             rows.insert(0, row)
@@ -200,7 +206,7 @@ class ArtifactStore:
     def _save(self, directory: Path, rows: Rows, row: dict) -> None:
         """Write the index, then drop every version of `row` it no longer names (module note)."""
         atomic_write(directory / "index.json", json.dumps(rows).encode())
-        kept = {f"{row['id']}-{row[name]}.bin" for name in ("revision", *POINTERS) if name in row}
+        kept = {f"{row['id']}-{row[name]}.bin" for name in ("revision", *KEPT) if name in row}
         for path in directory.glob(f"{row['id']}-*.bin"):
             if path.name not in kept:
                 path.unlink(missing_ok=True)

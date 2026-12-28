@@ -23,9 +23,9 @@ export function attention(steps: PlaybookRunStep[], picked?: string) {
     return { count: waiting.length, next: waiting[0]?.step };
 }
 
-export function controls({ state, needs, session }: PlaybookRunStep): StepPress[] {
+export function controls({ state, needs, session }: PlaybookRunStep, work?: PlaybookStep): StepPress[] {
     const buttons: StepPress[] = [];
-    if (playbook_next_state(state, 'done')) buttons.push('done');
+    if (playbook_next_state(state, 'done') && !(work?.kind === 'agent' && work.artifact)) buttons.push('done');
     if (playbook_next_state(state, 'skip')) buttons.push('skip');
     if (needs === 'gone' || needs === 'stopped') buttons.push('retry');
     if (needs === 'stopped' && session?.name) buttons.push('close');
@@ -34,13 +34,15 @@ export function controls({ state, needs, session }: PlaybookRunStep): StepPress[
 
 /** Leave the cards where they were placed. Show the newest small nodes that fit above the card below.
  * The panel always has the whole list. */
-export function room_below({ position }: PlaybookStep, steps: PlaybookStep[]): number {
+export function room_below(work: PlaybookStep, steps: PlaybookStep[]): number {
+    const { position } = work;
     let room = Infinity;
     for (const {
         position: { x, y },
     } of steps) {
         if (y > position.y && Math.abs(x - position.x) < 240) room = Math.min(room, y - position.y);
     }
+    if (work.kind === 'agent' && work.artifact) room -= 32;
     return Math.max(0, Math.min(4, Math.floor((room - 120) / 32)));
 }
 

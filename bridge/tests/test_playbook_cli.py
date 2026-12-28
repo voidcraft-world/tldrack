@@ -25,11 +25,12 @@ from tldrack.playbook_cli import playbook
 from tldrack.playbooks.brief import brief_text
 from tldrack.playbooks.engine import FIRST_PROMPT
 from tldrack.playbooks.step_routes import NO_STORE, NO_TMUX, OFF
+from tldrack.playbooks.store import PlaybookRefused, run_row
 from tldrack.playbooks.wire import PLAYBOOK_CAVEATS_MAX, PLAYBOOK_SUB_STEPS_MAX
 
 from test_memory_routes import EVIL, PANE_OF, Rack, build_rack
 from test_playbook_brief import brief_of
-from test_playbook_store import agent, body_of, directories, saved, states
+from test_playbook_store import agent, body_of, directories, press, saved, states
 
 NO_STEP = "this session holds no step of a playbook run"
 
@@ -106,6 +107,72 @@ def test_a_started_session_reads_its_job_and_ends_it_and_the_next_one_hears_what
     assert states(steps.store, run) == {"soups": "done", "notes": "ready"}
     steps.engine.advance()
     assert "> - Step soups (done): Nine soups are sorted." in steps.says("rs-dev-b", "brief").stdout
+
+
+def test_artifact_holds_the_step_until_its_session_delivers_once(steps, monkeypatch):
+    run = steps.run(in_directory(steps, "report", artifact="Comparison"), in_directory(steps, "look", "report"))
+    session = "rs-dev-a"
+    brief = steps.says(session, "brief").stdout
+    assert "> Comparison" in brief and "playbook done --artifact FILE -" in brief
+    assert "--artifact FILE" in steps.says(session, "done", "ready").stderr
+    assert steps.post({"verb": "done", "text": "ready", "artifact": "https://example.org"})[0] == 400
+    receipt = {"key": "12-1234", "id": "a" * 24, "revision": "b" * 64}
+    calls = []
+
+    class Canvas:
+        def deliver_artifact(self, name, path, headers):
+            calls.append((name, path))
+            if not Path(path).exists():
+                return 400, {"error": "file missing"}
+            return 200, {"key": receipt["key"], "artifact": {**receipt, "path": path}}
+
+    monkeypatch.setattr(steps.rack.handler, "plugins", {"agent-canvas": Canvas()})
+    source = steps.root / "my report.html"
+    args = ("done", "--artifact", str(source), "ready")
+    assert "file missing" in steps.says(session, *args).stderr
+    assert states(steps.store, run) == {"report": "running", "look": "waiting"}
+    source.write_text("file")
+    done = steps.says(session, *args)
+    assert done.exit_code == 0, done.output
+    source.unlink()
+    assert "done already" in steps.says(session, *args).stdout
+    assert calls == [(session, str(source))] * 2
+    assert states(steps.store, run) == {"report": "done", "look": "ready"}
+    saved_run = steps.store.run(run)
+    assert saved_run["steps"][0]["result"] == "ready"
+    assert saved_run["steps"][0]["delivery"] == receipt
+    steps.engine.advance()
+    assert steps.says("rs-dev-b", "done", "reviewed").exit_code == 0
+    steps.live.clear()
+    history = steps.store.past_runs({"runs": saved_run["playbook"], "limit": 1})
+    row = history["runs"][0]["steps"][0]
+    assert row["artifact"] == "Comparison" and row["delivery"] == receipt
+
+
+def test_only_declared_files_and_valid_canvas_receipts_can_finish(steps, monkeypatch):
+    run = steps.run(in_directory(steps, "report", artifact="Comparison"), in_directory(steps, "other"))
+    monkeypatch.setattr(steps.rack.handler, "plugins", {})
+    args = ("done", "--artifact", "out.html", "ready")
+    assert "Agent Canvas" in steps.says("rs-dev-a", *args).stderr
+    assert "no planned artifact" in steps.says("rs-dev-b", *args).stderr
+
+    class Broken:
+        def deliver_artifact(self, name, path, headers):
+            return 200, {"key": "invalid", "artifact": {"id": "outside"}}
+
+    monkeypatch.setattr(steps.rack.handler, "plugins", {"agent-canvas": Broken()})
+    assert "invalid Canvas" in steps.says("rs-dev-a", *args).stderr
+    assert states(steps.store, run) == {"report": "running", "other": "running"}
+
+
+def test_operator_can_skip_a_missing_artifact_but_cannot_mark_it_done(steps):
+    run = steps.run(in_directory(steps, "report", artifact="Comparison"), in_directory(steps, "look", "report"))
+    rev = steps.store.run(run)["steps"][0]["rev"]
+    with pytest.raises(PlaybookRefused, match="missing artifact"):
+        steps.store.settle(press("done", run, "report", rev))
+    steps.store.settle(press("skip", run, "report", rev))
+    assert states(steps.store, run) == {"report": "skipped", "look": "ready"}
+    assert "delivery" not in run_row(steps.store.run(run))["steps"][0]
 
 
 def test_the_first_prompt_names_a_command_that_is_there():

@@ -203,7 +203,14 @@ test('the selected agent edits its own fields and displays literal text', async 
     await page.get('.details input').setValue('<b>First</b>');
     await page.get('select').setValue(directories[2]);
     await page.get('textarea').setValue('Run checks');
-    const skills = page.get('input[placeholder]');
+    const artifact = page.get('input[placeholder="Optional output title"]');
+    await artifact.setValue('  Report  ');
+    expect(flow.props('nodes')![0].data.artifact).toBe('Report');
+    expect(page.get('.artifact').text()).toContain('Planned');
+    await artifact.setValue('');
+    expect(flow.props('nodes')![0].data).not.toHaveProperty('artifact');
+    expect(page.find('.artifact').exists()).toBe(false);
+    const skills = page.get('input[placeholder="Comma-separated names"]');
     await skills.setValue('/skill');
     expect(page.get('[role=alert]').text()).toContain('without a slash');
     await skills.setValue('review, tools:test');

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ArtifactCard from './ArtifactCard.vue';
 import { computed, ref, watch } from 'vue';
 import { PLAYBOOK_LINE_MAX, playbook_done_schema, type PlaybookRunStep, type PlaybookStep } from '@tldrack/schemas/playbooks';
 import { useArmedAction } from '../composables/useArmedAction.ts';
@@ -7,7 +8,7 @@ import { ARM_MS, controls, needs_operator, session_closed, type StepPress } from
 
 const props = defineProps<{ step: PlaybookStep; progress: PlaybookRunStep; now: number; open: boolean; busy: boolean }>();
 const emit = defineEmits<{ act: [action: StepPress, text?: string]; visit: [] }>();
-const buttons = computed(() => (props.open ? controls(props.progress) : []));
+const buttons = computed(() => (props.open ? controls(props.progress, props.step) : []));
 const result = ref('');
 const line = computed(() => result.value.trim() || undefined);
 const invalid = computed(() => !playbook_done_schema.shape.text.safeParse(line.value).success);
@@ -26,6 +27,13 @@ function act(action: StepPress) {
         <h2>{{ step.kind }} step</h2>
         <h3>{{ step.title }}</h3>
         <p class="state">{{ progress.needs ?? progress.state }} {{ going_for(progress, now) }}</p>
+        <template v-if="step.kind === 'agent' && step.artifact">
+            <ArtifactCard :label="step.artifact" :progress="progress" />
+            <p v-if="open && !progress.delivery && progress.state !== 'skipped'">
+                Waiting for the agent to deliver a file with <code>tldrack playbook done --artifact FILE "result"</code>. Skip to continue
+                without it.
+            </p>
+        </template>
         <div v-if="needs_text(progress)" class="reason" :class="{ urgent: needs_operator(progress) }">
             <strong v-if="needs_operator(progress)">Needs you</strong>
             <div>{{ needs_text(progress) }}</div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ArtifactCard from './ArtifactCard.vue';
 import { Handle, Position } from '@vue-flow/core';
 import { mdiRobotOutline, mdiAccountOutline } from '@mdi/js';
 import { computed } from 'vue';
@@ -87,6 +88,12 @@ const caveats = computed(() => props.progress?.caveats.length ?? 0);
             >
         </span>
     </button>
+    <ArtifactCard
+        v-if="step.kind === 'agent' && step.artifact"
+        :label="step.artifact"
+        :progress="progress"
+        :style="{ width: width + 'px' }"
+    />
     <button
         v-if="progress?.needs === 'you'"
         class="board-btn finish nodrag"

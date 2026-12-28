@@ -46,6 +46,7 @@ const LABELS = {
     ask_first: 'ASK FIRST',
     caveats: 'Known caveats',
     usual: 'Usual sub-steps',
+    artifact: 'Artifact',
     summary: 'Summary',
     learn: 'After a run',
 } as const;
@@ -62,6 +63,7 @@ function value(step: PlaybookStep, field: StepField, titles: ReadonlyMap<string,
     if (field === 'after') return listed(step.after.map((id) => titles.get(id) ?? id));
     if (field === 'position') return `${step.position.x}, ${step.position.y}`;
     if (step.kind === 'you') return null;
+    if (field === 'artifact') return step.artifact ?? null;
     if (field === 'ask_first') return step.ask_first ? 'On' : 'Off';
     if (field === 'skills') return listed(step.skills.map((skill) => `/${skill}`));
     return field === 'caveats' || field === 'usual' ? listed(step[field]) : step[field];
@@ -79,6 +81,7 @@ function step_loud(field: StepField, old: PlaybookStep, step: PlaybookStep, befo
     if (step.kind !== 'agent' || old.kind !== 'agent') return null;
     if (field === 'ask_first') return step.ask_first ? null : 'ASK FIRST is taken off.';
     if (field === 'instruction') return 'The instruction is changed.';
+    if (field === 'artifact') return step.artifact ? 'Completion requires this file.' : 'The file is no longer required.';
     if (field === 'directory') return 'It works in another directory.';
     return field === 'skills' ? 'The skills are changed.' : null;
 }

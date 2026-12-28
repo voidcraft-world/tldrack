@@ -1192,6 +1192,12 @@ ALTER TABLE fix_finishes ADD COLUMN already_merged INTEGER NOT NULL DEFAULT 0
     CHECK (already_merged = 0 OR (already_merged = 1 AND flight IS NULL AND repairs = 0));
 """
 
+# Only a compact Canvas reference belongs to the run. Existing steps have no planned artifact.
+_SCHEMA_V35 = """
+ALTER TABLE playbook_run_steps ADD COLUMN delivery TEXT
+    CHECK (delivery IS NULL OR (state = 'done' AND settled_by = 'agent' AND length(delivery) <= 160));
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1227,6 +1233,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V32,
     _SCHEMA_V33,
     _SCHEMA_V34,
+    _SCHEMA_V35,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
