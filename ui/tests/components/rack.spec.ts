@@ -586,7 +586,7 @@ test('rack views keep one terminal, profile usage, both lower sections and the p
     const problems = { open: 2, fix_waits: 0, came_back: 0 };
     const findings = { status: 'ready', counts: { open: 2, deferred: 0, resolved: 0, dismissed: 0, problems } } as const;
     await update({ profiles: [profile], sessions, devices: [], review_counts: { findings, lessons: { status: 'off' } } });
-    await flushPromises();
+    await vi.dynamicImportSettled(); // the panel of counts loads on demand
     const click = (selector: string) => view.get(selector).trigger('click');
     const command = async (label: string) => {
         await click('[aria-label=Commands]');
