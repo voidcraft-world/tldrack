@@ -30,7 +30,8 @@
                     <p class="lc-head" :title="b.title">
                         {{ b.head }}<span v-if="b.age" class="lc-age"> · {{ b.age }}</span>
                     </p>
-                    <AgentMessage :text="b.text" mode="full" :whole="b.whole" />
+                    <LayaNotice v-if="b.notice" :notice="b.notice" />
+                    <AgentMessage v-else :text="b.text" mode="full" :whole="b.whole" />
                 </article>
             </template>
             <template v-if="read_note">
@@ -60,7 +61,7 @@
  *
  * Where the messages come from (the join's link, else the needle search), and why in that order: owned by
  * `turn-context.ts` — see the note there. Every message renders through `AgentMessage.vue` (sanitized markdown: owned
- * by `agent-markdown.ts` — see the note there).
+ * by `agent-markdown.ts` — see the note there), but one the harness typed: its tags and output fold (`machine-notice.ts`).
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { HistoryTurn } from '@tldrack/schemas/agent-history.ts';
@@ -68,6 +69,8 @@ import type { ReviewRead } from '@tldrack/schemas/laya-review.ts';
 
 import FuiDisclosure from './FuiDisclosure.vue';
 import AgentMessage from './AgentMessage.vue';
+import LayaNotice from './LayaNotice.vue';
+import { read_notice, type MachineNotice } from './machine-notice.ts';
 import { ts_age_text } from './recent-model.ts';
 import type { FoundHead } from './thread-model.ts';
 import {
@@ -159,6 +162,8 @@ type Block =
           variant?: 'ask' | 'closing';
           text: string;
           whole?: boolean;
+          /** A message the harness typed, read into its line and its folds. */
+          notice?: MachineNotice | null;
       };
 
 const LOAD_TITLE = 'Load the previous 30 messages';
@@ -223,14 +228,18 @@ const blocks = computed<Block[]>(() => {
     }
     const turn = linked.value;
     // The turn's opener heads by its turn's origin, not its role: owned by turn-context.ts `role_head` — see the note there.
-    const msg = (m: ReaderMessage): Block => ({
-        kind: 'msg',
-        key: `m${m.seq}`,
-        age: age_of(m.ts),
-        text: m.text,
-        whole: true,
-        head: role_head(m.role, turn && m.seq === turn.request?.seq ? turn.woke_by : null),
-    });
+    const msg = (m: ReaderMessage): Block => {
+        const head = role_head(m.role, turn && m.seq === turn.request?.seq ? turn.woke_by : null);
+        return {
+            kind: 'msg',
+            key: `m${m.seq}`,
+            age: age_of(m.ts),
+            text: m.text,
+            whole: true,
+            head,
+            notice: head === 'SYSTEM' ? read_notice(m.text) : null,
+        };
+    };
     const out: Block[] = [];
     const ask: Block | null = at.ask
         ? {

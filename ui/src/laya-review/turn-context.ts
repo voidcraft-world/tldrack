@@ -33,6 +33,7 @@ import { LAYA_DECISION_ID, LAYA_LEDGER_CONVERSATION } from '@tldrack/schemas/dec
 
 import { get_bridge_json } from './bridge-get.ts';
 import { post_bridge_json } from './bridge-post.ts';
+import { read_notice } from './machine-notice.ts';
 import { laya_base_url } from '../decide/laya-local-client.ts';
 
 /** A needle shorter than this matches too much ("Waiting."); longer than the cap gains nothing and risks a fold seam. */
@@ -470,13 +471,12 @@ export function woke_text(woke_by: string | null | undefined): string | null {
     return 'the rack';
 }
 
-const WAKE_SUMMARY = /<task-notification>[\s\S]*?<summary>\s*([\s\S]*?)\s*<\/summary>/;
 export const WAKE_SUMMARY_CHARS = 90;
 
 /** A task notification's own one-line `<summary>` ("Workspace checks failed", "Background command … completed"), read
  *  from the turn's opener; null when it carries none. */
 export function wake_summary(request_text: string | null | undefined): string | null {
-    const found = request_text ? WAKE_SUMMARY.exec(request_text)?.[1]?.replace(/\s+/g, ' ').trim() : '';
+    const found = read_notice(request_text)?.summary;
     if (!found) return null;
     return found.length > WAKE_SUMMARY_CHARS ? `${found.slice(0, WAKE_SUMMARY_CHARS - 1)}…` : found;
 }

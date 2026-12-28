@@ -22,7 +22,7 @@ import { Marked, type Tokens } from 'marked';
 import { render_task_box } from '../markdown/markdown-purify.ts';
 import { escape_html, prose_html, type SanitizedProse } from '../utils/trusted-html.ts';
 
-import { open_envelopes } from './envelope-json.ts';
+import { open_envelopes, open_report } from './envelope-json.ts';
 import { scan_fences } from './fence-lines.ts';
 
 // ── Fences ───────────────────────────────────────────────────────────────────
@@ -109,9 +109,10 @@ export const TAIL_CHARS_PER_LINE = 240;
 export function agent_message_source(
     text: string,
     tail_lines: number | null,
-    opts: { whole?: boolean } = {}
+    opts: { whole?: boolean; report?: boolean } = {}
 ): { source: string; cut: boolean } {
-    const whole = open_envelopes((text ?? '').trimEnd());
+    const said = (text ?? '').trimEnd();
+    const whole = opts.report ? open_report(said) : open_envelopes(said);
     if (tail_lines === null) return { source: opts.whole ? whole : repair_tail(whole), cut: false };
     const tail = tail_at_block(whole, Math.max(1, tail_lines) * TAIL_CHARS_PER_LINE);
     return { source: repair_tail(tail), cut: tail !== whole };
