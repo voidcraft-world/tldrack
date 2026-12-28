@@ -47,8 +47,8 @@ const emit = defineEmits<{
 const { armed, press } = useArmedAction(ARM_MS);
 const row_of = ({ session }: FixJob): LiveRow | undefined => props.live?.find(({ lineage }) => lineage === session?.lineage);
 function job_label(job: FixJob): string {
-    const session = job.session!;
-    return props.session_label?.(session.lineage, session.name) ?? row_of(job)?.label ?? session.name;
+    const { session } = job;
+    return (session && props.session_label?.(session.lineage, session.name)) ?? row_of(job)?.label ?? session?.name ?? '';
 }
 const word_of = ({ pr }: FixJob): string => props.landed.get(pr ?? '') ?? '';
 /** It was to finish by itself, and is the operator's now. */

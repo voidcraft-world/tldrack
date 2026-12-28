@@ -218,7 +218,8 @@ class Replay:
             producer = agent(session["lineage"], session["name"]) if session is not None else None
             return self.finding(step["finding"], producer)
         if "lesson" in step:
-            return self.lesson(step["lesson"], step.get("as"))
+            answer = self.lesson(step["lesson"], step.get("as"))
+            return answer and (answer[0], test_lesson_store.before_context(answer[1]))
         if "lessons" in step:
             self.lessons_are_on = step["lessons"] == "on"
             return None

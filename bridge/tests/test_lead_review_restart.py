@@ -94,7 +94,7 @@ class Rack(Steps):
         with closing(sqlite3.connect(self.service.runs.db.path)) as now, closing(sqlite3.connect(self.left)) as copy:
             now.backup(copy)
 
-    def die(self, *_args) -> bool:
+    def die(self, *_args, **_named) -> bool:
         self.photo()
         raise Died
 
