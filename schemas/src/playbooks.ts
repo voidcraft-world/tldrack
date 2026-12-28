@@ -939,6 +939,8 @@ export type PlaybookRow = z.infer<typeof playbook_row_schema>;
  *  neither. `label` is the rack's name for it. */
 export const playbook_writer_schema = z.object({
   session: z.string().min(1),
+  /** What its drafts are known by: its name can change. Absent from a bridge that predates it. */
+  lineage: session_lineage_schema.shape.id.optional(),
   label: z.string().nullable(),
   state: z.enum(['writing', 'asks', 'idle']),
   /** Null: it writes a new one. So it is from a bridge that predates ASK. */

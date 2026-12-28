@@ -352,11 +352,13 @@ Switch on Playbooks in Settings → Features. DESCRIBE IT starts an agent to pro
 the playbook on the board, with its terminal below it, and what it proposes is drawn there as ghosts. Only ACCEPT
 makes a draft a playbook, only JOIN adds its new steps to an open run, and only the operator's RUN starts a run.
 The engine starts each agent step once its predecessors are done or skipped. YOU steps wait for the operator. STOP leaves active sessions running and starts no more steps.
+The engine closes the idle session of a step that is done, unless somebody still wants it, and the rack draws every session
+of a playbook under one head.
 ASK FIRST and the brief's rules instruct the agent. The rack does not enforce them.
 
 ```mermaid
 flowchart LR
-    rack["Rack · /snapshot<br/>playbook ids and titles · step_open · step_done"]
+    rack["Rack · /snapshot<br/>playbook ids and titles · step_open · step_done<br/>playbook_group: one head per playbook"]
     terminal["Terminal · PLAYBOOKS"]
     page["playbooks.html<br/>Vue Flow board"]
     terminal -->|"mark Your pane"| page
@@ -381,7 +383,7 @@ flowchart LR
     engine["PlaybookEngine<br/>up to 3 per run<br/>one per directory"]
     action -->|"wake on run changes"| engine
     engine <-->|"claim on disk before launch"| store
-    engine -->|"AUTO"| session["One tmux session<br/>per agent step"]
+    engine -->|"AUTO · closes it once done and idle"| session["One tmux session<br/>per agent step"]
     session -->|"tldrack playbook brief<br/>sub · caveat · ask · done"| step["POST /playbook/step<br/>X-VC-Pane → session<br/>lineage → own step"]
     step -->|"progress and result"| store
     step -->|"step settled"| engine

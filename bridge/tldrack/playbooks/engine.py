@@ -3,8 +3,8 @@
 `advance()` IS THE ONE FUNCTION THAT STARTS WORK. It takes one step at a time from the store and starts its session, until
 nothing more can start. It never begins a run: that is the operator's RUN. One thread calls it, started only by
 `start_status_server`: once at bridge start, at each `wake()` (RUN, a settled step), when a session ends or ends its turn while
-a run is open (`session_moved`), and every TICK_SECONDS while one is. With no open run, or with the switch off, it asks tmux
-nothing and starts nothing. No model is called here, nothing is typed into a pane, and a pass closes no session.
+a run is open (`session_moved`), and every TICK_SECONDS while one is. A session that A STEP THAT IS DONE still has keeps it
+looking as an open run does. With neither, or with the switch off, it asks tmux nothing and starts nothing. No model is called here, and nothing is typed into a pane.
 
 A STEP IS STARTED ONCE, whenever the bridge stops. The claim is on disk with a lineage before tmux is asked, and the session
 wears that lineage from its first moment, so the lineage alone says what became of a step that is `starting`:
@@ -28,6 +28,25 @@ lineage its step holds and is known to be idle: one at work, one that waits for 
 left. Each is looked at again right before it is closed, because its name can be another session's by then, and a turn can
 have begun.
 
+A STEP THAT IS DONE GIVES ITS SESSION BACK (`_close_done`), so that a long playbook does not fill the rack with sessions that
+have nothing left to do. Its result, its caveats and its sub-steps are on the board, and ↺ on the rack reopens it. The switch
+`playbook_close` (`features.py`) turns this off. A session is closed only when all of this holds, for CLOSE_AFTER_SECONDS and
+again right before:
+
+- Its step is `done`: by its agent's word or the operator's. A step that is skipped, or that stopped with no word, keeps its
+  session, and so does a chat about the playbook, which holds no step.
+- It is idle, by the rule of CLOSE SESSIONS.
+- No turn began in it since. A later prompt is somebody going on with it, and a reopened session is newer than its step: both
+  are the operator's from then on, and this never looks at them again.
+- Nobody wants it (`LiveSession.kept`): `main.py` `stamped_sessions` says who can.
+- Its worktree has no open pull request, whose checks or review can need the agent that wrote it (merged, it goes), and nothing
+  is typed in it and not sent (`Rack.holds`). Each look asks, not the last one alone: what is known of pull requests is read as
+  it stands, and to ask is what has it read again, so one opened just before `done` is known by the end of the minute. One that
+  was opened from a main checkout, or with no `gh`, is known to nobody here.
+
+It looks only at steps that were done since this bridge started: of an older one nobody can tell what was typed to it. Those,
+and all that is kept, are left to CLOSE SESSIONS. No worktree, branch or record goes with a session.
+
 WHAT IS CHECKED BEFORE THE CLAIM. A claim that is given back moves the step's rev, which makes a press on it stale. So the
 directory and the account are asked for first, and a step that cannot start stays `ready`, unclaimed, with the reason in
 memory. After a start that was refused all the same, the step waits RETRY_SECONDS.
@@ -44,10 +63,11 @@ import os.path
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, NamedTuple
 
 from tldrack.playbooks.questions import StepQuestions
-from tldrack.playbooks.store import Claimed, PlaybookStore, StoredRun, StoredStep
+from tldrack.playbooks.store import Claimed, DoneStep, PlaybookStore, StoredRun, StoredStep
 from tldrack.playbooks.wire import PLAYBOOK_SESSIONS_MAX, ArchiveAction, OpenRunAction, any_line
 from tldrack.profiles import PROMPT_KINDS
 from tldrack.session_engine import Close, LiveSession, SessionEngine, Sessions, close_while
@@ -56,6 +76,8 @@ from tldrack.session_engine import Close, LiveSession, SessionEngine, Sessions, 
 RETRY_SECONDS = 60.0
 #: So long after its claim, a session with no turn behind it is about to begin one. After that its prompt was lost.
 FIRST_TURN_SECONDS = 120
+#: So long the session of a step that is done has been idle when it is closed: time for a last question, or for a look.
+CLOSE_AFTER_SECONDS = 60.0
 
 #: Every step's first prompt. The step's own words are never on a command line: its agent asks for them.
 FIRST_PROMPT = (
@@ -98,6 +120,8 @@ class Rack:
     - `resolve`: `LaunchDirectories.resolve`.
     - `pick`: AUTO's account among these CLIs, or None when none can start a session.
     - `spawn`: a status and a body, as `POST /spawn` has them. Below 500, and 503, nothing was started.
+    - `closes`: may the session of a step that is done be closed? `holds`: has the
+      session of this name an open pull request, or a line in its input that was not sent?
     """
 
     sessions: Sessions
@@ -106,6 +130,8 @@ class Rack:
     spawn: Callable[[Start], tuple[int, Mapping[str, Any]]]
     close: Close
     on: Callable[[], bool] = lambda: True
+    closes: Callable[[], bool] = lambda: True
+    holds: Callable[[str], bool] = lambda _session: False
     changed: Callable[[], None] = lambda: None
     log: Callable[[str], None] = lambda _line: None
 
@@ -149,18 +175,28 @@ class PlaybookEngine(SessionEngine):
     #: A refused start: when the step may be tried again, and why it was refused.
     _refused: dict[tuple[str, str], tuple[float, str]] = field(default_factory=dict, init=False, repr=False)
 
+    #: When this engine began: see A STEP THAT IS DONE GIVES ITS SESSION BACK.
+    _since: int = field(default=0, init=False, repr=False)
+    #: Since when the session of each step that is done could be closed, by lineage, and those that are decided for good.
+    _idle: dict[str, float] = field(default_factory=dict, init=False, repr=False)
+    _let_go: set[str] = field(default_factory=set, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._since = int(self.store.clock())
+
     def _log(self, line: str) -> None:
         self.rack.log(line)
 
     # ── A pass ──
 
     def advance(self) -> None:
-        """Start every step that can start now."""
+        """Start every step that can start now, and close the sessions that are done."""
         with self._pass:
             if self._stopped.is_set() or not self.rack.on():
                 return
             runs = self.store.open_runs()
-            self._open = bool(runs)  # a RUN after the read wakes the thread, which reads again
+            left = self._close_done()
+            self._open = bool(runs) or left  # a RUN after the read wakes the thread, which reads again
             if not runs:
                 self._holds = {}
                 self._refused.clear()
@@ -258,15 +294,15 @@ class PlaybookEngine(SessionEngine):
             if held is None or run is None:
                 continue
             step = next(step for step in run["steps"] if step["step"] == held["step"])
-            if self._works(session, step):
+            if self._works(session, step["started_at"]):
                 found[lineage] = (run, step)
         return found
 
-    def _works(self, session: LiveSession, step: StoredStep) -> bool:
+    def _works(self, session: LiveSession, started_at: int | None) -> bool:
         """Is the session of a step in the middle of its work, or about to begin it? A new session is idle for a moment."""
         if session.ended or session.state != "free":
             return not session.ended
-        return not session.prompted and self.store.clock() - (step["started_at"] or 0) < FIRST_TURN_SECONDS
+        return not session.prompted and self.store.clock() - (started_at or 0) < FIRST_TURN_SECONDS
 
     def _held(self, run: StoredRun, work: Mapping[str, Any], view: _View) -> str | None:
         """Why a `ready` step cannot start, but for its account, which costs more to ask."""
@@ -334,7 +370,7 @@ class PlaybookEngine(SessionEngine):
             session = live.get(held.get(step["step"], ""))
             if session is None:
                 continue
-            status, said = (409, {}) if self._works(session, step) else self._close(session, step)
+            status, said = (409, {}) if self._works(session, step["started_at"]) else self._close(session, step)
             if status >= 400:
                 left.append(step["step"])
             elif said.get("killed"):
@@ -342,28 +378,55 @@ class PlaybookEngine(SessionEngine):
         return closed, left
 
     def _close(self, session: LiveSession, step: StoredStep) -> tuple[int, Mapping[str, Any]]:
-        lineage = step["lineage"] or ""
-        return close_while(self.rack.sessions, self.rack.close, lineage, session.name, lambda now: not self._works(now, step))
+        lineage, started_at = step["lineage"] or "", step["started_at"]
+        return close_while(
+            self.rack.sessions, self.rack.close, lineage, session.name, lambda now: not self._works(now, started_at)
+        )
+
+    def _close_done(self) -> bool:
+        """See A STEP THAT IS DONE GIVES ITS SESSION BACK. True while there is one to look at again."""
+        done = self.store.done_since(self._since) if self.rack.closes() else {}
+        waiting = {lineage: step for lineage, step in done.items() if lineage not in self._let_go}
+        self._idle = {lineage: since for lineage, since in self._idle.items() if lineage in waiting}
+        live = self.rack.sessions() if waiting else None
+        if live is None:
+            return bool(waiting)
+        for lineage, step in waiting.items():
+            session = live.get(lineage)
+            if session is None or session.began > step.ended_at + 1:  # the store's clock has whole seconds
+                self._let_go.add(lineage)
+            elif not self._over(session, step) or self.rack.holds(session.name):
+                self._idle.pop(lineage, None)
+            elif self.monotonic() - self._idle.setdefault(lineage, self.monotonic()) >= CLOSE_AFTER_SECONDS:
+                self._idle.pop(lineage)  # one that is not closed now is asked again after as long
+                over = partial(self._over, step=step)
+                if close_while(self.rack.sessions, self.rack.close, lineage, session.name, over)[0] < 400:
+                    self._let_go.add(lineage)
+        return any(lineage not in self._let_go for lineage in waiting)
+
+    def _over(self, session: LiveSession, step: DoneStep) -> bool:
+        return not (session.kept or session.began > step.ended_at + 1 or self._works(session, step.started_at))
 
     # ── What the rack's rows say ──
 
     def on_rows(self, rows: Iterable[dict[str, Any]]) -> dict[str, int]:
         """Put `playbook` on each live row of a snapshot whose session holds a step: the ids and the two titles, and no other
-        text of the run. `step_open: true` goes beside it while the run still waits for that step (`HeldRow`). With the switch
-        off no row gets either. A store that cannot be read costs the keys, never the snapshot.
+        text of the run. `step_open: true` goes beside it while the run still waits for that step (`HeldRow`). And
+        `playbook_group` on it and on the row of a chat about a playbook: what the rack draws them all under. With the switch
+        off no row gets any of them. A store that cannot be read costs the keys, never the snapshot.
 
         The answer is when each session's step was `done`, for those that are: main.py makes `step_done` of it."""
         if not self.rack.on():
             return {}
-        stamped = {
-            row["lineage"]["id"]: row
-            for row in rows
-            if row.get("live") and (row.get("lineage") or {}).get("purpose") == "playbook"
-        }
-        if not stamped:
+        live = [row for row in rows if row.get("live") and row.get("lineage")]
+        stamped = {row["lineage"]["id"]: row for row in live if row["lineage"].get("purpose") == "playbook"}
+        about = [(row, row["lineage"]["playbook"]) for row in live if row["lineage"].get("playbook")]
+        if not stamped and not about:
             return {}
         try:
             held = self.store.session_rows(stamped)
+            about += [(stamped[lineage], said.row["playbook"]) for lineage, said in held.items()]
+            groups = self.store.groups((playbook for _row, playbook in about), (said.row["run"] for said in held.values()))
         except sqlite3.Error as err:
             self.rack.log(f"playbooks: the rows of a snapshot could not be read ({type(err).__name__})")
             return {}
@@ -371,6 +434,9 @@ class PlaybookEngine(SessionEngine):
             stamped[lineage]["playbook"] = said.row
             if said.open:
                 stamped[lineage]["step_open"] = True
+        for row, playbook in about:
+            if playbook in groups:
+                row["playbook_group"] = groups[playbook]
         return {stamped[lineage]["session"]: said.done_at for lineage, said in held.items() if said.done_at is not None}
 
     # ── What a step waits for ──
@@ -392,4 +458,4 @@ class PlaybookEngine(SessionEngine):
         question = self.questions.of(step["lineage"] or "")
         if not session.ended and (question is not None or session.state == "attention"):
             return "asks", question.text if question is not None else None
-        return (None if self._works(session, step) else "stopped"), None
+        return (None if self._works(session, step["started_at"]) else "stopped"), None

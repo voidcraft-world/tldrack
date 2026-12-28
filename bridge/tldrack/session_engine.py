@@ -23,12 +23,15 @@ START_GRACE_SECONDS = 30.0
 
 class LiveSession(NamedTuple):
     """A session that is there, by the lineage it wears. `state` is the rack's word for it, `prompted` that a turn is known to
-    have run in it, `ended` that its job is over while its pane is still held open."""
+    have run in it, `ended` that its job is over while its pane is still held open. `began` is when its newest turn did, or
+    the session itself when that is later. `kept` says that somebody still wants it: who, is `main.py` `stamped_sessions`'."""
 
     name: str
     state: str
     prompted: bool = False
     ended: bool = False
+    began: float = 0.0
+    kept: bool = False
 
 
 Sessions = Callable[[], Mapping[str, LiveSession] | None]

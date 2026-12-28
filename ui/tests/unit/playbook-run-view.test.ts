@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PLAYBOOK_NEEDS, PLAYBOOK_STEP_STATES, type PlaybookNeed, type PlaybookStepState } from '@tldrack/schemas/playbooks';
-import { attention, controls, needs_operator, room_below } from '../../src/playbooks/run-view.ts';
+import { attention, chat_waits, controls, needs_operator, room_below, session_closed } from '../../src/playbooks/run-view.ts';
 import { UPDATE, playbooks_bridge } from '../playbooks-bridge.ts';
 
 const bridge = playbooks_bridge();
@@ -43,4 +43,19 @@ test('only the next card in the same horizontal space limits the small nodes', (
     assert.equal(room_below(top, UPDATE.steps), 1);
     assert.equal(room_below(bottom, UPDATE.steps), 4);
     assert.equal(room_below(top, [{ ...bottom, position: { x: top.position.x + 220, y: top.position.y + 90 } }]), 0);
+});
+
+test('the strip over a chat says what waits, in the terminal and on the board', () => {
+    assert.equal(chat_waits('idle', 0), 'Nothing waits for you.');
+    assert.equal(chat_waits('writing', 0), 'It is working. Nothing waits for you.');
+    assert.equal(chat_waits('writing', 2), 'It is working. 2 proposals wait on the board.');
+    assert.equal(chat_waits('idle', 1), '1 proposal waits on the board.');
+    assert.equal(chat_waits('asks', 0), 'Your turn: it waits for an answer in the terminal.');
+    assert.equal(chat_waits('asks', 1), 'Your turn: it waits for an answer in the terminal. 1 proposal waits on the board.');
+});
+
+test('only a done step whose session is gone says that it was closed', () => {
+    const at = (state: PlaybookStepState, name: string | null) => session_closed({ state, session: { lineage: 'x', name } } as never);
+    assert.deepEqual([at('done', null), at('done', 'vc-1'), at('running', null)], [true, false, false]);
+    assert.equal(session_closed({ state: 'done', session: null } as never), false, 'a step of the operator has none');
 });

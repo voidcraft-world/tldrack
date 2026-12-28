@@ -36,6 +36,7 @@ from tldrack.pane_typist import (
     input_box,
     one_line,
     plain,
+    holds_draft,
     still_drafted,
     submit,
     submitted,
@@ -1211,3 +1212,19 @@ def test_the_hook_is_the_receipt_and_a_hold_is_kept_with_its_start(tmp_path):
     assert (trail["last_hold"], trail["held_at"], trail["typed_at"]) == ("a draft is in the input box", held, None)
     assert typist.note_prompt("wt-c", S3_LINE) == item
     assert typist.lines([item])[item]["receipt"] == "hook"
+
+
+@pytest.mark.parametrize(
+    "pane, held",
+    [
+        (BOX, False),
+        (drafted_box("half a sentence"), True),
+        (SUGGESTED, False),
+        (IDLE_CODEX, False),
+        ("› and the other bed\n  ? for shortcuts", True),
+        ("$ make\nall is built\n$ ", False),
+        ("", False),
+    ],
+)
+def test_holds_draft_reads_either_agents_input_and_nothing_else(pane, held):
+    assert holds_draft(pane) is held

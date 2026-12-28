@@ -67,10 +67,10 @@ export function is_set_aside(entry: PauseFacts & { live?: boolean }): boolean {
     return entry.live !== false && entry.paused === true && is_quiet(entry);
 }
 
-/** Does this family (head first) belong in the PAUSED band? Rules 1 to 3. */
-export function is_paused_family(members: readonly PauseFacts[]): boolean {
-    const head = members[0];
-    return head?.paused === true && head.dim !== true && members.every(is_quiet);
+/** Does this family (head first) belong in the PAUSED band? Rules 1 to 3. `heads`: the ones rule 1 asks, when the first row
+ *  is no session. */
+export function is_paused_family(members: readonly PauseFacts[], heads: readonly PauseFacts[] = members.slice(0, 1)): boolean {
+    return heads.length > 0 && heads.every((head) => head.paused === true && head.dim !== true) && members.every(is_quiet);
 }
 
 /** The ⏸ mark's tooltip: until when, the operator or a time. */

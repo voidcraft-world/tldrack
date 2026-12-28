@@ -64,8 +64,8 @@ import { state_label } from '../engine/terminal/rack-board-logic.ts';
 import type { TerminalRenderOptions } from '../engine/terminal/terminal-render-options.ts';
 import type { RackAction, RackPayload, RackTransport } from './rack-transport.ts';
 import type { OpenWorkAnswer } from './open-work-client.ts';
-import type { PlaybookSession } from '@tldrack/schemas/playbook-session.ts';
-import { open_run_board } from '../playbooks/run-address.ts';
+import type { PlaybookGroup, PlaybookSession } from '@tldrack/schemas/playbook-session.ts';
+import { open_group_board, open_run_board } from '../playbooks/run-address.ts';
 import {
     AUTO_PROFILE_ID,
     background_jobs_label,
@@ -158,7 +158,7 @@ import SectionBand from './SectionBand.vue';
 import { use_rack_layout } from './use-rack-layout.ts';
 const QuickTerminal = defineAsyncComponent(() => import('./QuickTerminal.vue'));
 const LaunchDirectorySettings = defineAsyncComponent(() => import('./LaunchDirectorySettings.vue'));
-import { attention_rows, is_directory_heading } from './attention-rows.ts';
+import { attention_rows, is_directory_heading, is_session } from './attention-rows.ts';
 import IslandMark from './IslandMark.vue';
 import { auto_branch } from './auto-branch.ts';
 import { fork_eligible, fork_offers, lead_launch_value, type ForkOffers } from './launch-fork.ts';
@@ -1198,7 +1198,7 @@ const complete_delete = useArmedAction(KILL_ARM_MS);
 const complete_delete_armed = complete_delete.armed;
 // Use the band's family classification before search, folds, and the row budget.
 const complete_sessions = computed(() => {
-    return rows.value.flatMap((row) => (row.kind === 'session' && row.complete && row.session ? [row.session] : [])).sort();
+    return rows.value.flatMap((row) => (is_session(row) && row.complete && row.session ? [row.session] : [])).sort();
 });
 const complete_delete_key = computed(() => JSON.stringify(complete_sessions.value));
 
@@ -1739,6 +1739,9 @@ function name_renames(row: RackRow): boolean {
     return row.focused === true || row.dim === true;
 }
 
+function group_mark_title({ title, run }: PlaybookGroup): string {
+    return `Playbook '${title}'${run ? `, ${run.done} of ${run.total} steps done` : ''} · click to open its board`;
+}
 function playbook_mark_title({ title }: PlaybookSession): string {
     return `${AGENT_ROLE_LABELS.playbook} of '${title}' · click to open its board`;
 }
@@ -1864,7 +1867,7 @@ function is_folded(row: RackRow): boolean {
     return !!row.node_id && folded.value.has(row.node_id);
 }
 function fold_word(row: RackRow): string {
-    return is_folded(row) ? 'Open workers' : 'Fold workers';
+    return `${is_folded(row) ? 'Open' : 'Fold'} ${row.playbook_group ? 'sessions' : 'workers'}`;
 }
 function toggle_family(row: RackRow): void {
     if (row.node_id) save_fold_choices(choose_fold(fold_choices.value, row.node_id, !is_folded(row)));
@@ -2814,7 +2817,7 @@ onUnmounted(() => {
                             'row--focused': row.focused,
                             'row--idle': row.state === 'free' && !asks_now(row),
                             'row--asking': asks_now(row),
-                            'row--dim': row.dim,
+                            'row--dim': row.dim && !row.playbook_group,
                             'row--frozen': frozen,
                             'row--child': (row.depth ?? 0) > 0,
                             'row--family': (row.child_count ?? 0) > 0,
@@ -2832,6 +2835,7 @@ onUnmounted(() => {
                     <template v-if="row.kind === 'session'">
                         <span class="mark">
                             <span
+                                v-if="!row.playbook_group"
                                 :class="dot_class(row)"
                                 :style="dot_style(row)"
                                 :title="mark_title(row)"
@@ -2917,7 +2921,7 @@ onUnmounted(() => {
                             </span>
                         </span>
 
-                        <span class="row__main" :data-agent-role="row.agent_role">
+                        <span class="row__main" :data-agent-role="row.playbook_group ? 'playbook' : row.agent_role">
                             <!-- Family depth indents the row's LEADING part, never the row: a
                              padded row would shift its trailing columns too. The mark steps
                              right `--rack-depth-mark-step` a level, by `translate` — the mark
@@ -2950,6 +2954,17 @@ onUnmounted(() => {
                                 :title="'Sessions in this family waiting for you'"
                                 >{{ row.attention_count }} need you</span
                             >
+                            <!-- The head of a playbook's sessions: owned by `session-families.ts` — see the note there. -->
+                            <button
+                                v-if="row.playbook_group"
+                                type="button"
+                                class="row__role-mark row__role-mark--door"
+                                :aria-label="group_mark_title(row.playbook_group)"
+                                :title="group_mark_title(row.playbook_group)"
+                                @click.stop="open_group_board(row.playbook_group)"
+                            >
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="role_icons.playbook" /></svg>
+                            </button>
                             <!-- `.stop`: the press goes to the board, and the row stays as it is. -->
                             <button
                                 v-if="row.playbook"
@@ -2998,7 +3013,7 @@ onUnmounted(() => {
                                 :aria-label="held_title(hold_of(row)!, now_s)"
                                 >{{ held_label(hold_of(row)!, now_s) }}</span
                             >
-                            <span v-if="row.missing_parent" class="fui-tag">parent closed</span>
+                            <span v-if="row.missing_parent && !row.playbook_group" class="fui-tag">parent closed</span>
 
                             <!-- Inline rename. `.stop` on click and keydown is load-bearing:
                              without it, typing or clicking in the field bubbles to the

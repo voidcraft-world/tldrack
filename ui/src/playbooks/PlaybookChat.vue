@@ -4,6 +4,10 @@
  * (`DescribePlaybook.vue`), and from then on this is that session's own terminal, so a follow-up is typed as anywhere on the
  * rack. A session stays here for as long as it is there: owned by `bridge/tldrack/playbooks/writers.py` — see the note there.
  * What it proposes shows on the board as a ghost: owned by `proposals.ts`.
+ *
+ * THE STRIP over the terminal says what waits for the operator, here or on the board, so that the terminal can be put away. It
+ * reads only what the page has already, and it answers nothing: a question is answered in the terminal. Only a press brings that
+ * back: a terminal takes the keyboard once it connects, so one that came by itself would get what is being typed on the board.
  */
 import { computed, onMounted, ref, shallowRef, watch } from 'vue';
 import type { PlaybookWriter } from '@tldrack/schemas/playbooks';
@@ -14,17 +18,19 @@ import { clamp_render_options, load_render_options, type TerminalRenderOptions }
 import { chat_url, terminal_origin } from './chat-terminal.ts';
 import DescribePlaybook from './DescribePlaybook.vue';
 import type { Book, PlaybooksDesk } from './playbooks-client.ts';
-import { ARM_MS, WRITER_WORDS } from './run-view.ts';
+import { ARM_MS, chat_waits, WRITER_WORDS } from './run-view.ts';
 
 const props = defineProps<{
     book: Book;
     /** The sessions that were asked about it. */
     chats: readonly PlaybookWriter[];
+    /** The drafts on the board, by key, with the session that proposed each. */
+    proposals: readonly { key: string; by: string | undefined }[];
     /** The one its next session should start in comes first. */
     directories: readonly string[];
     desk: PlaybooksDesk;
 }>();
-const emit = defineEmits<{ close: []; open: [session: string] }>();
+const emit = defineEmits<{ close: []; open: [session: string]; look: [proposal: string]; resize: [] }>();
 const about = defineModel<string>('about', { required: true });
 /** The one on screen. Null: a new request. */
 const session = defineModel<string | null>('session', { required: true });
@@ -41,6 +47,12 @@ watch(
         if (chats.some((one) => one.session === started.value)) started.value = null;
     }
 );
+const state = computed(() => props.chats.find((one) => one.session === shown.value)?.state ?? 'idle');
+const waiting = computed(() => props.proposals.filter(({ by }) => by !== undefined && by === shown.value));
+const strip = computed(() => chat_waits(state.value, waiting.value.length));
+const put_away = ref(false);
+watch(shown, () => (put_away.value = false));
+watch(put_away, () => emit('resize'));
 function begin(name: string) {
     started.value = session.value = name;
     props.desk.refresh();
@@ -84,7 +96,7 @@ async function end(name: string) {
 </script>
 
 <template>
-    <div class="chat" role="region" :aria-label="`Ask about ${book.title}`">
+    <div class="chat" :class="{ 'put-away': shown && put_away }" role="region" :aria-label="`Ask about ${book.title}`">
         <div class="tabs">
             <button
                 v-for="one in chats"
@@ -106,6 +118,14 @@ async function end(name: string) {
             </template>
             <button class="board-btn" aria-label="Close the chat" @click="emit('close')">✕</button>
         </div>
+        <div v-if="shown" class="strip" :class="state">
+            <span role="status">{{ strip }}</span>
+            <button v-if="waiting.length" class="board-btn" @click="emit('look', waiting[0].key)">SHOW IT</button>
+            <span class="grow"></span>
+            <button class="board-btn" :aria-expanded="!put_away" @click="put_away = !put_away">
+                {{ put_away ? 'SHOW TERMINAL' : 'HIDE TERMINAL' }}
+            </button>
+        </div>
         <p v-if="armed" role="status">This closes its session. What it proposed stays on the board.</p>
         <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
         <DescribePlaybook
@@ -121,7 +141,7 @@ async function end(name: string) {
             @open="emit('open', $event)"
         />
         <iframe
-            v-else-if="src"
+            v-else-if="src && !put_away"
             :key="src"
             ref="frame"
             :title="`Terminal of ${shown}`"
@@ -129,7 +149,7 @@ async function end(name: string) {
             :src="src"
             @load="on_frame_load"
         ></iframe>
-        <p v-else-if="origin === null" class="problem" role="alert">
+        <p v-else-if="origin === null && !put_away" class="problem" role="alert">
             Its terminal could not be found from here. <button class="board-btn" @click="find_terminal">Try again</button>
         </p>
     </div>
@@ -160,6 +180,29 @@ async function end(name: string) {
 }
 .grow {
     flex: 1;
+}
+.put-away {
+    height: auto;
+}
+.strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    margin: 0 16px 8px;
+    padding: 4px 4px 4px 12px;
+    border-left: 4px solid var(--muted);
+    background: var(--ground);
+}
+.strip .board-btn {
+    padding: 4px 10px;
+}
+.strip.writing {
+    border-color: var(--good);
+}
+.strip.asks {
+    border-color: var(--warn);
+    background: color-mix(in srgb, var(--warn) 10%, var(--paper));
 }
 /* A button lays its parts out side by side, without the space between them. */
 .tabs button span {

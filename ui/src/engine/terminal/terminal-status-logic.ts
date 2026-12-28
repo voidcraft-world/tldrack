@@ -15,7 +15,12 @@
  */
 import { session_lineage_schema, type SessionLineage } from '@tldrack/schemas/session-lineage.ts';
 import { next_step_schema, type NextStep, type NextStepMode } from '@tldrack/schemas/next-step.ts';
-import { playbook_session_schema, type PlaybookSession } from '@tldrack/schemas/playbook-session.ts';
+import {
+    playbook_group_schema,
+    playbook_session_schema,
+    type PlaybookGroup,
+    type PlaybookSession,
+} from '@tldrack/schemas/playbook-session.ts';
 import { session_worker_schema, session_lead_schema, type SessionWorker, type SessionLead } from '@tldrack/schemas/lead.ts';
 
 /** `background`: owned by bridge/tldrack/agent_index.py — see § BACKGROUND WORK there. */
@@ -221,6 +226,8 @@ export interface SessionStatus {
     /** The step of a playbook run that this session holds, with the two titles. Validated by `parse_session_row` against
      *  `schemas/src/playbook-session.ts`; dropped when malformed, absent on other rows and with the switch off. */
     playbook?: PlaybookSession;
+    /** The playbook it works for, as a step or as a chat about it. */
+    playbook_group?: PlaybookGroup;
     /** The run is open and still waits for that step (`bridge/tldrack/playbooks/engine.py` `on_rows`). Never beside `step_done`. */
     step_open?: true;
     /** That step is `done`, and no later turn worked in a linked worktree (`bridge/tldrack/work_trees.py`
@@ -490,6 +497,11 @@ export function parse_session_row(value: unknown): SessionStatus | null {
         const parsed = playbook_session_schema.safeParse(raw.playbook);
         if (parsed.success) row.playbook = parsed.data;
         else delete row.playbook;
+    }
+    if (raw.playbook_group !== undefined) {
+        const parsed = playbook_group_schema.safeParse(raw.playbook_group);
+        if (parsed.success) row.playbook_group = parsed.data;
+        else delete row.playbook_group;
     }
     if (raw.step_open !== undefined && raw.step_open !== true) delete row.step_open;
     if (raw.step_done !== undefined && raw.step_done !== true) delete row.step_done;

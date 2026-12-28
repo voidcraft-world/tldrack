@@ -44,6 +44,7 @@ def writers(
     return [
         {
             "session": name,
+            "lineage": _stamp(panes[name])["id"],
             "label": labels.get(name),
             "state": _word(states.get(name)),
             "playbook": _stamp(panes[name]).get("playbook"),

@@ -48,7 +48,7 @@ describe('a folded family is one row', () => {
         const parent = rows.find((row) => row.session === 'lead')!;
         const readout = family_readout(parent, rows, groups, never);
         // (100·4 + 50·4 + 0·2 + 0·1) / 11, weighted by workers.
-        assert.deepEqual(readout, { workers: 11, busy: 11, asks: 0, percent: 55, blockers: 2 });
+        assert.deepEqual(readout, { workers: 11, noun: 'worker', busy: 11, asks: 0, percent: 55, blockers: 2 });
         assert.equal(family_readout_text(readout), '11 workers · 11 busy');
     });
 
@@ -209,4 +209,16 @@ describe('a landed worker reads as landed', () => {
         assert.equal(parsed.length, 1);
         assert.equal(parsed[0].workers[0].landing, undefined);
     });
+});
+
+test('a playbook folds by hand alone, and its line counts sessions', () => {
+    const playbook_group = { playbook: 'P-0a1b2c3d', title: 'Morning round' };
+    const rows = rows_of([agent('vc-1', 1, undefined, 'free'), agent('vc-2', 2, undefined, 'free')].map((one) => ({ ...one, playbook_group })));
+    const head = rows[0];
+    assert.equal(family_finished(head, rows, []), false, 'a step that stopped with no word is free too');
+    assert.equal(folded_families(rows, [], new Map()).size, 0);
+    const folded = folded_families(rows, [], new Map([['playbook:P-0a1b2c3d', true]]));
+    assert.deepEqual(sessions_of(fold_rows(rows, folded, never)), ['playbook:P-0a1b2c3d']);
+    assert.equal(family_readout_text(family_readout(head, rows, [], never)), '2 sessions · all free');
+    assert.equal(family_readout_text(family_readout(head, rows.slice(0, 2), [], never)), '1 session · all free');
 });

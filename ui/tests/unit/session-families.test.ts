@@ -64,3 +64,47 @@ test('snapshot boundary rejects malformed ancestry', () => {
     assert.equal(parse_session_row({ session: 'a', lineage: { id: '__proto__' } })?.lineage, undefined);
     assert.deepEqual(parse_session_row({ session: 'a', lineage: agent('a', 1).lineage })?.lineage, { id: id(1) });
 });
+
+const GROUP = { playbook: 'P-0a1b2c3d', title: 'Morning round', run: { id: 'RUN-0a1b2c3d', done: 2, total: 5 } };
+const step = (name: string, n: number, more: Partial<RackSession> = {}): RackSession => ({ ...agent(name, n), playbook_group: GROUP, ...more });
+
+test('the sessions of a playbook stand under one head, which is no session', () => {
+    const result = rows([agent('other', 9), step('vc-1', 1), step('chat', 2, { state: 'attention' }), agent('helper', 3, 1)]);
+    const head = result[0];
+    assert.deepEqual(result.map((row) => [row.session, row.depth]),
+        [['playbook:P-0a1b2c3d', 0], ['chat', 1], ['vc-1', 1], ['helper', 2], ['other', 0]]);
+    assert.deepEqual([head.auto_name, head.child_count, head.attention_count, head.playbook_group], ['Morning round', 3, 1, GROUP]);
+    assert.deepEqual(head.actions, [], 'there is nothing to close, rename or show');
+    assert.equal(head.text, 'Morning round · 2/5');
+    assert.ok(result.slice(1).every((row) => row.playbook_group === undefined));
+    assert.equal(result.filter((row) => row.kind === 'note').length, 0);
+});
+
+test('two playbooks have a head each, and a head stays the same row while its sessions come and go', () => {
+    const other = { playbook: 'P-00000002', title: 'Evening round' };
+    const before = rows([step('vc-1', 1), step('vc-2', 2, { playbook_group: other })]).filter((row) => row.playbook_group);
+    assert.deepEqual(before.map((row) => row.text), ['Evening round', 'Morning round · 2/5']);
+    const after = rows([step('vc-7', 7)]).filter((row) => row.playbook_group);
+    assert.equal(after[0].node_id, before[1].node_id);
+});
+
+test('a step that another session started stays under that session', () => {
+    const result = rows([agent('lead', 1), step('vc-2', 2, { lineage: agent('x', 2, 1).lineage })]);
+    assert.deepEqual(result.map((row) => [row.session, row.depth]), [['lead', 0], ['vc-2', 1]]);
+});
+
+test('the graph draws the head as a playbook, and not as a parent that was closed', () => {
+    const graph = session_graph([step('vc-1', 1), agent('orphan', 3, 8)]);
+    assert.deepEqual(graph.nodes.filter((node) => node.data.missing).map((node) => [node.id, node.data.playbook]),
+        [[`missing:${id(8)}`, undefined], ['playbook:P-0a1b2c3d', true]]);
+    assert.ok(graph.edges.some((edge) => edge.source === 'playbook:P-0a1b2c3d' && edge.target === id(1)));
+});
+
+test('a group that does not fit its schema costs the group and not the row', () => {
+    const row = (playbook_group: unknown) => parse_session_row({ session: 'vc-1', state: 'busy', playbook_group });
+    assert.deepEqual(row(GROUP)?.playbook_group, GROUP);
+    for (const bad of [{ ...GROUP, playbook: 'x' }, { ...GROUP, more: 1 }, { ...GROUP, run: { ...GROUP.run, done: -1 } }, 'P-0a1b2c3d']) {
+        assert.equal(row(bad)?.session, 'vc-1');
+        assert.equal(row(bad)?.playbook_group, undefined);
+    }
+});

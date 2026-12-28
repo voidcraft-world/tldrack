@@ -1,4 +1,10 @@
-import { PLAYBOOK_NEEDS_OPERATOR, playbook_next_state, type PlaybookRunStep, type PlaybookStep } from '@tldrack/schemas/playbooks';
+import {
+    PLAYBOOK_NEEDS_OPERATOR,
+    playbook_next_state,
+    type PlaybookRunStep,
+    type PlaybookStep,
+    type PlaybookWriter,
+} from '@tldrack/schemas/playbooks';
 
 export type StepPress = 'done' | 'skip' | 'retry' | 'close';
 export const ARM_MS = 4000;
@@ -36,4 +42,19 @@ export function room_below({ position }: PlaybookStep, steps: PlaybookStep[]): n
         if (y > position.y && Math.abs(x - position.x) < 240) room = Math.min(room, y - position.y);
     }
     return Math.max(0, Math.min(4, Math.floor((room - 120) / 32)));
+}
+
+/** What a chat waits for, in the strip over its terminal: an answer there, or a decision on the board. */
+export function chat_waits(state: PlaybookWriter['state'], proposals: number): string {
+    const said = [
+        ...(state === 'asks' ? ['Your turn: it waits for an answer in the terminal.'] : []),
+        ...(state === 'writing' ? ['It is working.'] : []),
+        ...(proposals ? [proposals === 1 ? '1 proposal waits on the board.' : `${proposals} proposals wait on the board.`] : []),
+    ];
+    return state === 'asks' || proposals ? said.join(' ') : [...said, 'Nothing waits for you.'].join(' ');
+}
+
+/** The session of a step that is done is closed once it is idle: owned by `bridge/tldrack/playbooks/engine.py` — see the note there. */
+export function session_closed({ state, session }: PlaybookRunStep): boolean {
+    return state === 'done' && session !== null && session.name === null;
 }

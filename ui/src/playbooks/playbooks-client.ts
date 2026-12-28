@@ -126,7 +126,9 @@ export interface BookDraft {
     /** The id of the playbook it changes. */
     playbook: string | null;
     /** The session that wrote it. */
+    /** The name its session had then, and what that session is known by still. */
     by: string;
+    by_lineage: string;
     at: number;
     /** The playbook it changes, by its title now, and the rev it was written against. Null: it is a new one. */
     of: { title: string; rev: number } | null;
@@ -1082,6 +1084,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             id: row.id,
             playbook: row.playbook,
             by: row.by.name,
+            by_lineage: row.by.lineage,
             at: row.at,
             of,
             base,

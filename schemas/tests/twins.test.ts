@@ -392,6 +392,8 @@ describe('the Python twins', () => {
       RunRowCaveat: row.caveats.element,
       RunRow: playbooks.playbook_run_row_schema,
       SessionRow: playbooks.playbook_session_schema,
+      GroupRun: playbooks.playbook_group_schema.shape.run.unwrap(),
+      PlaybookGroup: playbooks.playbook_group_schema,
       LastRun: playbooks.playbook_row_schema.shape.last_run.unwrap(),
       PlaybookRow: playbooks.playbook_row_schema,
       DraftAuthor: playbooks.playbook_draft_schema.shape.by,
