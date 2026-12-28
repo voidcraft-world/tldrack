@@ -86,6 +86,8 @@ class Sessions:
         #: What was answered to each answer it sent.
         self.heard: list[tuple[int, dict]] = []
         self.open: set[str] = set()
+        #: The sessions the rack was told have answered, so that it can close them.
+        self.done: list[str] = []
         self.go = threading.Event()
         self.go.set()
         self.says: list[object] = []
@@ -104,6 +106,9 @@ class Sessions:
 
     def live(self) -> dict[str, str]:
         return dict.fromkeys(self.open, READER)
+
+    def answered(self, lineage: str) -> None:
+        self.done.append(lineage)
 
     def _agent(self, lineage: str) -> None:
         status, brief = self.call({"verb": "brief"})
@@ -267,6 +272,7 @@ def test_a_press_gives_a_draft_that_the_operator_keeps(lessons: Lessons) -> None
     lessons.hold(False)
     reflection = lessons.reflection()
     assert (reflection["state"], reflection["reason"], reflection["usage"]) == ("lesson", None, None)
+    assert lessons.sessions.done == lessons.launches, "its session can go"
     (packet,) = lessons.sessions.packets
     ((prompt, repository),) = lessons.sessions.asked
     assert repository == HERE and MARK not in prompt and RUN not in prompt, "a command line is no place for its text"
@@ -288,7 +294,7 @@ def test_a_run_that_teaches_nothing_ends_as_none_in_the_models_words(lessons: Le
     lessons.says(answer("none"))
     reflection = lessons.reflected()
     assert (reflection["state"], reflection["reason"], reflection["said"]) == ("none", "nothing_new", f"{MARK}: nothing new.")
-    assert lessons.lessons() == []
+    assert lessons.lessons() == [] and lessons.sessions.done == lessons.launches, "its session can go too"
 
 
 def test_a_run_with_no_friction_ends_as_none_and_starts_no_session(lessons: Lessons) -> None:
@@ -413,6 +419,7 @@ def test_a_failure_is_stored_with_its_reason_and_can_be_pressed_again(lessons: L
     waiting = lessons.ask("GET", "/lessons/counts")[1]["waiting"]
     assert waiting == (0 if reason in wire.LESSON_NO_PACKET_REASONS else 1)
     assert not list((lessons.root / "reflections").glob("*")), "its packet is gone with it"
+    assert lessons.sessions.done == [], "its session may have more to show"
 
     lessons.sessions.refuses, lessons.sessions.on_start = False, lambda: None
     lessons.says(answer())

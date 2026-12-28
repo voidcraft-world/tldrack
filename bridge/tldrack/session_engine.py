@@ -1,10 +1,20 @@
-"""What the rack's two engines share: the thread that looks, a session that never came, and a session that is closed only while
-it is still the one that was looked at. `playbooks/engine.py` starts the steps of a run, `fixes/engine.py` the fix jobs; each
-owns what it starts and when.
+"""What the rack's engines share: the thread that looks, a session that never came, a session that is closed only while it is
+still the one that was looked at, and one that is closed once its work is done. `playbooks/engine.py` starts the steps of a run,
+`fixes/engine.py` the fix jobs; each owns what it starts and when. `lessons/closer.py` starts nothing: it closes reflections.
 
 A SESSION THAT IS NOT THERE YET. A start is on disk with a lineage before tmux is asked, so a bridge that was killed in between
 leaves one that nobody can tell about: a tmux call that is still under way can make the session a moment later. It is given up
 only once it was missing for START_GRACE_SECONDS of this bridge's own looking (`_never_came`).
+
+A SESSION WHOSE WORK IS DONE GIVES ITS PLACE BACK (`DoneSessions`), so that the rack does not fill with sessions that have
+nothing left to do. ↺ on the rack reopens it. It is closed only when all of this holds, for CLOSE_AFTER_SECONDS and again right
+before:
+
+- It is not at work, by the rule of whoever knows that its work is done.
+- No turn began in it since. A later prompt is somebody going on with it, and a reopened session is newer than its work: both
+  are the operator's from then on, and this never looks at them again.
+- Nobody wants it (`LiveSession.kept`): `main.py` `stamped_sessions` says who can.
+- It holds nothing that would be lost or missed (`holds`). Each look asks, not the last one alone.
 """
 
 from __future__ import annotations
@@ -19,6 +29,8 @@ from typing import Any, NamedTuple
 TICK_SECONDS = 15.0
 #: Longer than the bridge waits for tmux to make a session (main.py `SPAWN_TIMEOUT_SECONDS`).
 START_GRACE_SECONDS = 30.0
+#: So long a session whose work is done has been idle when it is closed: time for a last question, or for a look.
+CLOSE_AFTER_SECONDS = 60.0
 
 
 class LiveSession(NamedTuple):
@@ -50,6 +62,51 @@ def close_while(
         return now is not None and now.name == name and idle(now)
 
     return close(name, still)
+
+
+class Done(NamedTuple):
+    """Work that is over: when, by the wall clock, and whether its session is at work all the same."""
+
+    ended_at: float
+    works: Callable[[LiveSession], bool]
+
+    def over(self, session: LiveSession) -> bool:
+        return not (session.kept or self.went_on(session) or self.works(session))
+
+    def went_on(self, session: LiveSession) -> bool:
+        return session.began > self.ended_at + 1  # a store's clock has whole seconds
+
+
+@dataclass
+class DoneSessions:
+    """See A SESSION WHOSE WORK IS DONE GIVES ITS PLACE BACK."""
+
+    sessions: Sessions
+    close: Close
+    holds: Callable[[str], bool]
+    monotonic: Callable[[], float] = time.monotonic
+    #: Since when each session could be closed, by lineage, and those that are decided for good.
+    _idle: dict[str, float] = field(default_factory=dict, init=False, repr=False)
+    _let_go: set[str] = field(default_factory=set, init=False, repr=False)
+
+    def look(self, done: Mapping[str, Done]) -> set[str]:
+        """Close what can be closed of this work, by the lineage of its session. The answer is what is to be looked at again."""
+        waiting = {lineage: work for lineage, work in done.items() if lineage not in self._let_go}
+        self._idle = {lineage: since for lineage, since in self._idle.items() if lineage in waiting}
+        live = self.sessions() if waiting else None
+        if live is None:
+            return set(waiting)
+        for lineage, work in waiting.items():
+            session = live.get(lineage)
+            if session is None or work.went_on(session):
+                self._let_go.add(lineage)
+            elif not work.over(session) or self.holds(session.name):
+                self._idle.pop(lineage, None)
+            elif self.monotonic() - self._idle.setdefault(lineage, self.monotonic()) >= CLOSE_AFTER_SECONDS:
+                self._idle.pop(lineage)  # one that is not closed now is asked again after as long
+                if close_while(self.sessions, self.close, lineage, session.name, work.over)[0] < 400:
+                    self._let_go.add(lineage)
+        return waiting.keys() - self._let_go
 
 
 @dataclass

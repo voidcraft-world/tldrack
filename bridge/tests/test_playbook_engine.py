@@ -22,7 +22,6 @@ from tldrack.icons import SessionIconStore
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
 from tldrack.playbooks.engine import (
-    CLOSE_AFTER_SECONDS,
     FIRST_PROMPT,
     FIRST_TURN_SECONDS,
     HELD_ACCOUNT,
@@ -43,7 +42,7 @@ from tldrack.playbooks.store import PlaybookStore
 from tldrack.playbooks.wire import PLAYBOOK_LINE_MAX, check_verb
 from tldrack.profiles import PERMISSION_MODE_OPTION, PROMPT_KINDS, Profile, ProfileRegistry
 from tldrack.rack_db import RackDb
-from tldrack.session_engine import START_GRACE_SECONDS
+from tldrack.session_engine import CLOSE_AFTER_SECONDS, START_GRACE_SECONDS
 from tldrack.session_names import SessionNameStore
 
 from test_playbook_store import agent, body_of, directories, press, save, saved, started, states, you

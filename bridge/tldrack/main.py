@@ -205,6 +205,7 @@ from tldrack.index_patch import get_patched_index_path
 from tldrack.presence import PresenceStore, parse_presence
 from tldrack.closed_sessions import ClosedSessionStore, is_closed_id, reopen_name, resolve_closed_path
 from tldrack.restore import find_transcript, open_conversations, plan_restore, restore_argv
+from tldrack.session_engine import DoneSessions
 from tldrack.session_lineage import lineage_args
 from tldrack.decision_secret import (
     SECRET_HEADER,
@@ -229,6 +230,7 @@ from tldrack.lead.service import BODY_MAX as LEAD_BODY_MAX, LEAD_VERBS, WORKER_P
 from tldrack.lead.subscription import SubscriptionGate
 from tldrack.lessons.assign import StepLessons
 from tldrack.lessons.cli import lesson as lesson_group
+from tldrack.lessons.closer import ReflectionCloser
 from tldrack.lessons.service import LessonService, Reader
 from tldrack.lessons.session import TITLE as REFLECTION_TITLE
 from tldrack.lessons.session import Rack as ReflectionRack
@@ -1673,11 +1675,12 @@ def build_status_handler(
     playbook_engine: PlaybookEngine | None = None
     fix_engine: FixEngine | None = None
     fix_finisher: FixFinisher | None = None
+    reflection_closer: ReflectionCloser | None = None
     fix_service: FixService | None = None
 
     def engines_look() -> None:
         """A session ended, was renamed or ended its turn: an engine with open work looks at once (session_engine.py)."""
-        for engine in (playbook_engine, fix_engine, fix_finisher):
+        for engine in (playbook_engine, fix_engine, fix_finisher, reflection_closer):
             if engine is not None:
                 engine.session_moved()
 
@@ -3061,12 +3064,18 @@ def build_status_handler(
             return None
         return {pane["lineage"]["id"]: name for name, pane in panes.items() if pane.get("lineage") and not pane.get("exited")}
 
+    def reflection_answered(lineage: str) -> None:
+        if reflection_closer is not None:
+            reflection_closer.answered(lineage)
+
     lesson_service: LessonService | None = None
     if rack_db is not None:
         reader = (
-            lesson_reader(ReflectionRack(start_reflection, live_lineages))
+            lesson_reader(ReflectionRack(start_reflection, live_lineages, reflection_answered))
             if lesson_reader is not None
-            else SessionReader(ReflectionRack(lambda *_asked: (503, {}), live_lineages), rack_db.path.parent / "reflections")
+            else SessionReader(
+                ReflectionRack(lambda *_asked: (503, {}), live_lineages, reflection_answered), rack_db.path.parent / "reflections"
+            )
         )
         store_of_lessons = LessonStore(rack_db, rack_db.path.parent / "runs")
         lesson_service = LessonService(
@@ -3096,12 +3105,13 @@ def build_status_handler(
     if rack_db is not None and profiles is not None:
         launch_profiles = profiles
 
-        def stamped_sessions(purpose: str) -> dict[str, LiveSession] | None:
-            """The live sessions of this purpose by their lineage, for the two engines. Off the tmux stamps and the reported
-            states alone: a pass must not cost a whole snapshot.
+        def stamped_sessions(purpose: str | None, *, open_work_keeps: bool = True) -> dict[str, LiveSession] | None:
+            """The live sessions of this purpose by their lineage, for the engines, or with None those of any. Off the tmux
+            stamps and the reported states alone: a pass must not cost a whole snapshot.
 
             One is KEPT, so that no engine closes it by itself, while somebody has it open in a terminal, while it is starred
-            or paused, while a question of it is open or Laya says that work is, and while a session it started is there."""
+            or paused, while a question of it is open or (`open_work_keeps`) Laya says that work is, and while a session it
+            started is there."""
             panes = read_tmux_sessions()
             if panes is None:
                 return None
@@ -3111,7 +3121,7 @@ def build_status_handler(
             live = {}
             for name, pane in panes.items():
                 stamp, row = pane.get("lineage") or {}, reported.get(name) or {}
-                if stamp.get("purpose") == purpose:
+                if stamp.get("id") and purpose in (None, stamp.get("purpose")):
                     state, prompted = row.get("state") or "unknown", bool(row.get("prompted"))
                     live[stamp["id"]] = LiveSession(
                         name,
@@ -3119,7 +3129,7 @@ def build_status_handler(
                         prompted,
                         ended=bool(pane.get("exited")),
                         began=max(store.turn_began(name), pane.get("created_at") or 0),
-                        kept=bool(pane.get("attached") or row.get("asking") or row.get("open_work"))
+                        kept=bool(pane.get("attached") or row.get("asking") or (open_work_keeps and row.get("open_work")))
                         or name in wanted
                         or stamp["id"] in parents,
                     )
@@ -3156,6 +3166,16 @@ def build_status_handler(
             stands = next((row.get("cwd") for row in store.list() if row["session"] == session), None)
             path = works_in(session, stands)
             return path is not None and bool((pull_request_view(path) or {}).get("open"))
+
+        # Closes the reflections that have answered (lessons/closer.py). STARTED only by start_status_server, as the engines are.
+        reflection_closer = ReflectionCloser(
+            DoneSessions(
+                partial(stamped_sessions, None, open_work_keeps=False),
+                lambda session, still: kill_session_now(session, "its answered reflection", still),
+                lambda session: holds_draft(capture_pane(session) or ""),
+            ),
+            log=lambda message: click.echo(message, err=True),
+        )
 
         def start_playbook_session(start: PlaybookStart) -> tuple[int, dict]:
             return start_generated_session(
@@ -6747,6 +6767,7 @@ def build_status_handler(
     StatusHandler.playbooks = playbook_engine
     StatusHandler.fixes = fix_engine
     StatusHandler.finisher = fix_finisher
+    StatusHandler.reflections = reflection_closer
     StatusHandler.decision_secret = secret
     # Read by tests/test_churn_leaks.py only: a churned agent must leave it the size it was.
     StatusHandler.judged_from = judged_from
@@ -6846,7 +6867,7 @@ def start_status_server(
     if handler.lead is not None:
         handler.lead.start()
         click.echo(f"  LEAD + inbox:      {rack_path}")
-    for engine in (handler.playbooks, handler.fixes, handler.finisher):
+    for engine in (handler.playbooks, handler.fixes, handler.finisher, handler.reflections):
         if engine is not None:
             engine.start()
             atexit.register(engine.stop)

@@ -333,8 +333,9 @@ on a run:
   it counts against that account's plan like any session.
 - Runs are read one at a time. AT WORK says which are queued and which session reads one, and **SHOW SESSION** opens it.
 - The session answers with `tldrack lesson answer`. The bridge checks the answer, and one that breaks a rule is sent back to it.
-- It is a normal session with normal tools, told to change nothing. Closing it ends the reflection. Once it has answered it
-  stays open until you close it.
+- It is a normal session with normal tools, told to change nothing. Closing it ends the reflection. A minute after
+  it has answered, the rack closes it, and ↺ reopens it. One that you have open, starred, paused or wrote to again stays, and so
+  does one that asks you something or holds a line you did not send. One that failed or was cancelled stays open too.
 - A run with no question, correction or failing check starts no session: it says there is nothing to learn from.
 - A reflection that fails says why on its card, and you can press again. A restart ends one that was running or queued and starts nothing.
 - Runs that ended before you first switched this on are not offered.

@@ -28,17 +28,12 @@ lineage its step holds and is known to be idle: one at work, one that waits for 
 left. Each is looked at again right before it is closed, because its name can be another session's by then, and a turn can
 have begun.
 
-A STEP THAT IS DONE GIVES ITS SESSION BACK (`_close_done`), so that a long playbook does not fill the rack with sessions that
-have nothing left to do. Its result, its caveats and its sub-steps are on the board, and ↺ on the rack reopens it. The switch
-`playbook_close` (`features.py`) turns this off. A session is closed only when all of this holds, for CLOSE_AFTER_SECONDS and
-again right before:
+A STEP THAT IS DONE GIVES ITS SESSION BACK (`_close_done`), by the rules of session_engine.py `DoneSessions`. Its result, its
+caveats and its sub-steps are on the board. The switch `playbook_close` (`features.py`) turns this off. What is a step's own:
 
 - Its step is `done`: by its agent's word or the operator's. A step that is skipped, or that stopped with no word, keeps its
   session, and so does a chat about the playbook, which holds no step.
 - It is idle, by the rule of CLOSE SESSIONS.
-- No turn began in it since. A later prompt is somebody going on with it, and a reopened session is newer than its step: both
-  are the operator's from then on, and this never looks at them again.
-- Nobody wants it (`LiveSession.kept`): `main.py` `stamped_sessions` says who can.
 - Its worktree has no open pull request, whose checks or review can need the agent that wrote it (merged, it goes), and nothing
   is typed in it and not sent (`Rack.holds`). Each look asks, not the last one alone: what is known of pull requests is read as
   it stands, and to ask is what has it read again, so one opened just before `done` is known by the end of the minute. One that
@@ -67,17 +62,15 @@ from functools import partial
 from typing import Any, NamedTuple
 
 from tldrack.playbooks.questions import StepQuestions
-from tldrack.playbooks.store import Claimed, DoneStep, PlaybookStore, StoredRun, StoredStep
+from tldrack.playbooks.store import Claimed, PlaybookStore, StoredRun, StoredStep
 from tldrack.playbooks.wire import PLAYBOOK_SESSIONS_MAX, ArchiveAction, OpenRunAction, any_line
 from tldrack.profiles import PROMPT_KINDS
-from tldrack.session_engine import Close, LiveSession, SessionEngine, Sessions, close_while
+from tldrack.session_engine import Close, Done, DoneSessions, LiveSession, SessionEngine, Sessions, close_while
 
 #: Between two starts of a step whose first one was refused.
 RETRY_SECONDS = 60.0
 #: So long after its claim, a session with no turn behind it is about to begin one. After that its prompt was lost.
 FIRST_TURN_SECONDS = 120
-#: So long the session of a step that is done has been idle when it is closed: time for a last question, or for a look.
-CLOSE_AFTER_SECONDS = 60.0
 
 #: Every step's first prompt. The step's own words are never on a command line: its agent asks for them.
 FIRST_PROMPT = (
@@ -177,12 +170,11 @@ class PlaybookEngine(SessionEngine):
 
     #: When this engine began: see A STEP THAT IS DONE GIVES ITS SESSION BACK.
     _since: int = field(default=0, init=False, repr=False)
-    #: Since when the session of each step that is done could be closed, by lineage, and those that are decided for good.
-    _idle: dict[str, float] = field(default_factory=dict, init=False, repr=False)
-    _let_go: set[str] = field(default_factory=set, init=False, repr=False)
+    _done: DoneSessions = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         self._since = int(self.store.clock())
+        self._done = DoneSessions(self.rack.sessions, self.rack.close, self.rack.holds, self.monotonic)
 
     def _log(self, line: str) -> None:
         self.rack.log(line)
@@ -385,27 +377,15 @@ class PlaybookEngine(SessionEngine):
 
     def _close_done(self) -> bool:
         """See A STEP THAT IS DONE GIVES ITS SESSION BACK. True while there is one to look at again."""
-        done = self.store.done_since(self._since) if self.rack.closes() else {}
-        waiting = {lineage: step for lineage, step in done.items() if lineage not in self._let_go}
-        self._idle = {lineage: since for lineage, since in self._idle.items() if lineage in waiting}
-        live = self.rack.sessions() if waiting else None
-        if live is None:
-            return bool(waiting)
-        for lineage, step in waiting.items():
-            session = live.get(lineage)
-            if session is None or session.began > step.ended_at + 1:  # the store's clock has whole seconds
-                self._let_go.add(lineage)
-            elif not self._over(session, step) or self.rack.holds(session.name):
-                self._idle.pop(lineage, None)
-            elif self.monotonic() - self._idle.setdefault(lineage, self.monotonic()) >= CLOSE_AFTER_SECONDS:
-                self._idle.pop(lineage)  # one that is not closed now is asked again after as long
-                over = partial(self._over, step=step)
-                if close_while(self.rack.sessions, self.rack.close, lineage, session.name, over)[0] < 400:
-                    self._let_go.add(lineage)
-        return any(lineage not in self._let_go for lineage in waiting)
-
-    def _over(self, session: LiveSession, step: DoneStep) -> bool:
-        return not (session.kept or session.began > step.ended_at + 1 or self._works(session, step.started_at))
+        steps = self.store.done_since(self._since) if self.rack.closes() else {}
+        return bool(
+            self._done.look(
+                {
+                    lineage: Done(step.ended_at, partial(self._works, started_at=step.started_at))
+                    for lineage, step in steps.items()
+                }
+            )
+        )
 
     # ── What the rack's rows say ──
 
