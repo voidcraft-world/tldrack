@@ -1085,11 +1085,11 @@ test('prunable worktrees are CLEANUP\'s prune step; detached ones are counted', 
     assert.equal(view.detached_count, 1);
 });
 
-test('PRUNE runs on a stale record alone, behind the reachability gate and never behind the base gate', () => {
+test('PRUNE and CLEANUP can drop stale records while the base is behind', () => {
     const prunable: WorktreeInfo = { ...info(WS_MERGED[0]), path: '~/worktrees/my-app/stale', branch: null, prunable: true, prunable_reason: 'gone' };
     const view = view_of({ ...STATE, worktrees: [...WORKTREES, prunable] });
-    assert.ok(view.base_behind_remote! > 0, 'the fixture base is behind: CLEANUP is off, PRUNE is not');
-    assert.equal(island_action_availability(view, null, 'cleanup').ok, false);
+    assert.equal(view.base_behind_remote, 3);
+    assert.deepEqual(island_action_availability(view, null, 'cleanup'), { ok: true });
     assert.deepEqual(island_action_availability(view, null, 'prune'), { ok: true });
     assert.deepEqual(island_action_availability(view_of(), null, 'prune'), { ok: false, why: 'nothing to prune' });
     assert.equal(island_action_availability({ ...view, reachable: false }, null, 'prune').ok, false);
@@ -1259,12 +1259,8 @@ test('a checkout with a verdict the plugin would never ship is still refused, ne
 });
 
 test('availability: CLEANUP is ok while any step exists, and says so when none does', () => {
-    const in_sync = (rows: BranchRow[], worktrees = WORKTREES) => view_of({
-        ...STATE,
-        worktrees,
-        branches: rows.map((row) => row.branch === 'main' ? { ...row, upstream: { ...row.upstream!, behind: 0 } } : row),
-    });
-    const full = in_sync(ROWS);
+    const full = view_of();
+    assert.equal(full.base_behind_remote, 3);
     assert.equal(island_action_availability(full, null, 'cleanup').ok, true);
     // The button's N: one per -d, one per worktree removed (its delete is not a second item), one for the prune.
     const full_plan = plan_cleanup(full);
@@ -1272,18 +1268,20 @@ test('availability: CLEANUP is ok while any step exists, and says so when none d
     assert.equal(cleanup_item_count(full_plan), 15);
     assert.equal(full_plan.steps.length, 16);
     // Only not-ours checkouts and force rows: nothing the plan may touch.
-    const nothing = in_sync([MAIN, ...WS_MERGED, ...ROCKS], [info(MAIN), ...WS_MERGED.map(info)]);
+    const branches = [MAIN, ...WS_MERGED, ...ROCKS];
+    const worktrees = [info(MAIN), ...WS_MERGED.map(info)];
+    const nothing = view_of({ ...STATE, branches, worktrees });
     assert.deepEqual(island_action_availability(nothing, null, 'cleanup'), { ok: false, why: 'nothing to clean up' });
     assert.equal(plan_cleanup(nothing).steps.length, 0);
     assert.equal(cleanup_item_count(plan_cleanup(nothing)), 0);
     // A stale record alone is a step — and one item, so the button reads CLEANUP 1, never a hidden button over an ok verdict.
     const stale: WorktreeInfo = { ...info(WS_MERGED[0]), path: '~/worktrees/my-app/stale', branch: null, prunable: true, prunable_reason: 'gone' };
-    const prune_only = in_sync([MAIN, ...WS_MERGED, ...ROCKS], [info(MAIN), ...WS_MERGED.map(info), stale]);
+    const prune_only = view_of({ ...STATE, branches, worktrees: [...worktrees, stale] });
     assert.equal(island_action_availability(prune_only, null, 'cleanup').ok, true);
     assert.deepEqual(plan_cleanup(prune_only).steps.map((s) => s.kind), ['prune']);
     assert.equal(cleanup_item_count(plan_cleanup(prune_only)), 1);
     // Two stale records are still ONE item: the prune is one POST whatever it drops.
-    const two_stale = in_sync([MAIN, ...WS_MERGED, ...ROCKS], [info(MAIN), ...WS_MERGED.map(info), stale, { ...stale, path: '~/worktrees/my-app/stale-2' }]);
+    const two_stale = view_of({ ...STATE, branches, worktrees: [...worktrees, stale, { ...stale, path: '~/worktrees/my-app/stale-2' }] });
     assert.equal(plan_cleanup(two_stale).prune.length, 2);
     assert.equal(cleanup_item_count(plan_cleanup(two_stale)), 1);
 });
@@ -1356,7 +1354,7 @@ test('the availability table', () => {
         ['ws-03', 'delete', false, /not ours to remove/],
         // global
         [null, 'fetch', true, null],
-        [null, 'cleanup', false, /↓3 behind its upstream — pull first/],
+        [null, 'cleanup', true, null],
         [null, 'worktree', false, /select an island/],
     ];
     for (const [island, id, expected, why] of table) {
@@ -1395,7 +1393,7 @@ test('availability: agents hold an island, singular and plural', () => {
         { ok: false, why: 'an agent is working here' });
 });
 
-test('availability: a managed tree with unlanded work may PR; in-sync main unlocks CLEANUP', () => {
+test('availability: a managed tree with unlanded work may PR; CLEANUP also runs with an in-sync base', () => {
     const rows = ROWS.map((row) => row.branch === 'fix-pdf' ? { ...row, ahead: 2, merged: false } : row)
         .map((row) => row.branch === 'main' ? { ...row, upstream: { ...row.upstream!, behind: 0 } } : row);
     const view = view_of({ ...STATE, branches: rows });
@@ -1581,8 +1579,6 @@ test('catch_up: nothing to do, and unknown, are different refusals', () => {
 });
 
 test('catch_up: a stale base is refused before the branch is even measured', () => {
-    // Every behind reading is stale until the base has pulled — the same gate
-    // CLEANUP takes, and the default fixture's base is ↓3.
     const view = view_of();
     const island = by_name(view.islands).get('fix-pdf')!;
     assert.match(island_action_availability(view, island, 'catch_up').why ?? '',

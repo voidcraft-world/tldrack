@@ -179,7 +179,6 @@ export const repo_payload_schema = z
         status: z.enum(REPO_STATUSES),
         error: text.nullable(),
         base: name,
-        /** The base's own `behind` vs its upstream; > 0 keeps CLEANUP off. */
         base_behind_remote: count.nullable(),
         counts: z
             .object({

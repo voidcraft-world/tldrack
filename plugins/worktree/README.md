@@ -236,8 +236,9 @@ and a chip per repository switches between them when the plugin serves several.
 The view polls `GET /branches` **only while it is open**: opening subscribes the rack to the
 harbor poller, and closing (or leaving the office) drops it, so a closed view costs nothing.
 
-CLEANUP is proof-only: a branch joins CLEAN only when the plugin proves it landed, so a bulk
-walk never deletes work on a guess. DELETE ABSORBED acts on evidence instead, so the plugin pins
+CLEANUP works even when the local base is behind its upstream. It only takes branches the
+plugin proves have landed or are contained in a kept branch. It leaves unproven branches alone.
+DELETE ABSORBED acts on evidence instead, so the plugin pins
 every tip under `refs/tldrack/archived/` before its forced delete, and RESTORE undoes it from that
 pin rather than from memory. Both rules are owned by `ui/src/engine/terminal/harbor-logic.ts` —
 see the note there. The owner that acts on a press is `ui/src/agent-rack/repo-owner.ts`.
@@ -264,7 +265,7 @@ tldrack repo restore <branch>   # an archived tip back as a branch of the same n
 | Exit | Means |
 |---|---|
 | 0 | done; `absorbed` without `--yes` prints its plan and exits 0 |
-| 1 | refused, or a step failed; `cleanup` without `--yes` prints its plan and exits 1, and CLEANUP refuses while local main is behind its upstream |
+| 1 | refused, or a step failed; `cleanup` without `--yes` prints its plan and exits 1 |
 | 2 | no bridge, no worktree plugin, bad usage, or no node to run it |
 
 It needs **Node.js 22.18 or newer** on `PATH` and a checkout with `npm ci` run in `ui/`
