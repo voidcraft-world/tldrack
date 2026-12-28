@@ -430,6 +430,21 @@ describe('the offer', () => {
         assert.equal(r.view().recent.length, 1, 'switched on since');
     });
 
+    test('a first read that fails says nothing about the switch: only the capability is asked, until it answers', async () => {
+        for (const [can, more] of [[OFF, []], [CAN, ['/reviews']]] as const) {
+            const r = rack();
+            await r.fail('/reviews/capability');
+            await r.poll();
+            await r.answer('/reviews/capability', { error: 'busy' }, 500);
+            assert.equal(r.owner.view(), undefined, 'not known yet');
+            assert.deepEqual(r.paces(), [REVIEWS_REST_POLL_MS]);
+            await r.poll();
+            await r.answer('/reviews/capability', can);
+            const asked = r.log.map((one) => one.path);
+            assert.deepEqual(asked, [...Array<string>(3).fill('/reviews/capability'), ...more]);
+        }
+    });
+
     test('switched off meanwhile: the section and every review held are gone, whichever answer says so', async () => {
         const refused = { ok: false, code: 'unavailable', error: 'Adversarial review is off', reason: 'off' };
         const polled = await offered(FRESH, [clean!.review]);
