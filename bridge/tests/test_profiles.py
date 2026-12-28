@@ -804,7 +804,7 @@ def _relay(port, event):
                 "url": f"http://127.0.0.1:{port}/hook?event={event}",
                 "headers": {"X-VC-Pane": "$TMUX_PANE"},
                 "allowedEnvVars": ["TMUX_PANE"],
-                "timeout": 2,
+                "timeout": 5,
             }
         ]
     }
@@ -976,6 +976,22 @@ def test_an_http_relay_counts_and_an_install_migrates_the_curl_one():
     merged, _notes = merge_hooks(doc, build_hooks_settings(7682, ("Stop",))["hooks"], STATUS_LINE, 7682)
     assert merged["hooks"]["Stop"] == [theirs, {"hooks": [hook_http_entry(7682, "Stop")]}]
     assert hooks_status("claude", merged, 7682, ["Stop"]) is True
+
+
+def test_a_relay_that_gives_up_too_soon_is_reinstalled_with_todays_wait():
+    from tldrack.main import build_hooks_settings
+
+    doc = {"hooks": _block(7682, ["Stop", "UserPromptSubmit"]), "statusLine": STATUS_LINE, "env": ENV}
+    relay = doc["hooks"]["UserPromptSubmit"][0]["hooks"][0]
+    events = ["Stop", "UserPromptSubmit"]
+    assert hooks_missing("claude", doc, 7682, events) == []
+    relay["timeout"] = 30  # the operator's own, longer wait
+    assert hooks_missing("claude", doc, 7682, events) == []
+    relay["timeout"] = 2  # what an install wrote until 2026-12-28
+    assert hooks_missing("claude", doc, 7682, events) == ["timeout"]
+    merged, _notes = merge_hooks(doc, build_hooks_settings(7682, tuple(events))["hooks"], STATUS_LINE, 7682)
+    assert merged["hooks"]["UserPromptSubmit"][0]["hooks"][0]["timeout"] == 5
+    assert hooks_missing("claude", merged, 7682, events) == []
 
 
 # Claude skips an http hook on SessionStart (profiles.py CLAUDE_COMMAND_EVENTS): an http relay there is

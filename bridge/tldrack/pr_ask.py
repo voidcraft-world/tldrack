@@ -50,7 +50,7 @@ from collections.abc import Callable, Mapping
 
 from voidcraft_world_bridge.shape import typed
 
-#: Claude gives the hook 2 s (`main.py` `hook_http_entry`). An answer built later than this may reach nobody,
+#: A relay installed before 2026-12-28 waits 2 s (`profiles.py` `HTTP_RELAY_TIMEOUT_SECONDS`), as Codex's does. An answer built later than this may reach nobody,
 #: and the row would read busy for a turn that ended: say nothing instead.
 ANSWER_BUDGET_SECONDS = 1.2
 

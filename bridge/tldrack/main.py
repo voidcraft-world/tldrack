@@ -69,7 +69,7 @@ from tldrack.agent_index import (
     work_children,
 )
 from tldrack.claude_cli import ClaudeCliRuntime, PlanLedger
-from tldrack.events import EventBroker, format_sse_event, next_chunk
+from tldrack.events import EventBroker, SnapshotPush, format_sse_event, next_chunk
 from tldrack.history import TransitionLog, transition_entry
 from tldrack.activity_log import ActivityLog, push_row, transition_row
 from tldrack.ledger.addressee import AddresseeIndex, worker_sessions
@@ -315,6 +315,7 @@ from tldrack.shared_memory import (
 from tldrack.profiles import (
     AUTO_PROFILE_ID,
     CODEX_REPLY_EVENTS,
+    HTTP_RELAY_TIMEOUT_SECONDS,
     PANE_HEADER,
     PROFILE_ID_RE,
     PROMPT_KINDS,
@@ -2060,11 +2061,13 @@ def build_status_handler(
         """The snapshot's rows for a reader that acts on a turn's end (asks.py § WHO READS WHICH)."""
         return asks.turn_rows(snapshot_payload().get("sessions") or [])
 
+    snapshot_push = SnapshotPush(broker, snapshot_payload)
+
     def notify_snapshot() -> None:
         """Push the current snapshot to SSE clients. Skips the tmux subprocess
         entirely when nobody is listening."""
         if broker.client_count():
-            broker.broadcast("snapshot", snapshot_payload())
+            snapshot_push.push()
 
     def record_transition(session: str, event: str, previous: dict, state: str, activity: object) -> None:
         """Ring-buffer + push a ticker entry when the report changed something
@@ -6520,10 +6523,17 @@ def build_status_handler(
             if previous.get("state") != state or (activity is not KEEP_ACTIVITY and zone != previous_zone):
                 where = f"  [{zone}]" if zone else ""
                 click.echo(f"  status: {session}: {previous.get('state') or '(new)'} → {state}{where}")
-            notify_snapshot()
             # Documented hook-output fields ONLY when answering: Claude validates the
             # body against its schema, and a failure drops the whole answer.
-            self._send_json(200, lead_answer or pr_answer or hook_output or {"ok": True})
+            self._answer_hook(lead_answer or pr_answer or hook_output or {"ok": True})
+
+        def _answer_hook(self, answer: dict) -> None:
+            """The agent waits for this answer and for nothing after it, so the repaint comes second: building a
+            snapshot takes seconds on a loaded machine. An agent that hung up still gets its row repainted."""
+            try:
+                self._send_json(200, answer)
+            finally:
+                notify_snapshot()
 
         def _keyed_lead_guard(self, event: str, body: bytes) -> dict | None:
             """A relay hook with no pane, from a lead outside tmux: its guards, found by the conversation its live
@@ -6560,8 +6570,9 @@ def build_status_handler(
                 record_transition(session, event, previous, state, kept)
                 if previous.get("state") != state:
                     click.echo(f"  status: {session}: {previous.get('state') or '(new)'} → {state}  [subagent]")
-                notify_snapshot()
-            self._send_json(200, answer or {"ok": True})
+                self._answer_hook(answer or {"ok": True})
+            else:
+                self._send_json(200, answer or {"ok": True})
 
         def _handle_usage(self) -> None:
             """POST /usage — body is the raw statusline stdin JSON (see
@@ -7134,7 +7145,7 @@ def hook_http_entry(status_port: int, event: str) -> dict:
         "url": f"http://127.0.0.1:{status_port}/hook?event={event}",
         "headers": {PANE_HEADER: "$TMUX_PANE"},
         "allowedEnvVars": ["TMUX_PANE"],
-        "timeout": 2,
+        "timeout": HTTP_RELAY_TIMEOUT_SECONDS,
     }
 
 

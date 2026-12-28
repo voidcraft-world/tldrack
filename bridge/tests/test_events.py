@@ -1,6 +1,7 @@
 from tldrack.events import (
     HEARTBEAT_CHUNK,
     EventBroker,
+    SnapshotPush,
     format_sse_event,
     next_chunk,
 )
@@ -107,3 +108,24 @@ def test_next_chunk_heartbeat_when_idle():
     broker = EventBroker()
     handle = broker.register()
     assert next_chunk(handle, timeout=0) == HEARTBEAT_CHUNK
+
+
+# ── SnapshotPush ────────────────────────────────────────────────────────
+
+
+def test_a_frame_that_finishes_behind_a_newer_one_is_dropped():
+    broker = EventBroker()
+    client = broker.register()
+    built = iter(["old", "new", "newest"])
+
+    def build():
+        payload = {"state": next(built)}
+        if payload["state"] == "old":
+            push.push()  # a later push starts and finishes while the first is still building
+        return payload
+
+    push = SnapshotPush(broker, build)
+    push.push()
+    push.push()
+    frames = [client.chunks.get_nowait() for _ in range(client.chunks.qsize())]
+    assert frames == [format_sse_event("snapshot", {"state": state}) for state in ("new", "newest")]

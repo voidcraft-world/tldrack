@@ -16,9 +16,11 @@ block bridge shutdown — teardown is plain process exit.
 
 from __future__ import annotations
 
+import itertools
 import json
 import queue
 import threading
+from collections.abc import Callable
 
 HEARTBEAT_SECONDS = 15.0
 MAX_SSE_CLIENTS = 16
@@ -84,6 +86,29 @@ class EventBroker:
                     handle.chunks.put_nowait(chunk)
                 except queue.Full:
                     pass  # racing producers — the client is drowning anyway
+
+
+class SnapshotPush:
+    """Build a full-state frame and broadcast it, newest last. Pushes run on whichever threads caused them and a build
+    takes from milliseconds to seconds on a loaded machine, so an older frame can finish after a newer one and leave the
+    page on a state that has passed. Each push takes its number BEFORE it builds: a later number has read everything an
+    earlier one was raised for, so a frame that finishes behind a later one is dropped. Nobody waits for a build."""
+
+    def __init__(self, broker: EventBroker, build: Callable[[], dict]) -> None:
+        self._broker = broker
+        self._build = build
+        self._numbers = itertools.count(1)
+        self._lock = threading.Lock()
+        self._sent = 0
+
+    def push(self) -> None:
+        number = next(self._numbers)
+        payload = self._build()
+        with self._lock:
+            if number < self._sent:
+                return
+            self._sent = number
+            self._broker.broadcast("snapshot", payload)
 
 
 def next_chunk(handle: ClientHandle, timeout: float = HEARTBEAT_SECONDS) -> bytes:
