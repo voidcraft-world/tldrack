@@ -260,10 +260,12 @@ class _Held(NamedTuple):
 
 
 class HeldRow(NamedTuple):
-    """The step of a session as its row shows it, and when that step was `done`: None while it is not."""
+    """The step of a session as its row shows it, when that step was `done` (None while it is not), and whether its run still
+    waits for it. A step that was skipped, or whose run was stopped, is neither done nor open."""
 
     row: SessionRow
     done_at: int | None
+    open: bool
 
 
 def _playbook(head: sqlite3.Row) -> Playbook:
@@ -777,7 +779,8 @@ class PlaybookStore:
                 title=body["title"],
                 step_title=_step_of(body, step["step"])["title"],
             )
-            rows[lineage] = HeldRow(row, step["ended_at"] if step["state"] == "done" else None)
+            waited_for = run["state"] == "open" and step["state"] not in PLAYBOOK_SETTLED
+            rows[lineage] = HeldRow(row, step["ended_at"] if step["state"] == "done" else None, waited_for)
         return rows
 
     # ── Reads ──
