@@ -46,6 +46,7 @@ tip it proved (`oid`), which is what lets two things undo it:
 from __future__ import annotations
 
 from contextlib import closing
+import hashlib
 import json
 import re
 import sqlite3
@@ -590,6 +591,19 @@ def publishable(group: dict, worker: dict) -> bool:
     return _settled_ready(group, worker) and not worker.get("pr_url") and not delivered(worker)
 
 
+def text_mark(title: object, body: object) -> str:
+    """One PR text as a short mark: GitHub's line endings and outer blank space are not a change of text."""
+    said = [str(part or "").replace("\r\n", "\n").strip() for part in (title, body)]
+    return hashlib.sha256(json.dumps(said).encode()).hexdigest()
+
+
 def follow_up_due(group: dict, worker: dict) -> bool:
-    """release "each": the worker re-reported a tested head its open PR does not carry yet."""
-    return _settled_ready(group, worker) and follows_open_pr(group, worker) and worker.get("head") != worker.get("pr_head")
+    """release "each": the worker re-reported a tested head, or a PR text, its open PR has not been given yet.
+
+    `pr_text` marks the last report whose text was settled on the PR. A worker without one (its PR was opened
+    before the mark existed, or found in the harbor index) is due by its head alone."""
+    if not (_settled_ready(group, worker) and follows_open_pr(group, worker)):
+        return False
+    if worker.get("head") != worker.get("pr_head"):
+        return True
+    return bool(worker.get("pr_text")) and worker["pr_text"] != text_mark(worker.get("title"), worker.get("body"))
