@@ -160,13 +160,8 @@ def test_nobody_else_can_take_the_port_while_it_starts_or_after_a_crash(lab, fak
         other.bind(("127.0.0.1", port))
 
 
-def test_a_proxy_setting_never_sees_a_text(lab, fake, monkeypatch):
-    """The proxy named here refuses every connection, so an answer means the request went straight to the server."""
+def test_a_proxy_setting_never_sees_a_text(lab, fake, dead_proxy):
     fake("ok")
-    for name in ("http_proxy", "HTTP_PROXY", "all_proxy"):
-        monkeypatch.setenv(name, "http://127.0.0.1:9")
-    monkeypatch.delenv("no_proxy", raising=False)
-    monkeypatch.delenv("NO_PROXY", raising=False)
     assert kev_server.run(lab.base, "0.8b") == 0
 
 

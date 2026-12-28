@@ -12,7 +12,8 @@ against the operator. `open_work_data.teacher_bar` reads the verdict: a teacher 
   `batch_prompt` (owned by `open_work_data.py`), `TEACHER_BATCH` texts a call, at temperature 0 and one seed. A level-only family (gpt-oss) hears
   `think: low` with the reasoning's own room (`REASONING_TOKENS`): such a family cannot switch thinking off, and a reply
   whose budget the reasoning spent is cut mid-JSON.
-- **On this machine only.** The texts are the operator's own closing messages, so an Ollama URL off loopback is refused (exit 3).
+- **On this machine only.** The texts are the operator's own closing messages, so an Ollama URL off loopback is refused (exit 3)
+  and no call reads a proxy setting (`infer.LOOPBACK_OPENER`).
 - **Resumable, and an error is never stored.** Each batch's answers append to `data/agent-open-work-teacher.jsonl`
   (0600) as it lands, keyed by (key, teacher tag, its weights digest, `rubric_digest`): a re-run asks only what that
   teacher has not answered, and a re-pulled model or an edited rubric starts over. A failed call (Ollama did not
@@ -153,7 +154,7 @@ class Teacher:
 
 
 def _get_json(url: str, timeout: float = 5.0) -> dict:
-    with urllib.request.urlopen(url, timeout=timeout) as reply:  # noqa: S310 — loopback only (`ollama_url` is checked)
+    with infer.LOOPBACK_OPENER.open(url, timeout=timeout) as reply:
         body = json.loads(reply.read())
     return body if isinstance(body, dict) else {}
 
@@ -198,7 +199,7 @@ def chat_body(teacher: Teacher, batch: list[dict[str, Any]], notes: str = "") ->
 
 def _post_json(url: str, body: dict, timeout: float) -> dict:
     request = urllib.request.Request(url, json.dumps(body).encode("utf-8"), {"Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=timeout) as reply:  # noqa: S310 — loopback only
+    with infer.LOOPBACK_OPENER.open(request, timeout=timeout) as reply:
         payload = json.loads(reply.read())
     return payload if isinstance(payload, dict) else {}
 

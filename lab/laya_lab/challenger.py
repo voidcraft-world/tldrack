@@ -6,8 +6,8 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.request import Request, urlopen
-from laya_lab import clock, registry
+from urllib.request import Request
+from laya_lab import clock, infer, registry
 from laya_lab.data import open_private
 from laya_bridge import challenger as preflight, rows
 
@@ -102,7 +102,7 @@ def restart() -> None:
     req = Request(
         f"http://127.0.0.1:{port}/plugin/laya/restart", data=b"{}", headers={"Content-Type": "application/json"}, method="POST"
     )
-    with urlopen(req, timeout=15) as reply:
+    with infer.LOOPBACK_OPENER.open(req, timeout=15) as reply:
         if not json.load(reply).get("ok"):
             raise RuntimeError("Laya restart refused after alias change")
 
