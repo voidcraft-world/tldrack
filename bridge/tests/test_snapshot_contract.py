@@ -155,8 +155,9 @@ def circle(transcript: Path) -> None:
         handle.write("".join(json.dumps(line) + "\n" for line in lines))
 
 
-def stop_a_playbook_run(directory: Path) -> None:
-    """One playbook run whose step `STEP_ID` holds. It is stopped, so the bridge's engine starts nothing for it."""
+def finish_a_playbook_run(directory: Path) -> None:
+    """One playbook run whose only step `STEP_ID` holds, and it is done. So the run is over, and the bridge's engine starts
+    nothing for it."""
     store = PlaybookStore(RackDb(resolve_rack_db_path()), new_lineage=lambda: STEP_ID)
     step = {"id": "shelf", "kind": "agent", "title": "Tidy the shelf", "directory": str(directory), "instruction": "Tidy it."}
     body = check_body({"format": PLAYBOOK_FORMAT, "title": "Morning round", "steps": [step]})
@@ -164,7 +165,7 @@ def stop_a_playbook_run(directory: Path) -> None:
     run = store.start_run({"action": "run", "id": playbook, "if_rev": 1}, [str(directory)]).run["id"]
     assert store.claim_ready(run, {}) is not None
     store.up(STEP_ID)
-    store.stop({"action": "stop", "run": run, "if_rev": 1})
+    store.verb(STEP_ID, {"verb": "done", "text": "Tidied."})
 
 
 def git(*args: str, cwd: Path) -> None:
@@ -223,7 +224,7 @@ def primed_snapshot(tmp_path_factory) -> dict:
         SessionRecordStore(resolve_records_path()).observe_live(
             [{"session": "vc-3", "live": True, "cwd": str(tmp), "profile": "shell"}], lambda _profile: "shell"
         )
-        stop_a_playbook_run(tmp)
+        finish_a_playbook_run(tmp)
     finally:
         os.environ.clear()
         os.environ.update(previous)

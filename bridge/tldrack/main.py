@@ -85,7 +85,7 @@ from tldrack.stars import SessionStarStore, resolve_stars_path
 from tldrack.pauses import SessionPauseStore, resolve_pauses_path, stirs
 from tldrack import quiet_turns
 from tldrack.status_server import StatusServer
-from tldrack.work_trees import SessionWorkTreeStore, TreeResolver, resolve_work_trees_path, row_field
+from tldrack.work_trees import SessionWorkTreeStore, TreeResolver, resolve_work_trees_path, row_field, worked_since
 from tldrack.work_trees import evidence as work_tree_evidence
 from tldrack.models import MODEL_TOKEN_RE, SessionModelStore, current_readings, resolve_models_path
 from tldrack.memory_cli import FINDING_CUE, memory as memory_group
@@ -716,6 +716,8 @@ class StatusStore:
         # Bumped on every write, so `correct` can compare-and-set: the state
         # arbiter must never overwrite a hook that landed after it looked.
         self._seq = 0
+        #: Since when this store hears of turns (`turn_began`).
+        self._since = time.time()
         #: Told a session's name, outside the lock, when a write starts a turn or opens a dialog
         #: (pauses.py `stirs`).
         self.on_stir: Callable[[str], object] | None = None
@@ -794,6 +796,8 @@ class StatusStore:
                 "fresh": state == "free" and was_fresh,
                 "prompted": prompted_after(previous, state, fresh),
                 "quiet": quiet_turns.after(previous.get("quiet"), event, state, origin),
+                # A background task that reports back goes on with the turn that started it (`turn_began`).
+                "began": time.time() if event == "UserPromptSubmit" and origin != "task" else previous.get("began"),
                 "ask": previous.get("ask") if fold_ask is None else fold_ask(previous.get("ask")),
                 **_open_work_fields(previous, clear=open_work is None),
                 "at": time.monotonic(),
@@ -896,6 +900,7 @@ class StatusStore:
                 "fresh": state == "free" and previous.get("fresh", False),
                 "prompted": prompted_after(previous, state, KEEP),
                 "quiet": quiet_turns.after(previous.get("quiet"), None, state),
+                "began": time.time() if state == "busy" and previous.get("state") != "busy" else previous.get("began"),
                 # A turn the hooks missed was started by a prompt they missed, which is what ends a closing's question.
                 "ask": None if state == "busy" and previous.get("state") != "busy" else previous.get("ask"),
                 "at": time.monotonic(),
@@ -924,6 +929,12 @@ class StatusStore:
                 "wall_at": 0.0,  # any live index report outranks a pre-restart Stop
             }
             return True
+
+    def turn_began(self, session: str) -> float:
+        """When the session's newest turn began, by the wall clock. One this store never heard begin (a restart came
+        between) counts from the store's own start: never too early, so nothing later is taken for older work."""
+        with self._lock:
+            return self._sessions.get(session, {}).get("began") or self._since
 
     def ask_of(self, session: str) -> asks.Ask | None:
         with self._lock:
@@ -1826,8 +1837,16 @@ def build_status_handler(
                 if row["session"] in names:
                     row["auto_name"] = names[row["session"]]
         # Additive per-row `playbook` on a live row that holds a step of a playbook run (playbooks/engine.py `on_rows`).
+        # Additive `step_done: true` beside it once that step is `done` and no later turn worked in a linked worktree: what
+        # lets the row be finished though its run's tree is still there (work_trees.py § WHOSE TREE IT IS).
         if playbook_engine is not None:
-            playbook_engine.on_rows(sessions)
+            done_at = playbook_engine.on_rows(sessions)
+            for row in sessions:
+                name = row["session"]
+                if row.get("live") and name in done_at:
+                    kept = work_trees.get(name) if work_trees is not None else None
+                    if not worked_since(row.get("work_tree"), kept, store.turn_began(name), done_at[name]):
+                        row["step_done"] = True
         # Additive per-row `starred`, on every row so a client knows this bridge keeps stars (stars.py).
         if stars is not None:
             starred = stars.get_all()
@@ -6242,7 +6261,7 @@ def build_status_handler(
             # worktree-isolated subagent reports its own checkout. The hook's closing snapshot carries it.
             if work_trees is not None and event == "PreToolUse" and not is_subagent_hook(payload):
                 found = work_tree_evidence(payload.get("tool_name"), payload.get("tool_input"), payload.get("cwd"))
-                work_trees.observe(session, found)
+                work_trees.observe(session, found, turn=store.turn_began(session))
             if event == "PreToolUse" and not is_subagent_hook(payload):
                 pr_asks.note_tool(session, payload)
             # A rebind's evidence: which conversation THIS pane's relay named (lead/keys.py § WHEN IT CHANGES).

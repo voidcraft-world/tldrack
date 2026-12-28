@@ -221,6 +221,9 @@ export interface SessionStatus {
     /** The step of a playbook run that this session holds, with the two titles. Validated by `parse_session_row` against
      *  `schemas/src/playbook-session.ts`; dropped when malformed, absent on other rows and with the switch off. */
     playbook?: PlaybookSession;
+    /** That step is `done`, and no later turn worked in a linked worktree (`bridge/tldrack/work_trees.py`
+     *  `worked_since`): the row no longer waits for the tree of its run. */
+    step_done?: true;
 }
 
 /** Why a turn was cut off, off Claude Code's own synthetic error entry. */
@@ -486,6 +489,7 @@ export function parse_session_row(value: unknown): SessionStatus | null {
         if (parsed.success) row.playbook = parsed.data;
         else delete row.playbook;
     }
+    if (raw.step_done !== undefined && raw.step_done !== true) delete row.step_done;
     if (raw.children_running !== undefined) {
         const n = raw.children_running;
         if (typeof n === 'number' && Number.isInteger(n) && n > 0) row.children_running = n;

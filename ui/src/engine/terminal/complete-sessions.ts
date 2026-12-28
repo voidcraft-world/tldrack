@@ -32,6 +32,14 @@
  *  3. **No island.** A session standing in a non-main worktree still owes
  *     something (a PR, a merge, a cleanup of the tree), whatever its last turn
  *     said. Once the worktree is removed, the island goes, and so does the reason.
+ *     ONE EXCEPTION, a playbook step that is `done` (`step_done`). The steps of a run
+ *     share its worktree, and the tree outlives each of them: a step that only read
+ *     it was held here until the operator cleaned a tree it never owed. Its agent said
+ *     that the step is done, and what becomes of the tree is a later step's or the
+ *     operator's. The bridge takes `step_done` back when a later turn works in a tree
+ *     (`bridge/tldrack/work_trees.py` § WHOSE TREE IT IS). An OPEN pull request still
+ *     holds the row: its checks or its review can need the agent that CLOSE ALL would end.
+ *     The other four rules hold for it as for any row, and a close removes no worktree.
  *  4. **Alive.** A gone session is a different fact (`— session gone —`).
  *  5. **Not a service row.** Machinery is never finished (`service-sessions.ts`).
  *
@@ -49,10 +57,16 @@ import type { RackSession } from './multi-terminal-layout.ts';
 /** The band's header. Uppercase mono, like every head on these pages. */
 export const COMPLETE_COHORT_LABEL = 'COMPLETE';
 
+/** Does the worktree this session works in still hold it back? Rule 3, with its one exception. */
+function owes_worktree(entry: RackSession): boolean {
+    if (!entry.island) return false;
+    return entry.step_done !== true || entry.island.pr_state === 'open';
+}
+
 /** Does this session belong in the COMPLETE band? The five rules above. */
 export function is_complete_session(entry: RackSession): boolean {
     if (!entry.live || is_service_row(entry)) return false;
-    if (entry.island || entry.open_work || entry.stop_failure) return false;
+    if (owes_worktree(entry) || entry.open_work || entry.stop_failure) return false;
     // An unread answer is not seen, whatever the seen-bit says (rule 2): a host that never posts the read keeps it here.
     if (entry.work_done?.answer) return false;
     return work_done_shown(entry.state, entry.work_done ? true : null, false) && entry.state === 'free';

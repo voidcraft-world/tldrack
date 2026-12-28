@@ -97,7 +97,7 @@ Hover a row’s mark for its meaning.
 | 📖 | **Answer to read.** You asked a question and the turn looks done. Open the row to read it | Laya, and your prompt ending in `?` |
 | ☑️📖 &nbsp; ✅📖 | **Answer read.** The same answer once you opened the row: the 📖 stays beside the check | Laya, once you open it |
 | ✅ | **Work looks done**, reply not opened yet | Laya |
-| ☑️ | **Work looks done**, reply seen. The row moves to COMPLETE | Laya, once you open it |
+| ☑️ | **Work looks done**, reply seen. The row moves to COMPLETE, unless it still works in a worktree. A playbook step that is done moves there too, unless that worktree has an open pull request | Laya, once you open it |
 | 💬 | **Reply ready**, not opened yet. Laya is not sure the work is done, or no review model runs | the agent's hooks |
 | ○ | **Idle.** You have seen the reply | the agent's hooks |
 | 🆕 | **New session**, no prompt yet | the agent's hooks |
