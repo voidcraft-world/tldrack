@@ -31,9 +31,10 @@ export { write_clipboard };
  * The `allow` every cross-origin ttyd iframe needs. Chrome gates
  * `navigator.clipboard.writeText` inside a cross-origin frame on the
  * `clipboard-write` permissions policy, which only the embedder can grant —
- * and the policy is fixed at navigation, so set it BEFORE `src`.
+ * and the policy is fixed at navigation, so set it BEFORE `src`. A sandboxed
+ * terminal also needs permission to focus xterm as soon as it connects.
  */
-export const TTYD_FRAME_ALLOW = 'clipboard-write';
+export const TTYD_FRAME_ALLOW = 'clipboard-write; focus-without-user-activation';
 
 const OSC_CLIPBOARD = 52;
 

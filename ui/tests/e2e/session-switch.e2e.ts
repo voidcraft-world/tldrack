@@ -9,9 +9,8 @@
  * no-dialog check would pass with the leave alert on. Typed, every switch navigates away from a
  * page that has had the keyboard, which is the operator's case.
  *
- * The planted break: `-t disableLeaveAlert=true` taken off ttyd (`bridge/tldrack/main.py`) and off
- * the frame's address (`LEAVE_ALERT_OFF` in `src/engine/terminal/multi-terminal-layout.ts`, which
- * ttyd merges last) fails this at "no dialog".
+ * The planted break is adding allow-modals to TTYD_FRAME_SANDBOX in
+ * `src/engine/terminal/multi-terminal-layout.ts`. The reload raises beforeunload.
  */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -103,6 +102,31 @@ describe('a session switch', () => {
             const frame = await select_and_wait(session);
             await type_in_terminal(page, frame, `echo ${MARKERS[session]}`);
             await terminal_holds(frame, MARKERS[session]!, 2);
+        }
+    });
+
+    test('reload while ttyd is still waiting for its preferences', async () => {
+        const other = await page.context().newPage();
+        const seen = watch(other);
+        try {
+            // ttyd installs its leave handler when it sends the handshake. Hold back the reply
+            // that turns it off, then give the frame user activation so Chrome can ask.
+            let sent = false;
+            await other.routeWebSocket(url => url.pathname === '/ws', socket => {
+                if (sent) socket.connectToServer();
+                else socket.onMessage(() => { sent = true; });
+            });
+            await other.goto(current_rack().url);
+            await eventually('ttyd sent its handshake', async () => sent);
+            await other.frameLocator('iframe.rack-window__term').locator('.xterm-screen').click({ timeout: UI_TIMEOUT_MS });
+            await Promise.race([
+                other.waitForEvent('dialog').then(dialog => assert.fail(dialog.type())),
+                other.reload({ timeout: UI_TIMEOUT_MS }),
+            ]);
+            await terminal_ready(other, FIRST);
+            assert.deepEqual(seen.problems(), []);
+        } finally {
+            await other.close();
         }
     });
 

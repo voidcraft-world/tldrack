@@ -13,6 +13,7 @@ import { computed, onMounted, ref, shallowRef, watch } from 'vue';
 import type { PlaybookWriter } from '@tldrack/schemas/playbooks';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import { useTtydFontStep } from '../composables/useTtydFontStep.ts';
+import { TTYD_FRAME_SANDBOX } from '../engine/terminal/multi-terminal-layout.ts';
 import { TTYD_FRAME_ALLOW } from '../engine/terminal/terminal-clipboard.ts';
 import { clamp_render_options, load_render_options, type TerminalRenderOptions } from '../engine/terminal/terminal-render-options.ts';
 import { chat_url, terminal_origin } from './chat-terminal.ts';
@@ -146,6 +147,7 @@ async function end(name: string) {
             ref="frame"
             :title="`Terminal of ${shown}`"
             :allow="TTYD_FRAME_ALLOW"
+            :sandbox="TTYD_FRAME_SANDBOX"
             :src="src"
             @load="on_frame_load"
         ></iframe>
