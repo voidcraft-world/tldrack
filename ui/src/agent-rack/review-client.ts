@@ -5,8 +5,9 @@
  *
  * WHAT IS ASKED, AND WHEN. The page's visibility gates every request, and so does the operator's switch, which starts off:
  * the capability says `off`, and any other route refuses with it. Then nothing is drawn and nothing held, and only the
- * capability is asked, every REVIEWS_REST_POLL_MS, until it says something else. A review needs no Shared memory. Only its
- * confirmed defects do, and the report says which are not saved. While reviews are on:
+ * capability is asked, every REVIEWS_REST_POLL_MS, until it says something else. The same holds until it first answers: a
+ * read that failed does not say that reviews are on. A review needs no Shared memory. Only its confirmed defects do, and
+ * the report says which are not saved. While reviews are on:
  *
  *   folded   whether the bridge can review, and the newest page of statuses, every REVIEWS_REST_POLL_MS. A status holds
  *            ids, counts and times, so no review text reaches a folded page. The rack is always folded: it
@@ -501,6 +502,8 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
             if (!is_current(mine) || settle_closed([result])) return;
             settle_capability(result);
             if (is_off()) return settle_off();
+            // No route has answered yet, so whether reviews are on is not known: the file header's WHAT IS ASKED, AND WHEN.
+            if (!has_routes) return;
         }
         const now = panel;
         const { source = null, report = null } = now ?? {};
