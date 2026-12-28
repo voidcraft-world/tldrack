@@ -81,6 +81,11 @@ def test_build_resume_command_exact_argv():
     ]
 
 
+def test_the_pane_drops_an_inherited_virtualenv():
+    # With it, `uv run --active` in a worktree installs that worktree into the bridge's own environment.
+    assert PANE_CD_SCRIPT.startswith("unset VIRTUAL_ENV; ")
+
+
 def test_the_pane_survives_claude_exiting():
     # Without the trailing exec the tmux session dies the moment the user quits
     # claude, and the rack row vanishes with it.
