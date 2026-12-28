@@ -2914,6 +2914,8 @@ def build_status_handler(
         by: str,
         cwd: str,
         title: str | None = None,
+        *,
+        permission_mode: str | None = None,
     ) -> tuple[int, dict]:
         """`spawn_session_now` under the next free `vc-N`, for a session the bridge starts on AUTO."""
         with generated_name_lock:
@@ -2921,7 +2923,9 @@ def build_status_handler(
             name = next_generated_name(taken)
             if name is None:
                 return 409, {"ok": False, "error": "no free session name is left"}
-            return spawn_session_now(name, profile_id, prompt, lineage_for, by, auto=True, cwd=cwd, title=title)
+            return spawn_session_now(
+                name, profile_id, prompt, lineage_for, by, auto=True, cwd=cwd, title=title, permission_mode=permission_mode
+            )
 
     def start_asked_session(
         text: str, requested: object, by: str, *, stamp: Mapping[str, str] | None = None, title: str | None = None
@@ -3124,8 +3128,13 @@ def build_status_handler(
         def auto_account(kinds: tuple[str, ...], refusal: Callable[[str], str | None] = lambda _profile_id: None) -> str | None:
             """AUTO's account of these CLIs, or None. `pick_launch` names one that would refuse, or one with no room left,
             when it has no better: an operator who presses can judge that, and what an engine starts by itself waits."""
-            chosen = launch_profiles.pick_launch(kinds=kinds, hook_refusal=refusal)
-            if chosen is None or launch_profiles.kind_of(chosen) not in kinds or refusal(chosen) is not None:
+            chosen = launch_profiles.pick_launch(permission_mode=WORKER_PERMISSION_MODE, kinds=kinds, hook_refusal=refusal)
+            if (
+                chosen is None
+                or launch_profiles.kind_of(chosen) not in kinds
+                or refusal(chosen) is not None
+                or launch_profiles.permission_refusal(chosen, WORKER_PERMISSION_MODE) is not None
+            ):
                 return None
             ranking = (snapshot_payload().get("launch_pick") or {}).get("ranking") or []
             return None if any(row.get("id") == chosen and row.get("spent") for row in ranking) else chosen
@@ -3149,8 +3158,15 @@ def build_status_handler(
             return path is not None and bool((pull_request_view(path) or {}).get("open"))
 
         def start_playbook_session(start: PlaybookStart) -> tuple[int, dict]:
-            by = "playbook run"
-            return start_generated_session(start.profile, start.prompt, lambda: start.lineage, by, start.directory, start.title)
+            return start_generated_session(
+                start.profile,
+                start.prompt,
+                lambda: start.lineage,
+                "playbook run",
+                start.directory,
+                start.title,
+                permission_mode=WORKER_PERMISSION_MODE,
+            )
 
         playbook_engine = PlaybookEngine(
             PlaybookStore(rack_db),
@@ -3204,19 +3220,10 @@ def build_status_handler(
                 accounts=lambda: account_lines(snapshot_payload(), time.time()),
                 kind_of=profiles.kind_of,
                 prepare_lineage=profiles.prepare_lineage,
-                spawn=lambda name, profile_id, prompt, lineage, model=None, subagent_model=None, conversation=None, runner_trial=False: (
-                    spawn_session_now(
-                        name,
-                        profile_id,
-                        prompt,
-                        lambda: lineage,
-                        "LEAD launch",
-                        model=model,
-                        subagent_model=subagent_model,
-                        session_id=conversation,
-                        runner_trial=runner_trial,
-                    )
+                spawn=lambda name, profile_id, prompt, lineage, conversation=None, **options: spawn_session_now(
+                    name, profile_id, prompt, lambda: lineage, "LEAD launch", session_id=conversation, **options
                 ),
+                permission_refusal=profiles.permission_refusal,
                 model_refusal=profiles.model_refusal,
                 runner_on=lambda: runs.access.rack_on(),
                 hook_refusal=codex_hook_refusal,
@@ -3260,17 +3267,13 @@ def build_status_handler(
         # the playbooks' engine is. Its first line is typed by the LEAD watcher's flush, which takes every session's.
         typist, subscription = lead_service.typist, lead_service.gate
 
-        def no_worker(profile_id: str) -> str | None:
-            """Why this account can start no worker: it is not a subscription's, or its CLI has no such permission mode."""
-            return subscription.refusal(profile_id) or profiles.permission_refusal(profile_id, WORKER_PERMISSION_MODE)
-
         fix_worktrees = FixWorktrees(lambda: capability("worktree"), run_git)
         fix_engine = FixEngine(
             FixStore(lead_runs.db, fix_session_name, lessons_on=lambda: switches.on(LEAD_LESSONS)),
             FixRack(
                 sessions=partial(stamped_sessions, "fix"),
                 repositories=fix_worktrees.repositories,
-                account=lambda: auto_account(PROMPT_KINDS, no_worker),
+                account=lambda: auto_account(PROMPT_KINDS, subscription.refusal),
                 start=fix_worktrees.start,
                 making=fix_worktrees.making,
                 tell=lambda session, lineage: typist.queue(session, lineage, FIRST_BRIEF_KIND, FIX_FIRST_LINE),

@@ -276,8 +276,8 @@ WORKER_STAGES = ("research", "implement", "validate", "blocked", "failed")
 SHA_RE = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,200}")
 GIT_TIMEOUT = 30
-#: Every worker, Claude or Codex, starts in the CLI's automatic-approval mode, so the operator never
-#: switches one by hand. What it means per CLI: owned by `tldrack/profiles.py`
+#: Workers, playbook steps and a lead starting a picked plan use the CLI's automatic-approval mode.
+#: What it means per CLI: owned by `tldrack/profiles.py`
 #: `PERMISSION_ARGS` — see the note there.
 WORKER_PERMISSION_MODE = "auto"
 #: A queued line held this long shows on its step's `lead status` line (a flush is every 5 s).
@@ -383,6 +383,7 @@ class Bridge:
     # built without it (a test) has the switch off, as every install starts.
     runner_on: Callable[[], bool] = lambda: False
     hook_refusal: Callable[[str], str | None] = lambda _profile: None
+    permission_refusal: Callable[[str, str], str | None] = lambda _profile, _mode: None
     # One `gh` call (lead/merge.py `run_gh`): (exit code, stdout, or the error). Only `lead merge` uses it, and
     # main.py wires the real one: a bridge built without it (a test) never reaches GitHub.
     gh: Callable[[list[str]], tuple[int, str]] = lambda argv: (127, "this bridge has no gh runner")
@@ -907,19 +908,21 @@ class LeadService:
         wanted = payload.get("profile")
         if not isinstance(wanted, str) or not wanted:
             raise LeadError('profile is required ("auto" or a Claude or Codex profile id)')
-        profile = self._pick_lead(payload) if wanted == "auto" else wanted
+        resume = payload.get("resume")
+        plan_path = payload.get("plan_path") if resume is None else None
+        mode = WORKER_PERMISSION_MODE if plan_path is not None else None
+        profile = self._pick_lead(payload, mode) if wanted == "auto" else wanted
         if profile is None:
             raise LeadError("no Claude or Codex account is available right now", 503)
         kind = self.bridge.kind_of(profile)
         if kind not in AGENT_KINDS:
             raise LeadError("a coordinator needs a Claude or Codex subscription")
-        if why := self.bridge.hook_refusal(profile):
+        if why := self._lead_refusal(profile, mode):
             raise LeadError(why)
         refusal = self.gate.refusal(profile)
         if refusal:
             raise LeadError(refusal, 403)
         live = self._live()
-        resume = payload.get("resume")
         run = None
         if resume is not None:
             run = self.runs.run(str(resume))
@@ -949,7 +952,6 @@ class LeadService:
         # A plan the operator picked (the PLANS page): its path, as the handler read it from the mirror. The
         # mirror takes any path a local caller pushed, and this one is about to sit in a command a lead will
         # run, so it passes the allow-list for a path in a prompt first (plan_ask.py owns the rule and the why).
-        plan_path = payload.get("plan_path") if run is None else None
         if plan_path is not None:
             try:
                 plan_path = plan_ask.path_for_prompt(plan_path, plan_ask.PATH_MAX, "that plan's path", absolute=True)
@@ -975,7 +977,9 @@ class LeadService:
             self._forget_heard(previous)
         # The one spawn every session takes stamps the opt-in, and checks the switch again (main.py `spawn_session_now`).
         trial = {"runner_trial": True} if runner_trial else {}
-        status, body = self.bridge.spawn(name, profile, first, lineage, conversation=conversation, **models, **trial)
+        status, body = self.bridge.spawn(
+            name, profile, first, lineage, conversation=conversation, permission_mode=mode, **models, **trial
+        )
         if status >= 400:
             self.keys.revoke(lineage["id"], "the launch failed")
             return status, {"ok": False, "error": body.get("error") or "spawn failed"}
@@ -1044,11 +1048,14 @@ class LeadService:
             )
         return trial
 
-    def _pick_lead(self, payload: Mapping) -> str | None:
+    def _lead_refusal(self, profile: str, mode: str | None) -> str | None:
+        return self.bridge.hook_refusal(profile) or (self.bridge.permission_refusal(profile, mode) if mode else None)
+
+    def _pick_lead(self, payload: Mapping, mode: str | None) -> str | None:
         kinds = ("claude",) if any(payload.get(k) is not None for k in NO_PAIR) else AGENT_KINDS
         candidates = [p for p in self.bridge.ranked() if self.bridge.kind_of(p) in kinds]
-        # If all need hooks, return the first so its install instructions reach the operator.
-        return next((p for p in candidates if not self.bridge.hook_refusal(p)), candidates[0] if candidates else None)
+        # If every candidate refuses, show the operator the first one's reason.
+        return next((p for p in candidates if not self._lead_refusal(p, mode)), candidates[0] if candidates else None)
 
     # ── the lead's verbs ──────────────────────────────────────────────────────
 

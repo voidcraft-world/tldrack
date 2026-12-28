@@ -184,6 +184,10 @@ and server in parallel, then test them together. The arrows on the board show wh
 A **skill** tells one agent how to do a job and can be part of a step. Use a **plan** for a one-off project
 that a LEAD and its workers will build.
 
+Each playbook agent step starts in the CLI's automatic approval mode, as do the coordinator you
+start from **PLANS** and its workers. A playbook step waits if no available account supports that mode.
+If the coordinator can't start in that mode, the rack tells you why.
+
 ### Run your first playbook
 
 1. Save a project under **Settings → Directories**. Turn on **Playbooks** under **Settings → Features**
