@@ -74,11 +74,11 @@ describe('which card it is', () => {
 
     test('a run waits, is read, or is over', () => {
         const said = (more: Partial<LessonRun>) => [run_card(run_of(1, more)).stage, run_card(run_of(1, more)).word];
-        assert.deepEqual(said({}), ['to_read', 'Run to read']);
+        assert.deepEqual(said({}), ['to_read', 'Awaiting reflection']);
         assert.deepEqual(said({ reflection: RUNNING.reflection }), ['reading', 'Queued']);
         assert.deepEqual(said({ reflection: { ...RUNNING.reflection!, sent_at: RUNNING.reflection!.started_at } }), ['reading', 'Being read']);
-        assert.deepEqual(said(read_by('It drafts a lesson')), ['read', 'Run, read']);
-        assert.deepEqual(said(read_by('There is no login')), ['to_read', 'Run, not read']);
+        assert.deepEqual(said(read_by('It drafts a lesson')), ['read', 'Finished run']);
+        assert.deepEqual(said(read_by('There is no login')), ['to_read', 'Reflection failed']);
     });
 
     test('every state has a word', () => {
@@ -227,7 +227,9 @@ test('a search finds every word anywhere in a lesson, or in its state', () => {
     assert.deepEqual(found(`fixed ${id_of(1)}`), [1]);
     assert.deepEqual(found('the view is gone'), [4], 'why it was reported wrong');
     assert.deepEqual(found('fixed renames'), []);
-    const run = run_card(run_of(7, {title: 'Retry a timed out job'}));
+    const context = { lead_name: 'spring-menu', lead_session: 'vc-12', report: 'Served the soup', steps: 1, merges: 1, questions: 1, failed_checks: 0 };
+    const run = run_card(run_of(7, { title: 'Retry a timed out job', context }));
+    assert.deepEqual(search_cards([run], 'SPRING-menu soup vc-12'), [run]);
     assert.deepEqual(search_cards([...cards,run], 'retry R0500-0007'), [run]);
     assert.deepEqual(search_cards([run], 'fixed'), []);
 

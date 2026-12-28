@@ -5,7 +5,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { recurring_text } from '../agent-rack/lessons-view.ts';
 import CodeText from './CodeText.vue';
 import { repository_name } from './fix-rows.ts';
-import { ago, type Card } from './lesson-cards.ts';
+import { ago, run_meta, type Card } from './lesson-cards.ts';
 import { at_least, fix_text, one_line } from './problems-view.ts';
 
 const props = defineProps<{
@@ -21,7 +21,7 @@ const most = ref(PAGE);
 const rows = computed(() => props.cards.slice(0, Math.max(at.value + 1, most.value)));
 const keys = computed(() => [...new Set(props.cards.flatMap((card) => (card.kind === 'lesson' ? [card.lesson.repository] : [])))]);
 function meta(card: Card): string {
-    if (card.kind === 'run') return card.run.run + ' · ended ' + ago(card.run.ended_at);
+    if (card.kind === 'run') return run_meta(card.run);
     const { lesson } = card;
     const change = card.stage === 'fixed' ? lesson.applied : null;
     return [
@@ -108,6 +108,7 @@ function move(event: KeyboardEvent, i: number): void {
 .queue__row {
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
+    align-items: start;
     gap: 5px 10px;
     width: 100%;
     padding: 12px 14px;
@@ -145,6 +146,7 @@ function move(event: KeyboardEvent, i: number): void {
     min-width: 0;
     font-size: 13px;
     text-align: right;
+    overflow-wrap: anywhere;
 }
 @media (max-width: 899.98px) {
     .queue__rows {

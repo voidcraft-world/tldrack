@@ -528,6 +528,16 @@ describe('reads', () => {
     assert.equal(accepts(lessons.lesson_counts_reply_schema, none), true, 'a bridge from before `stopped` says nothing about it');
   });
 
+  it('accepts older runs and checks the lead and summary separately from the reading session', () => {
+    const [run] = reply_to<lessons.LessonRunsReply>('The newest two runs').runs;
+    const context = { lead_name: 'kitchen', steps: 1, merges: 1, questions: 0, failed_checks: 1 };
+    assert.ok(accepts(lessons.lesson_run_schema, run));
+    assert.ok(accepts(lessons.lesson_run_schema, { ...run, context }));
+    for (const bad of [{ questions: -1 }, { lead_name: 'two\nlines' }, { report: 'x'.repeat(lessons.LESSON_EXCERPT_MAX + 1) }]) {
+      assert.equal(accepts(lessons.lesson_run_schema, { ...run, context: { ...context, ...bad } }), false);
+    }
+  });
+
   it('refuse a page out of order, or a cursor that is not its last item', () => {
     const page = reply_to<lessons.LessonRunsReply>('The newest two runs');
     for (const bad of [{ ...page, runs: [...page.runs].reverse() }, { ...page, next_before_run: 'R0412-0a1b' }, { runs: [], next_before_run: 'R0412-0a1b' }]) {

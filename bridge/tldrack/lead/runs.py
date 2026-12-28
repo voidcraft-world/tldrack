@@ -948,7 +948,7 @@ class LeadRuns:
         with self.db.read() as conn:
             return self._end_refusal(conn, run_id) is None
 
-    def end(self, run_id: str, report: object) -> dict:
+    def end(self, run_id: str, report: object, *, lead_name: str | None = None) -> dict:
         with self.db.write() as conn:
             refusal = self._end_refusal(conn, run_id)
             if refusal is not None:
@@ -957,7 +957,8 @@ class LeadRuns:
                 "UPDATE lead_runs SET state = 'ended', ended_at = ?, report = ? WHERE id = ?",
                 (self._clock(), flat(report, 4000) or None, run_id),
             )
-            self._event(conn, run_id, "ended", None, {})
+            # The same session can lead another run under a new rack label tomorrow.
+            self._event(conn, run_id, "ended", None, {"lead_name": lead_name} if lead_name else {})
         return self.run(run_id)
 
     # ── the hold (§ A HELD RUN) ───────────────────────────────────────────────

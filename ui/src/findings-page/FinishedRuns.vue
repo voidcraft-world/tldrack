@@ -5,7 +5,7 @@ import { computed } from 'vue';
 import type { LessonsRuns } from '../agent-rack/lessons-client.ts';
 import { run_reading } from '../agent-rack/lessons-view.ts';
 import CodeText from './CodeText.vue';
-import { run_card, ago } from './lesson-cards.ts';
+import { run_card, run_meta } from './lesson-cards.ts';
 
 const props = defineProps<{ current: string | null; runs: LessonsRuns | null }>();
 const emit = defineEmits<{ open: [key: string]; read_runs: []; more_runs: [] }>();
@@ -35,7 +35,7 @@ function toggle_runs(event: Event): void {
                 >
                     <span class="lesson-state" :data-hue="card.hue">{{ card.word }}</span>
                     <span class="all__line"><CodeText :text="card.line" /></span>
-                    <span class="lessons__meta all__meta">{{ run.run }} · ended {{ ago(run.ended_at) }} · {{ reading.text }}</span>
+                    <span class="lessons__meta all__meta">{{ run_meta(run) }} · {{ reading.text }}</span>
                 </button>
             </li>
         </ul>
@@ -63,7 +63,7 @@ function toggle_runs(event: Event): void {
 }
 .all__row {
     display: grid;
-    grid-template-columns: 116px minmax(0, 1fr);
+    grid-template-columns: 150px minmax(0, 1fr);
     gap: 2px 12px;
     align-items: start;
     width: 100%;
@@ -91,6 +91,7 @@ function toggle_runs(event: Event): void {
 }
 .all__meta {
     grid-column: 2;
+    overflow-wrap: anywhere;
     font-size: 13px;
 }
 @media (max-width: 599.98px) {

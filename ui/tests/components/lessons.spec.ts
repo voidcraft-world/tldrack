@@ -326,6 +326,26 @@ test('each problem it names is a press away', async () => {
 
 // ── a run ────────────────────────────────────────────────────────────────────
 
+test('the queue, card and history show the lead and the card explains reflection', async () => {
+    const context = { lead_name: 'spring-menu', lead_session: 'vc-12', report: 'Served <b>soup</b>.', steps: 3, merges: 2, questions: 1, failed_checks: 2 };
+    const run = run_of(1, { friction: true, context });
+    p.bridge.runs = [run, run_of(2, { context: { ...context, lead_name: 'winter', inferred: true, report: undefined, first_step: 'Stock shelves', merges: 1, merged_pr: pull(12) } })];
+    await p.open();
+    expect(p.card().text()).toContain('LEAD winter (from title)');
+    expect(p.card().text()).toContain('First step · Stock shelves');
+    expect(p.card().get('a').attributes('href')).toBe(pull(12));
+    await p.press('skip');
+    await p.open_fold('runs');
+    for (const row of [p.page().get(`[data-item="${run.run}"]`), p.card(), p.page().get(`[data-run="${run.run}"]`)]) {
+        expect(row.text()).toContain('LEAD spring-menu');
+        expect(row.text()).not.toContain(run.run);
+    }
+    expect(p.card().text()).toContain('Served <b>soup</b>.');
+    expect(p.card().text()).toContain('3 steps · 2 merged PRs · 1 worker question · 2 failed checks');
+    expect(p.card().text()).toContain('No lesson yet');
+    expect(p.bridge.actions).toEqual([]);
+});
+
 test('a run says when it ended and what a press starts', async () => {
     p.bridge.runs = [run_of(1, { friction: false }), run_of(2, { ended_at: Math.floor(Date.now() / 1000) - 2 * 86_400 })];
     await p.open();

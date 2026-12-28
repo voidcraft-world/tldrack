@@ -109,6 +109,34 @@ def rack(tmp_path: Path) -> Rack:
     return rack
 
 
+def test_run_context_keeps_the_rack_name_and_explains_an_older_run_without_a_report(rack):
+    store = rack.store()
+    with store.db.write() as conn:
+        conn.execute("UPDATE lead_runs SET lead_session = 'lead-a-0101-1234', title = 'Spring menu'")
+        conn.execute("UPDATE lead_runs SET report = ? WHERE id = ?", ("Served\n" + "x" * 1200, RUN))
+        conn.execute("UPDATE lead_runs SET lead_session = 'kitchen' WHERE id = ?", (FOREIGN,))
+    rack.step(NEXT, "S1", "Serve\nthe soup", "private brief", T0)
+    pr = "https://github.com/example/shop/pull/12"
+    for run, kind, detail in [(RUN, "ended", {"lead_name": "spring-menu-2"}), (NEXT, "asked", {}), (NEXT, "merged", {"pr": pr})]:
+        rack.add("lead_events", run_id=run, at=T0, kind=kind, detail=json.dumps(detail), wakes=0)
+    rows = {row["run"]: row["context"] for row in store.runs({"runs": "waiting", "limit": 25})["runs"]}
+    assert rows[RUN]["lead_name"] == "spring-menu-2" and "inferred" not in rows[RUN]
+    assert len(rows[RUN]["report"]) == wire.LESSON_EXCERPT_MAX
+    assert rows[FOREIGN]["lead_session"] == "kitchen" and "lead_name" not in rows[FOREIGN]
+    assert rows[NEXT] == {
+        "lead_session": "lead-a-0101-1234",
+        "lead_name": "spring-menu",
+        "inferred": True,
+        "first_step": "Serve the soup",
+        "merged_pr": pr,
+        "steps": 1,
+        "merges": 1,
+        "questions": 1,
+        "failed_checks": 1,
+    }
+    assert press(store, NEXT).run["context"] == rows[NEXT]
+
+
 def press(store: LessonStore, run: str = RUN, if_rev: int = 0):
     return store.reflect({"action": "reflect", "run": run, "if_rev": if_rev})
 
@@ -207,6 +235,10 @@ def answer(rack: Rack, store: LessonStore, step: dict) -> tuple[int, object]:
 def before_applied(reply: dict) -> dict:
     """A reply as `EXCHANGE` has it, which is from before a lesson could be applied or come from a problem
     (`schemas/tests/reference-lessons.ts`): each lesson in it without the seven fields that say so. All seven are always there."""
+    for run in (reply.get("run"), *(reply.get("runs") or [])):
+        if isinstance(run, dict) and "friction" in run:
+            context = run.pop("context")
+            assert context["failed_checks"] == int(run["friction"]) and not context["questions"]
     for lesson in (reply.get("lesson"), *(reply.get("lessons") or [])):
         if isinstance(lesson, dict) and "seq" in lesson:
             fate = [

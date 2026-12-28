@@ -271,6 +271,14 @@ class RunRecord:
     events: list[dict[str, Any]]
     tells: list[Tell]
 
+    @property
+    def questions(self) -> int:
+        return sum(event["kind"] == "asked" for event in self.events)
+
+    @property
+    def failed_checks(self) -> int:
+        return sum(_failed_check(event) for event in self.events)
+
     def outcomes(self) -> dict[str, Outcome]:
         return {step["step_id"]: step_outcome(step, self.events, self.tells) for step in self.steps}
 
@@ -303,7 +311,8 @@ def has_friction(run: RunRecord) -> bool:
     """Whether a run has anything to learn from: a question, a correction or a failing check. One without costs no call.
     A tell that asks for a change counts whenever it came, also before the first `ready` or after the last commit."""
     return (
-        any(event["kind"] == "asked" or _failed_check(event) for event in run.events)
+        run.questions > 0
+        or run.failed_checks > 0
         or any(tell.undelivered is None and tell.text is not None and asks_of(tell.text) == ASKS_CHANGE for tell in run.tells)
         or any(outcome.outcome == CORRECTED for outcome in run.outcomes().values())
     )

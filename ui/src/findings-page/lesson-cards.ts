@@ -21,7 +21,8 @@ import { lesson_run_waits, lesson_standing, type LessonRecord, type LessonRun } 
 
 import { closed_ago } from '../agent-rack/ago.ts';
 import { came_back_text, decisions_for, in_order, lesson_line, run_reading, scope_text } from '../agent-rack/lessons-view.ts';
-import { is_unsettled, type FixSubject, type SubjectFix } from './fix-rows.ts';
+import { plural } from '../agent-rack/review-basics.ts';
+import { is_unsettled, repository_name, type FixSubject, type SubjectFix } from './fix-rows.ts';
 import { LANDED_WORD } from './problems-view.ts';
 
 // ── what a card is ───────────────────────────────────────────────────────────
@@ -43,13 +44,13 @@ const STAGE_LOOKS: Readonly<Record<CardStage, { word: string; hue: CardHue }>> =
     expired: { word: 'Expired', hue: 'warn' },
     draft: { word: 'Draft', hue: 'warn' },
     kept: { word: 'Kept', hue: 'work' },
-    to_read: { word: 'Run to read', hue: 'idle' },
+    to_read: { word: 'Awaiting reflection', hue: 'idle' },
     working: { word: 'Working', hue: 'work' },
     reading: { word: 'Being read', hue: 'work' },
     fixed: { word: 'Fixed', hue: 'ok' },
     retired: { word: 'Retired', hue: 'idle' },
     dropped: { word: 'Dropped', hue: 'idle' },
-    read: { word: 'Run, read', hue: 'idle' },
+    read: { word: 'Finished run', hue: 'idle' },
 };
 /** What a state is called over several cards. */
 export const stage_word = (stage: CardStage): string => STAGE_LOOKS[stage].word;
@@ -110,8 +111,31 @@ export function run_card(run: LessonRun): RunCard {
     const { tone } = run_reading(run);
     const stage = lesson_run_waits(run) ? 'to_read' : tone === 'running' ? 'reading' : 'read';
     const queued = stage === 'reading' && run.reflection?.sent_at === null;
-    const word = tone === 'failed' || tone === 'stopped' ? 'Run, not read' : queued ? 'Queued' : STAGE_LOOKS[stage].word;
-    return { kind: 'run', run, key: run.run, stage, word, hue: STAGE_LOOKS[stage].hue, line: run.title };
+    const issue = tone === 'failed' ? 'Reflection failed' : tone === 'stopped' ? 'Reflection stopped' : null;
+    const word = issue ?? (queued ? 'Queued' : STAGE_LOOKS[stage].word);
+    return { kind: 'run', run, key: run.run, stage, word, hue: issue ? 'warn' : STAGE_LOOKS[stage].hue, line: run.title };
+}
+
+/** The lead that ran the work. The session reading it now is a different row. */
+export function run_meta(run: LessonRun, detail = false): string {
+    const { context } = run;
+    const name = context?.lead_name ?? context?.lead_session;
+    const lead = name && `LEAD ${name}${detail && context?.inferred ? ' (from title)' : ''}`;
+    return [lead, (!name || detail) && repository_name(run.repository, []), `ended ${ago(run.ended_at)}`].filter(Boolean).join(' · ');
+}
+
+export function run_facts({ context, friction }: LessonRun): string {
+    if (!context) return '';
+    const { steps, merges, questions, failed_checks } = context;
+    return [
+        steps && plural(steps, 'step'),
+        merges && plural(merges, 'merged PR'),
+        questions && plural(questions, 'worker question'),
+        failed_checks && plural(failed_checks, 'failed check'),
+        friction && !questions && !failed_checks && 'Changes requested or made',
+    ]
+        .filter(Boolean)
+        .join(' · ');
 }
 
 /** Every lesson as a card, in the order of what to decide. */
@@ -289,12 +313,18 @@ function text_of(lesson: LessonRecord): string {
     return text;
 }
 
+function run_text({ run, title, repository, context, session }: LessonRun): string {
+    return [run, title, repository, context?.lead_name, context?.lead_session, context?.report, context?.first_step, session]
+        .join(' ')
+        .toLowerCase();
+}
+
 /** The rows with every word of `query` in their text or their state. No word finds them all. */
 export function search_cards<T extends Card>(cards: readonly T[], query: string): T[] {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return [...cards];
     return cards.filter((card) => {
-        const text = card.kind === 'lesson' ? text_of(card.lesson) : [card.run.run, card.line, card.run.session].join(' ').toLowerCase();
+        const text = card.kind === 'lesson' ? text_of(card.lesson) : run_text(card.run);
         return words.every((one) => text.includes(one) || card.word.toLowerCase().includes(one));
     });
 }
