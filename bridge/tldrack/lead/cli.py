@@ -29,7 +29,7 @@ from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
 from tldrack.lead.merge import GH_TIMEOUT, MERGE_CLI_TIMEOUT
 from tldrack.lead.review_choice import LEAD_REVIEW_WAIT_SECONDS
 from tldrack.lead.runs import MAX_PARALLEL
-from tldrack.mission_cli import BridgeRefused, BridgeUnreachable, MissingRoute, call as bridge_call
+from tldrack.mission_cli import BridgeRefused, BridgeUnreachable, MissingRoute, TmuxSilent, call as bridge_call
 from tldrack.mission_cli import own_lineage, own_session, require_session
 from tldrack.plan_cli import MISSING as PLAN_MISSING
 from tldrack.plan_cli import now_utc, tell_rack, today
@@ -77,6 +77,8 @@ def lead_call(path: str, body: dict, **kwargs) -> dict:
             raise
         try:
             bound = bind_call()
+        except TmuxSilent:
+            raise  # no word on the key either way: `lead wait` asks again
         except click.ClickException:
             raise refused from None
     return bridge_call(path, payload, headers=key_header(bound), **kwargs)
@@ -724,14 +726,15 @@ def wait(after: int | None, timeout: float, as_json: bool) -> None:
     while True:
         try:
             answer = lead_call("/lead/wait", body, missing=MISSING, timeout=WAIT_SLICE + WAIT_MARGIN)
-        except (BridgeUnreachable, BridgeRefused) as err:
+        except (BridgeUnreachable, BridgeRefused, TmuxSilent) as err:
             if isinstance(err, BridgeRefused) and verb_unknown(err):
                 raise click.ClickException("this bridge has no `lead wait` yet: a restart adds it") from err
             if isinstance(err, BridgeRefused) and err.status < 500:
                 raise  # refused for good: no key (the run was resumed elsewhere), a bad cursor
             if deadline is not None and time.monotonic() >= deadline:
                 raise
-            sleep(backoff)  # the bridge is away (a restart): the checkpoint and the run wait in its store
+            # The bridge is away (a restart), or tmux is slow: the checkpoint and the run wait in the bridge's store.
+            sleep(backoff)
             backoff = min(backoff * 2, WAIT_BACKOFF[1])
             continue
         backoff = WAIT_BACKOFF[0]

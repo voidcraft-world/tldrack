@@ -3,6 +3,7 @@ re-spawning a finished step — because the run lives in rack.sqlite, not in the
 
 import json
 import stat
+import subprocess
 import threading
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
@@ -12,6 +13,7 @@ from click.testing import CliRunner
 
 from dev_page import DEV_SETTINGS
 from lead_fakes import CLAUDE_BOX, FakeBridge, OpenGate, build, worker_appears, launch_and_start, ok, publish
+from tldrack import mission_cli
 from tldrack.decision_secret import DecisionSecret
 from tldrack.icons import SessionIconStore
 from tldrack.lead import cli as lead_cli
@@ -19,7 +21,7 @@ from tldrack.lead import keys, stall
 from tldrack.lead.runs import LeadError
 from tldrack.lead.service import REKEY_GRANT_SECONDS, WAIT_ARMED_SECONDS, WAIT_GRACE_SECONDS, LeadService
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
-from tldrack.mission_cli import BridgeRefused, BridgeUnreachable, MissingRoute
+from tldrack.mission_cli import BridgeRefused, BridgeUnreachable, MissingRoute, TmuxSilent
 from tldrack.mission_cli import call as mission_call
 from tldrack.models import SessionModelStore
 from tldrack.profiles import Profile, ProfileRegistry
@@ -1724,6 +1726,49 @@ def test_the_cli_rides_out_a_bridge_restart_on_one_waiter(waits, monkeypatch):
     assert [body["first"] for body in asked] == [True, False, False, False], "only the lead's own arming is first"
     assert slept == [1.0, 2.0], "it backs off while the bridge is away"
     assert service.runs.wait_cursor(run_id) == service.runs.history(run_id, 1)[-1]["id"]
+
+
+def test_the_cli_rides_out_a_slow_tmux_and_never_asks_without_its_key(waits, monkeypatch):
+    """A lead whose key its pane's lineage names: read as "outside tmux", a slow tmux would send no key, and the
+    wait would end on the bridge's refusal."""
+    service, fake, wire, slept = waits
+    lead, run_id = launch_and_start(service, fake, steps=("S1",))
+    lineage = service.runs.run(run_id)["lead_identity"]
+    keys.write_key(keys.slot_file(service.keys.directory, lineage), service.key_in(lead))
+    news(service, run_id)
+    says = {"#{session_name}": lead, "#{@vc_lineage}": json.dumps({"id": lineage})}
+    slow = list(says)  # each of the two reads times out once
+
+    def tmux(argv, **kwargs):
+        field = argv[-1]
+        if field in slow:
+            slow.remove(field)
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        return subprocess.CompletedProcess(argv, 0, stdout=says[field] + "\n", stderr="")
+
+    monkeypatch.setenv("TMUX_PANE", "%7")
+    monkeypatch.setattr(mission_cli.subprocess, "run", tmux)
+    monkeypatch.setattr(lead_cli, "own_session", mission_cli.own_session)
+    monkeypatch.setattr(lead_cli, "own_lineage", mission_cli.own_lineage)
+    result = run_cli("wait")
+    assert result.exit_code == 0 and "S1 ready" in result.output, result.output
+    assert slow == [] and slept == [1.0, 2.0], "both slow reads were waited out"
+    assert all(keys.KEY_HEADER in headers for _, _, headers in wire.calls), "it never asked as nobody"
+
+
+def test_a_slow_tmux_during_a_bind_is_not_the_bridges_refusal(monkeypatch):
+    def bridge(path, body=None, **_kwargs):
+        raise BridgeRefused("needs the lead's key", 403, {"ok": False, "code": keys.NO_KEY})
+
+    def slow_bind():
+        raise TmuxSilent("tmux did not answer")
+
+    monkeypatch.setattr(lead_cli, "bridge_call", bridge)
+    monkeypatch.setattr(lead_cli, "bind_call", slow_bind)
+    monkeypatch.setattr(lead_cli, "own_lineage", lambda: None)
+    in_pane(monkeypatch, "lead-one")
+    with pytest.raises(TmuxSilent):
+        lead_cli.lead_call("/lead/wait", {})
 
 
 def test_the_cli_stops_on_a_refusal_and_on_a_superseded_wait(waits, monkeypatch):

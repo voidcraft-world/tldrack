@@ -248,7 +248,7 @@ def rack_context(timeout_s: int, args: tuple[str, ...], run_id: str | None = Non
     allowed, so a refused run makes no call of its own."""
     try:
         session, lineage = mission_cli.own_session(), mission_cli.own_lineage()
-    except (OSError, subprocess.SubprocessError):  # a tmux that does not answer: a script with no session of its own
+    except mission_cli.TmuxSilent:  # a script with no session of its own
         session, lineage = None, None
     key = own_key(lineage)
     view = lead_view(session) if session is not None else None

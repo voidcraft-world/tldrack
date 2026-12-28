@@ -19,6 +19,7 @@ import pytest
 from click.testing import CliRunner
 
 from tldrack import plan_cli, plan_doc, plan_file, plan_page
+from tldrack.mission_cli import TmuxSilent
 from tldrack.plan_guide import GUIDE
 
 VECTORS = json.loads(
@@ -184,6 +185,16 @@ def test_a_bridge_that_is_down_never_fails_a_tick(plan_path, rack):
     assert result.exit_code == 0 and "claimed 2.1" in result.output
     assert "the rack was not told (bridge not reachable: refused)" in result.output and "tldrack plan sync" in result.output
     assert on_disk(plan_path)["steps"][2]["state"] == "doing"
+
+
+def test_a_slow_tmux_never_fails_a_change_that_is_written(plan_path, rack, monkeypatch):
+    def slow():
+        raise TmuxSilent("tmux did not answer")
+
+    monkeypatch.setattr(plan_cli, "own_session", slow)
+    result = run("drop", "2.1", "--reason", "folded into 1.2", "--plan", plan_path)
+    assert result.exit_code == 0 and "the rack was not told (tmux did not answer)" in result.output, result.output
+    assert on_disk(plan_path)["steps"][2]["state"] == "dropped"
 
 
 def test_sync_pushes_what_the_file_says_and_needs_the_bridge(plan_path, rack):
