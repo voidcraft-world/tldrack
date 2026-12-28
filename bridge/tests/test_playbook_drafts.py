@@ -225,6 +225,75 @@ def test_only_the_operator_accepts_or_discards(bridge, tide):
 # ── A playbook that moved ─────────────────────────────────────────────────────────────────────────────────────────
 
 
+@pytest.mark.parametrize("edited", [False, True])
+def test_moves_keep_a_waiting_draft_and_the_latest_positions(bridge, tide, edited):
+    book = bridge.saved(agent("sort", tide), title="Tidy")
+    proposal = body_of(you("first"), agent("sort", tide, "first"))
+    draft = proposed(bridge, proposal, id=book, if_rev=1)
+    for rev in (1, 2, 3):
+        position = {"x": rev * 100, "y": -rev}
+        moved = body_of(agent("sort", tide, position=position))
+        assert bridge.act(action="save", id=book, if_rev=rev, body=moved)[0] == 200
+    assert bridge.read(f"draft={draft}")[1]["draft"]["body"] == proposal
+    assert bridge.act(action="accept", draft=draft, if_rev=3)[1]["code"] == "stale_rev"
+    edits = {"body": {**proposal, "title": "Edited"}} if edited else {}
+    status, reply = bridge.act(action="accept", draft=draft, if_rev=4, **edits)
+    assert status == 200, reply
+    accepted = reply["playbook"]["body"]
+    assert accepted["title"] == ("Edited" if edited else "Tidy")
+    assert accepted["steps"] == [proposal["steps"][0], {**proposal["steps"][1], "position": position}]
+    assert bridge.read()[1]["drafts"] == [] and bridge.tmux.spawned == []
+
+
+def test_a_drag_into_a_proposed_card_leaves_room_for_both(rack, monkeypatch):
+    store = rack.store()
+    book = saved(store, body_of(you("a")))
+    proposal = body_of(you("a"), you("b", "a"))
+    draft = store.propose({"id": book, "if_rev": 1, "body": proposal}, AUTHOR, [])
+    position = proposal["steps"][1]["position"]
+    moved = body_of({**you("a"), "position": position})
+    store.save({"action": "save", "id": book, "if_rev": 1, "body": moved})
+    accept = {"action": "accept", "draft": draft, "if_rev": 2}
+    with monkeypatch.context() as small:
+        small.setattr("tldrack.playbooks.store.PLAYBOOK_MAX_BYTES", 1)
+        assert refusal(store.accept, accept).code == "full"
+    a, b = store.accept(accept)["body"]["steps"]
+    assert a["position"] == position and b["position"]["y"] > position["y"]
+
+
+def test_an_explicit_draft_position_edit_wins_after_a_board_move(rack):
+    store = rack.store()
+    book = saved(store, body_of(you("a")))
+    proposal = body_of(you("a"), title="New title")
+    draft = store.propose({"id": book, "if_rev": 1, "body": proposal}, AUTHOR, [])
+    moved = body_of({**you("a"), "position": {"x": 20, "y": 30}})
+    store.save({"action": "save", "id": book, "if_rev": 1, "body": moved})
+    proposal["steps"][0]["position"] = {"x": 50, "y": 60}
+    assert store.accept({"action": "accept", "draft": draft, "if_rev": 2, "body": proposal})["body"] == proposal
+
+
+def test_join_and_save_after_a_move_keeps_the_run_layout_separate(bridge):
+    book = bridge.saved(you("a"), title="Tidy")
+    run = bridge.run(book)
+    draft = proposed(bridge, body_of(you("a"), you("b", "a")), id=book, if_rev=1)
+    position = {"x": -300, "y": 200}
+    moved = body_of({**you("a"), "position": position})
+    assert bridge.act(action="save", id=book, if_rev=1, body=moved)[0] == 200
+    status, reply = bridge.act(action="join", draft=draft, run=run["id"], if_rev=run["rev"], waits=[], save=True)
+    assert status == 200, reply
+    assert reply["run"]["body"]["steps"][0] == run["body"]["steps"][0]
+    assert bridge.read(f"id={book}")[1]["playbook"]["body"]["steps"][0]["position"] == position
+
+
+def test_a_move_does_not_mask_a_change_of_step_order(bridge):
+    book = bridge.saved(you("a"), you("b"), title="Tidy")
+    bridge.run(book)
+    draft = proposed(bridge, body_of(you("a"), you("b"), you("c")), id=book, if_rev=1)
+    changed = body_of(you("b"), you("a"))
+    assert bridge.act(action="save", id=book, if_rev=1, body=changed)[0] == 200
+    assert bridge.act(action="accept", draft=draft, if_rev=2)[1]["code"] == "stale_rev"
+
+
 def test_a_proposal_for_a_playbook_edited_since_is_stale(bridge, tide, tmp_path):
     playbook_id = bridge.saved(agent("sort", tide))
     file = in_file(tmp_path, says(bridge, "show", playbook_id).stdout)

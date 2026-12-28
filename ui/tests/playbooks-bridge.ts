@@ -122,11 +122,18 @@ export function playbooks_bridge() {
         return draft;
     }
 
+    function matches_base(draft: PlaybookDraft, playbook: Playbook): boolean {
+        const base = bodies.get(`${playbook.id}/${draft.rev}`);
+        const work = (body: PlaybookBody) => JSON.stringify(body, (key, value) => key === 'position' ? undefined : value);
+        return !!base && work(base) === work(playbook.body);
+    }
+
     function settle(action: Extract<PlaybookAction, { action: 'accept' | 'discard' }>): Answer {
         const draft = drafts.find(({ id }) => id === action.draft);
         if (!draft) return refused(422, 'unknown_draft');
         const playbook = draft.playbook === null ? null : find(draft.playbook);
-        if (action.action === 'accept' && playbook && playbook.rev !== draft.rev) return refused(409, 'stale_rev', { playbook });
+        if (action.action === 'accept' && playbook && (playbook.rev !== action.if_rev || !matches_base(draft, playbook)))
+            return refused(409, 'stale_rev', { playbook });
         drafts.splice(drafts.indexOf(draft), 1);
         if (action.action === 'discard') return { status: 200, body: { ok: true } };
         return { status: 200, body: { ok: true, playbook: write(action.body ?? draft.body, playbook?.id) } };
@@ -192,7 +199,7 @@ export function playbooks_bridge() {
         const draft = drafts.find((one) => one.id === id);
         if (!draft) return refused(422, 'unknown_draft');
         const [run, playbook] = [find_run(run_id), find(draft.playbook!)];
-        if (playbook.rev !== draft.rev) return refused(409, 'stale_rev', { playbook });
+        if (!matches_base(draft, playbook)) return refused(409, 'stale_rev', { playbook });
         if (run.state !== 'open') return refused(422, 'run_over');
         const states = new Map(run.steps.map(({ step, state: is }) => [step, is]));
         const joined = playbook_joined(run, states, playbook.body, body ?? draft.body);

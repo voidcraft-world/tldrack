@@ -300,9 +300,19 @@ export interface PlaybooksDesk {
 const NO_NOTES: RunNotes = { run: '', steps: {} };
 const is_open = (run: PlaybookRun | null): boolean => run?.state === 'open';
 
-function same_body(one: PlaybookBody, other: PlaybookBody): boolean {
+function same_body(one: PlaybookBody, other: PlaybookBody, ignore_positions = false): boolean {
     const { fields, steps } = playbook_changes(one, other);
-    return fields.length === 0 && steps.length === 0 && one.steps.every(({ id }, at) => other.steps[at]?.id === id);
+    if (fields.length || one.steps.some(({ id }, at) => other.steps[at]?.id !== id)) return false;
+    return steps.every((step) => ignore_positions && step.change === 'changed' && step.fields.every((field) => field === 'position'));
+}
+
+/** A saved layout can follow a draft. The bridge checks the same comparison under the write lock. */
+function draft_revision(draft: HeldDraft, target: Held | undefined): number | null {
+    const { row, now_rev, base, base_rev } = draft;
+    const latest = Math.max(now_rev, target?.rev ?? 0);
+    if (latest === row.rev) return row.rev;
+    if (!base || base_rev !== row.rev || target?.rev !== latest || !target.saved) return null;
+    return same_body(base, target.saved, true) ? latest : null;
 }
 
 export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
@@ -455,8 +465,11 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             if (result.kind !== 'ok') return;
             take_list(result.reply);
             for (const one of held) if (one.save.status === 'failed' && one.save.again) void save(one);
-            if (shown?.draft) read_draft(shown, shown.draft);
-            else if (shown) {
+            if (shown?.draft) {
+                const target = held.find(({ id }) => id !== null && id === shown?.draft?.row.playbook);
+                if (target && target.rev < shown.draft.now_rev && shown.draft.body) read_shown(target);
+                read_draft(shown, shown.draft);
+            } else if (shown) {
                 const { id } = shown;
                 read_shown(shown);
                 for (const one of drafted) if (id !== null && one.draft?.row.playbook === id) read_draft(one, one.draft);
@@ -487,6 +500,8 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             one.editor ??= open_book(draft.body);
             const is = now?.kind === 'ok' ? now.reply.playbook : null;
             if (!is) return;
+            const target = held.find(({ id }) => id === playbook);
+            if (target && target.rev < is.rev) hold_playbook(is);
             draft.now_rev = is.rev;
             draft.base = base ?? is.body;
             draft.base_rev = base ? rev : is.rev;
@@ -951,15 +966,12 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         return failure.code === 'unknown_draft' ? null : `${nothing}: ${failure.error}`;
     }
 
-    /**
-     * An edit of the board goes out before a draft is approved there: the version that makes would be in its way, and one of the
-     * two would be lost. The draft was then written for the version before it. Null: nothing was in the way.
-     */
+    /** Save the board before approving, including a drag whose autosave has not started yet. */
     async function saved_first({ draft }: Held): Promise<string | null> {
         const target = held.find(({ id }) => id !== null && id === draft?.row.playbook);
         if (!target || (!is_dirty(target) && !target.out)) return null;
         if (!(await save(target))) return 'Nothing was changed: your last edit of this playbook is not saved yet.';
-        return target.rev === draft?.row.rev ? null : 'Nothing was changed: your own edit was saved first. Ask for this again.';
+        return draft && draft_revision(draft, target) !== null ? null : 'Nothing was changed: your own edit was saved first. Ask for this again.';
     }
 
     async function settle_draft(one: Held, action: 'accept' | 'discard'): Promise<string | null> {
@@ -968,7 +980,10 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         if (!draft?.body || !editor || draft.gone || draft.base === undefined) return 'This draft is not read yet.';
         const kept = action === 'accept' ? await saved_first(one) : null;
         if (kept !== null) return kept;
-        const { id, rev, playbook } = draft.row;
+        const { id, playbook } = draft.row;
+        const target = held.find(({ id }) => id !== null && id === playbook);
+        const rev = action === 'accept' ? draft_revision(draft, target) : draft.row.rev;
+        if (rev === null) return 'The playbook changed. Review the draft again.';
         const body = is_edited(one) ? { body: editor.body } : {};
         const posted = await post(action === 'accept' ? { action, draft: id, if_rev: rev, ...body } : { action, draft: id });
         if ('unsent' in posted) return `Nothing was changed: ${posted.unsent}`;
@@ -1075,11 +1090,12 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
 
     // ── the page ─────────────────────────────────────────────────────────────
 
-    function book_draft(one: Held, { row, base, base_rev, now_rev, gone, editing }: HeldDraft): BookDraft {
+    function book_draft(one: Held, draft: HeldDraft): BookDraft {
+        const { row, base, base_rev, now_rev, gone, editing } = draft;
         const playbook = held.find(({ id }) => id !== null && id === row.playbook);
         const of =
             row.playbook === null ? null : { title: playbook ? book(playbook).title : 'a playbook that is not listed', rev: row.rev };
-        const moved_to = now_rev === row.rev ? null : now_rev;
+        const moved_to = draft_revision(draft, playbook) === null ? Math.max(now_rev, playbook?.rev ?? 0) : null;
         return {
             id: row.id,
             playbook: row.playbook,

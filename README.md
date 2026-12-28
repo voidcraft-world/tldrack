@@ -224,7 +224,8 @@ the board, and you keep talking to it there. A line over it says what waits for 
 away. A step it proposes shows on the board as a gray, dashed **ghost**
 where it would go: **APPROVE** adds it, **DISMISS** drops it. This also works while the playbook runs. Then you choose
 **THIS RUN ONLY**, for a one-time step, **LATER RUNS ONLY** or **BOTH**. A step that has begun waits for nothing new.
-If you edit the playbook meanwhile, ask for the change again: a proposal is for the version it was written for.
+You can drag cards while a proposal waits. Its preview stays visible and approval keeps the cards you moved.
+If you change the instructions, connections or other playbook content, ask for a fresh proposal.
 
 **Archive**, under the list, takes a playbook you no longer need off the page. Its versions and runs are kept:
 open **Archived** and press **BRING BACK** to return it. **Delete playbook** removes one for good, with its

@@ -1115,7 +1115,7 @@ def _same_work(one: Mapping[str, Any], other: Mapping[str, Any]) -> bool:
     return all(one.get(name) == other.get(name) for name in ("kind", "title", "directory", "instruction"))
 
 
-def _clear_place(position: Position, there: list[Position]) -> Position:
+def clear_place(position: Position, there: list[Position]) -> Position:
     """A free place for a card: owned by `playbooks.ts` `playbook_clear_place`, see the note there."""
     if any(abs(at["x"] - position["x"]) < 260 and abs(at["y"] - position["y"]) < 140 for at in there):
         position = {"x": position["x"], "y": min(PLAYBOOK_POSITION_MAX, max(at["y"] for at in there) + 140)}
@@ -1167,7 +1167,7 @@ def joined(run: Body, added: Sequence[Added], states: Mapping[str, str], base: B
             **step,
             "id": ids[step["id"]],
             "after": [ids[name] for name in step["after"]],
-            "position": _clear_place(step["position"], places),
+            "position": clear_place(step["position"], places),
         }
         for step in fresh
     ]

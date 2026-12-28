@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, test } from 'node:test';
 
-import { add_step, rename, undo } from '../../src/playbooks/board-model.ts';
+import { add_step, move_steps, rename, undo } from '../../src/playbooks/board-model.ts';
 import { EVENT_GAP_MS, POLL_MS, SAVE_AFTER_MS, create_playbooks_desk, desk_problem, type Book } from '../../src/playbooks/playbooks-client.ts';
 import { proposals, touched } from '../../src/playbooks/proposals.ts';
 import type { PlaybookBody } from '@tldrack/schemas/playbooks';
@@ -585,6 +585,33 @@ describe('drafts', () => {
         assert.equal(d.bridge.playbooks[0]!.rev, 2);
     });
 
+    test('a drag elsewhere keeps EDIT FIRST available until the work changes', async () => {
+        const d = await draft_on();
+        d.edit();
+        const moved = move_steps({ body: UPDATE }, ['fern'], { x: 60, y: -50 }).body;
+        d.bridge.write(moved, d.id);
+        await d.poll();
+        assert.equal(d.shown().draft!.moved_to, null);
+        assert.equal(d.shown().editor!.body.title, 'My own title');
+        d.bridge.write({ ...moved, steps: [...moved.steps].reverse() }, d.id);
+        await d.poll();
+        assert.equal(d.shown().draft!.moved_to, 3);
+        await d.desk.accept(d.draft.id);
+        assert.deepEqual(d.accepts(), []);
+    });
+
+    test('a draft first read after a move compares against its retained base', async () => {
+        const d = await desk_on();
+        const id = d.bridge.playbooks[1]!.id;
+        const draft = d.bridge.propose(structuredClone(SYNC), id);
+        d.bridge.write(move_steps({ body: SYNC }, ['cedar'], { x: 50, y: 100 }).body, id);
+        await d.poll();
+        d.desk.show(draft.id);
+        await settle();
+        assert.equal(d.shown().draft!.moved_to, null);
+        assert.deepEqual(d.shown().draft!.base, SYNC);
+    });
+
     test('a version that is not kept any more is replaced by the one there is now, and that is said', async () => {
         const d = await desk_on();
         const { id } = d.bridge.playbooks[0]!;
@@ -677,6 +704,26 @@ describe('a draft of the playbook on the board', () => {
         assert.deepEqual([...touched(list())], [['moss', 'changed'], ['review', 'changed']]);
         // No card lies under it: its place is that of the step it was copied from.
         assert.notDeepEqual(one!.ghosts[0]!.step.position, UPDATE.steps[0]!.position);
+    });
+
+    test('dragging cards keeps the preview through autosave and polling', async () => {
+        const { desk, bridge, id, shown, rest, poll, list, draft } = await proposed_on(false);
+        desk.edit(id, move_steps(shown().editor!, ['fern', 'review'], { x: 37, y: -280 }));
+        await rest();
+        await poll();
+        assert.equal(list()[0]!.draft.moved_to, null);
+        assert.deepEqual(list()[0]!.ghosts.map(({ of }) => of), ['weed']);
+        await desk.accept(draft.id);
+        assert.deepEqual(bridge.actions().at(-1), { action: 'accept', draft: draft.id, if_rev: 2 });
+        assert.equal(shown().editor!.body.steps.at(-1)!.id, 'weed');
+    });
+
+    test('accepting during a drag save uses the revision just saved', async () => {
+        const { desk, bridge, draft, id, shown } = await proposed_on(false);
+        desk.edit(id, move_steps(shown().editor!, ['fern'], { x: 80, y: 40 }));
+        await desk.accept(draft.id);
+        assert.deepEqual(bridge.actions().map(({ action }) => action), ['save', 'accept']);
+        assert.equal(bridge.drafts.length, 0);
     });
 
     test('it joins the open run alone: the run grows, and the playbook and its board stay', async () => {

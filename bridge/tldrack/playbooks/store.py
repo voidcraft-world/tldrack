@@ -30,8 +30,8 @@ the note there.
 
 A DRAFT IS NO PLAYBOOK. Any rack session may write one, so it is kept in a table that no run, claim or listing of playbooks
 reads. It never changes. The operator's `accept` is the only way from there to a playbook, or to a new version of the one it
-was written against, and only while that one is still at the rev the draft names. The same draft sent again by its session
-is the one that is there, so an answer that was lost can be asked for again.
+was written against, provided the saved work still matches its base apart from card positions. The same draft sent again
+by its session is the one that is there, so an answer that was lost can be asked for again.
 
 JOIN ADDS A DRAFT'S NEW STEPS TO THE OPEN RUN, and is the only thing that changes what a run was asked. It is the operator's
 press, at the draft they saw and with the steps that will wait as they saw them. No step of the run is changed or taken out,
@@ -121,6 +121,7 @@ from tldrack.playbooks.wire import (
     Version,
     VersionRead,
     changes,
+    clear_place,
     folds,
     freed,
     joined,
@@ -446,6 +447,47 @@ def _stale(playbook: Playbook) -> PlaybookRefused:
     return PlaybookRefused("stale_rev", "the playbook has changed since that rev", {"playbook": playbook})
 
 
+def _without_positions(body: Body) -> dict[str, Any]:
+    return {**body, "steps": [{k: v for k, v in step.items() if k != "position"} for step in body["steps"]]}
+
+
+def _draft_on_board(conn: sqlite3.Connection, draft: sqlite3.Row, head: sqlite3.Row, body: Body) -> Body:
+    """Keep the draft immutable. Carry only the cards the operator moved onto the proposed version."""
+    if draft["rev"] == head["rev"]:
+        return body
+    base = conn.execute(
+        "SELECT body FROM playbook_revisions WHERE playbook = ? AND rev = ?", (head["seq"], draft["rev"])
+    ).fetchone()
+    current = _playbook(head)
+    if base is None:
+        raise _stale(current)
+    before: Body = json.loads(base["body"])
+    after = current["body"]
+    if _without_positions(before) != _without_positions(after):
+        raise _stale(current)
+    moved = {
+        new["id"]: new["position"]
+        for old, new in zip(before["steps"], after["steps"], strict=True)
+        if old["position"] != new["position"]
+    }
+    # An explicit drag in EDIT FIRST takes precedence over the saved layout.
+    proposed = {step["id"]: step["position"] for step in json.loads(draft["body"])["steps"]}
+    steps = [step.copy() for step in body["steps"]]
+    for step in steps:
+        key = step["id"]
+        if key in moved and step["position"] == proposed.get(key):
+            step["position"] = moved[key]
+    known = {step["id"] for step in after["steps"]}
+    places = [step["position"] for step in steps if step["id"] in known]
+    for step in steps:
+        if step["id"] not in known:
+            step["position"] = clear_place(step["position"], places)
+    merged = Body(**{**body, "steps": steps})
+    if utf8_bytes(compact_json(merged)) > PLAYBOOK_MAX_BYTES:
+        raise PlaybookRefused("full", "the draft with the current card positions is too large")
+    return merged
+
+
 def _changeable(head: sqlite3.Row, rev: int) -> None:
     """Refuse a new version of a playbook that has changed since `rev`, or that is archived."""
     if head["rev"] != rev:
@@ -625,9 +667,8 @@ class PlaybookStore:
             body = action["body"] if "body" in action else json.loads(draft["body"])
             head = _head(conn, draft["playbook_id"]) if draft["playbook"] is not None else None
             if head is not None:
-                if draft["rev"] != head["rev"]:
-                    raise _stale(_playbook(head))
                 _changeable(head, action["if_rev"])
+                body = _draft_on_board(conn, draft, head, body)
             elif action["if_rev"] != 0:
                 raise PlaybookRefused("invalid", "action.if_rev is 0 for the draft of a new playbook")
             conn.execute("DELETE FROM playbook_drafts WHERE seq = ?", (draft["seq"],))
@@ -647,8 +688,7 @@ class PlaybookStore:
             if draft["playbook"] != run["playbook"]:
                 raise PlaybookRefused("bad_state", "that draft is of another playbook than the run")
             head = _head(conn, run["playbook_id"])
-            if draft["rev"] != head["rev"]:
-                raise _stale(_playbook(head))
+            body = _draft_on_board(conn, draft, head, body)
             if run["state"] != "open":
                 raise PlaybookRefused("run_over", "the playbook run has ended")
             rows = _steps(conn, run)
@@ -1048,6 +1088,11 @@ class PlaybookStore:
         last = conn.execute(newest, (head["seq"],)).fetchone()
         used = "SELECT 1 FROM playbook_runs WHERE playbook = ? AND playbook_rev = ?"
         pinned = conn.execute(used, (head["seq"], last["rev"])).fetchone() is not None
+        # Retain the comparison base across the first drag. Later drags may still fold together.
+        if made == Made() and not pinned:
+            waiting = "SELECT 1 FROM playbook_drafts WHERE playbook = ? AND rev = ?"
+            if conn.execute(waiting, (head["seq"], head["rev"])).fetchone():
+                pinned = _without_positions(json.loads(head["body"])) == _without_positions(body)
         if made == Made() and folds(_version(last), pinned, self._now()):
             conn.execute("DELETE FROM playbook_revisions WHERE playbook = ? AND rev = ?", (head["seq"], last["rev"]))
             last = conn.execute(newest, (head["seq"],)).fetchone()
