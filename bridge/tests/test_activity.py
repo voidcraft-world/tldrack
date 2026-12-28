@@ -73,6 +73,8 @@ def test_bash_test_runners():
     assert classify_bash_zone("uv run pytest") == "tests"
     assert classify_bash_zone("npm run test:e2e:headless") == "tests"
     assert classify_bash_zone("node --test tests/unit/agent-zone-logic.test.ts") == "tests"
+    assert classify_bash_zone("node .claude/hooks/affected-tests.mjs --run src/a.ts") == "tests"
+    assert classify_bash_zone("node .claude/hooks/affected-tests.mjs --stats") == "computer"
 
 
 def test_bash_tests_outrank_codebase_but_not_aws():

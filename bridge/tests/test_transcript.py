@@ -737,6 +737,10 @@ def _result():
     [
         ("cd bridge && .venv/bin/python -m pytest -q tests/test_x.py", True),
         ("python3 .claude/hooks/affected_tests.py --run a.py", True),
+        ("node .claude/hooks/affected-tests.mjs --run src/a.ts", True),
+        ("node .claude/hooks/affected-tests.mjs --verbose --run src/a.ts", True),
+        ("node .claude/hooks/affected-tests.mjs --stats", False),
+        ("cat .claude/hooks/affected-tests.mjs", False),
         ("node --import ./loader.mjs --test tests/unit/a.test.ts", True),
         ("npm run test:unit", True),
         ("npm test", True),
