@@ -259,6 +259,13 @@ class _Held(NamedTuple):
     step: sqlite3.Row
 
 
+class HeldRow(NamedTuple):
+    """The step of a session as its row shows it, and when that step was `done`: None while it is not."""
+
+    row: SessionRow
+    done_at: int | None
+
+
 def _playbook(head: sqlite3.Row) -> Playbook:
     return Playbook(
         id=head["id"],
@@ -752,9 +759,10 @@ class PlaybookStore:
 
     def session_row(self, lineage: str) -> SessionRow | None:
         """What the snapshot says of a session that holds a step."""
-        return self.session_rows([lineage]).get(lineage)
+        held = self.session_rows([lineage]).get(lineage)
+        return held.row if held is not None else None
 
-    def session_rows(self, lineages: Iterable[str]) -> dict[str, SessionRow]:
+    def session_rows(self, lineages: Iterable[str]) -> dict[str, HeldRow]:
         """`session_row` of each of these that holds a step, in one read of the file."""
         with self.db.read() as conn:
             conn.execute("BEGIN")
@@ -762,13 +770,14 @@ class PlaybookStore:
         rows = {}
         for lineage, (run, step) in held.items():
             body: Body = json.loads(run["body"])
-            rows[lineage] = SessionRow(
+            row = SessionRow(
                 run=run["id"],
                 playbook=run["playbook_id"],
                 step=step["step"],
                 title=body["title"],
                 step_title=_step_of(body, step["step"])["title"],
             )
+            rows[lineage] = HeldRow(row, step["ended_at"] if step["state"] == "done" else None)
         return rows
 
     # ── Reads ──

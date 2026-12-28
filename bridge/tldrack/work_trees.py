@@ -28,6 +28,13 @@ WHAT WINS ON THE ROW (`row_field`). The hook cwd, when it stands in a linked tre
 the agent is there. Otherwise the held evidence, resolved now. A main checkout, a submodule, a tree
 since removed: no `work_tree` at all.
 
+WHOSE TREE IT IS ONCE A PLAYBOOK STEP IS DONE (`worked_since`). The tree of a run is shared by its steps, and one that
+only `cd`s in to read it has the same evidence as one that wrote it through a shell. So the evidence never says who owes the
+tree its pull request. What does is the step: `done` ends what its session owes, until a turn that began later works
+in a linked tree again. An entry's `turn` is when the newest turn that touched the tree began, moved once per turn. One from
+before that key is read by its `at`, when the tree was first touched. With the cwd itself in a tree nothing says which
+turn touched it, so any later turn counts.
+
 The rack’s PR and CLEAN lookup is owned by `rack-view.ts::worktree_for_session`.
 
 KEPT ACROSS A RESTART (`SessionWorkTreeStore`): an idle session sends no hook after a restart, and an
@@ -225,7 +232,7 @@ def fold(held: dict | None, found: list[tuple[str, str]], now: float) -> dict | 
 def _same(after: dict | None, held: dict | None) -> bool:
     if after is None or held is None:
         return after is held
-    return (after["path"], after["kind"]) == (held["path"], held["kind"])
+    return all(after.get(key) == held.get(key) for key in ("path", "kind", "turn"))
 
 
 def _clean_entry(entry: object) -> dict | None:
@@ -241,7 +248,11 @@ def _clean_entry(entry: object) -> dict | None:
         or not isinstance(at, (int, float))
     ):
         return None
-    return {"path": os.path.normpath(path), "kind": kind, "at": float(at)}
+    clean = {"path": os.path.normpath(path), "kind": kind, "at": float(at)}
+    turn = entry.get("turn")
+    if isinstance(turn, (int, float)) and not isinstance(turn, bool):
+        clean["turn"] = float(turn)
+    return clean
 
 
 def resolve_work_trees_path() -> Path:
@@ -263,16 +274,20 @@ class SessionWorkTreeStore(SessionStateFile[dict]):
             file_stem="session-work-trees",
         )
 
-    def observe(self, session: str, found: list[tuple[str, str]], now: float | None = None) -> bool:
-        """Fold one tool call's evidence into the session's entry; True when it changed (and was kept)."""
+    def observe(self, session: str, found: list[tuple[str, str]], now: float | None = None, turn: float | None = None) -> bool:
+        """Fold one tool call's evidence into the session's entry; True when it changed (and was kept). `turn`: when the
+        turn that made the call began (module note § WHOSE TREE IT IS)."""
         if not found:
             return False
         stamp = time.time() if now is None else now
         with self._lock:
             held = self._entries.get(session)
-            after = fold(dict(held) if held is not None else None, found, stamp)
+            before = dict(held) if held is not None else None
+            after = fold(before, found, stamp)
+            if after is not None and after is not before and turn is not None:
+                after["turn"] = turn
             if _same(after, held):
-                return False  # the same tree by the same evidence: no write per tool call
+                return False  # the same tree by the same evidence in the same turn: no write per tool call
             if after is None:
                 self._entries.pop(session, None)
             else:
@@ -330,3 +345,13 @@ def row_field(cwd: object, held: dict | None, resolver: TreeResolver) -> dict | 
     if tree is None:
         return None
     return {"path": tree.path, "branch": tree.branch, "main": tree.main, "by": held["kind"]}
+
+
+def worked_since(tree: Mapping | None, held: Mapping | None, turn_began: float, moment: float) -> bool:
+    """Did a turn that began after `moment` work in the linked tree the row says (`row_field`'s answer)? Pure. `turn_began`:
+    when the session's newest turn did. Module note § WHOSE TREE IT IS."""
+    if tree is None:
+        return False
+    if tree["by"] == BY_CWD or held is None:
+        return turn_began > moment
+    return held.get("turn", held["at"]) > moment

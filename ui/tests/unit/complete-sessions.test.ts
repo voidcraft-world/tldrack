@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 
 import { COMPLETE_COHORT_LABEL, is_complete_session } from '../../src/engine/terminal/complete-sessions.ts';
 import { build_rack_rows, type RackRow, type RackSession } from '../../src/engine/terminal/multi-terminal-layout.ts';
-import { with_island } from '../../src/engine/terminal/rack-view.ts';
+import { to_rack_session, with_island } from '../../src/engine/terminal/rack-view.ts';
+import { parse_session_row } from '../../src/engine/terminal/terminal-status-logic.ts';
 import { TERMINAL_STATUS_FLAGS } from '../../src/config/terminal-status-flags.ts';
 
 /** A finished agent: idle, Laya judged its last turn done, in the main checkout. */
@@ -44,6 +45,33 @@ describe('is_complete_session', () => {
 
     test('finished but standing in a worktree is not complete', () => {
         assert.equal(is_complete_session(done({ session: 'wt-feat-x', island: ISLAND })), false);
+    });
+
+    test('a playbook step that is done is not held by the worktree its run shares', () => {
+        const step = done({ session: 'step', island: ISLAND, step_done: true });
+        assert.equal(is_complete_session(step), true);
+        assert.equal(is_complete_session({ ...step, step_done: undefined }), false, 'at work, or back in a tree since');
+        // A tree with work and no PR is still not this step's, once the bridge knows that there is none.
+        for (const pr_state of ['none', 'closed', 'merged'] as const) {
+            assert.equal(is_complete_session({ ...step, island: { ...ISLAND, pr_state } }), true, pr_state);
+        }
+        assert.equal(is_complete_session({ ...step, island: { ...ISLAND, pr_state: 'open' } }), false, 'its PR can still need it');
+    });
+
+    test('a done playbook step keeps every other rule', () => {
+        const step = done({ session: 'step', island: ISLAND, step_done: true });
+        const held: Partial<RackSession>[] = [
+            { state: 'busy' }, // a follow-up at work
+            { state: 'background' },
+            { state: 'attention' }, // a question for the operator
+            { state: 'done' }, // not looked at
+            { work_done: { p: 0.1, answer: true } },
+            { work_done: undefined },
+            { open_work: { p: 0.9 } },
+            { stop_failure: { kind: 'rate_limit', resets_at: null } as never },
+            { live: false },
+        ];
+        for (const more of held) assert.equal(is_complete_session({ ...step, ...more }), false, JSON.stringify(more));
     });
 
     test('no Laya verdict, or one that left work open, is not complete', () => {
@@ -102,6 +130,26 @@ describe('the COMPLETE band', () => {
         assert.deepEqual(names(rows, (row) => row.complete === true), []);
     });
 
+    test('done playbook steps join the band and leave the one that still works in the shared tree', () => {
+        const rows = rows_of([
+            done({ session: 'pick', island: ISLAND, step_done: true }),
+            done({ session: 'compare', island: ISLAND, step_done: true }),
+            done({ session: 'iterate', island: ISLAND }),
+        ]);
+        assert.deepEqual(names(rows, (row) => row.complete === true), ['compare', 'pick']);
+        assert.deepEqual(names(rows), ['iterate', 'compare', 'pick']);
+    });
+
+    test('a done step with a child at work stays out of the band, and out of CLOSE ALL', () => {
+        const parent = { id: 'p', parent_id: null } as never;
+        const child = { id: 'c', parent_id: 'p' } as never;
+        const rows = rows_of([
+            done({ session: 'step', island: ISLAND, step_done: true, lineage: parent }),
+            working({ session: 'helper', lineage: child }),
+        ]);
+        assert.deepEqual(names(rows, (row) => row.complete === true), []);
+    });
+
     test('the band sorts after every cohort, (no path) included', () => {
         const rows = rows_of([
             done({ session: 'b-read' }),
@@ -147,6 +195,35 @@ describe('the COMPLETE band', () => {
     test('a rack that is all complete is the band alone', () => {
         const rows = rows_of([done({ session: 'on-main' })]);
         assert.deepEqual(heads(rows), [`${COMPLETE_COHORT_LABEL} · 1`]);
+    });
+});
+
+describe('from the /snapshot row to the band', () => {
+    // Three steps of one run, all drawn on its worktree by a `cd`, while each stands in the main checkout.
+    const path = '/fixture/worktrees/my-app/round';
+    const islands = [{ path, branch: 'round', has_work: true, landing: { how: 'ancestor', pr: null } as never }];
+    function shown(session: string, more: Record<string, unknown>): RackSession {
+        const row = parse_session_row({
+            session,
+            state: 'free',
+            live: true,
+            cwd: '/fixture/code/my-app',
+            repo: 'my-app',
+            work_done: true,
+            open_work: false,
+            open_work_p: 0.27,
+            work_tree: { path, branch: 'round', main: '/fixture/code/my-app', by: 'cd' },
+            playbook: { run: 'RUN-0a1b2c3d', playbook: 'P-0a1b2c3d', step: session, title: 'Morning round', step_title: session },
+            ...more,
+        });
+        assert.ok(row?.work_tree, 'the fixture is on a tree');
+        return with_island(to_rack_session({ ...row, display: 'free', open_work_seen: undefined } as never), islands);
+    }
+
+    test('a done step reaches the band with its island still drawn; one at work does not', () => {
+        const rows = rows_of([shown('compare', { step_done: true }), shown('iterate', {}), shown('older', { step_done: 'yes' })]);
+        assert.deepEqual(names(rows, (row) => row.complete === true), ['compare']);
+        assert.equal(rows.find((row) => row.session === 'compare')?.island?.path, path);
     });
 });
 

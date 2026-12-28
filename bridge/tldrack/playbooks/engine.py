@@ -347,25 +347,28 @@ class PlaybookEngine(SessionEngine):
 
     # ── What the rack's rows say ──
 
-    def on_rows(self, rows: Iterable[dict[str, Any]]) -> None:
+    def on_rows(self, rows: Iterable[dict[str, Any]]) -> dict[str, int]:
         """Put `playbook` on each live row of a snapshot whose session holds a step: the ids and the two titles, and no other
-        text of the run. With the switch off no row gets it. A store that cannot be read costs the key, never the snapshot."""
+        text of the run. With the switch off no row gets it. A store that cannot be read costs the key, never the snapshot.
+
+        The answer is when each session's step was `done`, for those that are: main.py makes `step_done` of it."""
         if not self.rack.on():
-            return
+            return {}
         stamped = {
             row["lineage"]["id"]: row
             for row in rows
             if row.get("live") and (row.get("lineage") or {}).get("purpose") == "playbook"
         }
         if not stamped:
-            return
+            return {}
         try:
             held = self.store.session_rows(stamped)
         except sqlite3.Error as err:
             self.rack.log(f"playbooks: the rows of a snapshot could not be read ({type(err).__name__})")
-            return
+            return {}
         for lineage, said in held.items():
-            stamped[lineage]["playbook"] = said
+            stamped[lineage]["playbook"] = said.row
+        return {stamped[lineage]["session"]: said.done_at for lineage, said in held.items() if said.done_at is not None}
 
     # ── What a step waits for ──
 

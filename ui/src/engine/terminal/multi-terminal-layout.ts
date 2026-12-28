@@ -156,6 +156,8 @@ export interface RackSession {
     worker?: SessionWorker;
     /** The step of a playbook run this session holds. Absent on every other row. */
     playbook?: PlaybookSession;
+    /** Its step is done and it has not gone back into a worktree since (`complete-sessions.ts` rule 3). */
+    step_done?: true;
     /** The last turn was CUT OFF by an API error, mostly the session limit — the
      *  mark that replaces 💬/○ (`stop_failure_shown` decides where). Absent otherwise. */
     stop_failure?: StopFailure;
