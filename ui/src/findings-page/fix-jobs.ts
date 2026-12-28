@@ -295,7 +295,7 @@ export function create_fix_jobs(deps: FixJobsDeps): FixJobs {
             await tell(finishing(id), { action: 'finish', job: id, on }, fix_finish_reply_schema, ({ job }) => {
                 show([job]);
                 return on
-                    ? 'It is merged once it is ready with no ⚠️ and its checks pass. Then its problem is resolved and its session closed.'
+                    ? 'Auto-merge requested. The rack will show any blockers on this row.'
                     : 'Taken back. Its pull request is yours to merge.';
             });
         },

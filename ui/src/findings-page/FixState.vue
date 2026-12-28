@@ -16,7 +16,7 @@ import type { FixJob } from '@tldrack/schemas/fixes.ts';
 
 import type { SessionLabel } from '../agent-rack/findings-view.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
-import { can_ask_finish, can_take_back, finish_step } from './fix-finish.ts';
+import { FINISH_NOTICE, can_ask_finish, can_take_back, finish_step } from './fix-finish.ts';
 import { finishing } from './fix-jobs.ts';
 import { ARM_MS, is_unsettled, job_text, short_text, type SubjectFix } from './fix-rows.ts';
 import type { FixWords } from './fix-words.ts';
@@ -128,10 +128,7 @@ const short_line = (job: FixJob): string => (props.full ? short_text(job, props.
             >
                 {{ finish_press(job)!.text }}
             </button>
-            <span v-if="armed === finishing(job.id)" role="status">
-                Merges it once it is ready with no ⚠️ and its checks pass, then resolves the problem and closes its session. Where a
-                repository has no checks, only a ⚠️ holds it back.
-            </span>
+            <span v-if="armed === finishing(job.id)" role="status">{{ FINISH_NOTICE }}</span>
         </div>
         <p v-if="fix.short" class="fix__short">{{ short_line(fix.short) }}</p>
         <button
