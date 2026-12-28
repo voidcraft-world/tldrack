@@ -480,14 +480,14 @@ function first_line(text: string | null | undefined): string | null {
     return text?.trim().split(/\r?\n/)[0]?.slice(0, 120) || null;
 }
 
+export function conversation_title(source: HeadSource, found: FoundHead | null | undefined): string {
+    return source.thread?.title?.trim() || found?.title?.trim() || '';
+}
+
 /** The ledger's title, else what the needle found, else the first prompt's first line, else the rack name (with its
  *  time span, for an unlinked run), else `Conversation`. */
 export function band_title(source: HeadSource, found: FoundHead | null | undefined, now_ms: number): string {
-    const named =
-        source.thread?.title?.trim() ||
-        found?.title?.trim() ||
-        first_line(source.thread?.first_user?.text) ||
-        first_line(found?.first_user);
+    const named = conversation_title(source, found) || first_line(source.thread?.first_user?.text) || first_line(found?.first_user);
     if (named) return named;
     if (source.kind === 'unlinked' && source.span)
         return `${source.subject ?? 'A session'}, ${clock_span(source.span[0], source.span[1], now_ms)}`;

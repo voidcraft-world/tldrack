@@ -422,6 +422,7 @@ import {
     band_head,
     band_holding,
     band_title,
+    conversation_title,
     end_text,
     explain_bands,
     first_in_groups,
@@ -581,10 +582,19 @@ const head = computed<ThreadHead>(() => {
     const b = conv.value;
     return b ? band_head(b, { now: now.value, join_ok: join_state.value === 'ok', found: found_for(b) }) : NO_HEAD;
 });
-/** The bar's head: narrowed to a session, the strip's chip names it already, so the bar does not print it again. */
-const bar_head = computed<ThreadHead>(() =>
-    head.value.subject !== null && head.value.subject === props.session?.name ? { ...head.value, subject: null } : head.value
-);
+/** In a session the chip names the rack and the reader reports indexing. Keep only a real conversation title. */
+const bar_head = computed<ThreadHead>(() => {
+    const band = conv.value;
+    if (!props.session || !band) return head.value;
+    const title = conversation_title(band, found_for(band));
+    return {
+        ...head.value,
+        title: title === band.subject || title === session_title.value ? '' : title,
+        subject: null,
+        monogram: '',
+        tags: head.value.tags.filter((tag) => tag.id !== 'indexing'),
+    };
+});
 const groups = computed<TurnGroup[]>(() => (conv.value ? turn_groups(conv.value, join.value) : []));
 /** The first message prints above the turns unless a group already prints it as its prompt; `chars` when the bridge
  *  sent only its head. */
@@ -1372,7 +1382,7 @@ onBeforeUnmount(() => {
 }
 
 /* Phone width: the bar stays ONE strip, so the conversation keeps the screen, and its controls are touch-sized. The title takes one
-   line and the tags and rack name the next; the counts ride the counter's tooltip, and the list prints the rest. */
+   line and the tags and rack name the next; the counts stay visible when the session chip takes the rack name. */
 @container (max-width: 559px) {
     .rl-nav {
         gap: 6px;
@@ -1426,7 +1436,7 @@ onBeforeUnmount(() => {
         white-space: nowrap;
         text-overflow: ellipsis;
     }
-    .rl-nav__head :deep(.lth-meta__rest) {
+    .rl-nav__head :deep(.lth-rack + .lth-meta__rest) {
         display: none;
     }
     .rl-conv {

@@ -298,34 +298,59 @@ test('the conversation separates the scored reply, progress and earlier history 
     expect(view.text()).not.toContain('No local changes.');
 });
 
+const recent_row = {
+    key,
+    decision_id,
+    at: generated_at,
+    subject: 'sample',
+    conversation: session.session_id,
+    p: 0.91,
+    threshold: 0.8,
+    done_threshold: 0.3,
+    mark: 'open',
+    band: 'open',
+    model: 'laya',
+    checkpoint: null,
+    text: live.text,
+    text_chars: live.text.length,
+    read,
+    stratum: 'sample',
+    reference_open: true,
+    operator: null,
+};
+
+test('a single session keeps the turn counts while the conversation title is pending', async () => {
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    try {
+        const { view, button } = deck({
+            recent: () => Response.json({ ...queue, stats, rows: [recent_row], summary: null }),
+            threads: () => Response.json(NO_THREADS),
+        });
+        await flushPromises();
+        await button('RECENT').trigger('click');
+        await flushPromises();
+        const bar = () => view.get('.rl-nav__head');
+        expect(bar().text()).toContain('INDEXING');
+        expect(bar().find('.lth-badge').exists()).toBe(true);
+        await bar().get('button.lth-rack').trigger('click');
+        await flushPromises();
+        expect(bar().text()).toBe('1 turn · 1 to grade');
+        expect(bar().find('.lth-badge').exists()).toBe(false);
+    } finally {
+        HTMLElement.prototype.scrollIntoView = original;
+    }
+});
+
 test('recent grades, band filters and server-side sorting stay independent of the sampled deck', async () => {
     // jsdom has no layout viewport for the conversation cursor.
     const original = HTMLElement.prototype.scrollIntoView;
     HTMLElement.prototype.scrollIntoView = vi.fn();
     const first_prompt = threads.threads[session.session_id].first_user.text;
-    const row = {
-        key,
-        decision_id,
-        at: generated_at,
-        subject: 'sample',
-        p: 0.91,
-        threshold: 0.8,
-        done_threshold: 0.3,
-        mark: 'open',
-        band: 'open',
-        model: 'laya',
-        checkpoint: null,
-        text: live.text,
-        text_chars: live.text.length,
-        read,
-        stratum: 'sample',
-        reference_open: true,
-        operator: null,
-    };
     const { view, button, writes, reads } = deck({
         threads: () => Response.json(threads),
         conversation: () => Response.json(page),
-        recent: () => Response.json({ ...queue, stats, rows: [row], summary: null }),
+        recent: () => Response.json({ ...queue, stats, rows: [recent_row], summary: null }),
         'topic-labels': () =>
             Response.json({
                 session: 'sample',
@@ -350,6 +375,8 @@ test('recent grades, band filters and server-side sorting stay independent of th
         expect(view.find('.lr-question').exists()).toBe(false);
         await view.get('button.lth-rack').trigger('click');
         await flushPromises();
+        expect(view.get('.rl-nav__head .lth-title').text()).toBe('Branch check');
+        expect(view.find('.rl-nav__head .lth-badge').exists()).toBe(false);
         const name = view.get('[aria-label="Session name"]');
         expect(name.text()).toContain('FITS');
         expect(name.text()).not.toContain(first_prompt);
