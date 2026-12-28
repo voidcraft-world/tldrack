@@ -69,6 +69,23 @@ describe('read_notice', () => {
         assert.deepEqual(read_notice(note(CHECKS, reminder(output)))?.folds.map((f) => [f.key, f.text]), [['output', output]]);
     });
 
+    it('a summary may name the result tag', () => {
+        const line = 'Background command "Count <result> tags" completed';
+        const got = read_notice(note(`<summary>${line}</summary>\n<result>Nine.</result>`));
+        assert.equal(got?.summary, line);
+        assert.deepEqual(got?.folds.map((f) => [f.key, f.text]), [['report', 'Nine.']]);
+        assert.deepEqual(read_notice(note(`<summary>${line}</summary>`)), { summary: line, event: null, folds: [] });
+    });
+
+    it('reads past the newer harness’s preamble and keeps it, but not past anyone’s words', () => {
+        const preamble = '[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated event.';
+        const got = read_notice(`${preamble}\n\n${note(`<task-id>t1</task-id>\n${CHECKS}`)}`);
+        assert.equal(got?.summary, 'Workspace checks failed');
+        assert.deepEqual(got?.folds.map((f) => [f.key, f.text]), [['details', `${preamble}\n<task-id>t1</task-id>`]]);
+        assert.equal(read_notice(`why did this wake you?\n${note(CHECKS)}`), null);
+        assert.equal(read_notice(preamble), null);
+    });
+
     it('a clipped message counts at least what is there', () => {
         assert.deepEqual(labels(`${note(CHECKS)}\n<system-reminder>\nStop hook error\na.ts\nb.t`), ['HOOK OUTPUT · 3+ lines']);
         assert.deepEqual(labels(`<task-notification>\n${CHECKS}\n<result># Found\nhalf a li`), ['REPORT · 2+ lines']);

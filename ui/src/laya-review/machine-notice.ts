@@ -22,8 +22,10 @@
  *
  * - **Nothing is dropped.** The summary and a short event read as words; the report, the hook's output, a long event and
  *   the leftover fields (`DETAILS`) are each a fold with its text verbatim, less the tags that named it.
- * - **A result runs to the LAST closer** (its text may quote the tag), and only a result that opens before the
- *   notification closes is one: a hook's output may quote the format too.
+ * - **A result runs to the LAST closer** (its text may quote the tag). It opens after the summary, which may name the tag
+ *   (`Count <result> tags`), and before the notification closes: a hook's output may quote the format too.
+ * - **A newer harness says first that nobody typed this** (`[SYSTEM NOTIFICATION - NOT USER INPUT] …`). Only that opening
+ *   may stand before the tag, and it goes with the leftovers: a prompt that quotes a notification is no notice.
  * - **A clipped message has no closers.** What is open at the end of the text runs to it, and its size reads `61+ lines`.
  * - **Anything else is not a notice** (null) and draws as it did: a recap, an agent's message, a prompt.
  */
@@ -31,6 +33,7 @@ import { fold_size, type FoldSize } from './paste-blocks.ts';
 
 const HEAD = '<task-notification>';
 const TAIL = '</task-notification>';
+const PREAMBLE = '[SYSTEM NOTIFICATION';
 const REMINDER_HEAD = '<system-reminder>';
 const REMINDER_TAIL = '</system-reminder>';
 
@@ -62,11 +65,11 @@ interface Span {
     cut: boolean;
 }
 
-/** `<tag>…</tag>` in `text`, or null. `last`: it runs to the last closer. Without a closer it runs to the end, cut. */
-function span_of(text: string, tag: string, last = false): Span | null {
+/** `<tag>…</tag>` in `text` at or past `after`, or null. `last`: it runs to the last closer. Without a closer it runs to the end, cut. */
+function span_of(text: string, tag: string, { last = false, after = 0 } = {}): Span | null {
     const open = `<${tag}>`;
     const close = `</${tag}>`;
-    const start = text.indexOf(open);
+    const start = text.indexOf(open, after);
     if (start < 0) return null;
     const from = start + open.length;
     const at = last ? text.lastIndexOf(close) : text.indexOf(close, from);
@@ -77,7 +80,7 @@ function span_of(text: string, tag: string, last = false): Span | null {
 /** The notification's inside and what follows it. A result may quote the closer, so the search starts past it. */
 function split_envelope(source: string): { inside: string; after: string; cut: boolean } {
     let from = HEAD.length;
-    const result = source.indexOf('<result>');
+    const result = source.indexOf('<result>', Math.max(0, source.indexOf('</summary>')));
     const first_tail = source.indexOf(TAIL);
     if (result >= 0 && (first_tail < 0 || result < first_tail)) {
         from = Math.max(from, source.lastIndexOf('</result>'), result);
@@ -112,19 +115,20 @@ function output_folds(after: string): NoticeFold[] {
 
 /** A harness message as its line and its folds, or null when `text` is not one (the header has the format). */
 export function read_notice(text: string | null | undefined): MachineNotice | null {
-    const source = (text ?? '').trim();
+    const said = (text ?? '').trim();
+    const head = said.startsWith(PREAMBLE) ? said.indexOf(HEAD) : 0;
+    const source = said.slice(Math.max(0, head));
     if (!source.startsWith(HEAD)) return null;
     const { inside, after, cut } = split_envelope(source);
 
-    const result = span_of(inside, 'result', true);
-    const fields = result ? inside.slice(0, result.start) : inside;
-    const summary = span_of(fields, 'summary');
-    const event = span_of(fields, 'event', true);
+    const summary = span_of(inside, 'summary');
+    const result = span_of(inside, 'result', { last: true, after: summary?.end ?? 0 });
+    const event = span_of(result ? inside.slice(0, result.start) : inside, 'event', { last: true, after: summary?.end ?? 0 });
     const event_text = event ? trim_lines(event.text).trim() : '';
     const event_reads = event_text.length <= EVENT_CHARS && event_text.split('\n').length <= EVENT_LINES;
 
     // What no part above took, in order.
-    let details = '';
+    let details = head > 0 ? `${said.slice(0, head).trimEnd()}\n` : '';
     let at = 0;
     for (const span of [summary, event, result].filter((s) => s !== null).sort((a, b) => a.start - b.start)) {
         details += inside.slice(at, Math.max(at, span.start));
