@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from tldrack.ledger.claude_fold import TMUX_TYPING, TYPING_SUMMARY_MAX, iso_epoch
+from tldrack.ledger.claude_fold import CARRIED_SUMMARY_MAX, CARRIES_TEXT, iso_epoch
 from tldrack.ledger.fold import Fold, clip, dumps
 from tldrack.permission_ledger import redact
 from tldrack.transcript import json_object
@@ -97,7 +97,7 @@ def _tool_row(item: dict) -> tuple[str, str]:
         if isinstance(command, list):
             command = command[-1] if command else ""
         command = " ".join(str(command).split())
-        limit = TYPING_SUMMARY_MAX if any(word in command for word in TMUX_TYPING) else SUMMARY_MAX
+        limit = CARRIED_SUMMARY_MAX if any(word in command for word in CARRIES_TEXT) else SUMMARY_MAX
         return "shell", clip(redact(command), limit)
     if kind == "FileChange":
         changes = item.get("changes") if isinstance(item.get("changes"), dict) else {}

@@ -81,8 +81,10 @@ ROLE_FOR_ORIGIN = {
     "parent": "parent",
 }
 
-TMUX_TYPING = ("send-keys", "paste-buffer")
-TYPING_SUMMARY_MAX = 1_000
+#: A shell command that types into a pane, or holds a heredoc a later command can type. Its summary is stored
+#: long enough to hold that text, so `relay.py` can match it to the prompt it became.
+CARRIES_TEXT = ("send-keys", "paste-buffer", "<<")
+CARRIED_SUMMARY_MAX = 1_000
 
 QUESTION_TOOL = "AskUserQuestion"
 PLAN_TOOL = "ExitPlanMode"
@@ -402,9 +404,8 @@ def _call_summary(name: str, tool_input: Any) -> str:
     if name == PLAN_TOOL:
         return "plan"
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    if name == "Bash" and isinstance(command, str) and any(word in command for word in TMUX_TYPING):
-        # Long enough to hold the typed text, so `relay.py` can match it to the prompt it became.
-        return clip(redact(" ".join(command.split())), TYPING_SUMMARY_MAX)
+    if name == "Bash" and isinstance(command, str) and any(word in command for word in CARRIES_TEXT):
+        return clip(redact(" ".join(command.split())), CARRIED_SUMMARY_MAX)
     return summarize(name, tool_input)
 
 
