@@ -302,6 +302,7 @@ test('recent grades, band filters and server-side sorting stay independent of th
     // jsdom has no layout viewport for the conversation cursor.
     const original = HTMLElement.prototype.scrollIntoView;
     HTMLElement.prototype.scrollIntoView = vi.fn();
+    const first_prompt = threads.threads[session.session_id].first_user.text;
     const row = {
         key,
         decision_id,
@@ -331,7 +332,7 @@ test('recent grades, band filters and server-side sorting stay independent of th
                 shown: 'setup',
                 aliases: [],
                 label: null,
-                named: { session: 'sample', name: 'setup', at: 20, model: null, request: null, request_chars: 0 },
+                named: { session: 'sample', name: 'setup', at: 20, model: null, request: first_prompt, request_chars: first_prompt.length },
             }),
         answer: () =>
             Response.json({ ...ok, card: null, stats: null, answer: { ...answer, key, answer: 'flip', open: false, needs: 'read' } }),
@@ -351,6 +352,8 @@ test('recent grades, band filters and server-side sorting stay independent of th
         await flushPromises();
         const name = view.get('[aria-label="Session name"]');
         expect(name.text()).toContain('FITS');
+        expect(name.text()).not.toContain(first_prompt);
+        expect(view.get('article.rl-conv').text()).toContain(first_prompt);
         expect(name.element.closest('details')).toBeNull();
         const filter = button('Unsure');
         await filter.trigger('click');
