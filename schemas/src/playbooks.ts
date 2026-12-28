@@ -194,6 +194,7 @@ const agent_fields = {
   caveats: lines_schema,
   /** The parts this step usually has. */
   usual: lines_schema,
+  artifact: title_schema.optional(),
 };
 export const playbook_you_step_schema = z.object({ kind: z.literal('you'), ...step_fields });
 export type PlaybookYouStep = z.infer<typeof playbook_you_step_schema>;
@@ -302,7 +303,7 @@ export function playbook_unready({ steps }: Pick<PlaybookBody, 'steps'>): string
 // ── What changed ──────────────────────────────────────────────────────────────────────────────────────────────
 
 export const PLAYBOOK_CHANGED_FIELDS = ['title', 'summary', 'learn'] as const;
-export const PLAYBOOK_CHANGED_STEP_FIELDS = ['kind', 'title', 'after', 'position', 'directory', 'instruction', 'skills', 'ask_first', 'caveats', 'usual'] as const;
+export const PLAYBOOK_CHANGED_STEP_FIELDS = ['kind', 'title', 'after', 'position', 'directory', 'instruction', 'skills', 'ask_first', 'caveats', 'usual', 'artifact'] as const;
 export const PLAYBOOK_STEP_CHANGE_KINDS = ['added', 'removed', 'changed'] as const;
 
 export const playbook_step_change_schema = z
@@ -449,7 +450,7 @@ export interface PlaybookJoined {
   ids: Map<string, string>;
 }
 const same_work = (one: PlaybookStep, other: PlaybookStep): boolean => {
-  const work = (step: PlaybookStep) => [step.kind, step.title, ...(step.kind === 'agent' ? [step.directory, step.instruction] : [])];
+  const work = (step: PlaybookStep) => [step.kind, step.title, ...(step.kind === 'agent' ? [step.directory, step.instruction, step.artifact] : [])];
   return same(work(one), work(other));
 };
 /**
@@ -552,9 +553,17 @@ const sub_steps_schema = z.array(playbook_sub_step_schema).max(PLAYBOOK_SUB_STEP
 const caveats_schema = z.array(playbook_caveat_schema).max(PLAYBOOK_CAVEATS_MAX);
 
 /** One step of one run. Its title, kind and instruction are in the run's body. */
+/** The exact Canvas snapshot delivered by the session. No source path or caller-provided URL. */
+const delivery_schema = z.object({
+  key: z.string().regex(/^[0-9]{1,6}-[0-9]{1,12}$/),
+  id: z.string().regex(/^[a-f0-9]{24}$/),
+  revision: z.string().regex(/^[a-f0-9]{64}$/),
+});
+
 export const playbook_run_step_schema = z
   .object({
     step: step_id_schema,
+    delivery: delivery_schema.optional(),
     state: z.enum(PLAYBOOK_STEP_STATES),
     /** 1, then one more for each change of `state`. */
     rev: rev_schema,
@@ -652,7 +661,10 @@ export const playbook_run_schema = z
     const issue = (path: Array<string | number>, message: string) => ctx.addIssue({ code: 'custom', path, message });
     if (!same(run.steps.map(({ step }) => step), run.body.steps.map(({ id }) => id))) return issue(['steps'], 'are those of its body, in order');
     const states = new Map(run.steps.map(({ step, state }) => [step, state]));
-    run.steps.forEach(({ state, needs, session }, at) => {
+    run.steps.forEach(({ state, needs, session, delivery, by }, at) => {
+      const work = run.body.steps[at]!;
+      if (!!delivery !== (state === 'done' && work.kind === 'agent' && !!work.artifact) || (delivery && by !== 'agent'))
+        issue(['steps', at, 'delivery'], 'a declared artifact is delivered by its agent on completion');
       const { kind, after } = run.body.steps[at]!;
       if (state !== 'waiting' && state !== 'skipped' && !after.every((name) => is_settled(states.get(name)))) issue(['steps', at, 'state'], 'what it follows is settled first');
       if (kind === 'you' && session !== null) issue(['steps', at, 'session'], 'a YOU step has none');
@@ -673,7 +685,7 @@ export const playbook_run_row_schema = z
     ...run_fields,
     /** The playbook's, as it was run. */
     title: title_schema,
-    steps: z.array(z.object({ step: step_id_schema, title: title_schema, state: z.enum(PLAYBOOK_STEP_STATES), needs: needs_schema })).min(1).max(PLAYBOOK_STEPS_MAX),
+    steps: z.array(z.object({ step: step_id_schema, title: title_schema, state: z.enum(PLAYBOOK_STEP_STATES), needs: needs_schema, artifact: title_schema.optional(), delivery: delivery_schema.optional() })).min(1).max(PLAYBOOK_STEPS_MAX),
     caveats: z.array(z.object({ step: step_id_schema, ...playbook_caveat_schema.shape })).max(PLAYBOOK_STEPS_MAX * PLAYBOOK_CAVEATS_MAX),
   })
   .refine(...has_an_end);
@@ -823,7 +835,7 @@ export const playbook_note_caveat_schema = z.strictObject({ verb: z.literal('cav
 /** Show a question on the step until the session works again after it. It is answered in the session, and kept nowhere. */
 export const playbook_ask_schema = z.strictObject({ verb: z.literal('ask'), text: agent_line_schema });
 /** Settle the step. `text` goes to the steps after it. A step that is done answers with the result it has. */
-export const playbook_finish_schema = z.strictObject({ verb: z.literal('done'), text: agent_line_schema });
+export const playbook_finish_schema = z.strictObject({ verb: z.literal('done'), text: agent_line_schema, artifact: directory_schema.optional() });
 
 export const PLAYBOOK_VERBS = ['brief', 'sub', 'caveat', 'ask', 'done'] as const;
 export const playbook_verb_schema = z.discriminatedUnion('verb', [playbook_brief_schema, playbook_sub_schema, playbook_note_caveat_schema, playbook_ask_schema, playbook_finish_schema]);
@@ -845,6 +857,7 @@ export const playbook_brief_reply_schema = z.object({
   /** What earlier runs left on the step. */
   caveats: lines_schema,
   usual: lines_schema,
+  artifact: title_schema.optional(),
   /** The operator's, for this run and for this step. */
   run_note: note_schema.nullable(),
   note: note_schema.nullable(),

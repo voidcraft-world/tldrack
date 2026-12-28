@@ -386,6 +386,7 @@ describe('the Python twins', () => {
       SubStep: playbooks.playbook_sub_step_schema,
       Caveat: playbooks.playbook_caveat_schema,
       StepSession: run.steps.element.shape.session.unwrap(),
+      Delivery: playbooks.playbook_run_step_schema.shape.delivery.unwrap(),
       RunStep: playbooks.playbook_run_step_schema,
       Learned: playbooks.playbook_learned_schema,
       Run: playbooks.playbook_run_schema,
@@ -431,6 +432,6 @@ describe('the Python twins', () => {
       SkillsRead: playbooks.playbook_skills_request_schema,
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
-    assert.deepEqual(Object.keys(playbooks.playbook_finish_schema.shape), fields(wire, 'LineVerb'));
+    assert.deepEqual(Object.keys(playbooks.playbook_finish_schema.shape), fields(wire, 'FinishVerb'));
   });
 });

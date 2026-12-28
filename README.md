@@ -201,6 +201,12 @@ If the coordinator can't start in that mode, the rack tells you why.
 5. When a step asks a question, click it to open its session and answer there.
    For a **YOU** step, do the work yourself and press **DONE** on the board.
 
+For a file you want to open from the board and run history, give the agent step an **Artifact** title
+such as “Before and after” (`"artifact": "Before and after"` in JSON). The step stays open until the agent
+delivers a workspace file through Agent Canvas, for example with
+`tldrack playbook done --artifact report.html "Compared both versions."`, or you press **SKIP**.
+The link opens the delivered version even after the session closes.
+
 **RUN approves only what the steps say.** **ASK FIRST** tells the agent to show its plan and wait for a yes.
 ASK FIRST and the other rules in the brief are instructions to the agent. The rack does not enforce them.
 The agent's actual permissions depend on its CLI, permission mode and account. **STOP** prevents further

@@ -43,9 +43,7 @@ EXAMPLE = f"""\
 GUIDE = f"""\
 A TLDRACK PLAYBOOK
 
-A procedure the operator repeats: steps on a board, each done by an agent session or by the operator. You write one as a
-JSON file and propose it. It waits as a draft on the operator's PLAYBOOKS page. It cannot run, and only their ACCEPT makes
-it a playbook.
+Propose a repeatable procedure as JSON. It waits on PLAYBOOKS until the operator presses ACCEPT. A draft cannot run.
 
 A NEW ONE
     … ask the operator what only they know: the order, the directories, what needs a yes …
@@ -62,7 +60,7 @@ FOR THE OPEN RUN ALONE
     The operator can add the new steps of a draft to that run and leave the playbook as it is. So put work for this one time
     in new steps, and change no other step. To put one before a step that still waits, name it in that step's `after`.
     A step under "added" joined the run before. To name one in `after`, put it in your file as `--run` prints it, with the
-    same id, title, directory and instruction: it is not added twice
+    same id, title, directory, instruction and artifact to avoid adding it twice
 
 A DRAFT THAT STILL WAITS
     tldrack playbook propose FILE --replaces DRAFT-ID    yours, made over: the new one takes its place
@@ -94,6 +92,7 @@ AN AGENT STEP
     ask_first    optional: true when the agent shows what it is about to do and waits for a yes
     caveats      optional: known traps, at most {PLAYBOOK_LINES_MAX} lines of {PLAYBOOK_LINE_MAX} characters
     usual        optional: the usual sub-steps, as many
+    artifact     optional output title (as above). Completion requires a file via playbook done --artifact FILE
 
 Any other field is refused. A session cannot accept or run a draft. Tell the operator that it waits, and stop.
 """

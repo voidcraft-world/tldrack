@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ArtifactCard from './ArtifactCard.vue';
 import { ref, shallowRef, watch } from 'vue';
 import type { PlaybookRunRow, PlaybookVersion } from '@tldrack/schemas/playbooks';
 import type { Book, PlaybooksDesk } from './playbooks-client.ts';
@@ -69,22 +70,20 @@ async function show(run: string) {
         </div>
         <VersionList v-if="versions" :versions="changes" :book="book" @restore="desk.bring_back(book.key, $event)" />
         <template v-else>
-            <button
-                v-for="run in runs"
-                :key="run.id"
-                class="past"
-                :disabled="!!book.acting"
-                :aria-pressed="run.id === book.run?.id"
-                @click="show(run.id)"
-            >
-                <strong>{{ run.title }}</strong>
-                <span>{{ new Date(run.started_at * 1000).toLocaleString() }}</span>
-                <span
-                    ><b>{{ run.state }}</b> · {{ going_for(run, run.ended_at ?? run.started_at) }} · v{{ run.playbook_rev }}</span
-                >
-                <span v-if="run.note">{{ run.note }}</span>
-                <span v-if="run.caveats.length">{{ run.caveats.length }} {{ run.caveats.length === 1 ? 'caveat' : 'caveats' }}</span>
-            </button>
+            <section v-for="run in runs" :key="run.id" class="entry">
+                <button class="past" :disabled="!!book.acting" :aria-pressed="run.id === book.run?.id" @click="show(run.id)">
+                    <strong>{{ run.title }}</strong>
+                    <span>{{ new Date(run.started_at * 1000).toLocaleString() }}</span>
+                    <span
+                        ><b>{{ run.state }}</b> · {{ going_for(run, run.ended_at ?? run.started_at) }} · v{{ run.playbook_rev }}</span
+                    >
+                    <span v-if="run.note">{{ run.note }}</span>
+                    <span v-if="run.caveats.length">{{ run.caveats.length }} {{ run.caveats.length === 1 ? 'caveat' : 'caveats' }}</span>
+                </button>
+                <template v-for="step in run.steps" :key="step.step">
+                    <ArtifactCard v-if="step.artifact" :label="step.artifact" :progress="step" />
+                </template>
+            </section>
             <p v-if="!loading && !error && !runs.length">No past runs yet.</p>
         </template>
         <p v-if="error" role="alert">{{ error }}</p>
@@ -124,6 +123,11 @@ async function show(run: string) {
     color: var(--muted);
     font: inherit;
     cursor: pointer;
+}
+.entry {
+    display: grid;
+    gap: 3px;
+    grid-template-columns: minmax(0, 1fr);
     margin-bottom: 10px;
 }
 .past strong {

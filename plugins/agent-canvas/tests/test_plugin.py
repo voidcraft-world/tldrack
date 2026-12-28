@@ -85,6 +85,20 @@ def _register(plugin, tmp_path, monkeypatch, text):
     return plugin.handle_request("POST", "/artifacts/register", {}, body, {})[1]["artifact"]
 
 
+def test_only_native_delivery_pins_the_registered_version(plugin, tmp_path, tmux, monkeypatch):
+    row = _register(plugin, tmp_path, monkeypatch, "first")
+    for headers in ({"origin": "null"}, {"sec-fetch-site": "same-origin"}):
+        assert plugin.deliver_artifact("vc-1", "proposal.html", headers)[0] == 403
+    assert plugin.deliver_artifact("vc-1", "../proposal.html", {})[0] == 400
+    assert plugin.deliver_artifact("vc-1", "proposal.html", {})[0] == 200
+    for text in ("second", "third"):
+        edited = _register(plugin, tmp_path, monkeypatch, text)
+        plugin._artifacts.mark(KEY, row["id"], edited["revision"])
+    assert plugin._artifacts.read(KEY, row["id"], row["revision"])[1] == b"first"
+    assert plugin._artifacts.read(KEY, row["id"])[1] == b"third"
+    assert plugin.deliver_artifact("vc-1", "proposal.html", {})[0] == 400
+
+
 def test_only_a_rack_page_may_comment_or_mark(plugin, tmp_path, tmux, monkeypatch):
     row = _register(plugin, tmp_path, monkeypatch, "<h1>One</h1>")
     note = {"note": "Shorter", "place": {"kind": "element", "quote": "One"}}

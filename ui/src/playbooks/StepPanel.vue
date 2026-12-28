@@ -92,6 +92,23 @@ function type_title() {
     const text = title.value.trim();
     if (text && text !== props.step.title) emit('change', { ...props.step, title: text }, 'title');
 }
+const saved_artifact = computed(() => (props.step.kind === 'agent' ? (props.step.artifact ?? '') : ''));
+const artifact = ref('');
+watch(
+    saved_artifact,
+    (saved) => {
+        if (artifact.value.trim() !== saved) artifact.value = saved;
+    },
+    { immediate: true }
+);
+function type_artifact() {
+    const text = artifact.value.trim();
+    if (props.step.kind !== 'agent' || text === saved_artifact.value) return;
+    const step = { ...props.step };
+    if (text) step.artifact = text;
+    else delete step.artifact;
+    emit('change', step, 'artifact');
+}
 </script>
 
 <template>
@@ -118,6 +135,17 @@ function type_title() {
                     :value="step.instruction"
                     @input="emit('change', { ...step, instruction: ($event.target as HTMLTextAreaElement).value }, 'instruction')"
                 ></textarea>
+            </label>
+            <label
+                >Artifact
+                <input
+                    v-model="artifact"
+                    :maxlength="PLAYBOOK_TITLE_MAX"
+                    placeholder="Optional output title"
+                    @input="type_artifact"
+                    @change="artifact = saved_artifact"
+                />
+                <small v-if="step.artifact">Requires a file before this step can finish. You can still skip it.</small>
             </label>
             <SkillPicker
                 :step="step"

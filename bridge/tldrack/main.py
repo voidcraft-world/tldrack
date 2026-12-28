@@ -6052,7 +6052,10 @@ def build_status_handler(
             body = self._read_json_object(PLAYBOOK_POST_MAX_BYTES)
             if body is not None:
                 caller = self._pane_caller()
-                self._send_json(*answer_step_verb(playbook_engine, body, caller[1] if caller is not None else None))
+                deliver = getattr(capability("agent-canvas"), "deliver_artifact", None)
+                headers = {key.lower(): value for key, value in self.headers.items()}
+                register = partial(deliver, headers=headers) if deliver else None
+                self._send_json(*answer_step_verb(playbook_engine, body, caller[1] if caller is not None else None, register))
 
         def _handle_playbook_draft(self) -> None:
             """POST /playbook/draft {[id,] if_rev, body}: a playbook, or a change to one, that a session proposes. Who wrote it

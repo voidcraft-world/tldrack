@@ -62,7 +62,7 @@ import time
 import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass
-from typing import Any, NamedTuple, TypedDict, cast
+from typing import Any, NamedTuple, NotRequired, TypedDict, cast
 
 from tldrack.findings import compact_json, utf8_bytes
 from tldrack.playbooks.learned import apply_learned, learned
@@ -88,7 +88,9 @@ from tldrack.playbooks.wire import (
     Body,
     Caveat,
     CaveatVerb,
+    Delivery,
     DetailRead,
+    FinishVerb,
     DiscardAction,
     DoneAction,
     Draft,
@@ -134,6 +136,10 @@ from tldrack.rack_db import RackDb
 RESULT_ROOM_BYTES = 4 * PLAYBOOK_LINE_MAX
 
 
+def _result_room(steps: Sequence[Mapping[str, Any]]) -> int:
+    return sum(RESULT_ROOM_BYTES + (160 if "artifact" in work else 0) for work in steps)
+
+
 class PlaybookRefused(Exception):
     """A refused request, which stored nothing: `code` is a key of PLAYBOOK_REFUSALS, `reply()` the body. `more` is what the
     reader needs to decide again: the playbook, the run as a `StoredRun`, or the steps it is about."""
@@ -166,6 +172,7 @@ class StoredStep(TypedDict):
     attempt: int
     note: str | None
     lineage: str | None
+    delivery: NotRequired[Delivery]
     result: str | None
     by: str | None
     started_at: int | None
@@ -194,7 +201,6 @@ class StoredRun(TypedDict, total=False):
 
 def run_row(run: StoredRun) -> RunRow:
     """A run as a list has it. Each `needs` is None: for an open run that is the caller's to fill in."""
-    titles = [step["title"] for step in run["body"]["steps"]]
     return RunRow(
         id=run["id"],
         seq=run["seq"],
@@ -206,8 +212,15 @@ def run_row(run: StoredRun) -> RunRow:
         ended_at=run["ended_at"],
         title=run["body"]["title"],
         steps=[
-            RunRowStep(step=step["step"], title=title, state=step["state"], needs=None)
-            for step, title in zip(run["steps"], titles, strict=True)
+            RunRowStep(
+                step=step["step"],
+                title=work["title"],
+                state=step["state"],
+                needs=None,
+                **({"artifact": work["artifact"]} if work.get("artifact") else {}),
+                **({"delivery": step["delivery"]} if "delivery" in step else {}),
+            )
+            for step, work in zip(run["steps"], run["body"]["steps"], strict=True)
         ],
         caveats=[RunRowCaveat(step=step["step"], **caveat) for step in run["steps"] for caveat in step["caveats"]],
     )
@@ -393,6 +406,7 @@ def _whole(conn: sqlite3.Connection, run: sqlite3.Row) -> StoredRun:
                 note=step["note"],
                 lineage=step["lineage"],
                 result=step["result"],
+                **({"delivery": json.loads(step["delivery"])} if step["delivery"] else {}),
                 by=step["settled_by"],
                 started_at=step["started_at"],
                 ended_at=step["ended_at"],
@@ -707,7 +721,7 @@ class PlaybookStore:
             text = compact_json(made.body)
             if utf8_bytes(text) > PLAYBOOK_MAX_BYTES:
                 raise PlaybookRefused("full", f"a run holds at most {PLAYBOOK_MAX_BYTES} bytes of steps: nothing was stored")
-            size = run["bytes"] + utf8_bytes(text) - utf8_bytes(run["body"]) + len(fresh) * RESULT_ROOM_BYTES
+            size = run["bytes"] + utf8_bytes(text) - utf8_bytes(run["body"]) + _result_room(fresh)
             conn.execute("UPDATE playbook_runs SET body = ?, bytes = ? WHERE seq = ?", (text, size, run["seq"]))
             first = freed(made.body["steps"], {**states, **dict.fromkeys(made.added, "waiting")})
             for place, name in enumerate(made.added, start=len(states)):
@@ -766,7 +780,7 @@ class PlaybookStore:
                 state="open",
                 started_at=at,
                 note=note,
-                bytes=said + len(steps) * RESULT_ROOM_BYTES,
+                bytes=said + _result_room(steps),
                 body=head["body"],
             )
             run_seq = conn.execute("SELECT seq FROM playbook_runs WHERE id = ?", (run_id,)).fetchone()["seq"]
@@ -855,9 +869,25 @@ class PlaybookStore:
 
     # ── A step's agent ──
 
-    def verb(self, lineage: str | None, said: Verb) -> dict[str, Any]:
+    def _deliver(self, lineage: str | None, path: str, deliver: Callable[[str], Delivery] | None) -> Delivery | None:
+        # Check ownership before reading any file. Never hold SQLite's writer while copying it.
+        # verb rechecks the claim and state under the lock, including a concurrent skip or replay.
+        with self.db.read() as conn:
+            conn.execute("BEGIN")
+            held = _held(conn, lineage)
+            if not held or held.run["state"] != "open" or held.step["state"] not in ("starting", "running"):
+                return None
+            if not _step_of(json.loads(held.run["body"]), held.step["step"]).get("artifact"):
+                raise PlaybookRefused("bad_state", "this step has no planned artifact")
+        if deliver is None:
+            raise PlaybookRefused("bad_state", "Agent Canvas is required to deliver an artifact")
+        return deliver(path)
+
+    def verb(self, lineage: str | None, said: Verb, deliver: Callable[[str], Delivery] | None = None) -> dict[str, Any]:
         """What the session of this lineage says of the step it holds, and the reply without its `ok`. A verb proves that the
         session is there. Of `ask` this only says that it may: the question is the caller's to keep."""
+        path = cast(FinishVerb, said).get("artifact") if said["verb"] == "done" else None
+        delivery = self._deliver(lineage, path, deliver) if path else None
         with self.db.write() as conn:
             self._arrive(conn, lineage, "up")
             held = _held(conn, lineage)
@@ -878,7 +908,7 @@ class PlaybookStore:
                 return {"caveat": self._caveat(conn, step, cast(CaveatVerb, said))}
             if said["verb"] == "done":
                 text = cast(LineVerb, said)["text"]
-                self._settle(conn, held, "finish", "agent", text)
+                self._settle(conn, held, "finish", "agent", text, delivery)
                 return {"result": text, "open": self._left_open(conn, step), "replayed": False}
             return {}
 
@@ -1165,10 +1195,25 @@ class PlaybookStore:
             _move(conn, step, event, **({"lineage": None, "started_at": None} if event == "lost" else {}))
         return Arrived(run["id"], step["step"], to or step["state"], changed=to is not None)
 
-    def _settle(self, conn: sqlite3.Connection, held: _Held, event: str, by: str, result: str | None) -> None:
+    def _settle(
+        self, conn: sqlite3.Connection, held: _Held, event: str, by: str, result: str | None, delivery: Delivery | None = None
+    ) -> None:
         """End a step, free what waited for it, and end the run when nothing is left."""
-        _move(conn, held.step, event, settled_by=by, result=result, ended_at=self._now())
         body: Body = json.loads(held.run["body"])
+        if event != "skip" and _step_of(body, held.step["step"]).get("artifact") and not delivery:
+            raise PlaybookRefused(
+                "bad_state",
+                "missing artifact: the agent must use playbook done --artifact FILE or the operator must skip the step",
+            )
+        _move(
+            conn,
+            held.step,
+            event,
+            settled_by=by,
+            result=result,
+            ended_at=self._now(),
+            **({"delivery": compact_json(delivery)} if delivery else {}),
+        )
         steps = {step["step"]: step for step in _steps(conn, held.run)}
         for name in freed(body["steps"], {name: step["state"] for name, step in steps.items()}):
             _move(conn, steps[name], "free")
@@ -1253,6 +1298,7 @@ class PlaybookStore:
             "playbook": body["title"],
             "step": work["id"],
             **{name: work[name] for name in ("title", "instruction", "skills", "ask_first", "caveats", "usual")},
+            **({"artifact": work["artifact"]} if work.get("artifact") else {}),
             "run_note": run["note"],
             "note": step["note"],
             "before": before,

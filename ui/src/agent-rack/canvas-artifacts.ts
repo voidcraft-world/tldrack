@@ -57,7 +57,7 @@ export function parse_canvas_artifacts(raw: unknown): CanvasArtifacts | null {
     return parsed.success ? parsed.data : null;
 }
 
-export function artifact_viewer_url(origin: string, key: string, artifact: CanvasArtifact): string {
+export function artifact_viewer_url(origin: string, key: string, artifact: Pick<CanvasArtifact, 'id' | 'revision'>): string {
     const url = new URL('/plugin/agent-canvas/artifact', origin);
     url.search = new URLSearchParams({ key, id: artifact.id, revision: artifact.revision }).toString();
     return url.href;

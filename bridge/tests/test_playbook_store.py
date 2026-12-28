@@ -928,8 +928,8 @@ def test_no_part_of_a_playbook_that_stays_can_be_deleted_with_the_keys_asked_lat
 def test_a_rack_from_before_the_delete_keeps_its_playbooks_and_can_delete_them(rack, monkeypatch):
     with monkeypatch.context() as older:
         older.setattr(rack_db, "SCHEMA_VERSION", 28)
-        # What a step says since V33. The rest of the store reads and writes that file as it was.
-        steps_then = "SELECT *, 0 AS added, NULL AS saved_as FROM playbook_run_steps WHERE run = ? ORDER BY ord"
+        # What a step says since V33 and V35. The rest of the store reads and writes that file as it was.
+        steps_then = "SELECT *, 0 AS added, NULL AS saved_as, NULL AS delivery FROM playbook_run_steps WHERE run = ? ORDER BY ord"
         older.setattr(playbook_store, "_steps", lambda conn, run: conn.execute(steps_then, (run["seq"],)).fetchall())
         _, playbook = whole_playbook(rack)
         before = rack.rows()
