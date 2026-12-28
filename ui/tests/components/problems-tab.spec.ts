@@ -810,12 +810,12 @@ test('one switch makes START merge and resolve, says what that is in these repos
     expect(start().attributes('disabled')).toBeDefined();
     answer();
     await settle();
-    expect(page.get('#start-merge').text()).toMatch(/^Each is merged once it is ready with no ⚠️ and its checks pass.* Pull requests in tide-table get no checks: there only a ⚠️ holds one back\.$/);
+    expect(page.get('#start-merge').text()).toContain('manual merge even without checks. Pull requests in tide-table get no checks.');
     expect(page.get('.start__what').text()).not.toContain('Nothing is merged');
     expect(start().text()).toBe('START 3 · THEN MERGE');
     await click('[data-act="start-fixes"]');
     expect(bridge.actions).toMatchObject([{ action: 'start', finish: true }]);
-    expect(line_row(1).get('.fix').text()).toContain('then merges by itself');
+    expect(line_row(1).get('.fix').text()).toContain('auto-merge requested');
 
     bridge.get = get;
     bridge.jobs = [];
@@ -850,7 +850,7 @@ test('a row says how far its merge is, and one that waits says why and has its l
     expect([1, 2, 3, 4].map((seq) => line_row(seq).find('[data-act="dont-merge"]').exists())).toEqual([true, true, false, true]);
     bridge.jobs[3]!.finish = finish_of({ waits: 'own_checks' });
     await poll();
-    expect(line_row(4).get('.fix').text()).toMatch(/Waits for you: it changes a workflow, a script, .* or takes a test away.* merge it yourself\./);
+    expect(line_row(4).get('.fix').text()).toMatch(/Waits for you: .*protected.*Review and merge this PR manually\./);
     expect(line_row(4).get('.fix a').attributes('href')).toBe(pull(4));
     landed = { [pull(4)]: 'landed' };
     page.unmount();
@@ -867,7 +867,7 @@ test('MERGE WHEN GREEN takes two presses, DON’T MERGE one, and one more takes 
     expect(press().attributes('aria-label')).toBe('MERGE WHEN GREEN: Bug 1');
     await press_in(1, 'merge-when-green');
     expect([bridge.actions.length, press().text()]).toEqual([0, 'MERGE WHEN GREEN? PRESS AGAIN']);
-    expect(line_row(1).get('[role=status]').text()).toContain('Where a repository has no checks, only a ⚠️ holds it back.');
+    expect(line_row(1).get('[role=status]').text()).toContain('manual merge even without checks.');
     await press_in(1, 'merge-when-green');
     expect(bridge.actions).toEqual([{ action: 'finish', job: bridge.jobs[0]!.id, on: true }]);
     expect(press().text()).toBe('DON’T MERGE');

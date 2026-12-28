@@ -27,7 +27,7 @@ const WHY: Readonly<Record<WaitsOperator, string>> = {
     pushed: 'its pull request got another commit after it was ready',
     not_own: 'the pull request is not from its own branch',
     own_checks:
-        'it changes a workflow, a script, a setting or a baseline that its checks go by, or takes a test away, so they cannot vouch for it. Read it, then merge it yourself',
+        'this PR changes a protected script, workflow, setting or baseline, or removes or renames a test. Review and merge this PR manually',
     draft: 'its pull request is a draft',
     closed: 'its pull request was closed and not merged',
     merged: 'it was merged at another commit than the one that was ready',
@@ -61,18 +61,19 @@ export interface FinishStep {
 
 function working_step(waits: WaitsItself | null, repairs: number): FinishStep {
     const stage = 'working';
-    if (waits === 'checks') return { stage, word: 'Checks run', note: 'merges once they pass' };
+    if (waits === 'turn') return { stage, note: 'auto-merge waiting for the current turn to end' };
+    if (waits === 'checks') return { stage, word: 'Checks run', note: 'auto-merge waiting for GitHub' };
     if (waits === 'merging') return { stage, word: 'Merging', note: 'its merge was sent' };
     if (waits === 'repairing')
         return { stage, word: `Repairs it (${repairs} of ${FIX_REPAIRS_MAX})`, note: 'its checks failed, or it had a conflict' };
-    return { stage, note: 'its pull request is there, and merges once all is well' };
+    return { stage, note: 'checking whether this PR can merge automatically' };
 }
 
 /** How far a job that finishes by itself is. Null: it is an ordinary one, or it was stopped or ended short. */
 export function finish_step(job: FixJob): FinishStep | null {
     const { finish } = job;
     if (!finish) return null;
-    if (is_unsettled(job)) return { stage: 'working', note: 'then merges by itself' };
+    if (is_unsettled(job)) return { stage: 'working', note: 'auto-merge requested' };
     if (job.state !== 'ready') return null;
     const { waits, merged_at, resolved_at } = finish;
     if (resolved_at !== null) return { stage: 'done', note: 'merged, and resolved by itself' };
@@ -113,6 +114,9 @@ export const resolved_by = (job: FixJob, settled_at: number | null): boolean =>
 /** Whether the pull requests of each repository get checks, by its key. Null: GitHub cannot say. */
 export type RepositoryChecks = ReadonlyMap<string, boolean | null>;
 
+export const FINISH_NOTICE =
+    'The rack merges eligible PRs after the turn ends without a ⚠️ and any checks pass. It then resolves the finding and closes the session. Changes to CI, scripts or baselines can require a manual merge even without checks.';
+
 /** What the switch means for these repositories. `name_of`: a repository as it is drawn. */
 export function finish_text(repositories: readonly string[], checks: RepositoryChecks, name_of: (key: string) => string): string {
     const named = (says: boolean | null): string =>
@@ -122,9 +126,9 @@ export function finish_text(repositories: readonly string[], checks: RepositoryC
             .join(', ');
     const [without, unknown] = [named(false), named(null)];
     return [
-        'Each is merged once it is ready with no ⚠️ and its checks pass. Then its problem is resolved and its session closed.',
-        without && `Pull requests in ${without} get no checks: there only a ⚠️ holds one back.`,
-        unknown && `GitHub cannot say whether pull requests in ${unknown} get checks. If they get none, only a ⚠️ holds one back.`,
+        FINISH_NOTICE,
+        without && `Pull requests in ${without} get no checks.`,
+        unknown && `GitHub cannot say whether pull requests in ${unknown} get checks.`,
     ]
         .filter(Boolean)
         .join(' ');

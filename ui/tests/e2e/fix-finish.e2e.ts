@@ -73,12 +73,12 @@ describe('a fix that finishes by itself', { timeout: 300_000 }, () => {
         assert.equal(await then_merge.isChecked(), false);
         await then_merge.focus();
         await page.keyboard.press('Space');
-        await page.locator('#start-merge', { hasText: 'Each is merged once it is ready with no ⚠️ and its checks pass. Then its problem is resolved and its session closed.' }).waitFor({ timeout });
+        await page.locator('#start-merge', { hasText: 'manual merge even without checks.' }).waitFor({ timeout });
         await page.locator('[data-act="start-fixes"]:enabled', { hasText: 'START 3 · THEN MERGE' }).click({ timeout });
         await page.getByText('3 fix jobs queued.').first().waitFor({ timeout });
         for (const bug of BUGS) await eventually(`an agent works on ${bug}`, async () => (await job_of(bug)).state === 'working', { timeout_ms: START_MS });
         for (const bug of BUGS) await worker_brief((await job_of(bug)).session!.name);
-        await says(MERGES, 'then merges by itself');
+        await says(MERGES, 'auto-merge requested');
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0, 'a row is as wide as the page');
     });
 
@@ -137,7 +137,7 @@ describe('a fix that finishes by itself', { timeout: 300_000 }, () => {
         await eventually('it was taken back', async () => (await job_of(FAILS)).finish === null);
         await row(FAILS, phone).getByRole('button', { name: 'MERGE WHEN GREEN' }).waitFor({ timeout });
         await phone.keyboard.press('Enter'); // the press kept the focus
-        await row(FAILS, phone).getByRole('status').getByText('Merges it once it is ready with no ⚠️').waitFor({ timeout });
+        await row(FAILS, phone).getByRole('status').getByText('manual merge even without checks.').waitFor({ timeout });
         await phone.keyboard.press('Enter');
         await eventually('it was asked again', async () => (await job_of(FAILS)).finish !== null);
         const { small, wide } = await phone.evaluate(() => {

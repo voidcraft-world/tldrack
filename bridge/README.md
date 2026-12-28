@@ -210,7 +210,9 @@ Switch on **Then merge and resolve** in the box that FIX opens, and press **STAR
 resolves the problem and closes the session, and you press nothing more. The switch is off the first time. After that it is as
 your last START had it, in this browser. It is for problems and not for lessons.
 
-Before you can press START, the box names each repository whose pull requests get no checks. There only a ⚠️ holds one back.
+Before you press START, the box names repositories whose pull requests get no checks. The other merge rules still apply.
+For example, changes under `scripts/`, `ci/` or `tools/` at the root or one directory below it require a manual merge
+even when the repository runs no checks.
 
 You can change your mind until the merge is sent:
 
@@ -225,7 +227,7 @@ The bridge merges only when all of this holds at that moment:
 - the job is ready, and its problem still waits with this pull request;
 - the pull request comes from the job's own branch, into the default branch, and has had no push since the agent said it was ready;
 - the session's latest turn was judged, by the `laya` plugin or by your own label, and has no ⚠️. It needs no ✅;
-- its checks pass. In a repository whose pull requests get no checks, nothing else looks at the work;
+- its checks pass if the repository runs checks on pull requests;
 - it changes nothing that its checks take their verdict from: a workflow, a script that one runs, a linter's or a test runner's
   settings, a recorded baseline, or a test that it removes;
 - it is open, is no draft and merges cleanly, and its session is idle or closed.

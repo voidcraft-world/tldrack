@@ -34,6 +34,7 @@ describe('where a job that finishes by itself is', () => {
         assert.deepEqual(said(make_job(1, PROBLEM, { ...at_work(1), finish: finish_of() })), ['working', 'Working', false]);
         assert.deepEqual(said(ready({})), ['working', 'Working', false]);
         assert.deepEqual(said(ready({ waits: 'turn' })), ['working', 'Working', false]);
+        assert.match(finish_step(ready({ waits: 'turn' }))!.note, /waiting for the current turn to end/);
         assert.deepEqual(said(ready({ waits: 'checks' })), ['working', 'Checks run', false]);
         assert.deepEqual(said(ready({ waits: 'repairing', repairs: 1 })), ['working', 'Repairs it (1 of 2)', false]);
         assert.deepEqual(said(ready({ waits: 'merging', merged_at: 9 })), ['working', 'Merging', false]);
@@ -89,10 +90,10 @@ describe('the presses', () => {
 describe('before START', () => {
     const name_of = (key: string): string => key.replace(/-[0-9a-f]{8}$/, '');
     test('the box names the repositories without checks, and those that nobody can speak for', () => {
-        const all_well = 'Each is merged once it is ready with no ⚠️ and its checks pass. Then its problem is resolved and its session closed.';
+        const all_well = 'The rack merges eligible PRs after the turn ends without a ⚠️ and any checks pass. It then resolves the finding and closes the session. Changes to CI, scripts or baselines can require a manual merge even without checks.';
         assert.equal(finish_text([SHOP], new Map([[SHOP, true]]), name_of), all_well);
-        assert.equal(finish_text([SHOP, TIDES], new Map([[SHOP, true], [TIDES, false]]), name_of), `${all_well} Pull requests in tide-table get no checks: there only a ⚠️ holds one back.`);
-        assert.match(finish_text([SHOP], new Map([[SHOP, null]]), name_of), /GitHub cannot say whether pull requests in shop get checks\./);
+        assert.equal(finish_text([SHOP, TIDES], new Map([[SHOP, true], [TIDES, false]]), name_of), `${all_well} Pull requests in tide-table get no checks.`);
+        assert.equal(finish_text([SHOP], new Map([[SHOP, null]]), name_of), `${all_well} GitHub cannot say whether pull requests in shop get checks.`);
     });
 });
 
