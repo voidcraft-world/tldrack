@@ -498,19 +498,26 @@ def described(root: Path, job: str, **changes) -> None:
     (root / "review-double" / "pulls.json").write_text(json.dumps({PULL: said}), encoding="utf-8")
 
 
-def test_one_press_ends_in_a_resolved_problem(doubled, tmp_path, monkeypatch):
+@pytest.mark.parametrize("already_fixed", [False, True])
+def test_one_press_ends_in_a_resolved_problem(doubled, tmp_path, monkeypatch, already_fixed):
     """START, ready, ✅, green checks, merged, resolved, session closed: no press in between."""
     fixes, finding = doubled, doubled.reported()
     (tmp_path / "checkmark").touch()
     asked = {"action": "start", "press": "press-000001", "subjects": [{"id": finding, "if_rev": 1, "repository": BOX}]}
-    status, reply = fixes.act(**asked, finish=True)
-    assert status == 200 and reply["subjects"][0]["job"]["finish"]["waits"] is None, reply
+    if not already_fixed:
+        asked["finish"] = True
+    status, reply = fixes.act(**asked)
+    assert status == 200, reply
+    assert (reply["subjects"][0]["job"]["finish"] is None) == already_fixed
     job = reply["subjects"][0]["job"]["id"]
     fixes.engine.advance()
     session = session_name(job)
     monkeypatch.setitem(PANES, "%77", session)
     fixes.panes.invalidate()
-    described(tmp_path, job)
+    if already_fixed:
+        described(tmp_path, "earlier-change", state="landed")
+    else:
+        described(tmp_path, job)
 
     def hook(event: str) -> None:
         response, _ = fixes.rack.call("POST", f"/hook?event={event}", {"session_id": "x"}, pane="%77")

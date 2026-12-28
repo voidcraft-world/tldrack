@@ -72,7 +72,7 @@ RULES = (
     _STAY,
     "- Unless you know that the repository is private: its branch, commits and pull request hold no word of the reports, no run"
     " id, and no name of a private repository or path of this machine. Say what was wrong in the code, in your own words.",
-    "- Only the operator closes the problem. Do not record it again, and do not run `tldrack memory fixed`.",
+    "- Leave resolution to the rack. Do not report it again or run `tldrack memory fixed`.",
     *_ENDS,
 )
 

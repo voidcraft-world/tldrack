@@ -1,7 +1,7 @@
 """What the bridge keeps of a fix job that finishes by itself: that the operator asked for it, what each `ready` stood for, and how
 far its merge came (`rack_db.py` V32). `finish.py` decides from it and speaks to GitHub. Nothing here does.
 
-WHO ASKED IS THE OPERATOR. `asked_at` is when: at the START, or by a later press. Taken away it is null, and the job is an
+WHO ASKED IS THE OPERATOR. `asked_at` is the START time for an existing fix, otherwise the time of the merge request. Taken away it is null, and the job is an
 ordinary one. It is asked in the transaction that marks a merge as sent, so none is sent after it was taken away.
 
 A MERGE IS ON DISK BEFORE IT IS SENT, with its commit (`sending`). A bridge that is killed after that finds the mark and asks
@@ -61,6 +61,7 @@ class Finish(NamedTuple):
     job: StoredJob
     head: str | None
     ready_at: float
+    already_merged: bool
     repairs: int
     repair: str | None
     repaired_at: float | None
@@ -222,11 +223,26 @@ class FixFinishes:
         """GitHub says that what was sent did not merge."""
         self._note(one, "not_merged", flight=None)
 
-    def merged(self, one: Finish) -> None:
+    def merged(self, one: Finish) -> bool:
         """GitHub says that it is merged at the commit that was sent, or by hand at that of the last `ready`, and is on the default
         branch."""
-        merged_at = int(self.store.clock())
-        self._note(one, "merged", flight=None, sent_head=one.sent_head or one.head, merged_at=merged_at, waits="merging")
+        with self.store.db.write() as conn:
+            now = self._now(conn, one)
+            if now is None:
+                return False
+            at = self.store.clock()
+            note_finish(
+                conn,
+                one.job["seq"],
+                "merged",
+                None,
+                at,
+                flight=None,
+                sent_head=now.sent_head or now.head,
+                merged_at=int(at),
+                waits="merging",
+            )
+            return True
 
     def settle(self, one: Finish) -> bool:
         """Resolve the problem of a job whose merge is proven, or say why that is left to the operator. Whether it is resolved."""

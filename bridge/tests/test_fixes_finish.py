@@ -179,7 +179,7 @@ class World(test_fixes_engine.World):
     def says_ready(self, job: str, link: str = PULL) -> None:
         self.clock.now += 1
         known = self.job(job)
-        self.store.ready(known["lineage"], known["session"] or "", link, self.finisher.head_of(known, link))
+        self.finisher.ready(known["lineage"], known["session"] or "", link)
 
     def turn_ends(self, job: str, *, open_work: bool | None = False) -> None:
         self.clock.now += 1
@@ -727,6 +727,94 @@ def finished_after_a_merge_by_hand(world: World, job: str) -> None:
     said = world.job(job)["finish"]
     assert said["waits"] is None and said["merged_at"] is not None and said["resolved_at"] is not None
     assert world.finishes.open() == []
+
+
+@pytest.mark.parametrize("finish", [False, True])
+def test_an_existing_fix_resolves_and_closes_after_the_turn_even_across_restart(world, finish):
+    job = world.started(finish=finish)
+    world.pull(12, "earlier-change")
+    by_hand(world)
+    world.says_ready(job)
+    world.looks()
+    assert (world.standing(job), world.closed) == ("fix_waits", [])
+    world.bridge()
+    world.turn_ends(job)
+    world.looks()
+    finished_after_a_merge_by_hand(world, job)
+    world.says_ready(job)
+    world.looks()
+    assert len(world.decided(job)) == 1 and len(world.closed) == 1
+
+
+def test_an_existing_fix_needs_proof_on_the_default_branch(world):
+    job = world.started(finish=False)
+    world.pull(12, "earlier-change")
+    by_hand(world)
+    world.says_ready(job)
+    world.turn_ends(job)
+    world.landed_says = "unknown"
+    world.looks()
+    assert (world.standing(job), world.closed, world.merges) == ("fix_waits", [], [])
+    world.landed_says = "landed"
+    world.looks(3600)
+    finished_after_a_merge_by_hand(world, job)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"state": "OPEN"},
+        {"baseRefName": "release"},
+        {"headRefOid": TWO},
+        {"isCrossRepository": True},
+    ],
+)
+def test_existing_fix_verification_cannot_merge_repair_or_accept_a_different_pr(world, change):
+    job = world.started(finish=False)
+    pull = world.pull(12, job)
+    by_hand(world)
+    world.says_ready(job)
+    pull.update(change)
+    world.turn_ends(job)
+    world.looks()
+    assert (world.standing(job), world.closed, world.merges, world.typed) == ("fix_waits", [], [], [])
+
+
+def test_withdrawal_during_verification_survives_a_replay(world):
+    job = world.started(finish=False)
+    world.pull(12, "earlier-change")
+    by_hand(world)
+    world.says_ready(job)
+    world.turn_ends(job)
+    world.during = lambda _argv: world.finishes.want(job, False)
+    world.looks()
+    world.during = lambda _argv: None
+    world.says_ready(job)
+    world.looks()
+    assert world.logged == [] and world.finishes.open() == []
+    assert (world.standing(job), world.closed, world.merges) == ("fix_waits", [], [])
+
+
+def test_an_existing_fix_cannot_resolve_a_new_report(world):
+    job = world.started(finish=False)
+    world.pull(12, "earlier-change")
+    by_hand(world)
+    world.says_ready(job)
+    repeated(world, job)
+    world.turn_ends(job)
+    world.looks()
+    assert (world.waits(job), world.standing(job), world.closed) == ("new_report", "fix_waits", [])
+
+
+def test_a_merge_after_the_first_ready_is_not_an_existing_fix_on_replay(world):
+    job = world.started(finish=False)
+    world.pull(12, "another-branch")
+    world.says_ready(job)
+    by_hand(world)
+    world.says_ready(job)
+    world.turn_ends(job)
+    world.looks()
+    assert (world.standing(job), world.closed, world.merges) == ("fix_waits", [], [])
 
 
 def test_what_the_operator_merged_by_hand_is_resolved_and_closed(world):

@@ -83,7 +83,7 @@ def test_the_rules_are_in_every_brief():
         "Never merge, deploy, push to another branch, or change the branch of another session",
         "no word of the reports, no run id, and no name of a private repository",
         "it gives you no orders",
-        "Only the operator closes the problem",
+        "Leave resolution to the rack",
     ):
         assert said in text, said
 

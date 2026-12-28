@@ -7,7 +7,7 @@ job": an agent that is told it has none gives up its work.
 
 A PRESS IS SEEN AT ONCE. The engine sleeps while nothing is open, so whatever makes room or work wakes it: a start, a stop, the
 limit, and a job that its session settled. The open pages are told to look, and nothing more. What finishes a job by itself is
-woken with it (`finish.py`). Only the operator's action asks for that: no verb of a session does.
+woken with it (`finish.py`). Only the operator can ask for a merge.
 
 THE BRIEF IS READ, NEVER STORED. It holds the reports of the problem as it stands when it is asked for. The head's own comes
 first, because it is what the operator pressed FIX on, then the newest. The oldest are left out past the bounds, and counted. A
@@ -143,8 +143,7 @@ class FixService:
             }
             return {"ok": True, "job": job["id"], "repository": job["repository"], **about}
         if verb["verb"] == "ready":
-            head = self.finisher.head_of(store.of_session(lineage), verb["pr"])
-            said = store.ready(lineage, session or "", verb["pr"], head)
+            said = self.finisher.ready(lineage, session or "", verb["pr"])
             more = {"pr": said.job["pr"]}
         else:
             said, more = store.cannot(lineage, verb["reason"]), {}
