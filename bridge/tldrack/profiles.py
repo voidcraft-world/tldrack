@@ -773,7 +773,17 @@ def build_inner(
 #:   no `$SHELL`, the shell running this hop (`$0`: `directory_args` passes its path).
 #: - An agent loads the interactive profile for PATH and shell functions. Suppress
 #:   Oh My Zsh's default update question before that profile can read worker input.
+#: - `VENV_ENV` is dropped before the profile runs, so one the user's own profile
+#:   activates stays. `uv run tldrack` sets it to the bridge's own environment, and a
+#:   tmux server hands every pane what its first client had. In a worktree,
+#:   `uv run --active` or `uv pip install -e .` then installed THAT tree into the
+#:   environment the operator's `tldrack` runs from, and the command broke once the
+#:   worktree was removed. Unset, uv uses the `.venv` of the project it stands in.
+#:   The bridge sheds its own at startup too (main.py), for the panes that take no
+#:   hop; this one also holds on a tmux server that already carries it.
+VENV_ENV = "VIRTUAL_ENV"
 PANE_CD_SCRIPT = (
+    f"unset {VENV_ENV}; "
     'cd -- "$1" 2>/dev/null || cd; shift; [[ -n "$1" ]] && DISABLE_AUTO_UPDATE=true exec "$@"; exec "${SHELL:-$0}" -l'
 )
 

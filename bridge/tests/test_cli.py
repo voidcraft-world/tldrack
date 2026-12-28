@@ -104,6 +104,14 @@ def test_the_server_refuses_to_start_without_zsh_with_doctors_own_line(monkeypat
     assert "brew" not in result.output or main.sys.platform == "darwin"
 
 
+def test_a_start_sheds_the_virtualenv_it_runs_in(monkeypatch):
+    """Before the first tmux client: a server it starts would hand the variable to every pane."""
+    no_zsh(monkeypatch)
+    monkeypatch.setenv("VIRTUAL_ENV", "/the/bridges/.venv")
+    run("--port", "7781", "--status-port", "7791")
+    assert "VIRTUAL_ENV" not in main.os.environ
+
+
 def test_a_cmd_override_needs_ttyd_alone(monkeypatch):
     no_zsh(monkeypatch)
     monkeypatch.setattr("shutil.which", lambda name, *_a, **_k: None)

@@ -726,6 +726,24 @@ def test_a_directory_that_vanished_falls_back_to_home_as_tmux_does(tmp_path):
 
 
 @needs_zsh
+def test_a_pane_never_inherits_the_virtualenv_the_bridge_runs_in(tmp_path, monkeypatch):
+    """With it, `uv run --active` in a worktree installs that worktree into the bridge's own environment."""
+    monkeypatch.setenv("VIRTUAL_ENV", "/the/bridges/.venv")
+    report = ["/bin/sh", "-c", 'echo "venv=${VIRTUAL_ENV-unset}"']
+    assert run_pane_cd(tmp_path, report, tmp_path, tmp_path).stdout.strip() == "venv=unset"
+
+
+@needs_zsh
+def test_a_virtualenv_the_users_own_profile_activates_stays(tmp_path):
+    (tmp_path / ".zshrc").write_text('export VIRTUAL_ENV=/mine\ncodex() { print -r -- "venv=$VIRTUAL_ENV"; exit 0; }\n')
+    argv = spawn_argv(Profile("codex", "CODEX", "codex", None, False), "worker", tmp_path)
+    env = {"HOME": str(tmp_path), "ZDOTDIR": str(tmp_path), "PATH": os.defpath, "VIRTUAL_ENV": "/the/bridges/.venv"}
+    pane = argv[7 : argv.index(";")]
+    done = subprocess.run(pane, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=10)
+    assert "venv=/mine" in done.stdout.splitlines(), done.stderr
+
+
+@needs_zsh
 def test_no_command_after_the_directory_is_a_login_shell(tmp_path):
     # `$SHELL -l` with stdin closed: the login shell starts in the directory and exits at once.
     shell = tmp_path / "shell"

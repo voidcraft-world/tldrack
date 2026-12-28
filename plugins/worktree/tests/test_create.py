@@ -70,6 +70,10 @@ class TestSpawnArgv:
         assert argv[5:13] == ["-c", "/tmp/a b/c", "/bin/zsh", "-f", "-c", PANE_CD_SCRIPT, "zsh", "/tmp/a b/c"]
         assert argv[13:17] == ["/bin/zsh", "-l", "-i", "-c"]
 
+    def test_the_pane_drops_an_inherited_virtualenv(self):
+        # With it, `uv run --active` in this worktree installs the worktree into the bridge's own environment.
+        assert PANE_CD_SCRIPT.startswith("unset VIRTUAL_ENV; ")
+
     def test_claude_bin_is_quoted_in_the_inner_shell_string(self):
         argv = build_spawn_command("/opt/my claude/bin", "wt-x", Path("/tmp/x"))
         inner = argv[-1]

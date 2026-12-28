@@ -121,7 +121,9 @@ def inline_env(environ: dict | None = None) -> dict[str, str]:
 
 #: The pane's own `cd`, a port of the host's: owned by tldrack `profiles.py`
 #: (`PANE_CD_SCRIPT`) — see the note there.
-PANE_CD_SCRIPT = 'cd -- "$1" 2>/dev/null || cd; shift; [[ -n "$1" ]] && exec "$@"; exec "${SHELL:-/bin/zsh}" -l'
+PANE_CD_SCRIPT = (
+    'unset VIRTUAL_ENV; cd -- "$1" 2>/dev/null || cd; shift; [[ -n "$1" ]] && exec "$@"; exec "${SHELL:-/bin/zsh}" -l'
+)
 
 
 def build_resume_command(

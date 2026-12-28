@@ -316,6 +316,7 @@ from tldrack.profiles import (
     PROFILE_ID_RE,
     PROMPT_KINDS,
     RUNNER_KINDS,
+    VENV_ENV,
     ProfileRegistry,
     claude_client,
     claude_five_hour_limit,
@@ -7462,6 +7463,8 @@ def main(
     shed = shed_pane_identity(os.environ)
     if shed:
         click.echo(f"tldrack: dropped {', '.join(shed)} inherited from a tmux pane (ttyd's attaches would read as nesting).")
+    # A tmux server this bridge starts would hand it to every pane: owned by profiles.py (`PANE_CD_SCRIPT`) — see the note there.
+    os.environ.pop(VENV_ENV, None)
 
     # `--cmd` runs its own command in ttyd, with no tmux session and no pane shell of the rack's.
     missing = doctor_mod.missing_required(("ttyd",) if cmd is not None else tuple(doctor_mod.REQUIRED_TOOLS))
