@@ -358,7 +358,7 @@ ASK FIRST and the brief's rules instruct the agent. The rack does not enforce th
 
 ```mermaid
 flowchart LR
-    rack["Rack · /snapshot<br/>playbook ids and titles · step_done<br/>playbook_group: one head per playbook"]
+    rack["Rack · /snapshot<br/>playbook ids and titles · step_open · step_done<br/>playbook_group: one head per playbook"]
     terminal["Terminal · PLAYBOOKS"]
     page["playbooks.html<br/>Vue Flow board"]
     terminal -->|"mark Your pane"| page

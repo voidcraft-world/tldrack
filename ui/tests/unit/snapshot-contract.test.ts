@@ -97,6 +97,7 @@ const SAMPLE: Record<string, unknown> = {
     tasks: { done: 2, total: 5, current: 'Wire it' },
     playbook: { run: 'RUN-0a1b2c3d', playbook: 'P-0a1b2c3d', step: 'fern', title: 'Morning round', step_title: 'Water the fern' },
     playbook_group: { playbook: 'P-0a1b2c3d', title: 'Morning round', run: { id: 'RUN-0a1b2c3d', done: 1, total: 3 } },
+    step_open: true,
     step_done: true,
     plan: { done: 1, total: 4, current: 'Draw the chip', title: 'Shelf progress' },
 };

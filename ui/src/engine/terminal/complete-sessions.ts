@@ -10,7 +10,7 @@
  * rows leave their project cohort for ONE trailing band, and they are the first rows to
  * go behind `+N MORE` (`multi-terminal-layout.ts` `COMPLETE_RANK`).
  *
- * THE RULE: all five must hold.
+ * THE RULE: all six must hold.
  *
  *  1. **The turn is over and Laya judged it DONE.** That is exactly where ✅/☑️
  *     draws (`work_done_shown`), so the band and the mark always agree. The
@@ -39,9 +39,15 @@
  *     operator's. The bridge takes `step_done` back when a later turn works in a tree
  *     (`bridge/tldrack/work_trees.py` § WHOSE TREE IT IS). An OPEN pull request still
  *     holds the row: its checks or its review can need the agent that CLOSE ALL would end.
- *     The other four rules hold for it as for any row, and a close removes no worktree.
+ *     The other rules hold for it as for any row, and a close removes no worktree.
  *  4. **Alive.** A gone session is a different fact (`— session gone —`).
  *  5. **Not a service row.** Machinery is never finished (`service-sessions.ts`).
+ *  6. **No playbook run waits for it** (`step_open`). A turn that ends is not a step that is
+ *     done: only the agent's `tldrack playbook done` or the operator settles one, and until then the
+ *     run starts nothing after it. In the main checkout no island holds such a row, and CLOSE ALL
+ *     would end the session its run waits for. A step that was skipped, or whose run was stopped,
+ *     is waited for by nobody, so it is not held: the bridge says which (`HeldRow` in
+ *     `bridge/tldrack/playbooks/store.py`), never the absence of `step_done`.
  *
  * A FAMILY is complete only when every member is: a finished parent with a
  * working child stays with the working (`build_rack_rows`).
@@ -63,10 +69,10 @@ function owes_worktree(entry: RackSession): boolean {
     return entry.step_done !== true || entry.island.pr_state === 'open';
 }
 
-/** Does this session belong in the COMPLETE band? The five rules above. */
+/** Does this session belong in the COMPLETE band? The six rules above. */
 export function is_complete_session(entry: RackSession): boolean {
     if (!entry.live || is_service_row(entry)) return false;
-    if (owes_worktree(entry) || entry.open_work || entry.stop_failure) return false;
+    if (entry.step_open || owes_worktree(entry) || entry.open_work || entry.stop_failure) return false;
     // An unread answer is not seen, whatever the seen-bit says (rule 2): a host that never posts the read keeps it here.
     if (entry.work_done?.answer) return false;
     return work_done_shown(entry.state, entry.work_done ? true : null, false) && entry.state === 'free';

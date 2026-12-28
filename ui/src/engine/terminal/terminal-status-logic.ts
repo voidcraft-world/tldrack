@@ -228,6 +228,8 @@ export interface SessionStatus {
     playbook?: PlaybookSession;
     /** The playbook it works for, as a step or as a chat about it. */
     playbook_group?: PlaybookGroup;
+    /** The run is open and still waits for that step (`bridge/tldrack/playbooks/engine.py` `on_rows`). Never beside `step_done`. */
+    step_open?: true;
     /** That step is `done`, and no later turn worked in a linked worktree (`bridge/tldrack/work_trees.py`
      *  `worked_since`): the row no longer waits for the tree of its run. */
     step_done?: true;
@@ -501,6 +503,7 @@ export function parse_session_row(value: unknown): SessionStatus | null {
         if (parsed.success) row.playbook_group = parsed.data;
         else delete row.playbook_group;
     }
+    if (raw.step_open !== undefined && raw.step_open !== true) delete row.step_open;
     if (raw.step_done !== undefined && raw.step_done !== true) delete row.step_done;
     if (raw.children_running !== undefined) {
         const n = raw.children_running;

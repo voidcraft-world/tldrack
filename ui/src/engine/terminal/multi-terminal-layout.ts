@@ -158,6 +158,8 @@ export interface RackSession {
     playbook?: PlaybookSession;
     /** The playbook this session works for, as a step of its run or a chat about it. Its head: owned by `session-families.ts`. */
     playbook_group?: PlaybookGroup;
+    /** Its run still waits for that step, so the row is not finished (`complete-sessions.ts` rule 6). */
+    step_open?: true;
     /** Its step is done and it has not gone back into a worktree since (`complete-sessions.ts` rule 3). */
     step_done?: true;
     /** The last turn was CUT OFF by an API error, mostly the session limit — the

@@ -778,6 +778,7 @@ export function to_rack_session(row: PortSnapshotRow, profiles?: readonly Profil
         ...(row.worker ? { worker: row.worker } : {}),
         ...(row.playbook ? { playbook: row.playbook } : {}),
         ...(row.playbook_group ? { playbook_group: row.playbook_group } : {}),
+        ...(row.step_open === true ? { step_open: true as const } : {}),
         ...(row.step_done === true ? { step_done: true as const } : {}),
         ...(row.stop_failure ? { stop_failure: row.stop_failure } : {}),
         ...(row.fresh === true ? { fresh: true as const } : {}),

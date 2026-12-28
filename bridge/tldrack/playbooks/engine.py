@@ -411,8 +411,9 @@ class PlaybookEngine(SessionEngine):
 
     def on_rows(self, rows: Iterable[dict[str, Any]]) -> dict[str, int]:
         """Put `playbook` on each live row of a snapshot whose session holds a step: the ids and the two titles, and no other
-        text of the run. And `playbook_group` on it and on the row of a chat about a playbook: what the rack draws them all
-        under. With the switch off no row gets either. A store that cannot be read costs the keys, never the snapshot.
+        text of the run. `step_open: true` goes beside it while the run still waits for that step (`HeldRow`). And
+        `playbook_group` on it and on the row of a chat about a playbook: what the rack draws them all under. With the switch
+        off no row gets any of them. A store that cannot be read costs the keys, never the snapshot.
 
         The answer is when each session's step was `done`, for those that are: main.py makes `step_done` of it."""
         if not self.rack.on():
@@ -431,6 +432,8 @@ class PlaybookEngine(SessionEngine):
             return {}
         for lineage, said in held.items():
             stamped[lineage]["playbook"] = said.row
+            if said.open:
+                stamped[lineage]["step_open"] = True
         for row, playbook in about:
             if playbook in groups:
                 row["playbook_group"] = groups[playbook]
