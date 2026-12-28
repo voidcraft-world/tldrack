@@ -81,9 +81,11 @@ ROLE_FOR_ORIGIN = {
     "parent": "parent",
 }
 
-#: A shell command that types into a pane, or holds a heredoc a later command can type. Its summary is stored
-#: long enough to hold that text, so `relay.py` can match it to the prompt it became.
-CARRIES_TEXT = ("send-keys", "paste-buffer", "<<")
+TMUX_TYPING = ("send-keys", "paste-buffer")
+#: A shell command that types into a pane, or holds a heredoc a later command can type. Its `tool_calls` row is
+#: long enough to hold that text, so `relay.py` can match it to the prompt it became. An EVENT's summary stays
+#: short for a heredoc: events are exported, a heredoc can be a whole config file, and `redact` is best effort.
+CARRIES_TEXT = (*TMUX_TYPING, "<<")
 CARRIED_SUMMARY_MAX = 1_000
 
 QUESTION_TOOL = "AskUserQuestion"
@@ -334,7 +336,7 @@ def fold_claude(lines: Iterable[bytes], *, path: str, meta: dict | None = None) 
                         "turn_idx": fold.turn.idx if fold.turn else None,
                         "tool": name,
                         "pattern": tool_pattern(name, tool_input),
-                        "summary": _call_summary(name, tool_input),
+                        "summary": _call_summary(name, tool_input, CARRIES_TEXT),
                         "decision": None,
                         "decision_source": None,
                         "reason_type": None,
@@ -396,7 +398,7 @@ def fold_claude(lines: Iterable[bytes], *, path: str, meta: dict | None = None) 
     return fold
 
 
-def _call_summary(name: str, tool_input: Any) -> str:
+def _call_summary(name: str, tool_input: Any, kept_long: tuple[str, ...] = TMUX_TYPING) -> str:
     if name == QUESTION_TOOL and isinstance(tool_input, dict):
         rows = _question_rows(tool_input.get("questions"))
         if rows:
@@ -404,7 +406,7 @@ def _call_summary(name: str, tool_input: Any) -> str:
     if name == PLAN_TOOL:
         return "plan"
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    if name == "Bash" and isinstance(command, str) and any(word in command for word in CARRIES_TEXT):
+    if name == "Bash" and isinstance(command, str) and any(word in command for word in kept_long):
         return clip(redact(" ".join(command.split())), CARRIED_SUMMARY_MAX)
     return summarize(name, tool_input)
 
@@ -432,7 +434,7 @@ def _tool_result(fold: Fold, entry: dict, block: dict, ts: float | None, pending
         return
     waited = round(max(0.0, ts - call["ts"]), 3) if ts is not None and call and call["ts"] is not None else None
     feedback = feedback_of(entry, text) if rejected else None
-    summary = call["summary"] if call else None
+    summary = _call_summary(name, tool_input)
     by_machine = denial in ("automode-blocked", "permission-rule") or (picked == "reject" and source == "config")
     if by_machine:
         fold.machine_event(

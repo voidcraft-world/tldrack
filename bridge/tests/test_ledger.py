@@ -587,6 +587,15 @@ def test_a_codex_heredoc_keeps_the_text_it_carries(command, kept):
     assert (tool, HANDOFF in summary, len(summary) > 160) == ("shell", kept, kept)
 
 
+def test_a_heredocs_text_stays_out_of_the_event_an_export_carries():
+    call, result = bash(10, "t1", f"mkdir -p {SCRATCH} && cat > {SCRATCH}n.txt <<'EOF'\n{HANDOFF}\nEOF")
+    result["permissionDecision"] = {"decision": "accept", "source": "user_temporary"}
+    fold = fold_claude([line(r) for r in (user(0, "tell the lane"), call, result)], path="/x/projects/p/s-1.jsonl")
+    [event] = [e for e in fold.events if e["kind"] == "permission"]
+    assert HANDOFF in fold.tool_calls[0]["summary"]
+    assert HANDOFF not in event["summary"] and len(event["summary"]) <= 160
+
+
 def test_side_rows_dedupe_across_rotation():
     a = parse_row("permissions", b'{"t":"request","id":"r1","at":1793527200.5,"session":"vc-1"}\n')
     b = parse_row("permissions", b'{"t":"request","id":"r1","at":1793527200.5,"session":"vc-1"}\n')
