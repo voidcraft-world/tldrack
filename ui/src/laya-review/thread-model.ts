@@ -480,14 +480,14 @@ function first_line(text: string | null | undefined): string | null {
     return text?.trim().split(/\r?\n/)[0]?.slice(0, 120) || null;
 }
 
+export function conversation_title(source: HeadSource, found: FoundHead | null | undefined): string {
+    return source.thread?.title?.trim() || found?.title?.trim() || '';
+}
+
 /** The ledger's title, else what the needle found, else the first prompt's first line, else the rack name (with its
  *  time span, for an unlinked run), else `Conversation`. */
 export function band_title(source: HeadSource, found: FoundHead | null | undefined, now_ms: number): string {
-    const named =
-        source.thread?.title?.trim() ||
-        found?.title?.trim() ||
-        first_line(source.thread?.first_user?.text) ||
-        first_line(found?.first_user);
+    const named = conversation_title(source, found) || first_line(source.thread?.first_user?.text) || first_line(found?.first_user);
     if (named) return named;
     if (source.kind === 'unlinked' && source.span)
         return `${source.subject ?? 'A session'}, ${clock_span(source.span[0], source.span[1], now_ms)}`;
@@ -610,6 +610,15 @@ export function preview_text(row: Pick<ReviewRecentRow, 'text' | 'read'>, turn: 
     return turn?.status === 'linked' && turn.closing_tail ? turn.closing_tail : (row.read?.reply ?? row.text);
 }
 
+/** The closing, not the shared prompt, distinguishes replies to one request. Render the excerpt as plain text. */
+export function turn_excerpt(row: Pick<ReviewRecentRow, 'text' | 'read'>, turn: HistoryTurn | null | undefined): string {
+    return (
+        first_line(preview_text(row, turn))
+            ?.replace(/^[#>*\s-]+/, '')
+            .replaceAll('**', '') || 'View reply'
+    );
+}
+
 // ── EXPLAIN ──────────────────────────────────────────────────────────────────
 
 export type JoinState = 'loading' | 'ok' | 'old_bridge' | 'unavailable';
@@ -623,8 +632,9 @@ export function explain_bands(bands: readonly HeadSource[], join: JoinState, ord
         lines.push('This bridge predates thread links, so turns group by rack name, at most 30 minutes apart: restart the bridge.');
     else if (join === 'unavailable') lines.push('Thread links did not load, so turns group by rack name, at most 30 minutes apart.');
     lines.push(
-        'One conversation at a time: ◀ ▶ (or ← →) move to the previous or next one without grading, and the counter lists them all. ' +
-            'Its turns read oldest first, under the prompt each one answered; grading its last open turn moves on to the next conversation with turns to grade.'
+        'One conversation at a time. Use ◀ ▶ or the arrow keys to move between conversations. The counter lists them all. ' +
+            'Select any numbered reply to see its request or change its grade. Grading moves to the next ungraded reply. ' +
+            'After reviewing a full timeline, choose NEXT TO GRADE to continue.'
     );
     if (order === 'edge') lines.push('EDGE orders the conversations by their turn nearest a cut.');
     const shown = new Set<HeadTagId>();

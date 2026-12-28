@@ -298,40 +298,142 @@ test('the conversation separates the scored reply, progress and earlier history 
     expect(view.text()).not.toContain('No local changes.');
 });
 
+const recent_row = {
+    key,
+    decision_id,
+    at: generated_at,
+    subject: 'sample',
+    conversation: session.session_id,
+    p: 0.91,
+    threshold: 0.8,
+    done_threshold: 0.3,
+    mark: 'open',
+    band: 'open',
+    model: 'laya',
+    checkpoint: null,
+    text: live.text,
+    text_chars: live.text.length,
+    read,
+    stratum: 'sample',
+    reference_open: true,
+    operator: null,
+};
+
+test('a single session keeps the turn counts while the conversation title is pending', async () => {
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    try {
+        const { view, button } = deck({
+            recent: () => Response.json({ ...queue, stats, rows: [recent_row], summary: null }),
+            threads: () => Response.json(NO_THREADS),
+        });
+        await flushPromises();
+        await button('RECENT').trigger('click');
+        await flushPromises();
+        const bar = () => view.get('.rl-nav__head');
+        expect(bar().text()).toContain('INDEXING');
+        expect(bar().find('.lth-badge').exists()).toBe(true);
+        await bar().get('button.lth-rack').trigger('click');
+        await flushPromises();
+        expect(bar().text()).toBe('1 turn · 1 to grade');
+        expect(bar().find('.lth-badge').exists()).toBe(false);
+    } finally {
+        HTMLElement.prototype.scrollIntoView = original;
+    }
+});
+
+test('two replies to one request keep separate grades through selection, revision and undo', async () => {
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    const second = {
+        ...recent_row,
+        decision_id: '20261001T120001-bbbbbbbbbbbb',
+        at: '2026-10-01T12:00:01Z',
+        key: 'd'.repeat(16),
+        text: 'Checks completed',
+    };
+    const other = {
+        ...recent_row,
+        decision_id: '20261001T110000-cccccccccccc',
+        at: '2026-10-01T11:00:00Z',
+        key: 'e'.repeat(16),
+        conversation: '22222222-2222-4222-8222-222222222222',
+    };
+    const replies = [
+        { ...answer, key, needs: 'running' },
+        { ...answer, answer_id: 'a_2222222222222222', key: second.key, needs: 'you' },
+        { ...answer, answer_id: 'a_3333333333333333', key, answer: 'flip', open: false },
+    ];
+    const { view, button, writes } = deck({
+        recent: () => Response.json({ ...queue, stats, rows: [second, recent_row, other], summary: null }),
+        threads: () =>
+            Response.json({
+                ...threads,
+                decisions: {
+                    ...threads.decisions,
+                    [second.decision_id]: { ...turn, closing_seq: 6, closing_tail: second.text, turn_idx: 2 },
+                },
+            }),
+        conversation: () => Response.json({ ...page, messages: [...page.messages, message(6, 'agent', second.text)] }),
+        answer: () => Response.json({ ...ok, card: null, stats: null, answer: replies.shift() }),
+        undo: () => Response.json({ ...ok, card: null, stats: null, answer: null }),
+    });
+    const press = async (selector: string) => {
+        await view.get(selector).trigger('click');
+        await flushPromises();
+    };
+    try {
+        await flushPromises();
+        await button('RECENT').trigger('click');
+        await flushPromises();
+        expect(view.get('.rl-target').text()).toBe('Grade turn 1');
+        expect(view.get('.rl-select').text()).toContain(second.text);
+        expect(view.get('.lr-turn--on').text()).toContain(request.text);
+        await press('button[data-verdict="running"]');
+        expect(view.get('.rl-target').text()).toBe('Grade turn 2');
+        expect(view.get('.rl-shared summary').text()).toBe('Same request as turn 1');
+        expect(view.get('.rl-shared .lp').text()).toContain(request.text);
+        expect(view.get('.rl-select').text()).toContain('RUNNING');
+        await press('button[data-verdict="you"]');
+        expect(view.get('.rl-progress').text()).toBe('2 of 2 reviewed');
+        expect(view.get('.rl-end').text()).toContain('NEXT TO GRADE');
+        await press('.rl-end button');
+        expect(view.get('.lr-turn--on').attributes('data-id')).toBe(other.decision_id);
+        await press('button[aria-label="Previous conversation"]');
+        await press('.rl-select');
+        expect(view.get('button[data-verdict="running"]').attributes('aria-pressed')).toBe('true');
+        await press('button[data-verdict="done"]');
+        expect(view.get('.lr-chip').text()).toContain('DONE');
+        expect(view.get('.rl-select').text()).toContain('NEEDS YOU');
+        await press('button.lr-undo');
+        expect(view.get('.rl-progress').text()).toBe('1 of 2 reviewed');
+        expect(view.get('.rl-target').text()).toBe('Grade turn 1');
+        expect(view.get('.rl-select').text()).toContain('NEEDS YOU');
+        expect(writes.filter((item) => item.route === 'undo').map((item) => item.body)).toEqual([
+            { surface, answer_id: answer.answer_id },
+            { surface, answer_id: 'a_3333333333333333' },
+        ]);
+    } finally {
+        HTMLElement.prototype.scrollIntoView = original;
+    }
+});
+
 test('recent grades, band filters and server-side sorting stay independent of the sampled deck', async () => {
     // jsdom has no layout viewport for the conversation cursor.
     const original = HTMLElement.prototype.scrollIntoView;
     HTMLElement.prototype.scrollIntoView = vi.fn();
-    const row = {
-        key,
-        decision_id,
-        at: generated_at,
-        subject: 'sample',
-        p: 0.91,
-        threshold: 0.8,
-        done_threshold: 0.3,
-        mark: 'open',
-        band: 'open',
-        model: 'laya',
-        checkpoint: null,
-        text: live.text,
-        text_chars: live.text.length,
-        read,
-        stratum: 'sample',
-        reference_open: true,
-        operator: null,
-    };
+    const first_prompt = threads.threads[session.session_id].first_user.text;
     const { view, button, writes, reads } = deck({
         threads: () => Response.json(threads),
         conversation: () => Response.json(page),
-        recent: () => Response.json({ ...queue, stats, rows: [row], summary: null }),
+        recent: () => Response.json({ ...queue, stats, rows: [recent_row], summary: null }),
         'topic-labels': () =>
             Response.json({
                 session: 'sample',
                 shown: 'setup',
                 aliases: [],
                 label: null,
-                named: { session: 'sample', name: 'setup', at: 20, model: null, request: null, request_chars: 0 },
+                named: { session: 'sample', name: 'setup', at: 20, model: null, request: first_prompt, request_chars: first_prompt.length },
             }),
         answer: () =>
             Response.json({ ...ok, card: null, stats: null, answer: { ...answer, key, answer: 'flip', open: false, needs: 'read' } }),
@@ -349,8 +451,12 @@ test('recent grades, band filters and server-side sorting stay independent of th
         expect(view.find('.lr-question').exists()).toBe(false);
         await view.get('button.lth-rack').trigger('click');
         await flushPromises();
+        expect(view.get('.rl-nav__head .lth-title').text()).toBe('Branch check');
+        expect(view.find('.rl-nav__head .lth-badge').exists()).toBe(false);
         const name = view.get('[aria-label="Session name"]');
         expect(name.text()).toContain('FITS');
+        expect(name.text()).not.toContain(first_prompt);
+        expect(view.get('article.rl-conv').text()).toContain(first_prompt);
         expect(name.element.closest('details')).toBeNull();
         const filter = button('Unsure');
         await filter.trigger('click');

@@ -1,8 +1,8 @@
 <template>
     <header class="lth" :class="[`lr-hue-${head.hue}`, { 'lth--compact': compact, 'lth--unlinked': head.unlinked }]">
-        <span class="lth-badge" aria-hidden="true">{{ head.monogram }}</span>
+        <span v-if="head.monogram" class="lth-badge" aria-hidden="true">{{ head.monogram }}</span>
         <div class="lth-line">
-            <strong class="lth-title" :title="head.title">{{ head.title }}</strong>
+            <strong v-if="head.title" class="lth-title" :title="head.title">{{ head.title }}</strong>
             <slot name="tags" />
             <!-- The tags and the mono line: one flow with the title here; a caller with one line to spare (RECENT's pager
                  bar at phone width) lays them out as a row of their own. -->
@@ -123,6 +123,9 @@ function toggle(event: MouseEvent): void {
     flex-wrap: wrap;
     gap: 4px 12px;
     min-width: 0;
+}
+.lth-line:first-child {
+    grid-column: 1 / -1;
 }
 .lth-title {
     color: var(--lr-ink);

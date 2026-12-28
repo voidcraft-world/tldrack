@@ -445,33 +445,21 @@
 .nv-board.lr .lr-card--thread {
     border-left: 3px solid var(--lr-thread, var(--lr-rule));
 }
-/* A caller indents a list of turns through `--lr-turns-indent` (RECENT's prompt groups), not a rule of its own: this
-   one comes later in the build and wins the tie (see the header). */
-.nv-board.lr .lr-turns {
-    margin: 0 0 0 var(--lr-turns-indent, 0);
-    padding: 0;
-    list-style: none;
-}
 .nv-board.lr .lr-turn {
     display: flex;
     flex-direction: column;
     gap: 8px;
     min-width: 0;
-    padding: 10px 14px 12px;
-    border-top: 1px solid var(--lr-well-line);
-    cursor: pointer;
     /* Clear of RECENT's sticky pager bar above and its bottom grade bar below (both measured in LayaRecentList.vue). */
     scroll-margin-top: calc(var(--lr-sticky-top, 0px) + 8px);
     scroll-margin-bottom: calc(var(--lr-gradebar-h, 0px) + 8px);
 }
-.nv-board.lr .lr-turn:first-child {
-    border-top: 0;
-}
 .nv-board.lr .lr-turn--on {
-    outline: 2px solid var(--fui-accent);
-    outline-offset: -2px;
-    background: color-mix(in srgb, var(--fui-accent) 5%, var(--lr-panel));
-    cursor: auto;
+    position: relative;
+    padding: 0 12px 12px;
+    border: 1px solid var(--lr-rule);
+    border-radius: 10px;
+    background: var(--lr-panel);
 }
 .nv-board.lr .lr-turn__line {
     display: flex;
@@ -479,7 +467,11 @@
     flex-wrap: wrap;
     gap: 6px 10px;
     min-width: 0;
-    font-size: 0.85rem;
+    font-size: 0.875rem;
+    margin: 0 -12px;
+    padding: 8px;
+    background: var(--lr-tint);
+    border-radius: 10px 10px 0 0;
 }
 .nv-board.lr .lr-turn__age {
     color: var(--lr-ink-3);
@@ -551,8 +543,23 @@
     align-items: stretch;
     gap: 6px;
 }
+.nv-board.lr [data-verdict='done'] { --grade-color: var(--lr-good); }
+.nv-board.lr [data-verdict='read'] { --grade-color: #95c2ff; }
+.nv-board.lr [data-verdict='running'] { --grade-color: #ccbbff; }
+.nv-board.lr [data-verdict='you'] { --grade-color: var(--lr-amber); }
+.nv-board.lr.lr--light [data-verdict='read'] { --grade-color: #254e94; }
+.nv-board.lr.lr--light [data-verdict='running'] { --grade-color: #574491; }
+.nv-board.lr .lr-grade:not([data-verdict='skip']):not(.is-on) {
+    background: color-mix(in srgb, var(--grade-color) 9%, var(--lr-panel));
+    border-color: color-mix(in srgb, var(--grade-color) 45%, transparent);
+    color: var(--grade-color);
+    border-radius: 8px;
+}
+.nv-board.lr .lr-turn__main .lr-example {
+    margin-top: 8px;
+}
 .nv-board.lr .lr-grade {
-    --lr-btn-h: 36px;
+    --lr-btn-h: 40px;
     --lr-btn-pad: 6px 12px;
     --lr-btn-fs: 0.8rem;
     flex-direction: column;
@@ -596,22 +603,33 @@
 }
 .nv-board.lr .lr-gradebar .lr-grades {
     display: grid;
-    /* One column per grade (`recent-model.ts` RECENT_VERDICTS): five across a phone still clears 44px each. */
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    --lr-btn-h: 44px;
+    --lr-btn-pad: 4px 2px;
 }
 .nv-board.lr .lr-gradebar .lr-grade {
-    --lr-btn-h: 46px;
-    --lr-btn-pad: 4px 2px;
-    --lr-btn-fs: 0.72rem;
+    grid-column: span 2;
+    --lr-btn-h: 48px;
+    --lr-btn-pad: 4px;
+    --lr-btn-fs: 0.875rem;
     align-items: center;
     text-align: center;
     white-space: normal;
 }
-.nv-board.lr .lr-gradebar .lr-grade .fui-key {
-    display: none;
+.nv-board.lr .lr-gradebar .lr-undo {
+    grid-area: 1 / 1;
+    justify-content: center;
 }
-/* Pinned, the bar stays a strip: EXPLAIN's captions go, and each button's tooltip still says it in full. */
-.nv-board.lr .lr-gradebar .lr-grade__cap {
+.nv-board.lr .lr-gradebar .rl-target {
+    grid-area: 1 / 2 / auto / 4;
+}
+.nv-board.lr .lr-gradebar .lr-grade[data-verdict='skip'] {
+    grid-area: 1 / 4;
+    --lr-btn-h: 44px;
+}
+.nv-board.lr .lr-gradebar .fui-key,
+.nv-board.lr .lr-gradebar .lr-grade__cap,
+.nv-board.lr .lr-status:empty {
     display: none;
 }
 .nv-board.lr .lr-gradebar .lr-status {
@@ -635,11 +653,6 @@
     }
     .nv-board.lr .lr-turn__body--open .lr-grade {
         width: 100%;
-    }
-}
-@container (max-width: 559px) {
-    .nv-board.lr .lr-turn {
-        padding: 10px;
     }
 }
 

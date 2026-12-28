@@ -46,8 +46,6 @@
                     <span class="fui-corner tl"></span><span class="fui-corner br"></span>SAVE
                 </button>
             </form>
-            <!-- Interpolated, never v-html: the operator's own prompt, from disk. -->
-            <p v-if="view.named.request" class="nc-request" :title="request_title">{{ view.named.request }}</p>
             <span v-if="failure" class="nc-error" role="status">{{ failure }}</span>
         </template>
         <span v-else class="nc-error" role="status">{{ error }}</span>
@@ -90,16 +88,6 @@ const verdict = computed(() => {
     return label.verdict === 'fits'
         ? { tone: 'good', text: '✓ fits', title: `Marked as fitting by ${how}` }
         : { tone: 'bad', text: label.better ? `✗ → ${label.better}` : '✗ wrong', title: `Marked wrong by ${how}` };
-});
-
-const request_title = computed(() => {
-    const named = props.view?.named;
-    if (!named) return '';
-    const cut =
-        named.request_chars > (named.request?.length ?? 0)
-            ? ` (the first ${named.request?.length} of ${named.request_chars} characters)`
-            : '';
-    return `The first prompt it was named from${cut}`;
 });
 
 async function open_better(): Promise<void> {
@@ -176,20 +164,6 @@ async function send(verdict_now: TopicVerdict): Promise<void> {
     color: var(--lr-ink);
     background: transparent;
     border: 1px solid var(--lr-ink-2);
-}
-.nc-request {
-    flex-basis: 100%;
-    margin: 0;
-    color: var(--lr-ink-2);
-    font-size: 0.85rem;
-    line-height: 1.5;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    overflow: hidden;
 }
 .nc-error {
     flex-basis: 100%;
