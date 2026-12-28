@@ -190,7 +190,7 @@ test('a walk turns every verb off, and its own verb reads as running', () => {
     assert.deepEqual(payload.verbs.filter((verb) => verb.running).map((verb) => verb.id), ['cleanup']);
 });
 
-test('a base behind its upstream keeps CLEANUP off and PRUNE on', () => {
+test('the payload reports upstream lag and keeps CLEANUP and PRUNE available', () => {
     const behind = {
         ...STATE,
         branches: [{ ...MAIN, upstream: { ...MAIN.upstream!, behind: 3 } }, ...ROWS.slice(1)],
@@ -198,8 +198,7 @@ test('a base behind its upstream keeps CLEANUP off and PRUNE on', () => {
     const payload = build_repo_payload(view_of(behind), extra());
     const verb = (id: string) => payload.verbs.find((entry) => entry.id === id)!;
     assert.equal(payload.base_behind_remote, 3);
-    assert.equal(verb('cleanup').ok, false);
-    assert.match(verb('cleanup').why!, /behind its upstream/);
+    assert.equal(verb('cleanup').ok, true);
     assert.equal(verb('prune').ok, true);
 });
 

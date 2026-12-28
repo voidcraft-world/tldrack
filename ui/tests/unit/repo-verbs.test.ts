@@ -133,7 +133,7 @@ describe('the four big buttons', () => {
     });
 
     test('ok: false is dead with its why, though the count is not zero', () => {
-        const why = 'main is ↓3 behind its upstream — pull first';
+        const why = 'bridge unreachable';
         const cleanup = repo_verbs(payload({ verbs: verbs({ cleanup: { ok: false, why } }) }), 'cleanup', true)[1];
         assert.deepEqual([cleanup.label, cleanup.press, cleanup.title, cleanup.armed], ['CLEANUP 106', 'none', why, false]);
     });
@@ -181,7 +181,7 @@ describe('the arm', () => {
         assert.equal(repo_arm_start(payload(), 'fetch', true), null);
         assert.equal(repo_arm_start(payload(), 'prune', true), null);
         assert.equal(repo_arm_start(payload(), 'cleanup', false), null);
-        assert.equal(repo_arm_start(payload({ verbs: verbs({ cleanup: { ok: false, why: 'pull first' } }) }), 'cleanup', true), null);
+        assert.equal(repo_arm_start(payload({ verbs: verbs({ cleanup: { ok: false, why: 'bridge unreachable' } }) }), 'cleanup', true), null);
     });
 
     test('it waits for its sheet, then holds while the sheet is open, with no clock involved', () => {
@@ -209,7 +209,7 @@ describe('the arm', () => {
         const open = { plan: plan() };
         assert.equal(repo_arm_next(seen, payload({ ...open, verbs: verbs({ cleanup: { count: 107 } }) }), true), null);
         assert.equal(repo_arm_next(seen, payload({ ...open, verbs: verbs({ cleanup: { count: 105 } }) }), true), null);
-        assert.equal(repo_arm_next(seen, payload({ ...open, verbs: verbs({ cleanup: { ok: false, why: 'pull first' } }) }), true), null);
+        assert.equal(repo_arm_next(seen, payload({ ...open, verbs: verbs({ cleanup: { ok: false, why: 'bridge unreachable' } }) }), true), null);
         assert.equal(repo_arm_next(seen, null, true), null);
         assert.equal(repo_arm_next(seen, payload(open), false), null);
         // The unseen arm obeys the same drops.
@@ -261,8 +261,8 @@ describe('the button sentences', () => {
     });
 
     test('a dim button keeps the planner\'s why, not the sentence', () => {
-        const view = payload({ verbs: verbs({ cleanup: { ok: false, why: 'main is ↓3 behind its upstream' } }) });
-        assert.equal(repo_verbs(view, null, true)[1].title, 'main is ↓3 behind its upstream');
+        const view = payload({ verbs: verbs({ cleanup: { ok: false, why: 'git error' } }) });
+        assert.equal(repo_verbs(view, null, true)[1].title, 'git error');
     });
 });
 

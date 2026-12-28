@@ -1426,9 +1426,7 @@ export function archived_views(tips: readonly ArchivedTip[], now_s: number): Arc
  * fetch still reads at its old, landed tip, and scuttling it would delete
  * work off a server that nobody here has ever seen.
  *
- * So the verb is gated on a recent fetch rather than trusted. CLEANUP gates
- * itself the same way for the same reason, on `base_behind_remote`; this is
- * that rule for the tier whose every fact is remote.
+ * SCUTTLE therefore requires a recent fetch.
  */
 export function stale_fetch_reason(view: HarborView, now_s: number): string | null {
     const at = view.fetch.at;
@@ -1554,16 +1552,11 @@ export function island_action_availability(
             // The agent runs its own gates (the merge, the pull, CLEANUP's refusals);
             // a second press while it runs focuses the live session.
             return { ok: true };
-        case 'cleanup': {
-            // Every merged verdict may be stale until the base has pulled.
-            if (view.base_behind_remote !== null && view.base_behind_remote > 0) {
-                return off(`${view.base} is ↓${view.base_behind_remote} behind its upstream — pull first`);
-            }
+        case 'cleanup':
+            // A lagging base can leave some branches unproven. The plan already skips them.
             return plan_cleanup(view).steps.length > 0 ? { ok: true } : off('nothing to clean up');
-        }
         case 'prune':
-            // Only records whose directory is already gone (`git worktree
-            // prune`): no work can be lost, so no base gate, and one press.
+            // Only records whose directory is already gone (`git worktree prune`).
             return view.prunable.length > 0 ? { ok: true } : off('nothing to prune');
         case 'scuttle_all': {
             const stale = stale_fetch_reason(view, now_s);
@@ -1643,8 +1636,7 @@ export function island_action_availability(
         case 'catch_up': {
             if (island.is_base) return off(`${view.base} is what the others catch up TO`);
             if (island.create?.status === 'creating') return off('creating');
-            // Every merged/behind reading is stale until the base has pulled —
-            // the same gate CLEANUP takes, and for the same reason.
+            // Catching up to a stale local base would leave the branch behind upstream.
             if (view.base_behind_remote !== null && view.base_behind_remote > 0) {
                 return off(`${view.base} is ↓${view.base_behind_remote} behind its upstream — FETCH first`);
             }

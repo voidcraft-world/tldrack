@@ -268,19 +268,18 @@ test('rule 2: cleanup re-fetches /branches before its first POST', async () => {
         'a /branches read sits between the press and the first POST');
 });
 
-test('rule 2: cleanup is refused when the base fell behind its upstream after the plan was drawn', async () => {
-    // The plan was drawn against a base in step with its upstream; the remote moved since. Only
-    // the press's own re-read can know, because no poll ran between (the timers are fakes).
+test('rule 2: if the base falls behind after preview, cleanup still requires fresh proof for each branch', async () => {
     const rig = await opened();
     const shown = plan(rig, 'cleanup');
-    assert.equal(shown.view?.plan?.verb, 'cleanup');
-    rig.bridge.branches = doc({ branches: [main_row(3), DONE_A, DONE_B, LANE, ABSORBED] });
+    assert.deepEqual(shown.view?.plan?.delete_branches, ['done-a', 'done-b']);
+    const changed = { ...DONE_B, ahead: 1, merged: false, landed: false, delete_verdict: 'needs_force' as const };
+    rig.bridge.branches = doc({ branches: [main_row(3), DONE_A, changed, ABSORBED] });
     rig.press({ verb: 'cleanup' });
     await settle();
-    assert.deepEqual(posts(rig.bridge), [], 'not one POST');
-    const view = rig.owner.slot().view!;
-    assert.match(view.notice!, /CLEANUP refused: main is ↓3 behind its upstream/);
-    assert.equal(view.verbs.find((verb) => verb.id === 'cleanup')!.ok, false);
+    assert.deepEqual(posts(rig.bridge).map((request) => [request.path, request.body?.branch]), [
+        ['/plugin/worktree/delete-branch', 'done-a'],
+    ]);
+    assert.equal(rig.owner.slot().view?.base_behind_remote, 3);
 });
 
 test('rule 2: a branch that gains a live session between plan and cleanup is not walked', async () => {

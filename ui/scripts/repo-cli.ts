@@ -14,9 +14,6 @@
  *
  * Exit codes: 0 done; 1 refused or a step failed (`cleanup` without `--yes` prints the plan and
  * exits 1; `absorbed` without `--yes` prints it and exits 0); 2 no bridge, no plugin, bad usage.
- *
- * CLEANUP refuses while local main is behind its upstream: every "in main" verdict would be against
- * a stale main. Pull first; `harbor-logic.ts` `island_action_availability` owns the gate.
  */
 import {
     build_harbor_view,
@@ -201,7 +198,7 @@ function absorbed_count(view: HarborView): number {
 
 function print_status(view: HarborView): void {
     console.log(`${view.summary}   (${view.summary_title})`);
-    if (view.base_behind_remote) console.log(`! ${view.base} is ↓${view.base_behind_remote} behind its upstream: pull before CLEANUP`);
+    if (view.base_behind_remote) console.log(`! ${view.base} is ↓${view.base_behind_remote} behind its upstream`);
     const band = (label: string, disposition: string) => {
         const rows = view.islands.filter((island) => island.disposition === disposition);
         if (rows.length === 0) return;
