@@ -33,7 +33,7 @@ export const OFFER_NONE_WORDS: Readonly<Record<Extract<ReviewOffer, { state: 'no
     busy: 'Its turn is not over. This changes by itself when it is.',
     no_turn: 'It has not finished a turn yet.',
     no_transcript: 'Its conversation cannot be read, so there is nothing to check.',
-    unsupported_client: 'Reviews read only Claude Code sessions for now, and this one runs another agent.',
+    unsupported_client: 'Reviews read Claude Code and Codex sessions, and this one runs another agent.',
     ambiguous: 'Its work cannot be told apart from another session’s, not even in part.',
 };
 

@@ -369,7 +369,7 @@ from tldrack.transcript import (
 from tldrack.account_standing import AccountStandingStore, resolve_standing_path
 from tldrack.usage import UsageLimitsStore, parse_usage_limits, resolve_usage_path
 from tldrack.images import MAX_IMAGE_BODY_BYTES, save_image
-from tldrack.session_images import Prompt, SessionImages, Source, read_prompt, record_kind
+from tldrack.session_images import Prompt, SessionImages, Source, find_source, read_prompt, record_kind
 from tldrack.session_names import SessionNameStore, is_generated, next_generated_name, resolve_names_path, valid_title
 from tldrack.session_topics import TOPIC_MODEL, TopicNamer, TopicResult, ask_topic, directory_names, title_label
 from tldrack.topic_labels import VERDICTS as TOPIC_VERDICTS, TopicLabels, resolve_topic_labels_path
@@ -3020,6 +3020,11 @@ def build_status_handler(
     def hooked_conversation(session: str) -> object:
         return ((records.get(session) if records is not None else None) or {}).get("agent_session_id")
 
+    def rollout_of(profile: object, conversation: str) -> str | None:
+        account = profiles.describe(profile) if profiles is not None else None
+        source = find_source("codex", conversation, account["config_dir"]) if account is not None else None
+        return source.path if source is not None else None
+
     # A finished turn's reviews (review_service.py), in the same file, on a switch of their own. Shared memory's holds back
     # only their findings.
     review_sources = ReviewSources(
@@ -3028,6 +3033,7 @@ def build_status_handler(
         transcripts=transcripts,
         checklists=checklists,
         kind_of=profiles.kind_of if profiles is not None else (lambda _profile: None),
+        rollout_of=rollout_of,
     )
     review_service = (
         ReviewService(

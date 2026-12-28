@@ -62,7 +62,6 @@ from tldrack.review_evidence import (
     scrub,
 )
 from tldrack.review_wire import digest_of
-from tldrack.transcript import normalize_transcript_path
 
 Json = dict[str, Any]
 
@@ -205,7 +204,7 @@ class StepReviews:
         else:
             scope, (work, whole) = "turn", self._change(run, delivered, event.revision)
             whole = whole and not self._tried_before(event)
-            parts = [asked, _said(event.said, delivered.title), work, self._runs(row["session"])]
+            parts = [asked, _said(event.said, delivered.title), work, conversation_runs(self._sources, row)]
         target = {
             "lineage": lineage,
             "conversation": str(self._sources.conversation_of(row["session"]) or ""),
@@ -253,9 +252,6 @@ class StepReviews:
             raise EvidenceRefused("stale_target", "evidence_missing", "No checkout says where the branch began")
         part, files = delivered_change(git, root, base, head)
         return part, whole_branch(partial(git, root), tip, base, head, files)
-
-    def _runs(self, session: str) -> _Part:
-        return conversation_runs(normalize_transcript_path(self._sources.transcripts.paths().get(session)))
 
 
 def _said(said: str | None, title: str | None) -> _Part:

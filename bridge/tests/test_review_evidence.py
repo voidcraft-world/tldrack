@@ -1450,7 +1450,7 @@ def test_what_has_no_finished_turn_says_why(rack: Rack) -> None:
     assert rack.offer() == {"state": "none", "reason": "no_turn"}
 
 
-@pytest.mark.parametrize("kind", ["codex", "antigravity"])
+@pytest.mark.parametrize("kind", ["antigravity", "shell"])
 def test_a_session_of_another_client_is_unsupported_and_not_unreadable(rack: Rack, kind: str) -> None:
     a = finished(rack)
     a.row["profile"] = "other"
