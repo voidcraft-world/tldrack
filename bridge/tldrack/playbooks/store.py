@@ -199,6 +199,15 @@ class StoredRun(TypedDict, total=False):
     added: list[Added]
 
 
+def _row_step(step: StoredStep, work: Mapping[str, Any]) -> RunRowStep:
+    row = RunRowStep(step=step["step"], title=work["title"], state=step["state"], needs=None)
+    if work.get("artifact"):
+        row["artifact"] = work["artifact"]
+    if "delivery" in step:
+        row["delivery"] = step["delivery"]
+    return row
+
+
 def run_row(run: StoredRun) -> RunRow:
     """A run as a list has it. Each `needs` is None: for an open run that is the caller's to fill in."""
     return RunRow(
@@ -211,17 +220,7 @@ def run_row(run: StoredRun) -> RunRow:
         started_at=run["started_at"],
         ended_at=run["ended_at"],
         title=run["body"]["title"],
-        steps=[
-            RunRowStep(
-                step=step["step"],
-                title=work["title"],
-                state=step["state"],
-                needs=None,
-                **({"artifact": work["artifact"]} if work.get("artifact") else {}),
-                **({"delivery": step["delivery"]} if "delivery" in step else {}),
-            )
-            for step, work in zip(run["steps"], run["body"]["steps"], strict=True)
-        ],
+        steps=[_row_step(step, work) for step, work in zip(run["steps"], run["body"]["steps"], strict=True)],
         caveats=[RunRowCaveat(step=step["step"], **caveat) for step in run["steps"] for caveat in step["caveats"]],
     )
 
@@ -382,6 +381,26 @@ def _added(rows: Iterable[sqlite3.Row]) -> list[Added]:
     return [Added(step=row["step"], saved_as=row["saved_as"]) for row in rows if row["added"]]
 
 
+def _stored_step(conn: sqlite3.Connection, step: sqlite3.Row) -> StoredStep:
+    stored = StoredStep(
+        step=step["step"],
+        state=step["state"],
+        rev=step["rev"],
+        attempt=step["attempt"],
+        note=step["note"],
+        lineage=step["lineage"],
+        result=step["result"],
+        by=step["settled_by"],
+        started_at=step["started_at"],
+        ended_at=step["ended_at"],
+        sub_steps=_sub_steps(conn, step),
+        caveats=_caveats(conn, step),
+    )
+    if step["delivery"]:
+        stored["delivery"] = json.loads(step["delivery"])
+    return stored
+
+
 def _whole(conn: sqlite3.Connection, run: sqlite3.Row) -> StoredRun:
     taught = conn.execute(f"SELECT {_VERSION} FROM playbook_revisions WHERE run = ? ORDER BY rev DESC", (run["id"],))
     rows = _steps(conn, run)
@@ -397,24 +416,7 @@ def _whole(conn: sqlite3.Connection, run: sqlite3.Row) -> StoredRun:
         ended_at=run["ended_at"],
         rev=_run_rev(run),
         body=json.loads(run["body"]),
-        steps=[
-            StoredStep(
-                step=step["step"],
-                state=step["state"],
-                rev=step["rev"],
-                attempt=step["attempt"],
-                note=step["note"],
-                lineage=step["lineage"],
-                result=step["result"],
-                **({"delivery": json.loads(step["delivery"])} if step["delivery"] else {}),
-                by=step["settled_by"],
-                started_at=step["started_at"],
-                ended_at=step["ended_at"],
-                sub_steps=_sub_steps(conn, step),
-                caveats=_caveats(conn, step),
-            )
-            for step in rows
-        ],
+        steps=[_stored_step(conn, step) for step in rows],
         taught=[_version(row) for row in taught],
     )
     if added:

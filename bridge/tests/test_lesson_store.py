@@ -232,13 +232,20 @@ def answer(rack: Rack, store: LessonStore, step: dict) -> tuple[int, object]:
         return 400, {"ok": False, "code": "invalid", "error": ""}
 
 
-def before_applied(reply: dict) -> dict:
-    """A reply as `EXCHANGE` has it, which is from before a lesson could be applied or come from a problem
-    (`schemas/tests/reference-lessons.ts`): each lesson in it without the seven fields that say so. All seven are always there."""
+def before_context(reply: dict) -> dict:
+    """A reply as both exchanges have it, which are from before a finished run said what it went through: each run in it without its
+    `context`, which is always there."""
     for run in (reply.get("run"), *(reply.get("runs") or [])):
         if isinstance(run, dict) and "friction" in run:
             context = run.pop("context")
             assert context["failed_checks"] == int(run["friction"]) and not context["questions"]
+    return reply
+
+
+def before_applied(reply: dict) -> dict:
+    """A reply as `EXCHANGE` has it, which is from before a lesson could be applied or come from a problem
+    (`schemas/tests/reference-lessons.ts`): each lesson in it without the seven fields that say so. All seven are always there."""
+    before_context(reply)
     for lesson in (reply.get("lesson"), *(reply.get("lessons") or [])):
         if isinstance(lesson, dict) and "seq" in lesson:
             fate = [

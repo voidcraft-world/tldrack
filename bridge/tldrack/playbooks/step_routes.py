@@ -60,18 +60,23 @@ def answer_draft(
     return _answer(engine, propose)
 
 
+def _matching(pattern: str, text: object) -> str:
+    if not isinstance(text, str) or not re.fullmatch(pattern, text):
+        raise PlaybookRefused("bad_state", "invalid Canvas artifact receipt")
+    return text
+
+
 def _receipt(reply: tuple[int, dict]) -> Delivery:
     status, value = reply
     if status != 200:
         raise PlaybookRefused("bad_state", "artifact not delivered: " + str(value.get("error", "try again")))
-    row = value.get("artifact") if isinstance(value.get("artifact"), dict) else {}
-    key, identifier, revision = value.get("key"), row.get("id"), row.get("revision")
-    if not all(
-        isinstance(text, str) and re.fullmatch(pattern, text)
-        for pattern, text in ((r"[0-9]{1,6}-[0-9]{1,12}", key), (r"[a-f0-9]{24}", identifier), (r"[a-f0-9]{64}", revision))
-    ):
-        raise PlaybookRefused("bad_state", "invalid Canvas artifact receipt")
-    return Delivery(key=key, id=identifier, revision=revision)
+    artifact = value.get("artifact")
+    row = artifact if isinstance(artifact, dict) else {}
+    return Delivery(
+        key=_matching(r"[0-9]{1,6}-[0-9]{1,12}", value.get("key")),
+        id=_matching(r"[a-f0-9]{24}", row.get("id")),
+        revision=_matching(r"[a-f0-9]{64}", row.get("revision")),
+    )
 
 
 def answer_verb(
