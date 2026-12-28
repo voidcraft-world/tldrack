@@ -16,7 +16,8 @@ names that lineage. So a bridge that stops at any moment leaves a step that says
 It never leaves one that could be started beside a session that is already there. This file starts nothing.
 
 ONE STEP PER DIRECTORY, across every run. A step at work holds the real path of its directory (`holds`). A real path is
-read off the disk, which can take a while, so it is never read under the write lock: the body it comes from cannot change. A
+read off the disk, which can take a while, so it is never read under the write lock: the version or draft it comes from cannot
+change, and an open run's steps are only added to. A
 run that is stopped lets go of its directories, though its sessions may still be at work: those are among the
 `busy_directories` that the engine brings.
 
@@ -31,6 +32,14 @@ A DRAFT IS NO PLAYBOOK. Any rack session may write one, so it is kept in a table
 reads. It never changes. The operator's `accept` is the only way from there to a playbook, or to a new version of the one it
 was written against, and only while that one is still at the rev the draft names. The same draft sent again by its session
 is the one that is there, so an answer that was lost can be asked for again.
+
+JOIN ADDS A DRAFT'S NEW STEPS TO THE OPEN RUN, and is the only thing that changes what a run was asked. It is the operator's
+press, at the draft they saw and with the steps that will wait as they saw them. No step of the run is changed or taken out,
+and one that has begun waits for nothing new. The playbook stays as it is, unless they accept the draft with the same press.
+What joins, and under which id: `wire.py` `joined`. Which step of the playbook it is, if any, is kept with it (`saved_as`).
+
+A DRAFT GIVES WAY only to one of its own session that names it (`propose`, `replaces`), so what the operator reads is the newest
+of what they asked that agent for, and a second proposal takes nothing else off the page.
 
 DELETE TAKES A PLAYBOOK WHOLE, and is the only way anything of one leaves: its versions, its runs with all they recorded and
 the drafts of a change to it, in one transaction. A run's rows are what says that a session still works in a directory
@@ -61,6 +70,7 @@ from tldrack.playbooks.wire import (
     PLAYBOOK_CAVEATS_MAX,
     PLAYBOOK_DRAFTS_MAX,
     PLAYBOOK_LINE_MAX,
+    PLAYBOOK_MAX_BYTES,
     PLAYBOOK_REFUSALS,
     PLAYBOOK_RUNS_MAX,
     PLAYBOOK_SESSIONS_MAX,
@@ -71,6 +81,7 @@ from tldrack.playbooks.wire import (
     PLAYBOOK_VERSIONS_MAX,
     PLAYBOOK_VERSIONS_PAGE,
     PLAYBOOKS_MAX,
+    Added,
     AcceptAction,
     ArchiveAction,
     Before,
@@ -83,6 +94,7 @@ from tldrack.playbooks.wire import (
     Draft,
     DraftAuthor,
     DraftRow,
+    JoinAction,
     KeepAction,
     LastRun,
     Learned,
@@ -109,6 +121,7 @@ from tldrack.playbooks.wire import (
     changes,
     folds,
     freed,
+    joined,
     next_state,
     unready,
 )
@@ -158,8 +171,8 @@ class StoredStep(TypedDict):
     caveats: list[Caveat]
 
 
-class StoredRun(TypedDict):
-    """The wire's `Run` without `learned`."""
+class StoredRun(TypedDict, total=False):
+    """The wire's `Run` without `learned`. `added` alone can be missing."""
 
     id: str
     seq: int
@@ -173,6 +186,7 @@ class StoredRun(TypedDict):
     body: Body
     steps: list[StoredStep]
     taught: list[Version]
+    added: list[Added]
 
 
 def run_row(run: StoredRun) -> RunRow:
@@ -321,7 +335,7 @@ def _steps(conn: sqlite3.Connection, run: sqlite3.Row) -> list[sqlite3.Row]:
 
 
 def _run_rev(run: sqlite3.Row) -> int:
-    """1 while it is open, 2 once it is over: nothing else about a run changes."""
+    """1 while it is open, 2 once it is over. Steps that join it move no rev: nobody's press is about a step it did not see."""
     return 1 if run["state"] == "open" else 2
 
 
@@ -339,9 +353,15 @@ def _caveats(conn: sqlite3.Connection, step: sqlite3.Row) -> list[Caveat]:
     return [Caveat(text=row["text"], again=bool(row["again"])) for row in rows]
 
 
+def _added(rows: Iterable[sqlite3.Row]) -> list[Added]:
+    return [Added(step=row["step"], saved_as=row["saved_as"]) for row in rows if row["added"]]
+
+
 def _whole(conn: sqlite3.Connection, run: sqlite3.Row) -> StoredRun:
     taught = conn.execute(f"SELECT {_VERSION} FROM playbook_revisions WHERE run = ? ORDER BY rev DESC", (run["id"],))
-    return StoredRun(
+    rows = _steps(conn, run)
+    added = _added(rows)
+    whole = StoredRun(
         id=run["id"],
         seq=run["seq"],
         playbook=run["playbook_id"],
@@ -367,10 +387,13 @@ def _whole(conn: sqlite3.Connection, run: sqlite3.Row) -> StoredRun:
                 sub_steps=_sub_steps(conn, step),
                 caveats=_caveats(conn, step),
             )
-            for step in _steps(conn, run)
+            for step in rows
         ],
         taught=[_version(row) for row in taught],
     )
+    if added:
+        whole["added"] = added
+    return whole
 
 
 def _open_runs(conn: sqlite3.Connection) -> list[StoredRun]:
@@ -560,6 +583,11 @@ class PlaybookStore:
             ).fetchone()
             if known is not None:
                 return known["id"]
+            if "replaces" in said:
+                old = _draft_row(conn, said["replaces"])
+                if (old["lineage"], old["playbook"]) != (author["lineage"], playbook):
+                    raise PlaybookRefused("unknown_draft", "a session replaces a draft of its own, of the same playbook")
+                conn.execute("DELETE FROM playbook_drafts WHERE seq = ?", (old["seq"],))
             if conn.execute("SELECT COUNT(*) FROM playbook_drafts").fetchone()[0] >= PLAYBOOK_DRAFTS_MAX:
                 waiting = f"{PLAYBOOK_DRAFTS_MAX} drafts wait for the operator, the most that may: one has to be accepted or"
                 raise PlaybookRefused("full", f"{waiting} discarded first. Nothing was stored")
@@ -596,6 +624,52 @@ class PlaybookStore:
                 return self._create(conn, body, Made(by="draft"))
             self._write(conn, head, body, Made(by="draft"))
             return _playbook(_head(conn, head["id"]))
+
+    def join(self, action: JoinAction, saved_directories: Iterable[str]) -> StoredRun:
+        """The operator's `join`: the new steps of a draft, or of the body they made of it, are in the open run, and it is gone.
+        With `save` it is a version of the playbook too."""
+        with self.db.read() as conn:
+            body: Body = action["body"] if "body" in action else json.loads(_draft_row(conn, action["draft"])["body"])
+        usable = usable_directories(body, saved_directories)
+        with self.db.write() as conn:
+            draft, run = _draft_row(conn, action["draft"]), self._at_rev(conn, action)
+            if draft["playbook"] != run["playbook"]:
+                raise PlaybookRefused("bad_state", "that draft is of another playbook than the run")
+            head = _head(conn, run["playbook_id"])
+            if draft["rev"] != head["rev"]:
+                raise _stale(_playbook(head))
+            if run["state"] != "open":
+                raise PlaybookRefused("run_over", "the playbook run has ended")
+            rows = _steps(conn, run)
+            states = {step["step"]: step["state"] for step in rows}
+            made = joined(json.loads(run["body"]), _added(rows), states, json.loads(head["body"]), body)
+            if made is None:
+                raise PlaybookRefused("bad_state", "no new step of this draft can join the run")
+            if made.waits != action["waits"]:
+                raise PlaybookRefused("bad_state", "a step that was to wait for the new ones has begun: look at the run again")
+            fresh = made.body["steps"][-len(made.added) :]
+            named = Body(**{**body, "steps": fresh})
+            if empty := unready(named):
+                raise PlaybookRefused("not_runnable", "each new step says what to do", {"steps": empty})
+            if unsaved := unsaved_steps(named, usable):
+                raise PlaybookRefused("unknown_directory", "a step's directory is not a saved one", {"steps": unsaved})
+            text = compact_json(made.body)
+            if utf8_bytes(text) > PLAYBOOK_MAX_BYTES:
+                raise PlaybookRefused("full", f"a run holds at most {PLAYBOOK_MAX_BYTES} bytes of steps: nothing was stored")
+            size = run["bytes"] + utf8_bytes(text) - utf8_bytes(run["body"]) + len(fresh) * RESULT_ROOM_BYTES
+            conn.execute("UPDATE playbook_runs SET body = ?, bytes = ? WHERE seq = ?", (text, size, run["seq"]))
+            first = freed(made.body["steps"], {**states, **dict.fromkeys(made.added, "waiting")})
+            for place, name in enumerate(made.added, start=len(states)):
+                state = "ready" if name in first else "waiting"
+                _insert(conn, "playbook_run_steps", run=run["seq"], ord=place, step=name, state=state, added=1)
+            conn.execute("DELETE FROM playbook_drafts WHERE seq = ?", (draft["seq"],))
+            if action["save"]:
+                self._write(conn, head, body, Made(by="draft"))
+                # Also one that joined alone before: the draft had it, so the playbook has it now.
+                saved = "UPDATE playbook_run_steps SET saved_as = ? WHERE run = ? AND step = ? AND added = 1 AND saved_as IS NULL"
+                conn.executemany(saved, [(name, run["seq"], step) for name, step in made.ids.items()])
+            self._hold_room(conn)
+            return _whole(conn, _run(conn, action["run"]))
 
     def discard(self, action: DiscardAction) -> None:
         with self.db.write() as conn:
@@ -985,7 +1059,7 @@ class PlaybookStore:
         return _Held(run, step)
 
     @staticmethod
-    def _at_rev(conn: sqlite3.Connection, action: OpenRunAction) -> sqlite3.Row:
+    def _at_rev(conn: sqlite3.Connection, action: OpenRunAction | JoinAction) -> sqlite3.Row:
         run = _run(conn, action["run"])
         if _run_rev(run) != action["if_rev"]:
             raise PlaybookRefused("stale_rev", "the playbook run has changed since that rev", {"run": _whole(conn, run)})

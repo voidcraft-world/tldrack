@@ -254,7 +254,7 @@ the findings page starts one that reads `tldrack fix brief` (`fix-jobs.e2e.ts`, 
 reports to what is resolved, and `lesson-cards.e2e.ts`, one lesson from REFLECT to MARK FIXED, by keys and on a phone). The `gh` of such a rack is a double too, so no journey asks GitHub: it says of each pull request what
 the journey named with `review_double.github`. The steps
 of a playbook run are the same doubles, started by the bridge's own engine: each runs `tldrack playbook brief` by itself, and
-the journey types its `ask` and `done` into its pane (`playbooks.e2e.ts`, `playbooks-learned.e2e.ts`, and
+the journey types its `ask` and `done` into its pane (`playbooks.e2e.ts`, `playbooks-learned.e2e.ts`, `playbooks-ask.e2e.ts` for a step that joins an open run, and
 `accessibility.e2e.ts` for a board that runs). So is the session that REFLECT or MAKE A LESSON starts, which sends the answer the journey left
 for it (`lessons.e2e.ts`, `problem-lesson.e2e.ts`). A double proves the transport and never what a model finds, nor whether a
 lesson is any good. The invented cases and the

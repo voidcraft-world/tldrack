@@ -8,7 +8,7 @@
  *
  * Every value here is drawn as text. Free of the DOM.
  */
-import { playbook_changes, type PlaybookBody, type PlaybookStep } from '@tldrack/schemas/playbooks';
+import { playbook_changes, playbook_clear_place, type PlaybookBody, type PlaybookStep } from '@tldrack/schemas/playbooks';
 
 export interface FieldView {
     label: string;
@@ -140,13 +140,7 @@ export function draft_view(from: PlaybookBody | null, to: PlaybookBody): DraftVi
 /** A card of a removed step is drawn where it was, or below the others when another step has that place now. */
 export function removed_steps(view: DraftView): PlaybookStep[] {
     const there = view.steps.filter(({ change }) => change !== 'removed').map(({ step }) => step.position);
-    const room = { x: 260, y: 140 };
-    return view.steps.flatMap(({ step, change }) => {
-        if (change !== 'removed') return [];
-        let { position } = step;
-        const taken = there.some(({ x, y }) => Math.abs(x - position.x) < room.x && Math.abs(y - position.y) < room.y);
-        if (taken) position = { x: position.x, y: Math.max(...there.map(({ y }) => y)) + room.y };
-        there.push(position);
-        return [{ ...step, position }];
-    });
+    return view.steps.flatMap(({ step, change }) =>
+        change === 'removed' ? [{ ...step, position: playbook_clear_place(step.position, there) }] : []
+    );
 }

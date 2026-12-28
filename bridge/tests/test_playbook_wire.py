@@ -220,6 +220,29 @@ def test_what_has_no_place_is_laid_out(case):
     assert given == case["steps"]
 
 
+def _card(name, after, title=None, at=(0, 0)):
+    return {"id": name, "kind": "you", "title": title or name, "after": after, "position": {"x": at[0], "y": at[1]}}
+
+
+@pytest.mark.parametrize("case", EXCHANGE["joins"], ids=lambda case: case["why"])
+def test_the_new_steps_of_a_draft_join_an_open_run(case):
+    def body(cards):
+        return {"steps": [_card(name, **one) for name, one in cards.items()]}
+
+    run = body(case["run"])
+    before = copy.deepcopy(run)
+    got = wire.joined(run, case.get("added", []), case["states"], body(case["base"]), body(case["draft"]))
+    said = got and {
+        "after": {step["id"]: step["after"] for step in got.body["steps"]},
+        "places": [[step["position"]["x"], step["position"]["y"]] for step in got.body["steps"][-len(got.added) :]],
+        "added": got.added,
+        "waits": got.waits,
+        "ids": got.ids,
+    }
+    assert said == case["joined"]
+    assert run == before
+
+
 @pytest.mark.parametrize("case", EXCHANGE["folds"], ids=lambda case: case["why"])
 def test_a_save_folds_only_a_plain_one(case):
     assert wire.folds({**case, "at": 1000}, case["pinned"], 1000 + case["after"]) is case["folds"]
