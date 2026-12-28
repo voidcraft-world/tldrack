@@ -892,6 +892,28 @@ def codex_reply_command(status_port: int, event: str) -> str:
     )
 
 
+#: How long Claude waits for the answer to an `http` relay. The answer carries a mission's briefing, a LEAD's role and the
+#: refusal of a LEAD's edit, and an agent that stops waiting goes on without them. It was 2 until 2026-12-28, which a
+#: loaded machine (load 59 on 12 cores) overran. A bridge that is down refuses the connection at once, so only a wedged
+#: one costs the whole wait, on every tool call: hence not longer.
+HTTP_RELAY_TIMEOUT_SECONDS = 5
+
+
+def _waits_too_briefly(document: object, status_port: int) -> bool:
+    """Does an `http` relay to this bridge give up before `HTTP_RELAY_TIMEOUT_SECONDS`? No timeout is Claude's own
+    default, which is longer, and a longer one is the operator's choice. Pure."""
+    hooks = document.get("hooks") if isinstance(document, dict) else None
+    for groups in hooks.values() if isinstance(hooks, dict) else ():
+        for group in groups if isinstance(groups, list) else ():
+            entries = group.get("hooks") if isinstance(group, dict) else None
+            for entry in entries if isinstance(entries, list) else ():
+                if is_relay_entry(entry, status_port) and entry.get("type") == "http":
+                    timeout = entry.get("timeout")
+                    if isinstance(timeout, (int, float)) and timeout < HTTP_RELAY_TIMEOUT_SECONDS:
+                        return True
+    return False
+
+
 def is_relay_entry(entry: object, status_port: int | None = None) -> bool:
     """Is this hook entry the bridge's relay — the `command` (curl) form or the
     `http` form — to `status_port`, or to any port when it is None? Pure."""
@@ -962,6 +984,8 @@ def hooks_missing(kind: str, document: object, status_port: int, events: Iterabl
         # Still the curl relay (three forks per event) where http serves: an
         # install moves it to `http` (main.hook_http_entry owns why).
         missing.append("transport:http")
+    if _waits_too_briefly(document, status_port):
+        missing.append("timeout")  # an install rewrites the relay with today's wait
     status_line = document.get("statusLine") if isinstance(document, dict) else None
     command = status_line.get("command") if isinstance(status_line, dict) else None
     if not (isinstance(command, str) and STATUSLINE_MARKER in command):
