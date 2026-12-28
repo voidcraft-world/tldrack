@@ -69,10 +69,10 @@ def brief() -> None:
 def ready(link: str) -> None:
     """Say that the pull request at URL fixes the problem or makes the lesson code, and that its checks are what they should be.
 
-    It then waits for the operator with that link."""
+    The rest is the rack's or the operator's."""
     answer = _settle(verb="ready", pr=link)
     click.echo(f"{'ready already' if answer['replayed'] else 'ready'}: {answer['pr']}")
-    click.echo("The operator decides about it. Do nothing more for this job.")
+    click.echo("The rest is the rack's or the operator's. Do nothing more for this job.")
 
 
 @fix.command(context_settings={"ignore_unknown_options": True})  # a reason may begin with a dash

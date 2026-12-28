@@ -57,6 +57,7 @@ FIX_WAITS_ITSELF = ("turn", "checks", "repairing", "merging")
 FIX_WAITS_OPERATOR = (
     "asks",
     "no_checkmark",
+    "flagged",
     "not_ready_again",
     "head_unknown",
     "pushed",

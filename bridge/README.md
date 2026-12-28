@@ -165,7 +165,7 @@ Nothing starts, lands or is resolved by itself, unless [the START asked for it](
 | Button | A press starts | What it costs | What it never does |
 |---|---|---|---|
 | **FIX**, **FIX n**, **FIX ALL** | Nothing yet. A box shows how many agents, in which repositories and how many at once. Its **START** starts one session for each ticked problem | Each session counts against your plan like any other, on the account AUTO picks. It has no cap of its own | Merge, deploy or resolve |
-| **Then merge and resolve**, a switch in that box | The same agents, and then [the rest by itself](#a-fix-that-finishes-by-itself). The button reads **START n · THEN MERGE** | The same, and up to two repairs for each job | Merge without the ✅, or past a check that fails |
+| **Then merge and resolve**, a switch in that box | The same agents, and then [the rest by itself](#a-fix-that-finishes-by-itself). The button reads **START n · THEN MERGE** | The same, and up to two repairs for each job | Merge past a ⚠️, or past a check that fails |
 | **RESOLVE ALL FIXED** | No agent. It lists every problem that waits with a fix, and asks GitHub through your `gh` which have landed. **RESOLVE n** resolves the ticked ones | Nothing of your plan | Tick a fix that is not known to have landed. You can |
 | **MAKE A LESSON** | One session that reads the reports of a problem and drafts one lesson ([LEAD lessons](#lead-lessons)) | One session on your plan | Keep the lesson |
 | **FIX**, **FIX ALL** on a lesson | The same: the box, then one session for each lesson | The same | Merge, or mark the lesson fixed |
@@ -203,7 +203,7 @@ Switch on **Then merge and resolve** in the box that FIX opens, and press **STAR
 resolves the problem and closes the session, and you press nothing more. The switch is off the first time. After that it is as
 your last START had it, in this browser. It is for problems and not for lessons.
 
-Before you can press START, the box names each repository whose pull requests get no checks. There the ✅ alone is asked.
+Before you can press START, the box names each repository whose pull requests get no checks. There only a ⚠️ holds one back.
 
 You can change your mind until the merge is sent:
 
@@ -217,15 +217,17 @@ The bridge merges only when all of this holds at that moment:
 
 - the job is ready, and its problem still waits with this pull request;
 - the pull request comes from the job's own branch, into the default branch, and has had no push since the agent said it was ready;
-- the session's latest turn has the ✅, which needs the `laya` plugin or your own label;
-- its checks pass. In a repository whose pull requests get no checks, the ✅ is all there is;
+- the session's latest turn was judged, by the `laya` plugin or by your own label, and has no ⚠️. It needs no ✅;
+- its checks pass. In a repository whose pull requests get no checks, nothing else looks at the work;
 - it changes nothing that its checks take their verdict from: a workflow, a script that one runs, a linter's or a test runner's
   settings, a recorded baseline, or a test that it removes;
 - it is open, is no draft and merges cleanly, and its session is idle or closed.
 
 When checks fail or there is a conflict, the bridge types one line to the agent that asks it to repair that, at most twice for
 one job. When something else is missing, the row reads **Ready for you** and says why, with the link and **SET ASIDE**. You can then
-merge it yourself and resolve the problem, as ever. If what was missing comes later, a ✅ for one, the job still merges by itself.
+merge it yourself, and the bridge does the rest: within a quarter of an hour it sees that, resolves the problem and closes the
+session. That holds for the commit that was ready, and for a day. If you resolve the problem first and the fix has landed by then, the
+bridge still closes the session. If what was missing comes later, the job still merges by itself.
 
 After the merge the bridge asks GitHub whether it is on the default branch, and only then resolves the problem. If the problem
 was reported again since the agent was first ready, or was grouped or decided, it stays open for you. The line above the list

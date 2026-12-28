@@ -810,7 +810,7 @@ test('one switch makes START merge and resolve, says what that is in these repos
     expect(start().attributes('disabled')).toBeDefined();
     answer();
     await settle();
-    expect(page.get('#start-merge').text()).toMatch(/^Each is merged once it has its ✅ and its checks pass.* Pull requests in tide-table get no checks: there the ✅ alone is asked\.$/);
+    expect(page.get('#start-merge').text()).toMatch(/^Each is merged once it is ready with no ⚠️ and its checks pass.* Pull requests in tide-table get no checks: there only a ⚠️ holds one back\.$/);
     expect(page.get('.start__what').text()).not.toContain('Nothing is merged');
     expect(start().text()).toBe('START 3 · THEN MERGE');
     await click('[data-act="start-fixes"]');
@@ -840,11 +840,11 @@ test('a bridge that finishes nothing by itself gets no switch, also when this br
 test('a row says how far its merge is, and one that waits says why and has its link and SET ASIDE', async () => {
     store = [1, 2, 3, 4].map((seq) => fixed(seq));
     const bridge = with_fixes();
-    ready_jobs(bridge, { waits: 'checks' }, { waits: 'repairing', repairs: 1 }, { waits: 'merging' }, { waits: 'no_checkmark' });
+    ready_jobs(bridge, { waits: 'checks' }, { waits: 'repairing', repairs: 1 }, { waits: 'merging' }, { waits: 'flagged' });
     await open_fixes();
     expect([1, 2, 3, 4].map(word)).toEqual(['Checks run', 'Repairs it (1 of 2)', 'Merging', 'Ready for you']);
     expect(page.get('.desk__line').text()).toBe('0 working · 0 queued · 1 ready · 3 finishing by themselves');
-    expect(line_row(4).get('.fix').text()).toContain('Waits for you: its last turn has no ✅.');
+    expect(line_row(4).get('.fix').text()).toContain('Waits for you: its last turn has a ⚠️, so work may be left.');
     expect(line_row(4).get('.fix a').attributes('href')).toBe(pull(4));
     expect([1, 4].map((seq) => line_row(seq).find('[data-act="stop-fix"]').exists())).toEqual([false, true]);
     expect([1, 2, 3, 4].map((seq) => line_row(seq).find('[data-act="dont-merge"]').exists())).toEqual([true, true, false, true]);
@@ -867,7 +867,7 @@ test('MERGE WHEN GREEN takes two presses, DON’T MERGE one, and one more takes 
     expect(press().attributes('aria-label')).toBe('MERGE WHEN GREEN: Bug 1');
     await press_in(1, 'merge-when-green');
     expect([bridge.actions.length, press().text()]).toEqual([0, 'MERGE WHEN GREEN? PRESS AGAIN']);
-    expect(line_row(1).get('[role=status]').text()).toContain('Where a repository has no checks, the ✅ is enough.');
+    expect(line_row(1).get('[role=status]').text()).toContain('Where a repository has no checks, only a ⚠️ holds it back.');
     await press_in(1, 'merge-when-green');
     expect(bridge.actions).toEqual([{ action: 'finish', job: bridge.jobs[0]!.id, on: true }]);
     expect(press().text()).toBe('DON’T MERGE');
