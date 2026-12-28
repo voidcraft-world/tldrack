@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import vue from '@vitejs/plugin-vue';
 import { defineConfig } from 'vite';
 
+import { font_file_name } from './src/engine/terminal/terminal-fonts.ts';
 import { bench_results } from './src/evals/results-plugin.ts';
 
 /**
@@ -26,6 +27,8 @@ export default defineConfig({
     build: {
         target: 'es2023',
         rollupOptions: {
+            // A bundled typeface keeps a fixed name: ttyd's page asks for it. Owned by terminal-fonts.ts.
+            output: { assetFileNames: (asset) => font_file_name(asset.names) ?? 'assets/[name]-[hash][extname]' },
             input: {
                 index: page('index.html'),
                 review: page('review.html'),

@@ -108,6 +108,9 @@
     "test:accessibility": "node --import ./tests/register.mjs --test tests/e2e/accessibility.e2e.ts"
   },
   "dependencies": {
+    "@fontsource/atkinson-hyperlegible-mono": "^5.3.1",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/jetbrains-mono": "^5.3.1",
     "@fontsource/roboto": "^5.3.1",
     "@mdi/js": "^7.4.47",
     "@tldrack/schemas": "file:../schemas",

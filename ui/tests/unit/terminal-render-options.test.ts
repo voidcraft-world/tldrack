@@ -18,6 +18,7 @@ import {
     device_font_size,
     has_render_override,
     load_render_options,
+    offered_font_families,
     merge_render_overrides,
     render_query,
     save_render_options,
@@ -25,6 +26,7 @@ import {
     type RenderOptionsStorage,
     type TerminalRenderOptions,
 } from '../../src/engine/terminal/terminal-render-options.ts';
+import { BUNDLED_TERMINAL_FONTS, font_file_name } from '../../src/engine/terminal/terminal-fonts.ts';
 
 function options(overrides: Partial<TerminalRenderOptions> = {}): TerminalRenderOptions {
     return { ...DEFAULT_RENDER_OPTIONS, ...overrides };
@@ -239,6 +241,31 @@ test('every offered font family survives clamping unchanged', () => {
     }
 });
 
+test('a face the rack cannot ship is offered only where it is installed', () => {
+    const expressway = (found: boolean) => offered_font_families(() => found).find((font) => font.label.startsWith('Expressway'))!;
+    assert.equal(expressway(true).disabled, false);
+    assert.equal(expressway(true).label, 'Expressway');
+    assert.equal(expressway(false).disabled, true);
+    assert.equal(expressway(false).label, 'Expressway (not installed here)');
+    const others = offered_font_families(() => false).filter((font) => !font.label.startsWith('Expressway'));
+    assert.ok(others.every((font) => !font.disabled));
+});
+
+test('every bundled face is in the menu, leading its own stack', () => {
+    for (const family of BUNDLED_TERMINAL_FONTS) {
+        assert.ok(
+            TERMINAL_FONT_FAMILIES.some((font) => font.stack.startsWith(`"${family}", `)),
+            family
+        );
+    }
+});
+
+test('only a bundled face is built under the fixed name the terminal page asks for', () => {
+    assert.equal(font_file_name(['ibm-plex-mono-latin-700-normal.woff2']), 'fonts/ibm-plex-mono-700.woff2');
+    assert.equal(font_file_name(['roboto-latin-400-normal.woff2']), null);
+    assert.equal(font_file_name(['index.css']), null);
+});
+
 test('the default font family is one the dropdown offers', () => {
     assert.ok(TERMINAL_FONT_FAMILIES.some((font) => font.stack === DEFAULT_RENDER_OPTIONS.font_family));
 });
@@ -283,9 +310,9 @@ function memory_storage(seed: Record<string, string> = {}): RenderOptionsStorage
 const SF_MONO = 'ui-monospace, SFMono-Regular, Menlo, monospace';
 const MONACO = 'Monaco, Menlo, monospace';
 
-test('SF Mono is the default, reached through ui-monospace', () => {
+test('the system mono is the default, and its label claims SF Mono only where a browser draws it', () => {
     assert.equal(DEFAULT_RENDER_OPTIONS.font_family, SF_MONO);
-    assert.equal(TERMINAL_FONT_FAMILIES[0].label, 'SF Mono');
+    assert.equal(TERMINAL_FONT_FAMILIES[0].label, 'System (Menlo in Chrome, SF Mono in Safari)');
 });
 
 test('a save stores ONLY the touched field', () => {

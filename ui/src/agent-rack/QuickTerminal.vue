@@ -30,7 +30,9 @@
             <label
                 >Typeface
                 <select :value="options.font_family" @change="change('font_family', $event)">
-                    <option v-for="font in TERMINAL_FONT_FAMILIES" :key="font.stack" :value="font.stack">{{ font.label }}</option>
+                    <option v-for="font in font_families" :key="font.stack" :value="font.stack" :disabled="font.disabled">
+                        {{ font.label }}
+                    </option>
                 </select>
             </label>
         </template>
@@ -42,17 +44,19 @@
 import {
     MAX_TERMINAL_FONT_SIZE,
     MIN_TERMINAL_FONT_SIZE,
-    TERMINAL_FONT_FAMILIES,
     TERMINAL_FONT_STEP_PX,
     TERMINAL_RENDERERS,
     TERMINAL_THEME_IDS,
     clamp_render_options,
+    offered_font_families,
     type TerminalRenderOptions,
 } from '../engine/terminal/terminal-render-options.ts';
+import { is_proportional_font_installed } from '../engine/terminal/terminal-fonts.ts';
 
 // Each mount owns its terminal, even while transport actions are frozen.
 const props = defineProps<{ options: TerminalRenderOptions; embedded: boolean }>();
 const emit = defineEmits<{ change: [TerminalRenderOptions] }>();
+const font_families = offered_font_families(is_proportional_font_installed);
 function change(key: keyof TerminalRenderOptions, event: Event): void {
     emit('change', clamp_render_options({ ...props.options, [key]: (event.target as HTMLInputElement).value }));
 }

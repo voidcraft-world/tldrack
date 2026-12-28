@@ -40,8 +40,8 @@
  *     the very same tmux session.
  *
  * ── WHY THE DEFAULTS ARE WHAT THEY ARE ─────────────────────────────────────
- * The typeface is the system mono (SF Mono on macOS): side by side in a pane it renders sharper
- * than Monaco, with Menlo a close second. Weight stays 400: macOS dropped subpixel antialiasing
+ * The typeface is the system mono: SF Mono in Safari, Menlo in Chrome, which has no `ui-monospace`.
+ * Both render sharper in a pane than Monaco. Weight stays 400: macOS dropped subpixel antialiasing
  * in Mojave, so a native terminal rasterizes with grayscale antialiasing at 400 too, and a
  * heavier weight "to put back stroke weight" has no basis. Size is 18, larger than a native
  * terminal's usual 12pt, because a rack is read from further back and on large displays. The
@@ -91,27 +91,53 @@ export const TERMINAL_FONT_STEP_PX = 2;
 export const MIN_BRIDGE_FONT_PX = 8;
 export const MAX_BRIDGE_FONT_PX = 120;
 
+export interface TerminalFontFamily {
+    label: string;
+    stack: string;
+    /** Family names to look for on this machine. Set only on a face the rack cannot ship. */
+    installed_as?: readonly string[];
+}
+
 /**
  * The font stacks offered by the rack's FAMILY dropdown, in menu order. The
  * first entry is the default (`DEFAULT_RENDER_OPTIONS` reads it — nothing else
  * may index this list for "the default").
  *
- * Only fonts actually present on macOS are listed (`system_profiler
- * SPFontsDataType`: Monaco, Menlo, PT Mono, Andale Mono, Courier New, and
- * `.SF NS Mono`) — an absent family just falls through its stack, but offering
- * one that can never win is a menu entry that silently does nothing.
+ * Every entry can win: it is on macOS (Menlo, Monaco, PT Mono), the build ships it, or it names
+ * what to look for (`installed_as`) and the menu disables it where that is missing
+ * (`offered_font_families`). An entry that can never win silently does nothing.
  *
- * NOTE the SF Mono entry leads with `ui-monospace`, and that is not
- * interchangeable with the name. The system mono is registered as
- * `.SF NS Mono`; browsers do not match dot-prefixed system families by name, so
- * a stack written `"SF Mono", …` quietly falls through to its next entry.
+ * NOTE the first entry is labelled SYSTEM, not SF Mono: only Safari resolves `ui-monospace`. Chrome
+ * matches neither it nor the name "SF Mono" (macOS registers the face as `.SF NS Mono`), so there the
+ * stack draws Menlo. Its text is stored in browsers that picked it, so changing it blanks their menu.
+ *
+ * Expressway is proportional: xterm gives every letter a cell as wide as its W, so it reads widely
+ * spaced. Two names, because its releases register the family differently.
  */
-export const TERMINAL_FONT_FAMILIES: Array<{ label: string; stack: string }> = [
-    { label: 'SF Mono', stack: 'ui-monospace, SFMono-Regular, Menlo, monospace' },
+export const TERMINAL_FONT_FAMILIES: TerminalFontFamily[] = [
+    { label: 'System (Menlo in Chrome, SF Mono in Safari)', stack: 'ui-monospace, SFMono-Regular, Menlo, monospace' },
+    { label: 'JetBrains Mono', stack: '"JetBrains Mono", Menlo, monospace' },
+    { label: 'IBM Plex Mono', stack: '"IBM Plex Mono", Menlo, monospace' },
+    { label: 'Atkinson Hyperlegible Mono', stack: '"Atkinson Hyperlegible Mono", Menlo, monospace' },
     { label: 'Menlo', stack: 'Menlo, Monaco, monospace' },
     { label: 'Monaco', stack: 'Monaco, Menlo, monospace' },
     { label: 'PT Mono', stack: '"PT Mono", Menlo, monospace' },
+    {
+        label: 'Expressway',
+        stack: 'Expressway, "Expressway Rg", Menlo, monospace',
+        installed_as: ['Expressway', 'Expressway Rg'],
+    },
 ];
+
+/** The menu's rows. `is_installed` answers for this browser (terminal-fonts.ts `is_proportional_font_installed`). */
+export function offered_font_families(
+    is_installed: (families: readonly string[]) => boolean
+): Array<{ label: string; stack: string; disabled: boolean }> {
+    return TERMINAL_FONT_FAMILIES.map(({ label, stack, installed_as }) => {
+        const disabled = installed_as !== undefined && !is_installed(installed_as);
+        return { label: disabled ? `${label} (not installed here)` : label, stack, disabled };
+    });
+}
 
 /** One complete xterm colour theme: the four base keys, the selection pair and all 16 ANSI slots. */
 export interface TerminalTheme {

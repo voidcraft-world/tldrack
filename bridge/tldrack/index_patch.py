@@ -123,6 +123,46 @@ INJECTED_SCRIPT = (
         else window.dispatchEvent(new Event('resize'));
     }
 
+    /* The typefaces the build ships: xterm measures and draws a family only once this document has it.
+       Why the files have fixed names, and what a missing glyph does: owned by
+       ui/src/engine/terminal/terminal-fonts.ts — see the note there. A closed list, so the URL
+       picks one of these files and never names one. No build or an older one is a 404: Menlo stays. */
+    var WEB_FONTS = ['JetBrains Mono', 'IBM Plex Mono', 'Atkinson Hyperlegible Mono'];
+    var web_font_ready = false;
+
+    function picked_web_font(search) {
+        var stack = new URLSearchParams(search).get('fontFamily') || '';
+        var first = stack.split(',')[0].trim().replace(/^["']|["']$/g, '');
+        return WEB_FONTS.indexOf(first) === -1 ? null : first;
+    }
+
+    function load_web_font() {
+        var family = picked_web_font(window.location.search);
+        if (!family || typeof FontFace !== 'function') return;
+        var file = '/fonts/' + family.toLowerCase().replace(/ /g, '-') + '-';
+        Promise.all(['400', '700'].map(function (weight) {
+            var face = new FontFace(family, 'url(' + attachment_url(file + weight + '.woff2') + ')', { weight: weight });
+            return face.load();
+        })).then(function (faces) {
+            faces.forEach(function (face) { document.fonts.add(face); });
+            web_font_ready = true;
+            apply_web_font();
+        }).catch(function () { /* the stack's next family is already on screen */ });
+    }
+
+    /* xterm measured the fallback, and setting an option to its own value is a no-op: step off it and back. */
+    function apply_web_font() {
+        var term = window.term;
+        if (!web_font_ready || !term || !term.options) return;
+        var stack = term.options.fontFamily;
+        term.options.fontFamily = 'monospace';
+        term.options.fontFamily = stack;
+        if (typeof term.clearTextureAtlas === 'function') term.clearTextureAtlas();
+        var fit = find_fit_addon(term);
+        if (fit) fit.fit();
+        else window.dispatchEvent(new Event('resize'));
+    }
+
     /* Soft-key table for the remote rack's on-screen key bar. CLOSED, and the
        sequences live HERE rather than in the message: accepting caller-supplied
        bytes would hand a writable tty to whoever can post to this page.
@@ -1389,6 +1429,7 @@ INJECTED_SCRIPT = (
 
     install_scroll_jump();
     install_image_paste();
+    load_web_font();
     install_merge_toggle();
 
     /* Shift+Enter → newline for Claude Code: send backslash+CR (its universal
@@ -1399,6 +1440,7 @@ INJECTED_SCRIPT = (
         if (!term || typeof term.attachCustomKeyEventHandler !== 'function') return;
         clearInterval(poll);
         apply_font_size();  // config usually lands before the WebSocket opens
+        apply_web_font();
         load_merge();
         install_osc52_copy(term);
         update_fx();

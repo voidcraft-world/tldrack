@@ -353,7 +353,7 @@
        and friends), and inherited letter-spacing would push the brackets off the
        glyph they belong to. */
     letter-spacing: 0;
-    font-family: var(--fui-mono, "SF Mono", "Monaco", "Cascadia Code", "Roboto Mono", Consolas, monospace);
+    font-family: var(--fui-mono);
     font-size: var(--fui-close-glyph-size, 0.9rem);
     line-height: 1;
     /* `currentColor` + opacity, NOT a hard-coded white: a panel with a light
@@ -408,7 +408,7 @@
 
 /* Shared monospace tech-text: the "data readout" type used across these pages. */
 .fui-techtext {
-    font-family: "SF Mono", "Monaco", "Cascadia Code", "Roboto Mono", Consolas, monospace;
+    font-family: var(--fui-mono);
     letter-spacing: 0.12em;
     text-transform: uppercase;
 }
@@ -437,7 +437,7 @@
     padding: 1px 8px;
     border: 1px solid;
     border-radius: 2px;
-    font-family: "SF Mono", "Monaco", "Cascadia Code", "Roboto Mono", Consolas, monospace;
+    font-family: var(--fui-mono);
     font-size: 0.68rem;
     font-weight: 600;
     letter-spacing: 0.08em;

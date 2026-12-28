@@ -41,7 +41,8 @@ test('font steps stop at the range boundaries and the preview follows preference
     await page.get('#st-family').setValue(family);
     await page.get('#st-theme').setValue(theme);
     expect(load_render_options()).toMatchObject({ renderer: 'canvas', font_family: family, theme });
-    expect(page.get('pre').element.style.fontFamily).toBe(family);
+    // jsdom drops the quotes a browser keeps.
+    expect(page.get('pre').element.style.fontFamily).toBe(family.replaceAll('"', ''));
 
     localStorage.removeItem(RENDER_OPTIONS_STORAGE_KEY);
     window.dispatchEvent(new StorageEvent('storage', { key: RENDER_OPTIONS_STORAGE_KEY }));

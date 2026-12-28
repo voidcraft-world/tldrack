@@ -147,13 +147,13 @@ const LIVE_FILE_CARD_CSS = `
     .vc-live-card { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; max-width: 80%; }
     .vc-live-card__name { font-size: 28px; font-weight: 600; overflow-wrap: anywhere; }
     .vc-live-card__tag {
-        font-family: 'SF Mono', 'Monaco', 'Cascadia Code', 'Roboto Mono', Consolas, monospace;
+        font-family: ui-monospace, Menlo, 'Cascadia Code', Consolas, monospace;
         font-size: 15px; letter-spacing: 0.14em; color: rgba(214, 180, 128, 0.95);
     }
     .vc-live-card__detail { font-size: 15px; color: rgba(230, 237, 243, 0.7); }
     .vc-live-card__action {
         margin-top: 6px; padding: 8px 22px; cursor: pointer;
-        font-family: 'SF Mono', 'Monaco', 'Cascadia Code', 'Roboto Mono', Consolas, monospace;
+        font-family: ui-monospace, Menlo, 'Cascadia Code', Consolas, monospace;
         font-size: 14px; letter-spacing: 0.12em;
         background: rgba(13, 17, 23, 0.85); color: rgba(176, 255, 240, 0.95);
         border: 1px solid rgba(176, 255, 240, 0.45); border-radius: 2px;
