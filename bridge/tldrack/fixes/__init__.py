@@ -1,14 +1,13 @@
 """Fix jobs: one agent on one problem or one lesson, from the operator's FIX to its pull request.
 
 The rule this package follows: only the operator starts a job, and a job ends in a pull request. Nothing merges unless the
-START that made the job said so (`finish.py`): then the bridge merges it and resolves its problem, never the agent. No lesson
-is retired here.
+START that made the job said so (`finish.py`): then the bridge merges it and resolves its problem, never the agent. A verified merge can apply a lesson.
 
 Who owns what here:
 
 - `wire.py`: the routes, the bounds, the words and the changes a job can make. The Python twin of `schemas/src/fixes.ts`,
   which owns the shapes and the why.
-- `landed.py`: `POST /fixes/landed`, whether a fix is on its default branch. Asked of GitHub, only while a page asks.
+- `landed.py`: `POST /fixes/landed`, whether a fix is on its default branch. Asked by the page and the finisher.
 - `store.py`: the jobs, their moves, the operator's presses and the limit, in rack.sqlite. It starts nothing.
 - `engine.py`: the one thing that starts a job's session, and what it says of the sessions that are there.
 - `finish.py`: the one thing that merges: what must hold, the pace, the repairs, and what follows the merge.

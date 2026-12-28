@@ -3,7 +3,7 @@
  * FIX, two at a time. The bridge restarts while two agents are at work and none has read its brief: both go on, and nothing is
  * started twice. One says that it cannot, which lets the third start. Two are ready, and GitHub says that one has landed.
  * RESOLVE ALL FIXED settles that one and leaves the other. Then a lesson that three reports taught is fixed, its pull request
- * lands, and MARK ALL FIXED retires it. The page stays open all along.
+ * lands, and the bridge applies it automatically. The page stays open all along.
  *
  * The bridge, its engine, the worktrees and the panes are real. The agents are doubles and so is the `gh` that says what
  * landed: owned by `scripts/review_double.py`. So this says nothing of whether an agent would fix anything. One row's presses,
@@ -79,7 +79,7 @@ describe('from reports to what is settled', { timeout: 240_000 }, () => {
 
     before(async () => {
         await start_rack({ reviewer: 'double', lesson_draw: 0 });
-        origin_repository();
+        origin_repository('example/shop');
         for (const key of ['shared_memory', 'lead_lessons']) await set_feature(key, true);
         // As GitHub has it before any of them is claimed: the bridge keeps an answer that is not `landed` for a minute.
         review_double.github({ [LANDS]: 'landed', [WAITS]: 'open', [APPLIES]: 'landed' });
@@ -178,14 +178,11 @@ describe('from reports to what is settled', { timeout: 240_000 }, () => {
         const { status, said } = await worker_brief(await fixer_of(lesson));
         assert.deepEqual([status, said.includes(LESSON)], [0, true], said);
         await agent_says(lesson, ['ready', '--pr', APPLIES]);
-        await act('show-fixed', 'MARK ALL FIXED · 1');
-        assert.equal((await read_lessons<LessonDetailReply>({ id: lesson })).lesson!.state, 'kept', 'landed or not, only the operator retires one');
-        await act('resolve-fixed', 'MARK 1 FIXED');
-        await says(/^Marked 1 (of 1 )?lesson fixed\./);
+        await eventually('merged lesson applied', async () => (await read_lessons<LessonDetailReply>({ id: lesson })).lesson?.applied);
         const { state, applied } = (await read_lessons<LessonDetailReply>({ id: lesson })).lesson!;
         assert.deepEqual([state, applied?.link], ['retired', APPLIES]);
-        await section.locator('[data-fold="all"] > summary').click({ timeout });
-        await section.locator('.all__row', { hasText: CUE }).click({ timeout });
+        await section.locator('[data-view="history"]').click({ timeout });
+        await section.locator('.queue__row', { hasText: CUE }).click({ timeout });
         await section.locator(`[data-card="${lesson}"][data-stage="fixed"]`).getByText('Became code in').waitFor({ timeout });
         assert.deepEqual(problems(), []);
     });

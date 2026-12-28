@@ -4,7 +4,7 @@ LANDED MEANS ON THE DEFAULT BRANCH, for a pull request and for a commit alike, s
 an ancestor of `HEAD`, which on GitHub is the default branch? A pull request that merged into another branch is `open` until
 its merge commit is there. The words are `schemas/src/fixes.ts`'s.
 
-NOTHING IS ASKED UNLESS A PAGE ASKS, or a job that merged by itself has to prove it (`finish.py`). There is no timer here. What was answered is kept in memory: `landed` for good, anything
+NOTHING IS ASKED UNLESS A PAGE ASKS, or the finisher checks a problem or lesson PR (`finish.py`). There is no timer here. What was answered is kept in memory: `landed` for good, anything
 else for `PAUSE_SECONDS`, after which the next read asks again. A restart forgets it, which costs one more read.
 
 A READ IS BOUNDED THREE WAYS: `ASKED_MAX` links, `CALLS_AT_ONCE` calls, and `READ_SECONDS` in all, past which no call can run

@@ -44,6 +44,10 @@ this and took nothing back: the rest follows as after a merge of its own. When t
 session, which is closed if the fix has landed and rows 4 and 7 hold for it. At another commit it is theirs, as is all of a problem
 that they decided in another way.
 
+LESSON JOBS NEVER MERGE HERE. With Shared memory and LEAD lessons on, a current claim in the job’s repository is applied
+once GitHub proves the merge on the default branch. No tab, live session or finish request is needed. Check one per pass,
+oldest due first, backing off to LAST_PAUSE while it waits. A restart picks up outstanding claims from the store.
+
 SWITCHED OFF, nothing here runs. What was sent before that is looked at once it is on again.
 
 TEXT STAYS ON ITS ROUTE. A log line here has the type of an error or a job's id, and what `gh` printed goes nowhere.
@@ -57,8 +61,8 @@ from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 from tldrack.fixes.engine import session_now
-from tldrack.fixes.finishes import Finish, FixFinishes, Tell
-from tldrack.fixes.landed import GitHub
+from tldrack.fixes.finishes import Finish, FixFinishes, LessonClaim, Tell
+from tldrack.fixes.landed import PAUSE_SECONDS, GitHub
 from tldrack.fixes.own_checks import Changed, decides
 from tldrack.fixes.store import StoredJob
 from tldrack.fixes.wire import FIX_REPAIRS_MAX, fix_is_lesson, fix_pull_request
@@ -169,6 +173,7 @@ class FixFinisher(SessionEngine):
     finishes: FixFinishes
     rack: Rack
     _paces: dict[str, _Pace] = field(default_factory=dict, init=False, repr=False)
+    _lesson_checks: dict[str, tuple[float, float]] = field(default_factory=dict, init=False, repr=False)
     _bases: dict[str, tuple[str, float]] = field(default_factory=dict, init=False, repr=False)
     _history: MergedHistory = field(init=False, repr=False)
 
@@ -212,18 +217,38 @@ class FixFinisher(SessionEngine):
             if not self._may():
                 return
             waiting = self.finishes.open()
-            self._open = bool(waiting)  # a `ready` after the read wakes the thread, which reads again
+            claims = self.finishes.lesson_claims()
+            self._open = bool(waiting or claims)  # a ready after either read wakes the thread again
             self._paces = {one.job["id"]: self._paces[one.job["id"]] for one in waiting if one.job["id"] in self._paces}
             live = self.rack.sessions() if waiting else None
-            if live is None:
-                return
             moved = False
             for one in waiting:
-                if not self._may():
+                if live is None or not self._may():
                     break
                 moved = self._advance_one(one, live) or moved
+            moved = self._check_lesson(claims) or moved
         if moved:
             self.rack.changed()
+
+    def _check_lesson(self, claims: list[LessonClaim]) -> bool:
+        now = self.monotonic()
+        self._lesson_checks = {c.job: self._lesson_checks.get(c.job, (now, PAUSE_SECONDS)) for c in claims}
+        if not claims or not self._may() or not self.finishes.store.lessons_on():
+            return False
+        claim = min(claims, key=lambda c: self._lesson_checks[c.job][0])
+        due, pause = self._lesson_checks[claim.job]
+        if now < due:
+            return False
+        self._lesson_checks[claim.job] = (now + pause, min(2 * pause, LAST_PAUSE))
+        try:
+            pr = repo_of(claim.link)
+            slug = self.rack.slug(claim.repository)
+            if not slug or not pr or slug.lower() != pr[0].lower():
+                return False
+            return self.rack.landed(claim.link) == "landed" and self._may() and self.finishes.apply_landed(claim)
+        except Exception as err:  # noqa: BLE001 — a failed read or a full lesson must not hold other jobs
+            self._log(f"fixes: {claim.job} could not be applied ({type(err).__name__})")
+            return False
 
     def _may(self) -> bool:
         return not self._stopped.is_set() and self.rack.on()

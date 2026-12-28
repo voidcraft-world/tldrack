@@ -25,7 +25,7 @@ cancelled one is dropped whole. `recover` ends what a stopped bridge left runnin
 
 FULL IS A REFUSAL, NEVER AN EVICTION. A running attempt counts for the most it can end with (`ATTEMPT_ROOM_BYTES`) and for
 the lesson it may draft. A press with no room for that is refused before anything is sent, and an end never asks for room,
-so no answer is paid for and then lost. Only the operator's decisions may use the last LESSON_STORE_DECISION_BYTES.
+so no answer is paid for and then lost. Only decisions may use the last LESSON_STORE_DECISION_BYTES.
 
 WHAT BECAME OF A LESSON IS READ, NEVER STORED BESIDE IT (`_whole`): its runs from what its steps were given, its newest claim and
 what took its place from its history, and that it came back from the runs that ended after that and taught it again. Of a problem
@@ -671,12 +671,16 @@ class LessonStore:
     def decide(self, action: KeepAction | DecideAction | AppliedAction) -> Stored:
         """Record the operator's decision, if the lesson is still at the rev it was read at."""
         with self.db.write() as conn:
-            found = _lesson(conn, action["id"])
-            if found["rev"] != action["if_rev"]:
-                (now,) = _whole(conn, [found])
-                raise LessonRefused("stale_rev", "the lesson has changed since that rev", {"lesson": now})
-            (decided,) = _whole(conn, [self._decide(conn, found, action)])
-            return decided
+            return self.decide_in(conn, action)
+
+    def decide_in(self, conn: sqlite3.Connection, action: KeepAction | DecideAction | AppliedAction) -> Stored:
+        """A decision in the same transaction as the fix job check (fixes/finishes.py)."""
+        found = _lesson(conn, action["id"])
+        if found["rev"] != action["if_rev"]:
+            (now,) = _whole(conn, [found])
+            raise LessonRefused("stale_rev", "the lesson has changed since that rev", {"lesson": now})
+        (decided,) = _whole(conn, [self._decide(conn, found, action)])
+        return decided
 
     def wrong(self, said: Wrong, run_id: str, step_id: str) -> Reported:
         """Record that a lesson is wrong, from a step that was given it. The same words from the same step are one report."""

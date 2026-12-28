@@ -38,8 +38,8 @@
  *   up to it. An assignment names the rev it gave, and a later edit does not change what that step reads.
  * - **`expired` is never stored.** It is read from a kept lesson's date (`lesson_standing`).
  * - **An applied lesson became code.** The decision `applied` retires it and names the change that took its place, so no later
- *   step is given it. A session that wrote such a change adds a `claimed` entry, which moves the rev and no state: only the
- *   operator applies a lesson. How that session is started and what it may say: owned by fixes.ts — see the notes there.
+ *   step is given it. A session that wrote such a change adds a `claimed` entry, which moves the rev and no state.
+ *   Automatic application after a verified merge: owned by `bridge/tldrack/fixes/finish.py` — see the note there.
  * - **An applied lesson can come back.** It stays among the known ones of a packet. When a run that ended after it was applied
  *   is read and answers `same_as` with it, the change did not work. That is counted, and changes no state and no rev. A problem
  *   that taught it brings it back with one more report after that, read again or not.
@@ -554,7 +554,7 @@ export function lesson_next_state(state: LessonState, event: LessonDecided | 'wr
 
 /**
  * Where an applied lesson that came back stands. `applied_came_back`: nothing was claimed since it was applied, so there is
- * something to do. `applied_fix_waits`: a claim since then waits for the operator. A claim is newer by its rev, never by its time.
+ * something to do. `applied_fix_waits`: a later claim awaits verification. A claim is newer by its rev, never by its time.
  */
 export const LESSON_BACKS = ['applied_came_back', 'applied_fix_waits'] as const;
 export type LessonBack = (typeof LESSON_BACKS)[number];
@@ -576,7 +576,7 @@ export function lesson_expires_at({ state, expires_at }: Pick<LessonRecord, 'sta
 export const lesson_words_schema = z.object({ ...words_fields, scope: lenient(lesson_scope_schema) }).refine(fits_a_brief, WORDS_MESSAGE);
 export type LessonWords = z.infer<typeof lesson_words_schema>;
 
-/** A change that takes a lesson's place, and when it was named: by a session that claims it, or by the operator's `applied`. */
+/** A change that takes a lesson's place, and when it was named: by a session that claims it, or by an `applied` decision. */
 const change_schema = z.object({ link: finding_link_schema, at: at_schema });
 
 /** A worker's report that a lesson it was given is wrong. The bridge adds the run and the step from its pane. */

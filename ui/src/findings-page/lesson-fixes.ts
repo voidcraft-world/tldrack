@@ -1,6 +1,6 @@
 /**
  * A lesson as the subject of a fix job (`fix-rows.ts`), and MARK FIXED over one or many (`ResolveFixed.vue`). A claim is some
- * session's word that a pull request turns the lesson into code, and `applied` is the operator's: owned by
+ * session's word that a pull request turns the lesson into code, and `applied` records the decision: owned by
  * `schemas/src/lessons.ts` — see the notes there.
  *
  * ONE THAT CAME BACK IS TO DO AGAIN, by the bridge's word (`back`) and never by what this page would make of its counts. Its fix is
@@ -43,7 +43,7 @@ export function lesson_subject(lesson: LessonRecord, now: number): FixSubject {
         beside: came_back_text(lesson, String) === null ? '' : ' · came back',
         rest: back || (is_kept && is_known) ? 'todo' : applied ? 'done' : null,
         settled: !back && (state === 'retired' || state === 'dropped'),
-        settled_at: null, // only the operator marks a lesson fixed
+        settled_at: null,
         startable: is_known,
         fix: change && { ref: change.link, at: change.at },
         waits,

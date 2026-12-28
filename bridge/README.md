@@ -284,11 +284,10 @@ A lesson you retire leaves every brief at once. One that is paused or expired st
 **GIVEN TO** on its card names the steps that got it and those that went without, what matched, whether the brief was read, and who
 reported it wrong.
 
-**LESSONS** on the findings page shows one card at a time: when the lesson applies, what to do, a few numbers, and what needs you.
-What waits comes in the order of what to decide: a lesson that came back, one whose pull request landed or is ready, one that
-an agent could not fix, paused, expired, drafts, kept, and then the runs you can read. The numbered squares above the card are all
-of them. After a press the next card comes, and one line says what was done, with **BACK TO IT**. When a press is refused, the card
-stays and says why.
+**LESSONS** opens on **Waiting**. Search by words, repository or pull request and filter by state.
+Choose a row to read the evidence beside the list, or below it on a phone. The arrow keys move through rows and Enter
+opens one. After a decision the next matching item opens. **BACK TO IT** returns to the item you just handled.
+A kept draft stays available for FIX. Keeping advice starts no job.
 
 | Key | Press | What it does |
 |---|---|---|
@@ -299,24 +298,28 @@ stays and says why.
 | R | **REFLECT** | Has a session read the finished run on the card |
 | S | **SKIP** | The next card. Nothing is stored |
 
-**ALL LESSONS** under the card finds any lesson by its words, its repository or its state, also those that are fixed, dropped or retired.
-**AT WORK** lists the fix jobs and the runs that are being read, each with its session.
+**In progress** shows active jobs and runs. **History** lists fixed, retired and dropped lessons, newest first.
+Choose a fixed lesson to see the PR and open its history for each decision. **All** includes every lesson and current run.
+**ALL FINISHED RUNS** loads older runs on demand.
 
 **DO LESSONS HELP?**, last on the page, puts the two groups side by side: how many steps finished with no correction, how many
 were corrected, and how many are unknown or were abandoned. It says how many steps are still needed and about when, or the one
 result with its interval, or that the number is out of reach. Until the number is reached it claims nothing.
 
 A lesson that keeps recurring comes before the others in its state and says in how many runs. **FIX**, on a kept or a paused lesson, has an agent
-turn it into a script, a test, a hook or a skill. **FIX ALL** does so for every such lesson. Both are
+turn it into a script, a test, a hook or a skill. **FIX ALL** does so for each eligible lesson in the filtered list. Both are
 fix jobs, so they need **Shared memory** on as well, and work as [FIX](#what-fix-does) does: the box that shows what would start, the
 states, STOP and SET ASIDE are the same. The line above the card counts every fix job, and says so when some are about problems.
 
-The agent ends with a pull request, which changes nothing about the lesson. Once it has landed, press **MARK FIXED**, or **MARK
-ALL FIXED** for every one that landed. The card's own button works before GitHub says that it landed. The lesson then leaves
-every brief, and ALL LESSONS shows it as **Fixed**, with the link to what took its place. When a later run teaches it again,
-it is the first card and names that run: the code did not hold. Such a lesson, and no other that is settled, has **FIX AGAIN**. Its agent
-is told which change was made and what came after it, and the lesson stays out of every brief meanwhile. Once the new pull request has
-landed, mark it fixed again: from then on only what comes after that brings it back, and the history keeps both.
+Merge the fix job's pull request as usual. With both switches on, the bridge checks GitHub through your `gh`, even
+when the page is closed. Once the merge reaches the job repository's default branch, the rack marks the lesson
+**Fixed**, records the link and reason in **History**, and removes the advice from worker briefs. The bridge checks
+again after a restart. Checks back off to every 15 minutes for an outstanding PR.
+
+A job you set aside stays aside. If the lesson changed after the claim or GitHub cannot verify the merge, review
+the change yourself. **MARK FIXED** and **MARK ALL FIXED** remain available for manual decisions.
+If a later run or report brings the lesson back, **FIX AGAIN** starts a new job. The lesson stays out of briefs
+and its history keeps both changes.
 
 Switch on **LEAD lessons** in Settings → Features. It needs no login of its own. Nothing starts until you press **REFLECT**
 on a run:

@@ -61,8 +61,8 @@ async function scan_fixes(session: string, findings: Page, results: Awaited<Retu
     await tab('LESSONS');
     await come_back(findings);
     await findings.locator(`[data-card="${lesson}"]`).waitFor({ timeout });
-    await findings.locator('[data-fold="all"] > summary').click({ timeout });
-    results.push(await scan('Lessons · One card, and all of them', findings));
+    await findings.locator('[data-view="all"]').click({ timeout });
+    results.push(await scan('Lessons · List and detail', findings));
     await act('fix').click({ timeout });
     await findings.locator('[data-act="start-fixes"]:enabled').waitFor({ timeout });
     results.push(await scan('Lessons · What FIX starts', findings));

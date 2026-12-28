@@ -29,9 +29,30 @@ from typing import Any, NamedTuple
 from tldrack.findings import FindingProblems, FindingRefused, FindingStore
 from tldrack.fixes.store import FixRefused, FixStore, StoredJob, known_job, note_finish, problem_revs, set_finish
 from tldrack.fixes.wire import FIX_REPAIRS_MAX, FIX_UNSETTLED, fix_is_lesson
+from tldrack.lessons.store import LessonStore, LessonSubjects
+from tldrack.lessons.wire import AppliedAction
 
 #: Type a line into the session of this name, once the one with this lineage can take it, as part of a transaction.
 Tell = Callable[[sqlite3.Connection, str, str, str], object]
+
+
+class LessonClaim(NamedTuple):
+    job: str
+    lesson: str
+    repository: str
+    link: str
+    rev: int
+
+
+# Only the ready job that wrote the current revision. A stop leaves the claim in history. A later decision,
+# edit or wrong report leaves the choice to the operator, even if the original PR subsequently lands.
+_CLAIMS = """
+    SELECT j.id, l.id, j.repository, j.pr, l.rev
+    FROM fix_jobs j JOIN lessons l ON j.subject = l.id
+    JOIN lesson_entries e ON e.lesson = l.seq AND e.rev = l.rev
+    WHERE j.state = 'ready' AND json_extract(e.entry, '$.kind') = 'claimed'
+      AND json_extract(e.entry, '$.by.lineage') = j.lineage AND json_extract(e.entry, '$.link') = j.pr
+"""
 
 
 class Finish(NamedTuple):
@@ -64,6 +85,35 @@ def _finish(conn: sqlite3.Connection, row: sqlite3.Row) -> Finish:
 @dataclass(frozen=True)
 class FixFinishes:
     store: FixStore
+    lessons: LessonStore | None = None
+
+    def lesson_claims(self) -> list[LessonClaim]:
+        """Current claims, including new jobs for lessons whose first change did not hold."""
+        if self.lessons is None or not self.store.lessons_on():
+            return []
+        with self.store.db.read() as conn:
+            conn.execute("BEGIN")
+            claims = [LessonClaim(*row) for row in conn.execute(_CLAIMS)]
+            states = LessonSubjects(conn).standings([one.lesson for one in claims])
+            return [one for one in claims if states[one.lesson] in ("kept", "paused", "applied_fix_waits")]
+
+    def apply_landed(self, claim: LessonClaim) -> bool:
+        """Recheck the job and the revision under the writer lock, after GitHub answered."""
+        if self.lessons is None:
+            return False
+        with self.store.db.write() as conn:
+            row = conn.execute(_CLAIMS + " AND j.id = ?", (claim.job,)).fetchone()
+            if row is None or tuple(row) != claim or not self.store.lessons_on():
+                return False
+            action = AppliedAction(
+                action="applied",
+                id=claim.lesson,
+                if_rev=claim.rev,
+                link=claim.link,
+                reason="Automatically applied after GitHub confirmed the merge on the default branch.",
+            )
+            self.lessons.decide_in(conn, action)
+            return True
 
     # ── The operator's presses ──
 

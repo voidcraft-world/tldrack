@@ -84,7 +84,7 @@ export const LESSON_WORDS: FixWords = {
     go: 'FIX',
     job: 'fix job',
     does: 'It turns the lesson into a script, a test, a hook or a skill, in a new worktree, and ends with a pull request.',
-    leaves: 'Nothing is merged or marked fixed by it.',
+    leaves: 'You merge the pull request. The rack marks the lesson fixed after verifying the merge.',
     cannot: 'The agent could not fix it',
     taken: {
         todo: 'This bridge cannot fix it.',

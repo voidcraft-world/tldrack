@@ -1,5 +1,5 @@
 /**
- * LESSONS as one card at a time (`LessonsTab.vue`): what each lesson and each finished run is a card of, which of them wait and in
+ * The LESSONS list and detail (`LessonsTab.vue`): what each lesson and each finished run is a card of, which of them wait and in
  * what order, what can be pressed on one and by which key, and which card comes next. The words of a lesson and what a press sends:
  * owned by `agent-rack/lessons-view.ts`. Where the fix of a lesson stands: owned by `fix-rows.ts` — see the note there.
  *
@@ -41,8 +41,8 @@ const STAGE_LOOKS: Readonly<Record<CardStage, { word: string; hue: CardHue }>> =
     could_not: { word: 'Could not', hue: 'warn' },
     paused: { word: 'Paused', hue: 'warn' },
     expired: { word: 'Expired', hue: 'warn' },
-    draft: { word: 'Draft', hue: 'idle' },
-    kept: { word: 'Kept', hue: 'idle' },
+    draft: { word: 'Draft', hue: 'warn' },
+    kept: { word: 'Kept', hue: 'work' },
     to_read: { word: 'Run to read', hue: 'idle' },
     working: { word: 'Working', hue: 'work' },
     reading: { word: 'Being read', hue: 'work' },
@@ -128,7 +128,7 @@ export function lesson_cards(
         .sort((a, b) => place(a) - place(b));
 }
 
-const waits = ({ stage }: Card): boolean => (WAITING_STAGES as readonly CardStage[]).includes(stage);
+export const waits = ({ stage }: Card): boolean => (WAITING_STAGES as readonly CardStage[]).includes(stage);
 
 /** The cards that wait, in order: the lessons, then the runs that can be read, the newest first. */
 export const queue_of = (lessons: readonly LessonCard[], runs: readonly RunCard[]): Card[] => [
@@ -289,22 +289,26 @@ function text_of(lesson: LessonRecord): string {
     return text;
 }
 
-/** The lessons with every word of `query` in their text or their state. No word finds them all. */
-export function search_cards(cards: readonly LessonCard[], query: string): LessonCard[] {
+/** The rows with every word of `query` in their text or their state. No word finds them all. */
+export function search_cards<T extends Card>(cards: readonly T[], query: string): T[] {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    return cards.filter(({ lesson, word }) => words.every((one) => text_of(lesson).includes(one) || word.toLowerCase().includes(one)));
+    if (!words.length) return [...cards];
+    return cards.filter((card) => {
+        const text = card.kind === 'lesson' ? text_of(card.lesson) : [card.run.run, card.line, card.run.session].join(' ').toLowerCase();
+        return words.every((one) => text.includes(one) || card.word.toLowerCase().includes(one));
+    });
 }
 
 // ── how one comes to be ──────────────────────────────────────────────────────
 
-/** The four presses from a finished run to code, with how many wait at each. */
+/** The four steps from a finished run to code, with how many wait at each. */
 export function path_steps(cards: readonly Card[]): { press: string; about: string; count: number }[] {
     const count = (...stages: CardStage[]): number => cards.filter(({ stage }) => stages.includes(stage)).length;
     return [
         { press: 'REFLECT', about: 'reads a finished run', count: count('to_read') },
         { press: 'KEEP', about: 'or drop its draft', count: count('draft') },
         { press: 'FIX', about: 'makes it code', count: count('kept') },
-        { press: 'MARK FIXED', about: 'when the pull request has landed', count: count('ready', 'landed') },
+        { press: 'HISTORY', about: 'after a verified merge', count: count('ready', 'landed') },
     ];
 }
 

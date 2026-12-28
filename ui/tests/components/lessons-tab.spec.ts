@@ -28,45 +28,50 @@ const refused = (code: number, name: string, error: string) => (): Response => s
 
 // ── what waits ───────────────────────────────────────────────────────────────
 
-test('it opens on the first of what waits, and the squares say the rest in order', async () => {
+test('it opens on the first of what waits, and the items say the rest in order', async () => {
     p.bridge.store = [kept(1), draft(2), paused(3), back(4, 40), fixed(5, 50), kept(6, { claim: claim(6) })];
     p.bridge.landed = { [pull(6)]: 'landed' };
     p.bridge.runs = [run_of(1)];
     await p.open();
     expect(p.at()).toBe('1 of 6');
-    expect(p.squares()).toEqual([4, 6, 3, 2, 1].map(id_of).concat(run_of(1).run));
+    expect(p.items()).toEqual([4, 6, 3, 2, 1].map(id_of).concat(run_of(1).run));
     expect(p.shown()).toEqual(['came_back', 'Lesson 4']);
-    expect(p.page().get('[aria-current="true"]').attributes('data-square')).toBe(id_of(4));
-    expect(p.page().get(`[data-square="${id_of(6)}"]`).attributes('aria-label')).toBe('2: Landed. When cue 6: Lesson 6');
+    expect(p.page().get('[aria-current="true"]').attributes('data-item')).toBe(id_of(4));
+    expect(p.page().get(`[data-item="${id_of(6)}"]`).text()).toContain('When cue 6: Lesson 6');
     expect(focused()).toBe(document.body); // it opened by itself, so the focus is left alone
-    await p.page().get(`[data-square="${id_of(3)}"]`).trigger('click');
+    await p.page().get(`[data-item="${id_of(3)}"]`).trigger('click');
     await settle();
     expect([p.at(), ...p.shown()]).toEqual(['3 of 6', 'paused', 'Lesson 3']);
     expect(focused().textContent).toBe('Lesson 3');
 });
 
-test('the squares are one stop of the Tab key, and the arrows move among them', async () => {
+test('the items are one stop of the Tab key, and the arrows move among them', async () => {
     p.bridge.store = [kept(1), kept(2), kept(3)];
     await p.open();
-    const squares = p.page().findAll<HTMLElement>('[data-square]');
-    expect(squares.map((one) => one.attributes('tabindex'))).toEqual(['0', '-1', '-1']);
-    squares[0]!.element.focus();
-    for (const [key, at] of [['ArrowRight', 1], ['End', 2], ['ArrowRight', 2], ['ArrowLeft', 1], ['Home', 0], ['ArrowLeft', 0]] as const) {
+    const items = p.page().findAll<HTMLElement>('[data-item]');
+    expect(items.map((one) => one.attributes('tabindex'))).toEqual(['0', '-1', '-1']);
+    items[0]!.element.focus();
+    for (const [key, at] of [['ArrowDown', 1], ['ArrowUp', 0], ['ArrowRight', 1], ['End', 2], ['ArrowRight', 2], ['ArrowLeft', 1], ['Home', 0], ['ArrowLeft', 0]] as const) {
         await p.key(key);
-        expect(focused(), key).toBe(squares[at]!.element);
+        expect(focused(), key).toBe(items[at]!.element);
     }
-    expect(p.page().find('.queue__states').exists()).toBe(false);
+    expect(p.page().find('[aria-label="Filter by state"]').exists()).toBe(false);
 });
 
-test('two hundred lessons are all there, and each state leads to its first', async () => {
+test('a state filter limits the list and the keyboard review to matching rows', async () => {
     p.bridge.store = [...Array.from({ length: 199 }, (_, i) => kept(i + 1)), draft(200)];
     await p.open();
     expect(p.at()).toBe('1 of 200');
-    expect(p.squares()).toHaveLength(200);
-    expect(p.page().findAll('[data-state]').slice(0, 2).map((one) => one.text())).toEqual(['Draft · 1', 'Kept · 199']);
-    await p.page().get('.queue [data-state="kept"]').trigger('click');
+    expect(p.items()).toHaveLength(100);
+    await p.page().get('[aria-label="Filter by state"]').setValue('kept');
     await settle();
-    expect([p.at(), ...p.shown()]).toEqual(['2 of 200', 'kept', 'Lesson 199']);
+    expect([p.at(), ...p.shown()]).toEqual(['1 of 199', 'kept', 'Lesson 199']);
+    await p.key('s');
+    expect(p.shown()).toEqual(['kept', 'Lesson 198']);
+    await p.page().get('[type=search]').setValue('Lesson 200');
+    expect(p.items()).toEqual([]);
+    await p.page().get('[type=search]').setValue('');
+    expect(p.at()).toBe('1 of 199');
 });
 
 test('a list that was not read to its end says so', async () => {
@@ -95,7 +100,7 @@ test('nothing changes the open card but a press: not one that comes first, and n
     expect([p.at(), p.shown()[1]]).toEqual(['2 of 3', 'Lesson 2']);
     p.bridge.change(2, { state: 'retired' });
     await p.poll();
-    expect([p.at(), ...p.shown()]).toEqual(['2 wait for you', 'retired', 'Lesson 2']);
+    expect([p.at(), ...p.shown()]).toEqual(['2 listed', 'retired', 'Lesson 2']);
     expect(p.text()).toContain('changed while you were reading it');
     expect(p.acts()).toEqual(['skip']);
     expect(p.button('skip').text()).toContain('CLOSE');
@@ -133,11 +138,11 @@ test('KEEP by its key brings the next card, says what was done, and leads back',
 test('from a card out of order the next one is the one after it, and after the last it goes round', async () => {
     p.bridge.store = [draft(1), draft(2), draft(3)];
     await p.open();
-    await p.page().get(`[data-square="${id_of(1)}"]`).trigger('click');
+    await p.page().get(`[data-item="${id_of(1)}"]`).trigger('click');
     await settle();
     await p.press('keep');
     expect(p.shown()).toEqual(['draft', 'Lesson 3']);
-    expect(p.squares()).toEqual([3, 2, 1].map(id_of)); // kept, it still waits: for FIX, behind the drafts
+    expect(p.items()).toEqual([3, 2, 1].map(id_of)); // kept, it still waits: for FIX, behind the drafts
     for (let i = 0; i < 3; i++) await p.key('s');
     expect(p.shown()).toEqual(['draft', 'Lesson 3']);
     expect(p.bridge.actions).toHaveLength(1); // SKIP stores nothing
@@ -221,7 +226,7 @@ test('the operator who went on meanwhile stays where they are', async () => {
     await p.key('k');
     expect(p.button('keep').attributes('disabled')).toBeDefined();
     await p.key('k');
-    await p.page().get(`[data-square="${id_of(1)}"]`).trigger('click');
+    await p.page().get(`[data-item="${id_of(1)}"]`).trigger('click');
     answer();
     await settle();
     expect(p.bridge.actions).toHaveLength(1);
@@ -281,7 +286,7 @@ test('one lesson goes from FIX to its pull request to Fixed', async () => {
     await p.poll();
     expect(p.page().find('[data-work]').exists()).toBe(false);
     expect(p.shown()[1]).toBe('Lesson 2'); // it waits first now, and nothing jumps
-    await p.page().get(`[data-square="${id_of(1)}"]`).trigger('click');
+    await p.page().get(`[data-item="${id_of(1)}"]`).trigger('click');
     await settle();
     expect(p.shown()[0]).toBe('ready');
     expect(p.card().text()).toContain('Pull request example/shop#7 · pull request open');
@@ -317,7 +322,7 @@ test('the box put away without a start leads back to the card', async () => {
     expect(p.told()).toBe('');
 });
 
-test('FIX ALL is about every lesson that can be started, and goes on past the open one', async () => {
+test('FIX ALL follows the visible list and goes on past the open lesson', async () => {
     p.bridge.store = [kept(1), paused(2), fixed(3, 30), draft(4)];
     p.bridge.fixes!.jobs = [make_job(1, 'f-000000000009', at_work(9))];
     await p.open();
@@ -330,6 +335,22 @@ test('FIX ALL is about every lesson that can be started, and goes on past the op
     expect(p.told()).toContain('2 fix jobs queued.');
     expect(p.shown()).toEqual(['draft', 'Lesson 4']);
     expect(p.page().findAll('[data-work]')).toHaveLength(2);
+});
+
+test('a filtered FIX ALL previews only the matching lesson and History offers no unrelated jobs', async () => {
+    p.bridge.store = [kept(1, { cue: 'retrying the job' }), kept(2), fixed(3, 30)];
+    await p.open();
+    await p.page().get('[type=search]').setValue('retrying');
+    await settle();
+    expect(p.button('fix-all').text()).toBe('FIX ALL · 1');
+    await p.press('fix-all');
+    expect(p.page().get('.start').text()).toContain('retrying the job');
+    await p.press('close-start');
+    await p.page().get('[type=search]').setValue('');
+    await p.page().get('[data-view="history"]').trigger('click');
+    expect(p.page().find('[data-act="fix-all"]').exists()).toBe(false);
+    await p.page().get('[data-view="working"]').trigger('click');
+    expect(p.text()).toContain('No jobs or runs in progress.');
 });
 
 test('a start without an answer is sent again only by a press, and as the same one', async () => {
@@ -436,7 +457,7 @@ test('MARK ALL FIXED marks what has landed, leaves one that moved, and goes on p
     p.bridge.landed = { [pull(1)]: 'landed', [pull(2)]: 'landed', [pull(3)]: 'landed', [pull(4)]: 'open' };
     await p.open();
     expect(p.shown()).toEqual(['landed', 'Lesson 3']);
-    await p.page().get(`[data-square="${id_of(1)}"]`).trigger('click');
+    await p.page().get(`[data-item="${id_of(1)}"]`).trigger('click');
     await settle();
     await p.press('MARK ALL FIXED · 3');
     const box = p.page().get('[aria-label="MARK ALL FIXED"]');
@@ -482,7 +503,7 @@ test('with no lesson stored the four steps say how one comes to be, and the runs
     p.bridge.runs = [run_of(1), run_of(2)];
     await p.open();
     expect(p.page().findAll('.lessons__path > li').map((one) => one.findAll('b, b + span').map((part) => part.text()).join(' '))).toEqual([
-        '1 REFLECT reads a finished run · 2 runs', '2 KEEP or drop its draft · 0', '3 FIX makes it code · 0', '4 MARK FIXED when the pull request has landed · 0',
+        '1 REFLECT reads a finished run · 2 runs', '2 KEEP or drop its draft · 0', '3 FIX makes it code · 0', '4 HISTORY after a verified merge · 0',
     ]);
     expect(p.shown()).toEqual(['to_read', 'Run 2']);
     await p.key('r');
@@ -499,7 +520,7 @@ test('with no lesson stored the four steps say how one comes to be, and the runs
     await p.poll();
     expect(p.page().find('.lessons__path').exists()).toBe(false);
     expect(p.shown()).toEqual(['to_read', 'Run 1']);
-    expect(p.squares()).toEqual([id_of(1), run_of(1).run]);
+    expect(p.items()).toEqual([id_of(1), run_of(1).run]);
 });
 
 test('a run that was open while it was read says what came of it, and leads to its lesson', async () => {
@@ -570,37 +591,46 @@ test('nothing to reflect on is said, and so is a bridge with no lessons', async 
 
 // ── an old one ───────────────────────────────────────────────────────────────
 
-test('ALL LESSONS holds each with its state, finds one by its words, and opens it as the card', async () => {
+test('search, filtered history and the way back to waiting use one named list', async () => {
     p.bridge.store = [kept(1), fixed(2, 20), kept(3, { state: 'retired', expires_at: 5 }), kept(4, { cue: 'a step renames a column' })];
     await p.open();
-    const rows = () => p.page().findAll('[data-fold="all"] [data-lesson]').map((one) => one.attributes('data-lesson'));
-    const states = () => p.page().findAll('[data-fold="all"] [data-state]').map((one) => one.text());
-    expect(p.page().get('[data-fold="all"] summary').text()).toBe('ALL LESSONS · 4');
-    expect(rows()).toEqual([4, 1, 2, 3].map(id_of));
-    expect(states()).toEqual(['ALL · 4', 'KEPT · 2', 'FIXED · 1', 'RETIRED · 1']);
-    await p.page().get('[data-fold="all"] [data-state="fixed"]').trigger('click');
-    expect(rows()).toEqual([id_of(2)]);
-    await p.page().get('[data-fold="all"] [data-state="all"]').trigger('click');
-    expect(rows()).toHaveLength(4);
-    await p.page().get('[data-fold="all"] [data-state="kept"]').trigger('click');
-    await p.page().get('[data-fold="all"] [data-state="kept"]').trigger('click');
+    expect(p.items()).toEqual([4, 1].map(id_of));
+    await p.page().get('[data-view="all"]').trigger('click');
+    expect(p.items()).toEqual([4, 1, 2, 3].map(id_of));
     await p.page().get('[type=search]').setValue('COLUMN renames');
-    expect(rows()).toEqual([id_of(4)]);
+    expect(p.items()).toEqual([id_of(4)]);
     await p.page().get('[type=search]').setValue('nowhere');
-    expect(p.text()).toContain('No lesson here has all of these words.');
+    expect(p.text()).toContain('No matches in this view.');
+    expect(p.page().find('.card').exists()).toBe(false);
     await p.page().get('[type=search]').setValue('pull/20');
-    await p.page().get(`[data-lesson="${id_of(2)}"]`).trigger('click');
+    await p.page().get('[data-view="history"]').trigger('click');
+    expect(p.items()).toEqual([id_of(2)]);
+    await p.page().get(`[data-item="${id_of(2)}"]`).trigger('click');
     await settle();
     expect(p.shown()).toEqual(['fixed', 'Lesson 2']);
     expect(focused().textContent).toBe('Lesson 2');
     await p.press('skip');
-    expect(p.shown()[1]).toBe('Lesson 4'); // where the operator was
+    expect(p.shown()[1]).toBe('Lesson 4');
+});
+
+test('a merge during review leaves a linked entry in History and no waiting row', async () => {
+    p.bridge.store = [kept(1, { claim: claim(1) })];
+    await p.open();
+    p.bridge.store = [fixed(1, 1)];
+    await p.poll();
+    expect(p.items()).toEqual([]);
+    await p.page().get('[data-view="history"]').trigger('click');
+    await settle();
+    expect(p.items()).toEqual([id_of(1)]);
+    expect(p.shown()[0]).toBe('fixed');
+    expect(p.card().get('a').attributes('href')).toBe(pull(1));
 });
 
 test('more than a hundred are drawn in parts', async () => {
     p.bridge.store = Array.from({ length: 130 }, (_, i) => fixed(i + 1, i + 1));
     await p.open();
-    const rows = () => p.page().findAll('[data-fold="all"] [data-lesson]').length;
+    await p.page().get('[data-view="history"]').trigger('click');
+    const rows = () => p.items().length;
     expect(rows()).toBe(100);
     expect(p.button('more-lessons').text()).toContain('30 NOT SHOWN');
     await p.press('more-lessons');

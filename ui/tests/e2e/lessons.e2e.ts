@@ -8,7 +8,7 @@
  * Then the kept lesson reaches the workers of a later run: one Claude and one Codex, spawned before a restart of the bridge and
  * briefed after it. A third step it fits goes without, and the page alone says so. The Codex worker reports the lesson wrong,
  * and no step after that gets it. With the feature off a brief is the one with no lesson in it. Last, the operator has an agent turn
- * the lesson into code: its pull request claims the lesson, and only the operator's two presses make it fixed, with the link.
+ * the lesson into code: its pull request claims the lesson, and the operator can still mark an unverified fix by hand, with the link.
  *
  * THE AGENTS ARE DOUBLES (`scripts/review_double.py`), and so are the first runs' launch and spawn (`lead_double.py` says what
  * they leave out). Every route, the packet, the session that REFLECT starts, the answer's check and the store are the bridge's
@@ -112,9 +112,9 @@ async function open_lessons(page: Page): Promise<Locator> {
     return section;
 }
 
-/** The card of `key`, a lesson or a run that waits, once its square is pressed. */
+/** The card of `key`, a lesson or a run that waits, once its row is pressed. */
 async function open_card(section: Locator, key: string): Promise<Locator> {
-    await section.locator(`[data-square="${key}"]`).click({ timeout: UI_TIMEOUT_MS });
+    await section.locator(`[data-item="${key}"]`).click({ timeout: UI_TIMEOUT_MS });
     const card = section.locator(`[data-card="${key}"]`);
     await card.waitFor({ timeout: UI_TIMEOUT_MS });
     return card;
@@ -189,7 +189,7 @@ describe('a finished run teaches a lesson', () => {
         const section = await open_lessons(page);
         await shows(section, 'The menu run');
         await shows(section.locator('.lessons__path'), 'reads a finished run');
-        assert.deepEqual(await section.locator('[data-square]').evaluateAll((all) => all.map((one) => one.getAttribute('data-square'))), [menu.run]);
+        assert.deepEqual(await section.locator('[data-item]').evaluateAll((all) => all.map((one) => one.getAttribute('data-item'))), [menu.run]);
         assert.deepEqual(review_double.packets(), [], 'nothing is read until the operator presses');
     });
 
@@ -382,9 +382,9 @@ describe('a finished run teaches a lesson', () => {
         await mark.click({ timeout: UI_TIMEOUT_MS });
         await card.locator('[data-act="mark"]', { hasText: 'PRESS AGAIN' }).click({ timeout: UI_TIMEOUT_MS });
         await shows(section.locator('.lessons__told'), `Fixed: When ${CUE}`);
-        await section.locator('[data-fold="all"] > summary').click({ timeout: UI_TIMEOUT_MS });
-        await section.getByLabel('Search the lessons').fill('same commit');
-        await section.locator('.all__row', { hasText: 'Fixed' }).click({ timeout: UI_TIMEOUT_MS });
+        await section.locator('[data-view="history"]').click({ timeout: UI_TIMEOUT_MS });
+        await section.getByLabel('Search lessons and runs').fill('same commit');
+        await section.locator('.queue__row', { hasText: 'Fixed' }).click({ timeout: UI_TIMEOUT_MS });
         assert.equal(await card.getByRole('link', { name: 'example/shop#12' }).getAttribute('href'), PULL);
         assert.equal((await read_lessons<LessonDetailReply>({ id })).lesson!.applied?.link, PULL);
         assert.deepEqual(problems(page), []);

@@ -51,8 +51,8 @@ describe('which card it is', () => {
     test('each state of a lesson, with the change and the job it has', () => {
         const job = (seq: number, more: Partial<FixJob>) => [make_job(seq, id_of(seq), more)];
         const said = ({ stage, word, hue }: LessonCard) => [stage, word, hue];
-        assert.deepEqual(said(card_of(draft(1))), ['draft', 'Draft', 'idle']);
-        assert.deepEqual(said(card_of(kept(1))), ['kept', 'Kept', 'idle']);
+        assert.deepEqual(said(card_of(draft(1))), ['draft', 'Draft', 'warn']);
+        assert.deepEqual(said(card_of(kept(1))), ['kept', 'Kept', 'work']);
         assert.deepEqual(said(card_of(kept(1, { expires_at: NOW - 1 }))), ['expired', 'Expired', 'warn']);
         assert.deepEqual(said(card_of(paused(1))), ['paused', 'Paused', 'warn']);
         assert.deepEqual(said(card_of(kept(1), job(1, {}))), ['working', 'Queued', 'work']);
@@ -108,7 +108,7 @@ describe('what waits', () => {
     });
 
     test('the four steps say how many wait at each', () => {
-        assert.deepEqual(path_steps([...lessons, ...runs]).map(({ press, count }) => [press, count]), [['REFLECT', 2], ['KEEP', 1], ['FIX', 2], ['MARK FIXED', 2]]);
+        assert.deepEqual(path_steps([...lessons, ...runs]).map(({ press, count }) => [press, count]), [['REFLECT', 2], ['KEEP', 1], ['FIX', 2], ['HISTORY', 2]]);
         assert.deepEqual(path_steps([]).map(({ count }) => count), [0, 0, 0, 0]);
     });
 });
@@ -227,6 +227,10 @@ test('a search finds every word anywhere in a lesson, or in its state', () => {
     assert.deepEqual(found(`fixed ${id_of(1)}`), [1]);
     assert.deepEqual(found('the view is gone'), [4], 'why it was reported wrong');
     assert.deepEqual(found('fixed renames'), []);
+    const run = run_card(run_of(7, {title: 'Retry a timed out job'}));
+    assert.deepEqual(search_cards([...cards,run], 'retry R0500-0007'), [run]);
+    assert.deepEqual(search_cards([run], 'fixed'), []);
+
 });
 
 test('the job of a card is the one at work, or whose pull request waits', () => {
