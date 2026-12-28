@@ -167,10 +167,10 @@ def clean(text: str) -> tuple[str, bool]:
     return scrubbed, scrubbed != plain
 
 
-def title_line(title: str, otherwise: str) -> str:
+def title_line(title: str, otherwise: str, limit: int = LESSON_TITLE_MAX) -> str:
     """A run's or a step's title as the wire takes one, or `otherwise`, its id, when nothing is left of it."""
     flat = re.sub(r"[\x80-\x9f]", " ", clean(title)[0])  # `one_line` keeps these, and the wire refuses them
-    return one_line(flat, LESSON_TITLE_MAX) or otherwise
+    return one_line(flat, limit) or otherwise
 
 
 def _kept_text(path: Path, sha256: str) -> tuple[str | None, str | None]:

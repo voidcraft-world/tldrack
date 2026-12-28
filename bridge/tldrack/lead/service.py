@@ -3055,16 +3055,17 @@ class LeadService:
         return 200, {"ok": True, "step": step["step_id"], "submitted": submitted, **({"hold": hold} if hold else {})}
 
     def verb_end(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
-        _, run = self._lead(caller, self._live())
+        lead, run = self._lead(caller, self._live())
         reviewed = None
         if run.get("reviews") and self.runs.may_end(run["id"]):
             self.reviews.notify("end", run)
             # That can wait for minutes. Whoever leads the run now may end it, and `end` asks again whether it may.
-            _, now = self._lead(caller, self._live())
+            lead, now = self._lead(caller, self._live())
             if now["id"] != run["id"]:
                 raise LeadError(f"this lead leads {now['id']} now, not {run['id']}", 409)
             reviewed = end_words(self.reviews.view(run))
-        ended = self.runs.end(run["id"], payload.get("report"))
+        name = (lead.get("auto_name") or lead["session"]) if lead else None
+        ended = self.runs.end(run["id"], payload.get("report"), lead_name=name)
         # Nothing still waiting for this run's workers will be wanted: each says so on its receipt (§ A TELL WHILE
         # ITS WORKER SPAWNS). A line typed into a live box stays, as `drop` leaves one: the worker can see it.
         with self._typing:

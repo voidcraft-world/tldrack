@@ -216,7 +216,11 @@ def test_end_needs_every_step_finished(tmp_path):
     assert service.handle("end", {}, lead)[0] == 409
     ok(service.handle("abandon", {"step": "S1", "reason": "superseded"}, lead))
     assert ("end", None) in [(a["verb"], a["step"]) for a in ok(service.handle("status", {}, lead))["next"]]
+    row = next(r for r in fake.rows if r["session"] == lead)
+    row["auto_name"] = "spring-menu-2"
     ok(service.handle("end", {"report": "done"}, lead))
+    row["auto_name"] = "other-work"
+    assert service.runs.history(run_id)[-1]["detail"]["lead_name"] == "spring-menu-2"
 
 
 def test_spawn_cap_stops_a_looping_lead(tmp_path):

@@ -456,6 +456,20 @@ export const lesson_reflection_schema = z
   });
 export type LessonReflection = z.infer<typeof lesson_reflection_schema>;
 
+/** The lead at the end of the run, independent of the session reading it. Older generated names can only be inferred from the title. */
+const run_context_schema = z.object({
+  lead_name: line_schema(LESSON_TITLE_MAX).optional(),
+  lead_session: line_schema(LESSON_TITLE_MAX).optional(),
+  inferred: z.boolean().optional(),
+  report: line_schema(LESSON_EXCERPT_MAX).optional(),
+  first_step: line_schema(LESSON_TITLE_MAX).optional(),
+  merged_pr: finding_link_schema.optional(),
+  steps: total_schema,
+  merges: total_schema,
+  questions: total_schema,
+  failed_checks: total_schema,
+});
+
 /** A finished run that lessons can be read from, and its newest attempt. */
 export const lesson_run_schema = z
   .object({
@@ -470,6 +484,7 @@ export const lesson_run_schema = z
     reflection: lesson_reflection_schema.nullable(),
     /** The rack session that reads it now. Absent: none does, or its name cannot be told. */
     session: z.string().min(1).max(200).optional(),
+    context: run_context_schema.optional(),
   })
   .refine(({ rev, reflection }) => rev === (reflection?.attempt ?? 0), { path: ['rev'], message: 'a run is at its newest attempt' })
   .refine(({ run, reflection }) => reflection === null || reflection.run === run, { path: ['reflection'], message: 'an attempt to read this run' });

@@ -277,6 +277,19 @@ class Reflection(TypedDict):
     usage: dict[str, Any] | None
 
 
+class RunContext(TypedDict):
+    lead_name: NotRequired[str]
+    lead_session: NotRequired[str]
+    inferred: NotRequired[bool]
+    report: NotRequired[str]
+    first_step: NotRequired[str]
+    merged_pr: NotRequired[str]
+    steps: int
+    merges: int
+    questions: int
+    failed_checks: int
+
+
 class Run(TypedDict):
     run: str
     title: str
@@ -286,6 +299,7 @@ class Run(TypedDict):
     rev: int
     reflection: Reflection | None
     session: NotRequired[str]
+    context: NotRequired[RunContext]
 
 
 class Problem(TypedDict):

@@ -305,6 +305,7 @@ describe('the Python twins', () => {
       Words: lessons.lesson_words_schema,
       Reflection: lessons.lesson_reflection_schema,
       Run: lessons.lesson_run_schema,
+      RunContext: lessons.lesson_run_schema.shape.context.unwrap(),
       Problem: lessons.lesson_problem_schema,
       OfProblems: lessons.lesson_record_schema.shape.again_problems.unwrap().unwrap(),
       WrongReport: lessons.lesson_record_schema.shape.wrong.unwrap(),

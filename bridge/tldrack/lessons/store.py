@@ -58,13 +58,14 @@ from dataclasses import KW_ONLY, asdict, dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple, TypedDict, cast
 
-from tldrack.findings import FINDING_ID_RE, FINDING_LINK_MAX, FindingProblems, FindingSighting, compact_json, utf8_bytes
+from tldrack.findings import FINDING_ID_RE, FINDING_LINK_MAX, FindingProblems, FindingSighting, compact_json, is_link, utf8_bytes
 from tldrack.lessons import match, outcome
 from tldrack.lessons.evidence import title_line
 from tldrack.lessons.wire import (
     LESSON_ASSIGNED_MAX,
     LESSON_ASSIGNMENTS_SHOWN,
     LESSON_CLAIMS_MAX,
+    LESSON_EXCERPT_MAX,
     LESSON_FAILED_REASONS,
     LESSON_HISTORY_MAX,
     LESSON_HISTORY_PAGE,
@@ -101,6 +102,7 @@ from tldrack.lessons.wire import (
     Reflection,
     ReflectProblemAction,
     Run,
+    RunContext,
     RunsRead,
     Source,
     Stored,
@@ -121,6 +123,8 @@ from tldrack.lessons.wire import (
 )
 from tldrack.rack_db import RackDb, where
 from tldrack.review_wire import REVIEW_DIGEST_RE, digest_of
+from tldrack.session_names import is_generated
+from tldrack.session_topics import title_slug
 
 #: The most an attempt can end with, as JSON: 40 rows of what was tried whose every character is escaped, the texts of a
 #: whole packet cited, the lesson twice (made, and its first entry), and the attempt itself.
@@ -277,9 +281,18 @@ class _Ended:
     ended_at: int
     reflection: Reflection | None
 
-    def wire(self, friction: bool) -> Run:
+    def wire(self, friction: bool, context: RunContext) -> Run:
         rev = self.reflection["attempt"] if self.reflection is not None else 0
-        return cast(Run, {**asdict(self), "title": title_line(self.title, self.run), "friction": friction, "rev": rev})
+        return cast(
+            Run,
+            {
+                **asdict(self),
+                "title": title_line(self.title, self.run),
+                "friction": friction,
+                "rev": rev,
+                "context": dict(context),
+            },
+        )
 
 
 def _of(subject: str) -> str:
@@ -525,8 +538,8 @@ class LessonStore:
     _: KW_ONLY
     clock: Callable[[], float] = time.time
     new_id: Callable[[], str] = _new_id
-    #: Whether each run asked about had friction. What a finished run went through is over, and reading it takes a while.
-    _had_friction: dict[str, bool] = field(default_factory=dict, init=False, repr=False, compare=False)
+    #: A finished run no longer changes. Read its events and tells once, outside the write lock.
+    _contexts: dict[str, tuple[bool, RunContext]] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def _now(self) -> int:
         return int(self.clock())
@@ -555,10 +568,10 @@ class LessonStore:
     def reflect(self, action: ReflectAction) -> Pressed:
         """Start an attempt to read a run. While one runs, every press gets that one and starts nothing."""
         with self.db.read() as conn:
-            friction = self._friction(conn, _ended_run(conn, action["run"]))
+            context = self._context(conn, _ended_run(conn, action["run"]))
         with self.db.write() as conn:
             found = _ended_run(conn, action["run"])
-            run = found.wire(friction)
+            run = found.wire(*context)
             if run["reflection"] is not None and run["reflection"]["state"] == "running":
                 return Pressed(run, replayed=True)
             if run["rev"] != action["if_rev"]:
@@ -566,7 +579,7 @@ class LessonStore:
             if not can_reflect(run["reflection"]):
                 raise LessonRefused("bad_transition", "this run was read already")
             self._begin(conn, run["rev"] + 1, run_id=run["run"])
-            return Pressed(_ended_run(conn, run["run"]).wire(friction), replayed=False)
+            return Pressed(_ended_run(conn, run["run"]).wire(*context), replayed=False)
 
     def reflect_problem(self, action: ReflectProblemAction) -> ProblemPressed:
         """The same of a problem, for the repository that the press names."""
@@ -837,7 +850,7 @@ class LessonStore:
             if read["runs"] == "waiting":
                 runs = [run for run in runs if run_listed(run.reflection)]
             shown = runs[: read["limit"]]
-            page = [run.wire(self._friction(conn, run)) for run in shown]
+            page = [run.wire(*self._context(conn, run)) for run in shown]
         return {"runs": page, "next_before_run": shown[-1].run if len(runs) > len(shown) else None}
 
     def detail(self, read: DetailRead) -> dict[str, Any]:
@@ -926,10 +939,38 @@ class LessonStore:
 
     # ── Inside the caller's transaction ──
 
-    def _friction(self, conn: sqlite3.Connection, run: _Ended) -> bool:
-        if run.run not in self._had_friction:
-            self._had_friction[run.run] = outcome.has_friction(outcome.read_run(conn, self.run_root, run.run))
-        return self._had_friction[run.run]
+    def _context(self, conn: sqlite3.Connection, run: _Ended) -> tuple[bool, RunContext]:
+        if run.run in self._contexts:
+            return self._contexts[run.run]
+        record = outcome.read_run(conn, self.run_root, run.run)
+        row = conn.execute("SELECT lead_session, report FROM lead_runs WHERE id = ?", (run.run,)).fetchone()
+        merges = [event["detail"].get("pr") for event in record.events if event["kind"] == "merged"]
+        context: RunContext = {
+            "steps": len(record.steps),
+            "merges": len(merges),
+            "questions": record.questions,
+            "failed_checks": record.failed_checks,
+        }
+        if len(merges) == 1 and isinstance(merges[0], str) and is_link(merges[0]):
+            context["merged_pr"] = merges[0]
+        ended: dict = next((e["detail"] for e in record.events if e["kind"] == "ended"), {})
+        session = title_line(row["lead_session"] or "", "")
+        if session:
+            context["lead_session"] = session
+        name = ended.get("lead_name")
+        if isinstance(name, str) and name:
+            context["lead_name"] = title_line(name, session or run.run)
+        elif is_generated(session) and (slug := title_slug(title_line(run.title, ""))):
+            # Older runs did not save the label. Today's occupant may have an unrelated name.
+            context["lead_name"] = slug
+            context["inferred"] = True
+        if report := title_line(row["report"] or "", "", LESSON_EXCERPT_MAX):
+            context["report"] = report
+        elif record.steps:
+            first = record.steps[0]
+            context["first_step"] = title_line(first["title"], first["step_id"])
+        self._contexts[run.run] = outcome.has_friction(record), context
+        return self._contexts[run.run]
 
     @staticmethod
     def _assigned(conn: sqlite3.Connection, run_id: str, step_id: str) -> Assignment | None:
