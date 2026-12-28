@@ -104,9 +104,9 @@ def build_rack(tmp_path: Path, monkeypatch, *, on: bool = True, db: RackDb | Non
         bridge_info={"pid": 1, "started_at": 0, "port": 7781, "status_port": 7791},
         control=ShutdownControl("status-only"),
         rack_db=db,
-        profiles=registry,
         features=switches,
         **{
+            "profiles": registry,
             "pane_sessions": PaneSessionCache(read=lambda: dict(PANES)),
             "decision_secret": DecisionSecret("s" * 43),
             **parts,

@@ -322,7 +322,7 @@ const with_branch = { /** Absent when there is none to review, and from a bridge
  * What can be reviewed now. `branch`, where it is there, is the whole of the session's work; the rest is about
  * its last turn. `ready`: the turn, whole. `narrow`: the whole turn cannot be, and the operator picks one of
  * these or none; a page never picks for them. `none`: `busy` (the turn is not over), `no_turn`, `no_transcript`,
- * `unsupported_client` (not a Claude Code session, and no other's conversation is read), or `ambiguous` (not even a
+ * `unsupported_client` (neither a Claude Code nor a Codex session: no other's conversation is read), or `ambiguous` (not even a
  * narrower scope is certain). `latest` is the newest audit of that target, so a page shows the
  * report it has before it offers another.
  */

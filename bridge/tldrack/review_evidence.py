@@ -45,7 +45,8 @@ claimed by somebody or not: a session whose transcript is not read claims nothin
 such a session, another session's subagent, or a command of its that had not ended, may have been writing: the diff is of
 the files, not of the command. The rest is an omission with a path and no text.
 
-WHAT IS READ. The session's own transcript (inside `transcript.py`'s fence), its checklist, git objects of its checkout,
+WHAT IS READ. The session's own transcript (inside `transcript.py`'s fence; a Codex session's rollout inside `codex_rollout.py`'s,
+put in the same entries by `review_codex.py`), its checklist, git objects of its checkout,
 and files this turn wrote, inside that checkout, opened part by part with no link followed. No request names a path. A
 file that keeps secrets is never read into a packet, and text that looks like one is replaced before anything is cut,
 counted or digested: the reviewer's sandbox is not trusted to keep it. A file that has the lines of one, because it was renamed
@@ -105,6 +106,7 @@ from tldrack.open_work import turn_request
 from tldrack.pane_typist import RACK_TAGS
 from tldrack.permission_ledger import REDACTED, REJECT_MARKER
 from tldrack.review_branch import BASE_REFS, Branch, GitRunner, Move, branch_of, made_in, reflog, whole_branch
+from tldrack.review_codex import Rollout, read_rollout
 from tldrack.review_wire import (
     REVIEW_DIGEST_RE,
     REVIEW_PACKET_MAX_BYTES,
@@ -445,7 +447,8 @@ class ReviewSources:
 
     `rows` are `/snapshot`'s session rows (`session`, `live`, `state`, `fresh`, `cwd`, `work_tree`, `lineage`), read anew
     on every call. `conversation_of` is the conversation a session's hooks named (its session record). `kind_of` is the
-    client a row's `profile` launches (`ProfileRegistry.kind_of`), None when nothing says."""
+    client a row's `profile` launches (`ProfileRegistry.kind_of`), None when nothing says. `rollout_of` is where a Codex
+    profile keeps a conversation, inside its fence."""
 
     rows: Callable[[], Iterable[Mapping[str, Any]]]
     conversation_of: Callable[[str], object]
@@ -454,6 +457,7 @@ class ReviewSources:
     git: GitRunner = run_git
     clock: Callable[[], float] = time.time
     kind_of: Callable[[object], str | None] = lambda _profile: None
+    rollout_of: Callable[[object, str], str | None] = lambda _profile, _conversation: None
 
 
 @dataclass(frozen=True)
@@ -481,6 +485,10 @@ class _Session:
     root: str | None
     git: bool
     over: bool
+    #: The entry that opened its current turn.
+    opening: Mapping[str, Any]
+    #: A Codex session's conversation, and whether its start was left out. None: `transcript` is Claude Code's.
+    rollout: tuple[Rollout, bool] | None = None
 
 
 def _lineage_of(row: Mapping[str, Any]) -> str | None:
@@ -511,10 +519,13 @@ def _session_of(sources: ReviewSources, row: Mapping[str, Any], lineage: str) ->
     """The row's conversation and its current turn, or `_NoTurn`. `over` is left to the caller to require: a later turn
     may run while an older one's freshness is asked."""
     name = row["session"]
-    # Only Claude Code's transcript is read as evidence. Another client's session is told so, and not that its file is
-    # broken: waiting or another turn never changes it. An unknown client is judged by its transcript, as before.
-    if sources.kind_of(row.get("profile")) not in (None, "claude"):
+    # Another client's session is told so, and not that its file is broken: waiting or another turn never changes it. An
+    # unknown client is judged by its transcript, as before.
+    kind = sources.kind_of(row.get("profile"))
+    if kind not in (None, "claude", "codex"):
         raise _NoTurn("unsupported_client")
+    if kind == "codex":
+        return _codex_session(sources, row, lineage)
     path = normalize_transcript_path(sources.transcripts.paths().get(name))
     if row.get("fresh"):
         raise _NoTurn("no_turn")
@@ -529,7 +540,45 @@ def _session_of(sources: ReviewSources, row: Mapping[str, Any], lineage: str) ->
         raise _NoTurn("no_transcript")
     root, git = _workspace(row)
     over = row.get("state") == "free" and sources.transcripts.open_agents(name) == 0
-    return _Session(name, lineage, str(conversation), str(turn), path, root, git, over)
+    return _Session(name, lineage, str(conversation), str(turn), path, root, git, over, opening)
+
+
+def _codex_session(sources: ReviewSources, row: Mapping[str, Any], lineage: str) -> _Session:
+    """`_session_of` for Codex. No tracker follows its rollout, so the rollout itself says what the current turn is."""
+    if row.get("fresh"):
+        raise _NoTurn("no_turn")
+    path, rollout, clipped = _rollout_of(sources, row)
+    opening = rollout.opening
+    if opening is None:
+        # In a part of the file with no prompt in it, the turn began before that part.
+        raise _NoTurn("no_transcript" if clipped else "no_turn")
+    if not _stamp(opening["uuid"]):
+        raise _NoTurn("no_transcript")
+    root, git = _workspace(row)
+    # After a restart of the bridge a Codex row is `unknown` until its next hook, and its rollout still says the turn ended.
+    over = row.get("state") in ("free", "unknown") and not rollout.running
+    conversation = opening["sessionId"]
+    return _Session(
+        row["session"], lineage, conversation, opening["uuid"], path, root, git, over, opening, rollout=(rollout, clipped)
+    )
+
+
+def _rollout_of(sources: ReviewSources, row: Mapping[str, Any]) -> tuple[str, Rollout, bool]:
+    """Where a Codex session's conversation is, what it says, and whether its start was left out."""
+    conversation = sources.conversation_of(row["session"])
+    path = (
+        sources.rollout_of(row.get("profile"), conversation) if isinstance(conversation, str) and _stamp(conversation) else None
+    )
+    if path is None:
+        raise _NoTurn("no_transcript")
+    try:
+        lines, clipped = _tail(path, TRANSCRIPT_MAX_BYTES)
+    except OSError:
+        raise _NoTurn("no_transcript") from None
+    rollout = read_rollout(parse_entries(lines), str(conversation))
+    if rollout is None:
+        raise _NoTurn("no_transcript")
+    return path, rollout, clipped
 
 
 def _stamp(value: object) -> bool:
@@ -841,13 +890,20 @@ def _fold_result(
             edited(path, None, created=path in (diff.get("createdFiles") or ()))
 
 
-def _read_turn(path: str, opening: Mapping[str, Any]) -> _Turn:
-    """The turn `opening` opened, from its transcript's end. `_NoTurn` when it is not there, or has no final reply."""
+def _entries_of(session: _Session) -> tuple[Sequence[Json], bool]:
+    """What was read of a session's conversation, and whether its start was left out."""
+    if session.rollout is not None:
+        return session.rollout[0].entries, session.rollout[1]
     try:
-        lines, clipped = _tail(path, TRANSCRIPT_MAX_BYTES)
+        lines, clipped = _tail(session.transcript, TRANSCRIPT_MAX_BYTES)
     except OSError:
         raise _NoTurn("no_transcript") from None
-    entries = parse_entries(lines)
+    return parse_entries(lines), clipped
+
+
+def _read_turn(session: _Session, opening: Mapping[str, Any]) -> _Turn:
+    """The turn `opening` opened, from its transcript's end. `_NoTurn` when it is not there, or has no final reply."""
+    entries, clipped = _entries_of(session)
     at = next((i for i in range(len(entries) - 1, -1, -1) if entries[i].get("uuid") == opening["uuid"]), None)
     if at is None and not clipped:
         raise _NoTurn("no_transcript")
@@ -1170,7 +1226,8 @@ def _others(sources: ReviewSources, reading: _Reading, turn: _Turn, *, ever: boo
     # turn committed what it found.
     committed = ever or any(COMMIT_COMMAND_RE.search(command.command) for command in turn.commands)
     for name, path in paths.items():
-        if name != session.name and path != session.transcript:
+        # Under a Codex session's own name the tracker can hold a Claude Code conversation that ended in the same pane.
+        if path != session.transcript and (name != session.name or session.rollout is not None):
             _other(others, path, root, beside.get(name), began, read, committed=committed)
     others.shared |= bool(beside) or any(until > began for _, until in others.unseen)
     return others
@@ -1337,16 +1394,17 @@ def _read(sources: ReviewSources, lineage: str, turn_id: str | None = None) -> _
     """A session's finished turn: the current one, or an older one by its id (`check_freshness`)."""
     rows = list(sources.rows())
     session = _session_of(sources, _live_row(rows, lineage), lineage)
-    opening = sources.transcripts.turn_opening(session.name) or {}
     if turn_id is None or turn_id == session.turn:
         if not session.over:
             raise _NoTurn("busy")
-        turn = _read_turn(session.transcript, opening)
-        # The tracker read this turn at its last hook. Another opening or another closing now: it is moving.
-        if turn.later or closing_of(turn.reply) != sources.transcripts.closing(session.name):
+        turn = _read_turn(session, session.opening)
+        # The tracker read this turn at its last hook. Another opening or another closing now: it is moving. A rollout was read
+        # once, for the session and its turn alike.
+        tracked = session.rollout is None
+        if turn.later or (tracked and closing_of(turn.reply) != sources.transcripts.closing(session.name)):
             raise _NoTurn("busy")
     else:
-        turn = replace(_read_turn(session.transcript, {"uuid": turn_id}), later=True)
+        turn = replace(_read_turn(session, {"uuid": turn_id}), later=True)
         if turn.partial:
             raise _NoTurn("no_transcript")
         session = replace(session, turn=turn_id)
@@ -1400,9 +1458,14 @@ def _claims(sources: ReviewSources, session: _Session, part: _Part) -> list[tupl
     return [(item["id"], one_line(scrub(item["text"]))) for item in view["items"]]
 
 
+def _trace_of(sources: ReviewSources, session: _Session, turn: _Turn) -> Json | None:
+    """The tracker's counts of the current turn. It follows no rollout: what it has under a Codex session's name is older."""
+    return None if turn.later or session.rollout is not None else sources.transcripts.turn_trace(session.name)
+
+
 def _hints(sources: ReviewSources, session: _Session, turn: _Turn, capture: _Capture) -> None:
     """The tracker's counts against what was read: tests it saw run and this reading did not are named, and prove nothing."""
-    trace = None if turn.later else sources.transcripts.turn_trace(session.name)
+    trace = _trace_of(sources, session, turn)
     if trace is None:
         return
     if trace["ran_tests"] and not turn.commands:
@@ -2249,7 +2312,7 @@ def _capture_branch(sources: ReviewSources, reading: _Reading, strict: bool | No
     if work.dirty is None or not work.listed or work.head != branch.head:
         return None  # git does not answer, or the branch moves as it is read
     work.collect()
-    trace = None if turn.later else sources.transcripts.turn_trace(session.name)
+    trace = _trace_of(sources, session, turn)
     work.change.hides |= trace is not None and bool(trace.get("edited_files")) and not turn.edits
     asked, all_asked = _asked_of_branch(turn.conversation)
     if not asked.items:
@@ -2678,14 +2741,24 @@ def delivered_change(git: GitRunner, root: str, base: str, head: str) -> tuple[_
     return part, paths
 
 
-def conversation_runs(transcript: str | None) -> _Part:
-    """The newest test runs of a whole conversation, which may still be going on."""
+def conversation_runs(sources: ReviewSources, row: Mapping[str, Any]) -> _Part:
+    """The newest test runs of a live session's whole conversation, which may still be going on."""
     part = _Part()
-    try:
-        lines, clipped = _tail(transcript, TRANSCRIPT_MAX_BYTES) if transcript is not None else ([], False)
-    except OSError:
-        lines, clipped = [], True
-    record = _record_of(parse_entries(lines))
+    entries: Sequence[Json] = []
+    clipped = False
+    if sources.kind_of(row.get("profile")) == "codex":
+        try:
+            _, rollout, clipped = _rollout_of(sources, row)
+            entries = rollout.entries
+        except _NoTurn:
+            clipped = True
+    elif (path := normalize_transcript_path(sources.transcripts.paths().get(row["session"]))) is not None:
+        try:
+            lines, clipped = _tail(path, TRANSCRIPT_MAX_BYTES)
+            entries = parse_entries(lines)
+        except OSError:
+            clipped = True
+    record = _record_of(entries)
     _add_conversation_runs(part, record.commands, record.edits, clipped=clipped)
     return part
 

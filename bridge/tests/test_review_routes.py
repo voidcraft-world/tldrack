@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 from test_memory_routes import EVIL, PANE_OF, Rack, bare, build_rack, live_rows  # noqa: F401 — `bare` is a fixture
+from test_review_codex import CHANGED, Codex
 from test_review_evidence import A, B, Agent, git, template  # noqa: F401 — `template` is a fixture
 from test_reviewer import SESSION, TOKEN, Bench, Unheld, stream
 
@@ -32,7 +33,7 @@ from tldrack.findings import FindingStore
 from tldrack.review_service import UNAVAILABLE, ReviewService, finding_submission
 from tldrack.review_store import NoReportEnd, ReviewStore
 from tldrack.review_wire import REVIEW_BODY_MAX_BYTES, REVIEWS_ACTION_ROUTE
-from tldrack.profiles import SHED_ENV
+from tldrack.profiles import SHED_ENV, Profile, ProfileRegistry
 from tldrack.review_login import login_path, write_login
 from tldrack.reviewer import ReviewLogin, ReviewRun, ReviewSetup
 from tldrack.usage import UsageLimitsStore
@@ -304,6 +305,42 @@ def test_with_the_switch_off_or_no_login_a_branch_is_not_sent(real: Reviews, on:
     status, reply = real.act(action="start", target=offer["branch"]["target"], model="opus")
     assert (status, reply["code"], reply["reason"]) == (503, "unavailable", reason)
     assert real.launches == [] and real.rows(*AUDITS) == []
+
+
+# ── Codex ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_a_codex_session_is_offered_and_reviewed_like_any_other(reviews: Reviews, monkeypatch) -> None:
+    root = reviews.root
+    codex = Codex(reviews, NAME)  # type: ignore[arg-type]
+    registry = ProfileRegistry([Profile("cx", "CX", "codex", str(codex.home), False)], "cx", home=root, source="file")
+    records = SessionRecordStore(root / "codex-records.json")
+    rack, httpd = build_rack(root, monkeypatch, records=records, review_setup=lambda: reviews.setup(), profiles=registry)
+    reviews.live[NAME]["profile"] = "cx"
+    monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: copy.deepcopy(reviews.live))
+    before, reviews.rack = reviews.rack, rack
+    try:
+        rack.switches.save({"set": {ADVERSARIAL_REVIEW: True}})
+        rack.call("GET", "/snapshot")
+        hook = {"session_id": codex.conversation, "transcript_path": str(codex.rollout), "cwd": str(reviews.repo)}
+        turn = codex.ask("Write line twenty")
+        for event, more in (("UserPromptSubmit", {"prompt": "Write line twenty"}), ("Stop", {})):
+            if event == "Stop":
+                codex.patch(src__rename_dot_ts=CHANGED)
+                codex.commit()
+                codex.say("Done.")
+            path = f"/hook?event={event}&session={NAME}"
+            assert rack.call("POST", path, {**hook, **more, "turn_id": turn}, pane=PANE)[0].status == 200
+        target = reviews.target()
+        assert (target["conversation"], target["turn"]) == (codex.conversation, turn)
+        assert target["revision"] == git(reviews.repo, "rev-parse", "HEAD")
+        review = reviews.ended(reviews.start(target)["id"])
+        assert (review["state"], review["freshness"]["state"]) == ("complete", "current") and len(reviews.launches) == 1
+    finally:
+        reviews.rack = before
+        rack.handler.reviews.stop()
+        httpd.shutdown()
+        httpd.server_close()
 
 
 # ── One press ─────────────────────────────────────────────────────────────────────────────────────────────────
