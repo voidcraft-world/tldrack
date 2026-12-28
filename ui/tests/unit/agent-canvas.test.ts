@@ -7,7 +7,9 @@ import {
     CANVAS_UNDER_RATIO,
     DEFAULT_CANVAS_LAYOUT,
     RAIL_KEEP_PX,
+    canvas_column_range_px,
     canvas_page_url,
+    canvas_under_range_px,
     clamp_canvas_column_px,
     clamp_canvas_under_px,
     parse_canvas_hello,
@@ -60,6 +62,16 @@ test('column: the terminal always keeps its floor', () => {
     assert.equal(clamp_canvas_column_px(Number.NaN, width, rack, TERM_MIN_PX), width * 0.3);
     // A window too narrow for a column still yields a legal (minimum) size.
     assert.equal(clamp_canvas_column_px(600, 900, rack, TERM_MIN_PX), CANVAS_MIN_COLUMN_PX);
+});
+
+test('ranges: what the clamps allow, one size when both floors cannot fit', () => {
+    assert.deepEqual(canvas_under_range_px(1000), { min: CANVAS_MIN_UNDER_PX, max: 1000 - RAIL_KEEP_PX });
+    assert.deepEqual(canvas_under_range_px(RAIL_KEEP_PX + 50), { min: 50, max: 50 });
+    assert.deepEqual(canvas_under_range_px(0), { min: CANVAS_MIN_UNDER_PX, max: CANVAS_MIN_UNDER_PX });
+    assert.deepEqual(canvas_column_range_px(1800, 400, TERM_MIN_PX), { min: CANVAS_MIN_COLUMN_PX, max: 1800 - 400 - TERM_MIN_PX });
+    assert.deepEqual(canvas_column_range_px(900, 400, TERM_MIN_PX), { min: CANVAS_MIN_COLUMN_PX, max: CANVAS_MIN_COLUMN_PX });
+    assert.equal(clamp_canvas_under_px(Number.NaN, Number.NaN), CANVAS_MIN_UNDER_PX);
+    assert.equal(clamp_canvas_column_px(500, Number.NaN, 400, TERM_MIN_PX), CANVAS_MIN_COLUMN_PX);
 });
 
 test('hello: only the canvas message shape is accepted, questions are bounded', () => {

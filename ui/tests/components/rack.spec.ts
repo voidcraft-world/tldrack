@@ -2,8 +2,15 @@ import { mount, flushPromises } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AgentRackComponent from '../../src/agent-rack/AgentRackComponent.vue';
-import { CANVAS_LAYOUT_KEY, CANVAS_SIZE_KEY, LEAD_DECISIONS_SLOT_ID, PLAN_SLOT_ID } from '../../src/agent-rack/agent-canvas.ts';
-import { SPLIT_STORAGE_KEY } from '../../src/agent-rack/rack-window-geometry.ts';
+import {
+    CANVAS_LAYOUT_KEY,
+    CANVAS_MIN_COLUMN_PX,
+    CANVAS_MIN_UNDER_PX,
+    CANVAS_SIZE_KEY,
+    LEAD_DECISIONS_SLOT_ID,
+    PLAN_SLOT_ID,
+} from '../../src/agent-rack/agent-canvas.ts';
+import { SPLIT_STORAGE_KEY, TERM_MIN_PX } from '../../src/agent-rack/rack-window-geometry.ts';
 import { REMOTE_STORAGE_KEY } from '../../src/agent-rack/rack-remote.ts';
 import { set_office_enabled } from '../../src/composables/useRackPrefs.ts';
 import AgentRackWindow from '../../src/agent-rack/AgentRackWindow.vue';
@@ -427,6 +434,42 @@ test('the window keeps a single live frame, follows focus and persists split cho
     view.unmount();
     expect(dispose).toHaveBeenCalledOnce();
     expect(listeners.size).toBe(0);
+});
+
+test('both split grips announce their size and its range, and follow a key, a placement and the window', async () => {
+    const view = mount(AgentRackWindow);
+    const announced = (grip: string) => {
+        const [now, min, max] = ['now', 'min', 'max'].map((name) => Number(view.get(grip).attributes(`aria-value${name}`) ?? Number.NaN));
+        expect(view.get(grip).attributes('aria-valuetext')).toBe(`${now} pixels`);
+        expect(now).toBeGreaterThanOrEqual(min!);
+        expect(now).toBeLessThanOrEqual(max!);
+        return { now: now!, min: min!, max: max! };
+    };
+    const [list_grip, canvas_grip] = ['.rack-window__grip', '.canvas__grip'] as const;
+    const resize_to = async (width: number) => {
+        vi.stubGlobal('innerWidth', width);
+        window.dispatchEvent(new Event('resize'));
+        await flushPromises();
+    };
+    await update();
+    await resize_to(1600);
+    const [rail, column] = [announced(list_grip), announced(canvas_grip)];
+    expect(rail).toMatchObject({ min: 220, max: 1600 - column.now - TERM_MIN_PX });
+    expect(column).toMatchObject({ min: CANVAS_MIN_COLUMN_PX, max: 1600 - rail.now - TERM_MIN_PX });
+
+    await view.get(list_grip).trigger('keydown.right');
+    expect(announced(list_grip).now).toBe(rail.now + 16);
+    expect(announced(canvas_grip).max).toBe(column.max - 16);
+
+    await resize_to(1400);
+    expect(announced(list_grip).max).toBe(1400 - announced(canvas_grip).now - TERM_MIN_PX);
+
+    await view.get('[aria-label="Quick view"]').trigger('click');
+    await view.get('.rack-window__placement select').setValue('under');
+    await flushPromises();
+    expect(announced(canvas_grip).min).toBe(CANVAS_MIN_UNDER_PX);
+    expect(announced(list_grip).max).toBe(1400 - TERM_MIN_PX);
+    view.unmount();
 });
 
 test('a bridge that did not serve the page is named with its port, and a built page takes no other from a link', async () => {

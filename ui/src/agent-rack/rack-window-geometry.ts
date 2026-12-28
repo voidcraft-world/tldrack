@@ -57,6 +57,34 @@ export const SPLIT_STORAGE_KEY = 'tldrack:agent-rack-split-px';
  *  one — the same judgement `NARROW_PX` makes about the window as a whole. */
 export const TERM_MIN_PX = 320;
 
+/** The sizes a grip can give its pane, in CSS px. */
+export interface SizeRange {
+    min: number;
+    max: number;
+}
+
+/** What a grip announces as `aria-valuenow`, `aria-valuemin` and `aria-valuemax`. */
+export interface GripValue extends SizeRange {
+    now: number;
+}
+
+/**
+ * A pane's size as its grip announces it. A focusable `role="separator"` is a widget: ARIA requires
+ * its value, and the range too, because the default one is 0 to 100 and these are pixels. Whole
+ * numbers, with `now` held inside the range: the device-pixel snap can pass a limit by a fraction.
+ */
+export function grip_value(size_px: number, range: SizeRange): GripValue {
+    const min = Math.round(range.min);
+    const max = Math.round(range.max);
+    return { now: clamp(Math.round(size_px), min, max), min, max };
+}
+
+/** The widths `clamp_split_px` allows. Owner of both floors' arithmetic. */
+export function split_range_px(window_width: number, rack_min_px: number): SizeRange {
+    const ceiling = Number.isFinite(window_width) ? window_width - TERM_MIN_PX : rack_min_px;
+    return { min: rack_min_px, max: Math.max(rack_min_px, ceiling) };
+}
+
 /**
  * The rack pane's width for a drag to `wanted_px`, clamped so neither half
  * collapses.
@@ -73,10 +101,9 @@ export const TERM_MIN_PX = 320;
  * `NARROW_PX` the window stops splitting at all and stacks the two panes.
  */
 export function clamp_split_px(wanted_px: number, window_width: number, rack_min_px: number): number {
-    if (!Number.isFinite(wanted_px) || !Number.isFinite(window_width)) return rack_min_px;
-    const ceiling = window_width - TERM_MIN_PX;
-    if (ceiling <= rack_min_px) return rack_min_px;
-    return Math.min(Math.max(wanted_px, rack_min_px), ceiling);
+    if (!Number.isFinite(wanted_px)) return rack_min_px;
+    const { min, max } = split_range_px(window_width, rack_min_px);
+    return clamp(wanted_px, min, max);
 }
 
 /**

@@ -10,7 +10,9 @@ import {
     type RackWindowRect,
     TERM_MIN_PX,
     clamp_split_px,
+    grip_value,
     parse_split_px,
+    split_range_px,
 } from '../../src/agent-rack/rack-window-geometry.ts';
 
 /** A plain 1920x1080 primary display starting at the origin. */
@@ -152,6 +154,18 @@ test('clamp_split_px never leaks a NaN into a layout', () => {
     // clamp to the ceiling, but it only ever arrives through a bug, and one
     // defined answer for "not a number" beats two.
     assert.equal(clamp_split_px(Number.POSITIVE_INFINITY, 1600, 220), 220);
+});
+
+test('split_range_px is what clamp_split_px allows, one width when both floors cannot fit', () => {
+    assert.deepEqual(split_range_px(1600, 220), { min: 220, max: 1600 - TERM_MIN_PX });
+    assert.deepEqual(split_range_px(400, 220), { min: 220, max: 220 });
+    assert.deepEqual(split_range_px(Number.NaN, 220), { min: 220, max: 220 });
+});
+
+test('grip_value announces whole pixels, never past a limit', () => {
+    assert.deepEqual(grip_value(392.4, { min: 220, max: 980.5 }), { now: 392, min: 220, max: 981 });
+    assert.deepEqual(grip_value(400.67, { min: 220, max: 400.3 }), { now: 400, min: 220, max: 400 });
+    assert.deepEqual(grip_value(0, { min: 220, max: 400 }), { now: 220, min: 220, max: 400 }, 'before the first fit');
 });
 
 test('parse_split_px treats "never dragged" as null, not zero', () => {
