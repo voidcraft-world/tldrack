@@ -71,7 +71,14 @@ test('the canvas pane draws PLAYBOOKS beside PLANS only while the switch is on, 
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
     observe_board();
     const pane = mount(AgentCanvasPane, {
-        props: { src: null, rack: null, session: null, layout: 'column', bridge_origin: 'http://127.0.0.1:7682' },
+        props: {
+            src: null,
+            rack: null,
+            session: null,
+            layout: 'column',
+            grip: { now: 400, min: 280, max: 800 },
+            bridge_origin: 'http://127.0.0.1:7682',
+        },
         global: { stubs: { AgentOfficeView: true } },
     });
     const names = () => pane.findAll('[aria-label="View controls"] button').map((button) => button.text());

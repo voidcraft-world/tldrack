@@ -12,6 +12,7 @@
  *   - `off`.
  */
 import { message_is } from '../events/messages.ts';
+import type { SizeRange } from './rack-window-geometry.ts';
 
 const CANVAS_LAYOUTS = ['under', 'column', 'off'] as const;
 export type CanvasLayout = (typeof CANVAS_LAYOUTS)[number];
@@ -82,24 +83,33 @@ export function parse_canvas_sizes(raw: string | null): CanvasSizes {
     return { under_px: read(record.under_px), column_px: read(record.column_px) };
 }
 
-/** The canvas's height under the list, for a drag to `wanted_px`. A column too
- *  short for both floors gives the list its floor and the canvas the rest. */
-export function clamp_canvas_under_px(wanted_px: number, column_height: number): number {
-    if (!Number.isFinite(column_height) || column_height <= 0) return CANVAS_MIN_UNDER_PX;
-    const ceiling = column_height - RAIL_KEEP_PX;
-    if (ceiling <= CANVAS_MIN_UNDER_PX) return Math.max(0, ceiling);
-    const wanted = Number.isFinite(wanted_px) ? wanted_px : column_height * CANVAS_UNDER_RATIO;
-    return Math.min(Math.max(wanted, CANVAS_MIN_UNDER_PX), ceiling);
+/** The heights the canvas can take under the list. A column too short for both
+ *  floors gives the list its floor and the canvas the rest: one height. */
+export function canvas_under_range_px(column_height: number): SizeRange {
+    if (!Number.isFinite(column_height) || column_height <= 0) return { min: CANVAS_MIN_UNDER_PX, max: CANVAS_MIN_UNDER_PX };
+    const max = Math.max(0, column_height - RAIL_KEEP_PX);
+    return { min: Math.min(CANVAS_MIN_UNDER_PX, max), max };
 }
 
-/** The canvas column's width, for a drag to `wanted_px`: the terminal keeps
- *  `term_min_px` (owned by `rack-window-geometry.ts` `TERM_MIN_PX`). */
+/** The canvas's height under the list, for a drag to `wanted_px`. */
+export function clamp_canvas_under_px(wanted_px: number, column_height: number): number {
+    const { min, max } = canvas_under_range_px(column_height);
+    const wanted = Number.isFinite(wanted_px) ? wanted_px : column_height * CANVAS_UNDER_RATIO;
+    return Number.isFinite(wanted) ? Math.min(Math.max(wanted, min), max) : min;
+}
+
+/** The widths the canvas column can take: the terminal keeps `term_min_px`
+ *  (owned by `rack-window-geometry.ts` `TERM_MIN_PX`). */
+export function canvas_column_range_px(window_width: number, rack_px: number, term_min_px: number): SizeRange {
+    const ceiling = Number.isFinite(window_width) ? window_width - rack_px - term_min_px : CANVAS_MIN_COLUMN_PX;
+    return { min: CANVAS_MIN_COLUMN_PX, max: Math.max(CANVAS_MIN_COLUMN_PX, ceiling) };
+}
+
+/** The canvas column's width, for a drag to `wanted_px`. */
 export function clamp_canvas_column_px(wanted_px: number, window_width: number, rack_px: number, term_min_px: number): number {
-    if (!Number.isFinite(window_width)) return CANVAS_MIN_COLUMN_PX;
-    const ceiling = window_width - rack_px - term_min_px;
-    if (ceiling <= CANVAS_MIN_COLUMN_PX) return CANVAS_MIN_COLUMN_PX;
+    const { min, max } = canvas_column_range_px(window_width, rack_px, term_min_px);
     const wanted = Number.isFinite(wanted_px) ? wanted_px : window_width * CANVAS_COLUMN_RATIO;
-    return Math.min(Math.max(wanted, CANVAS_MIN_COLUMN_PX), ceiling);
+    return Number.isFinite(wanted) ? Math.min(Math.max(wanted, min), max) : min;
 }
 
 /** What one canvas page told the rack. */

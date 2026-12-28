@@ -36,6 +36,7 @@ import {
     type CanvasHello,
     type CanvasLayout,
 } from './agent-canvas.ts';
+import type { GripValue } from './rack-window-geometry.ts';
 
 const AgentActivityMap = defineAsyncComponent(() => import('./AgentActivityMap.vue'));
 const AgentOfficeView = defineAsyncComponent(() => import('../agent-office/AgentOfficeView.vue'));
@@ -86,6 +87,8 @@ const props = defineProps<{
     stale?: boolean;
     session: string | null;
     layout: Exclude<CanvasLayout, 'off'>;
+    /** This pane's size and its limits, for the grip to announce. The window owns all three. */
+    grip: GripValue;
     /** The bridge origin the page is served from — the only origin whose
      *  messages are believed, alongside the source-window check. */
     bridge_origin: string;
@@ -248,6 +251,10 @@ function nudge(delta: number): void {
             role="separator"
             :aria-orientation="horizontal ? 'horizontal' : 'vertical'"
             aria-label="Resize the canvas"
+            :aria-valuenow="grip.now"
+            :aria-valuemin="grip.min"
+            :aria-valuemax="grip.max"
+            :aria-valuetext="`${grip.now} pixels`"
             tabindex="0"
             title="Drag to resize · double-click to reset"
             @pointerdown="on_grip_down"

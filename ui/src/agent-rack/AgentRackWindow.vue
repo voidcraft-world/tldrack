@@ -58,7 +58,7 @@ import { MESSAGE_TERMINAL_KEY, type TerminalSoftKey } from '../events/messages.t
 import { useTtydFontStep } from '../composables/useTtydFontStep.ts';
 import { useDevicePixelRail } from '../composables/useDevicePixelRail.ts';
 import { ask_for_review, press_review } from './findings-window.ts';
-import { SPLIT_STORAGE_KEY, TERM_MIN_PX, clamp_split_px, parse_split_px } from './rack-window-geometry.ts';
+import { SPLIT_STORAGE_KEY, TERM_MIN_PX, clamp_split_px, grip_value, parse_split_px, split_range_px } from './rack-window-geometry.ts';
 import AgentCanvasPane from './AgentCanvasPane.vue';
 import { office_action_allowed, office_rack, type OfficeAction } from '../engine/terminal/agent-office-link.ts';
 import {
@@ -67,7 +67,9 @@ import {
     LEAD_DECISIONS_SLOT_ID,
     NEXT_STEP_SLOT_ID,
     PLAN_SLOT_ID,
+    canvas_column_range_px,
     canvas_page_url,
+    canvas_under_range_px,
     clamp_canvas_column_px,
     clamp_canvas_under_px,
     parse_canvas_sizes,
@@ -599,15 +601,25 @@ const canvas_dragging = ref(false);
 const list_column = ref<HTMLElement | null>(null);
 const canvas_under_px = ref(0);
 const canvas_column_px = ref(0);
+/** The space the panes were last fitted into: the grips' ranges follow it, and the window's own size is not reactive. */
+const fitted = ref({ width: window.innerWidth, column_h: 0 });
 
 /** The width the rack/terminal split may use: the window, less a canvas column. */
-function rack_space(): number {
+function rack_space(window_width = window.innerWidth): number {
     const column = canvas_shown.value && canvas_layout.value === 'column' ? canvas_column_px.value : 0;
-    return window.innerWidth - column;
+    return window_width - column;
 }
+
+const split_grip = computed(() => grip_value(rack_rail.px.value, split_range_px(rack_space(fitted.value.width), RACK_MIN_PX)));
+const canvas_grip = computed(() =>
+    canvas_layout.value === 'column'
+        ? grip_value(canvas_column_px.value, canvas_column_range_px(fitted.value.width, rack_rail.px.value, TERM_MIN_PX))
+        : grip_value(canvas_under_px.value, canvas_under_range_px(fitted.value.column_h))
+);
 
 function measure_canvas(): void {
     const column_h = list_column.value?.clientHeight ?? window.innerHeight;
+    fitted.value = { width: window.innerWidth, column_h };
     canvas_under_px.value = clamp_canvas_under_px(canvas_sizes.value.under_px ?? Number.NaN, column_h);
     canvas_column_px.value = clamp_canvas_column_px(
         canvas_sizes.value.column_px ?? Number.NaN,
@@ -1020,6 +1032,7 @@ onBeforeUnmount(() => {
                 <AgentCanvasPane
                     v-if="canvas_shown && canvas_layout === 'under'"
                     layout="under"
+                    :grip="canvas_grip"
                     :quiet="quiet"
                     @focus="toggle_focus"
                     :src="canvas_src"
@@ -1106,6 +1119,10 @@ onBeforeUnmount(() => {
                 role="separator"
                 aria-orientation="vertical"
                 aria-label="Resize the agent list"
+                :aria-valuenow="split_grip.now"
+                :aria-valuemin="split_grip.min"
+                :aria-valuemax="split_grip.max"
+                :aria-valuetext="`${split_grip.now} pixels`"
                 tabindex="0"
                 title="Drag to resize · double-click to reset"
                 @pointerdown="on_grip_down"
@@ -1182,6 +1199,7 @@ onBeforeUnmount(() => {
                 v-if="canvas_shown && canvas_layout === 'column'"
                 :inert="history_open"
                 layout="column"
+                :grip="canvas_grip"
                 :quiet="quiet"
                 @focus="toggle_focus"
                 v-show="!focus_mode"
