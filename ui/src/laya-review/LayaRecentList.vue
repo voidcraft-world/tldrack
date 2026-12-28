@@ -63,7 +63,12 @@
                 <span class="fui-corner tl"></span><span class="fui-corner br"></span>{{ session_title }} ✕
             </button>
             <span class="lr-grow"></span>
-            <LayaUndoButton :disabled="in_flight || undo_stack.length === 0" title="Take back this list’s last answer" @undo="undo" />
+            <LayaUndoButton
+                v-if="!pinned_bar || !cursor_row"
+                :disabled="in_flight || undo_stack.length === 0"
+                title="Take back this list’s last answer"
+                @undo="undo"
+            />
         </div>
 
         <VerifierCard />
@@ -189,142 +194,165 @@
 
             <article ref="conv_el" class="lr-thread rl-conv" :class="`lr-hue-${head.hue}`" :aria-label="`Conversation: ${head.title}`">
                 <LayaPrompt v-if="first" class="rl-first" head="YOU, FIRST" :text="first.text" :chars="first.chars" :age="first_age" />
-                <ol class="rl-groups">
-                    <template v-for="g in groups" :key="g.key">
-                        <li v-if="g.skipped" class="rl-gap">
+                <div v-if="multiple" class="rl-progress">
+                    <span>{{ reviewed }} of {{ timeline.length }} reviewed</span>
+                    <progress aria-label="Turns reviewed in this conversation" :value="reviewed" :max="timeline.length" />
+                </div>
+                <ol class="rl-timeline">
+                    <template v-for="({ row, g, offset }, index) in timeline" :key="row.decision_id">
+                        <li v-if="!offset && g.skipped" class="rl-gap">
                             ⋯ {{ g.skipped }} more prompt{{ g.skipped === 1 ? '' : 's' }} in between, none with a verdict on this page
                         </li>
-                        <li class="rl-group">
-                            <LayaPrompt
-                                v-if="g.anchor"
-                                :head="group_head(g)"
-                                :text="g.anchor.text"
-                                :chars="g.anchor.chars ?? null"
-                                :age="ts_age_text(g.anchor.ts, now)"
-                                :other="g.by === 'other'"
-                            />
-                            <ol class="lr-turns">
-                                <li
-                                    v-for="row in g.rows"
-                                    :key="row.decision_id"
-                                    :data-id="row.decision_id"
-                                    class="lr-turn"
-                                    :class="{ 'lr-turn--on': row.decision_id === cursor_row?.decision_id }"
-                                    @click="set_cursor(row.decision_id)"
-                                >
-                                    <!-- Every row here is an agent turn scored by Laya: neither is printed per row (a string on every
+                        <li
+                            class="lr-turn"
+                            :data-id="row.decision_id"
+                            :class="{ 'lr-turn--on': row.decision_id === cursor_row?.decision_id }"
+                            :aria-current="row.decision_id === cursor_row?.decision_id ? 'step' : undefined"
+                        >
+                            <button
+                                v-if="row.decision_id !== cursor_row?.decision_id"
+                                type="button"
+                                class="rl-select"
+                                :disabled="in_flight"
+                                @click="select_turn(row)"
+                            >
+                                <span class="rl-number">{{ index + 1 }}</span>
+                                <span class="rl-excerpt">{{ turn_excerpt(row, turn_of(row)) }}</span>
+                                <span class="rl-verdict" :data-verdict="operator_verdict(row)">{{
+                                    verdict_chip(row)?.label ?? 'To grade'
+                                }}</span>
+                                <span aria-hidden="true">›</span>
+                            </button>
+                            <template v-else>
+                                <!-- Every row here is an agent turn scored by Laya: neither is printed per row (a string on every
                                          row carries nothing); the score's tooltip and accessible name say whose it is. -->
-                                    <div class="lr-turn__line">
-                                        <span class="lr-turn__age" :title="row.at">{{ age_text(row.at, now) }}</span>
-                                        <span v-if="chip_of(row)" class="lr-chip" :title="`You graded it ${chip_of(row)?.text}`">
-                                            {{ chip_of(row)?.label
-                                            }}<template v-if="chip_of(row)?.grade">
-                                                ·
-                                                <span :class="`lr-chip--${chip_of(row)?.grade}`">{{
-                                                    chip_of(row)?.grade === 'right' ? 'RIGHT' : 'WRONG'
-                                                }}</span></template
-                                            >
-                                        </span>
-                                        <span
-                                            v-if="drawn_note(row)"
-                                            class="fui-tag"
-                                            title="The rack drew this before the ✅ band existed"
-                                            >{{ drawn_note(row) }}</span
+                                <div class="lr-turn__line" tabindex="-1">
+                                    <span v-if="multiple" class="rl-number">{{ index + 1 }}</span>
+                                    <span class="lr-turn__age" :title="row.at">{{ age_text(row.at, now) }}</span>
+                                    <span v-if="chip_of(row)" class="lr-chip" :title="`You graded it ${chip_of(row)?.text}`">
+                                        {{ chip_of(row)?.label
+                                        }}<template v-if="chip_of(row)?.grade">
+                                            ·
+                                            <span :class="`lr-chip--${chip_of(row)?.grade}`">{{
+                                                chip_of(row)?.grade === 'right' ? 'RIGHT' : 'WRONG'
+                                            }}</span></template
                                         >
-                                        <span class="lr-grow"></span>
-                                        <span
-                                            class="lr-turn__laya"
-                                            role="img"
-                                            :title="score_title(row)"
-                                            :aria-label="`${row_mark_words(row.band, turn_of(row)?.asked)} · open-work score ${row.p.toFixed(2)}`"
+                                    </span>
+                                    <span v-if="drawn_note(row)" class="fui-tag" title="The rack drew this before the ✅ band existed">{{
+                                        drawn_note(row)
+                                    }}</span>
+                                    <span class="lr-grow"></span>
+                                    <span
+                                        class="lr-turn__laya"
+                                        role="img"
+                                        :title="score_title(row)"
+                                        :aria-label="`${row_mark_words(row.band, turn_of(row)?.asked)} · open-work score ${row.p.toFixed(2)}`"
+                                    >
+                                        {{ row_mark(row.band, turn_of(row)?.asked) }} {{ row.p.toFixed(2)
+                                        }}<span v-if="edge_note(row)" class="lr-turn__edge">
+                                            · near cut {{ edge_note(row)?.cut.toFixed(2) }}</span
                                         >
-                                            {{ row_mark(row.band, turn_of(row)?.asked) }} {{ row.p.toFixed(2)
-                                            }}<span v-if="edge_note(row)" class="lr-turn__edge">
-                                                · near cut {{ edge_note(row)?.cut.toFixed(2) }}</span
-                                            >
-                                        </span>
+                                    </span>
+                                </div>
+                                <details v-if="offset && g.anchor" class="rl-shared">
+                                    <summary>Same request as turn {{ index + 1 - offset }}</summary>
+                                    <LayaPrompt
+                                        :head="group_head(g)"
+                                        :text="g.anchor.text"
+                                        :chars="g.anchor.chars ?? null"
+                                        :other="g.by === 'other'"
+                                    />
+                                </details>
+                                <LayaPrompt
+                                    v-else-if="g.anchor"
+                                    :head="group_head(g)"
+                                    :text="g.anchor.text"
+                                    :chars="g.anchor.chars ?? null"
+                                    :age="ts_age_text(g.anchor.ts, now)"
+                                    :other="g.by === 'other'"
+                                />
+                                <p v-if="wakes.get(row.decision_id)" class="lr-wake" :title="wakes.get(row.decision_id)?.title">
+                                    <span class="lr-wake__tag">{{ wakes.get(row.decision_id)?.tag }}</span>{{
+                                        wakes.get(row.decision_id)?.line
+                                    }}
+                                </p>
+                                <div class="lr-turn__body" :class="{ 'lr-turn__body--open': opened_id === row.decision_id }">
+                                    <div class="lr-turn__main">
+                                        <LayaConversation
+                                            v-if="opened_id === row.decision_id"
+                                            part="turn"
+                                            :text="row.text"
+                                            :read="row.read ?? null"
+                                            :at="row.at"
+                                            :open="true"
+                                            :turn="turn_for(row)"
+                                            :joining="joining_for(row)"
+                                            :now="now"
+                                            @found="(f) => found.set(row.decision_id, f)"
+                                        />
+                                        <!-- The LAST lines, never the first: Laya judges a turn by how it ends (the question, the "say go"). -->
+                                        <AgentMessage
+                                            v-else
+                                            class="lr-turn__preview"
+                                            :text="preview_text(row, turn_of(row))"
+                                            mode="tail"
+                                            :tail_lines="PREVIEW_LINES"
+                                        />
+                                        <LayaExampleButton
+                                            :key="`${surface_name}:${row.key}`"
+                                            :surface="surface_name"
+                                            :item_key="row.key"
+                                            :marked="row.great_example ?? false"
+                                            :disabled="in_flight || row.reference_open === null"
+                                            @saved="
+                                                (marked) => {
+                                                    rows = rows.map((r) => (r.key === row.key ? { ...r, great_example: marked } : r));
+                                                }
+                                            "
+                                        />
                                     </div>
-                                    <p v-if="wakes.get(row.decision_id)" class="lr-wake" :title="wakes.get(row.decision_id)?.title">
-                                        <span class="lr-wake__tag">{{ wakes.get(row.decision_id)?.tag }}</span>{{
-                                            wakes.get(row.decision_id)?.line
-                                        }}
-                                    </p>
-                                    <div class="lr-turn__body" :class="{ 'lr-turn__body--open': opened_id === row.decision_id }">
-                                        <div class="lr-turn__main">
-                                            <LayaConversation
-                                                v-if="opened_id === row.decision_id"
-                                                part="turn"
-                                                :text="row.text"
-                                                :read="row.read ?? null"
-                                                :at="row.at"
-                                                :open="true"
-                                                :turn="turn_for(row)"
-                                                :joining="joining_for(row)"
-                                                :now="now"
-                                                @found="(f) => found.set(row.decision_id, f)"
+                                    <!-- The ONE grade group, on the cursor turn; at phone width it rides the page's bottom bar instead. -->
+                                    <Teleport :to="bar_el ?? 'body'" :disabled="!pinned_bar || !bar_el" defer>
+                                        <div class="lr-grades" role="group" aria-label="Grade this turn">
+                                            <strong v-if="multiple || pinned_bar" class="rl-target">{{
+                                                multiple ? `Grade turn ${index + 1}` : 'Grade reply'
+                                            }}</strong>
+                                            <LayaUndoButton
+                                                v-if="pinned_bar"
+                                                :disabled="in_flight || undo_stack.length === 0"
+                                                title="Take back this list’s last answer"
+                                                @undo="undo"
                                             />
-                                            <!-- The LAST lines, never the first: Laya judges a turn by how it ends (the question, the "say go"). -->
-                                            <AgentMessage
-                                                v-else
-                                                class="lr-turn__preview"
-                                                :text="preview_text(row, turn_of(row))"
-                                                mode="tail"
-                                                :tail_lines="PREVIEW_LINES"
-                                            />
-                                        </div>
-                                        <!-- The ONE grade group, on the cursor turn; at phone width it rides the page's bottom bar instead. -->
-                                        <Teleport
-                                            v-if="row.decision_id === cursor_row?.decision_id"
-                                            :to="bar_el ?? 'body'"
-                                            :disabled="!pinned_bar || !bar_el"
-                                            defer
-                                        >
-                                            <div class="lr-grades" role="group" aria-label="Grade this turn">
-                                                <button
-                                                    v-for="v in RECENT_VERDICTS"
-                                                    :key="v.verdict"
-                                                    type="button"
-                                                    class="board-btn lr-grade"
-                                                    :class="{ 'is-on': operator_verdict(row) === v.verdict }"
-                                                    :data-verdict="v.verdict"
-                                                    :aria-pressed="operator_verdict(row) === v.verdict"
-                                                    :disabled="in_flight || row.reference_open === null"
-                                                    :title="row.reference_open === null ? 'No current card holds this text' : v.title"
-                                                    @click.stop="answer(row, v.verdict)"
+                                            <button
+                                                v-for="v in RECENT_VERDICTS"
+                                                :key="v.verdict"
+                                                type="button"
+                                                class="board-btn lr-grade"
+                                                :class="{ 'is-on': operator_verdict(row) === v.verdict }"
+                                                :data-verdict="v.verdict"
+                                                :aria-pressed="operator_verdict(row) === v.verdict"
+                                                :disabled="in_flight || row.reference_open === null"
+                                                :title="row.reference_open === null ? 'No current card holds this text' : v.title"
+                                                @click.stop="answer(row, v.verdict)"
+                                            >
+                                                <span class="fui-corner tl"></span><span class="fui-corner br"></span>
+                                                <span class="lr-grade__label"
+                                                    >{{ v.label }}<kbd class="fui-key">{{ v.key }}</kbd></span
                                                 >
-                                                    <span class="fui-corner tl"></span><span class="fui-corner br"></span>
-                                                    <span class="lr-grade__label"
-                                                        >{{ v.label }}<kbd class="fui-key">{{ v.key }}</kbd></span
-                                                    >
-                                                    <span v-if="explain" class="lr-grade__cap">{{ v.caption }}</span>
-                                                </button>
-                                                <LayaExampleButton
-                                                    :key="`${surface_name}:${row.key}`"
-                                                    :surface="surface_name"
-                                                    :item_key="row.key"
-                                                    :marked="row.great_example ?? false"
-                                                    :disabled="in_flight || row.reference_open === null"
-                                                    @saved="
-                                                        (marked) => {
-                                                            rows = rows.map((r) =>
-                                                                r.key === row.key ? { ...r, great_example: marked } : r
-                                                            );
-                                                        }
-                                                    "
-                                                />
-                                                <!-- What it says, seen; `announce` above is what assistive tech hears. -->
-                                                <div
-                                                    class="lr-status"
-                                                    :class="{ 'lr-status--bad': status_line && !status_line.ok }"
-                                                    aria-hidden="true"
-                                                >
-                                                    {{ status_line?.text ?? '' }}
-                                                </div>
+                                                <span v-if="explain" class="lr-grade__cap">{{ v.caption }}</span>
+                                            </button>
+                                            <!-- What it says, seen; `announce` above is what assistive tech hears. -->
+                                            <div
+                                                class="lr-status"
+                                                :class="{ 'lr-status--bad': status_line && !status_line.ok }"
+                                                aria-hidden="true"
+                                            >
+                                                {{ status_line?.text ?? '' }}
                                             </div>
-                                        </Teleport>
-                                    </div>
-                                </li>
-                            </ol>
+                                        </div>
+                                    </Teleport>
+                                </div>
+                            </template>
                         </li>
                     </template>
                 </ol>
@@ -357,9 +385,8 @@ import VerifierCard from './VerifierCard.vue';
  * The REVIEW page's RECENT view: the newest live verdicts from the agent rack, ONE conversation at a time. ◀ ▶ (← →)
  * walk the conversations without grading; inside one, its turns read oldest first under the prompt each answered, and
  * J/K walk them. The cursor turn opens in place into its reader (`LayaConversation.vue`, its `turn` part) and carries
- * the only grade buttons on the page; grading the conversation's last open turn moves on to the next one with turns to
- * grade. `thread-model.ts` owns what a conversation is, its order and its groups, why one at a time, and where a grade
- * moves the cursor (`after_grade`); the rules are `recent-model.ts`; the wire is `decide/laya-review-client.ts`, and
+ * the only grade buttons on the page. A completed timeline offers NEXT TO GRADE. `thread-model.ts` owns what a
+ * conversation is, its order and its groups, why one at a time, and where a grade moves the cursor (`after_grade`); the rules are `recent-model.ts`; the wire is `decide/laya-review-client.ts`, and
  * the thread join is `turn-context.ts`. Answers go to the same operator log as the deck's (`/review/answer`), so they
  * feed the sweep and PROMOTE exactly as deck answers do.
  *
@@ -440,6 +467,7 @@ import {
     threads_ask_of,
     todo_behind,
     todo_count,
+    turn_excerpt,
     turn_groups,
     type AfterGrade,
     type FoundHead,
@@ -596,6 +624,9 @@ const bar_head = computed<ThreadHead>(() => {
     };
 });
 const groups = computed<TurnGroup[]>(() => (conv.value ? turn_groups(conv.value, join.value) : []));
+const timeline = computed(() => groups.value.flatMap((g) => g.rows.map((row, offset) => ({ row, offset, g }))));
+const multiple = computed(() => timeline.value.length > 1);
+const reviewed = computed(() => (conv.value ? timeline.value.length - todo_count(conv.value) : 0));
 /** The first message prints above the turns unless a group already prints it as its prompt; `chars` when the bridge
  *  sent only its head. */
 const first = computed<{ text: string; chars: number | null } | null>(() => {
@@ -820,8 +851,11 @@ function narrow(name: string): void {
     if (props.session?.name !== name) emit('session', { name, since: null });
 }
 
-function set_cursor(id: string): void {
-    cursor_id.value = id;
+async function select_turn(row: ReviewRecentRow): Promise<void> {
+    status_line.value = null;
+    cursor_id.value = row.decision_id;
+    await nextTick();
+    conv_el.value?.querySelector<HTMLElement>('.lr-turn__line')?.focus({ preventScroll: true });
 }
 
 /** Show conversation `i`, on its first turn to grade. */
@@ -897,6 +931,14 @@ async function scroll_to(id: string | null): Promise<void> {
         el.scrollIntoView({ block: 'nearest' });
         return;
     }
+    // A new reader starts at one loading line. Leave room for its reply even before the grade bar is measured.
+    if (multiple.value && (root_el.value?.clientWidth ?? 0) < NARROW_PX) {
+        const nav = nav_el.value;
+        if (nav && nav.getBoundingClientRect().top > 0) nav.scrollIntoView({ block: 'start' });
+        const top = el.getBoundingClientRect().top;
+        if (top < (nav?.offsetHeight ?? 0) || top > window.innerHeight / 3) el.scrollIntoView({ block: 'start' });
+        return;
+    }
     const top = el.getBoundingClientRect().top;
     const under = nav_el.value?.getBoundingClientRect().bottom ?? 0;
     const above = pinned_bar.value ? (bar_el.value?.getBoundingClientRect().height ?? 0) : 0;
@@ -923,6 +965,7 @@ async function answer(row: ReviewRecentRow, verdict: RecentVerdict): Promise<voi
                 status_line.value = { ok: false, text: fail_text(undone) };
                 return;
             }
+            undo_stack.value = undo_stack.value.filter((item) => item.answer_id !== row.operator?.answer_id);
             rows.value = with_answer(rows.value, row.key, null);
         }
         let reference = row.reference_open;
@@ -971,6 +1014,11 @@ async function restore_focus(verdict: RecentVerdict): Promise<void> {
  *  conversation's next open turn, else the next conversation with one, loading older pages while none is ahead (their
  *  turns of THIS conversation join it, so it is checked first each time); else what is left behind it. */
 async function move_after_answer(graded: GradedAt, text: string): Promise<void> {
+    // Keep a finished timeline available for corrections until the operator chooses NEXT TO GRADE.
+    if (graded.ids.length > 1 && conv.value?.key === graded.key && !todo_count(conv.value)) {
+        status_line.value = { ok: true, text };
+        return;
+    }
     let step: AfterGrade | null = after_grade(bands.value, graded);
     for (let pages = 0; step === null && pages < AUTO_PAGES && (await load_older()); pages++) step = after_grade(bands.value, graded);
     const failed = step === null && status_line.value?.ok === false ? status_line.value.text : null;
@@ -1027,7 +1075,7 @@ function on_key(event: KeyboardEvent): void {
     }
     const b = conv.value;
     const row = cursor_row.value;
-    if (b === null || row === null) return;
+    if (b === null || row === null || in_flight.value) return;
     event.preventDefault();
     const at = b.rows.findIndex((r) => r.decision_id === row.decision_id);
     if (action === 'next') cursor_id.value = b.rows[Math.min(b.rows.length - 1, at + 1)].decision_id;
@@ -1147,9 +1195,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* A button here is sized and tinted through its `--lr-btn-*` tokens, a list of turns indented through
-   `--lr-turns-indent`, and the turns and grade bar are styled once for the deck too: owned by laya-review.css — see the
-   note there. What is RECENT's alone (the pager bar, its list, the prompt groups) is here. */
+/* Shared turn and grade styles: owned by laya-review.css — see the note there. */
 .rl {
     display: flex;
     flex-direction: column;
@@ -1333,29 +1379,102 @@ onBeforeUnmount(() => {
     margin: 4px;
 }
 
-/* One conversation: the first message, then each prompt with the turns that answered it, indented under it. */
+/* Only the selected reply expands. Keep every other decision a single keyboard and touch target. */
 .rl-conv {
-    gap: 14px;
+    gap: 10px;
     padding: 12px 14px 14px;
     scroll-margin-top: calc(var(--lr-sticky-top, 0px) + 8px);
 }
-.rl-groups {
+.rl-progress {
     display: flex;
-    flex-direction: column;
-    gap: 16px;
+    align-items: center;
+    gap: 12px;
+    color: var(--lr-ink-2);
+    font-size: 0.9rem;
+}
+.rl-progress progress {
+    flex: 1;
+    min-width: 0;
+    height: 7px;
+    accent-color: var(--lr-good);
+}
+.rl-timeline {
     margin: 0;
     padding: 0;
     list-style: none;
 }
-.rl-group {
-    --lr-turns-indent: 12px;
+.rl-select {
+    position: relative;
     display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-width: 0;
+    align-items: center;
+    gap: 10px;
+    min-height: 48px;
+    padding: 5px 8px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    font: 600 1rem/1.4 var(--lr-sans);
+    color: var(--lr-ink);
+    text-align: left;
+    cursor: pointer;
 }
-.rl-group > .lr-turns {
+.rl-select:hover,
+.rl-select:focus-visible {
+    background: var(--lr-tint);
+}
+.rl-number {
+    display: grid;
+    flex: none;
+    place-items: center;
+    min-width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 1px solid var(--lr-rule);
+    background: var(--lr-panel);
+    font: 600 0.875rem var(--lr-sans);
+    z-index: 1;
+}
+.lr-turn:not(:last-child) .rl-select::before {
+    content: '';
+    position: absolute;
+    left: 22px;
+    top: 50%;
+    height: 100%;
     border-left: 2px solid var(--lr-well-line);
+}
+.lr-turn--on .rl-number {
+    color: var(--lr-on-ink);
+    background: var(--lr-on-fill);
+}
+.rl-excerpt {
+    flex: 1;
+    min-width: 0;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+}
+.rl-verdict {
+    font-size: 0.8rem;
+    color: var(--lr-ink-2);
+    white-space: nowrap;
+}
+.rl-verdict[data-verdict] {
+    border-radius: 6px;
+    padding: 4px 7px;
+    background: color-mix(in srgb, var(--grade-color, var(--lr-ink-3)) 12%, var(--lr-panel));
+    color: var(--grade-color, var(--lr-ink));
+}
+.rl-shared summary {
+    display: list-item;
+    cursor: pointer;
+    padding: 12px 0;
+    color: var(--lr-ink-2);
+    font-size: 0.95rem;
+}
+.rl-target {
+    font-size: 0.9rem;
+    align-self: center;
+    text-align: center;
 }
 .rl-gap {
     padding: 2px 0 2px 12px;
@@ -1442,8 +1561,10 @@ onBeforeUnmount(() => {
     .rl-conv {
         padding: 10px;
     }
-    .rl-group {
-        --lr-turns-indent: 4px;
+    .rl-select {
+        gap: 6px;
+        padding-right: 0;
+        font-size: 0.94rem;
     }
 }
 </style>

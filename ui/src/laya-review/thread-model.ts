@@ -610,6 +610,15 @@ export function preview_text(row: Pick<ReviewRecentRow, 'text' | 'read'>, turn: 
     return turn?.status === 'linked' && turn.closing_tail ? turn.closing_tail : (row.read?.reply ?? row.text);
 }
 
+/** The closing, not the shared prompt, distinguishes replies to one request. Render the excerpt as plain text. */
+export function turn_excerpt(row: Pick<ReviewRecentRow, 'text' | 'read'>, turn: HistoryTurn | null | undefined): string {
+    return (
+        first_line(preview_text(row, turn))
+            ?.replace(/^[#>*\s-]+/, '')
+            .replaceAll('**', '') || 'View reply'
+    );
+}
+
 // ── EXPLAIN ──────────────────────────────────────────────────────────────────
 
 export type JoinState = 'loading' | 'ok' | 'old_bridge' | 'unavailable';
@@ -623,8 +632,9 @@ export function explain_bands(bands: readonly HeadSource[], join: JoinState, ord
         lines.push('This bridge predates thread links, so turns group by rack name, at most 30 minutes apart: restart the bridge.');
     else if (join === 'unavailable') lines.push('Thread links did not load, so turns group by rack name, at most 30 minutes apart.');
     lines.push(
-        'One conversation at a time: ◀ ▶ (or ← →) move to the previous or next one without grading, and the counter lists them all. ' +
-            'Its turns read oldest first, under the prompt each one answered; grading its last open turn moves on to the next conversation with turns to grade.'
+        'One conversation at a time. Use ◀ ▶ or the arrow keys to move between conversations. The counter lists them all. ' +
+            'Select any numbered reply to see its request or change its grade. Grading moves to the next ungraded reply. ' +
+            'After reviewing a full timeline, choose NEXT TO GRADE to continue.'
     );
     if (order === 'edge') lines.push('EDGE orders the conversations by their turn nearest a cut.');
     const shown = new Set<HeadTagId>();
