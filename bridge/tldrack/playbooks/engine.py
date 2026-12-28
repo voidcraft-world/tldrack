@@ -98,8 +98,8 @@ HELD_UNKNOWN = (
 )
 HELD_SESSIONS = f"{PLAYBOOK_SESSIONS_MAX} sessions of this playbook run are at work, the most at once"
 HELD_SAVED = "Its directory is not one of the saved launch directories any more, or it is gone"
-HELD_ACCOUNT = "No account can start a session right now"
-HELD_CLAUDE = "No Claude account can start a session right now, and a step with skills needs one"
+HELD_ACCOUNT = "No account can start a session in auto mode right now"
+HELD_CLAUDE = "This step needs skills, and no Claude account can start a session in auto mode right now"
 
 
 class Start(NamedTuple):

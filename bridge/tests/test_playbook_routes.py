@@ -34,6 +34,7 @@ from tldrack.session_names import SessionNameStore
 
 from test_memory_routes import EVIL, PANE_OF, build_rack, live_rows
 from test_playbook_engine import Tmux
+from test_profiles import CLAUDE_HELP
 from test_playbook_store import Replay, agent, body_of, you
 from test_playbook_store import Rack as Rows
 from test_playbook_wire import EXCHANGE, SCENARIOS
@@ -127,6 +128,7 @@ class Bridge:
 @pytest.fixture
 def bridge(tmp_path, monkeypatch):
     tmux = Tmux()
+    monkeypatch.setattr(ProfileRegistry, "_help_of", lambda _self, _cli: CLAUDE_HELP)
     monkeypatch.setattr(subprocess, "run", tmux.run)
     monkeypatch.setattr(main_module, "read_tmux_sessions", tmux.sessions)
     monkeypatch.setattr(main_module, "list_tmux_clients", dict)
@@ -477,6 +479,7 @@ def test_a_run_with_a_you_step_a_failed_one_and_a_skipped_one_is_brought_to_its_
     again = bridge.step(run, "t")
     assert (again["state"], again["attempt"], len(bridge.tmux.spawned)) == ("running", 2, 2)
     assert again["session"]["lineage"] != first["lineage"]
+    assert all("--permission-mode auto" in " ".join(argv) for argv in bridge.tmux.spawned)
     brief = bridge.says(run, "t", verb="brief")
     assert brief["attempt"] == 2 and brief["sub_steps"] == [{"n": 1, "text": f"{MARK}: count the boats", "state": "todo"}]
     assert brief["met"] == [{"text": f"{MARK}: the jetty is wet", "again": False}]

@@ -41,12 +41,13 @@ from tldrack.playbooks.engine import (
 from tldrack.playbooks.engine import Rack as EngineRack
 from tldrack.playbooks.store import PlaybookStore
 from tldrack.playbooks.wire import PLAYBOOK_LINE_MAX, check_verb
-from tldrack.profiles import PROMPT_KINDS, Profile, ProfileRegistry
+from tldrack.profiles import PERMISSION_MODE_OPTION, PROMPT_KINDS, Profile, ProfileRegistry
 from tldrack.rack_db import RackDb
 from tldrack.session_engine import START_GRACE_SECONDS
 from tldrack.session_names import SessionNameStore
 
 from test_playbook_store import agent, body_of, directories, press, save, saved, started, states, you
+from test_profiles import CLAUDE_HELP
 from test_shared_memory import Clock
 
 T0 = 1_900_000_000
@@ -842,6 +843,7 @@ def bridge(tmp_path, monkeypatch):
         source="file",
         which=lambda name: f"/usr/bin/{name}",
     )
+    monkeypatch.setattr(registry, "_help_of", lambda _cli: CLAUDE_HELP)
     switches = FeatureSwitches()
     cls = build_status_handler(
         store=StatusStore(),
@@ -871,7 +873,8 @@ def test_the_bridge_starts_a_step_on_auto_in_its_directory_with_the_fixed_prompt
     (argv,) = bridge.tmux.spawned
     assert argv[:7] == ["tmux", "new-session", "-d", "-s", "vc-1", "-c", bridge.root]
     line = " ".join(argv)
-    assert "tldrack playbook brief" in line and "Say nothing of this." not in line and "--permission-mode" not in line
+    assert "tldrack playbook brief" in line and "Say nothing of this." not in line
+    assert "--permission-mode auto" in line and argv[argv.index(PERMISSION_MODE_OPTION) + 1] == "auto"
     step = store.run(run)["steps"][0]
     assert json.loads(argv[-1]) == {"id": step["lineage"], "purpose": "playbook"} and step["state"] == "running"
     (row,) = [row for row in object.__new__(bridge).snapshot_payload()["sessions"] if row["session"] == "vc-1"]
@@ -929,6 +932,20 @@ def test_a_row_says_which_step_it_holds_in_ids_and_titles_alone(bridge, monkeypa
     bridge.switches.save({"set": {PLAYBOOKS: False}})
     monkeypatch.setattr(type(store), "session_rows", lambda *_asked: pytest.fail("off, the store is not read"))
     assert not [name for name, row in rows_of(bridge).items() if "playbook" in row]
+
+
+def test_a_step_waits_for_an_account_that_supports_auto_mode(bridge, monkeypatch):
+    bridge.switches.save({"set": {PLAYBOOKS: True}})
+    engine = bridge.playbooks
+    run = started(engine.store, body_of(agent("t", bridge.root)))
+    with monkeypatch.context() as patch:
+        patch.setattr(ProfileRegistry, "permission_refusal", lambda *_asked: "auto unavailable")
+        engine.advance()
+        assert bridge.tmux.spawned == [] and states(engine.store, run) == {"t": "ready"}
+        held = engine.store.run(run)
+        assert engine.needs(held, held["steps"][0], {}) == ("held", HELD_ACCOUNT)
+    engine.advance()
+    assert states(engine.store, run) == {"t": "running"}
 
 
 def test_an_account_with_no_room_left_starts_no_step(bridge, monkeypatch):

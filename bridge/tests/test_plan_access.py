@@ -21,6 +21,8 @@ import pytest
 from click.testing import CliRunner
 
 from lead_fakes import build, ok
+from test_profiles import CLAUDE_HELP, CODEX_AUTO_HELP
+from test_runner_trial import lead_launch, make_rack, option, stamps  # noqa: F401
 from test_session_routes import _record_tmux, _with_body, spawner  # noqa: F401
 from tldrack import main as main_module
 from tldrack import mission_cli, plan_ask, plan_cli, plan_doc, plan_page
@@ -33,7 +35,8 @@ from tldrack.pane_typist import KEYS_REFUSED, draft_line
 from tldrack.plan_doc import PlanError
 from tldrack.plan_guide import GUIDE
 from tldrack.plans import PlanStore, plan_key
-from tldrack.profiles import ProfileRegistry
+from tldrack.profiles import PERMISSION_MODE_OPTION, ProfileRegistry
+from tldrack.rack_db import RackDb
 from dev_page import DEV_SETTINGS
 
 VECTORS = json.loads(
@@ -460,6 +463,7 @@ def test_a_launch_names_a_plan_by_key_and_only_the_mirror_names_its_path():
 def test_a_lead_launched_on_a_plan_is_told_to_start_on_it_not_to_ask(tmp_path):
     service, fake, _ = build(tmp_path)
     ok(service.handle("launch", {"profile": "auto", "plan_path": "/work/app/docs/plan.html"}, None))
+    assert fake.spawned[-1]["permission_mode"] == "auto"
     prompt = fake.spawned[-1]["prompt"]
     assert (
         "do not ask for one" in prompt
@@ -468,6 +472,32 @@ def test_a_lead_launched_on_a_plan_is_told_to_start_on_it_not_to_ask(tmp_path):
     )
     ok(service.handle("launch", {"profile": "auto"}, None))
     assert fake.spawned[-1]["prompt"].endswith("then ask the operator for the plan.")
+    assert fake.spawned[-1].get("permission_mode") is None
+
+
+def test_a_picked_plan_skips_accounts_that_refuse_auto_and_never_downgrades(tmp_path):
+    service, fake, _ = build(tmp_path)
+    service.bridge.permission_refusal = lambda profile, mode: "pinned approvals" if profile == "b" and mode == "auto" else None
+    plan = {"plan_path": "/work/app/docs/plan.html"}
+    status, body = service.handle("launch", {"profile": "b", **plan}, None)
+    assert status == 400 and "pinned approvals" in body["error"] and not fake.spawned
+    ok(service.handle("launch", {"profile": "auto", **plan}, None))
+    assert fake.spawned[-1]["profile"] == "a"
+
+
+@pytest.mark.parametrize(("profile", "flag"), [("claude-a", "--permission-mode auto"), ("custom-cx", "--approve-for-me")])
+def test_lead_this_plan_starts_and_stamps_auto_mode(tmp_path, stamps, monkeypatch, profile, flag):
+    plans = PlanStore(tmp_path / "plans")
+    key = plans.put("/work/app/docs/plan.html", base(), None)["key"]
+    h = make_rack(tmp_path, stamps, rack_db=RackDb(tmp_path / "rack.sqlite"), plans=plans)
+    monkeypatch.setattr(main_module.SubscriptionGate, "refusal", lambda *_asked: None)
+    monkeypatch.setattr(h.registry, "_help_of", lambda cli: CODEX_AUTO_HELP if cli.endswith("codex") else CLAUDE_HELP)
+    if profile == "custom-cx":
+        main_module.install_profile_hooks(h.registry.get(profile), 7682)
+    status, body, calls = lead_launch(h, monkeypatch, {"profile": profile, "plan": key})
+    assert status == 201, body
+    (argv,) = calls
+    assert flag in " ".join(argv) and option(argv, PERMISSION_MODE_OPTION) == "auto"
 
 
 def test_a_lead_launched_on_a_plan_into_the_runner_trial_keeps_the_plan_and_the_opt_in(tmp_path):
@@ -478,6 +508,7 @@ def test_a_lead_launched_on_a_plan_into_the_runner_trial_keeps_the_plan_and_the_
     body = ok(service.handle("launch", launch, None))
     spawned = fake.spawned[-1]
     assert body["runner_trial"] is True and spawned["runner_trial"] is True
+    assert spawned["permission_mode"] == "auto"
     assert "start --plan '/work/app/docs/plan.html'" in spawned["prompt"] and "do not ask for one" in spawned["prompt"]
     # The switch off refuses the whole launch: no lead starts on the plan in the other arm by accident.
     fake.runner_switch = False
