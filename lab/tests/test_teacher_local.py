@@ -158,6 +158,16 @@ def test_an_ollama_off_this_machine_is_refused_before_anything_is_read(lab, monk
     assert T.run(lab.base, post=FakeOllama(), get=lambda url: pytest.fail("asked an Ollama off this machine")) == T.REFUSED
 
 
+def test_a_proxy_setting_never_sees_a_text(loopback, dead_proxy):
+    """Both calls: the model list, and the chat that carries the operator's closing messages."""
+    answer = {"labels": [{"id": "k1", "open": True, "why": "synthetic"}]}
+    loopback.replies = {"/api/tags": tags(), "/api/chat": {"message": {"content": json.dumps(answer)}}}
+    teacher = T.find_teacher(loopback.url, "gpt-oss:20b")
+    labels, _ms = T.ask_batch(loopback.url, teacher, [{"key": "k1", "hand_off": "an invented closing message"}])
+    assert labels["k1"]["open"] is True
+    assert [(method, path) for method, path, _body in loopback.calls] == [("GET", "/api/tags"), ("POST", "/api/chat")]
+
+
 def test_a_model_ollama_does_not_list_is_refused(lab):
     seed_lab(lab)
     assert T.run(lab.base, model="qwen9:huge", post=FakeOllama(), get=lambda url: tags()) == T.REFUSED

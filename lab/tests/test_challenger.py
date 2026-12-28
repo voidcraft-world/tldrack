@@ -208,3 +208,10 @@ def test_preflight_binds_rubric_champion_weights_reserve_and_three_scoring_days(
     for row in shadow:
         row["scored_at"] = "2026-11-09T10:00:00Z"
     assert not preflight.view(lab.base, SURFACE)["requirements"]["shadow"]
+
+
+def test_a_proxy_setting_never_sees_the_restart(loopback, dead_proxy, monkeypatch):
+    monkeypatch.setenv("TLDRACK_STATUS_PORT", str(loopback.server_port))
+    loopback.replies = {"/plugin/laya/restart": {"ok": True}}
+    challenger.restart()
+    assert loopback.calls == [("POST", "/plugin/laya/restart", {})]

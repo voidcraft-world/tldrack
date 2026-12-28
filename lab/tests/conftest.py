@@ -12,10 +12,13 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import urllib.request
+from collections.abc import Callable, Iterator
 from datetime import timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
-from collections.abc import Callable
 
 import pytest
 
@@ -156,6 +159,58 @@ class Lab:
         folder = self.checkpoint(train_texts=texts)
         register(self.base, SURFACE, folder, {"eval_items": 1})
         return folder
+
+
+@pytest.fixture
+def dead_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Proxy settings that name a port refusing every connection, so an answer means the request went straight to the
+    loopback server. urllib keeps the first opener it builds, with the settings of that moment: it is dropped here."""
+    for name in ("http_proxy", "HTTP_PROXY", "all_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.setattr(urllib.request, "_opener", None)
+
+
+class LoopbackServer(HTTPServer):
+    """A real server on a free loopback port: answers a path from `replies`, 404 for any other, and records each call."""
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), LoopbackHandler)
+        self.replies: dict[str, dict] = {}
+        self.calls: list[tuple[str, str, dict | None]] = []
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server_port}"
+
+
+class LoopbackHandler(BaseHTTPRequestHandler):
+    server: LoopbackServer
+
+    def log_message(self, *_args: Any) -> None: ...
+
+    def answer(self) -> None:
+        sent = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.server.calls.append((self.command, self.path, json.loads(sent) if sent else None))
+        reply = self.server.replies.get(self.path)
+        body = json.dumps(reply or {}).encode("utf-8")
+        self.send_response(404 if reply is None else 200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_POST = answer
+
+
+@pytest.fixture
+def loopback() -> Iterator[LoopbackServer]:
+    with LoopbackServer() as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        yield server
+        server.shutdown()
+        thread.join()
 
 
 @pytest.fixture
