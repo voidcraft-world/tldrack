@@ -380,22 +380,15 @@ export function next_session_name(existing: Iterable<string>): string {
 }
 
 /**
- * ttyd client option that removes ttyd's own `beforeunload` handler.
- *
- * WITHOUT it, switching sessions in the rack pops Chrome's "Leave site? Changes
- * you made may not be saved." ttyd's `onWindowUnload` calls `preventDefault()`
- * and sets `returnValue` (its own message is discarded by the browser), and
- * picking a session IS a navigation of the terminal frame — `?arg=<name>` is
- * the only way to choose one — so the dialog would fire on the rack's most
- * common action. It bites hardest on the rack page, where the operator clicks
- * and types in that frame, so it always holds the sticky user activation the
- * dialog requires.
- *
- * Carried on the URL rather than left to the bridge's `-t disableLeaveAlert=true`
- * so it works against an ALREADY-RUNNING bridge with no restart. Both are set;
- * they converge on the same ttyd code path (`applyPreferences` →
- * `removeEventListener('beforeunload', …)`).
+ * ttyd installs its beforeunload handler when the socket opens. Only the first
+ * preferences message applies disableLeaveAlert, even when it is in the URL.
+ * Omit allow-modals so a reload or switch in that gap cannot ask "Leave site?".
+ * Keep ttyd's origin for the socket and allow links and PLAYBOOKS to open
+ * their own windows outside the terminal's sandbox.
  */
+export const TTYD_FRAME_SANDBOX = 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads';
+
+// Also remove the handler once preferences arrive, even on an already-running bridge.
 const LEAVE_ALERT_OFF = 'disableLeaveAlert=true';
 
 /**

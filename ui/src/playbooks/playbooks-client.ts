@@ -971,7 +971,9 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         const target = held.find(({ id }) => id !== null && id === draft?.row.playbook);
         if (!target || (!is_dirty(target) && !target.out)) return null;
         if (!(await save(target))) return 'Nothing was changed: your last edit of this playbook is not saved yet.';
-        return draft && draft_revision(draft, target) !== null ? null : 'Nothing was changed: your own edit was saved first. Ask for this again.';
+        return draft && draft_revision(draft, target) !== null
+            ? null
+            : 'Nothing was changed: your own edit was saved first. Ask for this again.';
     }
 
     async function settle_draft(one: Held, action: 'accept' | 'discard'): Promise<string | null> {

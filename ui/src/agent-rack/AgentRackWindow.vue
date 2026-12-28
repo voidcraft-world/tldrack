@@ -77,7 +77,7 @@ import {
 } from './agent-canvas.ts';
 import { bridge_origin, set_bridge_origin } from '../config/bridge-origin.ts';
 import { MULTI_TERMINAL_FLAGS } from '../config/multi-terminal-flags.ts';
-import { ttyd_url } from '../engine/terminal/multi-terminal-layout.ts';
+import { TTYD_FRAME_SANDBOX, ttyd_url } from '../engine/terminal/multi-terminal-layout.ts';
 import { is_service_row } from '../engine/terminal/service-sessions.ts';
 import { held_pane_arg, reviewable_lineage } from '../engine/terminal/rack-view.ts';
 import type { ReviewsCommand } from './review-client.ts';
@@ -1176,6 +1176,7 @@ onBeforeUnmount(() => {
                     :inert="history_open"
                     title="Agent terminal"
                     :allow="TTYD_FRAME_ALLOW"
+                    :sandbox="TTYD_FRAME_SANDBOX"
                     :src="ttyd_src"
                     @load="on_term_load"
                 />
