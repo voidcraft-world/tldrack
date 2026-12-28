@@ -217,11 +217,12 @@ export const FIX_WAITS_ITSELF = ['turn', 'checks', 'repairing', 'merging'] as co
 /**
  * What it waits for the operator with. Most of them end by themselves when what they name does, or with another `ready`.
  *
- * - Its session: `asks` a question. `no_checkmark`: the latest turn has no ✅, or nothing judges turns here.
- *   `not_ready_again`: it was asked to repair and said no `ready` after that.
+ * - Its session: `asks` a question. `no_checkmark`: nothing has judged a turn that ended after `ready`. `flagged`: something did,
+ *   and the turn has a ⚠️. `not_ready_again`: it was asked to repair and said no `ready` after that.
  * - Its pull request: `head_unknown`: nobody could read its commit when `ready` was said. `pushed`: it has another commit since.
  *   `not_own`: it is in another repository, from another branch or into another one than the bridge made for the job.
- *   `own_checks`: it changes what its checks take their verdict from. `draft`. `closed`: and not merged. `merged`: by somebody else.
+ *   `own_checks`: it changes what its checks take their verdict from. `draft`. `closed`: and not merged. `merged`: at another commit than
+ *   that of `ready`. One that the operator merged at that commit goes on as if the bridge had.
  * - Its merge: `failing` checks or a `conflict`, with nobody left to repair it. `gave_up`: after FIX_REPAIRS_MAX repairs.
  *   `never_started`: it has no checks, where others have. `blocked`: a rule of the repository, a review for one. `refused`: GitHub
  *   did not take the merge. `github`: it cannot say.
@@ -229,7 +230,7 @@ export const FIX_WAITS_ITSELF = ['turn', 'checks', 'repairing', 'merging'] as co
  *   `came_back`, `grouped` with others or taken apart, `new_report`: since the first `ready`. `full`: its history has no room.
  */
 export const FIX_WAITS_OPERATOR = [
-  'asks', 'no_checkmark', 'not_ready_again',
+  'asks', 'no_checkmark', 'flagged', 'not_ready_again',
   'head_unknown', 'pushed', 'not_own', 'own_checks', 'draft', 'closed', 'merged',
   'failing', 'conflict', 'gave_up', 'never_started', 'blocked', 'refused', 'github',
   'decided', 'other_fix', 'came_back', 'grouped', 'new_report', 'full',

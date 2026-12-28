@@ -43,7 +43,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, MutableMapping
-from typing import TypeVar
+from typing import TypeVar, cast
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -1029,17 +1029,17 @@ class StatusStore:
             entry = self._sessions.get(session)
             return entry.get("turn_ended") if entry is not None and entry.get("turn") == token else None
 
-    def latest_turn(self, session: str) -> tuple[float | None, bool]:
-        """When the session's latest turn ended, and whether the row draws the ✅ for it: Laya's band or the operator's label
-        (fixes/finish.py § THE CHECKMARK). No time: it runs, or this bridge cannot say. A verdict says when the turn it judged
-        ended, so one that a restart brought back says the same."""
+    def latest_turn(self, session: str) -> tuple[float | None, bool | None]:
+        """When the session's latest turn ended, and whether the row draws the ⚠️ for it, by Laya or by the operator's label. None:
+        nothing judged it (fixes/finish.py § THE WARNING). No time: it runs, or this bridge cannot say. A verdict says when the
+        turn it judged ended, so one that a restart brought back says the same."""
         with self._lock:
             entry = self._sessions.get(session)
             if entry is None or entry["state"] == "busy":
-                return None, False
+                return None, None
             verdict = entry.get("open_work")
             ended = (verdict or {}).get("ended_at", entry.get("turn_ended"))
-            return ended, verdict_row_fields(verdict)["work_done"] is True
+            return ended, cast("bool | None", verdict_row_fields(verdict)["open_work"])
 
     def set_open_work(self, session: str, token: int, verdict: dict) -> bool:
         """Land a verdict, compare-and-set on the turn token — False when a newer

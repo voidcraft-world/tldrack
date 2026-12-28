@@ -10,6 +10,7 @@ GitHub before it does anything else. So no merge is sent twice, and none that la
 - `flight` is `sent` from the mark until GitHub said that it did not merge, and `taken` when `gh` said that it did. While it is
   set nothing else of that repository is merged, and the wish cannot be taken away: nobody can say what came of it.
 - `sent_head` stays. A read can lag behind a merge, so a pull request that is found merged at that commit is this job's own.
+  One that the operator merged by hand has it from the moment that is proven, and no `sent` in its history.
 
 A PROBLEM IS RESOLVED ONLY AS IT WAS FIXED (`settle`), and in the transaction that says so. It is compared with what the first
 `ready` found, finding by finding. Whatever came after that is in no brief the agent read, so it is the operator's to judge.
@@ -115,6 +116,14 @@ class FixFinishes:
             conn.execute("BEGIN")
             return _moved_on(conn, one.job)
 
+    def resolved(self, one: Finish) -> bool:
+        """The problem is resolved, and this job's pull request is what it waited with."""
+        with self.store.db.read() as conn:
+            conn.execute("BEGIN")
+            problems = FindingProblems(conn)
+            fix = problems.fix(one.job["subject"])
+            return problems.standing(one.job["subject"]) == "resolved" and fix is not None and fix["ref"] == one.job["pr"]
+
     def wait(self, one: Finish, why: str | None, *, over: bool = False) -> bool:
         """Say why this job is not merged. `over`: it will not be by itself, whatever GitHub says next. Whether it is news."""
         with self.store.db.write() as conn:
@@ -164,8 +173,10 @@ class FixFinishes:
         self._note(one, "not_merged", flight=None)
 
     def merged(self, one: Finish) -> None:
-        """GitHub says that it is merged at the commit that was sent, and is on the default branch."""
-        self._note(one, "merged", flight=None, merged_at=int(self.store.clock()), waits="merging")
+        """GitHub says that it is merged at the commit that was sent, or by hand at that of the last `ready`, and is on the default
+        branch."""
+        merged_at = int(self.store.clock())
+        self._note(one, "merged", flight=None, sent_head=one.sent_head or one.head, merged_at=merged_at, waits="merging")
 
     def settle(self, one: Finish) -> bool:
         """Resolve the problem of a job whose merge is proven, or say why that is left to the operator. Whether it is resolved."""

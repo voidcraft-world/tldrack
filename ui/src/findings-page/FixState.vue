@@ -123,8 +123,8 @@ const short_line = (job: FixJob): string => (props.full ? short_text(job, props.
                 {{ finish_press(job)!.text }}
             </button>
             <span v-if="armed === finishing(job.id)" role="status">
-                Merges it once it has its ✅ and its checks pass, and resolves the problem. Where a repository has no checks, the ✅ is
-                enough.
+                Merges it once it is ready with no ⚠️ and its checks pass, then resolves the problem and closes its session. Where a
+                repository has no checks, only a ⚠️ holds it back.
             </span>
         </div>
         <p v-if="fix.short" class="fix__short">{{ short_line(fix.short) }}</p>

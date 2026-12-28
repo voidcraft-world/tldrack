@@ -373,7 +373,7 @@ describe('a press', () => {
         const job = (seq: number) => desk.view().jobs.find((one) => one.seq === seq)!;
         const said = () => desk.view().said;
         for (const seq of [1, 2]) await desk.finish(job(seq), true);
-        assert.deepEqual([job(1).finish?.waits, said()?.ok, said()?.text], [null, true, 'It is merged once it has its ✅ and its checks pass, and then its problem is resolved.']);
+        assert.deepEqual([job(1).finish?.waits, said()?.ok, said()?.text], [null, true, 'It is merged once it is ready with no ⚠️ and its checks pass. Then its problem is resolved and its session closed.']);
         await desk.finish(job(1), false);
         assert.deepEqual([job(1).finish, said()?.text], [null, 'Taken back. Its pull request is yours to merge.']);
         await desk.finish_off();

@@ -10,10 +10,13 @@ WHAT MUST HOLD, asked at the moment it merges (`_look`). The first that does not
 2. The pull request is the job's own: in its repository, from the branch the bridge made for it, into the default branch. An
    agent may name one that somebody else opened, and that one is the operator's.
 3. Its head is the commit that was there when `tldrack fix ready` was said, which the bridge read then (`head_of`).
-4. THE CHECKMARK. A turn ended after that `ready`, and the row's verdict for the latest turn is done: Laya's ✅ or the
-   operator's own label. It judges what the agent said of its work and not the work, so the rows after it stand beside it.
+4. THE WARNING. A turn ended after that `ready`, it was judged, and its row draws no ⚠️: neither Laya nor the operator's own
+   label says that work is left. A turn that nothing judged is not one without a ⚠️. The ✅ is not asked. It means that Laya is
+   sure, and most good fixes end in the band between the two marks: of the first 13 jobs that asked for this, 8 did, and each
+   waited for a merge by hand. `ready` is the agent's own word that it is done, and this asks whether its last message takes that
+   back. It judges what the agent said of its work and not the work, so the rows after it stand beside it.
 5. Its checks pass, by the table of `lead/merge.py`, "checks that never started" included. Where pull requests get no checks
-   the checkmark is all there is: `checks` tells the page, before the operator presses START.
+   nothing else looks at the work: `checks` tells the page, before the operator presses START.
 6. It changes nothing that its checks take their verdict from (`own_checks.py`).
 7. It is open, no draft, and merges cleanly. Its session is idle or gone.
 
@@ -25,7 +28,8 @@ repositories do not merge at once either, which is more than was asked.
 THE PACE. What the bridge knows by itself is asked each `TICK_SECONDS`, and GitHub only once all of that holds. While it answers
 the same, the pause is a quarter of the time it has done so, from FIRST_PAUSE to LAST_PAUSE, and after GIVE_UP_AFTER it is not asked
 again until something moves: another `ready`, another turn, a press, or a new bridge. So one job costs GitHub some 120 looks
-at most, over one day. What cannot change by waiting (`_FINAL`) is asked once.
+at most, over one day. What cannot change by waiting (`_FINAL`) is asked once. After an answer that is the operator's to get past
+(`_BY_HAND`) nothing is sent again, and GitHub is asked only whether they merged it.
 
 A REPAIR. Failing checks, or a conflict, are the agent's to repair: one fixed line is typed to its session, which holds no word of
 a check, a log or a report. FIX_REPAIRS_MAX times for one job, and then the operator's. Nothing merges after it without a new
@@ -34,6 +38,11 @@ a check, a log or a report. FIX_REPAIRS_MAX times for one job, and then the oper
 AFTER THE MERGE GitHub is asked twice: is it merged at that commit, and is that on the default branch (`landed.py`'s question)?
 Only then is the problem resolved, and the session closed by the rule of `close_sessions`, looked at once. The worktree and
 the branch stay for CLEANUP.
+
+MERGED BY HAND IS MERGED. The operator who merges the pull request themselves, at the commit of the last `ready`, did one step of
+this and took nothing back: the rest follows as after a merge of its own. When they resolved the problem too, what is left is the
+session, which is closed if the fix has landed and rows 4 and 7 hold for it. At another commit it is theirs, as is all of a problem
+that they decided in another way.
 
 SWITCHED OFF, nothing here runs. What was sent before that is looked at once it is on again.
 
@@ -103,16 +112,18 @@ _WAITS = {
     "checks_failing": "failing",
     "checks_pending": "checks",
 }
-#: Only another `ready` can change these, or a press.
-_FINAL = ("not_own", "own_checks", "refused")
+#: Only another `ready` can change this, or a press.
+_FINAL = ("not_own",)
+#: No merge is sent after these until another `ready`, turn or press. The operator can still merge it by hand.
+_BY_HAND = ("own_checks", "refused")
 
 
 class Turn(NamedTuple):
-    """The latest turn of a session, from its row: when it ended, and whether the row draws the ✅ for it. No time: it runs, or
-    nobody knows."""
+    """The latest turn of a session, from its row: when it ended, and whether the row draws the ⚠️ for it. No time: it runs, or
+    nobody knows. `open_work` is None when nothing judged it."""
 
     ended_at: float | None
-    done: bool
+    open_work: bool | None
 
 
 @dataclass(frozen=True)
@@ -233,7 +244,10 @@ class FixFinisher(SessionEngine):
         """Ask everything that must hold, and merge once it does."""
         moved_on = self.finishes.problem_waits(one)
         if moved_on is not None:
-            return self.finishes.wait(one, moved_on, over=True)
+            left = self.finishes.wait(one, moved_on, over=True)
+            if left and moved_on == "decided":
+                self._close_resolved(one, live)
+            return left
         session, turn = self._session_of(one, live)
         why = self._session_waits(one, session, turn)
         if why is not None:
@@ -245,6 +259,14 @@ class FixFinisher(SessionEngine):
             return self._ask_github(one, session, about)
         except (ValueError, KeyError, TypeError, AttributeError):  # an answer that `gh` does not give
             return self._said(one, about, "github")
+
+    def _close_resolved(self, one: Finish, live: Mapping[str, LiveSession]) -> None:
+        """The operator resolved the problem themselves. With its fix landed, the session is all that is left of the job."""
+        if not self.finishes.resolved(one) or self._session_waits(one, *self._session_of(one, live)) is not None:
+            return
+        if self.rack.landed(one.job["pr"] or "") == "landed":
+            self.rack.close([one.job["id"]])
+            self.finishes.closed(one)
 
     def _session_of(self, one: Finish, live: Mapping[str, LiveSession]) -> tuple[LiveSession | None, Turn]:
         """The job's session, or None once it is gone, and its latest turn."""
@@ -266,7 +288,9 @@ class FixFinisher(SessionEngine):
             return "not_ready_again" if now == "idle" and (ended or idle_for > REPAIR_SECONDS) else "repairing"
         if now == "busy":
             return "turn"
-        return None if turn.done and turn.ended_at is not None and turn.ended_at >= one.ready_at else "no_checkmark"
+        if turn.open_work is None or turn.ended_at is None or turn.ended_at < one.ready_at:
+            return "no_checkmark"
+        return "flagged" if turn.open_work else None
 
     def _ask_github(self, one: Finish, session: LiveSession | None, about: tuple[object, ...]) -> bool:
         where, slug = repo_of(one.job["pr"] or ""), self.rack.slug(one.job["repository"])
@@ -281,12 +305,20 @@ class FixFinisher(SessionEngine):
         asked = MergeFacts(AUTO_MERGE, "change", one.job["pr"], branch=one.job["id"], base=base, claim_head=one.head)
         facts = read_checked(asked, slug, number, self._gh, self._history)
         refused, _why = decide_merge(facts)
-        if refused == "merged" and one.sent_head is not None and (facts.pr or {}).get("head_sha") == one.sent_head:
+        merged_head = (facts.pr or {}).get("head_sha") if refused == "merged" else None
+        if merged_head is not None and merged_head == one.sent_head:
             return self._prove(one, about)  # the merge that was sent landed after a read that said it had not
+        if merged_head is not None and merged_head == one.head:  # by hand
+            said = self._about(slug, number, one.head)
+            why = "github" if said is None else "not_own" if said["isCrossRepository"] is not False else None
+            return self._prove(one, about) if why is None else self._said(one, about, why)
         if refused == "blocked" and (facts.checks["failing"] or facts.checks["pending"]):
             refused = "checks_failing" if facts.checks["failing"] else "checks_pending"  # a required check is what blocks it
         if refused is not None:
             return self._refused(one, session, about, _WAITS.get(refused, "github"))
+        pace = self._paces.get(one.job["id"])
+        if pace is not None and pace.about == about and pace.said in _BY_HAND:
+            return self._said(one, about, pace.said)  # it is still there to be merged by hand
         root = self.rack.root(one.job["repository"])
         why = self._own(one, slug, number, base, root) if root is not None else "github"
         if why is not None or root is None:
@@ -311,9 +343,8 @@ class FixFinisher(SessionEngine):
 
     def _own(self, one: Finish, slug: str, number: str, base: str, root: str) -> str | None:
         """None: it comes from the job's own repository and changes nothing that decides whether it may merge. Else why not."""
-        code, out = self._gh(["gh", "pr", "view", number, "--repo", slug, "--json", "isCrossRepository,changedFiles,headRefOid"])
-        said = json.loads(out) if code == 0 else None
-        if said is None or said["headRefOid"] != one.head:
+        said = self._about(slug, number, one.head)
+        if said is None:
             return "github"
         if said["isCrossRepository"] is not False:
             return "not_own"  # a fork can have a branch of the same name
@@ -327,6 +358,12 @@ class FixFinisher(SessionEngine):
         if workflows is None:
             return "github"
         return "own_checks" if decides(changed, workflows) else None
+
+    def _about(self, slug: str, number: str, head: str | None) -> dict[str, Any] | None:
+        """Where a pull request comes from and how many files it changes. None: GitHub does not say, or says it of another commit."""
+        code, out = self._gh(["gh", "pr", "view", number, "--repo", slug, "--json", "isCrossRepository,changedFiles,headRefOid"])
+        said = json.loads(out) if code == 0 else None
+        return said if said is not None and said["headRefOid"] == head else None
 
     def _workflows(self, root: str, base: str) -> str | None:
         """The CI's own files as they are on the default branch now, or None when git cannot say."""
@@ -396,7 +433,7 @@ class FixFinisher(SessionEngine):
         return True
 
     def _prove(self, one: Finish, about: tuple[object, ...]) -> bool:
-        """It is merged at the commit that was sent. On the default branch too?"""
+        """It is merged at the commit that was sent, or by hand at that of the last `ready`. On the default branch too?"""
         if self.rack.landed(one.job["pr"] or "") != "landed":
             return self._said(one, about, "merging")
         self.finishes.merged(one)

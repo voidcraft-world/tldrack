@@ -5,7 +5,7 @@
  *
  * A job says no `finish` with a bridge that finishes nothing by itself. Then nothing here says or offers anything.
  *
- * WHAT WAITS FOR THE OPERATOR IS READY FOR THEM, and says why. Most of it can still merge by itself later, a ✅ that comes late for
+ * WHAT WAITS FOR THE OPERATOR IS READY FOR THEM, and says why. Most of it can still merge by itself later, a ⚠️ that goes for
  * one, so it can be taken back for as long. What the bridge has given up (`OVER`) cannot.
  *
  * TWO THINGS ARE KEPT IN THIS BROWSER: whether the last START had the switch on, and the newest job that this page drew as
@@ -20,7 +20,8 @@ type WaitsOperator = Exclude<FixWait, WaitsItself>;
 
 const WHY: Readonly<Record<WaitsOperator, string>> = {
     asks: 'its session asks you something',
-    no_checkmark: 'its last turn has no ✅',
+    no_checkmark: 'nothing has judged its last turn yet',
+    flagged: 'its last turn has a ⚠️, so work may be left',
     not_ready_again: 'it was asked to repair its pull request, and has not said that it did',
     head_unknown: 'nobody could read which commit it was ready with',
     pushed: 'its pull request got another commit after it was ready',
@@ -29,7 +30,7 @@ const WHY: Readonly<Record<WaitsOperator, string>> = {
         'it changes a workflow, a script, a setting or a baseline that its checks go by, or takes a test away, so they cannot vouch for it. Read it, then merge it yourself',
     draft: 'its pull request is a draft',
     closed: 'its pull request was closed and not merged',
-    merged: 'somebody else merged it',
+    merged: 'it was merged at another commit than the one that was ready',
     failing: 'its checks fail, and its session is gone',
     conflict: 'it conflicts with its base branch, and its session is gone',
     gave_up: `it was repaired ${FIX_REPAIRS_MAX} times and still cannot merge`,
@@ -74,7 +75,7 @@ export function finish_step(job: FixJob): FinishStep | null {
     if (is_unsettled(job)) return { stage: 'working', note: 'then merges by itself' };
     if (job.state !== 'ready') return null;
     const { waits, merged_at, resolved_at } = finish;
-    if (resolved_at !== null) return { stage: 'done', note: 'merged and resolved by itself' };
+    if (resolved_at !== null) return { stage: 'done', note: 'merged, and resolved by itself' };
     if (waits === null || waits_itself(waits)) return working_step(waits, finish.repairs);
     return { stage: 'ready', note: `${merged_at === null ? 'Waits' : 'Merged, and waits'} for you: ${WHY[waits]}.` };
 }
@@ -121,9 +122,9 @@ export function finish_text(repositories: readonly string[], checks: RepositoryC
             .join(', ');
     const [without, unknown] = [named(false), named(null)];
     return [
-        'Each is merged once it has its ✅ and its checks pass, and then its problem is resolved.',
-        without && `Pull requests in ${without} get no checks: there the ✅ alone is asked.`,
-        unknown && `GitHub cannot say whether pull requests in ${unknown} get checks. If they get none, the ✅ alone is asked.`,
+        'Each is merged once it is ready with no ⚠️ and its checks pass. Then its problem is resolved and its session closed.',
+        without && `Pull requests in ${without} get no checks: there only a ⚠️ holds one back.`,
+        unknown && `GitHub cannot say whether pull requests in ${unknown} get checks. If they get none, only a ⚠️ holds one back.`,
     ]
         .filter(Boolean)
         .join(' ');

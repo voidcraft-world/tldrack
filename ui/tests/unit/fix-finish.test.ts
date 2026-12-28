@@ -89,9 +89,9 @@ describe('the presses', () => {
 describe('before START', () => {
     const name_of = (key: string): string => key.replace(/-[0-9a-f]{8}$/, '');
     test('the box names the repositories without checks, and those that nobody can speak for', () => {
-        const all_well = 'Each is merged once it has its ✅ and its checks pass, and then its problem is resolved.';
+        const all_well = 'Each is merged once it is ready with no ⚠️ and its checks pass. Then its problem is resolved and its session closed.';
         assert.equal(finish_text([SHOP], new Map([[SHOP, true]]), name_of), all_well);
-        assert.equal(finish_text([SHOP, TIDES], new Map([[SHOP, true], [TIDES, false]]), name_of), `${all_well} Pull requests in tide-table get no checks: there the ✅ alone is asked.`);
+        assert.equal(finish_text([SHOP, TIDES], new Map([[SHOP, true], [TIDES, false]]), name_of), `${all_well} Pull requests in tide-table get no checks: there only a ⚠️ holds one back.`);
         assert.match(finish_text([SHOP], new Map([[SHOP, null]]), name_of), /GitHub cannot say whether pull requests in shop get checks\./);
     });
 });

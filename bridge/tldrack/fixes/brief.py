@@ -59,7 +59,7 @@ with its link.
 4. Fix the cause, with a test that fails without the fix. Change nothing else.
 5. Commit on this branch, push it, and open one pull request to the default branch.
 {_CHECKS}\
-7. Run this. The problem then waits for the operator with that link:
+7. Run this. The rest is the rack's or the operator's:
 tldrack fix ready --pr '<the link of the pull request>'
 
 If you cannot fix it, {_CANNOT}"""

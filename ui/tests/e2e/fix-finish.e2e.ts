@@ -1,10 +1,10 @@
 /**
  * Journey: the operator has three problems fixed with one START that says THEN MERGE, and what each comes to. One is merged and
  * resolved with no press after START. The checks of another fail twice after a repair, and then it waits with the reason. The third
- * never gets a checkmark, so it waits, the operator merges it by hand and resolves it. SOLVED tells the two apart. Last, a job is
+ * is never judged, so it waits, the operator merges it by hand and resolves it. SOLVED tells the two apart. Last, a job is
  * taken back and asked again from its row, with the keyboard, and the box and that row fit a phone.
  *
- * The bridge, its engine, its finisher, the worktrees and the panes are real. The agents, the ✅ and GitHub are doubles: owned by
+ * The bridge, its engine, its finisher, the worktrees and the panes are real. The agents, Laya and GitHub are doubles: owned by
  * `scripts/review_double.py`. What must hold for a merge, one by one: `bridge/tests/test_fixes_finish.py`.
  *
  * The planted break: `start_presses(rows.value, new_press)` in `StartFixes.vue`, without the switch, fails this at the row's "then
@@ -73,7 +73,7 @@ describe('a fix that finishes by itself', { timeout: 300_000 }, () => {
         assert.equal(await then_merge.isChecked(), false);
         await then_merge.focus();
         await page.keyboard.press('Space');
-        await page.locator('#start-merge', { hasText: 'Each is merged once it has its ✅ and its checks pass, and then its problem is resolved.' }).waitFor({ timeout });
+        await page.locator('#start-merge', { hasText: 'Each is merged once it is ready with no ⚠️ and its checks pass. Then its problem is resolved and its session closed.' }).waitFor({ timeout });
         await page.locator('[data-act="start-fixes"]:enabled', { hasText: 'START 3 · THEN MERGE' }).click({ timeout });
         await page.getByText('3 fix jobs queued.').first().waitFor({ timeout });
         for (const bug of BUGS) await eventually(`an agent works on ${bug}`, async () => (await job_of(bug)).state === 'working', { timeout_ms: START_MS });
@@ -82,10 +82,10 @@ describe('a fix that finishes by itself', { timeout: 300_000 }, () => {
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0, 'a row is as wide as the page');
     });
 
-    test('one without a checkmark waits and says so', async () => {
+    test('one that nothing judged waits and says so', async () => {
         await opens(UNJUDGED);
         await agent_is_ready(UNJUDGED);
-        await says(UNJUDGED, 'Waits for you: its last turn has no ✅.');
+        await says(UNJUDGED, 'Waits for you: nothing has judged its last turn yet.');
         await says(UNJUDGED, 'Ready for you');
         assert.equal(await row(UNJUDGED).locator('.fix a').getAttribute('href'), pull(UNJUDGED));
     });
@@ -118,7 +118,7 @@ describe('a fix that finishes by itself', { timeout: 300_000 }, () => {
         assert.deepEqual([await state_of(FAILS), await row(FAILS).locator('[data-act="stop-fix"]').innerText()], ['open', 'SET ASIDE']);
     });
 
-    test('the one without a checkmark is merged by hand and resolved, and SOLVED does not say by itself', async () => {
+    test('the one that nothing judged is merged by hand and resolved, and SOLVED does not say by itself', async () => {
         github[pull(UNJUDGED)]!.state = 'landed';
         review_double.github(github);
         await row(UNJUDGED).locator('.problems__open').click({ timeout });
@@ -137,7 +137,7 @@ describe('a fix that finishes by itself', { timeout: 300_000 }, () => {
         await eventually('it was taken back', async () => (await job_of(FAILS)).finish === null);
         await row(FAILS, phone).getByRole('button', { name: 'MERGE WHEN GREEN' }).waitFor({ timeout });
         await phone.keyboard.press('Enter'); // the press kept the focus
-        await row(FAILS, phone).getByRole('status').getByText('Merges it once it has its ✅').waitFor({ timeout });
+        await row(FAILS, phone).getByRole('status').getByText('Merges it once it is ready with no ⚠️').waitFor({ timeout });
         await phone.keyboard.press('Enter');
         await eventually('it was asked again', async () => (await job_of(FAILS)).finish !== null);
         const { small, wide } = await phone.evaluate(() => {

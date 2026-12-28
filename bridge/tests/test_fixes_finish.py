@@ -80,7 +80,7 @@ class World(test_fixes_engine.World):
         self.finishes = FixFinishes(self.store)
         rack = FinishRack(
             sessions=self.sessions,
-            turn=lambda session: self.turn.get(session, Turn(None, False)),
+            turn=lambda session: self.turn.get(session, Turn(None, None)),
             gh=self.gh,
             git=self.git,
             slug=lambda repository: SLUG if repository == BOX and self.on_github else None,
@@ -181,13 +181,13 @@ class World(test_fixes_engine.World):
         known = self.job(job)
         self.store.ready(known["lineage"], known["session"] or "", link, self.finisher.head_of(known, link))
 
-    def turn_ends(self, job: str, *, done: bool = True) -> None:
+    def turn_ends(self, job: str, *, open_work: bool | None = False) -> None:
         self.clock.now += 1
         self.turns(job, "free")
-        self.turn[self.job(job)["session"] or ""] = Turn(self.clock.now, done)
+        self.turn[self.job(job)["session"] or ""] = Turn(self.clock.now, open_work)
 
     def ready(self, **more) -> str:
-        """A job that is ready with its own pull request, and drew the checkmark."""
+        """A job that is ready with its own pull request, and whose turn has no ⚠️."""
         job = self.started(**more)
         self.pull(12, job)
         self.says_ready(job)
@@ -290,14 +290,14 @@ def test_it_can_be_asked_for_once_the_job_is_ready(world):
     finished(world, job)
 
 
-def test_a_session_that_is_gone_after_its_checkmark_holds_nothing_up(world):
+def test_a_session_that_is_gone_after_its_turn_was_judged_holds_nothing_up(world):
     job = world.ready()
     world.closes_by_hand(job)
     world.looks()
     assert world.merges == ["12"] and world.standing(job) == "resolved" and world.closed == []
 
 
-def test_a_repository_without_checks_has_only_the_checkmark(world):
+def test_a_repository_without_checks_has_only_the_verdict(world):
     job = world.ready()
     world.history = [{"mergedAt": "x", "statusCheckRollup": []}]
     world.pulls["12"]["statusCheckRollup"] = []
@@ -339,8 +339,8 @@ def another_fix(world: World, job: str) -> None:
     store.link(FindingLink(subject, rev(world.path, subject), "fix", PULL.replace("12", "99")))
 
 
-def turn(ended_at: float | None, done: bool) -> Callable[[World, str], None]:
-    return lambda world, job: world.turn.update({world.job(job)["session"] or "": Turn(ended_at, done)})
+def turn(ended_at: float | None, open_work: bool | None) -> Callable[[World, str], None]:
+    return lambda world, job: world.turn.update({world.job(job)["session"] or "": Turn(ended_at, open_work)})
 
 
 def unreadable_files(world: World, _job: str) -> None:
@@ -387,9 +387,11 @@ MISSING: list[tuple[str, Callable[[World, str], None], str]] = [
     ("3 it is pushed to while it is read", moves_between_two_reads, "pushed"),
     ("4 the turn runs", lambda world, job: world.turns(job, "busy"), "turn"),
     ("4 a question is open", lambda world, job: world.turns(job, "attention"), "asks"),
-    ("4 the verdict is a reply", lambda world, job: world.turn_ends(job, done=False), "no_checkmark"),
-    ("4 nothing judged the turn", turn(None, False), "no_checkmark"),
-    ("4 the checkmark is of a turn before", turn(1.0, True), "no_checkmark"),
+    ("4 the turn has a warning", lambda world, job: world.turn_ends(job, open_work=True), "flagged"),
+    ("4 nothing judged the turn", lambda world, job: world.turn_ends(job, open_work=None), "no_checkmark"),
+    ("4 nobody knows when the turn ended", turn(None, False), "no_checkmark"),
+    ("4 the verdict is of a turn before", turn(1.0, False), "no_checkmark"),
+    ("4 the warning is of a turn before", turn(1.0, True), "no_checkmark"),
     ("5 the checks run", pull(statusCheckRollup=RUNNING), "checks"),
     ("5 a required check runs", pull(statusCheckRollup=RUNNING, mergeStateStatus="BLOCKED"), "checks"),
     ("5 they never started", pull(statusCheckRollup=[]), "never_started"),
@@ -406,7 +408,7 @@ MISSING: list[tuple[str, Callable[[World, str], None], str]] = [
     ("6 how the repository merges cannot be read", git_fails("rev-list"), "github"),
     ("7 it is a draft", pull(isDraft=True), "draft"),
     ("7 it was closed", pull(state="CLOSED"), "closed"),
-    ("7 somebody else merged it", pull(state="MERGED"), "merged"),
+    ("7 it was merged at another commit", pull(state="MERGED", headRefOid=TWO), "merged"),
     ("7 a review is missing", pull(mergeStateStatus="BLOCKED"), "blocked"),
     ("7 GitHub works it out", pull(mergeable="UNKNOWN"), "checks"),
     ("7 GitHub answers something else", lambda w, _j: w.pulls["12"].pop("isCrossRepository"), "github"),
@@ -440,7 +442,7 @@ def test_a_commit_that_nobody_could_read_needs_another_ready(world):
     finished(world, job)
 
 
-def test_a_push_needs_another_ready_and_another_checkmark(world):
+def test_a_push_needs_another_ready_and_another_verdict(world):
     job = world.ready()
     world.pulls["12"]["headRefOid"] = TWO
     world.looks()
@@ -709,6 +711,103 @@ def test_what_somebody_merged_at_another_commit_is_the_operators(world):
     world.looks()
     world.looks(3600)
     assert (world.waits(job), world.merges, world.standing(job)) == ("merged", [], "fix_waits")
+
+
+# ── Merged by hand ───────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def by_hand(world: World, **more) -> None:
+    world.pulls["12"].update(state="MERGED", mergeCommit={"oid": "c" * 40}, **more)
+
+
+def finished_after_a_merge_by_hand(world: World, job: str) -> None:
+    """Resolved once and closed. No merge was sent, and no more is asked of GitHub."""
+    assert (world.merges, world.standing(job), world.closed) == ([], "resolved", [world.job(job)["session"]])
+    assert world.events(job)[-3:] == ["merged", "resolved", "closed"] and "sent" not in world.events(job)
+    said = world.job(job)["finish"]
+    assert said["waits"] is None and said["merged_at"] is not None and said["resolved_at"] is not None
+    assert world.finishes.open() == []
+
+
+def test_what_the_operator_merged_by_hand_is_resolved_and_closed(world):
+    job = world.ready()
+    by_hand(world)
+    world.looks()
+    finished_after_a_merge_by_hand(world, job)
+
+
+def test_what_was_merged_by_hand_before_ready_was_said_is_too(world):
+    job = world.started()
+    world.pull(12, job)
+    by_hand(world)
+    world.says_ready(job)
+    world.turn_ends(job)
+    world.looks()
+    finished_after_a_merge_by_hand(world, job)
+
+
+@pytest.mark.parametrize("why", ["own_checks", "refused"])
+def test_what_only_the_operator_can_merge_is_sent_no_more_and_finished_once_they_did(world, why):
+    job = world.ready()
+    if why == "own_checks":
+        files(".github/workflows/ci.yml")(world, job)
+    else:
+        world.merge_says = (1, "the base branch policy prohibits the merge")
+    world.looks()
+    world.looks(3600)
+    sent = ["12"] if why == "refused" else []
+    assert (world.waits(job), world.merges, world.closed) == (why, sent, [])
+    by_hand(world)
+    world.looks(3600)
+    assert (world.standing(job), world.merges, world.closed) == ("resolved", sent, [world.job(job)["session"]])
+
+
+@pytest.mark.parametrize("open_work", [True, None])
+def test_what_was_merged_by_hand_with_a_warning_or_no_verdict_is_the_operators(world, open_work):
+    job = world.ready()
+    world.turn_ends(job, open_work=open_work)
+    by_hand(world)
+    world.looks()
+    assert (world.standing(job), world.closed) == ("fix_waits", [])
+
+
+def test_a_fork_that_was_merged_by_hand_is_not_the_jobs_own(world):
+    job = world.ready()
+    by_hand(world, isCrossRepository=True)
+    world.looks()
+    assert (world.waits(job), world.standing(job), world.closed) == ("not_own", "fix_waits", [])
+
+
+def test_merged_by_hand_is_proven_before_it_is_resolved(world):
+    job = world.ready()
+    by_hand(world)
+    world.landed_says = "open"
+    world.looks()
+    assert (world.waits(job), world.standing(job), world.closed) == ("merging", "fix_waits", [])
+    world.landed_says = None
+    world.looks(3600)
+    finished_after_a_merge_by_hand(world, job)
+
+
+@pytest.mark.parametrize(
+    ("decision", "landed", "state", "closes"),
+    [
+        ("resolve", True, "free", True),
+        ("resolve", False, "free", False),
+        ("resolve", True, "busy", False),
+        ("dismiss", True, "free", False),
+    ],
+)
+def test_with_the_problem_resolved_by_hand_the_session_is_what_is_left(world, decision, landed, state, closes):
+    job = world.ready()
+    if landed:
+        by_hand(world)
+    world.turns(job, state)
+    decides_on(decision)(world, job)
+    world.looks()
+    assert (world.waits(job), world.merges) == ("decided", [])
+    assert world.closed == ([world.job(job)["session"]] if closes else [])
+    assert world.events(job)[-1] == ("closed" if closes else "left") and world.finishes.open() == []
 
 
 def test_a_merge_that_github_refuses_is_the_operators(world):
