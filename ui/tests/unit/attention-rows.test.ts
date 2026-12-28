@@ -206,3 +206,23 @@ test('a paused family is among the first behind +N MORE, and keeps its own state
     assert.equal(kernel?.dim, false);
     assert.equal(kernel?.paused_until, 1_900_000_000);
 });
+
+test('a playbook is paused once all its sessions are, and its head is never counted as one', () => {
+    const playbook_group = { playbook: 'P-0a1b2c3d', title: 'Morning round' };
+    const step = (session: string, more: Partial<RackSession>): RackSession => ({ session, live: true, state: 'free', repo: 'garden', playbook_group, ...more });
+    const bands = (...sessions: RackSession[]) => attention_rows(rows_for(sessions), asks).filter((row) => row.kind === 'cohort');
+    assert.deepEqual(bands(step('vc-1', { paused: true }), step('vc-2', { paused: true })).map((row) => row.text), ['Paused (2)']);
+    const some = bands(step('vc-1', { paused: true }), step('vc-2', {}));
+    assert.deepEqual(some.map((row) => [row.cohort, row.cohort_count]), [['directory:No directory', 2]]);
+    const done = { work_done: { p: 0.1 } };
+    assert.deepEqual(bands(step('vc-1', done), step('vc-2', done)).map((row) => row.text), ['Completed · 2']);
+});
+
+test('a playbook in two directories stays under one of them, whoever of its sessions is at work', () => {
+    const playbook_group = { playbook: 'P-0a1b2c3d', title: 'Morning round' };
+    const at = new Map([['chat', 'app'], ['vc-1', 'infra']]);
+    for (const busy of ['chat', 'vc-1']) {
+        const sessions = ['chat', 'vc-1'].map((session): RackSession => ({ session, live: true, state: session === busy ? 'busy' : 'free', playbook_group }));
+        assert.equal(attention_rows(rows_for(sessions), asks, at)[0].cohort, 'directory:app', busy);
+    }
+});

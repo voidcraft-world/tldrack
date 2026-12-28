@@ -167,6 +167,41 @@ test("a playbook step's session has the step's title until it is renamed, and it
     view.unmount();
 });
 
+test("a playbook's sessions stand under its title, whose mark opens the board", async () => {
+    const { view, names } = list();
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    open.mockClear();
+    const group = { playbook: 'P-0a1b2c3d', title: 'Morning round' };
+    const run = { id: 'RUN-0a1b2c3d', done: 1, total: 3 };
+    const chat = { session: 'vc-2', live: true, display: 'busy', state: 'busy', repo: 'project', lineage: { id: 'vc-2' } };
+    const show = (playbook_group: object) => update({ sessions: [...rows.sessions, to_rack_session({ ...chat, playbook_group } as never)] });
+    await show({ ...group, run });
+    expect(names()).toEqual(expect.arrayContaining(['Morning round', 'vc-2']));
+    const head = () => view.findAll('.row--session').find((row) => row.text().includes('Morning round'))!;
+    expect(head().text()).toContain('1/3');
+    expect(head().text()).not.toContain('parent closed');
+    expect([head().classes(), head().find('.row__actions').exists(), head().find('.dot, .glyph').exists()]).toEqual([
+        expect.not.arrayContaining(['row--dim']), false, false,
+    ]); // prettier-ignore
+    const sent = send.mock.calls.length;
+    await head().trigger('click');
+    expect(send).toHaveBeenCalledTimes(sent); // it is no session to show
+    const mark = () => head().get('.row__role-mark');
+    expect(mark().attributes('aria-label')).toBe("Playbook 'Morning round', 1 of 3 steps done · click to open its board");
+    await mark().trigger('click');
+    await show(group);
+    await mark().trigger('click');
+    expect(open.mock.calls.map(([url]) => String(url).split('#')[1])).toEqual(['run=RUN-0a1b2c3d', 'playbook=P-0a1b2c3d']);
+    await head().get('.row__family-toggle').trigger('click');
+    expect(names()).not.toContain('vc-2');
+    expect(view.get('.family-fold').text()).toBe('1 session · 1 busy');
+    const over = to_rack_session({ ...chat, display: 'free', state: 'free', work_done: true, open_work: false, playbook_group: group } as never);
+    await update({ sessions: [...rows.sessions, over] });
+    const close_all = view.get('[title^="Close all"]');
+    expect(close_all.attributes('title')).toContain('Close all 1 finished sessions');
+    view.unmount();
+});
+
 test('an inferred job stays in Services while focused and leaves when an agent reports', async () => {
     const { view, names } = list();
     const job = { session: 'render-all', live: true, state: 'unknown', inferred_job: true, repo: 'project' } as const;

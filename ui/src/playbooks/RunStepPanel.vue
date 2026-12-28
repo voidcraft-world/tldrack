@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { PLAYBOOK_LINE_MAX, playbook_done_schema, type PlaybookRunStep, type PlaybookStep } from '@tldrack/schemas/playbooks';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import { going_for, needs_text } from './board-model.ts';
-import { ARM_MS, controls, needs_operator, type StepPress } from './run-view.ts';
+import { ARM_MS, controls, needs_operator, session_closed, type StepPress } from './run-view.ts';
 
 const props = defineProps<{ step: PlaybookStep; progress: PlaybookRunStep; now: number; open: boolean; busy: boolean }>();
 const emit = defineEmits<{ act: [action: StepPress, text?: string]; visit: [] }>();
@@ -32,6 +32,7 @@ function act(action: StepPress) {
             <div v-if="progress.needs === 'held'">Starts automatically when free.</div>
         </div>
         <button v-if="session" class="board-btn visit" @click="emit('visit')">Open {{ session }} on the rack ↗</button>
+        <p v-else-if="session_closed(progress)">Its session is not on the rack. ↺ there reopens one that closed lately.</p>
         <div v-if="buttons.length" class="controls">
             <label v-if="buttons.includes('done')" class="result">
                 Result for later steps (optional)

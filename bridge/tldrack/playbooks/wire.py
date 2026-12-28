@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from types import MappingProxyType
-from typing import Any, NamedTuple, TypedDict, cast
+from typing import Any, NamedTuple, NotRequired, TypedDict, cast
 
 from tldrack.findings import compact_json, utf8_bytes
 from tldrack.lessons.wire import LESSON_LINE_RE
@@ -320,6 +320,22 @@ class SessionRow(TypedDict):
     step: str
     title: str
     step_title: str
+
+
+class GroupRun(TypedDict):
+    """A run as the head of its sessions counts it. A step that was skipped is in neither number."""
+
+    id: str
+    done: int
+    total: int
+
+
+class PlaybookGroup(TypedDict):
+    """What the snapshot says of every session that works for a playbook: the head they are drawn under."""
+
+    playbook: str
+    title: str
+    run: NotRequired[GroupRun]
 
 
 class LastRun(TypedDict):

@@ -368,7 +368,7 @@ A rack session reads one finished LEAD run, or one problem that keeps being repo
 
 A procedure the operator repeats, as steps on a board, and its runs (wire: `schemas/src/playbooks.ts`; package map: `tldrack/playbooks/__init__.py`). Off by default (`features.py` `playbooks`): off, every route is a 503 `off` that names the feature, no step starts, and an open run waits. `GET /playbooks` is the list with every open run and the saved launch directories; `?id=`, `?run=`, `?runs=` and `?draft=` answer one playbook, one run, its past runs and one draft. `POST /playbooks/action` is the operator's every press, behind the decision secret. Owned by `tldrack/playbooks/routes.py` — see the note there.
 
-- **Only the operator's RUN starts a playbook run, and only the engine starts its steps**: no timer, no CLI verb, no session's door. STOP starts no more steps and closes no session. CLOSE SESSIONS closes only idle ones. Owned by `tldrack/playbooks/engine.py` — see the note there.
+- **Only the operator's RUN starts a playbook run, and only the engine starts its steps**: no timer, no CLI verb, no session's door. STOP starts no more steps and closes no session. CLOSE SESSIONS closes only idle ones. The session of a step that is `done` is closed by itself (switch `playbook_close`): what must hold is in the same note, and nothing else of a playbook is closed without a press. Owned by `tldrack/playbooks/engine.py` — see the note there.
 - **DELETE removes a playbook whole**, with its versions, runs and drafts; archive only hides it. Owned by `tldrack/playbooks/store.py` — see the note there.
 - **A step's agent** has `tldrack playbook brief`, `sub`, `caveat`, `ask` and `done`, over `POST /playbook/step {verb}`: its pane says which step it is, never the request. Owned by `tldrack/playbooks/step_routes.py` — see the note there; the brief's words: `playbooks/brief.py`.
 - **A draft** is a playbook that any session proposes (`tldrack playbook guide`, `check`, `show`, `propose`; `POST /playbook/draft`). It is stored apart and never runs: only the operator's `accept` makes it a playbook or a version of one. Owned by `tldrack/playbooks/store.py` — see the note there.
@@ -379,7 +379,7 @@ A procedure the operator repeats, as steps on a board, and its runs (wire: `sche
 - **RUN approves what the steps say.** That is an instruction to their agents, not a lock: never write that the rack enforces it.
 - **A run only ever adds lines to a step's `caveats` and `usual`**, by KEEP or, with `learn: auto`, once it is `done`: never widen
   that. Owned by `tldrack/playbooks/learned.py` — see the note there.
-- **A run's text stays on these routes**: never in a log, push, snapshot, event or hook reply. Its two titles alone are on the step's own row (`playbook`; `engine.py` `on_rows`).
+- **A run's text stays on these routes**: never in a log, push, snapshot, event or hook reply. Its two titles alone are on the step's own row (`playbook`), and the playbook's title with a count of steps on the row of every session that works for it (`playbook_group`): `engine.py` `on_rows`.
 
 ## Agent ops and the session ledger
 

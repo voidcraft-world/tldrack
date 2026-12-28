@@ -14,7 +14,7 @@
  * ANY PAGE CAN WRITE AN ADDRESS. So one only shows and marks. It never opens the RUN sheet, and the directory is compared with
  * those the board has and never read, saved or sent.
  */
-import { PLAYBOOK_ID_RE, PLAYBOOK_RUN_RE } from '@tldrack/schemas/playbook-session.ts';
+import { PLAYBOOK_ID_RE, PLAYBOOK_RUN_RE, type PlaybookGroup } from '@tldrack/schemas/playbook-session.ts';
 import { PLAYBOOKS_PAGE } from '../config/pages.ts';
 
 export const PLAYBOOKS_WINDOW = 'tldrack-playbooks';
@@ -23,6 +23,12 @@ export type BoardAddress = { run: string } | { run: null; playbook: string | nul
 
 export function open_run_board(run: string): void {
     window.open(new URL(`${PLAYBOOKS_PAGE}#run=${run}`, window.location.href).href, PLAYBOOKS_WINDOW)?.focus();
+}
+
+/** The board of a playbook's sessions: on the run they work for, or on the playbook while they work for none. */
+export function open_group_board({ playbook, run }: PlaybookGroup): void {
+    if (run) return open_run_board(run.id);
+    window.open(new URL(`${PLAYBOOKS_PAGE}#playbook=${playbook}`, window.location.href).href, PLAYBOOKS_WINDOW)?.focus();
 }
 
 /** What a hash asks for. Null for any other hash. */

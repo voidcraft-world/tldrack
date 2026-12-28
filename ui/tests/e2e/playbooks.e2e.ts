@@ -6,7 +6,8 @@
  * step is done, one is at work and one waits, and each step still starts once. The third gets both result lines. In a second run a session from before the restart holds its directory until it is closed. The switch goes off under
  * that run, which takes the board, the marks and the rack's button away, and once it is on again STOP ends the run in two
  * presses. At the end one directory gets a skill of its own: a step there is offered it, one somewhere else is not, and RUN says
- * when a step names it where it is not. In between the playbook is archived and brought back, and last it is deleted.
+ * when a step names it where it is not. By then the sessions of the first
+ * run's later steps have closed by themselves. In between the playbook is archived and brought back, and last it is deleted.
  *
  * THE AGENTS ARE DOUBLES (`scripts/review_double.py`): the bridge's own engine starts a `claude` or a `codex` in each step's
  * directory, and what answers in the pane is the double's: its first turn reads the brief and ends there, and what it says
@@ -39,7 +40,7 @@ const NOTE = 'The can is outside.';
 const SWITCHED_OFF = /status of 503 .*\/playbooks(\?[^)]*)?\)$|GET \S*\/playbooks(\?\S*)?: 503$/;
 const STALE_SECRET = stale_secret('/playbooks/action');
 
-describe('a playbook of two directories and a step after both', { timeout: 240_000 }, () => {
+describe('a playbook of two directories and a step after both', { timeout: 330_000 }, () => {
     let rack: Page;
     let board: Page;
     let { step, press, shows, is_done, run_is } = {} as BoardHands;
@@ -114,7 +115,11 @@ describe('a playbook of two directories and a step after both', { timeout: 240_0
     });
 
     test('on the rack the sessions of the run have their steps’ titles, and the mark on one goes back to its board', async () => {
-        await eventually('only the steps’ sessions are marked', async () => (await rack.locator('button.row__role-mark').count()) === 2);
+        await eventually('only the steps’ sessions are marked', async () => (await rack.getByRole('button', { name: /^Playbook step of/ }).count()) === 2);
+        const head = rack.locator('.row--session', { has: rack.getByRole('button', { name: "Playbook 'Morning round', 0 of 3 steps done" }) });
+        await head.waitFor({ timeout: UI_TIMEOUT_MS });
+        const under = await rack.locator('.rack__list .row--child .row__name').allInnerTexts();
+        assert.deepEqual(under.map((name) => name.trim()).sort(), [MOSS, FERN].sort());
         const row = rack.locator('.row--session', { has: rack.locator('.row__name', { hasText: MOSS }) });
         const opened = rack.waitForEvent('popup', { timeout: UI_TIMEOUT_MS });
         await row.getByRole('button', { name: "Playbook step of 'Morning round'" }).click({ timeout: UI_TIMEOUT_MS });
@@ -252,6 +257,16 @@ describe('a playbook of two directories and a step after both', { timeout: 240_0
         await press('STOP');
         await press('STOP? PRESS AGAIN');
         await run_is('stopped');
+    });
+
+    test('the sessions of the steps that are done are closed without a press, and no other', async () => {
+        // Not the first run's first one: the journey closed it, for its step was done before this bridge began.
+        const done = first_run.slice(1);
+        await select_row(rack, 'bystander'); // one that is open in a terminal stays
+        const there = async () => (await step_sessions()).map(({ session }) => session);
+        const gone = async () => !(await there()).some((name) => done.includes(name));
+        await eventually('they are closed a minute after their last turn', gone, { timeout_ms: 100_000, every_ms: 1000 });
+        assert.ok((await there()).includes(again), 'the step that never said done keeps its session');
     });
 
     test('it is deleted in two presses with every run it had, and a reload does not bring it back', async () => {

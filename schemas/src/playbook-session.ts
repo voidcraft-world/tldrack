@@ -1,6 +1,7 @@
 /**
  * What the snapshot says of a session that holds a step of a playbook run, on its row as `playbook`: ids and the two titles,
- * and no other text of the run. A module of its own because the rack page reads it at its first paint, and `playbooks.ts` is
+ * and no other text of the run. And what it says of every session that works for a playbook, a chat about it too, as
+ * `playbook_group`: the head the rack draws them under. A module of its own because the rack page reads it at its first paint, and `playbooks.ts` is
  * many times its size. The ids and the bound of a title are owned here for both.
  */
 import { z } from 'zod';
@@ -30,3 +31,14 @@ export const playbook_session_schema = z.strictObject({
   step_title: shown_title_schema,
 });
 export type PlaybookSession = z.infer<typeof playbook_session_schema>;
+
+export const playbook_group_schema = z.strictObject({
+  playbook: playbook_id_schema,
+  /** As the playbook has it now. A run at work keeps the title it began with, on the rows of its steps. */
+  title: shown_title_schema,
+  /** The open run, else the newest one that a session of the group holds a step of. A skipped step is in neither number. */
+  run: z
+    .strictObject({ id: playbook_run_id_schema, done: z.number().int().nonnegative(), total: z.number().int().nonnegative() })
+    .optional(),
+});
+export type PlaybookGroup = z.infer<typeof playbook_group_schema>;

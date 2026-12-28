@@ -16,6 +16,8 @@ export function session_graph(sessions: readonly RackSession[], groups?: readonl
             state: RackSession['state'];
             live: boolean;
             missing: boolean;
+            /** The head of a playbook's sessions, and no closed parent. */
+            playbook?: true;
             fresh?: true;
             wait?: NonNullable<ReturnType<typeof lead_wait_mark>>;
             island?: SessionIsland;
@@ -36,6 +38,7 @@ export function session_graph(sessions: readonly RackSession[], groups?: readonl
                     state: node.entry.state,
                     live: node.entry.live,
                     missing: node.missing,
+                    ...(node.missing && node.entry.playbook_group ? { playbook: true as const } : {}),
                     ...(wait ? { wait } : {}),
                     ...(node.entry.fresh ? { fresh: true as const } : {}),
                     ...(node.entry.island ? { island: node.entry.island } : {}),

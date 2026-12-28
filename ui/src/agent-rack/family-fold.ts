@@ -17,7 +17,8 @@ import { groups_for_parent, worker_delivered, type TaskGroup } from './task-grou
  *    wakes it, and it answers. Laya's ⚠️ or an unread answer there drew the row for the minute the
  *    coordinator took, so a folded family kept growing a row and losing it again (2026-12-26).
  * 2. **A finished family arrives folded.** Every worker free and every task group of the parent
- *    complete (`family_finished`). It is a default, so it is never stored.
+ *    complete (`family_finished`). It is a default, so it is never stored. Not a playbook's: a step that
+ *    stopped with no word is free too, and only the operator can say what becomes of it.
  * 3. **A press by hand wins, and is the thing remembered**, per parent `node_id`, in localStorage
  *    (`FAMILY_FOLD_KEY`), newest last, at most `FAMILY_FOLD_MAX`, and pruned once the family is gone.
  * 4. **Search and ★ ignore folds.** FIND opens the family of a match (`rack-search.ts`); the saved
@@ -136,7 +137,7 @@ export function fold_asks(rows: readonly RackRow[], groups: readonly TaskGroup[]
 
 /** Every worker free and every task group of the parent complete (step 6.5's landed lanes count). */
 export function family_finished(parent: RackRow, rows: readonly RackRow[], groups: readonly TaskGroup[] | undefined): boolean {
-    if (!parent.node_id) return false;
+    if (!parent.node_id || parent.playbook_group) return false;
     const members = family_members(rows, parent.node_id);
     return (
         members.length > 0 &&
@@ -171,6 +172,8 @@ export function fold_rows(rows: readonly RackRow[], folded: ReadonlySet<string>,
 /** What a folded parent's one line says. `percent` is null when the parent has no task group. */
 export interface FamilyFoldReadout {
     workers: number;
+    /** What they are called: a playbook has sessions, and only a session has workers. */
+    noun: 'worker' | 'session';
     busy: number;
     asks: number;
     percent: number | null;
@@ -188,6 +191,7 @@ export function family_readout(
     const total = own.reduce((sum, group) => sum + group.total, 0);
     return {
         workers: members.length,
+        noun: parent.playbook_group ? 'session' : 'worker',
         busy: members.filter((row) => !row.dim && row.state === 'busy').length,
         asks: members.filter(asks).length,
         // Weighted by workers, so a 1-lane group does not count as much as a 10-lane one.
@@ -198,7 +202,7 @@ export function family_readout(
 
 /** The readout's words. A zero count says nothing, so it is left out; the worker count always stays. */
 export function family_readout_text(readout: FamilyFoldReadout): string {
-    const parts = [`${readout.workers} ${readout.workers === 1 ? 'worker' : 'workers'}`];
+    const parts = [`${readout.workers} ${readout.noun}${readout.workers === 1 ? '' : 's'}`];
     if (readout.busy) parts.push(`${readout.busy} busy`);
     if (readout.asks) parts.push(`${readout.asks} ${readout.asks === 1 ? 'needs' : 'need'} you`);
     if (!readout.busy && !readout.asks) parts.push('all free');

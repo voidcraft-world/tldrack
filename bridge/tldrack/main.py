@@ -110,7 +110,7 @@ from tldrack import plan_ask
 from tldrack import pr_ask
 from tldrack.lead import plan_link
 from tldrack.lead import stall as lead_stall
-from tldrack.pane_typist import capture_pane, draft_line
+from tldrack.pane_typist import capture_pane, draft_line, holds_draft
 from tldrack.plan_doc import PlanError
 from tldrack import checklists as checklists_mod
 from tldrack.checklists import ChecklistError, ChecklistStore
@@ -295,6 +295,7 @@ from tldrack.features import (
     SESSION_INSPECTOR,
     ADVERSARIAL_REVIEW,
     LEAD_LESSONS,
+    PLAYBOOK_CLOSE,
     PLAYBOOKS,
     INCIDENT_CAPTURE,
     FeatureSwitches,
@@ -1837,7 +1838,8 @@ def build_status_handler(
             for row in sessions:
                 if row["session"] in names:
                     row["auto_name"] = names[row["session"]]
-        # Additive per-row `playbook` on a live row that holds a step of a playbook run (playbooks/engine.py `on_rows`).
+        # Additive per-row `playbook` on a live row that holds a step of a playbook run, and `playbook_group` on that and on a
+        # chat about a playbook (playbooks/engine.py `on_rows`).
         # Additive `step_done: true` beside it once that step is `done` and no later turn worked in a linked worktree: what
         # lets the row be finished though its run's tree is still there (work_trees.py § WHOSE TREE IT IS).
         if playbook_engine is not None:
@@ -2710,7 +2712,7 @@ def build_status_handler(
 
     def kill_session_now(session: str, by: str, still: Callable[[], bool] | None = None) -> tuple[int, dict]:
         """Kill ONE tmux session and forget it in every store a close owes. POST /kill-session, the
-        LEAD's verified close (lead/close.py) and a playbook run's CLOSE SESSIONS (playbooks/engine.py)
+        LEAD's verified close (lead/close.py) and a playbook run's two closes (playbooks/engine.py)
         all end a session here, so none can skip one. `still` is asked right before the kill, and a
         no is a 409 that touched nothing: it is for a caller that chose the session by more than its name."""
         # '=' prefix = exact match; a bare -t would prefix-match some OTHER
@@ -3091,17 +3093,31 @@ def build_status_handler(
 
         def stamped_sessions(purpose: str) -> dict[str, LiveSession] | None:
             """The live sessions of this purpose by their lineage, for the two engines. Off the tmux stamps and the reported
-            states alone: a pass must not cost a whole snapshot."""
+            states alone: a pass must not cost a whole snapshot.
+
+            One is KEPT, so that no engine closes it by itself, while somebody has it open in a terminal, while it is starred
+            or paused, while a question of it is open or Laya says that work is, and while a session it started is there."""
             panes = read_tmux_sessions()
             if panes is None:
                 return None
             reported = {row["session"]: row for row in asks.turn_rows(store.list())}
+            wanted = {*(stars.get_all() if stars is not None else ()), *(pauses.active() if pauses is not None else ())}
+            parents = {(pane.get("lineage") or {}).get("parent_id") for pane in panes.values()}
             live = {}
             for name, pane in panes.items():
                 stamp, row = pane.get("lineage") or {}, reported.get(name) or {}
                 if stamp.get("purpose") == purpose:
                     state, prompted = row.get("state") or "unknown", bool(row.get("prompted"))
-                    live[stamp["id"]] = LiveSession(name, state, prompted, ended=bool(pane.get("exited")))
+                    live[stamp["id"]] = LiveSession(
+                        name,
+                        state,
+                        prompted,
+                        ended=bool(pane.get("exited")),
+                        began=max(store.turn_began(name), pane.get("created_at") or 0),
+                        kept=bool(pane.get("attached") or row.get("asking") or row.get("open_work"))
+                        or name in wanted
+                        or stamp["id"] in parents,
+                    )
             return live
 
         def auto_account(kinds: tuple[str, ...], refusal: Callable[[str], str | None] = lambda _profile_id: None) -> str | None:
@@ -3124,6 +3140,13 @@ def build_status_handler(
             roots = [one["config_dir"] for one in able if one.get("kind") == "claude" and one["config_dir"]]
             return SkillAccounts(launch=roots, known=launch_profiles.claude_roots())
 
+        def holds_work(session: str) -> bool:
+            if holds_draft(capture_pane(session) or ""):
+                return True
+            stands = next((row.get("cwd") for row in store.list() if row["session"] == session), None)
+            path = works_in(session, stands)
+            return path is not None and bool((pull_request_view(path) or {}).get("open"))
+
         def start_playbook_session(start: PlaybookStart) -> tuple[int, dict]:
             by = "playbook run"
             return start_generated_session(start.profile, start.prompt, lambda: start.lineage, by, start.directory, start.title)
@@ -3135,8 +3158,10 @@ def build_status_handler(
                 resolve=launch_directories.resolve,
                 pick=auto_account,
                 spawn=start_playbook_session,
-                close=lambda session, still: kill_session_now(session, "CLOSE SESSIONS of a playbook run", still),
+                close=lambda session, still: kill_session_now(session, "its playbook run", still),
                 on=lambda: switches.on(PLAYBOOKS),
+                closes=lambda: switches.on(PLAYBOOK_CLOSE),
+                holds=holds_work,
                 changed=notify_snapshot,
                 log=lambda message: click.echo(message, err=True),
             ),

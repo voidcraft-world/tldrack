@@ -1,8 +1,11 @@
+import type { PlaybookGroup } from '@tldrack/schemas/playbook-session.ts';
 import type { RackSession } from './multi-terminal-layout.ts';
 
 export interface SessionNode {
     id: string;
     entry: RackSession;
+    /** No session is behind this node: its parent is closed, or it is the head of a playbook's sessions (`playbook_group`
+     *  on its `entry`). */
     missing: boolean;
     children: SessionNode[];
     count: number;
@@ -10,9 +13,31 @@ export interface SessionNode {
     rank: number;
 }
 
+/** A node with no session behind it, for its children to stand under. */
+function context_node(id: string, entry: Partial<RackSession>): SessionNode {
+    return {
+        id,
+        missing: true,
+        children: [],
+        count: 0,
+        attention: 0,
+        rank: Number.MAX_SAFE_INTEGER,
+        entry: { session: id, state: 'unknown', live: false, ...entry },
+    };
+}
+
+/** What a playbook's head says beside its title: how far its run is, in the chip a plan has. */
+function group_progress({ title, run }: PlaybookGroup): Pick<RackSession, 'progress'> {
+    return run?.total ? { progress: { source: 'plan', done: run.done, total: run.total, current: null, title } } : {};
+}
+
 /** One forest for list and graph. Missing parents get a context node; cycles
  * are cut deterministically and duplicate identities never steal children.
  * Family urgency is recursive, so a grandchild can lift its entire family.
+ *
+ * A PLAYBOOK HAS NO SESSION OF ITS OWN: the engine starts its steps, and a chat about it is started from its board. So all of
+ * them stand under a head the page makes (`playbook:P-…`), and each keeps its place while the others come and go. One that
+ * another session started stays under that session.
  */
 export function session_families(sessions: readonly RackSession[], rank: (entry: RackSession) => number): SessionNode[] {
     const nodes = new Map<string, SessionNode>();
@@ -47,22 +72,11 @@ export function session_families(sessions: readonly RackSession[], rank: (entry:
         if (!parent) {
             parent = nodes.get(`missing:${parent_id}`);
             if (!parent) {
-                parent = {
-                    id: `missing:${parent_id}`,
-                    missing: true,
-                    children: [],
-                    count: 0,
-                    attention: 0,
-                    rank: Number.MAX_SAFE_INTEGER,
-                    entry: {
-                        session: `missing:${parent_id}`,
-                        auto_name: node.entry.lineage?.parent_name ?? 'Parent session',
-                        state: 'unknown',
-                        live: false,
-                        repo: node.entry.repo,
-                        cwd: node.entry.cwd,
-                    },
-                };
+                parent = context_node(`missing:${parent_id}`, {
+                    auto_name: node.entry.lineage?.parent_name ?? 'Parent session',
+                    repo: node.entry.repo,
+                    cwd: node.entry.cwd,
+                });
                 nodes.set(parent.id, parent);
             }
         }
@@ -71,6 +85,19 @@ export function session_families(sessions: readonly RackSession[], rank: (entry:
         if (ancestor === node.id) continue;
         parents.set(node.id, parent.id);
         parent.children.push(node);
+    }
+    for (const node of sessions_by_id) {
+        const group = node.entry.playbook_group;
+        if (!group || parents.has(node.id)) continue;
+        const id = `playbook:${group.playbook}`;
+        let head = nodes.get(id);
+        if (!head) {
+            const { repo, cwd } = node.entry;
+            head = context_node(id, { auto_name: group.title, repo, cwd, playbook_group: group, ...group_progress(group) });
+            nodes.set(id, head);
+        }
+        parents.set(node.id, id);
+        head.children.push(node);
     }
     const compare = (a: SessionNode, b: SessionNode): number => a.rank - b.rank || a.entry.session.localeCompare(b.entry.session);
     const fold = (node: SessionNode): void => {

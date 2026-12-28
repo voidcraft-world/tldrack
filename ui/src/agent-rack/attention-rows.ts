@@ -11,6 +11,11 @@ interface SidebarFolds {
 
 const DIRECTORY_PREFIX = 'directory:';
 
+/** A row that stands for a session, which the one of a closed parent and a playbook's head do not. */
+export function is_session(row: RackRow): boolean {
+    return row.kind === 'session' && !row.missing_parent;
+}
+
 export function is_directory_heading(row: RackRow): boolean {
     return row.kind === 'cohort' && row.cohort?.startsWith(DIRECTORY_PREFIX) === true;
 }
@@ -41,16 +46,19 @@ export function attention_rows(
     for (const family of families) {
         const members = family.filter((row) => row.kind === 'session');
         const asking = members.some(asks);
-        if (!asking && is_paused_family(members)) paused.push(...family);
+        // A playbook's head is no session: its sessions are paused one by one, and all of them make the family.
+        const heads = members[0]?.playbook_group ? members.filter((row) => row.depth === 1) : members.slice(0, 1);
+        if (!asking && is_paused_family(members, heads)) paused.push(...family);
         else if (!asking && members.every((row) => row.complete)) completed.push(...family);
         else if (!asking && members.every((row) => shows_service_mark(row))) services.push(...family);
         else {
-            const label =
-                members.map((row) => (row.session ? directories.get(row.session) : undefined)).find((value) => value !== undefined) ??
-                'No directory';
+            const known = members.flatMap((row) => directories.get(row.session ?? '') ?? []);
+            // Those under a playbook are in the order of who asks, which must not move the family.
+            if (members[0]?.playbook_group) known.sort();
+            const label = known[0] ?? 'No directory';
             const group = projects.get(label) ?? { first: [], rest: [], count: 0 };
             (asking ? group.first : group.rest).push(...family);
-            group.count += members.length;
+            group.count += members.filter(is_session).length;
             projects.set(label, group);
         }
     }
@@ -66,7 +74,7 @@ export function attention_rows(
     }
     function append_band(label: string, members: RackRow[], folded?: boolean): void {
         if (!members.length) return;
-        const count = members.filter((row) => row.kind === 'session').length;
+        const count = members.filter(is_session).length;
         result.push({
             kind: 'cohort',
             cohort: label,

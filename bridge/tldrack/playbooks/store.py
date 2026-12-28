@@ -94,6 +94,7 @@ from tldrack.playbooks.wire import (
     Draft,
     DraftAuthor,
     DraftRow,
+    GroupRun,
     JoinAction,
     KeepAction,
     LastRun,
@@ -102,6 +103,7 @@ from tldrack.playbooks.wire import (
     ListRead,
     OpenRunAction,
     Playbook,
+    PlaybookGroup,
     PlaybookRow,
     Propose,
     RunAction,
@@ -278,6 +280,13 @@ class HeldRow(NamedTuple):
 
     row: SessionRow
     done_at: int | None
+
+
+class DoneStep(NamedTuple):
+    """A step that is `done`, by when it began and when it ended."""
+
+    started_at: int | None
+    ended_at: int
 
 
 def _playbook(head: sqlite3.Row) -> Playbook:
@@ -854,7 +863,38 @@ class PlaybookStore:
             rows[lineage] = HeldRow(row, step["ended_at"] if step["state"] == "done" else None)
         return rows
 
+    def groups(self, playbooks: Iterable[str], runs: Iterable[str]) -> dict[str, PlaybookGroup]:
+        """What heads the sessions of each of these playbooks on the rack: its title now, and how far its run is. That is the
+        open one, else the newest of `runs`, the ones its sessions hold a step of. One that was deleted has no group."""
+        found: dict[str, PlaybookGroup] = {}
+        with self.db.read() as conn:
+            conn.execute("BEGIN")
+            found_runs = (conn.execute(f"{_RUN} WHERE r.id = ?", (run,)).fetchone() for run in sorted(set(runs)))
+            held = [run for run in found_runs if run is not None]  # one can be deleted since its id was read
+            for playbook in sorted(set(playbooks)):
+                head = conn.execute(f"{_HEAD} WHERE p.id = ?", (playbook,)).fetchone()
+                if head is None:
+                    continue
+                group = PlaybookGroup(playbook=playbook, title=json.loads(head["body"])["title"])
+                own = [run for run in held if run["playbook_id"] == playbook]
+                run = _run(conn, head["open_run"]) if head["open_run"] else max(own, key=lambda one: one["seq"], default=None)
+                if run is not None:
+                    counted = [step["state"] for step in _steps(conn, run) if step["state"] != "skipped"]
+                    group["run"] = GroupRun(id=run["id"], done=counted.count("done"), total=len(counted))
+                found[playbook] = group
+        return found
+
     # ── Reads ──
+
+    def done_since(self, moment: int) -> dict[str, DoneStep]:
+        """Every step that was `done` at `moment` or later, by the lineage it holds, whatever became of its run."""
+        with self.db.read() as conn:
+            rows = conn.execute(
+                "SELECT lineage, started_at, ended_at FROM playbook_run_steps"
+                " WHERE state = 'done' AND lineage IS NOT NULL AND ended_at >= ?",
+                (moment,),
+            ).fetchall()
+        return {row["lineage"]: DoneStep(row["started_at"], row["ended_at"]) for row in rows}
 
     def open_runs(self) -> list[StoredRun]:
         """Every open run, the newest first: all that a bridge needs to go on after a restart."""

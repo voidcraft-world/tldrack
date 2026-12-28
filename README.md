@@ -202,6 +202,11 @@ ASK FIRST and the other rules in the brief are instructions to the agent. The ra
 The agent's actual permissions depend on its CLI, permission mode and account. **STOP** prevents further
 steps from starting. Sessions already at work continue.
 
+The rack draws every session of a playbook under its title, with how many steps are done. A minute after a step is
+checked off, its idle session closes. The result stays on the board, and **↺** reopens the session. One that you
+have open, starred, paused or wrote to again stays. So does one that asks you something, holds a line you did not
+send, or has an open pull request from its worktree. To keep them all, turn off **Close finished playbook steps** under **Settings → Features**.
+
 [![A running playbook. The client tests are running, the server agent has a question, and integration tests and a manual review are waiting.](docs/images/playbooks.webp)](docs/images/playbooks.webp)
 
 *The real board with invented projects and run data. The integration test waits for both updates.*
@@ -215,7 +220,8 @@ An agent asks questions in that session and proposes a draft. Review it under **
 it a playbook. You still choose when to run it.
 
 To change a playbook, or ask about it, open it and press **ASK FOR A CHANGE**. An agent's terminal opens under
-the board, and you keep talking to it there. A step it proposes shows on the board as a gray, dashed **ghost**
+the board, and you keep talking to it there. A line over it says what waits for you, and **HIDE TERMINAL** puts it
+away. A step it proposes shows on the board as a gray, dashed **ghost**
 where it would go: **APPROVE** adds it, **DISMISS** drops it. This also works while the playbook runs. Then you choose
 **THIS RUN ONLY**, for a one-time step, **LATER RUNS ONLY** or **BOTH**. A step that has begun waits for nothing new.
 If you edit the playbook meanwhile, ask for the change again: a proposal is for the version it was written for.

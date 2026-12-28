@@ -22,6 +22,7 @@ from tldrack.icons import SessionIconStore
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
 from tldrack.playbooks.engine import (
+    CLOSE_AFTER_SECONDS,
     FIRST_PROMPT,
     FIRST_TURN_SECONDS,
     HELD_ACCOUNT,
@@ -68,7 +69,9 @@ class World:
         self.before_close = lambda: None
         self.close_fails = False
         self.names, self.asked, self.logged = count(1), [], []
-        self.on = self.readable = True
+        self.on = self.readable = self.closes = True
+        self.holding: set[str] = set()
+        self.held_asked = 0
         self.kill_at: str | None = None
         self.refuses: list[tuple[int, dict]] = []
         self.changed = 0
@@ -83,11 +86,17 @@ class World:
             spawn=self.spawn,
             close=self.close,
             on=lambda: self.on,
+            closes=lambda: self.closes,
+            holds=self.holds,
             changed=self.note_change,
             log=self.logged.append,
         )
         self.engine = PlaybookEngine(self.store, rack, monotonic=self.clock)
         return self.store, self.engine
+
+    def holds(self, name: str) -> bool:
+        self.held_asked += 1
+        return name in self.holding
 
     def note_change(self) -> None:
         self.changed += 1
@@ -635,6 +644,126 @@ def test_a_run_never_closes_the_sessions_of_another(world):
     assert close(world, second) == (["moon"], []) and world.closed == ["vc-2"]
 
 
+# ── A step that is done gives its session back ─────────────────────────────────────────────────────────────────────
+
+
+def finished(world: World, name: str) -> str:
+    """A run whose one step is done, with its session idle."""
+    run = started(world.store, body_of(agent(name, world.directory(name))))
+    world.engine.advance()
+    world.says_done(run, name)
+    return run
+
+
+def after_a_minute(world) -> list[str]:
+    """What was closed once the engine has looked, and again when the time is over."""
+    world.engine.advance()
+    world.pass_time(CLOSE_AFTER_SECONDS)
+    world.engine.advance()
+    return world.closed
+
+
+def test_the_session_of_a_done_step_is_closed_a_minute_after_it_went_idle_and_the_others_go_on(world):
+    run = started(world.store, body_of(agent("t", world.directory("tides")), agent("m", world.directory("moon"), "t")))
+    world.engine.advance()
+    world.says_done(run, "t", turn_over=False)
+    world.engine.advance()
+    world.pass_time(CLOSE_AFTER_SECONDS * 5)
+    world.engine.advance()
+    assert world.closed == [], "its turn is not over"
+    world.turns(run, "t", "free")
+    world.engine.advance()
+    world.pass_time(CLOSE_AFTER_SECONDS - 1)
+    world.engine.advance()
+    assert world.closed == []
+    world.pass_time(1)
+    world.engine.advance()
+    assert world.closed == ["vc-1"] and world.started_in() == ["tides", "moon"]
+    step = next(step for step in world.store.run(run)["steps"] if step["step"] == "t")
+    assert (step["state"], step["result"]) == ("done", "t is tidy")
+
+
+def test_the_last_step_of_a_run_is_closed_after_the_run_is_over_and_then_tmux_is_left_alone(world):
+    run = started(world.store, body_of(agent("t", world.directory("tides"))))
+    world.engine.advance()
+    world.says_done(run, "t")
+    world.engine.advance()
+    assert world.store.run(run)["state"] == "done" and world.engine._open, "there is a session left to look at"
+    assert after_a_minute(world) == ["vc-1"] and not world.engine._open
+    world.asked.clear()
+    world.engine.advance()
+    assert world.asked == []
+
+
+@pytest.mark.parametrize(
+    "session",
+    [{"kept": True}, {"state": "attention"}, {"state": "background"}, {"state": "unknown"}, {"state": "busy"}],
+)
+def test_a_session_that_is_wanted_or_at_work_stays_and_goes_a_minute_after_that_is_over(world, session):
+    run = finished(world, "tides")
+    world.turns(run, "tides", **{"state": "free", **session})
+    assert after_a_minute(world) == [] and world.engine._open
+    world.turns(run, "tides", "free", kept=False)
+    world.engine.advance()
+    assert world.closed == [], "the minute starts again"
+    assert after_a_minute(world) == ["vc-1"]
+
+
+def test_an_open_pull_request_or_an_unsent_line_keeps_its_session_until_it_is_gone(world):
+    finished(world, "tides")
+    world.holding = {"vc-1"}
+    assert after_a_minute(world) == [] and world.engine._open
+    world.holding = set()
+    assert after_a_minute(world) == ["vc-1"]
+
+
+def test_a_session_that_was_written_to_again_or_reopened_is_the_operators(world):
+    run = finished(world, "tides")
+    world.turns(run, "tides", "free", began=world.clock.now + 5.0)
+    assert after_a_minute(world) == [] and not world.engine._open
+    world.turns(run, "tides", "free", began=0.0)
+    assert after_a_minute(world) == [], "decided once"
+
+
+def test_a_step_without_done_keeps_its_session_and_so_does_a_skipped_one(world):
+    run = started(world.store, body_of(agent("t", world.directory("tides")), agent("m", world.directory("moon"))))
+    world.engine.advance()
+    for name in ("t", "m"):
+        world.turns(run, name, "free")
+    rev = next(step["rev"] for step in world.store.run(run)["steps"] if step["step"] == "m")
+    world.store.settle(press("skip", run, "m", rev))
+    assert after_a_minute(world) == []
+
+
+def test_switched_off_nothing_is_closed_and_no_step_from_before_this_bridge_is(world):
+    finished(world, "tides")
+    world.closes = False
+    assert after_a_minute(world) == [] and not world.engine._open
+    world.closes = True
+    world.pass_time(60)
+    world.bridge()  # nobody can say what was typed to it before this one
+    assert after_a_minute(world) == []
+
+
+@pytest.mark.parametrize("meanwhile", ["a turn began", "it was opened", "another took its name", "tmux went quiet"])
+def test_a_done_session_is_looked_at_again_right_before_it_is_closed(world, meanwhile):
+    run = finished(world, "tides")
+
+    def happens() -> None:
+        if meanwhile == "a turn began":
+            world.turns(run, "tides", "busy")
+        elif meanwhile == "it was opened":
+            world.turns(run, "tides", "free", kept=True)
+        elif meanwhile == "another took its name":
+            world.turns(run, "tides", "free", name="tide-watch")
+            world.live["another"] = LiveSession("vc-1", "free", prompted=True)
+        else:
+            world.readable = False
+
+    world.before_close = happens
+    assert after_a_minute(world) == [] and world.engine._open
+
+
 # ── Its thread ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -866,3 +995,22 @@ def test_the_end_of_a_turn_and_of_a_session_wake_the_engine(bridge, monkeypatch)
     post("/kill-session?session=vc-1", {})
     handler._handle_kill_session()
     assert len(woken) > 1
+
+
+def test_what_a_session_holds_is_asked_from_the_first_look_on_and_not_at_the_close_alone(world):
+    """To ask has the pull requests read again: one that the first answer missed is known before the minute is over."""
+    finished(world, "tides")
+    world.engine.advance()
+    assert world.held_asked == 1
+    world.holding = {"vc-1"}
+    world.clock.now += 15
+    world.engine.advance()
+    assert after_a_minute(world) == []
+
+
+def test_a_run_that_was_deleted_since_its_id_was_read_costs_its_count_and_not_the_snapshot(world):
+    run = finished(world, "tides")
+    with world.store.db.read() as conn:
+        playbook = conn.execute("SELECT id FROM playbooks").fetchone()["id"]
+    assert world.store.groups([playbook], [run])[playbook]["run"] == {"id": run, "done": 1, "total": 1}
+    assert world.store.groups([playbook], ["RUN-ffffffff"]) == {playbook: {"playbook": playbook, "title": "Tidy"}}

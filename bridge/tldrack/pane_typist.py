@@ -331,6 +331,14 @@ def claude_draft(pane_text: str) -> str:
     return box[0] if box is not None else ""
 
 
+def holds_draft(pane_text: str) -> bool:
+    """Is a line typed in this agent's input and not sent? A pane with no input box in it has none."""
+    text = plain(pane_text)
+    if claude_ready(text):
+        return bool(claude_draft(pane_text))
+    return _codex_input_head(text) not in ("", COMPOSER)
+
+
 def _squash(text: str) -> str:
     """Without whitespace: the box wraps a draft wherever the pane is wide enough to."""
     return "".join(text.split())

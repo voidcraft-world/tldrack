@@ -17,7 +17,7 @@
 import type { SessionLineage } from '@tldrack/schemas/session-lineage.ts';
 import type { NextStep } from '@tldrack/schemas/next-step.ts';
 import type { SessionLead, SessionWorker } from '@tldrack/schemas/lead.ts';
-import type { PlaybookSession } from '@tldrack/schemas/playbook-session.ts';
+import type { PlaybookGroup, PlaybookSession } from '@tldrack/schemas/playbook-session.ts';
 import { lead_wait_mark } from './session-status-emoji.ts';
 import { session_families, flatten_family, visible_families } from './session-families.ts';
 import { render_query, type TerminalRenderOptions } from './terminal-render-options.ts';
@@ -156,6 +156,8 @@ export interface RackSession {
     worker?: SessionWorker;
     /** The step of a playbook run this session holds. Absent on every other row. */
     playbook?: PlaybookSession;
+    /** The playbook this session works for, as a step of its run or a chat about it. Its head: owned by `session-families.ts`. */
+    playbook_group?: PlaybookGroup;
     /** Its step is done and it has not gone back into a worktree since (`complete-sessions.ts` rule 3). */
     step_done?: true;
     /** The last turn was CUT OFF by an API error, mostly the session limit — the
@@ -269,6 +271,8 @@ export interface RackRow {
     lead?: SessionLead;
     /** Carried from {@link RackSession.playbook}: its mark opens the board on that run. */
     playbook?: PlaybookSession;
+    /** On the head of a playbook's sessions alone, which is no session itself (`session-families.ts`). */
+    playbook_group?: PlaybookGroup;
     node_id?: string;
     ancestors?: string[];
     depth?: number;
@@ -675,6 +679,7 @@ export function build_rack_rows(input: RackInput): RackRow[] {
                     child_count: node.count - (node.missing ? 0 : 1),
                     attention_count: node.attention,
                     missing_parent: node.missing,
+                    ...(node.missing && entry.playbook_group ? { playbook_group: entry.playbook_group } : {}),
                 };
                 const is_focused = entry.session === focused;
                 const row_text = session_row_text(entry, is_focused, usual_model);
@@ -686,7 +691,7 @@ export function build_rack_rows(input: RackInput): RackRow[] {
                     ...(entry.auto_name ? { auto_name: entry.auto_name } : {}),
                     ...(entry.created_at ? { created_at: entry.created_at } : {}),
                     ...row_text,
-                    text: `${'  '.repeat(depth)}${depth ? '↳ ' : ''}${row_text.text}${node.missing ? ' · parent closed' : ''}`,
+                    text: `${'  '.repeat(depth)}${depth ? '↳ ' : ''}${row_text.text}${node.missing && !entry.playbook_group ? ' · parent closed' : ''}`,
                     dim: !entry.live,
                     focused: is_focused,
                     state: entry.state,
