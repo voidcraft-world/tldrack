@@ -31,6 +31,7 @@ change. While `enabled` is not `true`, no other key is read.
 | `enabled` | boolean | `false` | `true` turns the plugin on. Only a JSON `true` counts; a non-boolean is reported in the bridge log |
 | `lease` | string | none | Absolute path (or `~/…`) to a Python file whose `status()` returns your resource lease's readout. Adds `lease` to this machine's row |
 | `jobs` | list of strings | none | A command that prints what a host runs, one JSON line per sample. Adds `jobs` to each host's row |
+| `test_gate` | list of strings | none | A command that prints what your test gate did, as one JSON line. Adds `test_gate` to this machine's row, while the TEST GATE switch is on |
 | `daemons` | list of strings | none | Command-line substrings of long-lived services that are never counted as orphans |
 
 ```json
@@ -104,6 +105,32 @@ command prints reaches the route. Still, **never put a command line or a secret 
 group `name`**: they are shown to any client the bridge admits. When the command exits, its last
 stderr line becomes the row's `jobs.error` until it samples again.
 
+### `test_gate`
+
+A test gate is your own tool that agents ask for tests: it reuses a pass, joins a run in progress, runs the
+file, or leaves it for a later full run. This plugin has no gate of its own. It takes two yeses: this command,
+and **Test gate readout** on the Settings page, which is off until you switch it on and applies at once.
+
+The command is run directly, never through a shell, and its first word is resolved as `jobs`' is. While DEVICES
+is on screen it runs at most every 30 s, with 20 s to answer. The last line it prints is one JSON object:
+
+```jsonc
+// values invented
+{"days": 3, "runs": 12, "files": 100, "ran": 20, "reused": 70, "joined": 2, "left": 8, "saved_s": 900,
+ "jobs": 9, "waited": 1, "waited_s": 4.5, "reuse_off": null}
+```
+
+| Field | Meaning |
+|---|---|
+| `days`, `runs` | the span counted, and how often the gate was asked in it |
+| `files` | test files asked for, required. `ran`, `reused` (a pass on the same inputs), `joined` (another run had it) and `left` (for a later full run) split it |
+| `saved_s` | test seconds the reused passes did not spend |
+| `jobs`, `waited`, `waited_s` | jobs queued for a core, how many had to wait, and for how long in all |
+| `reuse_off` | why no pass is reused at the moment, or `null`. Drawn amber |
+
+A count you leave out is not drawn, and any other field is dropped. A command that fails puts its last stderr
+line in `test_gate.error`.
+
 ### `daemons`
 
 This machine's row ranks memory by tmux session and counts **orphans**: agent CLIs and MCP servers that
@@ -147,6 +174,7 @@ This machine comes first, then each host in `hosts.json` order.
 | `thermal` | `{cpu_c, battery_c, age_s}`, °C: the hottest CPU package or die sensor, and the battery pack's; either `null` where the device has none. On macOS the CPU is the SoC's dies, read without root (`mac_power.py`); an Intel Mac reports only its battery |
 | `session_memory` | this machine only, `null` until the first read: `{sessions: [{session, rss, procs, cpu_pct}], age_s, more, orphans: {rss, procs}}`, bytes, largest first. CPU is the OS process average (100% = one core); absent means unavailable. `age_s` ages the session sample independently of machine samples. Summed RSS is a ranking: it will not add up to the memory meter |
 | `lease` | this machine only, and only with the `lease` setting; `null` until the first read |
+| `test_gate` | this machine only, and only with the `test_gate` setting and its switch on; `null` until the first read, `{error}` when the command fails |
 | `jobs` | each host, only with the `jobs` setting; `null` until the first sample: `{window_s, rows, error, age_s}` |
 
 `GET http://127.0.0.1:<status-port>/plugin/devices/disk` is every device's `disk` and nothing else, in the

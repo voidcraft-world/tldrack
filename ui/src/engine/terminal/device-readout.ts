@@ -62,6 +62,8 @@ export interface DeviceSample {
     jobs: HostJobs | null;
     /** This machine only, null until its first read: who holds each slot of the resource lease (`schemas/src/resource-lease.ts`). */
     lease: LeaseStatus | null;
+    /** This machine only, null until its first read: what the operator's test gate did (`plugins/devices/README.md` § `test_gate`). */
+    test_gate: TestGate | null;
     vitals_failed?: boolean;
     /** How full its disk is; null until its first check, and where the plugin predates it. */
     disk: DeviceDisk | null;
@@ -127,6 +129,23 @@ interface HostJobs {
 }
 
 /** RSS per tmux session, largest first. A ranking, not an accounting: `sessions.py` says why. */
+interface TestGate {
+    days: number | null;
+    runs: number | null;
+    files: number | null;
+    ran: number | null;
+    reused: number | null;
+    joined: number | null;
+    left: number | null;
+    saved_s: number | null;
+    jobs: number | null;
+    waited: number | null;
+    waited_s: number | null;
+    reuse_off: string | null;
+    /** Why the gate's command gave no readout. */
+    error: string | null;
+}
+
 interface SessionMemory {
     sessions: { session: string; rss: number; procs: number; cpu_pct?: number | null }[];
     age_s?: number;
@@ -360,6 +379,7 @@ function parse_device(raw: unknown): DeviceSample | null {
         session_memory: parse_session_memory(row.session_memory),
         jobs: parse_jobs(row.jobs),
         lease: parse_lease(row.lease),
+        test_gate: parse_test_gate(row.test_gate),
         ...(vitals_failed(row) ? { vitals_failed: true } : {}),
         disk: parse_disk(row.disk),
         power: parse_power(row.power),
@@ -372,6 +392,29 @@ function parse_lease(raw: unknown): LeaseStatus | null {
     if (raw === null || raw === undefined) return null;
     const parsed = LeaseStatusSchema.safeParse(raw);
     return parsed.success ? parsed.data : null;
+}
+
+function parse_test_gate(raw: unknown): TestGate | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const row = raw as Record<string, unknown>;
+    const error = typeof row.error === 'string' && row.error ? row.error : null;
+    const files = num_or_null(row.files);
+    if (files === null && error === null) return null;
+    return {
+        days: num_or_null(row.days),
+        runs: num_or_null(row.runs),
+        files,
+        ran: num_or_null(row.ran),
+        reused: num_or_null(row.reused),
+        joined: num_or_null(row.joined),
+        left: num_or_null(row.left),
+        saved_s: num_or_null(row.saved_s),
+        jobs: num_or_null(row.jobs),
+        waited: num_or_null(row.waited),
+        waited_s: num_or_null(row.waited_s),
+        reuse_off: typeof row.reuse_off === 'string' && row.reuse_off ? row.reuse_off : null,
+        error,
+    };
 }
 
 /** `/state`'s body, or null when it is not a devices document (the plugin is not mounted). */
@@ -444,15 +487,18 @@ export interface DeviceRow {
     /** What a compute host runs. Absent on a device that does not report it. */
     jobs?: DeviceJobs;
     /** Who holds this machine's resource lease. Absent on a device that does not report it. */
-    lease?: DeviceLease;
+    lease?: DeviceLine;
+    /** What this machine's test gate did. Absent on a device that does not report it. */
+    test_gate?: DeviceLine;
 }
 
-interface DeviceLease {
-    /** The one line: `GPU 17.2/22 · laya-lab golden 3.2 · nightly-build 14 — CLAUDE · label-open-work`, or `free`. */
+/** One readout line under a device's meters. */
+interface DeviceLine {
+    /** The one line. The lease's: `GPU 17.2/22 · laya-lab golden 3.2 · nightly-build 14 — CLAUDE · label-open-work`, or `free`. */
     summary: string;
-    /** The sentence version, window and live work included. */
+    /** The sentence version. */
     title: string;
-    /** A budget slot is full (`DEVICE_WARN_PCT`), or any slot has work queued behind it. */
+    /** Drawn amber: something here needs a look. */
     warn: boolean;
 }
 
@@ -618,7 +664,7 @@ function units_text(units: number): string {
     return text.endsWith('.0') ? text.slice(0, -2) : text;
 }
 
-function device_lease(lease: LeaseStatus): DeviceLease {
+function device_lease(lease: LeaseStatus): DeviceLine {
     const busy = lease.slots.filter((slot) => slot.holders.length > 0);
     const counted = (slot: LeaseStatus['slots'][number]) => slot.slot !== 'subscription_claude';
     const parts = busy.map((slot) => {
@@ -646,11 +692,61 @@ function device_lease(lease: LeaseStatus): DeviceLease {
         `night window ${lease.window.start}–${lease.window.end} ${lease.window.open ? 'open' : 'closed'}`,
         ...live,
     ].join(' · ');
+    // A full budget slot (`DEVICE_WARN_PCT`), or any slot with work queued behind it.
     // One holder is what the subscription slot is for, so only a budget (GB, cores) can read as full.
     const warn = lease.slots.some(
         (slot) => slot.waiting > 0 || (counted(slot) && (pct_of(slot.used, slot.capacity) ?? 0) >= DEVICE_WARN_PCT)
     );
     return { summary: parts.length ? parts.join(' — ') : 'free', title, warn };
+}
+
+function device_test_gate(gate: TestGate): DeviceLine {
+    if (gate.error !== null || gate.files === null) {
+        const why = gate.error ?? 'no readout';
+        return { summary: why, title: `Test gate: ${why}`, warn: true };
+    }
+    const span = gate.days === null ? '' : `, last ${gate.days} ${gate.days === 1 ? 'day' : 'days'}`;
+    const off = gate.reuse_off === null ? [] : [`no pass is reused now: ${gate.reuse_off}`];
+    const waits =
+        gate.waited === null || gate.jobs === null
+            ? []
+            : [
+                  `${gate.waited} of ${gate.jobs} queued jobs waited for a core${gate.waited && gate.waited_s ? `, ${span_text(gate.waited_s)} in all` : ''}`,
+              ];
+    if (gate.files === 0)
+        return {
+            summary: gate.reuse_off === null ? 'none asked for' : 'REUSE OFF',
+            title: [`Test gate${span}: no test file asked for`, ...waits, ...off].join(' · '),
+            warn: off.length > 0,
+        };
+    const shares: ReadonlyArray<readonly [string, number | null]> = [
+        ['reused', gate.reused],
+        ['ran', gate.ran],
+        ['joined', gate.joined],
+        ['left', gate.left],
+    ];
+    const drawn = shares.filter((share): share is readonly [string, number] => share[1] !== null && share[1] > 0);
+    const saved = gate.saved_s ? ` (${span_text(gate.saved_s)} saved)` : '';
+    const sentences: Readonly<Record<string, string>> = {
+        reused: `reused a pass${saved}`,
+        ran: 'ran',
+        joined: 'were in another run',
+        left: 'left for a later full run',
+    };
+    return {
+        summary: [
+            ...(off.length ? ['REUSE OFF'] : []),
+            ...drawn.map(([word, count]) => `${Math.round(pct_of(count, gate.files) ?? 0)}% ${word}`),
+            ...(gate.waited ? [`${gate.waited} waited`] : []),
+        ].join(' · '),
+        title: [
+            `Test gate${span}: ${gate.files} test files asked for${gate.runs === null ? '' : ` in ${gate.runs} runs`}`,
+            ...drawn.map(([word, count]) => `${count} ${sentences[word]}`),
+            ...waits,
+            ...off,
+        ].join(' · '),
+        warn: off.length > 0,
+    };
 }
 
 /**
@@ -1001,6 +1097,7 @@ export function device_rows(state: DevicesState, labels?: ReadonlyMap<string, st
         if (device.session_memory && device.state !== 'down') row.memory = device_memory(device.session_memory, labels);
         if (device.jobs && device.state !== 'down') row.jobs = device_jobs(device.name, device.jobs);
         if (device.lease && device.state !== 'down') row.lease = device_lease(device.lease);
+        if (device.test_gate && device.state !== 'down') row.test_gate = device_test_gate(device.test_gate);
         return row;
     });
 }

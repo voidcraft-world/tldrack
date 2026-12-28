@@ -3673,6 +3673,17 @@ onUnmounted(() => {
                                 device.lease.summary
                             }}</span>
                         </p>
+                        <p
+                            v-if="device.test_gate"
+                            class="device__lease"
+                            :title="device.test_gate.title"
+                            :aria-label="device.test_gate.title"
+                        >
+                            <span class="device__jobs-kind">TESTS</span>
+                            <span :class="['device__jobs-summary', { 'device__jobs-summary--failed': device.test_gate.warn }]">{{
+                                device.test_gate.summary
+                            }}</span>
+                        </p>
                     </li>
                 </ul>
             </section>

@@ -17,7 +17,8 @@ it is), `incident_capture` (owned by `diagnostics.py`), `quiet_turns` (owned by 
 (`/reviews`; owned by `review_service.py`) and `lead_lessons` (`/lessons`; owned by `lessons/service.py`), the two parts that
 can use the operator's Claude plan, each with its own yes, `playbooks` (the PLAYBOOKS page and the buttons that open it, above the canvas and in a terminal;
 `ui/src/playbooks/`; `playbook_close`, which closes the session of a step that is done, is on, for it acts in a run the operator
-started and in no other place), and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
+started and in no other place), `test_gate` (one line in DEVICES; owned by `plugins/devices/devices_plugin/gate_view.py`),
+and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
 session also opts in at its launch). No code path defaults these on: the `default=False` row
 is the only place their default is said. A build that predates `"on"` reads the file as if that key
 were absent.
@@ -147,6 +148,7 @@ INCIDENT_CAPTURE = "incident_capture"
 ADVERSARIAL_REVIEW = "adversarial_review"
 LEAD_LESSONS = "lead_lessons"
 PLAYBOOKS, PLAYBOOK_CLOSE = "playbooks", "playbook_close"
+TEST_GATE = "test_gate"
 
 
 @dataclass(frozen=True)
@@ -350,6 +352,18 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "A look at tmux every 15 s while the session of a finished step is still there, also after its run. With Playbooks off, "
         "nothing.",
         "The sessions of finished steps stay on the rack until you press CLOSE SESSIONS on the board.",
+    ),
+    Feature(
+        TEST_GATE,
+        BRIDGE,
+        "Test gate readout",
+        "Experimental. For a project with its own test gate: one line in DEVICES with how many test files the gate reused, "
+        "ran and left for later, and how many jobs waited for a core.",
+        "Nothing until `plugins.devices.test_gate` in settings.json names your gate's command. Then that command, at most "
+        "every 30 s, while DEVICES is open.",
+        "No TESTS line in DEVICES, and the command never runs. Your gate works as before.",
+        lite=True,
+        default=False,
     ),
 )
 

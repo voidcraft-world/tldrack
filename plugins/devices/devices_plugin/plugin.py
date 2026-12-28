@@ -5,7 +5,7 @@
     GET /disk     {"version", "devices": [{"name", "local", "disk"}, …]}
     GET /history  {"version", "span_s", "step_s", "end", "devices": [{"name", "local", "series", "power", "thermal"}, …]}
 
-What each field means, and the optional `session_memory`, `lease` and `jobs`: the README's § Route.
+What each field means, and the optional `session_memory`, `lease`, `test_gate` and `jobs`: the README's § Route.
 What the numbers mean: probe.py and power.py. What a GET costs, and why it never blocks: sampler.py.
 The shape only ever gains keys.
 
@@ -39,6 +39,7 @@ from collections.abc import Callable, Mapping
 from voidcraft_world_bridge.local_llm.hosts import LOCAL, RemoteHost, load_hosts
 from voidcraft_world_bridge.local_llm.tunnel import SSH_OPTIONS
 
+from devices_plugin.gate_view import FEATURE as TEST_GATE, GateReader
 from devices_plugin.history import MAX_BUCKETS, MIN_BUCKETS, SPAN_SECONDS, History, default_path
 from devices_plugin.lease_view import load_lease
 from devices_plugin.mac import read_local
@@ -83,6 +84,7 @@ class DevicesPlugin:
         self._remote: dict[str, DeviceSampler] = {}
         self._local: LocalSampler | None = None
         self._vitals: VitalsChecker | None = None
+        self._gate: GateReader | None = None
         #: The host file's reader. Off, it is `list`: no file is read, and there are no hosts.
         self._load: Callable[[], list[RemoteHost]] = list
         self.settings = settings if settings is not None else read_settings(context, self._log)
@@ -100,6 +102,8 @@ class DevicesPlugin:
             read_lease, problem = load_lease(self.settings.lease)
             if problem:
                 self._log(f"  {PLUGIN_NAME}: lease {problem}; no lease readout")
+        if self.settings.test_gate is not None:
+            self._gate = GateReader(self.settings.test_gate)
         if read_sessions is None:
             read_sessions = functools.partial(read_session_memory, daemons=self.settings.daemons)
         self._local = LocalSampler(LOCAL, read, read_sessions=read_sessions, read_lease=read_lease)
@@ -130,6 +134,11 @@ class DevicesPlugin:
             sampler.close()
         if self._vitals is not None:
             self._vitals.close()
+
+    def _switched_on(self, feature: str) -> bool:
+        """The bridge's Settings page switch; off on a host that has none."""
+        feature_on = getattr(self._context, "feature_on", None)
+        return bool(feature_on(feature)) if callable(feature_on) else False
 
     # -- reading ---------------------------------------------------------------------------------
     def _samplers(self, hosts: list[RemoteHost]) -> list[DeviceSampler]:
@@ -180,6 +189,8 @@ class DevicesPlugin:
             if self._vitals is not None:
                 vitals = self._vitals.snapshot(sampler.name)
                 row.update(disk=self._vitals.disk(sampler.name), power=vitals["power"], thermal=vitals["thermal"])
+            if sampler is self._local and self._gate is not None and self._switched_on(TEST_GATE):
+                row["test_gate"] = self._gate.latest()
             devices.append(row)
         return {"version": STATE_VERSION, "sample_s": SAMPLE_SECONDS, "devices": devices}
 

@@ -35,6 +35,20 @@ def test_on_with_nothing_else_is_the_plain_readout(log):
     assert log == []
 
 
+def test_a_test_gate_command_is_made_absolute(tmp_path, log):
+    tool = executable(tmp_path, "gate")
+    assert parse({"enabled": True, "test_gate": [str(tool), "--json"]}, log).test_gate == (str(tool), "--json")
+    assert log == []
+
+
+@pytest.mark.parametrize(
+    "value, why", [("gate --json", "must be a list"), ([], "must be a list"), (["./gate"], "not an executable")]
+)
+def test_a_test_gate_that_does_not_validate_is_reported_and_dropped(value, why, log):
+    assert parse({"enabled": True, "test_gate": value}, log) == DevicesSettings(enabled=True)
+    assert len(log) == 1 and "plugins.devices.test_gate" in log[0] and why in log[0]
+
+
 def test_a_seam_that_is_missing_raises_or_answers_a_non_object_reads_as_off(log):
     class Raising:
         def plugin_settings(self, _name):

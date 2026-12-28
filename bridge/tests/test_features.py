@@ -25,6 +25,7 @@ from tldrack.features import (
     QUIET_TURNS,
     SCRIPT_RUNNER,
     SHARED_MEMORY,
+    TEST_GATE,
     FeatureSwitches,
     enable_key,
     mountable,
@@ -90,6 +91,7 @@ def test_no_file_runs_everything(tmp_path):
         ADVERSARIAL_REVIEW,
         LEAD_LESSONS,
         PLAYBOOKS,
+        TEST_GATE,
     ]
     assert switches.view()["error"] is None and switches.off_keys() == []
     assert not switches.path.exists()  # reading never writes
