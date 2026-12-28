@@ -1,6 +1,7 @@
 """Missions: membership, what each agent hears and when, and the routes that move it."""
 
 import json
+import subprocess
 import threading
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
@@ -548,6 +549,36 @@ def test_the_cli_says_why_in_a_sentence(server, monkeypatch):
     assert refused.exit_code == 1 and "lonely is not on a mission" in refused.output
     outside = cli(port, monkeypatch, None, "note", "hello?")
     assert outside.exit_code == 1 and "not inside a tmux session" in outside.output
+
+
+def test_a_tmux_that_hangs_is_a_sentence_and_never_outside_tmux(tmp_path, monkeypatch):
+    double = tmp_path / "tmux"
+    double.write_text("#!/bin/sh\nexec /bin/sleep 30\n")
+    double.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("TMUX_PANE", "%7")
+    monkeypatch.setattr(mission_cli, "TMUX_TIMEOUT_SECONDS", 0.2)
+    for read in (mission_cli.own_session, mission_cli.own_lineage):
+        with pytest.raises(mission_cli.TmuxSilent):
+            read()
+    result = CliRunner().invoke(mission_cli.mission, ["note", "hello?"])
+    assert result.exit_code == 1 and result.output.startswith("Error: tmux did not answer"), result.output
+
+
+@pytest.mark.parametrize("error, silent", [(FileNotFoundError(), False), (PermissionError(), False), (BlockingIOError(), True)])
+def test_only_a_tmux_that_may_answer_later_is_silent(monkeypatch, error, silent):
+    """No tmux to run is outside tmux, for good; a machine with no process to spare is not."""
+
+    def run(argv, **_kwargs):
+        raise error
+
+    monkeypatch.setenv("TMUX_PANE", "%7")
+    monkeypatch.setattr(subprocess, "run", run)
+    if silent:
+        with pytest.raises(mission_cli.TmuxSilent):
+            mission_cli.own_session()
+    else:
+        assert mission_cli.own_session() is None and mission_cli.own_lineage() is None
 
 
 def test_a_session_on_no_mission_keeps_the_plain_answer(server):

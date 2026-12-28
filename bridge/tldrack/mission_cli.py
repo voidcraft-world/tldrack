@@ -23,37 +23,50 @@ import click
 from tldrack.session_lineage import LINEAGE_OPTION, parse_lineage
 
 BRIDGE_TIMEOUT_SECONDS = 5
+TMUX_TIMEOUT_SECONDS = 3
 
 
 def status_port() -> int:
     return int(os.environ.get("TLDRACK_STATUS_PORT", "7682"))
 
 
-def own_session() -> str | None:
-    """This pane's tmux session, or None outside tmux."""
+class TmuxSilent(click.ClickException):
+    """tmux gave no answer this time: it timed out, or the machine could not start it (both happen under load). It
+    says nothing about where this shell runs, so it is never read as "outside tmux": a lead whose key its pane's
+    lineage names would then ask with no key and be refused for good. A caller that can wait it out (`lead wait`)
+    asks again; every other caller reads the sentence."""
+
+
+def ask_tmux(field: str) -> str | None:
+    """One format field of this pane, or None when there is no tmux to ask: no pane, no tmux this shell may run, or
+    a tmux that does not know the pane. Raises TmuxSilent when it did not answer."""
     pane = os.environ.get("TMUX_PANE")
     if not pane:
         return None
-    result = subprocess.run(
-        ["tmux", "display-message", "-p", "-t", pane, "#{session_name}"], capture_output=True, text=True, timeout=3, check=False
-    )
-    name = result.stdout.strip()
-    return name if result.returncode == 0 and name else None
+    try:
+        result = subprocess.run(
+            ["tmux", "display-message", "-p", "-t", pane, field],
+            capture_output=True,
+            text=True,
+            timeout=TMUX_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (FileNotFoundError, PermissionError):
+        return None
+    except (OSError, subprocess.TimeoutExpired) as err:
+        raise TmuxSilent(f"tmux did not answer ({type(err).__name__}): run this again") from err
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def own_session() -> str | None:
+    """This pane's tmux session, or None outside tmux. Raises TmuxSilent."""
+    return ask_tmux("#{session_name}") or None
 
 
 def own_lineage() -> str | None:
-    """This pane's session lineage id (`@vc_lineage`, session_lineage.py), or None outside tmux or unstamped."""
-    pane = os.environ.get("TMUX_PANE")
-    if not pane:
-        return None
-    result = subprocess.run(
-        ["tmux", "display-message", "-p", "-t", pane, "#{" + LINEAGE_OPTION + "}"],
-        capture_output=True,
-        text=True,
-        timeout=3,
-        check=False,
-    )
-    lineage = parse_lineage(result.stdout.strip()) if result.returncode == 0 else None
+    """This pane's session lineage id (`@vc_lineage`, session_lineage.py), or None outside tmux or unstamped.
+    Raises TmuxSilent."""
+    lineage = parse_lineage(ask_tmux("#{" + LINEAGE_OPTION + "}") or "")
     found = (lineage or {}).get("id")
     return found if isinstance(found, str) else None
 

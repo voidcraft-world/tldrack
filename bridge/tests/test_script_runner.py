@@ -27,10 +27,11 @@ from pathlib import Path
 
 import pytest
 
-from tldrack import paths
+from tldrack import mission_cli, paths
 from tldrack.icons import SessionIconStore
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
+from tldrack.rack_script import cli as script_cli
 from tldrack.rack_script import node_supported, node_version
 from tldrack.rack_script.cli import ENVELOPE_MAX, LOG_MAX_BYTES, RESULT_INLINE_MAX
 from tldrack.rack_script.script_runs import ScriptRuns
@@ -348,3 +349,13 @@ def test_run_is_hidden_from_help():
         [sys.executable, "-c", "from tldrack.main import main; main()", "--help"], capture_output=True, text=True, check=False
     )
     assert done.returncode == 0 and "  run " not in done.stdout
+
+
+def test_a_tmux_that_does_not_answer_is_a_script_with_no_session(monkeypatch):
+    def slow():
+        raise mission_cli.TmuxSilent("tmux did not answer")
+
+    monkeypatch.setattr(mission_cli, "own_session", slow)
+    monkeypatch.setattr(script_cli, "own_key", lambda lineage: None)
+    context, key = script_cli.rack_context(5, ())
+    assert (context["session"], context["role"], key) == (None, "other", None)

@@ -72,8 +72,8 @@ def resolve(plan_arg: str | None) -> Path:
 
 def tell_rack(path: Path, plan: dict, page: str, *, required: bool = False) -> bool:
     """Push the plan as written, and say whether it landed. Never fails a tick (module note); `sync` passes `required`."""
-    body = {"path": str(path), "plan": plan, "page": page, "session": own_session()}
     try:
+        body = {"path": str(path), "plan": plan, "page": page, "session": own_session()}
         bridge_call("/plan", body, missing=MISSING, timeout=PUSH_TIMEOUT)
     except click.ClickException as err:
         if required:
