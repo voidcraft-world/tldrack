@@ -36,7 +36,7 @@ is the one that is there, so an answer that was lost can be asked for again.
 JOIN ADDS A DRAFT'S NEW STEPS TO THE OPEN RUN, and is the only thing that changes what a run was asked. It is the operator's
 press, at the draft they saw and with the steps that will wait as they saw them. No step of the run is changed or taken out,
 and one that has begun waits for nothing new. The playbook stays as it is, unless they accept the draft with the same press.
-What joins, and under which id: `wire.py` `joined`. Such a step offers its playbook nothing (`learned.py`).
+What joins, and under which id: `wire.py` `joined`. Which step of the playbook it is, if any, is kept with it (`saved_as`).
 
 A DRAFT GIVES WAY only to one of its own session that names it (`propose`, `replaces`), so what the operator reads is the newest
 of what they asked that agent for, and a second proposal takes nothing else off the page.
@@ -81,6 +81,7 @@ from tldrack.playbooks.wire import (
     PLAYBOOK_VERSIONS_MAX,
     PLAYBOOK_VERSIONS_PAGE,
     PLAYBOOKS_MAX,
+    Added,
     AcceptAction,
     ArchiveAction,
     Before,
@@ -185,7 +186,7 @@ class StoredRun(TypedDict, total=False):
     body: Body
     steps: list[StoredStep]
     taught: list[Version]
-    added: list[str]
+    added: list[Added]
 
 
 def run_row(run: StoredRun) -> RunRow:
@@ -345,10 +346,14 @@ def _caveats(conn: sqlite3.Connection, step: sqlite3.Row) -> list[Caveat]:
     return [Caveat(text=row["text"], again=bool(row["again"])) for row in rows]
 
 
+def _added(rows: Iterable[sqlite3.Row]) -> list[Added]:
+    return [Added(step=row["step"], saved_as=row["saved_as"]) for row in rows if row["added"]]
+
+
 def _whole(conn: sqlite3.Connection, run: sqlite3.Row) -> StoredRun:
     taught = conn.execute(f"SELECT {_VERSION} FROM playbook_revisions WHERE run = ? ORDER BY rev DESC", (run["id"],))
     rows = _steps(conn, run)
-    added = [step["step"] for step in rows if step["added"]]
+    added = _added(rows)
     whole = StoredRun(
         id=run["id"],
         seq=run["seq"],
@@ -628,8 +633,9 @@ class PlaybookStore:
                 raise _stale(_playbook(head))
             if run["state"] != "open":
                 raise PlaybookRefused("run_over", "the playbook run has ended")
-            states = {step["step"]: step["state"] for step in _steps(conn, run)}
-            made = joined(json.loads(run["body"]), states, json.loads(head["body"]), body)
+            rows = _steps(conn, run)
+            states = {step["step"]: step["state"] for step in rows}
+            made = joined(json.loads(run["body"]), _added(rows), states, json.loads(head["body"]), body)
             if made is None:
                 raise PlaybookRefused("bad_state", "no new step of this draft can join the run")
             if made.waits != action["waits"]:
@@ -652,6 +658,9 @@ class PlaybookStore:
             conn.execute("DELETE FROM playbook_drafts WHERE seq = ?", (draft["seq"],))
             if action["save"]:
                 self._write(conn, head, body, Made(by="draft"))
+                # Also one that joined alone before: the draft had it, so the playbook has it now.
+                saved = "UPDATE playbook_run_steps SET saved_as = ? WHERE run = ? AND step = ? AND added = 1 AND saved_as IS NULL"
+                conn.executemany(saved, [(name, run["seq"], step) for name, step in made.ids.items()])
             self._hold_room(conn)
             return _whole(conn, _run(conn, action["run"]))
 

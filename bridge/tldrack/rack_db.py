@@ -1170,9 +1170,10 @@ BEGIN SELECT RAISE(ABORT, 'a move of a fix job is never removed'); END;
 """
 
 #: The operator adds steps to a run while it is open (playbooks/store.py `join`). Its body and its size only grow, `added` says
-#: which steps came so, and what else it was asked still never changes. That a run which is over never changes is V25's.
+#: which steps came so, `saved_as` which step of the playbook such a one is, and what else it was asked still never changes. That a run which is over never changes is V25's.
 _SCHEMA_V33 = """
 ALTER TABLE playbook_run_steps ADD COLUMN added INTEGER NOT NULL DEFAULT 0 CHECK (added IN (0, 1));
+ALTER TABLE playbook_run_steps ADD COLUMN saved_as TEXT CHECK (saved_as IS NULL OR added = 1);
 DROP TRIGGER playbook_runs_asked_once;
 CREATE TRIGGER playbook_runs_asked_once
 BEFORE UPDATE OF seq, id, playbook, playbook_rev, started_at, note ON playbook_runs
@@ -1180,7 +1181,8 @@ BEGIN SELECT RAISE(ABORT, 'what a playbook run was asked never changes'); END;
 CREATE TRIGGER playbook_runs_only_grow BEFORE UPDATE OF bytes, body ON playbook_runs
 WHEN NEW.bytes <= OLD.bytes OR length(NEW.body) <= length(OLD.body)
 BEGIN SELECT RAISE(ABORT, 'the steps of a playbook run are only added to'); END;
-CREATE TRIGGER playbook_run_steps_added_once BEFORE UPDATE OF added ON playbook_run_steps
+CREATE TRIGGER playbook_run_steps_added_once BEFORE UPDATE OF added, saved_as ON playbook_run_steps
+WHEN NEW.added <> OLD.added OR OLD.saved_as IS NOT NULL
 BEGIN SELECT RAISE(ABORT, 'how a step came to its run never changes'); END;
 """
 

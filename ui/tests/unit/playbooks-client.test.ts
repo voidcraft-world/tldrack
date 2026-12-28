@@ -688,7 +688,7 @@ describe('a draft of the playbook on the board', () => {
         assert.deepEqual(shown().run!.body.steps.map(({ id, title }) => [id, title]).slice(1), [
             ['moss', 'Update the server'], ['review', 'Review both changes'], ['weed', 'Weed it'],
         ]);
-        assert.deepEqual([shown().run!.added, shown().notice, list()], [['weed'], '1 step added to this run only.', []]);
+        assert.deepEqual([shown().run!.added, shown().notice, list()], [[{ step: 'weed', saved_as: null }], '1 step added to this run only.', []]);
         assert.equal(bridge.playbooks[0]!.rev, 1);
     });
 
@@ -696,7 +696,7 @@ describe('a draft of the playbook on the board', () => {
         const { desk, bridge, draft, shown } = await proposed_on(true);
         await desk.join(draft.id, true);
         await settle();
-        assert.deepEqual([bridge.playbooks[0]!.rev, shown().run!.added], [2, ['weed']]);
+        assert.deepEqual([bridge.playbooks[0]!.rev, shown().run!.added], [2, [{ step: 'weed', saved_as: 'weed' }]]);
         assert.deepEqual(bridge.playbooks[0]!.body, asked);
     });
 
@@ -711,11 +711,47 @@ describe('a draft of the playbook on the board', () => {
         assert.deepEqual([list()[0]!.draft.moved_to, list()[0]!.ghosts, list()[0]!.joined, touched(list()).size], [2, [], null, 0]);
     });
 
+    test('an edit of the board goes out before the approval, which is then for the version before', async () => {
+        const { desk, bridge, draft, id, type, shown, list } = await proposed_on(false);
+        type('Update all');
+        await desk.accept(draft.id);
+        await settle();
+        // Nothing is lost: the edit is saved, the draft still waits, and the board is in no conflict.
+        assert.deepEqual(bridge.actions().map(({ action }) => action), ['save']);
+        assert.deepEqual([bridge.playbooks[0]!.body.title, shown().save.status, shown().id], ['Update all', 'saved', id]);
+        assert.match(list()[0]!.problem!, /your own edit was saved first. Ask for this again/);
+        assert.equal(list()[0]!.draft.moved_to, 2);
+    });
+
+    test('nothing is approved over an edit that cannot be saved', async () => {
+        const { desk, bridge, draft, type, list } = await proposed_on(false);
+        type('Update all');
+        bridge.state.refuse = { status: 503, body: { ok: false, code: 'unavailable', error: 'no room' } };
+        await desk.accept(draft.id);
+        await settle();
+        assert.equal(bridge.actions().some(({ action }) => action === 'accept'), false);
+        assert.match(list()[0]!.problem!, /your last edit of this playbook is not saved yet/);
+    });
+
+    test('a second request that builds on a step of the run alone shows its own step only, on a free place', async () => {
+        const { desk, bridge, draft, id, list, poll } = await proposed_on(true);
+        await desk.join(draft.id, false);
+        const mulch = { ...structuredClone(weed), id: 'mulch', title: 'Mulch it', after: ['weed'] };
+        bridge.propose({ ...structuredClone(UPDATE), steps: [...structuredClone(UPDATE.steps), structuredClone(weed), mulch] }, id);
+        await poll();
+        await poll();
+        const [one] = list();
+        assert.deepEqual(one!.ghosts.map(({ of }) => of), ['mulch']);
+        assert.deepEqual(one!.edges.map(({ source }) => source), ['weed']);
+        const { steps } = one!.joined!.body;
+        assert.equal(new Set(steps.map(({ position: { x, y } }) => `${x} ${y}`)).size, steps.length);
+    });
+
     test('a run that got a step somewhere else shows it', async () => {
         const { run, poll, shown } = await proposed_on(true);
         run!.body = { ...run!.body, steps: [...run!.body.steps, { ...weed, id: 'later' }] };
         run!.steps.push({ ...structuredClone(run!.steps.at(-1)!), step: 'later' });
-        run!.added = ['later'];
+        run!.added = [{ step: 'later', saved_as: null }];
         await poll();
         assert.equal(shown().run!.body.steps.at(-1)!.id, 'later');
     });

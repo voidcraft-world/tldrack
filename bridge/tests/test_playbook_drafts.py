@@ -144,6 +144,26 @@ def test_show_run_says_how_each_step_of_the_open_run_stands(bridge, tide):
     assert says(bridge, "show", "--run").exit_code == 2
 
 
+def test_show_run_prints_what_a_draft_needs_to_build_on_a_step_that_joined(bridge, tide):
+    playbook_id = bridge.saved(you("look"))
+    run = bridge.act(action="run", id=playbook_id, if_rev=1)[1]["run"]
+    first = body_of(you("look"), agent("sort", tide, after=["look"]))
+    draft = proposed(bridge, first, id=playbook_id, if_rev=1)
+    joined = bridge.act(action="join", draft=draft, run=run["id"], if_rev=run["rev"], waits=[], save=False)[1]["run"]
+    told = json.loads(says(bridge, "show", playbook_id, "--run").stdout)
+    shown = {one["id"]: one for one in told["steps"]}
+    assert told["added"] == ["sort"] and "directory" not in shown["look"]
+    # The step as it is printed, and one after it: that one alone joins.
+    again = {**agent("sort", shown["sort"]["directory"], after=["look"]), "instruction": shown["sort"]["instruction"]}
+    draft = proposed(bridge, body_of(you("look"), again, you("last", "sort")), id=playbook_id, if_rev=1)
+    run = bridge.act(action="join", draft=draft, run=run["id"], if_rev=joined["rev"], waits=[], save=False)[1]["run"]
+    assert [(step["id"], step["after"]) for step in run["body"]["steps"]] == [
+        ("look", []),
+        ("sort", ["look"]),
+        ("last", ["sort"]),
+    ]
+
+
 # ── Nothing runs a draft ──────────────────────────────────────────────────────────────────────────────────────────
 
 

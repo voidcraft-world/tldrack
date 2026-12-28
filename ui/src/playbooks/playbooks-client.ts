@@ -949,10 +949,23 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         return failure.code === 'unknown_draft' ? null : `${nothing}: ${failure.error}`;
     }
 
+    /**
+     * An edit of the board goes out before a draft is approved there: the version that makes would be in its way, and one of the
+     * two would be lost. The draft was then written for the version before it. Null: nothing was in the way.
+     */
+    async function saved_first({ draft }: Held): Promise<string | null> {
+        const target = held.find(({ id }) => id !== null && id === draft?.row.playbook);
+        if (!target || (!is_dirty(target) && !target.out)) return null;
+        if (!(await save(target))) return 'Nothing was changed: your last edit of this playbook is not saved yet.';
+        return target.rev === draft?.row.rev ? null : 'Nothing was changed: your own edit was saved first. Ask for this again.';
+    }
+
     async function settle_draft(one: Held, action: 'accept' | 'discard'): Promise<string | null> {
         const { draft, editor } = one;
         // What nobody could compare is not accepted.
         if (!draft?.body || !editor || draft.gone || draft.base === undefined) return 'This draft is not read yet.';
+        const kept = action === 'accept' ? await saved_first(one) : null;
+        if (kept !== null) return kept;
         const { id, rev, playbook } = draft.row;
         const body = is_edited(one) ? { body: editor.body } : {};
         const posted = await post(action === 'accept' ? { action, draft: id, if_rev: rev, ...body } : { action, draft: id });
@@ -979,7 +992,9 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         if (!draft?.body || !editor || !draft.base || draft.gone) return 'This draft is not read yet.';
         if (!target || !run || run.state !== 'open') return 'No run of this playbook is open.';
         const states = new Map(run.steps.map(({ step, state }) => [step, state]));
-        const joined = playbook_joined(run.body, states, draft.base, editor.body);
+        const kept = await saved_first(one);
+        if (kept !== null) return kept;
+        const joined = playbook_joined(run, states, draft.base, editor.body);
         if (!joined) return 'It has no new step that can join this run.';
         const posted = await post({
             action: 'join',

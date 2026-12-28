@@ -929,7 +929,7 @@ def test_a_rack_from_before_the_delete_keeps_its_playbooks_and_can_delete_them(r
     with monkeypatch.context() as older:
         older.setattr(rack_db, "SCHEMA_VERSION", 28)
         # What a step says since V33. The rest of the store reads and writes that file as it was.
-        steps_then = "SELECT *, 0 AS added FROM playbook_run_steps WHERE run = ? ORDER BY ord"
+        steps_then = "SELECT *, 0 AS added, NULL AS saved_as FROM playbook_run_steps WHERE run = ? ORDER BY ord"
         older.setattr(playbook_store, "_steps", lambda conn, run: conn.execute(steps_then, (run["seq"],)).fetchall())
         _, playbook = whole_playbook(rack)
         before = rack.rows()
@@ -956,9 +956,17 @@ def test_a_join_pressed_twice_adds_its_steps_once(rack):
     store, join = joinable(rack)
     saved = [rack.directory("c")]
     run = store.join(join, saved)
-    assert run["added"] == ["S3"] and [step["step"] for step in run["steps"]] == ["S1", "S2", "S3"]
+    assert run["added"] == [{"step": "S3", "saved_as": None}] and [step["step"] for step in run["steps"]] == ["S1", "S2", "S3"]
     assert refusal(store.join, join, saved).code == "unknown_draft"
     assert store.run(join["run"]) == run
+
+
+def test_a_step_that_joined_keeps_the_step_of_the_playbook_it_is(rack):
+    store, join = joinable(rack)
+    assert store.join({**join, "save": True}, [rack.directory("c")])["added"] == [{"step": "S3", "saved_as": "S3"}]
+    for changed in ("saved_as = 'S2'", "saved_as = NULL"):
+        with pytest.raises(sqlite3.IntegrityError), RackDb(rack.path).write() as conn:
+            conn.execute(f"UPDATE playbook_run_steps SET {changed} WHERE step = 'S3'")
 
 
 def test_a_join_that_is_refused_leaves_the_run_and_the_draft(rack, monkeypatch):
@@ -990,6 +998,7 @@ def test_a_step_that_joined_is_claimed_like_any_other(rack):
         "UPDATE playbook_runs SET body = body || ' ', bytes = bytes",
         "UPDATE playbook_runs SET note = 'other'",
         "UPDATE playbook_run_steps SET added = 1 - added",
+        "UPDATE playbook_run_steps SET saved_as = step",
     ],
 )
 def test_the_file_only_lets_an_open_run_grow(rack, sql):

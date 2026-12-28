@@ -11,8 +11,14 @@
  *
  * Every text here is an agent's: it is drawn as text. Free of the DOM.
  */
-import { playbook_joined, type PlaybookBody, type PlaybookJoined, type PlaybookStep } from '@tldrack/schemas/playbooks';
-import { clear_place, draft_view, type DraftView } from './draft-view.ts';
+import {
+    playbook_clear_place,
+    playbook_joined,
+    type PlaybookBody,
+    type PlaybookJoined,
+    type PlaybookStep,
+} from '@tldrack/schemas/playbooks';
+import { draft_view, type DraftView } from './draft-view.ts';
 import type { Book, BookDraft } from './playbooks-client.ts';
 
 export interface Ghost {
@@ -45,7 +51,7 @@ function drawn(key: string, to: PlaybookBody, fresh: readonly { id: string; of: 
     const card = new Map(fresh.map(({ id }) => [id, card_id(id)]));
     const ghosts = fresh.flatMap(({ id, of }): Ghost[] => {
         const step = to.steps.find((one) => one.id === id);
-        return step ? [{ id: card_id(id), step: { ...step, position: clear_place(step.position, there) }, of }] : [];
+        return step ? [{ id: card_id(id), step: { ...step, position: playbook_clear_place(step.position, there) }, of }] : [];
     });
     const edges = to.steps.flatMap(({ id, after }) =>
         after.flatMap((source) => {
@@ -74,8 +80,9 @@ export function proposals(book: Book, drafts: readonly Book[]): Proposal[] {
             const loud = view.loud.length + view.steps.flatMap((step) => step.loud).length;
             const added = view.steps.filter(({ change }) => change === 'added').map(({ step }) => step.id);
             const open = draft.moved_to === null;
-            const joined = open && running && body ? playbook_joined(body, states, draft.base, editor.body) : null;
-            const fresh = added.map((of, at) => ({ id: joined?.added[at] ?? of, of }));
+            const joined = open && running && run ? playbook_joined(run, states, draft.base, editor.body) : null;
+            const news = new Set(joined?.added);
+            const fresh = added.map((of) => ({ id: joined?.ids.get(of) ?? of, of })).filter(({ id }) => !joined || news.has(id));
             const shown = joined ? joined.body : open && !run ? editor.body : null;
             const board = shown ? drawn(key, shown, fresh, there) : { ghosts: [], edges: [] };
             return [{ key, draft, view, acting, problem, running, joined, loud, ...board }];

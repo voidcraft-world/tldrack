@@ -60,8 +60,9 @@ A CHANGE TO ONE THAT EXISTS
 FOR THE OPEN RUN ALONE
     tldrack playbook show ID --run   the run that is open: how each step stands
     The operator can add the new steps of a draft to that run and leave the playbook as it is. So put work for this one time
-    in new steps, with `after` naming steps the run has, and change no other step. To put one before a step that still
-    waits, name it in that step's `after`
+    in new steps, and change no other step. To put one before a step that still waits, name it in that step's `after`.
+    A step under "added" joined the run before. To name one in `after`, put it in your file as `--run` prints it, with the
+    same id, title, directory and instruction: it is not added twice
 
 A DRAFT THAT STILL WAITS
     tldrack playbook propose FILE --replaces DRAFT-ID    yours, made over: the new one takes its place

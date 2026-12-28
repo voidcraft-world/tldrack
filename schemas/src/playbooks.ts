@@ -430,24 +430,60 @@ export function playbook_freed(steps: ReadonlyArray<Pick<PlaybookStep, 'id' | 'a
   return steps.filter(({ id, after }) => states.get(id) === 'waiting' && after.every((name) => is_settled(states.get(name)))).map(({ id }) => id);
 }
 
+/** Where a card goes that another one may be in the way of: its own place, or below them all. It is then one of them. */
+export function playbook_clear_place(position: PlaybookPosition, there: PlaybookPosition[]): PlaybookPosition {
+  const room = { x: 260, y: 140 };
+  const taken = there.some(({ x, y }) => Math.abs(x - position.x) < room.x && Math.abs(y - position.y) < room.y);
+  const below = Math.min(PLAYBOOK_POSITION_MAX, Math.max(...there.map(({ y }) => y)) + room.y);
+  const place = taken ? { x: position.x, y: below } : position;
+  there.push(place);
+  return place;
+}
+
 /** What JOIN makes of an open run: its body with the new steps at the end, their ids there, and the steps that now wait for one of them. */
 export interface PlaybookJoined {
   body: PlaybookBody;
   added: string[];
   waits: string[];
+  /** By its id in the draft, the id in the run of each step that is there now. */
+  ids: Map<string, string>;
 }
+const same_work = (one: PlaybookStep, other: PlaybookStep): boolean => {
+  const work = (step: PlaybookStep) => [step.kind, step.title, ...(step.kind === 'agent' ? [step.directory, step.instruction] : [])];
+  return same(work(one), work(other));
+};
 /**
  * The steps that are new in a draft, added to an open run. `base` is the version the draft was written against: a step is new
- * when that one does not have it. Nothing else of the draft reaches the run, but for one thing: a step of the run that still
- * waits also waits for the new ones that the draft puts before it. One that has begun does not. An id the run has already gets
- * a number. Null: no step is new, one follows a step this run does not have, the run would have too many, or they would wait
- * for each other.
+ * when neither that one nor the run has it. Nothing else of the draft reaches the run, but for one thing: a step of the run that
+ * still waits also waits for the new ones that the draft puts before it. One that has begun does not. An id the run has already
+ * gets a number, and a card gets a place that is free. Null: no step is new, one follows a step this run does not have, the run
+ * would have too many, or they would wait for each other.
+ *
+ * WHICH STEP OF THE RUN ONE OF THE DRAFT IS. An id is not enough, because the run can have got one of its own that the playbook
+ * gave to another step since (`added`). A step of the playbook is the one the run started with, or the one that was saved under
+ * that id as it joined. One that joined the run alone is meant by its id with the same work: that is how a second request
+ * builds on the first.
  */
-export function playbook_joined(run: PlaybookBody, states: ReadonlyMap<string, PlaybookStepState>, base: PlaybookBody, draft: PlaybookBody): PlaybookJoined | null {
+export function playbook_joined(
+  { body: run, added = [] }: { body: PlaybookBody; added?: readonly PlaybookAdded[] },
+  states: ReadonlyMap<string, PlaybookStepState>,
+  base: PlaybookBody,
+  draft: PlaybookBody,
+): PlaybookJoined | null {
   const known = new Set(base.steps.map(({ id }) => id));
-  const there = new Set(run.steps.map(({ id }) => id));
-  const fresh = draft.steps.filter(({ id }) => !known.has(id));
-  const taken = new Set([...there, ...draft.steps.map(({ id }) => id)]);
+  const there = new Map(run.steps.map((step) => [step.id, step]));
+  const joined = new Set(added.map(({ step }) => step));
+  const saved = new Map(added.flatMap(({ step, saved_as }) => (saved_as === null ? [] : [[saved_as, step] as const])));
+  const ids = new Map<string, string>();
+  for (const step of draft.steps) {
+    const { id } = step;
+    const at = there.get(id);
+    const as = !known.has(id) ? undefined : at && !joined.has(id) ? id : saved.get(id);
+    if (as !== undefined) ids.set(id, as);
+    else if (at && joined.has(id) && same_work(at, step)) ids.set(id, id);
+  }
+  const fresh = draft.steps.filter(({ id }) => !known.has(id) && !ids.has(id));
+  const taken = new Set([...there.keys(), ...draft.steps.map(({ id }) => id)]);
   const called = new Map<string, string>();
   for (const { id } of fresh) {
     let name = id;
@@ -455,18 +491,31 @@ export function playbook_joined(run: PlaybookBody, states: ReadonlyMap<string, P
     taken.add(name);
     called.set(id, name);
   }
+  for (const [id, name] of called) ids.set(id, name);
   if (fresh.length === 0 || run.steps.length + fresh.length > PLAYBOOK_STEPS_MAX) return null;
-  if (fresh.some(({ after }) => after.some((id) => !called.has(id) && !there.has(id)))) return null;
-  const waits: string[] = [];
-  const steps = run.steps.map((step) => {
-    const before = known.has(step.id) && states.get(step.id) === 'waiting' ? draft.steps.find(({ id }) => id === step.id)?.after.flatMap((id) => called.get(id) ?? []) : undefined;
-    if (!before?.length) return step;
-    waits.push(step.id);
-    return { ...step, after: [...step.after, ...before] };
-  });
-  const added = fresh.map((step) => ({ ...step, id: called.get(step.id)!, after: step.after.map((id) => called.get(id) ?? id) }));
-  const body = { ...run, steps: [...steps, ...added] };
-  return playbook_waves(body.steps) === null ? null : { body, added: added.map(({ id }) => id), waits };
+  if (fresh.some(({ after }) => after.some((id) => !ids.has(id)))) return null;
+  const before = new Map<string, string[]>();
+  for (const { id, after } of draft.steps) {
+    const at = ids.get(id);
+    if (at !== undefined && !called.has(id) && !before.has(at))
+      before.set(
+        at,
+        after.flatMap((name) => called.get(name) ?? []),
+      );
+  }
+  const waits = run.steps.flatMap(({ id }) => (states.get(id) === 'waiting' && before.get(id)?.length ? [id] : []));
+  const steps = run.steps.map((step) =>
+    waits.includes(step.id) ? { ...step, after: [...step.after, ...(before.get(step.id) ?? [])] } : step,
+  );
+  const places = run.steps.map(({ position }) => position);
+  const more = fresh.map((step) => ({
+    ...step,
+    id: ids.get(step.id)!,
+    after: step.after.map((id) => ids.get(id)!),
+    position: playbook_clear_place(step.position, places),
+  }));
+  const body = { ...run, steps: [...steps, ...more] };
+  return playbook_waves(body.steps) === null ? null : { body, added: more.map(({ id }) => id), waits, ids };
 }
 
 /**
@@ -562,6 +611,11 @@ const learned_fields = { step: step_id_schema, kind: z.enum(PLAYBOOK_LEARNED_KIN
 export const playbook_learned_schema = z.object({ ...learned_fields, again: z.boolean() });
 export type PlaybookLearned = z.infer<typeof playbook_learned_schema>;
 
+/** A step that joined an open run. `saved_as`: its id in the playbook, when the draft was accepted with the same press. Null: it is
+ *  in this run alone, and then nothing it learned is offered to the playbook. */
+const playbook_added_schema = z.strictObject({ step: step_id_schema, saved_as: step_id_schema.nullable() });
+export type PlaybookAdded = z.infer<typeof playbook_added_schema>;
+
 const run_fields = {
   id: playbook_run_id_schema,
   /** Its place in the store, given once: a page is newest first by it. */
@@ -590,8 +644,8 @@ export const playbook_run_schema = z
     learned: z.array(playbook_learned_schema),
     /** The versions it led to, newest first: by itself, or with KEEP. */
     taught: z.array(playbook_version_schema),
-    /** The steps the operator added to it alone with `join`, while it was open. Left out when there is none. It offers nothing of theirs. */
-    added: z.array(step_id_schema).min(1).max(PLAYBOOK_STEPS_MAX).optional(),
+    /** The steps the operator added with `join` while it was open. Left out when there is none. */
+    added: z.array(playbook_added_schema).min(1).max(PLAYBOOK_STEPS_MAX).optional(),
   })
   .refine(...has_an_end)
   .superRefine((run, ctx) => {
@@ -609,7 +663,7 @@ export const playbook_run_schema = z
     if ((run.state === 'open') !== (run.rev === 1)) issue(['rev'], 'a run has changed once it is over');
     if (run.state === 'open' && run.learned.length + run.taught.length > 0) issue(['learned'], 'a run teaches once it is over');
     if (run.taught.some((version) => version.run !== run.id)) issue(['taught'], 'names this run');
-    if (run.added && !same(run.added, run.steps.slice(-run.added.length).map(({ step }) => step))) issue(['added'], 'are its last steps, in order');
+    if (run.added && !same(run.added.map(({ step }) => step), run.steps.slice(-run.added.length).map(({ step }) => step))) issue(['added'], 'are its last steps, in order');
   });
 export type PlaybookRun = z.infer<typeof playbook_run_schema>;
 

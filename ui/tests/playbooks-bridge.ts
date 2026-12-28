@@ -31,7 +31,15 @@ function body_of(title: string, steps: PlaybookWritten['steps']): PlaybookBody {
 }
 
 export const UPDATE = body_of('Update dependencies', [
-    { id: 'fern', kind: 'agent', title: 'Update the client', directory: FERN, instruction: 'Update it.', skills: ['check-deps'], ask_first: true },
+    {
+        id: 'fern',
+        kind: 'agent',
+        title: 'Update the client',
+        directory: FERN,
+        instruction: 'Update it.',
+        skills: ['check-deps'],
+        ask_first: true,
+    },
     { id: 'moss', kind: 'agent', title: 'Update the server', directory: MOSS, instruction: 'Update it too.' },
     { id: 'review', kind: 'you', title: 'Review both changes', after: ['fern', 'moss'], position: { x: 360, y: 80 } },
 ]);
@@ -41,7 +49,10 @@ export const SYNC = body_of('Sync pull requests', [
 ]);
 
 type Answer = { status: number; body: unknown };
-const refused = (status: number, code: string, more: object = {}): Answer => ({ status, body: { ok: false, code, error: `refused: ${code}`, ...more } });
+const refused = (status: number, code: string, more: object = {}): Answer => ({
+    status,
+    body: { ok: false, code, error: `refused: ${code}`, ...more },
+});
 
 const AUTHOR = { lineage: 'b0b0b0b0-0000-4000-8000-000000000001', name: 'vc-9' };
 
@@ -83,7 +94,14 @@ export function playbooks_bridge() {
     function write(body: PlaybookBody, id?: string): Playbook {
         seconds += 60;
         const made = id === undefined ? undefined : find(id);
-        const playbook = { id: id ?? next('P'), rev: (made?.rev ?? 0) + 1, updated_at: seconds, archived: false, open_run: made?.open_run ?? null, body };
+        const playbook = {
+            id: id ?? next('P'),
+            rev: (made?.rev ?? 0) + 1,
+            updated_at: seconds,
+            archived: false,
+            open_run: made?.open_run ?? null,
+            body,
+        };
         if (made) playbooks.splice(playbooks.indexOf(made), 1, playbook);
         else playbooks.unshift(playbook);
         bodies.set(`${playbook.id}/${playbook.rev}`, body);
@@ -92,7 +110,14 @@ export function playbooks_bridge() {
 
     /** A session's draft: of a new playbook, or of a change to the one that is there now. */
     function propose(body: PlaybookBody, id?: string): PlaybookDraft {
-        const draft = { id: next('DRAFT'), at: ++seconds, by: AUTHOR, playbook: id ?? null, rev: id === undefined ? 0 : find(id).rev, body };
+        const draft = {
+            id: next('DRAFT'),
+            at: ++seconds,
+            by: AUTHOR,
+            playbook: id ?? null,
+            rev: id === undefined ? 0 : find(id).rev,
+            body,
+        };
         drafts.unshift(draft);
         return draft;
     }
@@ -110,20 +135,46 @@ export function playbooks_bridge() {
     function free(run: PlaybookRun): void {
         for (const id of playbook_freed(run.body.steps, new Map(run.steps.map(({ step, state: is }) => [step, is])))) {
             const you = run.body.steps.find((step) => step.id === id)!.kind === 'you';
-            Object.assign(run.steps.find(({ step }) => step === id)!, { state: 'ready', needs: you ? 'you' : null });
+            Object.assign(
+                run.steps.find(({ step }) => step === id)!,
+                { state: 'ready', needs: you ? 'you' : null }
+            );
         }
     }
 
     const new_step = (step: string): PlaybookRunStep => ({
-        step, state: 'waiting', rev: 1, attempt: 0, note: null, needs: null, line: null, session: null, result: null, by: null,
-        started_at: null, ended_at: null, sub_steps: [], caveats: [],
+        step,
+        state: 'waiting',
+        rev: 1,
+        attempt: 0,
+        note: null,
+        needs: null,
+        line: null,
+        session: null,
+        result: null,
+        by: null,
+        started_at: null,
+        ended_at: null,
+        sub_steps: [],
+        caveats: [],
     });
 
     function start(playbook: Playbook, note: string | null = null, notes: { step: string; text: string }[] = []): PlaybookRun {
         const steps = playbook.body.steps.map(({ id }) => ({ ...new_step(id), note: notes.find(({ step }) => step === id)?.text ?? null }));
         const run: PlaybookRun = {
-            id: next('RUN'), seq: runs.length + 1, playbook: playbook.id, playbook_rev: playbook.rev, state: 'open', note, started_at: seconds,
-            ended_at: null, rev: 1, body: playbook.body, steps, learned: [], taught: [],
+            id: next('RUN'),
+            seq: runs.length + 1,
+            playbook: playbook.id,
+            playbook_rev: playbook.rev,
+            state: 'open',
+            note,
+            started_at: seconds,
+            ended_at: null,
+            rev: 1,
+            body: playbook.body,
+            steps,
+            learned: [],
+            taught: [],
         };
         free(run);
         runs.unshift(run);
@@ -144,11 +195,11 @@ export function playbooks_bridge() {
         if (playbook.rev !== draft.rev) return refused(409, 'stale_rev', { playbook });
         if (run.state !== 'open') return refused(422, 'run_over');
         const states = new Map(run.steps.map(({ step, state: is }) => [step, is]));
-        const joined = playbook_joined(run.body, states, playbook.body, body ?? draft.body);
+        const joined = playbook_joined(run, states, playbook.body, body ?? draft.body);
         if (!joined || JSON.stringify(joined.waits) !== JSON.stringify(waits)) return refused(422, 'bad_state');
         run.body = joined.body;
         run.steps = [...run.steps, ...joined.added.map(new_step)];
-        run.added = [...(run.added ?? []), ...joined.added];
+        run.added = [...(run.added ?? []), ...joined.added.map((step) => ({ step, saved_as: save ? step : null }))];
         free(run);
         drafts.splice(drafts.indexOf(draft), 1);
         if (save) write(body ?? draft.body, playbook.id);
@@ -158,7 +209,8 @@ export function playbooks_bridge() {
     function act(action: PlaybookAction): Answer {
         const playbook = 'id' in action && action.id ? find(action.id) : undefined;
         if (action.action === 'save') {
-            if (playbook && JSON.stringify(playbook.body) === JSON.stringify(action.body)) return { status: 200, body: { ok: true, playbook } };
+            if (playbook && JSON.stringify(playbook.body) === JSON.stringify(action.body))
+                return { status: 200, body: { ok: true, playbook } };
             if (playbook && playbook.rev !== action.if_rev) return refused(409, 'stale_rev', { playbook });
             return { status: 200, body: { ok: true, playbook: write(action.body, action.id) } };
         }
@@ -167,7 +219,9 @@ export function playbooks_bridge() {
             if (playbook.rev !== action.if_rev) return refused(409, 'stale_rev', { playbook });
             const missing = playbook.body.steps.flatMap((step) =>
                 step.kind === 'agent'
-                    ? step.skills.flatMap((skill) => ((state.skills[step.directory] ?? []).some(({ name }) => name === skill) ? [] : [{ step: step.id, skill }]))
+                    ? step.skills.flatMap((skill) =>
+                          (state.skills[step.directory] ?? []).some(({ name }) => name === skill) ? [] : [{ step: step.id, skill }]
+                      )
                     : []
             );
             return { status: 200, body: { ok: true, run: start(playbook, action.note, action.notes), replayed: false, missing } };
@@ -184,7 +238,8 @@ export function playbooks_bridge() {
             if (playbook.rev !== action.if_rev) return refused(409, 'stale_rev', { playbook });
             if (playbook.open_run) return refused(409, 'run_open', { run: find_run(playbook.open_run) });
             playbooks.splice(playbooks.indexOf(playbook), 1);
-            for (const list of [runs, drafts]) list.splice(0, list.length, ...(list.filter((one) => one.playbook !== playbook.id) as never[]));
+            for (const list of [runs, drafts])
+                list.splice(0, list.length, ...(list.filter((one) => one.playbook !== playbook.id) as never[]));
             return { status: 200, body: { ok: true } };
         }
         if (action.action === 'undo' && playbook) {
@@ -196,8 +251,17 @@ export function playbooks_bridge() {
         if (action.action === 'describe') {
             if (playbook && playbook.rev !== action.if_rev) return refused(409, 'stale_rev', { playbook });
             if (!directories.includes(action.directory)) return refused(422, 'unknown_directory');
-            if (state.starts !== null) state.writers.push({ session: state.starts, label: 'playbook-draft', state: 'writing', playbook: action.id ?? null, drafted: false });
-            return state.starts === null ? refused(503, 'cannot_start') : { status: 200, body: { ok: true, session: state.starts, directory: action.directory } };
+            if (state.starts !== null)
+                state.writers.push({
+                    session: state.starts,
+                    label: 'playbook-draft',
+                    state: 'writing',
+                    playbook: action.id ?? null,
+                    drafted: false,
+                });
+            return state.starts === null
+                ? refused(503, 'cannot_start')
+                : { status: 200, body: { ok: true, session: state.starts, directory: action.directory } };
         }
         if (action.action === 'stop') {
             const run = find_run(action.run);
@@ -213,7 +277,16 @@ export function playbooks_bridge() {
         if (query.draft) return { status: 200, body: { draft: drafts.find(({ id }) => id === query.draft) ?? null } };
         if (query.id && query.rev) {
             const [body, rev] = [bodies.get(`${query.id}/${query.rev}`), Number(query.rev)];
-            const version = { rev, at: seconds, by: 'operator', run: null, back_to: null, previous: null, changes: { fields: [], steps: [] }, body };
+            const version = {
+                rev,
+                at: seconds,
+                by: 'operator',
+                run: null,
+                back_to: null,
+                previous: null,
+                changes: { fields: [], steps: [] },
+                body,
+            };
             return { status: 200, body: { version: body ? version : null } };
         }
         if (query.id) {
@@ -222,13 +295,19 @@ export function playbooks_bridge() {
             const next_before = older.length > versions.length ? versions.at(-1)!.rev : null;
             return { status: 200, body: { playbook: find(query.id) ?? null, versions, next_before } };
         }
-        const rows = playbooks.filter(({ archived }) => archived === (query.show === 'archived')).map(({ body, ...more }) => {
-            const last = runs.find((run) => run.playbook === more.id && run.state !== 'open');
-            const last_run = last ? { id: last.id, state: last.state, ended_at: last.ended_at } : null;
-            return { ...more, title: body.title, summary: body.summary, steps: body.steps.length, last_run };
-        });
+        const rows = playbooks
+            .filter(({ archived }) => archived === (query.show === 'archived'))
+            .map(({ body, ...more }) => {
+                const last = runs.find((run) => run.playbook === more.id && run.state !== 'open');
+                const last_run = last ? { id: last.id, state: last.state, ended_at: last.ended_at } : null;
+                return { ...more, title: body.title, summary: body.summary, steps: body.steps.length, last_run };
+            });
         const listed = runs
-            .filter((run) => query.runs ? run.playbook === query.runs && run.state !== 'open' && (!query.before || run.seq < Number(query.before)) : run.state === 'open')
+            .filter((run) =>
+                query.runs
+                    ? run.playbook === query.runs && run.state !== 'open' && (!query.before || run.seq < Number(query.before))
+                    : run.state === 'open'
+            )
             .map(({ body, steps, rev: _rev, learned: _learned, taught: _taught, added: _added, ...more }) => ({
                 ...more,
                 title: body.title,
@@ -240,7 +319,17 @@ export function playbooks_bridge() {
             return { status: 200, body: { runs: past, next_before: listed.length > past.length ? past.at(-1)!.seq : null } };
         }
         const places = directories.map((path) => ({ label: path.slice(8), path }));
-        return { status: 200, body: { playbooks: rows, archived: playbooks.filter(({ archived }) => archived).length, runs: listed, drafts: drafts.map(({ body, ...row }) => ({ ...row, title: body.title })), writers: state.writers, directories: places } };
+        return {
+            status: 200,
+            body: {
+                playbooks: rows,
+                archived: playbooks.filter(({ archived }) => archived).length,
+                runs: listed,
+                drafts: drafts.map(({ body, ...row }) => ({ ...row, title: body.title })),
+                writers: state.writers,
+                directories: places,
+            },
+        };
     }
 
     async function answer(url: URL, init?: RequestInit): Promise<Answer> {
@@ -259,7 +348,9 @@ export function playbooks_bridge() {
         if (url.pathname === '/playbooks') return read(query);
         if (url.pathname === '/playbooks/skills') {
             const { directory } = query;
-            return directories.includes(directory!) ? { status: 200, body: { directory, skills: state.skills[directory!] ?? [] } } : refused(422, 'unknown_directory');
+            return directories.includes(directory!)
+                ? { status: 200, body: { directory, skills: state.skills[directory!] ?? [] } }
+                : refused(422, 'unknown_directory');
         }
         if (secret === null) return refused(403, 'not_operator');
         const action = playbook_action_schema.parse(JSON.parse(String(init?.body)));
@@ -293,7 +384,11 @@ export function playbooks_bridge() {
                 step,
                 { needs: null, line: null, rev: step.rev + 1 },
                 works && !step.session
-                    ? { attempt: 1, started_at: seconds, session: { lineage: `a0a0a0a0-0000-4000-8000-${String(++ids).padStart(12, '0')}`, name: `vc-${id}` } }
+                    ? {
+                          attempt: 1,
+                          started_at: seconds,
+                          session: { lineage: `a0a0a0a0-0000-4000-8000-${String(++ids).padStart(12, '0')}`, name: `vc-${id}` },
+                      }
                     : {},
                 settled ? { ended_at: seconds, by: 'agent', result: 'Done.' } : {},
                 more

@@ -241,9 +241,12 @@ def check_command(file: BinaryIO) -> None:
 
 def _run_view(run: Run) -> dict[str, Any]:
     """A run as someone who is asked about it needs it: each step with how it stands, and no session's identity."""
+    added = {one["step"] for one in run.get("added", [])}
+    work = ("directory", "instruction")  # of a step that no version of the playbook has, for a draft that builds on it
     steps = [
         {
             **{name: step[name] for name in ("id", "title", "kind", "after")},
+            **({name: step[name] for name in work if name in step} if step["id"] in added else {}),
             **{
                 name: stands[name]
                 for name in ("state", "needs", "line", "result", "note", "sub_steps", "caveats")
@@ -252,7 +255,7 @@ def _run_view(run: Run) -> dict[str, Any]:
         }
         for step, stands in zip(run["body"]["steps"], cast("list[dict[str, Any]]", run["steps"]), strict=True)
     ]
-    return {"run": run["id"], "of_rev": run["playbook_rev"], "note": run["note"], "added": run.get("added", []), "steps": steps}
+    return {"run": run["id"], "of_rev": run["playbook_rev"], "note": run["note"], "added": sorted(added), "steps": steps}
 
 
 @playbook.command(name="show")

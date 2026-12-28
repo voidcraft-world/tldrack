@@ -322,14 +322,17 @@ export class ReferencePlaybooks {
     if (target.record.rev !== draft.rev) return refuse('stale_rev', { playbook: this.playbook(target) });
     if (run.state !== 'open') return refuse('run_over');
     const body = edited ?? draft.body;
-    const joined = playbook_joined(run.body, states_of(run), target.record.body, body);
+    const joined = playbook_joined(run, states_of(run), target.record.body, body);
     if (joined === null || !same(joined.waits, waits)) return refuse('bad_state');
     const fresh = { ...body, steps: joined.body.steps.filter((step) => joined.added.includes(step.id)) };
     if (playbook_unready(fresh).length > 0) return refuse('not_runnable', { steps: playbook_unready(fresh) });
     if (this.unsaved(fresh).length > 0) return refuse('unknown_directory', { steps: this.unsaved(fresh) });
     run.body = joined.body;
     run.steps.push(...joined.added.map(new_step));
-    run.added = [...(run.added ?? []), ...joined.added];
+    run.added = [...(run.added ?? []), ...joined.added.map((step) => ({ step, saved_as: null }))];
+    // Also one that joined alone before: the draft had it, so the playbook has it now.
+    const saved = new Map([...joined.ids].map(([is, step]) => [step, is]));
+    if (save) run.added = run.added.map(({ step, saved_as }) => ({ step, saved_as: saved_as ?? saved.get(step) ?? null }));
     const freed = playbook_freed(run.body.steps, states_of(run));
     for (const step of run.steps) if (freed.includes(step.step)) step.state = 'ready';
     this.drafts.delete(id);
@@ -524,10 +527,10 @@ export class ReferencePlaybooks {
     const before = this.newest_runs().find((one) => one.playbook === run.playbook && one.state === 'done' && one.seq < run.seq);
     return run.steps.flatMap(({ step, caveats, sub_steps }) => {
       const now = agent_step(record.body, step);
-      if (now === null || run.added?.includes(step)) return [];
+      if (now === null || alone(run, step)) return [];
       const given = agent_step(run.body, step)!;
       const told = before && agent_step(before.body, step)?.usual;
-      const earlier = before?.steps.find((one) => one.step === step)?.sub_steps.filter(({ text }) => !before.added?.includes(step) && !told?.includes(text)) ?? [];
+      const earlier = before?.steps.find((one) => one.step === step)?.sub_steps.filter(({ text }) => !alone(before, step) && !told?.includes(text)) ?? [];
       return [
         ...caveats.filter(({ text }) => ![...now.caveats, ...given.caveats].includes(text)).map(({ text, again }) => ({ step, kind: 'caveat' as const, text, again })),
         ...sub_steps.filter(({ text }) => ![...now.usual, ...given.usual].includes(text)).map(({ text }) => ({ step, kind: 'usual' as const, text, again: earlier.some((one) => one.text === text) })),
@@ -595,6 +598,9 @@ export class ReferencePlaybooks {
     };
   }
 }
+
+/** It joined the run, and the playbook has no step that it is, or has it under another id. */
+const alone = (run: StoredRun, step: string) => !!run.added?.some((one) => one.step === step && one.saved_as !== step);
 
 const new_step = (step: string): StoredStep => ({ step, state: 'waiting', rev: 1, attempt: 0, note: null, lineage: null, result: null, by: null, started_at: null, ended_at: null, sub_steps: [], caveats: [] });
 

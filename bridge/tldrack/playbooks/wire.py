@@ -257,6 +257,13 @@ class Learned(TypedDict):
     again: bool
 
 
+class Added(TypedDict):
+    """A step that joined an open run, and its id in the playbook, or None when it is in this run alone."""
+
+    step: str
+    saved_as: str | None
+
+
 class Run(TypedDict, total=False):
     """A playbook run, whole. `added` alone can be missing."""
 
@@ -273,7 +280,7 @@ class Run(TypedDict, total=False):
     steps: list[RunStep]
     learned: list[Learned]
     taught: list[Version]
-    added: list[str]
+    added: list[Added]
 
 
 class RunRowStep(TypedDict):
@@ -1079,37 +1086,75 @@ def freed(steps: Sequence[Mapping[str, Any]], states: Mapping[str, str]) -> list
 
 
 class Joined(NamedTuple):
-    """What JOIN makes of an open run: its body, the ids of the new steps in it, and the steps that now wait for one of them."""
+    """What JOIN makes of an open run: its body, the ids of the new steps in it, the steps that now wait for one of them, and by
+    its id in the draft the id in the run of each step that is there now."""
 
     body: Body
     added: list[str]
     waits: list[str]
+    ids: dict[str, str]
 
 
-def joined(run: Body, states: Mapping[str, str], base: Body, draft: Body) -> Joined | None:
+def _same_work(one: Mapping[str, Any], other: Mapping[str, Any]) -> bool:
+    return all(one.get(name) == other.get(name) for name in ("kind", "title", "directory", "instruction"))
+
+
+def _clear_place(position: Position, there: list[Position]) -> Position:
+    """A free place for a card: owned by `playbooks.ts` `playbook_clear_place`, see the note there."""
+    if any(abs(at["x"] - position["x"]) < 260 and abs(at["y"] - position["y"]) < 140 for at in there):
+        position = {"x": position["x"], "y": min(PLAYBOOK_POSITION_MAX, max(at["y"] for at in there) + 140)}
+    there.append(position)
+    return position
+
+
+def _run_ids(there: Mapping[str, Mapping[str, Any]], added: Iterable[Added], known: Iterable[str], draft: Body) -> dict[str, str]:
+    """Which step of the run each one of the draft is, of those that the run has."""
+    joined, saved = {one["step"] for one in added}, {one["saved_as"]: one["step"] for one in added if one["saved_as"]}
+    ids: dict[str, str] = {}
+    for step in draft["steps"]:
+        name = step["id"]
+        if name in known and name in there and name not in joined:
+            ids[name] = name
+        elif name in known and name in saved:
+            ids[name] = saved[name]
+        elif name in joined and _same_work(there[name], step):
+            ids[name] = name
+    return ids
+
+
+def joined(run: Body, added: Sequence[Added], states: Mapping[str, str], base: Body, draft: Body) -> Joined | None:
     """The new steps of a draft added to an open run: owned by `playbooks.ts` `playbook_joined`, see the note there."""
-    known, there = {step["id"] for step in base["steps"]}, {step["id"] for step in run["steps"]}
-    drafted = {step["id"]: step for step in draft["steps"]}
-    fresh = [step for step in draft["steps"] if step["id"] not in known]
-    taken, called = there | drafted.keys(), {}
+    known, there = {step["id"] for step in base["steps"]}, {step["id"]: step for step in run["steps"]}
+    ids = _run_ids(there, added, known, draft)
+    fresh = [step for step in draft["steps"] if step["id"] not in known and step["id"] not in ids]
+    taken, called = there.keys() | {step["id"] for step in draft["steps"]}, {}
     for step in fresh:
         name, n = step["id"], 2
         while step["id"] in there and name in taken:
             name, n = f"{step['id'][:13]}-{n}", n + 1
         taken.add(name)
         called[step["id"]] = name
+    ids.update(called)
     if not fresh or len(there) + len(fresh) > PLAYBOOK_STEPS_MAX:
         return None
-    if any(name not in called and name not in there for step in fresh for name in step["after"]):
+    if any(name not in ids for step in fresh for name in step["after"]):
         return None
-    steps, waits = [], []
-    for step in run["steps"]:
-        put = drafted.get(step["id"]) if step["id"] in known and states[step["id"]] == "waiting" else None
-        before = [called[name] for name in put["after"] if name in called] if put is not None else []
-        steps.append({**step, "after": [*step["after"], *before]} if before else step)
-        if before:
-            waits.append(step["id"])
-    steps += [{**step, "id": called[step["id"]], "after": [called.get(name, name) for name in step["after"]]} for step in fresh]
+    before: dict[str, list[str]] = {}
+    for step in draft["steps"]:
+        if step["id"] in ids and step["id"] not in called:
+            before.setdefault(ids[step["id"]], [called[name] for name in step["after"] if name in called])
+    waits = [name for name in there if states[name] == "waiting" and before.get(name)]
+    steps = [{**step, "after": [*step["after"], *before[step["id"]]]} if step["id"] in waits else step for step in run["steps"]]
+    places = [step["position"] for step in run["steps"]]
+    steps += [
+        {
+            **step,
+            "id": ids[step["id"]],
+            "after": [ids[name] for name in step["after"]],
+            "position": _clear_place(step["position"], places),
+        }
+        for step in fresh
+    ]
     if waves(steps) is None:
         return None
-    return Joined(cast(Body, {**run, "steps": steps}), [called[step["id"]] for step in fresh], waits)
+    return Joined(cast(Body, {**run, "steps": steps}), [called[step["id"]] for step in fresh], waits, ids)

@@ -115,7 +115,7 @@ const cards = computed(() => [
 ]);
 const proposed = computed(() => (current.value && !draft.value ? proposals(current.value, view.value.drafts) : []));
 const proposed_marks = computed(() => (run.value ? new Map<string, never>() : touched(proposed.value)));
-const joined = computed(() => new Set(run.value?.added));
+const joined = computed(() => new Set(run.value?.added?.map(({ step }) => step)));
 /** The draft whose changes are in the details column, and the step of it that is picked. */
 const looking = ref<{ key: string; step?: string } | null>(null);
 const reviewed = computed(() => proposed.value.find(({ key }) => key === looking.value?.key));

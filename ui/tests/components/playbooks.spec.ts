@@ -1214,7 +1214,7 @@ test.each(['.proposal', '.details'])('every answer to a proposal works from %s a
         expect(bridge.actions().at(-1)).toMatchObject({ draft, action: ['discard', 'join', 'accept'][at] });
     }
     // BOTH put one into the run as well, and each of the two that were approved made a version.
-    expect([bridge.runs[0].added, bridge.playbooks[0].rev]).toEqual([['more-1'], 3]);
+    expect([bridge.runs[0].added, bridge.playbooks[0].rev]).toEqual([[{ step: 'more-1', saved_as: 'more-1' }], 3]);
 });
 
 test('a chat that could not be ended stays, with why', async () => {
