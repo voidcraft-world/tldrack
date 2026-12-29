@@ -8,7 +8,7 @@ export function read_scene(value: string | null): 'tide' | 'tiles' | 'desks' {
 
 export interface AgentScenery {
     group: Group;
-    resize: (width: number, depth: number) => void;
+    resize: (width: number, depth: number, height?: number) => void;
     dispose: () => void;
 }
 
@@ -63,7 +63,9 @@ function tile_room(add: AddSurface) {
     room.material.uniforms.halfSize = { value: half };
     room.position.y = half.y - 0.3;
     room.scale.copy(half);
-    return (width: number, depth: number) => {
+    return (width: number, depth: number, height = 0) => {
+        half.y = Math.max(6, Math.ceil((height + 2) / 5) * 2.5);
+        room.position.y = half.y - 0.3;
         half.x = Math.ceil((width / 2 + 5) / 2.5) * 2.5;
         half.z = Math.ceil((depth / 2 + 5) / 2.5) * 2.5;
         room.scale.copy(half);

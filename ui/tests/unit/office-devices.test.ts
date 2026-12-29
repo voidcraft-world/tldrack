@@ -195,6 +195,26 @@ describe('the bench as drawn', () => {
         assert.ok(calls.filter((call) => call === 'stroke').length >= 5);
     });
 
+    test('current readings stay visible before history arrives without inventing a trace', () => {
+        const { ctx, calls, texts } = recording_context();
+        paint_lid(ctx, { ...machines()[0], graphs: null, cpu: 37, ram: 64 }, true);
+        assert.ok(texts.includes('37%') && texts.includes('64%'));
+        assert.ok(!calls.includes('stroke'));
+    });
+
+    test('each stepped row keeps its own platform under the keyboard', () => {
+        with_document(() => {
+            const bench = new OfficeDeviceBench(box, { body: 0x46525d, bench: 0x8a8f94 });
+            const source = machines()[0];
+            bench.update(Array.from({ length: 5 }, (_, i) => ({ ...source, label: 'host-' + i })), false, 0, 0);
+            const stations = bench.group.children.filter(child => child.name === 'device');
+            assert.equal(stations.length, 5);
+            assert.ok(stations[3].position.y > stations[0].position.y);
+            for (const station of stations) assert.ok(station.getObjectByName('device-bench'));
+            bench.dispose();
+        });
+    });
+
     test('one laptop per machine, repainted only on a change, gone with its machine, all of it released', () => {
         with_document(() => {
             const bench = new OfficeDeviceBench(box, { body: 0x46525d, bench: 0x8a8f94 });

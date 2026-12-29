@@ -462,6 +462,37 @@ test('a frame of the office holds each room’s corners, the totals line and the
     });
 });
 
+test('floating stats stay the same size on status changes and the tile room clears every stepped laptop', async () => {
+    const { board_lines } = await import('../../src/engine/terminal/office-board.ts');
+    with_scene(scene => {
+        const layout = floating_layout(build_office([rows[0]]));
+        scene.update(layout);
+        scene.update_board(layout, board_lines(layout, undefined));
+        const initial = scene.stage_size(layout);
+        assert.ok(initial.depth > layout.depth);
+        const waiting = floating_layout(build_office([rows[1]]));
+        scene.update_board(waiting, board_lines(waiting, undefined));
+        assert.deepEqual(scene.stage_size(waiting), initial);
+        const machines = Array.from({ length: 16 }, (_, i) => ({
+            label: 'host-' + i, tone: 'ok' as const, status: null, cpu: 34, ram: 29, lease: null,
+            battery: null, flow: null, temp: null, disk: null, alarm: null, graphs: null,
+        }));
+        const data = { machines, accounts: [] };
+        scene.update_board(layout, board_lines(layout, data), machines);
+        const { width, depth, height } = scene.stage_size(layout);
+        const room = create_scenery('tiles');
+        room.resize(width, depth, height);
+        const shell = room.group.getObjectByName('porcelain')!;
+        for (const point of scene.frame_points(layout)) {
+            assert.ok(Math.abs(point.x) < shell.scale.x && Math.abs(point.z) < shell.scale.z);
+            assert.ok(point.y < shell.position.y + shell.scale.y);
+        }
+        room.dispose();
+        scene.update_board(layout, []);
+        assert.deepEqual(scene.stage_size(layout), { width: layout.width, depth: layout.depth, height: 0 });
+    }, true);
+});
+
 test('the device bench stands right of the wall monitor, a step in front, and the frame holds its lids', () => {
     const previous = globalThis.document;
     // A 2D context that answers every call and paints nothing: a lid draws lines and dots, not only text.

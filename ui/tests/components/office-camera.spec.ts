@@ -530,6 +530,51 @@ test('embedded overview follows the selected room, restores all desks and opens 
     page.unmount();
 });
 
+test('the floating billboard and laptop both support close-up surface panning and return', async () => {
+    const { page, rack, canvas, right, tick, hint } = mount_office(true, true);
+    const machine = { label: 'LOCAL', tone: 'ok' as const, status: null, cpu: 20, ram: 41, battery: null, flow: null,
+        temp: null, disk: null, lease: null, alarm: null, graphs: null };
+    const board = { accounts: [], machines: [machine] };
+    await page.setProps({ compact: true, rack: { ...rack, board } });
+    tick();
+    const key = (code: string) => canvas.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true }));
+    const overview = view.position.clone();
+    for (const name of ['board-screen', 'device-screen']) {
+        const screen = drawn.getObjectByName(name)!;
+        const p = screen.getWorldPosition(new Vector3()).project(view);
+        expect(Math.max(Math.abs(p.x), Math.abs(p.y))).toBeLessThan(1);
+        right('pointermove', (p.x + 1) * 400, (1 - p.y) * 300);
+        key('KeyF');
+        tick();
+        expect(drawn.name).toBe(name);
+        const start = view.position.clone();
+        right('pointermove', 400, 300);
+        tick();
+        expect(hint()).toBe('ready');
+        right('pointerdown', 400, 300);
+        right('pointermove', 455, 340);
+        tick();
+        expect(hint()).toBe('dragging');
+        const delta = view.position.clone().sub(start);
+        expect(delta.length()).toBeGreaterThan(0.05);
+        expect(delta.dot(screen.getWorldDirection(new Vector3()))).toBeCloseTo(0);
+        right('pointerup', 455, 340);
+        key('Escape');
+        tick();
+        expect(view.position.distanceTo(overview)).toBeLessThan(1e-7);
+    }
+    const toggle = page.get('.office__summary button:last-child');
+    expect(toggle.attributes('aria-pressed')).toBe('true');
+    await toggle.trigger('click');
+    tick();
+    expect(drawn.getObjectByName('board')!.visible).toBe(false);
+    expect(drawn.getObjectByName('devices')!.visible).toBe(false);
+    await toggle.trigger('click');
+    tick();
+    expect(drawn.getObjectByName('device-screen')).toBeTruthy();
+    page.unmount();
+});
+
 test('floating views divide top-level projects and hide the line when isolated', async () => {
     const { page, rack, tick } = mount_office(true, true);
     const sessions = [

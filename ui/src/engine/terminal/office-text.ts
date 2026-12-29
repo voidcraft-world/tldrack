@@ -5,6 +5,7 @@
  * readouts, and the REPO view's islands and plots) draws them here, so a name reads at one
  * size, in one face, with one halo wherever it floats.
  */
+import { BOARD_COLORS, type BoardLine } from './office-board.ts';
 import { CanvasTexture, LinearMipmapLinearFilter, SRGBColorSpace, Sprite, SpriteMaterial } from 'three';
 
 /** The one chrome hue: room outlines, floor labels, the selection outline. */
@@ -61,12 +62,63 @@ export function text_texture(
         ctx.fillStyle = line.color;
         ctx.fillText(line.text, pad, y);
     });
+    return { texture: office_texture(canvas), aspect: canvas.width / canvas.height };
+}
+
+export function office_texture(canvas: HTMLCanvasElement): CanvasTexture {
     const texture = new CanvasTexture(canvas);
     texture.colorSpace = SRGBColorSpace;
     texture.minFilter = LinearMipmapLinearFilter;
     texture.generateMipmaps = true;
     texture.anisotropy = 16;
-    return { texture, aspect: canvas.width / canvas.height };
+    return texture;
+}
+
+/** Keep the counters in fixed columns so a change in status never resizes the sign. */
+export function board_texture(lines: readonly BoardLine[]) {
+    const [title, ...rows] = lines;
+    const counters = rows.filter((line) => line.metric);
+    const details = rows.filter((line) => !line.metric);
+    const canvas = document.createElement('canvas');
+    const width = 1120;
+    const height = 460 + 50 * details.length;
+    const density = Math.min(2, 4096 / height);
+    canvas.width = Math.round(width * density);
+    canvas.height = Math.round(height * density);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('agent office: this browser gave no 2D canvas for the board');
+    ctx.scale(density, density);
+    ctx.textBaseline = 'middle';
+    const rect = (color: string, x: number, y: number, w: number, h: number) => {
+        ctx.fillStyle = color;
+        ctx.fillRect(x, y, w, h);
+    };
+    const text = (value: string, color: string, px: number, x: number, y: number, limit: number) => {
+        ctx.font = '700 ' + px + 'px "SF Mono", Menlo, Consolas, monospace';
+        ctx.fillStyle = color;
+        ctx.fillText(value, x, y, limit);
+    };
+    rect('#081629', 0, 0, width, height);
+    rect('#18344b', 0, 0, width, 105);
+    for (let i = 0; i < 3; i++) rect(title.color, 36 + 19 * i, 57 - i * 12, 12, 20 + i * 12);
+    text(title.text, '#effaff', 52, 116, 56, width - 152);
+    const column = (width - 48) / 3;
+    counters.forEach(({ metric, color }, i) => {
+        if (!metric) return;
+        const x = 24 + i * column;
+        rect('#122b40', x + 8, 133, column - 16, 294);
+        rect(color, x + 8, 133, column - 16, 9);
+        ctx.textAlign = 'center';
+        text(String(metric.value), metric.value ? '#f3faff' : '#8199ad', 170, x + column / 2, 253, column - 44);
+        text(metric.label, color, 48, x + column / 2, 376, column - 42);
+    });
+    ctx.textAlign = 'left';
+    details.forEach(({ text: value, color }, i) => {
+        const y = 452 + 50 * i;
+        if (color === BOARD_COLORS.head) rect('#18344b', 32, y, width - 64, 46);
+        text(value, color, 35, 46, y + 25, width - 92);
+    });
+    return { texture: office_texture(canvas), aspect: width / height };
 }
 
 /** A nameplate's height per line, office units. */

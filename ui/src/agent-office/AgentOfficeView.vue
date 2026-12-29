@@ -80,7 +80,7 @@ const full_layout = computed<OfficeLayout | null>(() =>
     rack.value ? build_office(rack.value.sessions, rack.value.focused, grouping.value) : null
 );
 const isolate = ref(false);
-const wall = ref(false);
+const wall = ref(floating.value);
 const current_room = computed(() => full_layout.value?.rooms.find((room) => room.desks.some((d) => d.agent.focused)));
 const seated = computed(() => {
     const data = rack.value;
@@ -101,7 +101,7 @@ function change_scenery() {
     scenery?.dispose();
     scenery = background.value === 'desks' ? null : create_scenery(background.value);
     if (scenery) {
-        if (layout.value) scenery.resize(layout.value.width, layout.value.depth);
+        if (layout.value && office) resize_stage(layout.value);
         scene?.add(scenery.group);
     }
     stage_dirty = true;
@@ -126,7 +126,7 @@ watch(floating, () => {
     office = new AgentOfficeScene(true, floating.value);
     office.group.visible = mode.value === 'office';
     scene.add(office.group);
-    wall.value = false;
+    wall.value = floating.value;
     user_moved = false;
     framed_size = '';
     sent_to = null;
@@ -1022,17 +1022,9 @@ function clear_hover(): void {
 function update_office(next: OfficeLayout | null): void {
     if (!office || !next) return;
     office.update(next);
-    scenery?.resize(next.width, next.depth);
     labels_dirty = true;
     update_resources();
     update_board();
-    // Re-frame while the operator has not taken the camera, and only when the
-    // office's footprint changed — never on a state flip.
-    const size = floating.value ? next.geometry_key : `${next.width.toFixed(1)}x${next.depth.toFixed(1)}`;
-    if (mode.value === 'office' && !user_moved && size !== framed_size) {
-        framed_size = size;
-        fit();
-    }
     follow_camera();
     // A hovered agent's tooltip follows its live state.
     if (hovered.value) hovered.value = agent_for(hovered.value.session);
@@ -1062,6 +1054,18 @@ function update_resources(): void {
     );
 }
 watch(() => [rack.value?.resources, stale.value], update_resources);
+function resize_stage(next: OfficeLayout): void {
+    if (!office) return;
+    const { width, depth, height } = office.stage_size(next);
+    scenery?.resize(width, depth, height);
+    // Reframe on new hardware, never on a metric tick or after a manual camera move.
+    const size = floating.value ? [next.geometry_key, width, depth, height].join('|') : next.width + 'x' + next.depth;
+    if (mode.value === 'office' && !user_moved && size !== framed_size) {
+        framed_size = size;
+        fit();
+    }
+}
+
 /** The wall monitor and the device bench beside it. Its counts are the layout's; its accounts and
  *  machines are the rack's, greyed once the rack stops answering (`office-board.ts` `board_lines`). */
 function update_board(): void {
@@ -1074,6 +1078,7 @@ function update_board(): void {
         floating.value && !wall.value ? [] : (rack.value?.board?.machines ?? []),
         aged
     );
+    resize_stage(layout.value);
 }
 watch(() => [rack.value?.board, stale.value, rack.value?.reachable, rack.value?.frozen], update_board);
 
@@ -1288,7 +1293,7 @@ function state_color(agent: OfficeAgent): string {
                         </select></label
                     >
                     <button v-if="!compact" type="button" :aria-pressed="wall" class="fui-control office__lens" @click="toggle_wall">
-                        {{ wall ? 'Hide' : 'Show' }} wall monitor
+                        {{ wall ? 'Hide' : 'Show' }} stats and laptops
                     </button>
                 </template>
             </div>
@@ -1518,7 +1523,12 @@ function state_color(agent: OfficeAgent): string {
             >
                 {{ isolate ? 'Show all rooms' : 'Isolate room' }}
             </button>
-            <button type="button" :aria-pressed="wall" title="Show or hide the wall monitor" @click="toggle_wall">
+            <button
+                type="button"
+                :aria-pressed="wall"
+                :title="floating ? 'Show or hide stats and laptops' : 'Show or hide the wall monitor'"
+                @click="toggle_wall"
+            >
                 <span>{{ counts.working }} working</span> <span>{{ counts.idle }} idle</span> <span>{{ counts.waiting }} waiting</span>
             </button>
         </div>

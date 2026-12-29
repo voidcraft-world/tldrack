@@ -31,6 +31,7 @@ import { standing_reason, type ProfileInfo } from './terminal-status-logic.ts';
 export interface BoardLine {
     text: string;
     color: string;
+    metric?: { value: number; label: string };
 }
 
 /** An account, as the monitor reads it. */
@@ -265,6 +266,10 @@ function plural(count: number, one: string, many: string): string {
     return `${count} ${count === 1 ? one : many}`;
 }
 
+function counter(value: number, label: string, color: string): BoardLine {
+    return { text: String(value).padStart(3) + ' ' + label, color: value ? color : BOARD_COLORS.dim, metric: { value, label } };
+}
+
 /**
  * The monitor's lines, top to bottom. The three counts always show, zeros included: a line
  * that comes and goes would move every line under it. `stale` (the rack stopped relaying)
@@ -278,15 +283,9 @@ export function board_lines(layout: OfficeLayout, board: OfficeBoardData | undef
             text: `RACK · ${plural(layout.agents, 'AGENT', 'AGENTS')}${layout.services ? ` · ${plural(layout.services, 'SERVICE', 'SERVICES')}` : ''}`,
             color: BOARD_COLORS.head,
         },
-        {
-            text: `${String(counts.working).padStart(3)} WORKING`,
-            color: counts.working ? display_state_color_css('busy') : BOARD_COLORS.dim,
-        },
-        {
-            text: `${String(counts.waiting).padStart(3)} ${counts.waiting === 1 ? 'NEEDS YOU' : 'NEED YOU'}`,
-            color: counts.waiting ? display_state_color_css('attention') : BOARD_COLORS.dim,
-        },
-        { text: `${String(counts.idle).padStart(3)} IDLE`, color: BOARD_COLORS.dim },
+        counter(counts.working, 'WORKING', display_state_color_css('busy')),
+        counter(counts.waiting, counts.waiting === 1 ? 'NEEDS YOU' : 'NEED YOU', display_state_color_css('attention')),
+        counter(counts.idle, 'IDLE', BOARD_COLORS.dim),
     ];
     const aged = (color: string): string => (stale ? BOARD_COLORS.dim : color);
     if (board?.accounts.length) {
