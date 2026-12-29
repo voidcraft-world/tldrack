@@ -72,6 +72,10 @@ that may be compared: two of one product say how much this machine's numbers mov
 whose module is not there yet is `MISSING` and fails. Do not edit the checkout during a run: it would no longer time one
 product, so it fails. The contract for a new case: owned by `scripts/speed_cases.py` (see the note there).
 
+`--case freshness` also needs a browser: Google Chrome, or `TLDRACK_E2E_BROWSER=bundled`. It changes five sources as they really
+change and times each one until its own row is painted. A run takes minutes, because the rack asks GitHub about open pull requests
+once a minute. What its times mean, and which failure is the product's: owned by `scripts/speed_freshness.py` (see the note there).
+
 Every kind that needs a rack runs it sealed (§ The sealed rack). A new kind whose code is not built yet gets a
 stub workflow that passes and names the change that builds it; none is a stub today.
 
