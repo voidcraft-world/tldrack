@@ -31,7 +31,7 @@ export interface SurfacePan {
  * A wall uses perpendicular depth even at its corners, a floor uses distance along the ray. */
 export function surface_pan(root: Object3D, raycaster: Raycaster, focused = false, half = 0, prior?: SurfacePan | null): SurfacePan | null {
     const hit = surface_hit(root, raycaster);
-    if (!hit?.face) return null;
+    if (!hit?.face || !raycaster.camera) return null;
     const object = hit.object;
     // A robot, chair or lamp in front of the floor isn't a wall.
     if (

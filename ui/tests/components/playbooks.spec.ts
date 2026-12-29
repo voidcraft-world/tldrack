@@ -813,6 +813,15 @@ test('Wrap fits a run in rows and restores its saved layout without changing the
     expect(page.get('.details h3').text()).toBe('Inspect 4');
     expect(page.get('.step .tags').text()).toContain('01');
     expect(page.find('.step .path').exists()).toBe(false);
+    const height = 300;
+    flow.vm.$emit(
+        'nodesChange',
+        steps.map(({ id }) => ({ id, type: 'dimensions', dimensions: { width: 260, height } }))
+    );
+    await flushPromises();
+    const rows = [...new Set(positions().map(({ y }) => y))].sort((a, b) => a - b);
+    expect(rows.length).toBeGreaterThan(1);
+    for (const [i, top] of rows.slice(1).entries()) expect(top - rows[i]).toBeGreaterThan(height);
     await wrap.trigger('click');
     expect(positions()).toEqual(original);
     expect(page.get('.step .path').text()).toBe(directories[0]);
