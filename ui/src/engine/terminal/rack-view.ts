@@ -60,7 +60,17 @@ import {
 } from './service-sessions.ts';
 import { island_stage, merge_note, pr_needs_fix, type PrMerge } from './pr-stage.ts';
 import { office_resources, type OfficeResources } from './office-resources.ts';
-import { device_rows, vitals_flag, type DeviceFlag, type DeviceRow, type DevicesState, type VitalsState } from './device-readout.ts';
+import {
+    device_icons,
+    device_rows,
+    vitals_flag,
+    vitals_icons,
+    type DeviceFlag,
+    type DeviceIcon,
+    type DeviceRow,
+    type DevicesState,
+    type VitalsState,
+} from './device-readout.ts';
 import type { DevicesHistory } from './device-history.ts';
 import type { RepoSlot } from './repo-payload.ts';
 
@@ -539,6 +549,11 @@ export interface RackPayload {
      * while every device is fine.
      */
     devices_flag?: DeviceFlag;
+    /**
+     * One icon per device for the section's head, set with `devices`. Closed, from the slow check, else from the
+     * last rows. Empty until either was read. Which, and why: `device-readout.ts` § ONE ICON PER DEVICE.
+     */
+    device_icons?: DeviceIcon[];
     /**
      * The day of each device's vitals, for the office's graphs (`device-history.ts`). Set with `devices`
      * only, so a bridge without the plugin carries none; absent until the first read.
@@ -1144,9 +1159,12 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
         payload.devices = [];
         payload.devices_open = input.devices_open ?? true;
     }
-    if (payload.devices !== undefined && payload.devices_open === false && input.devices_vitals !== undefined) {
-        const flag = vitals_flag(input.devices_vitals);
+    if (payload.devices !== undefined) {
+        const vitals = payload.devices_open === false ? input.devices_vitals : undefined;
+        const flag = vitals && vitals_flag(vitals);
         if (flag) payload.devices_flag = flag;
+        if (vitals) payload.device_icons = vitals_icons(vitals, input.devices_history);
+        else payload.device_icons = input.devices ? device_icons(input.devices, input.devices_history) : [];
     }
     if (payload.devices !== undefined && input.devices_history !== undefined) payload.devices_history = input.devices_history;
     if (input.closed !== undefined) payload.closed = input.closed;
