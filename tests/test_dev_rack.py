@@ -164,6 +164,54 @@ def test_write_config_refuses_a_sealed_plugin_that_listens(root, tmp_path):
         dev_rack.write_config(root, tmp_path)
 
 
+def test_a_sealed_profile_with_an_account_outside_the_root_is_refused(root):
+    inside = {"id": "one", "label": "ONE", "kind": "claude", "config_dir": str(root / "claude")}
+    files = dev_rack.write_config(root, profiles=(dev_rack.SHELL_PROFILE, inside))
+    written = json.loads(files["profiles.json"].read_text())
+    assert [profile["id"] for profile in written["profiles"]] == ["shell", "one"] and written["default"] == "shell"
+    for account in (Path.home() / ".claude", root.parent, root / ".." / "beside"):
+        with pytest.raises(dev_rack.RackError, match="outside the root: one"):
+            dev_rack.write_config(root, profiles=({**inside, "config_dir": str(account)},))
+    with pytest.raises(dev_rack.RackError, match="no profile"):
+        dev_rack.write_config(root, profiles=())
+
+
+SECRETS = (
+    "GH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "SSH_AUTH_SOCK",
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+    "XDG_CONFIG_HOME",
+    "GIT_SSH_COMMAND",
+)
+
+
+def test_an_isolated_rack_takes_no_login_and_no_home_and_rebuilds_the_same_environment(root, monkeypatch):
+    for name in SECRETS:
+        monkeypatch.setenv(name, "the-operators")
+    base = dev_rack.isolated_base(root, os.environ)
+    first = dev_rack.sealed_env(root, base=base)
+    assert not set(SECRETS) & set(first) and "the-operators" not in first.values()
+    assert first["HOME"] == str(root.resolve() / dev_rack.ISOLATED_HOME) and first["PATH"] == os.environ["PATH"]
+    rack = dev_rack.Rack(str(root.resolve()), 7781, 7791, ["tldrack"], None, isolated=True)
+    rack.save()
+    assert dev_rack.Rack.load(root) == rack and rack.env() == first
+    # A rack that asked for nothing keeps its caller's environment, as it always did.
+    assert dev_rack.Rack(str(root.resolve()), 7781, 7791).env()["GH_TOKEN"] == "the-operators"
+
+
+def test_a_start_directory_outside_the_root_and_a_second_environment_are_refused(root, tmp_path):
+    (root / "repo").mkdir(parents=True)
+    told = {"tldrack": ("false",), "say": lambda _: None}
+    for place in (tmp_path, root / "missing", Path(dev_rack.__file__).parents[1]):
+        with pytest.raises(dev_rack.RackError, match="not a directory under the root"):
+            dev_rack.start(root, free_port(), free_port(), seal=dev_rack.Seal(start_dir=place), **told)
+    with pytest.raises(dev_rack.RackError, match="takes no base"):
+        dev_rack.start(root, free_port(), free_port(), seal=dev_rack.Seal(isolated=True), base={}, **told)
+    assert not (root / dev_rack.RECORD_FILE).exists()
+
+
 LISTENS = "from http.server import ThreadingHTTPServer\n"
 SITE = Path(".venv/lib/python3.12/site-packages/voidcraft_world_bridge")
 
@@ -223,7 +271,7 @@ def test_a_rack_record_never_holds_the_environment(root):
     rack = dev_rack.Rack(str(root.resolve()), 7781, 7791, ["tldrack"], None)
     rack.save()
     body = json.loads((root / dev_rack.RECORD_FILE).read_text())
-    assert set(body) == {"root", "port", "status_port", "tldrack", "base_tmux_tmpdir"}
+    assert set(body) == {"root", "port", "status_port", "tldrack", "base_tmux_tmpdir", "isolated"}
     assert dev_rack.Rack.load(root) == rack
 
 

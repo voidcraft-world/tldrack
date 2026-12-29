@@ -151,6 +151,30 @@ def test_a_worker_double_runs_the_command_its_first_line_names(workers, tmp_path
 
 
 @pytest.mark.parametrize("cli", ["claude", "codex"])
+def test_a_speed_cases_key_is_told_with_its_times_and_runs_nothing(workers, tmp_path, cli):
+    here = tmp_path / review_double.FOLDER
+    record = here / "probes" / "1.jsonl"
+    controller, terminal = pty.openpty()
+    worker = subprocess.Popen([cli], env=workers, stdin=terminal, stdout=terminal, stderr=terminal)
+    try:
+        drew(controller)
+        drawn = b""
+        for nonce in ("0123456789abcdef", "fedcba9876543210"):
+            os.write(controller, f"speed-probe {nonce}\r".encode())
+            while f"received {nonce}".encode() not in drawn:
+                drawn += drew(controller)
+    finally:
+        worker.kill()
+        worker.wait(timeout=10)
+        os.close(controller)
+        os.close(terminal)
+    told = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()]
+    assert [one["nonce"] for one in told] == ["0123456789abcdef", "fedcba9876543210"]
+    assert all(0 < one["first"]["monotonic_ns"] <= one["last"]["monotonic_ns"] for one in told)
+    assert not (here / "workers" / "wt-one.json").exists()
+
+
+@pytest.mark.parametrize("cli", ["claude", "codex"])
 def test_a_worker_double_runs_what_the_prompt_on_its_command_line_names_then_takes_lines(workers, tmp_path, cli):
     """A playbook step's session starts with its first prompt, and with nothing before it on a CLI that needs no option."""
     ran = tmp_path / "ran"
