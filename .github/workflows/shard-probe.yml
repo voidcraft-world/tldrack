@@ -1,0 +1,29 @@
+name: shard-probe
+on:
+  push:
+    branches: [scratch/shard-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        shards: [4, 5, 6, 8]
+        try: [1, 2]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      - run: python3 scripts/ci_apt.py run "sudo apt-get install -y --no-install-recommends zsh"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 26
+      - run: |
+          sed -i 's/^test-shards = .*/test-shards = ${{ matrix.shards }}/' bridge/pyproject.toml
+          sed -i 's/^SLOWEST = .*/SLOWEST = 400/' scripts/projects.py
+          python3 scripts/projects.py --prepare bridge
+          python3 scripts/covered.py --run bridge --tests --budget 900 --save "$RUNNER_TEMP/c.json"
