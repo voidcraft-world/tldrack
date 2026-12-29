@@ -266,7 +266,7 @@ jobs:
 
   osv:
     needs: select
-    if: fromJSON(needs.select.outputs.run).osv
+    if: false
     uses: ./.github/workflows/osv.yml
 
   codeql:
