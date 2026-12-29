@@ -154,6 +154,7 @@ import {
     type FamilyFoldReadout,
 } from './family-fold.ts';
 import IslandGlyph from './IslandGlyph.vue';
+import DeviceCauses from './DeviceCauses.vue';
 import SectionBand from './SectionBand.vue';
 import { use_rack_layout } from './use-rack-layout.ts';
 const QuickTerminal = defineAsyncComponent(() => import('./QuickTerminal.vue'));
@@ -3560,7 +3561,7 @@ onUnmounted(() => {
                     <li
                         v-for="device in device_rows"
                         :key="device.key"
-                        :class="['device', `device--${device.tone}`, { 'device--has-memory': device.memory }]"
+                        :class="['device', `device--${device.tone}`, { 'device--has-memory': device.memory || device.causes }]"
                         :title="device.title"
                         :aria-label="device.title"
                     >
@@ -3591,17 +3592,18 @@ onUnmounted(() => {
                             </span>
                         </template>
                         <button
-                            v-if="device.memory"
+                            v-if="device.memory || device.causes"
                             type="button"
                             class="device__memory-toggle"
                             :style="{ gridRow: `1 / span ${Math.max(device.meters.length, 1)}` }"
                             :aria-expanded="memory_open"
-                            :aria-label="memory_open ? 'Hide memory breakdown by agent' : 'Show memory breakdown by agent'"
-                            :title="memory_open ? 'Hide memory breakdown by agent' : 'Show memory breakdown by agent'"
+                            :aria-label="memory_open ? 'Hide CPU by cause and memory by agent' : 'Show CPU by cause and memory by agent'"
+                            :title="memory_open ? 'Hide CPU by cause and memory by agent' : 'Show CPU by cause and memory by agent'"
                             @click="toggle_memory"
                         >
                             <span aria-hidden="true">{{ memory_open ? '▾' : '▸' }}</span>
                         </button>
+                        <DeviceCauses v-if="device.causes" :causes="device.causes" :open="memory_open" />
                         <ul v-if="device.memory && memory_open" class="device__memory">
                             <li v-for="row in device.memory.rows" :key="row.key" :title="row.title" :aria-label="row.title">
                                 <span class="device__memory-name">{{ row.label }}</span>

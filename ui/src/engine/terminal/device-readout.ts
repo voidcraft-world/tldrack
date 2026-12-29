@@ -27,6 +27,11 @@
  * meter is drawn while the CPU runs at `TEMP_SHOWN_C` or more, or the pack at `BATT_TEMP_SHOWN_C`, red past
  * the `_BAD_` line. Charged and cool, a laptop draws what a desktop does. The closed head names the worst of
  * every disk, battery and temperature (`vitals_flag`).
+ *
+ * ── WHAT THE CPU IS SPENT ON ────────────────────────────────────────────────
+ * This machine's row also says which KIND of work holds its cores (`device_causes`): open, a bar and the three
+ * largest causes; folded, the largest alone and only past `CAUSE_FOLDED_PCT` of the machine, because under that
+ * nothing has taken over. `other` is a cause like the rest: what cannot be named is said, never dropped.
  */
 import { host_label } from './local-host.ts';
 import { LIVE_QUIET_S, LeaseStatusSchema, type LeaseSlot, type LeaseStatus } from '@tldrack/schemas/resource-lease.ts';
@@ -58,6 +63,8 @@ export interface DeviceSample {
     error: string | null;
     /** This machine only, and null until its first read: `plugins/devices/devices_plugin/sessions.py`. */
     session_memory: SessionMemory | null;
+    /** This machine only; null until two samples, and where the plugin predates it. */
+    cpu_causes?: CpuCauses | null;
     /** A compute host only, and null until its first sample: what it runs, as named jobs. */
     jobs: HostJobs | null;
     /** This machine only, null until its first read: who holds each slot of the resource lease (`schemas/src/resource-lease.ts`). */
@@ -128,7 +135,15 @@ interface HostJobs {
     error?: string;
 }
 
-/** RSS per tmux session, largest first. A ranking, not an accounting: `sessions.py` says why. */
+/** What kinds of work this machine's CPU goes to, a mean over the last minute: `plugins/devices/devices_plugin/cause_meter.py`. */
+export interface CpuCauses {
+    window_s: number | null;
+    /** Cores of `other` that no process accounts for (the kernel, a process that came and went). */
+    unseen: number | null;
+    /** Largest first. */
+    causes: { cause: CauseKey; cores: number; sessions: { session: string; cores: number }[]; more: number }[];
+}
+
 interface TestGate {
     days: number | null;
     runs: number | null;
@@ -146,6 +161,7 @@ interface TestGate {
     error: string | null;
 }
 
+/** RSS per tmux session, largest first. A ranking, not an accounting: `sessions.py` says why. */
 interface SessionMemory {
     sessions: { session: string; rss: number; procs: number; cpu_pct?: number | null }[];
     age_s?: number;
@@ -235,6 +251,54 @@ function parse_session_memory(raw: unknown): SessionMemory | null {
         }),
         more: num_or_null(doc.more) ?? 0,
         orphans: { rss: num_or_null(orphans.rss) ?? 0, procs: num_or_null(orphans.procs) ?? 0 },
+    };
+}
+
+/**
+ * Every cause in the bar's fixed order, so a segment never changes places. What decides a process's cause:
+ * `plugins/devices/devices_plugin/causes.py`. The colours are held to this order: `DeviceCauses.vue`.
+ */
+const CAUSES = {
+    tests: ['TESTS', 'tests'],
+    browsers: ['BROWSERS', "agents' browsers"],
+    builds: ['BUILDS', 'checks and builds'],
+    files: ['FILES', 'file watching and indexing'],
+    agents: ['AGENTS', 'agents'],
+    tldrack: ['TLDRACK', 'tldrack'],
+    apps: ['APPS', 'your apps'],
+    other: ['OTHER', 'other'],
+} as const satisfies Record<string, readonly [label: string, words: string]>;
+export type CauseKey = keyof typeof CAUSES;
+const CAUSE_KEYS = Object.keys(CAUSES) as CauseKey[];
+
+/** A cause this page does not know (a newer plugin's) is added to `other`: its cores are never dropped. */
+function parse_cpu_causes(raw: unknown): CpuCauses | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const doc = raw as Record<string, unknown>;
+    if (!Array.isArray(doc.causes)) return null;
+    const by_key = new Map<CauseKey, CpuCauses['causes'][number]>();
+    for (const value of doc.causes as unknown[]) {
+        const row = (value ?? {}) as Record<string, unknown>;
+        const cores = num_or_null(row.cores);
+        if (cores === null) continue;
+        const cause = CAUSE_KEYS.find((key) => key === row.cause) ?? 'other';
+        const sessions = (Array.isArray(row.sessions) ? row.sessions : []).flatMap((entry: unknown) => {
+            const named = (entry ?? {}) as Record<string, unknown>;
+            const used = num_or_null(named.cores);
+            return typeof named.session === 'string' && used !== null ? [{ session: named.session, cores: used }] : [];
+        });
+        const known = by_key.get(cause);
+        by_key.set(cause, {
+            cause,
+            cores: cores + (known?.cores ?? 0),
+            sessions: [...(known?.sessions ?? []), ...sessions],
+            more: (num_or_null(row.more) ?? 0) + (known?.more ?? 0),
+        });
+    }
+    return {
+        window_s: num_or_null(doc.window_s),
+        unseen: num_or_null(doc.unseen),
+        causes: [...by_key.values()].sort((a, b) => b.cores - a.cores),
     };
 }
 
@@ -377,6 +441,7 @@ function parse_device(raw: unknown): DeviceSample | null {
         age_s: num_or_null(row.age_s),
         error: typeof row.error === 'string' ? row.error : null,
         session_memory: parse_session_memory(row.session_memory),
+        cpu_causes: parse_cpu_causes(row.cpu_causes),
         jobs: parse_jobs(row.jobs),
         lease: parse_lease(row.lease),
         test_gate: parse_test_gate(row.test_gate),
@@ -484,6 +549,8 @@ export interface DeviceRow {
     title: string;
     /** Which agent holds it. Absent on a device that does not report it. */
     memory?: DeviceMemory;
+    /** What kinds of work use its CPU. Absent on a device that does not report it. */
+    causes?: DeviceCauses;
     /** What a compute host runs. Absent on a device that does not report it. */
     jobs?: DeviceJobs;
     /** Who holds this machine's resource lease. Absent on a device that does not report it. */
@@ -500,6 +567,28 @@ interface DeviceLine {
     title: string;
     /** Drawn amber: something here needs a look. */
     warn: boolean;
+}
+
+/** This machine's CPU by cause: a bar and its three largest, or folded, the one that has taken over. */
+export interface DeviceCauses {
+    /** The bar: in the causes' fixed order, each a share of the whole machine, so what is empty is idle. */
+    segments: { key: CauseKey; pct: number }[];
+    /** The largest, each opening to the sessions it belongs to. */
+    top: DeviceCause[];
+    /** The largest cause while it uses over a quarter of the machine; null under that. */
+    folded: DeviceCause | null;
+    /** Every cause, for the tooltip. */
+    title: string;
+}
+
+export interface DeviceCause {
+    key: CauseKey;
+    label: string;
+    /** Cores: `4.1`. */
+    text: string;
+    title: string;
+    /** The sessions it belongs to, then what belongs to none. */
+    sessions: { key: string; label: string; text: string }[];
 }
 
 type JobTone = 'run' | 'held' | 'idle' | 'other';
@@ -567,6 +656,55 @@ function device_memory(memory: SessionMemory, labels: ReadonlyMap<string, string
                       text: memory_text(memory.orphans.rss),
                       title: `${memory.orphans.procs} agent or MCP processes that no rack session owns`,
                   },
+    };
+}
+
+/** Causes the open row names. The tooltip has the rest. */
+const CAUSES_NAMED = 3;
+/** A folded row names its largest cause past this share of the machine. */
+export const CAUSE_FOLDED_PCT = 25;
+/** Less than this reads `0.0`. */
+const CAUSE_SHOWN_CORES = 0.05;
+
+function device_causes(causes: CpuCauses, cores: number | null, labels: ReadonlyMap<string, string> | undefined): DeviceCauses {
+    const drawn = causes.causes.filter((row) => row.cores >= CAUSE_SHOWN_CORES);
+    const span = causes.window_s === null ? '' : `, last ${span_text(causes.window_s)}`;
+    const words = causes.causes.map((row) => {
+        const unseen = row.cause === 'other' && (causes.unseen ?? 0) >= CAUSE_SHOWN_CORES ? ` (${causes.unseen!.toFixed(1)} in no process)` : '';
+        return `${CAUSES[row.cause][1]} ${row.cores.toFixed(1)}${unseen}`;
+    });
+    const top = drawn.slice(0, CAUSES_NAMED).map((row): DeviceCause => {
+        const [label, name] = CAUSES[row.cause];
+        const text = row.cores.toFixed(1);
+        const rest = row.cores - row.sessions.reduce((sum, entry) => sum + entry.cores, 0);
+        return {
+            key: row.cause,
+            label,
+            text,
+            title: `${name}: ${text} cores${span}`,
+            sessions: [
+                ...row.sessions
+                    .filter((entry) => entry.cores >= CAUSE_SHOWN_CORES)
+                    .map((entry) => ({
+                        key: `session ${entry.session}`,
+                        label: labels?.get(entry.session) ?? entry.session,
+                        text: entry.cores.toFixed(1),
+                    })),
+                ...(rest >= CAUSE_SHOWN_CORES
+                    ? [{ key: 'rest', label: row.more ? `no session, or ${row.more} more` : 'no session', text: rest.toFixed(1) }]
+                    : []),
+            ],
+        };
+    });
+    const largest = drawn.at(0);
+    return {
+        segments: CAUSE_KEYS.flatMap((key) => {
+            const row = drawn.find((entry) => entry.cause === key);
+            return row && cores ? [{ key, pct: Math.round((row.cores / cores) * 1000) / 10 }] : [];
+        }),
+        top,
+        folded: largest && cores && (largest.cores / cores) * 100 > CAUSE_FOLDED_PCT ? top[0] : null,
+        title: `CPU by cause, in cores${span}: ${words.join(' · ')}`,
     };
 }
 
@@ -1095,6 +1233,7 @@ export function device_rows(state: DevicesState, labels?: ReadonlyMap<string, st
         }
         const row: DeviceRow = { key: device.name, label, tone, status, meters, title: sentence(label, device, meters, status, cached) };
         if (device.session_memory && device.state !== 'down') row.memory = device_memory(device.session_memory, labels);
+        if (device.cpu_causes && device.state !== 'down') row.causes = device_causes(device.cpu_causes, device.cores, labels);
         if (device.jobs && device.state !== 'down') row.jobs = device_jobs(device.name, device.jobs);
         if (device.lease && device.state !== 'down') row.lease = device_lease(device.lease);
         if (device.test_gate && device.state !== 'down') row.test_gate = device_test_gate(device.test_gate);

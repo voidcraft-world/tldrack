@@ -3,7 +3,7 @@
 The seam and its rules: owned by plugins/README.md — see the note there. What each key means is
 this plugin's README § Settings, and only there; this module validates them. A key that fails
 validation is logged and left at its default, and every default is the one that does less: off,
-no lease readout, no jobs stream, no test gate, no extra daemons.
+no lease readout, no jobs stream, no test gate, no extra daemons or causes.
 
 While the plugin is off, nothing past `enabled` is read: an off plugin resolves no command and
 touches no file.
@@ -14,8 +14,10 @@ from __future__ import annotations
 import os
 import shutil
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from devices_plugin.causes import CAUSES
 
 PLUGIN_NAME = "devices"
 ENABLE_HINT = f"set plugins.{PLUGIN_NAME}.enabled in settings.json, or press ENABLE on the Settings page's PLUGINS tab"
@@ -27,6 +29,7 @@ SECONDS_PLACEHOLDER = "{seconds}"
 #: pastes a whole file into a list should not become a thousand-argument command.
 MAX_JOBS_ARGS = 32
 MAX_DAEMONS = 32
+MAX_CAUSE_PATTERNS = 32
 MAX_ITEM_CHARS = 512
 
 Log = Callable[[str], None]
@@ -43,6 +46,8 @@ class DevicesSettings:
     test_gate: tuple[str, ...] | None = None
     #: Command-line substrings of processes launchd adopts on purpose (`sessions.py`).
     daemons: tuple[str, ...] = ()
+    #: Command-line substrings per cause, tried before the plugin's own (`causes.py`).
+    causes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 def read_settings(context: object, log: Log) -> DevicesSettings:
@@ -71,6 +76,7 @@ def parse_settings(raw: Mapping, log: Log) -> DevicesSettings:
         jobs=_jobs(raw.get("jobs"), log) if "jobs" in raw else None,
         test_gate=_test_gate(raw.get("test_gate"), log) if "test_gate" in raw else None,
         daemons=_daemons(raw.get("daemons"), log) if "daemons" in raw else (),
+        causes=_causes(raw.get("causes"), log) if "causes" in raw else {},
     )
 
 
@@ -152,3 +158,20 @@ def _daemons(value: object, log: Log) -> tuple[str, ...]:
         _reject(log, "daemons", f"must be a list of 1–{MAX_DAEMONS} non-empty strings; ignored")
         return ()
     return words
+
+
+def _causes(value: object, log: Log) -> dict[str, tuple[str, ...]]:
+    """`{cause: [substring, …]}`. A cause that does not validate is dropped alone: the rest still help."""
+    if not isinstance(value, Mapping):
+        _reject(log, "causes", f"must be an object of lists, by cause ({', '.join(CAUSES)}); ignored")
+        return {}
+    patterns = {}
+    for cause, markers in value.items():
+        words = _strings(markers, MAX_CAUSE_PATTERNS)
+        if cause not in CAUSES:
+            _reject(log, "causes", f"has no cause {str(cause)[:MAX_ITEM_CHARS]!r} (they are {', '.join(CAUSES)}); ignored")
+        elif words is None:
+            _reject(log, f"causes.{cause}", f"must be a list of 1–{MAX_CAUSE_PATTERNS} non-empty strings; ignored")
+        else:
+            patterns[cause] = words
+    return patterns
