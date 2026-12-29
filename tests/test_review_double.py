@@ -10,6 +10,7 @@ import select
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -317,3 +318,28 @@ def test_a_turn_is_judged_done_only_while_a_test_says_so(tmp_path):
     assert store.begin_open_work("wt-one", 5.0) == 7
     ((session, token, verdict),) = store.landed
     assert (session, token, verdict["ended_at"]) == ("wt-one", 7, 5.0)
+
+
+def test_its_github_lists_what_a_test_wrote_and_says_when_it_was_asked(workers, tmp_path):
+    here = tmp_path / review_double.FOLDER
+    listing = ["pr", "list", "--limit", "300", "--json", "number,headRefName", "--state"]
+    assert gh(workers, "auth", "status")[0] != 0  # no list, no repository: as every other journey has it
+    assert gh(workers, *listing, "open")[0] != 0
+    rows = [{"number": 401, "headRefName": "a", "state": "OPEN"}, {"number": 402, "headRefName": "b", "state": "MERGED"}]
+    (here / "index.json").write_text(json.dumps(rows), encoding="utf-8")
+    before = time.monotonic_ns()
+    assert gh(workers, "auth", "status")[0] == 0
+    assert json.loads(gh(workers, *listing, "open")[1]) == [{"number": 401, "headRefName": "a"}]
+    assert [row["number"] for row in json.loads(gh(workers, *listing, "all")[1])] == [401, 402]
+    query = "query=query { repository { p401: pullRequest(number:401) { state } p9: pullRequest(number:9) { state } } }"
+    status, said = gh(workers, "api", "graphql", "-f", query)
+    repository = json.loads(said)["data"]["repository"]
+    assert status == 0 and list(repository) == ["p401"]
+    assert (repository["p401"]["state"], repository["p401"]["mergeable"]) == ("OPEN", "MERGEABLE")
+    told = [json.loads(line) for line in (here / "index-answers.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [(line["asked"], line["states"]) for line in told] == [
+        ("open", {"401": "OPEN"}),
+        ("all", {"401": "OPEN", "402": "MERGED"}),
+    ]
+    assert before < told[0]["monotonic_ns"] < told[1]["monotonic_ns"] < time.monotonic_ns()
+    assert gh(workers, *merge())[0] != 0  # what else it is asked is `pulls.json`'s, which this test did not write
