@@ -26,6 +26,7 @@ const LEAVES = [
   'plan',
   'playbook-session',
   'playbooks',
+  'rack-events',
   'rack-metrics',
   'resource-lease',
   'review-summary',
