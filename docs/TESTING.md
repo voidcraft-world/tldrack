@@ -76,6 +76,9 @@ product, so it fails. The contract for a new case: owned by `scripts/speed_cases
 change and times each one until its own row is painted. A run takes minutes, because the rack asks GitHub about open pull requests
 once a minute. What its times mean, and which failure is the product's: owned by `scripts/speed_freshness.py` (see the note there).
 
+`--case bridge` says where the bridge's time goes, about six minutes a run. `python3 scripts/speed_bridge.py` then prints what each
+route did in its newest block and who started which command. What it measures: owned by `scripts/speed_bridge.py`.
+
 Every kind that needs a rack runs it sealed (§ The sealed rack). A new kind whose code is not built yet gets a
 stub workflow that passes and names the change that builds it; none is a stub today.
 
@@ -274,9 +277,13 @@ workflow `full` on a commit, because a green `ci` run there says only that the l
   15 seconds), which the journeys are there to see, so the shares run side by side instead. 240 leaves a share 2 minutes
   under the limit, which now only ends a hang.
   **When it fails**, read the slowest journey first: a wait longer than what it waits for, a reload that starts a
-  poll over. Only then add a share to the `shard` list of `journeys.yml`. Raising the number is neither. The hash deals
+  poll over. When every journey with a rack page open is slower and the others are not, it is the page: on 2026-12-29
+  the 3D view, drawn on a runner's CPU, had taken `session-switch.e2e.ts` from 30 seconds to 80 and two shares past 240, with
+  every test passing. A journey's pages now open without it unless the journey asks: owned by `ui/tests/e2e/harness.ts` — see the
+  note there. Only then add a share to the `shard` list of `journeys.yml`. Raising the number is neither. The hash deals
   every journey out again for each count, so add up the seconds of the new shares first: on 2026-12-27 three held 248 at
-  most, four would have held 247, five 240, and six 152.
+  most, four would have held 247, five 240, and six 152. On 2026-12-29 six are still the best count: they hold about 165 at
+  most, where five would hold 249, seven 230 and eight 198. Keep a share at 160 or so: the same tests can take half as long again.
 - **Property tests may add 5 seconds** to a suite the edit hook runs, at the fixed seed. A property that
   needs more examples to mean something runs them in the weekly random run.
 
@@ -429,7 +436,7 @@ reported, nor is a call under an `if` that tests the item. A `while`, and a `for
 are polls and retries: repeating the call is their point.
 Exit 1 is advisory for this script and Knip. Incomplete scans fail and strict link violations exit 3.
 
-The duplicate scanner uses weak mode with a minimum of five lines and 50 tokens. It looks for repeated
+The duplicate scanner uses weak mode with a minimum of six lines and 50 tokens. It looks for repeated
 messages within files and similar explanations across files. Tests, dependencies and build output are
 excluded. `npm run duplicates` reports locations. The verifier uses `--strict` so a finding fails the check.
 

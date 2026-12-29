@@ -1,14 +1,18 @@
-import { Matrix3, Mesh, PlaneGeometry, Spherical, Vector3, type Object3D, type Ray, type Raycaster } from 'three';
+import { BackSide, Matrix3, Mesh, PlaneGeometry, Spherical, Vector3, type Object3D, type Ray, type Raycaster } from 'three';
 import { OFFICE_CAMERA } from './office-camera.ts';
+
+type SurfaceRoot = Object3D | Object3D[];
 
 /** F and surface panning see the same solid face. Invisible selection boxes, names and
  * outline copies would intercept the ray before it reached the actual desk or monitor. */
-export function surface_hit(root: Object3D, raycaster: Raycaster) {
-    root.updateWorldMatrix(true, true);
+export function surface_hit(root: SurfaceRoot, raycaster: Raycaster) {
     const surfaces: Mesh[] = [];
-    root.traverseVisible((object) => {
-        if (object instanceof Mesh && object.material.visible && object.name !== 'office-outline-glow') surfaces.push(object);
-    });
+    for (const group of Array.isArray(root) ? root : [root]) {
+        group.updateWorldMatrix(true, true);
+        group.traverseVisible((object) => {
+            if (object instanceof Mesh && object.material.visible && object.name !== 'office-outline-glow') surfaces.push(object);
+        });
+    }
     return raycaster.intersectObjects(surfaces, false)[0];
 }
 
@@ -19,6 +23,8 @@ export function surface_hit(root: Object3D, raycaster: Raycaster) {
 // would throw the camera across the room for a few pixels.
 const MIN_REACH = 16;
 const FLOOR = { facing: 0.3, incidence: 0.2, reach: 5, square: 0.88, extended: 7 };
+// FIT looks down as little as 14 degrees over a single row of floating agents.
+const ISLAND_FLOOR = { ...FLOOR, facing: 0.22 };
 const WALL = { facing: 0.6, incidence: 0.3, reach: 0.9, square: 0.95, extended: 1.8 };
 
 export interface SurfacePan {
@@ -29,12 +35,24 @@ export interface SurfacePan {
 
 /** Hover and press share a test. A slight retreat on the same face keeps the cue steady.
  * A wall uses perpendicular depth even at its corners, a floor uses distance along the ray. */
-export function surface_pan(root: Object3D, raycaster: Raycaster, focused = false, half = 0, prior?: SurfacePan | null): SurfacePan | null {
+export function surface_pan(
+    root: SurfaceRoot,
+    raycaster: Raycaster,
+    focused = false,
+    half = 0,
+    prior?: SurfacePan | null
+): SurfacePan | null {
     const hit = surface_hit(root, raycaster);
-    if (!hit?.face) return null;
+    const { camera } = raycaster;
+    // A ray that no camera cast has no view to judge: the operator is facing nothing.
+    if (!hit?.face || !camera) return null;
     const object = hit.object;
+    const room = object.name === 'porcelain';
+    const platform = object.name === 'agent-tile' || object.parent?.name === 'agent-tile' || object.name === 'bot-island';
     // A robot, chair or lamp in front of the floor isn't a wall.
     if (
+        !room &&
+        !platform &&
         !(object instanceof Mesh && object.geometry instanceof PlaneGeometry) &&
         object.parent?.name !== 'board' &&
         object.parent?.name !== 'device-hinge' &&
@@ -43,11 +61,16 @@ export function surface_pan(root: Object3D, raycaster: Raycaster, focused = fals
     )
         return null;
     const normal = hit.face.normal.clone().applyNormalMatrix(new Matrix3().getNormalMatrix(object.matrixWorld));
+    // The cutaway room draws the inside of a box. Three reports the outward triangle normal.
+    if (object instanceof Mesh && object.material.side === BackSide) normal.negate();
+    // Crossing a rim or a little hillside still grabs the level of the platform.
+    if (platform) normal.set(0, 1, 0);
     const floor = normal.y > Math.SQRT1_2;
     const incidence = -normal.dot(raycaster.ray.direction);
-    const face = floor ? FLOOR : WALL;
+    const island_floor = room || platform || object.name === 'coast-floor';
+    const face = floor ? (island_floor ? ISLAND_FLOOR : FLOOR) : WALL;
     if (normal.y < -Math.SQRT1_2 || incidence < face.incidence) return null;
-    const aim = -normal.dot(raycaster.camera.getWorldDirection(new Vector3()));
+    const aim = -normal.dot(camera.getWorldDirection(new Vector3()));
     const continuing = prior && normal.dot(prior.normal) > 0.9999;
     const minimum = face.facing - (continuing ? 0.035 : 0);
     const extended = aim >= face.square - (continuing && prior.extended ? 0.012 : 0);

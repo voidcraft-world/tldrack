@@ -8,6 +8,7 @@
  *
  * The planted break: `position: absolute; left: 8px; bottom: 8px` on `.office__stale` in `src/agent-office/AgentOfficeView.vue` puts
  * STALE under the map, and fails this at the sizes under 400 pixels wide.
+ * A dock that keeps less room than the lens column takes (`padding-top: 60px` on `.office__dock`) draws the lens over it.
  */
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
@@ -28,6 +29,7 @@ const NARROW = [
     { width: 380, height: 700 },
     { width: 340, height: 320 },
     { width: 470, height: 400 },
+    { width: 470, height: 320 },
 ] as const;
 const WIDE = { width: 900, height: 600 } as const;
 
@@ -45,7 +47,7 @@ describe('the standalone Office in a small window', () => {
     let map: Locator;
 
     before(async () => {
-        await start_rack();
+        await start_rack({ scene: true });
         page = await open_page(OFFICE_PAGE);
         stale = page.getByText('STALE', { exact: true });
         map = page.getByRole('complementary', { name: 'Selected agent activity' });
@@ -62,7 +64,12 @@ describe('the standalone Office in a small window', () => {
         const row = await box_of(page.getByRole('status', { name: 'Current session' }));
         assert.ok(canvas.y + canvas.height <= row.y, `3D canvas covers the session bar at ${at}: ${JSON.stringify({ canvas, row })}`);
         assert.ok(tag.x >= 0 && tag.y >= 0 && tag.x + tag.width <= size.width && tag.y + tag.height <= size.height, `STALE leaves the window at ${at}`);
-        const others = { 'the activity map': map, 'the lens': page.getByLabel('Office vision'), 'the camera controls': page.locator('.office__tools') };
+        const others = {
+            'the activity map': map,
+            'the Scene button': page.getByRole('button', { name: 'Scene settings' }),
+            'the lens': page.getByLabel('Office vision'),
+            'the camera controls': page.locator('.office__tools'),
+        };
         for (const [name, part] of Object.entries(others)) {
             const box = await box_of(part);
             assert.ok(apart(tag, box), `STALE and ${name} overlap at ${at}: ${JSON.stringify({ tag, box })}`);
@@ -70,6 +77,9 @@ describe('the standalone Office in a small window', () => {
     }
 
     test('a focused session opens the map, and old data says STALE', async () => {
+        // Held from before the data is sent: a page slow enough to draw it late would find it old already.
+        const sent_at = Date.now();
+        await page.clock.setFixedTime(sent_at);
         await page.evaluate((name) => {
             const channel = new BroadcastChannel(name);
             const sessions = [{ session: 'demo', state: 'busy', live: true, activity: { zone: 'terminal', tool: 'Bash', detail: 'npm test' } }];
@@ -78,7 +88,7 @@ describe('the standalone Office in a small window', () => {
         }, OFFICE_CHANNEL);
         await map.getByRole('status').waitFor({ timeout: UI_TIMEOUT_MS });
         assert.equal(await stale.count(), 0);
-        await page.clock.setFixedTime(Date.now() + OFFICE_STALE_MS + 5_000);
+        await page.clock.setFixedTime(sent_at + OFFICE_STALE_MS + 5_000);
         await stale.waitFor({ timeout: UI_TIMEOUT_MS });
     });
 

@@ -20,6 +20,12 @@ A repository may LINK its worktrees' folders to one shared folder, so a conversa
 Then the name says nothing: one agent anywhere would date every tree. For a shared folder each transcript is read
 instead, for the directories it names itself.
 
+WHEN A LEAD RUN NEEDS A BRANCH. An open run holds every branch it names. A change step that is closed with proof its
+PR merged (`lead/close.py` § MERGE EVIDENCE) is finished work under an open run: `lead_closed_at` says when it closed,
+and the plugin decides how long after that the tree stays. The lead may still read it, so for these trees alone the
+end of each live session's transcript is read too, and a line that names the tree dates it (`last_active_at`). A line
+that names many trees is a listing (`git worktree list`), not a use, and dates none.
+
 NOT KNOWN IS NOT NO. `TreeUse` answers None until the handler has bound it, and an error passes through: the caller keeps
 every tree it could not ask about.
 """
@@ -32,8 +38,10 @@ import re
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from functools import lru_cache
 
+from tldrack.lead.close import merge_proof
 from tldrack.lead.runs import branch_for
 
 #: One tree the plugin asks about: `{path, branch, session}`.
@@ -42,6 +50,12 @@ Tree = Mapping[str, str | None]
 #: How much of a transcript's start, and of its end, is read for the directories it names.
 TRANSCRIPT_END_BYTES = 65_536
 TRANSCRIPT_CWD = re.compile(rb'"cwd":\s*("(?:[^"\\]|\\.)*")')
+
+#: How much of the end of a live session's transcript is read for the trees it names.
+MENTION_TAIL_BYTES = 4 * 1024 * 1024
+#: A line naming more trees than this lists them; it does not work in them.
+MENTIONED_TREES_MAX = 6
+TRANSCRIPT_STAMP = re.compile(rb'"timestamp":\s*"(\d{4}-\d\d-\d\dT[0-9:.]+)Z"')
 
 
 @dataclass(frozen=True)
@@ -53,6 +67,8 @@ class Lane:
     branch: str
     run: str
     below: bool = False
+    #: When the step that owns `branch` closed, its PR proven merged. None: the run still needs the branch.
+    closed_at: float | None = None
 
     def holds(self, repo: str, branch: str | None) -> bool:
         if branch is None or self.repo not in (None, repo):
@@ -72,6 +88,8 @@ class Known:
     transcripts: list[tuple[str, float]] = field(default_factory=list)
     #: `(a directory a transcript in a shared folder worked in, that transcript's write)`.
     worked: list[tuple[str, float]] = field(default_factory=list)
+    #: The transcript of each live session, read only when a finished step's tree is asked about.
+    talking: list[str] = field(default_factory=list)
 
 
 def transcript_folder(path: str) -> str:
@@ -120,16 +138,57 @@ def newest_transcripts(roots: Iterable[str]) -> tuple[list[tuple[str, float]], l
     return folders, places
 
 
+@lru_cache(maxsize=256)
+def _named_in(path: str, size: int, _written: int, folder: str, names: frozenset[str]) -> dict[str, float]:
+    """`{name: when a line last named it}` near a transcript's end, for the trees called `names` in a directory called
+    `folder`. A line with no time of its own is skipped. Kept until the file is written again."""
+    named: dict[str, float] = {}
+    tree = re.compile(rb"/" + re.escape(folder.encode()) + rb"/([A-Za-z0-9_-][A-Za-z0-9._-]*)")
+    with open(path, "rb") as handle:
+        handle.seek(max(0, size - MENTION_TAIL_BYTES))
+        for line in handle.read(MENTION_TAIL_BYTES).split(b"\n"):
+            found = names & {name.rstrip(b".").decode() for name in tree.findall(line)}
+            stamp = TRANSCRIPT_STAMP.search(line) if 0 < len(found) <= MENTIONED_TREES_MAX else None
+            if stamp is None:
+                continue
+            at = datetime.fromisoformat(stamp[1].decode()[:19] + "+00:00").timestamp()
+            for name in found:
+                named[name] = max(at, named.get(name, at))
+    return named
+
+
+def mentioned(wanted: list[str], trees: Iterable[str], transcripts: Iterable[str]) -> dict[str, float]:
+    """`{path: when a live session last named it}` for the `wanted` ones of `trees`. An unreadable transcript raises: a
+    tree is never called unmentioned because nobody could look."""
+    found: dict[str, float] = {}
+    beside: dict[str, set[str]] = {}
+    for path in trees if wanted else ():
+        parent, name = os.path.split(path.rstrip("/"))
+        beside.setdefault(parent, set()).add(name)
+    for file in transcripts if wanted else ():
+        stat = os.stat(file)
+        for parent, names in beside.items():
+            named = _named_in(file, stat.st_size, stat.st_mtime_ns, os.path.basename(parent), frozenset(names))
+            for path in wanted:
+                at = named.get(os.path.basename(path.rstrip("/"))) if os.path.dirname(path.rstrip("/")) == parent else None
+                if at is not None:
+                    found[path] = max(at, found.get(path, at))
+    return found
+
+
 def _holder(place: str, keys: list[str], separator: str) -> str | None:
     """The longest of `keys` that is `place` or holds it. `keys` come longest first."""
     return next((key for key in keys if place == key or place.startswith(key + separator)), None)
 
 
 def uses(repo: str, trees: list[Tree], known: Known, now: float) -> dict[str, dict]:
-    """`{path: {sessions: [{session, state, attached, exited, inside}], last_active_at, lead}}` for every tree.
-    `inside` is the working directory's word alone: a session that only acts in the tree from elsewhere is not in it.
-    Pure but for `realpath`: `/tmp` is `/private/tmp` on macOS, and either side may be spelled the other way."""
-    found: dict[str, dict] = {str(t["path"]): {"sessions": [], "last_active_at": None, "lead": None} for t in trees}
+    """`{path: {sessions: [{session, state, attached, exited, inside}], last_active_at, lead, lead_closed_at}}` for
+    every tree. `inside` is the working directory's word alone: a session that only acts in the tree from elsewhere is
+    not in it. Pure but for `realpath` (`/tmp` is `/private/tmp` on macOS, and either side may be spelled the other way)
+    and `mentioned`."""
+    found: dict[str, dict] = {
+        str(t["path"]): {"sessions": [], "last_active_at": None, "lead": None, "lead_closed_at": None} for t in trees
+    }
     real = {os.path.realpath(path): path for path in found}
     by_length = sorted(real, key=len, reverse=True)
     folders = {transcript_folder(path): given for path, given in real.items()}
@@ -172,23 +231,42 @@ def uses(repo: str, trees: list[Tree], known: Known, now: float) -> dict[str, di
         if holder is not None:
             active(folders[holder], written)
     for tree in trees:
-        lane = next((lane for lane in known.lanes if lane.holds(repo, tree.get("branch"))), None)
-        if lane is not None:
-            found[str(tree["path"])]["lead"] = lane.run
+        held = [lane for lane in known.lanes if lane.holds(repo, tree.get("branch"))]
+        if held:
+            found[str(tree["path"])].update(lead=held[0].run, lead_closed_at=finished_at(held))
+    finished = [path for path, use in found.items() if use["lead_closed_at"] is not None]
+    for path, at in mentioned(finished, found, known.talking).items():
+        active(path, at)
     return found
+
+
+def finished_at(held: list[Lane]) -> float | None:
+    """When the last step that owns a branch closed, or None while any lane still needs it. The run's own name pattern
+    (`below`) covers its closed steps too, so it holds a branch only when no step of that run names it."""
+    steps = [lane for lane in held if not lane.below]
+    closed = [lane.closed_at for lane in steps if lane.closed_at is not None]
+    patterns = {lane.run for lane in held if lane.below}
+    return max(closed) if closed and len(closed) == len(steps) and patterns <= {lane.run for lane in steps} else None
 
 
 def lead_lanes(runs: Iterable[Mapping], steps_of: Callable[[str], Iterable[Mapping]]) -> list[Lane]:
     """The branches of the open LEAD runs: every one a run names after itself (`lead/runs.py` `branch_for`), each
-    step's recorded branch, and the branch the run lands on."""
+    step's recorded branch with when that step was finished, and the branch the run lands on."""
     lanes: list[Lane] = []
     for run in runs:
         run_id, repo = str(run["id"]), run.get("repo")
         label = f"{run_id} ({run['title']})" if run.get("title") else run_id
         lanes.append(Lane(repo, branch_for(run_id, ""), label, below=True))
-        named = {run.get("base"), *(step.get("branch") for step in steps_of(run_id))}
-        lanes += [Lane(repo, branch, label) for branch in sorted(b for b in named if isinstance(b, str) and b)]
+        named = [(run.get("base"), None), *((step.get("branch"), _closed_at(step)) for step in steps_of(run_id))]
+        lanes += [Lane(repo, branch, label, closed_at=at) for branch, at in named if isinstance(branch, str) and branch]
     return lanes
+
+
+def _closed_at(step: Mapping) -> float | None:
+    """When a change step closed with its merge proven. A step closed on an open PR, or a report, has no such proof."""
+    at = step.get("closed_at")
+    finished = step.get("state") == "closed" and merge_proof(step) is not None
+    return float(at) if finished and isinstance(at, (int, float)) and not isinstance(at, bool) else None
 
 
 class TreeUse:

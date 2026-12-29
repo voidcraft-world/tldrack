@@ -809,10 +809,29 @@ test('Wrap fits a run in rows and restores its saved layout without changing the
     await wrap.trigger('click');
     expect(wrap.attributes('aria-pressed')).toBe('true');
     expect(new Set(positions().map(({ y }) => y)).size).toBeGreaterThan(1);
+    // The browser measures a card that its text made tall. Wrap then lays the board out so that no other card is on it.
+    const height = 320;
+    const covered = () => {
+        const [tall, ...others] = positions();
+        return others.filter(({ x, y }) => Math.abs(x - tall!.x) < 1 && y < tall!.y + height).length;
+    };
+    expect(covered()).toBeGreaterThan(0);
+    flow.vm.$emit('nodesChange', [{ id: 's0', type: 'dimensions', dimensions: { width: 280, height } }]);
+    await flushPromises();
+    expect(covered()).toBe(0);
     expect(flow.props('edges')).toHaveLength(9);
     expect(page.get('.details h3').text()).toBe('Inspect 4');
     expect(page.get('.step .tags').text()).toContain('01');
     expect(page.find('.step .path').exists()).toBe(false);
+    // With every card that tall, each row clears the one above it.
+    flow.vm.$emit(
+        'nodesChange',
+        steps.map(({ id }) => ({ id, type: 'dimensions', dimensions: { width: 260, height } }))
+    );
+    await flushPromises();
+    const rows = [...new Set(positions().map(({ y }) => y))].sort((a, b) => a - b);
+    expect(rows.length).toBeGreaterThan(1);
+    for (const [i, top] of rows.slice(1).entries()) expect(top - rows[i]).toBeGreaterThan(height);
     await wrap.trigger('click');
     expect(positions()).toEqual(original);
     expect(page.get('.step .path').text()).toBe(directories[0]);

@@ -1,5 +1,6 @@
 """tree_use.py: who is in a worktree, when an agent last worked there, and whether an open LEAD run needs its branch."""
 
+import json
 import os
 
 import pytest
@@ -8,6 +9,7 @@ from tldrack.lead.runs import branch_for
 from tldrack.tree_use import Known, Lane, TreeUse, lead_lanes, newest_transcripts, transcript_folder, uses
 
 NOW = 1_000_000.0
+NOBODY = {"sessions": [], "last_active_at": None, "lead": None, "lead_closed_at": None}
 
 
 @pytest.fixture
@@ -32,7 +34,7 @@ def used(trees, **known):
 
 
 def test_a_tree_nobody_touched_is_still_answered_for(trees):
-    assert used(trees) == {name: {"sessions": [], "last_active_at": None, "lead": None} for name in ("door", "door-bell", "lamp")}
+    assert used(trees) == dict.fromkeys(("door", "door-bell", "lamp"), NOBODY)
 
 
 @pytest.mark.parametrize(
@@ -71,7 +73,7 @@ def test_a_session_that_never_reported_was_active_when_it_started(trees):
 def test_a_session_that_is_gone_dates_the_tree_and_is_not_in_it(trees):
     dead = row(cwd=trees[0]["path"], live=False, age_seconds=900)
     found = used(trees, rows=[dead], left=[("old", trees[0]["path"], NOW - 300), ("wt-feat-lamp", None, NOW - 40)])
-    assert found["door"] == {"sessions": [], "last_active_at": NOW - 300, "lead": None}
+    assert found["door"] == {**NOBODY, "last_active_at": NOW - 300}
     assert found["lamp"]["last_active_at"] == NOW - 40
 
 
@@ -127,6 +129,66 @@ def test_an_open_run_holds_its_own_branches_its_steps_and_its_base():
 
 def test_a_run_with_no_repository_named_holds_the_branch_in_any(trees):
     assert used(trees, lanes=[Lane(None, "feat/door", "R1")])["door"]["lead"] == "R1"
+
+
+def step(branch, state="closed", merged=True, **fields):
+    record = {"pr": 7, "head": "a" * 40, "at": NOW - 90} if merged else None
+    return {"branch": branch, "state": state, "kind": "change", "closed_at": NOW - 80, "merged": record, **fields}
+
+
+@pytest.mark.parametrize(
+    ("steps", "closed_at"),
+    [
+        ([step("feat/door")], NOW - 80),
+        ([step("feat/door", merged=False)], None),
+        ([step("feat/door", state="reopened")], None),
+        ([step("feat/door", kind="report")], None),
+        ([step("feat/door", closed_at=None)], None),
+        ([step("feat/door"), step("feat/door", state="working")], None),
+        ([step("feat/door"), step("feat/door", closed_at=NOW - 10)], NOW - 10),
+    ],
+    ids=["closed and merged", "no merge proof", "reopened", "a report", "no time", "a second step works on it", "two closed"],
+)
+def test_a_run_says_when_the_step_of_a_branch_was_finished(trees, steps, closed_at):
+    lanes = lead_lanes([{"id": "R7", "repo": "shop", "base": "main"}], lambda _run: steps)
+    found = used(trees, lanes=lanes)["door"]
+    assert (found["lead"], found["lead_closed_at"]) == ("R7", closed_at)
+
+
+def test_a_finished_step_never_frees_the_runs_base_or_a_branch_no_step_names():
+    steps = {"R7": [step(branch_for("R7", "s1")), step("feat/base")], "R8": []}
+    runs = [{"id": "R7", "repo": "shop", "base": "feat/base"}, {"id": "R8", "repo": "shop", "base": branch_for("R7", "s1")}]
+    tree = [{"path": f"/none/{n}", "branch": b, "session": None} for n, b in enumerate(("feat/base", branch_for("R7", "s1-fix")))]
+    found = uses("shop", tree, Known(rows=[], lanes=lead_lanes(runs[:1], steps.__getitem__)), NOW)
+    assert [(use["lead"], use["lead_closed_at"]) for use in found.values()] == [("R7", None)] * 2
+    own = [{"path": "/none/s1", "branch": branch_for("R7", "s1"), "session": None}]
+    alone, shared = (uses("shop", own, Known(rows=[], lanes=lead_lanes(r, steps.__getitem__)), NOW) for r in (runs[:1], runs))
+    assert alone["/none/s1"]["lead_closed_at"] == NOW - 80 and shared["/none/s1"]["lead_closed_at"] is None
+
+
+def said(stamp, *names):
+    return json.dumps({"timestamp": stamp, "text": " ".join(f"cd ~/trees/{name}/src" for name in names)})
+
+
+def test_a_live_session_that_names_a_finished_tree_dates_it(tmp_path):
+    root = tmp_path.resolve() / "trees"
+    names = ["door", "door-bell", *(f"t{n}" for n in range(8))]
+    made = [{"path": str(root / name), "branch": f"feat/{name}", "session": None} for name in names]
+    talk = tmp_path / "talk.jsonl"
+    listing = said("1970-01-12T13:40:00.000Z", *names)
+    talk.write_text("\n".join([said("1970-01-12T13:30:00.123Z", "door"), said("1970-01-12T13:00:00Z", "door"), listing, "{cut"]))
+    closed = [Lane("shop", tree["branch"], "R7", closed_at=NOW - 80) for tree in made if tree["branch"] != "feat/t0"]
+    found = uses("shop", made, Known(rows=[], lanes=closed, talking=[str(talk)]), NOW)
+    at = {os.path.basename(path): use["last_active_at"] for path, use in found.items()}
+    # Named by its whole name, at the newest line that is no listing of every tree.
+    assert at["door"] == 999_000 and set(at.values()) == {999_000, None} and at["door-bell"] is None
+
+
+def test_a_transcript_nobody_can_read_is_not_silence(trees):
+    gone = Known(rows=[], lanes=[Lane("shop", "feat/door", "R7", closed_at=NOW - 80)], talking=["/none/talk.jsonl"])
+    with pytest.raises(OSError):
+        uses("shop", trees, gone, NOW)
+    assert uses("shop", trees, Known(rows=[], talking=["/none/talk.jsonl"]), NOW)  # no finished tree: nothing is read
 
 
 def test_not_bound_is_not_known_and_an_error_is_not_an_answer(trees):

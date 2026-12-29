@@ -23,6 +23,17 @@ A closed list of names that a tool makes again (`REBUILDABLE_DIRS`), plus what t
 `.tldrack/worktree.json` (`rebuildable`). Anything else keeps the tree and is named: a `.env`, a log, a result. A
 symlink is never at risk, wherever it points: removing the tree removes the link, and git does not follow it.
 
+A repository can also name results it wants to keep but not in the tree (`preserve`). Those are COPIED to
+`KEPT_DIR_NAME/<branch>-<tip>/` beside the plugin's other state, after the last question and before anything goes. A
+copy that fails keeps the tree. More than `PRESERVE_MAX_BYTES` keeps it too: a disk is not freed by filling it.
+Nothing here ever deletes a copy.
+
+── A finished step of a LEAD run ──────────────────────────────────────────────
+An open run holds its branches, and a long run held a hundred finished trees. The bridge says when a step closed with
+its merge proven (`lead_closed_at`, `bridge/tldrack/tree_use.py`), and that step's tree goes `LEAD_STEP_WAIT_HOURS`
+later, by every other rule here. The run's task group lets go of that lane too, once it reads the lane as delivered. Any
+other task group still holds all its lanes until it is complete: nobody has said its parent is done with them.
+
 ── A pass ─────────────────────────────────────────────────────────────────────
 One repository, at most `REMOVALS_MAX` trees, one at a time, at low priority (`create.low_priority`), oldest first.
 The first surprise ends it: a tree that was free a moment ago and is refused now, or a git error, means this
@@ -46,9 +57,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
@@ -56,8 +68,9 @@ from typing import NamedTuple
 from worktree import create as create_mod
 from worktree import landing as landing_mod
 from worktree.listing import main_worktree_path
-from worktree.names import display_path, is_managed_path, session_name_for
+from worktree.names import display_path, is_managed_path, session_name_for, slugify
 from worktree.row_store import load_store_file, persist_atomically
+from worktree.task_groups import delivered
 
 #: The bridge's switch (`bridge/tldrack/features.py`). A plugin cannot import the host, so this is its copy.
 AUTO_CLEANUP = "auto_cleanup"
@@ -66,6 +79,8 @@ WAIT_HOURS_DEFAULT = 24
 WAIT_HOURS_MAX = 24 * 90
 #: A branch with no commit of its own: a tree somebody made and has not started in yet looks exactly like it.
 NO_WORK_WAIT_HOURS = 72
+#: After a step of a LEAD run that is still open closed: the lead may read a neighbour's tree for a while.
+LEAD_STEP_WAIT_HOURS = 48
 REMOVALS_MAX = 5
 
 #: Between two passes, and before the first one after a start or after the switch goes on: time to change one's mind.
@@ -81,6 +96,10 @@ SETTLE_POLL_SECONDS = 2.0
 STATUS_TIMEOUT_SECONDS = 60
 HOUR = 3600.0
 
+#: The most ignored results one tree may have copied out of it.
+PRESERVE_MAX_BYTES = 200_000_000
+
+KEPT_DIR_NAME = "worktree-kept-files"
 LOG_FILE_NAME = "worktree-auto-cleanup.jsonl"
 STATE_FILE_NAME = "worktree-auto-cleanup.json"
 WAIT_FILE_NAME = "worktree-auto-cleanup-wait.json"
@@ -121,6 +140,13 @@ class Keep(NamedTuple):
     reason: str
 
 
+class GroupLane(NamedTuple):
+    """A branch of an unfinished task group, and whether its own work already reached the base."""
+
+    group: str
+    delivered: bool
+
+
 UNKNOWN = "unknown"
 
 
@@ -149,7 +175,7 @@ def listing_keep(
     managed: bool,
     creating: bool,
     publishing: bool,
-    group: str | None,
+    lane: GroupLane | None,
 ) -> Keep | None:
     """What the listing, the ladder and this plugin's own jobs say. Pure."""
     if not managed:
@@ -171,13 +197,17 @@ def listing_keep(
     pr = row.get("pr") or {}
     if pr.get("state") == "open":
         return Keep("pr", f"PR #{pr.get('number')} is open")
-    if group is not None:
-        return Keep("task_group", f"part of the unfinished task group '{group}'")
+    if lane is not None and not lane.delivered:
+        return _group_keep(lane)
     if row.get("landed") is not True:
         if row.get("content") == "pending":
             return Keep("checking", "still being checked")
         return Keep("unproven", f"not proven landed in {base}")
     return None
+
+
+def _group_keep(lane: GroupLane) -> Keep:
+    return Keep("task_group", f"part of the unfinished task group '{lane.group}'")
 
 
 def has_own_work(row: dict) -> bool:
@@ -192,12 +222,24 @@ def wait_seconds(row: dict, wait_hours: float) -> float:
 # ── rule 3 ─────────────────────────────────────────────────────────────────
 
 
-def use_keep(use: dict | None, occupants: list[str] | None, *, now: float, wait: float) -> Keep | None:
+def use_keep(
+    use: dict | None, occupants: list[str] | None, *, now: float, wait: float, lane: GroupLane | None = None
+) -> Keep | None:
     """Who uses it: the bridge's word (`tree_use` in the context) and `lsof`'s. Pure."""
     if use is None:
         return Keep(UNKNOWN, "this bridge cannot say who uses it")
-    if use.get("lead"):
+    # Absent on a bridge from before it: then every lane of an open run stays, as it did.
+    closed_at = use.get("lead_closed_at") if use.get("lead") else None
+    if use.get("lead") and closed_at is None:
         return Keep("lead", f"a lane of the unfinished LEAD run {use['lead']}")
+    if lane is not None and closed_at is None:
+        return _group_keep(lane)
+    if closed_at is not None:
+        young = _young(
+            "step_age", f"its step of LEAD run {use['lead']} closed", closed_at, now, max(wait, LEAD_STEP_WAIT_HOURS * HOUR)
+        )
+        if young is not None:
+            return young
     for session in use.get("sessions") or []:
         name = session.get("session")
         if session.get("attached"):
@@ -220,12 +262,19 @@ def use_keep(use: dict | None, occupants: list[str] | None, *, now: float, wait:
 def is_rebuildable(entry: str, own: Iterable[str] = ()) -> bool:
     """May the ignored `entry` go? `entry` is git's own spelling: relative, a directory ends in `/`. Pure.
 
-    `own` is the repository's list: a bare name matches at any depth, a path matches itself and what is below it."""
+    `own` is the repository's list (`is_named`)."""
     parts = [part for part in entry.split("/") if part]
     if not parts:
         return False
     if CACHE_DIRS & set(parts[:-1]) or (entry.endswith("/") and parts[-1] in REBUILDABLE_DIRS):
         return True
+    return is_named(entry, own)
+
+
+def is_named(entry: str, own: Iterable[str]) -> bool:
+    """Is `entry` on a repository's own list: a bare name matches at any depth, a path matches itself and what is below
+    it. Pure."""
+    parts = [part for part in entry.split("/") if part]
     plain = "/".join(parts)
     return any(name in parts if "/" not in name else plain == name or plain.startswith(name + "/") for name in own)
 
@@ -329,8 +378,43 @@ def last_moved(git_dir: str) -> float | None:
     return float(entries[-1]) if entries else None
 
 
-def disk_keep(path: str, own: Iterable[str], *, now: float, wait: float) -> Keep | None:
-    """Read the tree itself, cheapest question first."""
+def bytes_in(path: str) -> int:
+    """The size of a file, or of every file below a directory. Links are not followed. An unreadable entry raises."""
+    if os.path.islink(path) or not os.path.isdir(path):
+        return os.lstat(path).st_size
+
+    def stop(error: OSError) -> None:
+        raise error
+
+    return sum(os.lstat(os.path.join(at, name)).st_size for at, _dirs, files in os.walk(path, onerror=stop) for name in files)
+
+
+def copy_out(path: str, entries: Iterable[str], to: Path) -> str | None:
+    """Copy each ignored entry of the tree at `path` below `to`, under the same relative path. Why not, when it failed."""
+    try:
+        for entry in entries:
+            source, target = os.path.join(path, entry.rstrip("/")), to / entry.rstrip("/")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if os.path.isdir(source):
+                shutil.copytree(source, target, symlinks=True, dirs_exist_ok=True)
+            else:
+                shutil.copy2(source, target)
+    except (OSError, shutil.Error) as exc:
+        return f"could not copy its results out ({type(exc).__name__})"
+    return None
+
+
+def disk_keep(
+    path: str,
+    own: Iterable[str],
+    *,
+    now: float,
+    wait: float,
+    preserve: Iterable[str] = (),
+    results: list[str] | None = None,
+) -> Keep | None:
+    """Read the tree itself, cheapest question first. `results` receives the ignored entries on the repository's
+    `preserve` list, which the caller copies out before the tree goes."""
     git_dir = git_dir_of(path)
     if git_dir is None:
         return Keep(UNKNOWN, "could not read its git directory")
@@ -364,9 +448,22 @@ def disk_keep(path: str, own: Iterable[str], *, now: float, wait: float) -> Keep
         return Keep("hidden", f"git was told to ignore edits to {hidden[0]}")
     own = tuple(own)
     at_risk = [e for e in ignored if not is_rebuildable(e, own) and not os.path.islink(os.path.join(path, e.rstrip("/")))]
+    preserve = tuple(preserve)
+    saved = [entry for entry in at_risk if is_named(entry, preserve)]
+    at_risk = [entry for entry in at_risk if entry not in saved]
     if at_risk:
         more = f" and {len(at_risk) - AT_RISK_SHOWN} more" if len(at_risk) > AT_RISK_SHOWN else ""
         return Keep("ignored", f"would lose {', '.join(at_risk[:AT_RISK_SHOWN])}{more}")
+    try:
+        size = sum(bytes_in(os.path.join(path, entry.rstrip("/"))) for entry in saved)
+    except OSError:
+        return Keep(UNKNOWN, f"could not read {saved[0]}")
+    if size > PRESERVE_MAX_BYTES:
+        return Keep(
+            "too_big", f"{', '.join(saved)}: {size // 10**6} MB to copy out, over the {PRESERVE_MAX_BYTES // 10**6} MB limit"
+        )
+    if results is not None:
+        results[:] = saved
     changed = newest_change(path, own, since=now - wait)
     if changed is None:
         return Keep(UNKNOWN, "could not read its files")
@@ -386,10 +483,17 @@ class Removal:
     judge: Callable[[dict, dict], str | None]
     #: The ended panes `judge` saw in the tree, and the only sessions an automatic run closes.
     sessions: list[str] = field(default_factory=list)
+    #: The ignored results `judge` found, and where `save` copies them: called once every question is answered.
+    results: list[str] = field(default_factory=list)
+    kept_at: Path | None = None
     archived: str | None = None
     removed: bool = False
     #: Why the branch outlived its tree, when it did.
     branch_kept: str | None = None
+
+    def save(self, path: str) -> str | None:
+        """Copy the results out of the tree at `path`. None when they are safe, or when there are none."""
+        return copy_out(path, self.results, self.kept_at) if self.results and self.kept_at is not None else None
 
 
 @dataclass(frozen=True)
@@ -402,13 +506,14 @@ class Repository:
     root: Path
     #: The repository's own list, read when asked: an entry the operator takes off protects its files at once.
     rebuildable: Callable[[], tuple[str, ...]]
+    preserve: Callable[[], tuple[str, ...]]
     #: Every local branch, swept and judged now, or why not.
     rows: Callable[[], tuple[list[dict], str | None]]
     records: Callable[[], list[dict]]
     creating: Callable[[], set[str]]
     publishing: Callable[[], set[str]]
-    #: `{branch: label}` of every branch in an unfinished task group.
-    groups: Callable[[], dict[str, str]]
+    #: Every branch in an unfinished task group.
+    groups: Callable[[], dict[str, GroupLane]]
     uses: Callable[[list[dict]], dict[str, dict] | None]
     remove: Callable[[str, Removal], str | None]
     #: Ask for a fresh list of pull requests, when the one held is old.
@@ -491,6 +596,7 @@ class AutoCleanup:
         self._sleep = sleep
         self._log_path = state_dir / LOG_FILE_NAME
         self._state_path = state_dir / STATE_FILE_NAME
+        self._kept_root = state_dir / KEPT_DIR_NAME
         self._lock = threading.Lock()
         self._removed: list[dict] = load_store_file(self._log_path, _read_log, [])
         self._last_pass: dict | None = load_store_file(self._state_path, _read_object, None)
@@ -513,7 +619,7 @@ class AutoCleanup:
                 return rows
             self._sleep(SETTLE_POLL_SECONDS)
 
-    def _listing(self, record: dict, row: dict | None, jobs: tuple[set[str], set[str], dict[str, str]]) -> Keep | None:
+    def _listing(self, record: dict, row: dict | None, jobs: tuple[set[str], set[str], dict[str, GroupLane]]) -> Keep | None:
         creating, publishing, groups = jobs
         branch = record.get("branch")
         keep = listing_keep(
@@ -523,13 +629,13 @@ class AutoCleanup:
             managed=is_managed_path(record.get("path"), self._repo.root),
             creating=branch in creating,
             publishing=branch in publishing,
-            group=groups.get(branch or ""),
+            lane=groups.get(branch or ""),
         )
         if keep is not None or row is None:
             return keep
         return self._idle(row, _young("commit_age", "last commit", row.get("committed_at"), self._clock(), self._wait_for(row)))
 
-    def _jobs(self) -> tuple[set[str], set[str], dict[str, str]]:
+    def _jobs(self) -> tuple[set[str], set[str], dict[str, GroupLane]]:
         return self._repo.creating(), self._repo.publishing(), self._repo.groups()
 
     def _wait_for(self, row: dict) -> float:
@@ -551,17 +657,23 @@ class AutoCleanup:
             uses = {}
         return uses, landing_mod.sweep_occupants(paths) if paths else {}
 
-    def judge(self, row: dict, record: dict, ended: list[str] | None = None) -> Keep | None:
-        """Every rule on one tree, every answer read now. `ended` receives the sessions that go with it."""
-        keep = self._listing(record, row, self._jobs())
+    def judge(self, row: dict, record: dict, ended: list[str] | None = None, results: list[str] | None = None) -> Keep | None:
+        """Every rule on one tree, every answer read now. `ended` receives the sessions that go with it, `results` the
+        ignored files to copy out of it first."""
+        jobs = self._jobs()
+        keep = self._listing(record, row, jobs)
         if keep is not None:
             return keep
         path, now, wait = record["path"], self._clock(), self._wait_for(row)
         uses, occupants = self._use([record])
         if ended is not None:
             ended[:] = ended_inside(uses.get(path) or {})
-        keep = use_keep(uses.get(path), occupants.get(path), now=now, wait=wait)
-        return self._idle(row, keep or disk_keep(path, self._repo.rebuildable(), now=now, wait=wait))
+        keep = use_keep(uses.get(path), occupants.get(path), now=now, wait=wait, lane=jobs[2].get(record["branch"]))
+        return self._idle(row, keep or self._disk(path, now=now, wait=wait, results=results))
+
+    def _disk(self, path: str, *, now: float, wait: float, results: list[str] | None = None) -> Keep | None:
+        own, preserve = self._repo.rebuildable(), self._repo.preserve()
+        return disk_keep(path, own, now=now, wait=wait, preserve=preserve, results=results)
 
     def survey(self, *, limit: int | None, step: Callable[[int, int], None] | None = None) -> Survey:
         """Judge the repository's trees, oldest commit first. `limit` is a pass's: it stops at that many to take,
@@ -588,11 +700,12 @@ class AutoCleanup:
                 found.waiting = len(open_records) - index
                 break
             wait = self._wait_for(row)
-            keep = self._idle(row, use_keep(uses.get(path), occupants.get(path), now=now, wait=wait))
+            lane = jobs[2].get(record["branch"])
+            keep = self._idle(row, use_keep(uses.get(path), occupants.get(path), now=now, wait=wait, lane=lane))
             if keep is None and limit is not None:
                 keep = self._rested(path, row, now)
             if keep is None:
-                keep = self._idle(row, disk_keep(path, self._repo.rebuildable(), now=now, wait=wait))
+                keep = self._idle(row, self._disk(path, now=now, wait=wait))
                 if keep is not None and limit is not None:
                     self._resting[path] = (row.get("oid"), now + RECHECK_SECONDS, keep)
             if keep is None:
@@ -666,10 +779,10 @@ class AutoCleanup:
             return f"could not open the log ({type(exc).__name__})"
 
         def judge(row: dict, record: dict) -> str | None:
-            keep = self.judge(row, record, removal.sessions)
+            keep = self.judge(row, record, removal.sessions, removal.results)
             return keep.reason if keep is not None else None
 
-        removal = Removal(judge=judge)
+        removal = Removal(judge=judge, kept_at=self._kept_root / f"{slugify(branch)}-{tree['tip'][:8]}")
         with handle:
             refusal = self._repo.remove(branch, removal)
             if removal.removed:
@@ -682,6 +795,7 @@ class AutoCleanup:
                     "pr": tree["pr"],
                     "archived": removal.archived,
                     "branch_kept": removal.branch_kept,
+                    "results": display_path(str(removal.kept_at)) if removal.results else None,
                 }
                 handle.write(json.dumps(line) + "\n")
                 with self._lock:
@@ -795,12 +909,16 @@ class AutoCleanupLoop:
         self.next_pass_at = self._clock() + PASS_SECONDS
 
 
-def unfinished(groups: Iterable[dict]) -> Iterator[tuple[str, str]]:
-    """`(branch, label)` of every lane in a task group that is not complete, under each name the lane goes by."""
+def unfinished(groups: Iterable[dict]) -> dict[str, GroupLane]:
+    """Every lane of a task group that is not complete, under each name the lane goes by. A branch in two groups is
+    delivered only when both say so."""
+    found: dict[str, GroupLane] = {}
     for group in groups:
         if group.get("phase") == "complete":
             continue
         for worker in group.get("workers") or []:
             for key in ("branch", "publication_branch", "approved_publication_branch"):
-                if worker.get(key):
-                    yield worker[key], str(group.get("label") or group.get("id"))
+                held = found.get(worker.get(key) or "")
+                if worker.get(key) and (held is None or held.delivered):
+                    found[worker[key]] = GroupLane(str(group.get("label") or group.get("id")), delivered(worker))
+    return found

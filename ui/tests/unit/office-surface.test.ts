@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Group, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Ray, Raycaster, Vector2, Vector3 } from 'three';
+import { create_scenery } from '../../src/agent-office/agent-scenery.ts';
 import { OFFICE_CAMERA } from '../../src/agent-office/office-camera.ts';
 import { free_look, surface_hit, surface_pan } from '../../src/agent-office/office-surface.ts';
 
@@ -41,6 +42,34 @@ test('ground drag keeps altitude and the grabbed point under the cursor beyond t
         assert.ok(Math.abs(camera.position.y - 4) < 1e-8);
     }
     assert.ok(camera.position.distanceTo(new Vector3(0, 4, 3)) < 1e-8);
+});
+
+test('White Tiles grabs the inside face, leaving the cutaway, ceiling and far wall to free look', () => {
+    const room = create_scenery('tiles');
+    room.resize(10, 18);
+    const eye = new Vector3(0, 3, 0);
+    const wall = view_at(eye, new Vector3(1, 3, 0));
+    const pan = surface_pan(room.surface, wall.aim());
+    assert.ok(pan);
+    assert.ok(pan.normal.distanceTo(new Vector3(-1, 0, 0)) < 1e-8);
+    const delta = pan.slide(wall.aim(0.15, -0.25).ray);
+    assert.ok(delta && Math.abs(delta.x) < 1e-8 && delta.y > 0 && delta.z < 0);
+    const outside = view_at(new Vector3(-50, 3, 0), eye).aim();
+    assert.equal(surface_hit(room.surface, outside)?.point.x, 10);
+    assert.equal(surface_pan(room.surface, outside), null);
+    assert.equal(surface_pan(room.surface, view_at(eye, new Vector3(0, 10, 0)).aim()), null);
+    room.dispose();
+});
+
+test('a ray that no camera cast finds the floor and grabs nothing', () => {
+    const floor = new Mesh(new PlaneGeometry(1, 1));
+    floor.rotation.x = -Math.PI / 2;
+    const raycaster = new Raycaster(new Vector3(0, 4, 0), new Vector3(0, -1, 0));
+    assert.equal(surface_hit(floor, raycaster)?.object, floor);
+    assert.equal(surface_pan(floor, raycaster), null);
+    raycaster.camera = view_at(new Vector3(0, 4, 0.001), new Vector3()).camera;
+    raycaster.camera.updateMatrixWorld();
+    assert.ok(surface_pan(floor, raycaster));
 });
 
 test('a wall or tilted lid uses its world normal even inside a transformed parent', () => {

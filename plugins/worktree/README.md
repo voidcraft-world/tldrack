@@ -52,7 +52,7 @@ Optional, read from the main checkout by every door (the plugin, `wt`, the hooks
 |---|---|
 | `.tldrack/bootstrap <worktree> <main checkout>` | Runs after a worktree is created and after `wt sync`, **only once the operator pinned it**: it is the repository's code, and git never runs a hook a clone brings either. An executable file, run as its own program, so its `#!` line picks the interpreter (`#!/usr/bin/env python3`, `#!/bin/bash`); without its execute bit it does not run. `wt trust` prints it, how it runs and its pin, `exec:<sha256>`; `wt trust <pin>` (or `POST /trust-hook {repo?, sha256: <pin>}`, the row's `bootstrap_pin`) pins exactly those bytes in that mode, and a changed hook stops running until pinned again. Best-effort: a failure, an OS refusal to execute it, or an unpinned hook, is a note on the row naming the file, never a refused create. Must be idempotent. Link dependency directories from the main checkout, write an env file. Absent: nothing runs. |
 | `.tldrack/bootstrap.sh <worktree> <main checkout>` | The legacy hook: the same, except it always runs with `/bin/bash`, whatever its `#!` line or mode bits, and its pin is the bare sha256. **When both files exist this one runs** and `.tldrack/bootstrap` is ignored (`bootstrap_ignored`, and `wt trust` says so), so a checkout that adds the new file changes nothing until it removes the old one. A pin binds the mode as well as the bytes: renaming identical bytes from one name to the other leaves them unpinned until read and pinned again (`hook_trust.py` owns why). |
-| `.tldrack/worktree.json` | `{"base": "<branch>", "sparse_exclude": ["<dir>", …], "rebuildable": ["<name or path>", …]}`. `base` is where a new branch starts (else `main`, else the main checkout's branch). `sparse_exclude` leaves large directories out of every worktree (non-cone sparse checkout, so a directory added later is still included). `rebuildable` names ignored files the [automatic cleanup](#automatic-cleanup) may delete with a tree, because something makes them again: a bare name matches at any depth, a path matches itself and what is below it; it is read at every check, so a change needs no restart. |
+| `.tldrack/worktree.json` | `{"base": "<branch>", "sparse_exclude": ["<dir>", …], "rebuildable": ["<name or path>", …], "preserve": ["<name or path>", …]}`. `base` is where a new branch starts (else `main`, else the main checkout's branch). `sparse_exclude` leaves large directories out of every worktree (non-cone sparse checkout, so a directory added later is still included). `rebuildable` names ignored files the [automatic cleanup](#automatic-cleanup) may delete with a tree, because something makes them again: a bare name matches at any depth, a path matches itself and what is below it; it is read at every check, so a change needs no restart. `preserve`, matched the same way, names ignored results the automatic cleanup copies out of a tree before it removes it. |
 
 ## Session families
 
@@ -258,13 +258,14 @@ A worktree goes only when every one of these holds, read again just before it go
 |---|---|
 | Landed | the branch's own work is not **proven** in the base (absorbed or contained in another branch is not proof), or its PR is open |
 | Nothing uncommitted | `git status` lists anything, an untracked file included; a tracked file on the disk is marked `assume-unchanged` or `skip-worktree`, so an edit in it would not show; or a merge or rebase is half done |
-| Nothing ignored would be lost | an ignored file is not one a tool makes again (`node_modules`, `.venv`, `dist`, caches, `__pycache__`, the repository's own `rebuildable` list): a `.env`, a log or a result keeps the tree |
-| Nobody uses it | a turn is running or waiting, a terminal is attached, a process stands in it, git has it locked, or an unfinished LEAD run or task group needs the branch |
+| Nothing ignored would be lost | an ignored file is not one a tool makes again (`node_modules`, `.venv`, `dist`, caches, `__pycache__`, the repository's own `rebuildable` list): a `.env`, a log or a result keeps the tree. What the repository lists under `preserve` is copied out first, up to 200 MB a tree; more keeps the tree |
+| Nobody uses it | a turn is running or waiting, a terminal is attached, a process stands in it, git has it locked, or an unfinished LEAD run or task group needs the branch. A step of an open run stops needing it 48 hours after it closed with its PR merged, unless a live session's transcript named the tree within the wait |
 | Idle | its last commit, file change or agent activity is newer than the wait. A branch with no commit of its own waits three days |
 
 What cannot be read keeps the tree. The first surprise ends the pass; nothing is ever forced. The REPO view counts the
 day's removals and lists every kept tree with its reason, and each removal is a line in `worktree-auto-cleanup.jsonl`
-beside the PR store. The rules and why: `worktree/auto_cleanup.py`.
+beside the PR store. Copied results are in `worktree-kept-files/<branch>-<tip>/` there, and nothing deletes them: that is
+yours to do. The rules and why: `worktree/auto_cleanup.py`.
 
 | Route | What it does |
 |---|---|
