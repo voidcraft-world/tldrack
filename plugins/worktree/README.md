@@ -166,7 +166,7 @@ git reads as stale, never as fresh.
 | Knob | Value | Why |
 |---|---|---|
 | `BRANCHES_TTL_SECONDS` | 4 s | the same pollers as `/state` |
-| `DIRTY_TTL_SECONDS` | 20 s | `git status` × every worktree is the only expensive tier |
+| `DIRTY_TTL_SECONDS` | 20 s | `git status` × every worktree is the only expensive tier. The least a sweep rests: once every tree has been read it rests nine times as long as it worked, so many worktrees mean rarer sweeps, never a busier machine (`dirty.py`) |
 | `DIRTY_SWEEP_BUDGET_SECONDS` | 15 s | what the budget did not reach is `dirty: null` — unknown, never clean. One background tier serves `/branches` and `/state` (`worktree/dirty.py`) |
 
 `merged` is tri-state and is exactly `ahead == 0` against the **local** base —

@@ -2071,11 +2071,11 @@ def build_status_handler(
         """The snapshot's rows for a reader that acts on a turn's end (asks.py § WHO READS WHICH)."""
         return asks.turn_rows(snapshot_payload().get("sessions") or [])
 
-    snapshot_push = SnapshotPush(broker, snapshot_payload)
+    snapshot_push = SnapshotPush(broker, snapshot_payload, log=lambda message: click.echo(message, err=True))
 
     def notify_snapshot() -> None:
-        """Push the current snapshot to SSE clients. Skips the tmux subprocess
-        entirely when nobody is listening."""
+        """Ask for the current snapshot to go to SSE clients (events.py `SnapshotPush`: it never waits for the build).
+        Skips the tmux subprocess entirely when nobody is listening."""
         if broker.client_count():
             snapshot_push.push()
 

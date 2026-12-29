@@ -11,7 +11,7 @@ import tempfile
 
 import pytest
 
-from worktree.dirty import REST_FACTOR, DirtyTier
+from worktree.dirty import REST_FACTOR, DirtyTier, git_used_at
 
 
 class FakeClock:
@@ -45,7 +45,10 @@ class Sweeps:
             self.queued.pop(0)()
 
 
-def make_tier(sweeps: Sweeps, clock: FakeClock, on_swept=None) -> DirtyTier:
+WALL = 1_000_000_000.0
+
+
+def make_tier(sweeps: Sweeps, clock: FakeClock, on_swept=None, used=None) -> DirtyTier:
     return DirtyTier(
         sweep=lambda: sweeps.sweep,
         ttl_seconds=20.0,
@@ -53,6 +56,8 @@ def make_tier(sweeps: Sweeps, clock: FakeClock, on_swept=None) -> DirtyTier:
         start_thread=sweeps.start,
         clock=clock,
         on_swept=on_swept,
+        used_at=lambda path: (used or {}).get(path, 0.0),
+        wall=lambda: WALL,
     )
 
 
@@ -137,6 +142,86 @@ class TestRead:
         )
         assert tier.read(["/a"]) == {"/a": None}
         assert tier._running is False
+
+
+class ShortSweeps(Sweeps):
+    """A sweep whose budget reaches `reach` paths, each taking `cost` seconds."""
+
+    def __init__(self, clock: FakeClock, reach: int, cost: float = 5.0) -> None:
+        super().__init__()
+        self.clock, self.reach, self.cost = clock, reach, cost
+
+    def sweep(self, paths, budget):
+        reached = paths[: self.reach]
+        self.clock.advance(self.cost * len(reached))
+        return super().sweep(reached, budget)
+
+
+class TestWhichTreeGoesFirst:
+    def test_the_tree_git_was_used_in_last_goes_first(self):
+        clock = FakeClock()
+        sweeps = ShortSweeps(clock, reach=1)
+        tier = make_tier(sweeps, clock, used={"/old": WALL - 900_000, "/busy": WALL - 30, "/idle": WALL - 90_000})
+        tier.read(["/old", "/idle", "/busy"])
+        sweeps.run()
+        assert sweeps.calls[0] == ["/busy"]
+
+    def test_a_tree_never_read_goes_before_one_in_use(self):
+        clock, used = FakeClock(), {"/busy": WALL}
+        sweeps = ShortSweeps(clock, reach=1)
+        tier = make_tier(sweeps, clock, used=used)
+        tier.read(["/busy"])
+        sweeps.run()
+        used["/busy"] = WALL + 1
+        clock.advance(5.0 * REST_FACTOR)
+        tier.read(["/busy", "/a", "/b"])
+        sweeps.run()
+        assert sweeps.calls == [["/busy"], ["/a"], ["/b"]]
+
+    def test_a_tree_in_use_does_not_starve_the_others(self):
+        clock, used = FakeClock(), {"/busy": WALL}
+        sweeps = ShortSweeps(clock, reach=1)
+        tier = make_tier(sweeps, clock, used=used)
+        tier.read(["/busy", "/a", "/b"])
+        sweeps.run()  # the first round reads all three
+        clock.advance(5.0 * REST_FACTOR)
+        sweeps.calls.clear()
+        for beat in range(6):
+            used["/busy"] = WALL + beat  # somebody commits in it before every sweep
+            tier.read(["/busy", "/a", "/b"])
+            sweeps.run()
+            clock.advance(5.0 * REST_FACTOR)
+        assert {call[0] for call in sweeps.calls} == {"/busy", "/a", "/b"}
+
+    def test_a_commit_makes_an_answered_tree_overdue(self):
+        paths = ["/a", "/b", "/c", "/d"]
+        clock, used = FakeClock(), dict.fromkeys(paths, WALL - 5_000)
+        sweeps = ShortSweeps(clock, reach=4)
+        tier = make_tier(sweeps, clock, used=used)
+        tier.read(paths)
+        sweeps.run()
+        sweeps.reach = 2
+        used["/d"] = WALL - 1
+        clock.advance(20.0 * REST_FACTOR)
+        tier.read(paths)
+        sweeps.run()
+        assert "/d" in sweeps.calls[-1]
+
+
+class TestGitUsedAt:
+    def test_reads_a_worktrees_own_git_directory(self, tmp_path):
+        own, tree = tmp_path / "repo/.git/worktrees/x", tmp_path / "x"
+        own.mkdir(parents=True)
+        tree.mkdir()
+        (tree / ".git").write_text(f"gitdir: {own}\n")
+        (own / "HEAD").write_text("ref: refs/heads/x\n")
+        (own / "index").write_text("")
+        os.utime(own / "HEAD", (100, 100))
+        os.utime(own / "index", (200, 200))
+        assert git_used_at(str(tree)) == 200
+
+    def test_a_tree_that_is_gone_reads_as_never_used(self, tmp_path):
+        assert git_used_at(str(tmp_path / "gone")) == 0.0
 
 
 class TestSweepIfDue:

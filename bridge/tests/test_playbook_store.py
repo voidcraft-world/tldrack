@@ -8,6 +8,7 @@ import copy
 import json
 import os
 import sqlite3
+from dataclasses import replace
 import subprocess
 import sys
 import threading
@@ -656,16 +657,15 @@ def test_a_page_of_past_runs_costs_the_same_however_many_there_are(rack):
 
     def page(**read) -> tuple[dict, int]:
         taken = []
-        opens = store.db._open
 
-        def counted() -> sqlite3.Connection:
-            conn = opens()
-            conn.set_progress_handler(lambda: taken.append(1) and None, 1)
-            return conn
+        class Counted(RackDb):
+            def _open(self) -> sqlite3.Connection:
+                conn = super()._open()
+                conn.set_progress_handler(lambda: taken.append(1) and None, 1)
+                return conn
 
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(RackDb, "_open", lambda _db: counted())
-            return store.past_runs({"runs": playbook, "limit": 20, **read}), len(taken)
+        counted = replace(store, db=Counted(store.db.path))
+        return counted.past_runs({"runs": playbook, "limit": 20, **read}), len(taken)
 
     runs(21)
     few, cost = page()
