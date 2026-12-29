@@ -212,6 +212,20 @@ test('tick moves only the water, and nothing under reduced motion', () => {
     });
 });
 
+test('tick says how soon the water steps again, and quiet, reduced motion or no water stand still', () => {
+    with_scene((scene) => {
+        const still = { settling: false, next_ms: Infinity };
+        assert.deepEqual(scene.tick(0), still);
+        scene.update(busy_layout());
+        assert.deepEqual(scene.tick(4500), { settling: false, next_ms: 90 });
+        assert.deepEqual(scene.tick(4530), { settling: false, next_ms: 60 });
+        assert.deepEqual(scene.tick(9000, true), still);
+        for (const water of waters(scene)) assert.equal(water.material.uniforms.u_time.value, 4.5, 'quiet holds it');
+        FUI_MOTION_FLAGS.force_reduced_motion = true;
+        try { assert.deepEqual(scene.tick(9000), still); } finally { FUI_MOTION_FLAGS.force_reduced_motion = false; }
+    });
+});
+
 test('dispose frees every geometry, material and texture and leaves the group empty', () => {
     const previous = globalThis.document;
     globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ({
@@ -282,9 +296,9 @@ test('merge sparks follow a confirmed transition once and leave the branch selec
         assert.equal(bursts().length,0);
         show('open');
         const from = show('merged');
-        scene.tick(0);
+        assert.equal(scene.tick(0).next_ms, 0);
         show('merged');
-        scene.tick(1200);
+        assert.equal(scene.tick(1200, true).next_ms, 0);
         assert.equal(bursts().length,1);
         assert.equal(scene.pick(ray_down(from.x,from.z)),from.key);
         let disposed = 0;
