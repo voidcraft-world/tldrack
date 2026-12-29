@@ -138,6 +138,11 @@ Claude Code built-ins. That warning disappears on reload.
 Switch on **Shared memory** in Settings → Features. An agent that notices a bug outside its own task then records it from its
 pane with `tldrack memory finding`, and goes on with its work. You decide about it later, also when that session is closed.
 
+The switch covers the whole rack. A finding is kept in the [rack's database](#individual-path-overrides) on this machine, and
+every session of the rack can read it, whatever repository it works in. Nothing edits or deletes one, and switching Shared
+memory off keeps them stored. Agents are told to leave private details out, which nothing checks. The switch doesn't approve
+commands: when an agent's client denies one, the finding is not saved, and the agent is told to say so.
+
 **TO REVIEW** in the rack counts what waits for you: problems that came back, fixes to confirm, problems to review and, with
 LEAD lessons on, runs and lesson drafts. Each count opens its tab of the findings page (`/findings.html`), and **OPEN** opens
 the page. Its tabs are FINDINGS, LESSONS, REVIEWS, MEMORY, TRIAL and SCRIPT RUNS; a part that is switched off has none.

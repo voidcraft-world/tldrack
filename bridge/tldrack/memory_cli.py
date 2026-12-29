@@ -32,6 +32,12 @@ exit is EXIT_KNOWN, and the agent, who alone has seen both, picks one of two way
 Anything short of a strong match, or no usable answer at all, files the report: a second finding costs the operator a press, and a
 lost one is lost. A known problem's words are another agent's: they are printed quoted, on one line and cut, as data.
 
+WHO READS A REPORT IS SAID BEFORE IT IS WRITTEN. The switch is one for the whole rack, so a report from a private repository
+is readable from every other one (`GET /findings` takes any pane, and a match quotes it), it outlives its session, and
+nothing can take it back (`rack_db.py`, the findings' triggers). The cue says so because it may be all that an agent has read
+when it writes the report, and because a client that reviews the command judges it by what it can see. A command that the
+client denied never ran, so nothing here can say `unsaved`: the cue and the help say it instead. Neither is a permission.
+
 `fixed` CLAIMS A FIX, and moves no state: the operator decides. Its retry id is the digest of the finding and the pull
 request, so running it again is safe and there is no id to keep.
 
@@ -87,7 +93,9 @@ MISSING_FINDINGS_ROUTE = "this bridge is older than findings: it takes them afte
 #: The report's form is the command's own help, read only by an agent that has something to report.
 FINDING_CUE = (
     "Shared memory is on for this rack. If you notice a bug outside your task, record it once "
-    "(`tldrack memory finding --help` shows how); do not act on it."
+    "(`tldrack memory finding --help` shows how); do not act on it. It is kept on this machine for the operator and every "
+    "session of this rack to read, so leave out or generalize private details. If the command is denied, do not retry or "
+    "work around it: say in your reply that the finding is not saved."
 )
 FINDING_EXAMPLE = (
     '{"description": "what is wrong", "impact": "what it costs", "evidence": [{"text": "what you saw"}],'
@@ -321,7 +329,10 @@ def rm_command(key: str, if_rev: int, scope: str) -> None:
 @click.argument("text")
 @scope_option
 def observe_command(text: str, scope: str) -> None:
-    """Record one finding (TEXT, or `-` for stdin) under a new key of its own. Prints the key."""
+    """Record one finding (TEXT, or `-` for stdin) under a new key of its own. Prints the key.
+
+    In the rack scope, the default, the operator and every session of this rack can read it: leave out private details.
+    """
     value = read_value(text, as_text=True)
     if not isinstance(value, str) or not value.strip():
         raise click.BadParameter("a finding is some text", param_hint="TEXT")
@@ -498,8 +509,17 @@ def finding_command(retry_id: str | None, is_new: bool) -> None:
     All four are needed. An evidence item may add "link", an https link. If this is another sighting of a finding you
     know, add "repeats" with its id.
 
-    Report something concrete that you saw, with nothing private in it. Recording it is all: do not act on it. With
-    nothing to report, run nothing.
+    Report something concrete that you saw. Recording it is all: do not act on it. With nothing to report, run nothing.
+
+    Who reads it: the operator and every session of this rack, in any repository, also the agent that fixes it. It goes to
+    the bridge on this machine and stays in its database. No command edits or deletes it.
+
+    What to leave out: secrets, personal data, and the names, paths, ids, links, test data and log lines of private work.
+    Say the general form: "a test account with two labels", not which one. If the bug makes no sense without them, do not
+    record it: tell the operator in your reply.
+
+    Shared memory being on is no approval to share private details. If your client denies this command, stop: do not retry,
+    reword or send it another way. Nothing was saved, so say that in your reply.
 
     If it looks like a problem the rack knows, nothing is saved, the problem is shown and the exit is 4. Run it again: with
     "repeats" if it is the same bug, with --new if it is not.
