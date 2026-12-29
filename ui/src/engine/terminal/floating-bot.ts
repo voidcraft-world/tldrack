@@ -11,20 +11,23 @@ import {
     MeshBasicMaterial,
     PlaneGeometry,
     RingGeometry,
-    TorusGeometry,
+    CircleGeometry,
+    CanvasTexture,
+    SRGBColorSpace,
+    Sprite,
+    SpriteMaterial,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { text_texture } from './office-text.ts';
 import { fnv1a } from '../../utils/fnv1a.ts';
 import type { OfficeRoom } from './agent-office-logic.ts';
-import { FACE_HEIGHT, TILE_RADIUS, type Gesture } from './floating-agents.ts';
+import { FACE_HEIGHT, TILE_RADIUS, SIGN_SPACE, type Gesture } from './floating-agents.ts';
 
 const ivory = 0xe3edef,
     steel = 0xa1b5d0,
     ink = 0x19263b,
     slate = 0x34465f,
-    ice = 0x9cf6ff,
     mint = 0x81ffcb,
     paper = 0xc7eaff;
 const tau = 2 * Math.PI;
@@ -52,26 +55,24 @@ function shell(...parts: Part[]) {
 }
 
 function face_parts() {
-    const ears: Part[] = [];
-    for (const side of [-1, 1])
-        for (const [x, r, d, m] of [
-            [0.71, 0.24, 0.1, ink],
-            [0.78, 0.19, 0.08, steel],
-            [0.826, 0.12, 0.03, slate],
-        ])
-            ears.push([disc(r, d).rotateZ(Math.PI / 2), m, x * side, 0, 0]);
+    const shade = new CircleGeometry(1, 32).rotateX(-Math.PI / 2);
+    const opacity = new Float32Array(shade.getAttribute('position').count * 4);
+    opacity[3] = 0.77;
+    shade.setAttribute('color', new BufferAttribute(opacity, 4));
     return {
         head: shell(
-            [box(1.43, 0.99, 0.96, 0.226), ivory, 0, 0, 0],
-            [box(1.29, 0.82, 0.35, 0.17), ink, 0, 0, 0.4],
-            [box(1.18, 0.72, 0.24, 0.11), 0x091424, 0, 0, 0.48],
-            [disc(0.1, 0.08), slate, 0, 0.515, 0],
-            [disc(0.03, 0.125), ink, 0, 0.596, 0],
-            ...ears
+            [box(2.06, 1.96, 0.84, 0.25), ivory, 0, 0, 0],
+            [box(1.94, 1.84, 0.29, 0.14), ink, 0, 0, 0.36],
+            [box(1.77, 1.67, 0.21, 0.1), 0x071624, 0, 0, 0.44],
+            [box(0.5, 0.12, 0.41, 0.05), steel, 0, 0.98, 0]
         ),
-        lamp: new IcosahedronGeometry(0.085, 1),
-        eye: box(0.115, 0.205, 0.032, 0.016),
-        smile: new TorusGeometry(0.101, 0.018, 5, 16, Math.PI).rotateZ(Math.PI),
+        display: new PlaneGeometry(1.75, 1.67),
+        plinth: shell([disc(1.27, 0.24), slate, 0, 0.15, 0], [disc(1.15, 0.15), ink, 0, 0.34, 0]),
+        band: disc(1.255, 0.11),
+        lamp: box(0.39, 0.075, 0.27, 0.03),
+        shadow: shade,
+        mast: box(0.09, 2.8, 0.09),
+        flag: box(0.69, 0.84, 0.095, 0.04),
         tile: shell(
             [new CylinderGeometry(TILE_RADIUS - 0.085, TILE_RADIUS - 0.32, 0.32, 6), 0x111725, 0, -0.23, 0],
             [new CylinderGeometry(TILE_RADIUS - 0.04, TILE_RADIUS - 0.04, 0.1, 6), 0x303954, 0, -0.05, 0],
@@ -93,6 +94,60 @@ function face_parts() {
     };
 }
 
+/** Fit the painted bounds, including status pairs, to one square of glass. Rasterize
+ * once per rack mark so a change of pose never redraws an emoji or uploads a texture. */
+function screen_material(emoji: string) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('agent office: this browser gave no 2D canvas for a screen');
+    ctx.fillStyle = '#061321';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.font = '128px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+    const {
+        actualBoundingBoxLeft: left,
+        actualBoundingBoxRight: right,
+        actualBoundingBoxAscent: up,
+        actualBoundingBoxDescent: down,
+    } = ctx.measureText(emoji);
+    const scale = 218 / Math.max(left + right, up + down, 1);
+    ctx.scale(scale, scale);
+    ctx.fillStyle = '#ccfaff';
+    ctx.shadowColor = '#51dfffaa';
+    ctx.shadowBlur = 19;
+    ctx.fillText(emoji, 128 / scale + (left - right) / 2, 128 / scale + (up - down) / 2);
+    const map = new CanvasTexture(canvas);
+    map.colorSpace = SRGBColorSpace;
+    map.anisotropy = 8;
+    const glass = new MeshBasicMaterial({ map });
+    glass.name = 'emoji-glass';
+    glass.onBeforeCompile = (shader) => {
+        shader.vertexShader =
+            'varying float glance;\n' +
+            shader.vertexShader.replace(
+                '#include <project_vertex>',
+                `#include <project_vertex>
+            glance = dot(normalize(modelViewMatrix[0].xyz), normalize(modelViewMatrix[3].xyz));`
+            );
+        // Fade the scanlines when there are fewer than two pixels per cycle.
+        shader.fragmentShader =
+            'varying float glance;\n' +
+            shader.fragmentShader.replace(
+                '#include <opaque_fragment>',
+                `vec2 panel = vMapUv - 0.5;
+            float row = panel.y * 40.0;
+            float detail = 1.0 - smoothstep(0.15, 0.48, fwidth(row));
+            float stripe = cos(PI2 * row);
+            float shine = 1.0 - smoothstep(0.0, 0.24, abs(panel.x - panel.y * 0.44 + 0.42 + glance * 0.5));
+            outgoingLight *= 1.08 + 0.085 * detail * stripe;
+            outgoingLight += vec3(0.025, 0.04, 0.055) * shine;
+            if (length(max(abs(panel) - 0.43, 0.0)) > 0.07) discard;
+            #include <opaque_fragment>`
+            );
+    };
+    return glass;
+}
+
 function glyph_material(text: string) {
     const { texture } = text_texture([{ text, color: '#99ffda' }], { px: 38 });
     return new MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, side: DoubleSide });
@@ -103,7 +158,8 @@ export class BotParts {
     readonly geometry = face_parts();
     readonly materials = {
         flat: new MeshBasicMaterial({ vertexColors: true }),
-        eyes: paint(ice),
+        shadow: new MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }),
+        dark: paint(ink),
         terminal: paint(mint),
         alert: paint(0xffc36f),
         type: paint(0x4477ac),
@@ -113,9 +169,18 @@ export class BotParts {
         rail: new MeshBasicMaterial({ color: 0x8cd5ff, transparent: true, opacity: 0.42, side: DoubleSide, depthWrite: false }),
     };
     readonly bytes = ['0F', '01', 'B4', 'EC', '10', '7D'].map(glyph_material);
+    private readonly displays = new Map<string, MeshBasicMaterial>();
+    screen(emoji: string) {
+        let material = this.displays.get(emoji);
+        if (!material) {
+            material = screen_material(emoji);
+            this.displays.set(emoji, material);
+        }
+        return material;
+    }
     dispose() {
         for (const geometry of Object.values(this.geometry)) geometry.dispose();
-        for (const material of [...Object.values(this.materials), ...this.bytes]) {
+        for (const material of [...Object.values(this.materials), ...this.bytes, ...this.displays.values()]) {
             material.map?.dispose();
             material.dispose();
         }
@@ -136,25 +201,25 @@ export function island_floor(room: OfficeRoom, parts: BotParts) {
         const edge = new Mesh(g.rim, rim);
         edge.position.y = 0.006;
         tile.add(edge);
+        const shade = new Mesh(g.shadow, m.shadow);
+        shade.name = 'tile-shadow';
+        shade.scale.set(2.55, 1, 2.54);
+        shade.position.set(0.48, -0.275, 0.26);
+        tile.add(shade);
         group.add(tile);
     }
-    const front = Math.max(...room.desks.map((d) => d.z));
-    const row = room.desks.filter((d) => d.z === front);
-    const { texture, aspect } = text_texture([{ text: '  ' + room.label + '  ', color: '#' + accent.getHexString() }], {
-        px: 48,
-        fill: '#0f1729',
-    });
-    const width = Math.min(0.5 * aspect, row.length * TILE_RADIUS * Math.sqrt(3) - 0.25);
-    const plaque = new Mesh(new PlaneGeometry(width, width / aspect), new MeshBasicMaterial({ map: texture }));
+    // Leave the full front of the island for its name, even if the last row has just one tile.
+    const { texture, aspect } = text_texture([{ text: room.label, color: '#ffffff' }], { px: 96, fill: '#071827' });
+    const width = Math.min(1.68 * aspect, room.width + 0.55);
+    const plaque = new Sprite(new SpriteMaterial({ map: texture }));
     plaque.name = 'island-name';
-    plaque.rotation.x = -0.78;
-    plaque.position.set((row[0].x + row[row.length - 1].x) / 2, 0.195, front + TILE_RADIUS - 0.23);
+    plaque.scale.set(width, width / aspect, 1);
+    plaque.position.set(room.x, 0.64, room.z + room.depth / 2 - SIGN_SPACE * 0.32);
     group.add(plaque);
     return {
         group,
         dispose() {
             texture.dispose();
-            plaque.geometry.dispose();
             plaque.material.dispose();
             rim.dispose();
         },
@@ -167,7 +232,7 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
         effects = new Group();
     root.name = 'floating-bot';
     head.name = 'face';
-    head.scale.setScalar(1.38);
+    const platform = new Group();
     effects.scale.setScalar(0.92);
     root.add(head, effects);
     const { geometry: g, materials: m } = parts;
@@ -178,30 +243,27 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
         return o;
     }
     part(head, g.head, solid);
-    part(head, g.lamp, lamp, 0, 0.68);
-    let blink = 1;
+    part(head, g.lamp, lamp, 0, 1.054, 0);
+    const display = part(head, g.display, m.dark, 0, 0, 0.565);
+    display.name = 'status-screen';
+    const shade = part(platform, g.shadow, m.shadow, 0, 0.032, 0);
+    shade.name = 'contact-shadow';
+    const base = new Group();
+    platform.add(base);
+    base.name = 'work-platform';
+    part(base, g.plinth, m.flat);
+    const band = part(base, g.band, m.terminal, 0, 0.246);
+    const ring = part(base, g.halo, m.terminal, 0, 0.43);
+    const signal = new Group();
+    signal.name = 'attention-signal';
+    platform.add(signal);
+    part(signal, g.mast, m.alert, 1.31, 1.4, 0);
+    part(signal, g.flag, m.alert, 1.31, 2.65, 0.07);
+    part(signal, g.line, m.dark, 1.31, 2.755, 0.15).scale.set(0.27, 11, 1);
+    part(signal, g.dot, m.dark, 1.31, 2.43, 0.15).scale.setScalar(1.35);
     let gesture: Gesture | undefined;
-    const eyes = [-1, 1].map((side) => {
-        const eye = part(head, g.eye, m.eyes, 0, 0, 0.617);
-        eye.name = 'eye';
-        const brow = part(head, g.line, m.eyes, side * 0.215, 0.205, 0.617);
-        brow.name = 'brow';
-        brow.scale.set(0.46, 0.78, 0.52);
-        return { side, eye, brow };
-    });
-    const mouth = part(head, g.smile, m.eyes, 0, -0.11, 0.618);
-    mouth.name = 'mouth';
-    function expression(x: number, y: number, open: number, slant: number, smile: number, material = m.eyes) {
-        for (const { side, eye, brow } of eyes) {
-            eye.material = brow.material = material;
-            eye.position.set(side * 0.215 + x, 0.03 + y, 0.617);
-            eye.scale.set(1, gesture === 'rest' ? open : open * blink, 1);
-            brow.position.y = 0.196 + 0.056 * slant * side + 0.026 * open;
-            brow.rotation.z = side * slant;
-        }
-        mouth.material = material;
-        mouth.position.x = x * 0.6;
-        mouth.scale.set(1, smile, 1);
+    function show_status(emoji: string) {
+        display.material = parts.screen(emoji);
     }
     let act: (t: number) => void;
     const trail = (i: number, n: number) => (i * tau) / n;
@@ -239,7 +301,6 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
                 });
                 const q = Math.sin(1.29 * t);
                 head.rotation.y = 0.16 * q;
-                expression(0.084 * q, -0.028, 1, 0.11 * q, 0.38);
             };
         }
         if (next === 'write') {
@@ -258,7 +319,6 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
                 tip.position.set(0.91 + 0.41 * (progress - i), -0.27 - i * 0.11, 1.01);
                 head.rotation.y = 0.22 + 0.15 * send;
                 head.rotation.z = -0.075 + 0.13 * send;
-                expression(0.054 + 0.029 * (progress - i), -0.028 - 0.011 * i + 0.12 * send, 0.82, 0.24, 0.2 + 0.6 * send);
             };
         }
         if (next === 'shell') {
@@ -283,7 +343,6 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
                     o.scale.setScalar(clamp(Math.min(v, 1 - v) * 7));
                 });
                 head.rotation.y = 0.08 * q;
-                expression(0.056 * q, 0.01 * Math.sin(3 * t), 0.67, 0.26, 0.12, m.terminal);
             };
         }
         if (next === 'tests') {
@@ -298,7 +357,6 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
                 ticks.forEach((o, i) => o.scale.setScalar(clamp((u - i * 1.42) * 3) * clamp((6 - u) * 3)));
                 const scan = Math.sin((u * tau) / 6 - 1.48);
                 head.rotation.y = 0.18 * scan;
-                expression(0.056 * scan, 0, 0.91, 0, 0.45 + 0.47 * clamp(u - 3), m.terminal);
             };
         }
         if (next === 'think') {
@@ -306,35 +364,27 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
             return (t) => {
                 dots.forEach((o, i) => o.scale.setScalar(1.33 + 0.43 * Math.cos(t * 2 - i)));
                 head.rotation.z = -0.13 + 0.03 * Math.sin(t);
-                expression(0.062, 0.047, 0.88, 0.32 * Math.sin(t), 0.15, m.dots);
             };
         }
-        if (next === 'alert') {
-            for (let i = 0; i < 3; i++) {
-                const angle = 0.21 + i * 0.51;
-                const ray = part(effects, g.line, m.alert, 1.15 + 0.48 * Math.cos(angle), 0.45 + 0.48 * Math.sin(angle), 0.15);
-                ray.rotation.z = angle;
-                ray.scale.x = 0.61;
-            }
-            return (t) => {
-                head.rotation.z = 0.09 * Math.sin(t * 2);
-                expression(0, 0.01, 1.22, -0.26, -0.54, m.alert);
-            };
-        }
-        return () => {
-            head.rotation.x += 0.16;
-            expression(0, -0.035, 0.16, 0, 0.53);
-        };
+        return () => {};
     }
-    function update(next: Gesture, t: number) {
+    function update(next: Gesture, t: number, hop = 0) {
+        const parked = next === 'rest';
         if (gesture !== next) {
             gesture = next;
             act = pose(next);
+            base.visible = !parked;
+            signal.visible = next === 'alert';
+            band.material = ring.material = signal.visible ? m.alert : m.terminal;
+            head.scale.setScalar(parked ? 0.67 : 1);
         }
-        root.position.set(0.035 * Math.sin(0.69 * t), FACE_HEIGHT + 0.059 * Math.sin(1.44 * t), 0.062 * Math.sin(0.85 * t));
-        head.rotation.set(-0.49 + 0.025 * Math.sin(t), 0, 0);
-        blink = 1 - 0.91 * Math.max(0, Math.cos(1.33 * t + 2)) ** 220;
+        const hover = !parked && next !== 'alert';
+        const lift = hover ? 0.06 * Math.sin(t * 1.44) : 0;
+        root.position.set(0, parked ? 0.79 : FACE_HEIGHT + lift + hop, hover ? 0.062 * Math.sin(t * 0.85) : 0);
+        shade.position.x = parked ? 0.11 : 0.31 + lift;
+        shade.scale.set(1.55 - hop, 1, 1.22 - hop);
+        head.rotation.set(parked ? -0.58 : -0.46, 0, 0);
         act(t);
     }
-    return { root, update };
+    return { root, platform, show_status, update };
 }

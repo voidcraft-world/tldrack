@@ -149,7 +149,10 @@ const rad = (degrees: number): number => (degrees * Math.PI) / 180;
  */
 export function fit_view(points: readonly Point3[], aspect: number, floating = false): CameraView | null {
     if (points.length === 0 || !(aspect > 0)) return null;
-    const pitch = rad(floating ? 38 : OFFICE_CAMERA.overlook_pitch_deg);
+    // Look farther down for deep islands so names on the front row clear screens behind them.
+    const depths = points.map((p) => p.z);
+    const tilt = Math.min(40, 9 + 1.82 * (Math.max(...depths) - Math.min(...depths)));
+    const pitch = rad(floating ? tilt : OFFICE_CAMERA.overlook_pitch_deg);
     const sin = Math.sin(pitch);
     const cos = Math.cos(pitch);
     // Leave a little room for the rim of the outermost tiles and the moving page edges.

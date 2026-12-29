@@ -1,10 +1,11 @@
 import { pack_rooms, type OfficeAgent, type OfficeLayout, type OfficeRoom } from './agent-office-logic.ts';
 
-export type Gesture = 'read' | 'write' | 'shell' | 'tests' | 'think' | 'alert' | 'rest';
+export type Gesture = 'read' | 'write' | 'shell' | 'tests' | 'think' | 'alert' | 'background' | 'rest';
 
 /** The bridge supplies the category. Never interpret a command, a path or the label as a tool. */
 export function activity_gesture(agent: OfficeAgent): Gesture {
     if (agent.pose === 'waiting') return 'alert';
+    if (agent.state === 'background') return 'background';
     if (agent.pose === 'idle') return 'rest';
     if (agent.screen === 'TEST') return 'tests';
     switch (agent.tool) {
@@ -29,8 +30,9 @@ export function activity_gesture(agent: OfficeAgent): Gesture {
     }
 }
 
-export const TILE_RADIUS = 2.2;
-export const FACE_HEIGHT = 1.17;
+export const TILE_RADIUS = 2.48;
+export const FACE_HEIGHT = 1.68;
+export const SIGN_SPACE = 2.1;
 
 /** Point-up hexagons share edges. Centre the last row on the nearest valid half-step
  * so a partly filled island ends at its last occupant. Status changes keep every slot. */
@@ -48,7 +50,7 @@ function island(draft: OfficeRoom) {
     });
     const across = Math.max(...cells.map((c) => c.x));
     const deep = cells[cells.length - 1].z;
-    return { draft, cells, width: across + pitch, depth: deep + 2 * TILE_RADIUS };
+    return { draft, cells, width: across + pitch, depth: deep + 2 * TILE_RADIUS + SIGN_SPACE };
 }
 
 export function floating_layout(layout: OfficeLayout): OfficeLayout {

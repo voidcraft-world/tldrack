@@ -14,7 +14,7 @@
  * nameplate's name only; chrome (room outlines, labels, the selection outline) is the
  * one mint.
  *
- * Floating face expressions and props are owned by floating-bot.ts.
+ * Status screens and props are owned by floating-bot.ts.
  * CLASSIC DESK MOTION in held steps (`OFFICE_MOTION`). The lamp of an
  * agent blocked at its prompt pulses (the alarm). Every agent that wants you, that
  * one and a lead with decisions waiting alike, hops behind its chair
@@ -50,7 +50,7 @@ import {
     type Raycaster,
 } from 'three';
 import { BotParts, floating_bot, island_floor } from './floating-bot.ts';
-import { activity_gesture, FACE_HEIGHT, TILE_RADIUS, type Gesture } from './floating-agents.ts';
+import { activity_gesture, FACE_HEIGHT, type Gesture } from './floating-agents.ts';
 import { SERVICE_SESSION_EMOJI } from './service-sessions.ts';
 import { OfficeLinks } from './office-links.ts';
 import { SHADE, type OfficeVision } from './office-vision.ts';
@@ -88,6 +88,7 @@ export const OFFICE_MOTION = {
     hops: 2,
     hop_air_ms: 400,
     hop_height: 0.2,
+    face_hop_height: 0.46,
     /** One held frame of a hop. */
     hop_step_ms: 50,
     /** One held position of the raised hand. */
@@ -103,12 +104,12 @@ const HOP_PERIOD_MS = 1600;
 
 /** How high a waiting robot is off the floor at `now_ms`, in office units: `hops`
  *  quick hops at the head of each `period_ms`, then standing until the next. */
-export function office_hop(now_ms: number, period_ms: number = HOP_PERIOD_MS): number {
+export function office_hop(now_ms: number, period_ms: number = HOP_PERIOD_MS, height: number = OFFICE_MOTION.hop_height): number {
     const m = OFFICE_MOTION;
     const at = Math.floor((((now_ms % period_ms) + period_ms) % period_ms) / m.hop_step_ms) * m.hop_step_ms;
     if (at >= m.hops * m.hop_air_ms) return 0;
     const u = (at % m.hop_air_ms) / m.hop_air_ms;
-    return m.hop_height * 4 * u * (1 - u);
+    return height * 4 * u * (1 - u);
 }
 
 const PALETTE = {
@@ -321,9 +322,7 @@ class OfficeRig {
         if (bots && kind === 'agent') {
             this.bot = floating_bot(bots, solid, this.lamp_material);
             this.robot.add(this.bot.root);
-            const halo = new Mesh(bots.geometry.halo, this.lamp_material);
-            halo.position.y = 0.032;
-            this.deck.add(halo);
+            this.deck.add(this.bot.platform);
             this.robot.name = 'robot';
             this.deck.add(this.robot);
         } else if (kind === 'service') {
@@ -405,10 +404,6 @@ class OfficeRig {
         const centre_z = kind === 'service' ? 0 : DESK_FOOTPRINT.centre_z;
         this.hitbox = new Mesh(kind === 'service' ? parts.server_hitbox : parts.hitbox, shared.hitbox);
         this.hitbox.position.set(0, kind === 'service' ? g.server_height / 2 : 0.95, centre_z);
-        if (this.bot) {
-            this.hitbox.position.set(0, FACE_HEIGHT, 0);
-            this.hitbox.scale.set(1.44, 0.94, 0.86);
-        }
         this.hitbox.userData.session = session;
         this.deck.add(this.hitbox);
         this.leader.visible = false;
@@ -468,7 +463,12 @@ class OfficeRig {
         this.waiting = agent.pose === 'waiting' && this.kind === 'agent';
         if (this.bot) {
             this.gesture = activity_gesture(agent);
+            this.bot.show_status(agent.emoji);
             this.bot.update(this.gesture, this.bot_time);
+            const parked = this.gesture === 'rest';
+            const rise = this.waiting ? OFFICE_MOTION.face_hop_height : 0;
+            this.hitbox.position.y = parked ? 0.79 : FACE_HEIGHT + rise / 2;
+            this.hitbox.scale.set(parked ? 0.83 : 1.25, parked ? 0.83 : 1.25 + rise / 1.9, parked ? 0.56 : 0.85);
         } else this.update_desk(agent.screen);
         this.update_name(agent);
     }
@@ -521,7 +521,15 @@ class OfficeRig {
     private update_name(agent: OfficeDesk['agent']): void {
         // The nameplate's second line is what the agent is doing — readable from
         // any side, unlike the screen, which faces only its seat.
-        const doing = this.waiting ? waiting_words(agent) : this.bot && this.gesture !== 'rest' ? this.gesture.toUpperCase() : agent.screen;
+        const doing = this.waiting
+            ? waiting_words(agent)
+            : this.bot
+              ? this.gesture === 'rest'
+                  ? 'IDLE'
+                  : this.gesture === 'background'
+                    ? 'BACKGROUND'
+                    : 'WORKING · ' + this.gesture.toUpperCase()
+              : agent.screen;
         const island = agent.island ? island_status(agent.island) : null;
         const label_key = `${agent.emoji}|${agent.label}|${doing}|${this.state_hex}|${agent.lead}|${agent.focused}|${island?.label ?? ''}`;
         if (this.floating_names && label_key !== this.label_key) {
@@ -529,7 +537,7 @@ class OfficeRig {
             this.set_nameplate(
                 [
                     {
-                        text: `${agent.focused ? '▸ ' : agent.lead ? '★ ' : ''}${agent.emoji ? `${agent.emoji} ` : ''}${agent.label}`,
+                        text: `${agent.focused ? '▸ ' : agent.lead ? '★ ' : ''}${agent.emoji && !this.bot ? `${agent.emoji} ` : ''}${agent.label}`,
                         color: session_label_color(agent.session),
                     },
                     ...(doing ? [{ text: `● ${doing}`, color: hex_css(this.state_hex) }] : []),
@@ -565,12 +573,14 @@ class OfficeRig {
             dispose_sprite(this.nameplate);
         }
         const sprite = nameplate_sprite(lines, focused);
+        if (this.bot) sprite.scale.multiplyScalar(1.36);
         const height = sprite.scale.y;
         this.label_size.set(sprite.scale.x, height);
         this.label_lines = lines.length;
+        const above_face = this.hitbox.position.y + this.hitbox.scale.y * 0.95 + 0.17;
         sprite.position.set(
             0,
-            (this.kind === 'service' ? 2.1 : this.bot ? 2.57 : 2.35) + height / 2,
+            (this.kind === 'service' ? 2.1 : this.bot ? above_face : 2.35) + height / 2,
             this.kind === 'service' || this.bot ? 0 : -OFFICE_GEOMETRY.seat_offset_z
         );
         this.label_origin.copy(sprite.position);
@@ -682,7 +692,9 @@ class OfficeRig {
         }
         this.label_alpha += (this.label_target_alpha - this.label_alpha) * (1 - Math.exp(-delta_ms / 150));
         const prominent = this.hovered || this.focused || (this.waiting && !quiet);
-        this.outline.material.color.setScalar(adaptive && this.idle && !prominent && this.outline.heat.value === SHADE.normal ? 0.46 : 1);
+        this.outline.material.color.setScalar(
+            (adaptive || this.bot) && this.idle && !prominent && this.outline.heat.value === SHADE.normal ? 0.46 : 1
+        );
         const alpha = adaptive && !prominent && (this.distant || quiet) ? 0 : this.label_alpha;
         if (this.nameplate) this.nameplate.material.opacity = alpha * (this.dim ? 0.35 : 1);
         this.leader.material.opacity = alpha * 0.5;
@@ -694,8 +706,14 @@ class OfficeRig {
             const lift = !animate ? 1 : 0.35 + 0.65 * (0.5 + 0.5 * Math.cos(phase * Math.PI * 2));
             this.lamp_material.color.setHex(this.state_hex).multiplyScalar(lift);
         }
+        // Both layouts jump on the lamp's beat. Land immediately when motion is disabled.
+        const moving = this.waiting && animate && OFFICE_MOTION.hop;
+        const hop = moving
+            ? office_hop(now_ms, this.pulse_ms ?? undefined, this.bot ? OFFICE_MOTION.face_hop_height : OFFICE_MOTION.hop_height)
+            : 0;
         if (this.bot) {
-            if (animate && (lively || prominent || this.typing)) {
+            if (this.waiting) this.bot.update(this.gesture, this.bot_time, hop);
+            else if (animate && (lively || prominent || this.typing)) {
                 this.bot_time += delta_ms * (lively || prominent ? 0.00082 : 0.00048);
                 this.bot.update(this.gesture, this.bot_time);
             }
@@ -708,9 +726,7 @@ class OfficeRig {
             this.arms[1].rotation.x = step === 0 ? -0.8 : -1.05;
         }
         if (this.waiting && this.raised) {
-            const moving = animate && OFFICE_MOTION.hop;
-            // In step with the lamp: the hop leaves the floor as the alarm peaks.
-            this.robot.position.y = this.robot_y + (moving ? office_hop(now_ms, this.pulse_ms ?? undefined) : 0);
+            this.robot.position.y = this.robot_y + hop;
             this.raised.pivot.rotation.z = RAISED_ARM.angles[moving ? Math.floor(now_ms / OFFICE_MOTION.wave_step_ms) % 2 : 0];
         }
         if (this.island && animate && OFFICE_MOTION.floating) {
@@ -1110,13 +1126,14 @@ export class AgentOfficeScene {
         if (!layout.rooms.length) return [];
         if (this.bots) {
             const corners = layout.rooms.flatMap((room) =>
-                room.desks.flatMap(({ x, z }) =>
-                    [-1, 1].flatMap((side) => [
-                        { x: x + (side * TILE_RADIUS * Math.sqrt(3)) / 2, y: -0.4, z: z + TILE_RADIUS },
-                        { x: x + (side * TILE_RADIUS * Math.sqrt(3)) / 2, y: -0.4, z: z - TILE_RADIUS },
-                        { x: x + side * 1.8, y: 3.5, z: z - 0.25 },
-                    ])
-                )
+                [-1, 1].flatMap((side) => {
+                    const x = room.x + side * (room.width / 2 + 0.28);
+                    return [
+                        { x, y: -0.4, z: room.z + room.depth / 2 },
+                        { x, y: -0.4, z: room.z - room.depth / 2 },
+                        { x, y: 4.25, z: room.z - room.depth / 2 + 1.7 },
+                    ];
+                })
             );
             return [...corners, ...this.board.top_corners(), ...this.bench.top_corners()];
         }
@@ -1269,7 +1286,9 @@ export class AgentOfficeScene {
             const label = rig.pick_label();
             return label ? [rig.hitbox, label] : [rig.hitbox];
         });
-        const hit = raycaster.intersectObjects(hitboxes, false)[0];
+        const hits = raycaster.intersectObjects(hitboxes, false);
+        // A near nameplate can project over the next row. The screen under the pointer wins.
+        const hit = this.bots ? (hits.find((item) => item.object instanceof Mesh) ?? hits[0]) : hits[0];
         return (hit?.object.userData.session as string | undefined) ?? null;
     }
 
