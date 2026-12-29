@@ -48,6 +48,7 @@ from typing import IO, Protocol
 
 from voidcraft_world_bridge.shape import typed
 
+from devices_plugin.cause_meter import CauseMeter
 from devices_plugin.probe import BlockReader, Reading, Ticks, busy_cores, remote_script, swap_rate
 from devices_plugin.settings import HOST_PLACEHOLDER, SECONDS_PLACEHOLDER
 
@@ -224,9 +225,12 @@ class LocalSampler(DeviceSampler):
         sleep_seconds: float = SAMPLE_SECONDS,
         read_sessions: Callable[[], dict] | None = None,
         read_lease: Callable[[], dict] | None = None,
+        causes: CauseMeter | None = None,
         **kwargs,
     ) -> None:
         super().__init__(name, local=True, **kwargs)
+        #: Fed by `read_sessions`, from the same process listing (`cause_meter.py`).
+        self._causes = causes
         self._read = read
         self._sleep = sleep_seconds
         self._read_sessions = read_sessions
@@ -246,6 +250,8 @@ class LocalSampler(DeviceSampler):
                 )
             if self._read_lease is not None:
                 row["lease"] = self._lease
+        if self._causes is not None:
+            row["cpu_causes"] = self._causes.snapshot()
         return row
 
     def _prime(self) -> None:

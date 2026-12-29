@@ -13,7 +13,7 @@ not report compressed pages in it, so it is a RANKING and not an accounting: it 
 which session to look at, and the rows will not add up to the RAM meter.
 
 ── THE COST ────────────────────────────────────────────────────────────────────
-One `ps` and one `tmux` fork, on the sampler's own thread, every
+One `ps` and one `tmux` fork, shared with the causes of this machine's CPU (`cause_meter.py`), on the sampler's own thread, every
 `SESSIONS_EVERY_SAMPLES` samples, and only while DEVICES is open (`sampler.py`). That
 is why this is not on the 2 s path the Mach calls take, and why a GET never runs it.
 
@@ -35,8 +35,9 @@ import os
 import math
 import re
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from typing import Protocol
 
 COMMAND_TIMEOUT_SECONDS = 3
 #: tmux's words for "nothing is running", which is an answer rather than a failure.
@@ -46,10 +47,10 @@ LAUNCHD_PID = 1
 #: The rows a poll carries. The rest are counted, so a cut is never silent.
 MAX_SESSIONS = 32
 
-_AGENT_BINARIES = frozenset({"claude", "codex", "agy"})
+AGENT_BINARIES = frozenset({"claude", "codex", "agy"})
 #: Daemons every machine running these agents may have; the operator's own are `daemons`.
 _NEVER_ORPHANS = ("app-server",)
-_MCP_RE = re.compile(r"(^|[/\s_-])mcp([/\s_.-]|$)", re.IGNORECASE)
+MCP_RE = re.compile(r"(^|[/\s_-])mcp([/\s_.-]|$)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -59,13 +60,34 @@ class Process:
     rss_kb: int
     command: str
     cpu_pct: float | None = None
+    #: CPU seconds used so far, and seconds since it started; None where they were not asked for.
+    cpu_s: float | None = None
+    age_s: float | None = None
+
+    @property
+    def ended(self) -> bool:
+        """Ended, and its parent has not asked how: `ps` has neither its command nor its CPU time any more."""
+        return self.command.endswith("<defunct>")
 
 
-def parse_ps(text: str, *, cpu_column: bool = False) -> dict[int, Process]:
-    """Read pid, ppid, RSS, optional CPU percent, then command. Malformed rows are skipped."""
+def parse_duration(text: str) -> float | None:
+    """`ps`'s `time` and `etime`: `[days-][hours:]minutes:seconds`, the seconds with a fraction on macOS."""
+    days, dash, clock = text.rpartition("-")
+    try:
+        seconds = 0.0
+        for part in clock.split(":"):
+            seconds = seconds * 60 + float(part)
+        return seconds + (int(days) * 86_400 if dash else 0)
+    except ValueError:
+        return None
+
+
+def parse_ps(text: str, *, cpu_column: bool = False, time_columns: bool = False) -> dict[int, Process]:
+    """Read pid, ppid, RSS, optional CPU percent, optional CPU time and age, then command. Malformed rows are skipped."""
     processes = {}
+    command_index = 3 + (1 if cpu_column else 0) + (2 if time_columns else 0)
     for line in text.splitlines():
-        fields = line.split(None, 4 if cpu_column else 3)
+        fields = line.split(None, command_index)
         if len(fields) < 3:
             continue
         try:
@@ -80,8 +102,13 @@ def parse_ps(text: str, *, cpu_column: bool = False) -> dict[int, Process]:
                 continue
             if not math.isfinite(cpu) or cpu < 0:
                 cpu = None
-        command_index = 4 if cpu_column else 3
-        processes[pid] = Process(pid, ppid, rss, fields[command_index] if len(fields) > command_index else "", cpu)
+        cpu_s = age_s = None
+        if time_columns:
+            if len(fields) < command_index:
+                continue
+            cpu_s, age_s = parse_duration(fields[command_index - 2]), parse_duration(fields[command_index - 1])
+        command = fields[command_index] if len(fields) > command_index else ""
+        processes[pid] = Process(pid, ppid, rss, command, cpu, cpu_s, age_s)
     return processes
 
 
@@ -102,7 +129,7 @@ def _is_orphan_root(process: Process, daemons: tuple[str, ...] = ()) -> bool:
     binary = os.path.basename(process.command.split(None, 1)[0])
     if binary == "tmux" or any(marker in process.command for marker in (*_NEVER_ORPHANS, *daemons)):
         return False
-    return binary in _AGENT_BINARIES or _MCP_RE.search(process.command) is not None
+    return binary in AGENT_BINARIES or MCP_RE.search(process.command) is not None
 
 
 def fold_session_memory(processes: dict[int, Process], panes: dict[int, str], daemons: tuple[str, ...] = ()) -> dict:
@@ -179,8 +206,22 @@ def _run(argv: list[str]) -> str:
     return result.stdout
 
 
-def read_session_memory(run: Callable[[list[str]], str] = _run, *, daemons: tuple[str, ...] = ()) -> dict:
+class Meter(Protocol):
+    """What else reads this one listing: `cause_meter.py`."""
+
+    def begin(self) -> None: ...
+    def add(self, processes: Mapping[int, Process], panes: Mapping[int, str]) -> None: ...
+
+
+def read_session_memory(
+    run: Callable[[list[str]], str] = _run, *, daemons: tuple[str, ...] = (), meter: Meter | None = None
+) -> dict:
     """One sample. Raises OSError or a SubprocessError, which the sampler reads as 'not this tick'."""
-    processes = parse_ps(run(["ps", "-Ao", "pid=,ppid=,rss=,%cpu=,command="]), cpu_column=True)
+    if meter is not None:
+        meter.begin()
+    listing = run(["ps", "-Ao", "pid=,ppid=,rss=,%cpu=,time=,etime=,command="])
+    processes = parse_ps(listing, cpu_column=True, time_columns=True)
     panes = parse_panes(run(["tmux", "list-panes", "-a", "-F", "#{session_name} #{pane_pid}"]))
+    if meter is not None:
+        meter.add(processes, panes)
     return fold_session_memory(processes, panes, daemons)

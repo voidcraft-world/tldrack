@@ -71,7 +71,7 @@ def test_an_operators_mcp_service_is_an_orphan_until_named_in_daemons():
 
 def test_read_session_memory_passes_the_daemons_through():
     def run(argv):
-        return "  800     1 11000 0.0 node /z/my-mcp-service\n" if argv[0] == "ps" else ""
+        return "  800     1 11000 0.0 0:01.00 10:00 node /z/my-mcp-service\n" if argv[0] == "ps" else ""
 
     assert read_session_memory(run)["orphans"]["procs"] == 1
     assert read_session_memory(run, daemons=DAEMONS)["orphans"]["procs"] == 0
@@ -115,7 +115,7 @@ def test_read_session_memory_asks_ps_then_tmux():
 
     def run(argv):
         calls.append(argv[0])
-        return "  10     1  100 0.0 a\n" if argv[0] == "ps" else "s 10\n"
+        return "  10     1  100 0.0 0:01.00 10:00 a\n" if argv[0] == "ps" else "s 10\n"
 
     assert read_session_memory(run)["sessions"][0]["session"] == "s"
     assert calls == ["ps", "tmux"]
