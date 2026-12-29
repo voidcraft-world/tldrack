@@ -429,7 +429,7 @@ reported, nor is a call under an `if` that tests the item. A `while`, and a `for
 are polls and retries: repeating the call is their point.
 Exit 1 is advisory for this script and Knip. Incomplete scans fail and strict link violations exit 3.
 
-The duplicate scanner uses weak mode with a minimum of five lines and 50 tokens. It looks for repeated
+The duplicate scanner uses weak mode with a minimum of six lines and 50 tokens. It looks for repeated
 messages within files and similar explanations across files. Tests, dependencies and build output are
 excluded. `npm run duplicates` reports locations. The verifier uses `--strict` so a finding fails the check.
 
