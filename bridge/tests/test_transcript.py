@@ -1089,6 +1089,17 @@ def test_context_inside_a_turn_and_a_subagents_prompt_never_open_one():
     assert fold_turn_opening(ask, [skill, _result(), sub]) == ask
 
 
+def test_a_compaction_summary_continues_the_turn_it_stands_in():
+    """Claude Code writes it as a `user` entry, mid-turn or while idle. Read as a prompt it left an idle session
+    with a turn nobody had answered, and a working one without the tests and edits from before it."""
+    ask = _prompt("Fix the build")
+    summary = _prompt("This session is being continued from a previous conversation.", isCompactSummary=True)
+    assert fold_turn_opening(None, [ask, _tool("Bash", command="pytest"), _result(), summary]) == ask
+    assert fold_turn_opening(ask, [summary]) == ask, "also when it is read on its own, later"
+    assert fold_turn_opening(None, [summary]) == summary, "with no prompt above it, it stands for the turn it continues"
+    assert fold_turn_trace(None, [ask, _tool("Bash", command="pytest"), summary])["tests"] is True
+
+
 def test_a_machine_prompt_opens_the_turn_too_and_its_reader_finds_no_request():
     """The fold keeps whatever opened the turn, a task notification included: whether a person
     asked something is `open_work.turn_request`'s reading of it, never this fold's."""
