@@ -407,6 +407,18 @@ class Inbox:
                 )
             ]
 
+    def settled_times(self, lineage: str) -> list[tuple[float, float]]:
+        """When each decision this session asked was opened, and when the operator answered or dismissed it (asks.py
+        § ANSWERED IN THE INBOX)."""
+        with self.db.read() as conn:
+            return [
+                (r["opened_at"], r["answered_at"])
+                for r in conn.execute(
+                    "SELECT opened_at, answered_at FROM decisions WHERE session_lineage = ? AND state IN ('answered', 'dismissed')",
+                    (lineage,),
+                )
+            ]
+
     def parked_steps(self, run_id: str) -> set[str]:
         """Steps an open (or deferred) BLOCKING decision holds. Computed, never stored."""
         with self.db.read() as conn:

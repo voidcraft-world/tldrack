@@ -15,6 +15,7 @@ from tldrack import asks
 from tldrack import main as main_module
 from tldrack.asks import CLOSING, TOOL, Ask, after, codex_ask, seen_title, turn_state
 from tldrack.icons import SessionIconStore
+from tldrack.inbox import Inbox
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
 from tldrack.notify import blocked_sessions
@@ -22,7 +23,7 @@ from tldrack.profiles import Profile, ProfileRegistry
 from tldrack.rack_db import RackDb
 from tldrack.session_records import SessionRecordStore
 from test_finding_hooks import by_http
-from test_memory_routes import build_rack
+from test_memory_routes import LINEAGES, build_rack
 
 SESSION = "rs-dev-d"
 CONVERSATION = "11111111-1111-4111-8111-111111111111"
@@ -147,6 +148,25 @@ def test_a_stop_that_was_answered_with_more_work_ends_no_turn():
     assert after(None, "Stop", {"last_assistant_message": QUESTION}, "busy", 1.0) is None
 
 
+def test_an_inbox_answer_ends_the_closing_question_its_decision_was_behind():
+    ask = folded(stop(QUESTION), wall=50.0)
+    assert asks.inbox_settled(ask, [(40.0, 60.0)]) is None
+    assert asks.inbox_settled(ask, []) == ask, "no decision behind it"
+    assert asks.inbox_settled(ask, [(55.0, 60.0)]) == ask, "the decision was asked after the message"
+    assert asks.inbox_settled(ask, [(30.0, 45.0)]) == ask, "the answer is older than the message"
+    assert asks.inbox_settled(None, [(40.0, 60.0)]) is None
+
+
+def test_a_decision_asked_in_a_wake_s_turn_is_behind_the_message_that_ended_it():
+    ask = folded(prompt(WAKE), stop(REPORT), ask=folded(stop(QUESTION), wall=50.0), wall=80.0)
+    assert ask is not None and asks.inbox_settled(ask, [(70.0, 90.0)]) is None
+
+
+def test_an_inbox_answer_leaves_an_ask_with_a_tool():
+    ask = folded(ASK, SLEEP, wall=50.0)
+    assert ask.by == TOOL and asks.inbox_settled(ask, [(40.0, 60.0), (0.0, 60.0)]) == ask
+
+
 # ── after a restart, from the rollout ──
 
 NOW, WALL = 5000.0, 1_800_000_000.0
@@ -176,8 +196,8 @@ STARTED = record("event_msg", {"type": "task_started"})
 SLEPT = calls("sleep", "call_z")
 
 
-def read(*records, title: str | None = None):
-    return codex_ask(records, title, now=NOW, wall=WALL)
+def read(*records, title: str | None = None, **more):
+    return codex_ask(records, title, now=NOW, wall=WALL, **more)
 
 
 def test_a_restart_finds_the_open_ask_and_since_when():
@@ -208,6 +228,16 @@ def test_a_restart_finds_a_turn_that_ended_on_a_question():
     assert read(*woken, over(REPORT)) == found, "only the operator's prompt ends it"
     assert read(*woken, title="⠸ garden").running, "a title that shows work skips a tool's question, never a closing's"
     assert read({"type": "event_msg"}, record("response_item", {"type": "function_call", "name": []}), over(REPORT)) is None
+
+
+def test_a_restart_folds_the_inbox_answers_in_where_they_came():
+    asked = (STARTED, over(QUESTION, ago=900.0))
+    settled = [(WALL - 1000.0, WALL - 600.0)]
+    assert read(*asked, settled=settled) is None
+    woken = (*asked, STARTED, record("event_msg", says(WAKE)["payload"], ago=500.0))
+    assert read(*woken, over(REPORT, ago=400.0), settled=settled) is None, "the turn after the answer brought it back"
+    assert read(*woken, over(QUESTION, ago=400.0), settled=settled).ask.at == NOW - 400.0, "that turn asked anew"
+    assert read(*asked, settled=[(WALL - 1000.0, WALL - 950.0)]) is not None, "answered before the message"
 
 
 # ── the row, over HTTP ──
@@ -290,6 +320,74 @@ def test_only_the_operator_s_prompt_ends_a_closing_question(rack, other):
     assert moves(rack).count("attention") == 1, "and is not told of it again"
     assert hook(rack, prompt("the fern"))["state"] == "busy"
     assert hook(rack, stop(REPORT))["state"] == "free"
+
+
+OPERATOR = {"Origin": "http://localhost:7791", "Sec-Fetch-Site": "same-origin", "X-VC-Decision-Secret": "s" * 43}
+CLOSED = {"by": CLOSING, "turn": "free"}
+
+
+def decision(rack, title: str = "Fern or moss?", session: str = SESSION) -> str:
+    asked = rack.handler.inbox.ask(
+        source="lead", title=title, detail="", blocking=True, run_id="R1221-0a0a", session_lineage=LINEAGES[session]
+    )
+    return asked["key"]
+
+
+def press(rack, verb: str, key: str, **body) -> dict:
+    """The operator's press on the inbox, and the asking session's row right after it."""
+    response, text = rack.call("POST", f"/inbox/{verb}", {"key": key, **body}, headers=OPERATOR)
+    assert response.status == 200, text
+    return row_of(rack)
+
+
+def answer(rack, key: str) -> dict:
+    return press(rack, "answer", key, kind="text", answer="the fern")
+
+
+def test_the_operator_s_inbox_answer_ends_the_closing_question_at_once(rack):
+    key = decision(rack)
+    hook(rack, prompt("plant one"), stop(QUESTION))
+    hook(rack, prompt(WAKE), WORK, stop(REPORT))
+    assert row_of(rack)["asking"] == CLOSED
+    row = answer(rack, key)
+    assert row["state"] == "free" and "asking" not in row
+    assert hook(rack, prompt(WAKE), WORK, stop(REPORT))["state"] == "free", "nor does the wake it causes bring it back"
+    assert hook(rack, prompt(WAKE), stop(QUESTION))["asking"] == CLOSED, "a new question asks again"
+
+
+def test_an_inbox_answer_during_a_wake_s_turn_leaves_the_row_busy(rack):
+    key = decision(rack)
+    hook(rack, prompt("plant one"), stop(QUESTION), prompt(WAKE))
+    assert answer(rack, key)["state"] == "busy"
+    assert hook(rack, stop(REPORT))["state"] == "free"
+
+
+def test_a_dismissal_ends_it_and_a_deferral_does_not(rack):
+    key = decision(rack)
+    hook(rack, prompt("plant one"), stop(QUESTION))
+    assert press(rack, "defer", key, until=time.time() + 3600)["asking"] == CLOSED
+    assert press(rack, "dismiss", key, reason="no plant at all")["state"] == "free"
+
+
+def test_one_answer_ends_it_and_the_other_decisions_stay_open(rack):
+    first, second = decision(rack), decision(rack, "One cup or two?")
+    hook(rack, prompt("plant one"), stop(QUESTION))
+    assert answer(rack, first)["state"] == "free"
+    assert [one["key"] for one in rack.handler.inbox.open_rows()] == [second]
+
+
+def test_an_answer_that_is_not_behind_the_question_leaves_it(rack):
+    other, old = decision(rack, "Whose bed?", "rs-dev-b"), decision(rack, "One cup or two?")
+    answer(rack, old)
+    hook(rack, prompt("plant one"), stop(QUESTION))
+    assert answer(rack, other)["asking"] == CLOSED, "another session's decision"
+    assert answer(rack, decision(rack, "Sun or shade?"))["asking"] == CLOSED, "asked after the message"
+
+
+def test_an_inbox_answer_leaves_the_question_asked_with_a_tool(rack):
+    key = decision(rack)
+    hook(rack, prompt("plant one"), ASK)
+    assert answer(rack, key)["asking"] == {"by": TOOL, "turn": "busy"}
 
 
 def test_a_worker_s_closing_question_is_its_lead_s(rack, monkeypatch):
@@ -397,6 +495,16 @@ def test_the_playbooks_page_may_be_the_first_to_look_after_a_restart(restarted, 
 def test_a_restart_brings_back_a_closing_question_and_no_finished_or_foreign_one(restarted):
     row = restarted([live_record(STARTED), live_record(over(QUESTION))])
     assert row["asking"] == {"by": CLOSING, "turn": "free"}
+
+
+def test_a_restart_does_not_bring_back_a_question_the_inbox_answered(restarted, tmp_path):
+    inbox = Inbox(RackDb(tmp_path / "rack.sqlite"), clock=lambda: time.time() - 120)
+    lineage = "a0a0a0a0-0000-4000-8000-000000000001"
+    key = inbox.ask(source="lead", title="Fern or moss?", detail="", blocking=True, session_lineage=lineage)["key"]
+    records = [live_record(STARTED), live_record(over(QUESTION))]
+    assert restarted(records)["asking"] == {"by": CLOSING, "turn": "free"}, "still open in the inbox"
+    Inbox(inbox.db).answer(key, "text", "the fern")
+    assert "asking" not in restarted(records)
 
 
 @pytest.mark.parametrize(
