@@ -422,28 +422,35 @@ def test_no_jobs_setting_means_no_jobs_stream():
 
 def test_this_machines_row_carries_its_cpu_causes_and_a_hosts_does_not(monkeypatch):
     from dataclasses import replace
+    from functools import partial
 
-    def listing(_run=None, *, daemons, meter):
+    now = [1000.0]
+
+    def listing(*, daemons, meter):
+        now[0] += 10
         meter.begin()
-        meter.add({7: Process(7, 1, 1, "python -m demo --token=sekret", 0.0, next(cpu), 500.0)}, {7: "demo"})
+        meter.add({7: Process(7, 1, 1, "python -m demo --token=sekret", 0.0, now[0] / 2, 500.0)}, {7: "demo"})
         return {"sessions": [], "more": 0, "orphans": {"rss": 0, "procs": 0}}
 
-    cpu = iter(range(0, 1000, 5))
     monkeypatch.setattr(plugin_module, "read_session_memory", listing)
-    made = []
+    # Its own clock and no machine meter: a busy machine would put its own cores in `other`.
+    meter = partial(plugin_module.CauseMeter, clock=lambda: now[0], times=dict, ticks=lambda: (None, None))
+    monkeypatch.setattr(plugin_module, "CauseMeter", meter)
     plugin = DevicesPlugin(
         None,
         settings=replace(ON, causes={"tests": ("demo",)}),
         load=lambda: [RemoteHost(name="compute-0", ssh="box2")],
         read=lambda: Reading(cores=1),
-        make_remote=lambda host: made.append(FakeSampler(host.name, host.ssh)) or made[-1],
+        make_remote=lambda host: FakeSampler(host.name, host.ssh),
     )
-    local, host = plugin.state()["devices"]
-    assert local["cpu_causes"] is None and "cpu_causes" not in host
+    # Sampled by hand before the first GET, which starts the sampler's own thread.
+    assert plugin._local.snapshot()["cpu_causes"] is None
     plugin._local._sample_sessions()
     plugin._local._sample_sessions()
     body = plugin.state()
-    top = body["devices"][0]["cpu_causes"]["causes"][0]
-    assert top["cause"] == "tests" and top["sessions"][0]["session"] == "demo"
+    local, host = body["devices"]
+    assert "cpu_causes" not in host
+    top = local["cpu_causes"]["causes"][0]
+    assert top == {"cause": "tests", "cores": 0.5, "sessions": [{"session": "demo", "cores": 0.5}], "more": 0}
     assert "sekret" not in str(body) and "python" not in str(body)
     plugin.close()

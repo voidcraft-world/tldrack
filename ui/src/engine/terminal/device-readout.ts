@@ -669,8 +669,9 @@ const CAUSE_SHOWN_CORES = 0.05;
 function device_causes(causes: CpuCauses, cores: number | null, labels: ReadonlyMap<string, string> | undefined): DeviceCauses {
     const drawn = causes.causes.filter((row) => row.cores >= CAUSE_SHOWN_CORES);
     const span = causes.window_s === null ? '' : `, last ${span_text(causes.window_s)}`;
+    const unseen_cores = causes.unseen ?? 0;
     const words = causes.causes.map((row) => {
-        const unseen = row.cause === 'other' && (causes.unseen ?? 0) >= CAUSE_SHOWN_CORES ? ` (${causes.unseen!.toFixed(1)} in no process)` : '';
+        const unseen = row.cause === 'other' && unseen_cores >= CAUSE_SHOWN_CORES ? ` (${unseen_cores.toFixed(1)} in no process)` : '';
         return `${CAUSES[row.cause][1]} ${row.cores.toFixed(1)}${unseen}`;
     });
     const top = drawn.slice(0, CAUSES_NAMED).map((row): DeviceCause => {
