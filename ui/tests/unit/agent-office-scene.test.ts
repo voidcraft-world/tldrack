@@ -576,7 +576,7 @@ test('the overview keeps selection legible while quiet mode suppresses waiting b
 
 const { floating_layout, activity_gesture, TILE_RADIUS, FACE_HEIGHT } = await import('../../src/engine/terminal/floating-agents.ts');
 const { fit_view, focus_point, focus_view, OFFICE_CAMERA } = await import('../../src/agent-office/office-camera.ts');
-const { SCENES, read_scene, create_scenery } = await import('../../src/agent-office/agent-scenery.ts');
+const { read_scene, create_scenery } = await import('../../src/agent-office/agent-scenery.ts');
 
 test('faces share a level floor, hold their slots and can each be picked from an angled FIT', () => {
     const team = Array.from({ length: 16 }, (_, i) => ({ ...rows[0], session: 'a' + i }));
@@ -628,7 +628,7 @@ test('faces share a level floor, hold their slots and can each be picked from an
 test('tool changes exchange props in place and both motion overrides hold even a selected agent still', () => {
     let disposed = 0;
     with_scene(scene => {
-        const load = (tool: string | null, zone = 'codebase', state: 'busy' | 'attention' | 'free' = 'busy') => {
+        const load = (tool: string | null, zone = 'codebase', state: 'busy' | 'attention' | 'free' | 'background' = 'busy') => {
             const row = { ...rows[0], state, activity: { tool, zone, detail: null } };
             const layout = floating_layout(build_office([row], row.session));
             scene.update(layout);
@@ -642,9 +642,13 @@ test('tool changes exchange props in place and both motion overrides hold even a
         ] as const) for (const tool of tools) assert.equal(activity_gesture({ ...agent, tool }), name);
         const bot = scene.group.getObjectByName('floating-bot')!;
         const face = bot.getObjectByName('face')!;
-        const eye = face.getObjectByName('eye')!;
-        const mouth = face.getObjectByName('mouth')!;
-        const gaze = eye.position.x;
+        const screen=face.getObjectByName('status-screen') as import('three').Mesh;
+        const busy=screen.material;
+        const base=scene.group.getObjectByName('work-platform')!;
+        const signal=scene.group.getObjectByName('attention-signal')!;
+        assert.equal(base.visible,true);
+        assert.equal(signal.visible,false);
+        assert.ok(scene.group.getObjectByName('contact-shadow'));
         const read = bot.getObjectByName('gesture-read')!;
         assert.equal(read.children.length, 4);
         const page = read.children[0];
@@ -653,18 +657,18 @@ test('tool changes exchange props in place and both motion overrides hold even a
         scene.tick(0);
         scene.tick(100);
         assert.notEqual(page.position.z, start.z);
-        assert.notEqual(eye.position.x,gaze);
+        assert.equal(screen.material,busy);
         assert.notEqual(bot.position.y, before.y);
         assert.notEqual(bot.position.z, before.z);
         const hold = page.position.clone();
-        const look = eye.position.clone();
+        const look = face.rotation.clone();
         scene.tick(200, false, true, true);
         assert.deepEqual(page.position, hold);
         FUI_MOTION_FLAGS.force_reduced_motion = true;
         try {
             scene.tick(300, false, false, true);
             assert.deepEqual(page.position, hold);
-            assert.deepEqual(eye.position,look);
+            assert.ok(face.rotation.equals(look));
         } finally { FUI_MOTION_FLAGS.force_reduced_motion = false; }
         load('Edit');
         scene.tick(400);
@@ -684,10 +688,23 @@ test('tool changes exchange props in place and both motion overrides hold even a
         assert.ok(bot.getObjectByName('gesture-think'));
         load('Read', 'codebase', 'attention');
         assert.ok(bot.getObjectByName('gesture-alert'));
-        assert.ok(mouth.scale.y<0 && eye.scale.y>1);
+        assert.equal(signal.visible,true);
+        assert.notEqual(screen.material,busy);
+        const raised = bot.position.y;
         load('Read', 'codebase', 'free');
         assert.ok(bot.getObjectByName('gesture-rest'));
-        assert.ok(mouth.scale.y>0 && eye.scale.y<0.2);
+        assert.equal(signal.visible,false);
+        assert.equal(base.visible,false);
+        assert.ok(bot.position.y < raised*0.6);
+        assert.ok(face.scale.x<0.8);
+        const docked=bot.position.clone();
+        scene.tick(850,false,false,true);
+        assert.deepEqual(bot.position,docked);
+        load(null,'desk','background');
+        assert.equal(base.visible,true);
+        assert.ok(bot.getObjectByName('gesture-background'));
+        load('Read');
+        assert.equal(screen.material,busy);
         assert.equal(scene.group.getObjectByName('floating-bot'), bot);
         scene.update(floating_layout(build_office([{ ...rows[0], inferred_job: true }])));
         assert.equal(scene.group.getObjectByName('floating-bot'), undefined);
@@ -695,32 +712,25 @@ test('tool changes exchange props in place and both motion overrides hold even a
     assert.equal(disposed, 1);
 });
 
-test('each scenery follows the camera on its own lens and releases its geometry', () => {
-    for (const value of ['toString','unknown',null]) assert.equal(read_scene(value), 'lattice');
+test('Low Tide has actual land and water in the same world as the islands', () => {
+    for (const value of ['lattice', 'tide','unknown',null]) assert.equal(read_scene(value), 'tide');
     assert.equal(read_scene('desks'), 'desks');
-    const camera = new PerspectiveCamera(40, 1.6);
-    for (const key of Object.keys(SCENES)) {
-        const choice = read_scene(key);
-        assert.equal(choice,key);
-        assert.ok(choice !== 'desks');
-        const scenery = create_scenery(choice);
-        const geometries = new Set<import('three').BufferGeometry>();
-        const renderer = {render(world: Object3D, lens: InstanceType<typeof PerspectiveCamera>) {
-            assert.notEqual(lens,camera);
-            assert.equal(lens.aspect,camera.aspect);
-            assert.ok(Math.abs(lens.rotation.y - 0.5) < 1e-6);
-            world.traverse(o => {
-                const g = (o as import('three').Mesh).geometry;
-                if (g) geometries.add(g);
-            });
-        }} as unknown as import('three').WebGLRenderer;
-        scenery.draw(renderer,camera,0.5);
-        assert.ok(geometries.size);
-        let released = 0;
-        for (const geometry of geometries) geometry.addEventListener('dispose', () => released++);
-        scenery.dispose();
-        assert.equal(released,geometries.size);
-    }
+    const scenery=create_scenery();
+    const ground=scenery.group.getObjectByName('shore') as import('three').Mesh;
+    const water=scenery.group.getObjectByName('inlet') as import('three').Mesh;
+    ground.geometry.computeBoundingBox();
+    water.geometry.computeBoundingBox();
+    const box=ground.geometry.boundingBox!;
+    const tide=water.geometry.boundingBox!.max.y;
+    assert.ok(box.min.y<tide && box.max.y>tide && tide<0);
+    scenery.resize(60,20);
+    assert.ok(scenery.group.scale.x>1);
+    assert.equal(scenery.group.scale.y,1);
+    let disposed=0;
+    ground.geometry.addEventListener('dispose',()=>disposed++);
+    scenery.dispose();
+    assert.equal(disposed,1);
+    assert.equal(scenery.group.children.length,0);
 });
 
 test('islands grow one tile per occupant and dispose the old floor when a project empties', () => {
@@ -740,6 +750,8 @@ test('islands grow one tile per occupant and dispose the old floor when a projec
             }
         }
         const plaque=objects(scene,o=>o.name==='island-name')[1];
+        assert.ok(plaque.scale.y>=1.5);
+        assert.equal(count('tile-shadow'),7);
         let disposed=false;
         plaque.material.map!.addEventListener('dispose',()=>{disposed=true;});
         scene.update(floating_layout(build_office(agents,'a2')));

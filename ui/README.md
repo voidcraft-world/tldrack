@@ -75,15 +75,14 @@ Older or stock ttyd pages still get the rack-driven effects.
 ## The office
 
 The Canvas strip and `office.html` share one renderer. FIT floats over the scene.
-Each project or team has a flat island against Lattice Dusk. One hexagonal tile appears under each
-agent, with gaps between islands. Faces hover just above the tiles and keep their places as work changes.
-Reading sends pages around the agent, writing fills and releases a page, and shell commands
-bring up two streams of bytes. Wide amber eyes and a worried mouth take priority when the operator is needed.
+Each team or project occupies a labeled group of hexagonal tiles on the Low Tide shoreline.
+Each screen shows the session's rack emoji. A raised, illuminated base means work is running,
+including background jobs. An amber flag means the operator is needed. Idle screens sit directly
+on the tile. These cues remain visible when motion is off.
 
-Open **Scene** to turn the background, choose a landscape or sky, or bring back **Classic desks**.
-The browser remembers the scene. **Quiet** slows work away from the selected, hovered or waiting
-agents. **Lively** moves every agent. **Still**, rack quiet mode and reduced motion hold the poses.
-The wall monitor is optional in the floating view.
+Use **Scene** to switch between **Low Tide** and **Classic desks**. The browser remembers this choice.
+**Quiet** slows work outside the selected or hovered sessions. **Lively** speeds up the activity
+animations. **Still**, rack quiet mode and reduced motion hold the poses. The wall monitor is optional.
 
 The wheel or a pinch travels toward the cursor, slows near a surface and crosses it if you keep going. A left drag
 turns round what it took hold of. W flies toward the cursor and steers near the edges; a released key coasts.

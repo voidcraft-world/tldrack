@@ -6,7 +6,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ACTIVITY_HISTORIES } from '../agent-rack/use-activity-history.ts';
 import { HOT_ACTIVITY, dependency_vision, thermal_vision, type Vision } from '../engine/terminal/office-vision.ts';
 import { floating_layout } from '../engine/terminal/floating-agents.ts';
-import { SCENES, SCENE_KEY, read_scene, create_scenery, type AgentScenery } from './agent-scenery.ts';
+import { SCENE_KEY, read_scene, create_scenery, type AgentScenery } from './agent-scenery.ts';
 import { AgentOfficeScene } from '../engine/terminal/agent-office-scene.ts';
 import {
     office_band_counts,
@@ -91,13 +91,13 @@ try {
 const floating = computed(() => background.value !== 'desks');
 const layout = computed(() => (seated.value && floating.value ? floating_layout(seated.value) : seated.value));
 const motion = ref<'quiet' | 'lively' | 'still'>('quiet');
-const angle = ref(0);
 const settings = ref(false);
 let scenery: AgentScenery | null = null;
 function change_scenery() {
     scenery?.dispose();
-    scenery = background.value === 'desks' ? null : create_scenery(background.value);
-    angle.value = 0;
+    scenery = floating.value ? create_scenery() : null;
+    if (scenery) scene?.add(scenery.group);
+    stage_dirty = true;
 }
 watch(background, () => {
     try {
@@ -810,6 +810,10 @@ function update_clip(): void {
     const planes = stage.isEmpty()
         ? { near: OFFICE_CAMERA.near_min, far: OFFICE_CAMERA.far_max }
         : clip_planes(camera.position, camera.getWorldDirection(forward), stage, camera.aspect);
+    if (scenery && mode.value === 'office') {
+        planes.near = OFFICE_CAMERA.near_min;
+        planes.far = Math.max(planes.far, OFFICE_CAMERA.far_max);
+    }
     if (planes.near === camera.near && planes.far === camera.far) return;
     camera.near = planes.near;
     camera.far = planes.far;
@@ -1011,6 +1015,7 @@ function clear_hover(): void {
 function update_office(next: OfficeLayout | null): void {
     if (!office || !next) return;
     office.update(next);
+    scenery?.resize(next.width, next.depth);
     labels_dirty = true;
     update_resources();
     update_board();
@@ -1094,13 +1099,8 @@ function loop(now: number = performance.now()): void {
     update_preview();
     if (mode.value === 'office' && !closeup.value?.screen) update_labels(now);
     if (!renderer || !camera || !scene) return;
-    if (scenery && mode.value === 'office' && !closeup.value?.screen) {
-        scenery.draw(renderer, camera, (angle.value * Math.PI) / 180);
-        renderer.clearDepth();
-        renderer.autoClear = false;
-        renderer.render(scene, camera);
-        renderer.autoClear = true;
-    } else renderer.render(closeup.value?.screen ?? scene, camera);
+    if (scenery) scenery.group.visible = mode.value === 'office';
+    renderer.render(closeup.value?.screen ?? scene, camera);
 }
 // A new quality is a new buffer size, and it lands on the next frame with no remount.
 watch(quality, () => resize_buffer?.());
@@ -1266,10 +1266,8 @@ function state_color(agent: OfficeAgent): string {
             </button>
             <div v-if="settings" class="fui-panel office__options" @keydown.esc="settings = false">
                 <label
-                    >Scene<select v-model="background" class="office__lens" aria-label="Scene background">
-                        <optgroup label="Agent islands">
-                            <option v-for="(label, key) in SCENES" :key="key" :value="key">{{ label }}</option>
-                        </optgroup>
+                    >Scene<select v-model="background" class="office__lens" aria-label="Scene layout">
+                        <option value="tide">Low Tide</option>
                         <option value="desks">Classic desks</option>
                     </select></label
                 >
@@ -1281,9 +1279,6 @@ function state_color(agent: OfficeAgent): string {
                             <option value="still">Still</option>
                         </select></label
                     >
-                    <label
-                        >View angle<input type="range" v-model.number="angle" min="-180" max="180" aria-label="Background angle"
-                    /></label>
                     <button v-if="!compact" type="button" :aria-pressed="wall" class="fui-control office__lens" @click="toggle_wall">
                         {{ wall ? 'Hide' : 'Show' }} wall monitor
                     </button>
