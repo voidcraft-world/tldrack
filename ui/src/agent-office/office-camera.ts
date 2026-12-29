@@ -26,6 +26,7 @@
  * other in stripes. So both planes follow the stage: as far out as the nearest thing drawn,
  * as far back as the furthest.
  */
+import { FACE_HEIGHT } from '../engine/terminal/floating-agents.ts';
 import { OFFICE_GEOMETRY, type OfficeDesk } from '../engine/terminal/agent-office-logic.ts';
 
 export interface Point3 {
@@ -146,12 +147,13 @@ const rad = (degrees: number): number => (degrees * Math.PI) / 180;
  * meets the floor, so the orbit pivots on what is in the middle of the screen. Null with
  * nothing to frame.
  */
-export function fit_view(points: readonly Point3[], aspect: number): CameraView | null {
+export function fit_view(points: readonly Point3[], aspect: number, floating = false): CameraView | null {
     if (points.length === 0 || !(aspect > 0)) return null;
-    const pitch = rad(OFFICE_CAMERA.overlook_pitch_deg);
+    const pitch = rad(floating ? 38 : OFFICE_CAMERA.overlook_pitch_deg);
     const sin = Math.sin(pitch);
     const cos = Math.cos(pitch);
-    const tan_y = Math.tan(rad(OFFICE_CAMERA.fov_deg) / 2) * OFFICE_CAMERA.fit_fill;
+    // Leave a little room for the rim of the outermost tiles and the moving page edges.
+    const tan_y = Math.tan(rad(OFFICE_CAMERA.fov_deg) / 2) * (floating ? 0.94 : OFFICE_CAMERA.fit_fill);
     const tan_x = tan_y * aspect;
     // Each point in the camera's own axes: right is +x, up is (0, cos, −sin), forward is (0, −sin, −cos).
     // A point is in view when |x − cx| ≤ (z − cz)·tan_x, and the same for y: four half-planes
@@ -173,15 +175,15 @@ export function fit_view(points: readonly Point3[], aspect: number): CameraView 
     const cx = (left + right) / 2;
     const cy = (bottom + top) / 2;
     const position = { x: cx, y: cy * cos - cz * sin, z: -cy * sin - cz * cos };
-    // Down the centre line to the floor. A stage wholly above the camera has no such point:
-    // hold the pivot one unit ahead instead of behind the lens.
-    const reach = Math.max(1, position.y / sin);
+    // Pivot at eye level on the islands and on the floor in the classic view.
+    const reach = Math.max(1, (position.y - (floating ? FACE_HEIGHT : 0)) / sin);
     return { position, target: { x: position.x, y: position.y - reach * sin, z: position.z - reach * cos } };
 }
 
 /** Where the camera looks when sent to `desk`: between the robot and its screen, at chest
  *  height. A server cabinet has no seat: its own centre. */
 export function focus_point(desk: OfficeDesk): Point3 {
+    if (desk.platform) return { x: desk.x, y: desk.agent.kind === 'service' ? OFFICE_FOCUS.height : FACE_HEIGHT, z: desk.z };
     const seat = desk.agent.kind === 'service' ? 0 : OFFICE_GEOMETRY.seat_offset_z / 2;
     return { x: desk.x, y: OFFICE_FOCUS.height, z: desk.z - desk.facing * seat };
 }
@@ -191,7 +193,13 @@ export function focus_point(desk: OfficeDesk): Point3 {
  *  GOES owns why). A view taller than it is wide stands back in proportion, so a narrow pane
  *  still shows the desks either side. A camera standing on its own target has no side: the
  *  overlook's. */
-export function focus_view(from: CameraView, point: Point3, aspect: number, distance: number = OFFICE_FOCUS.distance): CameraView {
+export function focus_view(
+    from: CameraView,
+    point: Point3,
+    aspect: number,
+    distance: number = OFFICE_FOCUS.distance,
+    floating = false
+): CameraView {
     let dx = from.position.x - from.target.x;
     let dy = from.position.y - from.target.y;
     let dz = from.position.z - from.target.z;
@@ -204,7 +212,7 @@ export function focus_view(from: CameraView, point: Point3, aspect: number, dist
         length = 1;
     }
     const lowest = rad(OFFICE_FOCUS.lowest_pitch_deg);
-    if (dy < length * Math.sin(lowest)) {
+    if (!floating && dy < length * Math.sin(lowest)) {
         const across = Math.hypot(dx, dz);
         // Straight up from below has no heading: the overlook's side.
         const flat = length * Math.cos(lowest);

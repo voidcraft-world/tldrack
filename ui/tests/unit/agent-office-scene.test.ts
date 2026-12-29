@@ -6,7 +6,7 @@ const { FUI_MOTION_FLAGS } = await import('../../src/config/fui-motion-flags.ts'
 const { TERMINAL_STATUS_FLAGS } = await import('../../src/config/terminal-status-flags.ts');
 const { OFFICE_ISLAND_FLOAT, OFFICE_ISLAND_LIFT } = await import('../../src/engine/terminal/office-island.ts');
 const { build_office } = await import('../../src/engine/terminal/agent-office-logic.ts');
-const { Vector3, PerspectiveCamera, Raycaster, ShaderLib } = await import('three');
+const { Vector2, Vector3, PerspectiveCamera, Raycaster, ShaderLib } = await import('three');
 const rows = [{ session: 'agent-a', live: true, state: 'busy' as const, repo: 'app' }, { session: 'agent-b', live: true, state: 'attention' as const, repo: 'app' }];
 /** What this test reads off a three.js object, whatever its class. */
 interface Drawn {
@@ -23,13 +23,13 @@ function objects(scene: InstanceType<typeof AgentOfficeScene>, predicate: (objec
 }
 /** A scene over a canvas that measures text and paints nothing, torn down after `run`.
  *  The root element is there for the motion flags, which publish themselves to it on a write. */
-function with_scene(run: (scene: InstanceType<typeof AgentOfficeScene>) => void): void {
+function with_scene(run: (scene: InstanceType<typeof AgentOfficeScene>) => void, floating = false): void {
     const previous = globalThis.document;
     globalThis.document = { documentElement: { style: { setProperty() {} }, classList: { toggle() {} } },
         createElement: () => ({ width: 0, height: 0, getContext: () => ({
             measureText: (text: string) => ({ width: text.length * 24 }), fillRect() {}, fillText() {}, strokeText() {}, scale() {},
         }) }) } as unknown as Document;
-    const scene = new AgentOfficeScene();
+    const scene = new AgentOfficeScene(true, floating);
     try { run(scene); } finally { scene.dispose(); globalThis.document = previous; }
 }
 test('one spotlight and floor marker follow selection across decks, ignore hover and release their GPU resources', () => {
@@ -572,4 +572,182 @@ test('the overview keeps selection legible while quiet mode suppresses waiting b
         scene.tick(300, true);
         assert.equal(beacons().length, 1);
     });
+});
+
+const { floating_layout, activity_gesture, TILE_RADIUS, FACE_HEIGHT } = await import('../../src/engine/terminal/floating-agents.ts');
+const { fit_view, focus_point, focus_view, OFFICE_CAMERA } = await import('../../src/agent-office/office-camera.ts');
+const { SCENES, read_scene, create_scenery } = await import('../../src/agent-office/agent-scenery.ts');
+
+test('faces share a level floor, hold their slots and can each be picked from an angled FIT', () => {
+    const team = Array.from({ length: 16 }, (_, i) => ({ ...rows[0], session: 'a' + i }));
+    const layout = floating_layout(build_office(team));
+    const changed = floating_layout(build_office(team.map((row, i) => ({ ...row, state: rows[i % 2].state })).reverse(), 'a7'));
+    const desks = layout.rooms.flatMap(room => room.desks);
+    assert.ok(desks.every(d=>focus_point(d).y===FACE_HEIGHT));
+    assert.ok(new Set(desks.map(d=>d.z)).size>2);
+    for(const desk of desks)for(const other of desks)if(other!==desk){
+        assert.ok(Math.hypot(desk.x-other.x,desk.z-other.z)>=TILE_RADIUS*Math.sqrt(3)-1e-6);
+    }
+    assert.equal(changed.geometry_key, layout.geometry_key);
+    for (const desk of changed.rooms.flatMap(room => room.desks)) {
+        assert.deepEqual(focus_point(desk), focus_point(desks.find(d => d.agent.session === desk.agent.session)!));
+    }
+    with_scene(scene => {
+        scene.update(layout);
+        scene.update_resources(layout);
+        assert.ok(scene.label_anchor('a0',new Vector3())!.y>FACE_HEIGHT);
+        scene.set_vision({shades:new Map(),links:[{parent:'a0',child:'a1',returning:false}],readings:new Map()});
+        assert.ok(scene.group.getObjectByName('office-dependencies'));
+        assert.equal(objects(scene, o => o.name === 'floating-bot').length, team.length);
+        for (const name of ['ground', 'furniture', 'desk-screen', 'selection-floor']) assert.equal(scene.group.getObjectByName(name), undefined);
+        const points = scene.frame_points(layout);
+        for (const aspect of [0.55, 1.8]) {
+            const fit = fit_view(points, aspect, true)!;
+            const camera = new PerspectiveCamera(OFFICE_CAMERA.fov_deg, aspect, 0.1, 300);
+            camera.position.copy(fit.position);
+            camera.lookAt(new Vector3().copy(fit.target));
+            scene.update_labels(camera, 600 * aspect, 600);
+            for (const p of points) {
+                const ndc = new Vector3().copy(p).project(camera);
+                assert.ok(Math.max(Math.abs(ndc.x), Math.abs(ndc.y), Math.abs(ndc.z)) <= 1);
+            }
+            for (const desk of desks) {
+                const point = focus_point(desk);
+                const ndc = new Vector3().copy(point).project(camera);
+                const ray = new Raycaster();
+                ray.setFromCamera(new Vector2(ndc.x, ndc.y), camera);
+                assert.equal(scene.pick(ray), desk.agent.session);
+                const focus = focus_view(fit, point, aspect, 6, true);
+                assert.ok(focus.position.y > point.y);
+                assert.equal(focus.target.z, desk.z);
+            }
+        }
+    }, true);
+});
+
+test('tool changes exchange props in place and both motion overrides hold even a selected agent still', () => {
+    let disposed = 0;
+    with_scene(scene => {
+        const load = (tool: string | null, zone = 'codebase', state: 'busy' | 'attention' | 'free' = 'busy') => {
+            const row = { ...rows[0], state, activity: { tool, zone, detail: null } };
+            const layout = floating_layout(build_office([row], row.session));
+            scene.update(layout);
+            return layout.rooms[0].desks[0].agent;
+        };
+        const agent = load('Read');
+        for (const [tools, name] of [
+            [['Grep','Glob','WebSearch','WebFetch'], 'read'],
+            [['Write','MultiEdit','NotebookEdit','apply_patch'], 'write'],
+            [['exec_command','shell_command'], 'shell'],
+        ] as const) for (const tool of tools) assert.equal(activity_gesture({ ...agent, tool }), name);
+        const bot = scene.group.getObjectByName('floating-bot')!;
+        const face = bot.getObjectByName('face')!;
+        const eye = face.getObjectByName('eye')!;
+        const mouth = face.getObjectByName('mouth')!;
+        const gaze = eye.position.x;
+        const read = bot.getObjectByName('gesture-read')!;
+        assert.equal(read.children.length, 4);
+        const page = read.children[0];
+        const start = page.position.clone();
+        const before = bot.position.clone();
+        scene.tick(0);
+        scene.tick(100);
+        assert.notEqual(page.position.z, start.z);
+        assert.notEqual(eye.position.x,gaze);
+        assert.notEqual(bot.position.y, before.y);
+        assert.notEqual(bot.position.z, before.z);
+        const hold = page.position.clone();
+        const look = eye.position.clone();
+        scene.tick(200, false, true, true);
+        assert.deepEqual(page.position, hold);
+        FUI_MOTION_FLAGS.force_reduced_motion = true;
+        try {
+            scene.tick(300, false, false, true);
+            assert.deepEqual(page.position, hold);
+            assert.deepEqual(eye.position,look);
+        } finally { FUI_MOTION_FLAGS.force_reduced_motion = false; }
+        load('Edit');
+        scene.tick(400);
+        assert.ok(bot.getObjectByName('gesture-write'));
+        assert.equal(page.parent, null);
+        load('Bash', 'computer');
+        scene.tick(500);
+        const bytes = objects(scene, o => o.parent?.name === 'gesture-shell' && o.material?.map);
+        assert.equal(bytes.length, 12);
+        bytes[0].material.map!.addEventListener('dispose', () => disposed++);
+        const y = bytes[0].position.y;
+        scene.tick(600);
+        assert.notEqual(bytes[0].position.y, y);
+        load('Bash', 'tests');
+        assert.ok(bot.getObjectByName('gesture-tests'));
+        load(null, 'thinking');
+        assert.ok(bot.getObjectByName('gesture-think'));
+        load('Read', 'codebase', 'attention');
+        assert.ok(bot.getObjectByName('gesture-alert'));
+        assert.ok(mouth.scale.y<0 && eye.scale.y>1);
+        load('Read', 'codebase', 'free');
+        assert.ok(bot.getObjectByName('gesture-rest'));
+        assert.ok(mouth.scale.y>0 && eye.scale.y<0.2);
+        assert.equal(scene.group.getObjectByName('floating-bot'), bot);
+        scene.update(floating_layout(build_office([{ ...rows[0], inferred_job: true }])));
+        assert.equal(scene.group.getObjectByName('floating-bot'), undefined);
+    }, true);
+    assert.equal(disposed, 1);
+});
+
+test('each scenery follows the camera on its own lens and releases its geometry', () => {
+    for (const value of ['toString','unknown',null]) assert.equal(read_scene(value), 'lattice');
+    assert.equal(read_scene('desks'), 'desks');
+    const camera = new PerspectiveCamera(40, 1.6);
+    for (const key of Object.keys(SCENES)) {
+        const choice = read_scene(key);
+        assert.equal(choice,key);
+        assert.ok(choice !== 'desks');
+        const scenery = create_scenery(choice);
+        const geometries = new Set<import('three').BufferGeometry>();
+        const renderer = {render(world: Object3D, lens: InstanceType<typeof PerspectiveCamera>) {
+            assert.notEqual(lens,camera);
+            assert.equal(lens.aspect,camera.aspect);
+            assert.ok(Math.abs(lens.rotation.y - 0.5) < 1e-6);
+            world.traverse(o => {
+                const g = (o as import('three').Mesh).geometry;
+                if (g) geometries.add(g);
+            });
+        }} as unknown as import('three').WebGLRenderer;
+        scenery.draw(renderer,camera,0.5);
+        assert.ok(geometries.size);
+        let released = 0;
+        for (const geometry of geometries) geometry.addEventListener('dispose', () => released++);
+        scenery.dispose();
+        assert.equal(released,geometries.size);
+    }
+});
+
+test('islands grow one tile per occupant and dispose the old floor when a project empties', () => {
+    with_scene(scene => {
+        const agents = Array.from({length:7},(_,i)=>({...rows[0],session:'a'+i, repo:i<5?'one':'two'}));
+        const count = (name:string)=>objects(scene,o=>o.name===name).length;
+        for (let n=1;n<=agents.length;n++){
+            const layout=floating_layout(build_office(agents.slice(0,n)));
+            scene.update(layout);
+            assert.equal(count('agent-tile'),n);
+            assert.equal(count('face'),n);
+            assert.equal(count('agent-island'),n<=5?1:2);
+            assert.equal(count('island-name'),count('agent-island'));
+            const tiles=objects(scene,o=>o.name==='agent-tile');
+            for(const room of layout.rooms) for(const d of room.desks){
+                assert.ok(tiles.some(o=>o.position.equals(new Vector3(d.x,0,d.z))));
+            }
+        }
+        const plaque=objects(scene,o=>o.name==='island-name')[1];
+        let disposed=false;
+        plaque.material.map!.addEventListener('dispose',()=>{disposed=true;});
+        scene.update(floating_layout(build_office(agents,'a2')));
+        assert.equal(disposed,false);
+        scene.update(floating_layout(build_office(agents.slice(0,5))));
+        assert.equal(disposed,true);
+        assert.equal(count('agent-tile'),5);
+        scene.update(floating_layout(build_office([])));
+        assert.equal(count('agent-island'),0);
+    },true);
 });

@@ -76,6 +76,8 @@ export interface OfficeAgent {
 
 export interface OfficeDesk {
     agent: OfficeAgent;
+    /** A face or service on a tile, centred directly over its slot. */
+    platform?: true;
     /** Desk or server cabinet centre, office units. */
     x: number;
     z: number;
@@ -399,24 +401,9 @@ export function room_extent(counts: number | readonly number[]): { width: number
     };
 }
 
-/**
- * The whole office: rooms shelf-packed into rows, centred on the origin.
- *
- * The row budget grows with the square root of the total floor, so a big rack
- * reads as a block rather than one long corridor, and stays deterministic: the
- * same sessions always land in the same place.
- */
-export function build_office(sessions: readonly RackSession[], focused: string | null = null): OfficeLayout {
+/** Both views pack their sections with the same aisles, using each section's actual footprint. */
+export function pack_rooms<T extends { draft: { kind: OfficeRoomKind }; width: number; depth: number }>(sized: T[]) {
     const g = OFFICE_GEOMETRY;
-    const drafts = office_rooms(sessions, focused);
-    const sized = drafts.map((draft) => {
-        const bands = draft.kind === 'services' ? [] : band_agents(draft.agents);
-        return {
-            draft,
-            bands,
-            ...(draft.kind === 'services' ? server_room_extent(draft.agents.length) : room_extent(bands.map((band) => band.agents.length))),
-        };
-    });
     const area = sized.reduce((sum, room) => sum + room.width * room.depth, 0);
     const widest = sized.reduce((max, room) => Math.max(max, room.width), 0);
     const row_budget = Math.max(widest, Math.sqrt(area) * 1.6);
@@ -450,6 +437,29 @@ export function build_office(sessions: readonly RackSession[], focused: string |
     }
     const total_width = placed.reduce((max, room) => Math.max(max, room.left + room.width), 0);
     const total_depth = placed.reduce((max, room) => Math.max(max, room.top + room.depth), 0);
+
+    return { placed, total_width, total_depth };
+}
+
+/**
+ * The whole office: rooms shelf-packed into rows, centred on the origin.
+ *
+ * The row budget grows with the square root of the total floor, so a big rack
+ * reads as a block rather than one long corridor, and stays deterministic: the
+ * same sessions always land in the same place.
+ */
+export function build_office(sessions: readonly RackSession[], focused: string | null = null): OfficeLayout {
+    const g = OFFICE_GEOMETRY;
+    const drafts = office_rooms(sessions, focused);
+    const sized = drafts.map((draft) => {
+        const bands = draft.kind === 'services' ? [] : band_agents(draft.agents);
+        return {
+            draft,
+            bands,
+            ...(draft.kind === 'services' ? server_room_extent(draft.agents.length) : room_extent(bands.map((band) => band.agents.length))),
+        };
+    });
+    const { placed, total_width, total_depth } = pack_rooms(sized);
 
     const rooms: OfficeRoom[] = placed.map(({ draft, bands, width, depth, left, top }) => {
         const x = left + width / 2 - total_width / 2;
