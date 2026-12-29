@@ -1,15 +1,15 @@
 {
-  "decisions": 87024,
-  "diagram": 135250,
-  "evals": 96178,
-  "findings": 45039,
-  "index": 232183,
-  "office": 314762,
-  "plans": 96196,
-  "playbooks": 43261,
-  "review": 126085,
-  "settings": 99554,
-  "stats": 75492,
-  "total": 2086862,
-  "training": 110705
+  "decisions": 86487,
+  "diagram": 138127,
+  "evals": 95709,
+  "findings": 44802,
+  "index": 233239,
+  "office": 322647,
+  "plans": 96706,
+  "playbooks": 44045,
+  "review": 127973,
+  "settings": 100901,
+  "stats": 75067,
+  "total": 2113445,
+  "training": 110202
 }
