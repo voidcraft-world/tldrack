@@ -98,5 +98,6 @@ The user wants Codex (not Claude) working the branch.
   branch; wrong for one that changes dependencies: install into a real directory there instead.
 - **Test only what you touched; never a whole suite.** Every worktree is one more agent on the same
   CPU.
-- Leave cleanup to the operator. **CLEAN** becomes available after the work lands and the tree is clean.
+- Leave cleanup to the operator. **CLEAN** becomes available after the work lands and the tree is clean. With automatic
+  cleanup on, a finished idle tree goes by itself.
 - The hook rejects `#1234`. Use the PR’s branch name.

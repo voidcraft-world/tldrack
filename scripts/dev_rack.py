@@ -14,7 +14,7 @@ dev rack that shares any one of those puts rows on that page, reads their accoun
 bridge. So a sealed rack gets (`sealed_env`):
 
 - its own two ports, 7781 and 7791 by default, and never 7681 or 7682;
-- its own config, state and data directories, fresh, under one root;
+- its own config, state and data directories, fresh, under one root, the worktree plugin's state included;
 - its own `TMUX_TMPDIR`, which gives it a tmux server of its own: tmux puts every socket, the
   default one and each `-L` one, under that directory. The bridge keeps the variable
   (`bridge/tldrack/ensure.py` `KEEP_ENV`), so every session it spawns lands there;
@@ -182,6 +182,8 @@ def sealed_env(
     source = os.environ if base is None else base
     env = {key: value for key, value in source.items() if not key.startswith(SHED_PREFIXES) and key not in SHED_NAMES}
     env.update({name: str(path) for name, path in dirs.items()})
+    # The worktree plugin finds its state by this name alone. Without it a sealed rack writes the operator's own.
+    env["TLDRACK_WORKTREE_PATH"] = str(dirs["TLDRACK_STATE_DIR"] / "worktree-prs.json")
     env["TLDRACK_PORT"] = str(port)
     env["TLDRACK_STATUS_PORT"] = str(status_port)
     return env

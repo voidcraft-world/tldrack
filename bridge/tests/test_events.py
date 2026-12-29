@@ -1,3 +1,5 @@
+import pytest
+
 from tldrack.events import (
     HEARTBEAT_CHUNK,
     EventBroker,
@@ -113,19 +115,95 @@ def test_next_chunk_heartbeat_when_idle():
 # ── SnapshotPush ────────────────────────────────────────────────────────
 
 
-def test_a_frame_that_finishes_behind_a_newer_one_is_dropped():
-    broker = EventBroker()
-    client = broker.register()
-    built = iter(["old", "new", "newest"])
+class Pushes:
+    """A push whose thread runs when the test says, over a clock only builds and rests move."""
 
-    def build():
-        payload = {"state": next(built)}
-        if payload["state"] == "old":
-            push.push()  # a later push starts and finishes while the first is still building
-        return payload
+    def __init__(self, build_seconds: float = 0.0, build=None) -> None:
+        self.broker = EventBroker()
+        self.client = self.broker.register()
+        self.now, self.build_seconds, self.builds = 0.0, build_seconds, 0
+        self.rests: list[float] = []
+        self.threads: list = []
+        self.logs: list[str] = []
+        self.during = build or (lambda: None)
+        self.push = SnapshotPush(
+            self.broker, self.build, start=self.threads.append, sleep=self.rest, clock=lambda: self.now, log=self.logs.append
+        )
 
-    push = SnapshotPush(broker, build)
+    def build(self) -> dict:
+        self.builds += 1
+        number = self.builds
+        self.during()
+        self.now += self.build_seconds
+        return {"build": number}
+
+    def rest(self, seconds: float) -> None:
+        self.rests.append(seconds)
+        self.now += seconds
+
+    def run(self) -> None:
+        while self.threads:
+            self.threads.pop(0)()
+
+    def frames(self) -> list[bytes]:
+        return [self.client.chunks.get_nowait() for _ in range(self.client.chunks.qsize())]
+
+
+def test_a_push_never_builds_on_the_callers_thread():
+    pushes = Pushes()
+    pushes.push.push()
+    assert pushes.builds == 0
+    pushes.run()
+    assert pushes.frames() == [format_sse_event("snapshot", {"build": 1})]
+
+
+def test_a_burst_of_pushes_is_one_build():
+    pushes = Pushes()
+    for _ in range(20):
+        pushes.push.push()
+    assert len(pushes.threads) == 1
+    pushes.run()
+    assert pushes.builds == 1
+
+
+def test_pushes_raised_during_a_build_get_one_build_after_it():
+    pushes = Pushes(build=lambda: [pushes.push.push() for _ in range(5)] if pushes.builds == 1 else None)
+    pushes.push.push()
+    pushes.run()
+    assert pushes.frames() == [format_sse_event("snapshot", {"build": number}) for number in (1, 2)]
+
+
+def test_it_rests_in_proportion_to_the_build_within_bounds():
+    for build_seconds, rest in ((0.001, 0.1), (0.2, 0.6), (30.0, 2.0)):
+        pushes = Pushes(build_seconds)
+        pushes.push.push()
+        pushes.run()
+        assert pushes.rests == [pytest.approx(rest)]
+
+
+def test_a_failed_build_is_logged_and_the_next_push_still_goes_out():
+    def fail_once():
+        if pushes.builds == 1:
+            raise OSError("tmux went away")
+
+    pushes = Pushes(build=fail_once)
+    pushes.push.push()
+    pushes.run()
+    pushes.push.push()
+    pushes.run()
+    assert pushes.frames() == [format_sse_event("snapshot", {"build": 2})]
+    assert "tmux went away" in pushes.logs[0]
+
+
+def test_a_thread_that_will_not_start_does_not_wedge_the_pushes():
+    broker, started = EventBroker(), []
+
+    def start(target):
+        started.append(target)
+        if len(started) == 1:
+            raise RuntimeError("can't start new thread")
+
+    push = SnapshotPush(broker, dict, start=start)
     push.push()
     push.push()
-    frames = [client.chunks.get_nowait() for _ in range(client.chunks.qsize())]
-    assert frames == [format_sse_event("snapshot", {"state": state}) for state in ("new", "newest")]
+    assert len(started) == 2

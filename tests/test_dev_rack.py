@@ -81,6 +81,12 @@ def test_the_seal_sheds_what_points_at_the_live_rack(root):
         assert name not in env
 
 
+def test_the_worktree_plugin_writes_inside_the_seal(root):
+    """It reads no `TLDRACK_STATE_DIR`: a journey that saved a setting saved the operator's (2026-12-28)."""
+    env = dev_rack.sealed_env(root, base={"TLDRACK_WORKTREE_PATH": "/live/worktree-prs.json"})
+    assert Path(env["TLDRACK_WORKTREE_PATH"]).parent == Path(env["TLDRACK_STATE_DIR"])
+
+
 @pytest.mark.parametrize(("port", "status_port"), [(7681, 7791), (7781, 7682), (7681, 7682), (7781, 7781)])
 def test_the_seal_refuses_the_live_ports(root, port, status_port):
     with pytest.raises(dev_rack.RackError):

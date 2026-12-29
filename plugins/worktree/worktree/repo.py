@@ -25,8 +25,10 @@ A repository may carry a `.tldrack/` directory:
   exist, so an existing checkout keeps its behavior. Absent, nothing runs;
   present, it runs only once the operator pinned it, mode and bytes
   (`hook_trust.py` owns both rules).
-- `.tldrack/worktree.json`: `{"base": "<branch>", "sparse_exclude": ["<dir>", …]}`,
-  both optional.
+- `.tldrack/worktree.json`: `{"base": "<branch>", "sparse_exclude": ["<dir>", …],
+  "rebuildable": ["<name or path>", …]}`, all optional. `rebuildable` names git-ignored
+  files this repository can make again, so the automatic cleanup need not keep a
+  tree for them (`auto_cleanup.py` owns the list every repository starts with).
 
 They live in the repository, not in the operator's `settings.json`, because `wt`
 and the hook run without a bridge and must still agree with it. Only the main
@@ -77,6 +79,8 @@ class RepoHooks:
 
     base: str | None = None
     sparse_exclude: tuple[str, ...] = ()
+    #: Ignored files the automatic cleanup may lose, beside its own list (`auto_cleanup.is_rebuildable`).
+    rebuildable: tuple[str, ...] = ()
     #: The selected hook; its file name says how it runs (`hook_trust.mode_of`).
     bootstrap: Path | None = None
     #: The executable entry, when the legacy hook beside it was selected instead.
@@ -115,8 +119,26 @@ def repo_key(main_checkout: str | os.PathLike[str]) -> str:
     return f"{slugify(repo_dir_name(main_checkout)) or 'repo'}-{digest}"
 
 
-def parse_repo_settings(text: object) -> tuple[str | None, tuple[str, ...], tuple[str, ...]]:
-    """`.tldrack/worktree.json` → `(base, sparse_exclude, errors)`. Total: a key
+def _path_list(data: dict, key: str, errors: list[str]) -> tuple[str, ...]:
+    """`data[key]` as relative paths without repeats. An entry that is not one is dropped and named in `errors`."""
+    raw = data.get(key, [])
+    if not isinstance(raw, list):
+        errors.append(f"`{key}` is not a list")
+        return ()
+    kept: list[str] = []
+    for item in raw[:SPARSE_MAX]:
+        cleaned = item.strip().strip("/") if isinstance(item, str) else ""
+        if not cleaned or len(cleaned) > SPARSE_ITEM_MAX or not _SPARSE_RE.fullmatch(cleaned) or ".." in cleaned.split("/"):
+            errors.append(f"`{key}` entry {str(item)[:40]!r} is not a relative path")
+            continue
+        kept.append(cleaned)
+    if len(raw) > SPARSE_MAX:
+        errors.append(f"`{key}` keeps its first {SPARSE_MAX} entries")
+    return tuple(dict.fromkeys(kept))
+
+
+def parse_repo_settings(text: object) -> tuple[str | None, tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    """`.tldrack/worktree.json` → `(base, sparse_exclude, rebuildable, errors)`. Total: a key
     that does not validate is dropped and named in `errors`, never raised."""
     errors: list[str] = []
     try:
@@ -124,25 +146,14 @@ def parse_repo_settings(text: object) -> tuple[str | None, tuple[str, ...], tupl
     except ValueError:
         data = None
     if not isinstance(data, dict):
-        return None, (), (f"{SETTINGS_FILE} is not a JSON object",)
+        return None, (), (), (f"{SETTINGS_FILE} is not a JSON object",)
     base = data.get("base")
     if base is not None and (not isinstance(base, str) or validate_existing_branch(base) is not None):
         errors.append("`base` is not a branch name")
         base = None
-    sparse: list[str] = []
-    raw = data.get("sparse_exclude", [])
-    if not isinstance(raw, list):
-        errors.append("`sparse_exclude` is not a list")
-        raw = []
-    for item in raw[:SPARSE_MAX]:
-        cleaned = item.strip().strip("/") if isinstance(item, str) else ""
-        if not cleaned or len(cleaned) > SPARSE_ITEM_MAX or not _SPARSE_RE.fullmatch(cleaned) or ".." in cleaned.split("/"):
-            errors.append(f"`sparse_exclude` entry {str(item)[:40]!r} is not a relative directory")
-            continue
-        sparse.append(cleaned)
-    if len(raw) > SPARSE_MAX:
-        errors.append(f"`sparse_exclude` keeps its first {SPARSE_MAX} entries")
-    return (base.strip() if isinstance(base, str) else None), tuple(dict.fromkeys(sparse)), tuple(errors)
+    sparse = _path_list(data, "sparse_exclude", errors)
+    rebuildable = _path_list(data, "rebuildable", errors)
+    return (base.strip() if isinstance(base, str) else None), sparse, rebuildable, tuple(errors)
 
 
 def read_repo_hooks(main_checkout: str | os.PathLike[str]) -> RepoHooks:
@@ -160,8 +171,8 @@ def read_repo_hooks(main_checkout: str | os.PathLike[str]) -> RepoHooks:
         text = settings.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         return replace(hooks, errors=(f"{SETTINGS_FILE}: {type(exc).__name__}",))
-    base, sparse, errors = parse_repo_settings(text)
-    return replace(hooks, base=base, sparse_exclude=sparse, errors=errors)
+    base, sparse, rebuildable, errors = parse_repo_settings(text)
+    return replace(hooks, base=base, sparse_exclude=sparse, rebuildable=rebuildable, errors=errors)
 
 
 @dataclass(frozen=True)
@@ -198,6 +209,7 @@ class RepoSpec:
             "bootstrap_executable": trust["executable"],
             **({"bootstrap_ignored": hook_trust.label_of(ignored)} if ignored is not None else {}),
             "sparse_exclude": list(self.hooks.sparse_exclude),
+            **({"rebuildable": list(self.hooks.rebuildable)} if self.hooks.rebuildable else {}),
             **({"settings_errors": list(self.hooks.errors)} if self.hooks.errors else {}),
         }
 

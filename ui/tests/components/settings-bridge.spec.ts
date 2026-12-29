@@ -310,6 +310,42 @@ test('a preset previews both halves, cancels cleanly, and never silently enables
     expect(load_rack_prefs()).toEqual(DEFAULT_RACK_PREFS);
 });
 
+test('the automatic cleanup shows its wait, saves a new one and puts back a refused one', async () => {
+    const row = { ...watch, key: 'auto_cleanup', title: 'Automatic cleanup', on: false, default: false };
+    const { page, writes } = open_tab(FeaturesTab, {
+        'GET /features': () => Response.json({ features: [watch, row] }),
+        'GET /plugin/worktree/auto-cleanup': () => Response.json({ on: false, wait_hours: 24 }),
+        'POST /plugin/worktree/auto-cleanup': () =>
+            writes.length === 1
+                ? Response.json({ ok: true, wait_hours: 48 })
+                : Response.json({ error: '`wait_hours` is a whole number from 1 to 720' }, { status: 400 }),
+    });
+    await flushPromises();
+    const fields = page.findAll<HTMLInputElement>('input[type=number]');
+    expect(fields.length).toBe(1);
+    expect(fields[0].element.value).toBe('24');
+    await fields[0].setValue('48');
+    await flushPromises();
+    expect(fields[0].element.value).toBe('48');
+    await fields[0].setValue('0');
+    await flushPromises();
+    expect(fields[0].element.value).toBe('48');
+    expect(page.get('[role=alert]').text()).toContain('whole number');
+    expect(writes).toEqual([
+        ['/plugin/worktree/auto-cleanup', { wait_hours: 48 }],
+        ['/plugin/worktree/auto-cleanup', { wait_hours: 0 }],
+    ]);
+});
+
+test('a bridge without the worktree plugin has the switch and no wait to set', async () => {
+    const row = { ...watch, key: 'auto_cleanup', title: 'Automatic cleanup', on: false, default: false };
+    const { page } = open_tab(FeaturesTab, { 'GET /features': () => Response.json({ features: [row] }) });
+    await flushPromises();
+    expect(page.find('[aria-label="Automatic cleanup"]').exists()).toBe(true);
+    expect(page.find('input[type=number]').exists()).toBe(false);
+    expect(page.find('[role=alert]').exists()).toBe(false);
+});
+
 test('older bridges still allow local feature changes and show the restart command', async () => {
     const { page, writes } = open_tab(FeaturesTab, {});
     await flushPromises();

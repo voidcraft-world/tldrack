@@ -16,10 +16,10 @@ block bridge shutdown — teardown is plain process exit.
 
 from __future__ import annotations
 
-import itertools
 import json
 import queue
 import threading
+import time
 from collections.abc import Callable
 
 HEARTBEAT_SECONDS = 15.0
@@ -88,27 +88,78 @@ class EventBroker:
                     pass  # racing producers — the client is drowning anyway
 
 
-class SnapshotPush:
-    """Build a full-state frame and broadcast it, newest last. Pushes run on whichever threads caused them and a build
-    takes from milliseconds to seconds on a loaded machine, so an older frame can finish after a newer one and leave the
-    page on a state that has passed. Each push takes its number BEFORE it builds: a later number has read everything an
-    earlier one was raised for, so a frame that finishes behind a later one is dropped. Nobody waits for a build."""
+#: After a build the pusher rests this many times as long as the build took, so pushing holds a quarter of a core at most
+#: however many sessions report. The bounds keep an idle machine's rack live and a swamped one's at two seconds.
+REST_PER_BUILD = 3.0
+REST_MIN_SECONDS = 0.1
+REST_MAX_SECONDS = 2.0
 
-    def __init__(self, broker: EventBroker, build: Callable[[], dict]) -> None:
+
+def rest_after(build_seconds: float) -> float:
+    return min(REST_MAX_SECONDS, max(REST_MIN_SECONDS, build_seconds * REST_PER_BUILD))
+
+
+def _start_daemon(target: Callable[[], None]) -> None:
+    threading.Thread(target=target, name="snapshot-push", daemon=True).start()
+
+
+class SnapshotPush:
+    """Build a full-state frame and broadcast it, one build at a time on a thread of its own. A push only asks: the caller
+    answers its request at once, and every push raised during a build or the rest after it is met by the one build that
+    follows, which reads everything each of them was raised for. Each caller used to build a frame itself, so twenty
+    sessions reporting together were twenty builds side by side, each slowing the others and the answers behind them."""
+
+    def __init__(
+        self,
+        broker: EventBroker,
+        build: Callable[[], dict],
+        *,
+        start: Callable[[Callable[[], None]], None] = _start_daemon,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+        log: Callable[[str], None] | None = None,
+    ) -> None:
         self._broker = broker
         self._build = build
-        self._numbers = itertools.count(1)
+        self._start = start
+        self._sleep = sleep
+        self._clock = clock
+        self._log = log
         self._lock = threading.Lock()
-        self._sent = 0
+        self._wanted = False
+        self._running = False
 
     def push(self) -> None:
-        number = next(self._numbers)
-        payload = self._build()
+        """Ask for a frame holding everything written before this call. Never waits for it."""
         with self._lock:
-            if number < self._sent:
+            self._wanted = True
+            if self._running:
                 return
-            self._sent = number
-            self._broker.broadcast("snapshot", payload)
+            self._running = True
+        try:
+            self._start(self._run)
+        except RuntimeError as error:  # no thread to be had: the next push tries again
+            with self._lock:
+                self._running = False
+            self._say(error)
+
+    def _claim(self) -> bool:
+        with self._lock:
+            self._running, self._wanted = self._wanted, False
+            return self._running
+
+    def _run(self) -> None:
+        while self._claim():
+            began = self._clock()
+            try:
+                self._broker.broadcast("snapshot", self._build())
+            except Exception as error:  # noqa: BLE001 — one failed frame must not end the pushes after it
+                self._say(error)
+            self._sleep(rest_after(self._clock() - began))
+
+    def _say(self, error: Exception) -> None:
+        if self._log is not None:
+            self._log(f"  snapshot push failed: {type(error).__name__}: {error}")
 
 
 def next_chunk(handle: ClientHandle, timeout: float = HEARTBEAT_SECONDS) -> bytes:

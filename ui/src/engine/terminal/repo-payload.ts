@@ -40,6 +40,7 @@
 import { z } from 'zod';
 import { HARBOR_FLAGS } from '../../config/harbor-flags.ts';
 import { REPO_KEY } from '../../agent-rack/worktree-client.ts';
+import { auto_headline, kept_name, landed_word } from './auto-cleanup.ts';
 import { cleanup_item_count, island_action_availability, plan_absorbed, plan_cleanup } from './harbor-logic.ts';
 import type { CleanupPlan, HarborActionId, HarborView, IslandView } from './harbor-types.ts';
 
@@ -57,6 +58,9 @@ export const REPO_LIMITS = {
     /** One kind's count in a finished walk's `did`: every plan list at its cap, and room over. */
     walk_count: 10_000,
     archived: 500,
+    /** Trees the automatic cleanup kept, each with its reason; and its newest removals. */
+    auto_kept: 500,
+    auto_removed: 20,
     /** A branch name; git allows longer, nothing here draws longer. */
     name: 256,
     /** A sentence: a verdict, a reason, an error. */
@@ -168,6 +172,19 @@ const repo_archived_schema = z
         sha: z.string().max(64),
         subject: text,
         age_days: count.nullable(),
+        /** Additive: the automatic cleanup pinned it. */
+        auto: z.literal(true).optional(),
+    })
+    .strict();
+
+/** What the automatic cleanup did and what it kept (`auto-cleanup.ts`). Absent: off, and it took nothing today. */
+const repo_auto_schema = z
+    .object({
+        headline: name,
+        /** Why the last pass ended early, or null. */
+        stopped: text.nullable(),
+        removed: z.array(z.object({ branch: name, how: name }).strict()).max(REPO_LIMITS.auto_removed),
+        kept: z.array(z.object({ branch: name, reason: text }).strict()).max(REPO_LIMITS.auto_kept),
     })
     .strict();
 
@@ -197,6 +214,8 @@ export const repo_payload_schema = z
         plan: repo_plan_schema.nullable(),
         progress: repo_progress_schema.nullable(),
         archived: z.array(repo_archived_schema).max(REPO_LIMITS.archived),
+        /** Additive: optional, so a host that predates it still parses. */
+        auto_cleanup: repo_auto_schema.optional(),
         fetch: z
             .object({
                 running: z.boolean(),
@@ -414,6 +433,21 @@ function did_of(did: RepoWalkDid): RepoWalkDid {
     };
 }
 
+function auto_of(view: HarborView): RepoPayload['auto_cleanup'] {
+    const auto = view.auto_cleanup;
+    const headline = auto_headline(auto);
+    if (!auto || headline === null) return undefined;
+    const kept = (auto.last_pass?.kept ?? []).slice(0, REPO_LIMITS.auto_kept);
+    return {
+        headline: clip(headline, REPO_LIMITS.name),
+        stopped: clip_null(auto.last_pass?.stopped ?? null, REPO_LIMITS.text),
+        removed: auto.removed
+            .slice(0, REPO_LIMITS.auto_removed)
+            .map((row) => ({ branch: clip(row.branch, REPO_LIMITS.name), how: clip(landed_word(row), REPO_LIMITS.name) })),
+        kept: kept.map((row) => ({ branch: clip(kept_name(row), REPO_LIMITS.name), reason: clip(row.reason, REPO_LIMITS.text) })),
+    };
+}
+
 /** The REPO view's payload for `view`. Pure: the same view and extra, the same payload. */
 export function build_repo_payload(view: HarborView, extra: RepoPayloadExtra): RepoPayload {
     const cap = Math.max(0, Math.min(HARBOR_FLAGS.max_islands, REPO_LIMITS.islands - 1));
@@ -429,6 +463,9 @@ export function build_repo_payload(view: HarborView, extra: RepoPayloadExtra): R
         return { id, count: verb_count, ok, why: clip_null(why, REPO_LIMITS.text), running };
     });
 
+    // The operator's own forced deletes first: hundreds of automatic pins must not push one past the cap.
+    const archived = [...view.archived].sort((a, b) => Number(a.auto === true) - Number(b.auto === true));
+    const auto = auto_of(view);
     const progress =
         extra.progress === null
             ? null
@@ -463,12 +500,14 @@ export function build_repo_payload(view: HarborView, extra: RepoPayloadExtra): R
         verbs,
         plan: extra.plan_verb === null ? null : plan_of(view, extra.plan_verb),
         progress,
-        archived: view.archived.slice(0, REPO_LIMITS.archived).map((tip) => ({
+        archived: archived.slice(0, REPO_LIMITS.archived).map((tip) => ({
             branch: clip(tip.branch, REPO_LIMITS.name),
             sha: tip.sha.slice(0, 64),
             subject: clip(tip.subject, REPO_LIMITS.text),
             age_days: tip.age_days,
+            ...(tip.auto === true ? { auto: true as const } : {}),
         })),
+        ...(auto === undefined ? {} : { auto_cleanup: auto }),
         fetch: {
             running: view.fetch.running,
             step: clip_null(view.fetch.label, REPO_LIMITS.name),

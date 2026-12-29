@@ -52,7 +52,7 @@ Optional, read from the main checkout by every door (the plugin, `wt`, the hooks
 |---|---|
 | `.tldrack/bootstrap <worktree> <main checkout>` | Runs after a worktree is created and after `wt sync`, **only once the operator pinned it**: it is the repository's code, and git never runs a hook a clone brings either. An executable file, run as its own program, so its `#!` line picks the interpreter (`#!/usr/bin/env python3`, `#!/bin/bash`); without its execute bit it does not run. `wt trust` prints it, how it runs and its pin, `exec:<sha256>`; `wt trust <pin>` (or `POST /trust-hook {repo?, sha256: <pin>}`, the row's `bootstrap_pin`) pins exactly those bytes in that mode, and a changed hook stops running until pinned again. Best-effort: a failure, an OS refusal to execute it, or an unpinned hook, is a note on the row naming the file, never a refused create. Must be idempotent. Link dependency directories from the main checkout, write an env file. Absent: nothing runs. |
 | `.tldrack/bootstrap.sh <worktree> <main checkout>` | The legacy hook: the same, except it always runs with `/bin/bash`, whatever its `#!` line or mode bits, and its pin is the bare sha256. **When both files exist this one runs** and `.tldrack/bootstrap` is ignored (`bootstrap_ignored`, and `wt trust` says so), so a checkout that adds the new file changes nothing until it removes the old one. A pin binds the mode as well as the bytes: renaming identical bytes from one name to the other leaves them unpinned until read and pinned again (`hook_trust.py` owns why). |
-| `.tldrack/worktree.json` | `{"base": "<branch>", "sparse_exclude": ["<dir>", …]}`. `base` is where a new branch starts (else `main`, else the main checkout's branch). `sparse_exclude` leaves large directories out of every worktree (non-cone sparse checkout, so a directory added later is still included). |
+| `.tldrack/worktree.json` | `{"base": "<branch>", "sparse_exclude": ["<dir>", …], "rebuildable": ["<name or path>", …]}`. `base` is where a new branch starts (else `main`, else the main checkout's branch). `sparse_exclude` leaves large directories out of every worktree (non-cone sparse checkout, so a directory added later is still included). `rebuildable` names ignored files the [automatic cleanup](#automatic-cleanup) may delete with a tree, because something makes them again: a bare name matches at any depth, a path matches itself and what is below it. |
 
 ## Session families
 
@@ -121,7 +121,7 @@ UI's `engine/terminal/session-name.ts` are the primitives.
 | `POST /create {branch, prompt?, existing?, profile?, base?, parent_session?, permission_mode?}` | `git worktree add` → the repository's bootstrap hook → detached tmux session running `claude`. Idempotent on the session name. `existing: true` checks out a branch that already exists (`404` unknown, `409 already checked out at ~/…` when any worktree holds it). A branch held by a MANAGED tree whose `wt-<slug>` session is not live is **respawned** instead: the agent starts in that tree (profile, `parent_session` and prompt as usual), `worktree` and `bootstrap` complete at once, and the answer carries `respawn: true` and the tree's path; a live session or a tree outside the repository's worktree root keeps the `409` (`capabilities.create_respawn`). `base` cuts the new branch from that ref instead of the repository's base — resolved to a commit up front (`400` for an unknown or flag-shaped ref, or with `existing`), echoed as `base` + `base_sha` (`create.resolve_base_ref`). `permission_mode` (today only `auto`; the LEAD sends it for every worker) starts the agent in its CLI's automatic-approval mode, a respawn too, and is echoed on the `202` that starts it. A `400` names why it cannot: a mode the host does not list in `capabilities.permission_modes`, a host that lists none, or the host's `permission_refusal` for this profile (a shell, a profile that pins its own approvals, a CLI without the flag). Absent is the default launch. What each mode means: owned by the bridge's `profiles.py` `PERMISSION_ARGS`. |
 | `POST /pr {branch, title?}` | `202`; commits dirty work, pushes, `gh pr create`. Outcome lands in `/state`. |
 | `POST /remove {branch, force?}` | Kills the session and removes the worktree. Refuses `409` on uncommitted work unless `force`. Keeps the branch (`/cleanup` is the verb that takes it, once landed). |
-| `GET /branches` | The **Branch Harbor** document: every local branch (`ahead`/`behind`/`merged` vs the local base, `landed` + `landing: {how, pr}` (ancestor · PR · squash · commits — `worktree/landing.py`), `contained_in`, `content` (`measured`/`pending`/`skipped`), a `ledger` of the commits main lacks, upstream + `[gone]`, the worktree holding it, PR from the index, a `delete_verdict`, `worktree_removable_outside`) and every worktree (`managed`, `is_main`, `dirty`, `occupied_by`, `prunable`, `locked`). Every unproven row also carries `absorption` (the evidence tier, `worktree/absorption.py`: `pending` · `too_big` · `measured` with `lines`, `present`, `missing_files`, `missing_file_count`, `absorbed`), and the document lists `archived` (`[{branch, oid, sha, committed_at, subject}]`, the pinned tips, `worktree/archive.py`). `pr_index` carries `stale`, `refreshing` and `truncated` (the `gh pr list` filled `branches.PR_LIST_CEILING`, so the oldest PRs may be missing; stale at any age). Never runs git on the request thread — see below. |
+| `GET /branches` | The **Branch Harbor** document: every local branch (`ahead`/`behind`/`merged` vs the local base, `landed` + `landing: {how, pr}` (ancestor · PR · squash · commits — `worktree/landing.py`), `contained_in`, `content` (`measured`/`pending`/`skipped`), a `ledger` of the commits main lacks, upstream + `[gone]`, the worktree holding it, PR from the index, a `delete_verdict`, `worktree_removable_outside`) and every worktree (`managed`, `is_main`, `dirty` with `dirty_read_at`, when git last said so, `occupied_by`, `prunable`, `locked`). Every unproven row also carries `absorption` (the evidence tier, `worktree/absorption.py`: `pending` · `too_big` · `measured` with `lines`, `present`, `missing_files`, `missing_file_count`, `absorbed`), and the document lists `archived` (`[{branch, oid, sha, committed_at, subject}]`, the pinned tips, `worktree/archive.py`). `pr_index` carries `stale`, `refreshing` and `truncated` (the `gh pr list` filled `branches.PR_LIST_CEILING`, so the oldest PRs may be missing; stale at any age). Never runs git on the request thread — see below. |
 | `POST /fetch {}` | `202` + worker: `git fetch --prune origin` (never prompts), then `gh pr list` into the persisted PR index. Two steps, `FETCH_STEPS = ("fetch", "prs")`. A missing or logged-out `gh` is recorded on `pr_index.error`; the git half still counts. |
 | `POST /delete-branch {branch, force?}` | Synchronous `git branch -d` (`-D` with `force`) after a **fresh** inline sweep. Refusal order: `400` bad name → `404` unknown → `409` base → `409` creating → `409` checked out (managed: `worktree_removable: true`) → landed: `200` (through `-D` when squash-landed — `-d` cannot see it) → `409` merged unknown (even with `force`) → `409 needs_force` with `ahead` → `200 {deleted, forced}`. A `force` on a branch not proven landed or contained pins its tip at `refs/tldrack/archived/<branch>` FIRST (pins under the older `refs/voidcraft/archived/` are still read: `worktree/archive.py`) and refuses (`500`, or `409 archive_conflict` on a divergent old pin) when it cannot; the body says `archived`. |
 | `POST /restore-branch {branch}` | Recreates `refs/heads/<branch>` at its archived tip (`update-ref` with a zero old value, so never over an existing branch), then drops the pin. `400` name · `404` no pin · `409` base name or a branch of that name exists. |
@@ -166,7 +166,7 @@ git reads as stale, never as fresh.
 | Knob | Value | Why |
 |---|---|---|
 | `BRANCHES_TTL_SECONDS` | 4 s | the same pollers as `/state` |
-| `DIRTY_TTL_SECONDS` | 20 s | `git status` × every worktree is the only expensive tier |
+| `DIRTY_TTL_SECONDS` | 20 s | `git status` × every worktree is the only expensive tier. The least a sweep rests: once every tree has been read it rests nine times as long as it worked, so many worktrees mean rarer sweeps, never a busier machine (`dirty.py`) |
 | `DIRTY_SWEEP_BUDGET_SECONDS` | 15 s | what the budget did not reach is `dirty: null` — unknown, never clean. One background tier serves `/branches` and `/state` (`worktree/dirty.py`) |
 
 `merged` is tri-state and is exactly `ahead == 0` against the **local** base —
@@ -245,6 +245,33 @@ every tip under `refs/tldrack/archived/` before its forced delete, and RESTORE u
 pin rather than from memory. Both rules are owned by `ui/src/engine/terminal/harbor-logic.ts` —
 see the note there. The owner that acts on a press is `ui/src/agent-rack/repo-owner.ts`.
 
+### Automatic cleanup
+
+Off by default: **Settings → FEATURES → Automatic cleanup**, with the hours a worktree must be idle (24) beside the
+switch. It covers every repository the rack serves. Every 15 minutes it looks at one of them, at low priority, and
+removes at most five worktrees, one at a time, oldest first, each with its sessions and its branch, through the code
+behind `POST /cleanup`. The tip is pinned first, so `tldrack repo restore <branch>` brings the branch back.
+
+A worktree goes only when every one of these holds, read again just before it goes:
+
+| Rule | It stays when |
+|---|---|
+| Landed | the branch's own work is not **proven** in the base (absorbed or contained in another branch is not proof), or its PR is open |
+| Nothing uncommitted | `git status` lists anything, an untracked file included; a tracked file on the disk is marked `assume-unchanged` or `skip-worktree`, so an edit in it would not show; or a merge or rebase is half done |
+| Nothing ignored would be lost | an ignored file is not one a tool makes again (`node_modules`, `.venv`, `dist`, caches, `__pycache__`, the repository's own `rebuildable` list): a `.env`, a log or a result keeps the tree |
+| Nobody uses it | a turn is running or waiting, a terminal is attached, a process stands in it, git has it locked, or an unfinished LEAD run or task group needs the branch |
+| Idle | its last commit, file change or agent activity is newer than the wait. A branch with no commit of its own waits three days |
+
+What cannot be read keeps the tree. The first surprise ends the pass; nothing is ever forced. The REPO view counts the
+day's removals and lists every kept tree with its reason, and each removal is a line in `worktree-auto-cleanup.jsonl`
+beside the PR store. The rules and why: `worktree/auto_cleanup.py`.
+
+| Route | What it does |
+|---|---|
+| `GET /auto-cleanup` | The switch, the wait, today's count, the newest removals, the last pass with every kept tree and its reason, and `preview`, the last dry run. `GET /branches` carries the same block, without `preview`, as `auto_cleanup`. |
+| `POST /auto-cleanup {action: "preview"}` | Starts a dry run: `202`, and `GET` has its answer. It changes nothing. |
+| `POST /auto-cleanup {wait_hours}` | Sets the wait for every repository. It does not turn anything on. |
+
 ## `tldrack repo`
 
 The same planner from the shell: the bridge's CLI runs the checkout's `ui/scripts/repo-cli.ts`
@@ -257,6 +284,7 @@ tldrack repo fetch              # FETCH: git fetch --prune every remote and the 
 tldrack repo plan               # what CLEANUP would take and what it leaves, and why
 tldrack repo cleanup --yes      # run CLEANUP (without --yes: print the plan, exit 1)
 tldrack repo absorbed [--yes]   # DELETE ABSORBED: forced deletes on evidence, every tip pinned first
+tldrack repo auto [--dry-run]   # the automatic cleanup: its last pass, or what the next would take and keep
 tldrack repo restore <branch>   # an archived tip back as a branch of the same name
 
 --repo <key>                    # one repository of several: a key or label GET /repos lists

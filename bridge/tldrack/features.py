@@ -11,7 +11,8 @@ A part that reaches off this machine or acts on it with no click is the other wa
 the operator switches it on, and then listed under `"on"`. Those are `update_check` (a `git fetch`
 on a timer: a stranger's rack makes no network request they did not ask for) and `auto_update`
 (pull, build, restart), and `auto_pr` (an agent asked to push its branch and open a pull request; owned by
-`pr_ask.py`). An EXPERIMENTAL part starts off the same way, so a stranger's rack runs
+`pr_ask.py`), and `auto_cleanup` (worktrees whose work landed are removed on a timer; the rules that keep one are owned by
+`plugins/worktree/worktree/auto_cleanup.py`). An EXPERIMENTAL part starts off the same way, so a stranger's rack runs
 only what has proved itself: `shared_memory` (the `/memory` and `/findings` routes; `shared_memory.py` owns what
 it is), `incident_capture` (owned by `diagnostics.py`), `quiet_turns` (owned by `quiet_turns.py`), `adversarial_review`
 (`/reviews`; owned by `review_service.py`) and `lead_lessons` (`/lessons`; owned by `lessons/service.py`), the two parts that
@@ -149,6 +150,7 @@ ADVERSARIAL_REVIEW = "adversarial_review"
 LEAD_LESSONS = "lead_lessons"
 PLAYBOOKS, PLAYBOOK_CLOSE = "playbooks", "playbook_close"
 TEST_GATE = "test_gate"
+AUTO_CLEANUP = "auto_cleanup"
 
 
 @dataclass(frozen=True)
@@ -362,6 +364,19 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "Nothing until `plugins.devices.test_gate` in settings.json names your gate's command. Then that command, at most "
         "every 30 s, while DEVICES is open.",
         "No TESTS line in DEVICES, and the command never runs. Your gate works as before.",
+        lite=True,
+        default=False,
+    ),
+    Feature(
+        AUTO_CLEANUP,
+        BRIDGE,
+        "Automatic cleanup",
+        "Removes finished worktrees by itself: the worktree, its sessions and its branch, in every repository the rack serves. "
+        "Only when the work is proven landed, nothing in it would be lost, nobody uses it and it has been idle for the hours set "
+        "below. The branch tip is kept: `tldrack repo restore <branch>` brings it back.",
+        "Every 15 minutes, a look at one repository at low priority, and at most 5 removals. `tldrack repo auto --dry-run` "
+        "shows what it would take, and changes nothing.",
+        "Finished worktrees stay until you press CLEAN or CLEANUP.",
         lite=True,
         default=False,
     ),
