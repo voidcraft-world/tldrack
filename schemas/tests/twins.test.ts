@@ -173,6 +173,7 @@ describe('the Python twins', () => {
     for (const [name, value] of Object.entries(bounds)) assert.equal(integer(wire, name), value, name);
     assert.equal(pattern(wire, 'REVIEW_ID_RE'), reviews.REVIEW_ID_RE.source);
     assert.equal(pattern(wire, 'REVIEW_DIGEST_RE'), reviews.REVIEW_DIGEST_RE.source);
+    assert.equal(pattern(wire, 'REVIEW_PULL_TURN_RE'), reviews.REVIEW_PULL_TURN_RE.source);
     assert.deepEqual(tuple(wire, 'TARGET_FIELDS'), Object.keys(reviews.review_target_schema.shape));
     assert.deepEqual(numbers(wire, 'REVIEW_REFUSALS'), { ...reviews.REVIEW_REFUSALS });
     // Every reason a start can be refused with has its words.
@@ -217,6 +218,13 @@ describe('the Python twins', () => {
       { from: [...from!.matchAll(/"(\w+)"/g)].map((m) => m[1]!), to: to! },
     ]);
     assert.deepEqual(Object.fromEntries(transitions), FINDING_TRANSITIONS);
+  });
+
+  it('reviews of pull requests: bridge/tldrack/review_pulls.py bound, states and reasons', () => {
+    const pulls = python('bridge/tldrack/review_pulls.py');
+    assert.equal(integer(pulls, 'REVIEW_PULLS_MAX'), reviews.REVIEW_PULLS_MAX);
+    assert.deepEqual(tuple(pulls, 'REVIEW_PULL_STATES'), [...reviews.REVIEW_PULL_STATES]);
+    assert.deepEqual(tuple(pulls, 'REVIEW_PULL_UNREAD'), [...reviews.REVIEW_PULL_UNREAD]);
   });
 
   it('a review\'s answer and report: bridge/tldrack/reviewer.py bounds, names and fields', () => {

@@ -83,7 +83,11 @@ function run(): void {
     color: var(--fui-warn, #f8c146);
 }
 .review-run__press {
-    min-height: 24px;
+    min-height: 28px;
+    padding: 2px 12px;
+    border-color: var(--color-accent-green, #93ffd4);
+    color: var(--rack-text);
+    font-weight: 600;
 }
 .review-run__press:disabled {
     cursor: not-allowed;

@@ -18,7 +18,7 @@ const fixture = JSON.parse(readFileSync('../schemas/tests/fixtures/reviews.json'
     offers: { reply: ReviewOffer }[];
 };
 const [can, no_login] = fixture.capability.map(({ reply }) => ({ status: 'ready', capability: reply }) as const);
-const [ready, narrow, busy, branched] = fixture.offers.map(({ reply }) => reply);
+const [ready, narrow, busy, branched, merged, busy_open] = fixture.offers.map(({ reply }) => reply);
 const { clean, running, unsaved, partly_saved, stale, source_gone, missing_proof, cancelled } = fixture.audits;
 const lineage = running!.review.target.lineage;
 const sources = { [lineage]: { session: 's1', label: 'Rename board' } };
@@ -31,11 +31,12 @@ const opened = (panel: Partial<ReviewsPanel> = {}, more: Partial<ReviewsView> = 
     ...more,
 });
 function targets_of(offer: ReviewOffer, latest: string | null = null, review: ReviewStatus | null = null): OfferedTarget[] {
-    if (offer.state === 'none') return [];
     const whole = { includes: null, leaves_out: null, latest, review };
+    const pulls = (offer.pulls ?? []).map(({ target, tasks }) => ({ target, tasks, ...whole }));
+    if (offer.state === 'none') return pulls;
     const branch = offer.branch ? [{ target: offer.branch.target, tasks: offer.branch.tasks, ...whole }] : [];
-    if (offer.state === 'ready') return [...branch, { target: offer.target, tasks: offer.tasks, ...whole }];
-    return [...branch, ...offer.choices.map((choice) => ({ ...choice, tasks: null, latest, review }))];
+    if (offer.state === 'ready') return [...pulls, ...branch, { target: offer.target, tasks: offer.tasks, ...whole }];
+    return [...pulls, ...branch, ...offer.choices.map((choice) => ({ ...choice, tasks: null, latest, review }))];
 }
 const asking = (offer: ReviewOffer | null, more: Partial<ReviewsSource> = {}): Partial<ReviewsPanel> => ({
     source: { lineage, asked: 1, status: 'ready', offer, targets: offer ? targets_of(offer) : [], ...more },
@@ -84,7 +85,7 @@ test('a branch is picked when the panel opens, with what is sent and left out of
     const offer = branched as ReviewOffer & { state: 'ready' };
     const branch = offer.branch!;
     const view = panel(opened(asking(offer)));
-    const picks = () => view.findAll<HTMLInputElement>('input[name=review-over]').map((one) => one.element.checked);
+    const picks = () => view.findAll<HTMLInputElement>('input[name=review-scope]').map((one) => one.element.checked);
     expect(picks()).toEqual([true, false]);
     expect(view.text()).toContain('fix/label: 3 commits and 5 changed files since main');
     expect(view.get('.reviews__scope').text()).toContain('The whole branch');
@@ -96,20 +97,20 @@ test('a branch is picked when the panel opens, with what is sent and left out of
     const start = button(view, 'START REVIEW')!;
     expect(left.element.compareDocumentPosition(start.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await start.trigger('click');
-    await view.findAll('input[name=review-over]')[1]!.setValue();
+    await view.findAll('input[name=review-scope]')[1]!.setValue();
     expect(view.get('.reviews__scope').text()).toContain('The whole finished turn');
     expect(view.find('.reviews__left').exists()).toBe(false);
     await start.trigger('click');
     const sent = (target: object) => [{ do: 'send', action: { action: 'start', target, model: 'opus' } }];
     expect(view.emitted('act')).toEqual([sent(branch.target), sent(offer.target)]);
-    await view.findAll('input[name=review-over]')[0]!.setValue();
+    await view.findAll('input[name=review-scope]')[0]!.setValue();
     expect(view.get('.reviews__scope').text()).toContain('The whole branch');
-    await view.findAll('input[name=review-over]')[1]!.setValue();
+    await view.findAll('input[name=review-scope]')[1]!.setValue();
     await view.setProps({ reviews: opened(asking(offer, { asked: 2 })) });
     expect(picks()).toEqual([true, false]);
     await view.setProps({ reviews: opened(asking({ ...offer, branch: { ...branch, commits: 0, files: 1, leaves_out: [] } }, { asked: 2 })) });
     expect(view.text()).toContain('fix/label: no commit yet and 1 changed file since main');
-    expect(view.text()).toContain('Nothing is left out.');
+    expect(view.find('.reviews__left').exists()).toBe(false);
 });
 
 test('a long list of what a branch leaves out is folded, with its count', () => {
@@ -120,19 +121,57 @@ test('a long list of what a branch leaves out is folded, with its count', () => 
     expect(left.get('summary').text()).toBe('Left out · 7');
 });
 
-test('beside a branch, a last turn that is only offered in parts still waits for one to be chosen', async () => {
+test('beside a branch, each part of a last turn is a choice of its own, and none is picked', async () => {
     const parts = narrow as ReviewOffer & { state: 'narrow' };
     const { target, ...branch } = (branched as ReviewOffer & { state: 'ready' }).branch!;
     const offer: ReviewOffer = { ...parts, branch: { ...branch, target: { ...parts.choices[0]!.target, scope: 'branch', revision: target.revision } } };
     const view = panel(opened(asking(offer)));
-    expect(view.text()).not.toContain('Another session works in the same checkout');
-    expect(button(view, 'START REVIEW')!.attributes('disabled')).toBeUndefined();
-    await view.findAll('input[name=review-over]')[1]!.setValue();
+    expect(view.findAll<HTMLInputElement>('input[name=review-scope]').map((one) => one.element.checked)).toEqual([true, false, false]);
     expect(view.text()).toContain('Another session works in the same checkout');
-    expect(button(view, 'START REVIEW')!.attributes('disabled')).toBeDefined();
-    await view.findAll('input[name=review-scope]')[1]!.setValue();
+    expect(button(view, 'START REVIEW')!.attributes('disabled')).toBeUndefined();
+    await view.findAll('input[name=review-scope]')[2]!.setValue();
     await button(view, 'START REVIEW')!.trigger('click');
     expect(view.emitted('act')).toEqual([[{ do: 'send', action: { action: 'start', target: parts.choices[1]!.target, model: 'opus' } }]]);
+});
+
+test('a merged pull request is picked when its session is back on a shared checkout, and one closed unmerged never is', async () => {
+    const offer = merged as ReviewOffer & { state: 'narrow' };
+    const view = panel(opened(asking(offer)));
+    const choices = view.findAll('.reviews__choice');
+    expect(choices.map((one) => (one.get('input').element as HTMLInputElement).checked)).toEqual([true, false, false]);
+    expect(choices[0]!.text()).toContain('#12 Keep the label on a rename');
+    expect(choices[0]!.text()).toContain('merged into main · 3 commits · 5 changed files · 12 checks passed');
+    expect(choices[1]!.text()).toContain('closed, never merged · 1 commit · 1 changed file · no checks');
+    expect(view.text()).toContain('Not offered: #9 (its commits are not in this session’s checkout).');
+    expect(view.get('.reviews__scope').text()).toContain('Pull request #12 · commit d1d1d1d1d1 · 3 claims to check');
+    expect(view.get('.reviews__left').text()).toContain('docs/BIG.md: too large');
+    await button(view, 'START REVIEW')!.trigger('click');
+    expect(view.emitted('act')).toEqual([[{ do: 'send', action: { action: 'start', target: offer.pulls![0]!.target, model: 'opus' } }]]);
+    const linked = offer.pulls!.map((pull) => ({ ...pull, made: false }));
+    await view.setProps({ reviews: opened(asking({ ...offer, pulls: linked }, { asked: 2 })) });
+    expect(button(view, 'START REVIEW')!.attributes('disabled')).toBeDefined();
+});
+
+test('an open pull request can be reviewed while the session works, and says which checks failed', async () => {
+    const view = panel(opened(asking(busy_open!)));
+    expect(view.text()).not.toContain('Its turn is not over.');
+    expect(view.get('.reviews__scope').text()).toContain('Pull request #15');
+    await button(view, 'START REVIEW')!.trigger('click');
+    expect(view.emitted('act')).toHaveLength(1);
+    const two = { ...busy_open!, pulls: [...busy_open!.pulls!, merged!.pulls![1]!] } as ReviewOffer;
+    await view.setProps({ reviews: opened(asking(two)) });
+    expect(view.text()).toContain('open, into main · 3 commits · 5 changed files · 1 check failed · 2 checks not done · 8 checks passed');
+});
+
+test('a branch comes before a pull request only while it holds work that the pull request does not', async () => {
+    const { branch, ...rest } = branched as ReviewOffer & { state: 'ready' };
+    const pulls = merged!.pulls!.slice(0, 1);
+    const picked = (view: Panel) => view.get('.reviews__choice--on').text();
+    const view = panel(opened(asking({ ...rest, branch: branch!, pulls })));
+    expect(picked(view)).toContain('The whole branch');
+    const at_head = { ...branch!, target: { ...branch!.target, revision: pulls[0]!.target.revision } };
+    await view.setProps({ reviews: opened(asking({ ...rest, branch: at_head, pulls }, { asked: 2 })) });
+    expect(picked(view)).toContain('#12');
 });
 
 test('a bridge that cannot run one says why in words, with no START anywhere', async () => {
@@ -196,7 +235,7 @@ test('a report shows its defects, its claims, its evidence and what it used, and
     for (const { description, impact, example, next_check, location } of concerns) {
         for (const said of [description, impact, example, next_check, location]) expect(view.text()).toContain(said);
     }
-    expect(view.findAll('[data-task]').map((one) => one.text().split(' ')[0])).toEqual(coverage.map(() => 'Refuted'));
+    expect(view.findAll('[data-task]').map((one) => one.text().split(' ')[0])).toEqual(coverage.map(() => '✗Refuted'));
     expect(view.findAll('.reviews__evidence')).toHaveLength(evidence.length);
     expect(view.text()).toContain(`${omissions[0]!.label}: not known to be this session’s`);
     expect(view.text()).toContain('claude-opus-5-6 · 5,200 tokens in');
@@ -219,6 +258,31 @@ test('a report shows its defects, its claims, its evidence and what it used, and
     expect(view.text()).toContain('Shared memory is off');
 });
 
+test('a report opens with its answer, a defect stands open and everything else is one press away', async () => {
+    const view = panel(opened(reading(partly_saved!)));
+    const open = (selector: string) => view.findAll<HTMLDetailsElement>(selector).map((one) => one.element.open);
+    expect(view.get('.reviews__verdict--bad').text()).toContain('2 defects found');
+    expect(open('.reviews__card--defect')).toEqual([true, true]);
+    expect([...open('.reviews__card--improvement'), ...open('.reviews__claim'), ...open('.reviews__fold')]).not.toContain(true);
+    await view.setProps({ reviews: opened(reading(missing_proof!)) });
+    expect(view.get('.reviews__verdict--unsure').text()).toContain('No defect found, but not all proven');
+    expect(view.find('.reviews__card').attributes('open')).toBeUndefined();
+    await view.setProps({ reviews: opened(reading(clean!)) });
+    expect(view.get('.reviews__verdict--good').text()).toContain('No defect found');
+    await view.setProps({ reviews: opened(reading(cancelled!)) });
+    expect(view.find('.reviews__verdict').exists()).toBe(false);
+    expect(open('.reviews__made')).toEqual([true]);
+});
+
+test('a long description is headed by its first sentence, and none of it is lost', () => {
+    const [first, ...rest] = unsaved!.report!.concerns;
+    const long = `A renamed board loses its label, e.g. on a reload. ${'The copy is made before the label is read. '.repeat(5)}`.trim();
+    const view = panel(opened(reading({ ...unsaved!, report: { ...unsaved!.report!, concerns: [{ ...first!, description: long }, ...rest] } })));
+    const card = view.get('[data-concern=concern-1]');
+    expect(card.get('.reviews__head-text').text()).toBe('A renamed board loses its label, e.g. on a reload.');
+    expect(`${card.get('.reviews__head-text').text()} ${card.get('.reviews__text').text()}`).toBe(long);
+});
+
 test('stale, a source that is gone, short of proof, unknown usage and no report are each said', async () => {
     const view = panel(opened(reading(stale!)));
     expect(view.text()).toContain('Out of date: it reviewed commit c0c0c0c0c0');
@@ -229,7 +293,7 @@ test('stale, a source that is gone, short of proof, unknown usage and no report 
     expect(view.text()).toContain('is not known');
     expect(button(view, 'REVIEW CURRENT WORK')).toBeUndefined();
     await view.setProps({ reviews: opened(reading(missing_proof!)) });
-    expect(view.text()).toContain('Incomplete: some claims could not be proven');
+    expect(view.text()).toMatch(/\d of \d claims? not proven/);
     expect(view.text()).toContain('MISSING PROOF · 1');
     await view.setProps({ reviews: opened(reading(cancelled!)) });
     expect(view.text()).toContain('unknown: a model was called and did not report it');

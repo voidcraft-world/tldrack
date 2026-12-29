@@ -1044,7 +1044,9 @@
           "latest": null
         }
       }
-    }
+    },
+    {"note": "A session back on the shared main checkout: its merged pull request stands first, and only its reply is left of the turn", "reply": {"state": "narrow", "why": "shared_checkout", "choices": [{"target": {"lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "conversation": "c1c1c1c1-0000-4000-8000-00000000000c", "turn": "turn-a-4", "scope": "reply", "revision": "sha256:cfbd3defd6668f6f8d1e32224615c7a99555f2931cc8cea1e761afb702098c60"}, "includes": "The final reply", "leaves_out": "Every file change", "latest": null}], "pulls": [{"target": {"lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "conversation": "c1c1c1c1-0000-4000-8000-00000000000c", "turn": "pr-12", "scope": "pull_request", "revision": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"}, "number": 12, "title": "Keep the label on a rename", "state": "merged", "made": true, "base": "main", "commits": 3, "files": 5, "checks": {"passed": 12, "failed": 0, "pending": 0}, "tasks": 3, "leaves_out": [{"kind": "change", "label": "docs/BIG.md", "reason": "too_large"}], "latest": null}, {"target": {"lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "conversation": "c1c1c1c1-0000-4000-8000-00000000000c", "turn": "pr-14", "scope": "pull_request", "revision": "d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2"}, "number": 14, "title": "Demo, never merged", "state": "closed", "made": true, "base": "main", "commits": 1, "files": 1, "checks": null, "tasks": 3, "leaves_out": [], "latest": null}], "pulls_unread": [{"number": 9, "reason": "commits"}]}},
+    {"note": "The turn is not over, and its open pull request can be reviewed all the same", "reply": {"state": "none", "reason": "busy", "pulls": [{"target": {"lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "conversation": "c1c1c1c1-0000-4000-8000-00000000000c", "turn": "pr-15", "scope": "pull_request", "revision": "d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3"}, "number": 15, "title": "Test the rename", "state": "open", "made": true, "base": "main", "commits": 3, "files": 5, "checks": {"passed": 8, "failed": 1, "pending": 2}, "tasks": 3, "leaves_out": [], "latest": null}]}}
   ],
   "actions": [
     {
@@ -1736,6 +1738,9 @@
       }
     },
     {"why": "an id of another shape", "request": {"action": "cancel", "id": "f-000000000001"}},
-    {"why": "an action that is not a review's", "request": {"action": "merge", "id": "audit-000000000006"}}
+    {"why": "an action that is not a review's", "request": {"action": "merge", "id": "audit-000000000006"}},
+    {"why": "a pull request named by a turn of the conversation", "request": {"action": "start", "target": {"lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "conversation": "c1c1c1c1-0000-4000-8000-00000000000c", "turn": "turn-a-4", "scope": "pull_request", "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"}, "model": "opus"}},
+    {"why": "a pull request at a digest", "request": {"action": "start", "target": {"lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "conversation": "c1c1c1c1-0000-4000-8000-00000000000c", "turn": "pr-12", "scope": "pull_request", "revision": "sha256:abababababababababababababababababababababababababababababababab"}, "model": "opus"}},
+    {"why": "a commit under a pull request's turn", "request": {"action": "start", "target": {"lineage": "a0a0a0a0-0000-4000-8000-00000000000a", "conversation": "c1c1c1c1-0000-4000-8000-00000000000c", "turn": "pr-12", "scope": "commit", "revision": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"}, "model": "opus"}}
   ]
 }

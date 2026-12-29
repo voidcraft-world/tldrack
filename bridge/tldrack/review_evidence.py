@@ -6,6 +6,9 @@ The constants below are its Python twin, pinned by `schemas/tests/twins.test.ts`
 owned by `review_wire.py`); `schemas/tests/fixtures/reviews.json` is replayed against `packet_issue`, `clean_target` and
 `evidence_digest`. This module owns the evidence and nothing after it: no launch, no store, no route.
 
+A PULL REQUEST of the session is the third thing there is to review, and the only one that outlives its checkout: owned by
+`review_pulls.py` — see the note there.
+
 THREE CALLS. `resolve_target` says what of a session can be reviewed now (the offer). `collect_evidence` takes one
 offered target back and pins its packet. `check_freshness` says later whether the work is still what was read. A packet
 is plain JSON with its texts in it, so it outlives the session, the checkout and the transcript: nothing reads them
@@ -61,7 +64,7 @@ WHAT WAS NOT CHANGED. A file nobody touched has no evidence, so the packet says 
 the reviewer may read an absence only then. The list is every path that a `change`, `test` or `artifact` of the packet names,
 shown or left out. `changed_files` has three words of it, made by `pack` for every kind of review and never from what an agent
 says:
-  · `over`: a session's branch, a turn, a commit, a LEAD step's delivery or a LEAD run.
+  · `over`: a pull request, a session's branch, a turn, a commit, a LEAD step's delivery or a LEAD run.
   · `complete`: the list names every file changed in that span. Anything that may hide one makes it false (`_Part.hides`): an
     omission that names no file, a name that was cut or had a secret in it, a folded list, git that did not answer, a HEAD
     that moved by more than this turn's own commits, a subagent, a command with no recorded end, and outside git any tool
@@ -110,6 +113,7 @@ from tldrack.review_codex import Rollout, read_rollout
 from tldrack.review_wire import (
     REVIEW_DIGEST_RE,
     REVIEW_PACKET_MAX_BYTES,
+    REVIEW_PULL_TURN_RE,
     REVIEW_TASKS_MAX,
     TARGET_FIELDS,
     digest_of,
@@ -141,10 +145,10 @@ REVIEW_EVIDENCE_MAX = 64
 REVIEW_OMISSIONS_MAX = 64
 REVIEW_CHOICES_MAX = 8
 REVIEW_EVIDENCE_ID_RE = re.compile(r"e[1-9][0-9]{0,2}")
-REVIEW_SCOPES = ("branch", "turn", "commit", "artifact", "reply")
+REVIEW_SCOPES = ("pull_request", "branch", "turn", "commit", "artifact", "reply")
 REVIEW_EVIDENCE_KINDS = ("request", "tasks", "reply", "change", "test", "test_result", "artifact")
 REVIEW_OMISSION_REASONS = ("missing", "truncated", "too_large", "secret", "unrelated", "unreadable")
-REVIEW_CHANGED_OVER = ("branch", "turn", "commit", "step", "run")
+REVIEW_CHANGED_OVER = ("pull_request", "branch", "turn", "commit", "step", "run")
 REVIEW_CHANGED_FIELDS = ("over", "complete", "whole_work")
 REVIEW_NO_OFFER_REASONS = ("busy", "no_turn", "no_transcript", "unsupported_client", "ambiguous")
 
@@ -1443,8 +1447,15 @@ def _request_and_tasks(sources: ReviewSources, session: _Session, turn: _Turn) -
     tag = rack_tag(raw)
     typed = None if tag else turn_request(dict(turn.opening))
     label = _RACK_LABELS[tag] if tag else "The message that opened the turn" if typed is None else _OPERATOR
+    # A background task that ended opens a turn too, and asks for nothing: what the work is for is what was asked last.
+    asked = None
+    if tag is None and typed is None:
+        asked = next((one for one in reversed(turn.conversation.messages) if one.text.strip()), None)
+    if asked is not None:
+        part.add("request", f"{asked.who}, the last before this turn", asked.text, {"from": "transcript", "at": asked.at})
     part.add("request", label, typed or raw, {"from": "transcript", "entry": session.turn})
-    return part, _claims(sources, session, part) or [("request", one_line(scrub(typed or raw)))]
+    claim = asked.text if asked is not None else typed or raw
+    return part, _claims(sources, session, part) or [("request", one_line(scrub(claim)))]
 
 
 def _claims(sources: ReviewSources, session: _Session, part: _Part) -> list[tuple[str, str]]:
@@ -2823,7 +2834,10 @@ def clean_target(value: object) -> Json | None:
         return None
     if scope not in REVIEW_SCOPES or not FINDING_REVISION_RE.fullmatch(revision):
         return None
-    if scope not in ("branch", "turn") and (scope == "commit") == (REVIEW_DIGEST_RE.fullmatch(revision) is not None):
+    of_commit = scope in ("commit", "pull_request")
+    if scope not in ("branch", "turn") and of_commit == (REVIEW_DIGEST_RE.fullmatch(revision) is not None):
+        return None
+    if (scope == "pull_request") != (REVIEW_PULL_TURN_RE.fullmatch(value["turn"]) is not None):
         return None
     return {name: value[name] for name in TARGET_FIELDS}
 

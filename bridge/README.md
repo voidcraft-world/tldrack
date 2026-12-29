@@ -253,11 +253,18 @@ Off by default. Each review is one call to Anthropic on your own Claude login: i
    It also names your Claude Code release and whether it is proven.
 3. Press **REVIEW** on a session and then **START REVIEW**, which shows the most it can use.
 
-REVIEW covers the session's whole branch: every file as a pull request would show it, committed or not, checked against
+REVIEW picks the session's own pull request, open or merged, when it has one. The reviewer gets its diff, its description, the
+results of its checks and every message you typed in that conversation, and looks for bugs in every change. It does not get
+the rest of the conversation: that is the agent's own account of the work, which is what a review is there to test. So a session that
+merged its work and went back to `main` can still be reviewed, and so can one that is at work. Up to eight pull requests are
+listed. One that the session closed unmerged, or only linked, is there to pick and is never picked for you. The bridge asks GitHub
+about them with your `gh` login, and reads the commits from the local git: nothing is fetched, and one whose commits are
+not here is named with that reason.
+
+A branch with work that is in no pull request comes first. REVIEW then covers the session's whole branch: every file as a pull request would show it, committed or not, checked against
 everything you asked for in that conversation. It names the branch, its commits and files, and what is left out, before you
 start. Pick **Only the last turn** to review that alone. A session on `main` or another base branch, with no work of its own on
-its branch, or in a checkout it shares with another live session has only its last turn to review. Only the local git is read:
-nothing is fetched. Files that keep secrets are never sent, and text that looks like a secret is removed.
+its branch, or in a checkout it shares with another live session has its pull requests and its last turn to review. Files that keep secrets are never sent, and text that looks like a secret is removed.
 Claude Code and Codex sessions can be reviewed, and Claude is the reviewer of both. The rack does not read the conversation of an
 Antigravity session as evidence. Codex records what its patches changed and not what a shell command wrote, so an uncommitted
 file that a command wrote is named in the review and not shown.

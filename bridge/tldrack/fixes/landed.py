@@ -47,7 +47,7 @@ _SIGNED_OUT_RE = re.compile(r"\bHTTP 401\b|gh auth login", re.IGNORECASE)
 _SPENT_RE = re.compile(r"rate limit|\bHTTP 429\b", re.IGNORECASE)
 #: Not there, or not for this login: GitHub does not say which. 422 is a hash it holds no commit for.
 _NOT_READABLE_RE = re.compile(r"\bHTTP (?:403|404|410|422|451)\b|Could not resolve to a", re.IGNORECASE)
-_ORIGIN_RE = re.compile(
+ORIGIN_RE = re.compile(
     r"(?:https://(?:[^/@\s]*@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
     r"([A-Za-z0-9][A-Za-z0-9_-]{0,99}/(?!\.{1,2}(?:/|$))[A-Za-z0-9._-]{1,100}?)(?:\.git)?/?"
 )
@@ -172,7 +172,7 @@ class LandedFixes:
         code, url = self._git(["git", "-C", root, "remote", "get-url", "origin"])
         if code:
             return unknown("failed")
-        origin = _ORIGIN_RE.fullmatch(url)
+        origin = ORIGIN_RE.fullmatch(url)
         return origin[1] if origin is not None else unknown("not_github")
 
     def _answer(self, wanted: Iterable[Change], end: float) -> dict[Change, Answer]:

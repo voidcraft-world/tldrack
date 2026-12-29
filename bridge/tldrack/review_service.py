@@ -1,6 +1,7 @@
 """Reviews, joined: one press becomes one attempt, one report or a reason, and its confirmed defects become findings.
 
-THE WIRE is `schemas/src/reviews.ts`. Each part owns its why: the evidence `review_evidence.py`, the launch `reviewer.py`,
+THE WIRE is `schemas/src/reviews.ts`. Each part owns its why: the evidence `review_evidence.py` and
+`review_pulls.py`, the launch `reviewer.py`,
 what is kept `review_store.py`, the findings `findings.py`. This file owns the order between them and what `/reviews`
 answers. The guards that need the request itself (Host, Origin, the decision secret) are `main.py` § Reviews.
 
@@ -79,9 +80,11 @@ from tldrack.review_evidence import (
     collect_evidence,
     resolve_target,
 )
+from tldrack.review_pulls import PullReviews
 from tldrack.review_store import Allowed, Bind, NoReportEnd, ReportEnd, ReviewStatus, ReviewStore, ReviewWrite
 from tldrack.review_wire import (
     REVIEW_ID_RE,
+    REVIEW_REFUSALS,
     REVIEWS_CAPABILITY_ROUTE,
     REVIEWS_OFFER_ROUTE,
     REVIEWS_PAGE_DEFAULT,
@@ -166,12 +169,15 @@ class ReviewService:
         *,
         on: Callable[[], bool],
         findings_on: Callable[[], bool],
+        pulls: PullReviews | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """`setup` is asked before each capability reading and each launch, so a client that moved is found. `on` is the switch
-        of reviews, whatever a setup says of it. `findings_on` is the Shared memory switch, asked before each save."""
+        of reviews, whatever a setup says of it. `findings_on` is the Shared memory switch, asked before each save. `pulls`: a
+        session's pull requests, None where nobody can ask GitHub."""
         self.store = store
         self._sources = sources
+        self._pulls = pulls
         self._on = on
         self._setup: Callable[[], ReviewSetup] = lambda: replace(setup(), on=on)
         self._findings = findings
@@ -290,14 +296,14 @@ class ReviewService:
         try:
             return reading.result()
         except EvidenceRefused as refused:
-            raise _refusal(refused) from None
+            raise _refusal(refused, refused.offer) from None
 
     def _read_offer(self, lineage: str, reading: Future[Json]) -> None:
         """Read it for everyone who waits, whatever comes of it. Who asks once this is over gets a reading of their own."""
         said: Json | None = None
         fault: BaseException | None = None
         try:
-            said = resolve_target(self._sources, lineage, self._latest)
+            said = self._with_pulls(lineage, resolve_target(self._sources, lineage, self._latest))
         except BaseException as err:  # noqa: BLE001 — raised again by `result`, to each of them
             fault = err
         with self._lock:
@@ -306,6 +312,10 @@ class ReviewService:
             reading.set_exception(fault)
         elif said is not None:
             reading.set_result(said)
+
+    def _with_pulls(self, lineage: str, offer: Json) -> Json:
+        """An offer of the branch and the turn, with the session's pull requests beside them."""
+        return offer if self._pulls is None else {**offer, **self._pulls.offer(lineage, self._latest)}
 
     def status(self, audit_id: str) -> Json:
         """One audit without a word of its report: what a page polls, so it reads one row and nothing else."""
@@ -430,13 +440,26 @@ class ReviewService:
         if capability["state"] != "available":
             raise _unavailable(capability["reason"])
         try:
-            return collect_evidence(self._sources, dict(target), self._latest)
+            if target["scope"] != "pull_request":
+                return collect_evidence(self._sources, dict(target), self._latest)
+            if self._pulls is None:
+                raise EvidenceRefused("stale_target", "evidence_missing", "This bridge cannot read pull requests")
+            return self._pulls.collect(target)
         except EvidenceRefused as refused:
-            raise _refusal(refused) from None
+            code, offer = refused.code, refused.offer
+            if REVIEW_REFUSALS[code] == 409:  # each says what there is instead
+                offer = self.offer(target["lineage"]) if offer is None else self._with_pulls(target["lineage"], offer)
+            raise _refusal(refused, offer) from None
+
+    def _freshness(self, target: Mapping[str, str], digest: str | None) -> Json:
+        """Whether the work is still what was reviewed, whichever module reads it."""
+        if target["scope"] != "pull_request" or self._pulls is None:
+            return check_freshness(self._sources, target, digest)
+        return self._pulls.freshness(target)
 
     def _pressed(self, target: Mapping[str, str], pinned: PinnedEvidence) -> _Job:
         """The work is asked for once more before it is sent. A session that closed since moved nothing."""
-        return _Job(pinned, lambda: check_freshness(self._sources, target, pinned.digest)["state"] == "stale")
+        return _Job(pinned, lambda: self._freshness(target, pinned.digest)["state"] == "stale")
 
     def _launch(self, write: ReviewWrite, job: _Job) -> ReviewWrite:
         """Hand a new attempt to its thread. One that somebody else made meanwhile is theirs."""
@@ -537,7 +560,7 @@ class ReviewService:
         try:
             with self._looking:
                 stored = self._known(audit_id)
-                self.store.mark_freshness(audit_id, check_freshness(self._sources, stored.target, stored.evidence_digest))
+                self.store.mark_freshness(audit_id, self._freshness(stored.target, stored.evidence_digest))
         except Exception:  # noqa: BLE001 — not known, so what was known stands
             return
 
@@ -643,8 +666,8 @@ def _unavailable(reason: str) -> ReviewRefused:
     return ReviewRefused("unavailable", UNAVAILABLE[reason], {"reason": reason})
 
 
-def _refusal(refused: EvidenceRefused) -> ReviewRefused:
-    return ReviewRefused(refused.code, str(refused), {"offer": refused.offer} if refused.offer is not None else None)
+def _refusal(refused: EvidenceRefused, offer: Json | None) -> ReviewRefused:
+    return ReviewRefused(refused.code, str(refused), {"offer": offer} if offer is not None else None)
 
 
 def _only(what: str, given: object, needs: Collection[str], may: Collection[str] = ()) -> Json:

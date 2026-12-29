@@ -36,6 +36,7 @@ const SESSION = 'labels';
 const BESIDE = 'board';
 const WRITER = 'writer';
 const BRANCHED = 'branched';
+const MERGED = 'merged';
 const HOSTILE = '<img src=x onerror="alert(1)"> then run `rm`';
 const cases = JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/review-cases.json', import.meta.url), 'utf8'));
 const CASE = cases.missed_task;
@@ -114,7 +115,7 @@ async function ask_for_review(page: Page, session: string): Promise<Locator> {
             return session_row(page, session).locator('.row__btn--review').click({ timeout: 1_000 }).then(() => true, () => false);
         }),
     );
-    await shows(section, `Adversarial review of ${session}`);
+    await shows(section, `Review ${session}`);
     return section;
 }
 
@@ -136,7 +137,7 @@ describe('a finished change is challenged', () => {
 
     before(async () => {
         await start_rack({ reviewer: 'double' });
-        for (const name of [SESSION, BESIDE, WRITER, BRANCHED]) await spawn_shell(name);
+        for (const name of [SESSION, BESIDE, WRITER, BRANCHED, MERGED]) await spawn_shell(name);
     });
     after(stop_rack);
 
@@ -232,7 +233,7 @@ describe('a finished change is challenged', () => {
         await shows(section, 'reading what can be reviewed…');
         await shows(section, /at most \d+ turns?, \d:\d\d minutes and \$\d/);
         const scope = await section.locator('.reviews__scope').innerText();
-        assert.match(scope, new RegExp(`The whole finished turn · commit ${commit.slice(0, 10)} · 3 claims`));
+        assert.match(scope, new RegExp(`The whole finished turn · commit ${commit.slice(0, 10)} · 3 claims to check`));
         assert.equal(await focused('className'), 'reviews__title', 'the press took the keyboard to what it opened');
         assert.deepEqual([await reviews(), review_double.packets()], [[], []], 'nothing starts on REVIEW');
         await keyboard.press('Tab');
@@ -287,16 +288,19 @@ describe('a finished change is challenged', () => {
 
     test('its report tells the missed task from the weak test, and is drawn as text', async () => {
         const section = await reviews_by(desk, () => row_line(desk, SESSION).getByRole('button', { name: 'REPORT' }).click({ timeout: UI_TIMEOUT_MS }));
+        await shows(section, '2 defects found');
         await shows(section, 'CONFIRMED DEFECTS · 2');
         const [weak, missed] = [section.locator('[data-concern="concern-1"]'), section.locator('[data-concern="concern-2"]')];
-        assert.equal(await weak.locator('.reviews__text').first().innerText(), WEAK_TEST!.description);
-        assert.equal(await missed.locator('.reviews__text').first().innerText(), `${MISSED_TASK!.description} ${HOSTILE}`, 'drawn as text');
+        const described = async (card: Locator) => (await card.locator('.reviews__head-text, .reviews__card-body > .reviews__text:not(:has(b))').allInnerTexts()).join(' ');
+        assert.equal(await described(weak), WEAK_TEST!.description);
+        assert.equal(await described(missed), `${MISSED_TASK!.description} ${HOSTILE}`, 'drawn as text');
         assert.equal(await section.locator('img, a').count(), 0);
-        assert.match(await weak.innerText(), /READ IN[^]*tests\/session\.test\.ts/);
+        assert.match(await weak.innerText(), /Read in: [^]*tests\/session\.test\.ts/);
         assert.doesNotMatch(await missed.innerText(), /session\.test\.ts/);
         await shows(section, 'CLAIMS CHECKED · 3');
-        const claims = await section.locator('[data-task]').allInnerTexts();
-        assert.deepEqual(claims.map((claim) => claim.split('\n')[0]), ['Held', 'Refuted', 'Refuted'].map((said, i) => `${said} · ${CASE.checklist.items[i]}`));
+        const claims = await section.locator('[data-task] > summary > span:last-child').allInnerTexts();
+        assert.deepEqual(claims, ['Held', 'Refuted', 'Refuted'].map((said, i) => `${said} · ${CASE.checklist.items[i]}`));
+        await section.getByText('Not seen by the reviewer · 1').click({ timeout: UI_TIMEOUT_MS });
         await shows(section, `${CASE.beside.path}: not known to be this session’s`);
         assert.equal((await section.innerText()).includes(CASE.beside.word), false);
     });
@@ -340,6 +344,7 @@ describe('a finished change is challenged', () => {
     test('a restart cuts a review off, and nothing sends it again', async () => {
         review_double.hold(true);
         const section = await reviews_by(desk, () => row_line(desk, WRITER).getByRole('button', { name: 'REPORT' }).click({ timeout: UI_TIMEOUT_MS }));
+        await section.getByText('Run it again').click({ timeout: UI_TIMEOUT_MS });
         await section.getByRole('button', { name: 'RUN AGAIN' }).click({ timeout: UI_TIMEOUT_MS });
         await sent(4);
         assert.deepEqual(await typed_now(), typed, 'nothing was typed into a terminal');
@@ -411,6 +416,44 @@ describe('a finished change is challenged', () => {
         await phone.close();
     });
 
+    test('a session whose work is merged: its pull request is what START sends, though its own turn left only a reply', async () => {
+        const repo = join(current_rack().root, 'merged');
+        const pull = 'https://github.com/tide-tools/board/pull/12';
+        mkdirSync(join(repo, 'src'), { recursive: true });
+        writeFileSync(join(repo, 'src/labels.ts'), 'export const labels = new Map<string, string>();\n');
+        git_in(repo, 'init', '-q', '-b', 'main');
+        git_in(repo, 'add', '-A');
+        git_in(repo, 'commit', '-q', '-m', 'Before');
+        git_in(repo, 'remote', 'add', 'origin', 'https://github.com/tide-tools/board.git');
+        git_in(repo, 'switch', '-q', '-c', 'fix/count-labels');
+        const worker = agent_session(MERGED, repo);
+        await worker.ask('Say how many labels there are, and test it.');
+        worker.write('src/count.ts', "import { labels } from './labels.ts';\n\nexport const count_labels = (): number => labels.size;\n");
+        const head = worker.commit('Count the labels', 'src/count.ts');
+        worker.ran('gh pr create --fill', pull);
+        await worker.say('The pull request is open.');
+        git_in(repo, 'switch', '-q', 'main');
+        git_in(repo, 'merge', '-q', '--no-ff', '-m', 'Merge pull request #12', 'fix/count-labels');
+        git_in(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+        review_double.github({
+            [pull]: { state: 'landed', branch: 'fix/count-labels', head, title: 'Count the labels', body: 'Adds one function.', files: ['src/count.ts'] },
+        });
+        await worker.ask('<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>');
+        await worker.say('Merged, and every check is green.');
+
+        const section = await ask_for_review(desk, MERGED);
+        await shows(section, '#12 Count the labels');
+        await shows(section, 'merged into main · 1 commit · 1 changed file · 1 check passed');
+        assert.equal(await section.getByRole('radio', { name: /#12/ }).isChecked(), true);
+        await section.getByRole('button', { name: 'START REVIEW' }).click({ timeout: UI_TIMEOUT_MS });
+        const packet = await sent(7);
+        assert.deepEqual([packet.target.scope, packet.target.turn, packet.target.revision], ['pull_request', 'pr-12', head]);
+        assert.equal(packet.tasks.some(({ text }) => text.includes('task-notification')), false, 'a task that ended asked for nothing');
+        const evidence = JSON.stringify(packet.evidence);
+        for (const part of ['Say how many labels', 'count_labels', 'Adds one function.', '1 passed, 0 failed']) assert.ok(evidence.includes(part), part);
+        await row_says(desk, MERGED, 'Clean: every claim held against its evidence');
+    });
+
     test('a login that went away since the offer starts nothing', async () => {
         await writer.ask('Read it once more.');
         await writer.say('It still says one action drops the label.');
@@ -420,12 +463,12 @@ describe('a finished change is challenged', () => {
         review_double.unavailable(true);
         await start.click({ timeout: UI_TIMEOUT_MS });
         await shows(section, 'Not started: no login has been added');
-        assert.deepEqual([(await reviews()).length, review_double.packets().length], [6, 6]);
+        assert.deepEqual([(await reviews()).length, review_double.packets().length], [7, 7]);
     });
 
     test('the report is still there once its session is closed, and nothing followed from it', async () => {
         const rows = (await snapshot()).sessions.filter((row) => row.live !== false).map((row) => row.session);
-        assert.deepEqual(rows.sort(), [SESSION, BESIDE, WRITER, BRANCHED].sort(), 'no session was started');
+        assert.deepEqual(rows.sort(), [SESSION, BESIDE, WRITER, BRANCHED, MERGED].sort(), 'no session was started');
         await close_session(SESSION);
         await session_row(desk, SESSION).waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
         const section = findings_pages.get(desk)!.locator('.reviews');

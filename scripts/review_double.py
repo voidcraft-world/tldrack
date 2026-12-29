@@ -46,7 +46,8 @@ WHAT A TEST CONTROLS, in `<root>/review-double/`:
   anything else that `gh` is asked, fails as what the login cannot see does. The bridge keeps an answer that is not `landed` for
   a minute (`fixes/landed.py`), and until a restart. One that a fix job may merge is described instead: `{"state": "open",
   "branch": "FIX-…", "head": "<40 hex>"}`, with `checks` (`green`, `red`, `running` or `none`), `merges: false` for a conflict and
-  the `files` it changes, where a test wants another than green, true and one source file. Its merge makes it `landed`;
+  the `files` it changes, where a test wants another than green, true and one source file, and the `title` and `body` a review
+  of it reads. Its merge makes it `landed`;
 - `checkmark`, while it exists, stands in for Laya: every turn that ends draws the ✅ on its row. Absent, none is judged;
 - `unavailable`, while it exists, takes the login away: the capability is `no_login`, as on a normal bridge.
 """
@@ -285,6 +286,7 @@ def answer():
         said.update(headRefName=one["branch"], headRefOid=one["head"], baseRefName="main", isDraft=False, isCrossRepository=False)
         said.update(mergeable="MERGEABLE" if merges else "CONFLICTING", mergeStateStatus="CLEAN" if merges else "DIRTY")
         said.update(statusCheckRollup=rollup(one), changedFiles=len(files(one)))
+        said.update(title=one.get("title", ""), body=one.get("body", ""))
     return json.dumps(said)
 
 

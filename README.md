@@ -163,8 +163,8 @@ problem comes back. **FIX** there has an agent open a pull request for a problem
 only when you press, and it merges and resolves nothing. [How findings work](bridge/README.md#findings) ·
 [What FIX does](bridge/README.md#what-fix-does).
 
-**Adversarial review**, also off by default, has a second model challenge what a session did: its whole branch, as a pull
-request would show it, or its last finished turn. A review is one call on your own login, at
+**Adversarial review**, also off by default, has a second model challenge what a session did: a pull request it
+opened or merged, its whole branch, or its last finished turn. A review is one call on your own login, at
 most 2.00 USD at list price, and nothing is sent until you switch it on, add a login and press REVIEW. A
 call past the plan's limit would be billed if extra usage is on in your Claude account: the rack refuses near the limit, and
 switching extra usage off there is the sure way. **LEAD lessons**, off by default too, starts a session that reads a finished

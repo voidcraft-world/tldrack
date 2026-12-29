@@ -10,19 +10,23 @@
  */
 import {
     review_outcome,
+    review_pull_number,
+    review_same_target,
     review_unsaved,
     type ReviewBranchOffer,
     type ReviewCapability,
     type ReviewConcernKind,
+    type ReviewCounts,
     type ReviewOffer,
     type ReviewOmission,
+    type ReviewPullOffer,
     type ReviewSave,
     type ReviewStatus,
     type ReviewTarget,
     type ReviewVerdict,
 } from '@tldrack/schemas/reviews.ts';
 
-import type { ReviewsCapability, ReviewsOutcome, ReviewsView } from './review-client.ts';
+import type { OfferedTarget, ReviewsCapability, ReviewsOutcome, ReviewsView } from './review-client.ts';
 import { plural } from './review-basics.ts';
 import { CLEAN_WORDS, INCOMPLETE_WORDS, UNAVAILABLE_WORDS, short_revision } from './review-words.ts';
 
@@ -68,6 +72,7 @@ const UNSAVED_WORDS: Readonly<Record<Extract<ReviewSave, { state: 'unsaved' }>['
 };
 
 const SCOPE_WORDS: Readonly<Record<ReviewTarget['scope'], string>> = {
+    pull_request: 'A pull request',
     branch: 'The whole branch',
     turn: 'The whole finished turn',
     commit: 'One commit',
@@ -81,8 +86,48 @@ function clock_text(seconds: number): string {
     return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 }
 
-export function scope_text({ scope, revision }: ReviewTarget): string {
-    return `${SCOPE_WORDS[scope]} · ${short_revision(revision)}`;
+/** What was or would be read: `Pull request #12`, `The whole branch`. */
+export function subject_text(target: ReviewTarget): string {
+    const pull = review_pull_number(target);
+    return pull === null ? SCOPE_WORDS[target.scope] : `Pull request #${pull}`;
+}
+
+export function scope_text(target: ReviewTarget): string {
+    return `${subject_text(target)} · ${short_revision(target.revision)}`;
+}
+
+/** `merged into main · 3 commits · 5 changed files · 12 checks passed`. */
+export function pull_text({ state, base, commits, files, checks }: ReviewPullOffer): string {
+    const at = { open: `open, into ${base}`, merged: `merged into ${base}`, closed: 'closed, never merged' }[state];
+    const ran = checks && [
+        checks.failed ? `${plural(checks.failed, 'check')} failed` : '',
+        checks.pending ? `${plural(checks.pending, 'check')} not done` : '',
+        checks.passed ? `${plural(checks.passed, 'check')} passed` : '',
+    ];
+    return [at, plural(commits, 'commit'), plural(files, 'changed file'), ...(ran ?? ['no checks'])].filter(Boolean).join(' · ');
+}
+
+const UNREAD_WORDS: Readonly<Record<NonNullable<ReviewOffer['pulls_unread']>[number]['reason'], string>> = {
+    github: 'GitHub did not answer for it',
+    commits: 'its commits are not in this session’s checkout',
+    too_large: 'it is too large for one review',
+};
+export function unread_text(unread: NonNullable<ReviewOffer['pulls_unread']>): string {
+    return `Not offered: ${unread.map(({ number, reason }) => `#${number} (${UNREAD_WORDS[reason]})`).join(', ')}.`;
+}
+
+/**
+ * What is picked before the operator picks: the most whole piece of finished work. A branch with work that no pull request here
+ * has at its head comes first, then the session's own pull request that is open or merged, then the whole turn. Never a pull
+ * request it only linked or closed unmerged, and never a narrower part: those are the operator's to choose, so it is null.
+ */
+export function first_pick(offer: ReviewOffer, targets: readonly OfferedTarget[]): OfferedTarget | null {
+    const pulls = offer.pulls ?? [];
+    const of = (wanted: ReviewTarget | undefined) => (wanted && targets.find(({ target }) => review_same_target(target, wanted))) ?? null;
+    const branch = offer.state === 'none' ? undefined : offer.branch;
+    if (branch && !pulls.some(({ target }) => target.revision === branch.target.revision)) return of(branch.target);
+    const pull = pulls.find(({ made, state }) => made && state !== 'closed');
+    return of(pull?.target) ?? of(branch?.target) ?? (offer.state === 'ready' ? of(offer.target) : null);
 }
 
 /** What there is of a branch to review, by its name. */
@@ -109,7 +154,7 @@ export function cannot_start(capability: ReviewsCapability): string | null {
 /** What one press may use, said before it. */
 export function limits_text({ limits }: Extract<ReviewCapability, { state: 'available' }>): string {
     const { seconds, turns, list_usd } = limits;
-    return `Extra usage, on top of the session’s own: at most ${plural(turns, 'turn')}, ${clock_text(seconds)} minutes and $${list_usd.toFixed(2)} at list price. On a subscription it counts against your plan’s limits.`;
+    return `Uses at most ${plural(turns, 'turn')}, ${clock_text(seconds)} minutes and $${list_usd.toFixed(2)} at list price, counted against your plan.`;
 }
 
 /** What an attempt used. */
@@ -133,15 +178,39 @@ export function status_text(review: ReviewStatus, now_s: number): string {
     if (review.state === 'reserved') return 'Waiting to start';
     if (review.state === 'running') return `Running · ${clock_text(now_s - (review.sent_at ?? review.requested_at))}`;
     const { counts, reason } = review;
-    const defects = counts?.defects ? plural(counts.defects, 'confirmed defect') : '';
-    switch (review_outcome(review)) {
-        case 'clean':
-            return CLEAN_WORDS;
-        case 'defects':
-            return defects;
-        default:
-            return `Incomplete: ${reason === null ? 'no reason given' : INCOMPLETE_WORDS[reason]}${defects ? ` · ${defects}` : ''}`;
-    }
+    if (counts === null) return `Incomplete: ${reason === null ? 'no reason given' : INCOMPLETE_WORDS[reason]}`;
+    if (review_outcome(review) === 'clean') return CLEAN_WORDS;
+    const defects = counts.defects ? plural(counts.defects, 'confirmed defect') : 'No defect found';
+    return counts.unproven ? `${defects} · ${unproven_text(counts)}` : defects;
+}
+
+const unproven_text = ({ unproven, tasks }: Pick<ReviewCounts, 'unproven' | 'tasks'>): string =>
+    `${unproven} of ${plural(tasks, 'claim')} not proven`;
+
+/** How a review reads at a glance. `none`: it is not over, or it ended without a report. */
+export type ReviewTone = 'good' | 'bad' | 'unsure' | 'none';
+export function tone_of({ state, counts }: Pick<ReviewStatus, 'state' | 'counts'>): ReviewTone {
+    if (counts === null || (state !== 'complete' && state !== 'incomplete')) return 'none';
+    return counts.defects ? 'bad' : counts.unproven ? 'unsure' : 'good';
+}
+
+/** The answer a report opens with: what was found, then what that is worth. Null while there is no report. */
+export function verdict_of({ state, counts }: Pick<ReviewStatus, 'state' | 'counts'>): { head: string; more: string } | null {
+    if (counts === null || tone_of({ state, counts }) === 'none') return null;
+    const { defects, unproven, tasks } = counts;
+    const rest = unproven ? `${unproven_text(counts)}: what it was given could not settle ${unproven === 1 ? 'it' : 'them'}.` : '';
+    if (defects) return { head: `${plural(defects, 'defect')} found`, more: rest || `${plural(tasks, 'claim')} checked.` };
+    if (unproven) return { head: 'No defect found, but not all proven', more: rest };
+    return { head: 'No defect found', more: tasks === 1 ? 'Its one claim held.' : `All ${tasks} claims held.` };
+}
+
+/** A text's first sentence, and the rest of it: a card is read by its head. A short text is all head. */
+export function head_and_rest(text: string): [head: string, rest: string] {
+    const whole = text.trim();
+    const end = /[.!?][)"’”`]?\s+(?=[\p{Lu}\d"“`(])/gu;
+    end.lastIndex = 24; // `1. ` ends no sentence worth a head
+    const found = whole.length > 140 ? end.exec(whole) : null;
+    return found ? [whole.slice(0, found.index + found[0].trimEnd().length), whole.slice(found.index + found[0].length)] : [whole, ''];
 }
 
 /** What moved since, or null while it is still the work that was reviewed. */

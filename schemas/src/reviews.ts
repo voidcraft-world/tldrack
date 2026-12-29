@@ -139,13 +139,17 @@ const distinct = (values: readonly unknown[]) => new Set(values).size === values
 // ── The target ────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * How much of the session's work is reviewed. `branch`: what a pull request of its branch would show, against all that
+ * How much of the session's work is reviewed. `pull_request`: one the session made or linked, at its head commit, whatever its
+ * checkout holds by now; its turn is `pr-<number>`, no turn of the conversation, so a later prompt leaves it as it is. `branch`: what a pull request of its branch would show, against all that
  * was asked in the conversation; the turn is then the last one it holds. `turn`: all the bridge can tie to the last turn. The
  * rest are narrower, for when it cannot tell the turn's edits from another session's: one `commit` the turn made, one
  * `artifact` it delivered, or its final `reply` alone. The revision says which one; a scope never carries a path or a name.
  */
-export const REVIEW_SCOPES = ['branch', 'turn', 'commit', 'artifact', 'reply'] as const;
+export const REVIEW_SCOPES = ['pull_request', 'branch', 'turn', 'commit', 'artifact', 'reply'] as const;
 export type ReviewScope = (typeof REVIEW_SCOPES)[number];
+
+/** The turn of a `pull_request` target. */
+export const REVIEW_PULL_TURN_RE = /^pr-([1-9][0-9]{0,9})$/;
 
 const target_fields = {
   lineage: lineage_schema,
@@ -157,9 +161,10 @@ const target_fields = {
   revision: revision_schema,
 };
 /** A scope named after a thing has that thing's kind of revision. */
-const names_its_scope = ({ scope, revision }: { scope: ReviewScope; revision: string }) =>
-  scope === 'branch' || scope === 'turn' || (scope === 'commit') !== REVIEW_DIGEST_RE.test(revision);
-const SCOPE_MESSAGE = { path: ['revision'], message: 'a commit scope names a commit; an artifact or a reply names a digest' };
+const names_its_scope = ({ scope, revision, turn }: { scope: ReviewScope; revision: string; turn: string }) =>
+  (scope === 'branch' || scope === 'turn' || (scope === 'commit' || scope === 'pull_request') !== REVIEW_DIGEST_RE.test(revision)) &&
+  (scope === 'pull_request') === REVIEW_PULL_TURN_RE.test(turn);
+const SCOPE_MESSAGE = { path: ['revision'], message: 'a commit or a pull request names a commit; an artifact or a reply names a digest; only a pull request has its turn' };
 
 export const review_target_schema = z.object(target_fields).refine(names_its_scope, SCOPE_MESSAGE);
 export type ReviewTarget = z.infer<typeof review_target_schema>;
@@ -169,6 +174,12 @@ const requested_target_schema = z.strictObject(target_fields).refine(names_its_s
 /** Whether two targets are the same work: every field, compared exactly. */
 export function review_same_target(a: ReviewTarget, b: ReviewTarget): boolean {
   return (Object.keys(target_fields) as Array<keyof ReviewTarget>).every((name) => a[name] === b[name]);
+}
+
+/** The number of the pull request a target is of, or null. */
+export function review_pull_number({ turn }: Pick<ReviewTarget, 'turn'>): number | null {
+  const named = REVIEW_PULL_TURN_RE.exec(turn);
+  return named ? Number(named[1]) : null;
 }
 
 // ── Capability: GET /reviews/capability ───────────────────────────────────────────────────────────────────────
@@ -221,8 +232,8 @@ export const review_omission_schema = z.object({
 });
 export type ReviewOmission = z.infer<typeof review_omission_schema>;
 
-/** What the list of changed files is of: a session's branch, a turn, one commit of it, all that a LEAD step delivered, or a whole LEAD run. */
-export const REVIEW_CHANGED_OVER = ['branch', 'turn', 'commit', 'step', 'run'] as const;
+/** What the list of changed files is of: a pull request, a session's branch, a turn, one commit of it, all that a LEAD step delivered, or a whole LEAD run. */
+export const REVIEW_CHANGED_OVER = ['pull_request', 'branch', 'turn', 'commit', 'step', 'run'] as const;
 export type ReviewChangedOver = (typeof REVIEW_CHANGED_OVER)[number];
 
 /**
@@ -316,10 +327,52 @@ export const review_branch_offer_schema = z.object({
 });
 export type ReviewBranchOffer = z.infer<typeof review_branch_offer_schema>;
 
-const with_branch = { /** Absent when there is none to review, and from a bridge before it. */ branch: review_branch_offer_schema.optional() };
+/** Pull requests in one offer. */
+export const REVIEW_PULLS_MAX = 8;
+export const REVIEW_PULL_STATES = ['open', 'merged', 'closed'] as const;
+/** `github`: it did not say. `commits`: they are not in the session's checkout. `too_large`: it fits no packet. */
+export const REVIEW_PULL_UNREAD = ['github', 'commits', 'too_large'] as const;
 
 /**
- * What can be reviewed now. `branch`, where it is there, is the whole of the session's work; the rest is about
+ * One pull request of the session. It needs neither a finished turn nor a checkout of the session's own, so it is offered beside
+ * every state, `none` too.
+ */
+export const review_pull_offer_schema = z
+  .object({
+    target: review_target_schema.refine(({ scope }) => scope === 'pull_request', { path: ['scope'], message: 'a pull request is offered as one' }),
+    number: z.int().min(1),
+    title: line_schema,
+    state: z.enum(REVIEW_PULL_STATES),
+    /** The session opened it. False: its conversation only linked it. */
+    made: z.boolean(),
+    base: line_schema,
+    commits: z.int().min(0),
+    /** Files that differ, shown or left out. */
+    files: z.int().min(0),
+    /** GitHub's own. Null: it has none. */
+    checks: z.object({ passed: z.int().min(0), failed: z.int().min(0), pending: z.int().min(0) }).nullable(),
+    tasks: z.int().min(1).max(REVIEW_TASKS_MAX),
+    leaves_out: z.array(review_omission_schema).max(REVIEW_OMISSIONS_MAX),
+    latest: review_id_schema.nullable(),
+  })
+  .refine(({ target, number }) => review_pull_number(target) === number, { path: ['number'], message: 'the number is the target’s' });
+export type ReviewPullOffer = z.infer<typeof review_pull_offer_schema>;
+
+const with_pulls = {
+  /** Merged and open ones first, then the ones it made, then the newest. Absent when there is none, and from a bridge before it. */
+  pulls: z
+    .array(review_pull_offer_schema)
+    .min(1)
+    .max(REVIEW_PULLS_MAX)
+    .refine((pulls) => distinct(pulls.map(({ number }) => number)), 'a pull request is there twice')
+    .optional(),
+  /** The ones it has that cannot be reviewed now, and why. */
+  pulls_unread: z.array(z.object({ number: z.int().min(1), reason: z.enum(REVIEW_PULL_UNREAD) })).min(1).max(REVIEW_PULLS_MAX).optional(),
+};
+const with_branch = { ...with_pulls, /** Absent when there is none to review, and from a bridge before it. */ branch: review_branch_offer_schema.optional() };
+
+/**
+ * What can be reviewed now. `pulls` stand beside every state. `branch`, where it is there, is the whole of the session's work; the rest is about
  * its last turn. `ready`: the turn, whole. `narrow`: the whole turn cannot be, and the operator picks one of
  * these or none; a page never picks for them. `none`: `busy` (the turn is not over), `no_turn`, `no_transcript`,
  * `unsupported_client` (neither a Claude Code nor a Codex session: no other's conversation is read), or `ambiguous` (not even a
@@ -341,13 +394,13 @@ export const review_offer_schema = z.discriminatedUnion('state', [
         .max(REVIEW_CHOICES_MAX),
       ...with_branch,
     })
-    .refine(({ choices }) => choices.every(({ target }) => target.scope !== 'turn' && target.scope !== 'branch'), { path: ['choices'], message: 'every choice is narrower than the turn' })
+    .refine(({ choices }) => choices.every(({ target }) => !['turn', 'branch', 'pull_request'].includes(target.scope)), { path: ['choices'], message: 'every choice is narrower than the turn' })
     .refine(({ choices }) => distinct(choices.map(({ target }) => `${target.scope} ${target.revision}`)), { path: ['choices'], message: 'a choice is there twice' })
     .refine(({ choices, branch }) => of_one_turn([...choices, ...(branch ? [branch] : [])].map(({ target }) => target)), {
       path: ['choices'],
       message: 'the choices are parts of one turn',
     }),
-  z.object({ state: z.literal('none'), reason: z.enum(['busy', 'no_turn', 'no_transcript', 'unsupported_client', 'ambiguous']) }),
+  z.object({ state: z.literal('none'), reason: z.enum(['busy', 'no_turn', 'no_transcript', 'unsupported_client', 'ambiguous']), ...with_pulls }),
 ]);
 export type ReviewOffer = z.infer<typeof review_offer_schema>;
 

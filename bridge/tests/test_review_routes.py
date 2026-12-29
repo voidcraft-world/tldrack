@@ -22,6 +22,7 @@ import pytest
 from test_memory_routes import EVIL, PANE_OF, Rack, bare, build_rack, live_rows  # noqa: F401 — `bare` is a fixture
 from test_review_codex import CHANGED, Codex
 from test_review_evidence import A, B, Agent, git, template  # noqa: F401 — `template` is a fixture
+from test_review_pulls import SLUG, GitHub, created
 from test_reviewer import SESSION, TOKEN, Bench, Unheld, stream
 
 from tldrack import main as main_module
@@ -296,6 +297,41 @@ def test_a_branchs_report_is_read_once_its_session_and_its_checkout_are_gone(rev
     reviews.open()
     status, detail = reviews.ask("GET", f"/reviews?id={audit}")
     assert (status, detail["report"], detail["review"]["target"]["scope"]) == (200, held, "branch") and held["coverage"]
+
+
+def on_a_pull_request(reviews: Reviews) -> tuple[Agent, GitHub, dict]:
+    """A session whose work is merged and which is at work again, so its turn and its branch offer nothing."""
+    agent = reviews.turn("the change")
+    git(reviews.repo, "remote", "add", "origin", f"https://github.com/{SLUG}.git")
+    git(reviews.repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+    created(agent, 12)
+    github = GitHub()
+    github.has(12, git(reviews.repo, "rev-parse", "HEAD"))
+    reviews.service._pulls.gh = github
+    agent.ask("And the next thing")
+    reviews.hook("UserPromptSubmit", agent, prompt="And the next thing")
+    return agent, github, reviews.offer()
+
+
+def test_a_pull_request_is_reviewed_while_its_session_works_on(reviews: Reviews) -> None:
+    _, _, offer = on_a_pull_request(reviews)
+    assert (offer["state"], offer["reason"]) == ("none", "busy")
+    (pull,) = offer["pulls"]
+    assert (pull["number"], pull["state"], pull["latest"]) == (12, "merged", None) and reviews.launches == []
+    done = reviews.ended(reviews.start(pull["target"])["id"])
+    assert (done["state"], done["target"], done["freshness"]["state"]) == ("complete", pull["target"], "current")
+    assert reviews.offer()["pulls"][0]["latest"] == done["id"]
+
+
+def test_a_pull_request_that_moved_or_was_never_the_sessions_is_not_sent(reviews: Reviews) -> None:
+    _, github, offer = on_a_pull_request(reviews)
+    target = offer["pulls"][0]["target"]
+    github.has(12, git(reviews.repo, "rev-parse", "HEAD~1"))
+    github.has(77, target["revision"])
+    for wrong in (target, {**target, "turn": "pr-77"}):
+        status, reply = reviews.act(action="start", target=wrong, model="opus")
+        assert (status, reply["code"]) == (409, "stale_target"), reply
+    assert reviews.launches == [] and reviews.rows(*AUDITS) == []
 
 
 @pytest.mark.parametrize(("on", "reason"), [(False, "off"), (True, "no_login")])

@@ -30,6 +30,8 @@ REVIEWS_PAGE_MAX = 100
 
 REVIEW_ID_RE = re.compile(r"audit-[0-9a-f]{12}")
 REVIEW_DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
+#: The turn of a target whose scope is `pull_request`.
+REVIEW_PULL_TURN_RE = re.compile(r"pr-([1-9][0-9]{0,9})")
 
 TARGET_FIELDS = ("lineage", "conversation", "turn", "scope", "revision")
 

@@ -3258,7 +3258,7 @@ onUnmounted(() => {
                                         type="button"
                                         class="row__btn row__btn--review"
                                         :disabled="frozen"
-                                        title="Adversarial review: a second model tries to prove this session’s branch, or its last turn, wrong. Shows the scope, the model and the extra usage first"
+                                        title="Adversarial review: a second model tries to prove this session’s pull request, branch or last turn wrong. Shows what it reads, the model and the usage first"
                                         :aria-label="`Adversarial review of ${row.auto_name || row.session}`"
                                         @click.stop="ask_for_review(reviewable_lineage(payload, row.session))"
                                     >

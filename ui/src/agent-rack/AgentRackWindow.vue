@@ -1010,7 +1010,7 @@ onBeforeUnmount(() => {
                                     class="inspect-trigger"
                                     type="button"
                                     :disabled="frozen"
-                                    :title="`Adversarial review of ${focused_name}: a second model tries to prove its branch, or its last turn, wrong. Nothing starts yet`"
+                                    :title="`Adversarial review of ${focused_name}: a second model tries to prove its pull request, branch or last turn wrong. Nothing starts yet`"
                                     @click="on_review(payload?.focused)"
                                 >
                                     {{ review_label }} →

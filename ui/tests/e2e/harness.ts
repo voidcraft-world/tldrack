@@ -651,6 +651,10 @@ export interface MergeablePull {
     branch: string;
     head: string;
     checks?: 'green' | 'red' | 'running' | 'none';
+    /** What a review of it reads. */
+    title?: string;
+    body?: string;
+    files?: string[];
 }
 
 /** The reviewer of a rack started with one, which also reads finished runs for their lessons. What each file does: owned by `scripts/review_double.py`. */

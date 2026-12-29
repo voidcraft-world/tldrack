@@ -247,6 +247,7 @@ from tldrack.lessons.wire import (
 from tldrack.pane_typist import FIRST_BRIEF_KIND, PaneTypist
 from tldrack.rack_db import RackDb, resolve_rack_db_path
 from tldrack.review_evidence import ReviewSources
+from tldrack.review_pulls import PullReviews
 from tldrack.review_service import ReviewService
 from tldrack.review_store import ReviewStore
 from tldrack.review_wire import REVIEW_BODY_MAX_BYTES, REVIEWS_ACTION_ROUTE, ReviewRefused
@@ -3076,6 +3077,7 @@ def build_status_handler(
             FindingStore(rack_db),
             on=lambda: switches.on(ADVERSARIAL_REVIEW),
             findings_on=lambda: switches.on(SHARED_MEMORY),
+            pulls=PullReviews(review_sources, run_gh),
         )
         if rack_db is not None
         else None
