@@ -18,6 +18,7 @@ from tldrack.features import (
     PLAYBOOKS,
     AUTO_UPDATE,
     BRIDGE_FEATURES,
+    CLOUD_HOSTS,
     CODE_WATCH,
     UPDATE_CHECK,
     LEDGER_INGEST,
@@ -93,6 +94,7 @@ def test_no_file_runs_everything(tmp_path):
         LEAD_LESSONS,
         PLAYBOOKS,
         TEST_GATE,
+        CLOUD_HOSTS,
         AUTO_CLEANUP,
     ]
     assert switches.view()["error"] is None and switches.off_keys() == []

@@ -5,7 +5,9 @@
     GET /disk     {"version", "devices": [{"name", "local", "disk"}, …]}
     GET /history  {"version", "span_s", "step_s", "end", "devices": [{"name", "local", "series", "power", "thermal"}, …]}
 
-What each field means, and the optional `session_memory`, `cpu_causes`, `lease`, `test_gate` and `jobs`: the README's § Route.
+    POST /cloud/start, /cloud/stop    the operator's own command, once (cloud_view.py)
+
+What each field means, and the optional `cloud`, `session_memory`, `cpu_causes`, `lease`, `test_gate` and `jobs`: the README's § Route.
 What the numbers mean: probe.py and power.py. What a GET costs, and why it never blocks: sampler.py.
 The shape only ever gains keys.
 
@@ -25,9 +27,11 @@ subprocess, no settings past `enabled`. It advertises no routes and answers ever
 `{"error": "off"}`, which is what a bridge without the plugin answers, so the rack's DEVICES
 section simply does not appear.
 
-Read-only once on, so the host's guard is the whole policy: any client the bridge admits may read
-it. A GET cannot amplify cost: it keeps at most one sampler per device alive, and each winds down
-on its own.
+The host's guard is the whole policy: any client the bridge admits may read, and one it admits to
+write may press START or STOP. A GET cannot amplify cost: it keeps at most one sampler per device
+alive, and each winds down on its own. The two POSTs exist only while the operator has both named
+the commands and switched CLOUD MACHINES on; each runs that command as it is written and takes
+nothing from the request, and one runs at a time.
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ from voidcraft_world_bridge.local_llm.hosts import LOCAL, RemoteHost, load_hosts
 from voidcraft_world_bridge.local_llm.tunnel import SSH_OPTIONS
 
 from devices_plugin.cause_meter import CauseMeter
+from devices_plugin.cloud_view import CLOUD_VERBS, FEATURE as CLOUD_HOSTS, OPEN_SECONDS as CLOUD_OPEN_SECONDS, CloudReader
 from devices_plugin.gate_view import FEATURE as TEST_GATE, GateReader
 from devices_plugin.history import MAX_BUCKETS, MIN_BUCKETS, SPAN_SECONDS, History, default_path
 from devices_plugin.lease_view import load_lease
@@ -55,8 +60,12 @@ ROUTE = "/state"
 DISK_ROUTE = "/disk"
 VITALS_ROUTE = "/vitals"
 HISTORY_ROUTE = "/history"
+#: `/cloud/start` and `/cloud/stop` → the verb each presses.
+CLOUD_ROUTES = {f"/cloud/{verb}": verb for verb in CLOUD_VERBS}
 #: What `/history` serves when the query names nothing: the whole day, in ten-minute buckets.
 DEFAULT_BUCKETS = 144
+#: What a press is told while the cloud commands are not named or not switched on.
+CLOUD_HINT = f"name the commands in plugins.{PLUGIN_NAME}.cloud and switch Cloud machines on, on the Settings page"
 #: Every route's answer while the plugin is off (module header).
 OFF_ANSWER = {"error": "off", "enabled": False, "plugin": PLUGIN_NAME, "hint": ENABLE_HINT}
 
@@ -75,17 +84,19 @@ class DevicesPlugin:
         read_lease: Callable[[], dict] | None = None,
         make_remote: Callable[[RemoteHost], DeviceSampler] | None = None,
         vitals: VitalsChecker | None = None,
+        cloud: CloudReader | None = None,
     ) -> None:
         """`settings` defaults to the operator's, read from `context`. The rest are seams for tests;
         left out, `read_sessions` honours `daemons` and feeds the CPU causes, `read_lease` is the configured `lease` file's
-        `status`, a remote sampler runs the configured `jobs` command, and `vitals` checks over ssh and
-        keeps its history in the bridge's state directory."""
+        `status`, a remote sampler runs the configured `jobs` command, `vitals` checks over ssh and
+        keeps its history in the bridge's state directory, and `cloud` runs the configured commands."""
         self._context = context
         self._lock = threading.Lock()
         self._remote: dict[str, DeviceSampler] = {}
         self._local: LocalSampler | None = None
         self._vitals: VitalsChecker | None = None
         self._gate: GateReader | None = None
+        self._cloud: CloudReader | None = None
         #: The host file's reader. Off, it is `list`: no file is read, and there are no hosts.
         self._load: Callable[[], list[RemoteHost]] = list
         self.settings = settings if settings is not None else read_settings(context, self._log)
@@ -105,6 +116,8 @@ class DevicesPlugin:
                 self._log(f"  {PLUGIN_NAME}: lease {problem}; no lease readout")
         if self.settings.test_gate is not None:
             self._gate = GateReader(self.settings.test_gate)
+        if self.settings.cloud is not None:
+            self._cloud = cloud if cloud is not None else CloudReader(self.settings.cloud)
         causes = None
         if read_sessions is None:
             causes = CauseMeter(self.settings.causes)
@@ -122,12 +135,15 @@ class DevicesPlugin:
             log(line)
 
     def routes(self) -> list[str]:
-        return (
-            [f"/plugin/{self.name}{route}" for route in (ROUTE, VITALS_ROUTE, DISK_ROUTE, HISTORY_ROUTE)] if self.enabled else []
-        )
+        if not self.enabled:
+            return []
+        routes = [ROUTE, VITALS_ROUTE, DISK_ROUTE, HISTORY_ROUTE, *(CLOUD_ROUTES if self._cloud_on() else ())]
+        return [f"/plugin/{self.name}{route}" for route in routes]
 
     def busy_reasons(self) -> list[str]:
-        return []
+        """A cloud command outlives a restart, but the new bridge would not know it runs and would let a second one start."""
+        verb = self._cloud.running() if self._cloud is not None else None
+        return [f"cloud machine {verb}"] if verb else []
 
     def close(self) -> None:
         with self._lock:
@@ -137,16 +153,33 @@ class DevicesPlugin:
             sampler.close()
         if self._vitals is not None:
             self._vitals.close()
+        if self._cloud is not None:
+            self._cloud.close()
 
     def _switched_on(self, feature: str) -> bool:
         """The bridge's Settings page switch; off on a host that has none."""
         feature_on = getattr(self._context, "feature_on", None)
         return bool(feature_on(feature)) if callable(feature_on) else False
 
+    def _cloud_on(self) -> CloudReader | None:
+        """The operator's cloud tool, while it is both named and switched on."""
+        return self._cloud if self._cloud is not None and self._switched_on(CLOUD_HOSTS) else None
+
     # -- reading ---------------------------------------------------------------------------------
+    def _hosts(self, cloud: CloudReader | None) -> tuple[list[RemoteHost], set[str]]:
+        """Every machine to read beside this one: the host file's, then the rented ones that answer, and the names
+        of those. A rented machine is never written to the host file: other tools pick hosts from it to run work on.
+        One whose name the file already has is that host, and is not read twice."""
+        hosts = self._load()
+        if cloud is None:
+            return hosts, set()
+        taken = {LOCAL, *(host.name for host in hosts)}
+        rented = [host for host in cloud.hosts() if host.name not in taken]
+        return [*hosts, *rented], {host.name for host in rented}
+
     def _samplers(self, hosts: list[RemoteHost]) -> list[DeviceSampler]:
-        """This machine, then one sampler per host in the file. A host removed from the file, or
-        re-pointed at another alias, has its stream stopped here."""
+        """This machine, then one sampler per host. A host that is gone (removed from the file, or a rented
+        machine that ended), or re-pointed at another alias, has its stream stopped here."""
         if self._local is None:
             return []  # off: never sampled (every route already answered 404)
         stale: list[DeviceSampler] = []
@@ -180,7 +213,9 @@ class DevicesPlugin:
         return devices
 
     def state(self) -> dict:
-        hosts = self._load()
+        cloud = self._cloud_on()
+        readout = cloud.latest(CLOUD_OPEN_SECONDS) if cloud is not None else None
+        hosts, rented = self._hosts(cloud)
         samplers = self._samplers(hosts)
         for sampler in samplers:
             sampler.touch()
@@ -194,27 +229,40 @@ class DevicesPlugin:
                 row.update(disk=self._vitals.disk(sampler.name), power=vitals["power"], thermal=vitals["thermal"])
             if sampler is self._local and self._gate is not None and self._switched_on(TEST_GATE):
                 row["test_gate"] = self._gate.latest()
+            if sampler.name in rented:
+                row["cloud"] = True
             devices.append(row)
-        return {"version": STATE_VERSION, "sample_s": SAMPLE_SECONDS, "devices": devices}
+        body = {"version": STATE_VERSION, "sample_s": SAMPLE_SECONDS, "devices": devices}
+        return body if readout is None else {**body, "cloud": readout}
 
     def vitals_state(self) -> dict:
         """`/vitals`: asked at the closed section's cadence, and no sampler is touched."""
         vitals = self._vitals
-        devices = self._ask(self._load(), IDLE_SECONDS, IDLE_SECONDS)
+        cloud = self._cloud_on()
+        readout = cloud.latest_closed() if cloud is not None else None
+        hosts, rented = self._hosts(cloud)
+        devices = self._ask(hosts, IDLE_SECONDS, IDLE_SECONDS)
         rows = (
             []
             if vitals is None
             else [
-                {"name": name, "local": alias is None, **vitals.snapshot(name), "disk": vitals.disk(name)}
+                {
+                    "name": name,
+                    "local": alias is None,
+                    **({"cloud": True} if name in rented else {}),
+                    **vitals.snapshot(name),
+                    "disk": vitals.disk(name),
+                }
                 for name, alias in devices
             ]
         )
-        return {"version": STATE_VERSION, "devices": rows}
+        body = {"version": STATE_VERSION, "devices": rows}
+        return body if readout is None else {**body, "cloud": readout}
 
     def disk_state(self) -> dict:
         """`/disk`: `/vitals`'s disks alone, for a page one release behind."""
         vitals = self._vitals
-        devices = self._ask(self._load(), IDLE_SECONDS, IDLE_SECONDS)
+        devices = self._ask(self._hosts(self._cloud_on())[0], IDLE_SECONDS, IDLE_SECONDS)
         rows = (
             []
             if vitals is None
@@ -232,7 +280,7 @@ class DevicesPlugin:
         end = None
         if vitals is not None:
             end = vitals.wall()
-            for name, alias in self._devices(self._load()):
+            for name, alias in self._devices(self._hosts(self._cloud_on())[0]):
                 snapshot = vitals.snapshot(name)
                 rows.append(
                     {
@@ -251,10 +299,25 @@ class DevicesPlugin:
     ) -> tuple:
         if not self.enabled:
             return 404, dict(OFF_ANSWER)
+        if method == "POST" and subpath in CLOUD_ROUTES:
+            return self._press(CLOUD_ROUTES[subpath], query, body)
         if method != "GET":
             routes = ", ".join((ROUTE, VITALS_ROUTE, DISK_ROUTE, HISTORY_ROUTE))
             return 405, {"ok": False, "plugin": PLUGIN_NAME, "error": f"use GET on {routes}"}
         return self.handle_get(subpath, query)
+
+    def _press(self, verb: str, query: Mapping[str, list[str]], body: dict | None) -> tuple:
+        """202 once the command runs, 409 while one does. The answer is in `cloud.action`, on the next read."""
+        cloud = self._cloud_on()
+        if cloud is None:
+            return 404, {"ok": False, "plugin": PLUGIN_NAME, "error": "cloud machines are off", "hint": CLOUD_HINT}
+        if query or body:
+            return 400, {"ok": False, "plugin": PLUGIN_NAME, "error": f"/cloud/{verb} takes no argument"}
+        refused = cloud.press(verb)
+        if refused is not None:
+            return 409, {"ok": False, "plugin": PLUGIN_NAME, "error": refused}
+        self._log(f"  {PLUGIN_NAME}: cloud {verb} pressed")
+        return 202, {"ok": True, "verb": verb}
 
     def handle_get(self, subpath: str, query: dict[str, list[str]]) -> tuple:
         if not self.enabled:
@@ -265,6 +328,8 @@ class DevicesPlugin:
             return 200, self.vitals_state()
         if subpath == HISTORY_ROUTE:
             return 200, self.history_state(query)
+        if subpath in CLOUD_ROUTES and self._cloud_on() is not None:
+            return 405, {"ok": False, "plugin": PLUGIN_NAME, "error": f"use POST on {subpath}"}
         if subpath not in ("", "/", ROUTE):
             return 404, {"ok": False, "plugin": PLUGIN_NAME, "error": f"unknown route {subpath}"}
         return 200, self.state()

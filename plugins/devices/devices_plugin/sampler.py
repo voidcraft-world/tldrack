@@ -36,7 +36,6 @@ lifecycle: it starts with the sampler and stops with it.
 from __future__ import annotations
 
 import json
-import math
 import shlex
 import subprocess
 import threading
@@ -49,6 +48,7 @@ from typing import IO, Protocol
 from voidcraft_world_bridge.shape import typed
 
 from devices_plugin.cause_meter import CauseMeter
+from devices_plugin.operator_command import ERROR_MAX, amount, text_label
 from devices_plugin.probe import BlockReader, Reading, Ticks, busy_cores, remote_script, swap_rate
 from devices_plugin.settings import HOST_PLACEHOLDER, SECONDS_PLACEHOLDER
 
@@ -61,10 +61,6 @@ IDLE_STOP_SECONDS = 45.0
 JOBS_SAMPLE_SECONDS = 10
 #: A longer line is not a jobs line, and is dropped.
 JOBS_LINE_MAX = 65_536
-#: The longest failure the jobs readout relays: the last stderr line of the jobs command.
-JOBS_ERROR_MAX = 240
-#: Text fields of a relayed job row are clipped here: a label, not a paragraph.
-JOBS_TEXT_MAX = 120
 JOB_STATES = ("running", "held", "idle")
 BACKOFF_SECONDS = (5.0, 15.0, 60.0)
 #: A stream with no sample by now is killed and retried: ssh can stall in its key exchange with no error and no
@@ -315,19 +311,7 @@ def parse_jobs_line(line: str) -> dict | None:
     if not isinstance(body, dict) or not isinstance(body.get("jobs"), list):
         return None
     rows = [row for row in (_job_row(raw) for raw in body["jobs"]) if row is not None]
-    return {"window_s": _amount(body.get("window_s")), "rows": rows}
-
-
-def _amount(value: object) -> float | int | None:
-    """A finite, non-negative number, or None (a bool is not a number here)."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
-        return None
-    return value
-
-
-def _label(value: object) -> str | None:
-    text = typed(value, str, "").strip()
-    return text[:JOBS_TEXT_MAX] if text else None
+    return {"window_s": amount(body.get("window_s")), "rows": rows}
 
 
 def _state(value: object) -> str:
@@ -338,32 +322,32 @@ def _job_row(raw: object) -> dict | None:
     """One job, keeping only its documented fields; None without a `key` and a `label`."""
     if not isinstance(raw, dict):
         return None
-    key, label = _label(raw.get("key")), _label(raw.get("label"))
+    key, label = text_label(raw.get("key")), text_label(raw.get("label"))
     if key is None or label is None:
         return None
     groups = []
     for group in typed(raw.get("groups"), list, []):
-        name = _label(group.get("name")) if isinstance(group, dict) else None
+        name = text_label(group.get("name")) if isinstance(group, dict) else None
         if name is not None:
             groups.append(
                 {
                     "name": name,
-                    "count": _amount(group.get("count")) or 0,
+                    "count": amount(group.get("count")) or 0,
                     "state": _state(group.get("state")),
-                    "cores": _amount(group.get("cores")) or 0,
-                    "rss": _amount(group.get("rss")) or 0,
+                    "cores": amount(group.get("cores")) or 0,
+                    "rss": amount(group.get("rss")) or 0,
                 }
             )
     return {
         "key": key,
         "label": label,
         "state": _state(raw.get("state")),
-        "procs": _amount(raw.get("procs")) or 0,
-        "cores": _amount(raw.get("cores")) or 0,
-        "rss": _amount(raw.get("rss")) or 0,
-        "age_s": _amount(raw.get("age_s")),
+        "procs": amount(raw.get("procs")) or 0,
+        "cores": amount(raw.get("cores")) or 0,
+        "rss": amount(raw.get("rss")) or 0,
+        "age_s": amount(raw.get("age_s")),
         "groups": groups,
-        "groups_more": _amount(raw.get("groups_more")) or 0,
+        "groups_more": amount(raw.get("groups_more")) or 0,
     }
 
 
@@ -424,7 +408,7 @@ class RemoteSampler(DeviceSampler):
         with self._lock:
             procs = list(self._procs.values())
         for proc in procs:
-            _terminate(proc)
+            terminate(proc)
 
     def _run(self) -> None:
         jobs = None
@@ -465,7 +449,7 @@ class RemoteSampler(DeviceSampler):
         def fail(error: str) -> None:
             with self._lock:
                 self._jobs = self._jobs_at = None
-                self._jobs_error = (error.removeprefix(prefix) or "the jobs stream stopped")[:JOBS_ERROR_MAX]
+                self._jobs_error = (error.removeprefix(prefix) or "the jobs stream stopped")[:ERROR_MAX]
 
         try:
             self._follow("jobs", self._jobs_argv or [], feed, fail, reconnect=False)
@@ -520,7 +504,7 @@ class RemoteSampler(DeviceSampler):
             return False, stderr[-1] if stderr else f"{Path(argv[0]).name if argv else stream} exited ({code})"
         finally:
             watchdog.cancel()
-            _terminate(proc)
+            terminate(proc)
             drain.join(timeout=1)
             with self._lock:
                 if self._procs.get(stream) is proc:
@@ -554,7 +538,7 @@ def _wait(proc: Proc) -> int | str:
         return "still running"
 
 
-def _terminate(proc: Proc) -> None:
+def terminate(proc: Proc) -> None:
     if proc.poll() is None:
         proc.terminate()
         try:
