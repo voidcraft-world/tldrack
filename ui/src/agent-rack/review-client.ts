@@ -579,7 +579,12 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
         if (!offer) return [];
         const whole = { includes: null, leaves_out: null };
         const pulls = (offer.pulls ?? []).map((pull) => ({ ...pull, ...whole }));
-        const of_turn = offer.state === 'none' ? [] : offer.state === 'ready' ? [{ ...offer, ...whole }] : offer.choices.map((choice) => ({ ...choice, tasks: null }));
+        const of_turn =
+            offer.state === 'none'
+                ? []
+                : offer.state === 'ready'
+                  ? [{ ...offer, ...whole }]
+                  : offer.choices.map((choice) => ({ ...choice, tasks: null }));
         const of_branch = offer.state !== 'none' && offer.branch ? [{ ...offer.branch, ...whole }] : [];
         return [...pulls, ...of_branch, ...of_turn].map(({ target, tasks, includes, leaves_out, latest: named }) => {
             const known = [...held.values()].filter((review) => review_same_target(review.target, target));

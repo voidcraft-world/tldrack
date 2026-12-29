@@ -714,7 +714,7 @@ def test_what_may_be_a_copy_is_held_back_when_a_secret_file_cannot_be_compared(
         (rack.repo / ".git/info/exclude").write_text("private/\n", encoding="utf-8")
         (rack.repo / "private/deep").mkdir(parents=True)
         (rack.repo / "private/deep/.env").write_text("x" * 40, encoding="utf-8")
-        monkeypatch.setattr(evidence._BranchWork, "_secret_blobs", lambda work: ({}, set()))
+        monkeypatch.setattr(evidence.KnownSecrets, "_blobs", lambda work: ({}, set()))
         if why == "a folder too large":
             monkeypatch.setattr(evidence, "IGNORED_LOOK_MAX", 1)
         else:
@@ -724,7 +724,7 @@ def test_what_may_be_a_copy_is_held_back_when_a_secret_file_cannot_be_compared(
         (rack.repo / ".git/info/exclude").write_text("*.key\n", encoding="utf-8")
         (rack.repo / "a.key").write_text("x" * 40, encoding="utf-8")
         (rack.repo / "a.key").chmod(0)
-        monkeypatch.setattr(evidence._BranchWork, "_secret_blobs", lambda work: ({}, set()))
+        monkeypatch.setattr(evidence.KnownSecrets, "_blobs", lambda work: ({}, set()))
     else:
         real = rack.sources.git
         silent = lambda root, *args: None if args[:2] == ("cat-file", "blob") and ":" not in args[2] else real(root, *args)  # noqa: E731
@@ -829,7 +829,7 @@ def test_only_a_regular_file_is_opened_and_nothing_else_stays_open(tmp_path, mon
 
 
 def test_a_line_of_a_settings_file_that_may_be_a_value_is_held_back(rack: Rack, monkeypatch) -> None:
-    monkeypatch.setattr(evidence._BranchWork, "_secret_blobs", lambda work: setattr(work, "unread", True) or ({}, set()))
+    monkeypatch.setattr(evidence.KnownSecrets, "_blobs", lambda work: setattr(work, "unread", True) or ({}, set()))
     lines = ["machine host login me password {}", "- {}", "export word={} # mine", "word: {} and more", "word = plainly"]
     a = on_branch(rack)
     a.ask("Tidy it", at=ago(20))

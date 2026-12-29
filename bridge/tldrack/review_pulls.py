@@ -14,7 +14,7 @@ WHAT A REVIEWER GETS. Everything the operator typed in the conversation, the tit
 where the branch left its base to its head, and every check with its result; only where GitHub has none, the newest test runs of
 the conversation, which can be of other work. What does not fit is left out by name, documents and lock files before code. Not the
 rest of the transcript: that is what the agent says of its own work, and mostly the output of tools. The commits are read from
-the local git (`review_evidence.delivered_change`), so nothing is fetched and a secret is taken out as from any packet. Only
+the local git (`review_evidence.delivered_change`), so nothing is fetched and a secret is taken out as from any packet, under another name too. Only
 the title, the state, the head and the checks come from GitHub, through `gh`.
 
 THE TARGET. The revision is the head commit. The turn is `pr-<number>`, which is no turn of the transcript: a later prompt does
@@ -300,7 +300,7 @@ class PullReviews:
         if base is None:
             raise _Unread("commits")
         try:
-            change, files = delivered_change(git, root, base, head)
+            change, files = delivered_change(git, root, base, head, told.record.edits)
         except EvidenceRefused:
             raise _Unread("commits") from None
         if len(files) < pull.files:  # a renamed file is two here and one there, so more is no doubt

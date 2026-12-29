@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from test_review_evidence import A, B, BASE, TOKEN, Agent, Rack, git, omitted, rack, template, texts  # noqa: F401
+from tldrack import review_evidence as evidence
 from tldrack.lead.merge import run_gh
 from tldrack.review_evidence import EvidenceRefused, packet_issue
 from tldrack.review_pulls import REVIEW_PULLS_MAX, PullReviews, pull_of
@@ -247,14 +248,14 @@ def test_with_no_check_on_github_the_sessions_own_runs_are_shown(rack: Rack, git
 
 def test_documents_go_before_code_when_not_all_of_it_fits(rack: Rack, github: GitHub, pulls: PullReviews) -> None:  # noqa: F811
     line = "a line of text that says very little about anything at all\n"
-    files = {f"docs/{n}.md": line * 1000 for n in range(3)} | {f"src/big{n}.ts": line * 1050 for n in range(3)}
+    files = {f"handbook/{n}.md": line * 1000 for n in range(3)} | {f"src/big{n}.ts": line * 1050 for n in range(3)}
     a = rack.agent()
     a.ask("Write it all")
     created(a, 12)
     github.has(12, branch(rack, "big", files), changedFiles=6)
     (pull,) = offered(pulls)["pulls"]
     left = {item["label"] for item in pull["leaves_out"] if item["reason"] == "too_large"}
-    assert left and all(label.startswith("docs/") for label in left)
+    assert left and all(label.startswith("handbook/") for label in left)
     assert pull["files"] == 6
     shown = texts(pulls.collect(pull["target"]), "change")
     assert {f"src/big{n}.ts" for n in range(3)} <= set(shown) and not left & set(shown)
@@ -281,6 +282,62 @@ def test_no_secret_goes_in_and_a_missing_file_is_a_doubt(rack: Rack, github: Git
     assert TOKEN not in said and "hunter2" not in said
     assert pinned.packet["changed_files"]["complete"] is False
     assert (".env", "secret") in omitted(pinned)
+
+
+@pytest.mark.parametrize("where", ["in git", "ignored by git", "came and went"])
+def test_a_copy_of_a_secret_file_under_another_name_never_goes_in(
+    rack: Rack,  # noqa: F811
+    github: GitHub,
+    pulls: PullReviews,
+    where: str,
+) -> None:
+    secret = "PLACE=nowhere-invented-7\n"
+    if where != "came and went":
+        (rack.repo / ".env").write_text(secret, encoding="utf-8")
+    if where == "ignored by git":
+        (rack.repo / ".git/info/exclude").write_text(".env\n", encoding="utf-8")
+    elif where == "in git":
+        git(rack.repo, "add", "-A")
+        git(rack.repo, "commit", "-q", "-m", "Keeps", at=time.time() - 90)
+        git(rack.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    a = rack.agent()
+    a.ask("Do the work")
+    created(a, 12)
+    git(rack.repo, "switch", "-q", "-c", "copied", "main")
+    if where == "came and went":
+        (rack.repo / ".env").write_text(secret, encoding="utf-8")
+        git(rack.repo, "add", "-A")
+        git(rack.repo, "commit", "-q", "-m", "By mistake", at=time.time() - 70)
+        git(rack.repo, "rm", "-q", ".env")
+    (rack.repo / "settings.txt").write_text(f"# Settings\n{secret}", encoding="utf-8")
+    (rack.repo / "plain.txt").write_text("Nothing to hide\n", encoding="utf-8")
+    git(rack.repo, "add", "settings.txt", "plain.txt")
+    git(rack.repo, "commit", "-q", "-m", "A change", at=time.time() - 60)
+    head = git(rack.repo, "rev-parse", "HEAD")
+    git(rack.repo, "switch", "-q", "main")
+    github.has(12, head, changedFiles=2)
+    pinned = pulls.collect(offered(pulls)["pulls"][0]["target"])
+    assert "nowhere-invented" not in json.dumps(pinned.packet) and ("settings.txt", "secret") in omitted(pinned)
+    assert "Nothing to hide" in json.dumps(pinned.packet)
+
+
+def test_a_secret_file_that_cannot_be_compared_holds_back_what_may_be_its_copy(
+    rack: Rack,  # noqa: F811
+    github: GitHub,
+    pulls: PullReviews,
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(evidence, "SECRET_FILES_MAX", 0)
+    (rack.repo / ".git/info/exclude").write_text("private/\n", encoding="utf-8")
+    (rack.repo / "private").mkdir()
+    (rack.repo / "private/.env").write_text("PLACE=nowhere-invented-7\n", encoding="utf-8")
+    a = rack.agent()
+    a.ask("Do the work")
+    created(a, 12)
+    files = {"settings.txt": "PLACE=nowhere-invented-7\n", "src/a.ts": "export const one = 1;\n"}
+    github.has(12, branch(rack, "copied", files), changedFiles=2)
+    pinned = pulls.collect(offered(pulls)["pulls"][0]["target"])
+    assert "nowhere-invented" not in json.dumps(pinned.packet) and "src/a.ts" in texts(pinned, "change")
 
 
 # ── What is refused, and what is stale ────────────────────────────────────────────────────────────────────────────

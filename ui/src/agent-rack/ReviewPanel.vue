@@ -18,7 +18,13 @@
 import './rack-panel-action.css';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 
-import { review_same_target, review_unsaved, type ReviewConcernKind, type ReviewModel, type ReviewStatus } from '@tldrack/schemas/reviews.ts';
+import {
+    review_same_target,
+    review_unsaved,
+    type ReviewConcernKind,
+    type ReviewModel,
+    type ReviewStatus,
+} from '@tldrack/schemas/reviews.ts';
 
 import { closed_ago } from './ago.ts';
 // Types only: owned by `shared-memory-client.ts` — see OFF THE FIRST PAINT there.
@@ -96,7 +102,8 @@ const targets = computed(() => source.value?.targets ?? []);
 /** What START would send: the operator's choice for this press, else the first pick. Null until they choose, where there is none. */
 const chosen = computed<OfferedTarget | null>(
     () =>
-        targets.value.find((one) => target_key(one) === picked.value) ?? (offer.value === null ? null : first_pick(offer.value, targets.value))
+        targets.value.find((one) => target_key(one) === picked.value) ??
+        (offer.value === null ? null : first_pick(offer.value, targets.value))
 );
 /** Each thing that can be reviewed, as its own line of the list. */
 const choices = computed(() => {
@@ -294,7 +301,9 @@ function leave(id: string): void {
                             <summary>What it read · {{ report.evidence.length }}</summary>
                             <details v-for="item in report.evidence" :key="item.id" class="reviews__evidence">
                                 <summary :title="item.digest">{{ item.id }} · {{ item.label }}</summary>
-                                <p class="reviews__text">{{ item.excerpt ?? 'Its text was not kept. The digest still says what was read.' }}</p>
+                                <p class="reviews__text">
+                                    {{ item.excerpt ?? 'Its text was not kept. The digest still says what was read.' }}
+                                </p>
                             </details>
                         </details>
                     </template>
@@ -464,8 +473,8 @@ function leave(id: string): void {
                             @click="emit('act', { do: 'read', id: row.id })"
                         >
                             <span
-                                ><i class="reviews__dot" :class="`reviews__dot--${tone_of(row)}`" aria-hidden="true"></i>{{ label_of(row) }} ·
-                                {{ status_text(row, Date.now() / 1000) }}</span
+                                ><i class="reviews__dot" :class="`reviews__dot--${tone_of(row)}`" aria-hidden="true"></i
+                                >{{ label_of(row) }} · {{ status_text(row, Date.now() / 1000) }}</span
                             >
                             <span class="reviews__note"
                                 >{{ subject_text(row.target) }} · {{ ago(row.requested_at)
