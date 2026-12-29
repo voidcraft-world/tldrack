@@ -211,6 +211,9 @@ Steps within one run still take turns in each directory.
 
 **Tidy** groups steps by dependency and wraps long chains to fit the board. **Undo** restores the previous layout.
 
+On a run’s board, press **Wrap** beside the zoom controls to fit long chains into rows. Follow the arrows across
+each row and back along the next. Press **Wrap** again to restore the original view. The saved layout stays the same.
+
 For a file you want to open from the board and run history, give the agent step an **Artifact** title
 such as “Before and after” (`"artifact": "Before and after"` in JSON). The step stays open until the agent
 delivers a workspace file through Agent Canvas, for example with

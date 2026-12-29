@@ -25,9 +25,10 @@ import {
     mdiLockOutline,
     mdiCallSplit,
     mdiFitToScreenOutline,
+    mdiViewGridOutline,
 } from '@mdi/js';
 import ToolButton from './ToolButton.vue';
-import { VueFlow, useVueFlow, MarkerType, type NodeDragEvent } from '@vue-flow/core';
+import { VueFlow, useVueFlow, MarkerType, Position, type NodeChange, type NodeDragEvent } from '@vue-flow/core';
 import '@vue-flow/core/dist/style.css';
 import { PLAYBOOK_TITLE_MAX, type PlaybookPosition, type PlaybookStep as Step } from '@tldrack/schemas/playbooks';
 import { focus_text, show_on_rack } from '../agent-rack/rack-focus-ask.ts';
@@ -74,6 +75,7 @@ import {
     move_steps,
     paste,
     tidy,
+    wrap_board,
     type Editor,
 } from './board-model.ts';
 import { create_playbooks_desk, desk_problem } from './playbooks-client.ts';
@@ -214,8 +216,33 @@ const axis = computed(() =>
         widths.value
     )
 );
+const wrapped = ref(false);
+const heights = ref(new Map<string, number>());
+function measure_cards(changes: NodeChange[]) {
+    for (const change of changes) {
+        if (change.type === 'dimensions' && change.dimensions) heights.value.set(change.id, change.dimensions.height);
+    }
+}
+const { fitView, zoomIn, zoomOut, zoomTo, viewport, project, dimensions } = useVueFlow();
+const padding = 32;
+const layout = computed(() => {
+    if (!wrapped.value) return null;
+    const { width, height } = dimensions.value;
+    return wrap_board(steps.value, widths.value, heights.value, {
+        width: Math.max(1, width - padding * 2),
+        height: Math.max(1, height - padding * 2),
+    });
+});
 const nodes = computed(() => [
-    ...cards.value.map((card) => ({ ...card, position: { x: axis.value.display(card.position.x), y: card.position.y } })),
+    ...cards.value.map((card) => {
+        const place = layout.value?.get(card.id);
+        return {
+            ...card,
+            position: place?.position ?? { x: axis.value.display(card.position.x), y: card.position.y },
+            sourcePosition: place?.reverse ? Position.Left : Position.Right,
+            targetPosition: place?.reverse ? Position.Right : Position.Left,
+        };
+    }),
     ...proposed.value.flatMap((proposal) =>
         proposal.ghosts.map((ghost) => ({
             id: ghost.id,
@@ -234,7 +261,7 @@ const left = (id: string) => by_id.value.get(id)?.position.x ?? 0;
 const edges = computed(() => [
     ...graph.value.edges.map((edge) => ({
         ...edge,
-        type: left(edge.source) >= left(edge.target) ? 'smoothstep' : 'default',
+        type: layout.value || left(edge.source) >= left(edge.target) ? 'smoothstep' : 'default',
         markerEnd: MarkerType.ArrowClosed,
         ariaLabel: title(edge.source) + ' before ' + title(edge.target),
         class: picked.value === edge.id ? 'picked' : '',
@@ -249,12 +276,18 @@ const edges = computed(() => [
 function select_line(id: string) {
     if (!id.startsWith('ghost/')) select(id);
 }
-const { fitView, zoomIn, zoomOut, zoomTo, viewport, project, dimensions } = useVueFlow();
 const dots = computed(() => ({
     backgroundPosition: `${viewport.value.x}px ${viewport.value.y}px`,
     backgroundSize: `${18 * viewport.value.zoom}px ${18 * viewport.value.zoom}px`,
 }));
-const fit = () => fitView({ padding: '32px', maxZoom: 1 });
+const fit = () => fitView({ padding: `${padding}px`, maxZoom: 1 });
+watch(
+    [wrapped, dimensions, widths, heights, () => steps.value.length, showing_list],
+    ([on], [was]) => {
+        if ((on || was) && !showing_list.value) void nextTick(fit);
+    },
+    { deep: true }
+);
 let needs_fit = true;
 /** The chat or a proposal's line is about to take room from the board, or give it back. A window that is resized keeps its zoom. */
 let resizing = false;
@@ -294,6 +327,8 @@ function visit(id: string) {
 watch([() => current.value?.key, () => body.value === null, () => run.value?.id], () => {
     history_open.value = false;
     multiple.value = false;
+    wrapped.value = false;
+    heights.value.clear();
     said.value = '';
     const initial =
         props.target?.step ??
@@ -641,7 +676,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
             @blank="desk.blank"
             @duplicate="duplicate_book"
         />
-        <section aria-label="Playbook board">
+        <section aria-label="Playbook board" :class="{ wrapped: wrapped && !showing_list }">
             <div class="bar">
                 <template v-if="current && body">
                     <strong v-if="locked">{{ body.title }}</strong>
@@ -848,16 +883,19 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                     :min-zoom="0.1"
                     :max-zoom="2"
                     @nodes-initialized="initialized"
+                    @nodes-change="measure_cards"
                     @node-drag-stop="move"
                     @connect="link($event.source, $event.target)"
                     @edge-click="select_line($event.edge.id)"
                     @pane-click="select('')"
                 >
-                    <template #node-step="{ id, data }">
+                    <template #node-step="{ id, data, sourcePosition }">
                         <div :data-step="id" @drop.stop.prevent="drop($event, id)">
                             <PlaybookStep
                                 :step="data"
                                 :inspect="!!target"
+                                :reverse="sourcePosition === Position.Left"
+                                :step_number="wrapped ? steps.findIndex((item) => item.id === id) + 1 : undefined"
                                 :width="widths.get(id) ?? STEP_WIDTH"
                                 :zoom="viewport.zoom"
                                 @resize="resize(id, $event)"
@@ -918,6 +956,15 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                             : 'Drag between dots to connect steps.'
                 }}</span>
                 <template v-if="!showing_list">
+                    <ToolButton
+                        v-if="(target || run) && steps.length > 1"
+                        :icon="mdiViewGridOutline"
+                        label="Wrap"
+                        caption
+                        :aria-pressed="wrapped"
+                        :hint="wrapped ? 'Restore the original layout' : 'Wrap steps into rows and fit the board'"
+                        @click="wrapped = !wrapped"
+                    />
                     <button class="board-btn" aria-label="Zoom out" @click="zoomOut()">−</button>
                     <button class="board-btn" :aria-label="Math.round(viewport.zoom * 100) + '% · Reset zoom'" @click="zoomTo(1)">
                         {{ Math.round(viewport.zoom * 100) }}%
@@ -1227,7 +1274,7 @@ ol span {
     background: var(--paper);
     border: 2px solid var(--accent);
 }
-.ground :deep(.vue-flow__handle-right),
+.ground :deep(.vue-flow__handle.source),
 .ground :deep(.vue-flow__handle:hover) {
     background: var(--accent);
     box-shadow: 0 0 0 2px var(--paper);
@@ -1325,8 +1372,19 @@ ol span {
     .embedded section {
         height: max(460px, 62dvh);
     }
+    .embedded section.wrapped {
+        height: max(460px, 76dvh);
+    }
     .embedded .details {
         border-top: 1px solid var(--line);
+    }
+}
+@container (max-width: 520px) {
+    .embedded .foot > span {
+        display: none;
+    }
+    .embedded .foot {
+        justify-content: center;
     }
 }
 </style>

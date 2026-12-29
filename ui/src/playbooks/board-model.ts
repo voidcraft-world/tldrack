@@ -202,13 +202,71 @@ export function paste(editor: Editor, selection: PlaybookStep[]): Editor | strin
     );
 }
 
+function wave_columns(steps: PlaybookStep[]) {
+    const waves = playbook_waves(steps);
+    if (!waves?.size) return [];
+    return Array.from({ length: Math.max(...waves.values()) }, (_, i) => steps.filter(({ id }) => waves.get(id) === i + 1));
+}
+
+/** Try every row length (at most 40 waves) and keep the one needing the least zoom-out.
+ * Alternate direction so each turn connects neighbours instead of crossing the entire board. */
+export function wrap_board(
+    steps: PlaybookStep[],
+    widths: ReadonlyMap<string, number>,
+    heights: ReadonlyMap<string, number>,
+    viewport: { width: number; height: number }
+) {
+    const across = 56;
+    const down = 36;
+    const height = (step: PlaybookStep) => heights.get(step.id) ?? 84;
+    const waves = wave_columns(steps);
+    const columns = (waves.length === 1 ? steps.map((step) => [step]) : waves).map((items) => ({
+        items,
+        width: Math.max(...items.map(({ id }) => widths.get(id) ?? STEP_WIDTH)),
+        height: items.reduce((sum, item) => sum + height(item) + down, -down),
+    }));
+    const places = new Map<string, { position: PlaybookPosition; reverse: boolean }>();
+    let best = Infinity;
+    for (let count = 1; count <= columns.length; count++) {
+        const rows = [];
+        let width = 0;
+        let top = 0;
+        for (let i = 0; i < columns.length; i += count) {
+            const row = columns.slice(i, i + count);
+            const tallest = Math.max(...row.map((column) => column.height));
+            width = Math.max(
+                width,
+                row.reduce((sum, column) => sum + column.width + across, -across)
+            );
+            rows.push({ row, top, tallest });
+            top += tallest + down;
+        }
+        const score = Math.max(width / viewport.width, (top - down) / viewport.height);
+        if (score >= best) continue;
+        best = score;
+        rows.forEach(({ row, top, tallest }, index) => {
+            const reverse = index % 2 === 1;
+            let x = reverse ? width : 0;
+            for (const column of row) {
+                let y = top + (tallest - column.height) / 2;
+                for (const step of column.items) {
+                    const left = reverse ? x - (widths.get(step.id) ?? STEP_WIDTH) : x;
+                    places.set(step.id, { position: { x: left, y }, reverse });
+                    y += height(step) + down;
+                }
+                x += (reverse ? -1 : 1) * (column.width + across);
+            }
+        });
+    }
+    return places;
+}
+
 /** Keep a wave together. Wrap long chains where the resulting rows best fit the visible board.
  * The extra gap leaves a lane for the return arrows between groups of columns. */
 export function tidy(editor: Editor, aspect = 1.5) {
     const original = editor.body.steps;
-    const waves = playbook_waves(original);
-    if (!waves?.size) return editor;
-    const columns = Array.from({ length: Math.max(...waves.values()) }, (_, i) => original.filter(({ id }) => waves.get(id) === i + 1));
+    const columns = wave_columns(original);
+    if (!columns.length) return editor;
     const height = (group: PlaybookStep[][]) => Math.max(...group.map((column) => column.length));
     const gap = PLAYBOOK_ROW / 2;
     const row = PLAYBOOK_ROW + (original.some((step) => step.kind === 'agent' && step.artifact) ? 64 : 0);

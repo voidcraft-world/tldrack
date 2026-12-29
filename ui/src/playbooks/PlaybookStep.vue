@@ -14,6 +14,8 @@ const props = defineProps<{
     step: PlaybookStep;
     picked: boolean;
     inspect?: boolean;
+    reverse?: boolean;
+    step_number?: number;
     width: number;
     zoom: number;
     progress?: PlaybookRunStep;
@@ -50,13 +52,17 @@ const going = computed(() => props.progress && going_for(props.progress, props.n
 const session = computed(() => props.progress?.session?.name);
 const urgent = computed(() => props.progress && needs_operator(props.progress));
 const subs = computed(() => props.progress?.sub_steps ?? []);
-const shown = computed(() => subs.value.slice(Math.max(0, subs.value.length - props.room)));
+const shown = computed(() => (props.step_number ? [] : subs.value.slice(Math.max(0, subs.value.length - props.room))));
 const MARKS = { added: 'New', changed: 'Changed', removed: 'Removed' };
 const caveats = computed(() => props.progress?.caveats.length ?? 0);
 </script>
 
 <template>
-    <Handle :style="progress ? { top: '42px' } : undefined" type="target" :position="Position.Left" />
+    <Handle
+        :style="progress && !step_number ? { top: '42px' } : undefined"
+        type="target"
+        :position="reverse ? Position.Right : Position.Left"
+    />
     <button
         class="step"
         :style="{ width: width + 'px' }"
@@ -67,7 +73,10 @@ const caveats = computed(() => props.progress?.caveats.length ?? 0);
     >
         <span class="card">
             <span class="tags">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="step.kind === 'you' ? mdiAccountOutline : mdiRobotOutline" /></svg>
+                <span v-if="step_number">{{ String(step_number).padStart(2, '0') }}</span>
+                <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+                    <path :d="step.kind === 'you' ? mdiAccountOutline : mdiRobotOutline" />
+                </svg>
                 {{ step.kind }}
                 <span v-if="state" class="state" :class="state">{{ state === 'you' ? 'Needs you' : state }} {{ going }}</span>
                 <span v-else-if="draft?.change" class="change">{{ draft.loud.length ? '⚠ ' : '' }}{{ MARKS[draft.change] }}</span>
@@ -75,7 +84,7 @@ const caveats = computed(() => props.progress?.caveats.length ?? 0);
             </span>
             <strong>{{ step.title }}</strong>
             <span v-if="joined" class="joined">Added while this run was open</span>
-            <span v-if="step.kind === 'agent'" class="meta">
+            <span v-if="step.kind === 'agent' && !step_number" class="meta">
                 <span class="path" :title="step.directory">{{ step.directory }}</span>
                 <span v-if="marked" class="your-pane">Your pane</span>
                 <span v-if="caveats" class="caveats">⚠ {{ caveats }} {{ caveats === 1 ? 'caveat' : 'caveats' }}</span>
@@ -127,7 +136,11 @@ const caveats = computed(() => props.progress?.caveats.length ?? 0);
         @keydown.home.stop.prevent="set_width(STEP_WIDTH)"
         @keydown.end.stop.prevent="set_width(MAX_STEP_WIDTH)"
     />
-    <Handle :style="progress ? { top: '42px' } : undefined" type="source" :position="Position.Right" />
+    <Handle
+        :style="progress && !step_number ? { top: '42px' } : undefined"
+        type="source"
+        :position="reverse ? Position.Left : Position.Right"
+    />
 </template>
 
 <style scoped>
