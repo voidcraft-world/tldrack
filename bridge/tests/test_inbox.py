@@ -143,3 +143,19 @@ def test_a_withdrawn_question_can_be_asked_fresh(world):
     assert inbox.withdraw(first["key"], session="someone-else") is False
     assert inbox.withdraw(first["key"]) is True
     assert ask(inbox, run_id)["outcome"] == "opened"
+
+
+def test_the_times_of_a_session_s_settled_decisions(world):
+    clock, inbox, _, run_id = world
+    answered, dismissed, deferred, withdrawn = (
+        ask(inbox, run_id, title=title, session_lineage="lead-1")["key"] for title in ("A?", "B?", "C?", "D?")
+    )
+    other = ask(inbox, run_id, title="E?", session_lineage="lead-2")["key"]
+    asked = clock.now
+    clock.now += 10
+    inbox.answer(answered, "text", "yes")
+    inbox.dismiss(dismissed, "moot")
+    inbox.defer(deferred, clock.now + 60)
+    inbox.withdraw(withdrawn)
+    inbox.answer(other, "text", "yes")
+    assert inbox.settled_times("lead-1") == [(asked, clock.now)] * 2

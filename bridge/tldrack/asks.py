@@ -34,18 +34,32 @@ pane would drop the questions.
 
 `at` is when the question was asked, and the row's age counts from it. A sleep changes nothing, so one ask is one notice.
 
+── ANSWERED IN THE INBOX ─────────────────────────────────────────────────────
+A LEAD often asks the same thing twice: as a decision in the inbox (`inbox.py`) and with its last message. The operator answers
+the first, and only a prompt ended the second: a row went on asking for 16 minutes after its answer (2026-12-28). So the
+operator's answer to a session's decision ends its closing ask at once (`inbox_settled`):
+
+- The decision has to be BEHIND the ask: asked before the session's last message, and answered after it. One that was asked
+  later, or answered earlier, says nothing of that message. An ask with no decision behind it waits for the operator's prompt.
+- Whether the text and the decision ask the same is not read. ONE answer ends the ask, also while other decisions are open:
+  those stay in the inbox, which the lead's row counts. An answer the lead has to act on wakes it, and the message that ends
+  that turn asks again if it still waits.
+- A dismissal is the operator's word on the question too, and ends it. A deferral is none, and neither is the asker's withdrawal.
+- An ask with a tool is a panel in the pane, which no inbox answer closes.
+
 A LEAD's worker is asked about by its lead, never by its last message (main.py `_handle_hook`): it ends turns on questions to it.
 
 A RESTART loses the store, so the ask is read again from the session's own record: `codex_ask` for a rollout, and the closing
-text for Claude. Nothing is kept on disk for it. Tests: `tests/test_asks.py`.
+text for Claude. Nothing is kept on disk for it. The inbox's answers are on disk, with their times, so one that ended the ask
+before the restart ends it again. Tests: `tests/test_asks.py`.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
@@ -76,6 +90,8 @@ _ENDS = frozenset({"Interrupt", "StopFailure", "SessionEnd"})
 ROLLOUT_TAIL_BYTES = 8 * 1024 * 1024
 
 Question = tuple[str, int]
+#: When an inbox decision was asked and when the operator settled it, both by the wall clock.
+Settled = tuple[float, float]
 
 
 @dataclass(frozen=True)
@@ -85,6 +101,9 @@ class Ask:
     questions: frozenset[Question] = frozenset()  # those still open, of an ask with a tool
     worked: bool = False  # the agent worked on after it asked
     titled: bool = False  # the pane's title has shown it
+    # A closing ask's: when the session's last message came, by the wall clock, as the inbox's times are. A later turn that
+    # leaves the ask open moves it, and it is the same ask.
+    said: float = field(default=0.0, compare=False)
 
 
 def _name(tool: object) -> str:
@@ -133,12 +152,19 @@ def _prompted(ask: Ask | None, prompt: object) -> Ask | None:
     return None
 
 
-def _turn_over(ask: Ask | None, closing: object, now: float, *, reads_closing: bool) -> Ask | None:
+def _turn_over(ask: Ask | None, closing: object, now: float, wall: float, *, reads_closing: bool) -> Ask | None:
     """The ask a finished turn leaves. `reads_closing`: its last message is the operator's to read."""
     waits = ask is not None and (ask.by == CLOSING or not ask.worked)
     if waits or (reads_closing and closing_asks(closing)):
-        return Ask(CLOSING, ask.at if ask is not None else now)
+        return Ask(CLOSING, ask.at if ask is not None else now, said=wall)
     return None
+
+
+def inbox_settled(ask: Ask | None, settled: Iterable[Settled]) -> Ask | None:
+    """The ask once the operator settled these decisions of its session (module note § ANSWERED IN THE INBOX). Pure."""
+    if ask is None or ask.by != CLOSING:
+        return ask
+    return None if any(asked <= ask.said <= answered for asked, answered in settled) else ask
 
 
 def after(
@@ -148,11 +174,13 @@ def after(
     state: str,
     now: float,
     *,
+    wall: float = 0.0,
     reads_closing: bool = True,
 ) -> Ask | None:
     """The session's ask after one main-thread hook. Pure.
 
-    `state` is what the hook makes of the session: a `Stop` that is answered with more work is `busy` and ends no turn."""
+    `state` is what the hook makes of the session: a `Stop` that is answered with more work is `busy` and ends no turn.
+    `now` and `wall` are the two clocks at this moment."""
     if event in _ENDS:
         return None
     if event == "SessionStart":
@@ -162,7 +190,7 @@ def after(
     if event == "Stop":
         if state == "busy":
             return ask
-        return _turn_over(ask, payload.get("last_assistant_message"), now, reads_closing=reads_closing)
+        return _turn_over(ask, payload.get("last_assistant_message"), now, wall, reads_closing=reads_closing)
     tool = _name(payload.get("tool_name"))
     if event == "PreToolUse":
         if tool in ASK_TOOLS:
@@ -224,10 +252,17 @@ class CodexAsk:
 
 
 def codex_ask(
-    records: Iterable[Mapping[str, Any]], title: object, *, now: float, wall: float, reads_closing: bool = True
+    records: Iterable[Mapping[str, Any]],
+    title: object,
+    *,
+    now: float,
+    wall: float,
+    reads_closing: bool = True,
+    settled: Collection[Settled] = (),
 ) -> CodexAsk | None:
     """The ask the newest turn of a rollout left open, or None. Pure. `now` and `wall` are the two clocks at this moment: a
-    record has the wall's. The same rules as the hooks', over the records that stand for them."""
+    record has the wall's. The same rules as the hooks', over the records that stand for them, with the inbox's `settled`
+    decisions in between, each where it came."""
     ask: Ask | None = None
     running = False
     calls: dict[str, str] = {}
@@ -235,7 +270,10 @@ def codex_ask(
         payload = record.get("payload")
         if not isinstance(payload, Mapping):
             continue
-        at = now - max(0.0, wall - stamp) if (stamp := _stamp(record.get("timestamp"))) is not None else now
+        stamp = _stamp(record.get("timestamp"))
+        written = min(wall, stamp) if stamp is not None else wall
+        at = now - (wall - written)
+        ask = inbox_settled(ask, (one for one in settled if one[1] <= written))
         kind = payload.get("type")
         if record.get("type") == "event_msg":
             if kind == "task_started":
@@ -243,7 +281,7 @@ def codex_ask(
             elif kind == "turn_aborted":
                 ask, running = None, False
             elif kind == "task_complete":
-                ask = _turn_over(ask, payload.get("last_agent_message"), at, reads_closing=reads_closing)
+                ask = _turn_over(ask, payload.get("last_agent_message"), at, written, reads_closing=reads_closing)
                 running = False
             elif kind == "item_completed" and (text := _user_text(payload.get("item"))) is not None:
                 ask = _prompted(ask, text)
@@ -261,6 +299,7 @@ def codex_ask(
             and calls.get(str(payload.get("call_id"))) == BLOCKING_TOOL
         ):
             ask = after(ask, "PostToolUse", {"tool_name": BLOCKING_TOOL, "tool_use_id": payload.get("call_id")}, "busy", at)
+    ask = inbox_settled(ask, settled)
     if ask is None:
         return None
     if ask.by == TOOL and running and isinstance(title, str) and _TITLE_WORKS.match(title) and TITLE_ASKS not in title:
