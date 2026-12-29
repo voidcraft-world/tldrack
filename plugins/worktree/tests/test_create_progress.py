@@ -182,7 +182,22 @@ def plugin(monkeypatch):
         # background sweep (dirty.py) — both answer nothing here.
         monkeypatch.setattr("worktree.branches.sweep_refs", lambda _root, _base, **_kw: ([], {"ahead_behind": True}, None))
         monkeypatch.setattr("worktree.branches.dirty_sweep", lambda paths, _budget, **_kw: {})
-        yield WorktreePlugin(FakeContext())
+        # A background job is held in `started`, never run. `/state` starts the
+        # PR index refresh, which asks the real `gh` and then writes into `tmp`:
+        # on a live thread that write can land while `tmp` is being deleted.
+        started = []
+
+        class HeldThread:
+            def __init__(self, target=None, args=(), daemon=None, name=None):  # noqa: ARG002
+                self.target, self.args, self.name = target, args, name
+
+            def start(self):
+                started.append(self)
+
+        monkeypatch.setattr("worktree.plugin.threading.Thread", HeldThread)
+        unit = WorktreePlugin(FakeContext())
+        unit.started = started
+        yield unit
 
 
 def real_row(branch: str) -> dict:
@@ -324,6 +339,15 @@ class TestStateCacheHoldsGitRowsOnly:
         _s, body = plugin.handle_get("/state", {})
         assert body["worktrees"][0]["create_step"] == "session"
 
+    def test_the_poll_leaves_no_job_running_past_the_test(self, plugin, monkeypatch):
+        # The fixture's own fence: the refresh is due and asked for, and held.
+        monkeypatch.setattr(plugin, "_managed", lambda *_a: [])
+        ran = []
+        monkeypatch.setattr(plugin, "_pr_refresh_worker", lambda: ran.append(True))
+        plugin.handle_get("/state", {})
+        assert [job.name for job in plugin.started] == ["worktree-prs"]
+        assert not ran
+
     def test_the_cached_rows_are_never_mutated(self, plugin, monkeypatch):
         # `_merge_creates` may be handed the cached list, which is read again on
         # every poll for the next four seconds. A mutation would poison it.
@@ -388,17 +412,6 @@ def profiled(plugin, monkeypatch):
     monkeypatch.setattr("worktree.create.branch_exists", lambda *_a: False)
     monkeypatch.setattr("worktree.create.session_exists", lambda _n: False)
     monkeypatch.setattr("worktree.plugin._resolve_claude_bin", lambda: "/bin/claude")
-    started = []
-
-    class InlineThread:
-        def __init__(self, target=None, args=(), daemon=None, name=None):  # noqa: ARG002
-            self.target, self.args = target, args
-
-        def start(self):
-            started.append(self)
-
-    monkeypatch.setattr("worktree.plugin.threading.Thread", InlineThread)
-    plugin.started = started
     return plugin, profiles
 
 
