@@ -101,7 +101,10 @@ describe('the rack page', () => {
                     : new Response(null, { status: 404 }),
         });
         const bridge_origin = bridge_of_its_own();
-        const transport = create_http_transport({ host: 'focus.test', ttyd_origin: 'http://focus.test:7681', bridge_origin } as never);
+        let visible = false;
+        const transport = create_http_transport({ host: 'focus.test', ttyd_origin: 'http://focus.test:7681', bridge_origin } as never, {
+            visible: () => visible, reveal: () => { visible = true; },
+        });
         let payload: RackPayload | null = null;
         transport.subscribe((next) => (payload = next));
         cleanups.push(() => {
@@ -114,6 +117,7 @@ describe('the rack page', () => {
         cleanups.push(() => channel.close());
         return {
             addresses,
+            visible: () => visible,
             focused: () => payload?.focused,
             said: () => said.filter((one) => (one as { bridge: string }).bridge === bridge_origin).map((one) => ({ ...(one as object), bridge: undefined })),
             command: (session: string, where = 'rack') =>
@@ -131,6 +135,7 @@ describe('the rack page', () => {
         page.command('vc-2');
         await until(() => page.said().length === 1);
         assert.equal(page.focused(), 'vc-2');
+        assert.equal(page.visible(), true);
         assert.deepEqual(page.said(), [{ bridge: undefined, session: 'vc-2', shown: true }]);
     });
 
@@ -142,6 +147,7 @@ describe('the rack page', () => {
         await until(() => page.said().length === 1);
         assert.deepEqual(page.said(), [{ bridge: undefined, session: 'vc-9', shown: false }]);
         assert.equal(page.focused(), 'vc-1');
+        assert.equal(page.visible(), false);
         live.push('vc-3');
         page.command('vc-3');
         await until(() => page.focused() === 'vc-3');

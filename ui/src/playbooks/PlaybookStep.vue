@@ -13,6 +13,7 @@ const emit = defineEmits<{ select: [event: MouseEvent]; done: []; resize: [width
 const props = defineProps<{
     step: PlaybookStep;
     picked: boolean;
+    inspect?: boolean;
     width: number;
     zoom: number;
     progress?: PlaybookRunStep;
@@ -61,7 +62,7 @@ const caveats = computed(() => props.progress?.caveats.length ?? 0);
         :style="{ width: width + 'px' }"
         :class="[step.kind, draft?.change, { urgent, live: progress }]"
         :aria-pressed="picked"
-        :title="session ? 'Open ' + session + ' on the rack' : undefined"
+        :title="!inspect && session ? 'Open ' + session + ' on the rack' : undefined"
         @click="$emit('select', $event)"
     >
         <span class="card">

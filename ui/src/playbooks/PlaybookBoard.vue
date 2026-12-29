@@ -6,8 +6,8 @@
  * What an agent proposes for the playbook that is shown is drawn on that same board, and the operator talks to it below:
  * owned by `proposals.ts` and `PlaybookChat.vue`.
  *
- * A run is drawn on the board it was started from, and nothing can be edited while it is there. A press on one of its steps
- * opens that step's session on the rack: owned by `agent-rack/rack-focus-ask.ts` — see the note there.
+ * On the rack the session list replaces PlaybookList. A step selects its details, where the operator can switch to
+ * the live session. From the separate editor a step asks the rack to switch directly (`agent-rack/rack-focus-ask.ts`).
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import {
@@ -69,6 +69,7 @@ import {
     can_redo,
     duplicate,
     for_directory,
+    going_for,
     insert,
     move_steps,
     paste,
@@ -76,8 +77,11 @@ import {
     type Editor,
 } from './board-model.ts';
 import { create_playbooks_desk, desk_problem } from './playbooks-client.ts';
-import { directory_holding, take_address } from './run-address.ts';
+import type { RackSession } from '../engine/terminal/multi-terminal-layout.ts';
+import { directory_holding, take_address, type RackBoard } from './run-address.ts';
 
+const props = defineProps<{ target?: RackBoard; sessions?: RackSession[] }>();
+const emit = defineEmits<{ select: [name: string] }>();
 const base_url = (path: string): string => `${bridge_origin()}${path}`;
 const desk = create_playbooks_desk({
     base_url,
@@ -87,13 +91,25 @@ const desk = create_playbooks_desk({
     enabled: () => true,
     on_failure: () => {},
     events: (on_event) => {
+        // The rack already owns the snapshot stream. The desk coalesces its notifications.
+        if (props.target)
+            return watch(
+                () => props.sessions,
+                () => on_event()
+            );
         const stream = local_event_source(base_url('/events'));
         stream?.addEventListener('snapshot', on_event);
         return stream && (() => stream.close());
     },
 });
 const view = shallowRef(desk.view());
-const current = computed(() => view.value.shown);
+// Never offer controls for the default book while the requested run loads or if that read fails.
+const current = computed(() => {
+    const { shown } = view.value;
+    const target = props.target;
+    if (target && (shown?.id !== target.playbook || (target.run && shown.run?.id !== target.run))) return null;
+    return shown;
+});
 const run = computed(() => current.value?.run ?? null);
 const editor = computed(() => current.value?.editor ?? null);
 const body = computed(() => run.value?.body ?? editor.value?.body ?? null);
@@ -102,7 +118,7 @@ const draft = computed(() => current.value?.draft ?? null);
 const draft_marks = computed(() => (draft.value?.base !== undefined && body.value ? draft_view(draft.value.base, body.value) : null));
 /** It is only looked at: EDIT FIRST was not pressed. */
 const reading = computed(() => !!draft.value && (!draft.value.editing || draft.value.gone));
-const locked = computed(() => !!run.value || !!current.value?.acting || !editor.value || reading.value);
+const locked = computed(() => !!props.target || !!run.value || !!current.value?.acting || !editor.value || reading.value);
 const steps = computed(() => body.value?.steps ?? []);
 const progress = computed(() => new Map(run.value?.steps.map((one) => [one.step, one])));
 const trouble = computed(() => desk_problem(view.value));
@@ -112,10 +128,28 @@ const picked = computed(() => (selection.value.length === 1 ? selection.value[0]
 const history_open = ref(false);
 const multiple = ref(false);
 const list = ref(false);
+const showing_list = computed(() => list.value && !reading.value && (!run.value || !!props.target));
 const clipboard = shallowRef<Step[]>([]);
 const selected = computed(() => steps.value.filter((item) => selection.value.includes(item.id)));
 const step = computed(() => steps.value.find((item) => item.id === picked.value));
-const run_step = computed(() => progress.value.get(picked.value ?? ''));
+// A finished run is immutable. Match its steps to the live rack, even after a rename or a close.
+const live_steps = computed(() => {
+    const names = new Map<string, string>();
+    for (const { live, playbook, session } of props.sessions ?? []) {
+        if (live && playbook && playbook.run === run.value?.id) names.set(playbook.step, session);
+    }
+    return names;
+});
+const step_index = computed(() => steps.value.findIndex((item) => item.id === picked.value));
+function adjacent_step(offset: number) {
+    const count = steps.value.length;
+    select(steps.value[(step_index.value + offset + count) % count]?.id ?? '');
+}
+const run_step = computed(() => {
+    const item = progress.value.get(picked.value ?? '');
+    if (!props.target || !item?.session) return item;
+    return { ...item, session: { ...item.session, name: live_steps.value.get(item.step) ?? null } };
+});
 const error = ref('');
 const graph = computed(() => (body.value ? to_board(body.value) : { nodes: [], edges: [] }));
 /** By step, what the draft does to it. */
@@ -131,7 +165,7 @@ const cards = computed(() => [
         selected: false,
     })),
 ]);
-const proposed = computed(() => (current.value && !draft.value ? proposals(current.value, view.value.drafts) : []));
+const proposed = computed(() => (!props.target && current.value && !draft.value ? proposals(current.value, view.value.drafts) : []));
 const proposed_marks = computed(() => (run.value ? new Map<string, never>() : touched(proposed.value)));
 const joined = computed(() => new Set(run.value?.added?.map(({ step }) => step)));
 /** The draft whose changes are in the details column, and the step of it that is picked. */
@@ -261,8 +295,11 @@ watch([() => current.value?.key, () => body.value === null, () => run.value?.id]
     history_open.value = false;
     multiple.value = false;
     said.value = '';
-    const asks = attention(run.value?.steps ?? []).next;
-    if (asks || !steps.value.some(({ id }) => id === picked.value)) select(asks ?? steps.value[0]?.id ?? '');
+    const initial =
+        props.target?.step ??
+        attention(run.value?.steps ?? []).next ??
+        (props.target && run.value?.state === 'done' ? run.value.steps.findLast((item) => item.state === 'done')?.step : undefined);
+    if (initial || !steps.value.some(({ id }) => id === picked.value)) select(initial ?? steps.value[0]?.id ?? '');
     needs_fit = true;
     void nextTick(fit);
 });
@@ -280,12 +317,25 @@ const said = ref('');
 async function press_step(id: string, event?: MouseEvent) {
     if (!locked.value && (multiple.value || event?.shiftKey || event?.metaKey || event?.ctrlKey)) return toggle(id);
     select(id);
+    if (props.target) return;
     const owner = run.value?.id;
     const name = progress.value.get(id)?.session?.name;
     if (!name) return;
     const answer = await show_on_rack(name, { base_url });
     if (owner === run.value?.id && picked.value === id) said.value = focus_text(answer, name);
 }
+
+function visit_session(id: string) {
+    if (!props.target) return press_step(id);
+    const name = live_steps.value.get(id);
+    if (name) emit('select', name);
+}
+watch(
+    () => props.target,
+    (target) => {
+        if (target?.step) select(target.step);
+    }
+);
 
 /** ASK: open under the board. It stays open from one playbook to the next, on the sessions of the one that is shown. */
 const chatting = ref(false);
@@ -294,7 +344,7 @@ const chats = computed(() => {
     const id = current.value?.id ?? null;
     return id === null ? [] : view.value.writers.filter(({ playbook }) => playbook === id);
 });
-const can_chat = computed(() => !!current.value?.id && !draft.value && !current.value.historical);
+const can_chat = computed(() => !props.target && !!current.value?.id && !draft.value && !current.value.historical);
 /** What was written and not sent, by playbook. */
 const asked = ref<Record<string, string>>({});
 const chat_name = computed(() =>
@@ -362,7 +412,7 @@ const marked = computed(() =>
 
 /** The rack or a terminal sent this page somewhere: owned by `run-address.ts` — see the note there. */
 async function go_to_address() {
-    const address = take_address();
+    const address = props.target ? { playbook: props.target.playbook, run: props.target.run ?? null, directory: null } : take_address();
     if (!address) return;
     said.value = '';
     if (address.run !== null) {
@@ -531,7 +581,7 @@ function shortcut(event: KeyboardEvent) {
 }
 
 // Delete can remove the focused step or line. Its following Undo then arrives on the document body.
-window.addEventListener('keydown', shortcut, true);
+if (!props.target) window.addEventListener('keydown', shortcut, true);
 
 const now = ref(Date.now() / 1000);
 const clock = window.setInterval(() => {
@@ -551,7 +601,7 @@ function leaving(event: BeforeUnloadEvent) {
 }
 onMounted(() => {
     void go_to_address();
-    window.addEventListener('hashchange', go_to_address);
+    if (!props.target) window.addEventListener('hashchange', go_to_address);
     document.addEventListener('visibilitychange', looked_at);
     window.addEventListener('beforeunload', leaving);
 });
@@ -571,8 +621,9 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
 </script>
 
 <template>
-    <div class="workspace">
+    <div class="workspace" :class="{ embedded: target }">
         <PlaybookList
+            v-if="!target"
             :books="view.books"
             :drafts="view.drafts"
             :writers="view.writers"
@@ -603,7 +654,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                         @input="type_title"
                         @change="title_text = body.title"
                     />
-                    <template v-if="!run && !reading">
+                    <template v-if="!target && !run && !reading">
                         <span v-if="!draft" class="saved" :class="current.save.status" role="status">{{
                             SAVE_WORDS[current.save.status]
                         }}</span>
@@ -618,7 +669,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                         />
                     </template>
                     <ToolButton
-                        v-if="current.id"
+                        v-if="!target && current.id"
                         :icon="mdiHistory"
                         label="History"
                         :aria-pressed="history_open"
@@ -633,8 +684,13 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                         :aria-pressed="chatting"
                         @click="chatting ? (chatting = false) : open_chat()"
                     />
+                    <template v-if="target && run">
+                        <button class="board-btn" :aria-pressed="!list" @click="list = false">Board</button>
+                        <button class="board-btn" :aria-pressed="list" @click="list = true">Results</button>
+                    </template>
                     <RunBar
                         v-if="!draft"
+                        :session_count="target ? live_steps.size : undefined"
                         :book="current"
                         :now="now"
                         :picked="picked"
@@ -687,7 +743,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                     @open="open_session"
                 />
             </div>
-            <div v-if="editor && !run && !reading" class="bar tools">
+            <div v-if="!target && editor && !run && !reading" class="bar tools">
                 <ToolButton
                     :icon="list ? mdiViewDashboardOutline : mdiFormatListBulleted"
                     :label="list ? 'Board' : 'List'"
@@ -760,21 +816,27 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                 </div>
             </div>
             <div class="ground" :style="dots" @dragover.prevent @drop.prevent="drop($event)">
-                <ol v-if="list && !run && !reading" aria-label="Playbook steps">
-                    <li v-for="item in steps" :key="item.id">
+                <ol v-if="showing_list" aria-label="Playbook steps">
+                    <li v-for="(item, index) in steps" :key="item.id">
                         <button
                             :data-step="item.id"
                             :aria-pressed="selection.includes(item.id)"
                             @click="press_step(item.id, $event)"
                             @drop.stop.prevent="drop($event, item.id)"
                         >
-                            <strong>{{ item.title }}</strong> · {{ item.kind === 'agent' ? item.directory : 'You' }}
-                            <span v-if="item.after.length">After {{ item.after.map(title).join(', ') }}</span>
+                            <strong>{{ item.title }}</strong>
+                            <template v-if="run">
+                                · {{ run.steps[index].state }}
+                                <small>{{ going_for(run.steps[index], run.ended_at ?? now) }}</small>
+                                <span v-if="run.steps[index].result">{{ run.steps[index].result }}</span>
+                            </template>
+                            <template v-else> · {{ item.kind === 'agent' ? item.directory : 'You' }}</template>
+                            <span v-if="!run && item.after.length">After {{ item.after.map(title).join(', ') }}</span>
                         </button>
                     </li>
                 </ol>
                 <VueFlow
-                    v-show="!list || !!run || reading"
+                    v-show="!showing_list"
                     :nodes="nodes"
                     :select-nodes-on-drag="false"
                     :edges="edges"
@@ -795,6 +857,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                         <div :data-step="id" @drop.stop.prevent="drop($event, id)">
                             <PlaybookStep
                                 :step="data"
+                                :inspect="!!target"
                                 :width="widths.get(id) ?? STEP_WIDTH"
                                 :zoom="viewport.zoom"
                                 @resize="resize(id, $event)"
@@ -827,7 +890,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                     </template>
                 </VueFlow>
                 <StarterOffer
-                    v-if="unstarted"
+                    v-if="!target && unstarted"
                     :key="current?.key"
                     :directories="view.directories"
                     :marked="marked"
@@ -840,18 +903,21 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                             : 'No playbooks yet. Start with one of these, press + New for an empty one, or DESCRIBE IT to have one written.'
                     }}
                 </StarterOffer>
+                <p v-if="target && !body && !said && !trouble" class="error" role="status">Loading playbook…</p>
                 <p v-if="error" class="error" role="alert">{{ error }}</p>
                 <p v-else-if="said" class="error" role="status">{{ said }}</p>
             </div>
             <div class="bar foot">
                 <span>{{
-                    run || reading
-                        ? 'Layout locked'
-                        : list
-                          ? 'Choose a step to edit what it runs after.'
-                          : 'Drag between dots to connect steps.'
+                    target
+                        ? 'Select a step to see its details.'
+                        : run || reading
+                          ? 'Layout locked'
+                          : list
+                            ? 'Choose a step to edit what it runs after.'
+                            : 'Drag between dots to connect steps.'
                 }}</span>
-                <template v-if="!list || run || reading">
+                <template v-if="!showing_list">
                     <button class="board-btn" aria-label="Zoom out" @click="zoomOut()">−</button>
                     <button class="board-btn" :aria-label="Math.round(viewport.zoom * 100) + '% · Reset zoom'" @click="zoomTo(1)">
                         {{ Math.round(viewport.zoom * 100) }}%
@@ -895,7 +961,17 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
             <DraftPanel :view="reviewed.view" :fresh="false" :picked="looking?.step" @select="look(reviewed.key, $event)" />
         </div>
         <div v-else-if="run && current" :key="run.id + run.state" class="details run-details">
-            <LearnedPanel v-if="run.state !== 'open'" :book="current" :run="run" :desk="desk" />
+            <nav v-if="target && step && steps.length > 1" aria-label="Step navigation">
+                <h2>Step {{ step_index + 1 }} of {{ steps.length }}</h2>
+                <button class="board-btn" aria-label="Previous step" @click="adjacent_step(-1)">←</button>
+                <button class="board-btn" aria-label="Next step" @click="adjacent_step(1)">→</button>
+            </nav>
+            <LearnedPanel
+                v-if="run.state !== 'open' && (!target || run.learned.length || run.taught.length)"
+                :book="current"
+                :run="run"
+                :desk="desk"
+            />
             <RunStepPanel
                 v-if="step && run_step"
                 :key="step.id"
@@ -905,14 +981,14 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                 :open="run.state === 'open'"
                 :busy="!!current.acting"
                 @act="(action, text) => desk.act(current!.key, step!.id, action, text)"
-                @visit="press_step(step.id)"
+                @visit="visit_session(step.id)"
             />
         </div>
         <div v-else-if="reading" class="details run-details">
             <DraftPanel v-if="draft_marks" :view="draft_marks" :fresh="!draft?.of" :picked="picked" @select="visit" />
         </div>
         <StepPanel
-            v-else-if="!run && step && current"
+            v-else-if="!target && !run && step && current"
             :key="current.key + '/' + step.id"
             class="details"
             :step="step"
@@ -924,6 +1000,11 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
             @change="(next, typing) => editor && apply(change_step(editor, next, typing))"
             @after="(source, checked) => (checked ? link(source, picked!) : editor && apply(remove(editor, source + '/' + picked)))"
         />
+        <aside v-else-if="target && step" class="details">
+            <h2>{{ step.kind }} step</h2>
+            <h3>{{ step.title }}</h3>
+            <p v-if="step.kind === 'agent'">{{ step.instruction }}</p>
+        </aside>
         <aside v-else class="details">
             <template v-if="selected.length > 1">
                 <h2>{{ selected.length }} steps selected</h2>
@@ -1190,6 +1271,62 @@ ol span {
     }
     .ground {
         min-height: 360px;
+    }
+}
+.workspace.embedded {
+    display: grid;
+    height: 100%;
+    grid-template-columns: minmax(0, 1fr) clamp(265px, 30cqw, 380px);
+    grid-template-rows: minmax(0, 1fr);
+}
+.embedded .details {
+    grid-column: 2;
+    overflow-wrap: anywhere;
+}
+.embedded section,
+.embedded .ground {
+    min-height: 0;
+}
+.embedded nav {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.embedded nav h2 {
+    margin-right: auto;
+}
+.embedded small {
+    float: right;
+    font: 12px var(--fui-mono);
+}
+.embedded .run-details {
+    display: grid;
+    grid-auto-rows: max-content;
+    align-content: start;
+    gap: 20px;
+}
+.embedded .run-details :deep(.learned) {
+    order: 1;
+    border-top: 1px solid var(--line);
+    padding-top: 18px;
+    border-bottom: none;
+}
+.embedded .bar strong {
+    font-size: 20px;
+}
+@container (max-width: 720px) {
+    .workspace.embedded {
+        display: block;
+        height: auto;
+    }
+    .embedded .bar strong {
+        flex-basis: 100%;
+    }
+    .embedded section {
+        height: max(460px, 62dvh);
+    }
+    .embedded .details {
+        border-top: 1px solid var(--line);
     }
 }
 </style>

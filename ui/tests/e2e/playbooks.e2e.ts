@@ -2,7 +2,7 @@
  * Journey: the operator builds a playbook on the board, two directories side by side and a third step after both, presses RUN
  * with a note, and watches the steps move without a reload. One agent asks: its question is on the board, and a press opens its
  * session on the rack page that is open. There its row has the step's title and a mark, which leads back to the run, and its
- * terminal lists the playbook, which opens in that same window with the pane's directory marked. The bridge restarts while one
+ * terminal lists the playbook, which opens in the editor with the pane's directory marked. The bridge restarts while one
  * step is done, one is at work and one waits, and each step still starts once. The third gets both result lines. In a second run a session from before the restart holds its directory until it is closed. The switch goes off under
  * that run, which takes the board, the marks and the rack's button away, and once it is on again STOP ends the run in two
  * presses. At the end one directory gets a skill of its own: a step there is offered it, one somewhere else is not, and RUN says
@@ -121,14 +121,21 @@ describe('a playbook of two directories and a step after both', { timeout: 330_0
         const under = await rack.locator('.rack__list .row--child .row__name').allInnerTexts();
         assert.deepEqual(under.map((name) => name.trim()).sort(), [MOSS, FERN].sort());
         const row = rack.locator('.row--session', { has: rack.locator('.row__name', { hasText: MOSS }) });
-        const opened = rack.waitForEvent('popup', { timeout: UI_TIMEOUT_MS });
+        const pages = rack.context().pages().length;
+        const inline = rack.locator('.rack-window__board');
+        await head.locator('.row__name').click({ timeout: UI_TIMEOUT_MS });
+        await inline.locator('.run', { hasText: 'RUNNING' }).waitFor({ timeout: UI_TIMEOUT_MS });
+        assert.equal(await inline.locator('.bar strong').innerText(), 'Morning round');
+        assert.equal(await rack.locator('.rack-window__term').isVisible(), false);
+        assert.equal(await rack.locator('.canvas').count(), 0);
         await row.getByRole('button', { name: "Playbook step of 'Morning round'" }).click({ timeout: UI_TIMEOUT_MS });
-        const back = await opened;
-        await back.locator('.run', { hasText: 'RUNNING' }).waitFor({ timeout: UI_TIMEOUT_MS });
-        assert.equal(await back.locator('.bar strong').innerText(), 'Morning round');
-        assert.equal(new URL(back.url()).hash, '');
-        assert.equal(arg_session(await terminal_arg(rack)), first_run[0]); // the press did not move the rack
-        await back.close();
+        await inline.locator('.details h3', { hasText: MOSS }).waitFor({ timeout: UI_TIMEOUT_MS });
+        await inline.locator('.step', { hasText: FERN }).click({ timeout: UI_TIMEOUT_MS });
+        await inline.locator('.details h3', { hasText: FERN }).waitFor({ timeout: UI_TIMEOUT_MS });
+        await inline.locator('.visit').click({ timeout: UI_TIMEOUT_MS });
+        await inline.waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
+        assert.equal(arg_session(await terminal_arg(rack)), first_run[0]);
+        assert.equal(rack.context().pages().length, pages);
     });
 
     test('the terminal lists the playbook as running, and opens it in the one PLAYBOOKS window with its directory marked', async () => {
@@ -145,12 +152,10 @@ describe('a playbook of two directories and a step after both', { timeout: 330_0
         await sent.locator('.step', { hasText: FERN }).getByText('Your pane').waitFor({ timeout: UI_TIMEOUT_MS });
         assert.equal(await sent.locator('.step .your-pane').count(), 1);
 
-        // Again from the terminal, then from the rack's own mark: the same window, which only hears a new hash.
+        // Again from the terminal: the same window, which only hears a new hash.
         await sent.evaluate(() => Object.assign(window, { same_window: true }));
         const pages = rack.context().pages().length;
         await pick();
-        const row = rack.locator('.row--session', { has: rack.locator('.row__name', { hasText: MOSS }) });
-        await row.getByRole('button', { name: "Playbook step of 'Morning round'" }).click({ timeout: UI_TIMEOUT_MS });
         await eventually('the address is taken', async () => new URL(sent.url()).hash === '');
         assert.equal(await sent.evaluate(() => 'same_window' in window), true);
         assert.equal(rack.context().pages().length, pages);

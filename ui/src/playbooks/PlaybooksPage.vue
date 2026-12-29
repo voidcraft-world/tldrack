@@ -9,10 +9,16 @@
  */
 import { defineAsyncComponent } from 'vue';
 import '../styles/rack-palette.css';
+import '../styles/native-view-board.css';
+import type { RackSession } from '../engine/terminal/multi-terminal-layout.ts';
+import type { RackBoard } from './run-address.ts';
 import { PLAYBOOKS_FEATURE, use_feature_switch } from '../agent-rack/use-feature-switch.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { RACK_PAGE, SETTINGS_PAGE } from '../config/pages.ts';
 import { tab_hash } from '../settings/settings-tabs.ts';
+
+defineProps<{ target?: RackBoard; sessions?: RackSession[] }>();
+const emit = defineEmits<{ close: []; select: [name: string] }>();
 
 const page = (name: string): string => new URL(name, window.location.href).href;
 const settings = page(SETTINGS_PAGE + tab_hash('features'));
@@ -23,8 +29,8 @@ const PlaybookBoard = defineAsyncComponent(() => import('./PlaybookBoard.vue'));
 </script>
 
 <template>
-    <div class="nv-board playbooks" :class="{ live: on }">
-        <header class="nv-head fui-panel playbooks__head">
+    <div class="nv-board playbooks" :class="{ live: on, inline: target }">
+        <header v-if="!target" class="nv-head fui-panel playbooks__head">
             <span class="fui-corner tl"></span><span class="fui-corner br"></span>
             <h1 class="fui-techtext playbooks__title">PLAYBOOKS</h1>
             <span class="playbooks__grow"></span>
@@ -33,15 +39,25 @@ const PlaybookBoard = defineAsyncComponent(() => import('./PlaybookBoard.vue'));
             >
         </header>
 
-        <main>
-            <PlaybookBoard v-if="on" />
+        <div v-else class="inline-head">
+            <strong>PLAYBOOK</strong>
+            <button type="button" class="board-btn" @click="emit('close')">Back to rack</button>
+        </div>
+        <component :is="target ? 'div' : 'main'" class="content">
+            <PlaybookBoard
+                v-if="on"
+                :key="target?.run ?? target?.playbook"
+                :target="target"
+                :sessions="sessions"
+                @select="emit('select', $event)"
+            />
             <p v-else-if="on === false" class="playbooks__line" role="status">
                 Playbooks are off. Switch on <b>Playbooks</b> in <a :href="settings">Settings → Features</a>.
             </p>
             <p v-else-if="asked" class="fui-callout fui-callout--warn" role="alert">
                 The bridge is not answering. Start it, and this page fills by itself.
             </p>
-        </main>
+        </component>
     </div>
 </template>
 
@@ -75,7 +91,7 @@ const PlaybookBoard = defineAsyncComponent(() => import('./PlaybookBoard.vue'));
     gap: 0;
 }
 @media (prefers-color-scheme: light) {
-    .playbooks.live {
+    .playbooks.live:not(.inline) {
         color-scheme: light;
         --paper: #fff;
         --ground: #eff3f7;
@@ -92,7 +108,23 @@ const PlaybookBoard = defineAsyncComponent(() => import('./PlaybookBoard.vue'));
     box-shadow: none;
     border-radius: 0;
 }
-.live main {
+.playbooks.inline {
+    height: auto;
+    min-height: 0;
+    container-type: inline-size;
+    background: var(--rack-surface);
+}
+.inline-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 16px;
+    font: 600 12px var(--fui-mono);
+    letter-spacing: 0.1em;
+    color: var(--rack-muted);
+    border-bottom: 1px solid var(--line);
+}
+.live .content {
     flex: 1;
     min-height: 0;
     overflow: auto;

@@ -193,6 +193,8 @@ test("a playbook's sessions stand under its title, whose mark opens the board", 
     const sent = send.mock.calls.length;
     await head().trigger('click');
     expect(send).toHaveBeenCalledTimes(sent); // it is no session to show
+    expect(open).toHaveBeenCalledOnce();
+    open.mockClear();
     const mark = () => head().get('.row__role-mark');
     expect(mark().attributes('aria-label')).toBe("Playbook 'Morning round', 1 of 3 steps done · click to open its board");
     await mark().trigger('click');
@@ -201,7 +203,7 @@ test("a playbook's sessions stand under its title, whose mark opens the board", 
     expect(open.mock.calls.map(([url]) => String(url).split('#')[1])).toEqual(['run=RUN-0a1b2c3d', 'playbook=P-0a1b2c3d']);
     await head().get('.row__family-toggle').trigger('click');
     expect(names()).not.toContain('vc-2');
-    expect(view.get('.family-fold').text()).toBe('1 session · 1 busy');
+    expect(head().find('.family-fold').exists()).toBe(false);
     const over = to_rack_session({ ...chat, display: 'free', state: 'free', work_done: true, open_work: false, playbook_group: group } as never);
     await update({ sessions: [...rows.sessions, over] });
     const close_all = view.get('[title^="Close all"]');
@@ -436,6 +438,49 @@ test('the window keeps a single live frame, follows focus and persists split cho
     expect(listeners.size).toBe(0);
 });
 
+test('the playbook title takes the terminal and canvas together, with the fold and the current terminal independent', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const view = mount(AgentRackWindow, {
+        attachTo: document.body,
+        global: {
+            stubs: {
+                PlaybooksPage: {
+                    props: ['target'],
+                    template: `<div>
+                        <button class="back" @click="$emit('close')">Exit</button>
+                        <button class="visit" @click="$emit('select', 'beta')">{{ target.run }}</button>
+                    </div>`,
+                },
+            },
+        },
+    });
+    const group = { playbook: 'P-0a1b2c3d', title: 'Morning round', run: { id: 'RUN-0a1b2c3d', done: 1, total: 2 } };
+    const playbook = { playbook: group.playbook, title: group.title, run: group.run.id, step: 'fern', step_title: 'Water' };
+    await update({ sessions: [rows.sessions[0]!, { ...rows.sessions[1]!, playbook_group: group, playbook, state: 'attention' }] });
+    const frame = view.get('iframe.rack-window__term').element;
+    const head = () => view.get('.row--playbook');
+    await head().get('.row__family-toggle').trigger('click');
+    expect(head().text()).toContain('! 1');
+    expect(view.find('.rack-window__board').exists()).toBe(false);
+    await head().get('.row__name').trigger('click');
+    expect(head().attributes('aria-current')).toBe('true');
+    expect(view.get('.visit').text()).toBe(group.run.id);
+    expect(view.find('.canvas').exists()).toBe(false);
+    expect(view.get('.rack-window__screen').isVisible()).toBe(false);
+    await head().get('.row__family-toggle').trigger('click');
+    await view.get('.visit').trigger('click');
+    expect(send).toHaveBeenCalledWith('select', 'beta', undefined);
+    await view.get('.row--child .row__role-mark').trigger('click');
+    await view.get('.back').trigger('click');
+    await head().trigger('click');
+    await view.findAll('button.row__name').find((button) => button.text() === 'alpha')!.trigger('click');
+    expect(view.find('.rack-window__board').exists()).toBe(false);
+    expect(view.get('iframe.rack-window__term').element).toBe(frame);
+    expect(view.get('.rack-window__screen').isVisible()).toBe(true);
+    expect(open).not.toHaveBeenCalled();
+    view.unmount();
+});
+
 test('both split grips announce their size and its range, and follow a key, a placement and the window', async () => {
     const view = mount(AgentRackWindow);
     const announced = (grip: string) => {
@@ -578,6 +623,7 @@ test('MARK COMPLETE on the opened plan sends the state asked for, and nothing on
     await flushPromises();
     const slot = view.get('#' + PLAN_SLOT_ID);
     // On the opened plan too: its own page is confined, so the button sits in the dialog's head.
+    await vi.waitFor(() => expect(slot.find('.plan__title').exists()).toBe(true));
     await slot.get('.plan__title').trigger('click');
     const in_dialog = () => slot.findAll('dialog header button')[0]!;
     expect(in_dialog().text()).toBe('MARK COMPLETE');

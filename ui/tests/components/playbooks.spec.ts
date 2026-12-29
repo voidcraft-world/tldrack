@@ -550,6 +550,83 @@ test('the rack sends the page to a run: at its address, and again while it is op
     window.history.replaceState(null, '', '/');
 });
 
+test('inline boards follow the requested run, inspect locally and only offer live sessions from that run', async () => {
+    observe_board();
+    on = true;
+    const run = bridge.start(bridge.write(structuredClone(UPDATE)).id);
+    bridge.move(run, 'fern', { state: 'running' });
+    bridge.move(run, 'moss', { state: 'running' });
+    const target = { playbook: run.playbook, run: run.id, step: 'moss' };
+    const session = (step: string, name: string, id = run.id) => ({
+        live: true, session: name, state: 'free' as const,
+        playbook: { ...target, run: id, step, title: UPDATE.title, step_title: step },
+    });
+    const sessions = [session('fern', 'renamed'), session('moss', 'moss'), session('fern', 'older', 'RUN-0000dead')];
+    const open = vi.spyOn(window, 'open');
+    vi.mocked(local_event_source).mockClear();
+    const page = mount(PlaybooksPage, { props: { target, sessions }, attachTo: document.body });
+    await vi.waitFor(() => expect(page.get('.details h3').text()).toBe('Update the server'));
+    expect(page.find('.book').exists()).toBe(false);
+    expect(page.find('.cleanup').exists()).toBe(false);
+    expect(local_event_source).not.toHaveBeenCalled();
+    await page.setProps({ target: { ...target, step: 'fern' } });
+    expect(page.get('.details h3').text()).toBe('Update the client');
+    await page.get('[aria-label="Previous step"]').trigger('click');
+    expect(page.get('nav').text()).toContain('Step 3 of 3');
+    await page.get('[aria-label="Next step"]').trigger('click');
+    expect(page.get('nav').text()).toContain('Step 1 of 3');
+    await page.findAll('.step')[1].trigger('click');
+    expect(page.get('.details h3').text()).toBe('Update the server');
+    expect(page.emitted('select')).toBeUndefined();
+    await page.get('.step').trigger('click');
+    await page.get('.visit').trigger('click');
+    expect(page.emitted('select')).toEqual([['renamed']]);
+    expect(bridge.log.some(({ path }) => path === '/focus')).toBe(false);
+    for (const step of ['fern', 'moss', 'review']) bridge.move(run, step, { state: 'done' });
+    await page.setProps({ sessions: sessions.slice() });
+    await next_read();
+    expect(page.get('.cleanup').text()).toBe('Close 2 sessions');
+    const press = async (label: string) => page.findAll('button').find((b) => b.text() === label)!.trigger('click');
+    await press('Results');
+    expect(page.get('ol[aria-label="Playbook steps"]').text()).toContain('Done.');
+    await press('Board');
+    await page.get('.cleanup').trigger('click');
+    expect(bridge.actions()).toEqual([]);
+    bridge.state.refuse = { status: 200, body: { ok: true, closed: ['fern'], left: ['moss'] } };
+    await page.get('.cleanup').trigger('click');
+    await flushPromises();
+    expect(bridge.actions()).toEqual([{ action: 'close_sessions', run: run.id, if_rev: run.rev }]);
+    expect(page.text()).toContain('Left open · Update the server');
+    await page.setProps({ sessions: sessions.slice(1) });
+    expect(page.get('.cleanup').text()).toBe('Close 1 session');
+    expect(page.find('.visit').exists()).toBe(false);
+    await page.setProps({ sessions: [] });
+    expect(page.find('.cleanup').exists()).toBe(false);
+    expect(page.get('.details').text()).toContain('Done.');
+    await press('Back to rack');
+    expect(page.emitted('close')).toHaveLength(1);
+    expect(open).not.toHaveBeenCalled();
+    page.unmount();
+    const calls = bridge.log.length;
+    await next_read();
+    expect(bridge.log).toHaveLength(calls);
+});
+
+test('a missing inline run never exposes another playbook, and a chat without a run opens only its own board', async () => {
+    observe_board();
+    on = true;
+    const playbook = bridge.write(structuredClone(UPDATE)).id;
+    bridge.start(bridge.write(structuredClone(SYNC)).id);
+    const page = mount(PlaybooksPage, { props: { target: { playbook, run: 'RUN-0000dead' } } });
+    await vi.waitFor(() => expect(page.text()).toContain('not on this bridge'));
+    expect(page.find('.run').exists()).toBe(false);
+    await page.setProps({ target: { playbook } });
+    await vi.waitFor(() => expect(page.get('.bar strong').text()).toBe(UPDATE.title));
+    expect(page.find('[aria-label="Playbook title"]').exists()).toBe(false);
+    expect(page.get('.details').text()).toContain('Update it.');
+    page.unmount();
+});
+
 test('a terminal sends the page to a playbook: its directory is marked on the board and in the RUN sheet, and nothing starts', async () => {
     window.history.replaceState(null, '', '/playbooks.html');
     const { page, button } = await board_page([UPDATE, SYNC], () => {

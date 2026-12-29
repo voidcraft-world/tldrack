@@ -101,7 +101,8 @@ export interface RemoteRackTransport extends RackTransport {
  *   `rack-remote.ts::normalize_remote_origin` — nothing here re-checks them,
  *   and this module both fetches from and frames whatever it is handed.
  */
-export function create_http_transport(config: RemoteConfig): RemoteRackTransport {
+export function create_http_transport(config: RemoteConfig, pane?: { visible: () => boolean; reveal: () => void }): RemoteRackTransport {
+    const watching = () => !document.hidden && (pane?.visible() ?? true);
     const listeners = new Set<(payload: RackPayload) => void>();
 
     /** Which session the live pane shows. Owned HERE: this document is the pane's owner. */
@@ -390,7 +391,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
         base_url: url,
         flags: () => TERMINAL_STATUS_FLAGS,
         // Only the session actually on screen here counts as watched.
-        is_watching: (session) => !document.hidden && session === focused,
+        is_watching: (session) => watching() && session === focused,
         // The hidden-page rest: owned by rack-ingestor.ts — see the note on `should_poll`.
         is_hidden: () => document.hidden,
         tracked_sessions: () => [],
@@ -445,7 +446,7 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
             focused = adopt_focus(focused, eligible, pending_new, renames);
             renames.observe(live);
             // An answer that lands on the pane already on screen is being read as it arrives.
-            if (!document.hidden) mark_answer_read(focused);
+            if (watching()) mark_answer_read(focused);
             emit();
         },
         on_command: (command) =>
@@ -454,7 +455,10 @@ export function create_http_transport(config: RemoteConfig): RemoteRackTransport
                 live: () =>
                     disposed ? [] : live_sessions(ingestor.last_snapshot()?.sessions ?? []).filter((session) => session !== spawning),
                 reread: () => ingestor.tick(),
-                select: (session) => transport.send('select', session),
+                select: (session) => {
+                    pane?.reveal();
+                    transport.send('select', session);
+                },
             }),
     });
 

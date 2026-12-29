@@ -16,7 +16,7 @@ import { ARM_MS, attention } from './run-view.ts';
 import { going_for } from './board-model.ts';
 import type { Book, RunNotes } from './playbooks-client.ts';
 
-const props = defineProps<{ book: Book; now: number; picked?: string; marked: string | null }>();
+const props = defineProps<{ book: Book; session_count?: number; now: number; picked?: string; marked: string | null }>();
 const emit = defineEmits<{ start: []; stop: []; close: []; select: [id: string]; leave: []; note: [notes: RunNotes] }>();
 
 const { armed, press, disarm } = useArmedAction(ARM_MS);
@@ -24,7 +24,14 @@ const open = ref(false);
 const sheet = ref<HTMLElement>();
 const run = computed(() => props.book.run);
 const parallel = computed(() => !!props.book.editor?.body.parallel);
-const can_start = computed(() => !run.value || (parallel.value && run.value.body.parallel && run.value.state === 'open'));
+const can_start = computed(
+    () => !run.value || (props.session_count === undefined && parallel.value && run.value.body.parallel && run.value.state === 'open')
+);
+const close_label = computed(() => {
+    const count = props.session_count;
+    if (count === undefined) return 'CLOSE SESSIONS';
+    return count === 1 ? 'Close 1 session' : 'Close ' + count + ' sessions';
+});
 const outputs = computed(() => {
     const current = run.value;
     return (
@@ -48,7 +55,7 @@ watch([() => props.book.key, () => run.value?.id, () => run.value?.state], () =>
     open.value = false;
 });
 
-watch(() => props.book.acting, disarm);
+watch([() => props.book.acting, () => props.session_count], disarm);
 watch(
     () => props.book.rev,
     () => {
@@ -77,8 +84,8 @@ function note_step(id: string, text: string) {
             ! {{ waiting.count }} {{ waiting.count === 1 ? 'needs' : 'need' }} you · Next →
         </button>
         <span class="run" :class="[run.state, { waiting: waiting.count }]" role="status"
-            ><template v-if="run.body.parallel">Run {{ run.seq }} · </template>{{ run.state === 'open' ? 'RUNNING' : run.state }}
-            {{ going_for(run, now) }}</span
+            ><template v-if="session_count !== undefined || run.body.parallel">Run {{ run.seq }} · </template
+            >{{ run.state === 'open' ? 'RUNNING' : run.state }} {{ going_for(run, now) }}</span
         >
         <ToolButton
             v-if="run.state === 'open'"
@@ -93,13 +100,19 @@ function note_step(id: string, text: string) {
             <span v-if="book.historical" class="past-date"
                 >v{{ run.playbook_rev }} · {{ new Date(run.started_at * 1000).toLocaleString() }}</span
             >
-            <button v-if="!book.historical" class="board-btn" :disabled="!!book.acting" @click="press('close', () => emit('close'))">
-                {{ book.acting === 'close_sessions' ? 'CLOSING…' : armed === 'close' ? 'CLOSE SESSIONS? PRESS AGAIN' : 'CLOSE SESSIONS' }}
+            <button
+                v-if="!book.historical && session_count !== 0"
+                class="board-btn"
+                :class="{ cleanup: session_count !== undefined, confirm: armed === 'close' }"
+                :disabled="!!book.acting"
+                @click="press('close', () => emit('close'))"
+            >
+                {{ book.acting === 'close_sessions' ? 'CLOSING…' : armed === 'close' ? 'CLOSE SESSIONS? PRESS AGAIN' : close_label }}
             </button>
-            <button class="board-btn" :disabled="!!book.acting" @click="emit('leave')">
+            <button v-if="session_count === undefined" class="board-btn" :disabled="!!book.acting" @click="emit('leave')">
                 {{ book.state ? 'Back to live run' : 'Back to editing' }}
             </button>
-            <ol class="results" aria-label="Step results">
+            <ol v-if="session_count === undefined" class="results" aria-label="Step results">
                 <li v-for="(item, index) in run.steps" :key="item.step">
                     <strong>{{ run.body.steps[index].title }}</strong> · {{ item.state }}{{ item.by ? ' by ' + item.by : '' }}
                     <div v-if="item.result">{{ item.result }}</div>
@@ -180,6 +193,19 @@ function note_step(id: string, text: string) {
 </template>
 
 <style scoped>
+.board-btn.cleanup {
+    background: var(--good);
+    border-color: var(--good);
+    color: var(--ground);
+    font: 700 14px system-ui;
+    letter-spacing: normal;
+    text-transform: none;
+    border-radius: 6px;
+}
+.board-btn.cleanup.confirm {
+    background: var(--danger);
+    border-color: var(--danger);
+}
 .outputs {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
