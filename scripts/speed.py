@@ -613,7 +613,8 @@ def run_cases(args: argparse.Namespace, label: str, options: RackOptions, say: S
                 found.append(run_case(case, label, args.runs, options, product, store, say))
     for block in found:
         path = store.save(block)
-        lines = [*speed_cases.block_lines(block), *speed_cases.against_earlier(block, store)]
+        case = cases[block.case]
+        lines = [*speed_cases.block_lines(block, case.headline if case else None), *speed_cases.against_earlier(block, store)]
         print(block.to_json() if args.json else "\n".join(lines))
         print(f"speed: kept privately as {block.case}/{path.name}", file=sys.stderr)
         code = code if block.whole else 1
