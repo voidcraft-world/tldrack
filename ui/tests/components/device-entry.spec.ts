@@ -50,6 +50,15 @@ test('busy: folded it is one line and its meters; open, its processes, and the l
     expect(view.get('.job__group-name').text()).toBe('2× train-worker');
 });
 
+test('a rented machine opens its processes like any other', async () => {
+    const view = entry({ ...jobs([job('running')]), cloud: true }, false);
+    expect(view.get('.device__busiest').text()).toBe('TRAIN');
+    await view.get('button.device__name').trigger('click');
+    expect(view.emitted('toggle')).toHaveLength(1);
+    await view.setProps({ open: true });
+    expect(view.get('.job__label').text()).toBe('TRAIN');
+});
+
 test('idle: the folded line is the name alone, and it still opens', () => {
     const folded = entry(jobs([job('idle')]), false);
     expect(folded.find('.device__busiest, .device__mark').exists()).toBe(false);
