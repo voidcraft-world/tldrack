@@ -156,7 +156,7 @@ import {
     type FamilyFoldReadout,
 } from './family-fold.ts';
 import IslandGlyph from './IslandGlyph.vue';
-import DeviceCauses from './DeviceCauses.vue';
+import DeviceEntry from './DeviceEntry.vue';
 import DevicesHead from './DevicesHead.vue';
 import SectionBand from './SectionBand.vue';
 import { use_rack_layout } from './use-rack-layout.ts';
@@ -415,8 +415,7 @@ function on_storage(event: StorageEvent): void {
         directory_folds.value = read_fold_choices(read_sidebar_choice(DIRECTORY_FOLDS_KEY));
     if (event.key === COMPLETE_OPEN_KEY) complete_open.value = read_complete_open();
     if (event.key === PAUSED_OPEN_KEY || event.key === null) paused_open.value = read_sidebar_choice(PAUSED_OPEN_KEY) === '1';
-    if (event.key === MEMORY_OPEN_KEY) memory_open.value = event.newValue === '1';
-    if (event.key === JOBS_OPEN_KEY) jobs_open.value = event.newValue === '1';
+    if (event.key === DEVICE_FOLDS_KEY || event.key === null) device_folds.value = read_fold_choices(read_sidebar_choice(DEVICE_FOLDS_KEY));
     if (event.key === JOBS_EXPANDED_KEY) expanded_jobs.value = read_expanded_jobs(event.newValue);
 }
 
@@ -1429,25 +1428,17 @@ function open_decisions_window(): void {
     window.open(new URL(DECISIONS_PAGE, window.location.href).href, 'tldrack-decisions');
 }
 const devices_open = computed<boolean>(() => payload.value?.devices_open !== false);
-// Presentation only: DEVICES still owns sampling. Remember the optional breakdown on this device.
-const MEMORY_OPEN_KEY = 'tldrack:rack-memory-open';
-const memory_open = ref(false);
-try {
-    memory_open.value = localStorage.getItem(MEMORY_OPEN_KEY) === '1';
-} catch {
-    /* Storage unavailable: start folded. */
+// Which devices are open, by device name; one never opened by hand is folded. Presentation only: DEVICES still owns
+// sampling. An open device's jobs each open to their processes, remembered too. The row itself: `DeviceEntry.vue`.
+const DEVICE_FOLDS_KEY = 'tldrack:rack-device-folds';
+const device_folds = ref(read_fold_choices(read_sidebar_choice(DEVICE_FOLDS_KEY)));
+function device_open(name: string): boolean {
+    return device_folds.value.get(name) === false;
 }
-function toggle_memory(): void {
-    memory_open.value = !memory_open.value;
-    try {
-        localStorage.setItem(MEMORY_OPEN_KEY, memory_open.value ? '1' : '0');
-    } catch {
-        /* The choice still lasts this page. */
-    }
+function toggle_device(name: string): void {
+    device_folds.value = choose_fold(device_folds.value, name, device_open(name));
+    save_sidebar_choice(DEVICE_FOLDS_KEY, write_fold_choices(device_folds.value));
 }
-// A compute host's JOBS (what it runs: `device-readout.ts` `DeviceJobs`). Presentation only, like the memory
-// breakdown: the list folds, each job opens to its processes, and both are remembered on this device.
-const JOBS_OPEN_KEY = 'tldrack:rack-jobs-open';
 const JOBS_EXPANDED_KEY = 'tldrack:rack-jobs-expanded';
 /** Open jobs remembered; past this, the oldest are forgotten. */
 const JOBS_EXPANDED_MAX = 24;
@@ -1459,21 +1450,11 @@ function read_expanded_jobs(raw: string | null): Set<string> {
         return new Set();
     }
 }
-const jobs_open = ref(false);
 const expanded_jobs = ref<Set<string>>(new Set());
 try {
-    jobs_open.value = localStorage.getItem(JOBS_OPEN_KEY) === '1';
     expanded_jobs.value = read_expanded_jobs(localStorage.getItem(JOBS_EXPANDED_KEY));
 } catch {
     /* Storage unavailable: start folded. */
-}
-function toggle_jobs(): void {
-    jobs_open.value = !jobs_open.value;
-    try {
-        localStorage.setItem(JOBS_OPEN_KEY, jobs_open.value ? '1' : '0');
-    } catch {
-        /* The choice still lasts this page. */
-    }
 }
 function toggle_job(key: string): void {
     const next = new Set(expanded_jobs.value);
@@ -3600,135 +3581,15 @@ onUnmounted(() => {
                 <!-- Open with nothing read yet: owned by `rack-view.ts` `RackPayload.devices` — see the note there. -->
                 <p v-if="devices_open && !device_rows.length" class="rack__devices-wait">waiting for the first sample…</p>
                 <ul v-if="devices_open && device_rows.length" class="rack__devices-list">
-                    <li
+                    <DeviceEntry
                         v-for="device in device_rows"
                         :key="device.key"
-                        :class="['device', `device--${device.tone}`, { 'device--has-memory': device.memory || device.causes }]"
-                        :title="device.title"
-                        :aria-label="device.title"
-                    >
-                        <span class="device__name" :style="{ gridRow: `span ${Math.max(device.meters.length, 1)}` }">
-                            <i class="device__dot" aria-hidden="true" />
-                            <span class="device__label">{{ device.label }}</span>
-                            <span v-if="device.status" class="device__status">{{ device.status }}</span>
-                        </span>
-                        <template v-for="meter in device.meters" :key="meter.label">
-                            <span class="device__kind">{{ meter.label }}</span>
-                            <span class="device__value">{{ meter.text }}</span>
-                            <span :class="['device__pct', { 'device__pct--warn': meter.warn, 'device__pct--bad': meter.bad }]">{{
-                                meter.pct_text ?? (meter.pct === null ? '—' : `${meter.pct}%`)
-                            }}</span>
-                            <span
-                                :class="['fui-meter', 'device__meter', { 'fui-meter--warn': meter.warn, 'fui-meter--bad': meter.bad }]"
-                                aria-hidden="true"
-                            >
-                                <i class="fui-meter__fill" :style="{ width: `${meter.pct ?? 0}%` }" />
-                            </span>
-                            <!-- Always a cell, empty without a readout: the grid places a meter's cells by count. -->
-                            <span
-                                :class="['device__side', { 'device__side--warn': meter.side?.warn, 'device__side--bad': meter.side?.bad }]"
-                            >
-                                <template v-if="meter.side"
-                                    ><span class="device__kind">{{ meter.side.label }}</span> {{ meter.side.text }}</template
-                                >
-                            </span>
-                        </template>
-                        <button
-                            v-if="device.memory || device.causes"
-                            type="button"
-                            class="device__memory-toggle"
-                            :style="{ gridRow: `1 / span ${Math.max(device.meters.length, 1)}` }"
-                            :aria-expanded="memory_open"
-                            :aria-label="memory_open ? 'Hide CPU by cause and memory by agent' : 'Show CPU by cause and memory by agent'"
-                            :title="memory_open ? 'Hide CPU by cause and memory by agent' : 'Show CPU by cause and memory by agent'"
-                            @click="toggle_memory"
-                        >
-                            <span aria-hidden="true">{{ memory_open ? '▾' : '▸' }}</span>
-                        </button>
-                        <DeviceCauses v-if="device.causes" :causes="device.causes" :open="memory_open" />
-                        <ul v-if="device.memory && memory_open" class="device__memory">
-                            <li v-for="row in device.memory.rows" :key="row.key" :title="row.title" :aria-label="row.title">
-                                <span class="device__memory-name">{{ row.label }}</span>
-                                <span>{{ row.text }}</span>
-                            </li>
-                            <li v-if="device.memory.more" class="device__memory-more">+{{ device.memory.more }} MORE</li>
-                            <li
-                                v-if="device.memory.orphans"
-                                class="device__memory-orphans"
-                                :title="device.memory.orphans.title"
-                                :aria-label="device.memory.orphans.title"
-                            >
-                                <span>ORPHANS</span>
-                                <span>{{ device.memory.orphans.text }}</span>
-                            </li>
-                        </ul>
-                        <template v-if="device.jobs">
-                            <button
-                                type="button"
-                                class="device__jobs-head"
-                                :aria-expanded="jobs_open"
-                                :title="device.jobs.title"
-                                :aria-label="`${jobs_open ? 'Hide' : 'Show'} what ${device.label} runs. ${device.jobs.title}`"
-                                @click="toggle_jobs"
-                            >
-                                <span aria-hidden="true">{{ jobs_open ? '▾' : '▸' }}</span>
-                                <span class="device__jobs-kind">PROCESSES</span>
-                                <span :class="['device__jobs-summary', { 'device__jobs-summary--failed': device.jobs.failed }]">{{
-                                    device.jobs.summary
-                                }}</span>
-                            </button>
-                            <p v-if="jobs_open && !device.jobs.failed" class="device__jobs-note">
-                                Live processes grouped by task; queued work is not shown.
-                            </p>
-                            <ul v-if="jobs_open && device.jobs.rows.length" class="device__jobs">
-                                <li v-for="job in device.jobs.rows" :key="job.key" :class="['job', `job--${job.tone}`]">
-                                    <button
-                                        type="button"
-                                        class="job__head"
-                                        :aria-expanded="expanded_jobs.has(job.key)"
-                                        :title="job.title"
-                                        :aria-label="job.title"
-                                        @click="toggle_job(job.key)"
-                                    >
-                                        <span class="job__status">{{ job.status }}</span>
-                                        <span class="job__label">{{ job.label }}</span>
-                                        <span class="job__text">{{ job.text }}</span>
-                                        <span class="job__chev" aria-hidden="true">{{ expanded_jobs.has(job.key) ? '▾' : '▸' }}</span>
-                                    </button>
-                                    <ul v-if="expanded_jobs.has(job.key)" class="job__groups">
-                                        <li
-                                            v-for="group in job.groups"
-                                            :key="group.key"
-                                            :class="{ 'job__group--held': group.held }"
-                                            :title="group.title"
-                                            :aria-label="group.title"
-                                        >
-                                            <span class="job__group-name">{{ group.name }}</span>
-                                            <span>{{ group.text }}</span>
-                                        </li>
-                                    </ul>
-                                </li>
-                                <li v-if="device.jobs.more" class="device__memory-more">+{{ device.jobs.more }} MORE</li>
-                            </ul>
-                        </template>
-                        <p v-if="device.lease" class="device__lease" :title="device.lease.title" :aria-label="device.lease.title">
-                            <span class="device__jobs-kind">LEASE</span>
-                            <span :class="['device__jobs-summary', { 'device__jobs-summary--failed': device.lease.warn }]">{{
-                                device.lease.summary
-                            }}</span>
-                        </p>
-                        <p
-                            v-if="device.test_gate"
-                            class="device__lease"
-                            :title="device.test_gate.title"
-                            :aria-label="device.test_gate.title"
-                        >
-                            <span class="device__jobs-kind">TESTS</span>
-                            <span :class="['device__jobs-summary', { 'device__jobs-summary--failed': device.test_gate.warn }]">{{
-                                device.test_gate.summary
-                            }}</span>
-                        </p>
-                    </li>
+                        :device="device"
+                        :open="device_open(device.key)"
+                        :expanded_jobs="expanded_jobs"
+                        @toggle="toggle_device(device.key)"
+                        @toggle_job="toggle_job"
+                    />
                 </ul>
             </section>
         </SectionBand>
@@ -4287,293 +4148,6 @@ onUnmounted(() => {
     display: flex;
     flex-direction: column;
     gap: 6px;
-}
-/* name | CPU/RAM | value | % | meter | GPU/SWAP — one row per meter, the name spanning them. The last cell is
-   the row's second readout (`device-readout.ts` `DeviceSide`): it takes its text's width, the bar gives way. */
-.device {
-    display: grid;
-    grid-template-columns: minmax(0, max-content) auto auto auto minmax(28px, 1fr) auto;
-    column-gap: 8px;
-    row-gap: 2px;
-    align-items: center;
-    font-size: 12.5px;
-    font-variant-numeric: tabular-nums;
-}
-.device--has-memory {
-    grid-template-columns: minmax(0, max-content) auto auto auto minmax(28px, 1fr) auto 28px;
-}
-.device__memory-toggle {
-    grid-column: 7;
-    align-self: stretch;
-    min-height: 28px;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--color-accent-green, #93ffd4);
-    font: inherit;
-    cursor: pointer;
-    opacity: 0.65;
-}
-.device__memory-toggle:hover,
-.device__memory-toggle:focus-visible {
-    opacity: 1;
-}
-@media (pointer: coarse) {
-    .device--has-memory {
-        grid-template-columns: minmax(0, max-content) auto auto auto minmax(28px, 1fr) auto 44px;
-    }
-    .device__memory-toggle {
-        min-height: 44px;
-    }
-}
-.device__name {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    align-self: start;
-    padding-top: 1px;
-}
-.device__label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    letter-spacing: 0.04em;
-}
-.device__dot {
-    flex: 0 0 auto;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--color-accent-green, #93ffd4);
-}
-.device--wait .device__dot {
-    background: rgba(244, 247, 255, 0.35);
-}
-.device--bad .device__dot {
-    background: #ff7b72;
-}
-.device--wait .device__value,
-.device--wait .device__pct,
-.device--wait .device__meter {
-    opacity: 0.5;
-}
-.device__status {
-    font-size: 11px;
-    letter-spacing: 0.06em;
-    opacity: 0.6;
-}
-.device--bad .device__status {
-    color: #ff7b72;
-    opacity: 0.9;
-}
-.device__kind {
-    font-size: 11px;
-    letter-spacing: 0.06em;
-    opacity: 0.55;
-}
-.device__value {
-    text-align: right;
-    white-space: nowrap;
-}
-.device__pct {
-    text-align: right;
-    min-width: 3.2em;
-    opacity: 0.8;
-}
-.device__pct--warn {
-    color: #f8c146;
-    opacity: 1;
-}
-.device__meter {
-    height: 3px;
-}
-.device__side {
-    text-align: right;
-    white-space: nowrap;
-    font-size: 11.5px;
-    opacity: 0.8;
-}
-.device__side--warn {
-    color: #f8c146;
-    opacity: 1;
-}
-/* A disk's second step, after the amber every meter has: after the `--warn` rules, so it wins where both are set. */
-.device__pct--bad,
-.device__side--bad {
-    color: var(--fui-bad, #ff7b72);
-    opacity: 1;
-}
-.device--wait .device__side {
-    opacity: 0.5;
-}
-/* Who holds that memory: a ranking under the meters, on the row's whole width. */
-.device__memory {
-    grid-column: 1 / -1;
-    list-style: none;
-    margin: 2px 0 0;
-    padding: 0 0 0 13px;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    font-size: 11.5px;
-    opacity: 0.8;
-}
-.device__memory li {
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
-}
-.device__memory-name {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.device__memory-more {
-    opacity: 0.6;
-    letter-spacing: 0.06em;
-}
-.device__memory-orphans {
-    color: #f8c146;
-    letter-spacing: 0.04em;
-}
-/* What a compute host runs: one closed line naming its busy jobs, opening to a row per job, each opening to its
-   processes. Running wears the rack's green, held the amber every wait wears, idle stays quiet. */
-.device__jobs-head {
-    grid-column: 1 / -1;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 28px;
-    padding: 0 0 0 13px;
-    border: 0;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    font-size: 11.5px;
-    text-align: left;
-    cursor: pointer;
-    opacity: 0.8;
-}
-.device__jobs-head:hover,
-.device__jobs-head:focus-visible {
-    opacity: 1;
-}
-.device__jobs-kind {
-    letter-spacing: 0.06em;
-    opacity: 0.55;
-}
-.device__jobs-summary {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.device__jobs-summary--failed {
-    color: #f8c146;
-    letter-spacing: 0.04em;
-}
-.device__jobs-note {
-    grid-column: 1 / -1;
-    margin: 0;
-    padding-left: 13px;
-    font:
-        0.78rem system-ui,
-        sans-serif;
-}
-/* This machine's resource lease: who holds the GPU's GB budget, the subscription login and the CPU. A readout, not a
-   control, so it is the JOBS line's look without its button; amber when a slot is full or has work waiting. */
-.device__lease {
-    grid-column: 1 / -1;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 0;
-    min-height: 22px;
-    padding: 0 0 0 13px;
-    font-size: 11.5px;
-    opacity: 0.8;
-}
-.device__jobs {
-    grid-column: 1 / -1;
-    list-style: none;
-    margin: 0;
-    padding: 0 0 0 13px;
-    display: flex;
-    flex-direction: column;
-    font-size: 11.5px;
-}
-.job__head {
-    display: grid;
-    grid-template-columns: 7ch minmax(0, 1fr) auto 1em;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    min-height: 28px;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-}
-.job__label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    letter-spacing: 0.04em;
-}
-.job__text {
-    white-space: nowrap;
-    opacity: 0.8;
-}
-.job__chev {
-    opacity: 0.45;
-}
-.job__head:hover .job__chev,
-.job__head:focus-visible .job__chev {
-    opacity: 1;
-}
-.job--run .job__status {
-    color: var(--color-accent-green, #93ffd4);
-}
-.job--held {
-    color: #f8c146;
-}
-.job--idle .job__head,
-.job--other .job__head {
-    opacity: 0.6;
-}
-.job__groups {
-    list-style: none;
-    margin: 0 0 4px;
-    padding: 0 0 0 calc(7ch + 6px);
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    opacity: 0.8;
-}
-.job__groups li {
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
-}
-.job__group-name {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.job__group--held {
-    color: #f8c146;
-}
-@media (pointer: coarse) {
-    .device__jobs-head,
-    .job__head {
-        min-height: 44px;
-    }
 }
 .row__mission {
     flex: 0 0 auto;

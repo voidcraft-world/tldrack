@@ -1,13 +1,14 @@
 <script setup lang="ts">
 /**
  * What kinds of work use this machine's CPU: a stacked bar as wide as all its cores, the three largest causes,
- * and under a pressed one the sessions it belongs to. Folded, one line, and only while one cause has taken over.
+ * and under a pressed one the sessions it belongs to. Drawn in an open device; a folded one names the cause that has
+ * taken over on its name line (`DeviceEntry.vue`).
  * Every string and share: owned by `device-readout.ts` `DeviceCauses` — see the note there.
  */
 import { computed, ref } from 'vue';
 import type { CauseKey, DeviceCauses } from '../engine/terminal/device-readout.ts';
 
-const props = defineProps<{ causes: DeviceCauses; open: boolean }>();
+const props = defineProps<{ causes: DeviceCauses }>();
 
 /** The pressed cause, by name: it stays open while its place among the three changes, and closes when it leaves them. */
 const pressed = ref<CauseKey | null>(null);
@@ -18,7 +19,7 @@ function press(key: CauseKey): void {
 </script>
 
 <template>
-    <div v-if="open" class="causes" :title="causes.title">
+    <div class="causes" :title="causes.title">
         <div class="causes__bar" role="img" :aria-label="causes.title">
             <i v-for="part in causes.segments" :key="part.key" :class="`cause--${part.key}`" :style="{ width: `${part.pct}%` }" />
         </div>
@@ -43,9 +44,6 @@ function press(key: CauseKey): void {
             </li>
         </ul>
     </div>
-    <p v-else-if="causes.folded" class="causes causes--folded" :title="causes.title">
-        <i :class="['causes__dot', `cause--${causes.folded.key}`]" aria-hidden="true" />{{ causes.folded.label }} {{ causes.folded.text }}
-    </p>
 </template>
 
 <style scoped>

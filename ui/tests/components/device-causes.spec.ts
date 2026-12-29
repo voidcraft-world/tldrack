@@ -22,8 +22,8 @@ const busy: Causes = {
     title: 'CPU by cause',
 };
 
-test('open: the bar, the largest causes, and the sessions of the one pressed', async () => {
-    const view = mount(DeviceCauses, { props: { causes: busy, open: true } });
+test('the bar, the largest causes, and the sessions of the one pressed', async () => {
+    const view = mount(DeviceCauses, { props: { causes: busy } });
     expect(view.get('.causes').attributes('title')).toBe('CPU by cause');
     expect(view.findAll('.causes__bar i').map((part) => [part.classes()[0], part.attributes('style')])).toEqual([
         ['cause--browsers', 'width: 41%;'],
@@ -47,15 +47,7 @@ test('open: the bar, the largest causes, and the sessions of the one pressed', a
     expect(view.find('.causes__sessions').exists()).toBe(false);
 });
 
-test('folded: one line while a cause has taken over, nothing otherwise', async () => {
-    const view = mount(DeviceCauses, { props: { causes: busy, open: false } });
-    expect(view.get('.causes--folded').text()).toBe('BROWSERS 4.1');
-    expect(view.find('button').exists()).toBe(false);
-    await view.setProps({ causes: { ...busy, folded: null } });
-    expect(view.find('.causes').exists()).toBe(false);
-});
-
 test('an idle machine says so', () => {
-    const view = mount(DeviceCauses, { props: { causes: { segments: [], top: [], folded: null, title: 'CPU by cause' }, open: true } });
+    const view = mount(DeviceCauses, { props: { causes: { segments: [], top: [], folded: null, title: 'CPU by cause' } } });
     expect(view.text()).toBe('idle');
 });
