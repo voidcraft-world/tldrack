@@ -15,7 +15,8 @@ READ FROM THE SOURCE (`reads_of`). Every tracked text file of a project is read 
 
 A name that is not a tracked file or directory is nobody's dependency: most are paths of a test's invented tree. A
 project's own files are its own, so none is listed, but for a document (`is_document`): a change to one runs only the
-suites that read it, its own project's among them.
+suites that read it, its own project's among them. There its bare name is enough (`VENDOR / "VENDORED.md"`, with `VENDOR`
+from another module): two documents of one name in one project are both read, which costs a suite and misses none.
 
 A DIRECTORY THAT IS A PROJECT, OR HOLDS ONE, IS READ AS A LISTING. `Path(…) / "plugins"` says the bridge walks
 `plugins/`, not that it depends on every line of every plugin, so only a file added or removed there counts. Any
@@ -164,6 +165,7 @@ class Tree:
 
     def _reads_of(self, project: str, files: Iterable[str]) -> Reads:
         found = Reads(globs=declared(self.root / project))
+        own = [name for name in self.projects.get(project, ()) if is_document(name)]
         for name in files:
             path = self.root / name
             suffix = path.suffix
@@ -174,6 +176,8 @@ class Tree:
                 continue
             text = path.read_text(encoding="utf-8", errors="replace")
             mentions = python_mentions(text, name) if python else text_mentions(text, name)
+            said = {match[2].rsplit("/", 1)[-1] for match in _QUOTED.finditer(text)} if own else set()
+            found.files.update(document for document in own if PurePosixPath(document).name in said)
             for mention in mentions:
                 self._place(mention, project, found)
         return found

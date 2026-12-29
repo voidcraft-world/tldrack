@@ -54,10 +54,11 @@ def reads(tmp_path: Path, **extra: str) -> project_reads.Reads:
         ('open("docs/no-such.md")', []),
         ("import json, core", []),
         ('R = Path(__file__).parent\nopen(R / "NOTES.md")', ["app/NOTES.md"]),
+        ('from core import HOME\nopen(HOME / "NOTES.md")', ["app/NOTES.md"]),
     ],
     ids=[
         *("parents", "named-place", "a-project-is-a-listing", "string", "join", "import", "import-from"),
-        *("invented-tree", "prose", "untracked", "own-package", "own-document"),
+        *("invented-tree", "prose", "untracked", "own-package", "own-document", "own-document-by-name"),
     ],
 )
 def test_what_a_python_file_reads(tmp_path, source, found):
