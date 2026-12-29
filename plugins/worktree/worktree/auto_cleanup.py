@@ -400,7 +400,8 @@ class Repository:
     label: str
     base: str
     root: Path
-    rebuildable: tuple[str, ...]
+    #: The repository's own list, read when asked: an entry the operator takes off protects its files at once.
+    rebuildable: Callable[[], tuple[str, ...]]
     #: Every local branch, swept and judged now, or why not.
     rows: Callable[[], tuple[list[dict], str | None]]
     records: Callable[[], list[dict]]
@@ -560,7 +561,7 @@ class AutoCleanup:
         if ended is not None:
             ended[:] = ended_inside(uses.get(path) or {})
         keep = use_keep(uses.get(path), occupants.get(path), now=now, wait=wait)
-        return self._idle(row, keep or disk_keep(path, self._repo.rebuildable, now=now, wait=wait))
+        return self._idle(row, keep or disk_keep(path, self._repo.rebuildable(), now=now, wait=wait))
 
     def survey(self, *, limit: int | None, step: Callable[[int, int], None] | None = None) -> Survey:
         """Judge the repository's trees, oldest commit first. `limit` is a pass's: it stops at that many to take,
@@ -591,7 +592,7 @@ class AutoCleanup:
             if keep is None and limit is not None:
                 keep = self._rested(path, row, now)
             if keep is None:
-                keep = self._idle(row, disk_keep(path, self._repo.rebuildable, now=now, wait=wait))
+                keep = self._idle(row, disk_keep(path, self._repo.rebuildable(), now=now, wait=wait))
                 if keep is not None and limit is not None:
                     self._resting[path] = (row.get("oid"), now + RECHECK_SECONDS, keep)
             if keep is None:
