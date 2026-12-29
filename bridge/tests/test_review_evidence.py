@@ -924,6 +924,17 @@ def test_a_summary_of_an_older_conversation_is_not_a_beginning(rack: Rack) -> No
     assert worth(rack.pin()) == TURN_ONLY
 
 
+def test_a_session_compacted_while_idle_still_offers_its_finished_turn(rack: Rack) -> None:
+    a = rack.agent()
+    a.ask("Change it")
+    a.edit("src/rename.ts", "line 20\n", "line twenty\n")
+    a.say("Done.")
+    before = rack.offer()
+    assert before["state"] == "ready"
+    a.ask("This session is being continued from a previous conversation.", isCompactSummary=True)
+    assert rack.offer() == before
+
+
 def test_a_transcript_that_was_cut_before_the_turn_may_hold_an_earlier_one(rack: Rack, monkeypatch: pytest.MonkeyPatch) -> None:
     a = rack.agent()
     a.say("x" * 20_000)
