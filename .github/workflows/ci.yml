@@ -121,13 +121,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: ${{ fromJSON(needs.select.outputs.python) }}
+        include: ${{ fromJSON(needs.select.outputs.python) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    name: python (${{ matrix.project }})
+    name: python (${{ matrix.name }})
+    outputs:
+      # One name to each part of a split suite: a matrix's jobs share their outputs, and each writes its own. What is in
+      # one: owned by scripts/covered.py — see the note there.
+      part_1: ${{ steps.part.outputs.part_1 }}
+      part_2: ${{ steps.part.outputs.part_2 }}
     env:
       # Through env, never inlined: the matrix holds directory names from the PR's tree.
       PROJECT: ${{ matrix.project }}
+      PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -161,21 +167,48 @@ jobs:
         timeout-minutes: 7
         shell: bash
         run: |
-          routes=()
-          if [ "$PROJECT" = bridge ]; then routes=(--routes); fi
-          python3 scripts/covered.py --run "$PROJECT" "${routes[@]}" --tests --budget 240 --save "$RUNNER_TEMP/covered.json"
+          only=()
+          if [ "$PROJECT" = bridge ]; then only+=(--routes); fi
+          if [ -n "$PART" ]; then only+=(--part "$PART"); fi
+          python3 scripts/covered.py --run "$PROJECT" "${only[@]}" --tests --budget 240 --save "$RUNNER_TEMP/covered.json"
       - name: The tests read only what the selection knows
         # A file they opened and that would not select them is a suite that will be skipped when it should run: owned by
         # scripts/project_reads.py — see the note there.
         run: python3 scripts/project_reads.py --check "$PROJECT"
+      - id: part
+        name: The lines this part missed, for the coverage job
+        if: matrix.part != ''
+        run: python3 scripts/covered.py --saved "$RUNNER_TEMP/covered.json" --as-output >> "$GITHUB_OUTPUT"
       - name: Missed lines against the baseline
+        if: matrix.part == ''
         # Report mode: this one line keeps the job green (docs/TESTING.md § The layout).
         continue-on-error: true
         shell: bash
         run: python3 scripts/covered.py --run "$PROJECT" --saved "$RUNNER_TEMP/covered.json" --check | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Types
         # mypy, held to each file's count in tests/mypy-baseline.json: owned by scripts/typecheck.py — see the note there.
+        # Of the whole project, so once: a split suite's first job.
+        if: matrix.part == '' || startsWith(matrix.part, '1/')
         run: python3 scripts/typecheck.py --run "$PROJECT"
+
+  coverage:
+    # A suite split over jobs, its missed lines added up: owned by scripts/covered.py — see the note there.
+    needs: [select, python]
+    if: fromJSON(needs.select.outputs.run).coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Missed lines against the baseline
+        # Report mode: this one line keeps the job green (docs/TESTING.md § The layout).
+        continue-on-error: true
+        shell: bash
+        # Through env, never inlined.
+        env:
+          PARTS: ${{ toJSON(needs.python.outputs) }}
+        run: python3 scripts/covered.py --parts --check | tee -a "$GITHUB_STEP_SUMMARY"
 
   newest:
     # A project tested at its floor, on the newest interpreter it allows too: owned by scripts/projects.py — see the note
@@ -302,7 +335,7 @@ jobs:
     uses: ./.github/workflows/maintenance.yml
 
   ci-ok:
-    needs: [select, purity, lint, python, newest, node, android, install, zizmor, osv, codeql, size, release-install, journeys, maintenance]
+    needs: [select, purity, lint, python, coverage, newest, node, android, install, zizmor, osv, codeql, size, release-install, journeys, maintenance]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

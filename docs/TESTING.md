@@ -40,7 +40,7 @@ Every kind below is built. The command is what to type at the root of a checkout
 | Known vulnerabilities | `osv-scanner.toml` | osv-scanner 2.7.1: `osv-scanner scan source --config osv-scanner.toml --lockfile <file>`, once per tracked lockfile | `osv.yml`, and on its own schedule every Monday | gate | none: zero advisories outside the dated ignore file |
 | Code scan | `.github/codeql/config.yml` | none: GitHub's CodeQL action, in `codeql.yml` | `codeql.yml` | gate: a result at level `error`, or with a security severity of 7.0 and up, fails, GitHub's own bar (`codeql.yml` owns why) | GitHub's code-scanning alerts |
 | Release install | `scripts/install_check.py` | `python3 scripts/pack.py`, then `python3 scripts/install_check.py dist/release/` | `release-install.yml`: `mode: local` from `ci.yml` and before `release.yml` publishes (a rebuild of the same commit), `mode: released` after it | gate | none |
-| Coverage | `scripts/covered.py` | `python3 scripts/covered.py --check` | `ci.yml` `python` and `node`: the test run itself counts | report; a gate once three runs on `main` print the same numbers and pass | `tests/coverage-baseline.json`, per source file |
+| Coverage | `scripts/covered.py` | `python3 scripts/covered.py --check` | `ci.yml` `python` and `node`: the test run itself counts, and `coverage` adds up a split suite | report; a gate once three runs on `main` print the same numbers and pass | `tests/coverage-baseline.json`, per source file |
 | Context budget | `scripts/context_budget.py` | `python3 scripts/context_budget.py --check` | `ci.yml` `lint`, among the source checks | gate | `tests/context-baseline.json`, per text |
 | Bundle size | `scripts/bundle_size.py` | `npm run build` in `ui/`, then `python3 scripts/bundle_size.py --check` | `size.yml` | gate: five runs in a row on `main` printed the same bytes | `tests/size-baseline.json` |
 | Browser journeys | `ui/tests/e2e/*.e2e.ts` | `npm run test:e2e` in `ui/` | `journeys.yml`, in six shards | report until seven green days on `main`: the earliest is 2026-12-11 01:51 UTC, seven days after its first green run there, then a gate | none: pass or fail |
@@ -127,6 +127,7 @@ Every rule here is checked by `tests/test_workflows.py`, which reads the workflo
 7. **No job reads files another job made; a job may upload evidence of its own failure.** No workflow
    downloads an artifact, by any action or by `gh run download`: a job that tests what another runner built
    tests bytes nobody rebuilt, and a check that passes on handed-over bytes says nothing about the commit.
+   (The `coverage` job reads job outputs, strings: line numbers for a report, and nothing that runs.)
    An upload hands nothing on, so one is allowed for the one thing a job log cannot hold, the evidence of a
    failure (a screenshot, a trace, a whole log), and only in this shape:
    - only `actions/upload-artifact`, and only under `if: failure()`, so a green run leaves nothing behind;
@@ -240,10 +241,13 @@ workflow `full` on a commit, because a green `ci` run there says only that the l
   same run counts coverage, so no suite runs twice. **Installing is not testing**: it is a step of its own before the clock starts.
   On 2026-12-28 the lab's suite was red at 424 seconds and had finished in 70: the rest was `uv run` downloading torch and its
   CUDA libraries, which no test of the lab loads and CI no longer installs (`test-without`, owned by `scripts/projects.py`).
-  The bridge is the suite nearest to it: 136 to 207 seconds over eleven runs on 2026-12-29, by the runner it was given.
+  A runner can be half as fast as the next one: on 2026-12-29 the bridge's same tests took 136 seconds in one job and 272 in
+  another. So the budget needs that much room, and the bridge is split over two jobs (`test-jobs`), whose counts the `coverage`
+  job adds up.
   **When it fails**, read the slowest tests first: a real sleep, a server stopped at its default poll, a sequence
   rebuilt per test. Only a suite that is long because it is large takes a higher `test-shards` (the project's
-  `pyproject.toml`), which splits its tests over more processes of the same job, up to a runner's four cores. Raising the number is neither.
+  `pyproject.toml`), which splits its tests over more processes of the same job, up to a runner's four cores, and past that a `test-jobs`, which adds a runner.
+  Raising the number is neither.
 - **A job's journeys: 4 minutes too.** `journeys.yml` runs them in six jobs, each a share by the hash of a file's
   path, and the step `The journeys' budget` fails a share past 240 seconds with what each of its journeys took. It is red
   while the kind is still a report. One job ran all 14 in 233 to 353 seconds of a 360-second limit on 2026-12-23, and

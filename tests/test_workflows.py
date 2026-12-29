@@ -23,6 +23,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import full_run
+import projects
 import select_checks
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -491,7 +492,8 @@ def test_a_job_of_the_gate_runs_exactly_when_it_was_chosen():
         assert "needs" not in jobs[name] and "if" not in jobs[name], f"`{name}` runs always and waits for nothing"
     assert set(select_checks.ALWAYS) == set(UNCONDITIONAL) - {"select"}
     for name in jobs.keys() - {*UNCONDITIONAL, "ci-ok"}:
-        assert listed(jobs[name]["needs"]) == ["select"], name
+        # The one job that waits for another: it adds up what the parts of a split suite missed.
+        assert listed(jobs[name]["needs"]) == (["select", "python"] if name == "coverage" else ["select"]), name
         key = f".{name}" if "-" not in name else f"['{name}']"
         assert unwrapped(jobs[name]["if"].value) == f"fromJSON(needs.select.outputs.run){key}", name
 
@@ -554,7 +556,7 @@ def test_the_timeout_rule_reads_every_job_that_runs_today():
         for job, node in outline(path.read_text())["jobs"].children.items()
         if "uses" not in node.children
     }
-    gate = {(GATE, job) for job in ("select", "purity", "lint", "python", "newest", "node", "ci-ok")}
+    gate = {(GATE, job) for job in ("select", "purity", "lint", "python", "coverage", "newest", "node", "ci-ok")}
     assert gate | {(RELEASE, "release")} <= read, sorted(read)
     assert not {(GATE, kind) for kind in KINDS} & read, "a kind's stanza in the gate runs nothing itself"
 
@@ -584,7 +586,8 @@ def named_steps(job: str) -> dict[str, Step]:
 def test_a_suite_runs_once_whole_and_its_count_is_only_a_report(job):
     """One `covered.py --tests` run, with no `--shard` that would leave a part out: it runs every shard itself."""
     matrix = workflow(GATE)["jobs"].children[job].children["strategy"].children["matrix"].children
-    assert {name: unwrapped(node.value) for name, node in matrix.items()} == {"project": f"fromJSON(needs.select.outputs.{job})"}
+    dealt = {"python": "include", "node": "project"}[job]
+    assert {name: unwrapped(node.value) for name, node in matrix.items()} == {dealt: f"fromJSON(needs.select.outputs.{job})"}
     found = named_steps(job)
     run = " ".join(run_lines(found["Test"]))
     assert 'scripts/covered.py --run "$PROJECT"' in run and "--tests" in run and "--shard" not in run
@@ -594,6 +597,22 @@ def test_a_suite_runs_once_whole_and_its_count_is_only_a_report(job):
     order = list(found)
     assert order.index("Install") < order.index("Every tracked file is unread") < order.index("Test")
     assert order.index("Test") < order.index("The tests read only what the selection knows"), "what a suite opened is held"
+
+
+def test_every_part_of_a_split_suite_runs_and_reaches_the_coverage_job():
+    """A part with no output of its own would leave the count out, and a second split suite would write over the first."""
+    split = [project.parts() for project in projects.find_projects() if project.kind == "python" and project.parts()]
+    assert len(split) == 1, "one suite is split: a second needs output names of its own in ci.yml"
+    job = workflow(GATE)["jobs"].children["python"].children
+    given = {name: unwrapped(node.value) for name, node in job["outputs"].children.items()}
+    assert given == {f"part_{part.index}": f"steps.part.outputs.part_{part.index}" for part in split[0]}
+    found = named_steps("python")
+    assert '--part "$PART"' in " ".join(run_lines(found["Test"]))
+    assert found["The lines this part missed, for the coverage job"].tree["if"].value == "matrix.part != ''"
+    assert found["Missed lines against the baseline"].tree["if"].value == "matrix.part == ''"
+    added = named_steps("coverage")["Missed lines against the baseline"]
+    assert added.tree["continue-on-error"].value == "true" and "--parts --check" in " ".join(run_lines(added))
+    assert unwrapped(added.tree["env"].children["PARTS"].value) == "toJSON(needs.python.outputs)"
 
 
 def test_a_python_projects_install_is_not_timed_as_its_tests():

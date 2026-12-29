@@ -33,8 +33,7 @@ A Python project whose suite is long declares
     [tool.tldrack]
     test-shards = 4
 
-and CI runs it as that many processes side by side in ONE job, each on its own share of the tests: a missed line is a
-fact of the whole suite, so the job that counts them has to run all of it (`scripts/covered.py`). A runner has four
+and CI runs it as that many processes side by side in one job, each on its own share of the tests. A runner has four
 cores, and more shards than that broke tests that hold a time (6 and 8, 2026-12-29). A test's shard is a hash of its
 file and function and nothing else, so every test is in exactly one shard, a new test is in one the moment it exists,
 and it moves no other. The share is of tests and not of files, because files are uneven: by file, the bridge's slowest
@@ -42,6 +41,14 @@ shard took 217 seconds and its fastest 121. A test's parameters stay together: t
 to the next (the order of a set), and a test that changes shard between them would run in none. A module that says
 `ONE_SHARE = True` stays whole too: its tests share a fixture so slow that making it once per shard costs more. The project's
 `conftest.py` calls `keep_share`; without `TLDRACK_TEST_SHARE` a run is the whole suite, as the edit hook's is.
+
+One that is too long for one runner declares
+
+    test-jobs = 2
+
+too, and is that many jobs, each running `test-shards` processes on shares of its own. GitHub's runners differ by a factor
+of two: on 2026-12-29 the bridge's same tests took 136 seconds on one and 272 on another, over the budget with nothing
+wrong. A missed line is a fact of the whole suite, so no part's count is judged alone: `scripts/covered.py` adds them up.
 
 A project's environment is installed BEFORE its tests are timed (`--prepare`), in a step of its own. `uv run`
 installs what is missing, so a run that did both was timed on the network: on 2026-12-29 the lab's suite "took
@@ -125,7 +132,7 @@ PYTEST = ["uvx", "--from", "pytest==9.2.0", "pytest", "-q"]
 SLOWEST = 15
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, order=True)
 class Shard:
     """One of `count` shares of a project's tests; `index` counts from 1, as the job's name does."""
 
@@ -234,12 +241,26 @@ class Project:
             raise ValueError(f'{self.manifest}: test-python = "floor" needs one >= in {requires!r}')
         return floors[0]
 
-    def shards(self) -> list[Shard]:
-        """The shares CI runs side by side; `[]` for a suite that runs whole (module note)."""
-        count = self.settings()[1].get("test-shards", 1)
+    def _count(self, setting: str) -> int:
+        count = self.settings()[1].get(setting, 1)
         if type(count) is not int or count < 1:
-            raise ValueError(f"{self.manifest}: test-shards is a whole number from 1, not {count!r}")
+            raise ValueError(f"{self.manifest}: {setting} is a whole number from 1, not {count!r}")
+        return count
+
+    def parts(self) -> list[Shard]:
+        """The jobs CI splits the suite over; `[]` for a suite that is one job (module note)."""
+        count = self._count("test-jobs")
         return [Shard(index, count) for index in range(1, count + 1)] if count > 1 else []
+
+    def shards(self, part: Shard | None = None) -> list[Shard]:
+        """The shares to run side by side, of the whole suite or of one of its `parts`; `[]` for a suite that runs whole."""
+        each = self._count("test-shards")
+        if part is None:
+            return [Shard(index, each) for index in range(1, each + 1)] if each > 1 else []
+        if part not in self.parts():
+            raise ValueError(f"{self.manifest}: {part} is none of its test-jobs")
+        first = (part.index - 1) * each
+        return [Shard(first + index, part.count * each) for index in range(1, each + 1)]
 
     def test_files(self) -> list[str]:
         """Every test file below the project that no nested project owns, named from it, sorted."""

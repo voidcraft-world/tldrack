@@ -121,6 +121,14 @@ def test_a_file_added_to_a_directory_that_is_walked_runs_the_walker():
     assert "bridge" in of("plugins/worktree/worktree/new.py", listed=True).python, "the bridge walks plugins/"
 
 
+def test_a_split_suite_is_a_job_to_each_part_and_one_that_adds_them_up():
+    jobs_of = select_checks.python_jobs(ROOT, {"lab", "bridge"})
+    assert [job["name"] for job in jobs_of] == ["bridge 1/2", "bridge 2/2", "lab"]
+    assert [job["part"] for job in jobs_of] == ["1/2", "2/2", ""]
+    assert of("bridge/tldrack/work_trees.py").run["coverage"]
+    assert not of("plugins/worktree/worktree/ship.py").run["coverage"], "nothing to add up"
+
+
 def test_a_removed_file_runs_the_suite_that_still_reads_it():
     """The new tree no longer tracks it, so a reader of that tree alone would call it nobody's dependency."""
     gone = "schemas/tests/fixtures/snapshot-keys.json"

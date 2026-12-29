@@ -16,7 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import covered
 from covered import ROOT, Route, Tally, parse_lcov, parse_python, routes, summary
-from projects import SHARE_ENV
+from projects import SHARE_ENV, Shard
 from ratchet import compare
 
 SOURCE = textwrap.dedent(
@@ -196,16 +196,57 @@ def test_a_test_run_that_kept_nothing_is_an_error_never_a_pass(tmp_path: Path, c
     assert "kept nothing to judge" in capsys.readouterr().err
 
 
+def part_of(tmp_path: Path, index: int, missed: list[int], ran: bool, count: int = 2) -> str:
+    """One part's job output, as `needs.python.outputs` holds it."""
+    kept = tmp_path / f"part-{index}"
+    measured = {"bridge": {"bridge/a.py": Tally(10, len(missed))}}
+    route = covered.Route("GET", "/x", "get_x", ran)
+    covered.save_measured(kept, measured, [route], Shard(index, count), {"bridge/a.py": missed})
+    name, _, value = covered.as_output(kept).partition("=")
+    assert name == f"part_{index}" and "\n" not in value
+    return value
+
+
+def test_a_split_suite_misses_only_what_every_part_missed(tmp_path: Path, monkeypatch, capsys):
+    parts = {"part_1": part_of(tmp_path, 1, [2, 3, 4], False), "part_2": part_of(tmp_path, 2, [4, 5], True)}
+    measured, routes = covered.add_up(parts)
+    assert measured == {"bridge": {"bridge/a.py": Tally(10, 1)}} and [route.ran for route in routes] == [True]
+    monkeypatch.setattr(covered, "BASELINE", tmp_path / "coverage-baseline.json")
+    monkeypatch.setenv("PARTS", json.dumps(parts))
+    for allowed, answer in ((1, 0), (0, 1)):
+        covered.save(covered.BASELINE, {"bridge/a.py": allowed} if allowed else {})
+        assert covered.main(["--parts", "--check"]) == answer
+    assert "covered-counts bridge" in capsys.readouterr().err, "a full run's log holds the suite's count"
+
+
+def test_a_part_that_did_not_come_is_an_error_never_a_count(tmp_path: Path, monkeypatch, capsys):
+    one, two = part_of(tmp_path, 1, [1], True), part_of(tmp_path, 2, [1], True)
+    for parts in ({}, {"part_1": one, "part_2": ""}, {"part_1": one, "part_2": one}, {"part_2": two}, {"part_1": "AAAA"}):
+        monkeypatch.setenv("PARTS", json.dumps(parts))
+        assert covered.main(["--parts", "--check"]) == 2, parts.keys()
+        assert "does not hold every part" in capsys.readouterr().err
+    assert covered.main(["--saved", str(tmp_path / "part-1"), "--check"]) == 2, "one part is never judged alone"
+
+
+def test_a_parts_run_leaves_no_count_in_its_log(tmp_path: Path, monkeypatch, capsys):
+    suite_of(monkeypatch, code=0, seconds=10)
+    assert covered.main(["--run", "schemas", "--part", "1/2", "--tests", "--save", str(tmp_path / "kept")]) == 0
+    assert "covered-counts" not in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        covered.main(["--run", "schemas", "--part", "1/2", "--check"])
+
+
 def test_the_jobs_that_measure_are_found_in_a_gate_run_and_in_a_full_one():
     names = [
         "python (lab)",
         "gate / node (ui)",
         "gate / python (plugins/laya)",
+        "gate / coverage",
         "gate / newest (lab)",
         "gate / size / size",
         "purity",
     ]
-    assert [name for name in names if covered.COVERAGE_JOBS.fullmatch(name)] == names[:3]
+    assert [name for name in names if covered.COVERAGE_JOBS.fullmatch(name)] == names[:4]
 
 
 def test_an_unsharded_suite_is_one_run(tmp_path: Path, monkeypatch, capfd):

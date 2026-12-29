@@ -22,6 +22,10 @@ jobs run every suite through this file. `--tests` makes the run answer for the t
 time budget, and `--save` keeps what it measured; a second step of the same job judges that with `--saved`. They are
 two steps because they are two kinds: a failed test is a gate, and a risen count is a report (docs/TESTING.md).
 
+**A suite split over jobs is added up by line.** One part's count says nothing, because the other part may run the lines
+it missed: a line is missed when every part missed it. Each part hands its missed lines on as a job output, a string, since
+no job reads another's files (docs/TESTING.md § The layout, rule 7). A part that is not there is an error, never a count.
+
 `--routes` also reads the bridge's route tables (`GET_ROUTES`, `POST_ROUTES` in `bridge/tldrack/main.py`)
 as text and lists every route whose handler no test runs. Not named `coverage.py`: a script of that name
 beside the others shadows the module.
@@ -47,6 +51,9 @@ in the file's tests, and the name leaves this list with it.
     python3 scripts/covered.py --run bridge --routes  # the bridge, and every route whose handler no test runs
     python3 scripts/covered.py --run lab --tests --budget 240 --save F   # CI's test run: the tests' own answer
     python3 scripts/covered.py --run lab --saved F --check               # CI's report on what that run measured
+    python3 scripts/covered.py --run bridge --part 1/2 --tests --save F  # one job of a suite CI splits over several
+    python3 scripts/covered.py --saved F --as-output                     # that part's missed lines, as a job output
+    python3 scripts/covered.py --parts --check                           # the parts in $PARTS added up, and judged
     python3 scripts/covered.py --tighten              # bank every drop into the baseline
     python3 scripts/covered.py --record               # write today's counts as they are (a rise too: say why in the commit)
     python3 scripts/covered.py --record --from-run ID # the same, from the counts a full run's jobs printed
@@ -56,6 +63,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import base64
 import json
 import os
 import shlex
@@ -64,13 +72,14 @@ import sys
 import re
 import tempfile
 import time
+import zlib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from projects import PROJECT_PYTEST, ROOT, SLOWEST, Project, over_budget, projects_at, side_by_side
+from projects import PROJECT_PYTEST, ROOT, SLOWEST, Project, Shard, over_budget, projects_at, side_by_side
 from projects import find_projects as _find_projects
 from ratchet import compare, load, project_parser, report, save, tighten
 from typecheck import NOT_SOURCE, targets
@@ -92,8 +101,9 @@ UNSTABLE = {
 #: The line each run leaves in its log for `--from-run`: `covered-counts <project> <json>`.
 COUNTS_LINE = re.compile(r"covered-counts (?P<project>\S+) (?P<tallies>\{.*\})\s*$")
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-#: The jobs that measured coverage, by name: `python (lab)` of a `ci` run, `gate / python (lab)` of a full one.
-COVERAGE_JOBS = re.compile(r"(?:.* / )?(?:python|node) \(.+\)")
+#: The jobs that measured coverage, by name: `python (lab)` of a `ci` run, `gate / python (lab)` of a full one, and the
+#: `coverage` job that adds up a suite split over several.
+COVERAGE_JOBS = re.compile(r"(?:.* / )?(?:(?:python|node) \(.+\)|coverage)")
 #: The flags that turn a plain `node --test` run into one that also writes lcov to a file.
 NODE_COVERAGE = ("--experimental-test-coverage", "--test-reporter=dot", "--test-reporter-destination=stdout")
 
@@ -121,6 +131,8 @@ class Suite:
     code: int
     seconds: float
     routes: list[Route] | None = None
+    missed: dict[str, list[int]] | None = None
+    """Which lines, for a suite that is one part of several."""
 
 
 # ── Python ───────────────────────────────────────────────────────────────────────────────────────
@@ -131,7 +143,9 @@ def warn_test_exit(project: str, code: int) -> None:
         print(f"covered: {project}: its tests exited {code}; the counts below are of that run", file=sys.stderr)
 
 
-def run_shards(project: Path, tool: Sequence[str], flags: Sequence[str], data: Path, slowest: int = 0) -> tuple[int, float]:
+def run_shards(
+    project: Path, tool: Sequence[str], flags: Sequence[str], data: Path, slowest: int = 0, part: Shard | None = None
+) -> tuple[int, float]:
     """The project's suite under `coverage run`, its shards side by side, and what each measured combined in `data`.
     Returns the tests' exit code, the first that is not 0, and their seconds."""
     whole = Project("python", project)
@@ -143,7 +157,7 @@ def run_shards(project: Path, tool: Sequence[str], flags: Sequence[str], data: P
             [*tool, "run", *flags, "-m", *PROJECT_PYTEST, *report_slowest],
             {"COVERAGE_FILE": str(data.with_name(f"{data.name}-{shard.index if shard else 0}")), **(shard.env if shard else {})},
         )
-        for shard in whole.shards() or [None]
+        for shard in whole.shards(part) or [None]
     ]
     began = time.monotonic()
     codes = side_by_side(runs, project, os.environ, sys.stderr)
@@ -159,7 +173,7 @@ def run_shards(project: Path, tool: Sequence[str], flags: Sequence[str], data: P
     return next((code for code in codes if code), 0), took
 
 
-def python_report(project: Path, slowest: int = 0) -> tuple[dict, int, float]:
+def python_report(project: Path, slowest: int = 0, part: Shard | None = None) -> tuple[dict, int, float]:
     """Run the project's suite under coverage: `coverage json`'s report, the tests' exit code and their seconds."""
     rel = project.relative_to(ROOT).as_posix()
     sources = set(targets(project))
@@ -170,7 +184,7 @@ def python_report(project: Path, slowest: int = 0) -> tuple[dict, int, float]:
         data, out = Path(scratch) / "data", Path(scratch) / "report.json"
         env = {"COVERAGE_FILE": str(data)}
         tool = ["uv", "run", "--quiet", *(["--python", floor] if floor else []), "--with", COVERAGE, "coverage"]
-        code, took = run_shards(project, tool, ["--source=.", f"--omit={','.join(omit)}"], data, slowest)
+        code, took = run_shards(project, tool, ["--source=.", f"--omit={','.join(omit)}"], data, slowest, part)
         made = subprocess.run([*tool, "json", "-q", "-o", str(out)], cwd=project, env=_env(env), stdout=sys.stderr, check=False)
         if made.returncode != 0 or not out.is_file():
             raise RuntimeError(f"{rel}: coverage wrote no report")
@@ -188,13 +202,20 @@ def parse_python(report: Mapping, prefix: str) -> dict[str, Tally]:
     return tallies
 
 
-def run_python(project: Path, slowest: int = 0, with_routes: bool = False) -> Suite:
-    raw, code, took = python_report(project, slowest)
+def missed_lines(report: Mapping, tallies: Mapping[str, Tally], prefix: str) -> dict[str, list[int]]:
+    """Which lines no test ran, of each file `parse_python` counts."""
+    return {name: list(report["files"][name.removeprefix(f"{prefix}/")]["missing_lines"]) for name in tallies}
+
+
+def run_python(project: Path, slowest: int = 0, with_routes: bool = False, part: Shard | None = None) -> Suite:
+    raw, code, took = python_report(project, slowest, part)
     route_list = None
     if with_routes:
         entry = raw.get("files", {}).get(MAIN.relative_to(BRIDGE).as_posix(), {})
         route_list = routes(entry, MAIN.read_text(), package_root=BRIDGE)
-    return Suite(parse_python(raw, project.relative_to(ROOT).as_posix()), code, took, route_list)
+    rel = project.relative_to(ROOT).as_posix()
+    tallies = parse_python(raw, rel)
+    return Suite(tallies, code, took, route_list, missed_lines(raw, tallies, rel) if part else None)
 
 
 # ── Node ─────────────────────────────────────────────────────────────────────────────────────────
@@ -445,19 +466,64 @@ def find_projects() -> list[Project]:
     return [project for project in _find_projects() if project.has_tests()]
 
 
-def measure(project: Project, slowest: int = 0, with_routes: bool = False) -> Suite:
-    return run_python(project.path, slowest, with_routes) if project.kind == "python" else run_node(project.path)
+def measure(project: Project, slowest: int = 0, with_routes: bool = False, part: Shard | None = None) -> Suite:
+    if project.kind == "python":
+        return run_python(project.path, slowest, with_routes, part)
+    if part:
+        raise ValueError(f"{project.rel()}: only a Python project runs in parts")
+    return run_node(project.path)
 
 
-def save_measured(path: Path, measured: Mapping[str, Mapping[str, Tally]], route_list: Sequence[Route] | None) -> None:
+def save_measured(
+    path: Path,
+    measured: Mapping[str, Mapping[str, Tally]],
+    route_list: Sequence[Route] | None,
+    part: Shard | None = None,
+    missed: Mapping[str, Sequence[int]] | None = None,
+) -> None:
     """What a `--tests` run measured, for the step after it. Its job's own file, never another job's."""
     path.parent.mkdir(parents=True, exist_ok=True)
     listed = None if route_list is None else [[r.method, r.path, r.handler, r.ran] for r in route_list]
-    path.write_text(json.dumps({"measured": measured, "routes": listed}))
+    own = {"part": str(part), "missed": missed} if part else {}
+    path.write_text(json.dumps({"measured": measured, "routes": listed, **own}))
+
+
+def as_output(path: Path) -> str:
+    """One part as the line `$GITHUB_OUTPUT` takes. Packed: it is read back from one variable, and Linux holds a
+    variable to 128 KiB."""
+    text = path.read_text()
+    part = Shard.parse(json.loads(text)["part"])
+    return f"part_{part.index}={base64.b64encode(zlib.compress(text.encode(), 9)).decode()}"
+
+
+def add_up(outputs: Mapping[str, str]) -> tuple[dict[str, dict[str, Tally]], list[Route] | None]:
+    """Every part of one suite as the run it would have been (module note)."""
+    parts = [json.loads(zlib.decompress(base64.b64decode(value))) for _, value in sorted(outputs.items()) if value]
+    came = sorted(Shard.parse(part["part"]) for part in parts)
+    if not came or came != [Shard(index, came[0].count) for index in range(1, came[0].count + 1)]:
+        raise ValueError(f"the parts that came are {', '.join(map(str, came)) or 'none'}")
+    if len(projects := {name for part in parts for name in part["measured"]}) != 1:
+        raise ValueError(f"the parts are of {', '.join(sorted(projects))}, and one suite is added up")
+    (project,) = projects
+    lines: dict[str, int] = {}
+    missed: dict[str, set[int]] = {}
+    for part in parts:
+        for name, (count, _) in part["measured"][project].items():
+            here = set(part["missed"][name])
+            missed[name] = missed[name] & here if name in missed else here
+            lines[name] = max(count, lines.get(name, 0))
+    ran: dict[tuple[str, str, str], bool] = {}
+    for part in parts:
+        for *route, hit in part["routes"] or []:
+            ran[tuple(route)] = ran.get(tuple(route), False) or hit
+    routed = [Route(*route, hit) for route, hit in ran.items()] if any(part["routes"] is not None for part in parts) else None
+    return {project: {name: Tally(lines[name], len(gone)) for name, gone in missed.items()}}, routed
 
 
 def load_measured(path: Path) -> tuple[dict[str, dict[str, Tally]], list[Route] | None]:
     kept = json.loads(path.read_text())
+    if "part" in kept:
+        raise ValueError(f"part {kept['part']} of a suite is judged with the others, by --parts")
     measured = {project: {name: Tally(*t) for name, t in tallies.items()} for project, tallies in kept["measured"].items()}
     return measured, None if kept["routes"] is None else [Route(*route) for route in kept["routes"]]
 
@@ -473,11 +539,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--budget", type=float, metavar="SECONDS", help="with --tests: fail a suite that takes longer")
     parser.add_argument("--save", type=Path, metavar="FILE", help="with --tests: keep what was measured, for --saved")
     parser.add_argument("--saved", type=Path, metavar="FILE", help="judge what a --tests run kept, and run nothing")
+    parser.add_argument("--part", type=Shard.parse, metavar="K/N", help="with --run and --tests: that job of a split suite")
+    parser.add_argument("--as-output", action="store_true", help="with --saved: print a part as its job's output")
+    parser.add_argument("--parts", action="store_true", help="judge a split suite from its parts in $PARTS, and run nothing")
     args = parser.parse_args(argv)
+    if args.part and not (args.run and args.tests and args.save):
+        parser.error("--part goes with --run, --tests and --save: one part's count is no answer by itself")
+    if args.parts:
+        try:
+            measured, route_list = add_up(json.loads(os.environ["PARTS"]))
+        except (ValueError, KeyError, TypeError, zlib.error) as error:
+            print(f"covered: $PARTS does not hold every part of a suite ({error})", file=sys.stderr)
+            return 2
+        for project, tallies in measured.items():
+            print(counts_line(project, tallies), file=sys.stderr)
+        return judge(args, measured, route_list)
     if args.tests and (args.check or args.tighten or args.record or args.saved):
         parser.error("--tests judges no count: save it, and judge it with --saved")
     if args.saved:
         try:
+            if args.as_output:
+                print(as_output(args.saved))
+                return 0
             return judge(args, *load_measured(args.saved))
         except (OSError, ValueError, KeyError, TypeError) as error:
             print(f"covered: {args.saved}: the test run kept nothing to judge ({error})", file=sys.stderr)
@@ -496,16 +579,20 @@ def main(argv: list[str] | None = None) -> int:
         chosen = find_projects()
     measured: dict[str, dict[str, Tally]] = {}
     route_list = None
+    missed: dict[str, list[int]] = {}
     failed = 0
     try:
         for project in chosen:
             with_routes = args.routes and project.path == BRIDGE and project.kind == "python"
-            suite = measure(project, SLOWEST if args.budget else 0, with_routes)
+            suite = measure(project, SLOWEST if args.budget else 0, with_routes, args.part)
             route_list = suite.routes if with_routes else route_list
             # A directory with both manifests is one project per kind: its files are one table row.
             measured.setdefault(project.rel(), {}).update(suite.tallies)
-            print(counts_line(project.rel(), measured[project.rel()]), file=sys.stderr)
-            late = args.budget is not None and over_budget(project.rel(), suite.seconds, args.budget)
+            missed.update(suite.missed or {})
+            if not args.part:  # a part's count is not the suite's: `--from-run` must not find it in a log
+                print(counts_line(project.rel(), measured[project.rel()]), file=sys.stderr)
+            named = project.rel() + (f" {args.part}" if args.part else "")
+            late = args.budget is not None and over_budget(named, suite.seconds, args.budget)
             failed = failed or suite.code or int(late)
     except (RuntimeError, ValueError, OSError) as error:
         print(f"covered: {error}", file=sys.stderr)
@@ -514,7 +601,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--routes measures the bridge: drop --run, or name bridge")
     if args.tests:
         if args.save:
-            save_measured(args.save, measured, route_list)
+            save_measured(args.save, measured, route_list, args.part, missed)
         return failed
     return judge(args, measured, route_list)
 
