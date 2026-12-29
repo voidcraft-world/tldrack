@@ -10,7 +10,8 @@ merge of that pull request is given the same files and the same selection.
 
 EACH CHANGED FILE IS PLACED (`place`), and what cannot be placed runs everything:
 
-- a workflow, `scripts/` (this file is there) or a lockfile: everything. They decide what the checks do;
+- a workflow, `scripts/` (this file is there), a lockfile or a `.gitignore`: everything. They decide what the checks do,
+  what they run against and which files git shows them;
 - a document (`*.md`, `docs/`, a licence): the suites that read it, and nothing else;
 - a file of a project: that project;
 - a file that a project outside it reads: that project too;
@@ -50,6 +51,8 @@ import first_run
 from project_reads import ANDROID, LICENCES, Tree, is_document
 from projects import MANIFESTS, ROOT, find_projects
 
+#: Any test that runs git in this checkout reads these.
+GIT_READS = frozenset({".gitignore", ".gitattributes"})
 #: Every lockfile the advisories are read from, so none can change unscanned, and what pins the Gradle build.
 LOCKFILES = (*ci_osv.LOCKFILES, "gradle-wrapper.properties", "gradle-wrapper.jar", "libs.versions.toml")
 #: What decides the checks themselves.
@@ -113,7 +116,7 @@ class Selection:
 
 def decides_the_checks(path: str) -> bool:
     name = PurePosixPath(path).name
-    return path.startswith(DECIDES) or any(fnmatch.fnmatchcase(name, pattern) for pattern in LOCKFILES)
+    return path.startswith(DECIDES) or name in GIT_READS or any(fnmatch.fnmatchcase(name, pattern) for pattern in LOCKFILES)
 
 
 def suites(tree: Tree) -> dict[str, set[str]]:

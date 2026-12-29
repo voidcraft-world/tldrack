@@ -410,6 +410,9 @@ def main(argv: list[str] | None = None) -> int:
     tree = Tree()
     if args.check and args.check not in tree.projects:
         parser.error(f"{args.check}: not a project (see scripts/projects.py)")
+    if args.mark and not os.environ.get("CI"):
+        # Every worktree of a clone shares one git config, a developer's own checkout among them.
+        parser.error("--mark changes how git reads this clone: use a throwaway one, and say so with CI=1")
     try:
         if args.mark:
             mark(tree)

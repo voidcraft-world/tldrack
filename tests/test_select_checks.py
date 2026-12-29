@@ -47,6 +47,11 @@ def test_one_plugin_runs_its_own_suite_and_no_browser():
     assert jobs(chosen) == ALWAYS | {"python", "codeql"} and chosen.languages == {"python"}
 
 
+def test_a_plugin_whose_source_the_bridges_tests_read_runs_them_too():
+    assert of("plugins/devices/devices_plugin/disk.py").python == {"bridge", "plugins/devices"}
+    assert of("plugins/devices/tests/test_disk.py").python == {"plugins/devices"}
+
+
 def test_the_bridge_runs_its_suite_its_readers_and_the_journeys():
     chosen = of("bridge/tldrack/main.py")
     assert {"bridge", "lab"} <= chosen.python, "the lab imports the bridge"
@@ -67,6 +72,7 @@ def test_the_schemas_run_every_project_that_depends_on_them():
         "scripts/select_checks.py",
         "scripts/first_run.py",
         "bridge/uv.lock",
+        "lab/.gitignore",
         "ui/package-lock.json",
         "android/gradle/libs.versions.toml",
         "a-new-directory/thing.xyz",
