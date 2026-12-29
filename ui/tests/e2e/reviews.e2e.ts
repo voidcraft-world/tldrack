@@ -89,10 +89,15 @@ async function shows(within: Locator, text: string | RegExp): Promise<void> {
 
 const row_line = (page: Page, session: string): Locator => session_row(page, session).locator('.review-line');
 
-/** What the row says of its review, once the operator is back from the page that started it. */
+/** What the row says of its review, once the operator is back from the page that started it. They look again until it does: one
+ *  look can come before the start has reached the bridge (`slow_bridge`), and a rack at rest reads again only after as long as a
+ *  wait here lasts. */
 async function row_says(page: Page, session: string, text: string | RegExp): Promise<void> {
-    await come_back(page);
-    await shows(row_line(page, session), text);
+    const line = row_line(page, session);
+    await eventually(`the row of ${session} says ${text}`, async () => {
+        await come_back(page);
+        return line.getByText(text).first().waitFor({ timeout: 1_000 }).then(() => true, () => false);
+    });
 }
 
 const findings_pages = new Map<Page, Page>();
