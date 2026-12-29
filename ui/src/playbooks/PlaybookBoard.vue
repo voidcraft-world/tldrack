@@ -48,6 +48,7 @@ import RunHistory from './RunHistory.vue';
 import LearnedPanel from './LearnedPanel.vue';
 import RunBar from './RunBar.vue';
 import RunStepPanel from './RunStepPanel.vue';
+import RunTiming from './RunTiming.vue';
 import StarterOffer from './StarterOffer.vue';
 import { attention, room_below } from './run-view.ts';
 import { starter_title, type Starter } from './starters.ts';
@@ -983,6 +984,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                 @act="(action, text) => desk.act(current!.key, step!.id, action, text)"
                 @visit="visit_session(step.id)"
             />
+            <RunTiming v-if="target" :run="run" :now="now" :picked="picked" @select="select" />
         </div>
         <div v-else-if="reading" class="details run-details">
             <DraftPanel v-if="draft_marks" :view="draft_marks" :fresh="!draft?.of" :picked="picked" @select="visit" />

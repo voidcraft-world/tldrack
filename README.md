@@ -223,7 +223,8 @@ The agent's actual permissions depend on its CLI, permission mode and account. *
 steps from starting. Sessions already at work continue.
 
 Click a playbook title in the rack to open its board and step details beside the session list. The chevron folds or
-expands its sessions. Select a step to see its result, or open its session to return to the terminal. When the run ends,
+expands its sessions. **Run timing** shows when steps ran side by side. Each bar covers the latest attempt at a step.
+Select a row to see its result, or open its session to return to the terminal. When the run ends,
 press **Close sessions** twice to close only that run’s idle sessions. Busy sessions and those waiting for you stay open.
 
 A minute after a step is checked off, its idle session closes. The result stays on the board, and **↺** reopens the

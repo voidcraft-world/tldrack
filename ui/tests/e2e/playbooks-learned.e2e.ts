@@ -180,9 +180,17 @@ describe('a playbook from a starter that learns from its runs', { timeout: 240_0
         await rack.locator('.row--playbook .row__name').click({ timeout: UI_TIMEOUT_MS });
         const inline = rack.locator('.rack-window__board');
         await inline.locator('.step').first().waitFor({ timeout: UI_TIMEOUT_MS });
+        const timing = inline.getByRole('group', { name: 'Run timing' });
+        await timing.getByRole('button', { name: DIARY }).click({ timeout: UI_TIMEOUT_MS });
+        await inline.getByLabel('Step details').getByText(DIARY, { exact: true }).waitFor({ timeout: UI_TIMEOUT_MS });
         await rack.setViewportSize({ width: 390, height: 810 });
+        await timing.scrollIntoViewIfNeeded();
         assert.ok(await inline.evaluate((node) => node.scrollWidth <= node.clientWidth));
+        assert.ok(await timing.evaluate((node) => node.scrollWidth <= node.clientWidth));
         await rack.setViewportSize({ width: 1440, height: 900 });
+        await timing.getByRole('button', { name: FERN }).click({ timeout: UI_TIMEOUT_MS });
+        await inline.getByLabel('Step details').getByText(FERN, { exact: true }).waitFor({ timeout: UI_TIMEOUT_MS });
+        assert.equal(await timing.getByRole('button', { name: FERN, pressed: true }).count(), 1);
         await inline.getByRole('button', { name: 'Results', exact: true }).click({ timeout: UI_TIMEOUT_MS });
         await inline.getByText('Nothing was behind', { exact: true }).first().waitFor({ timeout: UI_TIMEOUT_MS });
         await inline.getByRole('button', { name: 'Close 1 session' }).click({ timeout: UI_TIMEOUT_MS });
