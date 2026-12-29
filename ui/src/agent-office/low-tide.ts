@@ -65,33 +65,56 @@ void main(){
     gl_FragColor=vec4(mix(c,vec3(0.75,0.91,0.94),smoothstep(15.0,50.0,length(p))),1);
 }`;
 
-const rock =
+const relief =
     noise +
     `
+// Soften the edges of shadow bands as each pixel covers more terrain.
+float sunlight(vec3 n, float cuts) {
+    float exposure=dot(n,vec3(-0.81,0.51,0.29))+cuts;
+    float feather=clamp(length(fwidth(local))*0.82,0.065,0.35);
+    return 0.5*smoothstep(0.03-feather,0.03+feather,exposure)
+         + 0.5*smoothstep(0.16,0.82,exposure);
+}
+`;
+
+const rock =
+    relief +
+    `
 void main(){
-    vec2 p=local.xz;
     vec3 n=normalize(cross(dFdx(local),dFdy(local)));
-    float light=dot(n,vec3(-0.72,0.46,0.52))*0.5+0.5;
-    float strata=brush(vec2(0.36*p.x+0.27*p.y,local.y*2.4));
-    float vein=grain(p*1.1);
-    vec3 c=mix(vec3(0.66,0.265,0.22),vec3(1.0,0.83,0.53),light+0.49*(strata-0.5));
-    c+=0.135*(vein-0.5);
-    float green=smoothstep(0.76,0.84,paint.x+0.076*vein);
-    c=mix(c,mix(vec3(0.3,0.66,0.33),vec3(0.8,0.94,0.36),light),green);
-    gl_FragColor=vec4(mix(c,vec3(0.85,0.91,0.99),smoothstep(12.0,65.0,length(p))*0.74),1);
+    float strata=brush(vec2(0.36*local.x+0.27*local.z,local.y*2.4));
+    float vein=grain(local.xz*1.1);
+    float sun=sunlight(n,0.39*(strata-0.5)+0.26*(vein-0.5)-0.57*paint.y);
+    vec3 c=mix(vec3(0.74,0.36,0.28),vec3(1.0,0.83,0.53),sun);
+    c+=0.14*(vein+strata-1.0);
+    float green=smoothstep(0.79,0.86,paint.x+0.053*vein+0.044*strata+0.38*paint.z);
+    c=mix(c,mix(vec3(0.3,0.66,0.33),vec3(0.8,0.94,0.36),sun),green);
+    gl_FragColor=vec4(mix(c,vec3(1.0,0.87,0.73),0.38*(1.0-smoothstep(-0.7,1.6,local.y))+0.14),1);
 }`;
 
 const alpine =
-    noise +
+    relief +
     `
 void main(){
-    vec3 n=normalize(cross(dFdx(local),dFdy(local)));
-    float sun=dot(n,vec3(-0.68,0.44,0.52))*0.5+0.5;
-    float crags=brush(local.xz*0.48);
-    float snow=smoothstep(0.61,0.82,local.y/10.7+0.5*(crags-0.5)+0.3*(n.y-0.45));
-    vec3 c=mix(mix(vec3(0.19,0.28,0.53),vec3(0.71,0.84,0.95),sun),vec3(0.84+0.2*sun,0.92+0.1*sun,1.0),snow);
-    float haze=0.20+0.72*(1.0-smoothstep(0.0,8.2,local.y));
-    gl_FragColor=vec4(mix(c,vec3(0.73,0.88,0.94),haze),1);
+    vec3 facet=normalize(cross(dFdx(local),dFdy(local)));
+    vec3 n=normalize(mix(axis,facet,0.32));
+    vec2 strata=vec2(local.x+0.7*local.z,local.y);
+    float cleft=brush(strata*vec2(1.4,0.48))-0.5;
+    float grit=grain(strata*vec2(4.3,2.5))-0.5;
+    float band=paint.x;
+    float spine=paint.z+cleft*0.033 + grit*0.009;
+    float flank=1.0-2.0*smoothstep(-0.008,0.008,spine);
+    float light=sunlight(n,cleft*0.68+grit*0.24-0.13);
+    light=mix(light,0.5+0.48*flank,paint.y*0.74);
+    vec3 dark=mix(vec3(0.12,0.37,0.35),vec3(0.18,0.26,0.49),band);
+    vec3 bright=mix(vec3(0.58,0.82,0.45),vec3(0.52,0.64,0.81),sqrt(band));
+    vec3 face=mix(dark,bright,light)+0.09*cleft;
+    float line=local.y+3.2*(n.y-0.53)+cleft*4.4+grit*1.55;
+    float ice=smoothstep(8.55,9.26,line)*step(0.8,band);
+    vec3 snow=mix(vec3(0.48,0.58,0.81),vec3(1.0,0.995,0.96),smoothstep(0.05,0.73,light+cleft*0.33+0.10*grit));
+    vec3 air=mix(vec3(0.70,0.89,0.72),vec3(0.78,0.87,0.98),band);
+    float fog=0.20+0.07*band+0.59*(1.0-smoothstep(0.44,2.8+4.2*band,local.y));
+    gl_FragColor=vec4(mix(mix(face,snow,ice),air,fog*(1.0-0.67*ice)),1);
 }`;
 
 type Grove = [x: number, z: number, size: number];
@@ -132,42 +155,72 @@ function valley(add: AddSurface, trees: Grove[]) {
     add('inlet', inlet, water);
 }
 
-function ridges(add: AddSurface) {
-    const range = new PlaneGeometry(1, 1, 384, 16);
+// Concentrate samples along the valley sightline. Each lower contour sweeps
+// sideways from its crest, so the light follows slanted spurs down the slope.
+function mountain_belt(band: number) {
+    const range = new PlaneGeometry(1, 1, 160 + 352 * band, 6 + 16 * band);
     const pos = range.getAttribute('position');
+    const pigment: number[] = [];
+    const radius = 37 + 20 * band + 23 * band * band;
     for (let i = 0; i < pos.count; i++) {
-        const a = pos.getX(i) * Math.PI * 2,
-            u = pos.getY(i) + 0.5;
-        const peak = 6.15 * max(0, 1 - abs(a - 0.19) * 6.5);
-        const height = 5.1 + peak + 1.35 * sin(15 * a) + 1.12 * sin(39 * a) + 0.88 * cos(97 * a);
-        const r = 34 + 26 * u + 5 * sin(11 * a) + 1.86 * sin(a * 54 + u * 3) + 1.2 * cos(a * 139 - u * 5);
-        pos.setXYZ(i, r * sin(a), -2 + u * height, -r * cos(a));
+        const turn = pos.getX(i) * Math.PI * 2;
+        const a = turn - 0.75 * sin(turn);
+        const u = pos.getY(i) + 0.5;
+        const run = 1 - u;
+        const spine = a - 0.158 + run * 0.058;
+        const crest = band === 1 ? exp(-abs(spine) * 13.0) : 0;
+        const drift = run * (0.062 * sin(9 * a + band) + 0.041 * cos(24 * a - 2.1 * run));
+        const w = a + drift + band * 2.5;
+        const ripple = sin(8 * w) + 0.59 * cos(17 * w + 0.9) + 0.27 * sin(43 * w) + 0.13 * sin(104 * w + 2 * run);
+        const fold = 32 * w + 1.2 * sin(15 * w) + run * 1.8;
+        const spur = 0.65 - abs(cos(fold) + 0.24 * cos(4 * fold + run));
+        const cut = 0.54 - abs(sin(108 * w + 1.25 * sin(51 * w) - 5 * run)) + 0.31 * sin(209 * w + run * 3);
+        const rough = 0.28 + band * 0.8;
+        const height =
+            1.92 + 3.87 * band + rough * (0.74 * ripple + (0.38 + band * 1.24) * spur + (0.25 + band * 0.68) * cut) + crest * 6.16;
+        const r = radius * (1 - run * 0.3) + rough * (1.1 * ripple + (0.67 + 1.95 * band) * spur + 0.85 * band * cut);
+        pos.setXYZ(i, r * sin(a), height * u ** 1.3 - 1.5 * run, -r * cos(a));
+        pigment.push(band, clamp(crest * 1.6) * u, spine - 0.013 * u);
     }
-    add('alpine-pass', range, alpine).material.side = DoubleSide;
+    range.setAttribute('pigment', new Float32BufferAttribute(pigment, 3));
+    range.computeVertexNormals();
+    return range;
+}
 
+function ridges(add: AddSurface) {
+    const pass = mergeGeometries([0, 0.5, 1].map(mountain_belt));
+    const mountains = add('alpine-pass', pass, alpine);
+    mountains.material.side = DoubleSide;
+
+    // A wider apron and a recessed ledge break up the vertical sandstone faces.
     const cliffs: BufferGeometry[] = [];
     for (const side of [-1, 1]) {
         for (let i = 0; i < 10; i++) {
-            const cliff = new PlaneGeometry(1, 1, 32, 12);
+            const cliff = new PlaneGeometry(1, 1, 58, 22);
             const p = cliff.getAttribute('position'),
                 growth: number[] = [];
-            const x = side * (14.8 + i * 1.01 + 1.6 * sin(i * 1.7)),
-                z = -28 + 2.85 * i;
+            const x = side * (15.4 + i * 1.12 + 1.86 * sin(i * 1.7)),
+                z = -30 + 2.85 * i;
             const h = 5.25 + 2.8 * cos(i * 1.55 + side) + 1.83 * sin(3.8 * i) + 2.5 * sin(i * 0.62);
             for (let j = 0; j < p.count; j++) {
                 const a = p.getX(j) * Math.PI * 2,
                     t = p.getY(j) + 0.5;
-                const r =
-                    (4.45 - 2 * t + 0.38 * sin(a * 5 + i) + 0.18 * sin(13 * a) + 0.26 * cos(t * 16 + i) + 0.13 * sin(25 * a + i + t)) *
-                    clamp((1 - t) * 11);
-                p.setXYZ(j, x + r * cos(a), -1.5 + min(t * 1.13, 1) * (h + 1.5) + r * 0.12 * sin(a * 3 + i), z + r * sin(a));
-                growth.push(t, 0, 0);
+                const cut = a + 0.13 * t + 0.055 * sin(5 * a + i + 2 * t);
+                const ledge = clamp((t - 0.5) * 22);
+                const notch = 0.25 * abs(sin(9 * cut + i)) + 0.11 * abs(sin(17 * cut + 3 * t));
+                const wall = 4.48 - 1.52 * t + 0.85 * exp(-t * 9) - 0.48 * ledge;
+                const r = (wall + 0.38 * sin(4 * cut + i) + 0.14 * cos(7 * cut) + 0.07 * sin(28 * t + i) - notch) * clamp((1 - t) * 10);
+                const y = min(1, t * 1.11) * (h + 1.6) + 0.16 * r * sin(2 * a + i) + 0.04 * r * sin(8 * a + t);
+                p.setXYZ(j, x + r * cos(a) + t * sin(i * 4), y - 1.6, z + r * sin(a));
+                growth.push(t, notch, exp(-(((t - 0.52) * 24) ** 2)) * clamp(0.7 + sin(4 * a + i)));
             }
             cliff.setAttribute('pigment', new Float32BufferAttribute(growth, 3));
             cliffs.push(cliff);
         }
     }
-    add('headlands', mergeGeometries(cliffs), rock).material.side = DoubleSide;
+    const mesas = add('headlands', mergeGeometries(cliffs), rock);
+    mesas.material.side = DoubleSide;
+    return [mountains, mesas];
 }
 
 // One batch of tapered branches, leaf clusters, grass and little shore plants.
@@ -292,10 +345,12 @@ export function build_coast(add: AddSurface, group: Group) {
     dome.material.side = BackSide;
     dome.renderOrder = 1;
     valley(add, trees);
-    ridges(add);
+    const highlands = ridges(add);
     groves(add, trees);
     return (width: number, depth: number) => {
         const scale = max(1, hypot(width, depth) / 21);
         group.scale.set(scale, 1, scale);
+        // Keep distant silhouettes in proportion without lifting the ground under the tiles.
+        for (const layer of highlands) layer.scale.y = scale;
     };
 }

@@ -821,6 +821,30 @@ test('Low Tide has actual land and water in the same world as the islands', () =
     assert.equal(scenery.group.children.length,0);
 });
 
+test('Low Tide layers recede and rise toward a single snowy summit as the rack grows', () => {
+    const scenery = create_scenery('tide');
+    const mountains = scenery.group.getObjectByName('alpine-pass') as import('three').Mesh;
+    const positions = mountains.geometry.getAttribute('position');
+    const pigment = mountains.geometry.getAttribute('pigment');
+    const peaks = new Map<number, import('three').Vector3>();
+    for (let i = 0; i < positions.count; i++) {
+        const band = pigment.getX(i);
+        const peak = peaks.get(band);
+        if (!peak || positions.getY(i) > peak.y) peaks.set(band, new Vector3().fromBufferAttribute(positions, i));
+    }
+    assert.equal(peaks.size, 3);
+    const [near, middle, far] = [...peaks.values()].sort((a, b) => a.length() - b.length());
+    assert.ok(near.y < middle.y && middle.y < far.y);
+    assert.ok(far.z < 0 && Math.abs(far.x / far.z) < 0.3, 'the highest summit faces the valley');
+    for (const width of [8, 80, 8]) {
+        scenery.resize(width, 12);
+        const scale = mountains.getWorldScale(new Vector3());
+        assert.equal(scale.x, scale.y);
+        assert.equal(scale.y, scale.z);
+    }
+    scenery.dispose();
+});
+
 test('White Tiles keeps the floor level and cuts away near walls when the camera orbits outside', () => {
     assert.equal(read_scene('tiles'), 'tiles');
     const room = create_scenery('tiles');
