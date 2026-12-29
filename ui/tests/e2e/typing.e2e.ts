@@ -6,6 +6,10 @@
  * The planted break: the rack started read-only (`"--read-only"` added to the bridge's argv in
  * `bridge/tldrack/ensure.py` `bridge_argv`, which `up` runs: ttyd without `-W` drops every key)
  * fails this at "the pane holds the nonce".
+ *
+ * Then how the browser speed case times a key (`speed-browser.ts`): one key of six meets a task of a known length, and the trace
+ * gives that task to that key's own wait. A key that arrives while the thread is held waits from its arrival. The planted break:
+ * `performance.now()` for `event.timeStamp` where the case's `press` times a key fails this at "the wait before the handler".
  */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -28,10 +32,15 @@ import {
     type_in_terminal,
     watch,
 } from './harness.ts';
+import { record_pages, record_trace, type_to_echo } from './speed-browser.ts';
 
 const SESSION = 'journey-typing';
 /** Fresh per run, so a line from any earlier run can never pass for this one. */
 const NONCE = `journey-${randomBytes(6).toString('hex')}`;
+
+/** How long the known task holds the terminal's thread, and the pause between two keys: far past the task, so no other key meets it. */
+const STALL_MS = 150;
+const KEY_MS = 600;
 
 describe('typing reaches the pane', () => {
     let page: Page;
@@ -102,6 +111,56 @@ describe('typing reaches the pane', () => {
         assert.ok(frame, 'no terminal: the row step failed');
         const rows = await terminal_holds(frame, NONCE, 2);
         assert.equal(occurrences(rows, `echo ${NONCE}`), 1, `the typed line is not in the terminal: ${JSON.stringify(rows)}`);
+    });
+
+    test('a long task under one key is in that key\'s wait, from its press to its painted character, and in no other', async () => {
+        // A context of its own: the journeys' records a snapshot before each key, which waits for the held thread, and so would the key.
+        const browser = page.context().browser()!;
+        const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+        await record_pages(context, { rows: 1, plans: 0 });
+        const recorded = await context.newPage();
+        watch(recorded);
+        await recorded.goto(page.url());
+        await eventually(`the row of ${SESSION}`, async () => (await row_names(recorded)).includes(SESSION));
+        await select_row(recorded, SESSION);
+        const terminal = await terminal_ready(recorded, SESSION);
+        // A short prompt, so that no typed line wraps.
+        await type_in_terminal(recorded, terminal, "PS1='> '; clear; echo short");
+        await terminal_holds(terminal, 'short');
+        // At the document, after the case's own listener at the window: the press is timed, and then the thread is held.
+        await terminal.evaluate(([key, held]) => {
+            document.addEventListener('keydown', function known_stall(event) {
+                if (event.key !== key) return;
+                const until = performance.now() + Number(held);
+                while (performance.now() < until);
+            }, { capture: true });
+        }, ['c', STALL_MS] as const);
+        let typed: Awaited<ReturnType<typeof type_to_echo>> = [];
+        const { journeys, unpaired } = await record_trace(browser, async () => {
+            typed = await type_to_echo(recorded, terminal, 'key', 'abcdef', KEY_MS);
+        });
+        assert.ok(typed.every(Boolean), `a key was never drawn: ${JSON.stringify(typed)}`);
+        assert.deepEqual(unpaired, []);
+        assert.deepEqual(journeys.map(({ id }) => id), ['key-1', 'key-2', 'key-3', 'key-4', 'key-5', 'key-6']);
+        const stalled = journeys.filter(({ long_tasks }) => long_tasks.some(({ mostly }) => mostly?.startsWith('known_stall')));
+        assert.deepEqual(stalled.map(({ id }) => id), ['key-3'], JSON.stringify(journeys));
+        const { wall_ms, long_tasks, parts } = stalled[0]!;
+        const { at_ms, ms } = long_tasks.find(({ mostly }) => mostly?.startsWith('known_stall'))!;
+        assert.ok(ms >= STALL_MS && parts.script >= STALL_MS - 5, `the task is ${ms} ms, its script ${parts.script} ms`);
+        assert.ok(at_ms + ms > STALL_MS - 5 && at_ms + ms <= wall_ms + 1, `painted at ${wall_ms} ms, after a task from ${at_ms} for ${ms} ms`);
+        // The page's own numbers and the trace's are one wait.
+        for (const [index, { id, wall_ms: traced }] of journeys.entries()) {
+            const { pressed, painted } = typed[index]!;
+            assert.ok(Math.abs(painted - pressed - traced) < 2, `${id}: ${painted - pressed} ms in the page, ${traced} ms in the trace`);
+        }
+
+        // The thread is held from between the two keys until long after the second one arrived.
+        await recorded.keyboard.press('Control+U');
+        await terminal.evaluate((held) => void setTimeout(() => { for (const until = performance.now() + held; performance.now() < until;); }, 300), 2 * KEY_MS);
+        const [, held] = await type_to_echo(recorded, terminal, 'held', 'xy', KEY_MS);
+        assert.ok(held && held.painted - held.pressed > KEY_MS / 2, `the wait before the handler is in the number: ${JSON.stringify(held)}`);
+        assert.deepEqual(watch(recorded).problems(), []);
+        await context.close();
     });
 
     test('watch saw no console error, no failed request and no dialog', async () => {

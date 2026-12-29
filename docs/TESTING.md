@@ -72,6 +72,10 @@ that may be compared: two of one product say how much this machine's numbers mov
 whose module is not there yet is `MISSING` and fails. Do not edit the checkout during a run: it would no longer time one
 product, so it fails. The contract for a new case: owned by `scripts/speed_cases.py` (see the note there).
 
+`--case browser` opens the rack, PLANS and PLAYBOOKS in the installed Chrome, headless, and types and scrolls there with real input:
+one tab and two, with the 3D view on and off. Its traces stay in the private store and open in Chrome's Performance panel. What it
+measures: owned by `scripts/speed_browser.py`.
+
 Every kind that needs a rack runs it sealed (§ The sealed rack). A new kind whose code is not built yet gets a
 stub workflow that passes and names the change that builds it; none is a stub today.
 
