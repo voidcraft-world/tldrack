@@ -953,3 +953,6 @@ class ShipController:
         """A job marked in flight whose thread never started would wedge the
         phase forever — `pr.py`'s undo, for the same reason."""
         self._update(phase="failed", error="could not start the background job")
+
+
+# demonstration of a one-plugin change; never merged
