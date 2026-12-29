@@ -16,7 +16,8 @@
  */
 import type { SessionLineage } from '@tldrack/schemas/session-lineage.ts';
 import type { NextStep } from '@tldrack/schemas/next-step.ts';
-import type { SessionLead, SessionWorker } from '@tldrack/schemas/lead.ts';
+import type { PlansState } from '@tldrack/schemas/plan.ts';
+import type { LeadState, SessionLead, SessionWorker } from '@tldrack/schemas/lead.ts';
 import type { PlaybookGroup, PlaybookSession } from '@tldrack/schemas/playbook-session.ts';
 import { lead_wait_mark } from './session-status-emoji.ts';
 import { session_families, flatten_family, visible_families } from './session-families.ts';
@@ -268,6 +269,7 @@ export const AGENT_ROLE_LABELS: Record<AgentRole, string> = {
 };
 
 export interface RackRow {
+    plan_handoff?: true;
     agent_role?: AgentRole;
     inferred_job?: true;
     lead?: SessionLead;
@@ -340,6 +342,8 @@ export interface RackRow {
 }
 
 export interface RackInput {
+    plans?: PlansState;
+    lead?: LeadState;
     sessions: RackSession[];
     /** Session shown in the live terminal, if any. */
     focused: string | null;
@@ -610,7 +614,7 @@ export function build_rack_rows(input: RackInput): RackRow[] {
         return [{ kind: 'empty', text: 'No tmux sessions', dim: true, focused: false, actions: [] }];
     }
 
-    const families = session_families(sessions, family_rank);
+    const families = session_families(sessions, family_rank, input);
     const shown = visible_families(families, max_sessions);
     const hidden = sessions.length - shown.reduce((sum, root) => sum + root.count, 0);
     const rows: RackRow[] = [];
@@ -669,6 +673,7 @@ export function build_rack_rows(input: RackInput): RackRow[] {
                 const entry = node.entry;
                 const family_fields = {
                     node_id: node.id,
+                    ...(node.plan_handoff ? { plan_handoff: true as const } : {}),
                     depth,
                     ancestors,
                     child_count: node.count - (node.missing ? 0 : 1),
