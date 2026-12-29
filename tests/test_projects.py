@@ -149,6 +149,17 @@ def test_a_tests_parameters_stay_in_one_shard_whatever_they_are_called(monkeypat
     assert all(row == one[0] and sum(row) == 1 for row in one)
 
 
+def test_a_module_that_asks_stays_in_one_shard(monkeypatch):
+    whole = types.SimpleNamespace(ONE_SHARE=True)
+    held = []
+    for k in (1, 2, 3):
+        items = [types.SimpleNamespace(nodeid=f"tests/test_slow.py::test_{n}", module=whole) for n in range(20)]
+        monkeypatch.setenv(projects.SHARE_ENV, f"{k}/3")
+        projects.keep_share(items)
+        held.append(len(items))
+    assert sorted(held) == [0, 0, 20]
+
+
 def test_without_a_share_every_test_runs(monkeypatch):
     items = [types.SimpleNamespace(nodeid=str(n)) for n in range(9)]
     monkeypatch.delenv(projects.SHARE_ENV, raising=False)

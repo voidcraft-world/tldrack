@@ -39,7 +39,8 @@ cores, and more shards than that broke tests that hold a time (6 and 8, 2026-12-
 file and function and nothing else, so every test is in exactly one shard, a new test is in one the moment it exists,
 and it moves no other. The share is of tests and not of files, because files are uneven: by file, the bridge's slowest
 shard took 217 seconds and its fastest 121. A test's parameters stay together: their names can differ from one process
-to the next (the order of a set), and a test that changes shard between them would run in none. The project's
+to the next (the order of a set), and a test that changes shard between them would run in none. A module that says
+`ONE_SHARE = True` stays whole too: its tests share a fixture so slow that making it once per shard costs more. The project's
 `conftest.py` calls `keep_share`; without `TLDRACK_TEST_SHARE` a run is the whole suite, as the edit hook's is.
 
 A project's environment is installed BEFORE its tests are timed (`--prepare`), in a step of its own. `uv run`
@@ -78,7 +79,7 @@ import zlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 try:
     import tomllib
@@ -340,7 +341,13 @@ def keep_share(items: list) -> None:
     holds none ends pytest with an error of its own (no test ran), never with a pass."""
     if asked := os.environ.get(SHARE_ENV):
         share = Shard.parse(asked)
-        items[:] = [item for item in items if share.holds(item.nodeid.split("[", 1)[0])]
+        items[:] = [item for item in items if share.holds(_dealt_as(item))]
+
+
+def _dealt_as(item: Any) -> str:
+    """The name a test is dealt by: its file and function, or its file alone (module note)."""
+    name = item.nodeid.split("[", 1)[0]
+    return name.split("::", 1)[0] if getattr(getattr(item, "module", None), "ONE_SHARE", False) else name
 
 
 def run_root_tests(budget: float | None, root: Path = ROOT) -> int:

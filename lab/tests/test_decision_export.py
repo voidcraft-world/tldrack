@@ -16,6 +16,10 @@ from laya_bridge import paths
 from tldrack import open_work
 
 
+#: The two fixtures below take 20 seconds: owned by scripts/projects.py — see the note there.
+ONE_SHARE = True
+
+
 @pytest.fixture(scope="module")
 def studies():
     with study_fixture.sealed():
