@@ -75,8 +75,8 @@ def test_the_schemas_run_every_project_that_depends_on_them():
         "lab/.gitignore",
         "ui/package-lock.json",
         "android/gradle/libs.versions.toml",
-        "a-new-directory/thing.xyz",
-        "tests/a-new-baseline.json",
+        "a-new-directory" + "/thing.xyz",  # in two parts, or this file would be one that names it
+        "tests" + "/a-new-baseline.json",
     ],
 )
 def test_what_decides_the_checks_or_belongs_to_nothing_runs_everything(path):
@@ -119,6 +119,20 @@ def test_a_moved_baseline_number_runs_the_project_of_its_file():
 def test_a_file_added_to_a_directory_that_is_walked_runs_the_walker():
     assert "bridge" not in of("plugins/worktree/worktree/ship.py").python
     assert "bridge" in of("plugins/worktree/worktree/new.py", listed=True).python, "the bridge walks plugins/"
+
+
+def test_a_removed_file_runs_the_suite_that_still_reads_it():
+    """The new tree no longer tracks it, so a reader of that tree alone would call it nobody's dependency."""
+    gone = "schemas/tests/fixtures/snapshot-keys.json"
+    after = Tree(ROOT, TREE.files - {gone})
+    chosen = select(after, [Change(gone, True)], {}.get)
+    assert "bridge" in chosen.python and not chosen.everything
+    assert select(after, [Change("docs/NEVER_READ.md", True)], {}.get).run == of("docs/TESTING.md").run
+
+
+def test_a_project_that_is_gone_runs_everything():
+    gone = "plugins/devices/pyproject.toml"
+    assert "a project with it" in select(Tree(ROOT, TREE.files - {gone}), [Change(gone, True)], {}.get).everything
 
 
 # ── The change, in a real repository ─────────────────────────────────────────────────────────────

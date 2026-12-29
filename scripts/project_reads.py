@@ -53,7 +53,7 @@ import subprocess
 import sys
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
-from functools import cached_property
+from functools import cache, cached_property
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -174,10 +174,8 @@ class Tree:
             python = suffix == ".py" or (not suffix and _is_python(path))
             if not python and suffix not in TEXT_SUFFIXES:
                 continue
-            text = path.read_text(encoding="utf-8", errors="replace")
-            mentions = python_mentions(text, name) if python else text_mentions(text, name)
-            said = {match[2].rsplit("/", 1)[-1] for match in _QUOTED.finditer(text)} if own else set()
-            found.files.update(document for document in own if PurePosixPath(document).name in said)
+            mentions, quoted = said_by(path.read_text(encoding="utf-8", errors="replace"), name, python)
+            found.files.update(document for document in own if PurePosixPath(document).name in quoted)
             for mention in mentions:
                 self._place(mention, project, found)
         return found
@@ -219,6 +217,14 @@ class Mention:
     exact: bool = False  # relative to `base` and nothing else
     imported: bool = False
     whole: bool = False
+
+
+@cache
+def said_by(text: str, name: str, python: bool) -> tuple[list[Mention], frozenset[str]]:
+    """Every mention in one file, and the last part of every string it quotes. Kept: two trees of one checkout that
+    differ by a removed file (`select_checks.py`) read the same source."""
+    mentions = list(python_mentions(text, name) if python else text_mentions(text, name))
+    return mentions, frozenset(match[2].rsplit("/", 1)[-1] for match in _QUOTED.finditer(text))
 
 
 def declared(directory: Path) -> set[str]:

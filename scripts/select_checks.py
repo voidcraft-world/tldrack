@@ -166,7 +166,14 @@ def select(tree: Tree, changes: Iterable[Change], before: Callable[[str], str | 
     for job in ALWAYS:
         chosen.add(job, "always")
     kinds = suites(tree)
+    gone = {change.path for change in changes} - tree.files
+    if gone:
+        # A suite that still names a removed file is the one its removal breaks, and only a file of the tree is a
+        # dependency: read the source again with what was removed counted in.
+        tree = Tree(tree.root, tree.files | gone)
     for change in changes:
+        if change.path in gone and PurePosixPath(change.path).name in MANIFESTS:
+            return everything(tree, f"`{change.path}` is gone, and a project with it")
         if decides_the_checks(change.path):
             return everything(tree, f"`{change.path}` decides what the checks do")
         if not place(tree, kinds, change, before, chosen):
