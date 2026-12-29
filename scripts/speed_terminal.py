@@ -29,6 +29,9 @@ and never read; and `keys_wrong_pane`, read by another session's process, which 
 NOT IN ANY NUMBER: the CLI is a stand-in, so what a real one takes to start, and a model to answer, is not here. The browser is
 headless on this machine's own GPU, as `speed_browser.py` says, so what a display adds is not either.
 
+THE COST OF THE PROBE is in every number, on both sides of a comparison: a key each `key_ms` from the press on, a look at the terminal's
+own buffer in each of its frames, and a page that says what happened as it happens. Fewer keys (`COUNTS`) say what the typing adds.
+
 THE FIXTURE IS PUT BACK after each launch (`forget`): its session and its tree and branch go, and the next one starts once the
 bridge lists what it listed before. The row of a session that ended stays with the bridge, on both sides of a comparison.
 
@@ -78,11 +81,13 @@ PARTS = {
 #: The parts that only a launch has.
 OF_A_LAUNCH = {"answer": LAUNCHES, "checkout": ("tree",)}
 
+SCENE_CHECK = "on in every _3d number and off in every _flat one, each looked for in the page"
+
 #: The row every wait starts from, and the ones that are switched to.
 HOME = f"{PREFIX}00"
 TARGETS = tuple(f"{PREFIX}{n:02d}" for n in range(1, 11))
 #: `speed-terminal.ts` `Counts`: twenty switches of each kind in each scene, which is what a tail is read from.
-COUNTS = {"rounds": 2, "launches": 3}
+COUNTS = {"rounds": 2, "launches": 3, "key_ms": 20}
 
 
 def metrics() -> tuple[Metric, ...]:
@@ -122,12 +127,9 @@ def take(trial: Trial, found: Mapping[str, Any]) -> None:
 
 
 def run_terminals(trial: Trial) -> None:
-    node = shutil.which("node")
-    if node is None:
-        raise CaseError("no node to drive the browser with")
     busy = trial.busy
-    trial.condition("power", power_mode())
-    trial.condition("scene", "on in every _3d number and off in every _flat one, each looked for in the page")
+    for name, value in (("scene", SCENE_CHECK), ("power", power_mode())):
+        trial.condition(name, value)
     for counter in (*CASE.counters, *CASE.must_be_zero):
         trial.count(counter, 0)
     config = {
@@ -143,6 +145,8 @@ def run_terminals(trial: Trial) -> None:
     with tempfile.TemporaryDirectory(prefix="speed-terminal-") as folder:
         path = Path(folder) / "config.json"
         path.write_text(json.dumps(config), encoding="utf-8")
+        if (node := shutil.which("node")) is None:
+            raise CaseError("no node to drive the browser with")
         argv = [node, "--import", "./tests/register.mjs", str(DRIVER.relative_to(UI)), str(path)]
         with busy.bursts() as traffic:
             for found in findings(argv):

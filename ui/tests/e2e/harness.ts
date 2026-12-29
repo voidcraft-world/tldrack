@@ -34,6 +34,10 @@
  * `POST /lead/spawn` starts one of those in a worktree and the bridge types its brief: owned by `scripts/review_double.py`.
  * The steps of a playbook run (`build_playbook`) are the same doubles, started by the bridge's own engine.
  *
+ * A TREE THE PAGE MAKES (`start_rack({ bootstrap })`). The worktree plugin serves the repository its bridge starts in, which is this
+ * checkout: a press on the island of + NEW would make a worktree of it. With a `bootstrap` the bridge starts in a repository of the
+ * rack's own, whose bootstrap hook has that text and is pinned, so such a press stays under the rack's root.
+ *
  * THE BROWSER (`open_rack`, `open_phone`, `open_page`, `open_blank`). Playwright's Chromium, or the executable
  * `TLDRACK_E2E_BROWSER` names (a host with its own browser, or a Playwright cache older than the
  * library). With no browser a journey FAILS with the install line: a journey that skips is a
@@ -200,16 +204,21 @@ function write_profiles(root: string, workers: boolean): string {
 type RackDoubles = { reviewer?: undefined; lesson_draw?: undefined } | { reviewer: 'double'; lesson_draw?: number };
 
 /** `scene`: this journey's rack pages draw the 3D view, as a new operator's do (module docstring § THE 3D VIEW). */
-type RackOptions = RackDoubles & { scene?: boolean };
+type RackOptions = RackDoubles & { scene?: boolean; bootstrap?: string };
 
 /** Start a sealed rack serving this checkout. One per journey file; `stop_rack` (or the file's end)
  *  stops it. Refuses, as dev_rack.py does, while anything holds a dev port. */
-export async function start_rack({ reviewer, lesson_draw, scene = false }: RackOptions = {}): Promise<Rack> {
+export async function start_rack({ reviewer, lesson_draw, scene = false, bootstrap }: RackOptions = {}): Promise<Rack> {
     if (run.rack) throw new Error(`a rack is already up at ${run.rack.url}: one per journey file`);
     run.scene = scene;
     const root = fresh_root();
     try {
         const page_dir = page_for(root);
+        if (bootstrap !== undefined) {
+            repository_at(root);
+            mkdirSync(join(root, '.tldrack'));
+            writeFileSync(join(root, '.tldrack', 'bootstrap.sh'), bootstrap);
+        }
         const workers = lesson_draw !== undefined;
         const double = ['python', REVIEW_DOUBLE, ...(workers ? ['--lesson-draw', String(lesson_draw)] : [])];
         const line = reviewer
@@ -219,7 +228,7 @@ export async function start_rack({ reviewer, lesson_draw, scene = false }: RackO
             'scripts/dev_rack.py start',
             // The line carries the page: module docstring § THE RACK owns why.
             spawnSync('python3', [DEV_RACK, 'start', '--root', root, '--tldrack', line], {
-                cwd: REPO_DIR,
+                cwd: bootstrap === undefined ? REPO_DIR : root,
                 encoding: 'utf8',
                 timeout: 180_000,
             }),
@@ -231,6 +240,11 @@ export async function start_rack({ reviewer, lesson_draw, scene = false }: RackO
     }
     const record = JSON.parse(readFileSync(join(root, 'rack.json'), 'utf8')) as { root: string; port: number; status_port: number };
     run.rack = { root: record.root, port: record.port, status_port: record.status_port, url: `http://127.0.0.1:${record.status_port}/` };
+    if (bootstrap !== undefined) {
+        const { root: trees } = await bridge_json<{ root: string }>('/plugin/worktree/state');
+        if (!resolve(trees).startsWith(`${root}/`)) throw new Error(`a new tree would be made at ${trees}, outside the rack`);
+        await bridge_json('/plugin/worktree/trust-hook', post_json({ sha256: createHash('sha256').update(bootstrap).digest('hex') }));
+    }
     return run.rack;
 }
 
@@ -399,7 +413,10 @@ export async function launched_lead(session: string, reviews?: { plan_key: strin
 
 /** The repository of the rack's worktree plugin, made the first time it is asked for. */
 function rack_repository(): string {
-    const { root } = current_rack();
+    return repository_at(current_rack().root);
+}
+
+function repository_at(root: string): string {
     if (!existsSync(join(root, '.git'))) {
         git_in(root, 'init', '-q', '-b', 'main');
         git_in(root, 'commit', '-q', '--allow-empty', '-m', 'Start');

@@ -10,16 +10,21 @@
  * rack has one launch profile (`page-loads.e2e.ts` owns why the button reads that way).
  */
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { Frame, Page } from 'playwright';
 import {
     UI_TIMEOUT_MS,
     arg_session,
     close_session,
+    current_rack,
     eventually,
     open_rack,
     row_names,
+    select_row,
     snapshot,
+    spawn_shell,
     start_rack,
     stop_rack,
     terminal_arg,
@@ -106,19 +111,26 @@ describe('+ NEW makes a session', () => {
  *  the launch above is on one with no agent account. */
 describe('a launch timed from the press to the first key', () => {
     const HELD = 1_500;
+    const HOME = 'journey-home';
     const letters = letter_source();
     let held_answer = 0;
     let page: Page;
     let stand_ins: StandIns;
     let heard: Awaited<ReturnType<typeof record_terminals>>;
 
-    async function launch(): Promise<Opened> {
+    /** The parts of `opened` that took longer than those of `plain` by about what was held back. */
+    const moved = (plain: Opened, opened: Opened): string[] =>
+        Object.keys(plain.parts).filter((part) => opened.parts[part]! - plain.parts[part]! > HELD / 2).toSorted();
+
+    async function launch(path: 'new' | 'tree' = 'new'): Promise<Opened> {
+        await select_row(page, HOME); // the terminal has left the last launch, whose name the next one may be given
+        await terminal_ready(page, HOME);
         const chip = page.getByTitle(/^Start a new INVENTED session/);
         if (!(await chip.isVisible())) await page.getByRole('button', { name: /^New session in / }).click({ timeout: UI_TIMEOUT_MS });
         await chip.click({ timeout: UI_TIMEOUT_MS });
         const known = (await snapshot()).sessions.map(({ session }) => session);
-        const button = page.getByRole('button', { name: 'HERE', exact: true });
-        const opened = await open_terminal({ page, heard, stand_ins, path: 'new', button, session: null, known, letters, limit_ms: 20_000 });
+        const button = path === 'new' ? page.getByRole('button', { name: 'HERE', exact: true }) : page.locator('.rack__fork-island');
+        const opened = await open_terminal({ page, heard, stand_ins, path, button, session: null, known, letters, limit_ms: 20_000 });
         const frame = await terminal_ready(page, opened.session);
         await terminal_shows(frame, 'its own stand-in', (row) => row.startsWith(`stand-in ${stand_ins.pane(opened.session)} `));
         await close_session(opened.session);
@@ -126,16 +138,16 @@ describe('a launch timed from the press to the first key', () => {
     }
 
     before(async () => {
-        const rack = await start_rack({ reviewer: 'double' });
+        const rack = await start_rack({ reviewer: 'double', bootstrap: 'sleep "$(cat "$2/hold" || echo 0)"\n' }); // $2: the main checkout, here the rack's root
         stand_ins = new StandIns(rack.root, 'python3');
         stand_ins.replace_claude();
         page = await open_rack();
         heard = await record_terminals(page);
         await page.route('**/spawn', async (route) => {
-            const answer = await route.fetch();
             await new Promise((done) => setTimeout(done, held_answer));
-            await route.fulfill({ response: answer });
+            await route.continue(); // `fulfill` would leave no timing of the answer in the page
         });
+        await spawn_shell(HOME);
         await page.reload();
     });
     after(() => stop_rack());
@@ -146,9 +158,16 @@ describe('a launch timed from the press to the first key', () => {
         const answer_held = await launch().finally(() => { held_answer = 0; });
         stand_ins.delay(HELD);
         const start_held = await launch().finally(() => stand_ins.delay(0));
-        const more = (opened: Opened): string[] => Object.keys(plain.parts).filter((part) => opened.parts[part]! - plain.parts[part]! > HELD / 2).toSorted();
-        assert.deepEqual(more(answer_held), ['answer', 'key', 'reply', 'shown'], JSON.stringify([plain.parts, answer_held.parts]));
-        assert.deepEqual(more(start_held), ['accept', 'content', 'key', 'reply', 'shown'], JSON.stringify([plain.parts, start_held.parts]));
+        assert.deepEqual(moved(plain, answer_held), ['answer', 'key', 'reply', 'shown'], JSON.stringify([plain.parts, answer_held.parts]));
+        assert.deepEqual(moved(plain, start_held), ['accept', 'content', 'key', 'reply', 'shown'], JSON.stringify([plain.parts, start_held.parts]));
         for (const { keys } of [plain, answer_held, start_held]) assert.deepEqual([keys.wrong_pane, keys.lost], [0, 0]);
+    });
+
+    test("a slow bootstrap of a new worktree is in the wait for the page to turn to it", async () => {
+        const plain = await launch('tree');
+        writeFileSync(join(current_rack().root, 'hold'), String((2 * HELD) / 1000)); // the page asks for a new tree once a second: more than two of those
+        const held = await launch('tree');
+        assert.deepEqual(moved(plain, held), ['aim', 'key', 'reply', 'shown'], JSON.stringify([plain.parts, held.parts]));
+        for (const { keys } of [plain, held]) assert.deepEqual([keys.wrong_pane, keys.lost], [0, 0]);
     });
 });

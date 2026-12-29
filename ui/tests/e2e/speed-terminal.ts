@@ -7,7 +7,7 @@
  * THE PRESS is a real one, timed from the trusted event's own clock. The clock therefore starts before anything of the page runs, and
  * nothing here polls before it.
  *
- * THE KEYS start as soon as the press is handled, one letter each `KEY_MS`, for as long as nobody has answered: an operator who types
+ * THE KEYS start as soon as the press is handled, one letter each `key_ms`, for as long as nobody has answered: an operator who types
  * at once. Each goes where the browser sends it, which is the rack's page until the new terminal takes the keyboard. No window of
  * `WINDOW` letters is ever typed twice, so what a pane read says which keys those were (`match_keys`). `key` is when the process read
  * the first one that reached it. The key before that one did not reach it, so `key_step`, the time between the two, is how coarse
@@ -377,10 +377,12 @@ export interface Press {
     known?: readonly string[];
     letters: () => string;
     limit_ms: number;
+    /** Between two keys. */
+    key_ms?: number;
 }
 
 /** Press, type from then on, and say when the right terminal was painted and when its process read the first key. */
-export async function open_terminal({ page, heard, stand_ins, path, button, session, known = [], letters, limit_ms }: Press): Promise<Opened> {
+export async function open_terminal({ page, heard, stand_ins, path, button, session, known = [], letters, limit_ms, key_ms = KEY_MS }: Press): Promise<Opened> {
     if (session) await stand_ins.clear(session);
     await button.click({ trial: true, timeout: 15_000 });
     await button.hover({ timeout: 15_000 });
@@ -400,7 +402,7 @@ export async function open_terminal({ page, heard, stand_ins, path, button, sess
     };
     const replied = (): boolean => said().some(({ kind }) => kind === 'replied');
     for (let after = 0; after < KEYS_AFTER && performance.now() - began < limit_ms; after += replied() ? 1 : 0) {
-        await pause(Math.max(0, began + sent.length * KEY_MS - performance.now()));
+        await pause(Math.max(0, began + sent.length * key_ms - performance.now()));
         const letter = letters();
         sent.push({ letter, at: wall() });
         pressing.push(page.keyboard.press(letter).catch(() => undefined)); // the browser answers once a page took it: never waited for here
@@ -479,8 +481,10 @@ interface Config {
     counts: Counts;
 }
 
-/** `rounds`: fresh pages for each scene. In each, every target is opened twice, and each launch is made `launches` times. */
+/** `rounds`: fresh pages for each scene. In each, every target is opened twice, and each launch is made `launches` times. `key_ms`: between
+ *  two keys. Fewer keys say what typing adds to the times (`speed_terminal.py` § THE COST OF THE PROBE). */
 interface Counts {
+    key_ms: number;
     rounds: number;
     launches: number;
 }
@@ -571,7 +575,7 @@ class Visit {
             for (const [name, n] of Object.entries(keys)) say({ kind: 'count', counter: `keys_${name}`, n });
         };
         try {
-            const opened = await open_terminal({ page, heard, stand_ins, letters, path, limit_ms: LIMITS[path], ...press });
+            const opened = await open_terminal({ page, heard, stand_ins, letters, path, limit_ms: LIMITS[path], key_ms: this.config.counts.key_ms, ...press });
             tell(opened.keys);
             for (const [part, value] of Object.entries(opened.parts)) say({ kind: 'sample', metric: `${path}_${part}_${this.scene}`, value });
             say({ kind: 'sample', metric: 'key_step', value: opened.key_step });
