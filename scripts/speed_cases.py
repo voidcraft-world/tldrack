@@ -565,6 +565,10 @@ def block_lines(block: Block) -> list[str]:
     unread = max((trial.unread_files for trial in block.trials), default=0)
     if unread:
         out.append(f"  not searched for foreign writes: {unread} changed files of the operator's, too large to read")
+    # One that differs between runs says each of its values: such a block pairs with nothing.
+    for name in sorted({name for trial in block.trials for name in trial.conditions}):
+        values = dict.fromkeys(trial.conditions.get(name, "not said") for trial in block.trials)
+        out.append(f"  with {name}: {' | '.join(values)}")
     for metric in block.metrics:
         name, unit = metric["name"], metric["unit"]
         each = [trial.samples.get(name) or [] for trial in block.trials]

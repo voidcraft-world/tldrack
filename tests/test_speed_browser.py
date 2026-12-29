@@ -220,14 +220,12 @@ def test_the_rack_is_told_what_each_journey_looks_for(monkeypatch):
 
     def need(path, body=None, headers=None):
         asked.append((path, body, headers))
-        if path == "/lead/bind":
-            return {"key": "k"}
         return {"plans": [{"path": f"/p{n}", "plan": {"title": f"Plan {n}"}} for n in range(3)]}
 
     busy: Any = SimpleNamespace(
         tmux=lambda verb, *rest: tmux(verb, *(rest if verb == "send-keys" else ("-t", rest[-1]))),
-        client=SimpleNamespace(need=need, pane=lambda _: {"X-VC-Pane": "%7"}, origin="http://127.0.0.1:1"),
-        agents={speed_browser.LEAD: SimpleNamespace(conversation="c-1", transcript="/t", cwd="/w")},
+        client=SimpleNamespace(need=need, origin="http://127.0.0.1:1"),
+        lead_headers={"X-VC-Lead-Key": "k"},
         plan_paths=["/p0", "/p1", "/p2"],
         product=SimpleNamespace(python="python"),
         spec=SimpleNamespace(rows=50, plans=3),
@@ -236,11 +234,7 @@ def test_the_rack_is_told_what_each_journey_looks_for(monkeypatch):
         speed_browser.subprocess, "run", lambda *_, **__: SimpleNamespace(returncode=0, stdout="<html>", stderr="")
     )
     told = speed_browser.prepare_rack(busy)
-    assert ("/lead/escalate", {"X-VC-Pane": "%7", "X-VC-Lead-Key": "k"}) in [(path, headers) for path, _, headers in asked]
-    # The pane's own hook comes first, or the bridge has no proof that the conversation runs there.
-    hook, bind = ([path for path, *_ in asked].index(path) for path in ("/hook?event=UserPromptSubmit", "/lead/bind"))
-    assert hook < bind and asked[hook][2] == asked[bind][2] == {"X-VC-Pane": "%7"}
-    assert asked[hook][1]["session_id"] == asked[bind][1]["conversation"] == "c-1"
+    assert ("/lead/escalate", {"X-VC-Lead-Key": "k"}) in [(path, headers) for path, _, headers in asked]
     assert asked[-1][0:2] == ("/plan", {"path": "/p2", "plan": {"title": "Plan 2"}, "page": "<html>"})
     assert (told["plan_title"], told["page_title"], told["expected"]) == ("Plan 0", "Plan 2", {"rows": 50, "plans": 3})
     config = one(r"interface Config \{(.*?)\n\}", DRIVER)

@@ -168,16 +168,6 @@ def shell(busy: BusyRack, session: str, line: str) -> None:
     busy.tmux("send-keys", "-t", f"={session}:", "Enter")
 
 
-def lead_headers(busy: BusyRack) -> dict[str, str]:
-    """What a call of the LEAD's own carries, got as a LEAD gets it: its hook names its pane and its conversation, as the installed
-    relay does, and then it binds a key from that pane. The fixture's own hooks name a session, which proves nothing of a pane."""
-    pane, agent = busy.client.pane(LEAD), busy.agents[LEAD]
-    said = {"session_id": agent.conversation, "transcript_path": str(agent.transcript), "cwd": str(agent.cwd), "prompt": "Go on."}
-    busy.client.need("/hook?event=UserPromptSubmit", said, pane)
-    bound = busy.client.need("/lead/bind", {"conversation": agent.conversation}, pane)
-    return {**pane, "X-VC-Lead-Key": str(bound["key"])}
-
-
 def prepare_rack(busy: BusyRack) -> dict[str, Any]:
     """Give the rack what a journey must recognize, and answer the part of the driver's config that names it."""
     for session in (*PRESSED, TYPIST, SCROLLED, LEAD):
@@ -194,7 +184,7 @@ def prepare_rack(busy: BusyRack) -> dict[str, Any]:
         "assume": "the first one",
         "options": ["The first", "The second"],
     }
-    busy.client.need("/lead/escalate", asked, lead_headers(busy))
+    busy.client.need("/lead/escalate", asked, busy.lead_headers)
     plans = {row["path"]: row["plan"] for row in busy.client.need("/plans")["plans"]}
     path = busy.plan_paths[-1]
     written = subprocess.run(
