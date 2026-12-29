@@ -58,6 +58,9 @@ describe('the standalone Office in a small window', () => {
     async function assert_readable(size: { width: number; height: number }): Promise<void> {
         const at = `${size.width}x${size.height}`;
         const tag = await box_of(stale);
+        const canvas = await box_of(page.locator('.office__stage canvas'));
+        const row = await box_of(page.getByRole('status', { name: 'Current session' }));
+        assert.ok(canvas.y + canvas.height <= row.y, `3D canvas covers the session bar at ${at}: ${JSON.stringify({ canvas, row })}`);
         assert.ok(tag.x >= 0 && tag.y >= 0 && tag.x + tag.width <= size.width && tag.y + tag.height <= size.height, `STALE leaves the window at ${at}`);
         const others = { 'the activity map': map, 'the lens': page.getByLabel('Office vision'), 'the camera controls': page.locator('.office__tools') };
         for (const [name, part] of Object.entries(others)) {

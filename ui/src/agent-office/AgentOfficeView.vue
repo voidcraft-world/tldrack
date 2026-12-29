@@ -1558,10 +1558,11 @@ function state_color(agent: OfficeAgent): string {
     color: var(--color-text-primary, #e4edf2);
     overflow: hidden;
 }
-/* Give the camera and its overlays the space above the session row, even in a short pane. */
+/* An absolutely positioned stage with an auto end line reaches the grid's bottom
+   padding edge, covering the summary and current session. Stop at the first row. */
 .office__stage,
 .office__dock {
-    grid-area: 1 / 1;
+    grid-area: 1 / 1 / 2 / 2;
 }
 .office__stage {
     position: absolute;
