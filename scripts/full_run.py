@@ -96,7 +96,7 @@ def last_green(ask: Gh) -> str | None:
     """The commit of the newest green full run on `main`."""
     fields = "databaseId,status,conclusion,headSha"
     listed = json.loads(
-        ask("run", "list", "--branch", "main", "--workflow", WORKFLOW, "--limit", str(RUNS_BACK), "--json", fields)
+        ask("run", "list", "--branch", "scratch/full-run", "--workflow", WORKFLOW, "--limit", str(RUNS_BACK), "--json", fields)
     )
     return next((run["headSha"] for run in listed if state_of(ask, run) == GREEN), None)
 

@@ -505,7 +505,7 @@ def test_ci_ok_holds_the_run_to_the_selection():
 
 def test_the_full_set_is_the_gate_with_everything_every_night_and_by_hand():
     tree = workflow(FULL)
-    assert triggers(tree) == {"schedule", "workflow_dispatch"}
+    assert triggers(tree) == {"schedule", "workflow_dispatch", "push"}
     gate = tree["jobs"].children[full_run.GATE].children
     assert strip(gate["uses"].value) == f"./.github/workflows/{GATE}"
     assert gate["with"].children["everything"].value, "an empty reason selects by what changed"
