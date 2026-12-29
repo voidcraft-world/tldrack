@@ -33,6 +33,7 @@ import { use_terminal_fx } from '../composables/useTerminalFx.ts';
 import { fx_active } from '../engine/terminal/terminal-fx.ts';
 import { provide_activity_history } from './use-activity-history.ts';
 import { use_rack_layout } from './use-rack-layout.ts';
+import type { RackBoard } from '../playbooks/run-address.ts';
 import AgentRackComponent from './AgentRackComponent.vue';
 import { led_run, step_warning, waiting_decisions } from './lead-client.ts';
 import { create_bus_transport } from './rack-bus-transport.ts';
@@ -98,9 +99,12 @@ import { create_terminal_find } from './terminal-find.ts';
 const AgentHistoryPane = defineAsyncComponent(() => import('./AgentHistoryPane.vue'));
 const SessionInspector = defineAsyncComponent(() => import('./SessionInspector.vue'));
 const inspect_session = ref<string | null>(null);
+const PlaybooksPage = defineAsyncComponent(() => import('../playbooks/PlaybooksPage.vue'));
+const board = ref<RackBoard | null>(null);
 const history_open = ref(false);
 const history_query = ref('');
 function open_history(query: string): void {
+    board.value = null;
     history_query.value = query.trim();
     history_open.value = true;
 }
@@ -159,7 +163,7 @@ const remote =
 const same_origin = remote !== null && remote.bridge_origin === window.location.origin;
 // Every other client on this page (Laya's, the name card's) calls the same bridge.
 if (remote) set_bridge_origin(remote.bridge_origin);
-const http_transport = remote ? create_http_transport(remote) : null;
+const http_transport = remote ? create_http_transport(remote, { visible: () => !board.value, reveal: reveal_terminal }) : null;
 const transport: RackTransport = with_profile_availability(
     with_launch_directories(http_transport ?? create_bus_transport(), (path) => `${bridge_origin()}${path}`),
     (path) => `${bridge_origin()}${path}`
@@ -550,10 +554,25 @@ const wide_office = computed(() => !narrow.value && view.value === 'office' && c
 const quiet = ref(false);
 const usage_target = ref<HTMLElement | null>(null);
 const tools_height = useDevicePixelRail(46, () => 46).width;
+function open_board(target: RackBoard): void {
+    history_open.value = false;
+    view.value = 'normal';
+    board.value = { ...target };
+}
+function reveal_terminal(): void {
+    board.value = null;
+    mobile_pane.value = 'terminal';
+}
+function show_terminal(session: string): void {
+    reveal_terminal();
+    rack_transport.send('select', session);
+}
 function toggle_focus(): void {
+    board.value = null;
     view.value = focus_mode.value ? 'normal' : 'focus';
 }
 function toggle_office_view(): void {
+    board.value = null;
     if (wide_office.value) {
         view.value = 'normal';
         return;
@@ -563,8 +582,9 @@ function toggle_office_view(): void {
     view.value = 'office';
 }
 function toggle_columns(): void {
-    if (!focus_mode.value && !wide_office.value && canvas_layout.value === 'column') toggle_office_view();
+    if (!board.value && !focus_mode.value && !wide_office.value && canvas_layout.value === 'column') toggle_office_view();
     else {
+        board.value = null;
         canvas_layout.value = 'column';
         view.value = 'normal';
     }
@@ -572,7 +592,7 @@ function toggle_columns(): void {
 watch(canvas_layout, (value) => {
     if (value !== 'column') view.value = 'normal';
 });
-const canvas_shown = computed<boolean>(() => !narrow.value && canvas_layout.value !== 'off');
+const canvas_shown = computed<boolean>(() => !board.value && !narrow.value && canvas_layout.value !== 'off');
 const canvas_src = computed<string | null>(() => canvas_page_url(canvas_bridge_origin, payload.value?.focused ?? null));
 const canvas_rack = computed(() => (payload.value ? office_rack(payload.value) : null));
 /** A verb from the Canvas office's menu. The guard: owned by engine/terminal/agent-office-link.ts — see the note there. */
@@ -606,7 +626,7 @@ const fitted = ref({ width: window.innerWidth, column_h: 0 });
 
 /** The width the rack/terminal split may use: the window, less a canvas column. */
 function rack_space(window_width = window.innerWidth): number {
-    const column = canvas_shown.value && canvas_layout.value === 'column' ? canvas_column_px.value : 0;
+    const column = !narrow.value && canvas_layout.value === 'column' ? canvas_column_px.value : 0;
     return window_width - column;
 }
 
@@ -648,6 +668,7 @@ function save_preset(): void {
     });
 }
 function restore_preset(): void {
+    board.value = null;
     const saved = presets.value.get(project.value);
     if (!saved) return;
     split_px.value = saved.rail;
@@ -854,7 +875,7 @@ function notify_closing(): void {
  * there.
  */
 function beat(): void {
-    bus.post(COMPANION_BUS.RACK_ALIVE, { visible: !document.hidden && document.hasFocus() });
+    bus.post(COMPANION_BUS.RACK_ALIVE, { visible: !board.value && !document.hidden && document.hasFocus() });
 }
 
 /**
@@ -957,7 +978,7 @@ onBeforeUnmount(() => {
                 :rack="payload"
                 :wide_office="wide_office"
                 :focus="focus_mode"
-                :columns="!focus_mode && !wide_office && canvas_layout === 'column'"
+                :columns="!board && !focus_mode && !wide_office && canvas_layout === 'column'"
                 :quiet="quiet"
                 :saved="has_preset"
                 @office="toggle_office_view"
@@ -967,11 +988,17 @@ onBeforeUnmount(() => {
                 @save="save_preset"
                 @restore="restore_preset"
                 @history="open_history"
-                @select="rack_transport.send('select', $event)"
+                @select="show_terminal"
             >
                 <div v-if="focus_mode" ref="usage_target" class="focus-usage"></div>
             </RackTools>
-            <div ref="list_column" v-show="!focus_mode" class="rack-window__list" :style="{ flexBasis: narrow ? undefined : rack_width }">
+            <div
+                ref="list_column"
+                v-show="!focus_mode"
+                :inert="narrow && !!board"
+                class="rack-window__list"
+                :style="{ flexBasis: narrow ? undefined : rack_width }"
+            >
                 <!-- The rail is a wrapper, not noise. AgentRackComponent's root
                      is `height: 100%` on purpose; as a direct flex child beside
                      the dock bar that 100% would resolve against the WHOLE
@@ -984,7 +1011,10 @@ onBeforeUnmount(() => {
                         :transport="rack_transport"
                         :usage_target="usage_target"
                         :open_history="open_history"
-                        :metrics_visible="!wide_office && !history_open && (!narrow || mobile_pane === 'terminal')"
+                        :open_board="open_board"
+                        :board="board"
+                        @terminal="board = null"
+                        :metrics_visible="!board && !wide_office && !history_open && (!narrow || mobile_pane === 'terminal')"
                         :render_options="render_options"
                         :next_step_target="canvas_shown ? `#${NEXT_STEP_SLOT_ID}` : null"
                         :lead_decisions_target="canvas_shown ? `#${LEAD_DECISIONS_SLOT_ID}` : null"
@@ -1044,7 +1074,7 @@ onBeforeUnmount(() => {
                     :session="payload?.focused ?? null"
                     :bridge_origin="canvas_bridge_origin"
                     :style="{ flex: `0 0 ${canvas_under_px}px` }"
-                    @select="rack_transport.send('select', $event)"
+                    @select="show_terminal"
                     @find="on_find"
                     @office_action="on_office_action"
                     @office_repo="on_office_repo"
@@ -1136,7 +1166,12 @@ onBeforeUnmount(() => {
             ></div>
 
             <div
-                v-if="!history_open && (step_alert || (!narrow && canvas_agent && !wide_office)) && (!narrow || mobile_pane === 'terminal')"
+                v-if="
+                    !board &&
+                    !history_open &&
+                    (step_alert || (!narrow && canvas_agent && !wide_office)) &&
+                    (!narrow || mobile_pane === 'terminal')
+                "
                 :class="step_alert ? 'rack-window__step-limit' : 'terminal-info'"
                 role="status"
                 tabindex="0"
@@ -1156,6 +1191,7 @@ onBeforeUnmount(() => {
                     <strong :title="focused_name">{{ focused_name }}</strong>
                     <span v-if="canvas_agent.context_left != null">{{ canvas_agent.context_left }}% context left</span>
                     <b>{{ terminal_profile }}</b>
+                    <button v-if="canvas_agent.playbook" type="button" @click="open_board(canvas_agent.playbook)">Back to playbook</button>
                     <button v-if="inspectable" type="button" aria-haspopup="dialog" @click="inspect_session = inspectable">Details</button>
                 </template>
             </div>
@@ -1163,7 +1199,7 @@ onBeforeUnmount(() => {
                  page's own: ttyd already serves a terminal, and a second one here
                  would be a ~345 KB chunk and a second status subscriber. -->
             <div
-                v-show="!wide_office"
+                v-show="!board && !wide_office"
                 class="rack-window__screen"
                 :style="{
                     marginTop: step_alert || (!narrow && canvas_agent) ? 'calc(var(--tools) + var(--info))' : 'var(--tools)',
@@ -1173,7 +1209,7 @@ onBeforeUnmount(() => {
                     ref="term_frame"
                     class="rack-window__term"
                     :class="{ 'rack-window__term--full': step_alert }"
-                    :inert="history_open"
+                    :inert="history_open || !!board"
                     title="Agent terminal"
                     :allow="TTYD_FRAME_ALLOW"
                     :sandbox="TTYD_FRAME_SANDBOX"
@@ -1185,6 +1221,7 @@ onBeforeUnmount(() => {
                         browser_prefs.effects &&
                         fx_active(fx_options) &&
                         !history_open &&
+                        !board &&
                         (!narrow || mobile_pane === 'terminal') &&
                         ttyd_src !== 'about:blank'
                     "
@@ -1214,7 +1251,7 @@ onBeforeUnmount(() => {
                 :session="payload?.focused ?? null"
                 :bridge_origin="canvas_bridge_origin"
                 :style="{ flex: wide_office ? '1 1 auto' : `0 0 ${canvas_column_px}px` }"
-                @select="rack_transport.send('select', $event)"
+                @select="show_terminal"
                 @find="on_find"
                 @office_action="on_office_action"
                 @office_repo="on_office_repo"
@@ -1236,6 +1273,15 @@ onBeforeUnmount(() => {
                 @close="inspect_session = null"
             />
 
+            <PlaybooksPage
+                v-if="board"
+                class="rack-window__board"
+                :style="{ left: 'var(--rail)', top: 'var(--tools)' }"
+                :target="board"
+                :sessions="stale || frozen ? undefined : payload?.sessions"
+                @select="show_terminal"
+                @close="board = null"
+            />
             <AgentHistoryPane
                 v-if="history_open"
                 class="rack-window__history"
@@ -1257,9 +1303,10 @@ onBeforeUnmount(() => {
             <div class="mobilebar__panes" role="group" aria-label="Pane">
                 <button
                     class="mobilebar__pane"
-                    :class="{ 'mobilebar__pane--on': !history_open && mobile_pane === 'list' }"
+                    :class="{ 'mobilebar__pane--on': !board && !history_open && mobile_pane === 'list' }"
                     type="button"
                     @click="
+                        board = null;
                         history_open = false;
                         mobile_pane = 'list';
                     "
@@ -1268,9 +1315,10 @@ onBeforeUnmount(() => {
                 </button>
                 <button
                     class="mobilebar__pane"
-                    :class="{ 'mobilebar__pane--on': !history_open && mobile_pane === 'terminal' }"
+                    :class="{ 'mobilebar__pane--on': !board && !history_open && mobile_pane === 'terminal' }"
                     type="button"
                     @click="
+                        board = null;
                         history_open = false;
                         mobile_pane = 'terminal';
                     "
@@ -1280,7 +1328,7 @@ onBeforeUnmount(() => {
             </div>
             <!-- Only while the terminal is on screen: these type into it, and a
                  key that silently goes nowhere is worse than an absent one. -->
-            <div v-if="mobile_pane === 'terminal' && !history_open" class="mobilebar__keys">
+            <div v-if="mobile_pane === 'terminal' && !history_open && !board" class="mobilebar__keys">
                 <button
                     v-for="soft in SOFT_KEYS"
                     :key="soft.key"
@@ -1346,6 +1394,11 @@ onBeforeUnmount(() => {
     }
 }
 
+.rack-window__board {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+}
 .rack-window__history {
     position: absolute;
     inset: 0 0 0 auto;

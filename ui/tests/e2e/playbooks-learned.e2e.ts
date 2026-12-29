@@ -19,7 +19,7 @@ import { after, before, describe, test } from 'node:test';
 import type { Locator, Page } from 'playwright';
 import { PLAYBOOKS_PAGE } from '../../src/config/pages.ts';
 import {
-    type BoardHands, UI_TIMEOUT_MS, board_hands, eventually, open_page, save_directories, set_feature, start_rack, step_says, step_session_in,
+    type BoardHands, UI_TIMEOUT_MS, board_hands, eventually, open_page, open_rack, save_directories, set_feature, start_rack, step_says, step_session_in,
     step_sessions, stop_rack, watch, worker_brief,
 } from './harness.ts';
 
@@ -176,9 +176,21 @@ describe('a playbook from a starter that learns from its runs', { timeout: 240_0
 
     test('CLOSE SESSIONS ends the sessions of this run alone, and the playbook is as it was kept', async () => {
         assert.equal((await step_sessions()).length, first_run.length + 1);
-        await press('CLOSE SESSIONS');
-        await press('CLOSE SESSIONS? PRESS AGAIN');
-        await board.getByText('Sessions closed · 1', { exact: true }).waitFor({ timeout: UI_TIMEOUT_MS });
+        const rack = await open_rack();
+        await rack.locator('.row--playbook .row__name').click({ timeout: UI_TIMEOUT_MS });
+        const inline = rack.locator('.rack-window__board');
+        await inline.locator('.step').first().waitFor({ timeout: UI_TIMEOUT_MS });
+        await rack.setViewportSize({ width: 390, height: 810 });
+        assert.ok(await inline.evaluate((node) => node.scrollWidth <= node.clientWidth));
+        await rack.setViewportSize({ width: 1440, height: 900 });
+        await inline.getByRole('button', { name: 'Results', exact: true }).click({ timeout: UI_TIMEOUT_MS });
+        await inline.getByText('Nothing was behind', { exact: true }).first().waitFor({ timeout: UI_TIMEOUT_MS });
+        await inline.getByRole('button', { name: 'Close 1 session' }).click({ timeout: UI_TIMEOUT_MS });
+        assert.equal((await step_sessions()).length, first_run.length + 1);
+        await inline.getByRole('button', { name: 'CLOSE SESSIONS? PRESS AGAIN' }).click({ timeout: UI_TIMEOUT_MS });
+        await inline.getByText('Sessions closed · 1', { exact: true }).waitFor({ timeout: UI_TIMEOUT_MS });
+        await inline.locator('.cleanup').waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
+        await inline.getByRole('button', { name: 'Back to rack' }).click({ timeout: UI_TIMEOUT_MS });
         const left = async (): Promise<string[]> => (await step_sessions()).map(({ session }) => session).sort();
         await eventually('only the first run’s sessions are left', async () => (await left()).length === first_run.length);
         assert.deepEqual(await left(), [...first_run].sort());

@@ -65,7 +65,7 @@ import type { TerminalRenderOptions } from '../engine/terminal/terminal-render-o
 import type { RackAction, RackPayload, RackTransport } from './rack-transport.ts';
 import type { OpenWorkAnswer } from './open-work-client.ts';
 import type { PlaybookGroup, PlaybookSession } from '@tldrack/schemas/playbook-session.ts';
-import { open_group_board, open_run_board } from '../playbooks/run-address.ts';
+import { open_group_board, type RackBoard } from '../playbooks/run-address.ts';
 import {
     AUTO_PROFILE_ID,
     background_jobs_label,
@@ -100,6 +100,8 @@ const props = defineProps<{
     transport: RackTransport;
     settings_window?: boolean;
     usage_target?: HTMLElement | null;
+    open_board?: (target: RackBoard) => void;
+    board?: RackBoard | null;
     open_history?: (query: string) => void;
     render_options?: TerminalRenderOptions;
     metrics_visible?: boolean;
@@ -107,7 +109,7 @@ const props = defineProps<{
     lead_decisions_target?: string | null;
     plan_target?: string | null;
 }>();
-const emit = defineEmits<{ 'update:render_options': [TerminalRenderOptions]; inspect: [session: string] }>();
+const emit = defineEmits<{ 'update:render_options': [TerminalRenderOptions]; inspect: [session: string]; terminal: [] }>();
 
 const payload = ref<RackPayload | null>(null);
 import {
@@ -173,7 +175,7 @@ import type { RackSearchHit } from './chat-search.ts';
 import { create_rack_metric_recorder } from './rack-metrics.ts';
 import NextStepCard from './NextStepCard.vue';
 import LeadDecisionsCard from './LeadDecisionsCard.vue';
-import PlanCard from './PlanCard.vue';
+const PlanCard = defineAsyncComponent(() => import('./PlanCard.vue'));
 import PlanPick from './PlanPick.vue';
 import { ask_for_review, press_review } from './findings-window.ts';
 import { followed_plan, plan_card, type PlanCard as PlanCardView, type PlanCompleteRequest } from './plan-client.ts';
@@ -702,6 +704,7 @@ function send(action: RackAction, session?: string, value?: string): void {
     // pointer event mid-transition would otherwise post an action nobody is
     // listening for, which reads to the operator as the click having worked.
     if (frozen.value) return;
+    if (action === 'select' || action === 'new' || action === 'worktree') emit('terminal');
     metric_recorder.action(action, session);
     report_press(action, session);
     props.transport.send(action, session, value);
@@ -1737,7 +1740,21 @@ function name_locked(row: RackRow): boolean {
 /** The name is a rename door only on the row the terminal shows; on every other row it is part
  *  of the row, and a press switches to it (`on_name_click`). A dim row has no terminal to show. */
 function name_renames(row: RackRow): boolean {
-    return row.focused === true || row.dim === true;
+    return (!props.board && row.focused === true) || row.dim === true;
+}
+
+function selected_row(row: RackRow): boolean {
+    return props.board ? row.playbook_group?.playbook === props.board.playbook : !!row.focused;
+}
+
+function show_board(target: RackBoard): void {
+    (props.open_board ?? open_group_board)(target);
+}
+
+function press_row(row: RackRow): void {
+    const group = row.playbook_group;
+    if (group) show_board({ playbook: group.playbook, run: group.run?.id });
+    else if (row.kind === 'session' && !row.dim && row.session && editing.value !== row.session) send('select', row.session);
 }
 
 function group_mark_title({ title, run }: PlaybookGroup): string {
@@ -1882,7 +1899,7 @@ const fold_readouts = computed<Map<string, FamilyFoldReadout>>(
     () =>
         new Map(
             rows.value.flatMap((row) =>
-                row.kind === 'session' && row.node_id && folded.value.has(row.node_id)
+                row.kind === 'session' && !row.playbook_group && row.node_id && folded.value.has(row.node_id)
                     ? [[row.node_id, family_readout(row, rows.value, payload.value?.task_groups, asks_through_fold.value)] as const]
                     : []
             )
@@ -1956,7 +1973,7 @@ watch(list_el, (list, _, cleanup) => {
         if (frame !== undefined) cancelAnimationFrame(frame);
     });
 });
-watch(() => shown_rows.value.findIndex((row) => row.focused), measure_current, { flush: 'post' });
+watch(() => shown_rows.value.findIndex(selected_row), measure_current, { flush: 'post' });
 const pr_panel_prefix = useId();
 const row_groups = computed(() => {
     const groups = payload.value?.task_groups;
@@ -2815,7 +2832,8 @@ onUnmounted(() => {
                         {
                             'row--directory': is_directory_heading(row),
                             'row--service': shows_service_mark(row),
-                            'row--focused': row.focused,
+                            'row--focused': selected_row(row),
+                            'row--playbook': !!row.playbook_group,
                             'row--idle': row.state === 'free' && !asks_now(row),
                             'row--asking': asks_now(row),
                             'row--dim': row.dim && !row.playbook_group,
@@ -2824,11 +2842,9 @@ onUnmounted(() => {
                             'row--family': (row.child_count ?? 0) > 0,
                         },
                     ]"
-                    :aria-current="row.focused ? 'true' : undefined"
+                    :aria-current="selected_row(row) ? 'true' : undefined"
                     :style="family_depth_style(row)"
-                    @click="
-                        row.kind === 'session' && !row.dim && row.session && editing !== row.session ? send('select', row.session) : null
-                    "
+                    @click="press_row(row)"
                     @contextmenu="
                         row.kind === 'session' && !row.dim && row.session ? ($event.preventDefault(), start_rename(row.session)) : null
                     "
@@ -2931,8 +2947,7 @@ onUnmounted(() => {
                              with it. This spacer clears that step plus `--rack-depth-name-step`,
                              so a name keeps its family indent past its own mark. -->
                             <span v-if="row.depth" class="row__indent" aria-hidden="true">↳</span>
-                            <!-- The fold: one glyph button; its count lives in the folded line (`FamilyFoldLine.vue`).
-                             ← folds and → opens while it has focus, as in a tree. -->
+                            <!-- While the chevron has focus, ← folds and → opens as in a tree. -->
                             <button
                                 v-if="row.node_id && row.child_count"
                                 type="button"
@@ -2946,11 +2961,15 @@ onUnmounted(() => {
                                 @keydown.right.stop.prevent="is_folded(row) && toggle_family(row)"
                             >
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
-                                    <path :d="is_folded(row) ? mdiUnfoldMoreHorizontal : mdiUnfoldLessHorizontal" /></svg
-                                ><kbd class="fui-key" aria-hidden="true">{{ is_folded(row) ? '→' : '←' }}</kbd>
+                                    <path
+                                        v-if="row.playbook_group"
+                                        :d="is_folded(row) ? 'M9 5l7 7-7 7-1.5-1.5L13 12 7.5 6.5Z' : 'M5 9l7 7 7-7-1.5-1.5L12 13 6.5 7.5Z'"
+                                    />
+                                    <path v-else :d="is_folded(row) ? mdiUnfoldMoreHorizontal : mdiUnfoldLessHorizontal" /></svg
+                                ><kbd v-if="!row.playbook_group" class="fui-key" aria-hidden="true">{{ is_folded(row) ? '→' : '←' }}</kbd>
                             </button>
                             <span
-                                v-if="row.child_count && row.attention_count && !is_folded(row)"
+                                v-if="row.child_count && row.attention_count && !row.playbook_group && !is_folded(row)"
                                 class="fui-tag"
                                 :title="'Sessions in this family waiting for you'"
                                 >{{ row.attention_count }} need you</span
@@ -2962,7 +2981,7 @@ onUnmounted(() => {
                                 class="row__role-mark row__role-mark--door"
                                 :aria-label="group_mark_title(row.playbook_group)"
                                 :title="group_mark_title(row.playbook_group)"
-                                @click.stop="open_group_board(row.playbook_group)"
+                                @click.stop="press_row(row)"
                             >
                                 <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="role_icons.playbook" /></svg>
                             </button>
@@ -2973,7 +2992,7 @@ onUnmounted(() => {
                                 class="row__role-mark row__role-mark--door"
                                 :aria-label="playbook_mark_title(row.playbook)"
                                 :title="playbook_mark_title(row.playbook)"
-                                @click.stop="open_run_board(row.playbook.run)"
+                                @click.stop="show_board(row.playbook)"
                             >
                                 <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="role_icons.playbook" /></svg>
                             </button>
@@ -3045,7 +3064,7 @@ onUnmounted(() => {
                              session `/spawn` is still building disables it; a loading pane must
                              still take the press it queues. -->
                             <template v-else>
-                                <span v-if="row.focused" class="row__mark" aria-hidden="true">▶</span>
+                                <span v-if="row.focused && !board" class="row__mark" aria-hidden="true">▶</span>
                                 <!-- The name, then its worktree and PR status: on one line when both fit,
                                  the status under the name when they do not. -->
                                 <span class="row__title">
@@ -3093,6 +3112,18 @@ onUnmounted(() => {
                                     :title="mission_title(row.session) ?? undefined"
                                     :aria-label="mission_title(row.session) ?? undefined"
                                     >◆</span
+                                >
+                                <span
+                                    v-if="row.playbook_group && session_stats === 'on'"
+                                    class="row__progress"
+                                    :title="row.child_count === 1 ? '1 session' : row.child_count + ' sessions'"
+                                    >{{ row.child_count }}</span
+                                >
+                                <span
+                                    v-if="row.playbook_group && row.attention_count"
+                                    class="fui-tag fui-tag--warn"
+                                    :title="row.attention_count + (row.attention_count === 1 ? ' needs you' : ' need you')"
+                                    >! {{ row.attention_count }}</span
                                 >
                                 <!-- The count, beside the mission it may serve; its open item is the title.
                                  Chosen by `terminal-status-logic.ts::parse_row_progress`. -->
@@ -3296,11 +3327,11 @@ onUnmounted(() => {
                             :title="`${role_segment(row, 'context')!.text.replace(' left', '')} of the context window left`"
                             >{{ role_segment(row, 'context')!.text.replace(' left', '') }}</span
                         >
-                        <span v-else-if="!shows_service_mark(row)" class="row__ctx-col" />
+                        <span v-else-if="!row.playbook_group && !shows_service_mark(row)" class="row__ctx-col" />
 
                         <!-- PROFILE: every row, so the column reads top to bottom;
                          `—` is "no account on record", never a blank. -->
-                        <span v-if="show_who_column && !shows_service_mark(row)" class="row__who">
+                        <span v-if="show_who_column && !row.playbook_group && !shows_service_mark(row)" class="row__who">
                             <!-- MODEL: every live row, when the rack is wide enough
                              (the container query on `.row__model`). -->
                             <span v-if="row_model(row)" class="row__model" :title="`Running ${row_model(row)}`">{{ row_model(row) }}</span>
@@ -3395,7 +3426,7 @@ onUnmounted(() => {
                          mounted (`lead_decisions_target`), else right under the row. Ahead of
                          the next-step card: a decision is the operator's to make. -->
                         <Teleport
-                            v-if="row.focused && lead_card"
+                            v-if="!board && row.focused && lead_card"
                             defer
                             :to="lead_decisions_target || 'body'"
                             :disabled="!lead_decisions_target"
@@ -3429,7 +3460,12 @@ onUnmounted(() => {
                         <!-- The OPENED row's card: in the canvas pane when one is
                          mounted (`next_step_target`), else right under the row. A `none`
                          shows its reason here only. -->
-                        <Teleport v-if="row.focused && row.next_step" defer :to="next_step_target || 'body'" :disabled="!next_step_target">
+                        <Teleport
+                            v-if="!board && row.focused && row.next_step"
+                            defer
+                            :to="next_step_target || 'body'"
+                            :disabled="!next_step_target"
+                        >
                             <NextStepCard
                                 :class="{ row__card: !next_step_target }"
                                 :step="row.next_step"
@@ -3521,7 +3557,7 @@ onUnmounted(() => {
             </ul>
 
             <button v-if="jump" type="button" class="rack__jump" @click="reveal_current">
-                {{ jump }} {{ payload?.sessions.find((s) => s.session === payload?.focused)?.auto_name || payload?.focused }}
+                {{ jump }} {{ shown_rows.find(selected_row)?.auto_name || payload?.focused }}
             </button>
             <MissionBar
                 v-if="missions"
@@ -4696,6 +4732,10 @@ onUnmounted(() => {
     align-items: center;
     gap: 4px 7px;
     min-width: 0;
+}
+.row--playbook .row__main {
+    grid-column: 2 / -1;
+    flex-wrap: nowrap;
 }
 .row--service .row__main {
     grid-column: 2 / -1;

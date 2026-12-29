@@ -219,10 +219,14 @@ ASK FIRST and the other rules in the brief are instructions to the agent. The ra
 The agent's actual permissions depend on its CLI, permission mode and account. **STOP** prevents further
 steps from starting. Sessions already at work continue.
 
-The rack draws every session of a playbook under its title, with how many steps are done. A minute after a step is
-checked off, its idle session closes. The result stays on the board, and **↺** reopens the session. One that you
-have open, starred, paused or wrote to again stays. So does one that asks you something, holds a line you did not
-send, or has an open pull request from its worktree. To keep them all, turn off **Close finished playbook steps** under **Settings → Features**.
+Click a playbook title in the rack to open its board and step details beside the session list. The chevron folds or
+expands its sessions. Select a step to see its result, or open its session to return to the terminal. When the run ends,
+press **Close sessions** twice to close only that run’s idle sessions. Busy sessions and those waiting for you stay open.
+
+A minute after a step is checked off, its idle session closes. The result stays on the board, and **↺** reopens the
+session. One that you have open, starred, paused or wrote to again stays. So does one that asks you something,
+holds a line you did not send, or has an open pull request from its worktree. To keep them all, turn off
+**Close finished playbook steps** under **Settings → Features**.
 
 [![A running playbook. The client tests are running, the server agent has a question, and integration tests and a manual review are waiting.](docs/images/playbooks.webp)](docs/images/playbooks.webp)
 
