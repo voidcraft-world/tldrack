@@ -355,3 +355,6 @@ def worked_since(tree: Mapping | None, held: Mapping | None, turn_began: float, 
     if tree["by"] == BY_CWD or held is None:
         return turn_began > moment
     return held.get("turn", held["at"]) > moment
+
+
+# demonstration of a bridge change; never merged
