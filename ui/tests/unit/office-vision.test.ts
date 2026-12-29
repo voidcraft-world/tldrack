@@ -30,6 +30,19 @@ test('dependency paths follow nested live parents and leave independent sessions
     assert.equal(dependency_vision(build_office(rack.sessions.slice(2)), 'review'), null);
 });
 
+test('team links cross directory boundaries and ignore unrelated neighbours', () => {
+    const sessions = rack.sessions.map(row => ({ ...row, repo: row.session === 'worker' ? 'ui' : 'api' }));
+    const layout = build_office(sessions, 'worker', 'projects');
+    const vision = dependency_vision(layout, 'worker')!;
+    assert.equal(layout.rooms.length, 2);
+    assert.deepEqual(vision.links, [
+        { parent: 'worker', child: 'review', returning: true },
+        { parent: 'lead', child: 'worker', returning: false },
+    ]);
+    assert.equal(vision.shades.get('solo'), SHADE.dim);
+    assert.equal(dependency_vision(layout, 'solo'), null);
+});
+
 test('heat follows actual samples, caps CPU, and stripes both ways a session can need the operator', () => {
     const context = thermal_vision('context', rack, new Map(), 0);
     assert.equal(context.shades.get('lead'), 0.75);

@@ -20,22 +20,19 @@ export interface OfficeVision {
 export const SHADE = { normal: -1, dim: -2, linked: -3, waiting: 2 } as const;
 
 export function dependency_vision(layout: OfficeLayout, session: string | null): OfficeVision | null {
-    const room = layout.rooms.find(
-        (candidate) => candidate.kind === 'team' && candidate.desks.some((desk) => desk.agent.session === session)
-    );
-    if (!room) return null;
+    const desks = layout.rooms.flatMap((room) => room.desks);
+    const team = desks.find((desk) => desk.agent.session === session)?.agent.team;
+    if (!team) return null;
     const links: TeamLink[] = [];
     const shades = new Map<string, number>();
-    for (const { agent } of room.desks) {
-        if (!agent.parent) continue;
+    for (const { agent } of desks) {
+        if (agent.team !== team || !agent.parent) continue;
         links.push({ parent: agent.parent, child: agent.session, returning: agent.pose === 'waiting' || agent.state === 'done' });
         shades.set(agent.parent, SHADE.linked);
         shades.set(agent.session, SHADE.linked);
     }
     if (!session || !shades.has(session)) return null;
-    for (const other of layout.rooms) {
-        for (const { agent } of other.desks) if (!shades.has(agent.session)) shades.set(agent.session, SHADE.dim);
-    }
+    for (const { agent } of desks) if (!shades.has(agent.session)) shades.set(agent.session, SHADE.dim);
     return { shades, links, readings: new Map() };
 }
 

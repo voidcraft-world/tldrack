@@ -10,12 +10,13 @@
  * Solid parts use the scene's baked-shading boxes (handed in, so one maker shades the whole office); the lid's
  * screen is an opaque canvas, like the wall monitor's.
  */
-import { BoxGeometry, CanvasTexture, Group, LinearMipmapLinearFilter, Mesh, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace } from 'three';
+import { type BoxGeometry, type BufferGeometry, type CanvasTexture, Group, Mesh, MeshBasicMaterial, PlaneGeometry } from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { office_texture } from './office-text.ts';
 import { BOARD_COLORS, type OfficeMachine } from './office-board.ts';
 import {
     GRAPH_PANELS,
     LAPTOP,
-    bench_size,
     graph_level,
     graph_max,
     graph_value_text,
@@ -29,7 +30,7 @@ export type BoxMaker = (width: number, height: number, depth: number, hex: numbe
 
 /** The lid's canvas: `paint_lid` lays out in `width` × `height`; the texture holds `density` times that, so a
  *  lid the camera draws large stays sharp without the layout changing. */
-const SCREEN = { width: 1024, height: 680, density: 1.5, fill: '#0d1113', line: '#8ccdaa', grid: '#1f2a2e' } as const;
+const SCREEN = { width: 1024, height: 680, density: 1.5, fill: '#081629', line: '#67efd1', grid: '#254158' } as const;
 
 /** A laptop's trim, office units: the screen's bezel each side, the lid's thickness, the status lamp. */
 const TRIM = { bezel: 0.12, lid: 0.1, lamp: { width: 0.3, height: 0.06, depth: 0.1, inset: 0.4 } } as const;
@@ -57,44 +58,49 @@ export function paint_lid(ctx: CanvasRenderingContext2D, machine: OfficeMachine,
     const tint = (color: string): string => (stale ? BOARD_COLORS.dim : color);
     ctx.fillStyle = SCREEN.fill;
     ctx.fillRect(0, 0, width, height);
-    const pad = 28;
-    const header = 78;
+    const pad = 24;
+    const header = 92;
+    ctx.fillStyle = '#18344b';
+    ctx.fillRect(0, 0, width, header - 16);
     ctx.textBaseline = 'middle';
-    ctx.font = '700 44px "SF Mono", Menlo, Consolas, monospace';
-    ctx.fillStyle = tint(BOARD_COLORS.head);
-    ctx.fillText(machine.label, pad, header / 2 + 6);
     const right = header_right(machine);
-    if (right) {
-        ctx.font = '600 32px "SF Mono", Menlo, Consolas, monospace';
-        ctx.fillStyle = tint(machine.alarm ? LEVEL_COLOR[machine.alarm] : BOARD_COLORS.text);
-        ctx.fillText(right, width - pad - ctx.measureText(right).width, header / 2 + 6);
-    }
+    ctx.font = '600 30px "SF Mono", Menlo, Consolas, monospace';
+    const right_width = Math.min(width * 0.56, ctx.measureText(right).width);
+    ctx.fillStyle = tint(machine.alarm ? LEVEL_COLOR[machine.alarm] : BOARD_COLORS.text);
+    if (right) ctx.fillText(right, width - pad - right_width, 41, right_width);
+    ctx.font = '700 43px "SF Mono", Menlo, Consolas, monospace';
+    ctx.fillStyle = tint(SCREEN.line);
+    ctx.fillText(machine.label, pad, 41, width - pad * 3 - right_width);
     const cols = 2;
     const rows = Math.ceil(GRAPH_PANELS.length / cols);
     const cell_w = (width - pad * (cols + 1)) / cols;
     const cell_h = (height - header - pad * rows) / rows;
     GRAPH_PANELS.forEach((panel, i) => {
-        const x = pad + (i % cols) * (cell_w + pad);
+        const left = pad + (i % cols) * (cell_w + pad);
         const y = header + Math.floor(i / cols) * (cell_h + pad);
+        const x = left + 16;
+        const w = cell_w - 32;
         const values = machine.graphs?.series[panel.field] ?? [];
-        const now = latest(values);
+        const now = latest(values) ?? (panel.field === 'swap' ? null : machine[panel.field]);
         const color = tint(LEVEL_COLOR[graph_level(panel.field, now)]);
-        ctx.font = '600 28px "SF Mono", Menlo, Consolas, monospace';
-        ctx.fillStyle = tint(BOARD_COLORS.dim);
-        ctx.fillText(panel.label, x, y + 16);
+        ctx.fillStyle = '#122b40';
+        ctx.fillRect(left, y, cell_w, cell_h);
+        ctx.font = '600 30px "SF Mono", Menlo, Consolas, monospace';
+        ctx.fillStyle = tint('#a9c4db');
+        ctx.fillText(panel.label, x, y + 30);
         const value = graph_value_text(panel, now);
-        ctx.fillStyle = now === null ? tint(BOARD_COLORS.dim) : color;
-        ctx.fillText(value, x + cell_w - ctx.measureText(value).width, y + 16);
-        const top = y + 38;
-        const box_h = cell_h - 42;
-        ctx.strokeStyle = SCREEN.grid;
-        ctx.lineWidth = 2;
-        ctx.strokeRect(x, top, cell_w, box_h);
+        ctx.font = '700 36px "SF Mono", Menlo, Consolas, monospace';
+        ctx.fillStyle = now === null ? BOARD_COLORS.dim : color;
+        ctx.fillText(value, x + w - ctx.measureText(value).width, y + 30);
+        const top = y + 57;
+        const box_h = cell_h - 68;
+        ctx.fillStyle = SCREEN.grid;
+        for (let row = 0; row <= 3; row++) ctx.fillRect(x, top + (row * box_h) / 3, w, 2);
         ctx.strokeStyle = color;
         ctx.fillStyle = color;
         ctx.lineWidth = 4;
         ctx.lineJoin = 'round';
-        for (const run of sparkline(values, graph_max(panel, values), cell_w - 8, box_h - 8)) {
+        for (const run of sparkline(values, graph_max(panel, values), w - 8, box_h - 8)) {
             if (run.length === 1) {
                 ctx.beginPath();
                 ctx.arc(x + 4 + run[0].x, top + 4 + run[0].y, 3, 0, Math.PI * 2);
@@ -104,6 +110,11 @@ export function paint_lid(ctx: CanvasRenderingContext2D, machine: OfficeMachine,
             ctx.beginPath();
             run.forEach((point, j) => (j ? ctx.lineTo : ctx.moveTo).call(ctx, x + 4 + point.x, top + 4 + point.y));
             ctx.stroke();
+            ctx.lineTo(x + 4 + run[run.length - 1].x, top + box_h);
+            ctx.lineTo(x + 4 + run[0].x, top + box_h);
+            ctx.globalAlpha = 0.17;
+            ctx.fill();
+            ctx.globalAlpha = 1;
         }
     });
     if (machine.graphs?.span_h) {
@@ -122,17 +133,40 @@ function lid_texture(machine: OfficeMachine, stale: boolean): CanvasTexture {
     if (!ctx) throw new Error('agent office: this browser gave no 2D canvas for a device lid');
     ctx.scale(SCREEN.density, SCREEN.density);
     paint_lid(ctx, machine, stale);
-    const texture = new CanvasTexture(canvas);
-    texture.colorSpace = SRGBColorSpace;
-    texture.minFilter = LinearMipmapLinearFilter;
-    texture.generateMipmaps = true;
-    texture.anisotropy = 16;
-    return texture;
+    return office_texture(canvas);
+}
+
+// One shared chassis, including the recessed keyboard, hinge, touchpad and front lip.
+function chassis(box: BoxMaker, body: number) {
+    const { width, base, depth } = LAPTOP;
+    const pieces = [
+        box(width, base, depth, 0xb4c9d8),
+        box(width - 0.1, 0.07, depth - 0.08, body).translate(0, -0.045, 0),
+        box(width - 0.36, 0.03, 1.51, 0x213143).translate(0, base / 2, -0.35),
+        box(1.56, 0.026, 0.82, 0x8199ae).translate(0, base / 2, 1),
+        box(1.48, 0.028, 0.74, 0xa3bacc).translate(0, base / 2 + 0.004, 1),
+        box(1.02, 0.05, 0.035, body).translate(0, 0.025, depth / 2),
+        box(width - 0.56, 0.14, 0.19, 0x1c2d41).translate(0, base / 2, -depth / 2 + 0.09),
+    ];
+    for (let row = 0; row < 5; row++) {
+        for (let col = 0; col < 14; col++) {
+            const space = row === 4 && col === 4;
+            if (row === 4 && col > 4 && col < 10) continue;
+            const key = box(space ? 1.82 : 0.27, 0.052, 0.236, row === 3 && col === 13 ? 0x66e6bf : 0x40546b);
+            const x = space ? 0 : (col - 6.5) * 0.31;
+            const z = -0.91 + row * 0.28;
+            pieces.push(key.translate(x, base / 2 + 0.033, z));
+            if (!space) pieces.push(box(0.069, 0.006, 0.026, 0xbdd5e4).translate(x - 0.035, base / 2 + 0.06, z - 0.032));
+        }
+    }
+    return mergeGeometries(pieces);
 }
 
 /** The parts every laptop shares: one geometry each, and the solid material. */
 interface BenchParts {
-    base: BoxGeometry;
+    base: BufferGeometry;
+    pedestal: BufferGeometry;
+    bezel: BoxGeometry;
     lid: BoxGeometry;
     lamp: BoxGeometry;
     screen: PlaneGeometry;
@@ -154,14 +188,18 @@ class Laptop {
         hinge.rotation.x = -LAPTOP.tilt;
         const lid = new Mesh(parts.lid, parts.solid);
         lid.position.y = LAPTOP.lid / 2;
+        const bezel = new Mesh(parts.bezel, parts.solid);
+        bezel.position.set(0, LAPTOP.lid / 2, TRIM.lid / 2);
         const screen = new Mesh(parts.screen, this.screen_material);
         screen.name = 'device-screen';
-        screen.position.set(0, LAPTOP.lid / 2, TRIM.lid / 2 + 0.006);
-        hinge.add(lid, screen);
+        screen.position.set(0, LAPTOP.lid / 2, TRIM.lid / 2 + 0.015);
+        hinge.add(lid, bezel, screen);
         const lamp = new Mesh(parts.lamp, this.lamp_material);
         lamp.name = 'device-lamp';
         lamp.position.set(LAPTOP.width / 2 - TRIM.lamp.inset, LAPTOP.base + TRIM.lamp.height / 2, LAPTOP.depth / 2 - TRIM.lamp.inset);
-        this.group.add(base, hinge, lamp);
+        const pedestal = new Mesh(parts.pedestal, parts.solid);
+        pedestal.name = 'device-bench';
+        this.group.add(pedestal, base, hinge, lamp);
         this.group.name = 'device';
     }
 
@@ -187,25 +225,25 @@ class Laptop {
 export class OfficeDeviceBench {
     readonly group = new Group();
     private readonly parts: BenchParts;
-    private readonly table: Mesh;
-    private readonly table_geometry: BoxGeometry;
     private readonly laptops = new Map<string, Laptop>();
     private count = 0;
 
     constructor(box: BoxMaker, hex: { body: number; bench: number }) {
         const solid = new MeshBasicMaterial({ vertexColors: true });
         this.parts = {
-            base: box(LAPTOP.width, LAPTOP.base, LAPTOP.depth, hex.body),
+            base: chassis(box, hex.body),
+            pedestal: mergeGeometries([
+                box(5.22, 0.16, 3.58, hex.bench).translate(0, -0.08, 0),
+                box(4.94, 0.24, 3.29, 0x19304a).translate(0, -0.27, 0),
+                box(4.52, 0.05, 0.055, 0x89ffda).translate(0, -0.25, 1.65),
+            ]),
+            bezel: box(LAPTOP.width - 0.055, LAPTOP.lid - 0.055, 0.022, 0x091424),
             lid: box(LAPTOP.width, LAPTOP.lid, TRIM.lid, hex.body),
             lamp: box(TRIM.lamp.width, TRIM.lamp.height, TRIM.lamp.depth, 0xffffff),
             screen: new PlaneGeometry(LAPTOP.width - 2 * TRIM.bezel, LAPTOP.lid - 2 * TRIM.bezel),
             solid,
         };
-        this.table_geometry = box(1, 1, 1, hex.bench);
-        this.table = new Mesh(this.table_geometry, solid);
-        this.table.name = 'device-bench';
         this.group.name = 'devices';
-        this.group.add(this.table);
         this.group.visible = false;
     }
 
@@ -233,12 +271,6 @@ export class OfficeDeviceBench {
             this.laptops.delete(label);
         }
         if (!machines.length) return;
-        // One step per row: a back row stands higher, so the bench climbs under it.
-        const size = bench_size(machines.length);
-        const rows = Math.ceil(machines.length / LAPTOP.per_row);
-        const top = LAPTOP.bench_height + (rows - 1) * LAPTOP.row_rise;
-        this.table.scale.set(size.width + 0.4, top, size.depth + 0.4);
-        this.table.position.set(size.width / 2, top / 2, -size.depth / 2);
         this.group.position.set(x, 0, z);
     }
 
@@ -259,7 +291,8 @@ export class OfficeDeviceBench {
     dispose(): void {
         for (const laptop of this.laptops.values()) laptop.dispose();
         this.laptops.clear();
-        this.table_geometry.dispose();
+        this.parts.pedestal.dispose();
+        this.parts.bezel.dispose();
         this.parts.base.dispose();
         this.parts.lid.dispose();
         this.parts.lamp.dispose();

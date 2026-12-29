@@ -462,6 +462,37 @@ test('a frame of the office holds each room’s corners, the totals line and the
     });
 });
 
+test('floating stats stay the same size on status changes and the tile room clears every stepped laptop', async () => {
+    const { board_lines } = await import('../../src/engine/terminal/office-board.ts');
+    with_scene(scene => {
+        const layout = floating_layout(build_office([rows[0]]));
+        scene.update(layout);
+        scene.update_board(layout, board_lines(layout, undefined));
+        const initial = scene.stage_size(layout);
+        assert.ok(initial.depth > layout.depth);
+        const waiting = floating_layout(build_office([rows[1]]));
+        scene.update_board(waiting, board_lines(waiting, undefined));
+        assert.deepEqual(scene.stage_size(waiting), initial);
+        const machines = Array.from({ length: 16 }, (_, i) => ({
+            label: 'host-' + i, tone: 'ok' as const, status: null, cpu: 34, ram: 29, lease: null,
+            battery: null, flow: null, temp: null, disk: null, alarm: null, graphs: null,
+        }));
+        const data = { machines, accounts: [] };
+        scene.update_board(layout, board_lines(layout, data), machines);
+        const { width, depth, height } = scene.stage_size(layout);
+        const room = create_scenery('tiles');
+        room.resize(width, depth, height);
+        const shell = room.group.getObjectByName('porcelain')!;
+        for (const point of scene.frame_points(layout)) {
+            assert.ok(Math.abs(point.x) < shell.scale.x && Math.abs(point.z) < shell.scale.z);
+            assert.ok(point.y < shell.position.y + shell.scale.y);
+        }
+        room.dispose();
+        scene.update_board(layout, []);
+        assert.deepEqual(scene.stage_size(layout), { width: layout.width, depth: layout.depth, height: 0 });
+    }, true);
+});
+
 test('the device bench stands right of the wall monitor, a step in front, and the frame holds its lids', () => {
     const previous = globalThis.document;
     // A 2D context that answers every call and paints nothing: a lid draws lines and dots, not only text.
@@ -727,9 +758,9 @@ test('tool changes exchange props in place and both motion overrides hold even a
         const face = bot.getObjectByName('face')!;
         const screen=face.getObjectByName('status-screen') as import('three').Mesh;
         const busy=screen.material;
-        const base=scene.group.getObjectByName('work-platform')!;
+        const island = scene.group.getObjectByName('bot-island') as import('three').Mesh;
         const signal=scene.group.getObjectByName('attention-signal')!;
-        assert.equal(base.visible,true);
+        assert.equal(island.geometry.name, 'grass');
         assert.equal(signal.visible,false);
         assert.ok(scene.group.getObjectByName('contact-shadow'));
         const read = bot.getObjectByName('gesture-read')!;
@@ -771,20 +802,21 @@ test('tool changes exchange props in place and both motion overrides hold even a
         assert.ok(bot.getObjectByName('gesture-think'));
         load('Read', 'codebase', 'attention');
         assert.ok(bot.getObjectByName('gesture-alert'));
+        assert.equal(island.geometry.name, 'sand');
         assert.equal(signal.visible,true);
         assert.notEqual(screen.material,busy);
         const raised = bot.position.y;
         load('Read', 'codebase', 'free');
         assert.ok(bot.getObjectByName('gesture-rest'));
         assert.equal(signal.visible,false);
-        assert.equal(base.visible,false);
+        assert.equal(island.geometry.name, 'rock');
         assert.ok(bot.position.y < raised*0.6);
         assert.ok(face.scale.x<0.8);
         const docked=bot.position.clone();
         scene.tick(850,false,false,true);
         assert.deepEqual(bot.position,docked);
         load(null,'desk','background');
-        assert.equal(base.visible,true);
+        assert.equal(island.geometry.name, 'grass');
         assert.ok(bot.getObjectByName('gesture-background'));
         load('Read');
         assert.equal(screen.material,busy);
@@ -795,10 +827,52 @@ test('tool changes exchange props in place and both motion overrides hold even a
     assert.equal(disposed, 1);
 });
 
+test('terrain fits above each hex and changes in place with a shared mesh per state', () => {
+    const disposed: string[] = [];
+    with_scene(scene => {
+        const load = (state: 'busy' | 'attention' | 'free') => {
+            scene.update(floating_layout(build_office(rows.map(row => ({ ...row, state })))));
+            scene.group.updateMatrixWorld();
+        };
+        load('busy');
+        const islands = objects(scene, o => o.name === 'bot-island') as import('three').Mesh[];
+        const tiles = objects(scene, o => o.name === 'agent-tile');
+        assert.equal(islands.length, 2);
+        for (const state of ['busy', 'attention', 'free'] as const) {
+            load(state);
+            const first = islands[0];
+            assert.equal(scene.group.getObjectByName('bot-island'), first);
+            const geometry = first.geometry;
+            assert.equal(geometry, islands[1].geometry);
+            geometry.addEventListener('dispose', () => disposed.push(geometry.name));
+            geometry.computeBoundingBox();
+            const box = geometry.boundingBox!;
+            assert.ok(box.min.y >= -1e-6);
+            assert.equal(box.max.y > 0.3, state !== 'free');
+            const points = geometry.getAttribute('position');
+            const inner_radius = (TILE_RADIUS - 0.085) * Math.sqrt(3) / 2;
+            for (let i = 0; i < points.count; i++) {
+                assert.ok(Math.hypot(points.getX(i), points.getZ(i)) < inner_radius);
+            }
+            for (const patch of islands) {
+                const centre = patch.getWorldPosition(new Vector3());
+                assert.ok(tiles.some(tile => tile.getWorldPosition(new Vector3()).equals(centre)));
+            }
+        }
+        assert.equal(disposed.length, 0);
+    }, true);
+    assert.deepEqual(disposed.sort(), ['grass', 'rock', 'sand']);
+});
+
 test('Low Tide has actual land and water in the same world as the islands', () => {
     for (const value of ['lattice', 'tide','unknown',null]) assert.equal(read_scene(value), 'tide');
     assert.equal(read_scene('desks'), 'desks');
-    const scenery=create_scenery();
+    const scenery=create_scenery('tide');
+    for (const layer of ['sky', 'groves', 'headlands', 'alpine-pass']) {
+        const mesh = scenery.group.getObjectByName(layer) as import('three').Mesh;
+        mesh.geometry.computeBoundingSphere();
+        assert.ok(Number.isFinite(mesh.geometry.boundingSphere!.radius));
+    }
     const ground=scenery.group.getObjectByName('shore') as import('three').Mesh;
     const water=scenery.group.getObjectByName('inlet') as import('three').Mesh;
     ground.geometry.computeBoundingBox();
@@ -814,6 +888,76 @@ test('Low Tide has actual land and water in the same world as the islands', () =
     scenery.dispose();
     assert.equal(disposed,1);
     assert.equal(scenery.group.children.length,0);
+});
+
+test('Low Tide layers recede and rise toward a single snowy summit as the rack grows', () => {
+    const scenery = create_scenery('tide');
+    const mountains = scenery.group.getObjectByName('alpine-pass') as import('three').Mesh;
+    const positions = mountains.geometry.getAttribute('position');
+    const pigment = mountains.geometry.getAttribute('pigment');
+    const peaks = new Map<number, import('three').Vector3>();
+    for (let i = 0; i < positions.count; i++) {
+        const band = pigment.getX(i);
+        const peak = peaks.get(band);
+        if (!peak || positions.getY(i) > peak.y) peaks.set(band, new Vector3().fromBufferAttribute(positions, i));
+    }
+    assert.equal(peaks.size, 3);
+    const [near, middle, far] = [...peaks.values()].sort((a, b) => a.length() - b.length());
+    assert.ok(near.y < middle.y && middle.y < far.y);
+    assert.ok(far.z < 0 && Math.abs(far.x / far.z) < 0.3, 'the highest summit faces the valley');
+    for (const width of [8, 80, 8]) {
+        scenery.resize(width, 12);
+        const scale = mountains.getWorldScale(new Vector3());
+        assert.equal(scale.x, scale.y);
+        assert.equal(scale.y, scale.z);
+    }
+    scenery.dispose();
+});
+
+test('White Tiles keeps the floor level and cuts away near walls when the camera orbits outside', () => {
+    assert.equal(read_scene('tiles'), 'tiles');
+    const room = create_scenery('tiles');
+    const panel = room.group.getObjectByName('porcelain') as import('three').Mesh;
+    for (const [width, depth] of [[5, 9], [60, 18], [20, 42], [5, 9]]) {
+        room.resize(width, depth);
+        room.group.updateMatrixWorld();
+        const down = new Raycaster(new Vector3(0, 30, 0), new Vector3(0, -1, 0));
+        const floor = down.intersectObject(panel);
+        assert.ok(floor.length && floor.every(hit => Math.abs(hit.point.y + 0.3) < 1e-5));
+        for (const side of [-1, 1]) {
+            const across = new Raycaster(new Vector3(100 * side, 1, 0), new Vector3(-side, 0, 0));
+            assert.ok(across.intersectObject(panel)[0].point.x * side < -width / 2);
+            const along = new Raycaster(new Vector3(0, 1, 100 * side), new Vector3(0, 0, -side));
+            assert.ok(along.intersectObject(panel)[0].point.z * side < -depth / 2);
+        }
+    }
+    room.dispose();
+    assert.equal(room.group.children.length, 0);
+});
+
+test('directory lines sit between hexes in both directions and stay put as status changes', () => {
+    with_scene(scene => {
+        const agents = Array.from({ length: 8 }, (_, i) => ({ ...rows[0], session: 'a' + i, repo: 'project-' + i }));
+        const layout = floating_layout(build_office(agents, null, 'projects'));
+        scene.update(layout);
+        const lines = () => objects(scene, o => o.name === 'directory-divider');
+        const initial = lines();
+        assert.equal(initial.length, agents.length - 1);
+        assert.ok(initial.some(line => line.rotation.y === 0));
+        assert.ok(initial.some(line => line.rotation.y !== 0));
+        for (const line of initial) {
+            const horizontal = line.rotation.y === 0;
+            for (const { x, z, width, depth } of layout.rooms) {
+                const dx = Math.abs(line.position.x - x) - width / 2;
+                const dz = Math.abs(line.position.z - z) - depth / 2;
+                assert.ok(horizontal ? dz > 0 : dx > 0 || dz >= line.scale.x / 2);
+            }
+        }
+        scene.update(floating_layout(build_office(agents.map(row => ({ ...row, state: 'free' as const })), 'a3', 'projects')));
+        assert.equal(lines()[0], initial[0]);
+        scene.update(floating_layout(build_office([agents[0]])));
+        assert.equal(lines().length, 0);
+    }, true);
 });
 
 test('islands grow one tile per occupant and dispose the old floor when a project empties', () => {

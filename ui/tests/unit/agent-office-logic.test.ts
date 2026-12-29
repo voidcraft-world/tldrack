@@ -140,6 +140,25 @@ describe('rooms', () => {
         );
     });
 
+    test('project floors follow rack headings across subfolders, worktrees and families', () => {
+        const sessions = [
+            agent('lead', { cwd: '/code/app/ui', lineage: { id: LEAD_ID } }),
+            agent('worker', { repo: 'docs', lineage: { id: CHILD_A, parent_id: LEAD_ID } }),
+            agent('peer', { cwd: '/code/app/tests' }),
+            agent('tree', { repo: null, cwd: '/trees/my-app-wt-2' }),
+            agent('svc-vite', { cwd: '/code/app/ui' }),
+        ];
+        const layout = build_office(sessions, 'worker', 'projects');
+        assert.deepEqual(layout.rooms.map(room => [room.label, room.desks.map(d => d.agent.session)]), [
+            ['DOCS', ['worker']],
+            ['MY-APP', ['lead', 'peer', 'tree']],
+            ['SERVICES', ['svc-vite']],
+        ]);
+        assert.equal(office_band_counts(layout).working, 4);
+        assert.deepEqual(build_office([...sessions].reverse(), 'worker', 'projects'), layout);
+        assert.equal(build_office(sessions).rooms.find(room => room.kind === 'team')?.desks.length, 2);
+    });
+
     test('a spawn family gets its own TEAM room, lead first', () => {
         const rooms = office_rooms([
             agent('zeta', { lineage: { id: CHILD_B, parent_id: LEAD_ID } }),

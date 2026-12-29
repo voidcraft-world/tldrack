@@ -1,147 +1,131 @@
-import {
-    BufferAttribute,
-    BufferGeometry,
-    Color,
-    CylinderGeometry,
-    DoubleSide,
-    Group,
-    IcosahedronGeometry,
-    Mesh,
-    MeshBasicMaterial,
-    PlaneGeometry,
-    SphereGeometry,
-    Vector3,
-} from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { BackSide, BoxGeometry, Group, Mesh, ShaderMaterial, Vector3, type BufferGeometry } from 'three';
+import { build_coast } from './low-tide.ts';
 
 export const SCENE_KEY = 'tldrack:agent-scene-v1';
-export function read_scene(value: string | null): 'tide' | 'desks' {
-    return value === 'desks' ? 'desks' : 'tide';
+export function read_scene(value: string | null): 'tide' | 'tiles' | 'desks' {
+    return value === 'desks' || value === 'tiles' ? value : 'tide';
 }
 
-/** The terrain and islands share the camera and depth buffer. Keep the terrain out of
- * the pick group and frame only the islands. The shore spans the rack at every size. */
 export interface AgentScenery {
     group: Group;
-    resize: (width: number, depth: number) => void;
+    resize: (width: number, depth: number, height?: number) => void;
     dispose: () => void;
 }
 
-function shade(g: BufferGeometry, paint: (point: Vector3) => Color) {
-    const p = g.getAttribute('position'),
-        colors = new Float32Array(p.count * 3),
-        point = new Vector3();
-    for (let i = 0; i < p.count; i++) paint(point.fromBufferAttribute(p, i)).toArray(colors, i * 3);
-    g.setAttribute('color', new BufferAttribute(colors, 3));
-    return g;
+// The box is viewed from inside. Its near walls and roof disappear when orbiting outside.
+// Measure the seams and perforations in world units so the tiles stay square as sessions join.
+function tile_room(add: AddSurface) {
+    const half = new Vector3(9, 6, 9);
+    const room = add(
+        'porcelain',
+        new BoxGeometry(2, 2, 2),
+        `
+        uniform vec3 halfSize;
+        void main() {
+            vec3 p = local * halfSize;
+            vec3 gap = halfSize - abs(p);
+            bool horizontal = abs(axis.y) > 0.5;
+            vec2 panel = horizontal ? p.xz : vec2(abs(axis.x) > 0.5 ? p.z : p.x, p.y + halfSize.y);
+            vec2 size = horizontal ? vec2(1.25) : vec2(2.5,4.0);
+            vec2 uv = panel / size;
+            vec2 edge = (0.5 - abs(fract(uv) - 0.5)) * size;
+            float d = min(edge.x,edge.y);
+            float pixel = max(0.0001,length(fwidth(panel)));
+            float joint = 1.0 - smoothstep(0.002,0.012 + pixel * 0.5,d);
+            float bevel = exp(-d * 42.0);
+            float side = edge.x < edge.y ? fract(uv.x) : fract(uv.y);
+            float rim = bevel * (side < 0.5 ? 0.115 : -0.085);
+            float board = hash(floor(uv));
+            vec2 holes = panel * 20.0;
+            float dots = 1.0 - smoothstep(0.11,0.33,length(fract(holes)-0.5));
+            float grain = (dots-0.12) * (1.0 - smoothstep(0.26,0.9,20.0*pixel));
+            // Ambient occlusion at the wall returns and along the recessed base rail.
+            vec2 clearance = horizontal ? gap.xz : vec2(gap.y,max(gap.x,gap.z));
+            float shade = dot(0.11*exp(-clearance*1.4) + 0.12*exp(-clearance*18.0),vec2(1.0));
+            vec3 eye = normalize(-ray);
+            vec3 n = -axis;
+            vec3 bounce = reflect(-eye,n);
+            float window = exp(-pow(abs(p.x - 0.33*p.z + halfSize.x*0.39) / (halfSize.x*0.42),2.0));
+            float gloss = exp(-8.0*pow(abs(bounce.x+0.38),2.0)) * smoothstep(0.1,0.8,-bounce.z);
+            float wash = 0.5-0.5*local.x;
+            float light = 0.65 + 0.15*wash + 0.195*window + 0.12*gloss + 0.04*local.y;
+            float finish = (board-0.5)*0.117 + rim - 0.19*joint - 0.165*grain;
+            if (!horizontal) {
+                float lip = 1.0-smoothstep(0.045,0.062+pixel,d);
+                finish += lip*0.051 - 0.083*exp(-80.0*abs(d-0.064));
+            }
+            vec3 tint = vec3(0.922,0.982,1.018);
+            gl_FragColor = vec4(tint*(light+finish-shade),1.0);
+        }
+    `
+    );
+    room.material.side = BackSide;
+    room.material.uniforms.halfSize = { value: half };
+    room.position.y = half.y - 0.3;
+    room.scale.copy(half);
+    return (width: number, depth: number, height = 0) => {
+        half.y = Math.max(6, Math.ceil((height + 2) / 5) * 2.5);
+        room.position.y = half.y - 0.3;
+        half.x = Math.ceil((width / 2 + 5) / 2.5) * 2.5;
+        half.z = Math.ceil((depth / 2 + 5) / 2.5) * 2.5;
+        room.scale.copy(half);
+    };
 }
 
-const limit = (v: number) => Math.max(0, Math.min(1, v));
-const coast = (z: number) => 3.8 + 1.45 * Math.sin(z * 0.42) + 0.52 * Math.sin(z * 1.04);
-function elevation(x: number, z: number) {
-    const distance = Math.hypot(x, z);
-    const rise = limit((distance - 12) / 15);
-    const hill = 1.6 + Math.sin(x * 0.34) + Math.cos(z * 0.49 + x * 0.18) + 0.25 * Math.sin(x * 0.94 + z);
-    return -0.3 + rise * (hill + distance * 0.027) - limit((x - coast(z)) * 0.8) * (0.56 + rise * 4);
-}
+export type AddSurface = (name: string, geometry: BufferGeometry, fragment: string) => Mesh<BufferGeometry, ShaderMaterial>;
 
-export function create_scenery(): AgentScenery {
+/** All surfaces share the agent camera and depth buffer. Keep them out of the pick group and FIT bounds. */
+export function create_scenery(scene: 'tide' | 'tiles' = 'tide'): AgentScenery {
     const group = new Group();
-    group.name = 'low-tide';
-    const material = new MeshBasicMaterial({ vertexColors: true, side: DoubleSide });
-    function surface(name: string, geometry: BufferGeometry) {
+    group.name = scene === 'tiles' ? 'white-tiles' : 'low-tide';
+    const layers: Mesh<BufferGeometry, ShaderMaterial>[] = [];
+    const add: AddSurface = (name, geometry, fragment) => {
+        const varyings = `
+            varying vec3 local;
+            varying vec3 axis;
+            varying vec3 ray;
+            varying vec3 paint;
+        `;
+        const material = new ShaderMaterial({
+            vertexShader:
+                varyings +
+                `
+                attribute vec3 pigment;
+                void main(){
+                    local=position;
+                    axis=normal;
+                    ray=(modelMatrix*vec4(position,1.0)).xyz-cameraPosition;
+                    paint=pigment;
+                    gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);
+                }
+            `,
+            fragmentShader:
+                varyings +
+                `
+                float hash(vec2 p){
+                    vec3 q=fract(p.xyx*vec3(0.1031,0.1030,0.0973));
+                    q+=dot(q,q.yzx+33.33);
+                    return fract((q.x+q.y)*q.z);
+                }
+            ` +
+                fragment,
+        });
         const mesh = new Mesh(geometry, material);
         mesh.name = name;
+        layers.push(mesh);
         group.add(mesh);
-    }
-    const sky = new SphereGeometry(160, 48, 36);
-    surface(
-        'sky',
-        shade(sky, (v) => new Color(0xdff2f5).lerp(new Color(0x308bd0), limit(v.y / 65)))
-    );
-    const ground = new PlaneGeometry(116, 116, 180, 180).rotateX(-Math.PI / 2);
-    const pos = ground.getAttribute('position');
-    for (let i = 0; i < pos.count; i++) pos.setY(i, elevation(pos.getX(i), pos.getZ(i)));
-    surface(
-        'shore',
-        shade(ground, ({ x, z }) => {
-            const grass = 0.51 + 0.17 * Math.sin(1.2 * x + z) + 0.12 * Math.sin(3 * z - x) + 0.09 * Math.cos(x * 0.2 + z * 0.3);
-            const green = new Color(0x408c5e).lerp(new Color(0xb2d87c), grass);
-            const path = Math.abs(x + 4.6 + 1.4 * Math.cos(0.28 * z));
-            const sand = Math.max(limit(1.3 - 1.9 * path), limit((x - coast(z) + 1.3) * 0.89));
-            return green.lerp(new Color(0xf4d69c), sand).lerp(new Color(0xc1dce4), limit((Math.hypot(x, z) - 15) / 44));
-        })
-    );
-    const water = new PlaneGeometry(125, 125, 185, 185).rotateX(-Math.PI / 2).translate(0, -0.37, 0);
-    surface(
-        'inlet',
-        shade(water, ({ x, z }) => {
-            const offshore = x - coast(z);
-            const ripple = 0.027 * Math.sin(x * 2 + z * 7) + 0.032 * Math.cos(x + z * 5);
-            return new Color(0x77e3cb)
-                .lerp(new Color(0x199fb1), limit(offshore * 0.16))
-                .lerp(new Color(0xf4fff8), limit(0.57 - offshore * 0.52))
-                .multiplyScalar(1 + ripple);
-        })
-    );
-
-    // Batch the headlands, tree crowns and distant ridge into one unlit landscape.
-    const pieces: BufferGeometry[] = [];
-    function solid(geometry: BufferGeometry, tint: number, x: number, y: number, z: number) {
-        const g = geometry.index ? geometry.toNonIndexed() : geometry;
-        const c = new Color(tint);
-        const haze = limit((Math.hypot(x, z) - 17) / 82);
-        shade(g, (v) =>
-            c
-                .clone()
-                .multiplyScalar(0.84 + 0.19 * Math.tanh(v.y) - 0.12 * Math.tanh(v.x))
-                .lerp(new Color(0xdbeef7), haze)
-        );
-        pieces.push(g.translate(x, y, z));
-    }
-    for (let i = 0; i < 30; i++) {
-        const a = i * 2.4,
-            r = 45 + 7 * Math.cos(i),
-            h = 11 + 8 * Math.sin(i * 1.78);
-        solid(new CylinderGeometry(0.6, 12, h, 7), 0x63839e, Math.sin(a) * r, h / 2 - 2, Math.cos(a) * r);
-    }
-    solid(new CylinderGeometry(0.4, 16, 25, 8), 0x6183a5, 0, 11, -52);
-    solid(new CylinderGeometry(0.48, 4.25, 6, 8), 0xf9ffff, 0, 20.6, -52);
-    for (const side of [-1, 1]) {
-        for (let i = 0; i < 9; i++) {
-            const x = side * (14 + i * 1.2),
-                z = -27 + 2 * i,
-                h = 7 + 2 * Math.sin(i * 1.61 + side);
-            solid(new CylinderGeometry(2, 3.5, h, 7), i % 2 ? 0xd68354 : 0xf5ae74, x, h / 2, z);
-            solid(new CylinderGeometry(1.88, 2.1, 0.52, 7), 0x83be5e, x, h, z);
-        }
-        for (let i = 0; i < 11; i++) {
-            const x = side * (10 + 4 * Math.sin(i * 2.11) + i * 0.65),
-                z = -14 - i * 1.2 + 4 * Math.cos(i * 1.23);
-            const y = elevation(x, z);
-            if (y < 0) continue;
-            solid(new CylinderGeometry(0.085, 0.18, 2.25, 6), 0x67463c, x, y + 1, z);
-            for (let j = 0; j < 4; j++)
-                solid(
-                    new IcosahedronGeometry(1, 1).scale(1.14, 0.98, 1.14),
-                    j === 3 ? 0x69b853 : 0x237d50,
-                    x + 0.83 * Math.sin(j * 2.1),
-                    y + 2 + (j === 3 ? 0.84 : 0),
-                    z + 0.76 * Math.cos(j * 2.1)
-                );
-        }
-    }
-    surface('headlands', mergeGeometries(pieces));
+        return mesh;
+    };
+    const resize = scene === 'tiles' ? tile_room(add) : build_coast(add, group);
     return {
         group,
-        resize(width, depth) {
-            const scale = Math.max(1, Math.hypot(width, depth) / 21);
-            group.scale.set(scale, 1, scale);
-        },
+        resize,
         dispose() {
             group.removeFromParent();
-            for (const child of group.children) (child as Mesh).geometry.dispose();
-            material.dispose();
+            for (const layer of layers) {
+                layer.geometry.dispose();
+                layer.material.dispose();
+            }
             group.clear();
         },
     };

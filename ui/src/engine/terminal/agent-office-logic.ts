@@ -20,7 +20,7 @@
  * never by urgency, so a room with no change of state does not shuffle. An empty
  * band takes no floor; the rest grow into it.
  *
- * ROOMS are the teams:
+ * PROJECT AND TEAM grouping:
  *   • a spawn FAMILY (a lead and the agents it started, `session-families.ts`)
  *     gets a room of its own, the lead at the first desk;
  *   • every other agent sits in its PROJECT's room (`cohort_label_for` — worktrees
@@ -66,6 +66,7 @@ export interface OfficeAgent {
     detail: string | null;
     /** The first desk of a family room. */
     lead: boolean;
+    team?: string;
     parent?: string;
     /** The rack's live pane is on this session. */
     focused: boolean;
@@ -223,7 +224,7 @@ export function has_desk(entry: RackSession): boolean {
     return entry.live && !is_service_row(entry);
 }
 
-function to_agent(entry: RackSession, lead: boolean, focused: string | null): OfficeAgent {
+function to_agent(entry: RackSession, lead: boolean, focused: string | null, team?: string): OfficeAgent {
     const zone = target_zone(entry.state, entry.activity);
     const service = is_service_row(entry);
     const decisions = service ? 0 : (entry.waiting_decisions ?? 0);
@@ -238,6 +239,7 @@ function to_agent(entry: RackSession, lead: boolean, focused: string | null): Of
         tool: entry.activity?.tool ?? null,
         detail: entry.activity?.detail ?? null,
         lead,
+        team,
         focused: entry.session === focused,
         decisions,
         ...(!service && entry.island ? { island: entry.island } : {}),
@@ -251,8 +253,14 @@ interface RoomDraft {
     agents: OfficeAgent[];
 }
 
+type OfficeGrouping = 'teams' | 'projects';
+
 /** Which rooms there are, and who sits in each, in a stable order. */
-export function office_rooms(sessions: readonly RackSession[], focused: string | null = null): RoomDraft[] {
+export function office_rooms(
+    sessions: readonly RackSession[],
+    focused: string | null = null,
+    grouping: OfficeGrouping = 'teams'
+): RoomDraft[] {
     const seated = sessions.filter(has_desk);
     // Rank is irrelevant here — the office never orders by urgency — so every
     // node ranks alike and the forest falls back to its session-name order.
@@ -260,6 +268,13 @@ export function office_rooms(sessions: readonly RackSession[], focused: string |
     const teams: RoomDraft[] = [];
     const projects = new Map<string, OfficeAgent[]>();
     const by_name = (a: OfficeAgent, b: OfficeAgent): number => a.session.localeCompare(b.session);
+
+    function add_project(entry: RackSession, agent: OfficeAgent) {
+        const project = cohort_label_for(entry) ?? OFFICE_UNPLACED_LABEL;
+        const list = projects.get(project);
+        if (list) list.push(agent);
+        else projects.set(project, [agent]);
+    }
 
     for (const root of roots) {
         const members = flatten_family(root)
@@ -274,24 +289,28 @@ export function office_rooms(sessions: readonly RackSession[], focused: string |
             for (const node of members) {
                 for (const child of node.children) parents.set(child.id, node.entry.session);
             }
-            const [first, ...rest] = members;
-            teams.push({
-                key: `team:${root.id}`,
-                label: lead_label.toUpperCase(),
-                kind: 'team',
-                agents: [
-                    to_agent(first.entry, !root.missing, focused),
-                    ...rest.map((node) => ({ ...to_agent(node.entry, false, focused), parent: parents.get(node.id) })).sort(by_name),
-                ],
+            const agents = members.map((node, index) => {
+                const agent = to_agent(node.entry, index === 0 && !root.missing, focused, root.id);
+                agent.parent = parents.get(node.id);
+                return agent;
             });
+            // Floating floors follow the rack's directory headings. Team links still
+            // follow the family when a worker sits on a different floor.
+            if (grouping === 'projects') {
+                members.forEach((node, index) => add_project(node.entry, agents[index]));
+            } else {
+                const [first, ...rest] = agents;
+                teams.push({
+                    key: 'team:' + root.id,
+                    label: lead_label.toUpperCase(),
+                    kind: 'team',
+                    agents: [first, ...rest.sort(by_name)],
+                });
+            }
             continue;
         }
         const entry = members[0].entry;
-        const project = cohort_label_for(entry) ?? OFFICE_UNPLACED_LABEL;
-        const list = projects.get(project);
-        const agent = to_agent(entry, false, focused);
-        if (list) list.push(agent);
-        else projects.set(project, [agent]);
+        add_project(entry, to_agent(entry, false, focused));
     }
 
     const project_rooms: RoomDraft[] = [...projects.entries()]
@@ -448,9 +467,13 @@ export function pack_rooms<T extends { draft: { kind: OfficeRoomKind }; width: n
  * reads as a block rather than one long corridor, and stays deterministic: the
  * same sessions always land in the same place.
  */
-export function build_office(sessions: readonly RackSession[], focused: string | null = null): OfficeLayout {
+export function build_office(
+    sessions: readonly RackSession[],
+    focused: string | null = null,
+    grouping: OfficeGrouping = 'teams'
+): OfficeLayout {
     const g = OFFICE_GEOMETRY;
-    const drafts = office_rooms(sessions, focused);
+    const drafts = office_rooms(sessions, focused, grouping);
     const sized = drafts.map((draft) => {
         const bands = draft.kind === 'services' ? [] : band_agents(draft.agents);
         return {
