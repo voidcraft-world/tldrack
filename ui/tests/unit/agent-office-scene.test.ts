@@ -727,9 +727,9 @@ test('tool changes exchange props in place and both motion overrides hold even a
         const face = bot.getObjectByName('face')!;
         const screen=face.getObjectByName('status-screen') as import('three').Mesh;
         const busy=screen.material;
-        const base=scene.group.getObjectByName('work-platform')!;
+        const island = scene.group.getObjectByName('bot-island') as import('three').Mesh;
         const signal=scene.group.getObjectByName('attention-signal')!;
-        assert.equal(base.visible,true);
+        assert.equal(island.geometry.name, 'grass');
         assert.equal(signal.visible,false);
         assert.ok(scene.group.getObjectByName('contact-shadow'));
         const read = bot.getObjectByName('gesture-read')!;
@@ -771,20 +771,21 @@ test('tool changes exchange props in place and both motion overrides hold even a
         assert.ok(bot.getObjectByName('gesture-think'));
         load('Read', 'codebase', 'attention');
         assert.ok(bot.getObjectByName('gesture-alert'));
+        assert.equal(island.geometry.name, 'sand');
         assert.equal(signal.visible,true);
         assert.notEqual(screen.material,busy);
         const raised = bot.position.y;
         load('Read', 'codebase', 'free');
         assert.ok(bot.getObjectByName('gesture-rest'));
         assert.equal(signal.visible,false);
-        assert.equal(base.visible,false);
+        assert.equal(island.geometry.name, 'rock');
         assert.ok(bot.position.y < raised*0.6);
         assert.ok(face.scale.x<0.8);
         const docked=bot.position.clone();
         scene.tick(850,false,false,true);
         assert.deepEqual(bot.position,docked);
         load(null,'desk','background');
-        assert.equal(base.visible,true);
+        assert.equal(island.geometry.name, 'grass');
         assert.ok(bot.getObjectByName('gesture-background'));
         load('Read');
         assert.equal(screen.material,busy);
@@ -793,6 +794,43 @@ test('tool changes exchange props in place and both motion overrides hold even a
         assert.equal(scene.group.getObjectByName('floating-bot'), undefined);
     }, true);
     assert.equal(disposed, 1);
+});
+
+test('terrain fits above each hex and changes in place with a shared mesh per state', () => {
+    const disposed: string[] = [];
+    with_scene(scene => {
+        const load = (state: 'busy' | 'attention' | 'free') => {
+            scene.update(floating_layout(build_office(rows.map(row => ({ ...row, state })))));
+            scene.group.updateMatrixWorld();
+        };
+        load('busy');
+        const islands = objects(scene, o => o.name === 'bot-island') as import('three').Mesh[];
+        const tiles = objects(scene, o => o.name === 'agent-tile');
+        assert.equal(islands.length, 2);
+        for (const state of ['busy', 'attention', 'free'] as const) {
+            load(state);
+            const first = islands[0];
+            assert.equal(scene.group.getObjectByName('bot-island'), first);
+            const geometry = first.geometry;
+            assert.equal(geometry, islands[1].geometry);
+            geometry.addEventListener('dispose', () => disposed.push(geometry.name));
+            geometry.computeBoundingBox();
+            const box = geometry.boundingBox!;
+            assert.ok(box.min.y >= -1e-6);
+            assert.equal(box.max.y > 0.3, state !== 'free');
+            const points = geometry.getAttribute('position');
+            const inner_radius = (TILE_RADIUS - 0.085) * Math.sqrt(3) / 2;
+            for (let i = 0; i < points.count; i++) {
+                assert.ok(Math.hypot(points.getX(i), points.getZ(i)) < inner_radius);
+            }
+            for (const patch of islands) {
+                const centre = patch.getWorldPosition(new Vector3());
+                assert.ok(tiles.some(tile => tile.getWorldPosition(new Vector3()).equals(centre)));
+            }
+        }
+        assert.equal(disposed.length, 0);
+    }, true);
+    assert.deepEqual(disposed.sort(), ['grass', 'rock', 'sand']);
 });
 
 test('Low Tide has actual land and water in the same world as the islands', () => {

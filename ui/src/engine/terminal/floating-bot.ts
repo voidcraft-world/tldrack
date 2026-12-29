@@ -27,7 +27,6 @@ import { FACE_HEIGHT, TILE_RADIUS, SIGN_SPACE, type Gesture } from './floating-a
 const ivory = 0xe3edef,
     steel = 0xa1b5d0,
     ink = 0x19263b,
-    slate = 0x34465f,
     mint = 0x81ffcb,
     paper = 0xc7eaff;
 const tau = 2 * Math.PI;
@@ -54,6 +53,71 @@ function shell(...parts: Part[]) {
     return mergeGeometries(pieces);
 }
 
+const high_bank = 0.4;
+const low_bank = 0.105;
+
+// The coastline follows the same lobes from the waterline to the cap. Bake
+// the whole miniature landscape once per state, including its pool and plants.
+function islet(kind: 'grass' | 'sand' | 'rock') {
+    const idle = kind === 'rock';
+    const top = idle ? low_bank : high_bank;
+    const parts: Part[] = [];
+    const segments = 36;
+    const coast = idle ? 1.11 : 1.61;
+    let bottom = coast + 0.14;
+    let y = 0.036;
+    function bank(upper: number, level: number, color: number) {
+        const band = new CylinderGeometry(upper, bottom, level - y, segments, 1, true);
+        const position = band.getAttribute('position');
+        for (let i = 0; i < position.count; i++) {
+            const angle = ((i % (segments + 1)) * tau) / segments;
+            const wobble = 1 + 0.051 * Math.sin(3 * angle) + 0.032 * Math.cos(7 * angle) + 0.018 * Math.sin(11 * angle);
+            position.setX(i, position.getX(i) * wobble);
+            position.setZ(i, position.getZ(i) * wobble);
+        }
+        parts.push([band, color, 0, (y + level) / 2, 0]);
+        bottom = upper;
+        y = level;
+    }
+
+    parts.push([new CylinderGeometry(1.95, 1.95, y, 48), idle ? 0x294557 : 0x167e9b, 0, y / 2, 0]);
+    bank(coast + 0.06, 0.045, idle ? 0x437080 : 0x54dcd2);
+    bank(coast, 0.053, idle ? 0x638894 : 0xdffff6);
+    if (idle) {
+        bank(0.94, top, 0x445568);
+    } else {
+        bank(1.38, 0.173, 0xffda8d);
+        bank(1.26, 0.323, kind === 'grass' ? 0x956442 : 0xe99340);
+        bank(1.18, top, kind === 'grass' ? 0x67ad49 : 0xffc258);
+        for (const a of [0.42, 0.69, 2.07, 3.54, 5.38]) {
+            const ripple = new RingGeometry(1.82, 1.847, 5, 1, a, 0.15 + 0.07 * Math.sin(5 * a));
+            parts.push([ripple.rotateX(-Math.PI / 2), 0x92e8ee, 0, 0.04, 0]);
+        }
+    }
+    bank(0, top + 0.001, idle ? 0x64778a : kind === 'grass' ? 0xa6e465 : 0xffdc87);
+    for (const side of [-1, 1]) {
+        for (let j = 0; j < 3; j++) {
+            const r = (idle ? 0.085 : 0.15) * (1 - 0.24 * j);
+            const stone = new IcosahedronGeometry(r).scale(1.25, 0.88, 1);
+            parts.push([stone, j === 0 ? 0x586079 : 0x9aa6b2, side * (coast - 0.15 * j), 0.036 + 0.68 * r, side * (0.3 + 0.21 * j)]);
+        }
+        if (kind !== 'grass') continue;
+        for (let j = 0; j < 4; j++) {
+            const a = (side * Math.PI) / 2 + 0.57 * j - 0.85;
+            const x = 1.04 * Math.sin(a),
+                z = 1.04 * Math.cos(a);
+            for (const lean of [-1, 0, 1]) {
+                const blade = new CylinderGeometry(0, 0.064, lean ? 0.24 : 0.32, 4).rotateZ(lean * 0.61);
+                parts.push([blade, lean ? 0x479547 : 0x228355, x - 0.08 * lean, top + 0.072, z]);
+            }
+            if (j % 2) parts.push([new IcosahedronGeometry(0.068), j === 1 ? 0xffe075 : 0xffffef, x, top + 0.25, z]);
+        }
+    }
+    const mesh = shell(...parts);
+    mesh.name = kind;
+    return mesh;
+}
+
 function face_parts() {
     const shade = new CircleGeometry(1, 32).rotateX(-Math.PI / 2);
     const opacity = new Float32Array(shade.getAttribute('position').count * 4);
@@ -67,8 +131,9 @@ function face_parts() {
             [box(0.5, 0.12, 0.41, 0.05), steel, 0, 0.98, 0]
         ),
         display: new PlaneGeometry(1.75, 1.67),
-        plinth: shell([disc(1.27, 0.24), slate, 0, 0.15, 0], [disc(1.15, 0.15), ink, 0, 0.34, 0]),
-        band: disc(1.255, 0.11),
+        grass: islet('grass'),
+        sand: islet('sand'),
+        rock: islet('rock'),
         lamp: box(0.39, 0.075, 0.27, 0.03),
         shadow: shade,
         mast: box(0.09, 2.8, 0.09),
@@ -80,7 +145,6 @@ function face_parts() {
             [disc(0.85, 0.018), 0x131e33, 0, 0.018, 0]
         ),
         rim: new RingGeometry(TILE_RADIUS - 0.085, TILE_RADIUS - 0.04, 6, 1, Math.PI / 2).rotateX(-Math.PI / 2),
-        halo: new RingGeometry(1.095, 1.125, 48).rotateX(-Math.PI / 2),
         page: shell([box(0.54, 0.69, 0.027, 0.012), paper, 0, 0, 0], [box(0.215, 0.05, 0.044), 0x428eea, -0.085, 0.205, 0]),
         line: box(0.36, 0.032, 0.05),
         tick: shell(
@@ -160,7 +224,6 @@ export class BotParts {
         flat: new MeshBasicMaterial({ vertexColors: true }),
         shadow: new MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }),
         dark: paint(ink),
-        terminal: paint(mint),
         alert: paint(0xffc36f),
         type: paint(0x4477ac),
         nib: paint(0xffbe51),
@@ -246,14 +309,10 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
     part(head, g.lamp, lamp, 0, 1.054, 0);
     const display = part(head, g.display, m.dark, 0, 0, 0.565);
     display.name = 'status-screen';
-    const shade = part(platform, g.shadow, m.shadow, 0, 0.032, 0);
+    const island = part(platform, g.grass, m.flat);
+    island.name = 'bot-island';
+    const shade = part(platform, g.shadow, m.shadow);
     shade.name = 'contact-shadow';
-    const base = new Group();
-    platform.add(base);
-    base.name = 'work-platform';
-    part(base, g.plinth, m.flat);
-    const band = part(base, g.band, m.terminal, 0, 0.246);
-    const ring = part(base, g.halo, m.terminal, 0, 0.43);
     const signal = new Group();
     signal.name = 'attention-signal';
     platform.add(signal);
@@ -373,16 +432,16 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
         if (gesture !== next) {
             gesture = next;
             act = pose(next);
-            base.visible = !parked;
             signal.visible = next === 'alert';
-            band.material = ring.material = signal.visible ? m.alert : m.terminal;
+            island.geometry = parked ? g.rock : signal.visible ? g.sand : g.grass;
+            shade.position.y = (parked ? low_bank : high_bank) + 0.006;
             head.scale.setScalar(parked ? 0.67 : 1);
         }
         const hover = !parked && next !== 'alert';
         const lift = hover ? 0.06 * Math.sin(t * 1.44) : 0;
         root.position.set(0, parked ? 0.79 : FACE_HEIGHT + lift + hop, hover ? 0.062 * Math.sin(t * 0.85) : 0);
-        shade.position.x = parked ? 0.11 : 0.31 + lift;
-        shade.scale.set(1.55 - hop, 1, 1.22 - hop);
+        shade.position.x = parked ? 0.04 : 0.1 + lift;
+        shade.scale.set(parked ? 0.82 : 1.02 - hop, 1, parked ? 0.64 : 0.88 - hop);
         head.rotation.set(parked ? -0.58 : -0.46, 0, 0);
         act(t);
     }
