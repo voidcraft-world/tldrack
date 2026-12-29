@@ -1391,8 +1391,8 @@ class WorktreePlugin:
         `auto` is the automatic cleanup's (`auto_cleanup.py`), and it only ADDS
         refusals, with one exception it makes itself: a landed branch with no
         work of its own may go, held to that module's longer wait. After every
-        question above, `auto.judge` asks all of its own again, and the tip is
-        pinned before the first kill.
+        question above, `auto.judge` asks all of its own again, the tip is pinned
+        and its results are copied out before the first kill.
         """
         with self._pr_jobs_lock:
             if branch in self._pr_jobs:
@@ -1431,7 +1431,7 @@ class WorktreePlugin:
         if pin_failure is not None:
             return pin_failure[1]["error"]
         # Only what `judge` just saw ended in this tree, never a session by its name alone (`auto_cleanup.ended_inside`).
-        refusal = self._remove_tree(branch, record, auto.sessions, auto)
+        refusal = auto.save(path) or self._remove_tree(branch, record, auto.sessions, auto)
         if (refusal is not None or auto.branch_kept is not None) and auto.archived and held_before != row.get("oid"):
             # The branch still holds its tip, so the pin undoes nothing and would read as a deletion.
             create_mod.run_bounded(
@@ -1494,11 +1494,12 @@ class WorktreePlugin:
             base=self._base,
             root=self._root,
             rebuildable=lambda: read_repo_hooks(self._repo.root).rebuildable,
+            preserve=lambda: read_repo_hooks(self._repo.root).preserve,
             rows=rows,
             records=lambda: list_worktrees(self._repo_root),
             creating=lambda: {b for b, job in self._creates.snapshot().items() if job.get("status") == "creating"},
             publishing=publishing,
-            groups=lambda: dict(auto_mod.unfinished(self._groups.views())),
+            groups=lambda: auto_mod.unfinished(self._groups.views()),
             uses=uses,
             remove=self._auto_remove,
             refresh=refresh,

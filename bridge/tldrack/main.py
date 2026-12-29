@@ -3401,12 +3401,19 @@ def build_status_handler(
         shut = [entry for _id, entry in closed.entries()] if closed is not None else []
         left += [(entry["session"], entry.get("cwd"), entry["closed_at"]) for entry in shut]
         transcripts, worked = newest_transcripts(profiles.claude_roots() if profiles is not None else [])
+        talking = []
+        for record in filter(None, map(kept.get, live)):
+            account = profiles.describe(record.get("profile")) if profiles is not None else None
+            conversation = record.get("agent_session_id")
+            if account is not None and conversation:
+                talking.append(find_transcript(account["config_dir"], conversation, account["kind"]))
         return Known(
             rows=rows,
             left=left,
             lanes=lead_lanes(lead_runs.runs(), lead_runs.steps),
             transcripts=transcripts,
             worked=worked,
+            talking=[path for path in talking if path is not None],
         )
 
     # Without the session records or the LEAD store there is no telling who needs a tree, and unbound says exactly that.

@@ -26,9 +26,11 @@ A repository may carry a `.tldrack/` directory:
   present, it runs only once the operator pinned it, mode and bytes
   (`hook_trust.py` owns both rules).
 - `.tldrack/worktree.json`: `{"base": "<branch>", "sparse_exclude": ["<dir>", …],
-  "rebuildable": ["<name or path>", …]}`, all optional. `rebuildable` names git-ignored
-  files this repository can make again, so the automatic cleanup need not keep a
-  tree for them (`auto_cleanup.py` owns the list every repository starts with).
+  "rebuildable": ["<name or path>", …], "preserve": ["<name or path>", …]}`, all optional.
+  `rebuildable` names git-ignored files this repository can make again, so the automatic
+  cleanup need not keep a tree for them (`auto_cleanup.py` owns the list every repository
+  starts with). `preserve` names ignored results it copies out before the tree goes
+  (`auto_cleanup.py` § Ignored files).
 
 They live in the repository, not in the operator's `settings.json`, because `wt`
 and the hook run without a bridge and must still agree with it. Only the main
@@ -81,6 +83,8 @@ class RepoHooks:
     sparse_exclude: tuple[str, ...] = ()
     #: Ignored files the automatic cleanup may lose, beside its own list (`auto_cleanup.is_rebuildable`).
     rebuildable: tuple[str, ...] = ()
+    #: Ignored files the automatic cleanup copies out before it removes a tree.
+    preserve: tuple[str, ...] = ()
     #: The selected hook; its file name says how it runs (`hook_trust.mode_of`).
     bootstrap: Path | None = None
     #: The executable entry, when the legacy hook beside it was selected instead.
@@ -137,23 +141,22 @@ def _path_list(data: dict, key: str, errors: list[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(kept))
 
 
-def parse_repo_settings(text: object) -> tuple[str | None, tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
-    """`.tldrack/worktree.json` → `(base, sparse_exclude, rebuildable, errors)`. Total: a key
-    that does not validate is dropped and named in `errors`, never raised."""
+def parse_repo_settings(text: object) -> RepoHooks:
+    """`.tldrack/worktree.json` as the settings half of `RepoHooks`. Total: a key that does
+    not validate is dropped and named in `errors`, never raised."""
     errors: list[str] = []
     try:
         data = json.loads(text) if isinstance(text, str) else None
     except ValueError:
         data = None
     if not isinstance(data, dict):
-        return None, (), (), (f"{SETTINGS_FILE} is not a JSON object",)
+        return RepoHooks(errors=(f"{SETTINGS_FILE} is not a JSON object",))
     base = data.get("base")
     if base is not None and (not isinstance(base, str) or validate_existing_branch(base) is not None):
         errors.append("`base` is not a branch name")
         base = None
-    sparse = _path_list(data, "sparse_exclude", errors)
-    rebuildable = _path_list(data, "rebuildable", errors)
-    return (base.strip() if isinstance(base, str) else None), sparse, rebuildable, tuple(errors)
+    lists = {key: _path_list(data, key, errors) for key in ("sparse_exclude", "rebuildable", "preserve")}
+    return RepoHooks(base=base.strip() if isinstance(base, str) else None, errors=tuple(errors), **lists)
 
 
 def read_repo_hooks(main_checkout: str | os.PathLike[str]) -> RepoHooks:
@@ -171,8 +174,7 @@ def read_repo_hooks(main_checkout: str | os.PathLike[str]) -> RepoHooks:
         text = settings.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         return replace(hooks, errors=(f"{SETTINGS_FILE}: {type(exc).__name__}",))
-    base, sparse, rebuildable, errors = parse_repo_settings(text)
-    return replace(hooks, base=base, sparse_exclude=sparse, rebuildable=rebuildable, errors=errors)
+    return replace(parse_repo_settings(text), bootstrap=hooks.bootstrap, bootstrap_ignored=hooks.bootstrap_ignored)
 
 
 @dataclass(frozen=True)
@@ -210,6 +212,7 @@ class RepoSpec:
             **({"bootstrap_ignored": hook_trust.label_of(ignored)} if ignored is not None else {}),
             "sparse_exclude": list(self.hooks.sparse_exclude),
             **({"rebuildable": list(self.hooks.rebuildable)} if self.hooks.rebuildable else {}),
+            **({"preserve": list(self.hooks.preserve)} if self.hooks.preserve else {}),
             **({"settings_errors": list(self.hooks.errors)} if self.hooks.errors else {}),
         }
 

@@ -446,7 +446,76 @@ def test_a_lane_of_an_unfinished_task_group_is_kept_until_the_group_completes(fa
     plugin._groups.create(new_group(body, {"parent_id": None, "parent_name": None}))
     assert kept(plugin, "feat/done") == ("task_group", "part of the unfinished task group 'two lanes'")
     group = plugin._groups.views()[0]
-    assert dict(auto.unfinished([{**group, "phase": "complete"}])) == {}
+    assert auto.unfinished([{**group, "phase": "complete"}]) == {}
+
+
+def group_of(plugin: WorktreePlugin, farm: Farm, *branches: str) -> None:
+    lanes = [{"branch": branch, "title": branch, "body": "x"} for branch in branches]
+    body = {"label": "LEAD R1", "start_sha": farm.git("rev-parse", "main"), "workers": lanes}
+    plugin._groups.create(new_group(body, {"parent_id": None, "parent_name": None}))
+
+
+def deliver(plugin: WorktreePlugin, branch: str) -> None:
+    """What the group runner's sweep writes once a lane's own pull request merged."""
+    group_id = plugin._groups.views()[0]["id"]
+
+    def merged(group: dict) -> None:
+        next(w for w in group["workers"] if w["branch"] == branch)["pr_state"] = "merged"
+
+    plugin._groups.change(group_id, merged)
+
+
+def closed_step(hours: float) -> dict:
+    return {"lead": "R1 (Big plan)", "lead_closed_at": time.time() - hours * 3600}
+
+
+def test_a_finished_step_of_an_open_run_goes_two_days_after_it_closed(farm):
+    done, late = farm.tree("lead/r1-s1"), farm.tree("lead/r1-s2", landed=False)
+    farm.host.use[str(done)] = closed_step(47)
+    farm.host.use[str(late)] = {"lead": "R1 (Big plan)", "lead_closed_at": None}
+    plugin = farm.plugin()
+    group_of(plugin, farm, "lead/r1-s1", "lead/r1-s2")
+    deliver(plugin, "lead/r1-s1")
+    assert kept(plugin, "lead/r1-s1") == ("step_age", "its step of LEAD run R1 (Big plan) closed 47 h ago")
+    farm.host.use[str(done)] = closed_step(49)
+    assert plugin.auto.run_pass(lambda: True)["removed"] == 1
+    assert not done.exists() and late.exists()
+
+
+def test_a_closed_step_whose_lane_the_group_still_waits_for_is_kept(farm):
+    path = farm.tree("lead/r1-s1")
+    farm.host.use[str(path)] = closed_step(100)
+    plugin = farm.plugin()
+    group_of(plugin, farm, "lead/r1-s1")
+    assert kept(plugin, "lead/r1-s1") == ("task_group", "part of the unfinished task group 'LEAD R1'")
+
+
+def test_a_delivered_lane_nobody_closed_is_kept(farm):
+    """A group that is no LEAD run, and a bridge too old to say when a step closed."""
+    path = farm.tree("feat/done")
+    farm.tree("feat/late", landed=False)
+    plugin = farm.plugin()
+    group_of(plugin, farm, "feat/done", "feat/late")
+    deliver(plugin, "feat/done")
+    assert kept(plugin, "feat/done")[0] == "task_group"
+    farm.host.use[str(path)] = {"lead": "R1 (Big plan)"}
+    assert kept(plugin, "feat/done")[0] == "lead"
+
+
+def test_a_longer_wait_of_the_operators_holds_a_closed_step_too(farm):
+    path = farm.tree("lead/r1-s1")
+    farm.host.use[str(path)] = closed_step(49)
+    plugin = farm.plugin()
+    plugin.auto.wait.set(72)
+    assert kept(plugin, "lead/r1-s1")[0] == "step_age"
+
+
+def test_a_branch_in_two_groups_is_delivered_only_when_both_say_so():
+    done, late = (
+        {"label": n, "phase": "working", "workers": [{"branch": "b", "pr_state": s}]} for n, s in (("a", "merged"), ("z", None))
+    )
+    for groups in ([done, late], [late, done]):
+        assert auto.unfinished(groups) == {"b": auto.GroupLane("z", False)}
 
 
 def test_a_tree_being_made_or_published_is_kept(farm):
@@ -550,6 +619,59 @@ def test_a_repository_names_its_own_rebuildable_files(farm):
     settings.parent.mkdir()
     settings.write_text(json.dumps({"rebuildable": ["types"]}))
     assert survey(farm.plugin())[0] == ["feat/done"]
+
+
+def preserving(farm: Farm, *names: str) -> None:
+    settings = farm.main / ".tldrack" / "worktree.json"
+    settings.parent.mkdir(exist_ok=True)
+    settings.write_text(json.dumps({"preserve": list(names)}))
+
+
+def saved_files(plugin: WorktreePlugin) -> dict[str, str]:
+    root = plugin.auto._kept_root
+    return {str(file.relative_to(root)): file.read_text() for file in root.rglob("*") if file.is_file()}
+
+
+def test_named_results_are_copied_out_before_the_tree_goes(farm):
+    path = farm.tree("feat/done")
+    ignored("types/deep/a.ts")(farm, path)
+    preserving(farm, "types")
+    tip, plugin = farm.git("rev-parse", "feat/done"), farm.plugin()
+    assert survey(plugin)[0] == ["feat/done"] and not plugin.auto._kept_root.exists()  # choosing copies nothing
+    assert plugin.auto.run_pass(lambda: True)["removed"] == 1
+    assert not path.exists() and saved_files(plugin) == {f"feat-done-{tip[:8]}/types/deep/a.ts": "x\n"}
+    line = json.loads(plugin.auto._log_path.read_text())
+    assert line["results"].endswith(f"feat-done-{tip[:8]}")
+
+
+def test_a_file_beside_the_named_results_still_keeps_the_tree(farm):
+    path = farm.tree("feat/done")
+    ignored("types/a.ts")(farm, path)
+    ignored(".env")(farm, path)
+    preserving(farm, "types")
+    assert kept(farm.plugin(), "feat/done") == ("ignored", "would lose .env")
+
+
+def test_results_that_cannot_be_copied_keep_the_tree(farm):
+    path = farm.tree("feat/done")
+    ignored("types/a.ts")(farm, path)
+    preserving(farm, "types")
+    plugin = farm.plugin()
+    plugin.auto._kept_root.parent.mkdir(parents=True, exist_ok=True)
+    plugin.auto._kept_root.write_text("a file where the folder belongs")
+    account = plugin.auto.run_pass(lambda: True)
+    assert account["removed"] == 0 and "could not copy its results out" in account["stopped"]
+    assert (path / "types" / "a.ts").exists() and "feat/done" in farm.branches() and farm.killed == []
+    assert plugin._archived() == []
+
+
+def test_results_too_big_to_copy_keep_the_tree(farm, monkeypatch):
+    path = farm.tree("feat/done")
+    ignored("types/a.ts")(farm, path)
+    preserving(farm, "types")
+    monkeypatch.setattr(auto, "PRESERVE_MAX_BYTES", 1)
+    code, reason = kept(farm.plugin(), "feat/done")
+    assert code == "too_big" and reason.startswith("types/: ")
 
 
 @pytest.mark.parametrize(
