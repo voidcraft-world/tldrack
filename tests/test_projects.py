@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -233,21 +234,17 @@ def test_runs_side_by_side_keep_every_line_under_its_label_and_every_exit_code(t
     assert sorted((tmp_path / "log").read_text().splitlines()) == ["[1/2] hello from 1/2", "[2/2] hello from 2/2"]
 
 
-def test_the_roots_own_tests_all_run_once_and_one_failure_is_the_answer(tmp_path, monkeypatch):
+def test_the_roots_own_tests_all_run_once_and_one_failure_is_the_answer(tmp_path, monkeypatch, capfd):
+    """Run for real, with this pytest and the real `conftest.py`: the shares together hold every test once."""
     (tmp_path / "tests").mkdir()
-    names = [f"tests/test_{number}.py" for number in range(9)]
-    for name in names:
-        (tmp_path / name).write_text("")
-    seen: list[str] = []
-
-    def fake(runs, *_):
-        for _, command, _ in runs:
-            seen.extend(word for word in command if word.startswith("tests/"))
-        return [0] * (len(runs) - 1) + [2]
-
-    monkeypatch.setattr(projects, "side_by_side", fake)
-    assert projects.run_root_tests(None, tmp_path) == 2
-    assert sorted(seen) == names
+    (tmp_path / "scripts").symlink_to(ROOT / "scripts")
+    (tmp_path / "tests" / "conftest.py").write_text((ROOT / "tests" / "conftest.py").read_text())
+    body = "import pytest\n@pytest.mark.parametrize('n', range(40))\ndef test_it(n):\n    assert n != 7\n"
+    (tmp_path / "tests" / "test_one.py").write_text(body)
+    monkeypatch.setattr(projects, "PYTEST", [sys.executable, "-m", "pytest", "-v", "-p", "no:cacheprovider"])
+    assert projects.run_root_tests(None, tmp_path) == 1
+    said = capfd.readouterr().out
+    assert sorted(int(n) for n in re.findall(r"test_it\[(\d+)\] (?:PASSED|FAILED)", said)) == list(range(40))
 
 
 def timed(monkeypatch, *, seconds: float, code: int = 0) -> list[list[str]]:

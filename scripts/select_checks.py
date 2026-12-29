@@ -321,6 +321,8 @@ def summary(chosen: Selection) -> str:
         named = f" ({', '.join(sorted(parts[job]))})" if parts.get(job) else ""
         if reasons is None:
             why = "only with everything, and every night" if job in WITH_EVERYTHING else "no changed file needs it"
+        elif chosen.everything:
+            why = "everything runs"
         else:
             more = len(reasons) - REASONS_SHOWN
             why = "; ".join(reasons[:REASONS_SHOWN]) + (f"; and {more} more" if more > 0 else "")

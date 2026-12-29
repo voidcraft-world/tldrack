@@ -113,6 +113,8 @@ TEST_FILES = {"python": ("test_*.py", "*_test.py"), "node": ("*.test.*",)}
 #: The root's own tests, and how many processes they run in: a runner's four cores.
 ROOT_TESTS = "tests"
 ROOT_SHARDS = 4
+#: `2/4`: the share of the root's tests one pytest process runs.
+SHARE_ENV = "TLDRACK_TEST_SHARE"
 PYTEST = ["uvx", "--from", "pytest==9.2.0", "pytest", "-q"]
 
 #: How many of its slowest tests a run held to a budget prints: a passing one too, so the log says what is growing.
@@ -335,13 +337,12 @@ def side_by_side(
 
 
 def run_root_tests(budget: float | None, root: Path = ROOT) -> int:
-    """The root's own tests, a share to each process, judged as one run."""
-    files = sorted(path.relative_to(root).as_posix() for path in (root / ROOT_TESTS).glob("test_*.py"))
+    """The root's own tests, a share to each process, judged as one run. The shares are of tests and not of files: one
+    file of them is most of the time (`tests/conftest.py` deals them out)."""
     shares = [Shard(index, ROOT_SHARDS) for index in range(1, ROOT_SHARDS + 1)]
-    named = [(str(shard), [name for name in files if shard.holds(name)]) for shard in shares]
-    report = [f"--durations={SLOWEST}"] if budget else []
+    command = [*PYTEST, ROOT_TESTS, *([f"--durations={SLOWEST}"] if budget else [])]
     began = time.monotonic()
-    codes = side_by_side([(label, [*PYTEST, *share, *report], {}) for label, share in named if share], root, os.environ)
+    codes = side_by_side([(str(share), command, {SHARE_ENV: str(share)}) for share in shares], root, os.environ)
     took = time.monotonic() - began
     code = next((code for code in codes if code), 0)
     return (code or 1) if budget is not None and over_budget("the root", took, budget) else code
