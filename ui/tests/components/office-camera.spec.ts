@@ -530,6 +530,58 @@ test('embedded overview follows the selected room, restores all desks and opens 
     page.unmount();
 });
 
+test.each(['tiles', 'tide'])('the %s floor shows the pan cursor at FIT and stays under a right drag', (scene) => {
+    localStorage.setItem(SCENE_KEY, scene);
+    const { page, right, tick, hint, canvas } = mount_office(true, true);
+    const start = view.position.clone();
+    const facing = view.getWorldDirection(new Vector3());
+    right('pointermove', 120, 500);
+    tick();
+    expect(hint()).toBe('ready');
+    expect(canvas.style.cursor).toBe('');
+    const stage = page.get<HTMLElement>('.office__stage').element;
+    expect(stage.style.getPropertyValue('--pan-x')).toBe('15%');
+    right('pointerdown', 120, 500);
+    right('pointermove', 240, 470);
+    tick();
+    expect(hint()).toBe('dragging');
+    expect(stage.style.getPropertyValue('--pan-x')).toBe('30%');
+    expect(view.position.x).toBeLessThan(start.x);
+    expect(view.position.y).toBeCloseTo(start.y);
+    expect(view.getWorldDirection(new Vector3()).distanceTo(facing)).toBeLessThan(1e-8);
+    right('pointerup', 240, 470);
+    tick();
+    expect(hint()).toBe('ready');
+    canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: 20000, clientX: 265, clientY: 480 }));
+    tick();
+    expect(hint()).toBeUndefined();
+    page.unmount();
+});
+
+test('White Tiles keeps the shallow single-row floor and hexes draggable while agents keep their pointer', async () => {
+    localStorage.setItem(SCENE_KEY, 'tiles');
+    const { page, right, tick, hint, canvas } = mount_office(false, true);
+    await page.get('[aria-label="Scene settings"]').trigger('click');
+    await page.get('button[aria-pressed="true"].office__lens').trigger('click');
+    tick();
+    const hover = (point: Vector3) => {
+        const p = point.project(view);
+        expect(Math.max(Math.abs(p.x), Math.abs(p.y))).toBeLessThan(1);
+        right('pointermove', (1 + p.x) * 400, (1 - p.y) * 300);
+        tick();
+    };
+    const tile = drawn.getObjectByName('agent-tile')!.getWorldPosition(new Vector3());
+    hover(tile.clone().add(new Vector3(3, -0.3, 0)));
+    expect(hint()).toBe('ready');
+    hover(drawn.getObjectByName('status-screen')!.getWorldPosition(new Vector3()));
+    expect(hint()).toBeUndefined();
+    expect(canvas.style.cursor).toBe('pointer');
+    hover(tile.add(new Vector3(2, 0, 0)));
+    expect(hint()).toBe('ready');
+    expect(canvas.style.cursor).toBe('');
+    page.unmount();
+});
+
 test('the floating billboard and laptop both support close-up surface panning and return', async () => {
     const { page, rack, canvas, right, tick, hint } = mount_office(true, true);
     const machine = { label: 'LOCAL', tone: 'ok' as const, status: null, cpu: 20, ram: 41, battery: null, flow: null,

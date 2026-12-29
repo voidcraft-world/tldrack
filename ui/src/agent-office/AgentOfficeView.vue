@@ -97,6 +97,7 @@ const layout = computed(() => (seated.value && floating.value ? floating_layout(
 const motion = ref<'quiet' | 'lively' | 'still'>('quiet');
 const settings = ref(false);
 let scenery: AgentScenery | null = null;
+let scenery_half = 0;
 function change_scenery() {
     scenery?.dispose();
     scenery = background.value === 'desks' ? null : create_scenery(background.value);
@@ -657,7 +658,9 @@ function stop_coasting(): void {
 
 /** The surfaces the cursor can be over: one focused screen, the repository or the office. */
 function solid_root() {
-    return closeup.value?.screen ?? (mode.value === 'repo' ? repo?.group : office?.group);
+    if (closeup.value?.screen) return closeup.value.screen;
+    if (mode.value === 'repo') return repo?.group;
+    return office && scenery ? [office.group, scenery.surface] : office?.group;
 }
 function half_span(): number {
     const plan = mode.value === 'repo' ? repo_layout.value : layout.value;
@@ -846,7 +849,8 @@ function pick_pan(alt: boolean, hover = false): SurfacePan | null {
     }
     if (alt || session) return null;
     const root = solid_root();
-    return root ? surface_pan(root, raycaster, !!screen, half_span(), preview) : null;
+    const half = mode.value === 'office' && scenery ? scenery_half : half_span();
+    return root ? surface_pan(root, raycaster, !!screen, half, preview) : null;
 }
 
 function show_pan(pan: SurfacePan | null): void {
@@ -1057,7 +1061,7 @@ watch(() => [rack.value?.resources, stale.value], update_resources);
 function resize_stage(next: OfficeLayout): void {
     if (!office) return;
     const { width, depth, height } = office.stage_size(next);
-    scenery?.resize(width, depth, height);
+    scenery_half = scenery?.resize(width, depth, height) ?? 0;
     // Reframe on new hardware, never on a metric tick or after a manual camera move.
     const size = floating.value ? [next.geometry_key, width, depth, height].join('|') : next.width + 'x' + next.depth;
     if (mode.value === 'office' && !user_moved && size !== framed_size) {
