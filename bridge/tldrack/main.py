@@ -1905,6 +1905,8 @@ def build_status_handler(
                 )
             except Exception as err:  # noqa: BLE001 — optional recording must never cost the rack a snapshot
                 click.echo(f"Incident capture failed ({type(err).__name__})", err=True)
+        if tree_use is not None:
+            tree_use.saw(sessions)
         restorable = 0
         if records is not None:
             # Where each live session is, for a restore after a reboot. Rows

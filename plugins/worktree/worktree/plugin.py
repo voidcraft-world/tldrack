@@ -211,6 +211,7 @@ class WorktreePlugin:
             # harbor document embeds it.
             on_swept=lambda: self._harbor.invalidate(),
             log=context.log,
+            seen_live=self._seen_live,
         )
         # Who is standing in each worktree (`landing.sweep_occupants`), on the
         # dirty tier's TTL — it costs one `lsof` (~1.4 s), not one per tree.
@@ -620,7 +621,9 @@ class WorktreePlugin:
         taken, _rows, trees, _probe, refs = self._git_snapshot()
         wanted = path.expanduser().resolve()
         tree = next((tree for tree in trees if Path(tree["path"]).expanduser().resolve() == wanted), None)
-        branch = tree["branch"] if tree else None
+        if tree is None:
+            return None
+        branch = tree["branch"]
         if not branch or branch == self._base:
             return None
         by_branch = {ref["branch"]: ref for ref in refs}
@@ -630,11 +633,14 @@ class WorktreePlugin:
         if fetched_at is None:
             return None
         pr = tree_pr(_indexed_pr(branch, by_branch, prs), self._store.get(branch))
+        answered = self._dirty.asking(str(Path(tree["path"]).expanduser()))
+        dirty = pr_mod.dirty_count(wanted)
+        answered(None if dirty is None else dirty > 0)
         return {
             "branch": branch,
             "base": self._base,
             "commits": owed_commits(branch, by_branch, landing) or 0,
-            "dirty": pr_mod.dirty_count(wanted),
+            "dirty": dirty,
             "pr": pr["number"] if pr else None,
             # A press of the rack's own PR button is making one right now.
             "open": (pr is not None and pr["state"] == "open") or (self._store.get(branch) or {}).get("status") == "opening",
@@ -1536,6 +1542,18 @@ class WorktreePlugin:
             return 200, {"ok": True, **self._auto_view()}
         return 400, {"error": 'send {"action": "preview"} or {"wait_hours": <hours>}'}
 
+    def _seen_live(self, paths: list[str]) -> dict[str, float] | None:
+        """When somebody was last seen in each tree, for the dirty tier (`dirty.py` § A quiet tree waits). None on a host
+        that cannot say. The main checkout always counts as in use, for the operator edits, ships and syncs there with
+        no session, and so does a tree the last `lsof` found somebody in, or could not answer for."""
+        ask = getattr(getattr(self._context, "tree_use", None), "seen_live", None)
+        seen = ask(paths) if callable(ask) else None
+        if seen is None:
+            return None
+        now, occupants = time.time(), self._occupants
+        main = {str(self._repo_root), str(self._repo_root.resolve())}
+        return {**seen, **{path: now for path in paths if path in main or occupants.get(path, []) != []}}
+
     # -- changes: what a forced remove would destroy ------------------------
     def _handle_changes(self, query: dict[str, list[str]]) -> tuple:
         """`GET /changes?branch=<name>[&path=<file>]` — the uncommitted work in
@@ -1561,9 +1579,12 @@ class WorktreePlugin:
             return 404, {"error": "no worktree holds that branch"}
         path = Path(record["path"])
 
+        # The operator opened this tree, so git is asked now, and the dirty tier has its answer too.
+        answered = self._dirty.asking(record["path"])
         rows, summary, error = changes_mod.collect(path)
         if error:
             return 502, {"error": error}
+        answered(bool(rows))
 
         patch = None
         wanted = _text(query, {}, "path")
