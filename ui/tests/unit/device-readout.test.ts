@@ -1,12 +1,14 @@
 /**
  * The DEVICES head's icons: what each machine is and how it is, open (from the samples) and closed (from the last
- * slow check). The rows and the closed section's alarm: `rack-devices.test.ts`, `rack-vitals.test.ts`.
+ * slow check), and what a folded row says. The rest of the rows and the closed section's alarm: `rack-devices.test.ts`,
+ * `rack-vitals.test.ts`.
  */
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
     device_icons,
+    device_rows,
     devices_signature,
     parse_devices,
     parse_vitals,
@@ -138,5 +140,56 @@ describe('the payload', () => {
         assert.deepEqual(read(build_rack_payload({ ...input, devices_vitals: down }).device_icons!), ['laptop down']);
         assert.deepEqual(build_rack_payload(input).device_icons, []);
         assert.equal('device_icons' in build_rack_payload(BASE), false, 'no plugin, no icons');
+    });
+});
+
+describe('a folded row, and what opening it adds', () => {
+    const job = (key: string, state: string, cores: number) => ({ key, label: key.toUpperCase(), state, procs: 2, cores, rss: GB, age_s: 60, groups: [] });
+    const host = (rows: object[], error?: string) => ({ name: 'box-1', ...SAMPLE, jobs: { window_s: 10, rows, ...(error ? { error } : {}) } });
+    const slot = { slot: 'gpu', unit: 'gb', capacity: 22, used: 0, waiting: 0, holders: [] };
+    const lease = (over: object = {}) => ({
+        v: 1, window: { start: '03:00', end: '07:00', open: false }, live: [], unreadable: 0, slots: [{ ...slot, ...over }],
+    });
+    const row = (device: object) => device_rows(opened(device))[0];
+    const said = (device: object) => {
+        const { folded } = row(device);
+        return folded && [folded.busiest?.text ?? null, ...folded.marks.map((mark) => mark.label)];
+    };
+
+    test('busy: the job with the most cores, whatever its place, and never the unclaimed rest or a paused one', () => {
+        const busy = host([job('other', 'running', 7), job('small', 'running', 1), job('train', 'running', 5), job('bench', 'held', 0)]);
+        assert.deepEqual(said(busy), ['TRAIN']);
+        assert.match(row(busy).folded!.busiest!.title, /^TRAIN: running: .* 5\.0 cores/);
+        assert.deepEqual(said(host([job('bench', 'held', 0)])), [null]);
+    });
+
+    test('idle: nothing is said, and it still opens to its processes', () => {
+        const idle = row(host([job('sync', 'idle', 0)]));
+        assert.deepEqual(idle.folded, { busiest: null, marks: [] });
+        assert.equal(idle.jobs?.rows.length, 1);
+        assert.match(idle.jobs!.title, /Live processes grouped by task; queued work is not shown\.$/);
+    });
+
+    test('a jobs readout that failed is marked, and one with a sample beside its error is not', () => {
+        const failed = host([], 'the connection stalled');
+        assert.deepEqual(said(failed), [null, 'PROCESSES']);
+        assert.match(row(failed).folded!.marks[0].title, /the connection stalled/);
+        assert.deepEqual(said(host([job('train', 'running', 5)], 'the connection stalled')), ['TRAIN']);
+    });
+
+    test('this machine: memory rows open, the cause that took over is named, a lease and a gate that need a look are marked', () => {
+        const session_memory = { sessions: [{ session: 'a', rss: GB, procs: 3 }], more: 0, orphans: { rss: 0, procs: 0 } };
+        const local = { ...LAPTOP, name: 'local', local: true, session_memory };
+        assert.deepEqual(said(local), [null]);
+        assert.equal(row(local).memory?.rows.length, 1);
+        const cpu_causes = { window_s: 60, unseen: 0, causes: [{ cause: 'browsers', cores: 4.1, sessions: [], more: 0 }] };
+        const full = lease({ used: 22, waiting: 1 });
+        assert.deepEqual(said({ ...local, cpu_causes, lease: full, test_gate: { error: 'no such flag' } }), ['BROWSERS 4.1', 'LEASE', 'TESTS']);
+        assert.deepEqual(said({ ...local, lease: lease(), test_gate: { files: 4, ran: 4 } }), [null]);
+    });
+
+    test('a device with nothing past its meters, or one that is down, has nothing to open', () => {
+        assert.equal(said(LAPTOP), null);
+        assert.equal(said({ ...host([job('train', 'running', 5)]), ...ASLEEP }), null);
     });
 });

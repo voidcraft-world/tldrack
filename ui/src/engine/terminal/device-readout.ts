@@ -33,6 +33,12 @@
  * largest causes; folded, the largest alone and only past `CAUSE_FOLDED_PCT` of the machine, because under that
  * nothing has taken over. `other` is a cause like the rest: what cannot be named is said, never dropped.
  *
+ * ── A FOLDED DEVICE STILL SAYS WHAT NEEDS A LOOK ────────────────────────────
+ * Folded, a device is its name and its meters, and its name line says two things more (`DeviceFolded`): the busiest
+ * job that runs there, by its short name (on this machine, the cause that has taken over its CPU), and a mark for
+ * each readout that needs a look: PROCESSES that could not be read, a LEASE that is full or waited for, TESTS whose
+ * gate failed or reuses nothing. A paused job is not running, so only the open device names it.
+ *
  * ── ONE ICON PER DEVICE, IN THE HEAD ────────────────────────────────────────
  * The section's head draws each device as what it is (`DeviceKind`) and how it is (`DeviceIconState`), open or
  * closed. Open, both come from the samples (`device_icons`). Closed, nothing samples, so they come from the last
@@ -239,7 +245,7 @@ export const MEMORY_ROWS = 5;
 
 /** Jobs an open JOBS list draws; the rest are counted (`DeviceJobs.more`). */
 const JOB_ROWS = 8;
-/** Jobs the closed line names: the busy ones (running or held), busiest first. */
+/** Jobs the summary names: the busy ones (running or held), busiest first. */
 const JOB_SUMMARY_ROWS = 3;
 /** The key of the job that holds every process no named job claimed. */
 const OTHER_JOB = 'other';
@@ -596,6 +602,8 @@ export interface DeviceRow {
     meters: DeviceMeter[];
     /** The sentence version, for `title` and `aria-label`. */
     title: string;
+    /** What its name line adds while it is folded (module header). Null when the device reports nothing to open. */
+    folded: DeviceFolded | null;
     /** Which agent holds it. Absent on a device that does not report it. */
     memory?: DeviceMemory;
     /** What kinds of work use its CPU. Absent on a device that does not report it. */
@@ -608,7 +616,15 @@ export interface DeviceRow {
     test_gate?: DeviceLine;
 }
 
-/** One readout line under a device's meters. */
+/** A folded device's name line, after the name (module header). */
+interface DeviceFolded {
+    /** The busiest job running there: `NIGHTLY BUILD`, or this machine's largest cause: `BROWSERS 4.1`. */
+    busiest: { text: string; title: string } | null;
+    /** The readouts that need a look, each by the name its line has in the open device. */
+    marks: { label: 'PROCESSES' | 'LEASE' | 'TESTS'; title: string }[];
+}
+
+/** One readout line of an open device. */
 interface DeviceLine {
     /** The one line. The lease's: `GPU 17.2/22 · laya-lab golden 3.2 · nightly-build 14 — CLAUDE · label-open-work`, or `free`. */
     summary: string;
@@ -655,7 +671,7 @@ interface DeviceJobRow {
 }
 
 interface DeviceJobs {
-    /** The closed line: `RUNNING NIGHTLY BUILD · PAUSED BENCH`, or `no active tasks`. */
+    /** `RUNNING NIGHTLY BUILD · PAUSED BENCH`, or `no active tasks`. An open device with job rows draws those instead. */
     summary: string;
     title: string;
     rows: DeviceJobRow[];
@@ -779,6 +795,9 @@ function usage_text(cores: number, rss: number): string {
     return `${cores.toFixed(1)} cores · ${memory_text(rss)}`;
 }
 
+/** What PROCESSES counts, for its tooltip. */
+const JOBS_NOTE = 'Live processes grouped by task; queued work is not shown.';
+
 function device_jobs(device: string, jobs: HostJobs): DeviceJobs {
     if (jobs.error && !jobs.rows.length) {
         return {
@@ -800,7 +819,7 @@ function device_jobs(device: string, jobs: HostJobs): DeviceJobs {
     const window = jobs.window_s === null ? '' : ` over the last ${Math.round(jobs.window_s)} s`;
     return {
         summary,
-        title: `What this host runs${window}: ${busy.length ? busy.map((job) => `${job.label} ${job.state}`).join(', ') : 'nothing busy'}`,
+        title: `What this host runs${window}: ${busy.length ? busy.map((job) => `${job.label} ${job.state}`).join(', ') : 'nothing busy'}. ${JOBS_NOTE}`,
         rows: shown.map((job) => {
             const other = job.key === OTHER_JOB;
             const age = job.age_s === null || other ? '' : `, up ${span_text(job.age_s)}`;
@@ -1327,6 +1346,26 @@ function device_tone(device: DeviceSample, sample_s: number): { tone: DeviceTone
     return stale ? { tone: 'wait', status: 'STALE' } : { tone: 'ok', status: null };
 }
 
+/** What a device says folded (module header), or null when it reports nothing to open. */
+function device_folded(device: DeviceSample, row: Omit<DeviceRow, 'folded'>): DeviceFolded | null {
+    if (!row.memory && !row.causes && !row.jobs && !row.lease && !row.test_gate) return null;
+    const running = row.jobs ? (device.jobs?.rows ?? []).filter((job) => job.key !== OTHER_JOB && job.state === 'running') : [];
+    const busiest = running.reduce<HostJob | null>((most, job) => (most && most.cores >= job.cores ? most : job), null);
+    const cause = row.causes?.folded;
+    return {
+        busiest: busiest
+            ? { text: busiest.label, title: `${busiest.label}: ${STATE_WORDS.running} · ${usage_text(busiest.cores, busiest.rss)}` }
+            : cause
+              ? { text: `${cause.label} ${cause.text}`, title: cause.title }
+              : null,
+        marks: [
+            ...(row.jobs?.failed ? [{ label: 'PROCESSES' as const, title: row.jobs.title }] : []),
+            ...(row.lease?.warn ? [{ label: 'LEASE' as const, title: row.lease.title }] : []),
+            ...(row.test_gate?.warn ? [{ label: 'TESTS' as const, title: row.test_gate.title }] : []),
+        ],
+    };
+}
+
 /** One row per device, in the plugin's order (this machine first). `labels` turns a session
  *  name into what its rack row calls it. */
 export function device_rows(state: DevicesState, labels?: ReadonlyMap<string, string>): DeviceRow[] {
@@ -1343,13 +1382,14 @@ export function device_rows(state: DevicesState, labels?: ReadonlyMap<string, st
             if (temp) meters.push(temp);
         }
         const { tone, status } = device_tone(device, state.sample_s);
-        const row: DeviceRow = { key: device.name, label, tone, status, meters, title: sentence(label, device, meters, status, cached) };
+        const title = sentence(label, device, meters, status, cached);
+        const row: Omit<DeviceRow, 'folded'> = { key: device.name, label, tone, status, meters, title };
         if (device.session_memory && device.state !== 'down') row.memory = device_memory(device.session_memory, labels);
         if (device.cpu_causes && device.state !== 'down') row.causes = device_causes(device.cpu_causes, device.cores, labels);
         if (device.jobs && device.state !== 'down') row.jobs = device_jobs(device.name, device.jobs);
         if (device.lease && device.state !== 'down') row.lease = device_lease(device.lease);
         if (device.test_gate && device.state !== 'down') row.test_gate = device_test_gate(device.test_gate);
-        return row;
+        return { ...row, folded: device_folded(device, row) };
     });
 }
 
