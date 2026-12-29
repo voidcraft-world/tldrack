@@ -22,6 +22,10 @@ answer below with `tldrack lesson answer`, once. So `POST /lead/spawn` is real f
 bridge finds them first on its PATH, and each pane's shell reads its profile from the double's own directory (`ZDOTDIR`), which
 puts them first again: on this rack neither name reaches a program of the operator's.
 
+A SPEED CASE'S KEY IS TOLD, NEVER RUN. A line that is `speed-probe <nonce>` alone sends no hook and starts nothing: the screen says
+`received <nonce>`, and `probes/<pane number>.jsonl` gets the nonce and when the line's first and last byte came, on the clocks of
+`time.monotonic_ns` and `time.time_ns`. So `scripts/speed_fixture.py` knows that a key was accepted, and not only echoed.
+
 GITHUB IS A DOUBLE TOO (`GH`, `SSH`): a `gh` in that same directory, which knows the pull requests that a test named, merges one
 that a test described, and does nothing else. So no rack of this file asks GitHub about an invented repository with the
 operator's login. A repository whose `core.sshCommand` is that
@@ -135,25 +139,39 @@ def hook(event, **more):
         pass  # a hook that fails never stops an agent
 
 
+received = []  # the last probe's answer, above the box
+
+
 def draw(typed):
     if cli == "claude":
-        box = [rule, "\u276f " + typed, rule]
+        box = [*received, rule, "\u276f " + typed, rule]
     else:
-        box = ["\u203a " + (typed or "Ask Codex to do anything"), "", "  ? for shortcuts"]
+        box = [*received, "\u203a " + (typed or "Ask Codex to do anything"), "", "  ? for shortcuts"]
     sys.stdout.write("\x1b[2J\x1b[H" + "\r\n".join(box))
     sys.stdout.flush()
 
 
 def typed_line():
-    typed = b""
+    typed, came = b"", []
     draw("")
     while not typed.endswith(b"\r"):
         got = os.read(0, 4096)
+        came.append(dict(monotonic_ns=time.monotonic_ns(), time_ns=time.time_ns()))
         if not got:
             sys.exit()
         typed += got
         draw(typed.decode("utf-8", "ignore").rstrip("\r"))
-    return typed.decode("utf-8").rstrip("\r")
+    return typed.decode("utf-8").rstrip("\r"), came[0], came[-1]
+
+
+def probed(line, first, last):  # a speed case's key: told, and never run
+    nonce = re.fullmatch("speed-probe ([0-9a-f]{{8,64}})", line)
+    if nonce:
+        received[:] = ["received " + nonce.group(1)]
+        os.makedirs(os.path.join(here, "probes"), exist_ok=True)
+        with open(os.path.join(here, "probes", pane.lstrip("%") + ".jsonl"), "a", encoding="utf-8") as file:
+            file.write(json.dumps(dict(nonce=nonce.group(1), first=first, last=last)) + "\n")
+    return nonce
 
 
 def held():
@@ -206,7 +224,9 @@ if prompted:
     run_named(prompted.group(1))
     hook("Stop", last_assistant_message="I read it.")
 while True:
-    line = typed_line()
+    line, first, last = typed_line()
+    if probed(line, first, last):
+        continue
     draw("")
     hook("UserPromptSubmit", prompt=line)
     named = re.search("[Rr]un `(tldrack [^`]+)`", line) if line.startswith(("<lead-message", "<rack-fix")) else None

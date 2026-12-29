@@ -57,6 +57,21 @@ week's numbers read against this week's noise. Drift's real turn never reaches t
 ledger leaves a file born less than 15 minutes ago for a later pass, and the turn's files are born, read and
 removed inside that. The budget and the refusal: owned by `scripts/drift.py` — see the note there.
 
+**A speed case** is one question about a busy rack, asked by hand, before and after a change that claims to make something
+faster. It has no baseline, gates nothing and never runs in CI:
+
+```bash
+(cd ui && npm ci --ignore-scripts)    # once: a case builds the page of this checkout
+python3 scripts/speed.py --machine <label> --tldrack "uv run --project $PWD/bridge tldrack" --runs 5 --case fixture
+python3 scripts/speed.py --machine <label> --case compare    # pair the newest two blocks again, and measure nothing
+```
+
+Each run fills a sealed rack of its own with the same 50 rows, 250 linked worktrees, 40 plans, LEAD run and playbook
+(`scripts/speed_fixture.py`). Its raw result stays in a private store outside the repository and is paired with the newest one
+that may be compared: two of one product say how much this machine's numbers move by themselves. `all` runs every case, and a case
+whose module is not there yet is `MISSING` and fails. Do not edit the checkout during a run: it would no longer time one
+product, so it fails. The contract for a new case: owned by `scripts/speed_cases.py` (see the note there).
+
 Every kind that needs a rack runs it sealed (§ The sealed rack). A new kind whose code is not built yet gets a
 stub workflow that passes and names the change that builds it; none is a stub today.
 

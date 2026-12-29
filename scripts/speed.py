@@ -3,6 +3,7 @@
     python3 scripts/speed.py --machine macos-arm64-10c            # measure and print
     python3 scripts/speed.py --machine macos-arm64-10c --check    # and hold it to the baseline
     python3 scripts/speed.py --machine linux-x86_64-8c --record   # write today's numbers on purpose
+    python3 scripts/speed.py --machine <label> --tldrack "uv run --project $PWD/bridge tldrack" --runs 5 --case fixture
 
 Every measure runs against a sealed rack of its own (`scripts/dev_rack.py` owns the seal), started for
 it and stopped after it, so the operator's live rack is never read, loaded or timed:
@@ -30,6 +31,11 @@ THE NUMBERS. The baseline is `tests/speed-baseline.json`, held by `scripts/ratch
 tolerance, the median rule and what a machine label is: owned by `docs/TESTING.md` § Numbers — see the
 note there. A machine the baseline lacks is recorded and compares nothing.
 
+A CASE (`--case`, off by default) is another kind of run: one question about a busy rack, asked `--runs` times on a fresh one each,
+stored in a private file and paired with the run before it. It never touches the baseline above, and refuses `--check`,
+`--tighten` and `--record`. It also refuses the CLI on PATH: a case times this checkout or nothing. What a case is, its result and its
+store: owned by `scripts/speed_cases.py`. What the rack is filled with, and its seal: owned by `scripts/speed_fixture.py`.
+
 Stdlib only, like `dev_rack.py`: it runs before any project is installed.
 """
 
@@ -37,13 +43,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
 import platform
 import re
 import shlex
 import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -53,12 +59,17 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import BinaryIO
+from typing import TYPE_CHECKING, BinaryIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dev_rack
+import speed_cases
 from drift import wait_for_ports
 from ratchet import add_flags, compare, load, report, save, tighten
+from speed_cases import Block, Store, TrialResult, percentile
+
+if TYPE_CHECKING:
+    from speed_fixture import Product
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "tests" / "speed-baseline.json"
@@ -82,6 +93,8 @@ RATCHETED: dict[str, tuple[str, ...]] = {
 #: `<os>-<arch>-<cores>c`, lowercase: `linux-x86_64-8c`, `macos-arm64-10c`.
 LABEL_RE = re.compile(r"[a-z0-9]+-[a-z0-9_]+-[1-9][0-9]*c")
 
+Say = Callable[[str], None]
+
 SESSION_PREFIX = "speed-"
 WARMUP_CALLS = 20
 READY_SECONDS = 15.0
@@ -95,20 +108,6 @@ class SpeedError(RuntimeError):
 
 
 # -- arithmetic ----------------------------------------------------------------
-
-
-def percentile(values: Sequence[float], q: float) -> float:
-    """The `q`th percentile (0–100) of `values`, linear between the two nearest ranks: the
-    `inclusive` method of `statistics.quantiles`, so p50 of an even count is the mean of the middle two."""
-    if not values:
-        raise ValueError("a percentile of no values")
-    if not 0 <= q <= 100:
-        raise ValueError(f"a percentile is 0 to 100, not {q}")
-    ordered = sorted(values)
-    rank = (len(ordered) - 1) * q / 100
-    low = math.floor(rank)
-    high = min(low + 1, len(ordered) - 1)
-    return ordered[low] + (ordered[high] - ordered[low]) * (rank - low)
 
 
 def summary(samples_ms: Sequence[float]) -> dict[str, float]:
@@ -171,11 +170,13 @@ def counts_for(label: str, results: Mapping[str, Mapping[str, float]]) -> dict[s
 
 @dataclass
 class RackOptions:
-    """Which bridge a measure starts and on which two ports (`dev_rack` refuses the live ones)."""
+    """Which bridge a measure starts and on which two ports (`dev_rack` refuses the live ones). `prepare` is given the rack's
+    root before the start: it makes there what the bridge must find, and answers what else the rack asks of its seal."""
 
     tldrack: list[str] = field(default_factory=lambda: default_tldrack())
     port: int = dev_rack.DEV_PORT
     status_port: int = dev_rack.DEV_STATUS_PORT
+    prepare: Callable[[Path], dev_rack.Seal] | None = None
 
 
 def default_tldrack() -> list[str]:
@@ -187,12 +188,20 @@ def default_tldrack() -> list[str]:
 def sealed_rack(options: RackOptions, *, say: Callable[[str], None] = print) -> Iterator[dev_rack.Rack]:
     """A sealed rack, started here and stopped on the way out. Its root goes with a clean stop, and
     stays (named) after a failure, so the failure can be read."""
+    try:
+        dev_rack.refuse_live_ports(options.port, options.status_port)  # first: `prepare` can take a minute
+    except dev_rack.RackError as exc:
+        raise SpeedError(f"the sealed rack: {exc}") from exc
     wait_for_free_ports(options, say=say)
     root = dev_rack._short_root("speed-")
     rack: dev_rack.Rack | None = None
     clean = False
     try:
-        rack = dev_rack.start(root, options.port, options.status_port, tldrack=options.tldrack, say=say)
+        seal = dev_rack.Seal()
+        if options.prepare is not None:
+            seal = options.prepare(root)
+            wait_for_free_ports(options, say=say)  # again: another agent's rack may have come up during a long `prepare`
+        rack = dev_rack.start(root, options.port, options.status_port, tldrack=options.tldrack, seal=seal, say=say)
         require_own(rack)
         yield rack
         clean = True
@@ -201,11 +210,25 @@ def sealed_rack(options: RackOptions, *, say: Callable[[str], None] = print) -> 
     finally:
         left = dev_rack.stop(rack, say=say) if rack is not None else []
         if clean and not left:
-            shutil.rmtree(root, ignore_errors=True)
+            remove_root(root, say=say)
         else:
             say(f"speed: the rack's root is kept at {root}")
         if left and clean:
             raise SpeedError("the sealed rack did not stop: " + "; ".join(left))
+
+
+def remove_root(root: Path, *, say: Callable[[str], None] = print, seconds: float = 5.0) -> None:
+    """Remove a stopped rack's root. A shell whose pane was just closed still writes its history on the way out, and a file
+    that lands during the removal leaves the root behind: so again until it is gone, and said when it is not."""
+    deadline = time.monotonic() + seconds
+    while True:
+        shutil.rmtree(root, ignore_errors=True)
+        if not root.exists():
+            return
+        if time.monotonic() >= deadline:
+            say(f"speed: the rack's root could not be removed: {root}")
+            return
+        time.sleep(0.1)
 
 
 def wait_for_free_ports(options: RackOptions, *, say: Callable[[str], None] = print) -> None:
@@ -514,6 +537,95 @@ def measure_cold_start(
     return {**summary(samples), "max_ms": round(max(samples), 2), "runs": runs}
 
 
+# -- a case ----------------------------------------------------------------------
+
+
+def run_trial(
+    case: speed_cases.Case, number: int, options: RackOptions, product: Product, private: Path, say: Say
+) -> TrialResult:
+    """Run `number` of `case` on a busy rack of its own. A failure is the trial's result and never stops the runs after it."""
+    import speed_fixture
+
+    result = speed_cases.TrialResult(run=number)
+    began = time.monotonic()
+    trial: speed_cases.Trial | None = None
+    watch: speed_fixture.Watch | None = None
+    foreign: list[str] | None = None
+    try:
+        with speed_fixture.busy_rack(product, options, say=say) as (busy, watch):
+            result.counts, fixture = dict(busy.counts), busy.digest
+            busy.require_own()
+            trial = speed_cases.Trial(case, number, busy, private)
+            result.fixture = fixture
+            case.run(trial)
+            trial.settle()
+            busy.require_own()  # and at the end: every number was this rack's
+            result.owned = True
+            held = watch.held_open(busy.rack)
+        foreign = [*held, *watch.foreign()]
+        result.unread_files = watch.unread
+        problems = trial.problems() + [f"foreign write: {what}" for what in foreign]
+        result.failure = "; ".join(problems) or None
+    except (SpeedError, speed_cases.CaseError, OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as exc:
+        result.failure = f"{type(exc).__name__}: {exc}"
+    if foreign is not None:
+        result.foreign_writes = len(foreign)
+    if trial is not None:
+        result.samples, result.misses = trial.samples, trial.misses
+        result.counters, result.conditions = trial.counters, trial.conditions
+    result.seconds = round(time.monotonic() - began, 1)
+    return result
+
+
+def run_case(
+    case: speed_cases.Case, label: str, runs: int, options: RackOptions, product: Product, store: Store, say: Say
+) -> Block:
+    """`runs` trials of `case`, stored as one block."""
+    block = speed_cases.new_block(case, label, product.commit, product.digest, product.tools)
+    for number in range(1, runs + 1):
+        say(f"speed: {case.name}, run {number} of {runs}")
+        result = run_trial(case, number, options, product, store.private_dir(block), say)
+        block.trials.append(result)
+        say(
+            f"speed: {case.name}, run {number}: "
+            + (f"FAILED: {result.failure}" if result.failure else f"whole, {result.seconds:.0f} s")
+        )
+    return block
+
+
+def run_cases(args: argparse.Namespace, label: str, options: RackOptions, say: Say) -> int:
+    """`--case`: one measuring case or `all`, each stored and paired with the block before it; or `compare`, which only pairs."""
+    import speed_fixture
+
+    store = speed_cases.Store(speed_cases.store_dir(args.store))
+    names = list(speed_cases.REGISTRY) if args.case in speed_cases.MODES else [args.case]
+    if args.case == "compare":
+        lines, code = speed_cases.compare_store(store, names)
+        print("\n".join(lines))
+        return code
+    dev_rack.refuse_live_ports(options.port, options.status_port)
+    cases = {name: speed_cases.load_case(name) for name in names}
+    code = 0
+    found: list[Block] = []
+    if any(cases.values()):
+        with speed_fixture.built_product(shlex.split(args.tldrack) if args.tldrack else None, say=say) as product:
+            for case in filter(None, cases.values()):
+                found.append(run_case(case, label, args.runs, options, product, store, say))
+    for block in found:
+        path = store.save(block)
+        lines = [*speed_cases.block_lines(block), *speed_cases.against_earlier(block, store)]
+        print(block.to_json() if args.json else "\n".join(lines))
+        print(f"speed: kept privately as {block.case}/{path.name}", file=sys.stderr)
+        code = code if block.whole else 1
+    for name in (name for name, case in cases.items() if case is None):
+        print(
+            f"{name}: MISSING, there is no scripts/{speed_cases.REGISTRY[name][0]}.py yet",
+            file=sys.stderr if args.json else sys.stdout,
+        )
+        code = 1
+    return code
+
+
 # -- the CLI ---------------------------------------------------------------------
 
 
@@ -553,11 +665,33 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=dev_rack.DEV_PORT)
     parser.add_argument("--status-port", type=int, default=dev_rack.DEV_STATUS_PORT)
     parser.add_argument("--tldrack", help="the CLI to run, split like a shell line (default: the checkout's own)")
+    known = {**{name: what for name, (_module, what) in speed_cases.REGISTRY.items()}, **speed_cases.MODES}
+    parser.add_argument(
+        "--case", choices=known, help="one question on a busy rack: " + "; ".join(f"{n}: {w}" for n, w in known.items())
+    )
+    parser.add_argument("--runs", type=int, help="with --case: how many runs, each on a fresh rack (default 5)")
+    parser.add_argument("--store", type=Path, help="with --case: where raw results are kept, outside the checkout")
     args = parser.parse_args(argv)
+    if args.case is None and (args.runs is not None or args.store is not None):
+        parser.error("--runs and --store belong to --case")
+    if args.case is not None and (args.check or args.tighten or args.record):
+        parser.error("a case has no baseline: --check, --tighten and --record belong to the default measures")
+    if args.runs is None:
+        args.runs = 5
+    if args.runs < 1:
+        parser.error("--runs is at least 1")
     try:
         label = check_label(args.machine)
     except ValueError as exc:
         parser.error(str(exc))
+    if args.case is not None:
+        try:
+            return run_cases(
+                args, label, RackOptions(port=args.port, status_port=args.status_port), lambda line: print(line, file=sys.stderr)
+            )
+        except (SpeedError, speed_cases.CaseError, dev_rack.RackError) as exc:
+            print(f"speed: {exc}", file=sys.stderr)
+            return 1
     options = RackOptions(
         tldrack=shlex.split(args.tldrack) if args.tldrack else default_tldrack(),
         port=args.port,
@@ -596,4 +730,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # A case module imports `speed`. Run as a script this file is `__main__`, so without this there would be two of it, each with
+    # a `SpeedError` that the other does not catch.
+    sys.modules["speed"] = sys.modules["__main__"]
     sys.exit(main())

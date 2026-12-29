@@ -49,6 +49,12 @@ then refuses naming the holder; nothing ever breaks the lock (the kernel drops i
 exits). The file lives in the system temp directory, `/tmp` where there is one, because a caller's
 own `TMPDIR` can be private to its session, and a lock no one else opens locks nothing.
 
+THE TIGHTER SEAL (`Seal`, off by default). A rack that a measurement fills by the hundred takes three more things from its
+caller: the directory its bridge starts in, which must lie under the root; its launch profiles; and `isolated`, which builds
+the environment from a short list (`ISOLATED_KEEPS`) and gives the rack a home directory of its own. The seal above only
+takes away what names the live rack. An isolated one also holds no login, no token, no SSH agent, no git identity and no
+shell or tmux startup file of the operator's, so a program in it that looks one up finds none.
+
 WHY THE SELFTEST HAS AN OUTER SERVER. `selftest` runs the whole rack under a second throwaway
 `TMUX_TMPDIR` that stands in for the default server, with a decoy session in it. A broken seal then
 lands on that stand-in, where the test sees it, and never on the operator's real one.
@@ -111,6 +117,12 @@ LISTENER_RE = re.compile(
 SEALED_FEATURES_OFF = ("ledger_ingest", "public_status", "code_watch")
 SHELL_PROFILE = {"id": "shell", "label": "SHELL", "kind": "shell"}
 
+#: All an isolated rack takes from its caller (module docstring § THE TIGHTER SEAL): where the programs are, who the user is
+#: to the system, and how text is written. A name that can carry a secret or point at a login is never added here.
+ISOLATED_KEEPS = ("PATH", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR", "__CF_USER_TEXT_ENCODING")
+#: An isolated rack's home directory, under its root.
+ISOLATED_HOME = "home"
+
 RECORD_FILE = "rack.json"
 #: macOS caps a Unix socket path at 104 bytes; the longest socket a rack makes is the bridge's own.
 SOCKET_PATH_MAX = 100
@@ -126,6 +138,15 @@ LOCK_POLL_SECONDS = 0.25
 
 class RackError(RuntimeError):
     """A sealed rack refused to start, or could not prove it stopped."""
+
+
+@dataclass(frozen=True)
+class Seal:
+    """What a caller asks of a rack beyond the default seal (module docstring § THE TIGHTER SEAL)."""
+
+    start_dir: Path | None = None
+    profiles: tuple[Mapping[str, str], ...] = (SHELL_PROFILE,)
+    isolated: bool = False
 
 
 # -- the seal ------------------------------------------------------------------
@@ -144,6 +165,11 @@ def tmux_socket_dir(tmux_tmpdir: Path) -> Path:
 def bridge_socket(status_port: int) -> str:
     """The tmux `-L` name of the bridge on `status_port`: `bridge/tldrack/ensure.py` owns it."""
     return f"tldrack-bridge-{status_port}"
+
+
+def is_inside(path: Path, root: Path) -> bool:
+    """Does `path` lie under `root`, links followed?"""
+    return Path(root).resolve() in Path(path).resolve().parents
 
 
 def refuse_live_ports(port: int, status_port: int) -> None:
@@ -187,6 +213,14 @@ def sealed_env(
     env["TLDRACK_PORT"] = str(port)
     env["TLDRACK_STATUS_PORT"] = str(status_port)
     return env
+
+
+def isolated_base(root: Path, source: Mapping[str, str]) -> dict[str, str]:
+    """The environment `sealed_env` starts from for an isolated rack: `ISOLATED_KEEPS` out of `source`, and a home directory
+    under `root`. Git reads no system file and never asks at a terminal. Pure."""
+    kept = {name: source[name] for name in ISOLATED_KEEPS if name in source}
+    home = Path(root).resolve() / ISOLATED_HOME
+    return {**kept, "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
 
 
 # The walk a plugin's source is read by when git cannot list it: never into a virtualenv, a package
@@ -263,9 +297,15 @@ def listening_plugins(plugins_dir: Path = PLUGINS_DIR) -> set[str]:
     return found
 
 
-def write_config(root: Path, plugins_dir: Path = PLUGINS_DIR) -> dict[str, Path]:
+def write_config(
+    root: Path, plugins_dir: Path = PLUGINS_DIR, *, profiles: Sequence[Mapping[str, str]] = (SHELL_PROFILE,)
+) -> dict[str, Path]:
     """Write the sealed rack's config files into `<root>/config`; returns them by name. Refuses a
-    sealed plugin that is missing or that starts a listener of its own."""
+    sealed plugin that is missing or that starts a listener of its own, and a profile whose account
+    lies outside the root: that one is somebody's."""
+    outside = [p["id"] for p in profiles if "config_dir" in p and not is_inside(Path(p["config_dir"]), Path(root))]
+    if outside or not profiles:
+        raise RackError(f"a sealed profile's account is outside the root: {', '.join(outside) or 'no profile at all'}")
     config = sealed_dirs(Path(root).resolve())["TLDRACK_CONFIG_DIR"]
     config.mkdir(parents=True, exist_ok=True, mode=0o700)
     listening = listening_plugins(plugins_dir) & set(SEALED_PLUGINS)
@@ -279,7 +319,7 @@ def write_config(root: Path, plugins_dir: Path = PLUGINS_DIR) -> dict[str, Path]
         # Shapes: bridge/tldrack/plugin_sources.py, profiles.py and features.py own them. `exact`
         # is the seal against the Settings page: no press there mounts a plugin this list left out.
         "plugins.json": {"version": 1, "exact": True, "plugins": [str(d.resolve()) for d in dirs]},
-        "profiles.json": {"version": 1, "default": SHELL_PROFILE["id"], "profiles": [SHELL_PROFILE]},
+        "profiles.json": {"version": 1, "default": profiles[0]["id"], "profiles": [dict(p) for p in profiles]},
         "features.json": {"version": 1, "off": list(SEALED_FEATURES_OFF)},
     }
     written = {}
@@ -364,13 +404,14 @@ class Rack:
     status_port: int
     tldrack: list[str] = field(default_factory=lambda: ["tldrack"])
     base_tmux_tmpdir: str | None = None
+    isolated: bool = False
 
     @property
     def url(self) -> str:
         return f"http://127.0.0.1:{self.status_port}/"
 
     def env(self) -> dict[str, str]:
-        base = dict(os.environ)
+        base = isolated_base(Path(self.root), os.environ) if self.isolated else dict(os.environ)
         if self.base_tmux_tmpdir is not None:
             base["TMUX_TMPDIR"] = self.base_tmux_tmpdir
         return sealed_env(Path(self.root), self.port, self.status_port, base=base, fresh=False)
@@ -393,6 +434,7 @@ class Rack:
             status_port=int(body["status_port"]),
             tldrack=[str(part) for part in body.get("tldrack") or ["tldrack"]],
             base_tmux_tmpdir=body.get("base_tmux_tmpdir"),
+            isolated=body.get("isolated") is True,
         )
 
 
@@ -553,6 +595,7 @@ def start(
     base: Mapping[str, str] | None = None,
     timeout: float = 90.0,
     lock_wait: float = START_LOCK_WAIT_SECONDS,
+    seal: Seal = Seal(),
     say: Callable[[str], None] = print,
 ) -> Rack:
     """Start a sealed rack at `root` with `tldrack up`, record it, and prove its bridge is its own.
@@ -561,11 +604,15 @@ def start(
     started, and only that."""
     refuse_live_ports(port, status_port)
     root = Path(root).resolve()
+    if seal.start_dir is not None and not (seal.start_dir.is_dir() and is_inside(seal.start_dir, root)):
+        raise RackError(f"the start directory {seal.start_dir} is not a directory under the root {root}")
+    if seal.isolated and base is not None:
+        raise RackError("an isolated rack builds its own environment: it takes no base")
     with start_lock(port, status_port, root, wait=lock_wait, say=say):
         held = ports_held(port, status_port)
         if held:
             raise RackError("a dev port is taken, and a sealed rack never adopts or stops it: " + "; ".join(held))
-        return _start_up(root, port, status_port, tldrack=tldrack, base=base, timeout=timeout, say=say)
+        return _start_up(root, port, status_port, tldrack=tldrack, base=base, timeout=timeout, seal=seal, say=say)
 
 
 def _start_up(
@@ -576,14 +623,19 @@ def _start_up(
     tldrack: Sequence[str],
     base: Mapping[str, str] | None,
     timeout: float,
+    seal: Seal,
     say: Callable[[str], None],
 ) -> Rack:
     """`start`'s body under the start lock, once the ports were found free."""
+    if seal.isolated:
+        base = isolated_base(root, os.environ)
+        Path(base["HOME"]).mkdir(parents=True, exist_ok=True, mode=0o700)
     env = sealed_env(root, port, status_port, base=base)
-    write_config(root)
+    write_config(root, profiles=seal.profiles)
     # A selftest's outer TMUX_TMPDIR is part of its base, not of the seal: it is recorded so `stop`
     # rebuilds the very environment `up` ran in, even with the seal broken on purpose.
-    rack = Rack(str(root), port, status_port, list(tldrack), base.get("TMUX_TMPDIR") if base is not None else None)
+    outer = base.get("TMUX_TMPDIR") if base is not None else None
+    rack = Rack(str(root), port, status_port, list(tldrack), outer, seal.isolated)
     rack.save()  # before the start: a start that dies half-way still leaves `stop` its record
     argv = [
         *tldrack,
@@ -595,7 +647,7 @@ def _start_up(
         "--no-open",
         "--no-build",
         "--start-dir",
-        str(root),
+        str(seal.start_dir or root),
         "--timeout",
         str(timeout),
     ]
