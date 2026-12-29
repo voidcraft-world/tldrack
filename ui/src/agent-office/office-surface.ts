@@ -43,7 +43,9 @@ export function surface_pan(
     prior?: SurfacePan | null
 ): SurfacePan | null {
     const hit = surface_hit(root, raycaster);
-    if (!hit?.face || !raycaster.camera) return null;
+    const { camera } = raycaster;
+    // A ray that no camera cast has no view to judge: the operator is facing nothing.
+    if (!hit?.face || !camera) return null;
     const object = hit.object;
     const room = object.name === 'porcelain';
     const platform = object.name === 'agent-tile' || object.parent?.name === 'agent-tile' || object.name === 'bot-island';
@@ -68,7 +70,7 @@ export function surface_pan(
     const island_floor = room || platform || object.name === 'coast-floor';
     const face = floor ? (island_floor ? ISLAND_FLOOR : FLOOR) : WALL;
     if (normal.y < -Math.SQRT1_2 || incidence < face.incidence) return null;
-    const aim = -normal.dot(raycaster.camera.getWorldDirection(new Vector3()));
+    const aim = -normal.dot(camera.getWorldDirection(new Vector3()));
     const continuing = prior && normal.dot(prior.normal) > 0.9999;
     const minimum = face.facing - (continuing ? 0.035 : 0);
     const extended = aim >= face.square - (continuing && prior.extended ? 0.012 : 0);

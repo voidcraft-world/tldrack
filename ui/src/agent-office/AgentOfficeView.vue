@@ -1640,9 +1640,35 @@ function state_color(agent: OfficeAgent): string {
 .office__help:focus-within .office__keys {
     display: grid;
 }
+/* Where the Scene button and the lens under it are, in a pane that stacks them: the column is placed by these, and the dock
+   keeps the same room free above the map. Each on its own had the lens drawn over STALE once the button was added. */
+.office__vision,
+.office__dock {
+    --vision-top: 8px;
+    --vision-gap: 3px;
+    --control-height: 32px;
+}
+@container (max-width: 412px) {
+    .office__vision,
+    .office__dock {
+        --vision-top: 48px;
+    }
+}
+@container (max-width: 345px) {
+    .office__vision,
+    .office__dock {
+        --vision-top: 56px;
+    }
+}
+@media (pointer: coarse) {
+    .office__vision,
+    .office__dock {
+        --control-height: 44px;
+    }
+}
 .office__vision {
     position: absolute;
-    top: 8px;
+    top: var(--vision-top);
     left: 8px;
     z-index: 2;
 }
@@ -1675,7 +1701,7 @@ function state_color(agent: OfficeAgent): string {
 @container (max-width: 560px) {
     .office__vision {
         display: grid;
-        gap: 3px;
+        gap: var(--vision-gap);
         justify-items: start;
     }
     .office__vision > select {
@@ -1684,11 +1710,6 @@ function state_color(agent: OfficeAgent): string {
     .office__options {
         top: 36px;
         z-index: 3;
-    }
-}
-@container (max-width: 412px) {
-    .office__vision {
-        top: 48px;
     }
 }
 .office__lens {
@@ -1865,11 +1886,6 @@ function state_color(agent: OfficeAgent): string {
         width: 100%;
     }
 }
-@container (max-width: 345px) {
-    .office__vision {
-        top: 56px;
-    }
-}
 .office__tools {
     position: absolute;
     z-index: 3;
@@ -1915,14 +1931,12 @@ function state_color(agent: OfficeAgent): string {
         flex-direction: column;
         justify-content: flex-end;
     }
+    /* The map is as wide as the pane here, or nearly: it and the tag above it start under the lens. */
+    .office__dock:has(.office__map) {
+        padding-top: calc(var(--vision-top) + 2 * var(--control-height) + var(--vision-gap) + 6px);
+    }
     .office__stale {
         align-self: flex-start;
-    }
-}
-/* The lens is on a second line here. */
-@container (max-width: 345px) {
-    .office__dock:has(.office__map) {
-        padding-top: 104px;
     }
 }
 @media (pointer: coarse) {

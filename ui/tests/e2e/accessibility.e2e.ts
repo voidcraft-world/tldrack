@@ -72,7 +72,7 @@ async function scan_fixes(session: string, findings: Page, results: Awaited<Retu
 
 describe('accessibility on the sealed rack', () => {
     before(async () => {
-        await start_rack({ reviewer: 'double', lesson_draw: 0 }); // a playbook run needs an agent, and no model
+        await start_rack({ reviewer: 'double', lesson_draw: 0, scene: true }); // a playbook run needs an agent, and no model; the scan reads the canvas too
     });
     after(async () => {
         await stop_rack();
