@@ -77,7 +77,7 @@ READ_ALWAYS = frozenset(
 )
 BASELINE_OF = {"tests/size-baseline.json": "size"}
 
-#: Every job of `ci.yml` but the two that ask this file. tests/test_select_checks.py holds the list to the workflow.
+#: Every job of `ci.yml` but the two that ask this file. tests/test_workflows.py holds the list to the workflow.
 ALWAYS = ("purity", "lint")
 WITH_EVERYTHING = ("newest", "zizmor", "osv", "maintenance")
 KINDS = ("python", "node", "android", "install", "codeql", "size", "release-install", "journeys")

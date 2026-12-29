@@ -3319,6 +3319,7 @@ class LeadService:
             assumption=scope_label(scope),
             options=scope_options(waves, reached),
             session=run.get("lead_session"),
+            session_lineage=run["lead_identity"],
             run_id=run["id"],
         )
         if asked["outcome"] in ("opened", "existing"):

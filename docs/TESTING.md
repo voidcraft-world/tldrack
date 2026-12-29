@@ -227,8 +227,8 @@ workflow `full` on a commit, because a green `ci` run there says only that the l
 
 ## Budgets
 
-- **The gate's wall-clock.** Today: a median of 2 min 46 s and a worst of 4 min 52 s, over the 18
-  successful runs among the last 20 of `ci` to 2026-12-03. The ceiling is **10 minutes**, held per job by its `timeout-minutes`. The stanzas run side by side, so the gate takes as
+- **The gate's wall-clock.** On 2026-12-29, with the runner pool free: 2 min 32 s for a document,
+  2 min 28 s for one plugin and 5 min 10 s for everything. `purity` is the floor of the first two. The ceiling is **10 minutes**, held per job by its `timeout-minutes`. The stanzas run side by side, so the gate takes as
   long as its slowest kind plus `ci-ok`. A kind whose job would break the ceiling becomes weekly: a report
   still holds `ci-ok` until it ends, so making it a report saves no time.
 - **A job's tests: 4 minutes.** The `Test` step of every `python`, `newest` and `node` job, and the root's own tests in
@@ -240,6 +240,7 @@ workflow `full` on a commit, because a green `ci` run there says only that the l
   same run counts coverage, so no suite runs twice. **Installing is not testing**: it is a step of its own before the clock starts.
   On 2026-12-28 the lab's suite was red at 424 seconds and had finished in 70: the rest was `uv run` downloading torch and its
   CUDA libraries, which no test of the lab loads and CI no longer installs (`test-without`, owned by `scripts/projects.py`).
+  The bridge is the suite nearest to it: 136 to 207 seconds over eleven runs on 2026-12-29, by the runner it was given.
   **When it fails**, read the slowest tests first: a real sleep, a server stopped at its default poll, a sequence
   rebuilt per test. Only a suite that is long because it is large takes a higher `test-shards` (the project's
   `pyproject.toml`), which splits its tests over more processes of the same job, up to a runner's four cores. Raising the number is neither.
