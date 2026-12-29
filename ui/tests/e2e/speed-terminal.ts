@@ -476,8 +476,9 @@ interface Config {
     /** The stand-in that every wait starts from, and those that are switched to. */
     home: string;
     targets: string[];
-    /** Live rows, before anything is launched. */
+    /** Live rows, and every linked tree as the plugin lists it, before anything is launched. */
     rows: number;
+    trees: string[];
     counts: Counts;
 }
 
@@ -550,6 +551,11 @@ class Visit {
         return (await (await fetch(new URL(path, this.config.url), { signal: AbortSignal.timeout(30_000) })).json()) as T;
     }
 
+    /** Every linked tree that the plugin lists. */
+    private async trees(): Promise<string[]> {
+        return (await this.read<Trees>('/plugin/worktree/state')).worktree_trees.map(({ path }) => path).toSorted();
+    }
+
     private async live(): Promise<string[]> {
         return (await this.read<Snapshot>('/snapshot')).sessions.filter(({ live }) => live !== false).map(({ session }) => session);
     }
@@ -604,15 +610,16 @@ class Visit {
         await chip.click({ timeout: 15_000 });
         const button = path === 'new' ? page.getByRole('button', { name: 'HERE', exact: true }) : page.locator('.rack__fork-island');
         const known = await this.live();
-        const was = new Set((await this.read<Trees>('/plugin/worktree/state')).worktree_trees.map((tree) => tree.path));
         await pause(137 * (turn % 7));
         await this.sample(path, { button, session: null, known });
         const left = (await this.live()).filter((session) => !known.includes(session));
-        const made = (await this.read<Trees>('/plugin/worktree/state')).worktree_trees.map((tree) => tree.path).filter((one) => !was.has(one));
-        for (const session of left) say({ kind: 'launched', session, tree: made[0] ?? null });
+        // Its tree is asked of its own session: the plugin lists the trees it saw up to four seconds ago.
+        const made = left.map((session) => ({ session, tree: path === 'tree' ? this.stand_ins.directory(session) : null }));
+        for (const one of made) say({ kind: 'launched', ...one });
         await until('the rack is as it was before the launch', async () => {
-            const [live, state] = [await this.live(), await this.read<Trees>('/plugin/worktree/state')];
-            return live.length === known.length && state.worktree_trees.length === was.size;
+            const [live, trees] = [await this.live(), await this.trees()];
+            const gone = made.every(({ tree }) => tree === null || !existsSync(tree));
+            return gone && live.length === known.length && trees.join() === this.config.trees.join();
         }, 60_000, 200);
     }
 }

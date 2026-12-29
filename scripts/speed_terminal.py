@@ -140,6 +140,7 @@ def run_terminals(trial: Trial) -> None:
         "home": HOME,
         "targets": list(TARGETS),
         "rows": busy.spec.rows,
+        "trees": sorted(str(one["path"]) for one in busy.client.need("/plugin/worktree/state")["worktree_trees"]),
         "counts": COUNTS,
     }
     with tempfile.TemporaryDirectory(prefix="speed-terminal-") as folder:
