@@ -15,6 +15,7 @@ import type { Frame, Page } from 'playwright';
 import {
     UI_TIMEOUT_MS,
     arg_session,
+    close_session,
     eventually,
     open_rack,
     row_names,
@@ -26,6 +27,7 @@ import {
     terminal_shows,
     watch,
 } from './harness.ts';
+import { StandIns, letter_source, open_terminal, record_terminals, type Opened } from './speed-terminal.ts';
 
 /** A line a shell prompt draws: it carries one of the prompt marks bash, zsh, fish and the common
  *  themes end or start a prompt with. The sealed rack runs the machine's own login shell, so the
@@ -97,5 +99,56 @@ describe('+ NEW makes a session', () => {
 
     test('watch saw no console error, no failed request and no dialog', async () => {
         assert.deepEqual(watch(page).problems(), []);
+    });
+});
+
+/** `speed-terminal.ts` measures a launch: what holds one of its stages back must be in that stage's part. On a rack of its own, because
+ *  the launch above is on one with no agent account. */
+describe('a launch timed from the press to the first key', () => {
+    const HELD = 1_500;
+    const letters = letter_source();
+    let held_answer = 0;
+    let page: Page;
+    let stand_ins: StandIns;
+    let heard: Awaited<ReturnType<typeof record_terminals>>;
+
+    async function launch(): Promise<Opened> {
+        const chip = page.getByTitle(/^Start a new INVENTED session/);
+        if (!(await chip.isVisible())) await page.getByRole('button', { name: /^New session in / }).click({ timeout: UI_TIMEOUT_MS });
+        await chip.click({ timeout: UI_TIMEOUT_MS });
+        const known = (await snapshot()).sessions.map(({ session }) => session);
+        const button = page.getByRole('button', { name: 'HERE', exact: true });
+        const opened = await open_terminal({ page, heard, stand_ins, path: 'new', button, session: null, known, letters, limit_ms: 20_000 });
+        const frame = await terminal_ready(page, opened.session);
+        await terminal_shows(frame, 'its own stand-in', (row) => row.startsWith(`stand-in ${stand_ins.pane(opened.session)} `));
+        await close_session(opened.session);
+        return opened;
+    }
+
+    before(async () => {
+        const rack = await start_rack({ reviewer: 'double' });
+        stand_ins = new StandIns(rack.root, 'python3');
+        stand_ins.replace_claude();
+        page = await open_rack();
+        heard = await record_terminals(page);
+        await page.route('**/spawn', async (route) => {
+            const answer = await route.fetch();
+            await new Promise((done) => setTimeout(done, held_answer));
+            await route.fulfill({ response: answer });
+        });
+        await page.reload();
+    });
+    after(() => stop_rack());
+
+    test('a slow answer to /spawn and a slow start of the CLI are each in their own part', async () => {
+        const plain = await launch();
+        held_answer = HELD;
+        const answer_held = await launch().finally(() => { held_answer = 0; });
+        stand_ins.delay(HELD);
+        const start_held = await launch().finally(() => stand_ins.delay(0));
+        const more = (opened: Opened): string[] => Object.keys(plain.parts).filter((part) => opened.parts[part]! - plain.parts[part]! > HELD / 2).toSorted();
+        assert.deepEqual(more(answer_held), ['answer', 'key', 'reply', 'shown'], JSON.stringify([plain.parts, answer_held.parts]));
+        assert.deepEqual(more(start_held), ['accept', 'content', 'key', 'reply', 'shown'], JSON.stringify([plain.parts, start_held.parts]));
+        for (const { keys } of [plain, answer_held, start_held]) assert.deepEqual([keys.wrong_pane, keys.lost], [0, 0]);
     });
 });
