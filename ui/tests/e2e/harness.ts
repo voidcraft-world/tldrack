@@ -39,6 +39,12 @@
  * library). With no browser a journey FAILS with the install line: a journey that skips is a
  * journey nobody notices is not running.
  *
+ * THE 3D VIEW (`start_rack({ scene: true })`). A runner has no GPU, so Chromium draws the rack's 3D view on the CPU, on every
+ * animation frame for as long as it is on screen, and everything else on the page waits for it: measured on 2026-12-29, 5
+ * frames a second and 3.6 s until a selected terminal was ready, against 60 and 0.08 s without it. As the scene grew, every
+ * journey with a rack page open took two to three times as long. So a journey's pages open with the operator's own `3D view`
+ * switch off. The journeys that are about the scene, or about the page as a new operator gets it, ask for it.
+ *
  * EVIDENCE. A test that fails leaves a screenshot of every open page under `ui/output/e2e/`, and the
  * browser's trace beside it when the rack stops. Git ignores `output/`: a screenshot shows local
  * paths.
@@ -61,6 +67,7 @@ import { DECISION_SECRET_HEADER } from '@tldrack/schemas/lead.ts';
 import { lesson_answer_schema, lesson_problem_packet_schema, type LessonDetailReply, type LessonProblemReply } from '@tldrack/schemas/lessons.ts';
 
 import { REVIEW_COUNTS_POLL_MS } from '../../src/agent-rack/review-counts.ts';
+import { RACK_PREFS_KEY } from '../../src/config/rack-prefs.ts';
 
 const UI_DIR = fileURLToPath(new URL('../../', import.meta.url));
 const REPO_DIR = resolve(UI_DIR, '..');
@@ -106,10 +113,12 @@ interface Run {
     /** `open_rack` ran: this file's run must account for every known finding. */
     opened_rack: boolean;
     known_seen: Set<string>;
+    /** The rack pages draw the 3D view. */
+    scene: boolean;
 }
 
 /** One journey file is one process (`node --test`), so one run of module state is the whole file. */
-const run: Run = { rack: null, browser: null, contexts: new Map(), failed: false, opened_rack: false, known_seen: new Set() };
+const run: Run = { rack: null, browser: null, contexts: new Map(), failed: false, opened_rack: false, known_seen: new Set(), scene: false };
 
 // -- the rack -----------------------------------------------------------------------------------
 
@@ -188,10 +197,14 @@ function write_profiles(root: string, workers: boolean): string {
  *  § WORKERS THE BRIDGE SPAWNS). */
 type RackDoubles = { reviewer?: undefined; lesson_draw?: undefined } | { reviewer: 'double'; lesson_draw?: number };
 
+/** `scene`: this journey's rack pages draw the 3D view, as a new operator's do (module docstring § THE 3D VIEW). */
+type RackOptions = RackDoubles & { scene?: boolean };
+
 /** Start a sealed rack serving this checkout. One per journey file; `stop_rack` (or the file's end)
  *  stops it. Refuses, as dev_rack.py does, while anything holds a dev port. */
-export async function start_rack({ reviewer, lesson_draw }: RackDoubles = {}): Promise<Rack> {
+export async function start_rack({ reviewer, lesson_draw, scene = false }: RackOptions = {}): Promise<Rack> {
     if (run.rack) throw new Error(`a rack is already up at ${run.rack.url}: one per journey file`);
+    run.scene = scene;
     const root = fresh_root();
     try {
         const page_dir = page_for(root);
@@ -779,11 +792,22 @@ const SCREENS: Record<Screen, BrowserContextOptions> = {
     phone: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
 };
 
+/** In every page before its own code: the operator's `3D view` switch off, unless this browser already holds a choice. A press on
+ *  the switch is a choice, so a reload keeps it. */
+function hide_scene([key, prefs]: readonly [string, string]): void {
+    try {
+        if (localStorage.getItem(key) === null) localStorage.setItem(key, prefs);
+    } catch {
+        // A sandboxed frame has no storage, and no scene.
+    }
+}
+
 async function context(screen: Screen = 'desk'): Promise<BrowserContext> {
     const open = run.contexts.get(screen);
     if (open) return open;
     const made = await (await browser()).newContext(SCREENS[screen]);
     run.contexts.set(screen, made);
+    if (!run.scene) await made.addInitScript(hide_scene, [RACK_PREFS_KEY, JSON.stringify({ office: false })] as const);
     await made.tracing.start({ screenshots: true, snapshots: true });
     return made;
 }

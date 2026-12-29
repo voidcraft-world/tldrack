@@ -270,9 +270,13 @@ workflow `full` on a commit, because a green `ci` run there says only that the l
   15 seconds), which the journeys are there to see, so the shares run side by side instead. 240 leaves a share 2 minutes
   under the limit, which now only ends a hang.
   **When it fails**, read the slowest journey first: a wait longer than what it waits for, a reload that starts a
-  poll over. Only then add a share to the `shard` list of `journeys.yml`. Raising the number is neither. The hash deals
+  poll over. When every journey with a rack page open is slower and the others are not, it is the page: on 2026-12-29
+  the 3D view, drawn on a runner's CPU, had taken `session-switch.e2e.ts` from 30 seconds to 80 and two shares past 240, with
+  every test passing. A journey's pages now open without it unless the journey asks: owned by `ui/tests/e2e/harness.ts` — see the
+  note there. Only then add a share to the `shard` list of `journeys.yml`. Raising the number is neither. The hash deals
   every journey out again for each count, so add up the seconds of the new shares first: on 2026-12-27 three held 248 at
-  most, four would have held 247, five 240, and six 152.
+  most, four would have held 247, five 240, and six 152. On 2026-12-29 six are still the best count: they hold about 165 at
+  most, where five would hold 249, seven 230 and eight 198. Keep a share at 160 or so: the same tests can take half as long again.
 - **Property tests may add 5 seconds** to a suite the edit hook runs, at the fixed seed. A property that
   needs more examples to mean something runs them in the weekly random run.
 

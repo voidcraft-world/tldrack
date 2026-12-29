@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import type { Page } from 'playwright';
 import {
-    UI_TIMEOUT_MS, open_from_count, open_rack, read_findings, run_in_pane, set_feature, spawn_shell, start_rack, stop_rack, waiting_count, watch,
+    UI_TIMEOUT_MS, come_back, open_from_count, open_rack, read_findings, run_in_pane, set_feature, spawn_shell, start_rack, stop_rack, waiting_count, watch,
     type PaneCommand,
 } from './harness.ts';
 
@@ -52,6 +52,8 @@ async function held(): Promise<[string, string, number][]> {
     return findings.map(({ description, state, repeats }): [string, string, number] => [description, state, repeats]).reverse();
 }
 
+// After each step the operator comes back to the page that shows it. That the same counts also arrive with nobody there, on the
+// pages' own polls, is `findings.e2e.ts`'s: waiting for one here at every step was most of this journey.
 describe('two sessions meet the same bug', () => {
     let rack: Page;
     let page: Page;
@@ -85,6 +87,7 @@ describe('two sessions meet the same bug', () => {
         rack = await open_rack();
         await waiting_count(rack, 'open', '1 problem to review');
         assert.equal(stored(await run_in_pane(FIRST, ['memory', 'fixed', bug, '--pr', PULL])), bug);
+        await come_back(rack);
         const count = await waiting_count(rack, 'fix_waits', '1 fix to confirm');
         assert.equal(await rack.locator('.review-counts [data-count="open"]').count(), 0);
         assert.deepEqual(await held(), [[BUG, 'open', 1]], 'a claim decides nothing');
@@ -104,6 +107,7 @@ describe('two sessions meet the same bug', () => {
         await view('solved');
         await says('SOLVED · 1');
         assert.match(await row(BUG).innerText(), new RegExp(`resolved .*by ${FIX}`, 's'));
+        await come_back(rack);
         await rack.locator('.review-counts').getByText('Nothing waits for you.').waitFor({ timeout: 2 * timeout });
     });
 
@@ -114,6 +118,7 @@ describe('two sessions meet the same bug', () => {
         stored(await reports(SECOND, SAME_BUG, { repeats: bug, seen: 'Seen again with the fix in the tree' }));
         assert.deepEqual(await held(), [[BUG, 'resolved', 2]], 'only the operator reopens it');
 
+        for (const open of [rack, page]) await come_back(open);
         await waiting_count(rack, 'came_back', '1 problem came back');
         await view('waiting');
         await row(BUG).getByText('Came back').waitFor({ timeout });
@@ -134,6 +139,7 @@ describe('two sessions meet the same bug', () => {
         stored(await reports(FIRST, NEAR_BUG, { is_new: true }));
         assert.deepEqual(await held(), [[BUG, 'open', 2], [OTHER_WORDS, 'open', 0], [NEAR_BUG, 'open', 0]]);
 
+        await come_back(page);
         await says('WAITING · 3');
         for (const text of [BUG, OTHER_WORDS]) await row(text).locator('.problems__check').check({ timeout });
         await page.locator('.problems__under select').selectOption(bug);

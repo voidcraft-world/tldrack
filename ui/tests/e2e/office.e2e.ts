@@ -8,6 +8,7 @@
  *
  * The planted break: `position: absolute; left: 8px; bottom: 8px` on `.office__stale` in `src/agent-office/AgentOfficeView.vue` puts
  * STALE under the map, and fails this at the sizes under 400 pixels wide.
+ * A dock that keeps less room than the lens column takes (`padding-top: 60px` on `.office__dock`) draws the lens over it.
  */
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
@@ -28,6 +29,7 @@ const NARROW = [
     { width: 380, height: 700 },
     { width: 340, height: 320 },
     { width: 470, height: 400 },
+    { width: 470, height: 320 },
 ] as const;
 const WIDE = { width: 900, height: 600 } as const;
 
@@ -45,7 +47,7 @@ describe('the standalone Office in a small window', () => {
     let map: Locator;
 
     before(async () => {
-        await start_rack();
+        await start_rack({ scene: true });
         page = await open_page(OFFICE_PAGE);
         stale = page.getByText('STALE', { exact: true });
         map = page.getByRole('complementary', { name: 'Selected agent activity' });
