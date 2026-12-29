@@ -21,17 +21,21 @@ plugins/README.md § What the context carries — see the note there.
 - `tree_use(repo_key, trees)`: who is using each worktree, as this bridge knows it: its sessions, when an agent last
   worked there, and the unfinished LEAD run that owns its branch. None while the bridge cannot say. The `worktree`
   plugin's automatic cleanup asks it before it removes a tree. Owned by tree_use.py — see the note there.
+- `operator_refusal(headers)`: why a request is not the operator's own press, or None when it is. A plugin asks it before
+  an action that is the operator's alone, one that spends their money for instance. It refuses everybody on a bridge
+  that was given no secret. What proves a press: owned by decision_secret.py — see the note there.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from voidcraft_world_bridge.plugins import PluginContext
 
 from tldrack import features
+from tldrack.decision_secret import NO_OPERATOR_PROOF
 from tldrack.settings import Settings
 from tldrack.tree_use import TreeUse
 
@@ -43,6 +47,7 @@ class RackPluginContext(PluginContext):
     turn_addressees: Callable[[], Any] | None = field(default=None, repr=False)
     feature_on: Callable[[str], bool] = field(default=lambda _key: False, repr=False)
     tree_use: TreeUse | None = field(default=None, repr=False)
+    operator_refusal: Callable[[Mapping[str, str]], str | None] = field(default=lambda _headers: NO_OPERATOR_PROOF, repr=False)
     #: The gated plugins switched on from the Settings page, read once when the context is built:
     #: a yes saved after this start waits for the next one, as the plugin's own setting does.
     page_enabled: frozenset[str] = field(default_factory=features.page_enabled, repr=False)

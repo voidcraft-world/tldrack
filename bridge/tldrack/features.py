@@ -19,6 +19,8 @@ it is), `incident_capture` (owned by `diagnostics.py`), `quiet_turns` (owned by 
 can use the operator's Claude plan, each with its own yes, `playbooks` (the PLAYBOOKS page and the buttons that open it, above the canvas and in a terminal;
 `ui/src/playbooks/`; `playbook_close`, which closes the session of a step that is done, is on, for it acts in a run the operator
 started and in no other place), `test_gate` (one line in DEVICES; owned by `plugins/devices/devices_plugin/gate_view.py`),
+`cloud_hosts` (the operator's rented machines in DEVICES, with START and STOP; owned by
+`plugins/devices/devices_plugin/cloud_view.py`),
 and `script_runner` (`tldrack run`; `rack_script/trial.py` owns who may use it, and why a
 session also opts in at its launch). No code path defaults these on: the `default=False` row
 is the only place their default is said. A build that predates `"on"` reads the file as if that key
@@ -150,6 +152,7 @@ ADVERSARIAL_REVIEW = "adversarial_review"
 LEAD_LESSONS = "lead_lessons"
 PLAYBOOKS, PLAYBOOK_CLOSE = "playbooks", "playbook_close"
 TEST_GATE = "test_gate"
+CLOUD_HOSTS = "cloud_hosts"
 AUTO_CLEANUP = "auto_cleanup"
 
 
@@ -364,6 +367,19 @@ BRIDGE_FEATURES: tuple[Feature, ...] = (
         "Nothing until `plugins.devices.test_gate` in settings.json names your gate's command. Then that command, at most "
         "every 30 s, while DEVICES is open.",
         "No TESTS line in DEVICES, and the command never runs. Your gate works as before.",
+        lite=True,
+        default=False,
+    ),
+    Feature(
+        CLOUD_HOSTS,
+        BRIDGE,
+        "Cloud machines",
+        "Experimental. For a machine you rent through a command of your own: DEVICES shows its state and what it costs, samples "
+        "it like a compute host while it is up, and can start and stop it.",
+        "Nothing until `plugins.devices.cloud` in settings.json names your list, start and stop commands. Then the list command, "
+        "at most every 15 s while DEVICES is open, and once a minute while a machine is up and a rack page is open. A start costs "
+        "what your own command spends: the rack sets no limit.",
+        "No cloud machine in DEVICES, and none of the three commands runs. A machine that is up stays up, and so does its cost.",
         lite=True,
         default=False,
     ),

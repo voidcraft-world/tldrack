@@ -11,33 +11,18 @@ GET never waits for it and a closed section starts nothing.
 from __future__ import annotations
 
 import json
-import subprocess
 import threading
 import time
 from collections.abc import Callable
-from pathlib import Path
+
+from devices_plugin.operator_command import ERROR_MAX, Run, ask
 
 #: The bridge's switch (`bridge/tldrack/features.py` `TEST_GATE`).
 FEATURE = "test_gate"
 EVERY_SECONDS = 30.0
 TIMEOUT_SECONDS = 20.0
-ERROR_MAX = 240
 #: The counts a readout carries. What each one means: README § Settings, `test_gate`.
 COUNTS = ("days", "runs", "files", "ran", "reused", "joined", "left", "saved_s", "jobs", "waited", "waited_s")
-
-Run = Callable[[tuple[str, ...]], "subprocess.CompletedProcess[str]"]
-
-
-def run_command(argv: tuple[str, ...]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603 — the operator's own command, a list, never a shell line
-        argv,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=TIMEOUT_SECONDS,
-        check=False,
-        start_new_session=True,
-    )
 
 
 def _count(value: object) -> float | int | None:
@@ -64,19 +49,9 @@ def parse_gate(text: str) -> dict | None:
     }
 
 
-def read_gate(argv: tuple[str, ...], run: Run = run_command) -> dict:
+def read_gate(argv: tuple[str, ...], run: Run | None = None) -> dict:
     """One run of the command: its readout, or `{"error": why}`."""
-    name = Path(argv[0]).name
-    try:
-        done = run(argv)
-    except subprocess.TimeoutExpired:
-        return {"error": f"{name} gave no answer in {TIMEOUT_SECONDS:g} s"}
-    except OSError as error:
-        return {"error": f"{name}: {error.strerror or error}"[:ERROR_MAX]}
-    if done.returncode != 0:
-        said = done.stderr.strip().splitlines()
-        return {"error": (said[-1] if said else f"{name} exited ({done.returncode})")[:ERROR_MAX]}
-    return parse_gate(done.stdout) or {"error": f"{name} printed no test gate readout"}
+    return ask(argv, parse_gate, "test gate readout", TIMEOUT_SECONDS, run)
 
 
 class GateReader:

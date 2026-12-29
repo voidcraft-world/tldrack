@@ -10,6 +10,7 @@ import {
   LAYA_LEDGER_KEEP_TEXT,
   LAYA_LEDGER_RACK_SURFACES,
 } from '../src/decide.ts';
+import { CLOUD_ERROR_MAX, CLOUD_LABEL_MAX, CLOUD_MACHINES_MAX, CLOUD_ROUTES, CLOUD_STATES, CLOUD_VERBS, CloudMachineSchema } from '../src/cloud-host.ts';
 import * as findings from '../src/findings.ts';
 import { DEFAULT_CARD_REPO, GITHUB_REPO } from '../src/laya-review.ts';
 import * as lead from '../src/lead.ts';
@@ -90,6 +91,20 @@ describe('the Python twins', () => {
 
   it('next-step actions: bridge/tldrack/next_step.py ACTIONS', () => {
     assert.deepEqual(tuple(python('bridge/tldrack/next_step.py'), 'ACTIONS'), [...NEXT_STEP_ACTIONS]);
+  });
+
+  it('cloud machines: plugins/devices/devices_plugin/cloud_view.py states, verbs, bounds and fields', () => {
+    const view = python('plugins/devices/devices_plugin/cloud_view.py');
+    assert.deepEqual(tuple(view, 'CLOUD_STATES'), [...CLOUD_STATES]);
+    assert.deepEqual(tuple(view, 'CLOUD_VERBS'), [...CLOUD_VERBS]);
+    assert.deepEqual(Object.keys(CLOUD_ROUTES), [...CLOUD_VERBS]);
+    assert.equal(integer(view, 'MACHINES_MAX'), CLOUD_MACHINES_MAX);
+    const command = python('plugins/devices/devices_plugin/operator_command.py');
+    assert.equal(integer(command, 'ERROR_MAX'), CLOUD_ERROR_MAX);
+    assert.equal(integer(command, 'LABEL_MAX'), CLOUD_LABEL_MAX);
+    const machine = /^def _machine\([\s\S]*?\n {4}return \{\n([\s\S]*?)\n {4}\}/m.exec(view);
+    assert.ok(machine, '_machine does not return a dict literal any more: update this pin');
+    assert.deepEqual([...machine[1]!.matchAll(/^ {8}"(\w+)":/gm)].map((m) => m[1]!), Object.keys(CloudMachineSchema.shape));
   });
 
   it('change domains: bridge/tldrack/events.py CHANGE_DOMAINS', () => {

@@ -13,6 +13,7 @@ const LEAVES = [
   'agent-history',
   'bench-results',
   'closed-sessions',
+  'cloud-host',
   'decide',
   'decision-secret',
   'findings',

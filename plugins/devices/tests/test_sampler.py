@@ -7,11 +7,11 @@ import time
 
 from devices_plugin.mac_gpu import fold
 from devices_plugin.probe import END, Gpu, Reading, Ticks
+from devices_plugin.operator_command import LABEL_MAX
 from devices_plugin.sampler import (
     CONNECTING,
     DOWN,
     JOBS_LINE_MAX,
-    JOBS_TEXT_MAX,
     UP,
     LocalSampler,
     RemoteSampler,
@@ -476,7 +476,7 @@ def test_a_jobs_row_with_odd_values_reads_as_the_quiet_default():
     assert parsed["rows"] == [
         {
             "key": "k",
-            "label": "L" * JOBS_TEXT_MAX,
+            "label": "L" * LABEL_MAX,
             "state": "idle",
             "procs": 0,
             "cores": 0,

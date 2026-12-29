@@ -31,6 +31,7 @@ and on-disk rows are strict.
 | `next-step` | The suggested next step on a finished turn |
 | `resource-lease` | The lease on a machine's GPU memory, Claude login and CPU |
 | `closed-sessions` | Recent closes the rack can reopen |
+| `cloud-host` | Rented machines in DEVICES: what the operator's own list command prints, and what `/plugin/devices/state` carries as `cloud` |
 | `missions` | Missions and their members |
 | `rack-metrics` | Local interaction measurements |
 | `session-lineage` | Spawn identity |
