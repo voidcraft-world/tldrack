@@ -43,6 +43,17 @@ test('ground drag keeps altitude and the grabbed point under the cursor beyond t
     assert.ok(camera.position.distanceTo(new Vector3(0, 4, 3)) < 1e-8);
 });
 
+test('a ray that no camera cast finds the floor and grabs nothing', () => {
+    const floor = new Mesh(new PlaneGeometry(1, 1));
+    floor.rotation.x = -Math.PI / 2;
+    const raycaster = new Raycaster(new Vector3(0, 4, 0), new Vector3(0, -1, 0));
+    assert.equal(surface_hit(floor, raycaster)?.object, floor);
+    assert.equal(surface_pan(floor, raycaster), null);
+    raycaster.camera = view_at(new Vector3(0, 4, 0.001), new Vector3()).camera;
+    raycaster.camera.updateMatrixWorld();
+    assert.ok(surface_pan(floor, raycaster));
+});
+
 test('a wall or tilted lid uses its world normal even inside a transformed parent', () => {
     for (const tilt of [0, -0.25]) {
         const parent = new Group();
