@@ -23,6 +23,10 @@ dev = [
 [tool.tldrack]
 test-python = "floor"
 test-without = ["torch"]
+# Three: the two long files (test_decisions.py, test_decision_export.py) fall in different shares.
+test-shards = 3
+# `study export` and the card build these paths from parts, where scripts/project_reads.py cannot read them.
+reads = ["bench/results/*.json", "bench/studies/*.json"]
 
 [tool.uv]
 default-groups = "all"

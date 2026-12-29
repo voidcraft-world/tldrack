@@ -116,12 +116,13 @@ def sharded(root: Path, files: int = 30) -> Project:
 
 def shares(project: Project) -> list[list[str]]:
     """Each shard's files, read from the command it runs."""
-    return [project.test_command(shard)[4:] for shard in project.shards()]
+    commands = [project.test_command(shard) for shard in project.shards()]
+    return [command[command.index("-q") + 1 :] for command in commands]  # after `uv run [--python <floor>] pytest -q`
 
 
 def test_every_test_file_of_every_sharded_project_is_in_exactly_one_shard():
     split = [project for project in find_projects() if project.shards()]
-    assert [project.rel() for project in split] == ["bridge"]
+    assert [project.rel() for project in split] == ["bridge", "lab"]
     for project in split:
         held = [name for share in shares(project) for name in share]
         on_disk = [path.relative_to(project.path).as_posix() for path in (project.path / "tests").rglob("test_*.py")]
