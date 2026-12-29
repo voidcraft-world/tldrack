@@ -16,6 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import covered
 from covered import ROOT, Route, Tally, parse_lcov, parse_python, routes, summary
+from projects import SHARE_ENV
 from ratchet import compare
 
 SOURCE = textwrap.dedent(
@@ -119,41 +120,47 @@ def test_parse_lcov_counts_a_line_once_and_only_the_projects_own_source(tmp_path
     assert parse_lcov(lcov, project) == {"web/src/clock.ts": Tally(3, 1), "web/src/idle.ts": Tally(1, 1)}
 
 
-#: Stands in for `coverage`: `run` leaves the names of the files it was given as its data, `combine` joins them.
+#: Stands in for `coverage`: `run` leaves the names of its share of twelve tests as its data, `combine` joins them.
 FAKE_COVERAGE = """
 import os, pathlib, sys
+sys.path.insert(0, SCRIPTS)
+from projects import SHARE_ENV, Shard
 data = pathlib.Path(os.environ["COVERAGE_FILE"])
 if sys.argv[1] == "run":
     print("ran")
-    files = [a for a in sys.argv if a.endswith(".py")]
-    if "tests/test_dies.py" in files:
+    asked = os.environ.get(SHARE_ENV)
+    mine = [f"test_{n}" for n in range(12) if asked is None or Shard.parse(asked).holds(f"test_{n}")]
+    if DIES in mine:
         sys.exit(3)
-    data.write_text(" ".join(files) or "whole")
+    data.write_text(" ".join(mine))
+    sys.exit(int(FAILS in mine))
 else:
     data.write_text(" ".join(pathlib.Path(a).read_text() for a in sys.argv[3:]))
 """
 
 
-def shard_project(tmp_path: Path, monkeypatch, manifest: str) -> tuple[Path, list[str]]:
+def shard_project(tmp_path: Path, monkeypatch, manifest: str, dies: str = "", fails: str = "") -> tuple[Path, list[str]]:
     monkeypatch.setattr(covered, "ROOT", tmp_path)
-    (tmp_path / "big" / "tests").mkdir(parents=True)
+    monkeypatch.delenv(SHARE_ENV, raising=False)
+    (tmp_path / "big").mkdir()
     (tmp_path / "big" / "pyproject.toml").write_text(manifest)
-    for number in range(12):
-        (tmp_path / "big" / "tests" / f"test_{number}.py").write_text("")
-    return tmp_path / "big", [sys.executable, "-c", FAKE_COVERAGE]
+    given = f"SCRIPTS, DIES, FAILS = {[str(ROOT / 'scripts'), dies, fails]!r}\n"
+    return tmp_path / "big", [sys.executable, "-c", given + FAKE_COVERAGE]
+
+
+WHOLE = sorted(f"test_{n}" for n in range(12))
 
 
 def test_a_sharded_suite_is_measured_whole_in_one_job(tmp_path: Path, monkeypatch):
     project, tool = shard_project(tmp_path, monkeypatch, "[tool.tldrack]\ntest-shards = 3\n")
     assert covered.run_shards(project, tool, [], tmp_path / "data")[0] == 0
-    assert sorted((tmp_path / "data").read_text().split()) == sorted(f"tests/test_{n}.py" for n in range(12))
+    assert sorted((tmp_path / "data").read_text().split()) == WHOLE
 
 
 def test_one_red_shard_is_the_suites_answer_and_its_count_is_kept(tmp_path: Path, monkeypatch):
-    project, tool = shard_project(tmp_path, monkeypatch, "[tool.tldrack]\ntest-shards = 3\n")
-    failing = FAKE_COVERAGE + '\nif sys.argv[1] == "run" and "tests/test_0.py" in sys.argv: sys.exit(1)\n'
-    assert covered.run_shards(project, [*tool[:2], failing], [], tmp_path / "data")[0] == 1
-    assert len((tmp_path / "data").read_text().split()) == 12
+    project, tool = shard_project(tmp_path, monkeypatch, "[tool.tldrack]\ntest-shards = 3\n", fails="test_0")
+    assert covered.run_shards(project, tool, [], tmp_path / "data")[0] == 1
+    assert sorted((tmp_path / "data").read_text().split()) == WHOLE
 
 
 def suite_of(monkeypatch, *, code: int, seconds: float) -> None:
@@ -201,15 +208,15 @@ def test_the_jobs_that_measure_are_found_in_a_gate_run_and_in_a_full_one():
     assert [name for name in names if covered.COVERAGE_JOBS.fullmatch(name)] == names[:3]
 
 
-def test_an_unsharded_suite_is_one_run(tmp_path: Path, monkeypatch):
+def test_an_unsharded_suite_is_one_run(tmp_path: Path, monkeypatch, capfd):
     project, tool = shard_project(tmp_path, monkeypatch, "")
     covered.run_shards(project, tool, [], tmp_path / "data")
-    assert (tmp_path / "data").read_text() == "whole"
+    assert sorted((tmp_path / "data").read_text().split()) == WHOLE
+    assert capfd.readouterr().err.count("ran") == 1
 
 
 def test_a_shard_that_measured_nothing_is_an_error_never_a_smaller_count(tmp_path: Path, monkeypatch):
-    project, tool = shard_project(tmp_path, monkeypatch, "[tool.tldrack]\ntest-shards = 3\n")
-    (project / "tests" / "test_dies.py").write_text("")
+    project, tool = shard_project(tmp_path, monkeypatch, "[tool.tldrack]\ntest-shards = 3\n", dies="test_0")
     with pytest.raises(RuntimeError, match="1 of 3 runs left no coverage data"):
         covered.run_shards(project, tool, [], tmp_path / "data")
 

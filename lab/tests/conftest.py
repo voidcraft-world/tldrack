@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 import urllib.request
 from collections.abc import Callable, Iterator
@@ -29,6 +30,15 @@ from laya_bridge.ledger import Ledger
 from laya_bridge.wire import clean_request
 from tldrack import open_work
 from tldrack.ledger import store as ledger_store
+
+# A share of the suite, when CI asks for one: owned by scripts/projects.py — see the note there.
+sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import projects
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    projects.keep_share(items)
+
 
 SURFACE = "agent_open_work"
 SUITE = "agent-open-work"

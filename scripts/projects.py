@@ -33,12 +33,14 @@ A Python project whose suite is long declares
     [tool.tldrack]
     test-shards = 4
 
-and CI runs it as that many processes side by side in ONE job, each on its own share of the test files: a missed
-line is a fact of the whole suite, so the job that counts them has to run all of it (`scripts/covered.py`). A
-runner has four cores, so more shards than that only wait for each other. A file's shard is a hash of its path and
-nothing else, so every file is in exactly one shard, a new file is in one the moment it exists, and it moves no
-other. A shard is told its files by name, so pytest collects nothing else. Without `--shard` a run is the whole
-suite in one process, which is what the edit hook does.
+and CI runs it as that many processes side by side in ONE job, each on its own share of the tests: a missed line is a
+fact of the whole suite, so the job that counts them has to run all of it (`scripts/covered.py`). A runner has four
+cores, and more shards than that broke tests that hold a time (6 and 8, 2026-12-29). A test's shard is a hash of its
+file and function and nothing else, so every test is in exactly one shard, a new test is in one the moment it exists,
+and it moves no other. The share is of tests and not of files, because files are uneven: by file, the bridge's slowest
+shard took 217 seconds and its fastest 121. A test's parameters stay together: their names can differ from one process
+to the next (the order of a set), and a test that changes shard between them would run in none. The project's
+`conftest.py` calls `keep_share`; without `TLDRACK_TEST_SHARE` a run is the whole suite, as the edit hook's is.
 
 A project's environment is installed BEFORE its tests are timed (`--prepare`), in a step of its own. `uv run`
 installs what is missing, so a run that did both was timed on the network: on 2026-12-29 the lab's suite "took
@@ -113,6 +115,9 @@ TEST_FILES = {"python": ("test_*.py", "*_test.py"), "node": ("*.test.*",)}
 #: The root's own tests, and how many processes they run in: a runner's four cores.
 ROOT_TESTS = "tests"
 ROOT_SHARDS = 4
+#: `2/4`: the share of its tests one pytest process runs.
+SHARE_ENV = "TLDRACK_TEST_SHARE"
+PROJECT_PYTEST = ("pytest", "-q")
 PYTEST = ["uvx", "--from", "pytest==9.2.0", "pytest", "-q"]
 
 #: How many of its slowest tests a run held to a budget prints: a passing one too, so the log says what is growing.
@@ -121,7 +126,7 @@ SLOWEST = 15
 
 @dataclass(frozen=True)
 class Shard:
-    """One of `count` shares of a project's test files; `index` counts from 1, as the job's name does."""
+    """One of `count` shares of a project's tests; `index` counts from 1, as the job's name does."""
 
     index: int
     count: int
@@ -140,6 +145,11 @@ class Shard:
             raise ValueError(f"shard {text!r}: a shard is K/N, as in 1/3")
         return cls(int(index), int(count))
 
+    @property
+    def env(self) -> dict[str, str]:
+        """What tells a pytest run that it is this share (`keep_share`)."""
+        return {SHARE_ENV: str(self)}
+
     def holds(self, name: str) -> bool:
         return zlib.crc32(name.encode()) % self.count == self.index - 1
 
@@ -156,21 +166,12 @@ class Project:
     def rel(self, root: Path = ROOT) -> str:
         return self.path.relative_to(root).as_posix()
 
-    def test_command(self, shard: Shard | None = None, slowest: int = 0, newest: bool = False) -> list[str]:
+    def test_command(self, slowest: int = 0, newest: bool = False) -> list[str]:
         if self.kind == "node":
-            if shard is not None:
-                raise ValueError(f"{self.path}: only a Python project runs in shards")
             return ["npm", "test"] if has_test_script(self.path) else ["node", "--test"]
         floor = None if newest else self.python_floor()
         report = [f"--durations={slowest}"] if slowest else []
-        return ["uv", "run", *(["--python", floor] if floor else []), *self.pytest_args(shard), *report]
-
-    def pytest_args(self, shard: Shard | None = None) -> list[str]:
-        """`pytest -q`, with the shard's files named. A shard with none is refused: pytest given no file runs them all."""
-        files = [name for name in self.test_files() if shard.holds(name)] if shard else []
-        if shard and not files:
-            raise ValueError(f"{self.path}: shard {shard} holds no test file: lower test-shards")
-        return ["pytest", "-q", *files]
+        return ["uv", "run", *(["--python", floor] if floor else []), *PROJECT_PYTEST, *report]
 
     def settings(self) -> tuple[dict, dict]:
         """A Python project's `[project]` and `[tool.tldrack]` tables (module note); empty when it has neither."""
@@ -334,14 +335,20 @@ def side_by_side(
     return codes
 
 
+def keep_share(items: list) -> None:
+    """For a `conftest.py`: leave only this process's share of the collected tests, when it was given one. A share that
+    holds none ends pytest with an error of its own (no test ran), never with a pass."""
+    if asked := os.environ.get(SHARE_ENV):
+        share = Shard.parse(asked)
+        items[:] = [item for item in items if share.holds(item.nodeid.split("[", 1)[0])]
+
+
 def run_root_tests(budget: float | None, root: Path = ROOT) -> int:
     """The root's own tests, a share to each process, judged as one run."""
-    files = sorted(path.relative_to(root).as_posix() for path in (root / ROOT_TESTS).glob("test_*.py"))
     shares = [Shard(index, ROOT_SHARDS) for index in range(1, ROOT_SHARDS + 1)]
-    named = [(str(shard), [name for name in files if shard.holds(name)]) for shard in shares]
-    report = [f"--durations={SLOWEST}"] if budget else []
+    command = [*PYTEST, ROOT_TESTS, *([f"--durations={SLOWEST}"] if budget else [])]
     began = time.monotonic()
-    codes = side_by_side([(label, [*PYTEST, *share, *report], {}) for label, share in named if share], root, os.environ)
+    codes = side_by_side([(str(share), command, share.env) for share in shares], root, os.environ)
     took = time.monotonic() - began
     code = next((code for code in codes if code), 0)
     return (code or 1) if budget is not None and over_budget("the root", took, budget) else code
@@ -363,9 +370,11 @@ def over_budget(label: str, took: float, budget: float) -> bool:
 def run_tests(project: Project, shard: Shard | None, budget: float | None, newest: bool = False) -> int:
     """The project's tests, or one shard's. Past `budget` seconds the run fails, even when every test passed."""
     label = project.path.name + (f" {shard}" if shard else "")
-    command = project.test_command(shard, SLOWEST if budget and project.kind == "python" else 0, newest)
+    if shard and project.kind == "node":
+        raise ValueError(f"{project.path}: only a Python project runs in shards")
+    command = project.test_command(SLOWEST if budget and project.kind == "python" else 0, newest)
     began = time.monotonic()
-    code = subprocess.run(command, cwd=project.path, check=False).returncode
+    code = subprocess.run(command, cwd=project.path, env={**os.environ, **(shard.env if shard else {})}, check=False).returncode
     took = time.monotonic() - began
     if budget is None:
         return code
@@ -376,7 +385,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--run", type=Path, metavar="DIR", help="run the tests of the project at DIR")
     parser.add_argument("--kind", choices=sorted(set(MANIFESTS.values())), help="with --run: which manifest")
-    parser.add_argument("--shard", default="", metavar="K/N", help="with --run: that share of its test files ('' for all)")
+    parser.add_argument("--shard", default="", metavar="K/N", help="with --run: that share of its tests ('' for all)")
     parser.add_argument("--budget", type=float, metavar="SECONDS", help="with --run: fail a run that takes longer")
     parser.add_argument("--prepare", type=Path, metavar="DIR", help="install what the tests of the Python project at DIR need")
     parser.add_argument("--newest", action="store_true", help="with --prepare or --run: the newest interpreter, not the floor")

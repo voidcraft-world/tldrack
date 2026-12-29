@@ -242,7 +242,7 @@ workflow `full` on a commit, because a green `ci` run there says only that the l
   CUDA libraries, which no test of the lab loads and CI no longer installs (`test-without`, owned by `scripts/projects.py`).
   **When it fails**, read the slowest tests first: a real sleep, a server stopped at its default poll, a sequence
   rebuilt per test. Only a suite that is long because it is large takes a higher `test-shards` (the project's
-  `pyproject.toml`), which splits its test files over more processes of the same job, up to a runner's four cores. Raising the number is neither.
+  `pyproject.toml`), which splits its tests over more processes of the same job, up to a runner's four cores. Raising the number is neither.
 - **A job's journeys: 4 minutes too.** `journeys.yml` runs them in six jobs, each a share by the hash of a file's
   path, and the step `The journeys' budget` fails a share past 240 seconds with what each of its journeys took. It is red
   while the kind is still a report. One job ran all 14 in 233 to 353 seconds of a 360-second limit on 2026-12-23, and

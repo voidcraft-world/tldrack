@@ -11,6 +11,7 @@ import copy
 import os
 import random
 import socketserver
+import sys
 import tempfile
 from pathlib import Path
 
@@ -22,6 +23,10 @@ from hypothesis.configuration import set_hypothesis_home_dir
 from hypothesis.internal.conjecture import providers
 
 from tldrack import paths
+
+# A share of the suite, when CI asks for one: owned by scripts/projects.py — see the note there.
+sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import projects
 
 # `shutdown()` waits for the serving loop to come round, and the loop comes round once per poll: half a second by
 # default, so every test that starts a server and stops it slept that long (65 s of the suite, 2026-12-23). The
@@ -98,6 +103,7 @@ def pytest_report_header(config):
 
 
 def pytest_collection_modifyitems(config, items):
+    projects.keep_share(items)
     if _SEED is None:
         return
     for item in items:
