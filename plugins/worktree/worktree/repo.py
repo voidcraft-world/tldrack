@@ -155,8 +155,14 @@ def parse_repo_settings(text: object) -> RepoHooks:
     if base is not None and (not isinstance(base, str) or validate_existing_branch(base) is not None):
         errors.append("`base` is not a branch name")
         base = None
-    lists = {key: _path_list(data, key, errors) for key in ("sparse_exclude", "rebuildable", "preserve")}
-    return RepoHooks(base=base.strip() if isinstance(base, str) else None, errors=tuple(errors), **lists)
+    return RepoHooks(
+        base=base.strip() if isinstance(base, str) else None,
+        sparse_exclude=_path_list(data, "sparse_exclude", errors),
+        rebuildable=_path_list(data, "rebuildable", errors),
+        preserve=_path_list(data, "preserve", errors),
+        # Last: the lists above write into it.
+        errors=tuple(errors),
+    )
 
 
 def read_repo_hooks(main_checkout: str | os.PathLike[str]) -> RepoHooks:
