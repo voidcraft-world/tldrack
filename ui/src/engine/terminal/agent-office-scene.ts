@@ -1056,7 +1056,7 @@ export class AgentOfficeScene {
                 this.rooms_group.remove(room.group);
                 room.dispose();
             }
-            this.rooms = layout.rooms.map((room) => (this.bots ? island_floor(room, this.bots) : build_room(room, this.shared.chrome)));
+            this.rooms = layout.rooms.map((room) => (this.bots ? island_floor(room, this.bots, layout) : build_room(room, this.shared.chrome)));
             for (const room of this.rooms) this.rooms_group.add(room.group);
             const margin = 6;
             this.ground.scale.set(Math.max(layout.width, 1) + margin * 2, Math.max(layout.depth, 1) + margin * 2, 1);

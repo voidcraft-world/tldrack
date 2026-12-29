@@ -31,8 +31,8 @@ test('dependency paths follow nested live parents and leave independent sessions
 });
 
 test('team links cross directory boundaries and ignore unrelated neighbours', () => {
-    const sessions = rack.sessions.map(row => ({ ...row, cwd: row.session === 'worker' ? '/code/ui' : '/code/api' }));
-    const layout = build_office(sessions, 'worker', 'directory');
+    const sessions = rack.sessions.map(row => ({ ...row, repo: row.session === 'worker' ? 'ui' : 'api' }));
+    const layout = build_office(sessions, 'worker', 'projects');
     const vision = dependency_vision(layout, 'worker')!;
     assert.equal(layout.rooms.length, 2);
     assert.deepEqual(vision.links, [

@@ -140,46 +140,23 @@ describe('rooms', () => {
         );
     });
 
-    test('directory groups keep equal folder names apart and join team members with their neighbours', () => {
+    test('project floors follow rack headings across subfolders, worktrees and families', () => {
         const sessions = [
-            agent('lead', { cwd: '/code/east/web/src/', lineage: { id: LEAD_ID } }),
-            agent('worker', { cwd: '/code/west/web/src', lineage: { id: CHILD_A, parent_id: LEAD_ID } }),
-            agent('peer', { cwd: '\\code\\west\\web\\src\\', repo: null }),
-            agent('shell', { cwd: '/code//east/web/tools' }),
-            agent('svc-vite', { cwd: '/code/west/web/src' }),
-            agent('gone', { cwd: '/code/closed', live: false }),
+            agent('lead', { cwd: '/code/app/ui', lineage: { id: LEAD_ID } }),
+            agent('worker', { repo: 'docs', lineage: { id: CHILD_A, parent_id: LEAD_ID } }),
+            agent('peer', { cwd: '/code/app/tests' }),
+            agent('tree', { repo: null, cwd: '/trees/my-app-wt-2' }),
+            agent('svc-vite', { cwd: '/code/app/ui' }),
         ];
-        const layout = build_office(sessions, 'worker', 'directory');
+        const layout = build_office(sessions, 'worker', 'projects');
         assert.deepEqual(layout.rooms.map(room => [room.label, room.desks.map(d => d.agent.session)]), [
-            ['east/web/src', ['lead']],
-            ['tools', ['shell']],
-            ['west/web/src', ['peer', 'worker']],
+            ['DOCS', ['worker']],
+            ['MY-APP', ['lead', 'peer', 'tree']],
             ['SERVICES', ['svc-vite']],
         ]);
         assert.equal(office_band_counts(layout).working, 4);
-        assert.equal(layout.services, 1);
-        assert.deepEqual(build_office([...sessions].reverse(), 'worker', 'directory'), layout);
+        assert.deepEqual(build_office([...sessions].reverse(), 'worker', 'projects'), layout);
         assert.equal(build_office(sessions).rooms.find(room => room.kind === 'team')?.desks.length, 2);
-    });
-
-    test('linked checkouts override a shell elsewhere but preserve nested folders and missing path fallbacks', () => {
-        const island = { path: '~/trees/app-wt-2', label: 'topic', title: 'Topic' };
-        const layout = build_office([
-            agent('main', { cwd: '/code/app' }),
-            agent('linked', { cwd: '/code/app', island }),
-            agent('root', { cwd: '/work/trees/app-wt-2/', island }),
-            agent('nested', { cwd: '/work/trees/app-wt-2/site', island }),
-            agent('repo'),
-            agent('unknown', { repo: null }),
-            agent('disk', { cwd: '/' }),
-        ], null, 'directory');
-        const members = (name: string) => layout.rooms.find(room => room.label === name)?.desks.map(d => d.agent.session);
-        assert.deepEqual(members('app'), ['main']);
-        assert.deepEqual(members('app-wt-2'), ['linked', 'root']);
-        assert.deepEqual(members('site'), ['nested']);
-        assert.deepEqual(members('my-app'), ['repo']);
-        assert.deepEqual(members('OTHER'), ['unknown']);
-        assert.deepEqual(members('/'), ['disk']);
     });
 
     test('a spawn family gets its own TEAM room, lead first', () => {

@@ -904,6 +904,31 @@ test('White Tiles keeps the floor level and cuts away near walls when the camera
     assert.equal(room.group.children.length, 0);
 });
 
+test('directory lines sit between hexes in both directions and stay put as status changes', () => {
+    with_scene(scene => {
+        const agents = Array.from({ length: 8 }, (_, i) => ({ ...rows[0], session: 'a' + i, repo: 'project-' + i }));
+        const layout = floating_layout(build_office(agents, null, 'projects'));
+        scene.update(layout);
+        const lines = () => objects(scene, o => o.name === 'directory-divider');
+        const initial = lines();
+        assert.equal(initial.length, agents.length - 1);
+        assert.ok(initial.some(line => line.rotation.y === 0));
+        assert.ok(initial.some(line => line.rotation.y !== 0));
+        for (const line of initial) {
+            const horizontal = line.rotation.y === 0;
+            for (const { x, z, width, depth } of layout.rooms) {
+                const dx = Math.abs(line.position.x - x) - width / 2;
+                const dz = Math.abs(line.position.z - z) - depth / 2;
+                assert.ok(horizontal ? dz > 0 : dx > 0 || dz >= line.scale.x / 2);
+            }
+        }
+        scene.update(floating_layout(build_office(agents.map(row => ({ ...row, state: 'free' as const })), 'a3', 'projects')));
+        assert.equal(lines()[0], initial[0]);
+        scene.update(floating_layout(build_office([agents[0]])));
+        assert.equal(lines().length, 0);
+    }, true);
+});
+
 test('islands grow one tile per occupant and dispose the old floor when a project empties', () => {
     with_scene(scene => {
         const agents = Array.from({length:7},(_,i)=>({...rows[0],session:'a'+i, repo:i<5?'one':'two'}));

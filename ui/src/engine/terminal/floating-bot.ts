@@ -21,7 +21,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { text_texture } from './office-text.ts';
 import { fnv1a } from '../../utils/fnv1a.ts';
-import type { OfficeRoom } from './agent-office-logic.ts';
+import { OFFICE_GEOMETRY, type OfficeLayout, type OfficeRoom } from './agent-office-logic.ts';
 import { FACE_HEIGHT, TILE_RADIUS, SIGN_SPACE, type Gesture } from './floating-agents.ts';
 
 const ivory = 0xe3edef,
@@ -138,6 +138,7 @@ function face_parts() {
         shadow: shade,
         mast: box(0.09, 2.8, 0.09),
         flag: box(0.69, 0.84, 0.095, 0.04),
+        divider: shell([box(1, 0.075, 0.26), 0x10293a, 0, 0, 0], [box(0.985, 0.028, 0.105), 0xc2fff0, 0, 0.043, 0]),
         tile: shell(
             [new CylinderGeometry(TILE_RADIUS - 0.085, TILE_RADIUS - 0.32, 0.32, 6), 0x111725, 0, -0.23, 0],
             [new CylinderGeometry(TILE_RADIUS - 0.04, TILE_RADIUS - 0.04, 0.1, 6), 0x303954, 0, -0.05, 0],
@@ -251,12 +252,31 @@ export class BotParts {
 }
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
 /** Shared tile meshes, one accent and one label per island. The frontmost row owns the plaque. */
-export function island_floor(room: OfficeRoom, parts: BotParts) {
+export function island_floor(room: OfficeRoom, parts: BotParts, layout: OfficeLayout) {
     const group = new Group();
     group.name = 'agent-island';
     const accent = new Color().setHSL((fnv1a(room.key) % 360) / 360, 0.62, 0.64);
     const rim = new MeshBasicMaterial({ color: accent });
     const { geometry: g, materials: m } = parts;
+    // Each project owns the aisle on its left. The first project on a new
+    // row owns the cross-aisle instead, so shared boundaries are drawn once.
+    const left = room.x - room.width / 2;
+    const top = room.z - room.depth / 2;
+    const gap = OFFICE_GEOMETRY.room_gap;
+    const across = left < -layout.width / 2 + gap / 2;
+    if (room.kind === 'project' && (!across || top > -layout.depth / 2 + gap / 2)) {
+        const line = new Mesh(g.divider, m.flat);
+        line.name = 'directory-divider';
+        if (across) {
+            line.scale.x = layout.width;
+            line.position.set(0, 0.04, top - gap / 2);
+        } else {
+            line.rotation.y = Math.PI / 2;
+            line.scale.x = room.depth;
+            line.position.set(left - gap / 2, 0.04, room.z);
+        }
+        group.add(line);
+    }
     for (const desk of room.desks) {
         const tile = new Mesh(g.tile, m.flat);
         tile.name = 'agent-tile';
