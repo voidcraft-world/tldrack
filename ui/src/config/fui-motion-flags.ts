@@ -137,6 +137,15 @@ export function should_animate(): boolean {
     return true;
 }
 
+const _listeners = new Set<() => void>();
+
+/** Call `listener` whenever a flag or the OS setting changed, for a surface that draws only when something does. Answers
+ *  the function that ends it. */
+export function on_motion_change(listener: () => void): () => void {
+    _listeners.add(listener);
+    return () => _listeners.delete(listener);
+}
+
 /** The OS query alone, for callers that must distinguish it from the preference. */
 export function os_prefers_reduced_motion(): boolean {
     return _os_reduced;
@@ -171,6 +180,7 @@ export function apply_fui_motion_flags(): void {
     // whatever the fallback was instead of holding still.
     s.setProperty('--fui-fire-kick', `${FLAGS.fire_kick_px}px`);
     root.classList.toggle('fui-motion-off', !should_animate());
+    for (const listener of _listeners) listener();
 }
 
 /**

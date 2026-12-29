@@ -3,11 +3,15 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { Raycaster, Vector2, Vector3, type Object3D, type PerspectiveCamera } from 'three';
 import { SCENE_KEY } from '../../src/agent-office/agent-scenery.ts';
 import { RACK_PREFS_KEY } from '../../src/config/rack-prefs.ts';
+import { FUI_MOTION_FLAGS } from '../../src/config/fui-motion-flags.ts';
 import AgentOfficeView from '../../src/agent-office/AgentOfficeView.vue';
 import { surface_hit } from '../../src/agent-office/office-surface.ts';
 
 let view: PerspectiveCamera;
 let drawn: Object3D;
+/** Frames drawn, and animation frames asked for that did not run yet. */
+let draws = 0;
+let pending = false;
 vi.mock('three', async (original) => ({
     ...(await original<typeof import('three')>()),
     WebGLRenderer: class {
@@ -18,6 +22,7 @@ vi.mock('three', async (original) => ({
         setDrawingBufferSize() {}
         clearDepth() {}
         render(object: Object3D, camera: PerspectiveCamera) {
+            draws++;
             drawn = object;
             view = camera;
             camera.updateMatrixWorld();
@@ -38,7 +43,11 @@ function setup_camera(floating = true) {
     let frame: FrameRequestCallback;
     vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => {
         frame = fn;
+        pending = true;
         return 1;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => {
+        pending = false;
     });
     vi.stubGlobal(
         'ResizeObserver',
@@ -72,6 +81,9 @@ function setup_camera(floating = true) {
     } as unknown as CanvasRenderingContext2D);
     return (now: number) => frame(now);
 }
+
+const machine = { label: 'LOCAL', tone: 'ok' as const, status: null, cpu: 20, ram: 41, battery: null, flow: null,
+    temp: null, disk: null, lease: null, alarm: null, graphs: null };
 
 function mount_office(embedded = false, floating = false) {
     const frame = setup_camera(floating);
@@ -584,8 +596,6 @@ test('White Tiles keeps the shallow single-row floor and hexes draggable while a
 
 test('the floating billboard and laptop both support close-up surface panning and return', async () => {
     const { page, rack, canvas, right, tick, hint } = mount_office(true, true);
-    const machine = { label: 'LOCAL', tone: 'ok' as const, status: null, cpu: 20, ram: 41, battery: null, flow: null,
-        temp: null, disk: null, lease: null, alarm: null, graphs: null };
     const board = { accounts: [], machines: [machine] };
     await page.setProps({ compact: true, rack: { ...rack, board } });
     tick();
@@ -714,4 +724,92 @@ test('right-clicking a hovering face opens its session menu and Escape returns t
     expect(document.activeElement).toBe(canvas);
     expect(page.emitted('select')).toBeUndefined();
     page.unmount();
+});
+
+test('with nothing moving the view asks for no frame, and every cause draws one', async () => {
+    const { page, rack, canvas, right, tick } = mount_office(true, true);
+    const idle = { session: 'alpha', state: 'free' as const, live: true };
+    const calm = { ...rack, sessions: [idle] };
+    const prefs = (value: object) =>
+        window.dispatchEvent(new StorageEvent('storage', { key: RACK_PREFS_KEY, newValue: JSON.stringify(value) }));
+    /** Run frames until the view rests: the end of a coast, a nameplate on its way. */
+    const rest = (what: string): number => {
+        const before = draws;
+        for (let i = 0; pending; i++) {
+            expect(i, `${what} never rests`).toBeLessThan(400);
+            tick();
+        }
+        return draws - before;
+    };
+    const press = (code: string) => canvas.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true }));
+    const lift = (code: string) => canvas.dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true }));
+
+    await page.setProps({ rack: calm });
+    expect(rest('the first rack')).toBeGreaterThan(0);
+
+    // A poll that says the same, and a pointer that crosses nothing, cost no drawing.
+    await page.setProps({ rack: structuredClone(calm) });
+    expect(rest('the same rack again')).toBe(0);
+    right('pointermove', 5, 5);
+    rest('the first look for a hovered figure');
+    right('pointermove', 8, 5);
+    expect(pending).toBe(true);
+    expect(rest('a pointer over nothing')).toBe(0);
+
+    const causes: Record<string, () => unknown> = {
+        'a state change': () => page.setProps({ rack: { ...calm, sessions: [{ ...idle, state: 'done' }] } }),
+        'a second session': () => page.setProps({ rack: { ...calm, sessions: [idle, { ...idle, session: 'beta' }] } }),
+        'a selected session': () => page.setProps({ rack: { ...calm, focused: 'alpha' } }),
+        'a board update': () => page.setProps({ rack: { ...calm, board: { accounts: [], machines: [machine] } } }),
+        'old data': () => page.setProps({ rack: { ...calm, board: { accounts: [], machines: [machine] } }, stale: true }),
+        'fresh data': () => page.setProps({ rack: calm, stale: false }),
+        'the quiet switch': () => page.setProps({ quiet: true }),
+        'the quiet switch back': () => page.setProps({ quiet: false }),
+        'a compact view': () => page.setProps({ compact: true }),
+        'a full view': () => page.setProps({ compact: false }),
+        'the wheel': () => canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: 400, clientY: 300, bubbles: true, cancelable: true })),
+        'FIT': () => page.get('button.office__fit[title^="Frame"]').trigger('click'),
+        'a flight': () => press('KeyW'),
+        'a right drag': () => {
+            right('pointerdown', 400, 300);
+            right('pointermove', 460, 340);
+        },
+        'the next move of it': () => right('pointermove', 480, 350),
+        'its release and a new scene': async () => {
+            right('pointerup', 480, 350);
+            await page.get('[aria-label="Scene settings"]').trigger('click');
+            await page.get('[aria-label="Scene layout"]').setValue('tiles');
+        },
+        'a motion setting': () => page.get('[aria-label="Agent motion"]').setValue('lively'),
+        'the quality switch': () => prefs({ office_quality: 'light' }),
+        'the system asks for less motion': () => (FUI_MOTION_FLAGS.force_reduced_motion = true),
+        'and for motion again': () => (FUI_MOTION_FLAGS.force_reduced_motion = false),
+        'a restored WebGL context': () => canvas.dispatchEvent(new Event('webglcontextrestored')),
+        'classic desks': () => page.get('[aria-label="Scene layout"]').setValue('desks'),
+        'a close-up': () => {
+            const centre = drawn.getObjectByName('board-screen')!.getWorldPosition(new Vector3()).project(view);
+            right('pointermove', (centre.x + 1) * 400, (1 - centre.y) * 300);
+            press('KeyF');
+        },
+    };
+    try {
+        for (const [what, cause] of Object.entries(causes)) {
+            expect(pending, `${what}: the view was not at rest`).toBe(false);
+            await cause();
+            // A held key flies until it is let go.
+            if (what === 'a flight') {
+                const before = draws;
+                tick();
+                expect(draws, what).toBeGreaterThan(before);
+                lift('KeyW');
+            }
+            expect(pending, `${what} woke nothing`).toBe(true);
+            expect(rest(what), what).toBeGreaterThan(0);
+        }
+        expect(drawn.name).toBe('board-screen');
+    } finally {
+        FUI_MOTION_FLAGS.force_reduced_motion = false;
+        page.unmount();
+    }
+    expect(pending).toBe(false);
 });

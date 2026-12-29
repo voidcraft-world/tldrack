@@ -55,6 +55,7 @@ import {
 import { MergeSingularity, new_merges } from './merge-singularity.ts';
 import type { RepoPayload } from './repo-payload.ts';
 import { OFFICE_CHROME, dispose_sprite, nameplate_sprite } from './office-text.ts';
+import { STILL, next_step, type SceneMotion } from './scene-motion.ts';
 import {
     REPO_GEOMETRY,
     repo_island_tone,
@@ -257,17 +258,23 @@ export class RepoScene {
         this.merges.clear();
     }
 
-    tick(now_ms: number): void {
-        if (!should_animate()) return this.clear_merges();
+    /** What moves here says so in the answer: owned by scene-motion.ts — see the note there. `quiet` holds the water. */
+    tick(now_ms: number, quiet = false): SceneMotion {
+        if (!should_animate()) {
+            this.clear_merges();
+            return STILL;
+        }
         for (const [key, burst] of this.merges) {
             if (burst.tick(now_ms)) continue;
             burst.dispose();
             this.merges.delete(key);
         }
-        if (!REPO_MOTION.water) return;
+        const next_ms = this.merges.size ? 0 : Infinity;
+        if (!REPO_MOTION.water || quiet || !this.waters.size) return { settling: false, next_ms };
         const beat = Math.floor(now_ms / REPO_MOTION.water_step_ms) * REPO_MOTION.water_step_ms;
         const seconds = (beat % (WATER_WRAP_S * 1000)) / 1000;
         for (const water of this.waters.values()) water.mesh.material.uniforms.u_time.value = seconds;
+        return { settling: false, next_ms: Math.min(next_ms, next_step(now_ms, REPO_MOTION.water_step_ms)) };
     }
 
     dispose(): void {

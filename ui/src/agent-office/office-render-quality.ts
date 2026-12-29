@@ -1,8 +1,9 @@
 /**
  * What the office costs to draw, by the operator's quality switch (`config/rack-prefs.ts`
- * `office_quality`). Two dials: how many pixels a frame holds, and how often a frame is drawn.
+ * `office_quality`). Two dials: how many pixels a frame holds, and how often a frame is drawn at most.
+ * Whether there is anything to draw: owned by office-frames.ts — see the note there.
  *
- *   sharp  supersampled, every animation frame. The office as it was before the switch.
+ *   sharp  supersampled, up to every animation frame.
  *   light  the display's own pixels, about 30 frames a second: a quarter of the pixels on a 1×
  *          display (four ninths on a 2×) and half the frames at 60 Hz, for softer glyph edges.
  */
@@ -40,7 +41,7 @@ export function office_pixel_ratio(
  */
 export const LIGHT_FRAME_MS = 30;
 
-/** Should the animation frame at `now_ms` draw, given the last one that did? `sharp` always. */
+/** May the animation frame at `now_ms` draw, given the last one that did? `sharp` always. */
 export function office_frame_due(quality: OfficeQuality, now_ms: number, last_draw_ms: number): boolean {
     return quality !== 'light' || now_ms - last_draw_ms >= LIGHT_FRAME_MS;
 }
