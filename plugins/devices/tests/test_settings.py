@@ -148,3 +148,24 @@ def test_daemons_are_a_list_of_strings(log):
     )
     assert parse({"enabled": True, "daemons": "my-mcp-service"}, log).daemons == ()
     assert len(log) == 1 and "daemons must be a list" in log[0]
+
+
+def test_causes_are_lists_of_strings_by_cause(log):
+    causes = {"tests": ["my-runner"], "files": ["my-indexer", "sync-daemon"]}
+    assert parse({"enabled": True, "causes": causes}, log).causes == {
+        "tests": ("my-runner",),
+        "files": ("my-indexer", "sync-daemon"),
+    }
+    assert log == []
+
+
+def test_a_cause_that_does_not_validate_is_dropped_alone(log):
+    raw = {"tests": ["my-runner"], "gaming": ["x"], "files": "my-indexer", "builds": [""]}
+    assert parse({"enabled": True, "causes": raw}, log).causes == {"tests": ("my-runner",)}
+    assert [next(w for w in ("gaming", "causes.files", "causes.builds") if w in line) for line in log] == [
+        "gaming",
+        "causes.files",
+        "causes.builds",
+    ]
+    assert parse({"enabled": True, "causes": ["x"]}, log).causes == {}
+    assert "must be an object of lists" in log[-1]

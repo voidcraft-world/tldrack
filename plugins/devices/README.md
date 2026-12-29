@@ -9,6 +9,7 @@ temperature work the same way: a `BATT` row appears while the battery is low or 
 too: the charger that cannot keep up with the load), and a `TEMP` row while the CPU runs hot. A closed
 section says the worst of these in its head. Every check also leaves a point of a day's history, which the
 agent office draws as each machine's graphs of CPU, memory, swap, battery, disk and temperature.
+This machine also says what KIND of work holds its CPU: tests, agents' browsers, builds, file watching and more.
 Optionally, which tmux session holds the memory here, who holds your resource lease, and what each host is
 running.
 
@@ -33,12 +34,14 @@ change. While `enabled` is not `true`, no other key is read.
 | `jobs` | list of strings | none | A command that prints what a host runs, one JSON line per sample. Adds `jobs` to each host's row |
 | `test_gate` | list of strings | none | A command that prints what your test gate did, as one JSON line. Adds `test_gate` to this machine's row, while the TEST GATE switch is on |
 | `daemons` | list of strings | none | Command-line substrings of long-lived services that are never counted as orphans |
+| `causes` | object of lists | none | Command-line substrings, by cause, that decide what kind of work a process is before the plugin's own rules do |
 
 ```json
 {"plugins": {"devices": {
   "enabled": true,
   "jobs": ["~/.local/bin/host-jobs", "--json", "--every", "{seconds}", "--host", "{host}"],
-  "daemons": ["my-mcp-service"]
+  "daemons": ["my-mcp-service"],
+  "causes": {"tests": ["my-test-runner"], "files": ["my-indexer"]}
 }}}
 ```
 
@@ -139,6 +142,33 @@ services are adopted on purpose and are not strays: the tmux server and Codex's 
 excluded by name already. List any service of your own here (an MCP server you run as a daemon, for
 instance) and a process whose command line contains one of these strings is never counted.
 
+### `causes`
+
+This machine's row splits its busy cores by **cause**. A process is what its own program says it is, and otherwise what
+its parents are (`causes.py` has the rules):
+
+| Cause | On screen | What it is |
+|---|---|---|
+| `tests` | TESTS | a test runner and everything it starts, except a browser |
+| `browsers` | BROWSERS | an agent's browser: automation flags, a downloaded test build, a throwaway profile, or started by a tool |
+| `builds` | BUILDS | type checks, linters, compilers, bundlers, language servers |
+| `files` | FILES | file watching and indexing: Spotlight, `fseventsd`, Watchman and the like |
+| `agents` | AGENTS | agent CLIs, their MCP servers, and what they run that is none of the above |
+| `tldrack` | TLDRACK | the bridge, what it runs, ttyd and tmux |
+| `apps` | APPS | the apps you opened, your own browser among them |
+| `other` | OTHER | what no rule names, the system itself, and what no process accounts for |
+
+The rules know common tools. Name yours here: a process whose command line contains one of a cause's strings is that
+cause, whatever started it. The first cause that matches wins, in the order you list them. A cause that is not in the
+table, or whose value is not a list of 1–32 non-empty strings, is reported in the bridge log and ignored; the rest still count.
+
+**What is missed.** CPU is counted as the growth of each process's CPU time between two samples 10 s apart, a mean over
+the last minute. A process that starts and ends between two samples is seen only through its parent, which inherits its
+time when it ends: it is counted as its parent's cause, so a 3-second `pytest` run by an agent reads as `agents`. The last
+seconds of a longer run keep its own cause, up to the rate it was last running at. On macOS a parent that belongs to another
+user (`launchd` among them) cannot be asked, so what its ended children used is in no process. That part, and the kernel's
+own time, is `unseen`, inside `other`.
+
 ## Route
 
 `GET http://127.0.0.1:<status-port>/plugin/devices/state`. Responses only ever gain keys.
@@ -154,7 +184,10 @@ instance) and a process whose command line contains one of these strings is neve
    "power": {"pct": 41.0, "status": "discharging", "ac": true, "watts": -9.5, "pct_per_h": -18.2, "age_s": 12.4},
    "thermal": {"cpu_c": 88.0, "battery_c": 36.5, "age_s": 12.4},
    "session_memory": {"sessions": [{"session": "fix-login", "rss": 1073741824, "procs": 9}], "more": 0,
-                      "orphans": {"rss": 0, "procs": 0}}}]}
+                      "orphans": {"rss": 0, "procs": 0}},
+   "cpu_causes": {"window_s": 60.0, "age_s": 3.2, "busy": 2.3, "unseen": 0.2, "causes": [
+     {"cause": "tests", "cores": 1.4, "sessions": [{"session": "fix-login", "cores": 1.4}], "more": 0},
+     {"cause": "other", "cores": 0.9, "sessions": [], "more": 0}]}}]}
 ```
 
 This machine comes first, then each host in `hosts.json` order.
@@ -173,6 +206,7 @@ This machine comes first, then each host in `hosts.json` order.
 | `power` | the battery, `null` on a device without one and until the first check: `pct` charge 0–100; `status` `charging`, `discharging`, `full`, `not_charging` or `unknown`; `ac` whether a charger is connected (`null`: the device does not say), so `discharging` with `ac` true is a charger losing to the load; `watts` the battery's own flow, positive into it, `null` where the driver reports none; `pct_per_h` the charge's slope over the last hour of points with one charger state, `null` until ten minutes of them. Owner: `power.py`, `history.py` |
 | `thermal` | `{cpu_c, battery_c, age_s}`, °C: the hottest CPU package or die sensor, and the battery pack's; either `null` where the device has none. On macOS the CPU is the SoC's dies, read without root (`mac_power.py`); an Intel Mac reports only its battery |
 | `session_memory` | this machine only, `null` until the first read: `{sessions: [{session, rss, procs, cpu_pct}], age_s, more, orphans: {rss, procs}}`, bytes, largest first. CPU is the OS process average (100% = one core); absent means unavailable. `age_s` ages the session sample independently of machine samples. Summed RSS is a ranking: it will not add up to the memory meter |
+| `cpu_causes` | this machine only; `null` until two samples 10 s apart, and once the last is older than 45 s. `causes` has every cause (§ `causes`), largest first: `cores` busy, a mean over the last `window_s` seconds (60 at most), and the tmux `sessions` it belongs to, largest first, `more` counting those left out. `busy` is the machine's own count over the same window, `unseen` the part of it that no process accounts for, already inside `other`; both `null` where the machine has no such count. Names, numbers and session names only: never a command line, a path or a URL |
 | `lease` | this machine only, and only with the `lease` setting; `null` until the first read |
 | `test_gate` | this machine only, and only with the `test_gate` setting and its switch on; `null` until the first read, `{error}` when the command fails |
 | `jobs` | each host, only with the `jobs` setting; `null` until the first sample: `{window_s, rows, error, age_s}` |
@@ -241,8 +275,16 @@ once a minute while the rack is on screen, which checks nothing.
 | a Linux host | ONE long-lived `ssh <alias> sh -c '<loop>'` reading `/proc` with shell builtins | forks `sleep`, and `nvidia-smi` where the host has one |
 | a macOS host | the same stream, `ps` + `vm_stat` + `sysctl` + `ioreg` | forks a handful of small tools |
 
-`session_memory` (and `lease`) run on this machine's sampling thread every 10 s, and only while the
-section is open: one `ps` and one `tmux` each time. The `jobs` command, when set, is a second stream per
+`session_memory`, `cpu_causes` (and `lease`) run on this machine's sampling thread every 10 s, and only while the
+section is open: one `ps` and one `tmux` each time, shared by the first two. Measured over a minute on a 12-core Mac
+with 813 processes and a load average of 39, forks included:
+
+| Every 10 s | CPU time | Of one core |
+|---|---|---|
+| the whole read: `ps`, `tmux`, sessions and causes | 86 ms | 0.9% |
+| of it, what `cpu_causes` adds: two `ps` columns, the ended-children counters (in-process) and the sums | 13 ms | 0.13% |
+
+The `jobs` command, when set, is a second stream per
 host, started and stopped with the first.
 
 The slow readings (disk, battery, temperature, and the coarse CPU and memory a history point needs) are the
