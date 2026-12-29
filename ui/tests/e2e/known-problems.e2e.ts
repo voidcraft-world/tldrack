@@ -52,8 +52,9 @@ async function held(): Promise<[string, string, number][]> {
     return findings.map(({ description, state, repeats }): [string, string, number] => [description, state, repeats]).reverse();
 }
 
-// After each step the operator comes back to the page that shows it. That the same counts also arrive with nobody there, on the
-// pages' own polls, is `findings.e2e.ts`'s: waiting for one here at every step was most of this journey.
+// A page that stays open hears of a change on its own poll, and two steps wait for that on purpose: the claim, for the rack's
+// counts (every 15 s), which no other journey sees change on an open rack, and the last one, for the findings page's list (every
+// 5 s). Neither may come back to its page first. In the steps between, the operator does: they need not wait for the same again.
 describe('two sessions meet the same bug', () => {
     let rack: Page;
     let page: Page;
@@ -87,8 +88,7 @@ describe('two sessions meet the same bug', () => {
         rack = await open_rack();
         await waiting_count(rack, 'open', '1 problem to review');
         assert.equal(stored(await run_in_pane(FIRST, ['memory', 'fixed', bug, '--pr', PULL])), bug);
-        await come_back(rack);
-        const count = await waiting_count(rack, 'fix_waits', '1 fix to confirm');
+        const count = await waiting_count(rack, 'fix_waits', '1 fix to confirm'); // on the rack's own poll
         assert.equal(await rack.locator('.review-counts [data-count="open"]').count(), 0);
         assert.deepEqual(await held(), [[BUG, 'open', 1]], 'a claim decides nothing');
         page = await open_from_count(count);
@@ -139,8 +139,7 @@ describe('two sessions meet the same bug', () => {
         stored(await reports(FIRST, NEAR_BUG, { is_new: true }));
         assert.deepEqual(await held(), [[BUG, 'open', 2], [OTHER_WORDS, 'open', 0], [NEAR_BUG, 'open', 0]]);
 
-        await come_back(page);
-        await says('WAITING · 3');
+        await says('WAITING · 3'); // on the page's own poll
         for (const text of [BUG, OTHER_WORDS]) await row(text).locator('.problems__check').check({ timeout });
         await page.locator('.problems__under select').selectOption(bug);
         await page.locator('.problems__group [data-act="group"]').click({ timeout });
