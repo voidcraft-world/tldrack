@@ -94,6 +94,12 @@ PR_INDEX_MIN_INTERVAL_SECONDS = 60.0
 #: `gh pr create` itself, on a branch whose button still offers to make one.
 PR_OPEN_WATCH_SECONDS = 60.0
 
+#: Between two of those questions, how often the plugin looks whether the open list changed at all: a merge then shows within
+#: seconds, not within the minute. 0 turns it off, and the watch above is alone. The watch's own turn counts as a look, so
+#: this is five more `gh` processes a minute and a repository, while a page reads. Why it spends no rate limit while nothing
+#: changes, and when it stands back: owned by open_look.py — see the note there.
+PR_OPEN_LOOK_SECONDS = 10.0
+
 #: Past this age (or with an error recorded) `pr_index.stale` is true and the
 #: panel says so — the readout that would have caught the month-old index.
 PR_INDEX_STALE_SECONDS = 3600.0

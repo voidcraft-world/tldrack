@@ -90,6 +90,7 @@ from worktree.harbor import (
     PR_INDEX_MIN_INTERVAL_SECONDS,
     PR_INDEX_STALE_SECONDS,
     PR_INDEX_TTL_SECONDS,
+    PR_OPEN_LOOK_SECONDS,
     PR_OPEN_WATCH_SECONDS,
     BriefJobs,
     BriefStore,
@@ -109,6 +110,8 @@ from worktree.names import (
     validate_session_name,
     worktree_path_for,
 )
+from worktree.open_look import TIMEOUT_SECONDS as OPEN_LOOK_TIMEOUT_SECONDS
+from worktree.open_look import OpenLook
 from worktree.repo import RepoSpec, read_repo_hooks, start_dir_spec
 from worktree.store import (
     TASK_GROUPS_FILE_NAME,
@@ -253,6 +256,8 @@ class WorktreePlugin:
         self._merges_heard: set[str] = set()
         # The open-PR watch's next turn (`_maybe_watch_open_prs`), on the same clock.
         self._pr_watch_after = 0.0
+        # The cheap look between two of its turns (open_look.py).
+        self._open_look = OpenLook(PR_OPEN_LOOK_SECONDS, clock=lambda: self._clock())
         # What each of those open PRs waits for, as the watch last heard it (pr_merge.py).
         self._merge_words = pr_merge_mod.MergeWords(clock=lambda: self._clock())
         # Branches whose `/pr` worker is running in THIS process. `PrStore`'s
@@ -527,7 +532,7 @@ class WorktreePlugin:
         by_branch = {ref["branch"]: ref for ref in refs}
         # Each branch's PR, live like `dirty`: ONE answer (`tree_pr`) for the row's PR button and the tree's
         # island, so neither can miss a PR the other shows.
-        drawn = self._watch_trees(worktree_trees, by_branch, landing)
+        drawn = self._watch_trees(worktree_trees, by_branch, landing, polled=True)
         branch_prs = {branch: self._branch_pr(branch, _indexed_pr(branch, by_branch, prs)) for branch in drawn}
         dirt = {display_path(path): state for path, state in dirty.items()}
         cleanups = self._cleanups.snapshot()
@@ -595,12 +600,14 @@ class WorktreePlugin:
             },
         }
 
-    def _watch_trees(self, trees: list[dict], refs: dict[str, dict], landing: dict[str, dict]) -> list[str]:
+    def _watch_trees(
+        self, trees: list[dict], refs: dict[str, dict], landing: dict[str, dict], *, polled: bool = False
+    ) -> list[str]:
         """Let the PR index refresh itself, and answer the trees' branches: the ones it watches, for a merge where
         the PR is open and for a new PR where commits of its own have none yet. Not due is a stat and a compare, so
         every reader of a tree's PR asks, as the harbor does. All the trees each time, never one caller's: the
         watch replaces what it knows of open PRs whole. A branch pushed under another name is watched by both
-        (`branches.published_as`): GitHub knows its PR by that one."""
+        (`branches.published_as`): GitHub knows its PR by that one. `polled`: a page is reading, not an agent's hook."""
         drawn = [tree["branch"] for tree in trees if tree["branch"]]
         _fetched_at, prs = self._pr_index.snapshot()
         waiting = [
@@ -609,7 +616,10 @@ class WorktreePlugin:
             if (owed_commits(branch, refs, landing) or 0) > 0 and (_indexed_pr(branch, refs, prs) or {}).get("state") != "open"
         ]
         self._maybe_refresh_prs(
-            branches_mod.fetch_head_mtime(self._repo_root), _github_names(drawn, refs), _github_names(waiting, refs)
+            branches_mod.fetch_head_mtime(self._repo_root),
+            _github_names(drawn, refs),
+            _github_names(waiting, refs),
+            polled=polled,
         )
         return drawn
 
@@ -2473,7 +2483,9 @@ class WorktreePlugin:
             self._merges_owed.add(url)
         self._start_pr_job(self._pr_refresh_worker)  # refused while one runs: `_maybe_refresh_prs` sees what is owed
 
-    def _maybe_refresh_prs(self, fetch_at: float | None, watched: Iterable[str] = (), unopened: Iterable[str] = ()) -> None:
+    def _maybe_refresh_prs(
+        self, fetch_at: float | None, watched: Iterable[str] = (), unopened: Iterable[str] = (), *, polled: bool = False
+    ) -> None:
         """Schedule the PR index's own refresh when it is due — called from the
         harbor runner, so only while someone is looking. Due: never fetched,
         older than `PR_INDEX_TTL_SECONDS`, older than a terminal's last fetch
@@ -2498,7 +2510,7 @@ class WorktreePlugin:
         if due:
             self._start_pr_job(self._pr_refresh_worker)
         else:
-            self._maybe_watch_open_prs(prs, watched, unopened)
+            self._maybe_watch_open_prs(prs, watched, unopened, polled=polled)
 
     def _start_pr_job(self, worker: Callable[[], None]) -> bool:
         """Start `worker` as THE PR index job, single flight; False when one
@@ -2517,20 +2529,55 @@ class WorktreePlugin:
             return False
         return True
 
-    def _maybe_watch_open_prs(self, prs: dict[str, dict], watched: Iterable[str], unopened: Iterable[str]) -> None:
+    def _maybe_watch_open_prs(
+        self, prs: dict[str, dict], watched: Iterable[str], unopened: Iterable[str], *, polled: bool
+    ) -> None:
         """The open-PR watch (`harbor.PR_OPEN_WATCH_SECONDS` owns why): ask
         GitHub which PRs are open, once a watch interval, and refresh the index
         at once if one it shows open on a `watched` branch no longer is, or if
         an `unopened` branch has one it does not show. A merge made on GitHub
         then reaches the rack's CLEAN, and a `gh pr create` its `PR ↗`, within
-        the interval and with no fetch here."""
+        the interval and with no fetch here. Between two turns, and only
+        while a page polls, the cheap look of open_look.py finds most sooner."""
         drawn = frozenset(watched)
         numbers = branches_mod.watched_open_prs(prs, drawn)
         waiting = frozenset(branch for branch in unopened if (prs.get(branch) or {}).get("state") != "open")
-        if not (numbers or waiting) or self._clock() < self._pr_watch_after:
+        if not (numbers or waiting):
             return
-        if self._start_pr_job(lambda: self._pr_watch_worker(numbers, waiting, drawn)):
+        if self._clock() < self._pr_watch_after:
+            if polled and self._open_look.due() and self._start_pr_job(lambda: self._open_look_worker(numbers, waiting, drawn)):
+                self._open_look.started()
+        elif self._start_pr_job(lambda: self._pr_watch_worker(numbers, waiting, drawn)):
             self._pr_watch_after = self._clock() + PR_OPEN_WATCH_SECONDS
+            self._open_look.watched()
+
+    def _open_look_worker(self, numbers: frozenset[int], waiting: frozenset[str], drawn: frozenset[str]) -> None:
+        """One look (open_look.py). News runs the refresh the watch would have run, and asks what the open PRs wait for;
+        anything else leaves everything as it was."""
+        news = False
+        try:
+            news = self._open_list_news(numbers, waiting)
+        except Exception as exc:  # noqa: BLE001 — a probe crash must not wedge the refresh
+            self._open_look.rest()
+            self._context.log(f"  worktree: the look at the open PRs failed ({type(exc).__name__}); once a minute for now")
+        if news:
+            self._pr_refresh_worker()
+            self._read_merge_words(branches_mod.watched_open_prs(self._pr_index.snapshot()[1], drawn))
+        else:
+            with self._pr_refresh_lock:
+                self._pr_refreshing = False
+
+    def _open_list_news(self, numbers: frozenset[int], waiting: frozenset[str]) -> bool:
+        if shutil.which("gh") is None:
+            self._open_look.rest()
+            return False
+        _code, out, _err = create_mod.run_bounded(self._open_look.command(), OPEN_LOOK_TIMEOUT_SECONDS, cwd=self._repo_root)
+        news, why, retry_after = self._open_look.news(out, self._pr_index.snapshot()[1], numbers, waiting)
+        if why is not None:
+            # GitHub asked every request to wait, so the watch does too.
+            self._pr_watch_after = max(self._pr_watch_after, self._clock() + retry_after)
+            self._context.log(f"  worktree: {self._repo.label}: asking for the open PRs once a minute for now ({why})")
+        return news
 
     def _pr_watch_worker(self, numbers: frozenset[int], waiting: frozenset[str], drawn: frozenset[str]) -> None:
         """One turn of the watch: the short question, then the whole refresh

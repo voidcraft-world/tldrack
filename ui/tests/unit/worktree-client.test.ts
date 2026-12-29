@@ -193,7 +193,7 @@ function poller_over_a_merge() {
         clear_interval: () => {},
     });
     return { world, poller, drawn, flush, timed_tick: () => timer(),
-        answer: async (): Promise<void> => { waiting.shift()!(); await flush(); } };
+        answer: async (): Promise<void> => { waiting.shift()?.(); await flush(); } };
 }
 
 test('a hint during a read is read after it, and the older answer is never drawn', async () => {

@@ -46,7 +46,7 @@ bridge also learned at one moment, as it does all the merges of a minute, have o
 discovery and its own total.
 
 A PULL REQUEST HAS TWO WAYS IN, and both are taken (`worktree/plugin.py` `_maybe_refresh_prs`): the open list, asked once a
-minute while a row's own pull request is open, and the whole list, read again when a fetch made it old. `gh`'s answers say
+minute while a row's own pull request is open and looked at for news between (`worktree/open_look.py`), and the whole list, read again when a fetch made it old. `gh`'s answers say
 which one found each merge. The first is what `pr_*` times. The second is `pr_index_total`: a few samples, and no tail.
 
 A trial takes minutes for that reason: a minute is the product's own interval, and the merges are spread over all of it.
