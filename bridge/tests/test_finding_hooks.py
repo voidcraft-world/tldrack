@@ -79,7 +79,8 @@ def test_every_role_on_both_clients_hears_it_with_memory_on_whatever_the_runner_
     switch(rack, SCRIPT_RUNNER, runner)
     switch(rack, SHARED_MEMORY, False)
     off = hears(rack, session, client=client)
-    assert "finding" not in off and (RUNNER_PROMPT in off) is runner
+    # The command, not the word alone: a LEAD hears its skill's path, and a checkout's directory can hold the word.
+    assert "memory finding" not in off and (RUNNER_PROMPT in off) is runner
     # Off, it did not count as said: switched on in the middle of a conversation, the next prompt says it.
     switch(rack, SHARED_MEMORY, True)
     on = hears(rack, session, client=client)
@@ -139,11 +140,20 @@ def test_a_quiet_turn_writes_nothing_and_the_sentence_carries_nothing_of_the_rac
 
 def test_the_command_it_names_is_there_and_shows_the_form():
     named = FINDING_CUE.split("`")[1].split()
-    assert named[:2] == ["tldrack", "memory"] and len(FINDING_CUE) < 170
+    assert named[:2] == ["tldrack", "memory"] and len(FINDING_CUE) < 420
     shown = CliRunner().invoke(memory, named[2:])
     assert shown.exit_code == 0
     for field in ("description", "impact", "evidence", "next_check", "repeats", "--retry-id", "--new"):
         assert field in shown.stdout
+
+
+def test_the_cue_and_the_help_say_who_reads_it_what_to_leave_out_and_what_a_denial_means():
+    help_text = " ".join(CliRunner().invoke(memory, ["finding", "--help"]).stdout.split())
+    for text in (FINDING_CUE, help_text):
+        assert "every session of this rack" in text and "on this machine" in text, "the audience and the destination"
+        assert "leave out" in text and "general" in text and "private" in text
+        assert "do not retry" in text and "in your reply" in text and "saved" in text
+    assert "is no approval" in help_text and "No command edits or deletes it" in help_text
 
 
 def test_a_name_s_next_holder_is_told_and_a_forgotten_one_again():
