@@ -88,6 +88,7 @@ export const OFFICE_MOTION = {
     hops: 2,
     hop_air_ms: 400,
     hop_height: 0.2,
+    face_hop_height: 0.46,
     /** One held frame of a hop. */
     hop_step_ms: 50,
     /** One held position of the raised hand. */
@@ -103,12 +104,12 @@ const HOP_PERIOD_MS = 1600;
 
 /** How high a waiting robot is off the floor at `now_ms`, in office units: `hops`
  *  quick hops at the head of each `period_ms`, then standing until the next. */
-export function office_hop(now_ms: number, period_ms: number = HOP_PERIOD_MS): number {
+export function office_hop(now_ms: number, period_ms: number = HOP_PERIOD_MS, height: number = OFFICE_MOTION.hop_height): number {
     const m = OFFICE_MOTION;
     const at = Math.floor((((now_ms % period_ms) + period_ms) % period_ms) / m.hop_step_ms) * m.hop_step_ms;
     if (at >= m.hops * m.hop_air_ms) return 0;
     const u = (at % m.hop_air_ms) / m.hop_air_ms;
-    return m.hop_height * 4 * u * (1 - u);
+    return height * 4 * u * (1 - u);
 }
 
 const PALETTE = {
@@ -465,9 +466,9 @@ class OfficeRig {
             this.bot.show_status(agent.emoji);
             this.bot.update(this.gesture, this.bot_time);
             const parked = this.gesture === 'rest';
-            this.hitbox.position.y = parked ? 0.79 : FACE_HEIGHT;
-            this.hitbox.scale.setScalar(parked ? 0.83 : 1.25);
-            this.hitbox.scale.z = parked ? 0.56 : 0.85;
+            const rise = this.waiting ? OFFICE_MOTION.face_hop_height : 0;
+            this.hitbox.position.y = parked ? 0.79 : FACE_HEIGHT + rise / 2;
+            this.hitbox.scale.set(parked ? 0.83 : 1.25, parked ? 0.83 : 1.25 + rise / 1.9, parked ? 0.56 : 0.85);
         } else this.update_desk(agent.screen);
         this.update_name(agent);
     }
@@ -576,9 +577,10 @@ class OfficeRig {
         const height = sprite.scale.y;
         this.label_size.set(sprite.scale.x, height);
         this.label_lines = lines.length;
+        const above_face = this.hitbox.position.y + this.hitbox.scale.y * 0.95 + 0.17;
         sprite.position.set(
             0,
-            (this.kind === 'service' ? 2.1 : this.bot ? (this.gesture === 'rest' ? 1.74 : 3.04) : 2.35) + height / 2,
+            (this.kind === 'service' ? 2.1 : this.bot ? above_face : 2.35) + height / 2,
             this.kind === 'service' || this.bot ? 0 : -OFFICE_GEOMETRY.seat_offset_z
         );
         this.label_origin.copy(sprite.position);
@@ -704,8 +706,14 @@ class OfficeRig {
             const lift = !animate ? 1 : 0.35 + 0.65 * (0.5 + 0.5 * Math.cos(phase * Math.PI * 2));
             this.lamp_material.color.setHex(this.state_hex).multiplyScalar(lift);
         }
+        // Both layouts jump on the lamp's beat. Land immediately when motion is disabled.
+        const moving = this.waiting && animate && OFFICE_MOTION.hop;
+        const hop = moving
+            ? office_hop(now_ms, this.pulse_ms ?? undefined, this.bot ? OFFICE_MOTION.face_hop_height : OFFICE_MOTION.hop_height)
+            : 0;
         if (this.bot) {
-            if (animate && (lively || prominent || this.typing)) {
+            if (this.waiting) this.bot.update(this.gesture, this.bot_time, hop);
+            else if (animate && (lively || prominent || this.typing)) {
                 this.bot_time += delta_ms * (lively || prominent ? 0.00082 : 0.00048);
                 this.bot.update(this.gesture, this.bot_time);
             }
@@ -718,9 +726,7 @@ class OfficeRig {
             this.arms[1].rotation.x = step === 0 ? -0.8 : -1.05;
         }
         if (this.waiting && this.raised) {
-            const moving = animate && OFFICE_MOTION.hop;
-            // In step with the lamp: the hop leaves the floor as the alarm peaks.
-            this.robot.position.y = this.robot_y + (moving ? office_hop(now_ms, this.pulse_ms ?? undefined) : 0);
+            this.robot.position.y = this.robot_y + hop;
             this.raised.pivot.rotation.z = RAISED_ARM.angles[moving ? Math.floor(now_ms / OFFICE_MOTION.wave_step_ms) % 2 : 0];
         }
         if (this.island && animate && OFFICE_MOTION.floating) {

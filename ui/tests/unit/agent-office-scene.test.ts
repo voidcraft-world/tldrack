@@ -670,6 +670,44 @@ test('the head carries an opaque emoji panel with centered, undistorted single a
     assert.equal(disposed, 4);
 });
 
+test('a question or pending decision lifts only the face twice, landing when answered or motion stops', () => {
+    with_scene(scene => {
+        const lead = { ...rows[0], state: 'free' as const, waiting_decisions: 1 };
+        const peak = OFFICE_MOTION.hop_air_ms / 2;
+        for (const request of [rows[1], lead]) {
+            scene.update(floating_layout(build_office([request])));
+            const bot = scene.group.getObjectByName('floating-bot')!;
+            const signal = scene.group.getObjectByName('attention-signal')!;
+            const shadow = scene.group.getObjectByName('contact-shadow')!;
+            const floor = signal.getWorldPosition(new Vector3());
+            const width = shadow.scale.x;
+            for (const t of [0, peak, peak * 2, peak * 3, peak * 4, peak * 6]) {
+                scene.tick(t, true);
+                const jumping = t === peak || t === peak * 3;
+                assert.equal(bot.position.y, FACE_HEIGHT + (jumping ? OFFICE_MOTION.face_hop_height : 0));
+                assert.equal(shadow.scale.x < width, jumping);
+                assert.ok(signal.visible && signal.getWorldPosition(new Vector3()).equals(floor));
+            }
+            const again = TERMINAL_STATUS_FLAGS.attention_pulse_period_ms + peak;
+            scene.tick(again);
+            assert.ok(bot.position.y > FACE_HEIGHT);
+            scene.tick(again, false, true, true);
+            assert.equal(bot.position.y, FACE_HEIGHT);
+            FUI_MOTION_FLAGS.force_reduced_motion = true;
+            try {
+                scene.tick(again, false, false, true);
+                assert.equal(bot.position.y, FACE_HEIGHT);
+                assert.ok(signal.visible);
+            } finally { FUI_MOTION_FLAGS.force_reduced_motion = false; }
+            scene.tick(again);
+            scene.update(floating_layout(build_office([{ ...request, state: 'busy', waiting_decisions: 0 }])));
+            scene.tick(again);
+            assert.ok(!signal.visible && Math.abs(bot.position.y - FACE_HEIGHT) < 0.07);
+            assert.equal(shadow.scale.x, width);
+        }
+    }, true);
+});
+
 test('tool changes exchange props in place and both motion overrides hold even a selected agent still', () => {
     let disposed = 0;
     with_scene(scene => {

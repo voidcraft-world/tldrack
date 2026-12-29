@@ -248,7 +248,6 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
     display.name = 'status-screen';
     const shade = part(platform, g.shadow, m.shadow, 0, 0.032, 0);
     shade.name = 'contact-shadow';
-    shade.scale.set(1.55, 1, 1.22);
     const base = new Group();
     platform.add(base);
     base.name = 'work-platform';
@@ -369,7 +368,7 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
         }
         return () => {};
     }
-    function update(next: Gesture, t: number) {
+    function update(next: Gesture, t: number, hop = 0) {
         const parked = next === 'rest';
         if (gesture !== next) {
             gesture = next;
@@ -379,9 +378,11 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
             band.material = ring.material = signal.visible ? m.alert : m.terminal;
             head.scale.setScalar(parked ? 0.67 : 1);
         }
-        const lift = parked ? 0 : 0.06 * Math.sin(t * 1.44);
-        root.position.set(0, parked ? 0.79 : FACE_HEIGHT + lift, parked ? 0 : 0.062 * Math.sin(t * 0.85));
+        const hover = !parked && next !== 'alert';
+        const lift = hover ? 0.06 * Math.sin(t * 1.44) : 0;
+        root.position.set(0, parked ? 0.79 : FACE_HEIGHT + lift + hop, hover ? 0.062 * Math.sin(t * 0.85) : 0);
         shade.position.x = parked ? 0.11 : 0.31 + lift;
+        shade.scale.set(1.55 - hop, 1, 1.22 - hop);
         head.rotation.set(parked ? -0.58 : -0.46, 0, 0);
         act(t);
     }
