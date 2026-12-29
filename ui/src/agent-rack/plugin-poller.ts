@@ -7,6 +7,11 @@
  * nobody can see move. `signature` is the visible surface: two answers with one signature are one
  * answer.
  *
+ * ONE READ AT A TIME, AND AT MOST ONE MORE. A timer's `tick` during a read is skipped: that read is as good. A `refresh` is
+ * different. Something changed, so the read already on its way may have left the bridge before it, and one more follows
+ * however many asked. The answer it superseded is dropped, so it cannot draw the old state over what an action just drew.
+ * Never two in a row, though: while changes keep coming, every second answer is shown, each newer than the last.
+ *
  * It also owns whether the page may ask a plugin at all (`mounted_plugin_fetch`).
  *
  * Free of the DOM, like `worktree-client.ts`: every rack payload owner loads it, and it runs
@@ -112,6 +117,9 @@ export interface PluginPoller<T> {
     /** The last answer, or null (no plugin / not asked yet). */
     state: () => T | null;
     tick: () => Promise<void>;
+    /** Something changed: read what is so NOW, after the read that is on its way if there is one (the file's header). While
+     *  not `wanted` it sends nothing, and the owner's first tick after that reads it. Resolves once that read is shown. */
+    refresh: () => Promise<void>;
     start: () => void;
     stop: () => void;
 }
@@ -123,25 +131,50 @@ export function create_plugin_poller<T>(deps: PluginPollerDeps<T>): PluginPoller
     let signature = '';
     let timer: ReturnType<typeof setInterval> | null = null;
     let in_flight = false;
+    /** The read that is on its way, for a `refresh` to wait for. */
+    let reading: Promise<void> = Promise.resolve();
+    /** Something changed since the last read began. */
+    let dirty = false;
+
+    function show(next: T | null): void {
+        const next_signature = deps.signature(next);
+        if (next_signature === signature) return;
+        signature = next_signature;
+        state = next;
+        deps.on_change();
+    }
+
+    async function read(): Promise<void> {
+        try {
+            let dropped = false;
+            do {
+                dirty = false;
+                const next = await deps.fetch(do_fetch);
+                const superseded = dirty && deps.wanted();
+                dropped = superseded && !dropped;
+                if (!dropped) show(next);
+            } while (dirty && deps.wanted());
+        } finally {
+            in_flight = false; // in the same step as the last look at `dirty`, so no refresh falls between the two
+        }
+    }
 
     async function tick(): Promise<void> {
         if (in_flight || !deps.wanted()) return;
         in_flight = true;
-        try {
-            const next = await deps.fetch(do_fetch);
-            const next_signature = deps.signature(next);
-            if (next_signature === signature) return;
-            signature = next_signature;
-            state = next;
-            deps.on_change();
-        } finally {
-            in_flight = false;
-        }
+        reading = read();
+        await reading;
+    }
+
+    async function refresh(): Promise<void> {
+        dirty = true;
+        await (in_flight ? reading : tick());
     }
 
     return {
         state: () => state,
         tick,
+        refresh,
         start: () => {
             if (timer !== null) return;
             void tick();

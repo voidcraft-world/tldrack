@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     HIDDEN_HEARTBEAT_MS,
+    STREAM_REOPEN_MS,
     create_rack_ingestor,
     should_poll,
     tracker_settled,
@@ -586,7 +587,7 @@ test('a tracker is settled once its state has been seen as often as the debounce
 });
 
 /** A rack page: the timer's tick in hand, a stream to push through, a clock and a visibility to set. */
-function page(sessions: SessionStatus[], reports_hidden = true) {
+function page(sessions: SessionStatus[], reports_hidden = true, more: Partial<RackIngestorDeps> = {}) {
     const stream = {
         onopen: null as (() => void) | null,
         onerror: null as (() => void) | null,
@@ -608,6 +609,7 @@ function page(sessions: SessionStatus[], reports_hidden = true) {
             }) as never,
             ...(reports_hidden ? { is_hidden: () => env.hidden } : {}),
             now: () => env.now,
+            ...more,
         },
     });
     const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
@@ -623,6 +625,8 @@ function page(sessions: SessionStatus[], reports_hidden = true) {
             await settle();
         },
         push: (next: SessionStatus[]) => stream.listeners.get('snapshot')?.({ data: JSON.stringify({ sessions: next }) }),
+        /** Any frame of the stream, by its event's name. A name nobody listens for reaches nobody, as in a browser. */
+        frame: (event: string, data: string) => stream.listeners.get(event)?.({ data }),
         open: () => stream.onopen?.(),
         drop: () => stream.onerror?.(),
     };
@@ -774,4 +778,155 @@ test('the operator checklist carries only a valid revision through the snapshot'
         await h.ingestor.tick();
         assert.equal(h.last().for_you_rev, for_you_rev === valid ? valid : undefined);
     }
+});
+
+// ── the `changed` hints: what they promise is `bridge/tldrack/events.py` `ChangeHints`'s, and the order of them all is
+// `change-hints.test.ts`'s. Here: that the poll and the stream both feed them, and that neither is slowed. ──
+
+const EPOCH = '0123456789abcdef';
+const NEXT_EPOCH = 'fedcba9876543210';
+
+/** A page whose bridge counts changes, and what it was told to read again. */
+async function hinted_page(revs: Record<string, number> | null = {}) {
+    const told: string[] = [];
+    const bridge = { epoch: EPOCH, revs, sessions: [status({ session: 'alpha' })] };
+    const body = () => ({ sessions: bridge.sessions, ...(bridge.revs ? { changes: { epoch: bridge.epoch, revs: bridge.revs } } : {}) });
+    const p = page(bridge.sessions, true, { on_changed: (domain) => told.push(domain) });
+    p.set_routes({ '/snapshot': () => ({ body: body() }) });
+    p.ingestor.start_polling();
+    await p.settle();
+    p.open();
+    p.frame('snapshot', JSON.stringify(body()));
+    await p.timed_tick();
+    told.splice(0);
+    return {
+        ...p,
+        bridge,
+        took: () => told.splice(0),
+        first_frame: () => p.frame('snapshot', JSON.stringify(body())),
+        hint: (domain: string, rev: number, epoch = bridge.epoch) => p.frame('changed', JSON.stringify({ domain, epoch, rev })),
+    };
+}
+
+test('a hint names its domain at once, and polls nothing by itself', async () => {
+    const p = await hinted_page({ plans: 0 });
+    const before = p.polls();
+    p.hint('plans', 1);
+    p.hint('plans', 1);
+    await p.settle();
+    assert.deepEqual(p.took(), ['plans']);
+    assert.equal(p.polls(), before, 'and the poll of the rack keeps its own beat');
+    await p.timed_tick();
+    assert.equal(p.polls(), before + 1);
+});
+
+test('a last hint that never came is found by the next poll', async () => {
+    const p = await hinted_page({ plans: 0 });
+    p.bridge.revs = { plans: 1 };
+    await p.timed_tick();
+    assert.deepEqual(p.took(), ['plans']);
+    await p.timed_tick();
+    assert.deepEqual(p.took(), []);
+});
+
+test('a hidden page finds it by its heartbeat, and at once when it is looked at again', async () => {
+    const p = await hinted_page({ plans: 0 });
+    p.env.hidden = true;
+    p.bridge.revs = { plans: 1 };
+    await p.timed_tick();
+    assert.deepEqual(p.took(), [], 'it rests');
+    await p.timed_tick(HIDDEN_HEARTBEAT_MS);
+    assert.deepEqual(p.took(), ['plans']);
+    p.bridge.revs = { plans: 2 };
+    await p.ingestor.tick(); // what the page's owner does on its return
+    assert.deepEqual(p.took(), ['plans']);
+});
+
+test('a stream that comes back catches up with its first frame, not a poll later', async () => {
+    const p = await hinted_page({ plans: 0 });
+    p.drop();
+    p.bridge.revs = { plans: 3 };
+    p.open();
+    p.first_frame();
+    assert.deepEqual(p.took(), ['plans', 'lead', 'worktree', 'playbooks']);
+});
+
+test('a bridge that restarted, and one that fails to answer: the first is a read of everything, the second of nothing', async () => {
+    const p = await hinted_page({ plans: 7 });
+    p.set_routes({});
+    await p.timed_tick();
+    assert.equal(p.last().reachable, false);
+    assert.deepEqual(p.took(), []);
+    p.set_routes({ '/snapshot': { body: { sessions: [], changes: { epoch: NEXT_EPOCH, revs: { plans: 0 } } } } });
+    await p.timed_tick();
+    assert.deepEqual(p.took(), ['plans', 'lead', 'worktree', 'playbooks']);
+});
+
+test('a bridge without hints is polled as ever, and its snapshot, activity and command frames are what they were', async () => {
+    const p = await hinted_page(null);
+    const before = p.polls();
+    await p.timed_tick();
+    await p.timed_tick();
+    assert.equal(p.polls(), before + 2);
+    assert.deepEqual(p.took(), []);
+});
+
+test('hints leave the other events as they were, and a name nobody knows changes nothing', async () => {
+    const heard: unknown[] = [];
+    const p = page([status({ session: 'alpha' })], true, {
+        on_activity: (entries) => heard.push(entries.map((entry) => entry.session)),
+        on_command: (command) => heard.push(command),
+    });
+    p.ingestor.start_stream();
+    p.open();
+    const before = p.snapshots.length;
+    for (const data of ['', 'not json', '[]', '{"domain":"tides"}', `{"domain":"plans","epoch":"${EPOCH}","rev":1}`]) p.frame('changed', data);
+    p.frame('tide', '{}');
+    assert.deepEqual([heard, p.snapshots.length], [[], before]);
+    p.push([status({ session: 'beta' })]);
+    p.frame('activity', JSON.stringify({ ts: 5, session: 'beta', from_state: 'busy', to_state: 'free' }));
+    p.frame('command', JSON.stringify({ action: 'focus_session', session: 'beta', target: 'rack' }));
+    assert.deepEqual(p.last().sessions.map((row) => row.session), ['beta']);
+    assert.deepEqual(heard, [['beta'], { action: 'focus_session', session: 'beta', target: 'rack' }]);
+});
+
+test('hints stop with the stream\'s switch, and the poll still finds what they were about', async () => {
+    const p = await hinted_page({ plans: 0 });
+    p.flags.sse_enabled = false;
+    p.hint('plans', 1);
+    assert.deepEqual(p.took(), []);
+    p.bridge.revs = { plans: 1 };
+    await p.timed_tick();
+    assert.deepEqual(p.took(), ['plans']);
+});
+
+test('a stream the bridge refused (503: all its slots are taken) is asked for again, a minute later and not sooner', async () => {
+    let opened = 0;
+    const streams: { onerror: (() => void) | null; readyState: number }[] = [];
+    const p = page([status({ session: 'alpha' })], true, {
+        event_source: () => {
+            opened += 1;
+            const stream = { onopen: null, onerror: null, readyState: 0, addEventListener() {}, close() {} };
+            streams.push(stream);
+            return stream as unknown as EventSource;
+        },
+    });
+    p.ingestor.start_polling();
+    await p.settle();
+    // A broken connection: the browser is trying again by itself.
+    streams[0]!.onerror?.();
+    await p.timed_tick(STREAM_REOPEN_MS);
+    assert.equal(opened, 1);
+    // An answer that is no stream: it never will.
+    streams[0]!.readyState = 2;
+    streams[0]!.onerror?.();
+    const before = p.polls();
+    await p.timed_tick();
+    assert.equal(opened, 1);
+    assert.equal(p.polls(), before + 1, 'the poll carries the page meanwhile');
+    await p.timed_tick(STREAM_REOPEN_MS);
+    assert.equal(opened, 2);
+    p.ingestor.stop();
+    await p.timed_tick(STREAM_REOPEN_MS);
+    assert.equal(opened, 2);
 });
