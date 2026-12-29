@@ -1,6 +1,6 @@
 """Cut a release: a `vX.Y.Z` tag on `main`, and a GitHub release carrying the two npm tarballs.
 
-    python3 scripts/release.py tag 0.1.0              # on main, pushed and green: tag, publish, verify
+    python3 scripts/release.py tag 0.1.0              # on main, pushed, with a green full run: tag, publish, verify
     python3 scripts/release.py tag 0.1.0-rc.1         # a candidate; the same commit can become 0.1.0
     python3 scripts/release.py sync-consumers         # move dependents to the latest release
 
@@ -13,7 +13,8 @@ A GitHub tag can be deleted and its release made again, so here the version bump
 (`scripts/pack.py` owns which files hold the version and why a tag may add a prerelease), and `tag` is
 told the version.
 
-`tag` checks that `main` is clean, even with GitHub and green in CI, that the tag is new and newer than
+`tag` checks that `main` is clean and even with GitHub, that the full set of checks passed on this very commit
+(`full.yml`; the `ci` run of a merge ran only what that merge could break), that the tag is new and newer than
 every release, that a final tag passes the gate `release.yml` holds for one (`check_cited_commits`), and
 that the tarballs build HERE (`scripts/pack.py`). Then it asks, tags, pushes the tag,
 waits for `release.yml` (which runs the same `pack.py` on GitHub and attaches both tarballs), checks that
@@ -42,11 +43,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import pack  # (scripts/ is not a package)
+import full_run  # (scripts/ is not a package)
+import pack
 
 CONSUMERS_ENV = "TLDRACK_CONSUMERS"
 RELEASE_WORKFLOW = "release.yml"
-CI_WORKFLOW = "ci.yml"
 # The gate `release.yml` runs for a final tag: this test, switched on by this variable.
 CITED_COMMITS_TEST = "ui/tests/unit/bench-commits.test.ts"
 CITED_COMMITS_ENV = "TLDRACK_REQUIRE_CITED_COMMITS"
@@ -213,7 +214,7 @@ OK, WAIT, FAIL = "✓", "…", "✗"
 
 @dataclass(frozen=True)
 class Check:
-    state: str  # OK | WAIT (CI still running: a real tag waits for it) | FAIL
+    state: str  # OK | WAIT (the full run is still going: a real tag waits for it) | FAIL
     line: str
 
 
@@ -273,22 +274,27 @@ def check_tree(version: str) -> Check:
     return Check(OK, f"the tree is at {pack.tree_version()} ({', '.join(pack.VERSION_FILES)})")
 
 
-def ci_run(head: str) -> dict | None:
-    runs = json.loads(
-        gh("run", "list", "--commit", head, "--workflow", CI_WORKFLOW, "--json", "databaseId,status,conclusion") or "[]"
-    )
-    return runs[0] if runs else None
+def check_full(head: str) -> Check:
+    """What counts as a green full run: owned by scripts/full_run.py — see the note there."""
+    found = full_run.standing(gh, head)
+    if found.state == full_run.GREEN:
+        return Check(OK, f"the full set is green on {head[:7]}")
+    if found.state == full_run.RUNNING:
+        return Check(WAIT, f"full run {found.run} on {head[:7]} is still going: a tag waits for it")
+    if found.state == full_run.RED:
+        return Check(FAIL, f"the full set is red on {head[:7]} (run {found.run}): fix it, or start it again: {full_run.START}")
+    return Check(FAIL, f"no full run for {head[:7]}, and a merge runs only a part: {full_run.START}")
 
 
-def check_ci(head: str) -> Check:
-    latest = ci_run(head)
-    if latest is None:
-        return Check(FAIL, f"no `ci` run for {head[:7]}: push `main`, or wait for GitHub to start one")
-    if latest.get("status") != "completed":
-        return Check(WAIT, f"ci run {latest.get('databaseId')} on {head[:7]} is still running: a tag waits for it")
-    if latest.get("conclusion") != "success":
-        return Check(FAIL, f"ci on {head[:7]} concluded `{latest.get('conclusion')}`")
-    return Check(OK, f"ci is green on {head[:7]}")
+def wait_for_full(head: str) -> None:
+    """Wait for the full run of `head` that is going, then ask again: only its own answer lets a tag through."""
+    found = full_run.standing(gh, head)
+    if found.state == full_run.RUNNING:
+        say(f"→ waiting for full run {found.run}")
+        gh("run", "watch", str(found.run), "--exit-status", capture=False)
+    check = check_full(head)
+    if check.state != OK:
+        raise ReleaseError(f"refused:\n  {check.line}")
 
 
 def cited_commits_gate() -> None:
@@ -323,7 +329,7 @@ def preflight(version: str, head: str, released: list[str]) -> list[Check]:
         safely("main", lambda: check_main(head)),
         safely("tag", lambda: check_tag(version, released)),
         safely("version", lambda: check_tree(version)),
-        safely("ci", lambda: check_ci(head)),
+        safely("full run", lambda: check_full(head)),
         *([safely("bench commits", check_cited_commits)] if final else []),
     ]
 
@@ -417,10 +423,7 @@ def tag(version: str, yes: bool, dry_run: bool, consumers: list[str]) -> None:
     if failures:
         raise ReleaseError("refused:\n" + "\n".join(f"  {c.line}" for c in failures))
     if any(c.state == WAIT for c in checks):
-        latest = ci_run(head)
-        say(f"→ waiting for ci run {latest and latest.get('databaseId')}")
-        if latest:
-            gh("run", "watch", str(latest["databaseId"]), "--exit-status", capture=False)
+        wait_for_full(head)
     with tempfile.TemporaryDirectory(prefix="tldrack-release-") as out:
         say("→ building both tarballs here before anything is public")
         pack.pack(version, Path(out))

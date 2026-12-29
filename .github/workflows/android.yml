@@ -1,8 +1,10 @@
 # Android unit tests: the review app's JVM tests, android/app/src/test, run by Gradle on a Linux runner.
 # One kind of test, called by ci.yml's `android` stanza: the layout, and this file's mode, are owned by
 # docs/TESTING.md — see the note there.
-# It runs on every pull request, not only on one that touches android/: the app is a port of rules that live
-# outside it (android/README.md § Layout names them), so a change elsewhere can break it too.
+# It runs when android/ changes, or a file its build or tests read (scripts/project_reads.py; the last step holds
+# that true). The app is a port of rules that live outside it (android/README.md § Layout names them): that the two
+# still agree is `lint`'s to say, on every pull request (scripts/architecture.py), and no change there turns a test
+# here red.
 # Not in scripts/projects.py on purpose: the edit hook runs every project's tests after each edit, and a Gradle
 # run there would cost minutes per keystroke.
 # Planted break: flip one assertion in android/app/src/test/.../laya/LayaRulesTest.kt (an assertTrue to
@@ -45,6 +47,8 @@ jobs:
         # fetches the platform it compiles against (compileSdk, app/build.gradle.kts) by itself.
         # `yes` dies of SIGPIPE when sdkmanager stops reading; the pipeline's status is sdkmanager's.
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+      - name: Every tracked file is unread
+        run: python3 scripts/project_reads.py --mark
       - name: The unit tests
         working-directory: android
         run: ./gradlew testDebugUnitTest --no-daemon
@@ -55,6 +59,8 @@ jobs:
         # The JUnit totals to the run summary, and red on an empty run only: owned by scripts/ci_android.py
         # — see the note there.
         run: python3 scripts/ci_android.py
+      - name: The build and the tests read only what the selection knows
+        run: python3 scripts/project_reads.py --check android
       - name: Upload the test report
         if: failure()
         # Evidence of this job's own failure: what may be uploaded, and why nothing is downloaded, is owned by

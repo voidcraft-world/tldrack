@@ -25,9 +25,9 @@ dev = [
 ]
 
 [tool.tldrack]
-# CI runs this suite as three jobs side by side, each a share of the test files: owned by scripts/projects.py — see the
+# CI runs this suite as four processes side by side, each a share of the test files: owned by scripts/projects.py — see the
 # note there.
-test-shards = 3
+test-shards = 4
 
 [tool.uv]
 default-groups = "all"

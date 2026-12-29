@@ -124,6 +124,7 @@ FAKE_COVERAGE = """
 import os, pathlib, sys
 data = pathlib.Path(os.environ["COVERAGE_FILE"])
 if sys.argv[1] == "run":
+    print("ran")
     files = [a for a in sys.argv if a.endswith(".py")]
     if "tests/test_dies.py" in files:
         sys.exit(3)
@@ -144,8 +145,60 @@ def shard_project(tmp_path: Path, monkeypatch, manifest: str) -> tuple[Path, lis
 
 def test_a_sharded_suite_is_measured_whole_in_one_job(tmp_path: Path, monkeypatch):
     project, tool = shard_project(tmp_path, monkeypatch, "[tool.tldrack]\ntest-shards = 3\n")
-    covered.run_shards(project, tool, [], tmp_path / "data")
+    assert covered.run_shards(project, tool, [], tmp_path / "data")[0] == 0
     assert sorted((tmp_path / "data").read_text().split()) == sorted(f"tests/test_{n}.py" for n in range(12))
+
+
+def test_one_red_shard_is_the_suites_answer_and_its_count_is_kept(tmp_path: Path, monkeypatch):
+    project, tool = shard_project(tmp_path, monkeypatch, "[tool.tldrack]\ntest-shards = 3\n")
+    failing = FAKE_COVERAGE + '\nif sys.argv[1] == "run" and "tests/test_0.py" in sys.argv: sys.exit(1)\n'
+    assert covered.run_shards(project, [*tool[:2], failing], [], tmp_path / "data")[0] == 1
+    assert len((tmp_path / "data").read_text().split()) == 12
+
+
+def suite_of(monkeypatch, *, code: int, seconds: float) -> None:
+    measured = covered.Suite({"schemas/src/a.ts": Tally(10, 9)}, code, seconds)
+    monkeypatch.setattr(covered, "measure", lambda *_, **__: measured)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+
+
+@pytest.mark.parametrize(
+    ("code", "seconds", "answer"),
+    [(0, 10, 0), (3, 10, 3), (0, 241, 1), (3, 241, 3)],
+    ids=["green", "red", "late", "red-and-late"],
+)
+def test_the_test_run_answers_for_the_tests_and_never_for_a_count(tmp_path: Path, monkeypatch, code, seconds, answer):
+    suite_of(monkeypatch, code=code, seconds=seconds)
+    kept = tmp_path / "deep" / "covered.json"
+    assert covered.main(["--run", "schemas", "--tests", "--budget", "240", "--save", str(kept)]) == answer
+    assert covered.load_measured(kept) == ({"schemas": {"schemas/src/a.ts": Tally(10, 9)}}, None), "a red run is judged too"
+
+
+def test_the_step_after_judges_what_the_test_run_kept(tmp_path: Path, monkeypatch, capsys):
+    monkeypatch.setattr(covered, "BASELINE", tmp_path / "coverage-baseline.json")
+    covered.save(covered.BASELINE, {"schemas/src/a.ts": 8})
+    route = covered.Route("GET", "/x", "get_x", False)
+    covered.save_measured(tmp_path / "kept", {"schemas": {"schemas/src/a.ts": Tally(10, 9)}}, [route])
+    monkeypatch.setattr(covered, "measure", lambda *_, **__: pytest.fail("the suite ran a second time"))
+    assert covered.main(["--saved", str(tmp_path / "kept"), "--check"]) == 1
+    assert "get_x" in capsys.readouterr().out
+
+
+def test_a_test_run_that_kept_nothing_is_an_error_never_a_pass(tmp_path: Path, capsys):
+    assert covered.main(["--saved", str(tmp_path / "none"), "--check"]) == 2
+    assert "kept nothing to judge" in capsys.readouterr().err
+
+
+def test_the_jobs_that_measure_are_found_in_a_gate_run_and_in_a_full_one():
+    names = [
+        "python (lab)",
+        "gate / node (ui)",
+        "gate / python (plugins/laya)",
+        "gate / newest (lab)",
+        "gate / size / size",
+        "purity",
+    ]
+    assert [name for name in names if covered.COVERAGE_JOBS.fullmatch(name)] == names[:3]
 
 
 def test_an_unsharded_suite_is_one_run(tmp_path: Path, monkeypatch):

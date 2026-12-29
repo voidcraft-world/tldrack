@@ -1,4 +1,4 @@
-"""scripts/projects.py: what a project is, for CI's matrix and the edit hook alike."""
+"""scripts/projects.py: what a project is and how its tests run, for CI and the edit hook alike."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import projects
-from projects import ROOT, Project, Shard, find_projects, projects_of, python_runs
+from projects import ROOT, Project, Shard, find_projects, projects_of
 
 
 def make_tree(root: Path) -> None:
@@ -159,17 +159,94 @@ def test_a_shard_count_that_is_no_count_is_refused(tmp_path, count):
         project.shards()
 
 
-def test_ci_runs_one_job_per_shard_and_one_per_whole_project(tmp_path):
-    make_tree(tmp_path)
-    (tmp_path / "bridge" / "test_x.py").write_text("")
-    sharded(tmp_path)
-    runs = python_runs(find_projects(tmp_path), tmp_path)
-    assert [(run["name"], run["project"], run["shard"], run["first"]) for run in runs] == [
-        ("big 1/3", "big", "1/3", "yes"),
-        ("big 2/3", "big", "2/3", ""),
-        ("big 3/3", "big", "3/3", ""),
-        ("bridge", "bridge", "", "yes"),
-    ]
+LOCK = """\
+[[package]]
+name = "lab"
+source = { virtual = "." }
+dependencies = [{ name = "served" }]
+[package.dev-dependencies]
+dev = [{ name = "pytest" }]
+
+[[package]]
+name = "served"
+source = { registry = "https://example.com" }
+dependencies = [{ name = "torch" }, { name = "shared" }]
+
+[[package]]
+name = "torch"
+source = { registry = "https://example.com" }
+dependencies = [{ name = "cuda", marker = "sys_platform == 'linux'" }, { name = "shared" }]
+
+[[package]]
+name = "cuda"
+source = { registry = "https://example.com" }
+dependencies = [{ name = "torch" }]
+
+[[package]]
+name = "shared"
+source = { registry = "https://example.com" }
+
+[[package]]
+name = "pytest"
+source = { registry = "https://example.com" }
+"""
+
+
+def locked(root: Path, without: str) -> Project:
+    (root / "lab").mkdir()
+    (root / "lab" / "pyproject.toml").write_text(f"[project]\nname = 'lab'\n[tool.tldrack]\ntest-without = {without}\n")
+    (root / "lab" / "uv.lock").write_text(LOCK)
+    return Project("python", root / "lab")
+
+
+def test_a_package_left_out_takes_only_what_nothing_else_needs(tmp_path):
+    project = locked(tmp_path, '["torch"]')
+    assert project.left_out() == ["cuda", "torch"], "`shared` is another package's too, so it is installed"
+    without = ["--no-install-package", "cuda", "--no-install-package", "torch"]
+    assert project.prepare_command() == ["uv", "sync", *without]
+
+
+@pytest.mark.parametrize(("without", "why"), [('["torhc"]', "uv.lock does not hold"), ('"torch"', "a list of package names")])
+def test_a_package_to_leave_out_that_is_none_is_refused(tmp_path, without, why):
+    with pytest.raises(ValueError, match=why):
+        locked(tmp_path, without).left_out()
+
+
+def test_the_lab_leaves_out_torch_and_every_nvidia_library_and_keeps_its_model_code():
+    left_out = Project("python", ROOT / "lab").left_out()
+    assert "torch" in left_out and any(name.startswith("nvidia-") for name in left_out)
+    assert not {"laya", "transformers", "pytest", "numpy"} & set(left_out)
+
+
+def test_newest_drops_the_floor_from_the_install_and_the_run():
+    lab = Project("python", ROOT / "lab")
+    assert lab.prepare_command()[:4] == ["uv", "sync", "--python", "3.11"]
+    assert "--python" not in lab.prepare_command(newest=True) + lab.test_command(newest=True)
+
+
+def test_runs_side_by_side_keep_every_line_under_its_label_and_every_exit_code(tmp_path):
+    say = "import os, sys; print('hello from', os.environ['WHO']); sys.exit(int(os.environ['CODE']))"
+    runs = [(who, [sys.executable, "-c", say], {"WHO": who, "CODE": code}) for who, code in (("1/2", "0"), ("2/2", "3"))]
+    with (tmp_path / "log").open("w") as out:
+        assert projects.side_by_side(runs, tmp_path, projects.os.environ, out) == [0, 3]
+    assert sorted((tmp_path / "log").read_text().splitlines()) == ["[1/2] hello from 1/2", "[2/2] hello from 2/2"]
+
+
+def test_the_roots_own_tests_all_run_once_and_one_failure_is_the_answer(tmp_path, monkeypatch):
+    (tmp_path / "tests").mkdir()
+    names = [f"tests/test_{number}.py" for number in range(9)]
+    for name in names:
+        (tmp_path / name).write_text("")
+    seen: list[str] = []
+
+    def fake(runs, *_):
+        for _, command, _ in runs:
+            seen.extend(word for word in command if word.startswith("tests/"))
+        return [0] * (len(runs) - 1) + [2]
+
+    monkeypatch.setattr(projects, "side_by_side", fake)
+    assert projects.run_root_tests(None, tmp_path) == 2
+    assert sorted(seen) == names
 
 
 def timed(monkeypatch, *, seconds: float, code: int = 0) -> list[list[str]]:

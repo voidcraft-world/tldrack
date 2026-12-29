@@ -19,8 +19,10 @@ dev = [
 ]
 
 # CI tests at the floor of requires-python, not the newest: owned by scripts/projects.py — see the note there.
+# Its tests load no torch (tests/test_cli_imports.py and test_bridge_imports.py hold that), so CI does not download it.
 [tool.tldrack]
 test-python = "floor"
+test-without = ["torch"]
 
 [tool.uv]
 default-groups = "all"

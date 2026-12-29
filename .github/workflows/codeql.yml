@@ -22,7 +22,17 @@ name: codeql
 
 on:
   workflow_call:
+    inputs:
+      languages:
+        description: The languages to scan, as a JSON list
+        type: string
+        default: '["python", "javascript-typescript", "actions"]'
   workflow_dispatch:
+    inputs:
+      languages:
+        description: The languages to scan, as a JSON list
+        type: string
+        default: '["python", "javascript-typescript", "actions"]'
 
 permissions:
   contents: read
@@ -37,7 +47,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [python, javascript-typescript, actions]
+        # A pull request scans the languages it changed (scripts/select_checks.py).
+        language: ${{ fromJSON(inputs.languages) }}
     name: codeql (${{ matrix.language }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

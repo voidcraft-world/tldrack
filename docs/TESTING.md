@@ -9,8 +9,8 @@ name) is held by the kind that owns it.
 
 ## The kinds
 
-**Mode.** A *gate* fails a pull request. A *report* runs on every pull request, shows its findings in the
-run summary and keeps its job green. A *weekly* kind never runs on a pull request: `scripts/weekly.py` runs
+**Mode.** A *gate* fails a pull request that its change selects (§ What runs). A *report* runs beside it, shows its
+findings in the run summary and keeps its job green. A *weekly* kind never runs on a pull request: `scripts/weekly.py` runs
 it, started by a job on the operator's Mac that they install themselves (`python3 scripts/weekly.py --install`
 prints it). The separate maintenance workflow schedules its own short probes on GitHub.
 
@@ -22,24 +22,25 @@ Every kind below is built. The command is what to type at the root of a checkout
 
 | Kind | Its code lives in | Its command | Run by | Mode today | Its number is kept in |
 |---|---|---|---|---|---|
+| What a change needs | `scripts/select_checks.py`, `scripts/project_reads.py` | `python3 scripts/select_checks.py --base <commit>` | `ci.yml` `select`, and `ci-ok` | gate | none |
 | Purity | `tests/test_purity.py` | `python3 tests/test_purity.py` | `ci.yml` `purity`; the edit hook | gate | `tests/purity-baseline.json` |
 | Source checks | [Local verification](#local-verification) | `python3 scripts/verify.py --source` | `ci.yml` `lint` | gate | zero findings |
 | Architecture | `scripts/architecture.py` | `python3 scripts/verify.py --architecture` | `ci.yml` lint, archive check in `release-install.yml` | gate on boundaries, Laya contract and package contents, report cycles and API changes | `tests/schema-api-baseline.json` |
 | Maintenance | `scripts/maintenance.py` and `scripts/quality.py` | `python3 scripts/verify.py --maintenance` | `maintenance.yml` | advisory, scanner failures fail | `tests/suppressions-baseline.json` |
 | Mutation, stability and tool versions | `scripts/quality.py` | `python3 scripts/verify.py --weekly` | `maintenance.yml` Mondays or manual dispatch | advisory, consistent test failures fail | job summary |
-| Vue components | `ui/tests/components/` | `npm run test:components` in `ui/` | `coverage.yml` | gate | `ui/tests/components/missed-lines.json` |
+| Vue components | `ui/tests/components/` | `npm run test:components` in `ui/` | `ci.yml` `node (ui)` | gate | `ui/tests/components/missed-lines.json` |
 | Accessibility | `ui/tests/e2e/accessibility.e2e.ts` | `npm run test:accessibility` in `ui/` | `journeys.yml` | advisory | job summary |
 | Android lint | `scripts/quality.py` | `python3 scripts/quality.py android-lint` | `android.yml` | advisory | Gradle lint XML |
-| Unit, per project | each project's tests (`scripts/projects.py` owns what a project is) | `python3 scripts/projects.py --run <dir> --kind python` (or `node`) | `ci.yml` `python` and `node`; the edit hook | gate | none: pass or fail |
+| Unit, per project | each project's tests (`scripts/projects.py` owns what a project is) | `python3 scripts/projects.py --run <dir> --kind python` (or `node`) | `ci.yml` `python` and `node`, and `newest` for a project tested at its floor; the edit hook | gate | none: pass or fail |
 | Types | `scripts/typecheck.py`; each Node project's `typecheck` script | `python3 scripts/typecheck.py`; `npm run typecheck` in `ui/` or `schemas/` | `ci.yml` `python` and `node` | gate | `tests/mypy-baseline.json`; zero for TypeScript |
 | The root's own tests | `tests/` (this layout's test among them) | `uvx --from pytest==9.2.0 pytest -q tests` | `ci.yml` `purity` | gate | none |
 | Android unit | `android/app/src/test` | `./gradlew testDebugUnitTest` in `android/` | `android.yml` | gate | none |
-| Install and first run | `scripts/first_run.py`, then `scripts/dev_rack.py` against what it installed | `python3 scripts/first_run.py`; `python3 scripts/dev_rack.py selftest` | `install.yml`: Linux everywhere, macOS on `main` and by hand only (§ The layout, rule 11) | gate | none |
+| Install and first run | `scripts/first_run.py`, then `scripts/dev_rack.py` against what it installed | `python3 scripts/first_run.py`; `python3 scripts/dev_rack.py selftest` | `install.yml`: Linux when selected, macOS in the full set and by hand only (§ The layout, rule 11) | gate | none |
 | Workflow audit | `.github/zizmor.yml` | `uvx zizmor@1.33.1 --config .github/zizmor.yml .github/` | `zizmor.yml` | gate | none: zero findings |
 | Known vulnerabilities | `osv-scanner.toml` | osv-scanner 2.7.1: `osv-scanner scan source --config osv-scanner.toml --lockfile <file>`, once per tracked lockfile | `osv.yml`, and on its own schedule every Monday | gate | none: zero advisories outside the dated ignore file |
 | Code scan | `.github/codeql/config.yml` | none: GitHub's CodeQL action, in `codeql.yml` | `codeql.yml` | gate: a result at level `error`, or with a security severity of 7.0 and up, fails, GitHub's own bar (`codeql.yml` owns why) | GitHub's code-scanning alerts |
 | Release install | `scripts/install_check.py` | `python3 scripts/pack.py`, then `python3 scripts/install_check.py dist/release/` | `release-install.yml`: `mode: local` from `ci.yml` and before `release.yml` publishes (a rebuild of the same commit), `mode: released` after it | gate | none |
-| Coverage | `scripts/covered.py` | `python3 scripts/covered.py --check` | `coverage.yml` | report; a gate once three runs on `main` print the same numbers and pass | `tests/coverage-baseline.json`, per source file |
+| Coverage | `scripts/covered.py` | `python3 scripts/covered.py --check` | `ci.yml` `python` and `node`: the test run itself counts | report; a gate once three runs on `main` print the same numbers and pass | `tests/coverage-baseline.json`, per source file |
 | Context budget | `scripts/context_budget.py` | `python3 scripts/context_budget.py --check` | `ci.yml` `lint`, among the source checks | gate | `tests/context-baseline.json`, per text |
 | Bundle size | `scripts/bundle_size.py` | `npm run build` in `ui/`, then `python3 scripts/bundle_size.py --check` | `size.yml` | gate: five runs in a row on `main` printed the same bytes | `tests/size-baseline.json` |
 | Browser journeys | `ui/tests/e2e/*.e2e.ts` | `npm run test:e2e` in `ui/` | `journeys.yml`, in six shards | report until seven green days on `main`: the earliest is 2026-12-11 01:51 UTC, seven days after its first green run there, then a gate | none: pass or fail |
@@ -59,6 +60,35 @@ removed inside that. The budget and the refusal: owned by `scripts/drift.py` —
 Every kind that needs a rack runs it sealed (§ The sealed rack). A new kind whose code is not built yet gets a
 stub workflow that passes and names the change that builds it; none is a stub today.
 
+## What runs
+
+A pull request runs what its change can break, and the merge after it runs the same. The full set runs every night.
+
+| When | What runs |
+|---|---|
+| A pull request | `purity` and `lint`, on everything, and what `scripts/select_checks.py` chooses for the changed files |
+| A push to `main` | the same selection: a merge is compared with what `main` was, so it is the pull request's own change |
+| Every night, 08:37 UTC (`full.yml`) | the full set and the macOS leg, unless `main`'s commit already has a green full run |
+| By hand, on any branch | the full set: `gh workflow run full.yml --ref <branch>` |
+| Before a release | nothing by itself: `scripts/release.py` refuses a commit with no green full run and prints the command |
+
+**What is chosen, and why, is in the run summary** of every run, one line per job. To see it before you push:
+`python3 scripts/select_checks.py --base origin/main`. The rules, file by file, are owned by that script's docstring. In
+one line each: a project runs when its files change or a file it reads does; the journeys when the bridge, the UI or the
+schemas do; a document only runs the suites that read it; a workflow, `scripts/`, a lockfile, a file nothing can place and a
+pull request from a fork run everything.
+
+**No dependency is written down by hand.** `scripts/project_reads.py` reads them from the source, and every suite's job then
+asks the kernel which tracked files the suite opened. One that would not have selected that suite fails the job by name: the
+answer is to name the path where it is used, or to add it to `reads` in the project's manifest (`[tool.tldrack]`).
+
+**`ci-ok` compares the run with the choice.** A job left out on purpose passes. A job that was chosen and was skipped,
+cancelled or red fails.
+
+**A red night** reaches the operator as GitHub's own notice of a failed run, under the workflow name `full`. Its `report` job is
+named for the pull requests merged since the last green run, and its summary lists every commit and every failed job. A macOS job
+that GitHub gave no runner says so: `gh run rerun <run> --failed`. Owned by `scripts/full_run.py`.
+
 ## The layout
 
 Every rule here is checked by `tests/test_workflows.py`, which reads the workflow files as text.
@@ -66,19 +96,20 @@ Every rule here is checked by `tests/test_workflows.py`, which reads the workflo
 1. **`ci.yml` is the only workflow a pull request starts.** It alone declares `pull_request`, and no
    workflow declares `pull_request_target`. A second workflow on `pull_request` would be a check outside
    `ci-ok`, required by nobody.
+   `full.yml` starts the same file as a called workflow, with `everything` set: one gate, two ways in.
 2. **One reusable file per kind** in `.github/workflows/`, named for the kind (`android.yml`). It declares
    `workflow_call` (the gate calls it) and `workflow_dispatch` (anyone can run it alone), and
    `permissions: contents: read` at the top. It declares no `concurrency`: a called workflow's
    `github.workflow` is its caller's, so the same group in the called file cancels its own caller. It
    receives no `secrets: inherit`; a secret a kind needs is passed by name. Its jobs carry their limits
    (the rule on limits, below). Its header names its planted break.
-3. **One stanza per kind in `ci.yml`**: `<kind>: uses: ./.github/workflows/<kind>.yml`, with no `needs`, so
-   every kind runs side by side. On the pull request it shows as `<kind> / <job>`. Only the `codeql` stanza
+3. **One stanza per kind in `ci.yml`**: `<kind>: uses: ./.github/workflows/<kind>.yml`, with `needs: select`, the `if:`
+   that reads its own name in the selection, and no other `needs`, so every kind runs side by side. On the pull request it shows as `<kind> / <job>`. Only the `codeql` stanza
    adds a permission, `security-events: write`, which CodeQL needs to upload its results; every other job
    keeps the top level's `contents: read`.
 4. **`ci-ok` needs every other job of `ci.yml`, and nothing else**, and runs `if: always()`. GitHub counts a
    skipped required check as passed, so without `always()` a failed need would skip `ci-ok` and let the
-   pull request through. It passes when each need is `success` or `skipped` (an empty matrix is skipped).
+   pull request through. It passes when each need did what `select` chose (§ What runs).
    `ci-ok` is the one check to require on `main`; the ruleset that requires it is the operator's to turn on.
 5. **A report keeps its job green with one line**: `continue-on-error: true` on the step that judges, in its
    own kind file. A caller's stanza cannot carry `continue-on-error`, and on the step the job's result is
@@ -126,21 +157,21 @@ Every rule here is checked by `tests/test_workflows.py`, which reads the workflo
    2026-12-05 the lab's `python` job hung on `main` and held that run, and its red `ci-ok`, for all 6. A
    stanza that calls a kind file runs nothing itself, and GitHub refuses a limit there; the kind's jobs
    carry their own.
-11. **The macOS leg of `install.yml` never runs on a pull request.** It runs on a push to `main` and on a
-   manual run (`workflow_dispatch`); the Linux leg runs everywhere. GitHub's free macOS runners are scarce: a
+11. **The macOS leg of `install.yml` runs in the full set and by hand, never on a pull request or a merge.** The Linux leg
+   runs whenever the kind does. GitHub's free macOS runners are scarce: a
    job that waits about 15 minutes in their queue is cancelled before any step runs, and `ci-ok` rightly
-   counts a cancelled need as failed, so the queue blocked pull requests that had nothing wrong. No leg
-   that got a runner failed (the 40 `ci` runs up to 2026-12-22). The leg is left out of the matrix, not
+   counts a cancelled need as failed, so the queue blocked pull requests that had nothing wrong, and then turned `main` red: 20 of the 40 finished runs there up to
+   2026-12-28, nearly all between 14:00 and 21:00 UTC. The night runs at 08:37 for that. The leg is left out of the matrix, not
    excused: `ci-ok` keeps its rule, and the job has no `continue-on-error`. The cost is that a break
-   only macOS shows is found on `main`, after the merge. For a change that could cause one, run the leg on
+   only macOS shows is found the night after the merge. For a change that could cause one, run the leg on
    the branch first: `gh workflow run install.yml --ref <branch>`.
-12. **Who edits what.** A kind's own file is edited by the change that builds or changes that kind. `ci.yml`,
+12. **Who edits what.** A kind's own file is edited by the change that builds or changes that kind. `ci.yml`, `full.yml`,
    `release.yml`, this file and `tests/test_workflows.py` change only together, when the layout itself
-   changes: a new kind is a new file, a new stanza, a new row above and a new name in that test.
+   changes: a new kind is a new file, a new stanza, a new row above, a new name in that test and a rule in `scripts/select_checks.py`.
 
-`scripts/release.py` reads the run of the workflow named `ci` on a commit, and `tldrack lead merge` reads a
-pull request's checks: a called workflow's jobs are part of the caller's run and show among its checks, so
-both read the same gate.
+`tldrack lead merge` reads a pull request's checks: a called workflow's jobs are part of the caller's run and show among
+its checks, and a job left out shows as skipped, which it counts as passed. `scripts/release.py` reads the run of the
+workflow `full` on a commit, because a green `ci` run there says only that the last merge broke nothing it could reach.
 
 ## Names
 
@@ -176,7 +207,7 @@ both read the same gate.
   - **The baseline is the gate's runner's, and a file that moves there is held out.** The three stable runs
     above were on a Mac; on the Linux runner a few files' counts move between runs of one tree (their tests
     reach a real tmux server, or race a timer). Each is held out of the judging by name with its reason and
-    printed as not judged in every summary, and the baseline is recorded from a `ci` run, never a laptop:
+    printed as not judged in every summary, and the baseline is recorded from a full run, never a laptop:
     owned by `scripts/covered.py` — see the note there.
 - **Bytes** are the gzip bytes each page loads first, per page. A rise within 2% or 2 KiB of the baseline,
   whichever is larger, is not counted, so a small change to a page does not need a `--record`.
@@ -200,16 +231,18 @@ both read the same gate.
   successful runs among the last 20 of `ci` to 2026-12-03. The ceiling is **10 minutes**, held per job by its `timeout-minutes`. The stanzas run side by side, so the gate takes as
   long as its slowest kind plus `ci-ok`. A kind whose job would break the ceiling becomes weekly: a report
   still holds `ci-ok` until it ends, so making it a report saves no time.
-- **A job's tests: 4 minutes.** The `Test` step of every `python` and `node` job runs under `--budget 240`
-  (`scripts/projects.py`): past it the job is red though every test passed, and the log names the job, its
+- **A job's tests: 4 minutes.** The `Test` step of every `python`, `newest` and `node` job, and the root's own tests in
+  `purity`, run under `--budget 240` (`scripts/projects.py`): past it the job is red though every test passed, and the log names the job, its
   seconds and its slowest tests. The bridge's suite grew test by test until, on 2026-12-23, a pull request's job
   was cancelled at the ceiling: nothing had failed, a cancelled job keeps no log, and nobody had been told on the
   way there. 240 seconds leaves the job's setup and a runner half as fast again inside the ceiling. The step also
-  carries `timeout-minutes: 7`, so a hang fails as that step, with its log, before the job is cancelled. Coverage
-  runs the same tests, so it has no budget of its own; its step ends at 6 minutes for the same reason.
+  carries `timeout-minutes: 7`, so a hang fails as that step, with its log, before the job is cancelled. The
+  same run counts coverage, so no suite runs twice. **Installing is not testing**: it is a step of its own before the clock starts.
+  On 2026-12-28 the lab's suite was red at 424 seconds and had finished in 70: the rest was `uv run` downloading torch and its
+  CUDA libraries, which no test of the lab loads and CI no longer installs (`test-without`, owned by `scripts/projects.py`).
   **When it fails**, read the slowest tests first: a real sleep, a server stopped at its default poll, a sequence
   rebuilt per test. Only a suite that is long because it is large takes a higher `test-shards` (the project's
-  `pyproject.toml`), which splits its test files over more jobs. Raising the number is neither.
+  `pyproject.toml`), which splits its test files over more processes of the same job, up to a runner's four cores. Raising the number is neither.
 - **A job's journeys: 4 minutes too.** `journeys.yml` runs them in six jobs, each a share by the hash of a file's
   path, and the step `The journeys' budget` fails a share past 240 seconds with what each of its journeys took. It is red
   while the kind is still a report. One job ran all 14 in 233 to 353 seconds of a 360-second limit on 2026-12-23, and
@@ -225,10 +258,10 @@ both read the same gate.
 
 ## Advisories
 
-osv-scanner gates **every** pull request, not only one that changes a lockfile. An advisory is published
-against a version already in the tree; a check that looks only when a lockfile changes leaves it there until
-an unrelated bump trips over it. The cost is that a pull request can go red the day an advisory lands for
-something it did not touch. The way through is an entry in `osv-scanner.toml`: the advisory's id, a reason,
+osv-scanner gates a pull request that changes a lockfile, and runs on `main` every night and every Monday. An advisory is
+published against a version already in the tree, so a check that looks only when a lockfile changes would leave it there: the
+night finds it, within a day of a merge, and Monday finds it while `main` stands still. It used to run on every pull request,
+which then went red for something it did not touch. The way through is an entry in `osv-scanner.toml`: the advisory's id, a reason,
 and an `ignoreUntil` date at most 30 days out. An expired entry fails again, so an ignore is a decision with
 a date, never a silence.
 

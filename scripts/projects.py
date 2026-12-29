@@ -1,9 +1,9 @@
-"""Which projects this repository holds, and which one a file belongs to.
+"""Which projects this repository holds, which one a file belongs to, and how each one's tests run.
 
-One owner for the question, because two callers ask it: CI (`--github-output`
-builds the test matrix) and the edit hook (`.claude/hooks/affected_tests.py` runs
-the project a changed file belongs to). A project is a directory with its own
-manifest, below the root:
+One owner for the question, because three callers ask it: the selector (`scripts/select_checks.py`
+picks the projects a change needs), the coverage run that is CI's test run (`scripts/covered.py`)
+and the edit hook (`.claude/hooks/affected_tests.py` runs the project a changed file belongs to). A
+project is a directory with its own manifest, below the root:
 
 - Python: `pyproject.toml`, tested with `uv run pytest`.
 - Node: `package.json`, tested with `npm test` when it names a test script,
@@ -22,8 +22,8 @@ because that is what uv picks. One that declares
     test-python = "floor"
 
 runs on the lowest instead (`uv run --python 3.11` for `>=3.11,<3.14`), so the
-floor it states is one a run has proven; coverage.yml still runs it on the
-newest, so both ends are tested. The Laya projects declare it: their floor was
+floor it states is one a run has proven. The full set also runs it on the newest (`--newest`, ci.yml's
+`newest` job), so both ends are tested. The Laya projects declare it: their floor was
 raised for a dependency's fixed release, and a floor nobody runs is a guess.
 Read with `tomllib`; an interpreter without it (3.10) runs every project on the
 newest, as before.
@@ -31,22 +31,35 @@ newest, as before.
 A Python project whose suite is long declares
 
     [tool.tldrack]
-    test-shards = 3
+    test-shards = 4
 
-and CI runs it as that many jobs side by side (`python_runs` in `--github-output`), each on its own share of the
-test files. A file's shard is a hash of its path and nothing else, so every file is in exactly one shard, a new
-file is in one the moment it exists, and it moves no other. The shares are therefore only roughly even; one that
-grows past its time budget (`--budget`: what the number is and why, owned by docs/TESTING.md § Budgets) fails by
-name, and a higher `test-shards` is one way to answer it. A shard is told its files by name, so pytest collects
-nothing else. Without `--shard` a run is the whole suite in one process, which is what the edit hook does.
+and CI runs it as that many processes side by side in ONE job, each on its own share of the test files: a missed
+line is a fact of the whole suite, so the job that counts them has to run all of it (`scripts/covered.py`). A
+runner has four cores, so more shards than that only wait for each other. A file's shard is a hash of its path and
+nothing else, so every file is in exactly one shard, a new file is in one the moment it exists, and it moves no
+other. A shard is told its files by name, so pytest collects nothing else. Without `--shard` a run is the whole
+suite in one process, which is what the edit hook does.
 
-Anything outside a project belongs to the root, whose only test is the purity
-test. Stdlib only: it runs before anything is installed.
+A project's environment is installed BEFORE its tests are timed (`--prepare`), in a step of its own. `uv run`
+installs what is missing, so a run that did both was timed on the network: on 2026-12-29 the lab's suite "took
+424 s" of a budget of 240 and had finished in 70; the rest was a download. That download is torch and the CUDA
+libraries it brings, gigabytes that no test loads, so the lab declares
+
+    [tool.tldrack]
+    test-without = ["torch"]
+
+and `--prepare` leaves out each package named and everything in the lockfile that only it needs. A test that does
+load one fails on the import, by name. What runs after it runs under `UV_NO_SYNC=1` (ci.yml sets it), or `uv run`
+would put them back.
+
+Anything outside a project belongs to the root, whose tests are `tests/`: `--root-tests` runs them as shards side
+by side, too. Stdlib only: it runs before anything is installed.
 
     python3 scripts/projects.py                   # one line per project
-    python3 scripts/projects.py --github-output   # python=[…], node=[…] and python_runs=[…] for a matrix
-    python3 scripts/projects.py --run ui --kind node   # that project's tests (CI and the hook)
-    python3 scripts/projects.py --run bridge --kind python --shard 1/3 --budget 240   # one CI job's share, timed
+    python3 scripts/projects.py --prepare lab     # install what its tests need, and nothing they do not
+    python3 scripts/projects.py --run ui --kind node   # that project's tests
+    python3 scripts/projects.py --run bridge --kind python --shard 1/4   # one share of them
+    python3 scripts/projects.py --root-tests --budget 240   # the root's own tests, timed
 """
 
 from __future__ import annotations
@@ -57,10 +70,13 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import zlib
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TextIO
 
 try:
     import tomllib
@@ -93,6 +109,11 @@ MANIFESTS = {"pyproject.toml": "python", "package.json": "node"}
 # What a test file is called, per kind: pytest's own two patterns, and node's `*.test.*`.
 TEST_FILES = {"python": ("test_*.py", "*_test.py"), "node": ("*.test.*",)}
 
+
+#: The root's own tests, and how many processes they run in: a runner's four cores.
+ROOT_TESTS = "tests"
+ROOT_SHARDS = 4
+PYTEST = ["uvx", "--from", "pytest==9.2.0", "pytest", "-q"]
 
 #: How many of its slowest tests a run held to a budget prints: a passing one too, so the log says what is growing.
 SLOWEST = 15
@@ -135,12 +156,12 @@ class Project:
     def rel(self, root: Path = ROOT) -> str:
         return self.path.relative_to(root).as_posix()
 
-    def test_command(self, shard: Shard | None = None, slowest: int = 0) -> list[str]:
+    def test_command(self, shard: Shard | None = None, slowest: int = 0, newest: bool = False) -> list[str]:
         if self.kind == "node":
             if shard is not None:
                 raise ValueError(f"{self.path}: only a Python project runs in shards")
             return ["npm", "test"] if has_test_script(self.path) else ["node", "--test"]
-        floor = self.python_floor()
+        floor = None if newest else self.python_floor()
         report = [f"--durations={slowest}"] if slowest else []
         return ["uv", "run", *(["--python", floor] if floor else []), *self.pytest_args(shard), *report]
 
@@ -162,6 +183,41 @@ class Project:
         project, tool = manifest.get("project"), manifest.get("tool")
         tldrack = tool.get("tldrack") if isinstance(tool, dict) else None
         return project if isinstance(project, dict) else {}, tldrack if isinstance(tldrack, dict) else {}
+
+    def left_out(self) -> list[str]:
+        """The locked packages `--prepare` does not install: each one of `test-without`, and all that only they need."""
+        named = self.settings()[1].get("test-without", [])
+        if not isinstance(named, list) or not all(isinstance(name, str) for name in named):
+            raise ValueError(f"{self.manifest}: test-without is a list of package names, not {named!r}")
+        if not named:
+            return []
+        lock = tomllib.loads((self.path / "uv.lock").read_text())["package"]
+        needs: dict[str, set[str]] = {}
+        for package in lock:
+            groups = [package.get("dependencies", [])]
+            groups += [*package.get("optional-dependencies", {}).values(), *package.get("dev-dependencies", {}).values()]
+            needs.setdefault(package["name"], set()).update(entry["name"] for group in groups for entry in group)
+        if unknown := sorted(set(named) - needs.keys()):
+            raise ValueError(f"{self.manifest}: test-without names {', '.join(unknown)}, which uv.lock does not hold")
+        # An editable or virtual source is the project itself: where the walk starts.
+        own = {package["name"] for package in lock if {"editable", "virtual"} & package.get("source", {}).keys()}
+
+        def reached(without: set[str]) -> set[str]:
+            found: set[str] = set()
+            left = own - without
+            while left:
+                name = left.pop()
+                found.add(name)
+                left |= needs.get(name, set()) - found - without
+            return found
+
+        return sorted(reached(set()) - reached(set(named)))
+
+    def prepare_command(self, newest: bool = False) -> list[str]:
+        """What installs the project's environment for its tests, so that running them installs nothing."""
+        floor = None if newest else self.python_floor()
+        without = [word for name in self.left_out() for word in ("--no-install-package", name)]
+        return ["uv", "sync", *(["--python", floor] if floor else []), *without]
 
     def python_floor(self) -> str | None:
         """The lower bound of `requires-python`, when the project asks to be tested there (module note)."""
@@ -239,24 +295,56 @@ def projects_of(path: Path, root: Path = ROOT) -> list[Project]:
 
 
 def matrix(projects: list[Project], root: Path = ROOT) -> dict[str, list[str]]:
-    """CI's test matrix: per kind, the projects that have something to run."""
+    """Per kind, the projects that have something to run."""
     return {kind: [p.rel(root) for p in projects if p.kind == kind and p.has_tests()] for kind in ("python", "node")}
 
 
-def python_runs(projects: list[Project], root: Path = ROOT) -> list[dict[str, str]]:
-    """CI's Python jobs: one per project with something to run, or one per shard of a project that has them.
-    `name` is what the job is called, `shard` is `--shard`'s value ("" for a whole suite) and `first` marks the one
-    job that also does what a project needs once."""
-    runs = []
-    for project in projects:
-        if project.kind != "python" or not project.has_tests():
-            continue
-        rel = project.rel(root)
-        for shard in project.shards() or [None]:
-            name = f"{rel} {shard}" if shard else rel
-            first = "yes" if shard is None or shard.index == 1 else ""
-            runs.append({"name": name, "project": rel, "shard": str(shard or ""), "first": first})
-    return runs
+def side_by_side(
+    runs: Sequence[tuple[str, Sequence[str], Mapping[str, str]]], cwd: Path, env: Mapping[str, str], out: TextIO | None = None
+) -> list[int]:
+    """Run each `(label, command, its own environment)` at once and return their exit codes. Every line is printed as
+    it comes with its run's label before it, so a run that hangs has said in the log how far it got. One run alone is
+    printed as it is."""
+    out = out or sys.stdout
+    if len(runs) == 1:
+        _, command, own = runs[0]
+        out.flush()
+        return [
+            subprocess.run(command, cwd=cwd, env={**env, **own}, stdout=out, stderr=subprocess.STDOUT, check=False).returncode
+        ]
+    printing = threading.Lock()
+
+    def follow(label: str, stream: TextIO) -> None:
+        for line in stream:
+            with printing:
+                print(f"[{label}] {line.rstrip()}", file=out, flush=True)
+
+    started = []
+    for label, command, own in runs:
+        process = subprocess.Popen(
+            command, cwd=cwd, env={**env, **own}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"
+        )
+        reader = threading.Thread(target=follow, args=(label, process.stdout), daemon=True)
+        reader.start()
+        started.append((process, reader))
+    codes = []
+    for process, reader in started:
+        codes.append(process.wait())
+        reader.join(timeout=5)  # a grandchild that outlives its run may hold the pipe open
+    return codes
+
+
+def run_root_tests(budget: float | None, root: Path = ROOT) -> int:
+    """The root's own tests, a share to each process, judged as one run."""
+    files = sorted(path.relative_to(root).as_posix() for path in (root / ROOT_TESTS).glob("test_*.py"))
+    shares = [Shard(index, ROOT_SHARDS) for index in range(1, ROOT_SHARDS + 1)]
+    named = [(str(shard), [name for name in files if shard.holds(name)]) for shard in shares]
+    report = [f"--durations={SLOWEST}"] if budget else []
+    began = time.monotonic()
+    codes = side_by_side([(label, [*PYTEST, *share, *report], {}) for label, share in named if share], root, os.environ)
+    took = time.monotonic() - began
+    code = next((code for code in codes if code), 0)
+    return (code or 1) if budget is not None and over_budget("the root", took, budget) else code
 
 
 def over_budget(label: str, took: float, budget: float) -> bool:
@@ -272,10 +360,10 @@ def over_budget(label: str, took: float, budget: float) -> bool:
     return True
 
 
-def run_tests(project: Project, shard: Shard | None, budget: float | None) -> int:
+def run_tests(project: Project, shard: Shard | None, budget: float | None, newest: bool = False) -> int:
     """The project's tests, or one shard's. Past `budget` seconds the run fails, even when every test passed."""
     label = project.path.name + (f" {shard}" if shard else "")
-    command = project.test_command(shard, slowest=SLOWEST if budget and project.kind == "python" else 0)
+    command = project.test_command(shard, SLOWEST if budget and project.kind == "python" else 0, newest)
     began = time.monotonic()
     code = subprocess.run(command, cwd=project.path, check=False).returncode
     took = time.monotonic() - began
@@ -286,16 +374,24 @@ def run_tests(project: Project, shard: Shard | None, budget: float | None) -> in
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
-        "--github-output",
-        action="store_true",
-        help="append python=[…], node=[…] and python_runs=[…] to $GITHUB_OUTPUT (stdout without it)",
-    )
     parser.add_argument("--run", type=Path, metavar="DIR", help="run the tests of the project at DIR")
     parser.add_argument("--kind", choices=sorted(set(MANIFESTS.values())), help="with --run: which manifest")
     parser.add_argument("--shard", default="", metavar="K/N", help="with --run: that share of its test files ('' for all)")
     parser.add_argument("--budget", type=float, metavar="SECONDS", help="with --run: fail a run that takes longer")
+    parser.add_argument("--prepare", type=Path, metavar="DIR", help="install what the tests of the Python project at DIR need")
+    parser.add_argument("--newest", action="store_true", help="with --prepare or --run: the newest interpreter, not the floor")
+    parser.add_argument("--root-tests", action="store_true", help="run the root's own tests, in shards side by side")
     args = parser.parse_args(argv)
+    if args.root_tests:
+        return run_root_tests(args.budget)
+    if args.prepare:
+        found = [p for p in projects_at(args.prepare.resolve()) if p.kind == "python"]
+        if not found:
+            parser.error(f"{args.prepare}: not a Python project")
+        try:
+            return subprocess.run(found[0].prepare_command(args.newest), cwd=found[0].path, check=False).returncode
+        except ValueError as error:
+            parser.error(str(error))
     if args.run:
         found = [p for p in projects_at(args.run.resolve()) if args.kind in (None, p.kind)]
         if len(found) != 1:
@@ -304,22 +400,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{args.run}: no tests")
             return 0
         try:
-            return run_tests(found[0], Shard.parse(args.shard) if args.shard else None, args.budget)
+            return run_tests(found[0], Shard.parse(args.shard) if args.shard else None, args.budget, args.newest)
         except ValueError as error:
             parser.error(str(error))
-    projects = find_projects()
-    if not args.github_output:
-        for project in projects:
-            print(f"{project.kind:7} {project.rel()}")
-        return 0
-    outputs = {**matrix(projects), "python_runs": python_runs(projects)}
-    lines = [f"{name}={json.dumps(value)}" for name, value in outputs.items()]
-    target = os.environ.get("GITHUB_OUTPUT")
-    if target:
-        with open(target, "a") as out:
-            out.write("\n".join(lines) + "\n")
-    else:
-        print("\n".join(lines))
+    for project in find_projects():
+        print(f"{project.kind:7} {project.rel()}")
     return 0
 
 

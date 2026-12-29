@@ -20,7 +20,7 @@ before editing. Coordinate overlaps, rebase on `main`, run affected tests and op
 | `lab/` | Laya's training, golden set, gate, bench and verifier card |
 | `bench/results/`, `bench/studies/` | Aggregate eval and study JSON. No row text or keys |
 | `android/` | The Laya review app, `world.voidcraft.tldrack` |
-| `.github/workflows/` | The gate `ci.yml`, one reusable file per test kind, and `release.yml`. `docs/TESTING.md` owns the layout |
+| `.github/workflows/` | The gate `ci.yml` (runs what a change can break), the nightly full set `full.yml`, one reusable file per test kind, and `release.yml`. `docs/TESTING.md` owns the layout |
 | `docs/` | README figures, `VERIFIER.md`, `REPRODUCE.md`, `MODEL_CARD.md`, `INSPIRATIONS.md`, `evals/` |
 | `scripts/` | `verify.py` for local checks, `projects.py` for project discovery, `dev_rack.py` for a sealed rack and `release.py` for releases. See [Testing](docs/TESTING.md). |
 | `tests/` | The root's tests: `test_purity.py`, `test_vocabulary.py`, `test_workflows.py` (the CI layout), `test_affected_tests.py`, and the scripts' tests, `test_<script>.py` (`test_release.py` holds `pack.py` and `check_archive.py`); the baselines a ratchet holds, `*-baseline.json` |
@@ -146,6 +146,7 @@ python3 tests/test_purity.py --report         # every hit, by rule and file
 python3 tests/test_purity.py --publish        # what a release runs: zero of both tiers
 python3 scripts/check_archive.py <tarball>    # a built tarball, read by what it holds
 python3 scripts/projects.py                   # the projects CI tests
+python3 scripts/select_checks.py --base origin/main   # which checks CI will run for this branch, and why
 uvx ruff@0.17.7 check .                       # the lint standard (ruff.toml owns the rules and the ladder)
 uvx ruff@0.17.7 format .                      # the layout: run it after editing Python, CI refuses unformatted code
 npm ci --ignore-scripts && npm run lint  # the same for TypeScript, Vue and JavaScript (.oxlintrc.json)
