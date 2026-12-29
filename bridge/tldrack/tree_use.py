@@ -26,6 +26,11 @@ and the plugin decides how long after that the tree stays. The lead may still re
 end of each live session's transcript is read too, and a line that names the tree dates it (`last_active_at`). A line
 that names many trees is a listing (`git worktree list`), not a use, and dates none.
 
+WHERE SESSIONS WERE SEEN (`seen_live`) is the cheap half of the first question, for a caller that asks at every poll: the
+plugin's dirty tier (`plugins/worktree/worktree/dirty.py` § A quiet tree waits). It builds no snapshot. Each one that is
+built anyway leaves the places its live sessions stand and act in (`saw`), with the time, and a place is kept after its
+session has gone. A session's name is no witness here: it says whom a cleanup ends, not where files change.
+
 NOT KNOWN IS NOT NO. `TreeUse` answers None until the handler has bound it, and an error passes through: the caller keeps
 every tree it could not ask about.
 """
@@ -35,6 +40,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -43,6 +49,11 @@ from functools import lru_cache
 
 from tldrack.lead.close import merge_proof
 from tldrack.lead.runs import branch_for
+
+#: No snapshot for this long, and nobody knows where the sessions are now. The dirty tier's `SIGHTING_SECONDS` is the same number.
+SIGHTING_SECONDS = 60.0
+#: The places remembered, the longest unseen dropped first.
+PLACES_MAX = 4_096
 
 #: One tree the plugin asks about: `{path, branch, session}`.
 Tree = Mapping[str, str | None]
@@ -273,11 +284,60 @@ class TreeUse:
     """What the plugin's context carries (`plugin_context.py`). The plugins are built before the handler that knows
     the answers, so the handler binds its reader here later."""
 
-    def __init__(self) -> None:
+    def __init__(self, wall: Callable[[], float] = time.time) -> None:
         self._read: Callable[[], Known] | None = None
+        self._wall = wall
+        self._lock = threading.Lock()
+        #: A directory a live session stood or acted in, as its row spells it, and when that was last seen.
+        self._places: dict[str, float] = {}
+        self._saw_at: float | None = None
 
     def bind(self, read: Callable[[], Known]) -> None:
         self._read = read
 
     def __call__(self, repo: str, trees: list[Tree]) -> dict[str, dict] | None:
         return uses(repo, trees, self._read(), time.time()) if self._read is not None else None
+
+    def saw(self, rows: Iterable[Mapping]) -> None:
+        """Every snapshot's rows, as it is built. One with no live session says nothing: a tmux that did not answer
+        lists none either."""
+        places = set()
+        for row in rows:
+            if row.get("live"):
+                tree = row.get("work_tree")
+                places |= {row.get("cwd"), tree.get("path") if isinstance(tree, Mapping) else None}
+        found = [place for place in places if isinstance(place, str) and os.path.isabs(place)]
+        if not found:
+            return
+        now = self._wall()
+        with self._lock:
+            for place in found:
+                self._places.pop(place, None)
+                self._places[place] = now
+            while len(self._places) > PLACES_MAX:
+                del self._places[next(iter(self._places))]
+            self._saw_at = now
+
+    def seen_live(self, paths: Iterable[str]) -> dict[str, float] | None:
+        """`{path: when a live session was last seen in it}` (epoch seconds) for the trees at `paths`; a tree none was
+        seen in is absent. None while no snapshot is recent enough to say."""
+        with self._lock:
+            places, saw_at = dict(self._places), self._saw_at
+        if saw_at is None or self._wall() - saw_at > SIGHTING_SECONDS:
+            return None
+        real = {_real(path): path for path in paths}
+        found: dict[str, float] = {}
+        for place, at in places.items():
+            # Up from the place, not over the trees: the nearest tree above it holds it, as in `_holder`.
+            here = _real(place)
+            while here not in real and here != (above := os.path.dirname(here)):
+                here = above
+            if here in real:
+                found[real[here]] = max(at, found.get(real[here], at))
+        return found
+
+
+@lru_cache(maxsize=8192)
+def _real(path: str) -> str:
+    """`realpath`, once for each spelling: `seen_live` answers a poll."""
+    return os.path.realpath(path)

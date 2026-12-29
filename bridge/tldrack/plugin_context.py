@@ -20,7 +20,8 @@ plugins/README.md § What the context carries — see the note there.
   drops the agents' turns from its REVIEW deck; the rule is owned by ledger/addressee.py — see the note there.
 - `tree_use(repo_key, trees)`: who is using each worktree, as this bridge knows it: its sessions, when an agent last
   worked there, and the unfinished LEAD run that owns its branch. None while the bridge cannot say. The `worktree`
-  plugin's automatic cleanup asks it before it removes a tree. Owned by tree_use.py — see the note there.
+  plugin's automatic cleanup asks it before it removes a tree, and its dirty tier asks `tree_use.seen_live(paths)`,
+  when a session was last seen in each, before it puts one off. Owned by tree_use.py — see the note there.
 - `operator_refusal(headers)`: why a request is not the operator's own press, or None when it is. A plugin asks it before
   an action that is the operator's alone, one that spends their money for instance. It refuses everybody on a bridge
   that was given no secret. What proves a press: owned by decision_secret.py — see the note there.

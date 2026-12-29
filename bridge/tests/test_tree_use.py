@@ -5,8 +5,12 @@ import os
 
 import pytest
 
+from tldrack import main as main_module
+from tldrack.icons import SessionIconStore
 from tldrack.lead.runs import branch_for
-from tldrack.tree_use import Known, Lane, TreeUse, lead_lanes, newest_transcripts, transcript_folder, uses
+from tldrack.main import ShutdownControl, StatusStore, build_status_handler
+from tldrack.models import SessionModelStore
+from tldrack.tree_use import SIGHTING_SECONDS, Known, Lane, TreeUse, lead_lanes, newest_transcripts, transcript_folder, uses
 
 NOW = 1_000_000.0
 NOBODY = {"sessions": [], "last_active_at": None, "lead": None, "lead_closed_at": None}
@@ -203,3 +207,61 @@ def test_not_bound_is_not_known_and_an_error_is_not_an_answer(trees):
     asked.bind(broken)
     with pytest.raises(OSError):
         asked("shop", trees)
+
+
+class TestWhereSessionsWereSeen:
+    @pytest.fixture
+    def seen(self, trees):
+        now = [NOW]
+        use = TreeUse(wall=lambda: now[0])
+        return use, now, [tree["path"] for tree in trees]
+
+    def test_nobody_knows_before_the_first_snapshot_or_long_after_the_last(self, seen):
+        use, now, (door, *rest) = seen
+        assert use.seen_live([door, *rest]) is None
+        use.saw([row(cwd=door)])
+        now[0] += SIGHTING_SECONDS
+        assert use.seen_live([door, *rest]) == {door: NOW}
+        now[0] += 1
+        assert use.seen_live([door, *rest]) is None
+
+    def test_a_place_outlives_its_session(self, seen):
+        use, now, (door, bell, lamp) = seen
+        use.saw([row(cwd=door + "/src"), row(session="b", cwd="/", work_tree={"path": bell})])
+        now[0] += 5
+        use.saw([row(cwd="/elsewhere")])
+        assert use.seen_live([door, bell, lamp]) == {door: NOW, bell: NOW}
+
+    @pytest.mark.parametrize("rows", [[], [row(live=False, cwd="/")]], ids=["no session listed", "none live"])
+    def test_a_listing_with_no_live_session_says_nothing(self, seen, rows):
+        use, now, (door, *_rest) = seen
+        use.saw(rows)
+        assert use.seen_live([door]) is None
+
+    def test_a_link_and_a_tree_inside_a_tree(self, seen, tmp_path):
+        use, _now, (door, _bell, lamp) = seen
+        inner = door + "/.claude/worktrees/in"
+        os.makedirs(inner)
+        os.symlink(lamp, tmp_path / "link")
+        use.saw([row(cwd=inner + "/src"), row(cwd=str(tmp_path / "link"))])
+        assert use.seen_live([door, inner, lamp]) == {inner: NOW, lamp: NOW}
+
+    def test_every_snapshot_the_bridge_builds_says_where_its_sessions_are(self, trees, tmp_path, monkeypatch):
+        listed = {"vc-1": {"title": None, "attached": False, "cwd": trees[0]["path"], "profile": None}}
+        monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: dict(listed))
+        monkeypatch.setattr(main_module, "list_tmux_clients", dict)
+        use = TreeUse()
+        handler = build_status_handler(
+            store=StatusStore(),
+            icon_store=SessionIconStore(tmp_path / "icons.json"),
+            model_store=SessionModelStore(tmp_path / "models.json"),
+            default_session="tldrack",
+            bridge_info={"pid": 1234, "started_at": 0.0},
+            control=ShutdownControl("status-only"),
+            tree_use=use,
+        )
+        paths = [tree["path"] for tree in trees]
+        assert use.seen_live(paths) is None
+        object.__new__(handler).snapshot_payload()
+        seen = use.seen_live(paths)
+        assert seen is not None and set(seen) == {trees[0]["path"]}
