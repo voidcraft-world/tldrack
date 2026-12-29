@@ -10,6 +10,23 @@
  * opens that step's session on the rack: owned by `agent-rack/rack-focus-ask.ts` — see the note there.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import {
+    mdiTrashCanOutline,
+    mdiUndo,
+    mdiRedo,
+    mdiHistory,
+    mdiMessageTextOutline,
+    mdiFormatListBulleted,
+    mdiViewDashboardOutline,
+    mdiSelectMultiple,
+    mdiContentCopy,
+    mdiContentPaste,
+    mdiAutoFix,
+    mdiLockOutline,
+    mdiCallSplit,
+    mdiFitToScreenOutline,
+} from '@mdi/js';
+import ToolButton from './ToolButton.vue';
 import { VueFlow, useVueFlow, MarkerType, type NodeDragEvent } from '@vue-flow/core';
 import '@vue-flow/core/dist/style.css';
 import { PLAYBOOK_TITLE_MAX, type PlaybookPosition, type PlaybookStep as Step } from '@tldrack/schemas/playbooks';
@@ -41,6 +58,7 @@ import {
     STEP_WIDTH,
     step_width,
     after_run,
+    parallel_runs,
     change_step,
     connect,
     remove,
@@ -176,10 +194,13 @@ const nodes = computed(() => [
     ),
 ]);
 const line = computed(() => graph.value.edges.find((edge) => edge.id === picked.value));
-const title = (id: string) => steps.value.find((item) => item.id === id)?.title ?? id;
+const by_id = computed(() => new Map(steps.value.map((step) => [step.id, step])));
+const title = (id: string) => by_id.value.get(id)?.title ?? id;
+const left = (id: string) => by_id.value.get(id)?.position.x ?? 0;
 const edges = computed(() => [
     ...graph.value.edges.map((edge) => ({
         ...edge,
+        type: left(edge.source) >= left(edge.target) ? 'smoothstep' : 'default',
         markerEnd: MarkerType.ArrowClosed,
         ariaLabel: title(edge.source) + ' before ' + title(edge.target),
         class: picked.value === edge.id ? 'picked' : '',
@@ -316,6 +337,10 @@ function open_writer({ session, playbook }: { session: string; playbook: string 
     if (!book) return open_session(session);
     desk.show(book.key);
     void nextTick(() => open_chat(session));
+}
+
+async function show_active(id: string) {
+    said.value = (await desk.show_run(id)) ?? '';
 }
 
 const describing = ref(false);
@@ -467,7 +492,8 @@ function paste_steps() {
 }
 
 function arrange() {
-    if (editor.value) apply(tidy(editor.value));
+    const { width, height } = dimensions.value;
+    if (editor.value) apply(tidy(editor.value, width && height ? width / height : undefined));
     void nextTick(fit);
 }
 
@@ -559,6 +585,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
             @describe="describing = !describing"
             @open="open_writer"
             @select="desk.show"
+            @run="show_active"
             @add="add"
             @blank="desk.blank"
             @duplicate="duplicate_book"
@@ -581,22 +608,31 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                             SAVE_WORDS[current.save.status]
                         }}</span>
                         <button v-if="save_error" class="board-btn" @click="desk.save_now(current.key)">Retry</button>
-                        <button class="board-btn" :disabled="!selection.length || locked" @click="erase">Delete</button>
-                        <button class="board-btn" :disabled="!editor?.previous || locked" @click="restore(false)">Undo</button>
-                        <button class="board-btn" :disabled="!editor || !can_redo(editor) || locked" @click="restore(true)">Redo</button>
+
+                        <ToolButton :icon="mdiUndo" label="Undo" :disabled="!editor?.previous || locked" @click="restore(false)" />
+                        <ToolButton
+                            :icon="mdiRedo"
+                            label="Redo"
+                            :disabled="!editor || !can_redo(editor) || locked"
+                            @click="restore(true)"
+                        />
                     </template>
-                    <button v-if="current.id" class="board-btn" :aria-pressed="history_open" @click="history_open = !history_open">
-                        History
-                    </button>
-                    <button
+                    <ToolButton
+                        v-if="current.id"
+                        :icon="mdiHistory"
+                        label="History"
+                        :aria-pressed="history_open"
+                        @click="history_open = !history_open"
+                    />
+                    <ToolButton
                         v-if="can_chat"
-                        class="board-btn"
+                        :icon="mdiMessageTextOutline"
+                        :label="chat_name"
+                        :caption="!!chats.length"
                         :class="{ wanted: chats.some(({ state }) => state === 'asks') }"
                         :aria-pressed="chatting"
                         @click="chatting ? (chatting = false) : open_chat()"
-                    >
-                        {{ chat_name }}
-                    </button>
+                    />
                     <RunBar
                         v-if="!draft"
                         :book="current"
@@ -652,24 +688,75 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                 />
             </div>
             <div v-if="editor && !run && !reading" class="bar tools">
-                <button class="board-btn" :aria-pressed="list" @click="list = !list">{{ list ? 'Board' : 'List' }}</button>
-                <button class="board-btn" :aria-pressed="multiple" :disabled="locked" @click="multiple = !multiple">Select multiple</button>
-                <button class="board-btn" :disabled="locked || !selected.length" @click="copy">Copy</button>
-                <button class="board-btn" :disabled="locked || !clipboard.length" @click="paste_steps">Paste</button>
-                <button class="board-btn" :disabled="locked || !steps.length" @click="arrange">Tidy</button>
+                <ToolButton
+                    :icon="list ? mdiViewDashboardOutline : mdiFormatListBulleted"
+                    :label="list ? 'Board' : 'List'"
+                    :aria-pressed="list"
+                    @click="list = !list"
+                />
+                <ToolButton
+                    :icon="mdiSelectMultiple"
+                    label="Select multiple"
+                    :aria-pressed="multiple"
+                    :disabled="locked"
+                    @click="multiple = !multiple"
+                />
+                <ToolButton :icon="mdiContentCopy" label="Copy" :disabled="locked || !selected.length" @click="copy" />
+                <ToolButton :icon="mdiContentPaste" label="Paste" :disabled="locked || !clipboard.length" @click="paste_steps" />
+                <ToolButton
+                    :icon="mdiTrashCanOutline"
+                    label="Delete"
+                    hint="Delete selection"
+                    class="danger"
+                    :disabled="!selection.length || locked"
+                    @click="erase"
+                />
+                <ToolButton
+                    :icon="mdiAutoFix"
+                    label="Tidy"
+                    caption
+                    class="secondary"
+                    hint="Tidy · Arrange steps by dependency and fit the board"
+                    :disabled="locked || !steps.length"
+                    @click="arrange"
+                />
+                <div class="modes" role="group" aria-label="Concurrent runs">
+                    <ToolButton
+                        :icon="mdiLockOutline"
+                        label="One at a time"
+                        caption
+                        :aria-pressed="!editor.body.parallel"
+                        :disabled="locked"
+                        @click="editor.body.parallel && change(parallel_runs(editor, false))"
+                    />
+                    <ToolButton
+                        :icon="mdiCallSplit"
+                        label="Parallel"
+                        caption
+                        class="secondary"
+                        hint="Allow multiple runs to work in the same directories"
+                        :aria-pressed="!!editor.body.parallel"
+                        :disabled="locked"
+                        @click="!editor.body.parallel && change(parallel_runs(editor, true))"
+                    />
+                </div>
                 <div class="learning" role="group" aria-label="After a run">
                     <strong>After a run</strong>
                     <button
                         v-for="mode in ['ask', 'auto'] as const"
                         :key="mode"
                         class="board-btn"
+                        :title="
+                            mode === 'ask'
+                                ? 'Choose what to keep after each run'
+                                : 'Automatically add recurring caveats and repeated sub-steps'
+                        "
                         :aria-pressed="editor.body.learn === mode"
                         :disabled="locked"
                         @click="editor.body.learn !== mode && change(after_run(editor, mode))"
                     >
                         {{ mode === 'ask' ? 'I CHOOSE' : 'UPDATE ITSELF' }}
                     </button>
-                    <span>UPDATE ITSELF only adds recurring caveats and repeated sub-steps.</span>
                 </div>
             </div>
             <div class="ground" :style="dots" @dragover.prevent @drop.prevent="drop($event)">
@@ -770,7 +857,7 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
                         {{ Math.round(viewport.zoom * 100) }}%
                     </button>
                     <button class="board-btn" aria-label="Zoom in" @click="zoomIn()">+</button>
-                    <button class="board-btn" @click="fit()">Fit</button>
+                    <ToolButton :icon="mdiFitToScreenOutline" label="Fit" @click="fit()" />
                 </template>
             </div>
             <PlaybookChat
@@ -898,12 +985,26 @@ section:has(.tools) {
 .run-details {
     overflow: auto;
 }
+.modes {
+    display: inline-flex;
+    margin-left: auto;
+}
+.modes .tool:first-child {
+    border-radius: 6px 0 0 6px;
+}
+.modes .tool:last-child {
+    border-radius: 0 6px 6px 0;
+}
+.modes .tool[aria-pressed='false'] {
+    color: var(--muted);
+    background: transparent;
+    border-color: var(--line);
+}
 .learning {
     display: flex;
     align-items: center;
     gap: 6px;
     flex-wrap: wrap;
-    flex-basis: 100%;
     font-size: 13px;
     color: var(--muted);
 }
@@ -911,14 +1012,15 @@ section:has(.tools) {
     font-size: inherit;
     margin: 0 4px 0 0;
 }
-.learning span {
-    flex: 1 1 210px;
-    line-height: 1.4;
+.learning .board-btn {
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    border-radius: 6px;
 }
 .bar.tools {
     padding-block: 6px;
 }
-.tools [aria-pressed='true'],
+.learning [aria-pressed='true'],
 ol button[aria-pressed='true'] {
     background: var(--tint);
     border-color: var(--accent);
@@ -1000,10 +1102,10 @@ ol span {
 .wide button {
     margin-right: 8px;
 }
-.bar button {
+.bar button:not(.tool) {
     padding: 7px 10px;
 }
-.bar > button[aria-pressed='true'] {
+.bar > button:not(.tool)[aria-pressed='true'] {
     color: var(--accent);
     background: var(--tint);
     border-color: var(--accent);

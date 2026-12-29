@@ -2,6 +2,7 @@ import {
     PLAYBOOK_POSITION_MAX,
     PLAYBOOK_TITLE_MAX,
     PLAYBOOK_ROW,
+    PLAYBOOK_COLUMN,
     playbook_written_schema,
     PLAYBOOK_STEPS_MAX,
     playbook_laid_out,
@@ -201,8 +202,39 @@ export function paste(editor: Editor, selection: PlaybookStep[]): Editor | strin
     );
 }
 
-export function tidy(editor: Editor) {
-    const steps = playbook_laid_out(editor.body.steps.map((step) => ({ ...step, position: undefined })));
+/** Keep a wave together. Wrap long chains where the resulting rows best fit the visible board.
+ * The extra gap leaves a lane for the return arrows between groups of columns. */
+export function tidy(editor: Editor, aspect = 1.5) {
+    const original = editor.body.steps;
+    const waves = playbook_waves(original);
+    if (!waves?.size) return editor;
+    const columns = Array.from({ length: Math.max(...waves.values()) }, (_, i) => original.filter(({ id }) => waves.get(id) === i + 1));
+    const height = (group: PlaybookStep[][]) => Math.max(...group.map((column) => column.length));
+    const gap = PLAYBOOK_ROW / 2;
+    const row = PLAYBOOK_ROW + (original.some((step) => step.kind === 'agent' && step.artifact) ? 64 : 0);
+    let width = columns.length;
+    let best = Infinity;
+    for (let count = width; count >= 2 && columns.length > 3; count--) {
+        let total = -gap;
+        for (let i = 0; i < columns.length; i += count) total += height(columns.slice(i, i + count)) * row + gap;
+        const size = Math.max((count * PLAYBOOK_COLUMN) / aspect, total);
+        if (size < best) {
+            best = size;
+            width = count;
+        }
+    }
+    const positions = new Map<string, PlaybookPosition>();
+    let top = 0;
+    for (let i = 0; i < columns.length; i += width) {
+        const group = columns.slice(i, i + width);
+        const rows = height(group);
+        group.forEach((column, x) => {
+            const offset = columns.length > 3 ? (rows - column.length) / 2 : 0;
+            column.forEach(({ id }, y) => positions.set(id, { x: x * PLAYBOOK_COLUMN, y: top + (y + offset) * row }));
+        });
+        top += rows * row + gap;
+    }
+    const steps = original.map((step) => ({ ...step, position: positions.get(step.id) ?? step.position }));
     const moved = steps.some(({ position }, at) => {
         const old = editor.body.steps[at].position;
         return old.x !== position.x || old.y !== position.y;
@@ -259,6 +291,10 @@ export function add_step(editor: Editor, directory: string | null, position?: Pl
 export function change_step(editor: Editor, step: PlaybookStep, typing?: string): Editor {
     const steps = editor.body.steps.map((old) => (old.id === step.id ? { ...step, position: place(step.position) } : old));
     return edit(editor, { ...editor.body, steps }, typing && step.id + '/' + typing);
+}
+
+export function parallel_runs(editor: Editor, parallel: boolean): Editor {
+    return edit(editor, { ...editor.body, parallel });
 }
 
 export function after_run(editor: Editor, learn: PlaybookBody['learn']): Editor {

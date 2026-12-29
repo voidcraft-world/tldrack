@@ -126,6 +126,15 @@ export function draft_view(from: PlaybookBody | null, to: PlaybookBody): DraftVi
         const loud = field === 'learn' && to.learn === 'auto' && from?.learn !== 'auto' ? 'UPDATE ITSELF is switched on.' : null;
         fields.push({ label: LABELS[field], now: said(to), was, loud });
     }
+    if (from?.parallel || to.parallel) {
+        const mode = (body: PlaybookBody) => (body.parallel ? 'Parallel' : 'One at a time');
+        fields.push({
+            label: 'Runs',
+            now: mode(to),
+            was: from && changes.fields.includes('parallel') ? mode(from) : null,
+            loud: to.parallel && !from?.parallel ? 'Parallel runs can work in the same directories.' : null,
+        });
+    }
     const kept = to.steps.filter(({ id }) => old_steps.has(id)).map(({ id }) => id);
     if (from && from.steps.filter(({ id }) => kept.includes(id)).some(({ id }, at) => id !== kept[at])) {
         const order = (body: PlaybookBody): string => body.steps.map(({ title }) => title).join('\n');

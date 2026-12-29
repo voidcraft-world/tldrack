@@ -363,6 +363,30 @@ def test_a_spawn_that_raises_is_logged_by_its_type_alone_and_is_not_made_twice(w
 # ── What a step waits for before it can start ─────────────────────────────────────────────────────────────────────
 
 
+def test_parallel_runs_can_share_a_directory_but_other_playbooks_and_same_run_steps_wait(world):
+    directory = world.directory("tides")
+    body = {**body_of(agent("one", directory), agent("two", directory)), "parallel": True}
+    book = saved(world.store, body)
+    action = {"action": "run", "id": book, "if_rev": 1}
+    first, second = [world.store.start_run({**action, "request_id": key}, [directory]).run["id"] for key in ("first", "second")]
+    third = started(world.store, body)
+    world.engine.advance()
+    assert len(world.starts) == 2
+    assert world.lineage(first, "one") != world.lineage(second, "one")
+    for run in (first, second):
+        assert states(world.store, run) == {"one": "running", "two": "ready"}
+    assert world.needs(third, "one") == ("held", HELD_DIRECTORY)
+    assert world.store.claim_ready(third) is None
+    world.store.stop({"action": "stop", "run": first, "if_rev": 1})
+    world.says_done(second, "one")
+    world.engine.advance()
+    assert len(world.starts) == 2
+    world.turns(first, "one", "free")
+    world.engine.advance()
+    assert states(world.store, second)["two"] == "running"
+    assert states(world.store, third)["one"] == "ready"
+
+
 def test_two_steps_of_one_directory_run_one_after_the_other(world):
     tides = world.directory("tides")
     run = started(world.store, body_of(agent("one", tides), agent("two", tides)))
@@ -443,7 +467,7 @@ def test_a_step_settled_while_the_account_is_picked_still_keeps_its_directory(wo
     world.engine.advance()
     view = world.engine._look()
     world.says_done(run, "one", turn_over=False)
-    assert world.store.claim_ready(run, view.busy) is None
+    assert world.store.claim_ready(run, view.blocked(view.runs[run])) is None
     assert world.store.claim_ready(run) is not None  # the store alone would start it
 
 

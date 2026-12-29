@@ -58,6 +58,7 @@ const PlaybookBoard = defineAsyncComponent(() => import('./PlaybookBoard.vue'));
     --good: var(--color-accent-green);
     --you: var(--fui-workspace);
     --warn: var(--fui-warn);
+    --danger: #ff9298;
     --line: color-mix(in srgb, var(--muted) 35%, transparent);
     --tint: color-mix(in srgb, var(--accent) 10%, var(--paper));
     --fui-accent: var(--accent);
@@ -84,6 +85,7 @@ const PlaybookBoard = defineAsyncComponent(() => import('./PlaybookBoard.vue'));
         --good: #006a4c;
         --you: #7042aa;
         --warn: #925000;
+        --danger: #ae2542;
     }
 }
 .live .playbooks__head {

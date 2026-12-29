@@ -261,6 +261,23 @@ describe('a request', () => {
   });
 });
 
+it('only explicit parallel starts share a directory, and a repeated request finds its own run', () => {
+  const store = new ReferencePlaybooks(exchange.world);
+  const directory = exchange.world.directories[0]!.path;
+  const body = { format: playbooks.PLAYBOOK_FORMAT, title: 'Reports', parallel: true, steps: [{ kind: 'agent', id: 'report', title: 'Report', directory, instruction: 'Read the notes' }] };
+  assert.equal(playbooks.playbook_written_schema.safeParse({ ...body, parallel: 1 }).success, false);
+  store.act(playbooks.playbook_save_schema.parse({ action: 'save', body, if_rev: 0 }), 1);
+  const start = (request_id: string) => store.act(playbooks.playbook_start_schema.parse({ action: 'run', id: 'P-00000001', if_rev: 1, request_id }), 2);
+  for (const request of ['first', 'second']) {
+    const { run, replayed } = playbooks.playbook_start_reply_schema.parse(start(request).reply);
+    assert.equal(replayed, false);
+    assert.equal(store.claim({ run: run.id, lineage: crypto.randomUUID() }, 3).reply.step, 'report');
+  }
+  const replay = playbooks.playbook_start_reply_schema.parse(start('first').reply);
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.run.request_id, 'first');
+});
+
 describe('the order of the steps', () => {
   it('gives each step its wave, and none in a loop', () => {
     for (const { why, after, waves } of exchange.waves) {

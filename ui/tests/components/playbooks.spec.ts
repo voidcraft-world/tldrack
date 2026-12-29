@@ -392,6 +392,48 @@ test('a conflict shows when each version was made, and keeps the one that is pic
     expect(bridge.playbooks[0].body.title).toBe('Theirs');
 });
 
+test('the selected playbook can opt into parallel runs, switch by note, and stop only the selected run', async () => {
+    const { page, button, reread } = await board_page([SYNC]);
+    expect(button('One at a time').attributes('aria-pressed')).toBe('true');
+    expect(page.get('.entry.current [aria-label="Delete playbook"]').attributes('title')).toBe('Delete playbook');
+    await button('Parallel').trigger('click');
+    for (const [name, note] of [['RUN', 'North'], ['Run another', 'South']] as const) {
+        await button(name).trigger('click');
+        expect(page.get('.sheet').text()).toContain('same files');
+        await page.get('.sheet textarea').setValue(note);
+        await button('START THE RUN').trigger('click');
+        await vi.waitFor(() => expect(bridge.runs[0]?.note).toBe(note));
+        await reread();
+    }
+    expect(bridge.playbooks[0].body.parallel).toBe(true);
+    const choices = page.findAll('.runs button');
+    expect(choices).toHaveLength(2);
+    expect(choices[1].text()).toContain('North');
+    await choices[1].trigger('click');
+    await vi.waitFor(() => expect(choices[1].attributes('aria-pressed')).toBe('true'));
+    await button('STOP').trigger('click');
+    await button('STOP? PRESS AGAIN').trigger('click');
+    await vi.waitFor(() => expect(bridge.runs.map(({ state }) => state)).toEqual(['open', 'stopped']));
+    await vi.waitFor(() => expect(button('Back to live run')).toBeDefined());
+    await button('Back to live run').trigger('click');
+    await vi.waitFor(() => expect(page.get('.run').text()).toContain('Run 2'));
+});
+
+test('Run another shows the newer instructions and closes if the saved version changes during review', async () => {
+    const body = { ...SYNC, parallel: true };
+    const { page, button, reread } = await board_page([body], () => bridge.start(bridge.playbooks[0].id));
+    const id = bridge.playbooks[0].id;
+    await vi.waitFor(() => expect(button('Run another')).toBeDefined());
+    await button('Run another').trigger('click');
+    const steps = body.steps.map((step) => ({ ...step, skills: ['report'], instruction: 'Check the revised report.' }));
+    bridge.write({ ...body, steps }, id);
+    await reread();
+    await vi.waitFor(() => expect(page.find('.sheet').exists()).toBe(false));
+    await button('Run another').trigger('click');
+    expect(page.get('.sheet').text()).toContain('/report Check the revised report.');
+    expect(bridge.runs).toHaveLength(1);
+});
+
 test('RUN opens a sheet that names each directory, its second press sends the notes, and STOP takes two', async () => {
     const { page, button } = await board_page();
     await button('RUN').trigger('click');

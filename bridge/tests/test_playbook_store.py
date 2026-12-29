@@ -420,6 +420,37 @@ def test_run_pressed_twice_at_once_starts_one_run(rack):
     assert (first.replayed, second.replayed) == (False, True) and first.run == second.run
 
 
+def test_only_distinct_parallel_starts_overlap_and_the_list_keeps_one_book(rack):
+    body = wire.check_body({**body_of(you("S1")), "parallel": True})
+    book = saved(rack.store(), body)
+    action = wire.check_action({"action": "run", "id": book, "if_rev": 1, "request_id": "first"})
+    first, second = race(rack, lambda s: s.start_run(action, []), lambda s: s.start_run({**action, "request_id": "second"}, []))
+    store = rack.store()
+    assert not first.replayed and not second.replayed and first.run["id"] != second.run["id"]
+    assert store.start_run(action, []).replayed
+    assert refusal(store.start_run, {**action, "note": "changed"}, []).code == "run_open"
+    listing = store.listing({"show": "live"})
+    assert [row["open_run"] for row in listing["playbooks"]] == [second.run["id"]]
+    assert [run_row(run)["request_id"] for run in listing["runs"]] == ["second", "first"]
+    assert refusal(store.archive, {"action": "archive", "id": book, "if_rev": 1}).code == "run_open"
+    store.stop({"action": "stop", "run": second.run["id"], "if_rev": 1})
+    assert store.detail({"id": book})["playbook"]["open_run"] == first.run["id"]
+    assert refusal(store.delete, {"action": "delete", "id": book, "if_rev": 1}, ()).code == "run_open"
+    save(store, book, 1, {**body, "parallel": False})
+    assert refusal(store.start_run, {**action, "request_id": "third", "if_rev": 2}, []).code == "run_open"
+
+
+def test_no_parallel_start_beside_a_single_run_even_after_an_edit(rack):
+    store = rack.store()
+    body = body_of(you("S1"))
+    book = saved(store, body)
+    action = {"action": "run", "id": book, "if_rev": 1}
+    store.start_run(action, [])
+    assert refusal(store.start_run, {**action, "request_id": "second"}, []).code == "run_open"
+    save(store, book, 1, {**body, "parallel": True})
+    assert refusal(store.start_run, {**action, "if_rev": 2, "request_id": "third"}, []).code == "run_open"
+
+
 def test_a_stop_and_a_claim_at_once_never_start_a_step_of_a_stopped_run(rack):
     run = started(rack.store(), body_of(agent("S1", rack.directory("a"))))
     stopped, claimed = race(rack, lambda s: s.stop({"action": "stop", "run": run, "if_rev": 1}), lambda s: s.claim_ready(run))
@@ -1069,6 +1100,25 @@ def test_the_file_moves_a_step_exactly_as_the_wire_says(rack):
                 finally:
                     conn.execute("ROLLBACK")
     assert moved == allowed
+
+
+def test_the_file_guards_exclusive_runs_and_directories_across_playbooks(rack):
+    store = rack.store()
+    body = body_of(agent("S1", rack.directory("a")))
+    first = started(store, body)
+    started(store, {**body, "parallel": True})
+    held = store.claim_ready(first).directory
+    with pytest.raises(sqlite3.IntegrityError, match="open run"), RackDb(rack.path).write() as conn:
+        conn.execute(
+            "INSERT INTO playbook_runs (id, playbook, playbook_rev, state, started_at, bytes, body, request_id) "
+            "SELECT 'RUN-00000003', playbook, playbook_rev, state, started_at, bytes, body, 'another' FROM playbook_runs WHERE seq = 1"
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="holds"), RackDb(rack.path).write() as conn:
+        conn.execute(
+            "UPDATE playbook_run_steps SET state = 'starting', rev = 2, attempt = 1, lineage = 'x', started_at = 1, holds = ? "
+            "WHERE run = 2",
+            (held,),
+        )
 
 
 def test_the_file_keeps_two_steps_out_of_one_directory(rack):

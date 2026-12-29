@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { mdiCheck, mdiSkipNext, mdiRefresh, mdiClose } from '@mdi/js';
+import ToolButton from './ToolButton.vue';
 import ArtifactCard from './ArtifactCard.vue';
 import { computed, ref, watch } from 'vue';
 import { PLAYBOOK_LINE_MAX, playbook_done_schema, type PlaybookRunStep, type PlaybookStep } from '@tldrack/schemas/playbooks';
@@ -9,6 +11,7 @@ import { ARM_MS, controls, needs_operator, session_closed, type StepPress } from
 const props = defineProps<{ step: PlaybookStep; progress: PlaybookRunStep; now: number; open: boolean; busy: boolean }>();
 const emit = defineEmits<{ act: [action: StepPress, text?: string]; visit: [] }>();
 const buttons = computed(() => (props.open ? controls(props.progress, props.step) : []));
+const icons = { done: mdiCheck, skip: mdiSkipNext, retry: mdiRefresh, close: mdiClose };
 const result = ref('');
 const line = computed(() => result.value.trim() || undefined);
 const invalid = computed(() => !playbook_done_schema.shape.text.safeParse(line.value).success);
@@ -47,15 +50,16 @@ function act(action: StepPress) {
                 <input v-model="result" type="text" :maxlength="PLAYBOOK_LINE_MAX" :disabled="busy" :aria-invalid="invalid" />
             </label>
             <p v-if="invalid" role="alert" class="warning">Use a single line of up to {{ PLAYBOOK_LINE_MAX }} characters.</p>
-            <button
+            <ToolButton
                 v-for="action in buttons"
                 :key="action"
-                class="board-btn"
+                :icon="icons[action]"
+                caption
+                :class="{ action: action === 'done', danger: action === 'close', store: action === 'skip' }"
+                :label="action === 'close' ? (armed ? 'CLOSE SESSION? PRESS AGAIN' : 'CLOSE SESSION') : action.toUpperCase()"
                 :disabled="busy || (action === 'done' && invalid)"
                 @click="act(action)"
-            >
-                {{ action === 'close' ? (armed ? 'CLOSE SESSION? PRESS AGAIN' : 'CLOSE SESSION') : action.toUpperCase() }}
-            </button>
+            />
         </div>
         <p v-if="armed" class="warning">This ends {{ session }}. Any work still running there will stop.</p>
         <p v-else-if="buttons.includes('close')">Close this session before retrying.</p>

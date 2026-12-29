@@ -79,7 +79,7 @@ import {
     type PlaybookLearned,
     type PlaybookListReply,
     type PlaybookRunsReply,
-    type PlaybookNeed,
+    type PlaybookRunRow,
     type PlaybookRow,
     type PlaybookRun,
     type PlaybookSkillsReply,
@@ -90,7 +90,7 @@ import { z } from 'zod';
 import { controls, needs_operator, type StepPress } from './run-view.ts';
 import { create_section_reads, error_text, read_failure, settle_status, type Read } from '../agent-rack/section-reads.ts';
 import type { SectionBrowserDeps } from '../agent-rack/switched-section.ts';
-import { open_book, type Editor } from './board-model.ts';
+import { new_step_id, open_book, type Editor } from './board-model.ts';
 
 export const POLL_MS = 4000;
 export const EVENT_GAP_MS = 1000;
@@ -166,6 +166,7 @@ export interface Book {
     readonly save: SaveState;
     /** Its open run, or the one that was watched until its end. */
     readonly run: PlaybookRun | null;
+    readonly open_runs: readonly PlaybookRunRow[];
     /** What RUN did not find where its steps run, for `run` as long as it is here. Null: nothing. */
     readonly missing: string | null;
     readonly notes: RunNotes;
@@ -229,7 +230,8 @@ interface Held {
     draft: HeldDraft | null;
     /** The playbook revision against which the finished run's offers were read. */
     offered_at: number;
-    needs: readonly (PlaybookNeed | null)[];
+    open_runs: PlaybookRunRow[];
+    pending_start: string | null;
     notes: RunNotes;
     acting: Book['acting'];
     notice: string | null;
@@ -366,7 +368,8 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             pinned: null,
             draft: null,
             offered_at: 0,
-            needs: [],
+            open_runs: [],
+            pending_start: null,
             notes: NO_NOTES,
             acting: null,
             notice: null,
@@ -445,7 +448,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             const one = held.find(({ id }) => id === row.id) ?? (creating ? null : hold({ key: row.id, id: row.id }));
             if (one === null) return [];
             one.row = row;
-            one.needs = runs.find(({ id }) => id === row.open_run)?.steps.map(({ needs }) => needs) ?? [];
+            one.open_runs = runs.filter(({ playbook }) => playbook === row.id);
             return [one];
         });
         // One that is not listed any more was archived. It stays while it is on screen or has a change to keep.
@@ -533,7 +536,10 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             );
         }
         const rev = one.rev;
-        const run = one.pinned?.id ?? row.open_run ?? one.run?.id;
+        // A sibling run starting or finishing must never redirect STOP or a step action.
+        const recovered = one.pending_start ? one.open_runs.find(({ request_id }) => request_id === one.pending_start) : undefined;
+        const watching = one.run?.body.parallel ? one.run.id : null;
+        const run = recovered?.id ?? one.pinned?.id ?? watching ?? row.open_run ?? one.run?.id;
         if (!run) return;
         // A finished board is immutable, but KEEP and UNDO change what it offers.
         if (one.run?.id === run && one.run.state !== 'open' && one.offered_at === rev) return;
@@ -543,7 +549,8 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         void reads.ask_quiet('run', get, (result) => {
             if (one.acting || failed(result) || result.kind !== 'ok' || result.reply.run?.id !== run) return;
             // A RUN whose answer was lost did start.
-            if (is_open(result.reply.run) && one.problem === MAY_HAVE_STARTED) {
+            if (is_open(result.reply.run) && (recovered || (!one.pending_start && one.problem === MAY_HAVE_STARTED))) {
+                one.pending_start = null;
                 one.problem = null;
                 one.notes = NO_NOTES;
             }
@@ -699,8 +706,11 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         const { run, steps } = one.notes;
         const ids = one.editor?.body.steps.map(({ id }) => id) ?? [];
         const notes = ids.flatMap((step) => (steps[step]?.trim() ? [{ step, text: steps[step] }] : []));
+        const request_id = one.editor?.body.parallel ? new_step_id() : null;
+        one.pending_start = null;
         const posted = await post({
             action: 'run',
+            ...(request_id ? { request_id } : {}),
             id: one.id,
             if_rev: one.rev,
             ...(run.trim() ? { note: run } : {}),
@@ -725,7 +735,10 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             return 'Nothing was started: the playbook was changed somewhere else. That version is on the board now. Look at it, then start it.';
         }
         const failure = read_failure(playbook_error_reply_schema, status, body, '');
-        if (failure.status === 'unknown') return MAY_HAVE_STARTED;
+        if (failure.status === 'unknown') {
+            one.pending_start = request_id;
+            return MAY_HAVE_STARTED;
+        }
         const about = playbook_error_reply_schema.safeParse(body).data?.steps ?? [];
         const titles = one.editor?.body.steps.flatMap(({ id, title }) => (about.includes(id) ? [title] : [])) ?? [];
         return `Nothing was started: ${failure.error}${titles.length ? ` (${titles.join(', ')})` : ''}`;
@@ -1116,8 +1129,9 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
     }
 
     function book(one: Held): Book {
-        const { key, id, row, editor, save: saving, run, needs, notes, acting, notice, problem } = one;
-        const ours = needs.some((need) => needs_operator({ needs: need }));
+        const { key, id, row, editor, save: saving, run, open_runs, notes, acting, notice, problem } = one;
+        const live = open_runs.filter((row) => row.id !== run?.id || is_open(run));
+        const ours = live.some((row) => row.steps.some(needs_operator));
         return {
             key,
             id,
@@ -1128,7 +1142,8 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
             draft: one.draft && book_draft(one, one.draft),
             title: editor?.body.title ?? row?.title ?? one.draft?.row.title ?? run?.body.title ?? '',
             steps: editor?.body.steps.length ?? row?.steps ?? run?.body.steps.length ?? 0,
-            state: is_open(run) || (row?.open_run && row.open_run !== run?.id) ? (ours ? 'needs you' : 'running') : null,
+            open_runs: live,
+            state: is_open(run) || live.length ? (ours ? 'needs you' : 'running') : null,
             editor,
             save: saving,
             run,
@@ -1158,6 +1173,7 @@ export function create_playbooks_desk(deps: PlaybooksDeskDeps): PlaybooksDesk {
         if (past_of && (run.playbook !== past_of || run.state === 'open')) return 'That run is not in this playbook’s history.';
         let one = held.find((other) => other.id === run.playbook);
         if (!one) held = [...held, (one = hold({ key: run.playbook, id: run.playbook }))];
+        one.pending_start = null;
         one.pinned = { id, historical: !!past_of };
         take_run(one, run);
         show(one);

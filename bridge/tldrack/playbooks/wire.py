@@ -70,7 +70,7 @@ PLAYBOOK_TEXT_RE = re.compile(r"[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]*")
 
 PLAYBOOK_LEARNS = ("ask", "auto")
 PLAYBOOK_STEP_KINDS = ("agent", "you")
-PLAYBOOK_CHANGED_FIELDS = ("title", "summary", "learn")
+PLAYBOOK_CHANGED_FIELDS = ("title", "summary", "learn", "parallel")
 PLAYBOOK_CHANGED_STEP_FIELDS = (
     "kind",
     "title",
@@ -185,6 +185,7 @@ class Body(TypedDict):
     title: str
     summary: str
     learn: str
+    parallel: NotRequired[bool]
     steps: list[dict[str, Any]]
 
 
@@ -274,12 +275,13 @@ class Added(TypedDict):
 
 
 class Run(TypedDict, total=False):
-    """A playbook run, whole. `added` alone can be missing."""
+    """A playbook run, whole. `added` and `request_id` can be missing."""
 
     id: str
     seq: int
     playbook: str
     playbook_rev: int
+    request_id: NotRequired[str]
     state: str
     note: str | None
     started_at: int
@@ -314,6 +316,7 @@ class RunRow(TypedDict):
     seq: int
     playbook: str
     playbook_rev: int
+    request_id: NotRequired[str]
     state: str
     note: str | None
     started_at: int
@@ -453,6 +456,7 @@ class RunAction(TypedDict, total=False):
     if_rev: int
     note: str
     notes: list[StepNote]
+    request_id: str
 
 
 class DoneAction(TypedDict, total=False):
@@ -819,9 +823,10 @@ _written_body = _record(
         "title": _title,
         "summary": _text(PLAYBOOK_SUMMARY_MAX, empty=True),
         "learn": _one_of(*PLAYBOOK_LEARNS),
+        "parallel": _flag,
         "steps": _listing(_written_step, PLAYBOOK_STEPS_MAX, key=None),
     },
-    optional=("summary", "learn", "steps"),
+    optional=("summary", "learn", "parallel", "steps"),
     rule=_ordered,
 )
 
@@ -837,13 +842,18 @@ def _whole_body(written: Mapping[str, Any]) -> Body:
             defaults = {"after": [], "instruction": "", "skills": [], "ask_first": False, "caveats": [], "usual": []}
         whole = {**defaults, **step, "position": {"x": step["position"]["x"], "y": step["position"]["y"]}}
         steps.append({name: whole[name] for name in shape.__annotations__ if name in whole})
-    return Body(
+    body = Body(
         format=written["format"],
         title=written["title"],
         summary=written.get("summary", ""),
         learn=written.get("learn", "ask"),
+        parallel=written.get("parallel", False),
         steps=steps,
     )
+    # Preserve the canonical bytes of existing versions.
+    if "parallel" not in written:
+        del body["parallel"]
+    return body
 
 
 def body_problems(value: object, at: str = "body") -> list[PlaybookInvalid]:
@@ -896,8 +906,13 @@ _ACTION_CHECKS: Mapping[str, Check] = {
     "undo": _record(UndoAction, {**_of_playbook, "to": _rev}),
     "run": _record(
         RunAction,
-        {**_of_playbook, "note": _note, "notes": _listing(_step_note, PLAYBOOK_STEPS_MAX, key=lambda note: note["step"])},
-        optional=("note", "notes"),
+        {
+            **_of_playbook,
+            "request_id": _step_id,
+            "note": _note,
+            "notes": _listing(_step_note, PLAYBOOK_STEPS_MAX, key=lambda note: note["step"]),
+        },
+        optional=("note", "notes", "request_id"),
     ),
     "done": _record(DoneAction, {**_of_step, "text": _agent_line}, optional=("text",)),
     "skip": _step_action,
@@ -1101,7 +1116,9 @@ def changes(before: Body | None, after: Body) -> Changes:
     steps.extend(StepChange(step=step["id"], title=step["title"], change="removed", fields=[]) for step in old.values())
     now: Mapping[str, Any] = after
     was_said: Mapping[str, Any] = before if before is not None else after
-    return Changes(fields=[name for name in PLAYBOOK_CHANGED_FIELDS if was_said[name] != now[name]], steps=steps)
+    return Changes(
+        fields=[name for name in PLAYBOOK_CHANGED_FIELDS if was_said.get(name, False) != now.get(name, False)], steps=steps
+    )
 
 
 def folds(last: Mapping[str, Any], pinned: bool, at: int) -> bool:

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { mdiPlay, mdiStop } from '@mdi/js';
+import ToolButton from './ToolButton.vue';
 import ArtifactCard from './ArtifactCard.vue';
 /**
  * RUN and STOP of the playbook on the board, two presses each. The first press on RUN opens a sheet: what will start and
@@ -21,6 +23,8 @@ const { armed, press, disarm } = useArmedAction(ARM_MS);
 const open = ref(false);
 const sheet = ref<HTMLElement>();
 const run = computed(() => props.book.run);
+const parallel = computed(() => !!props.book.editor?.body.parallel);
+const can_start = computed(() => !run.value || (parallel.value && run.value.body.parallel && run.value.state === 'open'));
 const outputs = computed(() => {
     const current = run.value;
     return (
@@ -45,6 +49,12 @@ watch([() => props.book.key, () => run.value?.id, () => run.value?.state], () =>
 });
 
 watch(() => props.book.acting, disarm);
+watch(
+    () => props.book.rev,
+    () => {
+        if (run.value) open.value = false;
+    }
+);
 
 async function show() {
     open.value = !open.value;
@@ -67,11 +77,18 @@ function note_step(id: string, text: string) {
             ! {{ waiting.count }} {{ waiting.count === 1 ? 'needs' : 'need' }} you · Next →
         </button>
         <span class="run" :class="[run.state, { waiting: waiting.count }]" role="status"
-            >{{ run.state === 'open' ? 'RUNNING' : run.state }} {{ going_for(run, now) }}</span
+            ><template v-if="run.body.parallel">Run {{ run.seq }} · </template>{{ run.state === 'open' ? 'RUNNING' : run.state }}
+            {{ going_for(run, now) }}</span
         >
-        <button v-if="run.state === 'open'" class="board-btn" :disabled="!!book.acting" @click="press('stop', () => emit('stop'))">
-            {{ book.acting === 'stop' ? 'STOPPING…' : armed === 'stop' ? 'STOP? PRESS AGAIN' : 'STOP' }}
-        </button>
+        <ToolButton
+            v-if="run.state === 'open'"
+            :icon="mdiStop"
+            class="danger"
+            caption
+            :disabled="!!book.acting"
+            @click="press('stop', () => emit('stop'))"
+            :label="book.acting === 'stop' ? 'STOPPING…' : armed === 'stop' ? 'STOP? PRESS AGAIN' : 'STOP'"
+        />
         <template v-else>
             <span v-if="book.historical" class="past-date"
                 >v{{ run.playbook_rev }} · {{ new Date(run.started_at * 1000).toLocaleString() }}</span
@@ -90,7 +107,16 @@ function note_step(id: string, text: string) {
             </ol>
         </template>
     </template>
-    <button v-else class="board-btn" :aria-expanded="open" :disabled="!!book.acting" @click="show">RUN</button>
+    <ToolButton
+        v-if="can_start"
+        class="action primary"
+        :icon="mdiPlay"
+        :label="run ? 'Run another' : 'RUN'"
+        caption
+        :aria-expanded="open"
+        :disabled="!!book.acting"
+        @click="show"
+    />
     <p v-if="book.missing" class="hint problem" role="status">{{ book.missing }}</p>
     <p v-if="book.notice" class="hint" role="status">{{ book.notice }}</p>
     <p v-if="armed === 'close'" class="hint">Only idle sessions of this run will close.</p>
@@ -98,14 +124,15 @@ function note_step(id: string, text: string) {
     <p v-if="book.problem && !open" class="hint problem" role="alert">{{ book.problem }}</p>
 
     <form
-        v-if="open && !run"
+        v-if="open && can_start"
         ref="sheet"
         class="sheet"
         aria-label="Start a run"
         @submit.prevent="emit('start')"
         @keydown.esc="open = false"
     >
-        <h2>Start a run</h2>
+        <h2>{{ run ? 'Start another run · v' + book.rev : 'Start a run' }}</h2>
+        <p v-if="parallel" class="problem">Parallel runs can edit the same files. Use separate notes to tell each run what to work on.</p>
         <label
             >Note for this run
             <textarea
@@ -125,6 +152,9 @@ function note_step(id: string, text: string) {
                     <b v-if="step.kind === 'agent' && step.artifact"> · Required artifact · {{ step.artifact }}</b>
                     <b v-if="step.kind === 'agent' && step.directory === marked" class="your-pane">Your pane</b></span
                 >
+                <span v-if="run && step.kind === 'agent' && run.playbook_rev !== book.rev">
+                    {{ step.skills.map((skill) => '/' + skill).join(' ') }} {{ step.instruction }}
+                </span>
                 <textarea
                     rows="1"
                     :maxlength="PLAYBOOK_NOTE_MAX"
@@ -168,9 +198,14 @@ function note_step(id: string, text: string) {
     background: var(--warn);
     color: var(--paper);
     border: none;
-    font: 700 15px var(--fui-mono);
-    text-transform: uppercase;
-    padding: 10px 14px;
+    line-height: 1.4;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: normal;
+    text-transform: none;
+    padding: 7px 10px;
+    border-radius: 6px;
 }
 .run.waiting {
     color: var(--warn);
@@ -194,7 +229,7 @@ function note_step(id: string, text: string) {
 .run.stopped {
     color: var(--muted);
 }
-button {
+button:not(.tool) {
     padding: 7px 10px;
 }
 .hint {
@@ -257,6 +292,12 @@ textarea {
     background: var(--ground);
     border: 1px solid var(--line);
     border-radius: 4px;
+}
+.presses button[type='submit'] {
+    background: var(--good);
+    color: var(--paper);
+    border-color: var(--good);
+    font-weight: 700;
 }
 .presses {
     display: flex;

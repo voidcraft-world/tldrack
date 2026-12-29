@@ -12,6 +12,7 @@ const busy = computed(() => !!props.book.acting || props.book.save.status !== 's
 watch([busy, () => props.book.rev], disarm);
 
 function field(name: string) {
+    if (name === 'parallel') return 'parallel runs';
     if (name === 'learn') return 'after a run';
     if (name === 'usual') return 'usual sub-steps';
     return name.replace('_', ' ');

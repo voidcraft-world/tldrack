@@ -1198,6 +1198,31 @@ ALTER TABLE playbook_run_steps ADD COLUMN delivery TEXT
     CHECK (delivery IS NULL OR (state = 'done' AND settled_by = 'agent' AND length(delivery) <= 160));
 """
 
+# Parallel runs opt in on both frozen bodies. Keep the directory guard across playbooks and within a run.
+_SCHEMA_V36 = """
+ALTER TABLE playbook_runs ADD COLUMN request_id TEXT;
+CREATE TRIGGER playbook_runs_request_once BEFORE UPDATE OF request_id ON playbook_runs
+BEGIN SELECT RAISE(ABORT, 'a run request never changes'); END;
+DROP INDEX playbook_runs_open;
+CREATE UNIQUE INDEX playbook_runs_open ON playbook_runs(playbook, IFNULL(request_id, '')) WHERE state = 'open';
+CREATE TRIGGER playbook_runs_exclusive BEFORE INSERT ON playbook_runs
+WHEN NEW.state = 'open' AND EXISTS (
+    SELECT 1 FROM playbook_runs r WHERE r.playbook = NEW.playbook AND r.state = 'open'
+    AND (json_extract(NEW.body, '$.parallel') IS NOT 1 OR json_extract(r.body, '$.parallel') IS NOT 1)
+)
+BEGIN SELECT RAISE(ABORT, 'the playbook has an open run'); END;
+DROP INDEX playbook_run_steps_holds;
+CREATE UNIQUE INDEX playbook_run_steps_holds ON playbook_run_steps(holds, run) WHERE holds IS NOT NULL;
+CREATE TRIGGER playbook_directory_claim BEFORE INSERT ON playbook_run_steps WHEN NEW.holds IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'a step holds a directory only after it is claimed'); END;
+CREATE TRIGGER playbook_directory_exclusive BEFORE UPDATE OF holds ON playbook_run_steps
+WHEN NEW.holds IS NOT NULL AND EXISTS (
+    SELECT 1 FROM playbook_run_steps s JOIN playbook_runs r ON s.run = r.seq
+    WHERE s.holds = NEW.holds AND r.playbook <> (SELECT playbook FROM playbook_runs WHERE seq = NEW.run)
+)
+BEGIN SELECT RAISE(ABORT, 'another playbook holds the directory'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1234,6 +1259,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V33,
     _SCHEMA_V34,
     _SCHEMA_V35,
+    _SCHEMA_V36,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

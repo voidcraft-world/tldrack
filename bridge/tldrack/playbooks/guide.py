@@ -56,7 +56,7 @@ A CHANGE TO ONE THAT EXISTS
     tldrack playbook propose FILE    refused when the playbook was edited since: show it again and redo the change
 
 FOR THE OPEN RUN ALONE
-    tldrack playbook show ID --run   the run that is open: how each step stands
+    tldrack playbook show ID --run   the newest open run and how each step stands
     The operator can add the new steps of a draft to that run and leave the playbook as it is. So put work for this one time
     in new steps, and change no other step. To put one before a step that still waits, name it in that step's `after`.
     A step under "added" joined the run before. To name one in `after`, put it in your file as `--run` prints it, with the
@@ -73,6 +73,8 @@ THE PLAYBOOK
     summary      optional, at most {PLAYBOOK_SUMMARY_MAX} characters
     learn        "ask" (the default): the operator picks what a run adds to the playbook. "auto": a finished run adds the
                  caveats marked for the next run by itself. Choose "auto" only when the operator asked for it
+    parallel     optional, false by default. Keep the existing value. Only enable when the operator wants concurrent runs
+                 that can work in the same directories
     steps        at most {PLAYBOOK_STEPS_MAX}
 
 EVERY STEP
@@ -84,7 +86,7 @@ EVERY STEP
 
 AN AGENT STEP
     directory    a saved launch directory, as an absolute path. `check` names the saved ones when it is none of them.
-                 Two steps never work in one directory at once
+                 Within each run, steps in one directory work one at a time
     instruction  the whole job, at most {PLAYBOOK_INSTRUCTION_MAX} characters. The agent reads this step and the result lines
                  of the steps in its `after`, and nothing else. Name each change it makes outside its directory, such as a
                  push or a merge: RUN approves what is written here and nothing more

@@ -281,6 +281,29 @@ describe('a playbook of two directories and a step after both', { timeout: 330_0
         }
     });
 
+    test('parallel runs start two agents in one directory and STOP targets the selected run after reload', async () => {
+        await build_playbook(board, 'Watering reports', [{ directory: fern, title: FERN, instruction: 'Report each watering.' }]);
+        await press('Parallel');
+        const sessions: string[] = [];
+        for (const [button, note] of [['RUN', 'North'], ['Run another', 'South']] as const) {
+            await press(button);
+            await board.getByLabel('Note for this run').fill(note);
+            await press('START THE RUN');
+            sessions.push(await step_session_in(fern, sessions));
+            assert.ok((await worker_brief(sessions.at(-1)!)).said.includes(note));
+        }
+        await board.reload();
+        const active = board.getByRole('group', { name: 'Active runs' });
+        await active.getByRole('button', { name: /North/ }).click({ timeout: UI_TIMEOUT_MS });
+        await active.locator('[aria-pressed=true]', { hasText: 'North' }).waitFor({ timeout: UI_TIMEOUT_MS });
+        await press('STOP');
+        await press('STOP? PRESS AGAIN');
+        await press('Back to live run');
+        await active.locator('[aria-pressed=true]', { hasText: 'South' }).waitFor({ timeout: UI_TIMEOUT_MS });
+        await run_is('RUNNING');
+        assert.equal(await active.getByRole('button').count(), 1);
+    });
+
     test('neither page met a problem that the journey did not make', () => {
         const refused = watch(board).problems().filter((line) => !NOBODY_THERE.test(line) && !SWITCHED_OFF.test(line));
         assert.equal(refused.length, 2, refused.join('\n')); // the RUN, as an answer and as a console line

@@ -1,10 +1,20 @@
 <script setup lang="ts">
-import { mdiFolderOutline, mdiRobotOutline, mdiAccountOutline, mdiDragVertical } from '@mdi/js';
+import ToolButton from './ToolButton.vue';
+import {
+    mdiContentDuplicate,
+    mdiPencilOutline,
+    mdiArchiveOutline,
+    mdiTrashCanOutline,
+    mdiFolderOutline,
+    mdiRobotOutline,
+    mdiAccountOutline,
+    mdiDragVertical,
+} from '@mdi/js';
 import { computed, watch } from 'vue';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import ArchivedPlaybooks from './ArchivedPlaybooks.vue';
 import type { Book, Desk, PlaybooksDesk } from './playbooks-client.ts';
-import { ARM_MS, DELETE_WARNING, WRITER_WORDS } from './run-view.ts';
+import { ARM_MS, DELETE_WARNING, WRITER_WORDS, needs_operator } from './run-view.ts';
 
 const props = defineProps<{
     books: readonly Book[];
@@ -22,6 +32,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
     select: [key: string];
+    run: [id: string];
     add: [directory: string | null];
     blank: [];
     describe: [];
@@ -52,7 +63,14 @@ function drag(event: DragEvent, directory: string | null) {
         <div class="heading">
             <h2>Playbooks</h2>
             <button class="board-btn" @click="emit('blank')">+ New</button>
-            <button class="board-btn" :aria-expanded="describing" @click="emit('describe')">DESCRIBE IT</button>
+            <ToolButton
+                class="secondary"
+                :icon="mdiPencilOutline"
+                label="DESCRIBE IT"
+                caption
+                :aria-expanded="describing"
+                @click="emit('describe')"
+            />
         </div>
         <section v-if="writing.length" class="writers" aria-label="Being written">
             <h2>Being written · {{ writing.length }}</h2>
@@ -78,46 +96,72 @@ function drag(event: DragEvent, directory: string | null) {
             </button>
             <h2 v-if="books.length" class="rest">Saved</h2>
         </template>
-        <button
-            v-for="book in books"
-            :key="book.key"
-            class="book"
-            :aria-pressed="book.key === shown?.key"
-            @click="emit('select', book.key)"
-        >
-            <strong>{{ book.title }}</strong>
-            <span
-                >{{ book.steps }} {{ book.steps === 1 ? 'step' : 'steps' }}
-                <b v-if="book.state" :class="{ ask: book.state === 'needs you' }">· {{ book.state }}</b></span
-            >
-            <span v-if="book.last_run">
-                Last run · {{ book.last_run.state }} ·
-                {{ new Date(book.last_run.ended_at * 1000).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) }}
-            </span>
-        </button>
-        <div v-if="building && shown && !shown.draft" class="hands">
-            <button class="board-btn" :disabled="!!shown.acting" @click="emit('duplicate')">Duplicate</button>
-            <button
-                class="board-btn"
-                :disabled="!!shown.acting"
-                title="Takes this playbook out of the list. You can bring it back."
-                @click="press('archive', () => desk.archive(shown!.key))"
-            >
-                {{ shown.acting === 'archive' ? 'ARCHIVING…' : armed === 'archive' ? 'ARCHIVE? PRESS AGAIN' : 'Archive' }}
+        <div v-for="book in books" :key="book.key" class="entry" :class="{ current: book.key === shown?.key }">
+            <button class="book" :aria-pressed="book.key === shown?.key" @click="emit('select', book.key)">
+                <strong>{{ book.title }}</strong>
+                <span
+                    >{{ book.steps }} {{ book.steps === 1 ? 'step' : 'steps' }}
+                    <b v-if="book.state" :class="{ ask: book.state === 'needs you' }">· {{ book.state }}</b>
+                </span>
+                <span v-if="book.last_run">
+                    Last run · {{ book.last_run.state }} ·
+                    {{ new Date(book.last_run.ended_at * 1000).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) }}
+                </span>
             </button>
-            <button class="board-btn" :disabled="!!shown.acting" @click="press('delete', () => desk.remove(shown!.key))">
-                {{ shown.acting === 'delete' ? 'DELETING…' : armed === 'delete' ? 'DELETE? PRESS AGAIN' : 'Delete playbook' }}
-            </button>
-            <p v-if="armed === 'delete'" class="for-good" role="status">{{ DELETE_WARNING }}</p>
+            <div v-if="building && shown?.key === book.key && !book.state" class="hands">
+                <ToolButton :icon="mdiContentDuplicate" label="Duplicate" :disabled="!!book.acting" @click="emit('duplicate')" />
+                <ToolButton
+                    :icon="mdiArchiveOutline"
+                    class="store"
+                    :disabled="!!book.acting"
+                    :label="book.acting === 'archive' ? 'ARCHIVING…' : armed === 'archive' ? 'ARCHIVE? PRESS AGAIN' : 'Archive'"
+                    :caption="armed === 'archive'"
+                    @click="press('archive', () => desk.archive(book.key))"
+                />
+                <ToolButton
+                    :icon="mdiTrashCanOutline"
+                    class="danger"
+                    :disabled="!!book.acting"
+                    :label="book.acting === 'delete' ? 'DELETING…' : armed === 'delete' ? 'DELETE? PRESS AGAIN' : 'Delete playbook'"
+                    :caption="armed === 'delete'"
+                    @click="press('delete', () => desk.remove(book.key))"
+                />
+                <p v-if="armed === 'delete'" class="for-good" role="status">{{ DELETE_WARNING }}</p>
+            </div>
+            <div
+                v-if="
+                    book.key === shown?.key &&
+                    book.open_runs.length &&
+                    (book.editor?.body.parallel || book.open_runs.length > 1 || book.run?.body.parallel)
+                "
+                class="runs"
+                role="group"
+                aria-label="Active runs"
+            >
+                <button
+                    v-for="item in book.open_runs"
+                    :key="item.id"
+                    :aria-pressed="item.id === book.run?.id"
+                    :title="item.note ?? item.id"
+                    :disabled="!!book.acting"
+                    @click="emit('run', item.id)"
+                >
+                    <strong>Run {{ item.seq }}</strong>
+                    <b v-if="item.steps.some(needs_operator)" class="ask">Needs you</b>
+                    <span>{{ item.note || new Date(item.started_at * 1000).toLocaleTimeString() }}</span>
+                </button>
+            </div>
         </div>
         <ArchivedPlaybooks v-if="archived" :count="archived" :desk="desk" />
         <template v-if="building">
             <h2 class="add">Add a step</h2>
-            <p>Click to add or drag onto the board. Drop a directory on an agent step to copy it.</p>
+            <p>Click or drag onto the board. Drop a directory on an agent step to copy it.</p>
             <template v-for="(item, index) in tray" :key="item.label">
                 <h2 v-if="index === 2">Saved directories</h2>
                 <button
                     class="tray"
+                    :class="{ person: index === 1 }"
+                    :title="index > 1 ? item.label : undefined"
                     :disabled="!index && !directories.length"
                     :draggable="!!index || !!directories.length"
                     @dragstart="drag($event, item.directory)"
@@ -154,6 +198,14 @@ h2 {
     gap: 6px;
     margin-bottom: 14px;
 }
+.heading button {
+    padding: 6px 8px;
+    border-radius: 6px;
+    min-height: 32px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+}
 .heading h2 {
     flex-basis: 100%;
 }
@@ -186,24 +238,75 @@ h2 {
 h2.rest {
     margin-top: 18px;
 }
-.hands {
+.entry {
+    margin: 5px 0;
+    border: 1px solid transparent;
+    border-radius: 8px;
+}
+.entry.current {
+    background: var(--tint);
+    border-color: var(--accent);
+}
+.entry .book {
+    margin: 0;
+    padding: 9px;
+    gap: 4px;
+}
+.current .book {
+    border-color: transparent;
+    background: transparent;
+}
+.hands,
+.runs {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 6px;
+    gap: 5px;
+    padding: 0 8px 8px;
+}
+.hands .danger {
+    margin-left: auto;
+}
+.hands button {
+    max-width: 100%;
+}
+.runs button {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px;
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    color: var(--ink);
+    background: var(--paper);
+    width: 100%;
+    padding: 8px;
+    cursor: pointer;
+}
+.runs button[aria-pressed='true'],
+.runs button:hover {
+    border-color: var(--good);
+    color: var(--good);
+}
+.runs span {
+    width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--muted);
 }
 .hands .for-good {
     flex-basis: 100%;
     margin: 0;
     color: var(--warn);
 }
-.hands button {
-    padding: 7px 10px;
-}
 h2.add {
     border-top: 1px solid var(--line);
-    padding-top: 22px;
-    margin-top: 24px;
+    padding-top: 16px;
+    margin-top: 16px;
 }
 p {
     color: var(--muted);
@@ -240,7 +343,7 @@ b {
 b.ask {
     color: var(--warn);
 }
-.book[aria-pressed='true'],
+.draft[aria-pressed='true'],
 .book:hover,
 .tray:hover {
     background: var(--tint);
@@ -254,12 +357,15 @@ b.ask {
     font-size: 13px;
 }
 .tray + h2 {
-    margin: 28px 0 14px;
+    margin: 18px 0 10px;
 }
 svg {
     width: 18px;
     flex: none;
     fill: var(--accent);
+}
+.tray.person svg:first-child {
+    fill: var(--you);
 }
 svg:last-child {
     margin-left: auto;
