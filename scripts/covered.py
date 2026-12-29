@@ -70,7 +70,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from projects import ROOT, SLOWEST, Project, over_budget, projects_at, side_by_side
+from projects import PROJECT_PYTEST, ROOT, SLOWEST, Project, over_budget, projects_at, side_by_side
 from projects import find_projects as _find_projects
 from ratchet import compare, load, project_parser, report, save, tighten
 from typecheck import NOT_SOURCE, targets
@@ -140,8 +140,8 @@ def run_shards(project: Path, tool: Sequence[str], flags: Sequence[str], data: P
     runs = [
         (
             str(shard or rel),
-            [*tool, "run", *flags, "-m", *whole.pytest_args(shard), *report_slowest],
-            {"COVERAGE_FILE": str(data.with_name(f"{data.name}-{shard.index if shard else 0}"))},
+            [*tool, "run", *flags, "-m", *PROJECT_PYTEST, *report_slowest],
+            {"COVERAGE_FILE": str(data.with_name(f"{data.name}-{shard.index if shard else 0}")), **(shard.env if shard else {})},
         )
         for shard in whole.shards() or [None]
     ]
