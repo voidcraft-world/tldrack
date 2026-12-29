@@ -61,6 +61,7 @@ ROUTE = "/state"
 DISK_ROUTE = "/disk"
 VITALS_ROUTE = "/vitals"
 HISTORY_ROUTE = "/history"
+GET_ROUTES = (ROUTE, VITALS_ROUTE, DISK_ROUTE, HISTORY_ROUTE)
 #: `/cloud/start` and `/cloud/stop` → the verb each presses.
 CLOUD_ROUTES = {f"/cloud/{verb}": verb for verb in CLOUD_VERBS}
 #: What `/history` serves when the query names nothing: the whole day, in ten-minute buckets.
@@ -136,10 +137,8 @@ class DevicesPlugin:
             log(line)
 
     def routes(self) -> list[str]:
-        if not self.enabled:
-            return []
-        routes = [ROUTE, VITALS_ROUTE, DISK_ROUTE, HISTORY_ROUTE, *(CLOUD_ROUTES if self._cloud_on() else ())]
-        return [f"/plugin/{self.name}{route}" for route in routes]
+        served = (*GET_ROUTES, *(CLOUD_ROUTES if self._cloud_on() else ())) if self.enabled else ()
+        return [f"/plugin/{self.name}{route}" for route in served]
 
     def busy_reasons(self) -> list[str]:
         """A cloud command outlives a restart, but the new bridge would not know it runs and would let a second one start."""
@@ -303,8 +302,7 @@ class DevicesPlugin:
         if method == "POST" and subpath in CLOUD_ROUTES:
             return self._press(CLOUD_ROUTES[subpath], query, body, headers)
         if method != "GET":
-            routes = ", ".join((ROUTE, VITALS_ROUTE, DISK_ROUTE, HISTORY_ROUTE))
-            return 405, {"ok": False, "plugin": PLUGIN_NAME, "error": f"use GET on {routes}"}
+            return 405, {"ok": False, "plugin": PLUGIN_NAME, "error": f"use GET on {', '.join(GET_ROUTES)}"}
         return self.handle_get(subpath, query)
 
     def _press(self, verb: str, query: Mapping[str, list[str]], body: dict | None, headers: Mapping[str, str] | None) -> tuple:
