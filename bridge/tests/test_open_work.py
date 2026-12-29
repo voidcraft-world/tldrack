@@ -8,6 +8,7 @@ import json
 import subprocess
 import threading
 import time
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -18,9 +19,11 @@ from tldrack.codex_closing import NO_TURN, fold_codex_turn
 from tldrack.transcript import CLOSING_OPENING_MAX_CHARS, CLOSING_TEXT_MAX_CHARS, NO_CLOSING, closing_of, fold_closing
 from tldrack.fixes.engine import FIRST_LINE as FIX_FIRST_LINE
 from tldrack.icons import SessionIconStore
+from tldrack.inbox import Inbox
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
 from tldrack.profiles import Profile, ProfileRegistry
+from tldrack.rack_db import RackDb
 from tldrack.open_work import (
     FALSE_WARNING_COST,
     FINE_TUNE_MODEL,
@@ -2269,14 +2272,14 @@ def end_turn(bridge, text, message_id, conversation=CONVERSATION):
     bridge.hook("Stop", session_id=conversation)
 
 
-def restart(bridge, monkeypatch, *, state="free", conversation=CONVERSATION):
+def restart(bridge, monkeypatch, *, state="free", conversation=CONVERSATION, at=None):
     """A new bridge process: an empty StatusStore and the verdict file read back from disk. The row
     returns the only way an idle session's row can, from Claude's index (the arbiter's new-row path)."""
     store = StatusStore()
     cls = bridge.build(store)
     arbiter = cls.arbiter
     now = time.time()
-    index = {"vc-1": IndexEntry("vc-1", state, now, None, conversation, 1, "x", root=str(bridge.claude_root))}
+    index = {"vc-1": IndexEntry("vc-1", state, at or now, None, conversation, 1, "x", root=str(bridge.claude_root))}
     monkeypatch.setattr(arbiter, "_reader", SimpleNamespace(read=lambda: dict(index), still_running=lambda _: True))
     monkeypatch.setattr(arbiter, "_process_table", lambda: "")
     monkeypatch.setattr(arbiter, "_clock", lambda: now + HOLD_SECONDS)
@@ -2317,6 +2320,21 @@ def test_a_restart_brings_back_the_question_a_turn_ended_on_whatever_the_judge_s
     end_turn(bridge, "Both beds are watered.", "msg_2")
     store, _ = restart(bridge, monkeypatch)
     assert store.get("vc-1")["state"] == "free" and store.get("vc-1")["asking"] is None
+
+
+def test_a_restart_does_not_bring_back_a_question_the_inbox_answered(bridge, monkeypatch, tmp_path):
+    import tldrack.main as main_module
+
+    lineage = "a0a0a0a0-0000-4000-8000-000000000001"
+    monkeypatch.setattr(main_module, "list_tmux_sessions", lambda: {"vc-1": {"lineage": {"id": lineage}}})
+    inbox = Inbox(RackDb(tmp_path / "rack.sqlite"))
+    bridge.build = partial(bridge.build, rack_db=inbox.db)
+    key = inbox.ask(source="lead", title="Fern or moss?", detail="", blocking=True, session_lineage=lineage)["key"]
+    end_turn(bridge, "Both beds are watered.\n\nWhich one do you want planted first?", "msg_1")
+    ended = time.time()
+    assert restart(bridge, monkeypatch, at=ended)[0].get("vc-1")["state"] == "attention", "still open in the inbox"
+    inbox.answer(key, "text", "the fern")
+    assert restart(bridge, monkeypatch, at=ended)[0].get("vc-1")["state"] == "free"
 
 
 def test_a_restored_warning_is_not_shown_twice_and_its_dismiss_still_reaches_the_ledger(bridge, monkeypatch):
@@ -2677,7 +2695,6 @@ def test_a_read_label_given_after_the_pane_was_opened_draws_it_read(bridge, live
 
 def test_operator_tasks_share_one_judge_read_for_claude_and_codex(bridge, tmp_path):
     from tldrack.for_you import OperatorTasks
-    from tldrack.rack_db import RackDb
 
     bridge.tmux_ok()
     db = RackDb(tmp_path / "rack.sqlite")

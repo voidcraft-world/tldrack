@@ -673,6 +673,8 @@ def test_only_a_question_the_bridge_opened_is_the_scope_question(tmp_path):
     assert service.runs.run(run_id)["scope"] is None, "KEEP on the lead's row moves nothing"
     service.inbox.answer(asked, "option", "Through wave 1")
     assert service.runs.run(run_id)["scope"]["wave"] == 1
+    lineage = service.runs.run(run_id)["lead_identity"]
+    assert len(service.inbox.settled_times(lineage)) == 2, "both are its lead's own questions (asks.py)"
 
 
 def test_the_claim_rechecks_the_scope_and_a_repeated_ask_says_its_reason_was_not_recorded(tmp_path):
