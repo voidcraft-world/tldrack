@@ -66,6 +66,7 @@ TARGETS: tuple[tuple[str, str, str, str], ...] = (
     ("tldrack.lead.service", "LeadService.tick", "lead tick", "build"),
     ("tldrack.lead.plan_link", "annotate", "plan_link.annotate", "build"),
     ("tldrack.plans", "PlanStore.view", "PlanStore.view", "build"),
+    ("tldrack.plans", "PlanStore.answer", "PlanStore.answer", "build"),
     ("tldrack.plans", "PlanStore.plan_for_path", "PlanStore.plan_for_path", "build"),
     ("tldrack.plans", "PlanLook._look", "PlanStore.plan_for_path", "build"),  # the same question, asked once for each path
     ("tldrack.plan_doc", "view", "plan_doc.view", "build"),

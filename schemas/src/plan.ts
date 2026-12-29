@@ -100,6 +100,17 @@ export const plan_schema = z.object({
 });
 export type Plan = z.infer<typeof plan_schema>;
 
+/** A plan's steps by status: `done` out of `owed` (a dropped step is not owed). */
+export const plan_counts_schema = z.object({
+    done: z.number().int(),
+    doing: z.number().int(),
+    ready: z.number().int(),
+    waiting: z.number().int(),
+    dropped: z.number().int(),
+    owed: z.number().int(),
+});
+export type PlanCounts = z.infer<typeof plan_counts_schema>;
+
 /** One plan as the bridge last heard it from the CLI (`bridge/tldrack/plans.py`). */
 export const synced_plan_schema = z.object({
     key: z.string().regex(PLAN_KEY),
@@ -118,18 +129,11 @@ export const synced_plan_schema = z.object({
      *  that keeps no mark: no button is drawn. Owned by `bridge/tldrack/plans.py` — see the note there. */
     completed_at: z.number().nullable().optional(),
     plan: plan_schema,
-    /** Each step's wave and status by step id, and the counts: `done` out of `owed` (a dropped step is not owed). */
+    /** Each step's wave and status by step id, and the counts. */
     view: z.object({
         wave: z.record(z.string(), z.number().int().min(1)),
         status: z.record(z.string(), z.enum(PLAN_STEP_STATUSES)),
-        progress: z.object({
-            done: z.number().int(),
-            doing: z.number().int(),
-            ready: z.number().int(),
-            waiting: z.number().int(),
-            dropped: z.number().int(),
-            owed: z.number().int(),
-        }),
+        progress: plan_counts_schema,
     }),
 });
 export type SyncedPlan = z.infer<typeof synced_plan_schema>;
@@ -180,6 +184,50 @@ export const plans_state_schema = z.object({
     plans: z.array(synced_plan_schema).max(PLANS_MAX),
 });
 export type PlansState = z.infer<typeof plans_state_schema>;
+
+/**
+ * The smaller answers of `GET /plans`: `?list=1` and `?key=<key>`, and `&known=<revision>` on any of its three shapes. What
+ * each holds, what a revision is and how an older bridge answers: owned by `bridge/tldrack/plans.py` (§ the smaller answers)
+ * — see the note there. `tests/fixtures/plan-vectors.json` holds one answer of each kind (`answers`), and the bridge's tests
+ * hold its own answers to the same file.
+ */
+export const PLAN_LIST_FORMAT = 'tldrack-plan-list/1';
+export const PLAN_DETAIL_FORMAT = 'tldrack-plan-detail/1';
+/** Opaque: compared, never read. */
+export const plan_revision_schema = z.string().min(1).max(64);
+
+/** A plan in a list. It has no step: what draws, picks or counts one takes the plan itself (`?key=`). */
+export const plan_summary_schema = z.object({
+    ...synced_plan_schema.pick({ key: true, path: true, synced_at: true, followers: true, has_page: true }).shape,
+    /** Of this row: the same as its detail's. */
+    revision: plan_revision_schema,
+    directory: z.string().min(1).max(4096),
+    completed_at: z.number().nullable(),
+    title: plan_schema.shape.title,
+    progress: plan_counts_schema,
+});
+export type PlanSummary = z.infer<typeof plan_summary_schema>;
+
+/** Any shape asked for with `known`, when nothing moved. */
+export const plans_unchanged_schema = z.object({ unchanged: z.literal(true), revision: plan_revision_schema });
+
+/** `GET /plans?list=1`. */
+export const plan_list_schema = z.object({
+    format: z.literal(PLAN_LIST_FORMAT),
+    /** Of the whole list: it moves when any row does, and when one comes or goes. */
+    revision: plan_revision_schema,
+    plans: z.array(plan_summary_schema).max(PLANS_MAX),
+});
+export type PlanList = z.infer<typeof plan_list_schema>;
+
+/** `GET /plans?key=<key>`. Both null: the mirror has no such plan. */
+export const plan_detail_schema = z.object({
+    format: z.literal(PLAN_DETAIL_FORMAT),
+    key: z.string().regex(PLAN_KEY),
+    revision: plan_revision_schema.nullable(),
+    plan: synced_plan_schema.nullable(),
+});
+export type PlanDetail = z.infer<typeof plan_detail_schema>;
 
 /**
  * A session's own checklist: a Markdown file of `- [ ]` items the CLI parses and syncs, owned by the session's

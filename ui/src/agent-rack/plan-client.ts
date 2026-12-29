@@ -10,6 +10,8 @@
  * on each plan), and which plan step a run step delivers arrives on the run step (`plan_step`). This
  * file only joins what the bridge said, so the card cannot disagree with the plan's own page.
  *
+ * How the plans are read, whole or in part: owned by `plan-reads.ts` — see the note there.
+ *
  * A poll, not a snapshot key, like `lead-client.ts`: `GET /plans` on an older bridge answers 404,
  * which grows no card.
  *
@@ -18,9 +20,7 @@
 import type { LeadRun, LeadState, LeadStep, SessionLead, SessionWorker } from '@tldrack/schemas/lead.ts';
 import {
     PLAN_KEY,
-    PLANS_MAX,
     plan_ask_response_schema,
-    synced_plan_schema,
     type PlanAskRequest,
     type PlansState,
     type PlanStepStatus,
@@ -28,7 +28,8 @@ import {
 } from '@tldrack/schemas/plan.ts';
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 import { run_progress } from './lead-client.ts';
-import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from './plugin-poller.ts';
+import { create_plans_reader } from './plan-reads.ts';
+import { create_plugin_poller, type PluginPoller } from './plugin-poller.ts';
 import type { BaseUrl, FetchImpl, PollerIoDeps } from './worktree-client.ts';
 
 export type { PlanAskRequest, PlansState, PlanStepStatus, SyncedPlan };
@@ -41,24 +42,8 @@ const NOW_SHOWN = 8;
 
 // ── state ───────────────────────────────────────────────────────────────────
 
-/** `/plans`'s body, or null when it is not one. A plan this page cannot read is dropped alone. */
-export function parse_plans_state(body: unknown): PlansState | null {
-    const plans = (body as { plans?: unknown } | null)?.plans;
-    if (!Array.isArray(plans)) return null;
-    return {
-        plans: plans.slice(0, PLANS_MAX).flatMap((plan) => {
-            const parsed = synced_plan_schema.safeParse(plan);
-            return parsed.success ? [parsed.data] : [];
-        }),
-    };
-}
-
 export function plans_signature(state: PlansState | null): string {
     return state ? JSON.stringify(state) : '';
-}
-
-export function fetch_plans_state(base_url: BaseUrl, fetch_impl?: FetchImpl): Promise<PlansState | null> {
-    return fetch_plugin_state(base_url, '/plans', parse_plans_state, fetch_impl);
 }
 
 export interface PlansPollerDeps extends PollerIoDeps {
@@ -71,10 +56,15 @@ export interface PlansPollerDeps extends PollerIoDeps {
 export type PlansPoller = PluginPoller<PlansState>;
 
 export function create_plans_poller(deps: PlansPollerDeps): PlansPoller {
+    // Plans that did not move come back as the same object, so their megabytes are not written out again to compare them.
+    let signed: { state: PlansState | null; signature: string } = { state: null, signature: '' };
     return create_plugin_poller({
         ...deps,
-        fetch: (do_fetch) => fetch_plans_state(deps.base_url, do_fetch),
-        signature: plans_signature,
+        fetch: create_plans_reader(deps.base_url),
+        signature: (state) => {
+            if (state !== signed.state) signed = { state, signature: plans_signature(state) };
+            return signed.signature;
+        },
         poll_interval_ms: deps.poll_interval_ms ?? PLANS_POLL_MS,
     });
 }

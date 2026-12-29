@@ -23,7 +23,8 @@ no step is ticked, a later push keeps the mark, and only the operator's REOPEN (
 What it answers:
 
 - `GET /plans`: every mirrored plan with `view`, each step's wave and status and the counts, computed
-  here by `plan_doc.view` so the page draws without redoing the plan's arithmetic.
+  here by `plan_doc.view` so the page draws without redoing the plan's arithmetic. Two smaller answers are
+  asked for by a parameter (below).
 - `GET /plan/page?plan=<key>`: the pushed page, served sandboxed (`PAGE_POLICY`). It is a document an
   agent wrote, so it gets an opaque origin, no network and no way to call this bridge, whatever its
   script does. The same reasoning as the artifact viewer's (`plugins/agent-canvas`), one layer down:
@@ -31,6 +32,27 @@ What it answers:
 - which plan a session follows (`plan_of_follower`), and which plan a path means (`plan_for_path`,
   which also answers the file an import read, so a LEAD run started on the old Markdown follows the
   plan that replaced it).
+
+THE SMALLER ANSWERS (`answer`). Every plan whole is megabytes on a rack with a library of them, and pages poll it.
+So a page may ask for less, and the plain `GET /plans` stays what it was for one that does not:
+
+- `?list=1`: one light row per plan (`_summary`), with what a list draws, groups, searches and joins by, and no step;
+- `?key=<key>`: that plan's whole row. `plan: null` when the mirror has none: a 404 is only ever an older bridge;
+- `?known=<revision>`, with any of the three: `unchanged: true` and no plan, when nothing moved since the answer that
+  carried that `revision`. Nothing is built for it.
+
+`format` names the two new shapes. An older bridge ignores a parameter it does not know and sends every plan whole, with no
+`format`, and so does this one for a version of the list it does not write: that is how a page tells. The wire:
+`schemas/src/plan.ts`; the page's half: `ui/src/agent-rack/plan-reads.ts`.
+
+WHAT A REVISION IS. Each row gets a new random mark in every write that changes it (`_touch`): a push, the operator's mark,
+a follower that left for another plan. A row's revision is that mark and whether its page is on disk; the revision of all is
+a hash of this bridge's own random mark (`_life`) and the rows' revisions, so a forgotten plan moves it too, and an empty
+mirror's is another one after a restart. The marks live in memory: no revision outlives the bridge that gave it or is another
+bridge's. It is compared for being the same, never for being later, and it has moved by the time the write returns, so a page
+that is told of the write and asks with the one it holds gets the change.
+The page sends it back by itself, not the browser: these answers are `no-store`, because a plan's text and paths do not belong
+in a browser's cache on disk (`revalidate.py` is for answers that may).
 
 WHO FOLLOWS. A session follows the plan it last pushed. It is recorded by its lineage id, never its
 name: a rename then needs no migration, and a new session under a reused name does not inherit a
@@ -50,6 +72,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import threading
 import time
 from collections.abc import Callable
@@ -71,6 +94,11 @@ MAX_PAGE_BYTES = 1024 * 1024
 MAX_PLAN_BODY_BYTES = 3 * 1024 * 1024
 KEY = re.compile(r"[0-9a-f]{16}")
 LINEAGE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+#: The two smaller answers' `format` (module note), and the one version of the list written here, as `?list=` asks for it.
+LIST_FORMAT = "tldrack-plan-list/1"
+DETAIL_FORMAT = "tldrack-plan-detail/1"
+LIST_VERSION = "1"
 
 PAGE_POLICY = (
     "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
@@ -136,6 +164,12 @@ class PlanStore:
         self._clock = clock
         self._lock = threading.Lock()
         self._plans: dict[str, dict] = self._load()
+        self._life = secrets.token_hex(8)
+        #: By key, for the rows held and no other: each row's mark, and its title and counts once a list asked for them.
+        self._marks: dict[str, str] = {}
+        self._headlines: dict[str, dict] = {}
+        for key in self._plans:
+            self._touch(key)
 
     # ── the file ────────────────────────────────────────────────────────────
 
@@ -179,8 +213,15 @@ class PlanStore:
     def _save(self) -> None:
         atomic_write(self._index(), json.dumps({"version": 1, "plans": self._plans}, ensure_ascii=False), "the plan mirror")
 
+    def _touch(self, key: str) -> None:
+        """The row at `key` is another one from here on: every write that changes a row calls this, under the lock."""
+        self._marks[key] = secrets.token_hex(8)
+        self._headlines.pop(key, None)
+
     def _forget(self, key: str) -> None:
         self._plans.pop(key, None)
+        self._marks.pop(key, None)
+        self._headlines.pop(key, None)
         try:
             self._page_file(key).unlink()
         except OSError:
@@ -211,9 +252,10 @@ class PlanStore:
             held = self._plans.get(key) or {}
             followers = list(held.get("followers") or [])
             if follower is not None and LINEAGE.fullmatch(follower):
-                for other in self._plans.values():  # a session follows one plan: the one it last pushed
+                for other_key, other in self._plans.items():  # a session follows one plan: the one it last pushed
                     if follower in other["followers"]:
                         other["followers"].remove(follower)
+                        self._touch(other_key)
                 followers = [*(item for item in followers if item != follower), follower][-MAX_FOLLOWERS:]
             self._plans[key] = {
                 "path": path,
@@ -223,6 +265,7 @@ class PlanStore:
                 "completed_at": held.get("completed_at"),
                 "plan": plan_doc.canonical(plan),
             }
+            self._touch(key)
             if page is not None:
                 atomic_write(self._page_file(key), page, "the plan page")
             self._prune()
@@ -252,6 +295,7 @@ class PlanStore:
                 return None
             if completed != (row["completed_at"] is not None):
                 row["completed_at"] = self._clock() if completed else None
+                self._touch(key)
                 self._save()
             return self._row(key)
 
@@ -271,11 +315,57 @@ class PlanStore:
             "view": plan_doc.view(row["plan"]),
         }
 
+    def _newest_first(self) -> list[str]:
+        return sorted(self._plans, key=lambda key: self._plans[key]["synced_at"], reverse=True)
+
     def view(self) -> dict:
-        """`GET /plans`: every mirrored plan, the newest push first."""
+        """Every mirrored plan whole, the newest push first."""
         with self._lock:
-            keys = sorted(self._plans, key=lambda key: self._plans[key]["synced_at"], reverse=True)
-            return {"plans": [self._row(key) for key in keys]}
+            return {"plans": [self._row(key) for key in self._newest_first()]}
+
+    def _revision(self, key: str) -> str:
+        return f"{self._marks[key]}{'p' if self._page_file(key).is_file() else ''}"
+
+    def _summary(self, key: str, revision: str) -> dict:
+        """A plan in a list: what is not here takes the plan itself (`?key=`)."""
+        row = self._plans[key]
+        headline = self._headlines.get(key)
+        if headline is None:
+            headline = {"title": row["plan"]["title"], "progress": plan_doc.progress(row["plan"])}
+            self._headlines[key] = headline
+        return {
+            "key": key,
+            "revision": revision,
+            "path": row["path"],
+            "directory": row["directory"],
+            "synced_at": row["synced_at"],
+            "followers": list(row["followers"]),
+            "has_page": revision.endswith("p"),
+            "completed_at": row["completed_at"],
+            **headline,
+        }
+
+    def answer(self, *, version: str | None = None, key: str | None = None, known: str | None = None) -> dict:
+        """`GET /plans` (module note: the smaller answers). `version` is `?list=`, `key` one plan, `known` the revision the
+        page holds. The revision and the rows are read under one lock, so a push lands before both or after both."""
+        with self._lock:
+            if key is not None:
+                held = key in self._plans
+                revision = self._revision(key) if held else None
+                told = {"format": DETAIL_FORMAT, "key": key, "revision": revision}
+                if held and known == revision:
+                    return {**told, "unchanged": True}
+                return {**told, "plan": self._row(key) if held else None}
+            revisions = {each: self._revision(each) for each in self._newest_first()}
+            said = f"{self._life};" + "".join(f"{each}:{own};" for each, own in revisions.items())
+            whole = hashlib.sha256(said.encode()).hexdigest()[:32]
+            told = {"format": LIST_FORMAT} if version == LIST_VERSION else {}
+            told["revision"] = whole
+            if known == whole:
+                return {**told, "unchanged": True}
+            if version == LIST_VERSION:
+                return {**told, "plans": [self._summary(each, own) for each, own in revisions.items()]}
+            return {**told, "plans": [self._row(each) for each in revisions]}
 
     def get(self, key: object) -> dict | None:
         with self._lock:

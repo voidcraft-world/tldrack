@@ -40,6 +40,10 @@ interpreter.
 (`worktree_state_revalidated`). Its git half is kept for four seconds. `worktree_state_cold` is the build of a read that ran git again,
 `worktree_state_unchanged` of one that did not.
 
+`/plans` is asked again each time as a page asks that wants less (`bridge/tldrack/plans.py` § the smaller answers): `plans_list` is the light
+list, `plans_unchanged` the same question with the revision it gave. A bridge from before them sends every plan whole to the first and gives no
+revision for the second. So the same harness on both sides of that change holds the list to what the page got for the same question.
+
 A STALE READ is an answer that began longer after a change than its route may take to show it, and does not show it. The bridge
 answers a star, a plan and a merge setting from its own memory or store, so the next read must. A commit is git's, and the route may be
 `WORKTREE_LAG_SECONDS` behind.
@@ -53,8 +57,9 @@ LAUNCHES are counted twice. `launched_*` is exact: the probe hears each one in t
 One that was seen only before it became its own program is `unnamed`.
 The probe's notes are for a little longer than the window (`noted_seconds`), so `launch_coverage` holds the one rate to the other.
 
-THE CONTRACT COUNTERS (`CONTRACT_COUNTERS`) are for changes that are not made yet. They read `not reported` until `speed_probe.CONTRACTS` names
-where the product counts them.
+THE CONTRACT COUNTERS (`CONTRACT_COUNTERS`). The first three hold the light list to the plans whole, once, while nothing changes (`map_list`):
+the plans with a row in it, the fields that are missing or say something else, and the rows that carry a whole plan. The rest are for
+changes that are not made yet. They read `not reported` until `speed_probe.CONTRACTS` names where the product counts them.
 
 Stdlib only.
 """
@@ -97,6 +102,15 @@ ROUTES = {
     "worktree_state": "/plugin/worktree/state",
 }
 REVALIDATED = "worktree_state"
+#: `/plans`, asked for the light list. It is no route of its own: its reads have their own name and no pieces.
+LISTED = "plans_list"
+LIST_PATH = "/plans?list=1"
+#: Each field of a row in the light list, and where a whole plan has it.
+LIST_FIELDS: dict[str, tuple[str, ...]] = {
+    **{name: (name,) for name in ("key", "path", "directory", "synced_at", "followers", "has_page", "completed_at")},
+    "title": ("plan", "title"),
+    "progress": ("view", "progress"),
+}
 WINDOWS = ("quiet", "idle", "busy", "mutation")
 READ_WINDOWS = WINDOWS[1:]
 PIECES = ("arrive", "build", "encode", "send", "unattributed", "deliver")
@@ -397,6 +411,33 @@ def read_route(port: int, route: str, number: str, etag: str | None = None, *, p
     return Read(number, route, began, first, ended, status, headers.get("etag"), body)
 
 
+# -- the light list ----------------------------------------------------------------
+
+
+def title_in(body: Any, path: str) -> str | None:
+    """The title of the plan at `path` in an answer to `LIST_PATH`, a light list or every plan whole; None when nothing moved. Pure."""
+    row = next((row for row in body.get("plans") or () if row["path"] == path), None)
+    return None if row is None else str(row["title"] if "title" in row else row["plan"]["title"])
+
+
+def map_list(whole: Any, listed: Any) -> dict[str, int]:
+    """The light list held to every plan whole. A whole plan in the list loses no field and counts as a full body. Pure."""
+    rows = {row["key"]: row for row in listed["plans"]}
+    lost = bodies = 0
+    for plan in whole["plans"]:
+        row = rows.get(plan["key"], {})
+        if "plan" in row:
+            bodies += 1
+            continue
+        for name, (first, *rest) in LIST_FIELDS.items():
+            value = plan[first]
+            for step in rest:
+                value = value[step]
+            lost += name not in row or row[name] != value
+    mapped = sum(plan["key"] in rows for plan in whole["plans"])
+    return {"plans_mapped": mapped, "plan_fields_lost": lost, "plan_full_bodies": bodies}
+
+
 # -- changes, and whether an answer shows them --------------------------------------
 
 
@@ -449,6 +490,8 @@ class Changes:
         path = self.busy.plan_paths[1]
         self.busy.client.need("/plan", {"path": path, "plan": {**self._plan, "title": title}})
         self._changed("plans", lambda body: next(p["plan"]["title"] for p in body["plans"] if p["path"] == path) == title)
+        # One change, and two answers that owe it.
+        self.pending[LISTED] = Change(LISTED, time.monotonic_ns(), lambda body: title_in(body, path) == title)
 
     def merge_setting(self) -> None:
         mode = "auto" if self._mode_now() == "manual" else "manual"
@@ -498,6 +541,8 @@ class Page:
         self.reads: list[Read] = []
         self.raw: list[Read] = []
         self.revalidated: list[Read] = []
+        self.listed: list[Read] = []
+        self.unchanged: list[Read] = []
         self.failed: list[tuple[str, str]] = []
         self.etag: str | None = None
         self._stream: socket.socket | None = None
@@ -521,9 +566,9 @@ class Page:
                 self._stream.shutdown(socket.SHUT_RDWR)
             self._stream.close()
 
-    def ask(self, route: str, etag: str | None = None) -> Read | None:
+    def ask(self, route: str, etag: str | None = None, *, path: str | None = None) -> Read | None:
         try:
-            read = read_route(self.rack.status_port, route, str(next(self.numbers)), etag)
+            read = read_route(self.rack.status_port, route, str(next(self.numbers)), etag, path=path)
         except OSError as exc:
             self.failed.append((route, f"{type(exc).__name__}: {exc}"))
             return None
@@ -544,7 +589,21 @@ class Page:
                     if again is not None:
                         (self.revalidated if again.status == 304 else self.raw).append(again)
                         check(again)
+                if route == "plans":
+                    self._ask_for_less(check)
             yield
+
+    def _ask_for_less(self, check: Callable[[Read], None]) -> None:
+        """The light list, then the same with the revision it gave. Nothing changes between the two: one thread makes both and the changes."""
+        read = self.ask(LISTED, path=LIST_PATH)
+        if read is None:
+            return
+        self.listed.append(read)
+        check(read)
+        revision = json.loads(read.body).get("revision")
+        again = self.ask(LISTED, path=f"{LIST_PATH}&known={revision}") if revision else None
+        if again is not None:
+            (self.unchanged if json.loads(again.body).get("unchanged") else self.listed).append(again)
 
     def of(self, route: str) -> list[Read]:
         return [read for read in self.reads if read.route == route]
@@ -776,6 +835,10 @@ def report_reads(trial: Trial, window: str, page: Page) -> None:
         trial.observe(f"{read.route}_bytes", len(read.body))
     for read in page.revalidated:
         trial.observe(f"{REVALIDATED}_revalidated", read.total_ms)
+    for name, reads in ((LISTED, page.listed), ("plans_unchanged", page.unchanged)):
+        for read in reads:
+            trial.observe(name, read.total_ms)
+            trial.observe(f"{name}_bytes", len(read.body))
     trial.count("asked_again", len(page.raw) + len(page.revalidated))
     trial.count("answered_304", len(page.revalidated))
     for route, why in page.failed:
@@ -803,7 +866,7 @@ def report_profile(
     trial.count("unlabelled_gaps", 0)
     gaps: Counter[str] = Counter()
     lines: list[Timeline] = []
-    for read in [*page.reads, *page.raw, *page.revalidated]:
+    for read in [*page.reads, *page.raw, *page.revalidated, *page.listed, *page.unchanged]:
         record = noted.get(read.number)
         cut: Timeline | str = timeline(read, record) if record is not None else "the bridge has no record of the read"
         if isinstance(cut, str):
@@ -903,7 +966,9 @@ def run_bridge(trial: Trial) -> None:
         if window != "quiet":
             report_reads(trial, window, page)
         if window == "idle":
-            asked = len(page.reads) + len(page.raw) + len(page.revalidated)
+            asked = sum(map(len, (page.reads, page.raw, page.revalidated, page.listed, page.unchanged)))
+            for counter, n in map_list(json.loads(page.of("plans")[-1].body), json.loads(page.listed[-1].body)).items():
+                trial.count(counter, n)
             trial.observe("cpu_per_read", (totals["idle"] - totals["quiet"]) * spent.seconds / max(asked, 1))
             bodies = {route: trial.private_file(f"{route}.json") for route in ROUTES}
             for route, path in bodies.items():
@@ -950,6 +1015,10 @@ def metrics() -> Iterator[Metric]:
     yield Metric(f"{REVALIDATED}_revalidated", "the same route when it answers 304", primary=False)
     yield Metric(f"{REVALIDATED}_cold", "its build when it runs git again", primary=False)
     yield Metric(f"{REVALIDATED}_unchanged", "its build off what it holds", primary=False)
+    yield Metric(LISTED, f"GET {LIST_PATH}, whole, in the windows that read")
+    yield Metric(f"{LISTED}_bytes", "the body of the answer", "B")
+    yield Metric("plans_unchanged", "the same with the revision it gave, when nothing moved", primary=False)
+    yield Metric("plans_unchanged_bytes", "the body of the answer", "B", primary=False)
     for metric, label, _route in PROFILED:
         yield Metric(f"prof_{metric}", f"{label}, with what it calls, in a read")
     yield Metric("prof_run_stores", "the run, inbox and review stores in a read of /lead/state")

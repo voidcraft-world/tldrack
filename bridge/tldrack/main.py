@@ -115,6 +115,7 @@ from tldrack.pane_typist import capture_pane, draft_line, holds_draft
 from tldrack.plan_doc import PlanError
 from tldrack import checklists as checklists_mod
 from tldrack.checklists import ChecklistError, ChecklistStore
+from tldrack.plans import KEY as PLAN_KEY
 from tldrack.plans import MAX_PLAN_BODY_BYTES, PAGE_POLICY, PlanStore
 from tldrack.playbooks.engine import LiveSession, PlaybookEngine
 from tldrack.playbooks.engine import Rack as PlaybookRack
@@ -5622,9 +5623,17 @@ def build_status_handler(
             return plans
 
         def _handle_plans(self) -> None:
+            """GET /plans[?list=1 | ?key=<key>][&known=<revision>]: every plan whole, or the smaller answer asked for
+            (plans.py § the smaller answers)."""
             mirror = self._plan_mirror()
-            if mirror is not None:
-                self._send_json(200, mirror.view())
+            if mirror is None:
+                return
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            version, key, known = (query.get(name, [None])[0] for name in ("list", "key", "known"))
+            if key is not None and not PLAN_KEY.fullmatch(key):
+                self._send_json(400, {"error": "key must be a plan's key: 16 hex digits"})
+                return
+            self._send_json(200, mirror.answer(version=version, key=key, known=known))
 
         def _handle_plan_page(self) -> None:
             """GET /plan/page?plan=<key>: the pushed page, confined by its own response (plans.py `PAGE_POLICY`)."""
