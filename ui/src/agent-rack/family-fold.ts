@@ -137,7 +137,7 @@ export function fold_asks(rows: readonly RackRow[], groups: readonly TaskGroup[]
 
 /** Every worker free and every task group of the parent complete (step 6.5's landed lanes count). */
 export function family_finished(parent: RackRow, rows: readonly RackRow[], groups: readonly TaskGroup[] | undefined): boolean {
-    if (!parent.node_id || parent.playbook_group) return false;
+    if (!parent.node_id || parent.playbook_group || parent.plan_handoff) return false;
     const members = family_members(rows, parent.node_id);
     return (
         members.length > 0 &&
@@ -191,7 +191,7 @@ export function family_readout(
     const total = own.reduce((sum, group) => sum + group.total, 0);
     return {
         workers: members.length,
-        noun: parent.playbook_group ? 'session' : 'worker',
+        noun: parent.playbook_group || parent.plan_handoff ? 'session' : 'worker',
         busy: members.filter((row) => !row.dim && row.state === 'busy').length,
         asks: members.filter(asks).length,
         // Weighted by workers, so a 1-lane group does not count as much as a 10-lane one.

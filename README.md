@@ -91,6 +91,9 @@ The rack is for one operator on one machine and has no login; see [SECURITY.md](
 
 Hover a row’s mark for its meaning.
 
+When a coordinator starts a plan, its dedicated planner appears above it in the rack. **Close?** beside
+an idle planner means you can use its ✕ to close just that session. The coordinator and workers keep running.
+
 | Mark | The row | Set by |
 |:---:|---|---|
 | 🙋 | **Needs you.** The agent asked a question, or wants a permission or a plan approved. A question stays marked until you answer, also while the agent waits in a loop, after its turn ended on it and once you opened the row | the agent's hooks, and the end of its last message |

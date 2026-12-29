@@ -434,6 +434,8 @@ const rows = computed<RackRow[]>(() => {
     if (!data) return [];
     return build_rack_rows({
         sessions: data.sessions,
+        plans: data.plans,
+        lead: data.lead,
         focused: data.focused,
         max_sessions: data.sessions.length,
     });
@@ -1674,6 +1676,17 @@ function visible_actions(row: RackRow): StripAction[] {
     return row.actions.filter((action): action is StripAction => action !== 'rename' && action !== 'focus');
 }
 
+function suggest_close(row: RackRow): boolean {
+    return (
+        !!row.plan_handoff &&
+        (row.state === 'free' || row.state === 'done') &&
+        !row.open_work &&
+        !row.work_done?.answer &&
+        !row.stop_failure &&
+        !row.island
+    );
+}
+
 /** Tooltip for a row's action button. Out of the template because the ✕ has
  *  three states, which is past what a nested ternary there can carry. */
 function action_title(row: RackRow): string {
@@ -1885,7 +1898,7 @@ function is_folded(row: RackRow): boolean {
     return !!row.node_id && folded.value.has(row.node_id);
 }
 function fold_word(row: RackRow): string {
-    return `${is_folded(row) ? 'Open' : 'Fold'} ${row.playbook_group ? 'sessions' : 'workers'}`;
+    return `${is_folded(row) ? 'Open' : 'Fold'} ${row.playbook_group || row.plan_handoff ? 'sessions' : 'workers'}`;
 }
 function toggle_family(row: RackRow): void {
     if (row.node_id) save_fold_choices(choose_fold(fold_choices.value, row.node_id, !is_folded(row)));
@@ -3005,6 +3018,12 @@ onUnmounted(() => {
                             >
                                 <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="role_icons[row.agent_role]" /></svg>
                             </span>
+                            <span
+                                v-if="suggest_close(row) && armed_kill !== row.session && editing !== row.session"
+                                class="fui-tag row__handoff"
+                                title="The coordinator is running this plan. You can close the planner with ✕ and leave the run going."
+                                >Close?</span
+                            >
                             <span
                                 v-if="step_warning_of(row)"
                                 class="fui-tag row__step-limit"
@@ -5264,6 +5283,7 @@ span.mark__open-work {
     display: inline-flex;
     flex: 0 0 auto;
 }
+.row__handoff,
 .row__role-mark {
     color: var(--rack-role);
 }

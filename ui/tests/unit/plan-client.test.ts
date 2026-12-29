@@ -19,6 +19,7 @@ import {
 } from '../../src/agent-rack/plan-client.ts';
 import { LEAD_DECISIONS_SLOT_ID, NEXT_STEP_SLOT_ID, PLAN_SLOT_ID } from '../../src/agent-rack/agent-canvas.ts';
 import { parse_session_row } from '../../src/engine/terminal/terminal-status-logic.ts';
+import { build_rack_rows, type RackSession } from '../../src/engine/terminal/multi-terminal-layout.ts';
 import { build_rack_payload } from '../../src/engine/terminal/rack-view.ts';
 import type { LeadRun, LeadState, LeadStep } from '@tldrack/schemas/lead.ts';
 import type { Plan } from '@tldrack/schemas/plan.ts';
@@ -293,5 +294,49 @@ describe('the payload', () => {
         assert.match(source, /return !!data\?\.plans && !!row\?\.lead && !row\.lead\.run && !plan_view\.value;/);
         const pick = readFileSync(new URL('../../src/agent-rack/PlanPick.vue', import.meta.url), 'utf8');
         assert.match(pick, /PLANS_PAGE/);
+    });
+});
+
+describe('a dedicated planner handing off to a live coordinator', () => {
+    const planner: RackSession = { session: 'renamed', live: true, state: 'free', lineage: { id: LINEAGE, purpose: 'plan' } };
+    const lead: RackSession = {
+        session: 'lead-1', live: true, state: 'busy', lineage: { id: 'leader' }, lead: { run: 'R7', open_decisions: 0 },
+    };
+    const worker: RackSession = { session: 'child', live: true, state: 'attention', lineage: { id: 'child', parent_id: 'leader' } };
+    const plan = synced({ followers: ['leader', LINEAGE, 'follower'] });
+    function layout(sessions: RackSession[], runs = [run([])], plans = [plan]) {
+        return build_rack_rows({ sessions, plans: { plans }, lead: { runs }, max_sessions: 10, focused: 'child' })
+            .filter((row) => row.kind === 'session');
+    }
+
+    test('the planner comes first, keeps the coordinator’s subtree intact and leaves no ghost when closed', () => {
+        const linked = layout([worker, lead, planner]);
+        assert.deepEqual(linked.map((row) => [row.session, row.depth]), [['renamed', 0], ['lead-1', 1], ['child', 2]]);
+        assert.deepEqual(linked.map((row) => row.plan_handoff), [true, undefined, undefined]);
+        assert.equal(linked[0].attention_count, 1);
+        assert.equal(linked[2].focused, true);
+        assert.deepEqual(lead.lineage, { id: 'leader' });
+        assert.deepEqual(layout([worker, lead]).map((row) => [row.session, row.depth]), [['lead-1', 0], ['child', 1]]);
+    });
+
+    test('no handoff on a stale poll, another plan or a coordinator that already has a parent', () => {
+        const pair = [planner, lead];
+        for (const rows of [
+            layout(pair, []), layout(pair, [run([])], []), layout(pair, [run([], { plan_key: null })]),
+            layout(pair, [run([], { state: 'ended' })]), layout(pair, [run([], { lead_live: false })]),
+            layout(pair, [run([], { lead_session: 'former' })]), layout(pair, [run([], { id: 'R8' })]),
+            layout(pair, [run([], { plan_key: 'aaaaaaaaaaaaaaaa' })]),
+            layout([planner, { ...lead, live: false }]), layout([{ ...planner, live: false }, lead]),
+            layout([planner, { ...lead, lineage: { id: 'leader', parent_id: 'other' } }]),
+        ]) assert.ok(!rows.some((row) => row.plan_handoff));
+    });
+
+    test('never choose an ordinary follower, reused name, duplicate identity or ambiguous planner', () => {
+        for (const authors of [
+            [{ ...planner, lineage: { id: LINEAGE } }],
+            [{ ...planner, lineage: { id: 'different', purpose: 'plan' as const } }],
+            [planner, { ...planner, session: 'copy' }],
+            [planner, { ...planner, session: 'another', lineage: { id: 'follower', purpose: 'plan' as const } }],
+        ]) assert.equal(layout([lead, ...authors]).find((row) => row.session === lead.session)?.depth, 0);
     });
 });

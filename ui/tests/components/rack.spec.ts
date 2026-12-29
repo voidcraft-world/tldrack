@@ -856,3 +856,42 @@ test('density changes spacing while keeping session emojis and worktree status w
     }
     view.unmount();
 });
+
+test('the handoff keeps an idle coordinator visible and only suggests closing its idle planner', async () => {
+    const { view, names } = list();
+    const planner = { session: 'writer', state: 'free', live: true, lineage: { id: 'author', purpose: 'plan' } } as const;
+    const coordinator = { session: 'coordinator', state: 'free', live: true, lineage: { id: 'lead' }, lead: { run: 'R7', open_decisions: 0 } } as const;
+    const key = 'bbbbbbbbbbbbbbbb';
+    const handoff = {
+        focused: null,
+        plans: { plans: [{ key, followers: ['author', 'lead'] }] } as RackPayload['plans'],
+        lead: { runs: [{ id: 'R7', state: 'open', lead_live: true, lead_session: 'coordinator', plan_key: key }] } as RackPayload['lead'],
+    };
+    const show = (extra: Partial<RackPayload['sessions'][number]>) =>
+        update({ ...handoff, sessions: [coordinator, { ...planner, ...extra }] });
+    for (const state of ['busy', 'background', 'attention', 'unknown'] as const) {
+        await show({ state });
+        expect(view.find('.row__handoff').exists()).toBe(false);
+    }
+    await show({ open_work: { p: 0.9 } });
+    expect(view.find('.row__handoff').exists()).toBe(false);
+    await show({ state: 'done' });
+    expect(view.get('.row__handoff').text()).toBe('Close?');
+    await show({});
+    expect(names()).toEqual(['writer', 'coordinator']);
+    const author = view.get('.row--family');
+    expect(author.get('.row__handoff').attributes('title')).toContain('coordinator');
+    expect(view.get('.row--child .row__name').text()).toBe('coordinator');
+    const close = () => author.get('.row__btn--danger').trigger('click');
+    expect(send).not.toHaveBeenCalled();
+    await close();
+    expect(send).not.toHaveBeenCalled();
+    expect(author.find('.row__handoff').exists()).toBe(false);
+    expect(author.get('.row__btn--armed').text()).toBe('CLOSE?');
+    await close();
+    expect(send.mock.calls.filter(([action]) => action !== 'metric')).toEqual([['kill', 'writer', undefined]]);
+    await update({ ...handoff, sessions: [coordinator] });
+    expect(names()).toEqual(['coordinator']);
+    expect(view.find('.row--child').exists()).toBe(false);
+    view.unmount();
+});

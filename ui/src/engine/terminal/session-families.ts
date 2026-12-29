@@ -1,5 +1,5 @@
 import type { PlaybookGroup } from '@tldrack/schemas/playbook-session.ts';
-import type { RackSession } from './multi-terminal-layout.ts';
+import type { RackInput, RackSession } from './multi-terminal-layout.ts';
 
 export interface SessionNode {
     id: string;
@@ -10,6 +10,7 @@ export interface SessionNode {
     children: SessionNode[];
     count: number;
     attention: number;
+    plan_handoff?: true;
     rank: number;
 }
 
@@ -39,7 +40,11 @@ function group_progress({ title, run }: PlaybookGroup): Pick<RackSession, 'progr
  * them stand under a head the page makes (`playbook:P-…`), and each keeps its place while the others come and go. One that
  * another session started stays under that session.
  */
-export function session_families(sessions: readonly RackSession[], rank: (entry: RackSession) => number): SessionNode[] {
+export function session_families(
+    sessions: readonly RackSession[],
+    rank: (entry: RackSession) => number,
+    handoffs?: Pick<RackInput, 'lead' | 'plans'>
+): SessionNode[] {
     const nodes = new Map<string, SessionNode>();
     const by_identity = new Map<string, SessionNode>();
     const duplicate_ids = new Set<string>();
@@ -98,6 +103,26 @@ export function session_families(sessions: readonly RackSession[], rank: (entry:
         }
         parents.set(node.id, id);
         head.children.push(node);
+    }
+    // Only the list shows a handoff. Join two live roots for this render, leaving the coordinator's
+    // real lineage intact so closing the planner never leaves a 'parent closed' row. A coordinator
+    // also pushes the plan, so neither the first nor the latest follower identifies its planner.
+    if (handoffs?.plans && handoffs.lead) {
+        for (const lead of sessions_by_id) {
+            const run_id = lead.entry.lead?.run;
+            if (!run_id || !lead.entry.live || parents.has(lead.id)) continue;
+            const run = handoffs.lead.runs.find((r) => r.id === run_id);
+            if (!run?.plan_key || run.state !== 'open' || !run.lead_live || run.lead_session !== lead.entry.session) continue;
+            const plan = handoffs.plans.plans.find((p) => p.key === run.plan_key);
+            const planners = plan?.followers.map((id) => by_identity.get(id)).filter((node) => node?.entry.lineage?.purpose === 'plan');
+            const planner = planners?.length === 1 ? planners[0] : undefined;
+            if (!planner || parents.has(planner.id) || planner.children.length) continue;
+            const author = planner.entry;
+            if (!author.live || author.lead || author.worker || author.paused || lead.entry.paused) continue;
+            planner.plan_handoff = true;
+            parents.set(lead.id, planner.id);
+            planner.children.push(lead);
+        }
     }
     const compare = (a: SessionNode, b: SessionNode): number => a.rank - b.rank || a.entry.session.localeCompare(b.entry.session);
     const fold = (node: SessionNode): void => {
