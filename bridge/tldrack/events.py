@@ -118,6 +118,12 @@ class ChangeHints:
     THE ORDER THAT MAKES IT TRUE: commit, then `changed`. A read that begins after rev N was heard sees every change up to
     N, also when two threads' hints cross on the way: the lower one's change was committed before the higher was counted.
 
+    A REV IS NOT A ROUTE'S OWN REVISION, and the two are never compared. A route may let a page say which answer it holds
+    (`?known=`): that is about content, and says whether what came is new. A rev says only WHEN to read. So a page answers a
+    hint with a read that carries the revision of its last ANSWER, never the hint's rev, and "unchanged" is a whole answer
+    to it. This asks one thing of the route: its revision has moved before `changed` is called. One that is worked out from
+    what is stored has. A stamp kept beside it must be set first, or that read is told "unchanged" of the very change.
+
     ADVERTISED MEANS COMPLETE. `advertise(domain)` is called once every way that domain's answer can change calls `changed`,
     and only then is its count in `/snapshot`. A page may rest a poll on an advertised domain and on no other: with one
     silent writer left, a count that did not move would be a lie. A hint of a domain not advertised yet is still sent, and
