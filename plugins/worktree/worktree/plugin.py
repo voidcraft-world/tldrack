@@ -1430,7 +1430,8 @@ class WorktreePlugin:
         auto.archived, pin_failure = self._pin_archive(branch, row.get("oid"))
         if pin_failure is not None:
             return pin_failure[1]["error"]
-        refusal = self._remove_tree(branch, record, [*sessions, *auto.sessions], auto)
+        # Only what `judge` just saw ended in this tree, never a session by its name alone (`auto_cleanup.ended_inside`).
+        refusal = self._remove_tree(branch, record, auto.sessions, auto)
         if (refusal is not None or auto.branch_kept is not None) and auto.archived and held_before != row.get("oid"):
             # The branch still holds its tip, so the pin undoes nothing and would read as a deletion.
             create_mod.run_bounded(

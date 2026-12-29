@@ -257,7 +257,7 @@ A worktree goes only when every one of these holds, read again just before it go
 | Rule | It stays when |
 |---|---|
 | Landed | the branch's own work is not **proven** in the base (absorbed or contained in another branch is not proof), or its PR is open |
-| Nothing uncommitted | `git status` lists anything, an untracked file included, or a merge or rebase is half done |
+| Nothing uncommitted | `git status` lists anything, an untracked file included; a tracked file on the disk is marked `assume-unchanged` or `skip-worktree`, so an edit in it would not show; or a merge or rebase is half done |
 | Nothing ignored would be lost | an ignored file is not one a tool makes again (`node_modules`, `.venv`, `dist`, caches, `__pycache__`, the repository's own `rebuildable` list): a `.env`, a log or a result keeps the tree |
 | Nobody uses it | a turn is running or waiting, a terminal is attached, a process stands in it, git has it locked, or an unfinished LEAD run or task group needs the branch |
 | Idle | its last commit, file change or agent activity is newer than the wait. A branch with no commit of its own waits three days |

@@ -8,6 +8,7 @@ recorded, and the pull requests are written into the index.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -175,6 +176,7 @@ def session(name: str = "wt-done", **fields) -> dict:
 
 def test_a_finished_idle_tree_goes_with_its_branch_and_can_come_back(farm):
     path = farm.tree("feat/done")
+    farm.host.use[str(path)] = {"sessions": [session("wt-feat-done", exited=True)]}
     tip = farm.git("rev-parse", "feat/done")
     plugin = farm.plugin()
     account = plugin.auto.run_pass(lambda: True)
@@ -263,6 +265,15 @@ def checkout_lately(farm: Farm, path: Path) -> None:
     farm.date_reflog(path, time.time() - 3600)
 
 
+def hidden(flag: str):
+    def breaks(farm: Farm, path: Path) -> None:
+        farm.git("update-index", flag, "src/app.py", at=path)
+        (path / "src" / "app.py").write_text("an edit no status shows\n")
+        farm.settle(path)
+
+    return breaks
+
+
 def ignored_many(farm: Farm, path: Path) -> None:
     for n in range(6):
         (path / f"run{n}.log").write_text("x\n")
@@ -308,6 +319,8 @@ KEEPS = {
     "an untracked file git was told to hide": (hide_untracked, "dirty", "untracked"),
     "an ignored .env": (ignored(".env"), "ignored", "would lose .env"),
     "an ignored .env below": (ignored("src/.env"), "ignored", "would lose src/.env"),
+    "an edit git was told to assume away": (hidden("--assume-unchanged"), "hidden", "ignore edits to src/app.py"),
+    "an edit git was told to skip": (hidden("--skip-worktree"), "hidden", "ignore edits to src/app.py"),
     "six ignored logs": (ignored_many, "ignored", "would lose run0.log, run1.log, run2.log, run3.log and 2 more"),
     "an ignored log": (ignored("run.log"), "ignored", "would lose run.log"),
     "an ignored folder nobody named": (ignored("types/a.ts"), "ignored", "would lose types/"),
@@ -368,13 +381,43 @@ def test_it_is_kept_for(broken, name):
 
 def test_the_tree_with_nothing_broken_is_the_only_one_that_goes(broken):
     assert broken["take"] == ["feat/whole"]
-    assert "feat/whole" not in broken["branches"] and "wt-feat-whole" in broken["killed"]
+    assert "feat/whole" not in broken["branches"] and broken["killed"] == []
 
 
 def test_a_young_commit_keeps_it(farm):
     path = farm.tree("feat/done", age=3 * 3600)
     farm.settle(path)
     assert kept(farm.plugin(), "feat/done") == ("commit_age", "last commit 3 h ago")
+
+
+def test_a_session_of_the_same_name_elsewhere_is_never_closed(farm):
+    path = farm.tree("feat/done")
+    farm.host.use[str(path)] = {"sessions": [session("wt-feat-done", inside=False), session("old", exited=True, inside=False)]}
+    account = farm.plugin().auto.run_pass(lambda: True)
+    assert account["removed"] == 1 and farm.killed == []
+
+
+def test_the_sessions_that_go_are_the_ones_the_last_question_saw(farm, monkeypatch):
+    path = farm.tree("feat/done")
+    farm.host.use[str(path)] = {"sessions": [session("reused", exited=True)]}
+    plugin = farm.plugin()
+    remove = plugin.auto._repo.remove
+
+    def moved_on(branch, removal):
+        farm.host.use[str(path)] = {"sessions": [session("ended", exited=True)]}
+        return remove(branch, removal)
+
+    plugin.auto._repo = dataclasses.replace(plugin.auto._repo, remove=moved_on)
+    assert plugin.auto.run_pass(lambda: True)["removed"] == 1 and farm.killed == ["ended"]
+
+
+def test_a_path_the_sparse_checkout_left_out_hides_nothing(farm):
+    path = farm.tree("feat/done")
+    farm.git("update-index", "-q", "--refresh", at=path)  # else the new dates read as an edit, and git leaves the file
+    farm.git("sparse-checkout", "set", "--no-cone", "/*", "!/src/app.py", at=path)
+    assert not (path / "src" / "app.py").exists()
+    farm.settle(path)
+    assert survey(farm.plugin())[0] == ["feat/done"]
 
 
 def test_a_host_that_cannot_say_who_uses_it_keeps_every_tree(farm):

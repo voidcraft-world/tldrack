@@ -11,7 +11,8 @@ that verb asks and before anything is touched. A question nobody could answer ke
 1. LANDED, by the ladder `landing.py` owns. "Absorbed" and "contained in" are evidence, not proof, and no rule here
    reads them. A tree whose branch has no commit of its own passes too, after `NO_WORK_WAIT_HOURS`: the base
    holds everything in it.
-2. NOTHING WOULD BE LOST. `git status` is clean, untracked files included. `git worktree remove` deletes IGNORED files
+2. NOTHING WOULD BE LOST. `git status` is clean, untracked files included, and no file on the disk is one git was told
+   not to look at (`hidden_edits`). `git worktree remove` deletes IGNORED files
    without a word, so they are listed, and each must be something the repository makes again (`is_rebuildable`).
 3. NOBODY USES IT: no turn running, no terminal attached, no process standing inside, no lock and no half-done git
    operation, no unfinished LEAD run or task group that owns the branch, no open pull request.
@@ -28,6 +29,9 @@ The first surprise ends it: a tree that was free a moment ago and is refused now
 machine is not in the state the pass believed. That tree then sits out for `SURPRISE_SECONDS`, so it cannot end every
 later pass too. A tree kept for what is on its disk is not read again for `RECHECK_SECONDS`: the answer can only
 be late, never wrong, and a repository with 200 trees must not be walked every quarter of an hour.
+
+Only ended panes standing in the tree are closed with it (`ended_inside`), by the names the last question saw. A live
+session is never closed: one inside keeps the tree, and one of the same name elsewhere is another repository's.
 
 The tip is pinned under `refs/tldrack/archived/` before anything goes (`archive.py`), so `tldrack repo restore`
 brings any of them back. Nothing is forced past a refusal.
@@ -251,6 +255,23 @@ def parse_status(text: str) -> tuple[bool, list[str]]:
     return len(ignored) != len(entries), ignored
 
 
+def hidden_edits(path: str) -> list[str] | None:
+    """The tracked files on the disk that git was told not to look at (`assume-unchanged`, `skip-worktree`), None when
+    git could not say. An edit in one shows in no `git status`, so `git worktree remove` would take it without a
+    word. A path a sparse checkout left out carries the same mark and is not on the disk."""
+    code, out, _err = create_mod.run_bounded(["git", "-C", path, "ls-files", "-v", "-z"], STATUS_TIMEOUT_SECONDS)
+    if code != 0:
+        return None
+    marked = (entry[2:] for entry in out.split("\0") if entry and (entry[0] == "S" or entry[0].islower()))
+    return [name for name in marked if os.path.lexists(os.path.join(path, name))]
+
+
+def ended_inside(use: dict) -> list[str]:
+    """The sessions that go with the tree: ended panes standing in it. A name is no proof, because two repositories
+    can have a branch, and so a session, of one name."""
+    return [s["session"] for s in use.get("sessions") or [] if s.get("exited") and s.get("inside")]
+
+
 def git_dir_of(path: str) -> str | None:
     """The private git directory a worktree's `.git` file names."""
     try:
@@ -336,6 +357,11 @@ def disk_keep(path: str, own: Iterable[str], *, now: float, wait: float) -> Keep
     dirty, ignored = parse_status(out)
     if dirty:
         return Keep("dirty", "uncommitted or untracked files")
+    hidden = hidden_edits(path)
+    if hidden is None:
+        return Keep(UNKNOWN, "could not read which files git was told to pass over")
+    if hidden:
+        return Keep("hidden", f"git was told to ignore edits to {hidden[0]}")
     own = tuple(own)
     at_risk = [e for e in ignored if not is_rebuildable(e, own) and not os.path.islink(os.path.join(path, e.rstrip("/")))]
     if at_risk:
@@ -358,7 +384,7 @@ class Removal:
 
     #: The whole decision again, on `(row, record)` read by `_clean_up` itself: a reason, or None to go on.
     judge: Callable[[dict, dict], str | None]
-    #: Ended panes in the tree under other names than its own session's: they go with it.
+    #: The ended panes `judge` saw in the tree, and the only sessions an automatic run closes.
     sessions: list[str] = field(default_factory=list)
     archived: str | None = None
     removed: bool = False
@@ -524,13 +550,15 @@ class AutoCleanup:
             uses = {}
         return uses, landing_mod.sweep_occupants(paths) if paths else {}
 
-    def judge(self, row: dict, record: dict) -> Keep | None:
-        """Every rule on one tree, every answer read now."""
+    def judge(self, row: dict, record: dict, ended: list[str] | None = None) -> Keep | None:
+        """Every rule on one tree, every answer read now. `ended` receives the sessions that go with it."""
         keep = self._listing(record, row, self._jobs())
         if keep is not None:
             return keep
         path, now, wait = record["path"], self._clock(), self._wait_for(row)
         uses, occupants = self._use([record])
+        if ended is not None:
+            ended[:] = ended_inside(uses.get(path) or {})
         keep = use_keep(uses.get(path), occupants.get(path), now=now, wait=wait)
         return self._idle(row, keep or disk_keep(path, self._repo.rebuildable, now=now, wait=wait))
 
@@ -594,7 +622,7 @@ class AutoCleanup:
             "how": landing.get("how") if has_own_work(row) else "no commit of its own",
             "pr": landing.get("pr"),
             "committed_at": row.get("committed_at"),
-            "sessions": [s["session"] for s in use.get("sessions") or [] if s.get("exited") and s.get("inside")],
+            "sessions": ended_inside(use),
         }
 
     # -- a pass ---------------------------------------------------------------
@@ -637,10 +665,10 @@ class AutoCleanup:
             return f"could not open the log ({type(exc).__name__})"
 
         def judge(row: dict, record: dict) -> str | None:
-            keep = self.judge(row, record)
+            keep = self.judge(row, record, removal.sessions)
             return keep.reason if keep is not None else None
 
-        removal = Removal(judge=judge, sessions=list(tree["sessions"]))
+        removal = Removal(judge=judge)
         with handle:
             refusal = self._repo.remove(branch, removal)
             if removal.removed:
