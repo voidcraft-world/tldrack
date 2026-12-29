@@ -38,7 +38,7 @@ describe('+ NEW makes a session', () => {
     let frame: Frame;
 
     before(async () => {
-        await start_rack();
+        await start_rack({ scene: true }); // the page as a new operator gets it, once a session is in it
         page = await open_rack();
         await page.locator('#app .rack-window').waitFor({ state: 'visible', timeout: UI_TIMEOUT_MS });
         assert.deepEqual((await snapshot()).sessions, [], 'the sealed rack did not start empty');

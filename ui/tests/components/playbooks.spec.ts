@@ -809,6 +809,16 @@ test('Wrap fits a run in rows and restores its saved layout without changing the
     await wrap.trigger('click');
     expect(wrap.attributes('aria-pressed')).toBe('true');
     expect(new Set(positions().map(({ y }) => y)).size).toBeGreaterThan(1);
+    // The browser measures a card that its text made tall. Wrap then lays the board out so that no other card is on it.
+    const height = 320;
+    const covered = () => {
+        const [tall, ...others] = positions();
+        return others.filter(({ x, y }) => Math.abs(x - tall!.x) < 1 && y < tall!.y + height).length;
+    };
+    expect(covered()).toBeGreaterThan(0);
+    flow.vm.$emit('nodesChange', [{ id: 's0', type: 'dimensions', dimensions: { width: 280, height } }]);
+    await flushPromises();
+    expect(covered()).toBe(0);
     expect(flow.props('edges')).toHaveLength(9);
     expect(page.get('.details h3').text()).toBe('Inspect 4');
     expect(page.get('.step .tags').text()).toContain('01');
