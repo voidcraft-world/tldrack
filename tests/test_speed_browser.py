@@ -90,6 +90,13 @@ def test_the_counts_are_the_drivers_and_a_run_has_a_tail_to_read():
     assert min(speed_browser.COUNTS[name] for name in ("presses", "keys", "turns")) >= speed_cases.P95_SAMPLES_MIN
 
 
+def test_both_states_of_the_scene_are_stated_and_looked_for_in_the_page():
+    assert "JSON.stringify({ office: scene === '3d' })" in DRIVER
+    assert DRIVER.count("newContext(") == 1, "a context that leaves the 3D view to a default"
+    run = one(r"    async run\(\): Promise<void> \{(.*?)\n    \}\n", DRIVER)
+    assert run.index("check_scene(") < run.index("for (const [name, part] of parts)") < run.rindex("check_scene(")
+
+
 # -- its driver ----------------------------------------------------------------------
 
 

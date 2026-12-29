@@ -7,7 +7,8 @@ fixture, starts `ui/tests/e2e/speed-browser.ts` on it with the hook traffic on, 
 and what makes two tabs two tabs: owned by that file, see the note there. How a trace is read: `ui/tests/e2e/speed-trace.ts`.
 
 THE LAYOUTS. Each metric has one name for each: `alone`, the rack and nothing else; `pair`, the rack with PLAYBOOKS in tab two,
-opened by its button. `3d` has the rack's 3D view on, which is the default, and `flat` has it off. The rack is in front for every
+opened by its button. `3d` has the rack's 3D view on, as an operator has it by default: those are the numbers to accept a change by.
+`flat` has it off, and says what the scene costs. The driver states both and looks for the scene in the page. The rack is in front for every
 journey, and then each tab in turn while nobody touches it (`tabs_*` the rack, `tabs_board_*` PLAYBOOKS).
 
 THE JOURNEYS, from the operator's own input to the frame after what they asked for is drawn:
@@ -335,6 +336,7 @@ def run_browser(trial: Trial) -> None:
         raise CaseError("no node to drive the browser with")
     busy = trial.busy
     trial.condition("power", power_mode())
+    trial.condition("scene", "on in every _3d number and off in every _flat one, each looked for in the page")
     trial.condition("trace", "off for every number but traced_ and part_")
     told = prepare_rack(busy)
     for counter in CASE.must_be_zero:

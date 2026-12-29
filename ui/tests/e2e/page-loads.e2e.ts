@@ -24,7 +24,7 @@ import {
     UI_TIMEOUT_MS, come_back, launched_lead, open_page, open_rack, push_plan, select_row, session_row, set_feature, snapshot, spawn_shell, stall_reads, start_rack, stop_rack,
     watch, type Rack,
 } from './harness.ts';
-import { next_refreshes, press_to_paint, record_pages, record_trace } from './speed-browser.ts';
+import { check_scene, next_refreshes, open_context, press_to_paint, record_trace } from './speed-browser.ts';
 
 /** How long the mounted page must stay clean: past one tick of the rack's slowest steady poll
  *  (3 s, the devices section), so a poll that errors is seen. */
@@ -148,12 +148,17 @@ describe('the page loads', () => {
         const lead = await launched_lead('lead');
         await lead.lead('start', { title: 'The ledger run', plan_text: '# ledger' });
         await lead.lead('escalate', { title: DECISION, detail: 'Both are written today.', blocking: false, assume: 'the first', options: ['The first', 'The second'] });
-        await record_pages(page.context(), { rows: 2, plans: 1 });
-        const recorded = await open_page('');
+        // The 3D view is off here, unlike in the rest of this journey: which press an answer belongs to is no matter of how fast a
+        // runner draws the scene.
+        const browser = page.context().browser()!;
+        const context = await open_context(browser, rack.url, 'flat', { rows: 2, plans: 1 });
+        const recorded = await context.newPage();
+        watch(recorded);
         const release = await stall_reads(recorded, '/lead/state');
-        await recorded.reload();
+        await recorded.goto(rack.url);
         await session_row(recorded, 'lead').waitFor({ timeout: UI_TIMEOUT_MS });
-        const { journeys, unpaired } = await record_trace(page.context().browser()!, async () => {
+        await check_scene(recorded, 'flat');
+        const { journeys, unpaired } = await record_trace(browser, async () => {
             await press_to_paint(recorded, [['plain', 'row_focused', 'plain']], () => select_row(recorded, 'plain'));
             // The page asks on its own beat: the press comes while an answer is already on its way.
             await recorded.waitForRequest((asked) => new URL(asked.url()).pathname === '/lead/state');
@@ -171,15 +176,20 @@ describe('the page loads', () => {
         assert.ok(card!.parts.network >= LATE_MS / 2 && card!.parts.script < card!.parts.network, JSON.stringify(card!.parts));
         // The row's own focus did not wait for it, and the press before it ended long before.
         for (const other of [plain!, row!]) assert.ok(other.wall_ms < late.at_ms + late.ms, `${other.id} took ${other.wall_ms} ms`);
-        await recorded.close();
+        assert.deepEqual(watch(recorded).problems(), []);
+        await context.close();
     });
 
     test('a refresh of PLANS that waits for the LEAD\'s state is told from one that is slow to read its plans', async () => {
         await push_plan('/work/app/docs/plans/ledger.html', PLAN);
-        const plans = await open_page(PLANS_PAGE);
+        const browser = page.context().browser()!;
+        const context = await open_context(browser, rack.url, 'flat', { rows: 2, plans: 1 });
+        const plans = await context.newPage();
+        watch(plans);
+        await plans.goto(`${rack.url}${PLANS_PAGE}`);
         await plans.locator('.plans__tile').waitFor({ timeout: UI_TIMEOUT_MS });
         const trace_one = async () => {
-            const { journeys } = await record_trace(page.context().browser()!, async () => { await next_refreshes(plans, 'refresh', 1); });
+            const { journeys } = await record_trace(browser, async () => { await next_refreshes(plans, 'refresh', 1); });
             assert.deepEqual(journeys.map(({ id }) => id), ['refresh-1']);
             return journeys[0]!;
         };
@@ -207,7 +217,8 @@ describe('the page loads', () => {
         const read = await trace_one();
         assert.ok(read.parts.busy >= LATE_MS && read.parts.script >= LATE_MS - 5, JSON.stringify(read.parts));
         assert.ok(asked(read, '/plans') < LATE_MS && read.long_tasks.some(({ ms, mostly }) => ms >= LATE_MS && mostly?.startsWith('slow_plans')), JSON.stringify(read));
-        await plans.close();
+        assert.deepEqual(watch(plans).problems(), []);
+        await context.close();
     });
 
     test('watch saw no console error, no failed request and no dialog', async () => {

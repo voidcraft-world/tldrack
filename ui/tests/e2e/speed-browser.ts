@@ -19,6 +19,9 @@
  * does not say that it is hidden. PLAYBOOKS is opened by its button in the rack, as the operator opens it: such a tab shares
  * the rack's process, and so its main thread.
  *
+ * THE 3D VIEW is stated in every context (`open_context`), on or off, and never left to a default. `check_scene` then looks for it in
+ * the page, at a layout's start and at its end, and a page that draws the other one ends the run.
+ *
  * ONE BROWSER for a whole run, a fresh context for each layout: an empty cache and empty storage, which is what makes a load cold.
  *
  * TRACES are recorded in passes of their own, after every number that is compared was taken without one.
@@ -426,6 +429,27 @@ export async function record_opened(page: Page, path: string, expected: Expected
 
 // -- the browser ----------------------------------------------------------------------------------
 
+const VIEWPORT = { width: 1600, height: 1000 };
+/** The rack's 3D view: on, as an operator has it until they switch it off, or off. */
+export type Scene = '3d' | 'flat';
+
+/** A fresh context for the rack at `url`, with its 3D view on or off and the recorder in every page. */
+export async function open_context(browser: Browser, url: string, scene: Scene, expected: Expected): Promise<BrowserContext> {
+    const prefs = JSON.stringify({ office: scene === '3d' });
+    const context = await browser.newContext({
+        viewport: VIEWPORT,
+        storageState: { cookies: [], origins: [{ origin: new URL(url).origin, localStorage: [{ name: RACK_PREFS_KEY, value: prefs }] }] },
+    });
+    await record_pages(context, expected);
+    return context;
+}
+
+/** The rack `page`, whole, draws its 3D view exactly when `scene` says so. */
+export async function check_scene(page: Page, scene: Scene): Promise<void> {
+    if (scene === '3d') await page.locator('.office__stage canvas').waitFor({ state: 'visible', timeout: WAIT_MS });
+    else if (await page.locator('.office').count()) throw new Error('the 3D view is drawn, and it was switched off');
+}
+
 /** Chrome keeps its own rest for a tab in the background: module docstring § TWO TABS ARE TWO TABS. */
 const LAUNCH = { ignoreDefaultArgs: ['--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'] };
 
@@ -493,9 +517,7 @@ type Finding =
 const say = (finding: Finding): void => void process.stdout.write(`${JSON.stringify(finding)}\n`);
 
 type Tabs = 'alone' | 'pair';
-type Scene = '3d' | 'flat';
 
-const VIEWPORT = { width: 1600, height: 1000 };
 /** Between two keys: a fast typist's pace, and not a multiple of a frame. */
 const KEY_MS = 85;
 const TURN_MS = 45;
@@ -553,15 +575,8 @@ class Layout {
         return `${name}-${this.serial}`;
     }
 
-    private async context(): Promise<BrowserContext> {
-        const prefs = JSON.stringify({ office: this.scene === '3d' });
-        const origin = new URL(this.config.url).origin;
-        const context = await this.browser.newContext({
-            viewport: VIEWPORT,
-            storageState: { cookies: [], origins: [{ origin, localStorage: [{ name: RACK_PREFS_KEY, value: prefs }] }] },
-        });
-        await record_pages(context, this.config.expected);
-        return context;
+    private context(): Promise<BrowserContext> {
+        return open_context(this.browser, this.config.url, this.scene, this.config.expected);
     }
 
     private async tab(context: BrowserContext): Promise<Page> {
@@ -871,6 +886,7 @@ class Layout {
             await this.rack.goto(this.config.url, { waitUntil: 'commit' });
             await this.whole_page(this.rack);
             await this.terminal(this.rack);
+            await check_scene(this.rack, this.scene);
             if (this.tabs === 'pair') await this.open_board();
             await this.rack.bringToFront();
             const parts: [string, () => Promise<void>][] = [
@@ -889,6 +905,7 @@ class Layout {
                     await this.weigh();
                 }
             }
+            await check_scene(this.rack, this.scene);
             this.sample('memory_processes', this.memory);
             this.sample('memory_heap', this.heap);
         } finally {

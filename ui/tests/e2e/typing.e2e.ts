@@ -32,7 +32,7 @@ import {
     type_in_terminal,
     watch,
 } from './harness.ts';
-import { record_pages, record_trace, type_to_echo } from './speed-browser.ts';
+import { check_scene, open_context, record_trace, type_to_echo } from './speed-browser.ts';
 
 const SESSION = 'journey-typing';
 /** Fresh per run, so a line from any earlier run can never pass for this one. */
@@ -116,14 +116,15 @@ describe('typing reaches the pane', () => {
     test('a long task under one key is in that key\'s wait, from its press to its painted character, and in no other', async () => {
         // A context of its own: the journeys' records a snapshot before each key, which waits for the held thread, and so would the key.
         const browser = page.context().browser()!;
-        const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-        await record_pages(context, { rows: 1, plans: 0 });
+        // The 3D view is off, as in the rest of this journey: a runner draws it on the thread that is timed.
+        const context = await open_context(browser, page.url(), 'flat', { rows: 1, plans: 0 });
         const recorded = await context.newPage();
         watch(recorded);
         await recorded.goto(page.url());
         await eventually(`the row of ${SESSION}`, async () => (await row_names(recorded)).includes(SESSION));
         await select_row(recorded, SESSION);
         const terminal = await terminal_ready(recorded, SESSION);
+        await check_scene(recorded, 'flat');
         // A short prompt, so that no typed line wraps.
         await type_in_terminal(recorded, terminal, "PS1='> '; clear; echo short");
         await terminal_holds(terminal, 'short');
