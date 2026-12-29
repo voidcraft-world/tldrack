@@ -24,6 +24,7 @@ Who owns what here:
 - `models.py` — the model a lead runs on and the one, never stronger, its workers and subagents run on.
 - `service.py` — the routes' logic, wired to the bridge by main.py; the two wakes, typed into the lead's pane
   (§ THE WAKE) and handed to its harness by a background `lead wait` (§ THE BACKGROUND WAIT).
+- `state_reuse.py` — what one `GET /lead/state` may reuse, and why the next one reuses none of it.
 - `keys.py` — a lead's key: what authorizes a LEAD verb wherever the lead's conversation runs, and how it is
   issued at launch, rotated on RESUME and adoption, revoked at the end and re-bound from the lead's pane.
 - `names.py` — a lead's tmux name, built and recognised in one place (it wears a topic label, never a rename).

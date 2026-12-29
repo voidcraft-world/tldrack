@@ -67,6 +67,7 @@ TARGETS: tuple[tuple[str, str, str, str], ...] = (
     ("tldrack.lead.plan_link", "annotate", "plan_link.annotate", "build"),
     ("tldrack.plans", "PlanStore.view", "PlanStore.view", "build"),
     ("tldrack.plans", "PlanStore.plan_for_path", "PlanStore.plan_for_path", "build"),
+    ("tldrack.plans", "PlanLook._look", "PlanStore.plan_for_path", "build"),  # the same question, asked once for each path
     ("tldrack.plan_doc", "view", "plan_doc.view", "build"),
     ("tldrack.main", "list_tmux_sessions", "list_tmux_sessions", "build"),
     ("tldrack.main", "list_tmux_clients", "list_tmux_clients", "build"),

@@ -78,6 +78,11 @@ describe('the rack page', () => {
         const target = { addEventListener: () => {}, removeEventListener: () => {} };
         const heard = new Map<string, (event: { data: string }) => void>();
         const addresses: string[] = [];
+        const late: { answer: Promise<void> | null } = { answer: null };
+        const snapshot = () => ({
+            sessions: live.map((session) => ({ session, state: 'free', live: true })),
+            profiles: [{ id: 'shell', label: 'SHELL', kind: 'shell', available: true }],
+        });
         const store = new Map([['any', '']]);
         const storage = { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => store.set(key, value) };
         Object.assign(globalThis, {
@@ -95,10 +100,14 @@ describe('the rack page', () => {
                 }
                 close() {}
             },
-            fetch: async (input: RequestInfo | URL) =>
-                new URL(String(input)).pathname === '/snapshot'
-                    ? Response.json({ sessions: live.map((session) => ({ session, state: 'free', live: true })) })
-                    : new Response(null, { status: 404 }),
+            fetch: async (input: RequestInfo | URL) => {
+                const { pathname } = new URL(String(input));
+                if (pathname === '/spawn') return Response.json({ ok: true });
+                if (pathname !== '/snapshot') return new Response(null, { status: 404 });
+                const answer = snapshot(); // what is live when it is asked, however late the page has it
+                await late.answer;
+                return Response.json(answer);
+            },
         });
         const bridge_origin = bridge_of_its_own();
         let visible = false;
@@ -119,6 +128,14 @@ describe('the rack page', () => {
             addresses,
             visible: () => visible,
             focused: () => payload?.focused,
+            press_new: () => transport.send('new', undefined, 'shell'),
+            push: () => heard.get('snapshot')!({ data: JSON.stringify(snapshot()) }),
+            /** Every answer that is asked for from now on waits for the call of what this returns. */
+            hold_answers: () => {
+                let release = (): void => {};
+                late.answer = new Promise((resolve) => (release = resolve));
+                return () => { late.answer = null; release(); };
+            },
             said: () => said.filter((one) => (one as { bridge: string }).bridge === bridge_origin).map((one) => ({ ...(one as object), bridge: undefined })),
             command: (session: string, where = 'rack') =>
                 heard.get('command')!({ data: JSON.stringify({ action: 'focus_session', session, target: where }) }),
@@ -151,6 +168,20 @@ describe('the rack page', () => {
         live.push('vc-3');
         page.command('vc-3');
         await until(() => page.focused() === 'vc-3');
+    });
+
+    test('stays on a session it just started when an answer from before that session comes last', async () => {
+        const live = ['a-first-row'];
+        const page = rack(live);
+        await until(() => page.focused() === 'a-first-row');
+        const release = page.hold_answers();
+        page.press_new(); // asks for a snapshot at once: the new session is not in it
+        await until(() => page.focused() === 'vc-1');
+        live.push('vc-1');
+        page.push();
+        release();
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        assert.equal(page.focused(), 'vc-1', 'what is typed next would go to another session');
     });
 
     test('leaves a command for another surface alone', async () => {

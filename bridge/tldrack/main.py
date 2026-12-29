@@ -5414,9 +5414,11 @@ def build_status_handler(
                     return
                 self._send_json(200, lead_service.merge_view(session[0]))
                 return
-            state = lead_service.state_view()
+            # One look at the plans for the whole answer, and a new one for the next (lead/state_reuse.py).
+            look = plans.look() if plans is not None else None
+            state = lead_service.state_view(look)
             # Which plan each run follows, and which plan step each run step delivers (lead/plan_link.py).
-            self._send_json(200, plan_link.annotate(state, plans.plan_for_path) if plans is not None else state)
+            self._send_json(200, plan_link.annotate(state, look) if look is not None else state)
 
         def _handle_operator_tasks(self) -> None:
             if operator_tasks is None:
