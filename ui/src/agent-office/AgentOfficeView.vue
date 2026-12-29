@@ -10,6 +10,8 @@ import { SCENE_KEY, read_scene, create_scenery, type AgentScenery } from './agen
 import { AgentOfficeScene } from '../engine/terminal/agent-office-scene.ts';
 import {
     office_band_counts,
+    office_directory,
+    type OfficeGrouping,
     build_office,
     type OfficeAgent,
     type OfficeDesk,
@@ -68,7 +70,28 @@ const emit = defineEmits<{
 }>();
 const rack = computed(() => props.rack);
 const stale = computed(() => props.stale === true);
-const full_layout = computed<OfficeLayout | null>(() => (rack.value ? build_office(rack.value.sessions, rack.value.focused) : null));
+const background = ref(read_scene(null));
+const grouping_key = 'tldrack:agent-grouping-v1';
+const group_by = ref<OfficeGrouping>('directory');
+try {
+    if (localStorage.getItem(grouping_key) === 'project') group_by.value = 'project';
+    background.value = read_scene(localStorage.getItem(SCENE_KEY));
+} catch {
+    /* Storage can be blocked. */
+}
+const floating = computed(() => background.value !== 'desks');
+const grouping = computed(() => (floating.value ? group_by.value : 'project'));
+watch(group_by, (value) => {
+    try {
+        localStorage.setItem(grouping_key, value);
+    } catch {
+        /* Keep the current choice in memory. */
+    }
+    void nextTick(on_fit);
+});
+const full_layout = computed<OfficeLayout | null>(() =>
+    rack.value ? build_office(rack.value.sessions, rack.value.focused, grouping.value) : null
+);
 const isolate = ref(false);
 const wall = ref(false);
 const current_room = computed(() => full_layout.value?.rooms.find((room) => room.desks.some((d) => d.agent.focused)));
@@ -79,16 +102,10 @@ const seated = computed(() => {
     const members = new Set(room.desks.map((d) => d.agent.session));
     return build_office(
         data.sessions.filter((s) => members.has(s.session)),
-        data.focused
+        data.focused,
+        grouping.value
     );
 });
-const background = ref(read_scene(null));
-try {
-    background.value = read_scene(localStorage.getItem(SCENE_KEY));
-} catch {
-    /* Storage can be blocked. */
-}
-const floating = computed(() => background.value !== 'desks');
 const layout = computed(() => (seated.value && floating.value ? floating_layout(seated.value) : seated.value));
 const motion = ref<'quiet' | 'lively' | 'still'>('quiet');
 const settings = ref(false);
@@ -151,8 +168,10 @@ const current_agent = computed(() => agent_for(rack.value?.focused ?? null));
 const current_directory = computed(() => {
     const data = rack.value;
     const row = data?.sessions.find((entry) => entry.session === data.focused);
-    const path = row?.island?.path || row?.cwd || row?.repo;
-    return path ? { path, name: directory_name(path) ?? path } : null;
+    if (!row) return null;
+    const path = office_directory(row);
+    const folder = grouping.value === 'directory' && !is_service_row(row) ? current_room.value?.label : null;
+    return path ? { path, name: folder ?? directory_name(path) ?? path } : null;
 });
 const inspected_session = computed(() => hovered.value?.session ?? rack.value?.focused ?? null);
 const inspected_agent = computed(() => {
@@ -1276,6 +1295,13 @@ function state_color(agent: OfficeAgent): string {
                     </select></label
                 >
                 <template v-if="floating">
+                    <label>
+                        Group by
+                        <select v-model="group_by" class="office__lens" aria-label="Group agents by">
+                            <option value="directory">Directory</option>
+                            <option value="project">Project &amp; team</option>
+                        </select>
+                    </label>
                     <label
                         >Motion<select v-model="motion" class="office__lens" aria-label="Agent motion">
                             <option value="quiet">Quiet</option>

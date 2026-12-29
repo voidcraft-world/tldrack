@@ -29,6 +29,7 @@ vi.mock('three', async (original) => ({
 
 afterEach(() => {
     localStorage.removeItem(SCENE_KEY);
+    localStorage.removeItem('tldrack:agent-grouping-v1');
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
 });
@@ -528,6 +529,50 @@ test('embedded overview follows the selected room, restores all desks and opens 
     await page.get('.office__title').trigger('click');
     expect(page.emitted('focus')).toHaveLength(1);
     page.unmount();
+});
+
+test('floating scenes isolate by folder and remember the project and team option', async () => {
+    const { page, rack, tick } = mount_office(true, true);
+    const sessions = [
+        { ...row('alpha'), repo: 'app', cwd: '/app/front/src' },
+        { ...row('beta'), repo: 'app', cwd: '/app/back/src', state: 'attention' as const },
+    ];
+    const update = () => page.setProps({ compact: true, rack: { ...rack, sessions: [...sessions], focused: 'alpha' } });
+    const count = (name: string) => drawn.getObjectsByProperty('name', name).length;
+    await update();
+    tick();
+    const directory = () => page.get('.office__directory');
+    expect(directory().text()).toBe('front/src');
+    expect(count('agent-island')).toBe(2);
+    expect(count('bot-island')).toBe(2);
+    await directory().trigger('click');
+    tick();
+    expect(count('agent-tile')).toBe(1);
+    expect(page.get('.office__summary').text()).toContain('0 waiting');
+    await directory().trigger('click');
+    sessions[1] = { ...sessions[1], cwd: '/app/front/src' };
+    await update();
+    tick();
+    expect(count('agent-island')).toBe(1);
+    expect(count('bot-island')).toBe(2);
+    sessions[1] = { ...sessions[1], cwd: '/app/back/src' };
+    await update();
+    await page.get('[aria-label="Scene settings"]').trigger('click');
+    const grouping = () => page.get<HTMLSelectElement>('[aria-label="Group agents by"]');
+    expect(grouping().element.value).toBe('directory');
+    await page.get('[aria-label="Scene layout"]').setValue('tiles');
+    tick();
+    expect(count('agent-island')).toBe(2);
+    await grouping().setValue('project');
+    tick();
+    expect(count('agent-island')).toBe(1);
+    expect(count('agent-tile')).toBe(2);
+    expect(localStorage.getItem('tldrack:agent-grouping-v1')).toBe('project');
+    page.unmount();
+    const restored = mount_office(true, true);
+    await restored.page.get('[aria-label="Scene settings"]').trigger('click');
+    expect(restored.page.get<HTMLSelectElement>('[aria-label="Group agents by"]').element.value).toBe('project');
+    restored.page.unmount();
 });
 
 test('floating is the default in a fresh browser, with live activity, scene and motion controls', async () => {

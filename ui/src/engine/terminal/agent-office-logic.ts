@@ -20,7 +20,7 @@
  * never by urgency, so a room with no change of state does not shuffle. An empty
  * band takes no floor; the rest grow into it.
  *
- * ROOMS are the teams:
+ * PROJECT AND TEAM grouping:
  *   • a spawn FAMILY (a lead and the agents it started, `session-families.ts`)
  *     gets a room of its own, the lead at the first desk;
  *   • every other agent sits in its PROJECT's room (`cohort_label_for` — worktrees
@@ -32,6 +32,7 @@
  * and the scene (`agent-office-scene.ts`) scales them. Tested by
  * `tests/unit/agent-office-logic.test.ts`.
  */
+import { normalize_dir, path_contains, same_dir } from './path-containment.ts';
 import { session_status_emoji } from './session-status-emoji.ts';
 import { cohort_label_for, type RackSession, type SessionIsland } from './multi-terminal-layout.ts';
 import { session_families, flatten_family, type SessionNode } from './session-families.ts';
@@ -66,6 +67,7 @@ export interface OfficeAgent {
     detail: string | null;
     /** The first desk of a family room. */
     lead: boolean;
+    team?: string;
     parent?: string;
     /** The rack's live pane is on this session. */
     focused: boolean;
@@ -223,7 +225,7 @@ export function has_desk(entry: RackSession): boolean {
     return entry.live && !is_service_row(entry);
 }
 
-function to_agent(entry: RackSession, lead: boolean, focused: string | null): OfficeAgent {
+function to_agent(entry: RackSession, lead: boolean, focused: string | null, team?: string): OfficeAgent {
     const zone = target_zone(entry.state, entry.activity);
     const service = is_service_row(entry);
     const decisions = service ? 0 : (entry.waiting_decisions ?? 0);
@@ -238,6 +240,7 @@ function to_agent(entry: RackSession, lead: boolean, focused: string | null): Of
         tool: entry.activity?.tool ?? null,
         detail: entry.activity?.detail ?? null,
         lead,
+        team,
         focused: entry.session === focused,
         decisions,
         ...(!service && entry.island ? { island: entry.island } : {}),
@@ -249,6 +252,58 @@ interface RoomDraft {
     label: string;
     kind: OfficeRoomKind;
     agents: OfficeAgent[];
+}
+
+export type OfficeGrouping = 'directory' | 'project';
+
+/** A linked checkout can be recorded while the shell is still in the main repo.
+ * Inside that checkout, keep any more specific working directory. */
+export function office_directory(row: RackSession): string | null {
+    const root = row.island?.path;
+    const cwd = row.cwd;
+    if (root && (!cwd || !path_contains(root, cwd) || same_dir(root, cwd))) return root;
+    return cwd || row.repo || null;
+}
+
+function directory_rooms(rooms: RoomDraft[], sessions: readonly RackSession[]): RoomDraft[] {
+    const paths = new Map(sessions.map((row) => [row.session, office_directory(row)]));
+    const groups = new Map<string, RoomDraft>();
+    for (const room of rooms) {
+        if (room.kind === 'services') continue;
+        for (const agent of room.agents) {
+            const path = paths.get(agent.session);
+            const folder = path ? normalize_dir(path.replace(/[/\\]+/g, '/')) : null;
+            const key = folder ? 'directory:' + folder : 'unplaced';
+            let group = groups.get(key);
+            if (!group) {
+                group = { key, label: folder ?? OFFICE_UNPLACED_LABEL, kind: 'project', agents: [] };
+                groups.set(key, group);
+            }
+            group.agents.push(agent);
+        }
+    }
+
+    // Expand just the ambiguous folder names, keeping the common case short on the hex plaque.
+    const sorted = [...groups.values()].sort((a, b) => a.key.localeCompare(b.key));
+    const parents = sorted.map((group) => {
+        const path = group.label.split('/');
+        group.label = path.pop() || '/';
+        group.agents.sort((a, b) => a.session.localeCompare(b.session));
+        return path;
+    });
+    let expanded: boolean;
+    do {
+        const counts = new Map<string, number>();
+        for (const { label } of sorted) counts.set(label, (counts.get(label) ?? 0) + 1);
+        expanded = false;
+        for (const [i, group] of sorted.entries()) {
+            if ((counts.get(group.label) ?? 0) > 1 && parents[i].length) {
+                group.label = parents[i].pop() + '/' + group.label;
+                expanded = true;
+            }
+        }
+    } while (expanded);
+    return sorted.concat(rooms.filter((room) => room.kind === 'services'));
 }
 
 /** Which rooms there are, and who sits in each, in a stable order. */
@@ -280,8 +335,10 @@ export function office_rooms(sessions: readonly RackSession[], focused: string |
                 label: lead_label.toUpperCase(),
                 kind: 'team',
                 agents: [
-                    to_agent(first.entry, !root.missing, focused),
-                    ...rest.map((node) => ({ ...to_agent(node.entry, false, focused), parent: parents.get(node.id) })).sort(by_name),
+                    to_agent(first.entry, !root.missing, focused, root.id),
+                    ...rest
+                        .map((node) => ({ ...to_agent(node.entry, false, focused, root.id), parent: parents.get(node.id) }))
+                        .sort(by_name),
                 ],
             });
             continue;
@@ -448,9 +505,14 @@ export function pack_rooms<T extends { draft: { kind: OfficeRoomKind }; width: n
  * reads as a block rather than one long corridor, and stays deterministic: the
  * same sessions always land in the same place.
  */
-export function build_office(sessions: readonly RackSession[], focused: string | null = null): OfficeLayout {
+export function build_office(
+    sessions: readonly RackSession[],
+    focused: string | null = null,
+    grouping: OfficeGrouping = 'project'
+): OfficeLayout {
     const g = OFFICE_GEOMETRY;
-    const drafts = office_rooms(sessions, focused);
+    const original = office_rooms(sessions, focused);
+    const drafts = grouping === 'directory' ? directory_rooms(original, sessions) : original;
     const sized = drafts.map((draft) => {
         const bands = draft.kind === 'services' ? [] : band_agents(draft.agents);
         return {
