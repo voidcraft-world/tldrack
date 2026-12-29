@@ -196,6 +196,195 @@ def test_a_mirror_file_it_cannot_read_is_dropped_not_fatal(tmp_path):
     assert PlanStore(tmp_path / "plans").view() == {"plans": []}
 
 
+# ── the smaller answers ─────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def two(tmp_path):
+    """A mirror of two plans, each with its own follower, the one at `/b` pushed last."""
+    store = PlanStore(tmp_path / "plans", clock=Clock())
+    keys = [store.put(path, base(), "<p>hi</p>", lineage)["key"] for path, lineage in (("/a/p.html", L1), ("/b/p.html", L2))]
+    return store, *keys
+
+
+def listed(store: PlanStore) -> dict:
+    return store.answer(version="1")
+
+
+def row_revisions(store: PlanStore) -> dict[str, str]:
+    return {row["key"]: row["revision"] for row in listed(store)["plans"]}
+
+
+def test_the_answers_are_the_ones_the_page_is_tested_with(tmp_path):
+    """`answers` in the fixture, which `schemas/tests/plan.test.ts` and `ui/tests/unit/plan-reads.test.ts` read too."""
+    wanted = {name: answer for name, answer in VECTORS["answers"].items() if name != "_note"}
+    wanted["detail"] = copy.deepcopy(wanted["detail"])
+    wanted["detail"]["plan"]["plan"] = plan_doc.canonical(base())
+    store = PlanStore(tmp_path / "plans", clock=Clock())
+    key = store.put("/work/app/docs/plan.html", base(), "<p>hi</p>", L1)["key"]
+    whole, row = listed(store)["revision"], row_revisions(store)[key]
+    said = {
+        "list": listed(store),
+        "list_unchanged": store.answer(version="1", known=whole),
+        "detail": store.answer(key=key),
+        "detail_unchanged": store.answer(key=key, known=row),
+        "detail_missing": store.answer(key="0" * 16),
+    }
+    assert json.loads(json.dumps(said).replace(whole, "r-list").replace(row, "r-row")) == wanted
+
+
+def test_a_list_row_says_what_the_plan_whole_says(two):
+    store, *_keys = two
+    whole = store.view()["plans"]
+    assert [row["key"] for row in listed(store)["plans"]] == [row["key"] for row in whole]
+    for light, full in zip(listed(store)["plans"], whole):
+        assert light["title"] == full["plan"]["title"] and light["progress"] == full["view"]["progress"]
+        same = ("key", "path", "directory", "synced_at", "followers", "has_page", "completed_at")
+        assert {name: light[name] for name in same} == {name: full[name] for name in same}
+        assert set(light) == {*same, "revision", "title", "progress"}
+
+
+def push(store: PlanStore, a: str, _b: str) -> None:
+    plan = base()
+    plan["title"], plan["steps"][1]["state"] = "Another", "todo"
+    plan["steps"][1].pop("claim")
+    store.put("/a/p.html", plan)
+
+
+@pytest.mark.parametrize(
+    ("change", "moved"),
+    [
+        (push, "a"),
+        (lambda store, a, b: store.put("/a/p.html", base()), "a"),  # the same plan again: `synced_at` is another
+        (lambda store, a, b: store.set_completed(a, True), "a"),
+        (lambda store, a, b: store.put("/b/p.html", base(), None, L1), "ab"),  # L1 leaves /a for /b
+        (lambda store, a, b: store.forget(a), "a"),
+        (lambda store, a, b: store._page_file(a).unlink(), "a"),
+    ],
+    ids=["another plan", "the same plan again", "marked complete", "a follower that moved", "forgotten", "its page is gone"],
+)
+def test_every_change_moves_the_revisions_it_should_and_no_other(two, change, moved):
+    store, a, b = two
+    before, rows = listed(store), row_revisions(store)
+    change(store, a, b)
+    for version in ("1", None):
+        after = store.answer(version=version, known=before["revision"])
+        assert "unchanged" not in after and after["revision"] != before["revision"]
+    assert listed(store)["plans"] != before["plans"]
+    for name, key in (("a", a), ("b", b)):
+        answer = store.answer(key=key, known=rows[key])
+        assert ("unchanged" in answer) is (name not in moved)
+        assert "unchanged" in answer or answer["plan"] == store.get(key)
+    whole = {row["key"]: row for row in store.view()["plans"]}
+    assert {row["key"]: (row["title"], row["progress"], row["followers"]) for row in listed(store)["plans"]} == {
+        key: (row["plan"]["title"], row["view"]["progress"], row["followers"]) for key, row in whole.items()
+    }
+
+
+def test_a_reopen_is_a_change_and_a_second_press_is_none(two):
+    store, a, _b = two
+    store.set_completed(a, True)
+    marked = listed(store)["revision"]
+    store.set_completed(a, True)
+    assert listed(store)["revision"] == marked
+    store.set_completed(a, False)
+    assert listed(store)["revision"] != marked
+
+
+def test_a_plan_that_was_forgotten_and_pushed_again_is_not_the_old_one(two):
+    store, a, _b = two
+    old = row_revisions(store)[a]
+    store.forget(a)
+    assert store.answer(key=a, known=old)["plan"] is None
+    store.put("/a/p.html", base(), "<p>hi</p>", L1)
+    assert "unchanged" not in store.answer(key=a, known=old)
+
+
+def test_a_restarted_bridge_calls_nothing_unchanged(two, tmp_path):
+    store, a, _b = two
+    before, row = listed(store), row_revisions(store)[a]
+    again = PlanStore(tmp_path / "plans")
+    assert "unchanged" not in again.answer(version="1", known=before["revision"])
+    assert "unchanged" not in again.answer(key=a, known=row)
+
+
+def test_an_empty_mirror_has_another_revision_in_each_life_of_the_bridge(tmp_path):
+    """The one revision with no row's random mark in it."""
+    first, second = (PlanStore(tmp_path / "plans").answer() for _ in range(2))
+    assert first["plans"] == second["plans"] == [] and first["revision"] != second["revision"]
+
+
+def test_a_page_that_appears_is_a_change_by_a_push_or_on_disk(tmp_path):
+    store = PlanStore(tmp_path / "plans", clock=Clock())
+    key = store.put("/a/p.html", base())["key"]
+    for appear in (lambda: store.put("/a/p.html", base(), "<p>hi</p>"), lambda: store._page_file(key).write_text("<p>hi</p>")):
+        store._page_file(key).unlink(missing_ok=True)
+        before, row = listed(store)["revision"], row_revisions(store)[key]
+        appear()
+        (light,) = store.answer(version="1", known=before)["plans"]
+        assert light["has_page"] is True and store.answer(key=key, known=row)["plan"]["has_page"] is True
+
+
+@pytest.mark.parametrize("known", ["", "stale", "0" * 32, "x" * 5000, "é\n;", "None"])
+def test_a_known_that_is_no_revision_gets_the_whole_answer(two, known):
+    store, a, _b = two
+    for asked in ({}, {"version": "1"}, {"key": a}):
+        assert store.answer(**asked, known=known) == store.answer(**asked)
+    assert store.answer(key="0" * 16, known=known)["plan"] is None
+
+
+def test_what_did_not_move_is_not_built(two, monkeypatch):
+    store, a, _b = two
+    known, row = listed(store)["revision"], row_revisions(store)[a]
+    monkeypatch.setattr(plan_doc, "progress", None)
+    assert [row["progress"]["owed"] for row in listed(store)["plans"]] == [4, 4]  # held since the first list
+    monkeypatch.setattr(plan_doc, "view", None)
+    monkeypatch.setattr(PlanStore, "_summary", None)
+    for asked in ({"version": "1", "known": known}, {"known": known}, {"key": a, "known": row}):
+        assert store.answer(**asked)["unchanged"] is True
+
+
+def test_nothing_is_held_for_a_plan_that_is_gone(tmp_path):
+    store = PlanStore(tmp_path / "plans", clock=Clock())
+    for n in range(MAX_PLANS + 5):
+        store.put(f"/plans/{n}.html", base())
+        listed(store)
+    store.forget(plan_key(f"/plans/{MAX_PLANS}.html"))
+    assert set(store._marks) == set(store._headlines) == set(store._plans) and len(store._plans) == MAX_PLANS - 1
+
+
+def test_an_answer_read_while_plans_are_pushed_is_never_older_than_its_revision(tmp_path):
+    """A revision given with rows from before it would keep a page on them for good."""
+    store = PlanStore(tmp_path / "plans")
+    key = store.put("/a/p.html", {**base(), "title": "T0"})["key"]
+    seen: dict[str, str] = {}
+    failed: list[str] = []
+    stop = threading.Event()
+
+    def note(revision: str, title: str) -> None:
+        if seen.setdefault(revision, title) != title:
+            failed.append(revision)
+
+    def read() -> None:
+        while not stop.is_set():
+            for version in ("1", None):
+                answer = store.answer(version=version)
+                (row,) = answer["plans"]
+                note(answer["revision"], row["title"] if version else row["plan"]["title"])
+            detail = store.answer(key=key)
+            note(f"row {detail['revision']}", detail["plan"]["plan"]["title"])
+
+    readers = [threading.Thread(target=read) for _ in range(3)]
+    for reader in readers:
+        reader.start()
+    for n in range(1, 60):
+        store.put("/a/p.html", {**base(), "title": f"T{n}"})
+    stop.set()
+    for reader in readers:
+        reader.join()
+    assert not failed and listed(store)["plans"][0]["title"] == "T59"
+
+
 # ── the routes ──────────────────────────────────────────────────────────────
 
 
@@ -249,6 +438,43 @@ def test_a_push_lands_and_get_plans_serves_it(bridge):
     (row,) = json.loads(raw)["plans"]
     assert response.status == 200 and response.getheader("Cache-Control") == "no-store"
     assert row["followers"] == [L1] and row["has_page"] is True and row["view"]["status"]["1.2"] == "doing"
+
+
+def test_plain_get_plans_is_what_it_was_with_a_revision_beside_it(bridge):
+    port, store = bridge
+    store.put("/a/plan.html", base(), "<p>hi</p>", L1)
+    body = json.loads(call(port, "GET", "/plans")[1])
+    assert set(body) == {"plans", "revision"} and body["plans"] == store.view()["plans"]
+    for query in ("?list=2", "?list=", "?view=list", "?known=", "?known=stale"):  # nothing this bridge knows
+        assert json.loads(call(port, "GET", f"/plans{query}")[1]) == body
+    response, raw = call(port, "GET", f"/plans?known={body['revision']}")
+    assert response.status == 200 and json.loads(raw) == {"revision": body["revision"], "unchanged": True}
+
+
+def test_the_list_and_one_plan_over_http_are_never_stored(bridge):
+    port, store = bridge
+    key = store.put("/a/plan.html", base())["key"]
+    for query in ("", "?list=1", f"?list=1&known={listed(store)['revision']}", f"?key={key}", "?key=" + "0" * 16):
+        response, raw = call(port, "GET", f"/plans{query}")
+        assert response.status == 200 and response.getheader("Cache-Control") == "no-store", query
+        assert response.getheader("ETag") is None
+    assert json.loads(raw) == VECTORS["answers"]["detail_missing"]
+    assert json.loads(call(port, "GET", f"/plans?key={key}")[1])["plan"] == store.get(key)
+
+
+@pytest.mark.parametrize("key", ["", "../index", "0" * 15, "0" * 17, "A" * 16])
+def test_a_key_that_is_none_is_a_400(bridge, key):
+    port, _store = bridge
+    assert call(port, "GET", f"/plans?key={key}")[0].status == 400
+
+
+def test_another_site_gets_no_smaller_answer_either(bridge):
+    port, store = bridge
+    key = store.put("/a/plan.html", base())["key"]
+    for query in ("?list=1", f"?key={key}"):
+        for headers in ({"Origin": "https://evil.example"}, {"Host": "evil.example"}):
+            response, raw = call(port, "GET", f"/plans{query}", headers=headers)
+            assert response.status == 403 and b"plan.html" not in raw
 
 
 def test_a_session_with_no_lineage_pushes_without_following(bridge):

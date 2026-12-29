@@ -40,7 +40,6 @@ import { SCRIPT_RUNNER_FEATURE } from '../agent-rack/launch-fork.ts';
 import { fetch_lead_state, post_lead_launch, type LeadState } from '../agent-rack/lead-client.ts';
 import type { ReviewOwner } from '../agent-rack/review-client.ts';
 import {
-    fetch_plans_state,
     plan_complete_refusal,
     post_plan_ask,
     post_plan_complete,
@@ -49,6 +48,7 @@ import {
     type PlanCompleteRequest,
     type PlansState,
 } from '../agent-rack/plan-client.ts';
+import { create_plans_reader } from '../agent-rack/plan-reads.ts';
 import { fetch_plugin_state } from '../agent-rack/plugin-poller.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
@@ -109,6 +109,7 @@ const base_url = (path: string): string => `${bridge_origin()}${path}`;
 const page = (name: string): string => new URL(name, window.location.href).href;
 
 const plans = ref<PlansState | null>(null);
+const read_plans = create_plans_reader(base_url);
 const lead = ref<LeadState | null>(null);
 const sessions = ref<PlanSessionRow[]>([]);
 const profiles = ref<RunAsProfile[]>([]);
@@ -128,7 +129,7 @@ const copied = ref(false);
 
 async function poll(): Promise<void> {
     const [next_plans, next_lead, next_snapshot, next_runner] = await Promise.all([
-        fetch_plans_state(base_url),
+        read_plans(),
         fetch_lead_state(base_url),
         fetch_plugin_state(base_url, '/snapshot', (body) => ({
             sessions: snapshot_sessions(body),

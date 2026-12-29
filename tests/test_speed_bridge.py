@@ -256,6 +256,42 @@ def test_an_answer_without_the_change_is_stale_only_once_it_must_have_it():
     assert not seen.stale and not seen.pending
 
 
+# -- the light list ------------------------------------------------------------------------------
+
+
+def whole_plan(**more: object) -> dict:
+    fields = {name: name for name in ("path", "directory", "synced_at", "followers", "has_page", "completed_at")}
+    return {"key": "k1", **fields, "plan": {"title": "Soup"}, "view": {"progress": {"done": 1}}, **more}
+
+
+def light(**more: object) -> dict:
+    row = {name: value for name, value in whole_plan().items() if name not in ("plan", "view")}
+    return {**row, "title": "Soup", "progress": {"done": 1}, **more}
+
+
+@pytest.mark.parametrize(
+    ("rows", "mapped", "lost", "bodies"),
+    [
+        ([light()], 1, 0, 0),
+        ([light(followers=["other"], title="Stew")], 1, 2, 0),
+        ([{name: value for name, value in light().items() if name != "completed_at"}], 1, 1, 0),
+        ([], 0, len(speed_bridge.LIST_FIELDS), 0),
+        ([whole_plan()], 1, 0, 1),  # a bridge from before the list
+    ],
+)
+def test_the_light_list_is_held_to_the_plans_whole(rows, mapped, lost, bodies):
+    assert speed_bridge.map_list({"plans": [whole_plan()]}, {"plans": rows}) == {
+        "plans_mapped": mapped,
+        "plan_fields_lost": lost,
+        "plan_full_bodies": bodies,
+    }
+
+
+def test_a_title_is_found_in_either_answer_and_in_an_unchanged_one_there_is_none():
+    assert [speed_bridge.title_in({"plans": [row]}, "path") for row in (light(), whole_plan())] == ["Soup", "Soup"]
+    assert speed_bridge.title_in({"unchanged": True}, "path") is None
+
+
 # -- the case, off a rack ------------------------------------------------------------------------
 
 
@@ -279,7 +315,12 @@ def profiled_page() -> tuple[SimpleNamespace, dict[str, dict]]:
     records["3"]["spans"] = {speed_bridge.CACHE_MISS: [1, 20 * MS, 20 * MS, MS]}
     records["1"]["spans"] = {"state_view": [1, 45 * MS, 5 * MS, 5 * MS]}
     page = SimpleNamespace(
-        reads=reads, raw=[], revalidated=revalidated, of=lambda route: [read for read in reads if read.route == route]
+        reads=reads,
+        raw=[],
+        revalidated=revalidated,
+        listed=[],
+        unchanged=[],
+        of=lambda route: [read for read in reads if read.route == route],
     )
     return page, records
 

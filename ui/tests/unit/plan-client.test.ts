@@ -6,7 +6,6 @@ import {
     followed_plan,
     handle_plan_action,
     parse_plan_complete,
-    parse_plans_state,
     plan_card,
     plan_page_url,
     plans_signature,
@@ -17,6 +16,7 @@ import {
     type RunCardModel,
     type SyncedPlan,
 } from '../../src/agent-rack/plan-client.ts';
+import { parse_plans_state } from '../../src/agent-rack/plan-reads.ts';
 import { LEAD_DECISIONS_SLOT_ID, NEXT_STEP_SLOT_ID, PLAN_SLOT_ID } from '../../src/agent-rack/agent-canvas.ts';
 import { parse_session_row } from '../../src/engine/terminal/terminal-status-logic.ts';
 import { build_rack_rows, type RackSession } from '../../src/engine/terminal/multi-terminal-layout.ts';

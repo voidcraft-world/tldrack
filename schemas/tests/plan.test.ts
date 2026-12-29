@@ -11,7 +11,10 @@ import {
   checklist_sync_schema,
   checklist_view_schema,
   plan_ask_request_schema,
+  plan_detail_schema,
+  plan_list_schema,
   plan_schema,
+  plans_unchanged_schema,
   plans_state_schema,
 } from '../src/plan.ts';
 
@@ -32,6 +35,8 @@ interface Case {
 interface Vectors {
   base: unknown;
   mirror_max: number;
+  /** The bridge's own answers, as `bridge/tests/test_plans.py` holds it to them. */
+  answers: { list: { plans: object[] }; list_unchanged: object; detail: { plan: object }; detail_unchanged: object; detail_missing: object };
   valid: Case[];
   invalid: Case[];
 }
@@ -101,6 +106,41 @@ describe('the plan contract', () => {
     const mirror = (count: number) => ({ plans: Array.from({ length: count }, () => body.plans[0]) });
     assert.equal(plans_state_schema.safeParse(mirror(vectors.mirror_max)).success, true);
     assert.equal(plans_state_schema.safeParse(mirror(vectors.mirror_max + 1)).success, false);
+  });
+});
+
+describe('the smaller answers of GET /plans', () => {
+  const { list, list_unchanged, detail, detail_unchanged, detail_missing } = vectors.answers;
+  const whole = { ...detail, plan: { ...detail.plan, plan: vectors.base } };
+
+  it('reads the list, one plan, and a plan that is not there, and loses no key of them', () => {
+    assert.deepEqual(plan_list_schema.parse(list), list);
+    assert.deepEqual(plan_detail_schema.parse(whole), whole);
+    assert.deepEqual(plan_detail_schema.parse(detail_missing), detail_missing);
+  });
+
+  it('an unchanged answer is one of its own, never a list or a plan', () => {
+    for (const body of [list_unchanged, detail_unchanged]) {
+      assert.equal(plans_unchanged_schema.safeParse(body).success, true);
+      assert.equal(plan_list_schema.safeParse(body).success || plan_detail_schema.safeParse(body).success, false);
+    }
+    assert.equal(plans_unchanged_schema.safeParse(list).success, false);
+  });
+
+  it('neither shape passes for the other, for every plan whole, or for a version this page does not know', () => {
+    assert.equal(plans_state_schema.safeParse(list).success, false);
+    assert.equal(plan_list_schema.safeParse({ plans: [whole.plan] }).success, false);
+    assert.equal(plan_list_schema.safeParse({ ...list, format: 'tldrack-plan-list/2' }).success, false);
+    assert.equal(plan_detail_schema.safeParse({ ...whole, format: 'tldrack-plan-detail/2' }).success, false);
+  });
+
+  it('a row needs every field a list draws, and may say one more', () => {
+    const row = list.plans[0]!;
+    for (const name of Object.keys(row)) {
+      const less = Object.fromEntries(Object.entries(row).filter(([key]) => key !== name));
+      assert.equal(plan_list_schema.safeParse({ ...list, plans: [less] }).success, false, name);
+    }
+    assert.deepEqual(plan_list_schema.parse({ ...list, plans: [{ ...row, next_key: 1 }] }), list);
   });
 });
 

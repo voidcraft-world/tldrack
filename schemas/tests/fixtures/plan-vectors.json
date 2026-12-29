@@ -31,6 +31,34 @@
       }
     ]
   },
+  "answers": {
+    "_note": "GET /plans on a mirror that holds `base` alone, by what was asked. A revision is random: `r-list` stands for the list's and `r-row` for the row's. `plan: \"base\"` stands for `base`.",
+    "list": {
+      "format": "tldrack-plan-list/1", "revision": "r-list",
+      "plans": [{
+        "revision": "r-row", "key": "6f1d17a069871216", "path": "/work/app/docs/plan.html", "directory": "/work/app/docs", "synced_at": 1764300001.0,
+        "followers": ["11111111-1111-4111-8111-111111111111"], "has_page": true, "completed_at": null,
+        "title": "A faster first load",
+        "progress": { "done": 1, "doing": 1, "ready": 1, "waiting": 1, "dropped": 0, "owed": 4 }
+      }]
+    },
+    "list_unchanged": { "format": "tldrack-plan-list/1", "revision": "r-list", "unchanged": true },
+    "detail": {
+      "format": "tldrack-plan-detail/1", "key": "6f1d17a069871216", "revision": "r-row",
+      "plan": {
+        "key": "6f1d17a069871216", "path": "/work/app/docs/plan.html", "directory": "/work/app/docs", "synced_at": 1764300001.0,
+        "followers": ["11111111-1111-4111-8111-111111111111"], "has_page": true, "completed_at": null,
+        "plan": "base",
+        "view": {
+          "wave": { "1.1": 1, "1.2": 2, "2.1": 2, "2.2": 3 },
+          "status": { "1.1": "done", "1.2": "doing", "2.1": "ready", "2.2": "waiting" },
+          "progress": { "done": 1, "doing": 1, "ready": 1, "waiting": 1, "dropped": 0, "owed": 4 }
+        }
+      }
+    },
+    "detail_unchanged": { "format": "tldrack-plan-detail/1", "key": "6f1d17a069871216", "revision": "r-row", "unchanged": true },
+    "detail_missing": { "format": "tldrack-plan-detail/1", "key": "0000000000000000", "revision": null, "plan": null }
+  },
   "valid": [
     { "name": "the base plan", "set": [] },
     {
