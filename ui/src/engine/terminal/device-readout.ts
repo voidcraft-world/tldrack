@@ -32,8 +32,16 @@
  * This machine's row also says which KIND of work holds its cores (`device_causes`): open, a bar and the three
  * largest causes; folded, the largest alone and only past `CAUSE_FOLDED_PCT` of the machine, because under that
  * nothing has taken over. `other` is a cause like the rest: what cannot be named is said, never dropped.
+ *
+ * ── ONE ICON PER DEVICE, IN THE HEAD ────────────────────────────────────────
+ * The section's head draws each device as what it is (`DeviceKind`) and how it is (`DeviceIconState`), open or
+ * closed. Open, both come from the samples (`device_icons`). Closed, nothing samples, so they come from the last
+ * slow check (`vitals_icons`), minutes old at most, and the tooltip says "last check". A machine with a battery is
+ * a laptop. One asleep since the bridge started has reported none, so the day of history answers for it. A machine
+ * nothing has read is `unknown`, never a guessed desktop.
  */
 import { host_label } from './local-host.ts';
+import type { DevicesHistory } from './device-history.ts';
 import { LIVE_QUIET_S, LeaseStatusSchema, type LeaseSlot, type LeaseStatus } from '@tldrack/schemas/resource-lease.ts';
 
 type DeviceState = 'connecting' | 'up' | 'down';
@@ -78,6 +86,8 @@ export interface DeviceSample {
     power: DevicePower | null;
     /** Its CPU's and its battery's temperature; null where it reports neither. */
     thermal: DeviceThermal | null;
+    /** A machine rented from a cloud provider: its row carries a `cloud` object. Absent on every other device. */
+    cloud?: true;
 }
 
 type PowerStatus = 'charging' | 'discharging' | 'full' | 'not_charging' | 'unknown';
@@ -175,9 +185,21 @@ export interface DevicesState {
     devices: DeviceSample[];
 }
 
+/** One device's slow readings: its disk, its battery and its temperature. */
+interface DeviceVitals {
+    name: string;
+    disk: DeviceDisk | null;
+    power?: DevicePower | null;
+    thermal?: DeviceThermal | null;
+    /** Its newest check failed, so these are its last readings: they say what it is, and raise no alarm. */
+    vitals_failed?: boolean;
+    /** `DeviceSample.cloud`. */
+    cloud?: true;
+}
+
 /** `GET /plugin/devices/vitals`: every device's slow readings, read while the section is closed. */
 export interface VitalsState {
-    devices: { name: string; disk: DeviceDisk | null; power?: DevicePower | null; thermal?: DeviceThermal | null }[];
+    devices: DeviceVitals[];
 }
 
 /** A meter turns amber here: a box this busy or this full is the one to stop sending work to. */
@@ -399,6 +421,11 @@ function vitals_failed(row: Record<string, unknown>): boolean {
     return typeof disk?.error === 'string' && disk.error !== '';
 }
 
+/** `{ cloud: true }` for a cloud machine's row, else nothing to spread. Only the object's presence is read here. */
+function parse_cloud(row: Record<string, unknown>): { cloud?: true } {
+    return row.cloud && typeof row.cloud === 'object' ? { cloud: true } : {};
+}
+
 /**
  * `/vitals`'s body (or `/disk`'s, which is its disks alone), or null when it is not one (the plugin is not
  * mounted, or predates the route).
@@ -410,10 +437,18 @@ export function parse_vitals(body: unknown): VitalsState | null {
     return {
         devices: doc.devices.flatMap((raw: unknown) => {
             const row = (raw ?? {}) as Record<string, unknown>;
-            if ((typeof row.error === 'string' && row.error) || vitals_failed(row)) return [];
-            return typeof row.name === 'string' && row.name !== ''
-                ? [{ name: row.name, disk: parse_disk(row.disk), power: parse_power(row.power), thermal: parse_thermal(row.thermal) }]
-                : [];
+            if (typeof row.name !== 'string' || row.name === '') return [];
+            const failed = (typeof row.error === 'string' && row.error !== '') || vitals_failed(row);
+            return [
+                {
+                    name: row.name,
+                    disk: parse_disk(row.disk),
+                    power: parse_power(row.power),
+                    thermal: parse_thermal(row.thermal),
+                    ...(failed ? { vitals_failed: true } : {}),
+                    ...parse_cloud(row),
+                },
+            ];
         }),
     };
 }
@@ -449,6 +484,7 @@ function parse_device(raw: unknown): DeviceSample | null {
         disk: parse_disk(row.disk),
         power: parse_power(row.power),
         thermal: parse_thermal(row.thermal),
+        ...parse_cloud(row),
     };
 }
 
@@ -535,6 +571,19 @@ export interface DeviceFlag {
     title: string;
     /** The worst of them is past its red line. */
     bad: boolean;
+}
+
+/** `unknown` until a check has read the machine (module header). */
+export type DeviceKind = 'laptop' | 'desktop' | 'cloud' | 'unknown';
+export type DeviceIconState = 'up' | 'connecting' | 'attention' | 'down';
+
+/** One device in the section's head (module header). */
+export interface DeviceIcon {
+    key: string;
+    kind: DeviceKind;
+    state: DeviceIconState;
+    /** `COMPUTE-0, laptop: offline`, for the icon's tooltip and the head's label. */
+    title: string;
 }
 
 export interface DeviceRow {
@@ -1119,13 +1168,17 @@ interface Alarm {
     rank: number;
     /** Within a rank: lower is worse. */
     worse: number;
+    /** The device's. Apart from the readings, because its own icon has already said it. */
+    label: string;
     text: string;
     sentence: string;
 }
 
 const KIND_RANK = { BATT: 0, TEMP: 1, DISK: 2 } as const;
 
-function device_alarms(device: VitalsState['devices'][number]): Alarm[] {
+/** What is wrong with a device now. A failed check's readings are old, so they alarm nobody. */
+function device_alarms(device: DeviceVitals): Alarm[] {
+    if (device.vitals_failed) return [];
     const label = host_label(device.name);
     const alarms: Alarm[] = [];
     if (device.power) {
@@ -1135,8 +1188,9 @@ function device_alarms(device: VitalsState['devices'][number]): Alarm[] {
             alarms.push({
                 rank: (alarm.bad ? 0 : 3) + KIND_RANK.BATT,
                 worse: device.power.pct,
-                text: `BATT ${Math.round(device.power.pct)}%${arrow} · ${label}`,
-                sentence: `${label}: ${battery_sentence(device.power)}`,
+                label,
+                text: `BATT ${Math.round(device.power.pct)}%${arrow}`,
+                sentence: battery_sentence(device.power),
             });
         }
     }
@@ -1146,8 +1200,9 @@ function device_alarms(device: VitalsState['devices'][number]): Alarm[] {
             alarms.push({
                 rank: (alarm.bad ? 0 : 3) + KIND_RANK.TEMP,
                 worse: -alarm.c,
-                text: `${alarm.which === 'CPU' ? 'TEMP' : 'BATT'} ${Math.round(alarm.c)}°C · ${label}`,
-                sentence: `${label}: ${thermal_sentence(device.thermal)}`,
+                label,
+                text: `${alarm.which === 'CPU' ? 'TEMP' : 'BATT'} ${Math.round(alarm.c)}°C`,
+                sentence: thermal_sentence(device.thermal),
             });
         }
     }
@@ -1155,8 +1210,9 @@ function device_alarms(device: VitalsState['devices'][number]): Alarm[] {
         alarms.push({
             rank: (disk_bad(device.disk) ? 0 : 3) + KIND_RANK.DISK,
             worse: disk_free_pct(device.disk),
-            text: `DISK ${disk_used_pct(device.disk)}% · ${label}`,
-            sentence: `${label}: ${disk_sentence(device.disk)}`,
+            label,
+            text: `DISK ${disk_used_pct(device.disk)}%`,
+            sentence: disk_sentence(device.disk),
         });
     }
     return alarms;
@@ -1168,15 +1224,71 @@ export function vitals_flag(state: VitalsState): DeviceFlag | null {
     if (!alarms.length) return null;
     const [worst, ...more] = alarms;
     return {
-        text: `${worst.text}${more.length ? ` +${more.length}` : ''}`,
-        title: alarms.map((alarm) => alarm.sentence).join(' · '),
+        text: `${worst.text} · ${worst.label}${more.length ? ` +${more.length}` : ''}`,
+        title: alarms.map((alarm) => `${alarm.label}: ${alarm.sentence}`).join(' · '),
         bad: worst.rank < 3,
     };
 }
 
-/** What the rack can see of a `/vitals` answer: its flag. Every answer with nothing to say is one answer. */
+// ── the head's icons, open or closed (module header) ────────────────────────
+
+/** What follows the device's name; an unknown kind is not worth a word beside its state. */
+const KIND_WORDS: Readonly<Record<DeviceKind, string>> = {
+    laptop: ', laptop',
+    desktop: ', desktop',
+    cloud: ', cloud machine',
+    unknown: '',
+};
+const TONE_STATES: Readonly<Record<DeviceTone, DeviceIconState>> = { ok: 'up', wait: 'connecting', bad: 'down' };
+
+/** Every device whose day of history holds a battery reading. */
+function known_laptops(history: DevicesHistory | undefined): ReadonlySet<string> {
+    return new Set(
+        (history?.devices ?? []).filter((row) => row.power || row.series.battery.some((pct) => pct !== null)).map((row) => row.name)
+    );
+}
+
+function device_kind(device: DeviceVitals, laptops: ReadonlySet<string>): DeviceKind {
+    if (device.cloud) return 'cloud';
+    if (device.power || laptops.has(device.name)) return 'laptop';
+    return device.disk || device.thermal ? 'desktop' : 'unknown';
+}
+
+/** `words` say the state; an alarm on a device that is up takes both over. */
+function device_icon(device: DeviceVitals, laptops: ReadonlySet<string>, state: DeviceIconState, words: string): DeviceIcon {
+    const kind = device_kind(device, laptops);
+    const alarms = state === 'up' ? device_alarms(device) : [];
+    const said = alarms.length ? alarms.map((alarm) => alarm.sentence).join(', ') : words;
+    return {
+        key: device.name,
+        kind,
+        state: alarms.length ? 'attention' : state,
+        title: `${host_label(device.name)}${KIND_WORDS[kind]}: ${said}`,
+    };
+}
+
+/** The open section's icons, one per row of `device_rows`, in its order. */
+export function device_icons(state: DevicesState, history?: DevicesHistory): DeviceIcon[] {
+    const laptops = known_laptops(history);
+    return state.devices.map((device) => {
+        const { tone, status } = device_tone(device, state.sample_s);
+        return device_icon(device, laptops, TONE_STATES[tone], (status ?? (tone === 'wait' ? 'CONNECTING' : 'UP')).toLowerCase());
+    });
+}
+
+/** The closed section's icons: what each device's last slow check found. */
+export function vitals_icons(state: VitalsState, history?: DevicesHistory): DeviceIcon[] {
+    const laptops = known_laptops(history);
+    return state.devices.map((device) => {
+        if (device.vitals_failed) return device_icon(device, laptops, 'down', 'no answer at its last check');
+        if (!device.disk && !device.power && !device.thermal) return device_icon(device, laptops, 'connecting', 'not checked yet');
+        return device_icon(device, laptops, 'up', 'up at its last check');
+    });
+}
+
+/** What the rack can see of a `/vitals` answer: its flag and its icons. Every answer that draws the same is one answer. */
 export function vitals_signature(state: VitalsState | null): string {
-    return state ? JSON.stringify(vitals_flag(state)) : '';
+    return state ? JSON.stringify([vitals_flag(state), vitals_icons(state)]) : '';
 }
 
 function checked(age_s: number | null): string {
@@ -1201,15 +1313,27 @@ function sentence(label: string, device: DeviceSample, meters: DeviceMeter[], st
     return parts.join(' · ');
 }
 
+/** The two sampled meters, or none for a device that is down. */
+function sampled_meters(device: DeviceSample): DeviceMeter[] {
+    return device.state === 'down' ? [] : [cpu_meter(device), ram_meter(device)].filter((m): m is DeviceMeter => m !== null);
+}
+
+/** How a device is, for its row's dot and its icon alike. */
+function device_tone(device: DeviceSample, sample_s: number): { tone: DeviceTone; status: string | null } {
+    if (device.state === 'down') return { tone: 'bad', status: 'OFFLINE' };
+    if (sampled_meters(device).length === 0) return { tone: 'wait', status: 'CONNECTING' };
+    if (device.state === 'connecting') return { tone: 'wait', status: null };
+    const stale = device.age_s !== null && device.age_s > sample_s * DEVICE_STALE_INTERVALS;
+    return stale ? { tone: 'wait', status: 'STALE' } : { tone: 'ok', status: null };
+}
+
 /** One row per device, in the plugin's order (this machine first). `labels` turns a session
  *  name into what its rack row calls it. */
 export function device_rows(state: DevicesState, labels?: ReadonlyMap<string, string>): DeviceRow[] {
-    const stale_after = state.sample_s * DEVICE_STALE_INTERVALS;
     return state.devices.map((device) => {
         const label = host_label(device.name);
-        const sampled = device.state === 'down' ? [] : [cpu_meter(device), ram_meter(device)].filter((m): m is DeviceMeter => m !== null);
         const cached = device.state === 'down' || device.vitals_failed === true;
-        const meters = [...sampled];
+        const meters = sampled_meters(device);
         if (!cached) {
             const disk = device.disk && disk_meter(device.disk);
             const battery = device.power && battery_meter(device.power);
@@ -1218,20 +1342,7 @@ export function device_rows(state: DevicesState, labels?: ReadonlyMap<string, st
             if (battery) meters.push(battery);
             if (temp) meters.push(temp);
         }
-        let tone: DeviceTone = 'ok';
-        let status: string | null = null;
-        if (device.state === 'down') {
-            tone = 'bad';
-            status = 'OFFLINE';
-        } else if (sampled.length === 0) {
-            tone = 'wait';
-            status = 'CONNECTING';
-        } else if (device.state === 'connecting') {
-            tone = 'wait';
-        } else if (device.age_s !== null && device.age_s > stale_after) {
-            tone = 'wait';
-            status = 'STALE';
-        }
+        const { tone, status } = device_tone(device, state.sample_s);
         const row: DeviceRow = { key: device.name, label, tone, status, meters, title: sentence(label, device, meters, status, cached) };
         if (device.session_memory && device.state !== 'down') row.memory = device_memory(device.session_memory, labels);
         if (device.cpu_causes && device.state !== 'down') row.causes = device_causes(device.cpu_causes, device.cores, labels);
@@ -1247,6 +1358,7 @@ export function devices_signature(state: DevicesState | null): string {
     return state
         ? JSON.stringify([
               device_rows(state),
+              device_icons(state),
               state.devices
                   .filter((row) => row.local)
                   .map((row) => ({

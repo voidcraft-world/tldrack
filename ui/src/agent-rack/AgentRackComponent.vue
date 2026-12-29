@@ -157,6 +157,7 @@ import {
 } from './family-fold.ts';
 import IslandGlyph from './IslandGlyph.vue';
 import DeviceCauses from './DeviceCauses.vue';
+import DevicesHead from './DevicesHead.vue';
 import SectionBand from './SectionBand.vue';
 import { use_rack_layout } from './use-rack-layout.ts';
 const QuickTerminal = defineAsyncComponent(() => import('./QuickTerminal.vue'));
@@ -1299,8 +1300,6 @@ const worktrees_available = computed<boolean>(() => payload.value?.worktrees !==
 // without the plugin: no section. Open/closed belongs to the payload's owner,
 // because closing is what stops the sampling (`devices-client.ts`).
 const device_rows = computed<DeviceRow[] | null>(() => payload.value?.devices ?? null);
-// A closed section's alarm, in its head: owned by `rack-view.ts` `RackPayload.devices_flag` — see the note there.
-const devices_flag = computed(() => payload.value?.devices_flag ?? null);
 // Absent `missions` grows no section. Computed like `device_rows`: the section sits outside the
 // template's payload branch, so it renders before a first payload exists.
 const missions = computed(() => payload.value?.missions ?? null);
@@ -3591,25 +3590,13 @@ onUnmounted(() => {
             <!-- Absent while everything it could count or open is off: owned by `review-counts.ts`. -->
             <ReviewCounts v-if="payload?.review_counts" :counts="payload.review_counts" />
             <section v-if="device_rows" class="rack__devices">
-                <button
-                    type="button"
-                    class="rack__devices-head"
-                    :aria-expanded="devices_open"
+                <DevicesHead
+                    :icons="payload?.device_icons ?? []"
+                    :flag="payload?.devices_flag ?? null"
+                    :open="devices_open"
                     :disabled="frozen"
-                    :title="devices_open ? 'Hide CPU and memory per machine (stops sampling them)' : 'Show CPU and memory per machine'"
-                    @click="send('devices')"
-                >
-                    <span
-                        >DEVICES<template v-if="device_rows.length"> · {{ device_rows.length }}</template></span
-                    >
-                    <span
-                        v-if="devices_flag"
-                        :class="['rack__devices-flag', { 'rack__devices-flag--bad': devices_flag.bad }]"
-                        :title="devices_flag.title"
-                        >{{ devices_flag.text }}</span
-                    >
-                    <span aria-hidden="true">{{ devices_open ? '▾' : '▸' }}</span>
-                </button>
+                    @toggle="send('devices')"
+                />
                 <!-- Open with nothing read yet: owned by `rack-view.ts` `RackPayload.devices` — see the note there. -->
                 <p v-if="devices_open && !device_rows.length" class="rack__devices-wait">waiting for the first sample…</p>
                 <ul v-if="devices_open && device_rows.length" class="rack__devices-list">
@@ -4254,7 +4241,8 @@ onUnmounted(() => {
     font-size: 11.5px;
     opacity: 0.55;
 }
-/* The cohort header's look (`.row--cohort`), as a button: it opens and closes. MISSIONS wears it too. */
+/* The cohort header's look (`.row--cohort`), as a button (`DevicesHead.vue`, whose parts it styles): it opens and
+   closes. MISSIONS wears it too. */
 .rack__devices-head,
 .rack :deep(.missions__head) {
     display: flex;
@@ -4291,24 +4279,6 @@ onUnmounted(() => {
     z-index: 1;
     flex: 0 0 auto;
     background: var(--rack-surface);
-}
-/* A closed section's alarm sits against the arrow and is the one part of the head that gives way: the label and
-   the arrow keep their width, and a narrow rack clips the flag's tail (the device's name, never the number). */
-.rack__devices-head > span {
-    flex: 0 0 auto;
-}
-.rack__devices-head > .rack__devices-flag {
-    flex: 0 1 auto;
-    min-width: 0;
-    margin-left: auto;
-    margin-right: 10px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--fui-warn, #f8c146);
-}
-.rack__devices-head > .rack__devices-flag--bad {
-    color: var(--fui-bad, #ff7b72);
 }
 .rack__devices-list {
     list-style: none;

@@ -7,8 +7,11 @@ stays two rows tall. A device whose disk is running out grows a third row, `DISK
 only then: with a quarter or more of the disk left, nothing about it is drawn. A laptop's battery and its CPU's
 temperature work the same way: a `BATT` row appears while the battery is low or draining (on its charger
 too: the charger that cannot keep up with the load), and a `TEMP` row while the CPU runs hot. A closed
-section says the worst of these in its head. Every check also leaves a point of a day's history, which the
-agent office draws as each machine's graphs of CPU, memory, swap, battery, disk and temperature.
+section says the worst of these in its head. The head draws one icon per device: a laptop for a machine
+with a battery, a desktop for one without, a cloud for a rented one, and a dashed box until a check has read it.
+Green is up, grey is connecting, amber with a dot needs a look, red and struck through is down. Every check
+also leaves a point of a day's history, which the agent office draws as each machine's graphs of CPU, memory,
+swap, battery, disk and temperature.
 This machine also says what KIND of work holds its CPU: tests, agents' browsers, builds, file watching and more.
 Optionally, which tmux session holds the memory here, who holds your resource lease, and what each host is
 running.
