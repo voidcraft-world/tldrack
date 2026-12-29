@@ -25,9 +25,17 @@ dev = [
 ]
 
 [tool.tldrack]
-# CI runs this suite as three jobs side by side, each a share of the test files: owned by scripts/projects.py — see the
+# CI runs this suite as two jobs of four processes, each a share of the tests: owned by scripts/projects.py — see the
 # note there.
-test-shards = 3
+test-jobs = 2
+test-shards = 4
+# `test_features.py` walks these two plugins' source for the setting that gates them; scripts/project_reads.py cannot see a walk.
+reads = [
+    "plugins/coordinator/bridge_plugin.py",
+    "plugins/coordinator/coordinator/*.py",
+    "plugins/devices/bridge_plugin.py",
+    "plugins/devices/devices_plugin/*.py",
+]
 
 [tool.uv]
 default-groups = "all"

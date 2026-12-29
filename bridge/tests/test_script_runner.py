@@ -15,7 +15,6 @@ import json
 import os
 import shutil
 import signal
-import socket
 import stat
 import subprocess
 import sys
@@ -26,6 +25,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from ports import free_port
 
 from tldrack import mission_cli, paths
 from tldrack.icons import SessionIconStore
@@ -321,10 +321,7 @@ def test_with_the_runner_off_nothing_runs_and_nothing_is_written(monkeypatch):
 
 
 def test_with_no_bridge_nothing_runs(monkeypatch):
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        free = probe.getsockname()[1]
-    monkeypatch.setenv("TLDRACK_STATUS_PORT", str(free))
+    monkeypatch.setenv("TLDRACK_STATUS_PORT", str(free_port()))
     done = cli(stdin="export default 1")
     assert done.returncode == 3 and "not reachable" in done.stderr and done.stdout == ""
 

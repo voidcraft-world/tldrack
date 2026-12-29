@@ -20,6 +20,7 @@ from email.message import Message
 from http.server import ThreadingHTTPServer
 
 import pytest
+from ports import free_port
 
 from tldrack.icons import SessionIconStore
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
@@ -316,10 +317,7 @@ def test_ttyd_down_is_a_502_not_a_silent_hang(bridge, tmp_path):
     """A green bridge beside a dead terminal is the exact failure this route
     exists to fix; it must not be rebuilt one layer up."""
     _, ttyd = bridge
-    dead = socket.socket()
-    dead.bind(("127.0.0.1", 0))
-    dead_port = dead.getsockname()[1]
-    dead.close()  # nothing listens here now
+    dead_port = free_port()  # nothing listens here
     handler = build_status_handler(
         store=StatusStore(),
         icon_store=SessionIconStore(tmp_path / "i.json"),

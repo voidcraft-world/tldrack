@@ -1,10 +1,10 @@
 # Known vulnerabilities: osv-scanner over every lockfile the tree tracks.
 # One kind of test, called by ci.yml's `osv` stanza: the layout, and this file's mode, are owned by
-# docs/TESTING.md — see the note there. It gates every pull request, lockfile changed or not (§ Advisories
-# owns why), and the advisories left on purpose sit in osv-scanner.toml, each with its expiry.
+# docs/TESTING.md — see the note there. It gates a pull request that changes a lockfile, and `main` every night
+# (§ Advisories owns why), and the advisories left on purpose sit in osv-scanner.toml, each with its expiry.
 #
-# It also runs weekly on `main`: an advisory can be published on a day with no pull request, and GitHub's
-# own notice of a failed scheduled run is the report.
+# It also runs weekly on `main` by itself: an advisory can be published while `main` stands still, when no night has
+# anything to do, and GitHub's own notice of a failed scheduled run is the report.
 #
 # What is scanned, and what is not: owned by scripts/ci_osv.py — see the note there.
 # The binary is the release's, its SHA-256 written here from the release's own SHA256SUMS.

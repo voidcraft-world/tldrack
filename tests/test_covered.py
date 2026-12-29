@@ -16,6 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import covered
 from covered import ROOT, Route, Tally, parse_lcov, parse_python, routes, summary
+from projects import SHARE_ENV, Shard
 from ratchet import compare
 
 SOURCE = textwrap.dedent(
@@ -119,44 +120,144 @@ def test_parse_lcov_counts_a_line_once_and_only_the_projects_own_source(tmp_path
     assert parse_lcov(lcov, project) == {"web/src/clock.ts": Tally(3, 1), "web/src/idle.ts": Tally(1, 1)}
 
 
-#: Stands in for `coverage`: `run` leaves the names of the files it was given as its data, `combine` joins them.
+#: Stands in for `coverage`: `run` leaves the names of its share of twelve tests as its data, `combine` joins them.
 FAKE_COVERAGE = """
 import os, pathlib, sys
+sys.path.insert(0, SCRIPTS)
+from projects import SHARE_ENV, Shard
 data = pathlib.Path(os.environ["COVERAGE_FILE"])
 if sys.argv[1] == "run":
-    files = [a for a in sys.argv if a.endswith(".py")]
-    if "tests/test_dies.py" in files:
+    print("ran")
+    asked = os.environ.get(SHARE_ENV)
+    mine = [f"test_{n}" for n in range(12) if asked is None or Shard.parse(asked).holds(f"test_{n}")]
+    if DIES in mine:
         sys.exit(3)
-    data.write_text(" ".join(files) or "whole")
+    data.write_text(" ".join(mine))
+    sys.exit(int(FAILS in mine))
 else:
     data.write_text(" ".join(pathlib.Path(a).read_text() for a in sys.argv[3:]))
 """
 
 
-def shard_project(tmp_path: Path, monkeypatch, manifest: str) -> tuple[Path, list[str]]:
+def shard_project(tmp_path: Path, monkeypatch, manifest: str, dies: str = "", fails: str = "") -> tuple[Path, list[str]]:
     monkeypatch.setattr(covered, "ROOT", tmp_path)
-    (tmp_path / "big" / "tests").mkdir(parents=True)
+    monkeypatch.delenv(SHARE_ENV, raising=False)
+    (tmp_path / "big").mkdir()
     (tmp_path / "big" / "pyproject.toml").write_text(manifest)
-    for number in range(12):
-        (tmp_path / "big" / "tests" / f"test_{number}.py").write_text("")
-    return tmp_path / "big", [sys.executable, "-c", FAKE_COVERAGE]
+    given = f"SCRIPTS, DIES, FAILS = {[str(ROOT / 'scripts'), dies, fails]!r}\n"
+    return tmp_path / "big", [sys.executable, "-c", given + FAKE_COVERAGE]
+
+
+WHOLE = sorted(f"test_{n}" for n in range(12))
 
 
 def test_a_sharded_suite_is_measured_whole_in_one_job(tmp_path: Path, monkeypatch):
     project, tool = shard_project(tmp_path, monkeypatch, "[tool.tldrack]\ntest-shards = 3\n")
-    covered.run_shards(project, tool, [], tmp_path / "data")
-    assert sorted((tmp_path / "data").read_text().split()) == sorted(f"tests/test_{n}.py" for n in range(12))
+    assert covered.run_shards(project, tool, [], tmp_path / "data")[0] == 0
+    assert sorted((tmp_path / "data").read_text().split()) == WHOLE
 
 
-def test_an_unsharded_suite_is_one_run(tmp_path: Path, monkeypatch):
+def test_one_red_shard_is_the_suites_answer_and_its_count_is_kept(tmp_path: Path, monkeypatch):
+    project, tool = shard_project(tmp_path, monkeypatch, "[tool.tldrack]\ntest-shards = 3\n", fails="test_0")
+    assert covered.run_shards(project, tool, [], tmp_path / "data")[0] == 1
+    assert sorted((tmp_path / "data").read_text().split()) == WHOLE
+
+
+def suite_of(monkeypatch, *, code: int, seconds: float) -> None:
+    measured = covered.Suite({"schemas/src/a.ts": Tally(10, 9)}, code, seconds)
+    monkeypatch.setattr(covered, "measure", lambda *_, **__: measured)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+
+
+@pytest.mark.parametrize(
+    ("code", "seconds", "answer"),
+    [(0, 10, 0), (3, 10, 3), (0, 241, 1), (3, 241, 3)],
+    ids=["green", "red", "late", "red-and-late"],
+)
+def test_the_test_run_answers_for_the_tests_and_never_for_a_count(tmp_path: Path, monkeypatch, code, seconds, answer):
+    suite_of(monkeypatch, code=code, seconds=seconds)
+    kept = tmp_path / "deep" / "covered.json"
+    assert covered.main(["--run", "schemas", "--tests", "--budget", "240", "--save", str(kept)]) == answer
+    assert covered.load_measured(kept) == ({"schemas": {"schemas/src/a.ts": Tally(10, 9)}}, None), "a red run is judged too"
+
+
+def test_the_step_after_judges_what_the_test_run_kept(tmp_path: Path, monkeypatch, capsys):
+    monkeypatch.setattr(covered, "BASELINE", tmp_path / "coverage-baseline.json")
+    covered.save(covered.BASELINE, {"schemas/src/a.ts": 8})
+    route = covered.Route("GET", "/x", "get_x", False)
+    covered.save_measured(tmp_path / "kept", {"schemas": {"schemas/src/a.ts": Tally(10, 9)}}, [route])
+    monkeypatch.setattr(covered, "measure", lambda *_, **__: pytest.fail("the suite ran a second time"))
+    assert covered.main(["--saved", str(tmp_path / "kept"), "--check"]) == 1
+    assert "get_x" in capsys.readouterr().out
+
+
+def test_a_test_run_that_kept_nothing_is_an_error_never_a_pass(tmp_path: Path, capsys):
+    assert covered.main(["--saved", str(tmp_path / "none"), "--check"]) == 2
+    assert "kept nothing to judge" in capsys.readouterr().err
+
+
+def part_of(tmp_path: Path, index: int, missed: list[int], ran: bool, count: int = 2) -> str:
+    """One part's job output, as `needs.python.outputs` holds it."""
+    kept = tmp_path / f"part-{index}"
+    measured = {"bridge": {"bridge/a.py": Tally(10, len(missed))}}
+    route = covered.Route("GET", "/x", "get_x", ran)
+    covered.save_measured(kept, measured, [route], Shard(index, count), {"bridge/a.py": missed})
+    name, _, value = covered.as_output(kept).partition("=")
+    assert name == f"part_{index}" and "\n" not in value
+    return value
+
+
+def test_a_split_suite_misses_only_what_every_part_missed(tmp_path: Path, monkeypatch, capsys):
+    parts = {"part_1": part_of(tmp_path, 1, [2, 3, 4], False), "part_2": part_of(tmp_path, 2, [4, 5], True)}
+    measured, routes = covered.add_up(parts)
+    assert measured == {"bridge": {"bridge/a.py": Tally(10, 1)}} and [route.ran for route in routes] == [True]
+    monkeypatch.setattr(covered, "BASELINE", tmp_path / "coverage-baseline.json")
+    monkeypatch.setenv("PARTS", json.dumps(parts))
+    for allowed, answer in ((1, 0), (0, 1)):
+        covered.save(covered.BASELINE, {"bridge/a.py": allowed} if allowed else {})
+        assert covered.main(["--parts", "--check"]) == answer
+    assert "covered-counts bridge" in capsys.readouterr().err, "a full run's log holds the suite's count"
+
+
+def test_a_part_that_did_not_come_is_an_error_never_a_count(tmp_path: Path, monkeypatch, capsys):
+    one, two = part_of(tmp_path, 1, [1], True), part_of(tmp_path, 2, [1], True)
+    for parts in ({}, {"part_1": one, "part_2": ""}, {"part_1": one, "part_2": one}, {"part_2": two}, {"part_1": "AAAA"}):
+        monkeypatch.setenv("PARTS", json.dumps(parts))
+        assert covered.main(["--parts", "--check"]) == 2, parts.keys()
+        assert "does not hold every part" in capsys.readouterr().err
+    assert covered.main(["--saved", str(tmp_path / "part-1"), "--check"]) == 2, "one part is never judged alone"
+
+
+def test_a_parts_run_leaves_no_count_in_its_log(tmp_path: Path, monkeypatch, capsys):
+    suite_of(monkeypatch, code=0, seconds=10)
+    assert covered.main(["--run", "schemas", "--part", "1/2", "--tests", "--save", str(tmp_path / "kept")]) == 0
+    assert "covered-counts" not in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        covered.main(["--run", "schemas", "--part", "1/2", "--check"])
+
+
+def test_the_jobs_that_measure_are_found_in_a_gate_run_and_in_a_full_one():
+    names = [
+        "python (lab)",
+        "gate / node (ui)",
+        "gate / python (plugins/laya)",
+        "gate / coverage",
+        "gate / newest (lab)",
+        "gate / size / size",
+        "purity",
+    ]
+    assert [name for name in names if covered.COVERAGE_JOBS.fullmatch(name)] == names[:4]
+
+
+def test_an_unsharded_suite_is_one_run(tmp_path: Path, monkeypatch, capfd):
     project, tool = shard_project(tmp_path, monkeypatch, "")
     covered.run_shards(project, tool, [], tmp_path / "data")
-    assert (tmp_path / "data").read_text() == "whole"
+    assert sorted((tmp_path / "data").read_text().split()) == WHOLE
+    assert capfd.readouterr().err.count("ran") == 1
 
 
 def test_a_shard_that_measured_nothing_is_an_error_never_a_smaller_count(tmp_path: Path, monkeypatch):
-    project, tool = shard_project(tmp_path, monkeypatch, "[tool.tldrack]\ntest-shards = 3\n")
-    (project / "tests" / "test_dies.py").write_text("")
+    project, tool = shard_project(tmp_path, monkeypatch, "[tool.tldrack]\ntest-shards = 3\n", dies="test_0")
     with pytest.raises(RuntimeError, match="1 of 3 runs left no coverage data"):
         covered.run_shards(project, tool, [], tmp_path / "data")
 

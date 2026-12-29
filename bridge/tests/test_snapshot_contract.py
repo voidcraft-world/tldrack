@@ -22,7 +22,8 @@ import time
 from pathlib import Path
 
 import pytest
-from test_standalone import RUNNER, free_port, request
+from ports import free_port
+from test_standalone import RUNNER, request
 
 import tldrack.main as main
 from tldrack import paths

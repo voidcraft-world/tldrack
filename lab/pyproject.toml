@@ -19,8 +19,14 @@ dev = [
 ]
 
 # CI tests at the floor of requires-python, not the newest: owned by scripts/projects.py — see the note there.
+# Its tests load no torch (tests/test_cli_imports.py and test_bridge_imports.py hold that), so CI does not download it.
 [tool.tldrack]
 test-python = "floor"
+test-without = ["torch"]
+# CI runs this suite as three processes side by side: owned by scripts/projects.py — see the note there.
+test-shards = 3
+# `study export` and the card build these paths from parts, where scripts/project_reads.py cannot read them.
+reads = ["bench/results/*.json", "bench/studies/*.json"]
 
 [tool.uv]
 default-groups = "all"

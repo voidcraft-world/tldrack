@@ -14,24 +14,33 @@ mappings by indentation; every rule below reads the structure it gives, never a 
 from __future__ import annotations
 
 import re
+import sys
 import textwrap
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import full_run
+import projects
+import select_checks
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 GATE = "ci.yml"
+FULL = "full.yml"
 RELEASE = "release.yml"
 RELEASE_INSTALL = "release-install"
 #: Every kind with a file of its own. A new kind is a new name here, a stanza in `ci.yml` and a row in
 #: docs/TESTING.md, together.
-KINDS = ("android", "install", "zizmor", "osv", "codeql", "coverage", "size", "release-install", "journeys", "maintenance")
+KINDS = ("android", "install", "zizmor", "osv", "codeql", "size", "release-install", "journeys", "maintenance")
 #: The one permission a kind adds, and the one kind that adds it.
 EXTRA_PERMISSIONS = {"codeql": {"contents": "read", "security-events": "write"}}
 #: The ceiling of the gate's wall-clock, held per job (docs/TESTING.md § Budgets).
 CEILING_MINUTES = 10
+#: The gate's own jobs that wait for nothing: the selection, and the two that run whatever it says.
+UNCONDITIONAL = ("select", "purity", "lint")
 #: The one action that may upload, how long its evidence may be kept, and the roots a path may start from
 #: (docs/TESTING.md § The layout, the rule on files between jobs).
 UPLOAD = "actions/upload-artifact"
@@ -323,8 +332,10 @@ def timeout_findings(name: str, text: str) -> list[str]:
 
 
 def kind_files() -> dict[str, Path]:
-    """Every workflow another can call: the ones that declare `workflow_call`."""
-    return {path.stem: path for path in all_workflows() if "workflow_call" in triggers(outline(path.read_text()))}
+    """Every workflow another can call: the ones that declare `workflow_call`. The gate is one too, for the full set, and
+    is no kind."""
+    callable_ones = [path for path in all_workflows() if "workflow_call" in triggers(outline(path.read_text()))]
+    return {path.stem: path for path in callable_ones if path.name != GATE}
 
 
 def permissions(node: Node | None) -> dict[str, str] | None:
@@ -380,7 +391,6 @@ def test_the_apt_rule_reads_the_steps_that_install_today():
     ]
     assert sorted(read) == [
         ("ci.yml", "python"),
-        ("coverage.yml", "python"),
         ("install.yml", "install"),
         ("journeys.yml", "journeys"),
     ], read
@@ -417,17 +427,24 @@ def test_android_gradle_cache_key_tracks_the_tasks_run_by_ci():
     } <= set(listed(inputs["cache-dependency-path"]))
 
 
-def test_the_macos_install_leg_stays_off_pull_requests_only():
-    """docs/TESTING.md § The layout owns why. The leg is left out of the matrix on a pull request and nothing
-    is excused: no `continue-on-error`, and no `if:` that could skip the linux leg with it."""
+def test_the_macos_install_leg_runs_with_the_full_set_and_by_hand():
+    """docs/TESTING.md § The layout owns why. The leg is left out of the matrix on a pull request and a merge, and
+    nothing is excused: no `continue-on-error`, and no `if:` that could skip the linux leg with it."""
     jobs = workflow("install.yml")["jobs"].children
     assert list(jobs) == ["install"], f"install.yml's jobs are {list(jobs)}"
     job = jobs["install"].children
     matrix = job["strategy"].children["matrix"].children
     assert list(matrix) == ["system"], f"the matrix has {list(matrix)}: an `include` would add a leg back"
-    assert unwrapped(matrix["system"].value) == (
-        "fromJSON(github.event_name == 'pull_request' && '[\"linux\"]' || '[\"linux\", \"macos\"]')"
-    ), "the legs are linux on a pull request, and linux and macos on everything else"
+    assert unwrapped(matrix["system"].value) == ('fromJSON(inputs.macos && \'["linux", "macos"]\' || \'["linux"]\')'), (
+        "the legs are linux always, and macos where it is asked for"
+    )
+    given = {
+        event: node.children["inputs"].children["macos"].children["default"].value
+        for event, node in workflow("install.yml")["on"].children.items()
+    }
+    assert given == {"workflow_call": "false", "workflow_dispatch": "true"}, "off in the gate unless it asks, on by hand"
+    asked = workflow(GATE)["jobs"].children["install"].children["with"].children["macos"].value
+    assert unwrapped(asked) == "inputs.everything != ''", "the gate asks for it with the full set, and never otherwise"
     assert unwrapped(job["runs-on"].value) == "matrix.system == 'macos' && 'macos-latest' || 'ubuntu-latest'"
     assert "if" not in job, "a skipped install counts as passed in ci-ok"
     text = (WORKFLOWS / "install.yml").read_text()
@@ -463,7 +480,50 @@ def test_every_kind_has_its_file_and_its_stanza():
         assert "uses" in stanza and strip(stanza["uses"].value) == f"./.github/workflows/{kind}.yml", (
             f"{GATE}'s `{kind}` stanza must be `uses: ./.github/workflows/{kind}.yml`"
         )
-        assert "needs" not in stanza, f"{GATE}'s `{kind}` stanza needs another job: every kind runs side by side"
+        assert listed(stanza["needs"]) == ["select"], f"{GATE}'s `{kind}` stanza needs another job: every kind runs side by side"
+
+
+def test_a_job_of_the_gate_runs_exactly_when_it_was_chosen():
+    """Both halves: a job the selection does not know would never be held to it, and one whose `if:` reads another
+    job's name, or nothing, would run or be skipped against it."""
+    jobs = {name: node.children for name, node in workflow(GATE)["jobs"].children.items()}
+    assert sorted(jobs) == sorted(["select", "ci-ok", *select_checks.JOBS]), "ci.yml and select_checks.JOBS name the same jobs"
+    for name in UNCONDITIONAL:
+        assert "needs" not in jobs[name] and "if" not in jobs[name], f"`{name}` runs always and waits for nothing"
+    assert set(select_checks.ALWAYS) == set(UNCONDITIONAL) - {"select"}
+    for name in jobs.keys() - {*UNCONDITIONAL, "ci-ok"}:
+        # The one job that waits for another: it adds up what the parts of a split suite missed.
+        assert listed(jobs[name]["needs"]) == (["select", "python"] if name == "coverage" else ["select"]), name
+        key = f".{name}" if "-" not in name else f"['{name}']"
+        assert unwrapped(jobs[name]["if"].value) == f"fromJSON(needs.select.outputs.run){key}", name
+
+
+def test_ci_ok_holds_the_run_to_the_selection():
+    (step,) = [s for s in steps((WORKFLOWS / GATE).read_text()) if s.job == "ci-ok" and "run" in s.tree]
+    assert run_lines(step) == ["python3 scripts/select_checks.py --verdict"]
+    env = {name: unwrapped(node.value) for name, node in step.tree["env"].children.items()}
+    assert env == {"NEEDS": "toJSON(needs)", "RUN": "needs.select.outputs.run"}
+
+
+def test_the_full_set_is_the_gate_with_everything_every_night_and_by_hand():
+    tree = workflow(FULL)
+    assert triggers(tree) == {"schedule", "workflow_dispatch"}
+    gate = tree["jobs"].children[full_run.GATE].children
+    assert strip(gate["uses"].value) == f"./.github/workflows/{GATE}"
+    assert gate["with"].children["everything"].value, "an empty reason selects by what changed"
+    assert f"{full_run.GATE} / ci-ok" == full_run.GATE_OK and full_run.WORKFLOW == FULL
+    assert permissions(tree["permissions"]) == {"contents": "read"}
+    granted = {job: permissions(node.children.get("permissions")) for job, node in tree["jobs"].children.items()}
+    assert {job: given for job, given in granted.items() if given} == {"gate": EXTRA_PERMISSIONS["codeql"]}
+    report = tree["jobs"].children["report"].children
+    assert listed(report["needs"]) == ["due", "gate"]
+    assert report["if"].value == "always() && needs.gate.result != 'success' && needs.gate.result != 'skipped'"
+
+
+def test_no_merge_on_main_cancels_the_run_of_another():
+    group = workflow(GATE)["concurrency"].children
+    assert "github.event_name == 'pull_request' && github.ref || github.run_id" in group["group"].value
+    assert unwrapped(group["cancel-in-progress"].value) == "github.event_name == 'pull_request'"
 
 
 def test_every_kind_file_has_the_kind_shape():
@@ -496,7 +556,7 @@ def test_the_timeout_rule_reads_every_job_that_runs_today():
         for job, node in outline(path.read_text())["jobs"].children.items()
         if "uses" not in node.children
     }
-    gate = {(GATE, job) for job in ("purity", "lint", "projects", "python", "node", "ci-ok")}
+    gate = {(GATE, job) for job in ("select", "purity", "lint", "python", "coverage", "newest", "node", "ci-ok")}
     assert gate | {(RELEASE, "release")} <= read, sorted(read)
     assert not {(GATE, kind) for kind in KINDS} & read, "a kind's stanza in the gate runs nothing itself"
 
@@ -505,8 +565,9 @@ def test_every_test_job_of_the_gate_holds_its_budget_under_its_own_limit_under_t
     """docs/TESTING.md § Budgets owns the numbers' why: the budget names a slow suite, the step's limit a hung one,
     and both come before the job's, which cancels and keeps no log."""
     text = (WORKFLOWS / GATE).read_text()
-    tests = {step.job: step for step in steps(text) if "name" in step.tree and step.tree["name"].value == "Test"}
-    assert sorted(tests) == ["node", "python"]
+    named = {"Test", "The root's own tests"}
+    tests = {step.job: step for step in steps(text) if "name" in step.tree and step.tree["name"].value in named}
+    assert sorted(tests) == ["newest", "node", "purity", "python"]
     for job, step in tests.items():
         budget = re.search(r"--budget (\d+)\b", " ".join(run_lines(step)))
         assert budget, f"{GATE}: `{job}`'s tests run with no --budget: nothing says they are growing"
@@ -515,13 +576,49 @@ def test_every_test_job_of_the_gate_holds_its_budget_under_its_own_limit_under_t
         assert int(budget.group(1)) < limit * 60 < ceiling * 60
 
 
-def test_the_python_job_runs_every_shard():
-    python = workflow(GATE)["jobs"].children["python"].children
-    include = python["strategy"].children["matrix"].children["include"].value
-    assert unwrapped(include) == "fromJSON(needs.projects.outputs.python_runs)"
-    (test,) = [step for step in steps((WORKFLOWS / GATE).read_text()) if step.job == "python" and "env" in step.tree]
-    assert unwrapped(test.tree["env"].children["SHARD"].value) == "matrix.shard"
-    assert '--shard "$SHARD"' in " ".join(run_lines(test)), "a job that drops its shard runs the whole suite"
+def named_steps(job: str) -> dict[str, Step]:
+    return {
+        step.tree["name"].value: step for step in steps((WORKFLOWS / GATE).read_text()) if step.job == job and "name" in step.tree
+    }
+
+
+@pytest.mark.parametrize("job", ["python", "node"])
+def test_a_suite_runs_once_whole_and_its_count_is_only_a_report(job):
+    """One `covered.py --tests` run, with no `--shard` that would leave a part out: it runs every shard itself."""
+    matrix = workflow(GATE)["jobs"].children[job].children["strategy"].children["matrix"].children
+    dealt = {"python": "include", "node": "project"}[job]
+    assert {name: unwrapped(node.value) for name, node in matrix.items()} == {dealt: f"fromJSON(needs.select.outputs.{job})"}
+    found = named_steps(job)
+    run = " ".join(run_lines(found["Test"]))
+    assert 'scripts/covered.py --run "$PROJECT"' in run and "--tests" in run and "--shard" not in run
+    assert "continue-on-error" not in found["Test"].tree, "a failed test is a gate"
+    judged = found["Missed lines against the baseline"]
+    assert "--saved" in " ".join(run_lines(judged)) and judged.tree["continue-on-error"].value == "true"
+    order = list(found)
+    assert order.index("Install") < order.index("Every tracked file is unread") < order.index("Test")
+    assert order.index("Test") < order.index("The tests read only what the selection knows"), "what a suite opened is held"
+
+
+def test_every_part_of_a_split_suite_runs_and_reaches_the_coverage_job():
+    """A part with no output of its own would leave the count out, and a second split suite would write over the first."""
+    split = [project.parts() for project in projects.find_projects() if project.kind == "python" and project.parts()]
+    assert len(split) == 1, "one suite is split: a second needs output names of its own in ci.yml"
+    job = workflow(GATE)["jobs"].children["python"].children
+    given = {name: unwrapped(node.value) for name, node in job["outputs"].children.items()}
+    assert given == {f"part_{part.index}": f"steps.part.outputs.part_{part.index}" for part in split[0]}
+    found = named_steps("python")
+    assert '--part "$PART"' in " ".join(run_lines(found["Test"]))
+    assert found["The lines this part missed, for the coverage job"].tree["if"].value == "matrix.part != ''"
+    assert found["Missed lines against the baseline"].tree["if"].value == "matrix.part == ''"
+    added = named_steps("coverage")["Missed lines against the baseline"]
+    assert added.tree["continue-on-error"].value == "true" and "--parts --check" in " ".join(run_lines(added))
+    assert unwrapped(added.tree["env"].children["PARTS"].value) == "toJSON(needs.python.outputs)"
+
+
+def test_a_python_projects_install_is_not_timed_as_its_tests():
+    for job in ("python", "newest"):
+        install = " ".join(run_lines(named_steps(job)["Install"]))
+        assert "--prepare" in install and "UV_NO_SYNC=1" in install, "or `uv run` downloads what was left out, on the tests' time"
 
 
 def test_no_job_gains_a_permission_but_codeql():

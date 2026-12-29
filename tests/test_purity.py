@@ -39,6 +39,7 @@ matched text, because CI logs on a public repository are public too.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import re
@@ -457,13 +458,19 @@ def main(argv: list[str] | None = None) -> int:
 # ---------------------------------------------------------------- the tree itself
 
 
+@functools.cache
+def scan_of_the_tree() -> tuple[list[Hit], list[Hit]]:
+    """One scan answers both tiers' tests: it reads every file the tree ships, a third of the root suite's time."""
+    return scan(operator=load_operator_words())
+
+
 def test_tier1_hazards_are_zero():
-    hazards, _ = scan()
+    hazards, _ = scan_of_the_tree()
     assert not hazards, "\n".join(map(str, hazards))
 
 
 def test_tier2_private_words_only_go_down():
-    _, words = scan(operator=load_operator_words())
+    _, words = scan_of_the_tree()
     failures = ratchet_failures(word_counts(words), load_baseline())
     assert not failures, "\n".join(failures) + "\n\n" + "\n".join(map(str, words))
 

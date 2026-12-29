@@ -391,6 +391,8 @@ def scratch(tmp_path, monkeypatch):
         calls.append(args)
         if args[:2] == ("run", "list"):
             return json.dumps([{"databaseId": 1, "status": "completed", "conclusion": "success"}])
+        if args[:2] == ("run", "view"):
+            return json.dumps({"jobs": [{"name": "gate / ci-ok", "conclusion": "success"}]})
         raise AssertionError(f"a dry run asked GitHub for {args}")
 
     monkeypatch.setattr(pack, "ROOT", work)
@@ -424,10 +426,11 @@ def test_tag_dry_run_prints_the_plan_and_changes_nothing(scratch, capsys):
             "--commit",
             git(work, "rev-parse", "HEAD"),
             "--workflow",
-            "ci.yml",
+            "full.yml",
             "--json",
             "databaseId,status,conclusion",
-        )
+        ),
+        ("run", "view", "1", "--json", "jobs"),
     ]
 
 
@@ -494,3 +497,49 @@ def test_a_gate_that_cannot_run_is_a_refusal_that_says_why(scratch, capsys, monk
     monkeypatch.setattr(release, "cited_commits_gate", no_node)
     assert release.main(["tag", "0.1.0", "--dry-run"]) == 1
     assert "✗ bench commits: `node` is not installed" in capsys.readouterr().out
+
+
+def full_runs(*runs: tuple[str, str, str]):
+    """A `gh` whose full runs of the commit are `(status, conclusion, the gate's conclusion)`, newest first."""
+
+    def fake_gh(*args: str, capture: bool = True) -> str:
+        if args[:2] == ("run", "list"):
+            return json.dumps([{"databaseId": n, "status": r[0], "conclusion": r[1]} for n, r in enumerate(runs)])
+        if args[:2] == ("run", "view"):
+            gate = runs[int(args[2])][2]
+            return json.dumps({"jobs": [{"name": "gate / ci-ok", "conclusion": gate}] if gate else []})
+        raise AssertionError(args)
+
+    return fake_gh
+
+
+@pytest.mark.parametrize(
+    ("runs", "state", "line"),
+    [
+        ([("completed", "success", "success")], release.OK, "the full set is green"),
+        ([], release.FAIL, "no full run for 0123456, and a merge runs only a part: gh workflow run full.yml"),
+        ([("completed", "failure", "failure")], release.FAIL, "the full set is red on 0123456 (run 0)"),
+        ([("completed", "success", "")], release.FAIL, "no full run"),
+        ([("in_progress", "", "")], release.WAIT, "full run 0 on 0123456 is still going"),
+        ([("completed", "failure", "failure"), ("completed", "success", "success")], release.FAIL, "is red"),
+    ],
+    ids=["green", "none", "red", "a-night-with-nothing-to-do-proves-nothing", "running", "the-newest-decides"],
+)
+def test_only_a_green_full_run_of_the_commit_lets_a_tag_through(monkeypatch, runs, state, line):
+    monkeypatch.setattr(release, "gh", full_runs(*runs))
+    check = release.check_full("0123456789")
+    assert check.state == state and line in check.line
+
+
+def test_a_full_run_that_ends_red_while_a_tag_waits_refuses_it(monkeypatch):
+    answers = [full_runs(("in_progress", "", "")), full_runs(("completed", "failure", "failure"))]
+
+    def fake_gh(*args: str, capture: bool = True) -> str:
+        if args[:2] == ("run", "watch"):
+            answers.pop(0)
+            return ""
+        return answers[0](*args)
+
+    monkeypatch.setattr(release, "gh", fake_gh)
+    with pytest.raises(release.ReleaseError, match="the full set is red"):
+        release.wait_for_full("0123456789")

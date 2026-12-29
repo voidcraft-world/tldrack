@@ -1,0 +1,65 @@
+# The full set: every check of ci.yml whatever changed, and the macOS leg of install.yml. Every night when `main` has
+# no green full run yet, and by hand on any branch (`gh workflow run full.yml --ref <branch>`), which is also how a
+# release gets the green run it needs. A pull request and a merge run a part of it: docs/TESTING.md § What runs — see
+# the note there.
+# What a green full run is, what is due, and how a red night reaches the operator: owned by scripts/full_run.py — see
+# the note there. The workflow is named apart from `ci` so that GitHub's notice says which of the two failed.
+# Planted break: `exit 1` as the first step of `purity` in ci.yml: `gate / purity` and `gate / ci-ok` fail, and
+# `report` fails under the names of the pull requests merged since the last green run.
+name: full
+
+on:
+  schedule:
+    - cron: '37 8 * * *'  # 08:37 UTC: in the 60 runs to 2026-12-28 the macOS queue was long only from 14:00 to 02:00
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  due:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+      since: ${{ steps.due.outputs.since }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0  # the commits since the last green run
+      - id: due
+        name: What is new since the last green run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/full_run.py --due
+
+  gate:
+    needs: due
+    if: needs.due.outputs.due == 'yes'
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      security-events: write  # ci.yml's `codeql` stanza needs it, and a called workflow has no more than its caller
+    with:
+      everything: the full set
+    secrets:
+      TLDRACK_PURITY_WORDS: ${{ secrets.TLDRACK_PURITY_WORDS }}
+
+  report:
+    # Red with a red gate, under a name that says what was merged since the last green run.
+    needs: [due, gate]
+    if: always() && needs.gate.result != 'success' && needs.gate.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    name: report (${{ needs.due.outputs.since }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: What failed, and the commits since the last green run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/full_run.py --report "$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"

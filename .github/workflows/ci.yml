@@ -1,31 +1,71 @@
-# One gate for every pull request. `purity` needs nothing installed and runs first in
-# spirit: a leak fails here whatever else passes. `lint` runs the source checks in scripts/verify.py.
-# `projects` lists what the tree holds
-# (scripts/projects.py owns what a project is, and the shards a long suite runs in), and the two matrices test
-# each one.
-# `ci-ok` is the single check to require on `main`: the matrices change shape as
-# projects arrive, and an empty matrix is skipped, never failed.
+# One gate for every pull request, and for `main` after each merge. `select` reads what changed and says which
+# checks that needs; every other job runs only if it was chosen, and `ci-ok` holds the run to the choice. What is
+# chosen for what, and why, owned by scripts/select_checks.py; what runs when, by docs/TESTING.md § What runs — see
+# the notes there.
+# `purity` and `lint` always run and wait for nothing: `purity` needs nothing installed, and a leak fails there
+# whatever else passes. `lint` runs the source checks in scripts/verify.py, the secret scan among them.
+# `python` and `node` run one job per chosen project: its tests, once, counted for coverage in the same run.
+# `ci-ok` is the single check to require on `main`: the other jobs come and go with the change. A job that was left
+# out on purpose passes there, and one that was chosen and did not succeed fails, skipped or not.
 # Below them, one stanza per kind of test, each a reusable file of its own; `ci-ok` needs every job.
 # The layout, which kinds only report, and why every job here carries `timeout-minutes`: owned by
 # docs/TESTING.md — see the note there.
+# full.yml calls this file with `everything`: the full set, every night and by hand.
 # Actions are pinned to commit SHAs (dependabot keeps the `# vN` comments true).
-# Planted break: a kind's name taken out of `ci-ok`'s `needs` fails tests/test_workflows.py in `purity`.
+# Planted break: a kind's name taken out of `ci-ok`'s `needs` fails tests/test_workflows.py in `purity`; a chosen
+# job given `if: false` ends `skipped`, and `ci-ok` fails with `<job> was chosen and ended `skipped``.
 name: ci
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
+    inputs:
+      everything:
+        description: Why every check runs, whatever changed. Empty to select by what changed.
+        type: string
+        default: ''
+    secrets:
+      TLDRACK_PURITY_WORDS:
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # A newer push to a PR supersedes the run in flight; a run on main never does.
+  # A newer push to a pull request supersedes its run in flight. A run on `main` is in a group of its own: runs that
+  # share one wait in a queue of ONE, and a third merge cancels the second's before it starts, so a merge was never
+  # checked on `main` (20 of the 60 up to 2026-12-28).
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  select:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.select.outputs.run }}
+      python: ${{ steps.select.outputs.python }}
+      node: ${{ steps.select.outputs.node }}
+      newest: ${{ steps.select.outputs.newest }}
+      languages: ${{ steps.select.outputs.languages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false  # no job here pushes; the token stays off the disk
+          fetch-depth: 2  # the merge and its first parent, which is what it is compared with
+      - id: select
+        name: What this change can break
+        shell: bash
+        # Through env, never inlined.
+        env:
+          EVERYTHING: ${{ inputs.everything }}
+        run: |
+          asked=(--event "$GITHUB_EVENT_PATH")
+          if [ -n "$EVERYTHING" ]; then asked=(--everything "$EVERYTHING"); fi
+          python3 scripts/select_checks.py "${asked[@]}" --github-output | tee -a "$GITHUB_STEP_SUMMARY"
+
   purity:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -40,8 +80,10 @@ jobs:
         env:
           TLDRACK_PURITY_WORDS_TEXT: ${{ secrets.TLDRACK_PURITY_WORDS }}
         run: python3 tests/test_purity.py
-      - name: The purity test's own tests
-        run: uvx --from pytest==9.2.0 pytest -q tests
+      - name: The root's own tests
+        # The purity test's own among them. In shards side by side, under the budget of every other suite.
+        timeout-minutes: 7
+        run: python3 scripts/projects.py --root-tests --budget 240
 
   lint:
     runs-on: ubuntu-latest
@@ -73,33 +115,25 @@ jobs:
       - name: Check source, formatting, secrets and repository health
         run: python3 scripts/verify.py --source
 
-  projects:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      python_runs: ${{ steps.list.outputs.python_runs }}
-      node: ${{ steps.list.outputs.node }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false  # no job here pushes; the token stays off the disk
-      - id: list
-        run: python3 scripts/projects.py --github-output
-
   python:
-    needs: projects
-    if: needs.projects.outputs.python_runs != '[]'
+    needs: select
+    if: fromJSON(needs.select.outputs.run).python
     strategy:
       fail-fast: false
       matrix:
-        # One job per project, or per shard of one: `{name, project, shard, first}` (scripts/projects.py `python_runs`).
-        include: ${{ fromJSON(needs.projects.outputs.python_runs) }}
+        include: ${{ fromJSON(needs.select.outputs.python) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     name: python (${{ matrix.name }})
-    defaults:
-      run:
-        working-directory: ${{ matrix.project }}
+    outputs:
+      # One name to each part of a split suite: a matrix's jobs share their outputs, and each writes its own. What is in
+      # one: owned by scripts/covered.py — see the note there.
+      part_1: ${{ steps.part.outputs.part_1 }}
+      part_2: ${{ steps.part.outputs.part_2 }}
+    env:
+      # Through env, never inlined: the matrix holds directory names from the PR's tree.
+      PROJECT: ${{ matrix.project }}
+      PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -108,42 +142,113 @@ jobs:
       - name: zsh
         # A launched pane runs /bin/zsh, and the bridge's tests run that command for real (tests/test_profiles.py).
         # Through the apt guard, with an apt step's own limit: owned by docs/TESTING.md — see the note there.
-        # zsh is about 1 MB: 5 minutes is a trickle far below any measured.
+        # zsh is about 1 MB: 3 minutes is a trickle far below any measured, and leaves the job's 10 its tests.
         if: matrix.project == 'bridge'
-        timeout-minutes: 5
-        run: python3 "$GITHUB_WORKSPACE/scripts/ci_apt.py" run "sudo apt-get install -y --no-install-recommends zsh"
+        timeout-minutes: 3
+        run: python3 scripts/ci_apt.py run "sudo apt-get install -y --no-install-recommends zsh"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         # The script runner's tests run real Node, and under CI a missing one fails them instead of
         # skipping (bridge/tests/test_script_runner.py).
         if: matrix.project == 'bridge'
         with:
           node-version: 26
+      - name: Install
+        # Its own step, so a slow download is not read as a slow suite: owned by scripts/projects.py — see the note there.
+        # What it leaves out stays out: no later `uv run` syncs again.
+        run: |
+          python3 scripts/projects.py --prepare "$PROJECT"
+          echo "UV_NO_SYNC=1" >> "$GITHUB_ENV"
+      - name: Every tracked file is unread
+        run: python3 scripts/project_reads.py --mark
       - name: Test
+        # One run gives the tests' answer and what they covered: owned by scripts/covered.py — see the note there.
         # The budget fails a slow suite by name; the step's own limit ends a hung one with its log kept, where the
         # job's would cancel it with none. Both numbers: owned by docs/TESTING.md § Budgets.
         timeout-minutes: 7
-        env:
-          SHARD: ${{ matrix.shard }}
-        run: python3 "$GITHUB_WORKSPACE/scripts/projects.py" --run . --kind python --shard "$SHARD" --budget 240
+        shell: bash
+        run: |
+          only=()
+          if [ "$PROJECT" = bridge ]; then only+=(--routes); fi
+          if [ -n "$PART" ]; then only+=(--part "$PART"); fi
+          python3 scripts/covered.py --run "$PROJECT" "${only[@]}" --tests --budget 240 --save "$RUNNER_TEMP/covered.json"
+      - name: The tests read only what the selection knows
+        # A file they opened and that would not select them is a suite that will be skipped when it should run: owned by
+        # scripts/project_reads.py — see the note there.
+        run: python3 scripts/project_reads.py --check "$PROJECT"
+      - id: part
+        name: The lines this part missed, for the coverage job
+        if: matrix.part != ''
+        run: python3 scripts/covered.py --saved "$RUNNER_TEMP/covered.json" --as-output >> "$GITHUB_OUTPUT"
+      - name: Missed lines against the baseline
+        if: matrix.part == ''
+        # Report mode: this one line keeps the job green (docs/TESTING.md § The layout).
+        continue-on-error: true
+        shell: bash
+        run: python3 scripts/covered.py --run "$PROJECT" --saved "$RUNNER_TEMP/covered.json" --check | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Types
-        # Once per project, not per shard: it reads the source, not the tests.
-        if: matrix.first
         # mypy, held to each file's count in tests/mypy-baseline.json: owned by scripts/typecheck.py — see the note there.
-        run: python3 "$GITHUB_WORKSPACE/scripts/typecheck.py" --run .
+        # Of the whole project, so once: a split suite's first job.
+        if: matrix.part == '' || startsWith(matrix.part, '1/')
+        run: python3 scripts/typecheck.py --run "$PROJECT"
 
-  node:
-    needs: projects
-    if: needs.projects.outputs.node != '[]'
+  coverage:
+    # A suite split over jobs, its missed lines added up: owned by scripts/covered.py — see the note there.
+    needs: [select, python]
+    if: fromJSON(needs.select.outputs.run).coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Missed lines against the baseline
+        # Report mode: this one line keeps the job green (docs/TESTING.md § The layout).
+        continue-on-error: true
+        shell: bash
+        # Through env, never inlined.
+        env:
+          PARTS: ${{ toJSON(needs.python.outputs) }}
+        run: python3 scripts/covered.py --parts --check | tee -a "$GITHUB_STEP_SUMMARY"
+
+  newest:
+    # A project tested at its floor, on the newest interpreter it allows too: owned by scripts/projects.py — see the note
+    # there. Only with everything.
+    needs: select
+    if: fromJSON(needs.select.outputs.run).newest
     strategy:
       fail-fast: false
       matrix:
-        project: ${{ fromJSON(needs.projects.outputs.node) }}
+        project: ${{ fromJSON(needs.select.outputs.newest) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    name: newest (${{ matrix.project }})
+    env:
+      PROJECT: ${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      - name: Install
+        run: |
+          python3 scripts/projects.py --prepare "$PROJECT" --newest
+          echo "UV_NO_SYNC=1" >> "$GITHUB_ENV"
+      - name: Test
+        timeout-minutes: 7
+        run: python3 scripts/projects.py --run "$PROJECT" --kind python --newest --budget 240
+
+  node:
+    needs: select
+    if: fromJSON(needs.select.outputs.run).node
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.select.outputs.node) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     name: node (${{ matrix.project }})
-    defaults:
-      run:
-        working-directory: ${{ matrix.project }}
+    env:
+      PROJECT: ${{ matrix.project }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -152,63 +257,96 @@ jobs:
         with:
           node-version: 26
       - name: Install
+        working-directory: ${{ matrix.project }}
         run: if [ -f package-lock.json ]; then npm ci; elif [ -f package.json ]; then npm install --no-audit --no-fund; fi
+      - name: Every tracked file is unread
+        run: python3 scripts/project_reads.py --mark
       - name: Test
-        # The same command as the edit hook: the project's own `test` script when it has one. Its two limits are the
-        # Python job's.
+        # The project's own `test` script, counted for coverage as it runs. Its steps and limits are the Python job's.
         timeout-minutes: 7
-        run: python3 "$GITHUB_WORKSPACE/scripts/projects.py" --run . --kind node --budget 240
+        run: python3 scripts/covered.py --run "$PROJECT" --tests --budget 240 --save "$RUNNER_TEMP/covered.json"
+      - name: Vue component coverage
+        # Each component's own maximum of missed lines, and a gate: owned by docs/TESTING.md § Numbers.
+        if: matrix.project == 'ui'
+        run: npm run test:components --prefix ui
+      - name: The tests read only what the selection knows
+        run: python3 scripts/project_reads.py --check "$PROJECT"
+      - name: Missed lines against the baseline
+        continue-on-error: true
+        shell: bash
+        run: python3 scripts/covered.py --run "$PROJECT" --saved "$RUNNER_TEMP/covered.json" --check | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Types
         # tsc for schemas, vue-tsc for ui: each project's own `typecheck` script, and zero errors.
+        working-directory: ${{ matrix.project }}
         run: npm run typecheck --if-present
 
   android:
+    needs: select
+    if: fromJSON(needs.select.outputs.run).android
     uses: ./.github/workflows/android.yml
 
   install:
+    needs: select
+    if: fromJSON(needs.select.outputs.run).install
     uses: ./.github/workflows/install.yml
+    with:
+      macos: ${{ inputs.everything != '' }}  # the full set's alone: docs/TESTING.md § The layout says why
 
   zizmor:
+    needs: select
+    if: fromJSON(needs.select.outputs.run).zizmor
     uses: ./.github/workflows/zizmor.yml
 
   osv:
+    needs: select
+    if: fromJSON(needs.select.outputs.run).osv
     uses: ./.github/workflows/osv.yml
 
   codeql:
+    needs: select
+    if: fromJSON(needs.select.outputs.run).codeql
     uses: ./.github/workflows/codeql.yml
     permissions:
       contents: read
       security-events: write  # upload the scan's results; the one permission a kind adds
-
-  coverage:
-    uses: ./.github/workflows/coverage.yml
+    with:
+      languages: ${{ needs.select.outputs.languages }}
 
   size:
+    needs: select
+    if: fromJSON(needs.select.outputs.run).size
     uses: ./.github/workflows/size.yml
 
   release-install:
+    needs: select
+    if: fromJSON(needs.select.outputs.run)['release-install']
     uses: ./.github/workflows/release-install.yml
     with:
       mode: local
 
   journeys:
+    needs: select
+    if: fromJSON(needs.select.outputs.run).journeys
     uses: ./.github/workflows/journeys.yml
 
   maintenance:
+    needs: select
+    if: fromJSON(needs.select.outputs.run).maintenance
     uses: ./.github/workflows/maintenance.yml
 
   ci-ok:
-    needs: [purity, lint, projects, python, node, android, install, zizmor, osv, codeql, coverage, size, release-install, journeys, maintenance]
+    needs: [select, purity, lint, python, coverage, newest, node, android, install, zizmor, osv, codeql, size, release-install, journeys, maintenance]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - name: Every job passed or had nothing to test
-        # Through env, never inlined: the outputs hold directory names from the PR's tree.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every check this change needs ran and passed
+        # Through env, never inlined: the outputs hold directory names from the PR's tree. What passes: owned by
+        # scripts/select_checks.py `verdict` — see the note there.
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: |
-          python3 -c '
-          import json, os, sys
-          bad = {k: v["result"] for k, v in json.loads(os.environ["NEEDS"]).items() if v["result"] not in ("success", "skipped")}
-          sys.exit(f"failed: {bad}" if bad else 0)'
+          RUN: ${{ needs.select.outputs.run }}
+        run: python3 scripts/select_checks.py --verdict
