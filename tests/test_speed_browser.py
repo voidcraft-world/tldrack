@@ -238,10 +238,9 @@ def test_the_rack_is_told_what_each_journey_looks_for(monkeypatch):
     told = speed_browser.prepare_rack(busy)
     assert ("/lead/escalate", {"X-VC-Pane": "%7", "X-VC-Lead-Key": "k"}) in [(path, headers) for path, _, headers in asked]
     # The pane's own hook comes first, or the bridge has no proof that the conversation runs there.
-    hook, bind = (
-        next(n for n, (path, *_) in enumerate(asked) if path.startswith(start)) for start in ("/hook?pane=%257&", "/lead/bind")
-    )
-    assert hook < bind and asked[hook][1]["session_id"] == asked[bind][1]["conversation"] == "c-1"
+    hook, bind = ([path for path, *_ in asked].index(path) for path in ("/hook?event=UserPromptSubmit", "/lead/bind"))
+    assert hook < bind and asked[hook][2] == asked[bind][2] == {"X-VC-Pane": "%7"}
+    assert asked[hook][1]["session_id"] == asked[bind][1]["conversation"] == "c-1"
     assert asked[-1][0:2] == ("/plan", {"path": "/p2", "plan": {"title": "Plan 2"}, "page": "<html>"})
     assert (told["plan_title"], told["page_title"], told["expected"]) == ("Plan 0", "Plan 2", {"rows": 50, "plans": 3})
     config = one(r"interface Config \{(.*?)\n\}", DRIVER)

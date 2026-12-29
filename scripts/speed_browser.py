@@ -45,7 +45,6 @@ import sys
 import tempfile
 import threading
 import time
-import urllib.parse
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -173,9 +172,8 @@ def lead_headers(busy: BusyRack) -> dict[str, str]:
     """What a call of the LEAD's own carries, got as a LEAD gets it: its hook names its pane and its conversation, as the installed
     relay does, and then it binds a key from that pane. The fixture's own hooks name a session, which proves nothing of a pane."""
     pane, agent = busy.client.pane(LEAD), busy.agents[LEAD]
-    asked = urllib.parse.urlencode({"pane": pane["X-VC-Pane"], "event": "UserPromptSubmit"})
     said = {"session_id": agent.conversation, "transcript_path": str(agent.transcript), "cwd": str(agent.cwd), "prompt": "Go on."}
-    busy.client.need(f"/hook?{asked}", said)
+    busy.client.need("/hook?event=UserPromptSubmit", said, pane)
     bound = busy.client.need("/lead/bind", {"conversation": agent.conversation}, pane)
     return {**pane, "X-VC-Lead-Key": str(bound["key"])}
 
