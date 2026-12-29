@@ -86,7 +86,7 @@ export interface DeviceSample {
     power: DevicePower | null;
     /** Its CPU's and its battery's temperature; null where it reports neither. */
     thermal: DeviceThermal | null;
-    /** A machine rented from a cloud provider: its row carries a `cloud` object. Absent on every other device. */
+    /** A machine rented from a cloud provider: its row says `cloud: true`. Absent on every other device. */
     cloud?: true;
 }
 
@@ -421,9 +421,9 @@ function vitals_failed(row: Record<string, unknown>): boolean {
     return typeof disk?.error === 'string' && disk.error !== '';
 }
 
-/** `{ cloud: true }` for a cloud machine's row, else nothing to spread. Only the object's presence is read here. */
+/** `{ cloud: true }` for a rented machine's row, else nothing to spread. The body's own `cloud` object is not read here. */
 function parse_cloud(row: Record<string, unknown>): { cloud?: true } {
-    return row.cloud && typeof row.cloud === 'object' ? { cloud: true } : {};
+    return row.cloud === true ? { cloud: true } : {};
 }
 
 /**

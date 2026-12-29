@@ -26,7 +26,7 @@ const ASLEEP = { state: 'down', error: 'no route to host' };
 
 const LAPTOP = { name: 'box-1', ...SAMPLE, disk: DISK, power: BATTERY };
 const DESKTOP = { name: 'box-2', ...SAMPLE, disk: DISK, power: null };
-const CLOUD = { name: 'rented', ...SAMPLE, disk: DISK, power: null, cloud: { state: 'live' } };
+const CLOUD = { name: 'rented', ...SAMPLE, disk: DISK, power: null, cloud: true };
 const UNREAD = { name: 'box-3', state: 'connecting', disk: null, power: null, thermal: null };
 
 const opened = (...devices: object[]) => parse_devices({ sample_s: 2, devices })!;
@@ -84,7 +84,13 @@ describe('open: kind and state from the samples', () => {
 
     test('a kind that changes redraws', () => {
         assert.notEqual(devices_signature(opened(DESKTOP)), devices_signature(opened(CLOUD)));
-        assert.deepEqual(read(device_icons(opened({ ...DESKTOP, cloud: null }, { ...DESKTOP, cloud: 'yes' }))), ['desktop up', 'desktop up']);
+    });
+
+    test('only `cloud: true` is a cloud machine, open and closed', () => {
+        const rows = [true, false, null, undefined, 'yes', 1, { state: 'live' }].map((cloud) => ({ ...DESKTOP, cloud }));
+        const kinds = ['cloud', ...Array(6).fill('desktop')];
+        assert.deepEqual(device_icons(opened(...rows)).map((icon) => icon.kind), kinds);
+        assert.deepEqual(vitals_icons(closed(...rows)).map((icon) => icon.kind), kinds);
     });
 });
 
