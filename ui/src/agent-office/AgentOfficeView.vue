@@ -95,8 +95,11 @@ const settings = ref(false);
 let scenery: AgentScenery | null = null;
 function change_scenery() {
     scenery?.dispose();
-    scenery = floating.value ? create_scenery() : null;
-    if (scenery) scene?.add(scenery.group);
+    scenery = background.value === 'desks' ? null : create_scenery(background.value);
+    if (scenery) {
+        if (layout.value) scenery.resize(layout.value.width, layout.value.depth);
+        scene?.add(scenery.group);
+    }
     stage_dirty = true;
 }
 watch(background, () => {
@@ -1268,6 +1271,7 @@ function state_color(agent: OfficeAgent): string {
                 <label
                     >Scene<select v-model="background" class="office__lens" aria-label="Scene layout">
                         <option value="tide">Low Tide</option>
+                        <option value="tiles">White Tiles</option>
                         <option value="desks">Classic desks</option>
                     </select></label
                 >

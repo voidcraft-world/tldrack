@@ -798,7 +798,12 @@ test('tool changes exchange props in place and both motion overrides hold even a
 test('Low Tide has actual land and water in the same world as the islands', () => {
     for (const value of ['lattice', 'tide','unknown',null]) assert.equal(read_scene(value), 'tide');
     assert.equal(read_scene('desks'), 'desks');
-    const scenery=create_scenery();
+    const scenery=create_scenery('tide');
+    for (const layer of ['sky', 'groves', 'headlands', 'alpine-pass']) {
+        const mesh = scenery.group.getObjectByName(layer) as import('three').Mesh;
+        mesh.geometry.computeBoundingSphere();
+        assert.ok(Number.isFinite(mesh.geometry.boundingSphere!.radius));
+    }
     const ground=scenery.group.getObjectByName('shore') as import('three').Mesh;
     const water=scenery.group.getObjectByName('inlet') as import('three').Mesh;
     ground.geometry.computeBoundingBox();
@@ -814,6 +819,27 @@ test('Low Tide has actual land and water in the same world as the islands', () =
     scenery.dispose();
     assert.equal(disposed,1);
     assert.equal(scenery.group.children.length,0);
+});
+
+test('White Tiles keeps the floor level and cuts away near walls when the camera orbits outside', () => {
+    assert.equal(read_scene('tiles'), 'tiles');
+    const room = create_scenery('tiles');
+    const panel = room.group.getObjectByName('porcelain') as import('three').Mesh;
+    for (const [width, depth] of [[5, 9], [60, 18], [20, 42], [5, 9]]) {
+        room.resize(width, depth);
+        room.group.updateMatrixWorld();
+        const down = new Raycaster(new Vector3(0, 30, 0), new Vector3(0, -1, 0));
+        const floor = down.intersectObject(panel);
+        assert.ok(floor.length && floor.every(hit => Math.abs(hit.point.y + 0.3) < 1e-5));
+        for (const side of [-1, 1]) {
+            const across = new Raycaster(new Vector3(100 * side, 1, 0), new Vector3(-side, 0, 0));
+            assert.ok(across.intersectObject(panel)[0].point.x * side < -width / 2);
+            const along = new Raycaster(new Vector3(0, 1, 100 * side), new Vector3(0, 0, -side));
+            assert.ok(along.intersectObject(panel)[0].point.z * side < -depth / 2);
+        }
+    }
+    room.dispose();
+    assert.equal(room.group.children.length, 0);
 });
 
 test('islands grow one tile per occupant and dispose the old floor when a project empties', () => {

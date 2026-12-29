@@ -151,7 +151,8 @@ export function fit_view(points: readonly Point3[], aspect: number, floating = f
     if (points.length === 0 || !(aspect > 0)) return null;
     // Look farther down for deep islands so names on the front row clear screens behind them.
     const depths = points.map((p) => p.z);
-    const tilt = Math.min(40, 9 + 1.82 * (Math.max(...depths) - Math.min(...depths)));
+    const depth = Math.max(...depths) - Math.min(...depths);
+    const tilt = depth < 8 ? 14 : Math.min(40, 9 + 1.82 * depth);
     const pitch = rad(floating ? tilt : OFFICE_CAMERA.overlook_pitch_deg);
     const sin = Math.sin(pitch);
     const cos = Math.cos(pitch);
