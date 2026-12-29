@@ -79,6 +79,9 @@ measures: owned by `scripts/speed_browser.py`.
 `--case freshness` also needs a browser: Google Chrome, or `TLDRACK_E2E_BROWSER=bundled`. It changes five sources as they really
 change and times each one until its own row is painted. A run takes minutes, because the rack asks GitHub about open pull requests
 once a minute. What its times mean, and which failure is the product's: owned by `scripts/speed_freshness.py` (see the note there).
+`--case terminals` presses a row, HERE and the island of + NEW in the same browser and types at once. It says when the right terminal is
+painted and when its process read the first key, and fails if any other session read one. The agent is a stand-in that runs nothing.
+What each part of a wait is: owned by `scripts/speed_terminal.py` (see the note there).
 
 `--case bridge` says where the bridge's time goes, about six minutes a run. `python3 scripts/speed_bridge.py` then prints what each
 route did in its newest block and who started which command. What it measures: owned by `scripts/speed_bridge.py`.

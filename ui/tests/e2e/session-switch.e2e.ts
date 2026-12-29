@@ -19,6 +19,7 @@ import type { Frame, Page } from 'playwright';
 import {
     UI_TIMEOUT_MS,
     arg_session,
+    close_session,
     current_rack,
     occurrences,
     eventually,
@@ -26,6 +27,7 @@ import {
     open_page,
     row_names,
     select_row,
+    session_row,
     spawn_shell,
     start_rack,
     stop_rack,
@@ -35,6 +37,7 @@ import {
     type_in_terminal,
     watch,
 } from './harness.ts';
+import { Missed, StandIns, letter_source, open_terminal, record_terminals, type Opened } from './speed-terminal.ts';
 
 const FIRST = 'journey-first';
 const SECOND = 'journey-second';
@@ -196,6 +199,83 @@ describe('a session switch', () => {
         }
         await terminal_ready(page, SECOND);
         assert.equal(await terminal_arg(page), `attach:${SECOND}`);
+    });
+
+    // -- the timed switch: `speed-terminal.ts` measures one, and these say what it cannot be fooled by ----------------------
+
+    describe('timed from the press to the first key', () => {
+        const [HERE, THERE] = ['journey-keys-here', 'journey-keys-there'] as const;
+        const letters = letter_source();
+        /** What the next terminal is held back by, in ms: its document, or its socket. */
+        const held = { frame: 0, socket: 0 };
+        let timed: Page;
+        let stand_ins: StandIns;
+        let heard: Awaited<ReturnType<typeof record_terminals>>;
+
+        const press = (row: string, session = row, limit_ms = 10_000): Promise<Opened> =>
+            open_terminal({ page: timed, heard, stand_ins, path: 'switch_return', button: session_row(timed, row).locator('.mark [role="img"]').first(), session, letters, limit_ms });
+        const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+
+        before(async () => {
+            for (const session of [HERE, THERE]) await spawn_shell(session);
+            stand_ins = new StandIns(current_rack().root, 'python3');
+            await Promise.all([HERE, THERE].map((session) => stand_ins.take(session)));
+            timed = await open_rack();
+            heard = await record_terminals(timed);
+            await timed.routeWebSocket((url) => url.pathname === '/ws', async (socket) => {
+                await wait(held.socket);
+                socket.connectToServer();
+            });
+            await timed.route((url) => url.searchParams.has('arg'), async (route) => {
+                await wait(held.frame);
+                await route.continue();
+            });
+            await timed.reload();
+            await select_row(timed, HERE);
+            await terminal_ready(timed, HERE);
+        });
+        after(async () => {
+            await timed.close();
+            for (const session of [HERE, THERE]) await close_session(session);
+        });
+
+        test('its two times hold for the harness that did not take them', async () => {
+            const opened = await press(THERE);
+            assert.deepEqual({ lost: opened.keys.lost, wrong_pane: opened.keys.wrong_pane }, { lost: 0, wrong_pane: 0 });
+            assert.ok(opened.parts.key! > 0 && opened.parts.shown! > 0 && opened.parts.reply! >= opened.parts.shown!, JSON.stringify(opened.parts));
+            const frame = await terminal_ready(timed, THERE);
+            await terminal_holds(frame, `stand-in ${stand_ins.pane(THERE)} `);
+            await stand_ins.clear(THERE);
+            await type_in_terminal(timed, frame, 'ponmlk');
+            await terminal_holds(frame, 'read ponmlk');
+        });
+
+        test('what holds ttyd back is in the part it belongs to, and in no other', async () => {
+            const HELD = 1_200;
+            const plain = await press(HERE);
+            held.frame = HELD;
+            const document_held = await press(THERE).finally(() => { held.frame = 0; });
+            held.socket = HELD;
+            const socket_held = await press(HERE).finally(() => { held.socket = 0; });
+            const more = (opened: Opened): string[] => Object.keys(plain.parts).filter((part) => opened.parts[part]! - plain.parts[part]! > HELD / 2).toSorted();
+            assert.deepEqual(more(document_held), ['frame', 'key', 'reply', 'shown'], JSON.stringify([plain.parts, document_held.parts]));
+            assert.deepEqual(more(socket_held).filter((part) => part !== 'accept' && part !== 'focus'), ['content', 'key', 'reply', 'shown'], JSON.stringify([plain.parts, socket_held.parts]));
+            for (const { keys } of [plain, document_held, socket_held]) assert.equal(keys.wrong_pane, 0, 'the terminal that was left read a key');
+        });
+
+        test('a loaded frame whose process never came is no answer', async () => {
+            held.socket = 60_000;
+            await assert.rejects(press(THERE, THERE, 1_500).finally(() => { held.socket = 0; }), /there was no .*shown, replied/);
+        });
+
+        test('a shell that echoes the letters is no answer', async () => {
+            await assert.rejects(press(FIRST, FIRST, 3_000), /there was no shown, replied/);
+            stand_ins.send(FIRST, 'C-u'); // the letters are on its line, and no Enter ever followed
+        });
+
+        test("another session's terminal is no answer, and its keys are counted", async () => {
+            await assert.rejects(press(HERE, THERE, 3_000), (error) => error instanceof Missed && error.wrong_pane > 0 && /not only pointed at/.test(error.message));
+        });
     });
 
     test('a missing session falls back to a live one on reopen', async () => {

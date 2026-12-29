@@ -638,6 +638,65 @@ async function settled_page(sessions: SessionStatus[]) {
     return p;
 }
 
+/** A page whose next poll was asked while the bridge would answer `old`, and is answered on `release`. */
+async function page_with_a_late_answer(old: () => unknown) {
+    const p = await settled_page([status({ session: 'alpha', state: 'busy' })]);
+    let release = (): void => {};
+    const waits = new Promise<void>((resolve) => (release = resolve));
+    p.set_routes({ '/snapshot': { body: waits.then(old) } });
+    const poll = p.ingestor.tick();
+    return { ...p, release: async () => { release(); await poll; } };
+}
+
+test('an answer asked for before a pushed frame came is dropped whole, and the bridge stays reachable', async () => {
+    const old = { sessions: [status({ session: 'alpha', state: 'busy' })], profiles: [{ id: 'old', label: 'OLD', kind: 'claude', available: true }] };
+    const p = await page_with_a_late_answer(() => old);
+    p.push([status({ session: 'alpha', state: 'free' }), status({ session: 'beta' })]);
+    const pushed = p.last();
+    await p.release();
+    assert.equal(p.last(), pushed, 'no row, usage or profile of the older answer is shown');
+    assert.equal(p.last().reachable, true);
+    assert.deepEqual(p.ingestor.known_sessions().toSorted(), ['alpha', 'beta'], '+ NEW does not take a name that is in use');
+});
+
+test('a finished row does not go back to working on an older answer', async () => {
+    const p = await page_with_a_late_answer(() => ({ sessions: [status({ session: 'alpha', state: 'busy' })] }));
+    const finished = [status({ session: 'alpha', state: 'free' })];
+    p.push(finished);
+    p.push(finished);
+    assert.equal(p.last().sessions[0].display, 'done');
+    await p.release();
+    assert.equal(p.last().sessions[0].display, 'done');
+});
+
+test('after a dropped answer the next timed tick asks again, also behind a hidden page', async () => {
+    const p = await page_with_a_late_answer(() => ({ sessions: [] }));
+    p.env.hidden = true;
+    const alpha = [status({ session: 'alpha', state: 'busy' })];
+    p.push(alpha);
+    p.set_routes(snapshot_route(alpha));
+    await p.release();
+    const before = p.polls();
+    await p.timed_tick();
+    assert.equal(p.polls(), before + 1, 'the push may have been the older of the two');
+    await p.timed_tick();
+    assert.equal(p.polls(), before + 1, 'and then it rests again');
+});
+
+test('a stream that is open and says nothing drops no answer', async () => {
+    const p = await settled_page([status({ session: 'alpha' })]);
+    p.set_routes(snapshot_route([status({ session: 'alpha' }), status({ session: 'beta' })]));
+    await p.timed_tick();
+    assert.deepEqual(p.last().sessions.map((s) => s.session), ['alpha', 'beta']);
+});
+
+test('a poll that failed still says that the bridge is gone, whatever was pushed meanwhile', async () => {
+    const p = await page_with_a_late_answer(() => { throw new Error('cut off'); });
+    p.push([status({ session: 'alpha', state: 'busy' })]);
+    await p.release();
+    assert.equal(p.last().reachable, false);
+});
+
 test('a page being looked at polls on every tick, stream or no stream', async () => {
     const p = await settled_page([status({ session: 'alpha', state: 'busy' })]);
     const before = p.polls();

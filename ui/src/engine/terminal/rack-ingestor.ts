@@ -384,6 +384,8 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
     let stopped = false;
     /** When the last pass began, by `now`. */
     let last_poll_ms = -Infinity;
+    /** Snapshots the stream has delivered. Why a poll counts them: `poll`. */
+    let pushes = 0;
 
     // ── SSE push (GET /events): an ACCELERATOR, never a replacement ─────────
     //
@@ -424,6 +426,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
             const body = JSON.parse(data) as SnapshotBody;
             const sessions = parse_session_rows(body.sessions);
             legacy = false;
+            pushes += 1;
             process(sessions, true, parse_snapshot_extras(body));
         } catch {
             // malformed frame — the next poll corrects
@@ -488,7 +491,17 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
 
     // ── the poll ladder ────────────────────────────────────────────────────
 
+    /**
+     * One answer of the bridge, unless the stream overtook it.
+     *
+     * A push that lands while a poll is on its way is as a rule the newer of the two, and applying the poll last takes
+     * the rack back in time: a session that just started reads as dead, so the pane goes to another one and what the
+     * operator types with it, and a finished row works again. Such an answer is dropped whole. The push already said that
+     * the bridge is there. It may still have been the older one, so the next timed tick asks again and never rests.
+     */
     async function poll(): Promise<void> {
+        const pushes_when_asked = pushes;
+        let overtaken = false;
         const flags = deps.flags();
         let sessions: SessionStatus[] | null = null;
         let reachable = false;
@@ -507,6 +520,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
                     extras = parse_snapshot_extras(body);
                     reachable = true;
                     legacy = false;
+                    overtaken = pushes !== pushes_when_asked;
                 } else if (res.status === 404 && deps.allow_legacy_fallback) {
                     legacy = true; // pre-snapshot bridge — fall through to /status
                 }
@@ -544,7 +558,8 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
             sessions = named.length > 0 ? hits : hits.filter((r) => r.state !== 'unknown');
         }
 
-        process(sessions ?? [], reachable, extras);
+        if (overtaken) last_poll_ms = -Infinity;
+        else process(sessions ?? [], reachable, extras);
         // Ticker fallback while the SSE stream is down — otherwise entries only
         // ever arrive by push.
         if (!sse_connected && deps.on_activity) await refresh_activity();

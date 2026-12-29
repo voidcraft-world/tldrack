@@ -10,15 +10,21 @@
  * rack has one launch profile (`page-loads.e2e.ts` owns why the button reads that way).
  */
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import type { Frame, Page } from 'playwright';
 import {
     UI_TIMEOUT_MS,
     arg_session,
+    close_session,
+    current_rack,
     eventually,
     open_rack,
     row_names,
+    select_row,
     snapshot,
+    spawn_shell,
     start_rack,
     stop_rack,
     terminal_arg,
@@ -26,6 +32,7 @@ import {
     terminal_shows,
     watch,
 } from './harness.ts';
+import { StandIns, letter_source, open_terminal, record_terminals, type Opened } from './speed-terminal.ts';
 
 /** A line a shell prompt draws: it carries one of the prompt marks bash, zsh, fish and the common
  *  themes end or start a prompt with. The sealed rack runs the machine's own login shell, so the
@@ -97,5 +104,70 @@ describe('+ NEW makes a session', () => {
 
     test('watch saw no console error, no failed request and no dialog', async () => {
         assert.deepEqual(watch(page).problems(), []);
+    });
+});
+
+/** `speed-terminal.ts` measures a launch: what holds one of its stages back must be in that stage's part. On a rack of its own, because
+ *  the launch above is on one with no agent account. */
+describe('a launch timed from the press to the first key', () => {
+    const HELD = 1_500;
+    const HOME = 'journey-home';
+    const letters = letter_source();
+    let held_answer = 0;
+    let page: Page;
+    let stand_ins: StandIns;
+    let heard: Awaited<ReturnType<typeof record_terminals>>;
+
+    /** The parts of `opened` that took longer than those of `plain` by about what was held back. */
+    const moved = (plain: Opened, opened: Opened): string[] =>
+        Object.keys(plain.parts).filter((part) => opened.parts[part]! - plain.parts[part]! > HELD / 2).toSorted();
+
+    async function launch(path: 'new' | 'tree' = 'new'): Promise<Opened> {
+        await select_row(page, HOME); // the terminal has left the last launch, whose name the next one may be given
+        await terminal_ready(page, HOME);
+        const chip = page.getByTitle(/^Start a new INVENTED session/);
+        if (!(await chip.isVisible())) await page.getByRole('button', { name: /^New session in / }).click({ timeout: UI_TIMEOUT_MS });
+        await chip.click({ timeout: UI_TIMEOUT_MS });
+        const known = (await snapshot()).sessions.map(({ session }) => session);
+        const button = path === 'new' ? page.getByRole('button', { name: 'HERE', exact: true }) : page.locator('.rack__fork-island');
+        const opened = await open_terminal({ page, heard, stand_ins, path, button, session: null, known, letters, limit_ms: 20_000 });
+        const frame = await terminal_ready(page, opened.session);
+        await terminal_shows(frame, 'its own stand-in', (row) => row.startsWith(`stand-in ${stand_ins.pane(opened.session)} `));
+        await close_session(opened.session);
+        return opened;
+    }
+
+    before(async () => {
+        const rack = await start_rack({ reviewer: 'double', bootstrap: 'sleep "$(cat "$2/hold" || echo 0)"\n' }); // $2: the main checkout, here the rack's root
+        stand_ins = new StandIns(rack.root, 'python3');
+        stand_ins.replace_claude();
+        page = await open_rack();
+        heard = await record_terminals(page);
+        await page.route('**/spawn', async (route) => {
+            await new Promise((done) => setTimeout(done, held_answer));
+            await route.continue(); // `fulfill` would leave no timing of the answer in the page
+        });
+        await spawn_shell(HOME);
+        await page.reload();
+    });
+    after(() => stop_rack());
+
+    test('a slow answer to /spawn and a slow start of the CLI are each in their own part', async () => {
+        const plain = await launch();
+        held_answer = HELD;
+        const answer_held = await launch().finally(() => { held_answer = 0; });
+        stand_ins.delay(HELD);
+        const start_held = await launch().finally(() => stand_ins.delay(0));
+        assert.deepEqual(moved(plain, answer_held), ['answer', 'key', 'reply', 'shown'], JSON.stringify([plain.parts, answer_held.parts]));
+        assert.deepEqual(moved(plain, start_held), ['accept', 'content', 'key', 'reply', 'shown'], JSON.stringify([plain.parts, start_held.parts]));
+        for (const { keys } of [plain, answer_held, start_held]) assert.deepEqual([keys.wrong_pane, keys.lost], [0, 0]);
+    });
+
+    test("a slow bootstrap of a new worktree is in the wait for the page to turn to it", async () => {
+        const plain = await launch('tree');
+        writeFileSync(join(current_rack().root, 'hold'), String((2 * HELD) / 1000)); // the page asks for a new tree once a second: more than two of those
+        const held = await launch('tree');
+        assert.deepEqual(moved(plain, held), ['aim', 'key', 'reply', 'shown'], JSON.stringify([plain.parts, held.parts]));
+        for (const { keys } of [plain, held]) assert.deepEqual([keys.wrong_pane, keys.lost], [0, 0]);
     });
 });
