@@ -18,7 +18,6 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-from held_db import HeldRackDb
 from lead_fakes import H1, build, launch_and_start, ok, publish, repo_row, worker_appears
 from lead_fakes import Clock as LeadClock
 from test_findings import HeldDb
@@ -44,7 +43,7 @@ class Field(Rack):
 
     def __init__(self, root: Path) -> None:
         super().__init__(root)
-        self.db = HeldRackDb(self.path)
+        self.db = RackDb(self.path)
         self.on = True
         self.draw = random.Random(20).random
         self.lessons = self.store(self.db)

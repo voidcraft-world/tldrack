@@ -1431,9 +1431,9 @@ class TestDirtySweep:
         runner = FakeRunner([(0, " M file.ts\n", ""), (0, "", ""), (128, "", "fatal")])
         result = b.dirty_sweep(["/a", "/b", "/c"], 5.0, runner=runner)
         assert result == {"/a": True, "/b": False, "/c": None}
-        assert runner.calls[0][0] == ["git", "-C", "/a", "status", "--porcelain"]
+        assert runner.calls[0][0] == ["git", "--no-optional-locks", "-C", "/a", "status", "--porcelain"]
 
-    def test_budget_exhaustion_leaves_the_tail_none(self):
+    def test_budget_exhaustion_leaves_the_tail_out(self):
         clock = FakeClock()
         runner = FakeRunner([(0, "", ""), (0, "", "")])
 
@@ -1442,7 +1442,16 @@ class TestDirtySweep:
             return runner(command, timeout, **kw)
 
         result = b.dirty_sweep(["/a", "/b", "/c", "/d"], 5.0, clock=clock, runner=probe)
-        assert result == {"/a": False, "/b": False, "/c": None, "/d": None}
+        assert result == {"/a": False, "/b": False}
+
+    def test_a_probe_the_end_of_the_budget_cut_off_is_left_out(self):
+        clock = FakeClock()
+
+        def probe(_command, timeout, **_kw):
+            clock.now += min(3.0, timeout)
+            return (124, "", "timed out") if clock.now >= 105.0 else (0, "", "")
+
+        assert b.dirty_sweep(["/a", "/b"], 5.0, clock=clock, runner=probe) == {"/a": False}
 
     def test_each_probe_gets_only_the_remaining_budget(self):
         clock = FakeClock()

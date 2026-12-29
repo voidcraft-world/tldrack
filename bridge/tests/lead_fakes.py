@@ -10,7 +10,6 @@ import json
 import uuid
 from pathlib import Path
 
-from held_db import HeldRackDb
 
 from tldrack.inbox import Inbox
 from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
@@ -382,7 +381,7 @@ def build(
     """A bridge's LEAD service. `fake` and `db`: the world and the file an earlier bridge left, for one that starts again."""
     clock = clock or Clock()
     fake = fake or FakeBridge(tmp_path)
-    db = db or HeldRackDb(tmp_path / "rack.sqlite")
+    db = db or RackDb(tmp_path / "rack.sqlite")
     typist = PaneTypist(
         db, capture=lambda s: fake.panes.get(s), clock=clock, send=lambda s, cli, text: fake.typed.append((s, text))
     )

@@ -27,6 +27,7 @@ from tldrack.findings import (
     FindingMatchRequest,
     FindingStore,
 )
+from tldrack.rack_db import RackDb
 
 BOTH = {**TUNING, **HELD_OUT}
 
@@ -185,20 +186,19 @@ def test_a_repeats_own_words_are_not_compared(store):
 def test_the_descriptions_are_read_in_one_statement_whatever_the_store_holds(tmp_path):
     """The number of statements does not grow with the store, nor with what matches."""
     ran: list[str] = []
-    store = store_at(tmp_path / "rack.sqlite")
-    real = store.db._open
 
-    def watched():
-        conn = real()
-        conn.set_trace_callback(ran.append)
-        return conn
+    class Traced(RackDb):
+        def _open(self):
+            conn = super()._open()
+            conn.set_trace_callback(ran.append)
+            return conn
 
+    path = tmp_path / "rack.sqlite"
+    store = store_at(path, Traced(path))
     counted = []
     for n in range(3):
         file(store, f"The orchard gate squeaks at dawn {n}", f"sub-gate-0{n}")
         ran.clear()
-        store.db._open = watched
         assert len(store.match(FindingMatchRequest("The orchard gate squeaks at dawn"))) == n + 1
-        store.db._open = real
         counted.append(sum(said.lstrip().startswith("SELECT") for said in ran))
-    assert len(set(counted)) == 1
+    assert counted[0] > 0 and len(set(counted)) == 1
