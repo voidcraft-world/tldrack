@@ -249,7 +249,17 @@ describe('a target is one piece of finished work', () => {
   it('takes a commit or a digest for a branch or a whole turn, and the kind its scope names otherwise', () => {
     const digest = sha256('reply');
     const taken = reviews.REVIEW_SCOPES.map((scope) => [scope, accepts(review_target_schema, { ...target, scope }), accepts(review_target_schema, { ...target, scope, revision: digest })]);
-    assert.deepEqual(taken, [['branch', true, true], ['turn', true, true], ['commit', true, false], ['artifact', false, true], ['reply', false, true]]);
+    assert.deepEqual(taken, [['pull_request', false, false], ['branch', true, true], ['turn', true, true], ['commit', true, false], ['artifact', false, true], ['reply', false, true]]);
+  });
+
+  it('names a pull request by its turn and its head commit, and nothing else by that turn', () => {
+    const pull = { ...target, scope: 'pull_request', turn: 'pr-12' };
+    assert.ok(accepts(review_target_schema, pull));
+    assert.equal(reviews.review_pull_number(reviews.review_target_schema.parse(pull)), 12);
+    assert.equal(reviews.review_pull_number(target), null);
+    for (const change of [{ revision: sha256('x') }, { turn: 'pr-0' }, { turn: 'pr-12x' }, { scope: 'turn' }, { scope: 'commit' }]) {
+      assert.equal(accepts(review_target_schema, { ...pull, ...change }), false, JSON.stringify(change));
+    }
   });
 
   it('cannot be swapped under a status', () => {
@@ -413,6 +423,25 @@ describe('requests and replies', () => {
     for (const [why, offer] of bad) assert.equal(accepts(review_offer_schema, offer), false, why);
     const conflict = fixture.actions.find(({ reply }) => reply.code === 'needs_scope')!.reply;
     assert.equal(accepts(reviews.review_conflict_reply_schema, { ...conflict, offer: ready }), false, 'needs a scope, and offers the whole');
+  });
+
+  it('offers pull requests beside every state, each once and by its own number', () => {
+    const { review_offer_schema } = reviews;
+    const parsed = fixture.offers.map(({ reply }) => review_offer_schema.parse(reply));
+    const [first, second] = parsed.find(({ pulls }) => pulls?.length === 2)!.pulls!;
+    assert.equal(first!.state, 'merged', 'one that was closed unmerged is never first');
+    for (const offer of parsed) assert.ok(accepts(review_offer_schema, { ...offer, pulls: [first] }), offer.state);
+    const bad: Array<[string, object]> = [
+      ['none, as an empty list', { pulls: [] }],
+      ['one twice', { pulls: [first, first] }],
+      ['another number than its target', { pulls: [{ ...first!, number: 13 }] }],
+      ['another scope', { pulls: [{ ...first!, target: { ...first!.target, scope: 'turn', turn: 'turn-a-4' } }] }],
+      ['no word of what it leaves out', { pulls: [{ ...second!, leaves_out: undefined }] }],
+      ['no reason', { pulls_unread: [{ number: 9 }] }],
+    ];
+    for (const [why, change] of bad) assert.equal(accepts(review_offer_schema, { ...parsed[0]!, ...change }), false, why);
+    const narrow = parsed.find((offer) => offer.state === 'narrow')!;
+    assert.equal(accepts(review_offer_schema, { ...narrow, choices: [{ ...narrow.choices[0]!, target: first!.target }] }), false, 'a pull request as a part of a turn');
   });
 
   it('is available only with a proven version, a listed default and limits no higher than these', () => {

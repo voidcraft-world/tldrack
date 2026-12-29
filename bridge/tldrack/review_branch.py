@@ -154,7 +154,7 @@ def branch_of(git: GitRunner, root: str) -> Branch | None:
             return None  # it shares no commit with its base
         fork = head
     from_base = cut is not None and git(root, "merge-base", "--is-ancestor", cut.sha, base_ref) is not None
-    commits = _commits(git, root, fork, head)
+    commits = commits_between(git, root, fork, head)
     return Branch(name, base, base_ref, fork, head, commits, cut.at if cut else None, from_base, tuple(moves))
 
 
@@ -181,7 +181,7 @@ def _landed_from(git: GitRunner, root: str, head: str, moves: Sequence[Move]) ->
     return next((sha for sha in line if sha not in made), None)
 
 
-def _commits(git: GitRunner, root: str, fork: str, head: str) -> tuple[BranchCommit, ...] | None:
+def commits_between(git: GitRunner, root: str, fork: str, head: str) -> tuple[BranchCommit, ...] | None:
     """Every commit after `fork`, the newest first. None when git does not say, or says something else than this reads.
 
     A file's name can hold every byte but NUL, a whole line of this format too, and is never empty. So a commit begins at two

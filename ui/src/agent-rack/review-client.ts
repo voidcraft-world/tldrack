@@ -1,5 +1,5 @@
 /**
- * ADVERSARIAL REVIEW: a session's branch or its last finished turn, challenged by a reviewer that can only return a report. What a review is, the
+ * ADVERSARIAL REVIEW: a pull request of a session, its branch or its last finished turn, challenged by a reviewer that can only return a report. What a review is, the
  * bounds, the routes and the refusals: owned by `schemas/src/reviews.ts` — see the note there. This file decides when to
  * ask, what a late answer is worth, and how a press is sent.
  *
@@ -19,7 +19,7 @@
  * AN OFFER IS PINNED. It is asked for by lineage, once, and stays as it was read until the operator asks again: a row
  * that takes the focus, a rename or a new turn moves nothing under the button. START sends back the very target that was
  * drawn, and only while it is still the one held. Work that moved is the bridge's 409, which brings the offer as it is
- * now; the operator presses again. Only "the turn is not over" is asked again by itself, since it offers nothing to press.
+ * now; the operator presses again. Only "the turn is not over" is asked again by itself, while it offers nothing to press.
  * It can take the bridge REVIEWS_WORK_TIMEOUT_MS, so it is out on its own: the polls go on beside it, and one is out for a
  * session at a time.
  *
@@ -99,11 +99,11 @@ export type ReviewsCapability =
 
 /** One thing the operator can have reviewed: the whole turn, or a narrower part of it. */
 export interface OfferedTarget {
-    /** The branch, where there is one, stands first; the rest are of the last turn. */
+    /** The pull requests stand first, in the bridge's order, then the branch; the rest are of the last turn. */
     target: ReviewTarget;
     /** Claims to check. Null for a narrower part: the bridge does not say. */
     tasks: number | null;
-    /** What a narrower part holds and what it does not. Null for the branch and the whole turn. */
+    /** What a narrower part holds and what it does not. Null for everything else. */
     includes: string | null;
     leaves_out: string | null;
     /** The newest review of exactly this. Not null: it is shown, and START is not offered. */
@@ -207,6 +207,7 @@ const review_is_over = (review: Pick<ReviewStatus, 'ended_at'>): boolean => revi
 
 /** The lineage an offer is about; null when it offers nothing. */
 function offer_lineage(offer: ReviewOffer): string | null {
+    if (offer.pulls?.[0]) return offer.pulls[0].target.lineage;
     if (offer.state === 'none') return null;
     // The schema holds every choice to one turn.
     return (offer.state === 'ready' ? offer.target : offer.choices[0]?.target)?.lineage ?? null;
@@ -451,7 +452,7 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
 
     /** Asked until there is something to press, and then left alone: the file header's AN OFFER IS PINNED. */
     const wants_offer = ({ status, offer }: HeldSource): boolean =>
-        status !== 'ready' || (offer?.state === 'none' && offer.reason === 'busy');
+        status !== 'ready' || (offer?.state === 'none' && offer.reason === 'busy' && !offer.pulls);
 
     /** A stored report never changes, so it is read whole once; its status goes on moving. */
     function next_report_read({
@@ -575,11 +576,17 @@ export function create_review_owner(deps: ReviewOwnerDeps): ReviewOwner {
     /** The offer's targets, each with the newest review of exactly that work. */
     function offered_targets(): OfferedTarget[] {
         const offer = panel?.source?.offer;
-        if (!offer || offer.state === 'none') return [];
+        if (!offer) return [];
         const whole = { includes: null, leaves_out: null };
-        const of_turn = offer.state === 'ready' ? [{ ...offer, ...whole }] : offer.choices.map((choice) => ({ ...choice, tasks: null }));
-        const of_branch = offer.branch ? [{ ...offer.branch, ...whole }] : [];
-        return [...of_branch, ...of_turn].map(({ target, tasks, includes, leaves_out, latest: named }) => {
+        const pulls = (offer.pulls ?? []).map((pull) => ({ ...pull, ...whole }));
+        const of_turn =
+            offer.state === 'none'
+                ? []
+                : offer.state === 'ready'
+                  ? [{ ...offer, ...whole }]
+                  : offer.choices.map((choice) => ({ ...choice, tasks: null }));
+        const of_branch = offer.state !== 'none' && offer.branch ? [{ ...offer.branch, ...whole }] : [];
+        return [...pulls, ...of_branch, ...of_turn].map(({ target, tasks, includes, leaves_out, latest: named }) => {
             const known = [...held.values()].filter((review) => review_same_target(review.target, target));
             const newest = known.sort((a, b) => b.seq - a.seq)[0];
             const latest = newest?.id ?? (named !== null && gone.has(named) ? null : named);

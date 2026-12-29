@@ -632,7 +632,7 @@ test('what is not known is said, and never as zero or as clean', () => {
     assert.match(usage_text({ ...clean.review, usage: { ...usage!, list_usd: null, plan: null } }), /list price unknown · plan use unknown$/);
     assert.match(usage_text(clean.review), /5,200 tokens in, 610 out · 2 turns · 0:41 · \$0\.09 at list price · plan at 31% of 5 hours, 12% of 7 days$/);
     assert.match(status_text(clean.review, 0), /^Clean/);
-    assert.match(status_text(missing_proof.review, 0), /^Incomplete: some claims could not be proven/);
+    assert.match(status_text(missing_proof.review, 0), /^No defect found · \d of \d claims? not proven$/);
     assert.equal(status_text(unsaved.review, 0), '2 confirmed defects');
     assert.equal(status_text(running.review, running.review.sent_at! + 65), 'Running · 1:05');
     assert.match(status_text(reserved.review, 0), /^Waiting/);

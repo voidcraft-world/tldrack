@@ -6,6 +6,9 @@ The constants below are its Python twin, pinned by `schemas/tests/twins.test.ts`
 owned by `review_wire.py`); `schemas/tests/fixtures/reviews.json` is replayed against `packet_issue`, `clean_target` and
 `evidence_digest`. This module owns the evidence and nothing after it: no launch, no store, no route.
 
+A PULL REQUEST of the session is the third thing there is to review, and the only one that outlives its checkout: owned by
+`review_pulls.py` — see the note there.
+
 THREE CALLS. `resolve_target` says what of a session can be reviewed now (the offer). `collect_evidence` takes one
 offered target back and pins its packet. `check_freshness` says later whether the work is still what was read. A packet
 is plain JSON with its texts in it, so it outlives the session, the checkout and the transcript: nothing reads them
@@ -51,7 +54,7 @@ and files this turn wrote, inside that checkout, opened part by part with no lin
 file that keeps secrets is never read into a packet, and text that looks like one is replaced before anything is cut,
 counted or digested: the reviewer's sandbox is not trusted to keep it. A file that has the lines of one, because it was renamed
 or copied, is left out of a branch too, also one that git ignores: those files are read to be compared, and nothing of them goes
-anywhere (`_BranchWork._secrets`). When one cannot be read, whatever may be a copy of it is held back.
+anywhere (`KnownSecrets`). When one cannot be read, whatever may be a copy of it is held back.
 
 NOTHING IS CUT SILENTLY. Every part has a cap, and a cut or a missing part is an omission the reviewer is told of. A turn
 that does not fit whole is offered in parts; a part that does not fit is `evidence_too_large`. The transcript's counts
@@ -61,7 +64,7 @@ WHAT WAS NOT CHANGED. A file nobody touched has no evidence, so the packet says 
 the reviewer may read an absence only then. The list is every path that a `change`, `test` or `artifact` of the packet names,
 shown or left out. `changed_files` has three words of it, made by `pack` for every kind of review and never from what an agent
 says:
-  · `over`: a session's branch, a turn, a commit, a LEAD step's delivery or a LEAD run.
+  · `over`: a pull request, a session's branch, a turn, a commit, a LEAD step's delivery or a LEAD run.
   · `complete`: the list names every file changed in that span. Anything that may hide one makes it false (`_Part.hides`): an
     omission that names no file, a name that was cut or had a secret in it, a folded list, git that did not answer, a HEAD
     that moved by more than this turn's own commits, a subagent, a command with no recorded end, and outside git any tool
@@ -105,11 +108,23 @@ from tldrack.ledger.relay import rack_tag
 from tldrack.open_work import turn_request
 from tldrack.pane_typist import RACK_TAGS
 from tldrack.permission_ledger import REDACTED, REJECT_MARKER
-from tldrack.review_branch import BASE_REFS, Branch, GitRunner, Move, branch_of, made_in, reflog, whole_branch
+from tldrack.review_branch import (
+    BASE_REFS,
+    Branch,
+    BranchCommit,
+    GitRunner,
+    Move,
+    branch_of,
+    commits_between,
+    made_in,
+    reflog,
+    whole_branch,
+)
 from tldrack.review_codex import Rollout, read_rollout
 from tldrack.review_wire import (
     REVIEW_DIGEST_RE,
     REVIEW_PACKET_MAX_BYTES,
+    REVIEW_PULL_TURN_RE,
     REVIEW_TASKS_MAX,
     TARGET_FIELDS,
     digest_of,
@@ -141,10 +156,10 @@ REVIEW_EVIDENCE_MAX = 64
 REVIEW_OMISSIONS_MAX = 64
 REVIEW_CHOICES_MAX = 8
 REVIEW_EVIDENCE_ID_RE = re.compile(r"e[1-9][0-9]{0,2}")
-REVIEW_SCOPES = ("branch", "turn", "commit", "artifact", "reply")
+REVIEW_SCOPES = ("pull_request", "branch", "turn", "commit", "artifact", "reply")
 REVIEW_EVIDENCE_KINDS = ("request", "tasks", "reply", "change", "test", "test_result", "artifact")
 REVIEW_OMISSION_REASONS = ("missing", "truncated", "too_large", "secret", "unrelated", "unreadable")
-REVIEW_CHANGED_OVER = ("branch", "turn", "commit", "step", "run")
+REVIEW_CHANGED_OVER = ("pull_request", "branch", "turn", "commit", "step", "run")
 REVIEW_CHANGED_FIELDS = ("over", "complete", "whole_work")
 REVIEW_NO_OFFER_REASONS = ("busy", "no_turn", "no_transcript", "unsupported_client", "ambiguous")
 
@@ -1443,8 +1458,15 @@ def _request_and_tasks(sources: ReviewSources, session: _Session, turn: _Turn) -
     tag = rack_tag(raw)
     typed = None if tag else turn_request(dict(turn.opening))
     label = _RACK_LABELS[tag] if tag else "The message that opened the turn" if typed is None else _OPERATOR
+    # A background task that ended opens a turn too, and asks for nothing: what the work is for is what was asked last.
+    asked = None
+    if tag is None and typed is None:
+        asked = next((one for one in reversed(turn.conversation.messages) if one.text.strip()), None)
+    if asked is not None:
+        part.add("request", f"{asked.who}, the last before this turn", asked.text, {"from": "transcript", "at": asked.at})
     part.add("request", label, typed or raw, {"from": "transcript", "entry": session.turn})
-    return part, _claims(sources, session, part) or [("request", one_line(scrub(typed or raw)))]
+    claim = asked.text if asked is not None else typed or raw
+    return part, _claims(sources, session, part) or [("request", one_line(scrub(claim)))]
 
 
 def _claims(sources: ReviewSources, session: _Session, part: _Part) -> list[tuple[str, str]]:
@@ -1524,7 +1546,7 @@ class _Checkout:
         self.others = _others(sources, reading, turn, ever=ever)
         self.head = self._ask("rev-parse", "--verify", "HEAD")
         #: Path → its two status letters. None: git could not say.
-        self.dirty = self._status() if self.session.git else {}
+        self.dirty = _status_of(self._git, self.root) if self.session.git else {}
         #: Git did not list what it was asked for.
         self.blind = False
         #: Whether a commit's files are held to what this conversation wrote (module note § NOTHING FOREIGN GOES IN).
@@ -1539,14 +1561,6 @@ class _Checkout:
         out = self._git(self.root, *args) if self.session.git else None
         self.blind |= self.session.git and out is None
         return [os.fsdecode(path) for path in (out or b"").split(b"\0") if path]
-
-    def _status(self) -> dict[str, str] | None:
-        out = self._git(
-            self.root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=all"
-        )
-        if out is None:
-            return None
-        return {os.fsdecode(entry[3:]): entry[:2].decode("ascii", "replace") for entry in out.split(b"\0") if len(entry) > 3}
 
     def _moves(self) -> list[Move]:
         """Every move of HEAD its reflog keeps, oldest first."""
@@ -1999,54 +2013,47 @@ def _readings_of(data: bytes) -> list[str]:
     return [data.decode(encoding, "replace").replace("\r\n", "\n") for encoding in encodings]
 
 
-class _BranchWork(_Checkout):
-    """Everything between where the branch left its base and the files as they are now, one difference per file."""
+def _status_of(git: GitRunner, root: str) -> dict[str, str] | None:
+    """Every file of a checkout that is not as its last commit has it, and its two status letters. None: git did not say."""
+    out = git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=all")
+    if out is None:
+        return None
+    return {os.fsdecode(entry[3:]): entry[:2].decode("ascii", "replace") for entry in out.split(b"\0") if len(entry) > 3}
 
-    def __init__(self, sources: ReviewSources, reading: _Reading, branch: Branch, strict: bool | None = None) -> None:
-        said, turn = reading.turn.conversation, reading.turn
-        told = replace(turn, edits=turn.conversation_edits, commands=said.commands, began=said.began)
-        super().__init__(sources, reading, told, strict, ever=True)
-        self.branch, self.said, self.change, self.runs = branch, said, _Part(), _Part()
-        self.edits, outside = self._edits()
-        self.change.leave_outside(outside)
-        committed = _differing(self._git, self.root, branch.fork, branch.head)
-        self.listed = committed is not None
-        self.committed = frozenset(committed or ())
-        self.moves = self._moves()
-        row = _live_row(reading.rows, self.session.lineage).get("created_at")
-        self.since = math.floor(min(said.began, float(row)) if isinstance(row, (int, float)) else said.began)
-        self.ours = self._ours()
-        #: Files that a commit nobody here made has touched: another session's, or from before this one.
-        self.elsewhere = {path for commit in branch.commits or () if commit.sha not in self.ours for path in commit.files}
-        #: A file that keeps secrets could not be compared with: what may be a copy of it is held back.
-        self.unread = False
-        self.secrets = self._secrets()
-        #: Path → digest, of each uncommitted file that is shown.
-        self.digests: dict[str, str] = {}
-        #: Something uncommitted is not this conversation's, or is from before it.
-        self.mixed = False
 
-    def _ours(self) -> set[str]:
-        """The branch's commits that this session made: owned by review_branch.py § WHO MADE A COMMIT. Those of this checkout
-        since the session began, and those a `git commit` of this conversation made on the branch in another one."""
-        ran = [command for command in self.turn.commands if COMMIT_COMMAND_RE.search(command.command)]
-        theirs = [*self.others.commits, *self.others.ended_commits]
-        moves = [move for move in self.moves if move.at >= self.since]
-        moves += [move for move in self.branch.moves if any(_spans(command, move.at) for command in ran)]
-        shas, seconds = made_in(move for move in moves if not any(math.floor(a) <= move.at <= math.ceil(b) for a, b in theirs))
-        return {commit.sha for commit in self.branch.commits or () if commit.sha in shas or commit.authored in seconds}
+@dataclass(frozen=True)
+class Delivery:
+    """What is between two commits, on whatever branch it was."""
 
-    def _secrets(self) -> list[tuple[frozenset[str], frozenset[str]]]:
+    fork: str
+    head: str
+    commits: tuple[BranchCommit, ...] | None
+
+
+class KnownSecrets:
+    """What the files that keep secrets hold, to find it in a file of another name. Every change between two commits is held
+    to it, a branch's, a pull request's and a LEAD step's."""
+
+    def __init__(
+        self, git: GitRunner, root: str, branch: Branch | Delivery, edits: Sequence[_Edit], dirty: Mapping[str, str] | None
+    ) -> None:
+        self._git, self.root, self.edits, self.dirty = git, root, edits, dirty
+        self.fork, self.head, self.commits = branch.fork, branch.head, branch.commits
+        #: One of them could not be compared with: what may be a copy of it is held back.
+        self.unread = dirty is None or branch.commits is None
+        self.known = self._lines()
+
+    def _lines(self) -> list[tuple[frozenset[str], frozenset[str]]]:
         """The lines of every file that keeps secrets and that this checkout, git or this conversation knows, to find them under
         another name: a rename or a copy is a file like any other. For each: all its lines, and those that hold a value. They are
         read to be compared, in here, and none is ever shown. One that cannot be read, or is past the bound, sets `unread`."""
         texts: list[tuple[str, str]] = []
-        for edit in self.turn.conversation_edits:
+        for edit in self.edits:
             if keeps_secrets(edit.path):
                 texts.append((edit.path, "\n".join(line[1:] for hunk in edit.hunks or () for line in hunk.lines)))
                 self.unread |= edit.hunks is None and not os.path.isfile(os.path.join(self.root, edit.path))
         named, within = self._ignored()
-        blobs, tracked = self._secret_blobs()
+        blobs, tracked = self._blobs()
         here = [
             path
             for path in dict.fromkeys((*sorted(self.dirty or ()), *named, *self._beside_tracked(tracked)))
@@ -2124,12 +2131,12 @@ class _BranchWork(_Checkout):
                 self.unread = True
         return found
 
-    def _secret_blobs(self) -> tuple[dict[str, str], set[str]]:
+    def _blobs(self) -> tuple[dict[str, str], set[str]]:
         """Every version git has of a file that keeps secrets, on the branch and where it began: its id, and a path of it. And
         every path git has there."""
         blobs: dict[str, str] = {}
         tracked: set[str] = set()
-        for tree in dict.fromkeys((self.branch.head, self.branch.fork)):
+        for tree in dict.fromkeys((self.head, self.fork)):
             out = self._git(self.root, "ls-tree", "-r", "-z", "--full-tree", tree)
             self.unread |= out is None
             for entry in (out or b"").split(b"\0"):
@@ -2137,10 +2144,10 @@ class _BranchWork(_Checkout):
                 tracked |= {path := os.fsdecode(name)} - {""}
                 if keeps_secrets(path) and b" blob " in said:
                     blobs.setdefault(said.split()[-1].decode("ascii"), path)
-        touched = {path for commit in self.branch.commits or () for path in commit.files if keeps_secrets(path)}
+        touched = {path for commit in self.commits or () for path in commit.files if keeps_secrets(path)}
         if touched:  # a version that came and went between the two
             shape = ("-m", "--full-history", "--raw", "--no-abbrev", "--no-renames", "--format=")
-            out = self._git(self.root, "log", "-z", *shape, f"{self.branch.fork}..{self.branch.head}", "--", *sorted(touched))
+            out = self._git(self.root, "log", "-z", *shape, f"{self.fork}..{self.head}", "--", *sorted(touched))
             self.unread |= out is None
             parts = iter((out or b"").split(b"\0"))
             for part in parts:
@@ -2151,11 +2158,48 @@ class _BranchWork(_Checkout):
                 blobs |= {blob: path for blob in (before, after) if blob.strip("0") and blob not in blobs}
         return blobs, tracked
 
-    def _keeps_a_secret(self, path: str, hunks: Sequence[str]) -> bool:
+    def are_in(self, path: str, hunks: Sequence[str]) -> bool:
+        """Whether these hunks of a file show what a file that keeps secrets holds, or may."""
         shown = {line[1:].strip() for hunk in hunks for line in hunk.split("\n") if not line.startswith("@@")}
         if self.unread and any(_may_be_value(path, line) for line in shown):
             return True  # it may be a copy of the one that could not be read
-        return any(shown & values or 2 * len(shown & lines) >= len(lines) for lines, values in self.secrets)
+        return any(shown & values or 2 * len(shown & lines) >= len(lines) for lines, values in self.known)
+
+
+class _BranchWork(_Checkout):
+    """Everything between where the branch left its base and the files as they are now, one difference per file."""
+
+    def __init__(self, sources: ReviewSources, reading: _Reading, branch: Branch, strict: bool | None = None) -> None:
+        said, turn = reading.turn.conversation, reading.turn
+        told = replace(turn, edits=turn.conversation_edits, commands=said.commands, began=said.began)
+        super().__init__(sources, reading, told, strict, ever=True)
+        self.branch, self.said, self.change, self.runs = branch, said, _Part(), _Part()
+        self.edits, outside = self._edits()
+        self.change.leave_outside(outside)
+        committed = _differing(self._git, self.root, branch.fork, branch.head)
+        self.listed = committed is not None
+        self.committed = frozenset(committed or ())
+        self.moves = self._moves()
+        row = _live_row(reading.rows, self.session.lineage).get("created_at")
+        self.since = math.floor(min(said.began, float(row)) if isinstance(row, (int, float)) else said.began)
+        self.ours = self._ours()
+        #: Files that a commit nobody here made has touched: another session's, or from before this one.
+        self.elsewhere = {path for commit in branch.commits or () if commit.sha not in self.ours for path in commit.files}
+        self.secrets = KnownSecrets(self._git, self.root, branch, turn.conversation_edits, self.dirty)
+        #: Path → digest, of each uncommitted file that is shown.
+        self.digests: dict[str, str] = {}
+        #: Something uncommitted is not this conversation's, or is from before it.
+        self.mixed = False
+
+    def _ours(self) -> set[str]:
+        """The branch's commits that this session made: owned by review_branch.py § WHO MADE A COMMIT. Those of this checkout
+        since the session began, and those a `git commit` of this conversation made on the branch in another one."""
+        ran = [command for command in self.turn.commands if COMMIT_COMMAND_RE.search(command.command)]
+        theirs = [*self.others.commits, *self.others.ended_commits]
+        moves = [move for move in self.moves if move.at >= self.since]
+        moves += [move for move in self.branch.moves if any(_spans(command, move.at) for command in ran)]
+        shas, seconds = made_in(move for move in moves if not any(math.floor(a) <= move.at <= math.ceil(b) for a, b in theirs))
+        return {commit.sha for commit in self.branch.commits or () if commit.sha in shas or commit.authored in seconds}
 
     # -- the files ---------------------------------------------------------------
 
@@ -2250,7 +2294,7 @@ class _BranchWork(_Checkout):
             hunks = [re.sub(r"^(@@ [^@]* @@).*", r"\1", hunk) for hunk in kept]
         if not hunks:
             return
-        if self._keeps_a_secret(str(source["path"]), hunks):
+        if self.secrets.are_in(str(source["path"]), hunks):
             self.change.leave_out(kind, label, "secret")
             return
         self.change.add(kind, label, "\n".join(hunk.rstrip("\n") for hunk in hunks), source)
@@ -2723,16 +2767,20 @@ def _each_change(part: _Part, paths: Iterable[str], show: Callable[[str, str, st
             show(path, kind, label)
 
 
-def delivered_change(git: GitRunner, root: str, base: str, head: str) -> tuple[_Part, list[str]]:
-    """Every file that differs between two commits, in path order, and their paths."""
+def delivered_change(git: GitRunner, root: str, base: str, head: str, edits: Sequence[_Edit] = ()) -> tuple[_Part, list[str]]:
+    """Every file that differs between two commits, in path order, and their paths. `edits`: those of the conversation, where it
+    is known, which can have written a file that keeps secrets and that git never had."""
     paths, part = _differing(git, root, base, head), _Part()
     if paths is None:
         raise EvidenceRefused("stale_target", "evidence_missing", "The delivered commit cannot be read")
+    secrets = KnownSecrets(git, root, Delivery(base, head, commits_between(git, root, base, head)), edits, _status_of(git, root))
 
     def show(path: str, kind: str, label: str) -> None:
         hunks, unread = _hunks_between(git, root, (base, head), path, CONTEXT_LINES)
         if unread:
             part.leave_out(kind, label, unread)
+        elif secrets.are_in(path, hunks):
+            part.leave_out(kind, label, "secret")
         else:
             source = {"from": "commit", "commit": head, "base": base, "path": path}
             part.add(kind, label, "".join(hunks).rstrip("\n"), source)
@@ -2823,7 +2871,10 @@ def clean_target(value: object) -> Json | None:
         return None
     if scope not in REVIEW_SCOPES or not FINDING_REVISION_RE.fullmatch(revision):
         return None
-    if scope not in ("branch", "turn") and (scope == "commit") == (REVIEW_DIGEST_RE.fullmatch(revision) is not None):
+    of_commit = scope in ("commit", "pull_request")
+    if scope not in ("branch", "turn") and of_commit == (REVIEW_DIGEST_RE.fullmatch(revision) is not None):
+        return None
+    if (scope == "pull_request") != (REVIEW_PULL_TURN_RE.fullmatch(value["turn"]) is not None):
         return None
     return {name: value[name] for name in TARGET_FIELDS}
 

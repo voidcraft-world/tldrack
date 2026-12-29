@@ -285,8 +285,8 @@ flowchart TD
 
 ## Reviews
 
-The operator has a session's branch, or its last finished turn, challenged by a model that can only return a report. The
-branch is what a pull request of it would show, read from the local git alone, against everything the session was asked.
+The operator has a session's pull request, its branch or its last finished turn challenged by a model that can only return a
+report. A pull request is its commits in the local git, with what GitHub says of it and its checks. The branch is what a pull request of it would show, read from the local git alone, against everything the session was asked.
 Nothing else starts one. The report is stored before its defects are tried as findings, so with Shared memory off it is still whole, and the unsaved
 ones can be saved later without running the reviewer again. Reviews start off: until the operator switches them on and adds a login, every start is refused.
 
@@ -296,6 +296,7 @@ flowchart TD
     route["/reviews (bridge)<br/>loopback, no-store, no session's door"]
     service["ReviewService<br/>reserve → pin → send → report → findings"]
     evidence["Pinned evidence<br/>transcript, commits, files, checklist<br/>whether its list of changed files is complete<br/>read twice, digests checked again"]
+    github["GitHub, by gh<br/>a pull request's head, words and checks"]
     reviewer["The reviewer<br/>a sandboxed Claude client: no tools, no tmux<br/>its hooks are ignored"]
     store["ReviewStore (rack.sqlite)<br/>one attempt, one report or a reason"]
     findings["FindingStore (rack.sqlite)<br/>stable audit and concern ids"]
@@ -303,6 +304,7 @@ flowchart TD
     page -->|"GET /reviews · capability · offer · status"| route
     route --> service
     service --> evidence -->|"the packet, on stdin"| reviewer
+    github -->|"gh pr view, on an offer, a start and an end"| evidence
     reviewer -->|"a strict answer, on stdout"| service
     service -->|"first: the whole report"| store
     service -->|"then: each confirmed defect"| findings

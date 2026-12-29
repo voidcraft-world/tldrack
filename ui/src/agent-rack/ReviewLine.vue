@@ -11,7 +11,7 @@ import type { ReviewStatus } from '@tldrack/schemas/reviews.ts';
 
 // Types only: owned by `shared-memory-client.ts` — see OFF THE FIRST PAINT there.
 import type { ReviewsCommand, ReviewsOutcome } from './review-client.ts';
-import { outcome_text, status_text, unsaved_text } from './review-view.ts';
+import { outcome_text, status_text, tone_of, unsaved_text } from './review-view.ts';
 
 const props = defineProps<{
     review: ReviewStatus;
@@ -43,7 +43,7 @@ const unsaved = computed(() => (props.reading ? null : unsaved_text(props.review
 
 <template>
     <span class="review-line" @click.stop>
-        <span class="review-line__text">REVIEW · {{ status_text(review, now_s) }}</span>
+        <span class="review-line__text" :class="`review-line__text--${tone_of(review)}`">REVIEW · {{ status_text(review, now_s) }}</span>
         <span v-if="unsaved" class="review-line__warn">{{ unsaved }}</span>
         <button
             v-if="running"
@@ -82,6 +82,12 @@ const unsaved = computed(() => (props.reading ? null : unsaved_text(props.review
 }
 .review-line__text {
     font-variant-numeric: tabular-nums;
+}
+.review-line__text--good {
+    color: var(--color-accent-green, #93ffd4);
+}
+.review-line__text--bad {
+    color: var(--fui-bad, #ff7b72);
 }
 .review-line__warn {
     color: var(--fui-warn, #f8c146);

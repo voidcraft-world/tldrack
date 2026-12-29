@@ -197,6 +197,13 @@ For each task, in this order:
    - `held`: you looked for it, the evidence covers it, and it is not there.
    What is not there may be a file that was not changed. That is an observation only by the rules below.
 
+When `changed_files` is over a `pull_request`, that one pull request is the work, and it may be one of several. A message \
+that asks for something it does not set out to do is no fault of it. For the claim that it brings in no bug, be the reviewer \
+of the change: read every hunk, ask which input, state, order or caller breaks it, and report each case the code itself \
+shows. That claim is `held` when you read all that was given and found none, and `unproven` only when a file that matters to \
+it was left out: say which. GitHub's record of the checks proves that they ran at that commit and how they ended, and \
+nothing of what they test.
+
 Tests need their own look. `test` is what a test asserts; `test_result` is what a run printed. A passing result proves only \
 what the assertions check. Ask whether the test would still pass if the claim were false. If it would, the result proves \
 nothing about the claim, and when the claim is that the behavior is tested, that is a defect. A result whose test you were \
