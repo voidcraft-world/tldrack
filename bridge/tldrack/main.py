@@ -42,8 +42,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Mapping, MutableMapping
-from typing import TypeVar, cast
+from collections.abc import Callable, Iterable, Mapping, MutableMapping
+from typing import Any, TypeVar, cast
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -945,12 +945,19 @@ class StatusStore:
         with self._lock:
             return self._sessions.get(session, {}).get("ask")
 
-    def set_closing_ask(self, session: str, at: float) -> None:
+    def settle_closing_ask(self, session: str, settled: Iterable[asks.Settled]) -> None:
+        """The operator settled these decisions of the session in the inbox (asks.py § ANSWERED IN THE INBOX)."""
+        with self._lock:
+            entry = self._sessions.get(session)
+            if entry is not None:
+                entry["ask"] = asks.inbox_settled(entry.get("ask"), settled)
+
+    def set_closing_ask(self, session: str, at: float, said: float) -> None:
         """The turn-over row a restart lost and the index rebuilt had ended on a question (`recover_turn_end`)."""
         with self._lock:
             entry = self._sessions.get(session)
             if entry is not None and entry["state"] in TURN_OVER_STATES and entry.get("ask") is None:
-                entry["ask"] = asks.Ask(asks.CLOSING, at)
+                entry["ask"] = asks.Ask(asks.CLOSING, at, said=said)
 
     def restore_codex_ask(self, session: str, profile: str, found: asks.CodexAsk, pane: dict) -> bool:
         """Install the row of a Codex session whose rollout left a question open, or lay it on the row its verdict restored.
@@ -2289,7 +2296,21 @@ def build_status_handler(
     def fold_ask_event(session: str, event: str, payload: dict, state: str, ask: asks.Ask | None) -> asks.Ask | None:
         """asks.py `after` for one main-thread hook."""
         reads = event == "Stop" and reads_closing(session)
-        return asks.after(ask, event, payload, state, time.monotonic(), reads_closing=reads)
+        return asks.after(ask, event, payload, state, time.monotonic(), wall=time.time(), reads_closing=reads)
+
+    def settled_in_inbox(pane: dict | None) -> list[asks.Settled]:
+        lineage = ((pane or {}).get("lineage") or {}).get("id")
+        return decision_inbox.settled_times(lineage) if decision_inbox is not None and lineage else []
+
+    def inbox_settles_ask(decision: Mapping[str, Any]) -> None:
+        """An inbox `on_resolved` callback: the answer ends the asker's closing question (asks.py § ANSWERED IN THE INBOX).
+        By lineage: the session may have a new name, or the run a new lead (`lead adopt`)."""
+        lineage = decision.get("session_lineage")
+        if not lineage:
+            return
+        for session, pane in list_tmux_sessions().items():
+            if (pane.get("lineage") or {}).get("id") == lineage:
+                store.settle_closing_ask(session, [(decision["opened_at"], decision["answered_at"])])
 
     def recover_codex_asks(panes: dict) -> None:
         """One bounded read of each live Codex session's rollout, at the first listing after a start."""
@@ -2309,7 +2330,14 @@ def build_status_handler(
                     continue
                 turn = read_codex_records(path, account["config_dir"], conversation, asks.ROLLOUT_TAIL_BYTES)
                 now, wall = time.monotonic(), time.time()
-                found = asks.codex_ask(turn, pane.get("title"), now=now, wall=wall, reads_closing=reads_closing(session, pane))
+                found = asks.codex_ask(
+                    turn,
+                    pane.get("title"),
+                    now=now,
+                    wall=wall,
+                    reads_closing=reads_closing(session, pane),
+                    settled=settled_in_inbox(pane),
+                )
                 if found is not None:
                     store.restore_codex_ask(session, profile, found, pane)
 
@@ -2367,14 +2395,13 @@ def build_status_handler(
     def recover_closing_ask(session: str, entry: IndexEntry) -> None:
         """The question a restart lost with the row, read again from the turn's last message (asks.py § A RESTART)."""
         path = find_transcript(entry.root, entry.agent_session_id) if entry.agent_session_id else None
-        reading = (
-            turn_reading(session, path, entry.agent_session_id)
-            if path and reads_closing(session, list_tmux_sessions().get(session))
-            else None
-        )
+        pane = list_tmux_sessions().get(session) if path else None
+        reading = turn_reading(session, path, entry.agent_session_id) if path and reads_closing(session, pane) else None
         if reading is not None and closing_asks(reading.closing.tail):
-            since = max(0.0, time.time() - entry.status_at) if entry.status_at else 0.0
-            store.set_closing_ask(session, time.monotonic() - since)
+            wall = time.time()
+            said = min(wall, entry.status_at) if entry.status_at else wall
+            store.set_closing_ask(session, time.monotonic() - (wall - said), said)
+            store.settle_closing_ask(session, settled_in_inbox(pane))
 
     def recover_turn_end(session: str) -> None:
         """A row the index just rebuilt after a restart: its kept verdict comes back when it is
@@ -3216,6 +3243,8 @@ def build_status_handler(
             playbook_engine, launch_directories.view, claude_accounts, start_describe_session, describing_now
         )
 
+    if decision_inbox is not None:
+        decision_inbox.on_resolved(inbox_settles_ask)
     if decision_inbox is not None and decisions is not None:
         decision_inbox.on_resolved(decisions.record_inbox)
     if decision_inbox is not None and profiles is not None:
