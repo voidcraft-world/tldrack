@@ -350,10 +350,12 @@ def fold_background_workflows(open_ids: frozenset[str], entries: Iterable[dict])
 # where their lift is measured: owned by plugins/laya/laya_bridge/landing.py — see the note there.
 
 #: A test runner's command. Bounded as a whole token, so `pytest-cov`, `jest.config.js` or a file
-#: named `test.py` do not count.
+#: named `test.py` do not count. A project's own selector counts under either spelling of its name; the
+#: `.mjs` one only with `--run`, for its other verbs run no test.
 TEST_COMMAND_RE = re.compile(
     r"(?<![\w.-])(?:pytest|vitest|jest|affected_tests\.py)(?![\w.-])"
     r"|\bnode\b[^\n|;&]*\s--test\b"
+    r"|\bnode\b[^\n|;&]*\baffected-tests\.mjs\s[^\n|;&]*--run\b"
     r"|\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\b"
     r"|\b(?:go|cargo|swift|deno|mix)\s+test\b"
     r"|\bplaywright\s+test\b|\bgradlew\b[^\n|;&]*\btest"

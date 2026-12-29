@@ -60,6 +60,8 @@ CODEBASE_COMMANDS = {"git", "grep", "rg", "ag", "find", "fd", "ls", "cat", "sed"
 # but a test-ish subcommand makes the segment a test run.
 PACKAGE_RUNNERS = {"npm", "yarn", "pnpm", "bun"}
 TEST_MARKER_RE = re.compile(r"\btest")
+#: A project's own test selector, run under node.
+SELECTOR_RE = re.compile(r"\baffected-tests\.mjs\s.*--run\b")
 
 # Tokens that wrap the real command rather than being it. "run" covers
 # `uv run pytest` / `uv run aws` (uv is skipped, then run, then the command).
@@ -92,7 +94,7 @@ def _is_test_segment(word: str | None, segment: str) -> bool:
         return True
     if word in PACKAGE_RUNNERS and TEST_MARKER_RE.search(segment):
         return True  # npm run test:e2e, yarn test, …
-    return word == "node" and "--test" in segment
+    return word == "node" and ("--test" in segment or SELECTOR_RE.search(segment) is not None)
 
 
 def classify_bash_zone(command: str) -> str:
