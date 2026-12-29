@@ -183,7 +183,7 @@ from tldrack.open_work import (
     watch_operator_labels,
 )
 from tldrack.verdicts import SessionVerdictStore, codex_owner, codex_profile, resolve_verdicts_path, restorable
-from tldrack import framing, live_marks, pane_buttons, plugin_sources, ttyd_front, ui_static
+from tldrack import framing, live_marks, pane_buttons, plugin_sources, revalidate, ttyd_front, ui_static
 from tldrack import next_step as next_step_mod
 from tldrack import doctor as doctor_mod
 from tldrack import update as update_mod
@@ -3733,6 +3733,29 @@ def build_status_handler(
             if keyword == "Access-Control-Allow-Headers" and operators:
                 value = f"{value}, {SECRET_HEADER}"
             super().send_header(keyword, value)
+
+        def _send_plugin_response(self, response: tuple) -> None:
+            """The core's, but a 200 of a `REVALIDATED_ROUTES` route is not sent again to a browser that holds it.
+            The why, and why it says HTTP/1.1: owned by revalidate.py — see the note there."""
+            asked = self.command == "GET" and urlsplit(self.path).path in revalidate.REVALIDATED_ROUTES
+            if not asked or len(response) != 2 or response[0] != 200:
+                super()._send_plugin_response(response)
+                return
+            body = json.dumps(response[1]).encode()
+            etag = revalidate.etag_of(body)
+            held = revalidate.holds(self.headers.get("If-None-Match"), etag)
+            self.protocol_version = "HTTP/1.1"
+            self.send_response(304 if held else 200)
+            self._send_cors_headers()
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", revalidate.CACHE_CONTROL)
+            self.send_header("Connection", "close")
+            if not held:
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if not held:
+                self.wfile.write(body)
 
         def _handle_image(self) -> None:
             if not self._origin_allowed():
