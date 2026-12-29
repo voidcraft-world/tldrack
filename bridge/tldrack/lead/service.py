@@ -129,6 +129,7 @@ from tldrack.lead.final_review import end_words
 from tldrack.lead.review_choice import ChoiceRefused, choice_issue, choice_words, clean_choice, end_wait_words
 from tldrack.lead.reviews import LeadReviews
 from tldrack.lead.step_review import Delivered, Landed, mark_replaced, review_line
+from tldrack.lead.state_reuse import Once
 from tldrack.lead.runs import (
     AUTO_MERGE,
     CI_NOT_STARTED,
@@ -708,13 +709,15 @@ class LeadService:
         groups = payload.get("groups") if status == 200 else None
         return {g["id"]: g for g in groups if isinstance(g, dict) and "id" in g} if isinstance(groups, list) else {}
 
-    def _workers(self, run: Mapping, groups: Mapping[str, dict] | None = None) -> dict[str, dict]:
+    def _workers(
+        self, run: Mapping, groups: Mapping[str, dict] | None = None, steps: Sequence[Mapping] | None = None
+    ) -> dict[str, dict]:
         """Branch → the task group's worker record, with every merge the bridge made laid over it (runs.py
         `merged_overlay`), so each reader (NEXT, spawn, close, the watcher) sees such a merge at once, and every
-        report step's stage (`stage_overlay`)."""
+        report step's stage (`stage_overlay`). `groups`, `steps`: the run's, when already read."""
         group = (groups if groups is not None else self._groups(run.get("repo"))).get(run.get("group_id") or "")
         plain = {w["branch"]: w for w in (group or {}).get("workers", []) if isinstance(w, dict)}
-        steps = self.runs.steps(run["id"])
+        steps = self.runs.steps(run["id"]) if steps is None else steps
         merged = stage_overlay(steps, merged_overlay(steps, plain))
         return ci_overlay(merged, lambda url: self._repo_checks(url, run["base"], max_age=HISTORY_SECONDS))
 
@@ -1720,8 +1723,8 @@ class LeadService:
             return [f"No review runs for it: {run['reviews_unbound']}."]
         return []
 
-    def _mirrored_steps(self, run: Mapping) -> int:
-        found = self.bridge.plan_for_path(run.get("plan_path"))
+    def _mirrored_steps(self, run: Mapping, plan_for_path: Callable[[object], dict | None] | None = None) -> int:
+        found = (plan_for_path or self.bridge.plan_for_path)(run.get("plan_path"))
         return len(found["plan"]["steps"]) if found else 0
 
     def verb_step(self, payload: Mapping[str, Any], caller: Caller) -> tuple[int, dict]:
@@ -3437,15 +3440,17 @@ class LeadService:
 
     # ── reads for the UI, the snapshot and the hooks ──────────────────────────
 
-    def state_view(self) -> dict:
+    def state_view(self, plan_for_path: Callable[[object], dict | None] | None = None) -> dict:
+        """`plan_for_path`: the request's own look at the plans, which `annotate` is then given too. What one answer may
+        reuse, and why the next reuses none of it: owned by lead/state_reuse.py — see the note there."""
         live = self._live()
-        groups = _PerRepo(self._groups)
+        groups = Once(self._groups)
         out = []
         for run in self.runs.runs():
-            workers = self._workers(run, groups(run.get("repo")))
+            run_steps = self.runs.steps(run["id"])
+            workers = self._workers(run, groups(run.get("repo")), run_steps)
             steps = []
             parked = self.inbox.parked_steps(run["id"])
-            run_steps = self.runs.steps(run["id"])
             # Under a wave scope, the steps that deliver no plan step (runs.py § THE OPERATOR'S BOUNDARY).
             outside = outside_steps(run, run_steps)
             for s in run_steps:
@@ -3486,7 +3491,7 @@ class LeadService:
                     "repo": run.get("repo"),
                     "created_at": run["created_at"],
                     "steps": steps,
-                    "step_limit": step_limit(run, self._mirrored_steps(run)),
+                    "step_limit": step_limit(run, self._mirrored_steps(run, plan_for_path)),
                     "base": run["base"],
                     "lead_model": run.get("lead_model"),
                     "worker_model": run.get("worker_model"),
@@ -3757,7 +3762,7 @@ class LeadService:
         changed = False
         if runs:
             # One `/groups` and one `/state` per repository the open runs lead, not per run.
-            groups, trees = _PerRepo(self._groups), _PerRepo(self._trees)
+            groups, trees = Once(self._groups), Once(self._trees)
             for run in runs:
                 changed |= self._observe_run(run, live, groups(run.get("repo")), trees(run.get("repo")))
         self._bind_lines(runs)
@@ -4104,19 +4109,6 @@ class LeadService:
                 self.tick()
             except Exception as err:  # the watcher must outlive any one bad tick
                 self.bridge.log(f"lead watcher: {type(err).__name__}: {err}")
-
-
-class _PerRepo:
-    """A read of the worktree plugin, made once per repository key in one pass (a tick, a state view)."""
-
-    def __init__(self, read: Callable[[str | None], dict[str, dict]]) -> None:
-        self._read = read
-        self._seen: dict[str | None, dict[str, dict]] = {}
-
-    def __call__(self, repo: str | None) -> dict[str, dict]:
-        if repo not in self._seen:
-            self._seen[repo] = self._read(repo)
-        return self._seen[repo]
 
 
 def _stays_abandoned(step: Mapping, facts: CloseFacts) -> bool:

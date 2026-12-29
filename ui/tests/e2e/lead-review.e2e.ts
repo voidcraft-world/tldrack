@@ -10,15 +10,18 @@
  * store is the bridge's own. It says nothing of whether a model finds a defect. Each mode, each moment a bridge can die, and
  * the merges: `bridge/tests/test_lead_review_restart.py`.
  *
- * Planted break: serve no `ended_runs` in `bridge/tldrack/lead/service.py` `state_view`, and the last test fails.
+ * And a page that stays open follows a run by its own polls: `/lead/state` shares its reads inside one answer and keeps none for
+ * the next (`bridge/tldrack/lead/state_reuse.py`), so a run, a worker's death, a hold and its release each show with no reload.
+ *
+ * Planted break: serve no `ended_runs` in `bridge/tldrack/lead/service.py` `state_view`, and the test of the final review fails.
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, describe, test } from 'node:test';
 import type { Locator, Page } from 'playwright';
-import { PLANS_PAGE } from '../../src/config/pages.ts';
+import { DECISIONS_PAGE, PLANS_PAGE } from '../../src/config/pages.ts';
 import {
-    UI_TIMEOUT_MS, close_step, eventually, launched_lead, open_page, push_plan, restart_bridge, review_double, set_feature, spawned_worker, start_rack,
+    UI_TIMEOUT_MS, close_session, close_step, eventually, launched_lead, open_page, push_plan, restart_bridge, review_double, set_feature, spawned_worker, start_rack,
     stop_rack, watch, type RunSession,
 } from './harness.ts';
 
@@ -110,5 +113,29 @@ describe('a coordinator’s reviews', () => {
         const [opened] = await Promise.all([page.waitForEvent('popup', { timeout: 3_000 }).catch(() => page), final.getByRole('link').click()]);
         await shows(opened.locator('.reviews'), /CLAIMS CHECKED/);
         assert.deepEqual(watch(page).dialogs, []);
+    });
+
+    test('an open page follows a run with no reload: its plan, a worker that dies, a hold and its release', async () => {
+        const path = '/work/app/plans/open.html';
+        await push_plan(path, PLAN);
+        await page.reload({ waitUntil: 'load' });
+        const card = tile(page, 'open.html');
+        await shows(card, 'START COORDINATOR');
+        const lead = await launched_lead('open');
+        const { worker } = await run_on(lead, path);
+        await shows(card, /^COORDINATOR R/);
+        await shows(card, 'on it: open, open-s1');
+        await close_session(worker.session);
+        await shows(card, /^on it: open$/);
+
+        const inbox = await open_page(DECISIONS_PAGE);
+        await lead.lead('hold', { reason: 'the operator said stop here' });
+        const held = inbox.locator('.decisions__group', { hasText: lead.session }).locator('.fui-tag', { hasText: /^HELD/ });
+        await held.waitFor({ timeout: UI_TIMEOUT_MS });
+        await lead.lead('resume', { operator_said: 'go on' });
+        await held.waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
+        await lead.lead('abandon', { step: 'S1', reason: 'its worker is gone' });
+        await lead.lead('end');
+        await shows(card, 'START COORDINATOR');
     });
 });
