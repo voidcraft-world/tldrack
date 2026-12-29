@@ -31,6 +31,21 @@ void main(){
 const meadow =
     noise +
     `
+// Stagger tapered dabs across the wash. Measure their footprint before
+// wrapping the cells so distant strokes soften without seams as the camera moves.
+float bristles(vec2 uv){
+    vec2 footprint=fwidth(uv);
+    float pixel=max(footprint.x,footprint.y);
+    uv.x+=hash(vec2(floor(uv.y),3.2));
+    vec2 cell=floor(uv);
+    float seed=hash(cell);
+    vec2 q=fract(uv)-0.5;
+    q.x+=0.34*(hash(cell+1.7)-0.5)+q.y*(seed-0.4)*0.75;
+    q.y+=0.20*(hash(cell+7.0)-0.5);
+    float d=length(q*vec2(5.7+4.6*q.y,2.84));
+    float dab=1.0-smoothstep(0.28,1.0+pixel*0.5,d);
+    return (seed-0.5)*dab*(1.0-smoothstep(0.15,0.65,pixel));
+}
 void main(){
     vec2 p=local.xz;
     float distanceToBank=paint.x;
@@ -38,6 +53,11 @@ void main(){
     float strokes=grain(p*vec2(6.3,14.2)+m*3.4);
     float light=smoothstep(0.23,0.74,brush(p*0.14)+0.45*(m-0.5));
     vec3 grass=mix(vec3(0.20,0.58,0.43),vec3(0.75,0.91,0.44),light*0.76+m*0.3);
+    vec2 sweep=vec2(p.x+0.55*p.y,p.y-0.52*p.x)+vec2(0.20,-0.24)*m;
+    float tufts=bristles(sweep*vec2(10.0,4.5));
+    vec2 fine=vec2(p.x+0.16*p.y,p.y-0.24*p.x)*vec2(27.0,10.0)+m*3.2;
+    float tips=(grain(fine)-0.5)*(1.0-smoothstep(0.35,1.25,length(fwidth(fine))));
+    grass+=vec3(0.36,0.27,0.13)*(tufts+0.45*tips);
     float sandy=smoothstep(-1.46,-0.26,distanceToBank+0.77*(m-0.5));
     float trail=1.0-smoothstep(0.26,0.57,paint.y+0.32*(strokes-0.5));
     vec3 sand=mix(vec3(0.94,0.78,0.54),vec3(1.0,0.93,0.69),m);
