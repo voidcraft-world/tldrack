@@ -43,7 +43,9 @@
  * animation frame for as long as it is on screen, and everything else on the page waits for it: measured on 2026-12-29, 5
  * frames a second and 3.6 s until a selected terminal was ready, against 60 and 0.08 s without it. As the scene grew, every
  * journey with a rack page open took two to three times as long. So a journey's pages open with the operator's own `3D view`
- * switch off. The journeys that are about the scene, or about the page as a new operator gets it, ask for it.
+ * switch off, saved as the Settings page saves it (`src/config/rack-prefs.ts`). Four keep the scene:
+ * `office.e2e.ts`, which is about it, `page-loads.e2e.ts` and `new-session.e2e.ts`, the page as a new operator gets it without and
+ * with a session, and `accessibility.e2e.ts`, whose scan reads the canvas. `artifact-preview.e2e.ts` turns it on and off by its button.
  *
  * EVIDENCE. A test that fails leaves a screenshot of every open page under `ui/output/e2e/`, and the
  * browser's trace beside it when the rack stops. Git ignores `output/`: a screenshot shows local
