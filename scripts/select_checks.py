@@ -35,6 +35,7 @@ whatever GitHub calls it. So does a job that ran and was not chosen, and a run w
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import os
 import subprocess
@@ -44,11 +45,13 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ci_osv
 import first_run
 from project_reads import ANDROID, LICENCES, Tree, is_document
 from projects import MANIFESTS, ROOT, find_projects
 
-LOCKFILES = frozenset({"uv.lock", "package-lock.json", "gradle-wrapper.properties", "gradle-wrapper.jar", "libs.versions.toml"})
+#: Every lockfile the advisories are read from, so none can change unscanned, and what pins the Gradle build.
+LOCKFILES = (*ci_osv.LOCKFILES, "gradle-wrapper.properties", "gradle-wrapper.jar", "libs.versions.toml")
 #: What decides the checks themselves.
 DECIDES = (".github/", "scripts/")
 #: The rack a browser journey drives is these three.
@@ -109,7 +112,8 @@ class Selection:
 
 
 def decides_the_checks(path: str) -> bool:
-    return path.startswith(DECIDES) or PurePosixPath(path).name in LOCKFILES
+    name = PurePosixPath(path).name
+    return path.startswith(DECIDES) or any(fnmatch.fnmatchcase(name, pattern) for pattern in LOCKFILES)
 
 
 def suites(tree: Tree) -> dict[str, set[str]]:

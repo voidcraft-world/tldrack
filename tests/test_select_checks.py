@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import ci_osv
 import select_checks
 from project_reads import Tree
 from projects import ROOT
@@ -77,6 +78,13 @@ def test_what_decides_the_checks_or_belongs_to_nothing_runs_everything(path):
     assert all(chosen.run.values()) and path in chosen.everything
     assert {"bridge", "lab", "plugins/worktree"} <= chosen.python and chosen.node == {"schemas", "ui"}
     assert chosen.languages == set(select_checks.ALL_LANGUAGES) and "lab" in chosen.newest
+
+
+@pytest.mark.parametrize("pattern", ci_osv.LOCKFILES)
+@pytest.mark.parametrize("directory", ["", "bridge/", "docs/", "plugins/laya/runtime/"])
+def test_no_lockfile_the_advisories_are_read_from_changes_unscanned(directory, pattern):
+    path = directory + pattern.replace("*", "-dev")
+    assert of(path).run["osv"], path
 
 
 def test_no_change_at_all_is_a_diff_that_was_not_read():
