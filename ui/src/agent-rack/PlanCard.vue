@@ -7,6 +7,9 @@ import './rack-preview-dialog.css';
  * down, waves across, one chip per step in its model's hue), and NOW, the steps being worked with
  * who holds each, its PR and its CI. The title opens the plan's own page; a chip opens it at that step.
  *
+ * While the plan's body is on its way (`kind: 'unread'`) the card is its head: the title, the count, the page and the mark. The
+ * chart comes in below it. Why it is asked for only now: owned by `plan-poller.ts` — see the note there.
+ *
  * A LEAD whose document is not a tldrack plan (`kind: 'run'`) still gets a card: its run's steps,
  * and the one command that draws the chart.
  *
@@ -48,7 +51,8 @@ const dialog = ref<HTMLDialogElement | null>(null);
 /** The step the page is open at; `''` is the top of the page, null is closed. */
 const open_at = ref<string | null>(null);
 
-const plan = computed(() => (props.card.kind === 'plan' ? props.card : null));
+/** The card of a tldrack plan, its body here or not. */
+const plan = computed(() => (props.card.kind === 'run' ? null : props.card));
 const page_url = computed(() => (plan.value?.plan.has_page ? plan_page_url(props.origin, plan.value.plan) : null));
 const frame_url = computed(() =>
     plan.value?.plan.has_page && open_at.value !== null ? plan_page_url(props.origin, plan.value.plan, open_at.value || undefined) : null
@@ -61,7 +65,7 @@ const reviewed = computed(() => {
     return run?.reviews || run?.reviews_unbound || props.reviews_on ? run : null;
 });
 const percent = computed(() => {
-    const [done, total] = props.card.kind === 'plan' ? [props.card.done, props.card.owed] : [props.card.run.closed, props.card.run.total];
+    const [done, total] = props.card.kind === 'run' ? [props.card.run.closed, props.card.run.total] : [props.card.done, props.card.owed];
     return total > 0 ? Math.round((done / total) * 100) : 0;
 });
 
@@ -75,7 +79,7 @@ function close(): void {
     dialog.value?.close();
     open_at.value = null;
 }
-watch(() => (props.card.kind === 'plan' ? props.card.plan.key : null), close);
+watch(() => plan.value?.plan.key ?? null, close);
 
 const mark = computed(() => {
     const completed = plan.value?.offers_completed ?? null;
@@ -110,9 +114,9 @@ function now_words(step: CardStep): string {
 </script>
 
 <template>
-    <section class="plan rack-card" :aria-label="card.kind === 'plan' ? `Plan: ${card.title}` : `Run ${card.run.id}`" @click.stop>
+    <section class="plan rack-card" :aria-label="card.kind === 'run' ? `Run ${card.run.id}` : `Plan: ${card.title}`" @click.stop>
         <header class="plan__head">
-            <template v-if="card.kind === 'plan'">
+            <template v-if="card.kind !== 'run'">
                 <button
                     type="button"
                     class="plan__title"
@@ -164,7 +168,14 @@ function now_words(step: CardStep): string {
                 :title="step_tooltip(step)"
             />
         </div>
-        <div v-else class="fui-meter" role="progressbar" aria-valuemin="0" :aria-valuemax="card.run.total" :aria-valuenow="card.run.closed">
+        <div
+            v-else
+            class="fui-meter"
+            role="progressbar"
+            aria-valuemin="0"
+            :aria-valuemax="card.kind === 'run' ? card.run.total : card.owed"
+            :aria-valuenow="card.kind === 'run' ? card.run.closed : card.done"
+        >
             <span class="fui-meter__fill" :style="{ width: `${percent}%` }" />
         </div>
 
@@ -227,6 +238,10 @@ function now_words(step: CardStep): string {
             </p>
         </template>
 
+        <p v-else-if="card.kind === 'unread'" class="plan__foot" role="status">
+            {{ card.failed ? 'The steps did not load. Trying again.' : 'Loading the steps…' }}
+        </p>
+
         <template v-else>
             <ul class="plan__now">
                 <li v-for="step in card.steps" :key="step.step_id" :class="['plan__row', { 'plan__row--own': step.own }]">
@@ -257,7 +272,7 @@ function now_words(step: CardStep): string {
 
         <dialog ref="dialog" class="plan__dialog rack-preview-dialog fui-panel" aria-label="The plan" @close="open_at = null">
             <header>
-                <strong>{{ card.kind === 'plan' ? card.title : '' }}</strong>
+                <strong>{{ plan?.title }}</strong>
                 <button v-if="mark" type="button" class="fui-btn" :disabled="frozen" :title="mark.title" @click="press_mark">
                     {{ mark.label }}
                 </button>

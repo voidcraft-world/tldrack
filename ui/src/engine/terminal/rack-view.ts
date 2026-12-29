@@ -4,7 +4,6 @@ import type { ClosedSession, RestorableSession } from '@tldrack/schemas/closed-s
 import type { RackSearchHit } from '@tldrack/schemas/agent-history.ts';
 import type { NextStepMode } from '@tldrack/schemas/next-step.ts';
 import type { LeadState } from '@tldrack/schemas/lead.ts';
-import type { PlansState } from '@tldrack/schemas/plan.ts';
 /**
  * The ONE place a bridge snapshot becomes something a rack surface can draw.
  *
@@ -565,10 +564,11 @@ export interface RackPayload {
      */
     lead?: LeadState;
     /**
-     * Every plan the bridge mirrors (`GET /plans`): the opened row's PLAN card. Absent on a bridge that
-     * predates it, and absent grows no card. Polled by `agent-rack/plan-client.ts::create_plans_poller`.
+     * The plans the bridge mirrors (`GET /plans`): the opened row's PLAN card. Absent on a bridge that
+     * predates it, and absent grows no card. A light row for each and the opened one whole, or every plan
+     * whole, which a host may send: owned by `agent-rack/plan-poller.ts` — see the note there.
      */
-    plans?: PlansState;
+    plans?: import('../../agent-rack/plan-poller.ts').RackPlans;
     /**
      * The REPO view's slot. Absent means this host cannot do it, and absent grows no REPO button;
      * `open: false` means it can and the view is shut. The host owns it

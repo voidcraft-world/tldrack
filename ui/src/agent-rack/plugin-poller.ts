@@ -112,6 +112,9 @@ export interface PluginPoller<T> {
     /** The last answer, or null (no plugin / not asked yet). */
     state: () => T | null;
     tick: () => Promise<void>;
+    /** Read what is true NOW, for a caller that knows something moved. While a read is on its way `tick` does nothing, and that
+     *  read may have left before the change: this one asks once more behind it. Still one read at a time. */
+    refresh: () => Promise<void>;
     start: () => void;
     stop: () => void;
 }
@@ -122,26 +125,39 @@ export function create_plugin_poller<T>(deps: PluginPollerDeps<T>): PluginPoller
     let state: T | null = null;
     let signature = '';
     let timer: ReturnType<typeof setInterval> | null = null;
-    let in_flight = false;
+    let in_flight: Promise<void> | null = null;
+    let again = false;
 
-    async function tick(): Promise<void> {
-        if (in_flight || !deps.wanted()) return;
-        in_flight = true;
-        try {
+    async function read(): Promise<void> {
+        do {
+            again = false;
             const next = await deps.fetch(do_fetch);
             const next_signature = deps.signature(next);
-            if (next_signature === signature) return;
+            if (next_signature === signature) continue;
             signature = next_signature;
             state = next;
             deps.on_change();
+        } while (again && deps.wanted());
+    }
+
+    async function tick(): Promise<void> {
+        if (in_flight || !deps.wanted()) return;
+        in_flight = read();
+        try {
+            await in_flight;
         } finally {
-            in_flight = false;
+            in_flight = null;
         }
     }
 
     return {
         state: () => state,
         tick,
+        refresh: () => {
+            if (!in_flight) return tick();
+            again = true;
+            return in_flight;
+        },
         start: () => {
             if (timer !== null) return;
             void tick();
