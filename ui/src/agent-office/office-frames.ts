@@ -112,7 +112,7 @@ export class OfficeFrames {
         if ((this.changed || now_ms >= this.ambient_ms) && this.host.due(now_ms, this.last_ms)) {
             this.last_ms = now_ms;
             this.changed = false;
-            const { settling, next_ms } = this.picture.run()!;
+            const { settling, next_ms } = this.picture.run();
             this.ambient_ms = now_ms + Math.max(AMBIENT_FRAME_MS, next_ms);
             if (settling) this.changed = true;
         }

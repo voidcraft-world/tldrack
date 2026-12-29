@@ -1353,8 +1353,8 @@ export class AgentOfficeScene {
     /** Advance the pulse and the typing. Call once a drawn frame. */
     tick(now_ms: number, adaptive = false, quiet = false, lively = false): SceneMotion {
         // Time that passed while nothing moved is nobody's: a nameplate that sets off after a rest starts with one frame's worth.
-        const rested = this.last_tick_ms === null || (!this.motion.settling && this.motion.next_ms > 0);
-        const delta_ms = rested ? 16 : Math.min(100, Math.max(0, now_ms - this.last_tick_ms!));
+        const rested = !this.motion.settling && this.motion.next_ms > 0;
+        const delta_ms = rested || this.last_tick_ms === null ? 16 : Math.min(100, Math.max(0, now_ms - this.last_tick_ms));
         this.last_tick_ms = now_ms;
         const animate = !quiet && should_animate();
         this.links?.tick(animate ? now_ms : 0);

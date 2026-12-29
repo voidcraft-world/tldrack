@@ -195,7 +195,7 @@ describe('what wakes the 3D view', () => {
         const props = reactive({ quiet: false, rack: 0 });
         const lens = ref('links');
         const shown = computed(() => lens.value !== 'standard');
-        const { frames, cost } = a_view({ draw: () => { void props.quiet; void shown.value; return STILL; } });
+        const { frames, cost } = a_view({ draw: () => (props.quiet && shown.value ? STILL : { ...STILL }) });
         frames.start(0);
         props.quiet = true;
         assert.equal(cost(100).drawn, 1);
