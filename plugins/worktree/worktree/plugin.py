@@ -139,6 +139,9 @@ NO_MANAGED_REASON = "no managed worktree for that branch"
 #: A `/state` row's landing when nothing could be judged — unknown, never "no".
 UNJUDGED = {"landed": None, "landing": None}
 
+#: What this plugin's `changed` hints are about: the bridge's `events.py` `CHANGE_DOMAINS`.
+CHANGE_DOMAIN = "worktree"
+
 #: What the task-group routes take beyond their first shape, on `/state` and `/groups`.
 GROUP_CAPABILITIES = {"task_group_modes": True}
 
@@ -170,6 +173,8 @@ class WorktreePlugin:
         self._cache: tuple[float, list[dict], list[dict], list[str], list[dict]] | None = None
         # `/state`'s landing overlay, keyed on (cache fill, PR index fetch) — `_state_landing`.
         self._landing_memo: tuple[tuple, dict[str, dict]] | None = None
+        # Counts the times merged heads arrived (`_fetch_missing_heads`): the same refs and index then prove more.
+        self._heads_fetched = 0
         self._repo_root = self._repo.root
         self._root = self._repo.worktree_root
         # Base branch, bootstrap hook, sparse paths and worktree root come from
@@ -242,6 +247,10 @@ class WorktreePlugin:
         self._pr_refresh_lock = threading.Lock()
         self._pr_refreshing = False
         self._pr_refresh_after = 0.0
+        # Merges this bridge was told of that no list has been asked for since, and every one it was told of
+        # (`pull_request_merged`). Under the same lock.
+        self._merges_owed: set[str] = set()
+        self._merges_heard: set[str] = set()
         # The open-PR watch's next turn (`_maybe_watch_open_prs`), on the same clock.
         self._pr_watch_after = 0.0
         # What each of those open PRs waits for, as the watch last heard it (pr_merge.py).
@@ -423,9 +432,13 @@ class WorktreePlugin:
         self._maybe_refresh_prs(branches_mod.fetch_head_mtime(self._repo_root))
         fetched_at, prs = self._pr_index.snapshot()
         self._groups.reconcile_prs(prs, self._base, fetched_at)
+        shown_open = {pr.get("url") for pr in prs.values() if pr.get("state") == "open"} - {None}
         pending: dict[str, set[str]] = {}
         for group in self._groups.list():
             for worker in group["workers"]:
+                # The runner reads its own PRs from GitHub (`refresh_ci`), on a beat of its own: it can see a merge first.
+                if worker.get("pr_state") == "merged" and worker.get("pr_url") in shown_open:
+                    self.pull_request_merged(worker["pr_url"])
                 if not delivered(worker) or needs_repair(worker):
                     names = pending.setdefault(group.get("base", self._base), set())
                     names.update(
@@ -748,12 +761,12 @@ class WorktreePlugin:
         rows only. `landed` is the tri-state `branches.landed_or_unknown`;
         `landing` (`{how, pr}`) rides only on a True.
 
-        Memoized on (cache fill, PR index fetch): every poll inside one 4 s
+        Memoized on (cache fill, PR index fetch, merged heads fetched): every poll inside one 4 s
         window reads the same answer, and a freshly fetched index re-judges on
         the very next poll. Judging forks only on an ancestry-cache miss
         (`branches.AncestryCache`, once per pair, ever)."""
-        key = (taken, fetched_at)
         with self._cache_lock:
+            key = (taken, fetched_at, self._heads_fetched)
             memo = self._landing_memo
         if memo is not None and memo[0] == key:
             return memo[1]
@@ -2373,6 +2386,8 @@ class WorktreePlugin:
         it already holds stay, because a `gh` broken today does not make
         yesterday's index wrong, only old (`PrIndexStore`).
         """
+        with self._pr_refresh_lock:
+            self._merges_owed.clear()  # before the question: a merge heard while GitHub answers is owed another
         if shutil.which("gh") is None:
             self._pr_index.set_error(pr_mod.GH_MISSING_ERROR)
             return False
@@ -2386,10 +2401,15 @@ class WorktreePlugin:
             self._pr_index.set_error((err or "gh pr list failed").strip()[:300])
             return False
         try:
-            self._pr_index.replace(branches_mod.parse_pr_list(out), time.time(), truncated=branches_mod.pr_list_truncated(out))
+            changed = self._pr_index.replace(
+                branches_mod.parse_pr_list(out), time.time(), truncated=branches_mod.pr_list_truncated(out)
+            )
         except ValueError as exc:
             self._pr_index.set_error(str(exc))
             return False
+        if changed:
+            self._say_changed()
+            self._group_runner.wake.set()  # it lays the index over the task groups, which is what a LEAD reads
         self._fetch_missing_heads()
         return True
 
@@ -2418,16 +2438,48 @@ class WorktreePlugin:
         )
         if code == 0:
             self._ancestry.forget_unknown()
+            with self._cache_lock:
+                self._heads_fetched += 1
+            self._say_changed()
             self._context.log(f"  worktree: fetched {len(oids)} merged PR head(s) by id")
         else:
             self._context.log(f"  worktree: could not fetch PR heads — {scrub_home((err or '').strip()[:200])}")
+
+    def _say_changed(self) -> None:
+        """Tell the pages that `/state` answers something new: after the commit, and never as proof of what
+        (`plugin_context.py` `changed`). A host without it leaves them to their polls."""
+        say = getattr(self._context, "changed", None)
+        if not callable(say):
+            return
+        try:
+            say(CHANGE_DOMAIN)
+        except Exception as exc:  # noqa: BLE001 — a hint that failed must not read as a failed refresh
+            self._context.log(f"  worktree: could not hint a change — {type(exc).__name__}: {exc}")
+
+    def pull_request_merged(self, url: str) -> None:
+        """GitHub told this bridge that the PR at `url` merged: `lead merge` made it, or a task group's own look at
+        its PR saw it. The bridge calls the first in process.
+
+        The index is read again now, not at the watch's next turn. That is the read the watch would have made for
+        this merge up to a minute later, so GitHub is asked no more often. The word alone changes no row: the list
+        does. Once per PR, or a list that lags the merge would be asked for on every tick; the watch still comes."""
+        _fetched_at, prs = self._pr_index.snapshot()
+        if any(pr.get("url") == url and pr.get("state") != "open" for pr in prs.values()):
+            return
+        with self._pr_refresh_lock:
+            if url in self._merges_heard:
+                return
+            self._merges_heard.add(url)
+            self._merges_owed.add(url)
+        self._start_pr_job(self._pr_refresh_worker)  # refused while one runs: `_maybe_refresh_prs` sees what is owed
 
     def _maybe_refresh_prs(self, fetch_at: float | None, watched: Iterable[str] = (), unopened: Iterable[str] = ()) -> None:
         """Schedule the PR index's own refresh when it is due — called from the
         harbor runner, so only while someone is looking. Due: never fetched,
         older than `PR_INDEX_TTL_SECONDS`, older than a terminal's last fetch
-        (and `PR_INDEX_MIN_INTERVAL_SECONDS` old), or written before
-        `head_oid` / `base_ref` existed. Never while FETCH runs (it refreshes
+        (and `PR_INDEX_MIN_INTERVAL_SECONDS` old), written before
+        `head_oid` / `base_ref` existed, or before a merge this bridge was
+        told of (`pull_request_merged`). Never while FETCH runs (it refreshes
         the index itself), never inside a failure's back-off.
 
         Not due, it still watches the open PRs of `watched` (the branches
@@ -2440,6 +2492,7 @@ class WorktreePlugin:
             age is None
             or age >= PR_INDEX_TTL_SECONDS
             or (fetch_at is not None and fetch_at > fetched_at and age >= PR_INDEX_MIN_INTERVAL_SECONDS)
+            or bool(self._merges_owed)
             or any(pr.get("state") == "merged" and (not pr.get("head_oid") or not pr.get("base_ref")) for pr in prs.values())
         )
         if due:
@@ -2507,8 +2560,8 @@ class WorktreePlugin:
         except Exception:  # noqa: BLE001 — a probe crash must not wedge the watch
             return
         words = pr_merge_mod.parse_merge_words(out)
-        if words is not None:
-            self._merge_words.replace(words)
+        if words is not None and self._merge_words.replace(words):
+            self._say_changed()
 
     def _open_prs_moved(self, numbers: frozenset[int], waiting: frozenset[str]) -> bool:
         """Is one of `numbers` no longer open on GitHub, or a PR open there on

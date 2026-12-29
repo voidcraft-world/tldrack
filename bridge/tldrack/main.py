@@ -69,7 +69,7 @@ from tldrack.agent_index import (
     work_children,
 )
 from tldrack.claude_cli import ClaudeCliRuntime, PlanLedger
-from tldrack.events import ChangeHints, EventBroker, SnapshotPush, format_sse_event, next_chunk
+from tldrack.events import ChangeHints, ChangeRelay, EventBroker, SnapshotPush, format_sse_event, next_chunk
 from tldrack.history import TransitionLog, transition_entry
 from tldrack.activity_log import ActivityLog, push_row, transition_row
 from tldrack.ledger.addressee import AddresseeIndex, worker_sessions
@@ -1399,8 +1399,10 @@ def build_status_handler(
     review_setup: Callable[[], ReviewSetup] | None = None,
     lesson_reader: Callable[[ReflectionRack], Reader] | None = None,
     tree_use: TreeUse | None = None,
+    plugin_changes: ChangeRelay | None = None,
 ) -> type[BridgeHandler]:
-    # `tree_use` (tree_use.py) is what the plugins were handed before this handler existed: bound below to what it knows.
+    # `tree_use` (tree_use.py) and `plugin_changes` (events.py `ChangeRelay`) are what the plugins were handed before this
+    # handler existed: bound below to what it knows.
     # `lesson_reader` makes what reads a finished run (lessons/session.py), from what this handler gives it; absent, a press
     # ends as `no_session`, so a test-built handler starts none.
     # `review_setup` (reviewer.py) is what this bridge reviews with; absent, it has no client, so a test-built handler
@@ -1494,6 +1496,8 @@ def build_status_handler(
     broker = EventBroker()
     # No domain is advertised yet: each is, by the change that makes its last writer call `changed` (events.py).
     change_hints = ChangeHints(broker)
+    if plugin_changes is not None:
+        plugin_changes.bind(change_hints.changed)
     transitions = TransitionLog()
     ledger_status_cache: dict[str, object] = {}
     # The rack search's folded live-transcript tails (ledger/rack_search.py owns why).
@@ -6913,6 +6917,7 @@ def start_status_server(
     agent_plans: PlanLedger | None = None,
     tree_use: TreeUse | None = None,
     decision_secret: DecisionSecret | None = None,
+    plugin_changes: ChangeRelay | None = None,
 ) -> None:
     """Bind loopback-only and serve from a daemon thread (dies with ttyd).
 
@@ -6979,6 +6984,7 @@ def start_status_server(
         lesson_reader=lambda rack: SessionReader(rack, rack_path.parent / "reflections"),
         tree_use=tree_use,
         decision_secret=decision_secret,
+        plugin_changes=plugin_changes,
     )
     # The listen queue that holds a burst of hooks: owned by tldrack/status_server.py — see the note there.
     server = StatusServer(("127.0.0.1", status_port), handler)
@@ -7083,6 +7089,7 @@ def load_rack_plugins(
     agent_plans: PlanLedger | None = None,
     tree_use: TreeUse | None = None,
     decision_secret: DecisionSecret | None = None,
+    changed: ChangeRelay | None = None,
 ) -> tuple[dict[str, object], list[Path]]:
     """The core's built-ins (local-llm), then the configured plugin dirs (or the
     checkout's defaults: plugin_sources.py), and echo what mounted. This bridge hands local-llm one agent runtime the bare
@@ -7111,6 +7118,7 @@ def load_rack_plugins(
         feature_on=features.on if features is not None else lambda _key: False,
         tree_use=tree_use,
         operator_refusal=operator_refusal,
+        changed=changed if changed is not None else ChangeRelay(),
     )
     agent_runtimes = [ClaudeCliRuntime(profiles, plans=agent_plans)] if profiles is not None else []
     source = plugin_sources.resolve_plugin_source(os.environ, plugins_config_path())
@@ -7150,12 +7158,23 @@ def serve_status(
         click.echo(f"  features:          {features.error}", err=True)
     # What each account's plan last said (claude_cli.py): one for the agent runtime and the reviews.
     agent_plans = PlanLedger()
-    # Handed to the plugins now, bound by the handler that knows the answers (tree_use.py).
+    # Handed to the plugins now, bound by the handler that knows the answers (tree_use.py) and owns the hints (events.py).
     tree_use = TreeUse()
     # One secret reaches the plugins and the handler that hands it to the page (decision_secret.py).
     decision_secret = DecisionSecret()
+    plugin_changes = ChangeRelay()
     plugins, plugin_dirs = load_rack_plugins(
-        port, status_port, session, start_dir, profiles, settings, features, agent_plans, tree_use, decision_secret
+        port,
+        status_port,
+        session,
+        start_dir,
+        profiles,
+        settings,
+        features,
+        agent_plans,
+        tree_use,
+        decision_secret,
+        plugin_changes,
     )
     # The checkout's self-update (update.py). Built before the code watch, which asks it whether
     # an update is mid-run (its `busy_reasons`), and bound to that watch once it exists.
@@ -7201,6 +7220,7 @@ def serve_status(
             agent_plans=agent_plans,
             tree_use=tree_use,
             decision_secret=decision_secret,
+            plugin_changes=plugin_changes,
         )
     except BaseException:
         if freshness is not None:

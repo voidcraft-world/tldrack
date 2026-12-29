@@ -2724,6 +2724,7 @@ class LeadService:
         observed = {**(step.get("observed") or {}), "pr_state": "merged"}
         detail = {"pr": facts.pr_url, "by": "lead merge", "method": record["method"]}
         self.runs.update_step(run["id"], step_id, merged=record, observed=observed, event=("merged", detail))
+        self._tell_merged(run, facts.pr_url)
         steps = self.runs.steps(run["id"])
         workers = self._workers(run)
         merged = {s["step_id"] for s in steps if (workers.get(s.get("branch") or "") or {}).get("pr_state") == "merged"}
@@ -2745,6 +2746,17 @@ class LeadService:
             + (" (already closed)" if step["state"] == "closed" else ""),
             **retries.fields(self._clock()),
         }
+
+    def _tell_merged(self, run: Mapping, url: str | None) -> None:
+        """The worktree plugin learns of this merge now, not at its next look at GitHub (its `pull_request_merged`).
+        Best effort: the merge is recorded whatever becomes of it."""
+        told = getattr(self.bridge.worktree(), "pull_request_merged", None)
+        if not callable(told) or not url:
+            return
+        try:
+            told(url, run.get("repo"))
+        except Exception as err:  # noqa: BLE001 — a plugin fault must not make a landed merge read as failed
+            self.bridge.log(f"lead merge: the worktree plugin was not told of {url}: {type(err).__name__}: {err}")
 
     def merge_facts(self, run: Mapping, step: Mapping, live: Mapping[str, dict]) -> MergeFacts:
         """What `decide_merge` reads: the bridge's store and the task group's record, then GitHub's own view of

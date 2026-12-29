@@ -9,6 +9,7 @@ import pytest
 
 import tldrack.main as main
 from tldrack.decision_secret import NO_OPERATOR_PROOF, DecisionSecret
+from tldrack.events import ChangeRelay
 from tldrack.features import TEST_GATE, FeatureSwitches
 from tldrack.plugin_context import RackPluginContext, unclaimed_settings
 from tldrack.settings import Settings, load_settings, parse_settings
@@ -71,6 +72,21 @@ def test_a_plugin_reads_the_bridges_switches_as_they_are_now(tmp_path, monkeypat
     assert feature_on(TEST_GATE) is False
     switches.save({"set": {TEST_GATE: True}})
     assert feature_on(TEST_GATE) is True
+
+
+def test_a_plugin_hints_through_the_relay_it_was_handed(tmp_path, monkeypatch):
+    assert RackPluginContext(status_port=7682, log=lambda _m: None).changed("worktree") is None
+    plugin_dir = tmp_path / "probe"
+    plugin_dir.mkdir()
+    (plugin_dir / "bridge_plugin.py").write_text(
+        PLUGIN.replace('SEEN["origins"]', 'SEEN["changed"] = context.changed\n    SEEN["origins"]')
+    )
+    monkeypatch.setenv(main.PLUGINS_ENV, str(plugin_dir))
+    relay, heard = ChangeRelay(), []
+    registry, _dirs = main.load_rack_plugins(7681, 7682, "test", str(tmp_path), None, settings(tmp_path), changed=relay)
+    relay.bind(heard.append)  # the handler comes after the plugins
+    sys.modules[type(registry["probe"]).__module__].SEEN["changed"]("worktree")
+    assert heard == ["worktree"]
 
 
 def test_unclaimed_names_are_the_ones_no_plugin_answers_to(tmp_path):

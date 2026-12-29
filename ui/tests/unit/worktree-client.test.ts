@@ -164,6 +164,94 @@ test('the poller reports an empty session set before any data', () => {
     assert.equal(poller.sessions().size, 0);
 });
 
+/** A poller over a bridge that merges PR 41 when a test says so, and whose `/state` answers a test lets go one by one. Each
+ *  read takes what is so when it BEGINS. */
+function poller_over_a_merge() {
+    const world = { pr: 'open', wanted: true, reads: 0, open: 0, most: 0 };
+    const waiting: (() => void)[] = [];
+    const drawn: (string | undefined)[] = [];
+    let timer = (): void => {};
+    const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+    const poller = create_worktree_poller({
+        base_url: (p) => p,
+        poll_interval_ms: 5000,
+        on_change: () => drawn.push(poller.state()?.worktree_trees?.[0]?.pr?.state),
+        wanted: () => world.wanted,
+        fetch_impl: (async (url: string) => {
+            if (url.endsWith('/repos')) return new Response('', { status: 404 });
+            world.reads += 1;
+            world.open += 1;
+            world.most = Math.max(world.most, world.open);
+            const pr = { number: 41, state: world.pr, url: 'https://github.com/o/r/pull/41' };
+            const body = { worktrees: [], root: '/wt', base: 'main', pr_known: true, worktree_paths: ['~/w/a'],
+                worktree_trees: [{ path: '~/w/a', branch: 'a', pr }] };
+            await new Promise<void>((answer) => waiting.push(answer));
+            world.open -= 1;
+            return new Response(JSON.stringify(body), { status: 200 });
+        }) as never,
+        set_interval: ((fn: () => void) => { timer = fn; return 0; }) as never,
+        clear_interval: () => {},
+    });
+    return { world, poller, drawn, flush, timed_tick: () => timer(),
+        answer: async (): Promise<void> => { waiting.shift()!(); await flush(); } };
+}
+
+test('a hint during a read is read after it, and the older answer is never drawn', async () => {
+    const p = poller_over_a_merge();
+    const timed = p.poller.tick();
+    await p.flush();
+    p.world.pr = 'merged';
+    const hinted = p.poller.refresh();
+    void p.poller.refresh();
+    p.timed_tick();
+    await p.answer();
+    assert.deepEqual(p.drawn, [], 'that read left before the merge');
+    await p.answer();
+    await Promise.all([timed, hinted]);
+    assert.deepEqual(p.drawn, ['merged']);
+    assert.deepEqual([p.world.reads, p.world.most], [2, 1], 'one at a time, and one more however many asked');
+});
+
+test('a timed tick during a read is skipped, and one after it reads', async () => {
+    const p = poller_over_a_merge();
+    p.poller.start();
+    await p.flush();
+    p.timed_tick();
+    p.timed_tick();
+    await p.flush();
+    assert.equal(p.world.reads, 1, 'a slow /state is not asked twice at once');
+    await p.answer();
+    p.timed_tick();
+    await p.flush();
+    assert.equal(p.world.reads, 2);
+});
+
+test('a page nobody looks at ignores a hint, and a read asked for by name there still happens', async () => {
+    const p = poller_over_a_merge();
+    p.world.wanted = false;
+    await p.poller.refresh();
+    assert.equal(p.world.reads, 0);
+    const first = p.poller.tick();
+    await p.flush();
+    p.world.pr = 'merged';
+    const second = p.poller.tick(); // after an action of its own, while the first is out
+    await p.answer();
+    await p.answer();
+    await Promise.all([first, second]);
+    assert.deepEqual([p.drawn, p.world.most], [['merged'], 1]);
+});
+
+test('a stopped poller reads nothing for a hint, and draws nothing that was on its way', async () => {
+    const p = poller_over_a_merge();
+    void p.poller.tick();
+    await p.flush();
+    p.poller.stop();
+    await p.answer();
+    await p.poller.refresh();
+    await p.poller.tick();
+    assert.deepEqual([p.drawn, p.world.reads], [[], 1]);
+});
+
 test('the timer rests while its owner does not want it, and a tick asked for by name still fetches', async () => {
     let fetches = 0;
     let wanted = true;

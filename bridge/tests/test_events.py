@@ -12,6 +12,7 @@ from tldrack.events import (
     HEARTBEAT_CHUNK,
     MAX_SSE_CLIENTS,
     ChangeHints,
+    ChangeRelay,
     EventBroker,
     SnapshotPush,
     format_sse_event,
@@ -346,7 +347,12 @@ class Stream:
 
 
 @pytest.fixture
-def served(tmp_path, monkeypatch):
+def plugin_changes() -> ChangeRelay:
+    return ChangeRelay()
+
+
+@pytest.fixture
+def served(tmp_path, monkeypatch, plugin_changes):
     """(port, the broker, the hints) of a bridge with no tmux."""
     made = {}
 
@@ -368,6 +374,7 @@ def served(tmp_path, monkeypatch):
         default_session="tldrack",
         bridge_info={"pid": 1234, "started_at": 0.0},
         control=main_module.ShutdownControl("status-only"),
+        plugin_changes=plugin_changes,
     )
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server.daemon_threads = True
@@ -426,3 +433,15 @@ def test_the_reader_past_the_cap_is_told_503_and_its_poll_still_counts(served):
     assert (late.status, late.frame()[1]["changes"]["revs"]) == (200, {"lead": 1})
     for stream in (*streams, late):
         stream.close()
+
+
+def test_a_plugins_hint_reaches_the_stream_and_one_before_the_bridge_serves_is_no_error(served, plugin_changes):
+    ChangeRelay()("worktree")  # the plugins are built, and may work, before any handler is
+    port, _broker, hints = served
+    stream = Stream(port)
+    assert stream.frame()[0] == "snapshot"
+    plugin_changes("worktree")
+    assert stream.frame() == ("changed", {"domain": "worktree", "epoch": hints.epoch, "rev": 1})
+    stream.close()
+    with pytest.raises(ValueError, match="no such change domain"):
+        plugin_changes("pull requests")

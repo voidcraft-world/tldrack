@@ -117,7 +117,7 @@ MARKED_BY_PLACE = ("pr", "playbook")
 #: The faults after which a page has missed something and must find it by itself (module docstring § THE HINTS).
 RECOVERIES = ("background", "dropped", "lost", "restart")
 #: The routes that a page may have one read of at a time: `ui/src/agent-rack/plugin-poller.ts` reads them, for a hint too.
-ONE_READER = ("/plans", "/lead/state")
+ONE_READER = ("/plans", "/lead/state", "/plugin/worktree/state")
 
 #: Timed changes of each source in a trial: enough for a p95, and some over.
 CHANGES = P95_SAMPLES_MIN + 4

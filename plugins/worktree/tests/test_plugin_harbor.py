@@ -1035,6 +1035,203 @@ class TestOpenPrWatch:
         assert jobs == []
 
 
+class TestAChangedIndexIsHinted:
+    """The pages hear that `/state` moved once it has (`WorktreePlugin._say_changed`), and only when it did."""
+
+    URL = "https://github.com/o/r/pull/41"
+    WATCH, INDEX, WORDS = (
+        ("gh", "pr", "list", "--state", "open"),
+        ("gh", "pr", "list", "--state", "all"),
+        ("gh", "api", "graphql"),
+    )
+    LISTED = {"number": 41, "headRefName": "pr-demo", "headRefOid": "a" * 40, "baseRefName": "main", "url": URL}
+
+    @pytest.fixture(autouse=True)
+    def github(self, plugin, monkeypatch):
+        """GitHub as `gh` reads it, with PR 41 open on `pr-demo` and an index that knows it."""
+        monkeypatch.setattr("worktree.plugin.shutil.which", lambda _name: "/usr/bin/gh")
+        monkeypatch.setattr("worktree.pr.gh_authed", lambda: True)
+        monkeypatch.setattr("worktree.landing.local_branch_names", lambda _root: [])
+        self.rec = Recorder({self.WATCH: (0, "[]", ""), self.INDEX: (0, "[]", ""), self.WORDS: (1, "", "")})
+        monkeypatch.setattr("worktree.create.run_bounded", self.rec)
+        self.github_says("OPEN")
+        self.jobs: list = []
+        plugin._start_background = lambda target, name: self.jobs.append(target) if name == "worktree-prs" else None
+        plugin._refresh_pr_index()
+        self.rec.calls.clear()
+        # What `/state` answered at the moment of each hint: the commit comes first.
+        self.heard: list = []
+        plugin._context.changed = lambda domain: self.heard.append((domain, self.tree(plugin)["pr"]["state"]))
+
+    def github_says(self, state: str, **more) -> None:
+        self.rec.answers[self.INDEX] = (0, json.dumps([{**self.LISTED, "state": state, **more}]), "")
+        self.rec.answers[self.WATCH] = (0, json.dumps([self.LISTED] if state == "OPEN" else []), "")
+
+    @staticmethod
+    def tree(plugin, branch: str = "pr-demo") -> dict:
+        return {t["branch"]: t for t in plugin.handle_get("/state", {})[1]["worktree_trees"]}[branch]
+
+    def turn(self, plugin) -> list[str]:
+        """One poll and the job it started, if any: what was asked of GitHub."""
+        self.rec.calls.clear()
+        plugin.handle_get("/state", {})
+        while self.jobs:
+            self.jobs.pop(0)()
+        return [call[0][4] if call[0][1] == "pr" else "words" for call in self.rec.calls]
+
+    def test_a_merge_the_watch_found_is_hinted_after_the_state_says_it(self, plugin):
+        assert self.turn(plugin) == ["open", "words"] and self.heard == []
+        self.github_says("MERGED")
+        assert self.turn(plugin) == [], "just after a turn: discovery is the watch's, and no hint can come before it"
+        plugin.clock.advance(61.0)
+        assert self.turn(plugin) == ["open", "all"]
+        assert self.heard == [("worktree", "merged")]
+        plugin.clock.advance(61.0)
+        self.turn(plugin)
+        assert len(self.heard) == 1, "nothing moved since"
+
+    def test_a_list_that_says_the_same_is_no_change_and_a_comment_is_the_same(self, plugin):
+        plugin._pr_refresh_worker()
+        self.github_says("OPEN", updatedAt="2099-01-01T00:00:00Z")
+        plugin._pr_refresh_worker()
+        assert self.heard == []
+        self.github_says("OPEN", headRefOid="b" * 40)
+        plugin._pr_refresh_worker()
+        assert self.heard == [("worktree", "open")], "another head is another verdict on what landed"
+
+    def test_a_restart_that_reads_the_index_it_left_behind_changes_nothing(self, plugin):
+        from worktree.harbor import PrIndexStore
+
+        again = PrIndexStore(plugin._pr_index._path)
+        assert again.replace(branches_mod.parse_pr_list(self.rec.answers[self.INDEX][1]), time.time()) is False
+        assert PrIndexStore(plugin._pr_index._path.with_name("none.json")).replace({}, time.time()) is True, "`pr_known` turned"
+
+    @pytest.mark.parametrize("broken", ["missing", "logged out", "failed", "no json"])
+    def test_a_question_github_did_not_answer_hints_nothing_and_backs_off(self, plugin, monkeypatch, broken):
+        self.github_says("MERGED")
+        if broken == "missing":
+            monkeypatch.setattr("worktree.plugin.shutil.which", lambda _name: None)
+        elif broken == "logged out":
+            monkeypatch.setattr("worktree.pr.gh_authed", lambda: False)
+        else:
+            self.rec.answers[self.INDEX] = (1, "", "rate limited") if broken == "failed" else (0, "nope", "")
+        plugin._pr_refresh_worker()
+        assert self.heard == [] and self.tree(plugin)["pr"]["state"] == "open"
+        plugin.clock.advance(61.0)
+        assert self.turn(plugin) == [], "inside the back-off"
+        monkeypatch.setattr("worktree.plugin.shutil.which", lambda _name: "/usr/bin/gh")
+        monkeypatch.setattr("worktree.pr.gh_authed", lambda: True)
+        self.github_says("MERGED")
+        plugin.clock.advance(600.0)
+        assert self.turn(plugin) == ["open", "all"] and self.heard == [("worktree", "merged")]
+
+    def test_what_an_open_pr_waits_for_is_hinted_when_it_turns(self, plugin):
+        def words(mergeable):
+            pr = {"number": 41, "state": "OPEN", "mergeable": mergeable}
+            self.rec.answers[self.WORDS] = (0, json.dumps({"data": {"repository": {"p41": pr}}}), "")
+
+        for mergeable, hints in (("UNKNOWN", 0), ("MERGEABLE", 1), ("MERGEABLE", 1), ("CONFLICTING", 2)):
+            words(mergeable)
+            assert self.turn(plugin) == ["open", "words"]
+            assert len(self.heard) == hints, mergeable
+            plugin.clock.advance(61.0)
+
+    def test_heads_that_arrive_later_are_judged_at_once_and_hinted(self, plugin, monkeypatch):
+        self.github_says("MERGED")
+        monkeypatch.setattr("worktree.landing.local_branch_names", lambda _root: ["pr-demo"])
+        monkeypatch.setattr("worktree.landing.missing_objects", lambda _root, wanted: set(wanted))
+        self.rec.answers[("git",)] = (0, "", "")
+        judged: list = []
+        prove = plugin._prove_landed
+        monkeypatch.setattr(plugin, "_prove_landed", lambda rows: judged.append(1) or prove(rows))
+        plugin._pr_refresh_worker()
+        assert [domain for domain, _state in self.heard] == ["worktree", "worktree"]
+        assert len(judged) == 2, "the second read may not get the verdict from before the heads"
+
+    def test_a_host_without_hints_or_with_a_broken_one_still_refreshes(self, plugin):
+        self.github_says("MERGED")
+
+        def broken(_domain):
+            raise ValueError("no such change domain")
+
+        plugin._context.changed = broken
+        plugin._pr_refresh_worker()
+        assert self.tree(plugin)["pr"]["state"] == "merged" and plugin._pr_index.meta()["error"] is None
+        assert any("could not hint" in line for line in plugin._context.lines)
+        del plugin._context.changed
+        self.github_says("CLOSED")
+        plugin._pr_refresh_worker()
+        assert self.tree(plugin)["pr"]["state"] == "closed"
+
+    def test_a_merge_the_bridge_was_told_of_is_read_now_and_asked_no_more_often(self, plugin):
+        self.turn(plugin)  # the watch has just had its turn
+        self.github_says("MERGED")
+        self.rec.calls.clear()
+        plugin.pull_request_merged(self.URL)
+        assert self.tree(plugin)["pr"]["state"] == "open", "the word alone is no proof"
+        self.jobs.pop(0)()
+        assert [call[0][4] for call in self.rec.calls] == ["all"]
+        assert self.heard == [("worktree", "merged")]
+        plugin.clock.advance(61.0)
+        # The watch's own turn, for a branch that waits for a PR still. The whole list it would have read now is not read twice.
+        assert self.turn(plugin) == ["open"] and len(self.heard) == 1
+        plugin.pull_request_merged(self.URL)
+        assert self.jobs == []
+
+    def test_a_list_that_lags_the_merge_is_asked_once_and_then_left_to_the_watch(self, plugin):
+        for _tick in range(3):
+            plugin.pull_request_merged(self.URL)
+            while self.jobs:
+                self.jobs.pop(0)()
+        assert [call[0][4] for call in self.rec.calls] == ["all"] and self.heard == []
+        self.github_says("MERGED")
+        assert self.turn(plugin) == ["open", "all"] and self.heard == [("worktree", "merged")]
+
+    def test_a_merge_told_during_a_refresh_is_read_after_it(self, plugin):
+        plugin.pull_request_merged("https://github.com/o/r/pull/40")
+        running = self.jobs.pop(0)
+        answer = self.rec.answers[self.INDEX]
+
+        def told_meanwhile(command, timeout, **kwargs):
+            if command[4] == "all":  # GitHub made this list before the merge
+                self.github_says("MERGED")
+                plugin.pull_request_merged(self.URL)
+                return answer
+            return self.rec(command, timeout, **kwargs)
+
+        import worktree.create as create_mod
+
+        create_mod.run_bounded = told_meanwhile  # the fixture's monkeypatch puts it back
+        running()
+        create_mod.run_bounded = self.rec
+        assert self.jobs == [] and self.heard == []
+        assert self.turn(plugin) == ["all"] and self.heard == [("worktree", "merged")]
+
+    def test_a_group_that_saw_its_pr_merge_first_brings_the_index_along(self, plugin, monkeypatch):
+        workers = [
+            {"branch": "pr-demo", "pr_state": "merged", "pr_url": self.URL, "stage": "ready"},
+            {"branch": "long-gone", "pr_state": "merged", "pr_url": "https://github.com/o/r/pull/2", "stage": "ready"},
+        ]
+        monkeypatch.setattr(plugin._groups, "reconcile_prs", lambda *_a: None)
+        monkeypatch.setattr(plugin._groups, "list", lambda: [{"workers": workers}])
+        monkeypatch.setattr("worktree.plugin.delivered", lambda _worker: True)
+        monkeypatch.setattr("worktree.plugin.needs_repair", lambda _worker: False)
+        self.github_says("MERGED")
+        plugin._sync_group_prs()
+        self.jobs.pop(0)()
+        assert self.heard == [("worktree", "merged")]
+        plugin._sync_group_prs()
+        assert self.jobs == [], "one the index no longer lists is history, not news"
+
+    def test_a_changed_index_wakes_the_groups_a_lead_reads(self, plugin):
+        plugin._group_runner.wake.clear()
+        plugin._pr_refresh_worker()
+        assert not plugin._group_runner.wake.is_set()
+        self.github_says("MERGED")
+        plugin._pr_refresh_worker()
+        assert plugin._group_runner.wake.is_set()
+
+
 class TestPullRequestView:
     """What a worktree owes a pull request, as the bridge asks it from inside an agent's hook."""
 

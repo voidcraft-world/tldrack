@@ -34,7 +34,7 @@ import { parse_pr_merge } from '../engine/terminal/pr-stage.ts';
 // profile-id rule, shared with the snapshot parser.
 import { parse_profile_id } from '../engine/terminal/terminal-status-logic.ts';
 
-import { poller_io, type PollerIoDeps } from './plugin-poller.ts';
+import { create_read_lane, poller_io, type PollerIoDeps } from './plugin-poller.ts';
 export { poller_io, type PollerIoDeps } from './plugin-poller.ts';
 import { parse_task_groups, type TaskGroup } from './task-groups.ts';
 export type { BranchLanding, BranchLandingHow, WorktreeRepo, WorktreeRow };
@@ -1635,7 +1635,10 @@ export interface WorktreePoller {
     /** Session names backed by a worktree. THE reason this is a Set: it decides
      *  the `attach:` invariant on every focus change. */
     sessions: () => Set<string>;
+    /** Read now, whoever looks: after an action, or for an owner whose timer rests. */
     tick: () => Promise<void>;
+    /** The bridge says something changed: read now, if this page is looked at. */
+    refresh: () => Promise<void>;
     start: () => void;
     stop: () => void;
 }
@@ -1771,6 +1774,11 @@ export function create_island_focus(): IslandFocus {
  * by name always fetches: it is how an owner reads after an action, and how it catches up the
  * moment the page is looked at again. An owner that rests the timer owes those calls for
  * whatever it reads from `state()` without drawing it; `rack-http-transport.ts` owns that list.
+ *
+ * ONE READ AT A TIME, owned by `plugin-poller.ts` `create_read_lane` — see the note in its header. A read here is every
+ * repository's `/state`, so it can outlast the tick of a create, and two at once could land in either order: the older
+ * one last drew a merged branch as open again. So a timed tick during a read is skipped, and `tick()` by name and
+ * `refresh()` read once more after it. `refresh()` is a bridge hint's, which a page nobody looks at ignores.
  */
 export function create_worktree_poller(deps: WorktreePollerDeps): WorktreePoller {
     const { do_fetch, start_timer, stop_timer } = poller_io(deps);
@@ -1809,13 +1817,12 @@ export function create_worktree_poller(deps: WorktreePollerDeps): WorktreePoller
         if (timer !== null) stop_timer(timer);
         timer_interval_ms = next_ms;
         timer = start_timer(() => {
-            if (deps.wanted?.() ?? true) void tick();
+            if (!stopped) void lane.poll();
         }, next_ms);
     }
 
-    async function tick(): Promise<void> {
+    function show(next: WorktreeState | null): void {
         if (stopped) return;
-        const next = await read_state();
         const next_signature = next ? JSON.stringify(next) : '';
         if (next_signature === signature) return;
         signature = next_signature;
@@ -1826,11 +1833,19 @@ export function create_worktree_poller(deps: WorktreePollerDeps): WorktreePoller
         deps.on_change();
     }
 
+    const lane = create_read_lane<WorktreeState | null>({ read: read_state, show, wanted: () => deps.wanted?.() ?? true });
+    const tick = async (): Promise<void> => {
+        if (!stopped) await lane.demand();
+    };
+
     return {
         state: () => state,
         repos: () => repos ?? null,
         sessions: () => new Set((state?.worktrees ?? []).map((row) => row.session)),
         tick,
+        refresh: async () => {
+            if (!stopped) await lane.refresh();
+        },
         start: () => {
             if (timer !== null) return;
             void tick();

@@ -160,6 +160,21 @@ class ChangeHints:
             raise ValueError(f"no such change domain: {domain}")
 
 
+class ChangeRelay:
+    """`ChangeHints.changed` for the plugins, which are built before the handler that owns the hints (`plugin_context.py`
+    `changed`). Unbound it drops the hint: no page is connected yet, and each one's first read sees the change."""
+
+    def __init__(self) -> None:
+        self._changed: Callable[[str], None] | None = None
+
+    def bind(self, changed: Callable[[str], None]) -> None:
+        self._changed = changed
+
+    def __call__(self, domain: str) -> None:
+        if self._changed is not None:
+            self._changed(domain)
+
+
 #: After a build the pusher rests this many times as long as the build took, so pushing holds a quarter of a core at most
 #: however many sessions report. The bounds keep an idle machine's rack live and a swamped one's at two seconds.
 REST_PER_BUILD = 3.0

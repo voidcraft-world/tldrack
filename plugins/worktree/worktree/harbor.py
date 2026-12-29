@@ -175,13 +175,22 @@ class PrIndexStore(BranchRowStore):
             indent=2,
         )
 
-    def replace(self, rows: dict[str, dict], fetched_at: float, *, truncated: bool = False) -> None:
+    @staticmethod
+    def _facts(rows: dict[str, dict]) -> dict[str, dict]:
+        """`rows` without `updated_at`: a comment moves it, and nothing drawn reads it."""
+        return {branch: {key: value for key, value in row.items() if key != "updated_at"} for branch, row in rows.items()}
+
+    def replace(self, rows: dict[str, dict], fetched_at: float, *, truncated: bool = False) -> bool:
+        """Store one whole list. True when a reader can tell it from the one before: another PR, another fact of one, or
+        the first list ever."""
         with self._lock:
+            changed = self._fetched_at is None or self._facts(rows) != self._facts(self._rows)
             self._rows = {branch: dict(row) for branch, row in rows.items()}
             self._fetched_at = fetched_at
             self._error = None
             self._truncated = truncated
             self._persist()
+            return changed
 
     def set_error(self, error: str) -> None:
         with self._lock:
