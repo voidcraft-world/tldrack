@@ -326,7 +326,7 @@ async function main(origin: string, lead: string): Promise<void> {
             const { rack, board } = pages as { rack: Page; board: Page };
             await Promise.all([rack.goto(`${origin}/`), board.goto(`${origin}/playbooks.html#run=${String(run)}`)]);
             const row = rack.locator('.rack__list li.row--session', {
-                has: rack.locator('.row__name', { hasText: new RegExp(`^${lead}$`) }),
+                has: rack.locator('.row__name').and(rack.getByText(lead, { exact: true })),
             });
             await row.locator('.mark [role="img"]').first().click();
             await rack.locator('.plan.rack-card .plan__title').waitFor();
