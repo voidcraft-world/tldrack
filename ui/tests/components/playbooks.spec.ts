@@ -7,6 +7,7 @@ import { FEATURE_SWITCH_POLL_MS } from '../../src/agent-rack/feature-switch.ts';
 import { PLAYBOOKS_PAGE, SETTINGS_PAGE } from '../../src/config/pages.ts';
 import { local_event_source, local_fetch } from '../../src/engine/terminal/local-network-gate.ts';
 import PlaybookBoard from '../../src/playbooks/PlaybookBoard.vue';
+import RunTiming from '../../src/playbooks/RunTiming.vue';
 import { SAVE_AFTER_MS } from '../../src/playbooks/playbooks-client.ts';
 import PlaybooksPage from '../../src/playbooks/PlaybooksPage.vue';
 import { answer_focus } from '../../src/agent-rack/rack-focus.ts';
@@ -550,6 +551,33 @@ test('the rack sends the page to a run: at its address, and again while it is op
     window.history.replaceState(null, '', '/');
 });
 
+test('run timing shares a clock across overlapping attempts, untimed steps and a stopped run', async () => {
+    const run = bridge.start(bridge.write(structuredClone(UPDATE)).id);
+    const start = run.started_at;
+    bridge.move(run, 'fern', { state: 'running', started_at: start + 10, attempt: 2 });
+    bridge.move(run, 'moss', { state: 'running', started_at: start + 30 });
+    bridge.move(run, 'fern', { state: 'done', ended_at: start + 50 });
+    const chart = mount(RunTiming, { props: { run, now: start + 100, picked: 'fern' } });
+    const bars = () => chart.findAll<HTMLElement>('.interval').map(({ element: { style } }) => [style.getPropertyValue('--start'), style.width]);
+    expect(bars()).toEqual([['10%', '40%'], ['30%', '70%']]);
+    const rows = chart.findAll('button');
+    expect(rows[0].attributes('aria-pressed')).toBe('true');
+    expect(rows[0].attributes('title')).toContain('attempt 2');
+    expect(rows[2].text()).toContain('waiting');
+    await rows[1].trigger('click');
+    expect(chart.emitted('select')).toEqual([['moss']]);
+    await chart.setProps({ now: start + 200 });
+    expect(bars()).toEqual([['5%', '20%'], ['15%', '85%']]);
+    expect(rows[0].text()).toContain('40s');
+    expect(rows[1].text()).toContain('2m50s');
+    await chart.setProps({ run: { ...run, state: 'stopped', ended_at: start + 100 }, now: start + 300 });
+    expect(bars()).toEqual([['10%', '40%'], ['30%', '70%']]);
+    expect(chart.find('.active').exists()).toBe(false);
+    await chart.setProps({ run, now: start });
+    expect(bars()).toEqual([['0%', '0%'], ['0%', '0%']]);
+    chart.unmount();
+});
+
 test('inline boards follow the requested run, inspect locally and only offer live sessions from that run', async () => {
     observe_board();
     on = true;
@@ -586,6 +614,11 @@ test('inline boards follow the requested run, inspect locally and only offer liv
     await page.setProps({ sessions: sessions.slice() });
     await next_read();
     expect(page.get('.cleanup').text()).toBe('Close 2 sessions');
+    const timing = page.get('[aria-label="Run timing"]');
+    expect(timing.findAll('.interval')).toHaveLength(2);
+    await timing.findAll('button')[1].trigger('click');
+    expect(page.get('.details h3').text()).toBe('Update the server');
+    await timing.get('button').trigger('click');
     const press = async (label: string) => page.findAll('button').find((b) => b.text() === label)!.trigger('click');
     await press('Results');
     expect(page.get('ol[aria-label="Playbook steps"]').text()).toContain('Done.');
