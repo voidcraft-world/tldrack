@@ -85,6 +85,7 @@ from tldrack.stars import SessionStarStore, resolve_stars_path
 from tldrack.pauses import SessionPauseStore, resolve_pauses_path, stirs
 from tldrack import quiet_turns
 from tldrack.status_server import StatusServer
+from tldrack.tree_use import Known, TreeUse, lead_lanes, newest_transcripts
 from tldrack.work_trees import SessionWorkTreeStore, TreeResolver, resolve_work_trees_path, row_field, worked_since
 from tldrack.work_trees import evidence as work_tree_evidence
 from tldrack.models import MODEL_TOKEN_RE, SessionModelStore, current_readings, resolve_models_path
@@ -1394,7 +1395,9 @@ def build_status_handler(
     trial_arms: TrialArmLog | None = None,
     review_setup: Callable[[], ReviewSetup] | None = None,
     lesson_reader: Callable[[ReflectionRack], Reader] | None = None,
+    tree_use: TreeUse | None = None,
 ) -> type[BridgeHandler]:
+    # `tree_use` (tree_use.py) is what the plugins were handed before this handler existed: bound below to what it knows.
     # `lesson_reader` makes what reads a finished run (lessons/session.py), from what this handler gives it; absent, a press
     # ends as `no_session`, so a test-built handler starts none.
     # `review_setup` (reviewer.py) is what this bridge reviews with; absent, it has no client, so a test-built handler
@@ -2068,11 +2071,11 @@ def build_status_handler(
         """The snapshot's rows for a reader that acts on a turn's end (asks.py § WHO READS WHICH)."""
         return asks.turn_rows(snapshot_payload().get("sessions") or [])
 
-    snapshot_push = SnapshotPush(broker, snapshot_payload)
+    snapshot_push = SnapshotPush(broker, snapshot_payload, log=lambda message: click.echo(message, err=True))
 
     def notify_snapshot() -> None:
-        """Push the current snapshot to SSE clients. Skips the tmux subprocess
-        entirely when nobody is listening."""
+        """Ask for the current snapshot to go to SSE clients (events.py `SnapshotPush`: it never waits for the build).
+        Skips the tmux subprocess entirely when nobody is listening."""
         if broker.client_count():
             snapshot_push.push()
 
@@ -3383,6 +3386,30 @@ def build_status_handler(
             ),
         )
         fix_service = FixService(fix_engine, fix_finisher, fix_worktrees.served, session_directories, run_repository)
+
+    def known_uses(kept: SessionRecordStore, lead_runs: LeadRuns) -> Known:
+        """What this bridge knows of who works where (tree_use.py). A session that is gone keeps the tree its tools
+        last acted in, when the store still holds it."""
+        rows = snapshot_payload().get("sessions") or []
+        live = {row["session"] for row in rows if row.get("live")}
+        gone = kept.not_live(live)
+        left = [
+            (name, works_in(name, record.get("cwd")) or record.get("cwd"), record["last_seen"]) for name, record in gone.items()
+        ]
+        shut = [entry for _id, entry in closed.entries()] if closed is not None else []
+        left += [(entry["session"], entry.get("cwd"), entry["closed_at"]) for entry in shut]
+        transcripts, worked = newest_transcripts(profiles.claude_roots() if profiles is not None else [])
+        return Known(
+            rows=rows,
+            left=left,
+            lanes=lead_lanes(lead_runs.runs(), lead_runs.steps),
+            transcripts=transcripts,
+            worked=worked,
+        )
+
+    # Without the session records or the LEAD store there is no telling who needs a tree, and unbound says exactly that.
+    if tree_use is not None and records is not None and lead_service is not None:
+        tree_use.bind(partial(known_uses, records, lead_service.runs))
 
     class StatusHandler(BridgeHandler):
         """The core's handler (guards, CORS, plugins, /snapshot) plus this
@@ -6834,6 +6861,7 @@ def start_status_server(
     features: FeatureSwitches | None = None,
     updater: update_mod.Updater | None = None,
     agent_plans: PlanLedger | None = None,
+    tree_use: TreeUse | None = None,
 ) -> None:
     """Bind loopback-only and serve from a daemon thread (dies with ttyd).
 
@@ -6898,6 +6926,7 @@ def start_status_server(
         updater=updater,
         review_setup=lambda: bridge_review_setup(profiles, agent_plans, usage_limits.highest),
         lesson_reader=lambda rack: SessionReader(rack, rack_path.parent / "reflections"),
+        tree_use=tree_use,
     )
     # The listen queue that holds a burst of hooks: owned by tldrack/status_server.py — see the note there.
     server = StatusServer(("127.0.0.1", status_port), handler)
@@ -7000,6 +7029,7 @@ def load_rack_plugins(
     settings: Settings | None = None,
     features: FeatureSwitches | None = None,
     agent_plans: PlanLedger | None = None,
+    tree_use: TreeUse | None = None,
 ) -> tuple[dict[str, object], list[Path]]:
     """The core's built-ins (local-llm), then the configured plugin dirs (or the
     checkout's defaults: plugin_sources.py), and echo what mounted. This bridge hands local-llm one agent runtime the bare
@@ -7019,6 +7049,7 @@ def load_rack_plugins(
         operator_settings=settings,
         turn_addressees=AddresseeIndex(ledger_dir, workers=lambda: worker_sessions(resolve_rack_db_path())),
         feature_on=features.on if features is not None else lambda _key: False,
+        tree_use=tree_use,
     )
     agent_runtimes = [ClaudeCliRuntime(profiles, plans=agent_plans)] if profiles is not None else []
     source = plugin_sources.resolve_plugin_source(os.environ, plugins_config_path())
@@ -7058,7 +7089,11 @@ def serve_status(
         click.echo(f"  features:          {features.error}", err=True)
     # What each account's plan last said (claude_cli.py): one for the agent runtime and the reviews.
     agent_plans = PlanLedger()
-    plugins, plugin_dirs = load_rack_plugins(port, status_port, session, start_dir, profiles, settings, features, agent_plans)
+    # Handed to the plugins now, bound by the handler that knows the answers (tree_use.py).
+    tree_use = TreeUse()
+    plugins, plugin_dirs = load_rack_plugins(
+        port, status_port, session, start_dir, profiles, settings, features, agent_plans, tree_use
+    )
     # The checkout's self-update (update.py). Built before the code watch, which asks it whether
     # an update is mid-run (its `busy_reasons`), and bound to that watch once it exists.
     ui_dist = settings.ui_dist if settings is not None else None
@@ -7101,6 +7136,7 @@ def serve_status(
             features=features,
             updater=updater,
             agent_plans=agent_plans,
+            tree_use=tree_use,
         )
     except BaseException:
         if freshness is not None:

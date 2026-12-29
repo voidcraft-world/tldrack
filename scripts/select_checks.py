@@ -49,7 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_osv
 import first_run
 from project_reads import ANDROID, LICENCES, Tree, is_document
-from projects import MANIFESTS, ROOT, find_projects
+from projects import MANIFESTS, ROOT, Project, find_projects
 
 #: Any test that runs git in this checkout reads these.
 GIT_READS = frozenset({".gitignore", ".gitattributes"})
@@ -80,7 +80,7 @@ BASELINE_OF = {"tests/size-baseline.json": "size"}
 #: Every job of `ci.yml` but the two that ask this file. tests/test_workflows.py holds the list to the workflow.
 ALWAYS = ("purity", "lint")
 WITH_EVERYTHING = ("newest", "zizmor", "osv", "maintenance")
-KINDS = ("python", "node", "android", "install", "codeql", "size", "release-install", "journeys")
+KINDS = ("python", "coverage", "node", "android", "install", "codeql", "size", "release-install", "journeys")
 JOBS = (*ALWAYS, *KINDS, *WITH_EVERYTHING)
 SELECT = "select"
 
@@ -178,6 +178,9 @@ def select(tree: Tree, changes: Iterable[Change], before: Callable[[str], str | 
             return everything(tree, f"`{change.path}` decides what the checks do")
         if not place(tree, kinds, change, before, chosen):
             return everything(tree, f"`{change.path}` belongs to nothing this script knows")
+    for project in find_projects(tree.root):
+        if project.kind == "python" and project.rel(tree.root) in chosen.python and project.parts():
+            chosen.add("coverage", f"`{project.rel(tree.root)}` is split over jobs, whose counts it adds up")
     return chosen
 
 
@@ -304,10 +307,21 @@ def for_event(tree: Tree, event: Mapping) -> Selection:
 # ── What the run is told, and what it is held to ─────────────────────────────────────────────────
 
 
-def outputs(chosen: Selection) -> dict[str, object]:
+def python_jobs(root: Path, chosen: Iterable[str]) -> list[dict[str, str]]:
+    """The `python` matrix: a job to each project, or to each part of one that is split (`projects.py`)."""
+    jobs = []
+    for rel in sorted(chosen):
+        parts = Project("python", root / rel).parts()
+        jobs += [{"project": rel, "part": str(part), "name": f"{rel} {part}"} for part in parts] or [
+            {"project": rel, "part": "", "name": rel}
+        ]
+    return jobs
+
+
+def outputs(root: Path, chosen: Selection) -> dict[str, object]:
     return {
         "run": chosen.run,
-        "python": sorted(chosen.python),
+        "python": python_jobs(root, chosen.python),
         "node": sorted(chosen.node),
         "newest": sorted(chosen.newest),
         "languages": [language for language in ALL_LANGUAGES if language in chosen.languages],
@@ -378,7 +392,7 @@ def main(argv: list[str] | None = None) -> int:
     print(summary(chosen))
     if args.github_output:
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-            out.writelines(f"{name}={json.dumps(value)}\n" for name, value in outputs(chosen).items())
+            out.writelines(f"{name}={json.dumps(value)}\n" for name, value in outputs(ROOT, chosen).items())
     return 0
 
 

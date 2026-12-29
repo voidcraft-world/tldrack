@@ -179,6 +179,17 @@ def test_a_shard_reaches_its_run_and_a_node_project_has_none(tmp_path, monkeypat
         projects.run_tests(Project("node", tmp_path), Shard(1, 2), None)
 
 
+def test_the_parts_of_a_split_suite_hold_every_share_once(tmp_path):
+    project = sharded(tmp_path)
+    project.manifest.write_text("[project]\nname='x'\n[tool.tldrack]\ntest-jobs = 2\ntest-shards = 3\n")
+    assert [str(part) for part in project.parts()] == ["1/2", "2/2"]
+    shares = [str(shard) for part in project.parts() for shard in project.shards(part)]
+    assert shares == ["1/6", "2/6", "3/6", "4/6", "5/6", "6/6"]
+    assert [str(shard) for shard in project.shards()] == ["1/3", "2/3", "3/3"], "without a part, the whole suite"
+    with pytest.raises(ValueError, match="none of its test-jobs"):
+        project.shards(projects.Shard(1, 3))
+
+
 @pytest.mark.parametrize("text", ["0/3", "4/3", "3", "a/b", "1/0", "-1/3"])
 def test_a_shard_that_is_none_of_them_is_refused(text):
     with pytest.raises(ValueError, match="shard"):

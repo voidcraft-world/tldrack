@@ -93,7 +93,7 @@ def build_status_command(path: Path | str) -> list[str]:
     default collapses an untracked directory to `dir/`, which is exactly the
     row a reader would click to find out what is inside it.
     """
-    return ["git", "-C", str(path), "status", "--porcelain=v1", "-z", "--untracked-files=all"]
+    return ["git", "--no-optional-locks", "-C", str(path), "status", "--porcelain=v1", "-z", "--untracked-files=all"]
 
 
 def build_numstat_command(path: Path | str) -> list[str]:

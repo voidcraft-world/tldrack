@@ -15,7 +15,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-import held_db
 import pytest
 from hypothesis import seed as hypothesis_seed
 from hypothesis import settings
@@ -32,12 +31,6 @@ import projects
 # default, so every test that starts a server and stops it slept that long (65 s of the suite, 2026-12-23). The
 # default is shortened once, here, for every server a test starts and every one the package starts inside a test.
 socketserver.BaseServer.serve_forever.__defaults__ = (0.01,)
-
-
-@pytest.fixture(autouse=True)
-def held_connections_end_with_the_test():
-    yield
-    held_db.release()
 
 
 @pytest.fixture(autouse=True)

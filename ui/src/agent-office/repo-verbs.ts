@@ -109,7 +109,8 @@ const press_title = (id: RepoVerbId): string => `${VERB_MEANING[id].meaning} ${P
  * (`plugins/worktree/worktree/archive.py`): every forced `-D` pins the tip first, RESTORE drops the
  * pin it used, and this view offers no other way to remove one.
  */
-export const ARCHIVED_MEANING = 'Saved tips of force-deleted branches, so each delete can be undone. RESTORE brings one back.';
+export const ARCHIVED_MEANING =
+    'Saved tips of branches that were force-deleted or cleaned up automatically, so each can be undone. RESTORE brings one back.';
 
 export interface RepoArchivedHelpLine {
     /** `WHAT`, `WHERE`, `SEE IT`, `RESTORE`. */
@@ -129,7 +130,10 @@ export interface RepoArchivedHelpLine {
  * plugin's forget route has no caller in the rack, so nothing else removes one.
  */
 export const ARCHIVED_HELP: readonly RepoArchivedHelpLine[] = [
-    { label: 'WHAT', text: 'The last commit of a branch a forced delete removed (DELETE ABSORBED, or -D on an island).' },
+    {
+        label: 'WHAT',
+        text: 'The last commit of a branch that a forced delete removed (DELETE ABSORBED, or -D on an island), or that the automatic cleanup took.',
+    },
     {
         label: 'WHERE',
         text: "Inside this repository's own .git, as hidden refs under",
@@ -467,19 +471,21 @@ export interface RepoRestoreItem {
 
 /** The ARCHIVED fold's summary: every pin in the repository, never only this press's. */
 export function repo_archived_label(view: RepoPayload | null): string {
-    return `ARCHIVED ${view?.counts.archived ?? 0}`;
+    const total = view?.counts.archived ?? 0;
+    const auto = (view?.archived ?? []).filter((tip) => tip.auto === true).length;
+    return auto === 0 ? `ARCHIVED ${total}` : `ARCHIVED ${total} · ${auto} AUTO`;
 }
 
 /** The ARCHIVED table's column heads, in order; the fourth cell is RESTORE's and has none. */
 export const ARCHIVED_COLUMNS = [
-    { key: 'branch', label: 'BRANCH', title: 'The branch a forced delete removed' },
+    { key: 'branch', label: 'BRANCH', title: 'The branch that was removed' },
     { key: 'commit', label: 'LAST COMMIT', title: 'Its tip when it was deleted: short sha and subject' },
     { key: 'age', label: 'AGE', title: 'How old that commit is, not when it was pinned' },
 ] as const;
 
 /**
- * The ARCHIVED table: each pinned tip a forced delete left, newest commit first (an unknown age
- * last), each with a one-press RESTORE.
+ * The ARCHIVED table: each pinned tip, the forced deletes before the automatic cleanup's, newest commit first
+ * (an unknown age last), each with a one-press RESTORE.
  */
 export function repo_restores(view: RepoPayload | null, usable: boolean): RepoRestoreItem[] {
     if (view === null) return [];
@@ -487,13 +493,13 @@ export function repo_restores(view: RepoPayload | null, usable: boolean): RepoRe
     const off = !usable ? REPO_NOT_ANSWERING : walking !== null ? `${VERB_NAME[walking]} is running` : null;
     const age_rank = (age: number | null): number => (age === null ? Number.POSITIVE_INFINITY : age);
     return [...view.archived]
-        .sort((a, b) => age_rank(a.age_days) - age_rank(b.age_days))
+        .sort((a, b) => Number(a.auto === true) - Number(b.auto === true) || age_rank(a.age_days) - age_rank(b.age_days))
         .map((tip) => ({
             branch: tip.branch,
             commit: [tip.sha.slice(0, 8), tip.subject].filter((part) => part !== '').join(' · '),
             age: tip.age_days === null ? '' : `${tip.age_days}d`,
             press: off === null ? 'send' : 'none',
-            title: off ?? `Recreates ${tip.branch} at its archived tip`,
+            title: off ?? `${tip.auto === true ? 'Cleaned up automatically. ' : ''}Recreates ${tip.branch} at its archived tip`,
         }));
 }
 

@@ -102,12 +102,21 @@ class TestOneRepository:
 
     @pytest.mark.parametrize("bad", ["../up", "/abs/../x", "a/../b", "", 7, "-flag"])
     def test_a_sparse_entry_that_could_walk_out_is_dropped_and_named(self, bad):
-        _base, sparse, errors = parse_repo_settings(json.dumps({"sparse_exclude": [bad, "ok"]}))
+        _base, sparse, _own, errors = parse_repo_settings(json.dumps({"sparse_exclude": [bad, "ok"]}))
         assert sparse == ("ok",) and len(errors) == 1
 
+    def test_the_repository_names_the_ignored_files_that_may_go(self, tmp_path):
+        (tmp_path / ".tldrack").mkdir()
+        (tmp_path / ".tldrack" / "worktree.json").write_text(
+            json.dumps({"rebuildable": ["uv.lock", ".tools/cache/", "../up", "*", "uv.lock"]})
+        )
+        hooks = read_repo_hooks(tmp_path)
+        # A pattern is no name: `*` must never read as "everything may go".
+        assert hooks.rebuildable == ("uv.lock", ".tools/cache") and len(hooks.errors) == 2
+
     def test_a_broken_settings_file_is_a_note_not_a_crash(self):
-        assert parse_repo_settings("{nope") == (None, (), ("worktree.json is not a JSON object",))
-        assert parse_repo_settings(json.dumps({"base": "-D"}))[2] == ("`base` is not a branch name",)
+        assert parse_repo_settings("{nope") == (None, (), (), ("worktree.json is not a JSON object",))
+        assert parse_repo_settings(json.dumps({"base": "-D"}))[3] == ("`base` is not a branch name",)
 
     def test_base_prefers_the_env_then_the_repository_then_main(self, monkeypatch, tmp_path):
         assert repo_mod.resolve_base_branch(RepoHooks(base="trunk")) == "trunk"

@@ -25,8 +25,9 @@ dev = [
 ]
 
 [tool.tldrack]
-# CI runs this suite as four processes side by side, each a share of the tests: owned by scripts/projects.py — see the
+# CI runs this suite as two jobs of four processes, each a share of the tests: owned by scripts/projects.py — see the
 # note there.
+test-jobs = 2
 test-shards = 4
 # `test_features.py` walks these two plugins' source for the setting that gates them; scripts/project_reads.py cannot see a walk.
 reads = [

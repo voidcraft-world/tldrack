@@ -27,6 +27,7 @@ import type {
 // same rule: the gate guards every browser global, so it loads under
 // `node --test` exactly as this file does. Every plugin call below routes
 // through it; see `local-network-gate.ts`.
+import { auto_cleanup_of, auto_preview_of, type AutoCleanup, type AutoPreview } from '../engine/terminal/auto-cleanup.ts';
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 import { parse_pr_merge } from '../engine/terminal/pr-stage.ts';
 // Dependency-free like the gate, so it loads under `node --test` too. The ONE
@@ -169,8 +170,8 @@ export type BranchAbsorption =
           absorbed: boolean;
       };
 
-/** One pinned tip under `refs/tldrack/archived/` (or the older `refs/voidcraft/archived/`) — what a FORCED delete
- *  left behind so it can be undone (`worktree/archive.py`). */
+/** One pinned tip under `refs/tldrack/archived/` (or the older `refs/voidcraft/archived/`) — what a FORCED delete, or
+ *  the automatic cleanup, left behind so it can be undone (`worktree/archive.py`). */
 export interface ArchivedTip {
     branch: string;
     /** Full object id — FORGET sends it back, so the press forgets exactly this tip. */
@@ -178,6 +179,8 @@ export interface ArchivedTip {
     sha: string;
     committed_at: number | null;
     subject: string;
+    /** Additive: the automatic cleanup pinned it, not a forced delete. */
+    auto?: boolean;
 }
 
 export interface BranchPr {
@@ -412,6 +415,8 @@ export interface HarborState {
     worktrees: WorktreeInfo[];
     /** Pinned tips a forced delete left, newest commit first — `[]` from an older plugin. */
     archived: ArchivedTip[];
+    /** Null (or absent) from a plugin that predates it: `engine/terminal/auto-cleanup.ts`. */
+    auto_cleanup?: AutoCleanup | null;
 }
 
 const STATE_TIMEOUT_MS = 2500;
@@ -1001,6 +1006,7 @@ export async function fetch_branches(
             archived: Array.isArray(raw.archived)
                 ? raw.archived.map(archived_tip_of).filter((tip): tip is ArchivedTip => tip !== null)
                 : [],
+            auto_cleanup: auto_cleanup_of(raw.auto_cleanup),
         };
     } catch {
         return null;
@@ -1020,6 +1026,7 @@ function archived_tip_of(value: unknown): ArchivedTip | null {
         sha: typeof raw.sha === 'string' ? raw.sha : raw.oid.slice(0, 9),
         committed_at: number_or_null(raw.committed_at),
         subject: typeof raw.subject === 'string' ? raw.subject : '',
+        ...(raw.auto === true ? { auto: true } : {}),
     };
 }
 
@@ -1225,6 +1232,28 @@ export async function delete_branch(
     if (ahead !== null) result.ahead = ahead;
     if (outcome.body.worktree_removable === true) result.worktree_removable = true;
     return result;
+}
+
+/** The dry run of the automatic cleanup: started with `ask`, then read until it is no longer running. Null while none
+ *  was asked for, from a plugin that predates it, or when nothing answered. */
+export async function auto_cleanup_preview(base_url: BaseUrl, fetch_impl: FetchImpl, ask: boolean): Promise<AutoPreview | null> {
+    if (ask) {
+        const sent = await post(
+            base_url,
+            fetch_impl,
+            '/auto-cleanup',
+            { action: 'preview' },
+            ACTION_TIMEOUT_MS,
+            'could not start the dry run'
+        );
+        return sent.ok ? { status: 'running', done: 0, total: 0 } : { status: 'error', error: sent.error ?? 'could not start the dry run' };
+    }
+    try {
+        const response = await fetch_impl(base_url('/plugin/worktree/auto-cleanup'), { signal: AbortSignal.timeout(STATE_TIMEOUT_MS) });
+        return response.ok ? auto_preview_of((await read_body(response)).preview) : null;
+    } catch {
+        return null;
+    }
 }
 
 /** `POST /restore-branch` — the archived tip back as a branch of the same name. */

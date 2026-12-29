@@ -12,6 +12,7 @@
  * `agent-rack/worktree-client.ts`; this file is the layer above them.
  */
 
+import type { AutoCleanup } from './auto-cleanup.ts';
 import type { TerminalDisplayState } from './terminal-status-logic.ts';
 
 /** Island form. STATE IS GEOMETRY, never hue (the rack's hue contract),
@@ -179,7 +180,7 @@ export type IslandAbsorption =
           absorbed: boolean;
       };
 
-/** One pinned tip under `refs/tldrack/archived/`: what a forced delete left so it can be undone. */
+/** One pinned tip under `refs/tldrack/archived/`: what a forced delete or the automatic cleanup left so it can be undone. */
 export interface ArchivedView {
     /** `archived:<branch>` — content-derived, the latch key prefix. */
     key: string;
@@ -190,6 +191,8 @@ export interface ArchivedView {
     subject: string;
     /** Days since that commit; null when the plugin could not say. */
     age_days: number | null;
+    /** The automatic cleanup's, not a forced delete's. */
+    auto?: boolean;
 }
 
 export interface IslandCreate {
@@ -410,6 +413,8 @@ export interface HarborView {
     remote_error: string | null;
     /** Tips forced deletes pinned, newest first — `[]` from an older plugin. */
     archived: ArchivedView[];
+    /** The plugin's automatic cleanup; null or absent from one that predates it. */
+    auto_cleanup?: AutoCleanup | null;
     main: IslandView | null;
     /** The islands the map draws (≤ max_islands, main excluded); the rest are `overflow`. */
     shown: IslandView[];

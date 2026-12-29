@@ -424,6 +424,15 @@ describe('the undo and the repositories', () => {
         assert.equal(items[2].commit, 'bbbbbbbb', 'no subject, no dangling separator');
     });
 
+    test('what the automatic cleanup pinned is counted apart and stands after the forced deletes', () => {
+        const tips = [{ ...archived[0], branch: 'by/itself', age_days: 1, auto: true as const }, ...archived];
+        const view = payload({ archived: tips, counts: { clean: 0, absorbed: 0, needs_you: 0, in_use: 0, prunable: 0, archived: 2 } });
+        assert.equal(repo_archived_label(view), 'ARCHIVED 2 · 1 AUTO');
+        const items = repo_restores(view, true);
+        assert.deepEqual(items.map((item) => item.branch), ['old/x', 'by/itself']);
+        assert.match(items[1].title, /^Cleaned up automatically\. Recreates by\/itself/);
+    });
+
     test('each archived tip has a one-press RESTORE, dead while a walk runs or the rack is away', () => {
         assert.equal(repo_restores(payload({ archived }), false)[0].press, 'none');
         const walking = payload({ archived, verbs: verbs({ absorbed: { running: true, ok: false, why: 'x' } }) });

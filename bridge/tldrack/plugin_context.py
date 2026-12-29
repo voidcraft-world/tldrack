@@ -18,6 +18,9 @@ plugins/README.md § What the context carries — see the note there.
 - `turn_addressees()`: who each Laya verdict's turn was for, the operator or another agent
   (`ledger/addressee.py` `Addressees`), or None while the session ledger cannot say. The `laya` plugin
   drops the agents' turns from its REVIEW deck; the rule is owned by ledger/addressee.py — see the note there.
+- `tree_use(repo_key, trees)`: who is using each worktree, as this bridge knows it: its sessions, when an agent last
+  worked there, and the unfinished LEAD run that owns its branch. None while the bridge cannot say. The `worktree`
+  plugin's automatic cleanup asks it before it removes a tree. Owned by tree_use.py — see the note there.
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ from voidcraft_world_bridge.plugins import PluginContext
 
 from tldrack import features
 from tldrack.settings import Settings
+from tldrack.tree_use import TreeUse
 
 
 @dataclass(frozen=True)
@@ -38,6 +42,7 @@ class RackPluginContext(PluginContext):
     operator_settings: Settings = field(default_factory=Settings, repr=False)
     turn_addressees: Callable[[], Any] | None = field(default=None, repr=False)
     feature_on: Callable[[str], bool] = field(default=lambda _key: False, repr=False)
+    tree_use: TreeUse | None = field(default=None, repr=False)
     #: The gated plugins switched on from the Settings page, read once when the context is built:
     #: a yes saved after this start waits for the next one, as the plugin's own setting does.
     page_enabled: frozenset[str] = field(default_factory=features.page_enabled, repr=False)

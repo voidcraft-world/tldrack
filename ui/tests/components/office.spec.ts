@@ -69,6 +69,26 @@ test('Escape closes the key before cancelling cleanup and clears the previous co
     expect(sent()?.at(-1)).toEqual({ verb: 'plan', plan: 'cleanup' });
 });
 
+test('the automatic cleanup says what went, what stayed and why, and nothing at all while it is off', async () => {
+    const bar = mount(RepoVerbBar, { props: { view, usable: true } });
+    expect(bar.text()).not.toContain('AUTO-CLEANED');
+    const auto_cleanup = {
+        headline: 'AUTO-CLEANED 12 TODAY · KEPT 1 · STOPPED',
+        stopped: 'feat/x: fatal: no',
+        removed: [{ branch: 'feat/door', how: 'PR #7' }],
+        kept: [{ branch: 'feat/lamp', reason: 'would lose .env' }],
+    };
+    await bar.setProps({ view: { ...view, auto_cleanup } });
+    const panel = bar.findAll('details').find((fold) => fold.text().includes('AUTO-CLEANED'));
+    expect(panel?.get('summary').text()).toBe(auto_cleanup.headline);
+    expect(panel?.attributes('open')).toBeUndefined();
+    expect(panel?.text()).toContain('LAST PASS STOPPED · feat/x: fatal: no');
+    expect(panel?.findAll('tbody tr').map((row) => row.findAll('td').map((cell) => cell.text()))).toEqual([
+        ['feat/door', 'REMOVED · PR #7'],
+        ['feat/lamp', 'KEPT · would lose .env'],
+    ]);
+});
+
 // ── the room ── (RepoVerbBar.vue § The room)
 // Every box here is attached and says its own overflow inline, the page's two included, so which box
 // clips the bar is this file's choice and never the DOM library's default for a box it was not told about.

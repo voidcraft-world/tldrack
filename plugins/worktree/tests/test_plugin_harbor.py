@@ -474,6 +474,12 @@ class TestNoHomePathOnAnyErrorPath:
         assert row["delete_reason"].endswith("that worktree is not ours to remove")
         assert "worktree_removable" not in row
 
+    def test_a_tree_says_when_its_answer_was_read_and_an_unread_one_has_no_time(self, plugin):
+        now = time.time()
+        for tree in ready(plugin)["worktrees"]:
+            assert (tree["dirty_read_at"] is None) == tree["prunable"]
+            assert tree["prunable"] or abs(tree["dirty_read_at"] - now) < 60
+
     def test_a_managed_worktree_row_says_remove_it_first(self, plugin):
         row = by_branch(ready(plugin))["pr-demo"]
         assert row["worktree"]["managed"] is True

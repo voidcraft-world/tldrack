@@ -1219,6 +1219,8 @@ export function harbor_signature(view: Omit<HarborView, 'signature'>): string {
         // until something unrelated changed.
         rb: view.remote_branches.map((row) => [row.key, row.readout, row.subject, row.scuttle_verdict, row.scuttle_reason]),
         ar: view.archived.map((tip) => [tip.key, tip.oid, tip.subject]),
+        // Not `next_pass_at`: it moves on its own. A pass that ran moves `last_pass.at`.
+        au: view.auto_cleanup ? [view.auto_cleanup.on, view.auto_cleanup.today, view.auto_cleanup.last_pass?.at ?? null] : null,
         i: view.islands.map((island) => [
             island.key,
             island.kind,
@@ -1308,6 +1310,7 @@ export function build_harbor_view(
         remote_branches,
         remote_error: state?.remote_error ?? null,
         archived: archived_views(state?.archived ?? [], now_s),
+        auto_cleanup: state?.auto_cleanup ?? null,
         main,
         shown,
         overflow,
@@ -1412,6 +1415,7 @@ export function archived_views(tips: readonly ArchivedTip[], now_s: number): Arc
         sha: tip.sha,
         subject: tip.subject,
         age_days: tip.committed_at === null ? null : Math.max(0, Math.floor((now_s - tip.committed_at) / SECONDS_PER_DAY)),
+        ...(tip.auto === true ? { auto: true } : {}),
     }));
 }
 

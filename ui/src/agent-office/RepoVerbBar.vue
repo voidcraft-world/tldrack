@@ -391,6 +391,41 @@ function pick(chip: RepoChip): void {
             </div>
         </details>
 
+        <!-- What went by itself and why the rest stayed: owned by engine/terminal/auto-cleanup.ts. Closed on every mount. -->
+        <details v-if="view?.auto_cleanup" class="repo-bar__panel repo-bar__archived">
+            <summary
+                class="repo-bar__label"
+                title="The automatic cleanup (Settings → FEATURES): what it removed, and why each other worktree stayed."
+            >
+                {{ view.auto_cleanup.headline }}
+            </summary>
+            <p v-if="view.auto_cleanup.stopped" class="repo-bar__notice">LAST PASS STOPPED · {{ view.auto_cleanup.stopped }}</p>
+            <div class="repo-bar__table-wrap">
+                <table class="repo-bar__table">
+                    <colgroup>
+                        <col class="repo-bar__col-branch" />
+                        <col />
+                    </colgroup>
+                    <thead>
+                        <tr>
+                            <th scope="col">BRANCH</th>
+                            <th scope="col">WHY</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="(row, index) in view.auto_cleanup.removed" :key="`removed-${index}`">
+                            <td class="repo-bar__cell" :title="row.branch">{{ row.branch }}</td>
+                            <td class="repo-bar__cell repo-bar__dim">REMOVED · {{ row.how }}</td>
+                        </tr>
+                        <tr v-for="row in view.auto_cleanup.kept" :key="row.branch">
+                            <td class="repo-bar__cell" :title="row.branch">{{ row.branch }}</td>
+                            <td class="repo-bar__cell repo-bar__dim" :title="row.reason">KEPT · {{ row.reason }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </details>
+
         <p v-if="notice" class="repo-bar__notice" role="status">{{ notice }}</p>
         <p v-if="readout.length" class="repo-bar__label repo-bar__readout">
             <template v-for="(part, index) in readout" :key="part.band"

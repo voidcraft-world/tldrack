@@ -843,7 +843,9 @@ class ContentTier(BackgroundTier):
                     "base": base,
                     "base_tip": base_tip,
                     "heads": sorted(heads),
-                    "rows": [(row["oid"], row.get("behind")) for row in open_rows if row.get("content") == "pending"],
+                    "rows": [row["oid"] for row in open_rows if row.get("content") == "pending"],
+                    # Every open row, the decided ones too: `_oldest_needed` must see the rows it saw here.
+                    "ranged": [{"oid": row["oid"], "behind": row.get("behind")} for row in open_rows],
                     "ancestors": ancestors,
                 }
             )
@@ -879,16 +881,15 @@ class ContentTier(BackgroundTier):
     def _oldest_needed(rows: list[dict], merge_bases: dict[str, str]) -> str | None:
         """The merge-base furthest behind the base among the open rows — the
         base's records since it cover every other row's range too (the base
-        is a squash-merge line, so its merge-bases are totally ordered)."""
-        best: tuple[int, str] | None = None
-        for row in rows:
-            mb = merge_bases.get(row.get("oid"))
-            behind = row.get("behind")
-            if mb is None or not isinstance(behind, int):
-                continue
-            if best is None or behind > best[0]:
-                best = (behind, mb)
-        return best[1] if best else None
+        is a squash-merge line, so its merge-bases are totally ordered). A row
+        with no merge-base (`""`) is behind by the WHOLE base and bounds
+        nothing: it never sets the range, and `""` is the answer only when no
+        row has a merge-base, which reads no base records at all."""
+        known = [(row["behind"], merge_bases.get(row.get("oid"))) for row in rows if isinstance(row.get("behind"), int)]
+        ranged = [(behind, mb) for behind, mb in known if mb]
+        if ranged:
+            return max(ranged, key=lambda item: item[0])[1]
+        return "" if any(mb == "" for _behind, mb in known) else None
 
     # -- the worker's half: fill the caches ---------------------------------
     def _over(self, started: float) -> bool:
@@ -918,7 +919,7 @@ class ContentTier(BackgroundTier):
             self.last_error = None
             return True
 
-        for tip, _behind in want["rows"]:
+        for tip in (row["oid"] for row in want["ranged"]):
             if (base_tip, tip) in self._merge_bases:
                 continue
             code, out, _err = self._run(build_merge_base_command(repo, base_tip, tip), GIT_TIMEOUT_SECONDS)
@@ -935,11 +936,16 @@ class ContentTier(BackgroundTier):
                 self._merge_bases[(base_tip, tip)] = merge_base
 
         with self._lock:
-            mbs = {tip: self._merge_bases[(base_tip, tip)] for tip, _b in want["rows"] if self._merge_bases.get((base_tip, tip))}
-        oldest = max(want["rows"], key=lambda item: item[1] if isinstance(item[1], int) else -1)
-        oldest_mb = mbs.get(oldest[0])
+            bases = {row["oid"]: self._merge_bases[(base_tip, row["oid"])] for row in want["ranged"]}
+        mbs = {tip: bases[tip] for tip in want["rows"] if bases[tip]}
+        # `judge`'s own choice, over the same rows: a second rule here disagreed with it, and then every row
+        # waited for ever.
+        oldest_mb = self._oldest_needed(want["ranged"], bases)
 
-        if oldest_mb and not (self._base_records and self._base_records[0] == (base_tip, oldest_mb)):
+        if oldest_mb == "" and not (self._base_records and self._base_records[0] == (base_tip, "")):
+            with self._lock:
+                self._base_records = ((base_tip, ""), [])
+        elif oldest_mb and not (self._base_records and self._base_records[0] == (base_tip, oldest_mb)):
             code, out, _err = self._run(
                 build_log_records_command(repo, [base_tip], [oldest_mb], no_merges=False), GIT_TIMEOUT_SECONDS
             )
@@ -966,7 +972,7 @@ class ContentTier(BackgroundTier):
             with self._lock:
                 self._pr_records = (pr_key, records)
 
-        for tip, _behind in want["rows"]:
+        for tip in want["rows"]:
             if (base_tip, tip) in self._branch_commits:
                 continue
             code, out, _err = self._run(build_log_records_command(repo, [tip], [base_tip], no_merges=True), GIT_TIMEOUT_SECONDS)

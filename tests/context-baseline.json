@@ -11,7 +11,7 @@
   "deny.lead-edit": 124,
   "deny.lead-fork": 283,
   "guide.bridge": 95589,
-  "guide.root": 14856,
+  "guide.root": 15073,
   "hook.canvas-nudge": 338,
   "hook.canvas-start": 1070,
   "hook.finding": 151,
@@ -45,6 +45,6 @@
   "skill.random-upgrade.frontmatter": 245,
   "skill.readme-images.body": 6476,
   "skill.readme-images.frontmatter": 247,
-  "skill.worktree.body": 6230,
+  "skill.worktree.body": 6296,
   "skill.worktree.frontmatter": 361
 }
