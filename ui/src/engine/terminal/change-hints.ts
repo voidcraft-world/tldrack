@@ -77,7 +77,7 @@ export function create_change_tracker(on_dirty: (domain: ChangeDomain) => void):
             const back = from_stream && lost;
             if (from_stream) lost = false;
             for (const domain of CHANGE_DOMAINS) {
-                const rev = counts && Object.hasOwn(counts.revs, domain) ? counts.revs[domain]! : null;
+                const rev = counts?.revs[domain] ?? null;
                 // Only a count with an earlier one of the same life proves that a gap in the stream missed nothing.
                 const vouched = rev !== null && known.has(domain);
                 const moved = rev !== null && advance(domain, rev);
