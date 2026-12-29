@@ -304,6 +304,13 @@ def test_a_count_that_differs_or_was_never_read_is_not_said_as_the_one_asked_for
     )
 
 
+def test_a_block_says_what_it_was_measured_with_and_when_that_changed_between_its_runs():
+    steady = [result(n, [1.0], conditions={"renderer": "a GPU"}) for n in (1, 2)]
+    assert "  with renderer: a GPU" in speed_cases.block_lines(block(*steady))
+    changed = block(*steady, result(3, [1.0], conditions={"renderer": "software"}), result(4, [1.0]))
+    assert "  with renderer: a GPU | software | not said" in speed_cases.block_lines(changed)
+
+
 def test_a_block_says_its_raw_counts_its_sparse_tails_and_what_was_not_reported():
     made = block(
         result(1, [1.0, 2.0], misses={"open": ["late"]}, counters={"reads": None, "stale": 0}, unread_files=2),
