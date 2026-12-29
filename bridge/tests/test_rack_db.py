@@ -60,10 +60,11 @@ def test_a_read_inside_a_write_has_its_own_connection_and_sees_nothing_uncommitt
     assert db.opened == 2
 
 
-def test_a_cursor_left_half_read_does_not_pin_the_next_operation_to_its_snapshot(db):
+@pytest.mark.parametrize("cursor_of", [lambda conn: conn, lambda conn: conn.cursor()])
+def test_a_cursor_left_half_read_does_not_pin_the_next_operation_to_its_snapshot(db, cursor_of):
     add(db, "a", "b", "c")
     with db.read() as conn:
-        half_read = conn.execute("SELECT name FROM memory_probe")
+        half_read = cursor_of(conn).execute("SELECT name FROM memory_probe")
         half_read.fetchone()
     add(db, "d")
     assert names(db) == ["a", "b", "c", "d"]

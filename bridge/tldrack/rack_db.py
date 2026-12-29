@@ -32,7 +32,7 @@ import sqlite3
 import threading
 import time
 import weakref
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -1357,8 +1357,8 @@ class _Kept(sqlite3.Connection):
         super().__init__(*args, **options)
         self._cursors: weakref.WeakSet[sqlite3.Cursor] = weakref.WeakSet()
 
-    def cursor(self, *args: Any, **options: Any) -> sqlite3.Cursor:
-        cursor = super().cursor(*args, **options)
+    def cursor(self, factory: Callable[[sqlite3.Connection], Any] | None = None) -> Any:
+        cursor = super().cursor(factory or sqlite3.Cursor)
         self._cursors.add(cursor)
         return cursor
 
