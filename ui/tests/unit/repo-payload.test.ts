@@ -125,6 +125,48 @@ test('the fixture is 106 clean rows and one stale record', () => {
     assert.equal(view.counts.prunable, 1);
 });
 
+const AUTO = {
+    on: true, wait_hours: 24, no_work_wait_hours: 72, per_pass: 5, today: 12, next_pass_at: NOW_S + 60,
+    removed: Array.from({ length: 30 }, (_, i) => ({ at: NOW_S - i, branch: `gone-${i}`, how: 'squash', pr: i })),
+    last_pass: {
+        at: NOW_S - 60, removed: 5, waiting: 2, stopped: 'feat/x: fatal: no',
+        kept: [
+            { branch: 'feat/lamp', path: '~/w/feat-lamp', code: 'ignored', reason: 'would lose .env' },
+            { branch: null, path: '~/w/loose', code: 'detached', reason: 'no branch is checked out' },
+        ],
+    },
+};
+
+test('the automatic cleanup is on the payload with every kept tree’s reason, and absent while it is off', () => {
+    const payload = build_repo_payload(view_of({ ...STATE, auto_cleanup: AUTO }), extra());
+    assert.deepEqual(parse_repo_payload(payload), payload);
+    assert.equal(payload.auto_cleanup?.headline, 'AUTO-CLEANED 12 TODAY · KEPT 2 · 2 NEXT · STOPPED');
+    assert.equal(payload.auto_cleanup?.stopped, 'feat/x: fatal: no');
+    assert.deepEqual(payload.auto_cleanup?.kept, [
+        { branch: 'feat/lamp', reason: 'would lose .env' },
+        { branch: '~/w/loose', reason: 'no branch is checked out' },
+    ]);
+    assert.equal(payload.auto_cleanup?.removed.length, REPO_LIMITS.auto_removed);
+    for (const auto_cleanup of [undefined, null, { ...AUTO, on: false, today: 0 }]) {
+        assert.ok(!('auto_cleanup' in build_repo_payload(view_of({ ...STATE, auto_cleanup }), extra())));
+    }
+});
+
+test('automatic pins never push a forced one past the cap', () => {
+    const tip = STATE.archived[0];
+    const pins = Array.from({ length: REPO_LIMITS.archived }, (_, i) => ({ ...tip, branch: `auto-${i}`, auto: true }));
+    const payload = build_repo_payload(view_of({ ...STATE, archived: [...pins, tip] }), extra());
+    assert.equal(payload.archived.length, REPO_LIMITS.archived);
+    assert.deepEqual([payload.archived[0].branch, payload.archived[0].auto, payload.archived[1].auto], ['agent/old-lane', undefined, true]);
+    assert.deepEqual(parse_repo_payload(payload), payload);
+});
+
+test('a pass that ran redraws the view; the clock alone does not', () => {
+    const signature = (auto_cleanup: typeof AUTO) => view_of({ ...STATE, auto_cleanup }).signature;
+    assert.equal(signature(AUTO), signature({ ...AUTO, next_pass_at: NOW_S + 900 }));
+    assert.notEqual(signature(AUTO), signature({ ...AUTO, last_pass: { ...AUTO.last_pass, at: NOW_S } }));
+});
+
 test('every count and every gate is the planner’s, on 106 clean rows', () => {
     const view = view_of();
     const plan = plan_cleanup(view);

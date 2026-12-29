@@ -65,7 +65,7 @@ def rows_by_path(rows: list[dict]) -> dict[str, dict]:
 
 def test_status_command_pins_v1_and_asks_for_every_untracked_file():
     command = c.build_status_command(Path("/wt/x"))
-    assert command[:3] == ["git", "-C", "/wt/x"]
+    assert command[:4] == ["git", "--no-optional-locks", "-C", "/wt/x"]
     # Pinned: a future git whose bare `--porcelain` means v2 must not silently
     # feed a v1 parser.
     assert "--porcelain=v1" in command
@@ -320,7 +320,7 @@ def test_collect_skips_the_diff_fork_when_everything_is_untracked(monkeypatch, t
     (tmp_path / "new.md").write_text("hello\n")
 
     rows, summary, error = c.collect(tmp_path)
-    assert [command[3] for command in runner.commands] == ["status"]
+    assert [command[4] for command in runner.commands] == ["status"]
     assert rows[0]["added"] == 1
     assert summary["added"] == 1
 

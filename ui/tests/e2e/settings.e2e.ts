@@ -58,4 +58,23 @@ describe('settings from a sealed rack', () => {
         assert.equal(await settings.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         await settings.close();
     });
+
+    test('the automatic cleanup is off, and its wait is saved for every device', async () => {
+        const rack = await open_rack();
+        const [settings] = await Promise.all([rack.waitForEvent('popup'), rack.getByRole('button', { name: /Rack settings/ }).click()]);
+        await settings.getByRole('tab', { name: 'Features' }).click();
+        const wait = settings.getByLabel('Hours a finished worktree stays idle before it is removed');
+        await wait.waitFor();
+        assert.equal(await settings.getByRole('switch', { name: 'Automatic cleanup' }).isChecked(), false);
+        assert.equal(await wait.inputValue(), '24');
+        await wait.fill('48');
+        await wait.press('Tab');
+        await settings.reload();
+        await settings.getByRole('tab', { name: 'Features' }).click();
+        await wait.waitFor();
+        assert.equal(await wait.inputValue(), '48');
+        if (process.env.SHOT) await settings.getByText('Automatic cleanup').first().scrollIntoViewIfNeeded();
+        if (process.env.SHOT) await settings.screenshot({ path: `${process.env.SHOT}/settings.png` });
+        await settings.close();
+    });
 });

@@ -6,11 +6,12 @@ it reads instead is single-flight, TTL'd and honest about what it has not seen.
 """
 
 import os
+import subprocess
 import tempfile
 
 import pytest
 
-from worktree.dirty import REST_PER_WORK, DirtyTier, git_used_at
+from worktree.dirty import REST_FACTOR, DirtyTier, git_used_at
 
 
 class FakeClock:
@@ -96,9 +97,10 @@ class TestRead:
         sweeps.run()
         assert tier.read(["/a", "/b"])["/b"] is None
         sweeps.run()
+        # Only the new one: "/a" was read a moment ago.
         assert sweeps.calls[-1] == ["/b"]
 
-    def test_what_the_budget_did_not_reach_stays_unknown_never_clean(self):
+    def test_a_tree_git_cannot_read_stays_unknown_never_clean(self):
         sweeps, clock = Sweeps(answer=lambda path: None if path == "/far" else False), FakeClock()
         tier = make_tier(sweeps, clock)
         tier.read(["/a", "/far"])
@@ -155,34 +157,40 @@ class ShortSweeps(Sweeps):
         return super().sweep(reached, budget)
 
 
-class TestABudgetThatCannotReachThemAll:
-    def test_every_tree_is_answered_in_turn(self):
-        clock = FakeClock()
-        sweeps, paths = ShortSweeps(clock, reach=3), [f"/{n}" for n in range(10)]
-        tier = make_tier(sweeps, clock)
-        for _ in range(4):
-            tier.read(paths)
-            sweeps.run()
-            clock.advance(15.0 * REST_PER_WORK)
-        assert None not in tier.read(paths).values()
-
+class TestWhichTreeGoesFirst:
     def test_the_tree_git_was_used_in_last_goes_first(self):
         clock = FakeClock()
         sweeps = ShortSweeps(clock, reach=1)
         tier = make_tier(sweeps, clock, used={"/old": WALL - 900_000, "/busy": WALL - 30, "/idle": WALL - 90_000})
         tier.read(["/old", "/idle", "/busy"])
         sweeps.run()
-        assert sweeps.calls == [["/busy"]]
+        assert sweeps.calls[0] == ["/busy"]
+
+    def test_a_tree_never_read_goes_before_one_in_use(self):
+        clock, used = FakeClock(), {"/busy": WALL}
+        sweeps = ShortSweeps(clock, reach=1)
+        tier = make_tier(sweeps, clock, used=used)
+        tier.read(["/busy"])
+        sweeps.run()
+        used["/busy"] = WALL + 1
+        clock.advance(5.0 * REST_FACTOR)
+        tier.read(["/busy", "/a", "/b"])
+        sweeps.run()
+        assert sweeps.calls == [["/busy"], ["/a"], ["/b"]]
 
     def test_a_tree_in_use_does_not_starve_the_others(self):
         clock, used = FakeClock(), {"/busy": WALL}
         sweeps = ShortSweeps(clock, reach=1)
         tier = make_tier(sweeps, clock, used=used)
+        tier.read(["/busy", "/a", "/b"])
+        sweeps.run()  # the first round reads all three
+        clock.advance(5.0 * REST_FACTOR)
+        sweeps.calls.clear()
         for beat in range(6):
             used["/busy"] = WALL + beat  # somebody commits in it before every sweep
             tier.read(["/busy", "/a", "/b"])
             sweeps.run()
-            clock.advance(5.0 * REST_PER_WORK)
+            clock.advance(5.0 * REST_FACTOR)
         assert {call[0] for call in sweeps.calls} == {"/busy", "/a", "/b"}
 
     def test_a_commit_makes_an_answered_tree_overdue(self):
@@ -194,35 +202,10 @@ class TestABudgetThatCannotReachThemAll:
         sweeps.run()
         sweeps.reach = 2
         used["/d"] = WALL - 1
-        clock.advance(20.0 * REST_PER_WORK)
+        clock.advance(20.0 * REST_FACTOR)
         tier.read(paths)
         sweeps.run()
         assert "/d" in sweeps.calls[-1]
-
-    def test_what_a_sweep_did_not_reach_keeps_its_last_answer(self):
-        clock = FakeClock()
-        sweeps = ShortSweeps(clock, reach=2)
-        tier = make_tier(sweeps, clock)
-        tier.read(["/a", "/b-dirty"])
-        sweeps.run()
-        sweeps.reach = 0
-        clock.advance(10.0 * REST_PER_WORK)
-        tier.read(["/a", "/b-dirty"])
-        sweeps.run()
-        assert tier.read(["/a", "/b-dirty"]) == {"/a": False, "/b-dirty": True}
-
-    def test_it_rests_in_proportion_to_its_work(self):
-        clock = FakeClock()
-        sweeps = ShortSweeps(clock, reach=3)
-        tier = make_tier(sweeps, clock)
-        tier.read(["/a", "/b", "/c"])
-        sweeps.run()
-        clock.advance(15.0 * REST_PER_WORK - 1.0)
-        tier.read(["/a", "/b", "/c"])
-        assert sweeps.queued == []
-        clock.advance(1.0)
-        tier.read(["/a", "/b", "/c"])
-        assert len(sweeps.queued) == 1
 
 
 class TestGitUsedAt:
@@ -265,6 +248,153 @@ class TestSweepIfDue:
         tier = make_tier(Sweeps(), FakeClock(), on_swept=lambda: landed.append(1))
         tier.sweep_if_due(["/a"])
         assert landed == []
+
+
+class Budgeted:
+    """A sweep whose budget covers `reach` paths, and what each pass was asked and read."""
+
+    def __init__(self, clock: FakeClock, *, reach: int, seconds_each: float = 0.5) -> None:
+        self.clock, self.reach, self.seconds_each = clock, reach, seconds_each
+        self.passes: list[list[str]] = []
+        self.dirty: set[str] = set()
+
+    def sweep(self, paths, _budget):
+        read = paths[: self.reach]
+        self.passes.append(read)
+        self.clock.advance(self.seconds_each * len(read))
+        return {path: path in self.dirty for path in read}
+
+
+def large(clock: FakeClock, budgeted: Budgeted, queued: list, landed: list | None = None) -> DirtyTier:
+    return DirtyTier(
+        sweep=lambda: budgeted.sweep,
+        ttl_seconds=20.0,
+        budget_seconds=15.0,
+        start_thread=queued.append,
+        clock=clock,
+        on_swept=(lambda: landed.append(1)) if landed is not None else None,
+    )
+
+
+PATHS = [f"/tree-{n:03}" for n in range(200)]
+
+
+class TestMoreTreesThanOneBudgetCovers:
+    """200 paths, a budget that covers 20: the state 228 of 246 trees were stuck in on 2026-12-28."""
+
+    def test_every_path_gets_an_answer(self):
+        clock, queued = FakeClock(), []
+        budgeted = Budgeted(clock, reach=20)
+        tier = large(clock, budgeted, queued)
+        tier.read(PATHS)
+        queued.pop()()
+        answers = tier.read(PATHS)
+        assert [path for path, dirty in answers.items() if dirty is None] == []
+        # Ten passes, each path once: none was read twice while another waited.
+        assert [path for read in budgeted.passes for path in read] == PATHS
+
+    def test_separate_inline_sweeps_carry_on_too(self):
+        # The harbor runner's door: a pass here, the rest handed to the background, which may be slow to start.
+        clock, queued, landed = FakeClock(), [], []
+        budgeted = Budgeted(clock, reach=20)
+        tier = large(clock, budgeted, queued, landed)
+        first = tier.sweep_if_due(PATHS)
+        assert sum(dirty is not None for dirty in first.values()) == 20
+        assert len(queued) == 1  # the other 180 did not wait for the next poll
+        queued.pop()()
+        assert None not in tier.read(PATHS).values()
+        assert len(landed) == 9  # each background pass drops the harbor's document
+
+    def test_an_answer_is_kept_until_its_tree_is_read_again(self):
+        clock, queued = FakeClock(), []
+        budgeted = Budgeted(clock, reach=20)
+        tier = large(clock, budgeted, queued)
+        tier.read(PATHS)
+        queued.pop()()
+        budgeted.dirty = set(PATHS)
+        clock.advance(10.0 * REST_FACTOR)  # 10 s a pass
+        tier.read(PATHS)
+        queued.pop()()
+        answers = tier.read(PATHS)
+        # One pass of 20 since: those say dirty now, and nothing else fell back to unknown.
+        assert [path for path, dirty in answers.items() if dirty] == PATHS[:20]
+        assert None not in answers.values()
+
+    def test_the_oldest_answer_is_read_first(self):
+        clock, queued = FakeClock(), []
+        budgeted = Budgeted(clock, reach=20)
+        tier = large(clock, budgeted, queued)
+        tier.read(PATHS)
+        queued.pop()()
+        budgeted.passes.clear()
+        for _ in range(10):
+            clock.advance(10.0 * REST_FACTOR)  # 10 s a pass
+            tier.read(PATHS)
+            queued.pop()()
+        assert [path for read in budgeted.passes for path in read] == PATHS
+
+    def test_a_new_tree_goes_before_every_answered_one(self):
+        clock, queued = FakeClock(), []
+        budgeted = Budgeted(clock, reach=20)
+        tier = large(clock, budgeted, queued)
+        tier.read(PATHS)
+        queued.pop()()
+        assert tier.read([*PATHS, "/new"])["/new"] is None
+        queued.pop()()
+        assert budgeted.passes[-1][0] == "/new"
+
+    def test_it_rests_in_proportion_to_what_a_pass_took(self):
+        clock, queued = FakeClock(), []
+        budgeted = Budgeted(clock, reach=20)  # 10 s a pass
+        tier = large(clock, budgeted, queued)
+        tier.read(PATHS)
+        queued.pop()()
+        clock.advance(10.0 * REST_FACTOR - 1.0)
+        tier.read(PATHS)
+        assert queued == []
+        clock.advance(1.0)
+        tier.read(PATHS)
+        assert len(queued) == 1
+
+    def test_ages_say_how_old_each_answer_is(self):
+        clock, queued = FakeClock(), []
+        tier = large(clock, Budgeted(clock, reach=1, seconds_each=3.0), queued)
+        tier.read(["/a", "/b"])
+        queued.pop()()
+        clock.advance(4.0)
+        assert tier.ages(["/a", "/b", "/never"]) == {"/a": 7.0, "/b": 4.0, "/never": None}
+
+    def test_a_tree_git_stopped_listing_is_forgotten(self):
+        clock, queued = FakeClock(), []
+        tier = large(clock, Budgeted(clock, reach=20), queued)
+        tier.read(["/a", "/b"])
+        queued.pop()()
+        clock.advance(20.0)
+        tier.read(["/a"])
+        queued.pop()()
+        # Made again at the same path, it starts unknown.
+        assert tier.read(["/a", "/b"]) == {"/a": False, "/b": None}
+
+
+def test_an_edit_in_place_moves_no_stat_but_the_files_own(tmp_path):
+    """Why no tree is skipped as unchanged (dirty.py): HEAD, the index and every directory read the same
+    before and after an edit that `git status` reports."""
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True, text=True).stdout
+
+    git("init", "-q")
+    (tmp_path / "src").mkdir()
+    edited = tmp_path / "src" / "a.txt"
+    edited.write_text("one\n")
+    git("add", ".")
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "x")
+    watched = [tmp_path, tmp_path / "src", tmp_path / ".git" / "HEAD", tmp_path / ".git" / "index"]
+    before = [path.stat().st_mtime_ns for path in watched]
+    with edited.open("a") as handle:
+        handle.write("two\n")
+    assert [path.stat().st_mtime_ns for path in watched] == before
+    assert git("--no-optional-locks", "status", "--porcelain") == " M src/a.txt\n"
 
 
 # -- GET /state on top of it ---------------------------------------------------

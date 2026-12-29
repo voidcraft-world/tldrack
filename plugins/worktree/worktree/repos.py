@@ -23,6 +23,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
+from worktree.auto_cleanup import AUTO_CLEANUP, AutoCleanupLoop
 from worktree.listing import list_worktrees, main_worktree_path
 from worktree.names import display_path
 from worktree.plugin import PLUGIN_NAME, WorktreePlugin, gh_found
@@ -154,9 +155,25 @@ class RepoRouter:
                             f"  worktree: {spec.label}: kept {len(copied)} state files from before repositories were keyed"
                         )
         self._units = [(spec, build_unit(context, spec)) for spec in specs]
+        self._auto_loop = self._start_auto_cleanup()
         context.log(
             "  worktree: " + ", ".join(f"{spec.label} → {display_path(spec.worktree_root)}" for spec, _unit in self._units)
         )
+
+    def _start_auto_cleanup(self) -> AutoCleanupLoop | None:
+        """The automatic cleanup's timer, over every repository (auto_cleanup.py). Only on a host that has the switch
+        AND can say who uses a worktree: anywhere else no thread is started at all."""
+        feature_on = getattr(self._context, "feature_on", None)
+        if not callable(feature_on) or not callable(getattr(self._context, "tree_use", None)):
+            return None
+        units = [unit for _spec, unit in self._units if isinstance(unit, WorktreePlugin)]
+        if not units:
+            return None
+        loop = AutoCleanupLoop([unit.auto for unit in units], switched_on=lambda: bool(feature_on(AUTO_CLEANUP)))
+        for unit in units:
+            unit.auto_loop = loop
+        loop.start()
+        return loop
 
     def routes(self) -> list[str]:
         return [*self._units[0][1].routes(), f"/plugin/{self.name}/repos"]
@@ -166,6 +183,8 @@ class RepoRouter:
         return [f"{spec.label}: {reason}" if many else reason for spec, unit in self._units for reason in unit.busy_reasons()]
 
     def close(self) -> None:
+        if self._auto_loop is not None:
+            self._auto_loop.stop()
         for _spec, unit in self._units:
             close = getattr(unit, "close", None)
             if callable(close):

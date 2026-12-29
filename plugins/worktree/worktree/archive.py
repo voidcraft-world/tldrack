@@ -1,5 +1,6 @@
 """Archived branch tips: a FORCED delete pins what it deletes, so every delete
-that nothing proved safe is reversible.
+that nothing proved safe is reversible. So does the automatic cleanup, which
+nobody watched.
 
 `refs/tldrack/archived/<branch>` holds the tip a `-D` removed. It is not a
 `refs/heads/` ref, so the harbor sweep, `git branch` and every agent's view of
@@ -22,8 +23,11 @@ branch pinned under both shows once, at its newer tip (a tie goes to the new
 name); restore and forget act on every ref that holds the tip they name, so the
 other prefix's divergent pin, if any, shows next and is never lost.
 
-A landed delete pins nothing: the base already holds that work, and pinning
-every CLEANUP would bury the few tips that matter.
+A landed delete that the operator pressed pins nothing: the base already holds
+that work, and pinning every CLEANUP would bury the few tips that matter. The
+automatic cleanup (`auto_cleanup.py`) does pin a landed tip: no press stood behind
+it, so the undo must. Its pins carry `auto` on the harbor's `archived` rows, and the
+REPO view folds them apart from the ones a person forced.
 
 ── One pin per name ───────────────────────────────────────────────────────────
 A second forced delete of the same name overwrites the pin only when the old
@@ -77,7 +81,7 @@ def build_pin_command(repo_root: Path | str, branch: str, oid: str, old: str | N
         str(repo_root),
         "update-ref",
         "-m",
-        "tldrack: archived by a forced delete",
+        "tldrack: archived before a delete",
         archive_ref(branch),
         oid,
         old or ABSENT_OLD_VALUE,

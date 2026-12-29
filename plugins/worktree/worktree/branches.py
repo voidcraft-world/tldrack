@@ -1085,30 +1085,31 @@ def stash_count(repo_root: Path | str, *, runner: Runner | None = None) -> int:
 def dirty_sweep(
     paths: list[str], budget_seconds: float, *, clock: Callable[[], float] = time.monotonic, runner: Runner | None = None
 ) -> dict[str, bool | None]:
-    """`{path: dirty}` from `git status --porcelain` per worktree, in order, under ONE
-    budget for the whole sweep.
+    """`{path: dirty}` from `git status --porcelain` per worktree, in the order
+    given, under ONE budget for the whole sweep.
 
-    This runs on a background thread, but a sweep that takes a minute still holds the
-    single-flight slot for a minute. A path the budget did not reach is LEFT OUT: the tier
-    keeps what it knew of it and asks it sooner (dirty.py). None is a probe that failed —
-    unknown, never clean. Each probe's own timeout is the budget's remainder, so one wedged
-    worktree cannot spend the others' share, and a probe the end of the budget cut off
-    counts as not reached.
-
-    `--no-optional-locks`: git's own advice for a background `status`. Without it each probe
-    may take the tree's index lock, and an agent committing there at that moment fails.
+    25 worktrees cost ~0.7 s on a warm disk and unboundedly more on a cold
+    one; this runs on the harbor's background thread, but a sweep that takes
+    a minute still holds the single-flight slot for a minute. A path the budget
+    did not reach is ABSENT from the answer — "not probed", which the caller
+    keeps apart from None, "git could not say" (`dirty.py` owns what follows
+    from each; neither is ever clean). Each probe's own timeout is the budget's
+    remainder, so one wedged worktree cannot spend the others' share. A probe
+    that ran out of a remainder SHORTER than the budget was not asked properly:
+    it is absent too, and the next sweep, which starts with it, gives it the
+    whole budget.
     """
     run = runner or create_mod.run_bounded
     started = clock()
     result: dict[str, bool | None] = {}
-    for index, path in enumerate(paths):
+    for path in paths:
         remaining = budget_seconds - (clock() - started)
         if remaining <= 0:
             break
-        code, out, _err = run(
-            ["git", "--no-optional-locks", "-C", str(path), "status", "--porcelain"], max(1, math.ceil(remaining))
-        )
-        if code != 0 and index and clock() - started >= budget_seconds:
+        # Without the flag a status that the timeout kills can leave `index.lock` in the tree, and every later commit there fails.
+        command = ["git", "--no-optional-locks", "-C", str(path), "status", "--porcelain"]
+        code, out, _err = run(command, max(1, math.ceil(remaining)))
+        if code < 0 and result and clock() - started >= budget_seconds:
             break
         result[path] = bool(out.strip()) if code == 0 else None
     return result

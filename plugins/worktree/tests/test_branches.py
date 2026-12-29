@@ -1431,9 +1431,10 @@ class TestDirtySweep:
         runner = FakeRunner([(0, " M file.ts\n", ""), (0, "", ""), (128, "", "fatal")])
         result = b.dirty_sweep(["/a", "/b", "/c"], 5.0, runner=runner)
         assert result == {"/a": True, "/b": False, "/c": None}
+        # The flag: a status killed by the timeout would leave `index.lock` in somebody's tree.
         assert runner.calls[0][0] == ["git", "--no-optional-locks", "-C", "/a", "status", "--porcelain"]
 
-    def test_budget_exhaustion_leaves_the_tail_out(self):
+    def test_what_the_budget_did_not_reach_is_absent_not_none(self):
         clock = FakeClock()
         runner = FakeRunner([(0, "", ""), (0, "", "")])
 
@@ -1442,16 +1443,20 @@ class TestDirtySweep:
             return runner(command, timeout, **kw)
 
         result = b.dirty_sweep(["/a", "/b", "/c", "/d"], 5.0, clock=clock, runner=probe)
+        # None is git's own "cannot say"; the tier keeps the two apart (dirty.py).
         assert result == {"/a": False, "/b": False}
 
-    def test_a_probe_the_end_of_the_budget_cut_off_is_left_out(self):
+    def test_a_probe_cut_short_by_the_others_was_not_asked(self):
         clock = FakeClock()
 
-        def probe(_command, timeout, **_kw):
-            clock.now += min(3.0, timeout)
-            return (124, "", "timed out") if clock.now >= 105.0 else (0, "", "")
+        def probe(command, timeout, **_kw):
+            slow = "/slow" in command
+            clock.now += timeout if slow else 3.0
+            return (-1, "", "timed out") if slow else (0, "", "")
 
-        assert b.dirty_sweep(["/a", "/b"], 5.0, clock=clock, runner=probe) == {"/a": False}
+        assert b.dirty_sweep(["/a", "/slow"], 5.0, clock=clock, runner=probe) == {"/a": False}
+        # First in line it has the whole budget: running out of THAT is an answer.
+        assert b.dirty_sweep(["/slow", "/a"], 5.0, clock=clock, runner=probe) == {"/slow": None}
 
     def test_each_probe_gets_only_the_remaining_budget(self):
         clock = FakeClock()
