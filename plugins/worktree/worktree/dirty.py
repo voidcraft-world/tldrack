@@ -59,9 +59,10 @@ edit in place (the last section), so an old answer proves nothing about now: a
 CLEAN one older than `CLEAN_SECONDS` reads as None, "unknown", and has no age. A dirty
 one stays, because it can only hold a removal back.
 
-A tree put off that long is asked at once, without the rest, when a session is seen
-in it or when somebody looks at every tree (`sweep_if_due`). When git was used in it,
-the next pass takes it. If the host cannot say where the sessions are (`seen_live`
+A tree that is put off is asked at once, without the rest, when a session is seen in it,
+however young its answer. So is every one whose answer is past that limit when somebody
+looks at all of them (`sweep_if_due`); a younger one has its turn. When git was used in
+one, the next pass takes it. If the host cannot say where the sessions are (`seen_live`
 answers None), no tree is quiet and all are read in turn.
 
 ── Which tree goes first ──────────────────────────────────────────────────────
@@ -237,12 +238,14 @@ class DirtyTier:
         return self._looked_at is not None and self._clock() - self._looked_at < LOOKED_SECONDS
 
     def _unread(self, paths: list[str]) -> bool:
-        """Is there a path to ask at once: one with no answer, or one put off too long that somebody now needs?"""
+        """Is there a path to ask at once: one with no answer, or one put off that somebody now needs?"""
         if any(path not in self._answers for path in paths):
             return True
-        waiting = [path for path in paths if self._overlong(path)]
-        if not waiting or self._looked():
-            return bool(waiting)
+        waiting = [path for path in paths if path in self._put_off]
+        if not waiting:
+            return False
+        if self._looked() and any(self._overlong(path) for path in waiting):
+            return True
         seen = self._seen_live(waiting)
         return seen is not None and any(self._lived_in(path, seen) for path in waiting)
 
@@ -285,7 +288,7 @@ class DirtyTier:
         queues = (by_turn, in_use) if self._turn_first else (in_use, by_turn)
         self._turn_first = not self._turn_first
         mixed = dict.fromkeys(path for pair in zip(*queues, strict=True) for path in pair)
-        return sorted(mixed, key=lambda path: path in self._answers and not self._overlong(path))
+        return sorted(mixed, key=lambda path: path in self._answers and path not in self._put_off)
 
     def _claim_if_due(self, paths: list[str]) -> bool:
         if self._running:

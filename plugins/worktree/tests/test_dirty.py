@@ -475,6 +475,18 @@ class TestAQuietTreeWaits:
         assert yard.reads == ["/a"]
         assert yard.poll()["/a"] is True
 
+    def test_and_at_once_too_while_its_answer_is_still_young(self):
+        yard = Yard("/busy", *(f"/{n}" for n in range(100)))
+        yard.sessions = {"/busy"}
+        yard.poll()
+        yard.pass_time(200)  # put off by now, in the long rest of a large repository, and still called clean
+        assert yard.tier.ages(["/7"])["/7"] < CLEAN_SECONDS and yard.poll()["/7"] is False
+        yard.reads.clear()
+        yard.dirty["/7"] = True
+        yard.sessions.add("/7")
+        yard.poll()
+        assert yard.reads[0] == "/7" and yard.poll()["/7"] is True
+
     def test_the_last_save_of_a_session_that_left_is_read(self):
         yard = Yard("/a")
         yard.sessions = {"/a"}
