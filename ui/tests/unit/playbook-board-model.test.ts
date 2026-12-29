@@ -14,6 +14,7 @@ import {
     parallel_runs,
     redo,
     tidy,
+    wrap_board,
     connect,
     going_for,
     needs_text,
@@ -207,6 +208,34 @@ test('parallel runs are opt-in and undo restores the original body', () => {
     assert.equal(parallel.body.parallel, true);
     assert.equal(parallel_runs(parallel, false).body.parallel, false);
     assert.deepEqual(undo(parallel).body, UPDATE);
+});
+
+test('wrapping follows the dependency chain around the corners and responds to the available rectangle', () => {
+    const steps = Array.from({ length: 10 }, (_, i) => ({
+        ...UPDATE.steps[0]!, id: 's' + i, after: i ? ['s' + (i - 1)] : [], position: { x: i * 320, y: 0 },
+    }));
+    const saved = structuredClone(steps);
+    const wrap = (width: number, height: number) => wrap_board(steps.toReversed(), new Map(), new Map(), { width, height });
+    const square = wrap(620, 620);
+    const wide = wrap(1500, 250);
+    const rows = (places: typeof square) => new Set([...places.values()].map(({ position }) => position.y)).size;
+    assert.equal(rows(square), 5);
+    assert.equal(rows(wide), 2);
+    assert.equal(square.get('s1')!.position.x, square.get('s2')!.position.x);
+    assert.ok(square.get('s2')!.reverse);
+    assert.ok(square.get('s3')!.position.x < square.get('s2')!.position.x);
+    assert.deepEqual(steps, saved);
+});
+
+test('wrap keeps parallel dependencies together and leaves room for resized cards and long questions', () => {
+    const positions = wrap_board(UPDATE.steps, new Map([['fern', 400]]), new Map([['fern', 210]]), { width: 1000, height: 320 });
+    const fern = positions.get('fern')!.position;
+    const moss = positions.get('moss')!.position;
+    const review = positions.get('review')!.position;
+    assert.equal(fern.x, moss.x);
+    assert.ok(moss.y > fern.y + 210);
+    assert.ok(review.x > fern.x + 400);
+    assert.ok(review.y > fern.y && review.y < moss.y);
 });
 
 test('tidy wraps long chains, keeps a fork together and preserves the wire order and edges', () => {

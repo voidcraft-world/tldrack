@@ -792,6 +792,34 @@ test('one drag covers a third directory, including the instruction, settings and
     expect(flow.props('nodes')).toHaveLength(4);
 });
 
+test('Wrap fits a run in rows and restores its saved layout without changing the selected step or playbook', async () => {
+    observe_board();
+    on = true;
+    const steps = Array.from({ length: 10 }, (_, i) => ({
+        ...UPDATE.steps[0], id: 's' + i, title: 'Inspect ' + i, after: i ? ['s' + (i - 1)] : [], position: { x: i * 320, y: 0 },
+    }));
+    const run = bridge.start(bridge.write({ ...UPDATE, steps }).id);
+    const target = { playbook: run.playbook, run: run.id, step: 's4' };
+    const page = mount(PlaybookBoard, { props: { target }, attachTo: document.body });
+    await vi.waitFor(() => expect(page.findAll('.step')).toHaveLength(10));
+    const flow = page.getComponent(VueFlow);
+    const positions = () => flow.props('nodes')!.map(({ position }) => position);
+    const original = positions();
+    const wrap = page.get('button[aria-label="Wrap"]');
+    await wrap.trigger('click');
+    expect(wrap.attributes('aria-pressed')).toBe('true');
+    expect(new Set(positions().map(({ y }) => y)).size).toBeGreaterThan(1);
+    expect(flow.props('edges')).toHaveLength(9);
+    expect(page.get('.details h3').text()).toBe('Inspect 4');
+    expect(page.get('.step .tags').text()).toContain('01');
+    expect(page.find('.step .path').exists()).toBe(false);
+    await wrap.trigger('click');
+    expect(positions()).toEqual(original);
+    expect(page.get('.step .path').text()).toBe(directories[0]);
+    expect(bridge.actions()).toEqual([]);
+    page.unmount();
+});
+
 test('shift click selects a group, a drag moves the whole group and tidy follows the lines', async () => {
     const { page, flow, button } = await board_page();
     await page.findAll('.step')[1].trigger('click', { shiftKey: true });
