@@ -61,6 +61,7 @@ function device(overrides: Partial<DeviceSample> = {}): DeviceSample {
         session_memory: null,
         jobs: null,
         lease: null,
+        test_gate: null,
         disk: null,
         power: null,
         thermal: null,
@@ -328,6 +329,33 @@ describe("a machine's resource lease", () => {
         assert.equal(lease_of({ v: 2 }), undefined);
         assert.equal(lease_of(null), undefined);
         assert.equal(device_rows(state(device()))[0].lease, undefined, 'a device that does not report it grows no line');
+    });
+});
+
+describe('the test gate line', () => {
+    const GATE = { days: 3, runs: 12, files: 200, ran: 40, reused: 140, joined: 0, left: 20, saved_s: 1800, jobs: 9, waited: 2, waited_s: 120, reuse_off: null, error: null };
+    const line = (raw: unknown) => device_rows(parse_devices({ sample_s: 2, devices: [{ name: 'local', local: true, state: 'up', cores: 10, test_gate: raw }] })!)[0].test_gate;
+
+    test('says the shares, and the counts in the sentence', () => {
+        const row = line(GATE);
+        assert.equal(row?.summary, '70% reused · 20% ran · 10% left · 2 waited');
+        assert.equal(row?.warn, false);
+        assert.match(row?.title ?? '', /^Test gate, last 3 days: 200 test files asked for in 12 runs · 140 reused a pass \(.+ saved\) · 40 ran · 20 left/);
+        assert.match(row?.title ?? '', /2 of 9 queued jobs waited for a core, .+ in all$/);
+    });
+
+    test('is amber while no pass is reused, and when the command failed', () => {
+        const off = line({ ...GATE, reuse_off: 'a pass did not repeat' });
+        assert.equal(off?.warn, true);
+        assert.match(off?.summary ?? '', /^REUSE OFF · 70% reused/);
+        assert.match(off?.title ?? '', /a pass did not repeat$/);
+        assert.deepEqual(line({ error: 'no such flag' }), { summary: 'no such flag', title: 'Test gate: no such flag', warn: true });
+    });
+
+    test('a quiet gate says so, and a rack without one draws nothing', () => {
+        assert.equal(line({ ...GATE, files: 0, waited: 0 })?.summary, 'none asked for');
+        assert.equal(line({ files: 4, ran: 4 })?.summary, '100% ran', 'a count that is not given is not drawn');
+        for (const absent of [undefined, null, {}, 'x']) assert.equal(line(absent), undefined);
     });
 });
 

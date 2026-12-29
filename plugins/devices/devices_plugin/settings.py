@@ -3,7 +3,7 @@
 The seam and its rules: owned by plugins/README.md — see the note there. What each key means is
 this plugin's README § Settings, and only there; this module validates them. A key that fails
 validation is logged and left at its default, and every default is the one that does less: off,
-no lease readout, no jobs stream, no extra daemons.
+no lease readout, no jobs stream, no test gate, no extra daemons.
 
 While the plugin is off, nothing past `enabled` is read: an off plugin resolves no command and
 touches no file.
@@ -39,6 +39,8 @@ class DevicesSettings:
     lease: Path | None = None
     #: The jobs command, its first word resolved to an absolute path, placeholders intact.
     jobs: tuple[str, ...] | None = None
+    #: The test gate's readout command, its first word resolved to an absolute path (`gate_view.py`).
+    test_gate: tuple[str, ...] | None = None
     #: Command-line substrings of processes launchd adopts on purpose (`sessions.py`).
     daemons: tuple[str, ...] = ()
 
@@ -67,6 +69,7 @@ def parse_settings(raw: Mapping, log: Log) -> DevicesSettings:
         enabled=True,
         lease=_lease(raw.get("lease"), log) if "lease" in raw else None,
         jobs=_jobs(raw.get("jobs"), log) if "jobs" in raw else None,
+        test_gate=_test_gate(raw.get("test_gate"), log) if "test_gate" in raw else None,
         daemons=_daemons(raw.get("daemons"), log) if "daemons" in raw else (),
     )
 
@@ -110,12 +113,23 @@ def _jobs(value: object, log: Log) -> tuple[str, ...] | None:
     if not any(HOST_PLACEHOLDER in word for word in words):
         _reject(log, "jobs", f"must name the host with {HOST_PLACEHOLDER} in one of its words; no jobs readout")
         return None
+    return _command(words, "jobs", "No jobs readout", log)
+
+
+def _test_gate(value: object, log: Log) -> tuple[str, ...] | None:
+    words = _strings(value, MAX_JOBS_ARGS)
+    if words is None:
+        _reject(log, "test_gate", f"must be a list of 1–{MAX_JOBS_ARGS} non-empty strings; no test gate readout")
+        return None
+    return _command(words, "test_gate", "No test gate readout", log)
+
+
+def _command(words: tuple[str, ...], key: str, without: str, log: Log) -> tuple[str, ...] | None:
+    """The command with its first word made absolute, or None when that is nothing to run."""
     program = _resolve(words[0])
     if program is None:
         _reject(
-            log,
-            "jobs",
-            f"runs {words[0]!r}, which is not an executable on the bridge's PATH; give its absolute path. No jobs readout",
+            log, key, f"runs {words[0]!r}, which is not an executable on the bridge's PATH; give its absolute path. {without}"
         )
         return None
     return (program, *words[1:])

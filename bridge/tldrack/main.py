@@ -6989,6 +6989,7 @@ def load_rack_plugins(
         allowed_origins=settings.allowed_origins,
         operator_settings=settings,
         turn_addressees=AddresseeIndex(ledger_dir, workers=lambda: worker_sessions(resolve_rack_db_path())),
+        feature_on=features.on if features is not None else lambda _key: False,
     )
     agent_runtimes = [ClaudeCliRuntime(profiles, plans=agent_plans)] if profiles is not None else []
     source = plugin_sources.resolve_plugin_source(os.environ, plugins_config_path())

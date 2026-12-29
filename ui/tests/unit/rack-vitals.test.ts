@@ -37,7 +37,7 @@ function device(overrides: Partial<DeviceSample> = {}): DeviceSample {
     return {
         name: 'box-2', local: false, state: 'up', os: 'Linux x86_64', cores: 8, cpu_busy: 2, mem_used: 8 * GIB, mem_total: 16 * GIB,
         swap_used: null, swap_total: null, swap_rate: null, gpu_pct: null, gpu_mem_used: null, gpu_mem_total: null, age_s: 0.5,
-        error: null, session_memory: null, jobs: null, lease: null, disk: null, power: null, thermal: null,
+        error: null, session_memory: null, jobs: null, lease: null, test_gate: null, disk: null, power: null, thermal: null,
         ...overrides,
     };
 }

@@ -13,6 +13,8 @@ plugins/README.md § What the context carries — see the note there.
   operator did not write: a plugin that widened its policy with this set must not learn to trust a
   page the operator never named. The bridge's own pages are not in it; a plugin derives those from
   the ports it is handed.
+- `feature_on(key)`: whether one of the bridge's own switches is on now (`features.py` `BRIDGE_FEATURES`), for a
+  plugin's part that has a row on the Settings page. False on a bridge that was given no switches.
 - `turn_addressees()`: who each Laya verdict's turn was for, the operator or another agent
   (`ledger/addressee.py` `Addressees`), or None while the session ledger cannot say. The `laya` plugin
   drops the agents' turns from its REVIEW deck; the rule is owned by ledger/addressee.py — see the note there.
@@ -35,6 +37,7 @@ class RackPluginContext(PluginContext):
     allowed_origins: frozenset[str] = frozenset()
     operator_settings: Settings = field(default_factory=Settings, repr=False)
     turn_addressees: Callable[[], Any] | None = field(default=None, repr=False)
+    feature_on: Callable[[str], bool] = field(default=lambda _key: False, repr=False)
     #: The gated plugins switched on from the Settings page, read once when the context is built:
     #: a yes saved after this start waits for the next one, as the plugin's own setting does.
     page_enabled: frozenset[str] = field(default_factory=features.page_enabled, repr=False)

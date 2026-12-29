@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import tldrack.main as main
+from tldrack.features import TEST_GATE, FeatureSwitches
 from tldrack.plugin_context import RackPluginContext, unclaimed_settings
 from tldrack.settings import Settings, load_settings, parse_settings
 
@@ -51,6 +52,22 @@ def test_a_mounted_plugin_reads_its_own_object_and_the_operator_origins(tmp_path
     assert seen["origins"] == frozenset({"https://rack.example"}), "loopback is never added"
     err = capsys.readouterr().err
     assert "plugins.ghost" in err and "plugins.probe" not in err, "only the unclaimed name is echoed"
+
+
+def test_a_plugin_reads_the_bridges_switches_as_they_are_now(tmp_path, monkeypatch):
+    assert RackPluginContext(status_port=7682, log=lambda _m: None).feature_on(TEST_GATE) is False
+    plugin_dir = tmp_path / "probe"
+    plugin_dir.mkdir()
+    (plugin_dir / "bridge_plugin.py").write_text(
+        PLUGIN.replace('SEEN["origins"]', 'SEEN["feature_on"] = context.feature_on\n    SEEN["origins"]')
+    )
+    monkeypatch.setenv(main.PLUGINS_ENV, str(plugin_dir))
+    switches = FeatureSwitches(tmp_path / "features.json")
+    registry, _dirs = main.load_rack_plugins(7681, 7682, "test", str(tmp_path), None, settings(tmp_path), switches)
+    feature_on = sys.modules[type(registry["probe"]).__module__].SEEN["feature_on"]
+    assert feature_on(TEST_GATE) is False
+    switches.save({"set": {TEST_GATE: True}})
+    assert feature_on(TEST_GATE) is True
 
 
 def test_unclaimed_names_are_the_ones_no_plugin_answers_to(tmp_path):
