@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
 import { Raycaster, Vector2, Vector3, type Object3D, type PerspectiveCamera } from 'three';
+import { SCENE_KEY } from '../../src/agent-office/agent-scenery.ts';
 import { RACK_PREFS_KEY } from '../../src/config/rack-prefs.ts';
 import AgentOfficeView from '../../src/agent-office/AgentOfficeView.vue';
 import { surface_hit } from '../../src/agent-office/office-surface.ts';
@@ -15,6 +16,7 @@ vi.mock('three', async (original) => ({
             return { getParameter: () => [4096, 4096] };
         }
         setDrawingBufferSize() {}
+        clearDepth() {}
         render(object: Object3D, camera: PerspectiveCamera) {
             drawn = object;
             view = camera;
@@ -26,11 +28,13 @@ vi.mock('three', async (original) => ({
 }));
 
 afterEach(() => {
+    localStorage.removeItem(SCENE_KEY);
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
 });
 
-function setup_camera() {
+function setup_camera(floating = true) {
+    if (!floating) localStorage.setItem(SCENE_KEY, 'desks');
     let frame: FrameRequestCallback;
     vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => {
         frame = fn;
@@ -70,7 +74,7 @@ function setup_camera() {
 }
 
 function mount_office(embedded = false) {
-    const frame = setup_camera();
+    const frame = setup_camera(false);
     const rack = { sessions: [{ session: 'alpha', state: 'busy' as const, live: true }], focused: null, reachable: true, frozen: false };
     const page = mount(AgentOfficeView, { attachTo: document.body, props: { rack, embedded } });
     const canvas = page.get('canvas').element;
@@ -274,7 +278,12 @@ test('right drag switches between a floor grab and looking in place as zoom chan
 });
 
 const row = (session: string) => ({ session, state: 'busy' as const, live: true });
-const rack_of = (names: string[], focused: string | null) => ({ sessions: names.map(row), focused, reachable: names.length > 0, frozen: false });
+const rack_of = (names: string[], focused: string | null) => ({
+    sessions: names.map(row),
+    focused,
+    reachable: names.length > 0,
+    frozen: false,
+});
 
 test('the bottom row follows the current desk and clears when its session disappears', async () => {
     const { page, rack } = mount_office(true);
@@ -385,7 +394,15 @@ test('a left drag turns round the surface it took hold of', async () => {
     canvas.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', bubbles: true }));
     const left = (type: string, x: number, y: number) =>
         canvas.dispatchEvent(
-            new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: 25 + x, clientY: 10 + y, bubbles: true })
+            new PointerEvent(type, {
+                pointerId: 1,
+                pointerType: 'mouse',
+                button: 0,
+                buttons: 1,
+                clientX: 25 + x,
+                clientY: 10 + y,
+                bubbles: true,
+            })
         );
     const facing = view.getWorldDirection(new Vector3());
     const raycaster = new Raycaster();
@@ -490,7 +507,10 @@ test('a pinch travels past the point the camera orbits, toward what is between t
 
 test('embedded overview follows the selected room, restores all desks and opens the terminal', async () => {
     const { page, rack, tick } = mount_office(true);
-    const sessions = [{ ...rack.sessions[0], repo: 'one', cwd: '/projects/one' }, { ...rack.sessions[0], repo: 'two', session: 'beta', state: 'attention' as const }];
+    const sessions = [
+        { ...rack.sessions[0], repo: 'one', cwd: '/projects/one' },
+        { ...rack.sessions[0], repo: 'two', session: 'beta', state: 'attention' as const },
+    ];
     await page.setProps({ compact: true, rack: { ...rack, sessions, focused: 'alpha' } });
     tick();
     const summary = () => page.get('.office__summary');
@@ -507,5 +527,33 @@ test('embedded overview follows the selected room, restores all desks and opens 
     expect(wall.attributes('aria-pressed')).toBe('true');
     await page.get('.office__title').trigger('click');
     expect(page.emitted('focus')).toHaveLength(1);
+    page.unmount();
+});
+
+test('floating is the default in a fresh browser, with live activity, scene and motion controls', async () => {
+    const frame = setup_camera();
+    const rack = {
+        ...rack_of(['alpha', 'beta', 'gamma'], 'alpha'),
+        sessions: [{ ...row('alpha'), activity: { zone: 'codebase', tool: 'Read', detail: null } }, row('beta'), row('gamma')],
+    };
+    const page = mount(AgentOfficeView, { props: { rack, compact: true } });
+    let at = performance.now();
+    const tick = () => frame((at += 60));
+    tick();
+    expect(drawn.getObjectByName('floating-bot')).toBeTruthy();
+    expect(drawn.getObjectByName('gesture-read')).toBeTruthy();
+    expect(drawn.getObjectByName('desk-screen')).toBeUndefined();
+    await page.get('[aria-label="Scene settings"]').trigger('click');
+    await page.get('[aria-label="Agent motion"]').setValue('still');
+    await page.get('[aria-label="Background angle"]').setValue('65');
+    await page.get('[aria-label="Scene background"]').setValue('meadow');
+    tick();
+    expect(localStorage.getItem(SCENE_KEY)).toBe('meadow');
+    await page.get('[aria-label="Scene background"]').setValue('desks');
+    tick();
+    expect(drawn.getObjectByName('desk-screen')).toBeTruthy();
+    await page.get('[aria-label="Scene background"]').setValue('rings');
+    tick();
+    expect(drawn.getObjectByName('floating-bot')).toBeTruthy();
     page.unmount();
 });

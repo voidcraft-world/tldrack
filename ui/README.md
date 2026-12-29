@@ -8,7 +8,7 @@ can import the same modules as a package.
 | `index.html` | The rack: every agent session as a row, beside one live terminal |
 | `review.html` | Laya review: grade Laya's verdicts, one card or one conversation at a time |
 | `diagram.html` | How the rack works, one diagram per tab (the rack's ⌗ HOW button) |
-| `office.html` | Every agent at a desk, in 3D (the rack's office button) |
+| `office.html` | Floating agents in 3D (the rack's office button) |
 | `evals.html` | The eval results: one results file from `bench/results/`, eight panels |
 | `settings.html` | The rack's settings: setup, features, plugins, the terminal's appearance, launch directories (the rack's ALL SETTINGS button) |
 | `training.html` | Compare local Laya snapshots and benchmark models, and review retraining results |
@@ -75,9 +75,18 @@ Older or stock ttyd pages still get the rack-driven effects.
 ## The office
 
 The Canvas strip and `office.html` share one renderer. FIT floats over the scene.
+Agents float at different heights and depths. They keep their places as their work changes.
+Reading sends pages around the agent, writing fills and releases a page, and shell commands
+bring up two streams of bytes. A raised hand takes priority when the operator is needed.
+
+Open **Scene** to turn the background, choose a landscape or sky, or bring back **Classic desks**.
+The browser remembers the scene. **Quiet** slows work away from the selected, hovered or waiting
+agents. **Lively** moves every agent. **Still**, rack quiet mode and reduced motion hold the poses.
+The wall monitor is optional in the floating view.
+
 The wheel or a pinch travels toward the cursor, slows near a surface and crosses it if you keep going. A left drag
 turns round what it took hold of. W flies toward the cursor and steers near the edges; a released key coasts.
-A right-click focuses a screen or an island. The arrows beside FIT, and the mouse's side buttons, go back and
+F focuses an agent. Right-click an agent for actions or a screen or island for focus. The arrows beside FIT, and the mouse's side buttons, go back and
 forward through the views a row, a focus or FIT left. Pressing a row moves the camera to that agent;
 a focus the rack restores by itself does not.
 Names are perspective-scaled 3D nameplates. They grow by at most 50% or shift a short distance only
@@ -91,7 +100,7 @@ floating names and floor inscriptions have a thin dark outline, and names have a
 backing. Rendering quality is owned by `src/agent-office/office-render-quality.ts`; texture painting
 is owned by `src/engine/terminal/agent-office-scene.ts`.
 
-Each room is cut into up to three bands, left to right: NEEDS YOU, WORKING, IDLE. An agent sits in the
+In Classic desks each room is cut into up to three bands, left to right: NEEDS YOU, WORKING, IDLE. An agent sits in the
 band its state names and moves when its state crosses one; an empty band takes no floor. A wall monitor
 stands behind the back row with the whole rack on it: the three counts, each account's usage (or that it
 is out), each machine's CPU and memory. The bands are owned by `src/engine/terminal/agent-office-logic.ts`

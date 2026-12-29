@@ -5,6 +5,8 @@ import { Box3, MOUSE, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, Web
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ACTIVITY_HISTORIES } from '../agent-rack/use-activity-history.ts';
 import { HOT_ACTIVITY, dependency_vision, thermal_vision, type Vision } from '../engine/terminal/office-vision.ts';
+import { floating_layout } from '../engine/terminal/floating-agents.ts';
+import { SCENES, SCENE_KEY, read_scene, create_scenery, type AgentScenery } from './agent-scenery.ts';
 import { AgentOfficeScene } from '../engine/terminal/agent-office-scene.ts';
 import {
     office_band_counts,
@@ -70,7 +72,7 @@ const full_layout = computed<OfficeLayout | null>(() => (rack.value ? build_offi
 const isolate = ref(false);
 const wall = ref(false);
 const current_room = computed(() => full_layout.value?.rooms.find((room) => room.desks.some((d) => d.agent.focused)));
-const layout = computed(() => {
+const seated = computed(() => {
     const data = rack.value;
     const room = current_room.value;
     if (!isolate.value || !room || !data) return full_layout.value;
@@ -79,6 +81,53 @@ const layout = computed(() => {
         data.sessions.filter((s) => members.has(s.session)),
         data.focused
     );
+});
+const background = ref<ReturnType<typeof read_scene>>('rings');
+try {
+    background.value = read_scene(localStorage.getItem(SCENE_KEY));
+} catch {
+    /* Storage can be blocked. */
+}
+const floating = computed(() => background.value !== 'desks');
+const layout = computed(() => (seated.value && floating.value ? floating_layout(seated.value) : seated.value));
+const motion = ref<'quiet' | 'lively' | 'still'>('quiet');
+const angle = ref(0);
+const settings = ref(false);
+let scenery: AgentScenery | null = null;
+function change_scenery() {
+    scenery?.dispose();
+    scenery = background.value === 'desks' ? null : create_scenery(background.value);
+    angle.value = 0;
+}
+watch(background, () => {
+    try {
+        localStorage.setItem(SCENE_KEY, background.value);
+    } catch {
+        /* Keep the current choice in memory. */
+    }
+    if (renderer) change_scenery();
+});
+watch(floating, () => {
+    if (!scene || !office) return;
+    leave_focus();
+    cancel_drag();
+    clear_hover();
+    close_menu();
+    stop_flight();
+    scene.remove(office.group);
+    office.dispose();
+    office = new AgentOfficeScene(true, floating.value);
+    office.group.visible = mode.value === 'office';
+    scene.add(office.group);
+    wall.value = false;
+    user_moved = false;
+    framed_size = '';
+    sent_to = null;
+    awaited = null;
+    history.clear();
+    refresh_views();
+    update_office(layout.value);
+    office.set_vision(vision.value);
 });
 const counts = computed(() => layout.value && office_band_counts(layout.value));
 function change_room(): void {
@@ -193,6 +242,7 @@ function set_mode(next: OfficeMode): void {
     on_pointer_leave();
     leave_focus();
     stop_flight();
+    settings.value = false;
     mode.value = next;
     if (next === 'repo') {
         close_pending = false;
@@ -529,7 +579,7 @@ function focus_under_pointer(pressed = false): void {
         if (pressed) return;
         const desk = desk_for(office.pick(raycaster) ?? rack.value?.focused ?? null);
         if (!desk) return;
-        to = focus_view(view, focus_point(desk), camera.aspect, 4.5);
+        to = focus_view(view, focus_point(desk), camera.aspect, 4.5, floating.value);
     } else if (mode.value === 'repo') {
         const key = repo?.pick(raycaster);
         const slot = repo_layout.value?.islands.find((item) => item.key === key);
@@ -660,7 +710,7 @@ function fit(): void {
             : office && layout.value
               ? office.frame_points(layout.value)
               : [];
-    const view = fit_view(points, camera.aspect);
+    const view = fit_view(points, camera.aspect, floating.value && mode.value === 'office');
     if (!view) return;
     move = null;
     sent_to = null;
@@ -688,7 +738,7 @@ function send_camera(session: string, follow = false): boolean {
     leave_focus();
     stop_flight();
     const from = here();
-    const to = focus_view(from, focus_point(desk), camera.aspect);
+    const to = focus_view(from, focus_point(desk), camera.aspect, floating.value ? 6 : undefined, floating.value);
     // A glide cut short is no stop: the one it left still is.
     if (!follow && !move) depart(from, to);
     move = { from, to, at: performance.now(), held: 0 };
@@ -726,7 +776,7 @@ function follow_camera(): void {
         return;
     }
     const point = focus_point(desk);
-    if (point.x !== sent_to.point.x || point.z !== sent_to.point.z) send_camera(sent_to.session, true);
+    if (point.x !== sent_to.point.x || point.y !== sent_to.point.y || point.z !== sent_to.point.z) send_camera(sent_to.session, true);
 }
 
 watch(
@@ -875,6 +925,7 @@ function hover_island(event: PointerEvent): void {
 }
 
 function on_pointer_down(event: PointerEvent): void {
+    settings.value = false;
     // The side buttons are BACK and FORWARD (`on_mouse_up`), no press on the view.
     if (event.button > 2) return event.stopImmediatePropagation();
     renderer?.domElement.focus({ preventScroll: true });
@@ -965,7 +1016,7 @@ function update_office(next: OfficeLayout | null): void {
     update_board();
     // Re-frame while the operator has not taken the camera, and only when the
     // office's footprint changed — never on a state flip.
-    const size = `${next.width.toFixed(1)}x${next.depth.toFixed(1)}`;
+    const size = floating.value ? next.geometry_key : `${next.width.toFixed(1)}x${next.depth.toFixed(1)}`;
     if (mode.value === 'office' && !user_moved && size !== framed_size) {
         framed_size = size;
         fit();
@@ -1007,8 +1058,8 @@ function update_board(): void {
     const aged = stale.value || !rack.value?.reachable || !!rack.value?.frozen;
     office.update_board(
         layout.value,
-        props.compact && !wall.value ? [] : board_lines(layout.value, rack.value?.board, aged),
-        rack.value?.board?.machines ?? [],
+        (props.compact || floating.value) && !wall.value ? [] : board_lines(layout.value, rack.value?.board, aged),
+        floating.value && !wall.value ? [] : (rack.value?.board?.machines ?? []),
         aged
     );
 }
@@ -1023,7 +1074,7 @@ function loop(now: number = performance.now()): void {
     step_flight(now);
     if (!closeup.value?.screen && controls && camera) {
         controls.update();
-        if (camera.position.y < OFFICE_CAMERA.floor_clearance) {
+        if ((!floating.value || mode.value === 'repo') && camera.position.y < OFFICE_CAMERA.floor_clearance) {
             controls.target.y += OFFICE_CAMERA.floor_clearance - camera.position.y;
             camera.position.y = OFFICE_CAMERA.floor_clearance;
         }
@@ -1034,7 +1085,7 @@ function loop(now: number = performance.now()): void {
 
     if (mode.value === 'repo') repo?.tick(now);
     else {
-        office?.tick(now, props.compact, props.quiet);
+        office?.tick(now, props.compact, props.quiet || (floating.value && motion.value === 'still'), motion.value === 'lively');
         const screen = closeup.value?.screen;
         if (screen) frame_screen(screen);
     }
@@ -1042,7 +1093,14 @@ function loop(now: number = performance.now()): void {
     update_clip();
     update_preview();
     if (mode.value === 'office' && !closeup.value?.screen) update_labels(now);
-    if (renderer && camera && scene) renderer.render(closeup.value?.screen ?? scene, camera);
+    if (!renderer || !camera || !scene) return;
+    if (scenery && mode.value === 'office' && !closeup.value?.screen) {
+        scenery.draw(renderer, camera, (angle.value * Math.PI) / 180);
+        renderer.clearDepth();
+        renderer.autoClear = false;
+        renderer.render(scene, camera);
+        renderer.autoClear = true;
+    } else renderer.render(closeup.value?.screen ?? scene, camera);
 }
 // A new quality is a new buffer size, and it lands on the next frame with no remount.
 watch(quality, () => resize_buffer?.());
@@ -1074,7 +1132,8 @@ onMounted(() => {
     el.appendChild(renderer.domElement);
     camera = new PerspectiveCamera(OFFICE_CAMERA.fov_deg, 1, OFFICE_CAMERA.near_min, OFFICE_CAMERA.far_max);
     scene = new Scene();
-    office = new AgentOfficeScene();
+    change_scenery();
+    office = new AgentOfficeScene(true, floating.value);
     scene.add(office.group);
     controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -1131,7 +1190,7 @@ onMounted(() => {
     canvas.tabIndex = 0;
     canvas.setAttribute(
         'aria-label',
-        '3D camera. Right drag to pan nearby surfaces or look around. W to fly toward the cursor, S to back away, A and D to move sideways, Space to rise, Shift to descend, F or right-click to focus, Escape to return.'
+        '3D camera. Right drag to pan nearby surfaces or look around. W to fly toward the cursor, S to back away, A and D to move sideways, Space to rise, Shift to descend, F to focus, right-click an agent for actions, Escape to return.'
     );
     canvas.addEventListener('pointerdown', on_pointer_down, { signal, capture: true });
     canvas.addEventListener('pointermove', on_pointer_move, { signal });
@@ -1178,6 +1237,7 @@ onBeforeUnmount(() => {
     cancel_drag();
     listeners.abort();
     controls?.dispose();
+    scenery?.dispose();
     office?.dispose();
     repo?.dispose();
     repo = null;
@@ -1194,28 +1254,64 @@ function state_color(agent: OfficeAgent): string {
     <div class="office" :class="{ 'office--embedded': embedded }" aria-label="3D agent office">
         <div ref="host" class="office__stage" />
 
-        <div v-if="show_lens && layout?.agents" class="office__vision">
-            <select
-                v-model="lens"
-                aria-label="Office vision"
+        <div v-if="mode === 'office' && !unavailable && !closeup?.screen" class="office__vision">
+            <button
+                type="button"
                 class="fui-control office__lens"
-                title="Dependency Vision follows the hovered or selected team. Thermal Vision shades desks by the chosen metric."
+                aria-label="Scene settings"
+                :aria-expanded="settings"
+                @click="settings = !settings"
             >
-                <option value="standard">Standard</option>
-                <option value="links">Team links</option>
-                <optgroup label="Thermal Vision">
-                    <option value="activity">Activity</option>
-                    <option value="context">Context</option>
-                    <option value="cpu">CPU</option>
-                </optgroup>
-            </select>
-            <div v-if="thermal && vision" class="office__legend">
-                <span>0</span><span class="office__scale"></span>{{ lens === 'activity' ? `${HOT_ACTIVITY}+ / min` : '100%' }}
-                <span class="office__stripe"></span>Needs you
+                Scene {{ settings ? '▴' : '▾' }}
+            </button>
+            <div v-if="settings" class="fui-panel office__options" @keydown.esc="settings = false">
+                <label
+                    >Scene<select v-model="background" class="office__lens" aria-label="Scene background">
+                        <optgroup label="Floating agents">
+                            <option v-for="(label, key) in SCENES" :key="key" :value="key">{{ label }}</option>
+                        </optgroup>
+                        <option value="desks">Classic desks</option>
+                    </select></label
+                >
+                <template v-if="floating">
+                    <label
+                        >Motion<select v-model="motion" class="office__lens" aria-label="Agent motion">
+                            <option value="quiet">Quiet</option>
+                            <option value="lively">Lively</option>
+                            <option value="still">Still</option>
+                        </select></label
+                    >
+                    <label
+                        >View angle<input type="range" v-model.number="angle" min="-180" max="180" aria-label="Background angle"
+                    /></label>
+                    <button v-if="!compact" type="button" :aria-pressed="wall" class="fui-control office__lens" @click="toggle_wall">
+                        {{ wall ? 'Hide' : 'Show' }} wall monitor
+                    </button>
+                </template>
             </div>
-            <div v-else-if="vision?.links.length" class="office__legend">
-                <span class="office__out">→ Worker</span><span class="office__back">← Done / waiting</span>
-            </div>
+            <template v-if="show_lens && layout?.agents">
+                <select
+                    v-model="lens"
+                    aria-label="Office vision"
+                    class="fui-control office__lens"
+                    title="Dependency Vision follows the hovered or selected team. Thermal Vision shades agents by the chosen metric."
+                >
+                    <option value="standard">Standard</option>
+                    <option value="links">Team links</option>
+                    <optgroup label="Thermal Vision">
+                        <option value="activity">Activity</option>
+                        <option value="context">Context</option>
+                        <option value="cpu">CPU</option>
+                    </optgroup>
+                </select>
+                <div v-if="thermal && vision" class="office__legend">
+                    <span>0</span><span class="office__scale"></span>{{ lens === 'activity' ? `${HOT_ACTIVITY}+ / min` : '100%' }}
+                    <span class="office__stripe"></span>Needs you
+                </div>
+                <div v-else-if="vision?.links.length" class="office__legend">
+                    <span class="office__out">→ Worker</span><span class="office__back">← Done / waiting</span>
+                </div>
+            </template>
         </div>
         <!-- OFFICE | REPO sits one slot left of FIT. What it says and when it is dead: owned by repo-mode.ts — see the note there. -->
         <div v-if="!unavailable && !closeup?.screen" class="office__tools">
@@ -1225,10 +1321,10 @@ function state_color(agent: OfficeAgent): string {
                 </button>
                 <div :id="help_id" role="tooltip" class="fui-panel office__keys">
                     <b>W</b> Fly to the cursor <b>S A D</b> Back / sideways <b>Space / Shift</b> Up / down <b>F</b>
-                    {{ mode === 'office' ? 'Focus screen or desk' : 'Focus island' }} <b>Right-click</b>
-                    {{ mode === 'office' ? 'Focus screen' : 'Focus island' }} <b>F / Esc</b> Return <b>Drag</b> Orbit <b>Right drag</b> Pan
-                    nearby surfaces or look around <b>Middle drag</b> Pan <b>Wheel / Pinch</b> Zoom to the cursor
-                    <b>Mouse back / forward</b> Previous / next view
+                    {{ mode === 'office' ? (floating ? 'Focus agent' : 'Focus screen or desk') : 'Focus island' }} <b>Right-click</b>
+                    {{ mode === 'office' ? (floating ? 'Agent actions' : 'Actions or focus screen') : 'Focus island' }}
+                    <b>F / Esc</b> Return <b>Drag</b> Orbit <b>Right drag</b> Pan nearby surfaces or look around <b>Middle drag</b> Pan
+                    <b>Wheel / Pinch</b> Zoom to the cursor <b>Mouse back / forward</b> Previous / next view
                 </div>
             </div>
             <button
@@ -1298,7 +1394,7 @@ function state_color(agent: OfficeAgent): string {
         <section v-else-if="mode === 'office' && (!rack || layout?.rooms.length === 0)" class="fui-panel office__notice">
             <p class="fui-techtext office__notice-head">{{ rack ? 'NO AGENTS RUNNING' : 'WAITING FOR THE RACK' }}</p>
             <p class="office__notice-body">
-                {{ rack ? 'Start one from the rack’s LAUNCH row — it takes a desk here.' : 'Keep a rack page open. It feeds this window.' }}
+                {{ rack ? 'Start one from the rack’s LAUNCH row.' : 'Keep a rack page open. It feeds this window.' }}
             </p>
         </section>
 
@@ -1432,7 +1528,7 @@ function state_color(agent: OfficeAgent): string {
             <button
                 class="office__title"
                 type="button"
-                :title="compact ? 'Focus terminal' : 'Focus desk'"
+                :title="compact ? 'Focus terminal' : floating ? 'Focus agent' : 'Focus desk'"
                 @click="compact ? emit('focus') : send_camera(current_agent.session)"
             >
                 <span aria-hidden="true">▶</span>
@@ -1461,7 +1557,7 @@ function state_color(agent: OfficeAgent): string {
     position: relative;
     display: grid;
     grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr);
-    container-type: inline-size;
+    container-type: size;
     height: 100%;
     background: #0b0f0e;
     color: var(--color-text-primary, #e4edf2);
@@ -1531,6 +1627,51 @@ function state_color(agent: OfficeAgent): string {
     top: 8px;
     left: 8px;
     z-index: 2;
+}
+.office__options {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    display: grid;
+    gap: 8px;
+    padding: 10px;
+    background: #101918f7;
+    min-width: 218px;
+    max-height: max(75px, calc(100cqh - 112px));
+    overflow: auto;
+    font: 600 13px system-ui;
+}
+.office__options label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.office__options select,
+.office__options input {
+    width: 118px;
+}
+.office__vision > button {
+    margin-right: 4px;
+}
+@container (max-width: 560px) {
+    .office__vision {
+        display: grid;
+        gap: 3px;
+        justify-items: start;
+    }
+    .office__vision > select {
+        max-width: 102px;
+    }
+    .office__options {
+        top: 36px;
+        z-index: 3;
+    }
+}
+@container (max-width: 412px) {
+    .office__vision {
+        top: 48px;
+    }
 }
 .office__lens {
     min-height: 32px;

@@ -76,6 +76,8 @@ export interface OfficeAgent {
 
 export interface OfficeDesk {
     agent: OfficeAgent;
+    /** Vertical offset in the floating view. */
+    y?: number;
     /** Desk or server cabinet centre, office units. */
     x: number;
     z: number;
