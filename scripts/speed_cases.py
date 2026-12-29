@@ -139,7 +139,8 @@ class Metric:
 @dataclass(frozen=True)
 class Case:
     """What a case module holds as `CASE` (module docstring § A CASE IS A MODULE). `files`: what else decides how it
-    measures, from the root of the checkout, such as a browser script."""
+    measures, from the root of the checkout, such as a browser script. `headline`: a sentence of the case's own about a block, such
+    as what it proved. It is printed after the fixture's line, and is never part of the block."""
 
     name: str
     run: Callable[[Trial], None]
@@ -147,6 +148,7 @@ class Case:
     counters: tuple[str, ...] = ()
     must_be_zero: tuple[str, ...] = ()
     files: tuple[str, ...] = ()
+    headline: Callable[[Block], str] | None = None
 
     def __post_init__(self) -> None:
         names = [metric.name for metric in self.metrics]
@@ -555,9 +557,10 @@ def fixture_line(block: Block) -> str:
     )
 
 
-def block_lines(block: Block) -> list[str]:
-    """A block for a person: the fixture, each metric over all its trials with its raw count, the counters and the failures."""
-    out = [fixture_line(block)]
+def block_lines(block: Block, headline: Callable[[Block], str] | None = None) -> list[str]:
+    """A block for a person: the fixture, the case's own `headline`, each metric over all its trials with its raw count, the
+    counters and the failures."""
+    out = [fixture_line(block), *([headline(block)] if headline else [])]
     rest = sorted({name for trial in block.trials for name in trial.counts} - {"rows", "trees", "plans", "leads"})
     if rest:
         first = next(trial for trial in block.trials if trial.counts)

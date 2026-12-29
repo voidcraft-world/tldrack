@@ -3,6 +3,8 @@ started: a trial's rack is a stand-in."""
 
 from __future__ import annotations
 
+import argparse
+import contextlib
 import json
 import stat
 import sys
@@ -322,3 +324,43 @@ def test_a_block_says_its_raw_counts_its_sparse_tails_and_what_was_not_reported(
 def test_a_block_is_json_with_its_format_first_to_be_read(tmp_path):
     body = json.loads(block(result(1, [1.0])).to_json())
     assert body["format"] == speed_cases.FORMAT and body["trials"][0]["samples"]["open"] == [1.0]
+
+
+PRINTED = [
+    "fixture: 1 owned runs with ? rows, ? trees, ? plans, ? open LEAD and 0 foreign writes",
+    "  open: p50 1.00, p95 1.00, worst 1.00 ms, 20 samples, 0 missed",
+    "  rate: not observed, 0 missed",
+]
+
+
+def test_a_block_of_a_case_with_no_headline_prints_what_it_always_did() -> None:
+    whole = block(result(1, [1.0] * 20))
+    assert case().headline is None
+    assert speed_cases.block_lines(whole) == speed_cases.block_lines(whole, case().headline) == PRINTED
+
+
+def test_a_headline_is_printed_under_the_fixture_and_is_no_part_of_the_block_or_of_a_pair() -> None:
+    plain, told = case(), case(headline=lambda of: f"  {len(of.trials)} run")
+    whole = block(result(1, [1.0] * 20))
+    assert speed_cases.block_lines(whole, told.headline) == [PRINTED[0], "  1 run", *PRINTED[1:]]
+    made = [speed_cases.new_block(each, "linux-x86_64-8c", "a" * 40, "p", dict(TOOLS)) for each in (plain, told)]
+    fields = [{**json.loads(each.to_json()), "id": "", "started_at": ""} for each in made]
+    assert fields[0] == fields[1]
+    for each in made:
+        each.trials.append(result(1, [1.0] * 20))
+    assert speed_cases.mismatches(*made) == []
+
+
+@pytest.mark.parametrize("headline", [None, lambda of: f"  {len(of.trials)} run"])
+def test_the_command_prints_the_headline_of_the_case_it_ran_and_only_that(tmp_path, monkeypatch, capsys, headline) -> None:
+    import speed
+    import speed_fixture
+
+    ran = block(result(1, [1.0] * 20))
+    monkeypatch.setattr(speed_cases, "load_case", lambda name: case(headline=headline))
+    monkeypatch.setattr(speed_fixture, "built_product", lambda *_args, **_more: contextlib.nullcontext())
+    monkeypatch.setattr(speed, "run_case", lambda *_args: ran)
+    args = argparse.Namespace(store=tmp_path / "store", case="fixture", tldrack=None, runs=1, json=False)
+    assert speed.run_cases(args, "linux-x86_64-8c", speed.RackOptions(), lambda _line: None) == 0
+    own = [] if headline is None else ["  1 run"]
+    assert capsys.readouterr().out.splitlines() == [PRINTED[0], *own, *PRINTED[1:], "fixture: nothing to compare with yet"]

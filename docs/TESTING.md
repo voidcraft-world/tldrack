@@ -76,6 +76,10 @@ product, so it fails. The contract for a new case: owned by `scripts/speed_cases
 one tab and two, with the 3D view on and off. Its traces stay in the private store and open in Chrome's Performance panel. What it
 measures: owned by `scripts/speed_browser.py`.
 
+`--case freshness` also needs a browser: Google Chrome, or `TLDRACK_E2E_BROWSER=bundled`. It changes five sources as they really
+change and times each one until its own row is painted. A run takes minutes, because the rack asks GitHub about open pull requests
+once a minute. What its times mean, and which failure is the product's: owned by `scripts/speed_freshness.py` (see the note there).
+
 `--case bridge` says where the bridge's time goes, about six minutes a run. `python3 scripts/speed_bridge.py` then prints what each
 route did in its newest block and who started which command. What it measures: owned by `scripts/speed_bridge.py`.
 

@@ -52,6 +52,9 @@ WHAT A TEST CONTROLS, in `<root>/review-double/`:
   "branch": "FIX-…", "head": "<40 hex>"}`, with `checks` (`green`, `red`, `running` or `none`), `merges: false` for a conflict and
   the `files` it changes, where a test wants another than green, true and one source file, and the `title` and `body` a review
   of it reads. Its merge makes it `landed`;
+- `index.json` is GitHub's own list of the repository's pull requests, as rows of `gh pr list --json`: while it is there `gh` is
+  logged in and answers that list, open or all, and the merge words of those in it. `index-answers.jsonl` gets a line for each
+  list it gave, with the states in it and when, on the clock of `time.monotonic_ns`. Absent, both fail, as they always did here;
 - `checkmark`, while it exists, stands in for Laya: every turn that ends draws the ✅ on its row. Absent, none is judged;
 - `unavailable`, while it exists, takes the login away: the capability is `no_login`, as on a normal bridge.
 """
@@ -242,7 +245,7 @@ while True:
 #: of a pull request that a test described, at the commit named there, open and with green checks. Everything else fails.
 GH = """\
 #!{python}
-import json, os, sys
+import json, os, re, sys, time
 
 HOST, STATES = "https://github.com/", dict(landed="MERGED", open="OPEN", closed="CLOSED")
 CHECKS = dict(green=("COMPLETED", "SUCCESS"), red=("COMPLETED", "FAILURE"), running=("IN_PROGRESS", ""))
@@ -256,6 +259,27 @@ except FileNotFoundError:
 
 def option(name):
     return asked[asked.index(name) + 1] if name in asked[:-1] else None
+
+
+def listed():  # the repository's own list, as the worktree plugin asks for it. None: no test wrote one
+    try:
+        with open(os.path.join({here!r}, "index.json"), encoding="utf-8") as file:
+            rows = json.load(file)
+    except FileNotFoundError:
+        return None
+    if asked == ["auth", "status"]:
+        return "Logged in to github.com", None
+    if asked[:2] == ["pr", "list"] and option("--state") in ("all", "open"):
+        rows = [row for row in rows if option("--state") == "all" or row["state"] == "OPEN"]
+        fields = option("--json").split(",")
+        return json.dumps([{{name: row.get(name) for name in fields}} for row in rows]), dict(
+            asked=option("--state"), states={{str(row["number"]): row["state"] for row in rows}})
+    if asked[:2] == ["api", "graphql"]:
+        wanted = set(map(int, re.findall("pullRequest\\(number:([0-9]+)\\)", " ".join(asked))))
+        ready = dict(isDraft=False, mergeable="MERGEABLE", mergeStateStatus="CLEAN", reviewDecision=None, commits=dict(nodes=[]))
+        found = {{"p%d" % row["number"]: dict(ready, number=row["number"], state=row["state"]) for row in rows if row["number"] in wanted}}
+        return json.dumps(dict(data=dict(repository=found))), None
+    return None
 
 
 def rollup(one):
@@ -314,6 +338,13 @@ def files(one):
     return one.get("files", ["src/shop.py"])
 
 
+of_list = listed()
+if of_list:
+    print(of_list[0], flush=True)
+    if of_list[1]:
+        with open(os.path.join({here!r}, "index-answers.jsonl"), "a", encoding="utf-8") as file:
+            file.write(json.dumps(dict(of_list[1], monotonic_ns=time.monotonic_ns())) + "\\n")
+    sys.exit()
 said = answer() if len(asked) > 2 else None
 if said is None:
     sys.exit("gh: Not Found (HTTP 404)")
