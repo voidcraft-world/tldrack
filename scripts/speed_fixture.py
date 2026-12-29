@@ -664,8 +664,9 @@ def lineage_of(client: Client, session: str) -> str:
 
 def open_lead_run(
     client: Client, python: str, plan: Mapping[str, Any], plan_path: str, agents: Mapping[str, Agent], spec: Spec
-) -> str:
-    """The LEAD run (module docstring): its launch and spawns are `lead_double.py`'s, everything after them the bridge's own."""
+) -> tuple[str, dict[str, str]]:
+    """The LEAD run (module docstring) and the headers its LEAD speaks with: its launch and spawns are `lead_double.py`'s,
+    everything after them the bridge's own."""
     lead = f"{PREFIX}lead"
     pages = [step["id"] for step in plan["steps"]]
     key_of_plan = next(row["key"] for row in client.need("/plans")["plans"] if row["path"] == plan_path)
@@ -713,7 +714,7 @@ def open_lead_run(
         until("the first step is closed", closed)
     except speed.SpeedError as exc:
         raise speed.SpeedError(f"{exc} ({refused})") from exc
-    return run
+    return run, headers
 
 
 def reviews_of(client: Client) -> int:
@@ -737,6 +738,8 @@ class BusyRack:
     digest: str
     counts: dict[str, int] = field(default_factory=dict)
     lead_run: str = ""
+    #: What a call of the LEAD's own carries: its pane and its key.
+    lead_headers: dict[str, str] = field(default_factory=dict)
     playbook: dict[str, Any] = field(default_factory=dict)
     plan_paths: list[str] = field(default_factory=list)
 
@@ -811,7 +814,7 @@ def fill(rack: dev_rack.Rack, product: Product, repository: Repository, spec: Sp
     plans = [make_plan(n, spec, mark) for n in range(spec.plans)]
     for path, plan in zip(paths, plans):
         client.need("/plan", {"path": path, "plan": plan})
-    run = open_lead_run(client, product.python, plans[0], paths[0], agents, spec)
+    run, lead_headers = open_lead_run(client, product.python, plans[0], paths[0], agents, spec)
 
     folders = [repository.main, repository.main / "app", repository.main / "docs", repository.main / "lib"]
     saved = [{"label": folder.name, "path": str(folder)} for folder in folders]
@@ -827,7 +830,7 @@ def fill(rack: dev_rack.Rack, product: Product, repository: Repository, spec: Sp
     for agent in agents.values():
         agent.work()
     digest = fixture_digest(spec, SEED, repository.head)
-    busy = BusyRack(rack, product, spec, repository, client, agents, digest, {}, run, playbook, paths)
+    busy = BusyRack(rack, product, spec, repository, client, agents, digest, {}, run, lead_headers, playbook, paths)
     wanted = expected_counts(spec)
 
     def all_there() -> bool:
