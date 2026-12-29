@@ -21,9 +21,7 @@ const props = defineProps<{
 const emit = defineEmits<{ toggle: [] }>();
 
 const heading = computed(() => `DEVICES${props.icons.length ? ` · ${props.icons.length}` : ''}`);
-const press = computed(() =>
-    props.open ? 'Hide CPU and memory per machine (stops sampling them)' : 'Show CPU and memory per machine'
-);
+const press = computed(() => (props.open ? 'Hide CPU and memory per machine (stops sampling them)' : 'Show CPU and memory per machine'));
 const words = computed(() => [heading.value, ...props.icons.map((icon) => icon.title), press.value]);
 </script>
 
@@ -41,7 +39,9 @@ const words = computed(() => [heading.value, ...props.icons.map((icon) => icon.t
             <DeviceGlyph v-for="icon in icons" :key="icon.key" :icon="icon" />
         </span>
         <span v-else>{{ heading }}</span>
-        <span v-if="flag" :class="['devices-head__flag', { 'devices-head__flag--bad': flag.bad }]" :title="flag.title">{{ flag.text }}</span>
+        <span v-if="flag" :class="['devices-head__flag', { 'devices-head__flag--bad': flag.bad }]" :title="flag.title">{{
+            flag.text
+        }}</span>
         <span aria-hidden="true">{{ open ? '▾' : '▸' }}</span>
     </button>
 </template>
