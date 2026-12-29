@@ -57,6 +57,7 @@ from pathlib import Path
 
 from tldrack import checkouts, paths, plan_doc
 from tldrack.atomic_store import atomic_write
+from tldrack.lead.state_reuse import Once
 from tldrack.plan_doc import PlanError
 
 #: The mirror is also the rack's list of plans (the PLANS page), so it is sized as a library: a
@@ -97,13 +98,36 @@ def directory_of(path: str) -> str:
     return tree.main if tree is not None else root
 
 
-def same_file(left: str, right: str) -> bool:
-    return left == right or os.path.realpath(left) == os.path.realpath(right)
-
-
 def _moment(value: object) -> float | None:
     """Epoch seconds as stored, or None: an index from before the mark has no such key."""
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _resolver() -> Once[str, str]:
+    """What file each path means on the disk now, resolved once for as long as the answer is wanted."""
+    return Once(os.path.realpath)
+
+
+class PlanLook:
+    """`PlanStore.plan_for_path` for ONE request that asks it of many runs: each path is resolved on the disk once, and each
+    answer kept, for as long as this object lives. Never keep one past its request: a link may move with no push to say so
+    (lead/state_reuse.py owns the policy). It answers `key`, `path` and `plan` alone; the rest of a row is for who shows it."""
+
+    def __init__(self, store: PlanStore) -> None:
+        self._store = store
+        self._real = _resolver()
+        self._found: Once[str, dict | None] = Once(self._look)
+
+    def _look(self, path: str) -> dict | None:
+        with self._store._lock:
+            key = self._store._key_for(path, self._real)
+            if key is None:
+                return None
+            row = self._store._plans[key]
+            return {"key": key, "path": row["path"], "plan": row["plan"]}
+
+    def __call__(self, path: object) -> dict | None:
+        return self._found(path) if isinstance(path, str) and path else None
 
 
 class PlanStore:
@@ -274,12 +298,25 @@ class PlanStore:
         if not isinstance(path, str) or not path:
             return None
         with self._lock:
-            for key, row in self._plans.items():
-                if same_file(row["path"], path):
-                    return self._row(key)
-            imported = [key for key, row in self._plans.items() if same_file(row["plan"].get("imported_from") or "", path)]
-            newest = max(imported, key=lambda key: self._plans[key]["synced_at"], default=None)
-            return self._row(newest) if newest is not None else None
+            key = self._key_for(path, _resolver())
+            return self._row(key) if key is not None else None
+
+    def look(self) -> PlanLook:
+        """`plan_for_path` for one request that asks it many times."""
+        return PlanLook(self)
+
+    def _key_for(self, path: str, real: Callable[[str], str]) -> str | None:
+        """The caller holds the lock. `real` resolves a path, so it is asked of the disk only when the words differ."""
+
+        def same(other: str) -> bool:
+            return other == path or real(other) == real(path)
+
+        for key, row in self._plans.items():
+            if same(row["path"]):
+                return key
+        sources = ((key, row["plan"].get("imported_from")) for key, row in self._plans.items())
+        imported = [key for key, source in sources if source and same(source)]
+        return max(imported, key=lambda key: self._plans[key]["synced_at"], default=None)
 
     def plan_of_follower(self, lineage_id: object) -> dict | None:
         if not isinstance(lineage_id, str):
