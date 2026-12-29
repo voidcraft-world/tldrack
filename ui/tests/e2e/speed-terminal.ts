@@ -423,8 +423,11 @@ export async function open_terminal({ page, heard, stand_ins, path, button, sess
     const miss = (why: string): Missed => new Missed(`${path}: ${why}`, sent.length, wrong_pane);
 
     if (!target || !pane) throw miss('no terminal of the right session was opened');
-    const others = aims.filter(({ src }) => arg_of(src) !== target).map(({ src }) => arg_of(src));
-    if (others.length) throw miss(`the terminal was pointed at ${others.length} other sessions on the way`);
+    if (aims.some(({ src }) => arg_of(src) !== target)) {
+        const from = events.find(({ kind }) => kind === 'pressed')?.at ?? NaN;
+        const way = aims.map(({ src, at }) => `${arg_of(src)} at ${Math.round(at - from)} ms`).join(', ');
+        throw miss(`the terminal was not only pointed at ${target}: ${way}`);
+    }
     const last = <K extends Said['kind']>(kind: K): Extract<Event_, { kind: K }> | undefined => events.findLast((event): event is Extract<Event_, { kind: K }> => event.kind === kind);
     const found = { pressed: last('pressed'), aimed: last('aimed'), loaded: last('loaded'), focused: last('focused'), shown: last('shown'), replied: last('replied') };
     const absent = Object.entries(found).filter(([, event]) => !event).map(([name]) => name);

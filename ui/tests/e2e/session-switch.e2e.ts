@@ -274,7 +274,7 @@ describe('a session switch', () => {
         });
 
         test("another session's terminal is no answer, and its keys are counted", async () => {
-            await assert.rejects(press(HERE, THERE, 3_000), (error) => error instanceof Missed && error.wrong_pane > 0 && /other sessions/.test(error.message));
+            await assert.rejects(press(HERE, THERE, 3_000), (error) => error instanceof Missed && error.wrong_pane > 0 && /not only pointed at/.test(error.message));
         });
     });
 
