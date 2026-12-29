@@ -210,6 +210,7 @@ from tldrack.restore import find_transcript, open_conversations, plan_restore, r
 from tldrack.session_engine import DoneSessions
 from tldrack.session_lineage import lineage_args
 from tldrack.decision_secret import (
+    NO_OPERATOR_PROOF,
     SECRET_HEADER,
     DecisionSecret,
     answer_refusal,
@@ -6909,6 +6910,7 @@ def start_status_server(
     updater: update_mod.Updater | None = None,
     agent_plans: PlanLedger | None = None,
     tree_use: TreeUse | None = None,
+    decision_secret: DecisionSecret | None = None,
 ) -> None:
     """Bind loopback-only and serve from a daemon thread (dies with ttyd).
 
@@ -6974,6 +6976,7 @@ def start_status_server(
         review_setup=lambda: bridge_review_setup(profiles, agent_plans, usage_limits.highest),
         lesson_reader=lambda rack: SessionReader(rack, rack_path.parent / "reflections"),
         tree_use=tree_use,
+        decision_secret=decision_secret,
     )
     # The listen queue that holds a burst of hooks: owned by tldrack/status_server.py — see the note there.
     server = StatusServer(("127.0.0.1", status_port), handler)
@@ -7077,6 +7080,7 @@ def load_rack_plugins(
     features: FeatureSwitches | None = None,
     agent_plans: PlanLedger | None = None,
     tree_use: TreeUse | None = None,
+    decision_secret: DecisionSecret | None = None,
 ) -> tuple[dict[str, object], list[Path]]:
     """The core's built-ins (local-llm), then the configured plugin dirs (or the
     checkout's defaults: plugin_sources.py), and echo what mounted. This bridge hands local-llm one agent runtime the bare
@@ -7085,6 +7089,13 @@ def load_rack_plugins(
     host-side context (plugin_context.py). Also returns the dirs that actually
     mounted — the freshness watcher's plugin set."""
     settings = settings if settings is not None else Settings()
+    served = page_origins.served_origins((port, status_port), settings.allowed_origins)
+
+    def operator_refusal(headers: Mapping[str, str]) -> str | None:
+        if decision_secret is None:
+            return NO_OPERATOR_PROOF
+        return answer_refusal(headers, decision_secret, lambda origin: page_origins.origin_served(origin, served))
+
     context = RackPluginContext(
         port=port,
         status_port=status_port,
@@ -7097,6 +7108,7 @@ def load_rack_plugins(
         turn_addressees=AddresseeIndex(ledger_dir, workers=lambda: worker_sessions(resolve_rack_db_path())),
         feature_on=features.on if features is not None else lambda _key: False,
         tree_use=tree_use,
+        operator_refusal=operator_refusal,
     )
     agent_runtimes = [ClaudeCliRuntime(profiles, plans=agent_plans)] if profiles is not None else []
     source = plugin_sources.resolve_plugin_source(os.environ, plugins_config_path())
@@ -7138,8 +7150,10 @@ def serve_status(
     agent_plans = PlanLedger()
     # Handed to the plugins now, bound by the handler that knows the answers (tree_use.py).
     tree_use = TreeUse()
+    # One secret reaches the plugins and the handler that hands it to the page (decision_secret.py).
+    decision_secret = DecisionSecret()
     plugins, plugin_dirs = load_rack_plugins(
-        port, status_port, session, start_dir, profiles, settings, features, agent_plans, tree_use
+        port, status_port, session, start_dir, profiles, settings, features, agent_plans, tree_use, decision_secret
     )
     # The checkout's self-update (update.py). Built before the code watch, which asks it whether
     # an update is mid-run (its `busy_reasons`), and bound to that watch once it exists.
@@ -7184,6 +7198,7 @@ def serve_status(
             updater=updater,
             agent_plans=agent_plans,
             tree_use=tree_use,
+            decision_secret=decision_secret,
         )
     except BaseException:
         if freshness is not None:

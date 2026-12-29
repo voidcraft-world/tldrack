@@ -27,11 +27,12 @@ subprocess, no settings past `enabled`. It advertises no routes and answers ever
 `{"error": "off"}`, which is what a bridge without the plugin answers, so the rack's DEVICES
 section simply does not appear.
 
-The host's guard is the whole policy: any client the bridge admits may read, and one it admits to
-write may press START or STOP. A GET cannot amplify cost: it keeps at most one sampler per device
+For a read, the host's guard is the whole policy: any client the bridge admits may ask. A GET cannot amplify cost: it keeps at most one sampler per device
 alive, and each winds down on its own. The two POSTs exist only while the operator has both named
-the commands and switched CLOUD MACHINES on; each runs that command as it is written and takes
-nothing from the request, and one runs at a time.
+the commands and switched CLOUD MACHINES on. They spend the operator's money, so each needs the
+operator's own press (`operator_refusal`, `bridge/tldrack/decision_secret.py`): an agent's shell is
+refused, and so is everybody on a host that cannot tell. Each runs its command as it is written,
+takes nothing else from the request, and one runs at a time.
 """
 
 from __future__ import annotations
@@ -300,17 +301,21 @@ class DevicesPlugin:
         if not self.enabled:
             return 404, dict(OFF_ANSWER)
         if method == "POST" and subpath in CLOUD_ROUTES:
-            return self._press(CLOUD_ROUTES[subpath], query, body)
+            return self._press(CLOUD_ROUTES[subpath], query, body, headers)
         if method != "GET":
             routes = ", ".join((ROUTE, VITALS_ROUTE, DISK_ROUTE, HISTORY_ROUTE))
             return 405, {"ok": False, "plugin": PLUGIN_NAME, "error": f"use GET on {routes}"}
         return self.handle_get(subpath, query)
 
-    def _press(self, verb: str, query: Mapping[str, list[str]], body: dict | None) -> tuple:
-        """202 once the command runs, 409 while one does. The answer is in `cloud.action`, on the next read."""
+    def _press(self, verb: str, query: Mapping[str, list[str]], body: dict | None, headers: Mapping[str, str] | None) -> tuple:
+        """202 once the command runs, 409 while one does, 403 to anybody but the operator (module header). The answer is in `cloud.action`, on the next read."""
         cloud = self._cloud_on()
         if cloud is None:
             return 404, {"ok": False, "plugin": PLUGIN_NAME, "error": "cloud machines are off", "hint": CLOUD_HINT}
+        refusal = getattr(self._context, "operator_refusal", None)
+        why = refusal(headers or {}) if callable(refusal) else "this host cannot tell who presses"
+        if why is not None:
+            return 403, {"ok": False, "plugin": PLUGIN_NAME, "error": f"a cloud machine is the operator's: {why}"}
         if query or body:
             return 400, {"ok": False, "plugin": PLUGIN_NAME, "error": f"/cloud/{verb} takes no argument"}
         refused = cloud.press(verb)

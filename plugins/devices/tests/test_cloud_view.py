@@ -47,6 +47,10 @@ OFF = {**MACHINE, "state": "off", "ssh": None, "started_at": None, "ends_at": No
 LIST = {"machines": [MACHINE], "usd_limit": 10, "usd_total": 1.5, "can_start": True, "why_not": None}
 
 
+#: What the fake bridge takes for the operator's press.
+PROOF = {"x-proof": "operator"}
+
+
 def listing(*machines, **changes):
     return {**LIST, "machines": list(machines), **changes}
 
@@ -67,6 +71,9 @@ class Context:
 
     def feature_on(self, key):
         return self.on and key == FEATURE
+
+    def operator_refusal(self, headers):
+        return None if headers.get("x-proof") == "operator" else "no secret"
 
     def log(self, line):
         self.lines.append(line)
@@ -126,7 +133,7 @@ class World:
         return self.samplers[-1]
 
     def post(self, verb, query=None, body=None):
-        return self.plugin.handle_request("POST", f"/cloud/{verb}", query or {}, body, {})
+        return self.plugin.handle_request("POST", f"/cloud/{verb}", query or {}, body, PROOF)
 
 
 @pytest.fixture
@@ -387,10 +394,18 @@ def test_a_press_needs_the_bridges_own_write_admission(world):
     try:
         assert post({"Origin": "https://example.com"}) == 403 and post({"Host": "example.com"}) == 403
         assert world.ran == []
-        assert post({}) == 202 and world.ran == ["start", "list"]
+        assert post({}) == 403 and world.ran == [], "a plain client is no operator"
+        assert post({"X-Proof": "operator"}) == 202 and world.ran == ["start", "list"]
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_nobody_presses_on_a_host_that_cannot_tell_who_does(world):
+    assert world.plugin.handle_post("/cloud/start", {}, None)[0] == 403, "no headers, no proof"
+    world.context.operator_refusal = None
+    status, body = world.post("start")
+    assert status == 403 and "cannot tell" in body["error"] and world.ran == []
 
 
 def test_a_command_answers_with_its_last_error_line():

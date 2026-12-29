@@ -183,7 +183,8 @@ row says `"cloud": true`. It is **never written to `hosts.json`**: other tools p
 If the file already has its name, that host keeps the row.
 
 **`start` and `stop`** run on `POST /plugin/devices/cloud/start` and `/stop`, exactly as written here: a request that
-carries an argument is refused. One runs at a time, for 30 minutes at the most, and holds a restart of the bridge while
+carries an argument is refused. They spend your money, so they are yours alone: a request must carry the decision secret
+the bridge hands its own page (`bridge/tldrack/decision_secret.py`), and an agent's shell is refused. One runs at a time, for 30 minutes at the most, and holds a restart of the bridge while
 it does. **The rack sets no limit on what a start may cost.** The limit is your command's to keep: it should refuse, exit
 non-zero and say why on stderr, whatever `can_start` said a moment ago. Its last stderr line is shown to any client the
 bridge admits, as are the fields above, so keep an account id or an address out of them.
@@ -279,8 +280,8 @@ printed, plus three keys (`schemas/src/cloud-host.ts` `CloudStatusSchema`).
 and `can_start` is `false`. `action` is the newest press since the bridge started, `null` before one: `running`, `done`
 or `failed`, its age counted from its start while it runs and from its end after.
 
-`POST …/cloud/start` and `…/cloud/stop` answer 202 once the command runs, 409 while either one does, 400 to an argument
-and 404 without both yeses. They pass the bridge's Host and Origin guards like every write.
+`POST …/cloud/start` and `…/cloud/stop` answer 202 once the command runs, 409 while either one does, 400 to an argument,
+403 without the operator's decision secret in `X-VC-Decision-Secret` and an allowed Origin, and 404 without both yeses.
 
 `GET http://127.0.0.1:<status-port>/plugin/devices/disk` is every device's `disk` and nothing else, in the
 same order:

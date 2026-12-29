@@ -19,7 +19,10 @@ export const CLOUD_STATES = ['off', 'launching', 'live', 'reclaiming', 'stopping
 export type CloudState = (typeof CLOUD_STATES)[number];
 export const CLOUD_VERBS = ['start', 'stop'] as const;
 export type CloudVerb = (typeof CLOUD_VERBS)[number];
-/** `POST` with no argument. 202: the command runs. 409: one runs already. 404: not configured, or switched off. */
+/**
+ * `POST` with no argument, and with the operator's decision secret (`decision-secret.ts`): a start spends their money.
+ * 202: the command runs. 409: one runs already. 403: not the operator. 404: not configured, or switched off.
+ */
 export const CLOUD_ROUTES: Readonly<Record<CloudVerb, string>> = {
   start: '/plugin/devices/cloud/start',
   stop: '/plugin/devices/cloud/stop',
