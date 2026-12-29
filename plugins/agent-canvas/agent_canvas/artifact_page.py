@@ -52,15 +52,19 @@ import html
 import json
 from pathlib import Path
 
+# A `srcdoc` page resolves its links against the page around it, so `#part` would open this viewer again inside the
+# sandbox. The viewer therefore starts the output with `<base href="about:srcdoc">`, which makes `#part` a place in the
+# page. The sandbox inherits the viewer's policy, so both admit an `about:` base, and no address a request could go to.
+# The first base wins: one the output carries changes nothing.
 ARTIFACT_CSP = (
     "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; "
     "img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; "
-    "form-action 'none'; base-uri 'none'"
+    "form-action 'none'; base-uri about:"
 )
 VIEWER_CSP = (
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
     "img-src data: blob:; frame-src blob: data: 'self'; connect-src 'none'; "
-    "form-action 'none'; base-uri 'none'"
+    "form-action 'none'; base-uri about:"
 )
 
 
