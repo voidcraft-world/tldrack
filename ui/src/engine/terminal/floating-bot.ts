@@ -12,6 +12,8 @@ import {
     PlaneGeometry,
     RingGeometry,
     CircleGeometry,
+    CanvasTexture,
+    SRGBColorSpace,
     Sprite,
     SpriteMaterial,
 } from 'three';
@@ -64,7 +66,7 @@ function face_parts() {
             [box(1.77, 1.67, 0.21, 0.1), 0x071624, 0, 0, 0.44],
             [box(0.5, 0.12, 0.41, 0.05), steel, 0, 0.98, 0]
         ),
-        display: new PlaneGeometry(1.72, 1.65),
+        display: new PlaneGeometry(1.75, 1.67),
         plinth: shell([disc(1.27, 0.24), slate, 0, 0.15, 0], [disc(1.15, 0.15), ink, 0, 0.34, 0]),
         band: disc(1.255, 0.11),
         lamp: box(0.39, 0.075, 0.27, 0.03),
@@ -92,6 +94,60 @@ function face_parts() {
     };
 }
 
+/** Fit the painted bounds, including status pairs, to one square of glass. Rasterize
+ * once per rack mark so a change of pose never redraws an emoji or uploads a texture. */
+function screen_material(emoji: string) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('agent office: this browser gave no 2D canvas for a screen');
+    ctx.fillStyle = '#061321';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.font = '128px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+    const {
+        actualBoundingBoxLeft: left,
+        actualBoundingBoxRight: right,
+        actualBoundingBoxAscent: up,
+        actualBoundingBoxDescent: down,
+    } = ctx.measureText(emoji);
+    const scale = 218 / Math.max(left + right, up + down, 1);
+    ctx.scale(scale, scale);
+    ctx.fillStyle = '#ccfaff';
+    ctx.shadowColor = '#51dfffaa';
+    ctx.shadowBlur = 19;
+    ctx.fillText(emoji, 128 / scale + (left - right) / 2, 128 / scale + (up - down) / 2);
+    const map = new CanvasTexture(canvas);
+    map.colorSpace = SRGBColorSpace;
+    map.anisotropy = 8;
+    const glass = new MeshBasicMaterial({ map });
+    glass.name = 'emoji-glass';
+    glass.onBeforeCompile = (shader) => {
+        shader.vertexShader =
+            'varying float glance;\n' +
+            shader.vertexShader.replace(
+                '#include <project_vertex>',
+                `#include <project_vertex>
+            glance = dot(normalize(modelViewMatrix[0].xyz), normalize(modelViewMatrix[3].xyz));`
+            );
+        // Fade the scanlines when there are fewer than two pixels per cycle.
+        shader.fragmentShader =
+            'varying float glance;\n' +
+            shader.fragmentShader.replace(
+                '#include <opaque_fragment>',
+                `vec2 panel = vMapUv - 0.5;
+            float row = panel.y * 40.0;
+            float detail = 1.0 - smoothstep(0.15, 0.48, fwidth(row));
+            float stripe = cos(PI2 * row);
+            float shine = 1.0 - smoothstep(0.0, 0.24, abs(panel.x - panel.y * 0.44 + 0.42 + glance * 0.5));
+            outgoingLight *= 1.08 + 0.085 * detail * stripe;
+            outgoingLight += vec3(0.025, 0.04, 0.055) * shine;
+            if (length(max(abs(panel) - 0.43, 0.0)) > 0.07) discard;
+            #include <opaque_fragment>`
+            );
+    };
+    return glass;
+}
+
 function glyph_material(text: string) {
     const { texture } = text_texture([{ text, color: '#99ffda' }], { px: 38 });
     return new MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, side: DoubleSide });
@@ -117,8 +173,7 @@ export class BotParts {
     screen(emoji: string) {
         let material = this.displays.get(emoji);
         if (!material) {
-            const { texture } = text_texture([{ text: emoji, color: '#e2f5ff' }], { px: 128 });
-            material = new MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false });
+            material = screen_material(emoji);
             this.displays.set(emoji, material);
         }
         return material;
@@ -189,7 +244,7 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
     }
     part(head, g.head, solid);
     part(head, g.lamp, lamp, 0, 1.054, 0);
-    const display = part(head, g.display, m.dark, 0, 0, 0.555);
+    const display = part(head, g.display, m.dark, 0, 0, 0.565);
     display.name = 'status-screen';
     const shade = part(platform, g.shadow, m.shadow, 0, 0.032, 0);
     shade.name = 'contact-shadow';

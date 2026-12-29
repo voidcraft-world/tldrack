@@ -26,9 +26,19 @@ function objects(scene: InstanceType<typeof AgentOfficeScene>, predicate: (objec
 function with_scene(run: (scene: InstanceType<typeof AgentOfficeScene>) => void, floating = false): void {
     const previous = globalThis.document;
     globalThis.document = { documentElement: { style: { setProperty() {} }, classList: { toggle() {} } },
-        createElement: () => ({ width: 0, height: 0, getContext: () => ({
-            measureText: (text: string) => ({ width: text.length * 24 }), fillRect() {}, fillText() {}, strokeText() {}, scale() {},
-        }) }) } as unknown as Document;
+        createElement: () => {
+            const paint = {
+                scaleBy: 1, text: '', x: 0, y: 0,
+                measureText: (text: string) => ({
+                    width: text.length * 24, actualBoundingBoxLeft: 2, actualBoundingBoxRight: text.length * 64 - 2,
+                    actualBoundingBoxAscent: 100, actualBoundingBoxDescent: 24,
+                }),
+                fillRect() {}, strokeText() {},
+                scale(k: number) { this.scaleBy = k; },
+                fillText(text: string, x: number, y: number) { Object.assign(this, { text, x, y }); },
+            };
+            return { width: 0, height: 0, getContext: () => paint };
+        } } as unknown as Document;
     const scene = new AgentOfficeScene(true, floating);
     try { run(scene); } finally { scene.dispose(); globalThis.document = previous; }
 }
@@ -623,6 +633,41 @@ test('faces share a level floor, hold their slots and can each be picked from an
             }
         }
     }, true);
+});
+
+test('the head carries an opaque emoji panel with centered, undistorted single and paired rack marks', () => {
+    let disposed = 0;
+    with_scene(scene => {
+        for (const status_emoji of ['🤔', '✅📖']) {
+            scene.update(floating_layout(build_office([{ ...rows[0], status_emoji }])));
+            const face = scene.group.getObjectByName('face')!;
+            const panel = face.getObjectByName('status-screen') as import('three').Mesh<import('three').PlaneGeometry, MeshBasicMaterial>;
+            assert.equal(panel.parent, face);
+            scene.group.updateMatrixWorld(true);
+            const center = panel.getWorldPosition(new Vector3());
+            const normal = panel.getWorldDirection(new Vector3());
+            const ray = new Raycaster(center.addScaledVector(normal, 3), normal.negate());
+            assert.equal(ray.intersectObject(face)[0].object, panel);
+            const glass = panel.material;
+            assert.equal(glass.transparent, false);
+            const texture = glass.map!;
+            const canvas = texture.image as HTMLCanvasElement;
+            const paint = canvas.getContext('2d') as unknown as { text: string; scaleBy: number; x: number; y: number };
+            assert.equal(paint.text, status_emoji);
+            assert.equal(canvas.width, canvas.height);
+            const w = status_emoji.length * 64;
+            assert.equal(Math.round(w * paint.scaleBy), 218);
+            assert.equal(Math.round((paint.x + w / 2 - 2) * paint.scaleBy), 128);
+            assert.equal(Math.round((paint.y - 38) * paint.scaleBy), 128);
+            const shader = { ...ShaderLib.basic };
+            glass.onBeforeCompile(shader as Parameters<typeof glass.onBeforeCompile>[0], {} as import('three').WebGLRenderer);
+            assert.match(shader.vertexShader, /glance = dot/);
+            assert.match(shader.fragmentShader, /fwidth\(row\)/);
+            texture.addEventListener('dispose', () => disposed++);
+            glass.addEventListener('dispose', () => disposed++);
+        }
+    }, true);
+    assert.equal(disposed, 4);
 });
 
 test('tool changes exchange props in place and both motion overrides hold even a selected agent still', () => {
