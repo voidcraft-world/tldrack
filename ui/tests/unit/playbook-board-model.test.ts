@@ -11,6 +11,7 @@ import {
     for_directory,
     move_steps,
     paste,
+    parallel_runs,
     redo,
     tidy,
     connect,
@@ -198,6 +199,33 @@ test('duplicate has its own ids, valid bounded title, settings, positions, lines
         ...step, id: second.body.steps[index].id, after: index === 2 ? [one.id, two.id] : [],
     })) });
     assert.ok(body.steps.every(step => !second.body.steps.some(copy => copy.id === step.id)));
+});
+
+test('parallel runs are opt-in and undo restores the original body', () => {
+    const start = open_book(UPDATE);
+    const parallel = parallel_runs(start, true);
+    assert.equal(parallel.body.parallel, true);
+    assert.equal(parallel_runs(parallel, false).body.parallel, false);
+    assert.deepEqual(undo(parallel).body, UPDATE);
+});
+
+test('tidy wraps long chains, keeps a fork together and preserves the wire order and edges', () => {
+    const steps = Array.from({ length: 9 }, (_, i) => ({
+        ...UPDATE.steps[2]!, id: 's' + i, after: i ? ['s' + (i - 1)] : [],
+    }));
+    steps[4]!.after = ['s2'];
+    steps[5]!.after = ['s3', 's4'];
+    const start = open_book({ ...UPDATE, steps });
+    const next = tidy(start);
+    const places = next.body.steps.map(({ position }) => position);
+    assert.equal(new Set(places.map((p) => JSON.stringify(p))).size, steps.length);
+    assert.equal(places[3]!.x, places[4]!.x);
+    assert.equal(places[4]!.y - places[3]!.y, 160);
+    assert.ok(places.at(-1)!.y > places[0]!.y);
+    assert.ok(Math.max(...places.map(({ x }) => x)) <= 4 * 320);
+    assert.deepEqual(to_board(next.body).edges, to_board(start.body).edges);
+    assert.deepEqual(undo(next).body, start.body);
+    assert.equal(tidy(next), next);
 });
 
 test('tidy follows the longest chain and the whole edit can be undone and redone byte for byte', () => {

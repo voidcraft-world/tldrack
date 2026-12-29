@@ -266,7 +266,7 @@ def _run_view(run: Run) -> dict[str, Any]:
 
 @playbook.command(name="show")
 @click.argument("playbook_id", metavar="[ID]", required=False)
-@click.option("--run", "open_run", is_flag=True, help="Print the open run of ID instead: how each of its steps stands.")
+@click.option("--run", "open_run", is_flag=True, help="Print the newest open run of ID and how each step stands.")
 def show_command(playbook_id: str | None, open_run: bool) -> None:
     """Print playbook ID as the JSON that `propose` takes, to edit its "body". Without ID, list every playbook."""
     if playbook_id is None:

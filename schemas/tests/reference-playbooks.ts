@@ -125,7 +125,8 @@ export class ReferencePlaybooks {
     const run = this.runs.get(id)!;
     const at_work = (one: StoredRun) => (one.state === 'open' ? one.steps.filter(({ state }) => state === 'starting' || state === 'running') : []);
     if (run.state !== 'open' || at_work(run).length >= PLAYBOOK_SESSIONS_MAX) return answer({ step: null });
-    const taken = new Set([...busy, ...[...this.runs.values()].flatMap((one) => at_work(one).map(({ step }) => agent_step(one.body, step)!.directory))]);
+    const exclusive = [...this.runs.values()].filter((one) => one.id === id || one.playbook !== run.playbook);
+    const taken = new Set([...busy, ...exclusive.flatMap((one) => at_work(one).map(({ step }) => agent_step(one.body, step)!.directory))]);
     const step = run.steps.find((one) => {
       const work = agent_step(run.body, one.step);
       return one.state === 'ready' && work !== null && !taken.has(work.directory);
@@ -216,16 +217,16 @@ export class ReferencePlaybooks {
     return ok();
   }
 
-  private start({ record }: Held, { if_rev, note: said, notes = [] }: Extract<PlaybookAction, { action: 'run' }>, at: number): Answer {
+  private start({ record }: Held, { if_rev, note: said, notes = [], request_id }: Extract<PlaybookAction, { action: 'run' }>, at: number): Answer {
     const { id, rev, body } = record;
     const note = said ?? null;
     const note_of = (step: string) => notes.find((one) => one.step === step)?.text ?? null;
     const missing = body.steps.flatMap((step) =>
       step.kind === 'agent' ? step.skills.filter((skill) => !this.world.skills[step.directory]?.some(({ name }) => name === skill)).map((skill) => ({ step: step.id, skill })) : [],
     );
-    const open = this.open_run(id);
+    const open = this.open_run(id, body.parallel ? request_id : undefined);
     if (open !== undefined) {
-      const again = open.playbook_rev === if_rev && open.note === note && notes.length === open.steps.filter((step) => step.note !== null).length && notes.every(({ step, text }) => open.steps.some((one) => one.step === step && one.note === text));
+      const again = open.request_id === request_id && open.playbook_rev === if_rev && open.note === note && notes.length === open.steps.filter((step) => step.note !== null).length && notes.every(({ step, text }) => open.steps.some((one) => one.step === step && one.note === text));
       return again ? ok({ run: this.whole(open), replayed: true, missing }) : refuse('run_open', { run: this.whole(open) });
     }
     if (rev !== if_rev) return refuse('stale_rev', { playbook: this.playbook(this.held.get(id)!) });
@@ -238,6 +239,7 @@ export class ReferencePlaybooks {
     const seq = this.runs.size + 1;
     const steps = body.steps.map((step): StoredStep => ({ ...new_step(step.id), note: note_of(step.id) }));
     const run: StoredRun = { id: numbered('RUN', seq), seq, playbook: id, playbook_rev: rev, state: 'open', note, started_at: at, ended_at: null, rev: 1, body, steps };
+    if (request_id) run.request_id = request_id;
     // A step with nothing before it starts as `ready`: that is where it begins, not a change it makes.
     for (const step of steps) if (playbook_freed(body.steps, states_of(run)).includes(step.step)) step.state = 'ready';
     this.runs.set(run.id, run);
@@ -548,8 +550,8 @@ export class ReferencePlaybooks {
     return null;
   }
 
-  private open_run(playbook: string): StoredRun | undefined {
-    return [...this.runs.values()].find((run) => run.playbook === playbook && run.state === 'open');
+  private open_run(playbook: string, request_id?: string): StoredRun | undefined {
+    return this.newest_runs().find((run) => run.playbook === playbook && run.state === 'open' && (!request_id || !run.body.parallel || run.request_id === request_id));
   }
 
   private newest_runs(): StoredRun[] {

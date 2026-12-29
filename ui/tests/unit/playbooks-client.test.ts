@@ -357,6 +357,27 @@ describe('a run', () => {
         assert.equal(d.bridge.actions().filter(({ action }) => action === 'run').length, 1);
     });
 
+    test('a second parallel RUN with a lost reply is identified even beside a newer sibling', async () => {
+        const d = await desk_on([{ ...SYNC, parallel: true }]);
+        const { key, id } = d.shown();
+        await d.desk.start(key);
+        const first = d.shown().run!;
+        d.bridge.state.lose_answer = true;
+        await d.desk.start(key);
+        const second = d.bridge.runs[0]!;
+        d.bridge.start(id!);
+        await settle();
+        await d.poll();
+        assert.notEqual(first.request_id, second.request_id);
+        assert.equal(d.shown().run?.id, second.id);
+        assert.equal(d.shown().open_runs.length, 3);
+        await d.desk.show_run(first.id);
+        await d.poll();
+        await d.desk.stop(key);
+        assert.equal(d.shown().run?.id, first.id);
+        assert.equal(second.state, 'open');
+    });
+
     test('a RUN of a playbook that moved on starts nothing, and shows what is there now', async () => {
         const d = await desk_on();
         const { key, id } = d.shown();

@@ -192,7 +192,7 @@ export function playbooks_bridge() {
     function end(run: PlaybookRun, how: 'done' | 'stopped'): void {
         Object.assign(run, { state: how, ended_at: seconds, rev: 2 });
         for (const step of run.steps) Object.assign(step, { needs: null, line: null });
-        find(run.playbook).open_run = null;
+        find(run.playbook).open_run = runs.find((one) => one.playbook === run.playbook && one.state === 'open')?.id ?? null;
     }
 
     function join({ draft: id, run: run_id, waits, save, body }: Extract<PlaybookAction, { action: 'join' }>): Answer {
@@ -222,7 +222,7 @@ export function playbooks_bridge() {
             return { status: 200, body: { ok: true, playbook: write(action.body, action.id) } };
         }
         if (action.action === 'run' && playbook) {
-            if (playbook.open_run) return refused(409, 'run_open', { run: find_run(playbook.open_run) });
+            if (playbook.open_run && !(playbook.body.parallel && action.request_id)) return refused(409, 'run_open', { run: find_run(playbook.open_run) });
             if (playbook.rev !== action.if_rev) return refused(409, 'stale_rev', { playbook });
             const missing = playbook.body.steps.flatMap((step) =>
                 step.kind === 'agent'
@@ -231,7 +231,9 @@ export function playbooks_bridge() {
                       )
                     : []
             );
-            return { status: 200, body: { ok: true, run: start(playbook, action.note, action.notes), replayed: false, missing } };
+            const run = start(playbook, action.note, action.notes);
+            if (action.request_id) run.request_id = action.request_id;
+            return { status: 200, body: { ok: true, run, replayed: false, missing } };
         }
         if (action.action === 'archive' && playbook) {
             if (playbook.rev !== action.if_rev) return refused(409, 'stale_rev', { playbook });

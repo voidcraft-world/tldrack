@@ -201,6 +201,13 @@ If the coordinator can't start in that mode, the rack tells you why.
 5. When a step asks a question, click it to open its session and answer there.
    For a **YOU** step, do the work yourself and press **DONE** on the board.
 
+Playbooks default to **One at a time**. Choose **Parallel** in the editor for work that can safely
+share directories. While a run is open, **Run another** starts a separate copy of the latest saved
+version. Give each run a note to identify it. Select a run on the playbook card before pressing **STOP**.
+Steps within one run still take turns in each directory.
+
+**Tidy** groups steps by dependency and wraps long chains to fit the board. **Undo** restores the previous layout.
+
 For a file you want to open from the board and run history, give the agent step an **Artifact** title
 such as “Before and after” (`"artifact": "Before and after"` in JSON). The step stays open until the agent
 delivers a workspace file through Agent Canvas, for example with
@@ -237,7 +244,7 @@ where it would go: **APPROVE** adds it, **DISMISS** drops it. This also works wh
 You can drag cards while a proposal waits. Its preview stays visible and approval keeps the cards you moved.
 If you change the instructions, connections or other playbook content, ask for a fresh proposal.
 
-**Archive**, under the list, takes a playbook you no longer need off the page. Its versions and runs are kept:
+**Archive**, on the selected playbook card, takes a playbook you no longer need off the page. Its versions and runs are kept:
 open **Archived** and press **BRING BACK** to return it. **Delete playbook** removes one for good, with its
 versions, runs and drafts. It waits until no run is open and no session of it is at work.
 

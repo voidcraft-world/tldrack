@@ -9,7 +9,7 @@
  *   are an agent's work in one directory, or YOU: something only the operator does. A *playbook run* is one pass through
  *   it, and has nothing to do with a LEAD run. It keeps a copy of the whole body, so a later edit never changes a run.
  * - **A body is written short and kept whole.** What a request leaves out of a body gets its default, and a step with no
- *   position is laid out (`playbook_laid_out`). A body that is stored or answered has every field.
+ *   position is laid out (`playbook_laid_out`). Optional additions can stay absent on existing versions.
  * - **An order, not a schedule.** A step starts once every step in its `after` is settled. Which steps can go side by side
  *   (`playbook_waves`) is worked out from that and never stored.
  * - **A step's id is for good.** What a run learned finds its step again by id, so a page never gives a used id to a new step.
@@ -257,6 +257,8 @@ const body_fields = {
   title: title_schema,
   summary: draft_text_schema(PLAYBOOK_SUMMARY_MAX),
   learn: z.enum(PLAYBOOK_LEARNS),
+  /** Absent on earlier playbooks. Only true allows concurrent runs in the same directories. */
+  parallel: z.boolean().optional(),
 };
 
 /** A body as it is stored, run and answered. */
@@ -302,7 +304,7 @@ export function playbook_unready({ steps }: Pick<PlaybookBody, 'steps'>): string
 
 // ── What changed ──────────────────────────────────────────────────────────────────────────────────────────────
 
-export const PLAYBOOK_CHANGED_FIELDS = ['title', 'summary', 'learn'] as const;
+export const PLAYBOOK_CHANGED_FIELDS = ['title', 'summary', 'learn', 'parallel'] as const;
 export const PLAYBOOK_CHANGED_STEP_FIELDS = ['kind', 'title', 'after', 'position', 'directory', 'instruction', 'skills', 'ask_first', 'caveats', 'usual', 'artifact'] as const;
 export const PLAYBOOK_STEP_CHANGE_KINDS = ['added', 'removed', 'changed'] as const;
 
@@ -332,7 +334,7 @@ export function playbook_changes(from: PlaybookBody | null, to: PlaybookBody): P
     return fields.length === 0 ? [] : [{ step: id, title, change: 'changed', fields }];
   });
   const removed = [...before.values()].map(({ id, title }) => ({ step: id, title, change: 'removed' as const, fields: [] }));
-  return { fields: from === null ? [] : PLAYBOOK_CHANGED_FIELDS.filter((name) => from[name] !== to[name]), steps: [...steps, ...removed] };
+  return { fields: from === null ? [] : PLAYBOOK_CHANGED_FIELDS.filter((name) => (from[name] ?? false) !== (to[name] ?? false)), steps: [...steps, ...removed] };
 }
 
 // ── A playbook and its versions ───────────────────────────────────────────────────────────────────────────────
@@ -378,7 +380,7 @@ const playbook_fields = {
   updated_at: at_schema,
   /** Out of the list until an `undo` brings it back. Its runs and versions stay. */
   archived: z.boolean(),
-  /** Its open run. There is at most one, and an archived playbook has none. */
+  /** Newest open run, or null. The list includes all open runs separately. */
   open_run: playbook_run_id_schema.nullable(),
 };
 const archive_is_idle = rule(({ archived, open_run }: { archived: boolean; open_run: string | null }) => !(archived && open_run !== null), 'open_run', 'an archived playbook has no open run');
@@ -632,6 +634,7 @@ const run_fields = {
   playbook: playbook_id_schema,
   /** The rev of the playbook that was run. */
   playbook_rev: rev_schema,
+  request_id: step_id_schema.optional(),
   state: z.enum(PLAYBOOK_RUN_STATES),
   note: note_schema.nullable(),
   started_at: at_schema,
@@ -729,7 +732,7 @@ export const playbook_delete_schema = z.strictObject({ action: z.literal('delete
 export const playbook_undo_schema = z.strictObject({ action: z.literal('undo'), ...of_playbook, to: rev_schema });
 /**
  * Start a playbook run, with a note for the run and for any of its steps. RUN approves what the steps say. The same
- * request again, while that run is open, gets that run. Any other is `run_open`.
+ * request again while open gets that run. Parallel playbooks use a fresh request_id for each intentional start.
  */
 export const playbook_start_schema = z.strictObject({
   action: z.literal('run'),
@@ -740,6 +743,7 @@ export const playbook_start_schema = z.strictObject({
     .max(PLAYBOOK_STEPS_MAX)
     .refine((notes) => distinct(notes.map(({ step }) => step)), 'a step has one note')
     .optional(),
+  request_id: step_id_schema.optional(),
 });
 /** Settle a step by hand: a YOU step, or work that was finished without its agent. `text` is its result. */
 export const playbook_done_schema = z.strictObject({ action: z.literal('done'), ...of_step, text: agent_line_schema.optional() });
@@ -968,7 +972,7 @@ export const playbook_list_reply_schema = z
     playbooks: z.array(playbook_row_schema).max(PLAYBOOKS_MAX),
     /** How many are archived. */
     archived: z.int().min(0).max(PLAYBOOKS_MAX),
-    runs: z.array(playbook_run_row_schema).max(PLAYBOOKS_MAX),
+    runs: z.array(playbook_run_row_schema).max(PLAYBOOK_RUNS_MAX),
     drafts: z.array(playbook_draft_row_schema).max(PLAYBOOK_DRAFTS_MAX),
     /** The oldest first. None from a bridge that predates them. */
     writers: z.array(playbook_writer_schema).default([]),
@@ -1020,8 +1024,8 @@ export type PlaybookSkillsReply = z.infer<typeof playbook_skills_reply_schema>;
  * - `invalid`: it does not parse, or an accept of a new playbook names a rev.
  * - `not_operator`: an action without the decision secret. `no_session`: a draft from no rack session. `no_step`: a verb
  *   from a session that holds no step, also one whose step was started again.
- * - `stale_rev`: what the action is about has moved past `if_rev`. `run_open`: this playbook has an open run, so another
- *   cannot start and it cannot be archived or deleted. Both carry the thing as it stands.
+ * - `stale_rev`: what the action is about has moved past `if_rev`. `run_open`: this playbook has an open run, blocking
+ *   a start, archive or delete. Both carry the thing as it stands.
  * - `unknown_…`: no such thing. `unknown_directory` is one that is not a saved launch directory, `unknown_revision` also
  *   one that a later save took the place of.
  * - `bad_state`: the action does not apply to the state it is in (PLAYBOOK_STEP_CHANGES, an archived playbook, a run that

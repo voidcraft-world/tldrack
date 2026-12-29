@@ -44,7 +44,7 @@ describe('what a draft changes', () => {
     });
 
     test('each field of the playbook, and the order of its steps', () => {
-        const others = { title: 'Another', summary: 'Weekly', learn: 'auto' } as const;
+        const others = { title: 'Another', summary: 'Weekly', learn: 'auto', parallel: true } as const;
         for (const field of PLAYBOOK_CHANGED_FIELDS) {
             const view = draft_view(UPDATE, { ...UPDATE, [field]: others[field] });
             assert.equal(view.fields.filter(({ was }) => was !== null).length, 1, field);
@@ -58,6 +58,7 @@ describe('what a draft changes', () => {
     test('what lets a run do more, or wait for less, is said in words', () => {
         const cases: [string, (body: PlaybookBody) => void][] = [
             ['ASK FIRST is taken off.', (body) => (fern(body).ask_first = false)],
+            ['Parallel runs can work in the same directories.', (body) => (body.parallel = true)],
             ['UPDATE ITSELF is switched on.', (body) => (body.learn = 'auto')],
             ['The instruction is changed.', (body) => (fern(body).instruction = 'Update it. ')],
             ['It works in another directory.', (body) => (fern(body).directory = CEDAR)],

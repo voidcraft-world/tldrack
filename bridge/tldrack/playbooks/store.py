@@ -8,18 +8,17 @@ switch.
 
 ONE TRANSACTION PER WRITE. Each write reads what it depends on and changes it inside one `RackDb.write()`, so of two presses
 at one rev, in this process or another, the second sees what the first left. A refusal at any point rolls the whole write
-back. The unique indexes and triggers (`rack_db.py` V25 and V29) hold the same promises whatever this file does.
+back. The unique indexes and triggers (`rack_db.py` V25, V29 and V36) hold the same promises whatever this file does.
 
 A STEP IS STARTED ONCE. `claim_ready` moves a `ready` step to `starting` and commits, with a lineage made here, BEFORE its
 session is started. Only a `ready` step is claimed, and one that is `starting` is `ready` again only through `lost`, which
 names that lineage. So a bridge that stops at any moment leaves a step that says which session to look for (`open_runs`).
 It never leaves one that could be started beside a session that is already there. This file starts nothing.
 
-ONE STEP PER DIRECTORY, across every run. A step at work holds the real path of its directory (`holds`). A real path is
-read off the disk, which can take a while, so it is never read under the write lock: the version or draft it comes from cannot
-change, and an open run's steps are only added to. A
-run that is stopped lets go of its directories, though its sessions may still be at work: those are among the
-`busy_directories` that the engine brings.
+ONE STEP PER DIRECTORY, except between parallel runs of the same playbook. A step at work holds its directory by real path
+(`holds`). A real path is read off the disk, which can take a while, so it is never read under the write lock. The version or
+draft it comes from cannot change, and an open run's steps are only added to. A stopped run releases its directories. The engine
+includes any of its sessions still at work in `busy_directories`.
 
 WHAT IS NOT STORED. What a step `needs`, what its session is called and what a run offers are worked out for each reply, so a
 run is answered as a `StoredRun`, also in a refusal, and the caller adds them (the last from `learned`).
@@ -182,12 +181,13 @@ class StoredStep(TypedDict):
 
 
 class StoredRun(TypedDict, total=False):
-    """The wire's `Run` without `learned`. `added` alone can be missing."""
+    """The wire's `Run` without `learned`."""
 
     id: str
     seq: int
     playbook: str
     playbook_rev: int
+    request_id: str
     state: str
     note: str | None
     started_at: int
@@ -210,7 +210,7 @@ def _row_step(step: StoredStep, work: Mapping[str, Any]) -> RunRowStep:
 
 def run_row(run: StoredRun) -> RunRow:
     """A run as a list has it. Each `needs` is None: for an open run that is the caller's to fill in."""
-    return RunRow(
+    row = RunRow(
         id=run["id"],
         seq=run["seq"],
         playbook=run["playbook"],
@@ -223,6 +223,9 @@ def run_row(run: StoredRun) -> RunRow:
         steps=[_row_step(step, work) for step, work in zip(run["steps"], run["body"]["steps"], strict=True)],
         caveats=[RunRowCaveat(step=step["step"], **caveat) for step in run["steps"] for caveat in step["caveats"]],
     )
+    if "request_id" in run:
+        row["request_id"] = run["request_id"]
+    return row
 
 
 # ── What a write answers ──────────────────────────────────────────────────────────────────────────────────────────
@@ -268,7 +271,7 @@ class Made(NamedTuple):
 
 _HEAD = (
     "SELECT p.seq, p.id, p.rev, p.archived, v.at AS updated_at, v.body,"
-    " (SELECT id FROM playbook_runs WHERE playbook = p.seq AND state = 'open') AS open_run"
+    " (SELECT id FROM playbook_runs WHERE playbook = p.seq AND state = 'open' ORDER BY seq DESC LIMIT 1) AS open_run"
     " FROM playbooks p JOIN playbook_revisions v ON v.playbook = p.seq AND v.rev = p.rev"
 )
 _RUN = "SELECT r.*, p.id AS playbook_id FROM playbook_runs r JOIN playbooks p ON p.seq = r.playbook"
@@ -419,6 +422,8 @@ def _whole(conn: sqlite3.Connection, run: sqlite3.Row) -> StoredRun:
         steps=[_stored_step(conn, step) for step in rows],
         taught=[_version(row) for row in taught],
     )
+    if "request_id" in run.keys() and run["request_id"]:
+        whole["request_id"] = run["request_id"]
     if added:
         whole["added"] = added
     return whole
@@ -751,17 +756,31 @@ class PlaybookStore:
         usable = self._usable(action["id"], action["if_rev"], saved_directories)
         with self.db.write() as conn:
             head = _head(conn, action["id"])
-            if head["open_run"] is not None:
-                run = _whole(conn, _run(conn, head["open_run"]))
+            body: Body = json.loads(head["body"])
+            request_id = action.get("request_id")
+            existing = head["open_run"]
+            if existing and request_id and body.get("parallel"):
+                # An older single-run version stays exclusive until it finishes.
+                match = conn.execute(
+                    "SELECT id FROM playbook_runs WHERE playbook = ? AND state = 'open'"
+                    " AND (request_id = ? OR json_extract(body, '$.parallel') IS NOT 1)",
+                    (head["seq"], request_id),
+                ).fetchone()
+                existing = match["id"] if match else None
+            if existing is not None:
+                run = _whole(conn, _run(conn, existing))
                 asked = {step["step"]: step["note"] for step in run["steps"] if step["note"] is not None}
-                if (run["playbook_rev"], run["note"], asked) != (action["if_rev"], note, notes):
+                if request_id != run.get("request_id") or (run["playbook_rev"], run["note"], asked) != (
+                    action["if_rev"],
+                    note,
+                    notes,
+                ):
                     raise PlaybookRefused("run_open", "the playbook has an open run", {"run": run})
                 return Started(run, replayed=True)
             if head["rev"] != action["if_rev"]:
                 raise _stale(_playbook(head))
             if head["archived"]:
                 raise PlaybookRefused("bad_state", "an archived playbook does not run: bring it back first")
-            body: Body = json.loads(head["body"])
             steps = body["steps"]
             if not notes.keys() <= {step["id"] for step in steps}:
                 raise PlaybookRefused("unknown_step", "a note names a step the playbook does not have")
@@ -777,6 +796,7 @@ class PlaybookStore:
                 conn,
                 "playbook_runs",
                 id=run_id,
+                **({"request_id": request_id} if request_id else {}),
                 playbook=head["seq"],
                 playbook_rev=head["rev"],
                 state="open",
@@ -810,7 +830,15 @@ class PlaybookStore:
             rows = _steps(conn, run)
             if run["state"] != "open" or sum(step["holds"] is not None for step in rows) >= PLAYBOOK_SESSIONS_MAX:
                 return None
-            busy.update(row["holds"] for row in conn.execute("SELECT holds FROM playbook_run_steps WHERE holds IS NOT NULL"))
+            # The file allows simultaneous open runs of one playbook only when both opted in.
+            busy.update(
+                row["holds"]
+                for row in conn.execute(
+                    "SELECT s.holds FROM playbook_run_steps s JOIN playbook_runs r ON r.seq = s.run"
+                    " WHERE s.holds IS NOT NULL AND (r.seq = ? OR r.playbook <> ?)",
+                    (run["seq"], run["playbook"]),
+                )
+            )
             for step in rows:
                 directory = works_in.get(step["step"]) if steps is None or step["step"] in steps else None
                 if step["state"] != "ready" or directory is None or directory in busy:
@@ -986,7 +1014,7 @@ class PlaybookStore:
                 " json_extract(v.body, '$.summary') AS summary, json_array_length(v.body, '$.steps') AS steps,"
                 " o.id AS open_run, l.id AS last_run, l.state AS last_state, l.ended_at AS last_at"
                 " FROM playbooks p JOIN playbook_revisions v ON v.playbook = p.seq AND v.rev = p.rev"
-                " LEFT JOIN playbook_runs o ON o.playbook = p.seq AND o.state = 'open'"
+                " LEFT JOIN playbook_runs o ON o.seq = (SELECT MAX(seq) FROM playbook_runs WHERE playbook = p.seq AND state = 'open')"
                 " LEFT JOIN playbook_runs l"
                 " ON l.seq = (SELECT MAX(seq) FROM playbook_runs WHERE playbook = p.seq AND state <> 'open')"
                 " WHERE p.archived = ? ORDER BY p.seq DESC",

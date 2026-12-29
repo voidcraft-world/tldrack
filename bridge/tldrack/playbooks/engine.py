@@ -16,7 +16,8 @@ wears that lineage from its first moment, so the lineage alone says what became 
 
 tmux that cannot be read is not a tmux with no sessions: then nothing is decided and nothing starts.
 
-A DIRECTORY IS BUSY while a step at work holds it (the store's own rule), and while the session of ANY step still works in it.
+A DIRECTORY IS BUSY while a step holds it or its session still works in it. Parallel runs of one playbook can share
+directories while both runs are open.
 A step can be settled, or its run stopped, while its agent is in the middle of a turn: what comes next in that directory waits
 for the end of that turn. A session whose state is unknown counts as working: after a restart the rack has not heard from it.
 
@@ -133,7 +134,15 @@ class _View(NamedTuple):
     """The open runs, and each directory where a session works, by its real path, with why a step there is held."""
 
     runs: dict[str, StoredRun]
-    busy: dict[str, str]
+    busy: dict[tuple[str, str], str]
+
+    def blocked(self, run: StoredRun) -> dict[str, str]:
+        """Keep other playbooks, this run and leftovers from ended runs in the way."""
+        return {
+            directory: why
+            for (owner, directory), why in self.busy.items()
+            if owner == run["id"] or owner not in self.runs or self.runs[owner]["playbook"] != run["playbook"]
+        }
 
 
 def _at_work(run: StoredRun) -> list[StoredStep]:
@@ -238,7 +247,8 @@ class PlaybookEngine(SessionEngine):
             if work["kind"] != "agent":
                 continue
             claimed = None
-            why = self._held(run, work, view)
+            busy = view.blocked(run)
+            why = self._held(run, work, busy)
             if why is None:
                 kinds = SKILL_KINDS if work["skills"] else PROMPT_KINDS
                 profile = self.rack.pick(kinds) if kinds not in no_account else None
@@ -246,7 +256,7 @@ class PlaybookEngine(SessionEngine):
                     no_account.add(kinds)
                     why = HELD_CLAUDE if work["skills"] else HELD_ACCOUNT
                 else:
-                    claimed = self.store.claim_ready(run_id, view.busy, steps=(step_id,))
+                    claimed = self.store.claim_ready(run_id, busy, steps=(step_id,))
                     if claimed is not None:
                         started = True
                         why = self._start(claimed, profile, work["title"])
@@ -266,15 +276,15 @@ class PlaybookEngine(SessionEngine):
         if live is None:
             return None
         self.questions.held_by({session.name: lineage for lineage, session in live.items()})
-        busy: dict[str, str] = {}
+        busy: dict[tuple[str, str], str] = {}
         for lineage, (run, step) in self._working(live).items():
             directory = os.path.realpath(_work(run, step["step"])["directory"])
             session = live[lineage]
-            busy[directory] = held_by(HELD_UNKNOWN if session.state == "unknown" else HELD_LEFT_OVER, session.name)
+            busy[run["id"], directory] = held_by(HELD_UNKNOWN if session.state == "unknown" else HELD_LEFT_OVER, session.name)
         runs = {run["id"]: run for run in reversed(self.store.open_runs())}
         for run in runs.values():
             for step in _at_work(run):
-                busy[os.path.realpath(_work(run, step["step"])["directory"])] = HELD_DIRECTORY
+                busy[run["id"], os.path.realpath(_work(run, step["step"])["directory"])] = HELD_DIRECTORY
         return _View(runs, busy)
 
     def _working(self, live: Mapping[str, LiveSession]) -> dict[str, tuple[StoredRun, StoredStep]]:
@@ -296,11 +306,11 @@ class PlaybookEngine(SessionEngine):
             return not session.ended
         return not session.prompted and self.store.clock() - (started_at or 0) < FIRST_TURN_SECONDS
 
-    def _held(self, run: StoredRun, work: Mapping[str, Any], view: _View) -> str | None:
+    def _held(self, run: StoredRun, work: Mapping[str, Any], busy: Mapping[str, str]) -> str | None:
         """Why a `ready` step cannot start, but for its account, which costs more to ask."""
         directory = os.path.realpath(work["directory"])
-        if directory in view.busy:
-            return view.busy[directory]
+        if directory in busy:
+            return busy[directory]
         if len(_at_work(run)) >= PLAYBOOK_SESSIONS_MAX:
             return HELD_SESSIONS
         if not self._saved(directory):
