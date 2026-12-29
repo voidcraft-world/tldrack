@@ -114,14 +114,14 @@
     "@fontsource/roboto": "^5.3.1",
     "@mdi/js": "^7.4.47",
     "@tldrack/schemas": "file:../schemas",
-    "@types/three": "^0.187.0",
+    "@types/three": "^0.188.0",
     "@vue-flow/core": "^1.48.2",
     "@xterm/xterm": "^6.0.0",
-    "dompurify": "^3.5.1",
+    "dompurify": "^3.5.2",
     "highlight.js": "^11.13.0",
-    "marked": "^18.4.2",
+    "marked": "^18.4.4",
     "mermaid": "^13.0.0",
-    "three": "^0.187.0",
+    "three": "^0.188.0",
     "vue": "^3.5.48",
     "zod": "^4.6.7"
   },
@@ -135,9 +135,9 @@
     "jsdom": "^31.3.0",
     "playwright": "^1.66.1",
     "typescript": "^6.0.3",
-    "vite": "^8.4.4",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2",
-    "vue-tsc": "^3.4.3"
+    "vue-tsc": "^3.4.5"
   },
   "overrides": {
     "js-beautify": {
