@@ -208,6 +208,26 @@ describe('an artifact previews', () => {
         await page.getByRole('button', { name: 'Close ✕' }).click({ timeout: UI_TIMEOUT_MS });
     });
 
+    test('a link to a part of the page scrolls to it, each time it is pressed', async () => {
+        const path = join(await session_dir(SESSION), FILE);
+        // The page has a base of its own and keeps its presses to itself: neither may send the link elsewhere.
+        writeFileSync(path, `<!doctype html><base href="https://example.com/"><nav onclick="event.stopPropagation()"><a href="#part">To the part</a></nav>
+            <div style="height:4000px"></div><h2 id="part">The part</h2><div style="height:4000px"></div>`);
+        await register_artifact(SESSION, path);
+        await page.getByRole('button', { name: `Preview ${FILE}` }).click({ timeout: UI_TIMEOUT_MS });
+        const output = page.frameLocator('iframe[title="Generated artifact"]').frameLocator('#preview iframe').first();
+        const link = output.getByRole('link', { name: 'To the part' });
+        const part_top = () => output.locator('#part').evaluate((node) => Math.round(node.getBoundingClientRect().top), undefined, { timeout: UI_TIMEOUT_MS });
+        for (let press = 0; press < 2; press += 1) {
+            await link.click({ timeout: UI_TIMEOUT_MS });
+            await eventually('the part at the top of the page', async () => Math.abs(await part_top()) <= 1);
+            assert.equal(await output.locator('#download').count(), 0);
+            await link.evaluate(() => window.scrollTo(0, 0));
+            assert.ok(await part_top() > 3000);
+        }
+        await page.getByRole('button', { name: 'Close ✕' }).click({ timeout: UI_TIMEOUT_MS });
+    });
+
     test('watch saw no console error, no failed request and no dialog', async () => {
         assert.deepEqual(watch(page).problems(), []);
     });

@@ -94,7 +94,8 @@
         // A later meta policy can only tighten this; output cannot relax it.
         const policy = document.body.dataset.policy.replace(/"/g, '&quot;');
         const picker = text_of(decode(document.body.dataset.picker));
-        frame.srcdoc = '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'
+        // The base: owned by artifact_page.py — see the note there.
+        frame.srcdoc = '<!doctype html><base href="about:srcdoc"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'
             + policy + '"><scr' + 'ipt>' + picker + '</scr' + 'ipt>' + text_of(data);
         const pane = { node: frame, frame, loaded: null };
         // A page that reloads itself starts with a new picker, so it is told again.

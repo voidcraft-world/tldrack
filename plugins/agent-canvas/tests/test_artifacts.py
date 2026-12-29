@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from agent_canvas.artifacts import ArtifactStore, MAX_FILE_BYTES, MAX_ARTIFACTS, read_bounded
-from agent_canvas.artifact_page import build_artifact_page, ARTIFACT_CSP
+from agent_canvas.artifact_page import build_artifact_page, ARTIFACT_CSP, VIEWER_CSP
 
 KEY = "7-1760000000"
 OTHER = "8-1760000000"
@@ -183,7 +183,14 @@ def test_viewer_never_interpolates_untrusted_markup_or_names():
     assert "connect-src 'none'" in ARTIFACT_CSP
     assert "frame-src 'none'" in ARTIFACT_CSP
     assert "form-action 'none'" in ARTIFACT_CSP
-    assert "base-uri 'none'" in ARTIFACT_CSP
+
+
+def test_a_link_inside_the_page_stays_in_the_page():
+    script = (Path(__file__).parents[1] / "agent_canvas/assets/artifact-viewer.js").read_text()
+    assert """frame.srcdoc = '<!doctype html><base href="about:srcdoc">""" in script
+    # The sandbox inherits the viewer's policy: either one refusing the base would undo it. Nothing wider is admitted.
+    for policy in (ARTIFACT_CSP, VIEWER_CSP):
+        assert [part.strip() for part in policy.split(";") if "base-uri" in part] == ["base-uri about:"]
 
 
 def test_viewer_saves_only_clicked_images_from_its_own_sandbox():
