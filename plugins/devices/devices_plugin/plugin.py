@@ -5,7 +5,7 @@
     GET /disk     {"version", "devices": [{"name", "local", "disk"}, …]}
     GET /history  {"version", "span_s", "step_s", "end", "devices": [{"name", "local", "series", "power", "thermal"}, …]}
 
-What each field means, and the optional `session_memory`, `lease`, `test_gate` and `jobs`: the README's § Route.
+What each field means, and the optional `session_memory`, `cpu_causes`, `lease`, `test_gate` and `jobs`: the README's § Route.
 What the numbers mean: probe.py and power.py. What a GET costs, and why it never blocks: sampler.py.
 The shape only ever gains keys.
 
@@ -39,6 +39,7 @@ from collections.abc import Callable, Mapping
 from voidcraft_world_bridge.local_llm.hosts import LOCAL, RemoteHost, load_hosts
 from voidcraft_world_bridge.local_llm.tunnel import SSH_OPTIONS
 
+from devices_plugin.cause_meter import CauseMeter
 from devices_plugin.gate_view import FEATURE as TEST_GATE, GateReader
 from devices_plugin.history import MAX_BUCKETS, MIN_BUCKETS, SPAN_SECONDS, History, default_path
 from devices_plugin.lease_view import load_lease
@@ -76,7 +77,7 @@ class DevicesPlugin:
         vitals: VitalsChecker | None = None,
     ) -> None:
         """`settings` defaults to the operator's, read from `context`. The rest are seams for tests;
-        left out, `read_sessions` honours `daemons`, `read_lease` is the configured `lease` file's
+        left out, `read_sessions` honours `daemons` and feeds the CPU causes, `read_lease` is the configured `lease` file's
         `status`, a remote sampler runs the configured `jobs` command, and `vitals` checks over ssh and
         keeps its history in the bridge's state directory."""
         self._context = context
@@ -104,9 +105,11 @@ class DevicesPlugin:
                 self._log(f"  {PLUGIN_NAME}: lease {problem}; no lease readout")
         if self.settings.test_gate is not None:
             self._gate = GateReader(self.settings.test_gate)
+        causes = None
         if read_sessions is None:
-            read_sessions = functools.partial(read_session_memory, daemons=self.settings.daemons)
-        self._local = LocalSampler(LOCAL, read, read_sessions=read_sessions, read_lease=read_lease)
+            causes = CauseMeter(self.settings.causes)
+            read_sessions = functools.partial(read_session_memory, daemons=self.settings.daemons, meter=causes)
+        self._local = LocalSampler(LOCAL, read, read_sessions=read_sessions, read_lease=read_lease, causes=causes)
         self._vitals = vitals if vitals is not None else VitalsChecker(ssh_options=SSH_OPTIONS, history=History(default_path()))
 
     @property

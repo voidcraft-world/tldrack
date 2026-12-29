@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
     DEVICE_WARN_PCT,
+    CAUSE_FOLDED_PCT,
     DISK_AGED_S,
     DISK_BAD_FREE_PCT,
     DISK_SHOWN_FREE_PCT,
@@ -15,6 +16,7 @@ import {
     parse_devices,
     parse_vitals,
     span_text,
+    type CpuCauses,
     type DeviceDisk,
     type DeviceSample,
     type DevicesState,
@@ -694,5 +696,104 @@ describe('open / closed', () => {
         assert.equal(read_devices_open(broken), true);
         assert.doesNotThrow(() => write_devices_open(true, broken));
         assert.equal(read_devices_open(null), true);
+    });
+});
+
+describe('what kind of work uses the CPU', () => {
+    type Row = CpuCauses['causes'][number];
+    const row = (cause: Row['cause'], cores: number, sessions: Row['sessions'] = [], more = 0): Row => ({ cause, cores, sessions, more });
+    const causes = (...rows: Row[]): CpuCauses => ({ window_s: 60, unseen: 0.5, causes: rows });
+    const read = (cpu_causes: CpuCauses | null, labels?: ReadonlyMap<string, string>) =>
+        device_rows(state(device({ cpu_causes })), labels)[0].causes;
+    const busy = causes(
+        row('browsers', 4.12, [{ session: 'fix-login', cores: 3.9 }]),
+        row('files', 1.4),
+        row('builds', 1.2),
+        row('other', 0.8),
+        row('tests', 0.3),
+        row('apps', 0.01)
+    );
+
+    test('the three largest, in cores', () => {
+        assert.equal(read(busy)!.top.map((cause) => `${cause.label} ${cause.text}`).join(' · '), 'BROWSERS 4.1 · FILES 1.4 · BUILDS 1.2');
+    });
+
+    test('the bar is the whole machine in a fixed order, so a segment never changes places', () => {
+        assert.deepEqual(read(busy)!.segments, [
+            { key: 'tests', pct: 3 },
+            { key: 'browsers', pct: 41.2 },
+            { key: 'builds', pct: 12 },
+            { key: 'files', pct: 14 },
+            { key: 'other', pct: 8 },
+        ]);
+    });
+
+    test('the tooltip has every cause, and how much of other is in no process', () => {
+        assert.equal(
+            read(busy)!.title,
+            "CPU by cause, in cores, last 60s: agents' browsers 4.1 · file watching and indexing 1.4 · checks and builds 1.2 · " +
+                'other 0.8 (0.5 in no process) · tests 0.3 · your apps 0.0'
+        );
+    });
+
+    test(`folded, the largest cause is named only past ${CAUSE_FOLDED_PCT}% of the machine`, () => {
+        assert.equal(read(busy)!.folded?.label, 'BROWSERS');
+        assert.equal(read(causes(row('tests', 2.5)))!.folded, null);
+        assert.equal(read(causes(row('other', 2.6)))!.folded?.label, 'OTHER');
+        assert.equal(read(causes())!.folded, null);
+    });
+
+    test('a cause names its sessions as the rack does, and says what belongs to none', () => {
+        const [browsers, files] = read(busy, new Map([['fix-login', 'Fix the login']]))!.top;
+        assert.deepEqual(
+            browsers.sessions.map((entry) => [entry.label, entry.text]),
+            [
+                ['Fix the login', '3.9'],
+                ['no session', '0.2'],
+            ]
+        );
+        assert.deepEqual(files.sessions, [{ key: 'rest', label: 'no session', text: '1.4' }]);
+        assert.equal(read(causes(row('agents', 3, [{ session: 'a', cores: 2 }], 4)))!.top[0].sessions[1].label, 'no session, or 4 more');
+    });
+
+    test('an idle machine draws no segment and names nothing', () => {
+        const idle = read(causes(row('agents', 0.02)))!;
+        assert.deepEqual([idle.segments, idle.top, idle.folded], [[], [], null]);
+    });
+
+    test('parsed from the plugin: junk dropped, and a cause this page does not know is other', () => {
+        const raw = {
+            window_s: 60,
+            unseen: 0.1,
+            causes: [
+                { cause: 'tests', cores: 1, sessions: [{ session: 'a', cores: 1 }, { session: 7 }, null], more: 0 },
+                { cause: 'compiling-shaders', cores: 2, sessions: [], more: 0 },
+                { cause: 'other', cores: 0.5 },
+                { cause: 'apps', cores: 'many' },
+                null,
+            ],
+        };
+        const parsed = parse_devices({ devices: [{ name: 'local', state: 'up', cpu_causes: raw }] })!.devices[0].cpu_causes!;
+        assert.deepEqual(
+            parsed.causes.map((entry) => [entry.cause, entry.cores, entry.sessions.length]),
+            [
+                ['other', 2.5, 0],
+                ['tests', 1, 1],
+            ]
+        );
+    });
+
+    test('a plugin that sends none, or has no two samples yet, draws nothing; so does a device that is down', () => {
+        for (const cpu_causes of [undefined, null, {}, 'x']) {
+            const parsed = parse_devices({ devices: [{ name: 'local', state: 'up', cores: 10, cpu_causes }] })!;
+            assert.equal(device_rows(parsed)[0].causes, undefined);
+        }
+        assert.equal(device_rows(state(device({ cpu_causes: busy, state: 'down' })))[0].causes, undefined);
+    });
+
+    test('a move the readout rounds away is not a visible change', () => {
+        const signature = (cores: number) => devices_signature(state(device({ cpu_causes: causes(row('tests', cores)) })));
+        assert.equal(signature(1.0), signature(1.004));
+        assert.notEqual(signature(1.0), signature(1.2));
     });
 });

@@ -193,6 +193,17 @@ def _read_linux() -> Reading:
     )
 
 
+def read_ticks() -> tuple[Ticks | None, int | None]:
+    """`(ticks, cores)` alone: what a second clock over the same CPU counts against (`cause_meter.py`)."""
+    system = platform.system()
+    if system == "Darwin":
+        return _mach().ticks(), os.cpu_count()
+    if system == "Linux":
+        with open("/proc/stat", encoding="ascii") as stat:
+            return linux_ticks(stat.readline()), os.cpu_count()
+    return None, None
+
+
 def read_local() -> Reading:
     """One sample of this machine. Raises OSError on a platform with neither source."""
     system = platform.system()
