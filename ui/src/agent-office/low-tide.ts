@@ -1,5 +1,15 @@
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BackSide, BufferGeometry, DoubleSide, Float32BufferAttribute, PlaneGeometry, SphereGeometry, type Group } from 'three';
+import {
+    BackSide,
+    BufferGeometry,
+    DoubleSide,
+    Float32BufferAttribute,
+    Mesh,
+    MeshBasicMaterial,
+    PlaneGeometry,
+    SphereGeometry,
+    type Group,
+} from 'three';
 import type { AddSurface } from './agent-scenery.ts';
 
 const noise = `
@@ -173,6 +183,7 @@ function valley(add: AddSurface, trees: Grove[]) {
     const wet = inlet.getAttribute('position');
     for (let i = 0; i < wet.count; i++) wet.setY(i, -0.37);
     add('inlet', inlet, water);
+    return 2 * stretch(1);
 }
 
 // Concentrate samples along the valley sightline. Each lower contour sweeps
@@ -364,13 +375,22 @@ export function build_coast(add: AddSurface, group: Group) {
     const dome = add('sky', new SphereGeometry(140, 36, 24), sky);
     dome.material.side = BackSide;
     dome.renderOrder = 1;
-    valley(add, trees);
+    const span = valley(add, trees);
     const highlands = ridges(add);
     groves(add, trees);
-    return (width: number, depth: number) => {
+    // A level grab plane under the islands keeps a drag steady across the shoreline
+    // and spares every pointer move a raycast through the hills, trees and sky.
+    const surface = new Mesh(new PlaneGeometry(span, span), new MeshBasicMaterial());
+    surface.name = 'coast-floor';
+    surface.rotation.x = -Math.PI / 2;
+    surface.position.y = -0.3;
+    const resize = (width: number, depth: number) => {
         const scale = max(1, hypot(width, depth) / 21);
         group.scale.set(scale, 1, scale);
+        surface.scale.set(scale, scale, 1);
         // Keep distant silhouettes in proportion without lifting the ground under the tiles.
         for (const layer of highlands) layer.scale.y = scale;
+        return max(width, depth) / 2;
     };
+    return { surface, resize };
 }

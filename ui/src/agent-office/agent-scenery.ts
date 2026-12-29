@@ -1,4 +1,4 @@
-import { BackSide, BoxGeometry, Group, Mesh, ShaderMaterial, Vector3, type BufferGeometry } from 'three';
+import { BackSide, BoxGeometry, Group, Mesh, ShaderMaterial, Vector3, type BufferGeometry, type Material } from 'three';
 import { build_coast } from './low-tide.ts';
 
 export const SCENE_KEY = 'tldrack:agent-scene-v1';
@@ -8,7 +8,10 @@ export function read_scene(value: string | null): 'tide' | 'tiles' | 'desks' {
 
 export interface AgentScenery {
     group: Group;
-    resize: (width: number, depth: number, height?: number) => void;
+    /** Only this face or shell joins the office for camera picking. */
+    surface: Mesh;
+    /** Return the half-span for grabbing islands and the floor beside them at the same range. */
+    resize: (width: number, depth: number, height?: number) => number;
     dispose: () => void;
 }
 
@@ -63,13 +66,15 @@ function tile_room(add: AddSurface) {
     room.material.uniforms.halfSize = { value: half };
     room.position.y = half.y - 0.3;
     room.scale.copy(half);
-    return (width: number, depth: number, height = 0) => {
+    const resize = (width: number, depth: number, height = 0) => {
         half.y = Math.max(6, Math.ceil((height + 2) / 5) * 2.5);
         room.position.y = half.y - 0.3;
         half.x = Math.ceil((width / 2 + 5) / 2.5) * 2.5;
         half.z = Math.ceil((depth / 2 + 5) / 2.5) * 2.5;
         room.scale.copy(half);
+        return Math.max(half.x, half.z);
     };
+    return { surface: room, resize };
 }
 
 export type AddSurface = (name: string, geometry: BufferGeometry, fragment: string) => Mesh<BufferGeometry, ShaderMaterial>;
@@ -78,7 +83,7 @@ export type AddSurface = (name: string, geometry: BufferGeometry, fragment: stri
 export function create_scenery(scene: 'tide' | 'tiles' = 'tide'): AgentScenery {
     const group = new Group();
     group.name = scene === 'tiles' ? 'white-tiles' : 'low-tide';
-    const layers: Mesh<BufferGeometry, ShaderMaterial>[] = [];
+    const layers = new Set<Mesh<BufferGeometry, Material>>();
     const add: AddSurface = (name, geometry, fragment) => {
         const varyings = `
             varying vec3 local;
@@ -112,13 +117,15 @@ export function create_scenery(scene: 'tide' | 'tiles' = 'tide'): AgentScenery {
         });
         const mesh = new Mesh(geometry, material);
         mesh.name = name;
-        layers.push(mesh);
+        layers.add(mesh);
         group.add(mesh);
         return mesh;
     };
-    const resize = scene === 'tiles' ? tile_room(add) : build_coast(add, group);
+    const { surface, resize } = scene === 'tiles' ? tile_room(add) : build_coast(add, group);
+    layers.add(surface);
     return {
         group,
+        surface,
         resize,
         dispose() {
             group.removeFromParent();
