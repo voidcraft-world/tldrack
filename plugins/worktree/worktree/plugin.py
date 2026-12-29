@@ -109,7 +109,7 @@ from worktree.names import (
     validate_session_name,
     worktree_path_for,
 )
-from worktree.repo import RepoSpec, start_dir_spec
+from worktree.repo import RepoSpec, read_repo_hooks, start_dir_spec
 from worktree.store import (
     TASK_GROUPS_FILE_NAME,
     AdoptStore,
@@ -1493,7 +1493,7 @@ class WorktreePlugin:
             label=self._repo.label,
             base=self._base,
             root=self._root,
-            rebuildable=self._repo.hooks.rebuildable,
+            rebuildable=lambda: read_repo_hooks(self._repo.root).rebuildable,
             rows=rows,
             records=lambda: list_worktrees(self._repo_root),
             creating=lambda: {b for b, job in self._creates.snapshot().items() if job.get("status") == "creating"},

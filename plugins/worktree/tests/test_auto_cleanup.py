@@ -531,6 +531,18 @@ def test_a_link_is_not_at_risk_and_its_target_survives(farm, tmp_path):
     assert secret.read_text() == "KEY=1\n"
 
 
+def test_an_entry_taken_off_the_list_protects_its_files_at_once(farm):
+    path = farm.tree("feat/done")
+    ignored("types/a.ts")(farm, path)
+    settings = farm.main / ".tldrack" / "worktree.json"
+    settings.parent.mkdir()
+    settings.write_text(json.dumps({"rebuildable": ["types"]}))
+    plugin = farm.plugin()
+    assert survey(plugin)[0] == ["feat/done"]
+    settings.write_text(json.dumps({"rebuildable": []}))  # the same plugin: no restart
+    assert kept(plugin, "feat/done") == ("ignored", "would lose types/")
+
+
 def test_a_repository_names_its_own_rebuildable_files(farm):
     path = farm.tree("feat/done")
     ignored("types/a.ts")(farm, path)
