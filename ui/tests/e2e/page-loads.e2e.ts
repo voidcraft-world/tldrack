@@ -40,7 +40,7 @@ describe('the page loads', () => {
     let page: Page;
 
     before(async () => {
-        rack = await start_rack();
+        rack = await start_rack({ scene: true }); // the page as a new operator gets it
     });
     after(async () => {
         await stop_rack();
