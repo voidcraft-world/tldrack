@@ -51,8 +51,10 @@ import {
     type TransitionEntry,
     type UsageLimits,
 } from './terminal-status-logic.ts';
+import { create_change_tracker, parse_change_counts } from './change-hints.ts';
 import { local_event_source, local_fetch } from './local-network-gate.ts';
 import { next_step_mode_schema, type NextStepMode } from '@tldrack/schemas/next-step.ts';
+import type { ChangeCounts, ChangeDomain } from '@tldrack/schemas/rack-events.ts';
 
 const FETCH_TIMEOUT_MS = 2500;
 
@@ -70,6 +72,7 @@ interface SnapshotBody {
     for_you_rev?: unknown;
     session_inspector?: unknown;
     incident_capture?: unknown;
+    changes?: unknown;
 }
 
 /** Every top-level key beside `sessions`, parsed once. Null is "absent or malformed": each
@@ -89,6 +92,8 @@ interface SnapshotExtras {
     plugins: string[] | null;
     for_you_rev: string | null;
     diagnostics: NonNullable<PortSnapshot['diagnostics']>['mode'] | null;
+    /** The count of each domain's changes (`change-hints.ts`). */
+    changes: ChangeCounts | null;
 }
 
 const NO_EXTRAS: SnapshotExtras = {
@@ -102,6 +107,7 @@ const NO_EXTRAS: SnapshotExtras = {
     plugins: null,
     for_you_rev: null,
     diagnostics: null,
+    changes: null,
 };
 
 /** An additive count key: a positive integer, else null (absent at 0 on the bridge). */
@@ -124,6 +130,7 @@ function parse_snapshot_extras(body: SnapshotBody): SnapshotExtras {
         plugins: parse_plugin_names(body.plugins),
         for_you_rev: typeof body.for_you_rev === 'string' && /^[0-9a-f]{16}\d{8}$/.test(body.for_you_rev) ? body.for_you_rev : null,
         diagnostics: live && capture ? 'both' : live ? 'live' : capture ? 'capture' : null,
+        changes: parse_change_counts(body.changes),
     };
 }
 /** Client-side ticker cache size — also the /activity fetch limit. */
@@ -138,6 +145,11 @@ const TRACKER_ABSENCE_GRACE = 3;
 
 /** The longest a resting poll goes without one pass. Why it is not "never": `should_poll`. */
 export const HIDDEN_HEARTBEAT_MS = 30_000;
+
+/** How long a stream the browser gave up on stays closed before the poll opens another (`reopen_stream`). */
+export const STREAM_REOPEN_MS = 60_000;
+/** `EventSource.CLOSED`, by its value: bare `node --test` has no `EventSource`. */
+const STREAM_CLOSED = 2;
 
 /** What `should_poll` weighs. */
 export interface PollRest {
@@ -277,6 +289,9 @@ export interface RackIngestorDeps {
     on_session?: (session: string, display: TerminalDisplayState, status: SessionStatus | null) => void;
     on_activity?: (entries: TransitionEntry[]) => void;
     on_command?: (command: BridgeCommand) => void;
+    /** What this domain answers may have changed: read it again (`change-hints.ts`). A hint, so it carries no content, and
+     *  the caller's own poll of that domain stays. */
+    on_changed?: (domain: ChangeDomain) => void;
     /** The whole outstanding set, once per tick. Omit to raise nothing — which
      *  is what every surface that is not the elected notifier should do. */
     on_notice?: (sets: RackNoticeSets) => void;
@@ -384,6 +399,9 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
     let stopped = false;
     /** When the last pass began, by `now`. */
     let last_poll_ms = -Infinity;
+    /** When the stream last broke, by `now`. */
+    let stream_lost_ms = -Infinity;
+    const changes = create_change_tracker((domain) => deps.on_changed?.(domain));
     /** Snapshots the stream has delivered. Why a poll counts them: `poll`. */
     let pushes = 0;
 
@@ -408,6 +426,8 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
         // that, and a single reconnect blip must not flash the rack to STALE.
         stream.onerror = () => {
             sse_connected = false;
+            stream_lost_ms = now();
+            changes.stream_lost();
         };
         stream.addEventListener('snapshot', (event) => {
             ingest_sse_snapshot((event as MessageEvent).data as string);
@@ -418,6 +438,21 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
         stream.addEventListener('command', (event) => {
             ingest_sse_command((event as MessageEvent).data as string);
         });
+        stream.addEventListener('changed', (event) => {
+            ingest_sse_changed((event as MessageEvent).data as string);
+        });
+    }
+
+    /**
+     * An `EventSource` comes back by itself from a broken connection, and never from an answer that is not a stream:
+     * the 503 of a bridge whose stream slots are all taken closes it for good. The poll carries such a page, and
+     * this gives it another chance at a slot, so a rack with one tab too many is not without hints until a reload.
+     */
+    function reopen_stream(): void {
+        if (sse?.readyState !== STREAM_CLOSED || now() - stream_lost_ms < STREAM_REOPEN_MS) return;
+        sse.close();
+        sse = null;
+        open_sse();
     }
 
     function ingest_sse_snapshot(data: string): void {
@@ -426,8 +461,10 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
             const body = JSON.parse(data) as SnapshotBody;
             const sessions = parse_session_rows(body.sessions);
             legacy = false;
+            const extras = parse_snapshot_extras(body);
             pushes += 1;
-            process(sessions, true, parse_snapshot_extras(body));
+            process(sessions, true, extras);
+            changes.counts(extras.changes, true);
         } catch {
             // malformed frame — the next poll corrects
         }
@@ -442,6 +479,15 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
             deps.on_activity?.(activity_log);
         } catch {
             // malformed frame — ignore
+        }
+    }
+
+    function ingest_sse_changed(data: string): void {
+        if (!deps.flags().sse_enabled) return;
+        try {
+            changes.hint(JSON.parse(data));
+        } catch {
+            // malformed frame — the counts of the next snapshot find what it was about
         }
     }
 
@@ -558,8 +604,14 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
             sessions = named.length > 0 ? hits : hits.filter((r) => r.state !== 'unknown');
         }
 
-        if (overtaken) last_poll_ms = -Infinity;
-        else process(sessions ?? [], reachable, extras);
+        if (overtaken) {
+            // Its `changes` go with it: asked before a restart, they would name the bridge's last life as a new one.
+            last_poll_ms = -Infinity;
+        } else {
+            process(sessions ?? [], reachable, extras);
+            // Only what `/snapshot` itself answered counts: a poll that failed says nothing about changes.
+            if (reachable && !legacy) changes.counts(extras.changes, false);
+        }
         // Ticker fallback while the SSE stream is down — otherwise entries only
         // ever arrive by push.
         if (!sse_connected && deps.on_activity) await refresh_activity();
@@ -724,6 +776,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
 
     /** The timer's tick. `tick()` itself never rests: a caller that asks for a pass gets one. */
     function timed_tick(): void {
+        reopen_stream();
         const rest: PollRest = {
             hidden: deps.is_hidden?.() ?? false,
             stream_open: sse_connected && deps.flags().sse_enabled && !legacy,

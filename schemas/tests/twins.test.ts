@@ -19,6 +19,7 @@ import { NEXT_STEP_ACTIONS } from '../src/next-step.ts';
 import { PLAN_ASK_ABOUT_MAX } from '../src/plan.ts';
 import { ENV_PREFIX, LEASE_SCHEDULED_ENV, LEGACY_ENV_PREFIX } from '../src/resource-lease.ts';
 import * as playbooks from '../src/playbooks.ts';
+import { CHANGE_DOMAINS } from '../src/rack-events.ts';
 import * as reviews from '../src/reviews.ts';
 import * as memory from '../src/shared-memory.ts';
 
@@ -89,6 +90,10 @@ describe('the Python twins', () => {
 
   it('next-step actions: bridge/tldrack/next_step.py ACTIONS', () => {
     assert.deepEqual(tuple(python('bridge/tldrack/next_step.py'), 'ACTIONS'), [...NEXT_STEP_ACTIONS]);
+  });
+
+  it('change domains: bridge/tldrack/events.py CHANGE_DOMAINS', () => {
+    assert.deepEqual(tuple(python('bridge/tldrack/events.py'), 'CHANGE_DOMAINS'), [...CHANGE_DOMAINS]);
   });
 
   it('ledger surface sets: plugins/laya/laya_bridge/ledger.py KEEP_TEXT and RACK_SURFACES', () => {

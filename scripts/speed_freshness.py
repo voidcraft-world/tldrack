@@ -63,6 +63,12 @@ WHOSE FAILURE. A change ends in exactly one verdict (`judge`), and one without i
   trial: they are what a later step has to bring to zero;
 - of the PROBE: `broken`, the marks contradict each other or a clock is off. It fails the trial, because its numbers mean nothing.
 
+THE HINTS, `changed` on `/events`, are counted as each page got them, faults included (`bridge/tldrack/events.py` `ChangeHints`):
+`hints`; `hints_repeated`, those whose count was not above one the page had already in that life of the bridge; and
+`overlapping_reads`, the reads of a route in `ONE_READER` that began while the same page still had one on its way. The faults that
+a page has to recover from are in `RECOVERIES`, and a change of theirs that was not right on its row is a `stale_recoveries`.
+A stream that is lost, and an event that is dropped, take the hints with them.
+
 THREE PLANTS in each trial prove that the verdicts can be reached: an old answer given to the page once more after the new
 one was painted (it must be found `stale`), a change that is never made (`missing`), and one made on another row
 (`misdirected`). A plant that is not caught fails the trial.
@@ -107,6 +113,11 @@ SHOWN_BY = {
 }
 #: Whose marker is a place and not a text (module docstring § EVERY CHANGE CARRIES A MARKER).
 MARKED_BY_PLACE = ("pr", "playbook")
+
+#: The faults after which a page has missed something and must find it by itself (module docstring § THE HINTS).
+RECOVERIES = ("background", "dropped", "lost", "restart")
+#: The routes that a page may have one read of at a time: `ui/src/agent-rack/plugin-poller.ts` reads them, for a hint too.
+ONE_READER = ("/plans", "/lead/state")
 
 #: Timed changes of each source in a trial: enough for a p95, and some over.
 CHANGES = P95_SAMPLES_MIN + 4
@@ -251,6 +262,17 @@ def clock_error_ms(first: Clock, last: Clock) -> float:
     return (max(first.error_ns, last.error_ns) + abs(last.offset_ns - first.offset_ns)) / MS
 
 
+def repeated(hints: Iterable[Mapping[str, Any]]) -> int:
+    """How many of these told a page nothing: it had as high a count of that domain already, in that life of the bridge."""
+    highest: dict[tuple[Any, ...], int] = {}
+    found = 0
+    for hint in hints:
+        about = tuple(hint[name] for name in ("page", "doc", "epoch", "domain"))
+        found += hint["rev"] <= highest.get(about, 0)
+        highest[about] = max(hint["rev"], highest.get(about, 0))
+    return found
+
+
 # -- GitHub, as the double says it ---------------------------------------------
 
 
@@ -342,6 +364,8 @@ class Observer:
         self.clocks: dict[tuple[str, float], Clock] = {}
         self.events: list[dict[str, Any]] = []
         self.polls: dict[tuple[str, str], list[int]] = {}
+        self.hints: list[dict[str, Any]] = []
+        self.overlapping = 0
         self.problems: list[str] = []
         self.version = ""
         self._ready = threading.Event()
@@ -367,6 +391,11 @@ class Observer:
         self._ready.set()  # it is over: whoever waits finds out why
 
     def _file(self, said: dict[str, Any]) -> None:
+        if said["kind"] == "hint":  # it is counted and not timed, so it needs no clock
+            self.hints.append(said)
+            return
+        if said["kind"] == "poll" and said["path"] in ONE_READER and said["during"]:
+            self.overlapping += 1
         clock = self.clocks.get((said["page"], said["doc"]))
         if clock is None:
             if said["kind"] != "poll":  # a page reads before its clock is tied, and nothing is watched yet
@@ -959,6 +988,7 @@ def report(trial: Trial, field_: Field, plants: Sequence[tuple[str, Change]]) ->
             trial.count("probe_failures")
         elif verdict != FRESH:
             trial.count(f"product_{verdict}")
+            trial.count("stale_recoveries", int(change.scenario in RECOVERIES))
         if verdict in (FRESH, STALE):
             spans = stages(change)
             if change.settled is None:
@@ -976,6 +1006,9 @@ def report(trial: Trial, field_: Field, plants: Sequence[tuple[str, Change]]) ->
             if change.scenario in ("index", "quiet"):
                 trial.observe(f"{change.source}_{change.scenario}_total", spans["total"])
         trial.count("timed_changes" if timed or change.scenario in ("index", "quiet") else "fault_changes")
+    trial.count("hints", len(field_.observer.hints))
+    trial.count("hints_repeated", repeated(field_.observer.hints))
+    trial.count("overlapping_reads", field_.observer.overlapping)
     trial.count("changes", len(field_.changes))
     trial.count("unaccounted", len(field_.changes) - judged + sum(c.watched_until is None for c in field_.changes))
     for wanted, change in plants:
@@ -1056,6 +1089,7 @@ def headline(block: Block) -> str:
         return "?" if not values or any(value is None for value in values) else f"{sum(value or 0 for value in values):g}"
 
     unaccounted, caught, planted_ = total("unaccounted"), total("stale_caught"), total("stale_planted")
+    stale = total("stale_recoveries")
     whole = sum(trial.whole for trial in block.trials)
     short = [f"{source} is not timed in every run" for source in SOURCES if source not in timed]
     if whole < len(block.trials) or not block.trials:
@@ -1066,7 +1100,7 @@ def headline(block: Block) -> str:
         short.append("not every planted stale result was detected")
     said = (
         f"  {len(timed)} sources over {len(block.trials)} runs, {total('changes')} changes, {unaccounted} unaccounted trials, "
-        f"{caught} of {planted_} planted stale results detected"
+        f"{caught} of {planted_} planted stale results detected, {stale} stale recoveries"
     )
     return said + (f". SHORT: {'; '.join(short)}" if short else "")
 
@@ -1090,6 +1124,10 @@ COUNTERS = (
     "product_missing",
     "stale_planted",
     "stale_caught",
+    "stale_recoveries",
+    "hints",
+    "hints_repeated",
+    "overlapping_reads",
 )
 MUST_BE_ZERO = ("unaccounted", "probe_failures", "plants_missed")
 

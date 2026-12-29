@@ -11,7 +11,8 @@
  *   sent       a body or a stream frame that holds a watched change reached the page's script
  *   paint      a watched change began (`ok`) or stopped to be what its own row shows, told after the frame that drew it
  *   elsewhere  another row shows the change's marker
- *   poll       the page began a read of one of the routes that carry changes
+ *   poll       the page began a read of one of the routes that carry changes, `during` as many of its own that were not over yet
+ *   hint       a `changed` frame reached the page's script
  *   held       an answer that a test holds back is here, and is kept from the page
  *
  * A PAGE IS NEVER HELPED. The recorder reads the DOM and what the page's own `fetch` and `EventSource` gave it. It asks the
@@ -107,13 +108,26 @@ function record_page(): void {
 
     const POLLED = Object.values(ROUTES);
     const own_fetch = window.fetch.bind(window);
+    /** How many reads of each route are not over. */
+    const reading = new Map<string, number>();
     window.fetch = async (input, init) => {
         const url = new URL(input instanceof Request ? input.url : String(input), location.href);
         const path = url.pathname;
         // `/lead/state?session=` is one pane's limits and carries no decision.
         const carries = POLLED.includes(path) && (path !== '/lead/state' || !url.search) && (init?.method ?? 'GET') === 'GET';
         if (!carries) return own_fetch(input, init);
-        tell('poll', { path, at: now() });
+        const during = reading.get(path) ?? 0;
+        tell('poll', { path, at: now(), during });
+        reading.set(path, during + 1);
+        try {
+            return await read_through(path, input, init);
+        } finally {
+            reading.set(path, reading.get(path)! - 1);
+        }
+    };
+
+    /** The read of a route that carries changes: a fault holds or swaps its answer, and what it brings is told. */
+    async function read_through(path: string, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
         const answer = await own_fetch(input, init);
         if (!answer.ok) return answer;
         let text = await answer.text();
@@ -133,7 +147,7 @@ function record_page(): void {
         }
         arrived(path, text, 'poll');
         return new Response(text, { status: answer.status, statusText: answer.statusText, headers: answer.headers });
-    };
+    }
 
     const OwnEventSource = window.EventSource;
     const streams = new Set<EventSource>();
@@ -143,13 +157,16 @@ function record_page(): void {
             if (new URL(String(url), location.href).pathname !== '/events') return;
             streams.add(this);
             // First on this stream, so an event stopped here never reaches the page.
-            for (const name of ['snapshot', 'activity', 'command', 'open']) {
+            for (const name of ['snapshot', 'activity', 'command', 'changed', 'open']) {
                 super.addEventListener(name, (event) => {
                     const data = String((event as MessageEvent).data ?? '');
                     if (faults.lost || (name === 'snapshot' && faults.drop && data.includes(faults.drop))) {
                         event.stopImmediatePropagation();
                         if (!faults.lost) tell('dropped', { at: now() });
+                    } else if (name === 'changed' && faults.drop) {
+                        event.stopImmediatePropagation(); // it names no change, so while one is to be dropped each hint is
                     } else if (name === 'snapshot') arrived('/snapshot', data, 'stream');
+                    else if (name === 'changed') tell('hint', JSON.parse(data) as object);
                 });
             }
         }

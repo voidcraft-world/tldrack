@@ -179,6 +179,7 @@ def test_an_answer_that_is_still_being_written_is_not_read(tmp_path) -> None:
 def observer(**more) -> speed_freshness.Observer:
     made = object.__new__(speed_freshness.Observer)  # no process: only how its lines are filed
     known = {"changes": {}, "clocks": {("rack", 1.0): Clock(START, 0)}, "events": [], "polls": {}, "problems": []}
+    known |= {"hints": [], "overlapping": 0}
     made.__dict__.update({**known, **more})
     return made
 
@@ -187,7 +188,7 @@ def test_a_pages_lines_are_filed_under_their_change_on_the_one_clock() -> None:
     one = Change("fz-001", "agent", "row", "marker", "foreground")
     seen = observer(changes={"fz-001": one})
     for said in (
-        {"kind": "poll", "path": "/snapshot", "at": 1.0},
+        {"kind": "poll", "path": "/snapshot", "at": 1.0, "during": 1},
         {"kind": "sent", "token": "fz-001", "at": 2.0, "way": "poll"},
         {"kind": "paint", "token": "fz-001", "at": 3.0, "ok": True},
         {"kind": "held", "path": "/snapshot", "at": 4.0},
@@ -198,6 +199,30 @@ def test_a_pages_lines_are_filed_under_their_change_on_the_one_clock() -> None:
     assert (one.sent, one.way, one.paints, one.elsewhere) == (START + 2 * MS, "poll", [(START + 3 * MS, True)], START + 5 * MS)
     assert [event["kind"] for event in seen.events] == ["held"]
     assert seen.problems == []
+    assert seen.overlapping == 0  # the rack's own poll is not one of `ONE_READER`
+
+
+def test_a_hint_is_counted_and_one_that_told_nothing_new_is_too() -> None:
+    seen = observer()
+    first, second = "0123456789abcdef", "fedcba9876543210"
+    for page, epoch, domain, rev in (
+        ("rack", first, "plans", 1),
+        ("board", first, "plans", 1),  # another page hears the same one
+        ("rack", first, "lead", 1),
+        ("rack", first, "plans", 3),
+        ("rack", first, "plans", 2),
+        ("rack", first, "plans", 3),
+        ("rack", second, "plans", 1),  # another life of the bridge
+    ):
+        seen._file({"page": page, "doc": 9.0, "kind": "hint", "at": 1.0, "domain": domain, "epoch": epoch, "rev": rev})
+    assert (len(seen.hints), speed_freshness.repeated(seen.hints), seen.problems) == (7, 2, [])
+
+
+def test_two_reads_of_a_hinted_route_at_a_time_are_counted_also_before_the_clock_is_tied() -> None:
+    seen = observer()
+    for doc, path, during in ((9.0, "/plans", 1), (1.0, "/plans", 0), (1.0, "/lead/state", 2), (1.0, "/playbooks", 1)):
+        seen._file({"page": "rack", "doc": doc, "kind": "poll", "path": path, "at": 1.0, "during": during})
+    assert seen.overlapping == 2
 
 
 def test_a_plans_own_stamp_is_when_the_bridge_had_it() -> None:
@@ -236,7 +261,8 @@ def reported(tmp_path: Path, changes: list[Change], plants: list[tuple[str, Chan
     github = SimpleNamespace(
         answers=lambda: [Answer(START, "open", {}), Answer(START + 20 * MS, "all", {"401": "MERGED"})], numbers={"marker": 401}
     )
-    speed_freshness.report(trial, SimpleNamespace(changes=changes, github=github), plants)  # type: ignore[arg-type]
+    seen = SimpleNamespace(hints=[], overlapping=0)
+    speed_freshness.report(trial, SimpleNamespace(changes=changes, github=github, observer=seen), plants)  # type: ignore[arg-type]
     return trial
 
 
@@ -301,6 +327,15 @@ def test_a_stale_row_is_the_products_and_is_counted_and_a_broken_mark_is_the_pro
     assert any("the probe failed" in problem for problem in trial.problems())
 
 
+def test_a_page_that_is_wrong_after_a_fault_it_should_recover_from_is_a_stale_recovery(tmp_path) -> None:
+    flash = [(START + 40 * MS, True), (START + SECOND, False), (START + 2 * SECOND, True)]
+    wrong = [change("plan", scenario, paints=flash) for scenario in (*speed_freshness.RECOVERIES, "foreground", "late")]
+    trial = reported(tmp_path, [*all_sources(), *wrong], good_plants())
+    assert (trial.counters["product_stale"], trial.counters["stale_recoveries"]) == (6, 4)
+    never = change("decision", "restart", sent=None, paints=[])
+    assert reported(tmp_path, [*all_sources(), never], good_plants()).counters["stale_recoveries"] == 1
+
+
 @pytest.mark.parametrize("missed", [0, 1, 2])
 def test_a_plant_that_is_not_caught_fails_the_trial(tmp_path, missed) -> None:
     plants = good_plants()
@@ -341,7 +376,7 @@ def test_the_case_is_registered_and_asks_for_a_tail_of_every_source() -> None:
 def told_block(runs: int = 2) -> speed_cases.Block:
     """A block in which everything went well."""
     samples = {f"{source}_total": [1.0] * speed_cases.P95_SAMPLES_MIN for source in SOURCES}
-    counters = {"changes": 9.0, "unaccounted": 0.0, "stale_planted": 1.0, "stale_caught": 1.0}
+    counters = {"changes": 9.0, "unaccounted": 0.0, "stale_planted": 1.0, "stale_caught": 1.0, "stale_recoveries": 0.0}
     block = speed_cases.new_block(CASE, "macos-arm64-12c", "a" * 40, "p", {})
     for n in range(1, runs + 1):
         block.trials.append(TrialResult(run=n, owned=True, foreign_writes=0, samples=dict(samples), counters=dict(counters)))
@@ -351,6 +386,7 @@ def told_block(runs: int = 2) -> speed_cases.Block:
 def test_the_headline_is_the_briefs_sentence_and_the_same_from_a_block_that_was_stored() -> None:
     block = told_block()
     said = "  5 sources over 2 runs, 18 changes, 0 unaccounted trials, 2 of 2 planted stale results detected"
+    said += ", 0 stale recoveries"
     assert speed_freshness.headline(block) == said
     assert speed_cases.block_lines(block, CASE.headline)[1] == said
     assert speed_freshness.headline(speed_cases.Block.from_json(block.to_json())) == said
@@ -361,17 +397,19 @@ def test_the_headline_is_the_briefs_sentence_and_the_same_from_a_block_that_was_
     [
         (lambda trial: trial.samples.update(pr_total=[]), "4 sources over 2 runs"),
         (lambda trial: trial.samples.update(pr_total=[1.0] * 19), "SHORT: pr is not timed in every run"),
+        (lambda trial: trial.counters.update(stale_recoveries=1.0), "detected, 1 stale recoveries"),
+        (lambda trial: trial.counters.update(stale_recoveries=None), "detected, ? stale recoveries"),
         (lambda trial: setattr(trial, "failure", "it broke"), "SHORT: 1 of 2 runs are whole"),
         (lambda trial: trial.counters.update(unaccounted=1.0), "1 unaccounted trials"),
         (lambda trial: trial.counters.update(unaccounted=None), "? unaccounted trials"),
         (lambda trial: trial.counters.update(unaccounted=None), "SHORT: not every change has a verdict"),
         (
             lambda trial: trial.counters.update(stale_caught=0.0),
-            "1 of 2 planted stale results detected. SHORT: not every planted",
+            "1 of 2 planted stale results detected, 0 stale recoveries. SHORT: not every planted",
         ),
         (
             lambda trial: trial.counters.update(stale_caught=None),
-            "? of 2 planted stale results detected. SHORT: not every planted",
+            "? of 2 planted stale results detected, 0 stale recoveries. SHORT: not every planted",
         ),
     ],
 )
@@ -386,7 +424,10 @@ def test_the_headline_of_runs_that_never_measured_claims_nothing() -> None:
     block = told_block(0)
     block.trials = [TrialResult(run=1, failure="no browser", counters=dict.fromkeys((*CASE.counters, *CASE.must_be_zero)))]
     said = speed_freshness.headline(block)
-    assert "0 sources over 1 runs, ? changes, ? unaccounted trials, ? of ? planted stale results detected. SHORT:" in said
+    assert (
+        "0 sources over 1 runs, ? changes, ? unaccounted trials, ? of ? planted stale results detected, ? stale recoveries. SHORT:"
+        in said
+    )
     assert "0 of 1 runs are whole" in said
 
 

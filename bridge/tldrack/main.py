@@ -69,7 +69,7 @@ from tldrack.agent_index import (
     work_children,
 )
 from tldrack.claude_cli import ClaudeCliRuntime, PlanLedger
-from tldrack.events import EventBroker, SnapshotPush, format_sse_event, next_chunk
+from tldrack.events import ChangeHints, EventBroker, SnapshotPush, format_sse_event, next_chunk
 from tldrack.history import TransitionLog, transition_entry
 from tldrack.activity_log import ActivityLog, push_row, transition_row
 from tldrack.ledger.addressee import AddresseeIndex, worker_sessions
@@ -1491,6 +1491,8 @@ def build_status_handler(
     # each row's `context_left`. statusline.py owns the formula.
     statusline_contexts = StatuslineReadingStore()
     broker = EventBroker()
+    # No domain is advertised yet: each is, by the change that makes its last writer call `changed` (events.py).
+    change_hints = ChangeHints(broker)
     transitions = TransitionLog()
     ledger_status_cache: dict[str, object] = {}
     # The rack search's folded live-transcript tails (ledger/rack_search.py owns why).
@@ -1997,6 +1999,8 @@ def build_status_handler(
             # the client's cue to draw the button.
             **({"closed": reopenable} if reopenable else {}),
             **({"for_you_rev": operator_tasks.revision()} if operator_tasks is not None else {}),
+            # Additive again: the count of each domain's changes (events.py `ChangeHints`).
+            "changes": change_hints.as_wire(),
             # Additive again: the suggester's mode (next_step.py). Present on a bridge that has
             # one, so the rack knows to report its control presses (`POST /next-step/event`) —
             # the evidence shadow mode is scored against. Omitted when off or absent.
@@ -6779,7 +6783,7 @@ def build_status_handler(
         def _handle_events(self) -> None:
             """GET /events — SSE stream: an immediate `snapshot` event, then a
             `snapshot` on every state-affecting change, an `activity` event per
-            ticker entry, and `: ping` heartbeats while idle. Streams until the
+            ticker entry, a `changed` hint for an answer to re-read, and `: ping` heartbeats while idle. Streams until the
             client disconnects; this handler thread then reaps itself (see
             events.py for the broker design and shutdown notes).
             """
