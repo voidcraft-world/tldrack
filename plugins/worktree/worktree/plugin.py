@@ -69,6 +69,7 @@ from worktree import absorption as absorption_mod
 from worktree import hook_trust
 from worktree import adopt as adopt_mod
 from worktree import archive as archive_mod
+from worktree import auto_cleanup as auto_mod
 from worktree import branches as branches_mod
 from worktree import changes as changes_mod
 from worktree import create as create_mod
@@ -119,6 +120,7 @@ from worktree.store import (
     resolve_brief_path,
     resolve_pr_index_path,
     resolve_ship_path,
+    resolve_store_path,
 )
 
 PLUGIN_NAME = "worktree"
@@ -148,6 +150,8 @@ class WorktreePlugin:
 
     name = PLUGIN_NAME
     max_body_bytes = 65536
+    #: The one timer of the automatic cleanup, set by the router that runs it. None built alone: nothing is timed.
+    auto_loop: auto_mod.AutoCleanupLoop | None = None
 
     def __init__(self, context, repo: RepoSpec | None = None) -> None:
         self._context = context
@@ -255,6 +259,15 @@ class WorktreePlugin:
             log=context.log,
         )
 
+        # Which finished trees may go by themselves (auto_cleanup.py). It decides nothing until the
+        # router's loop runs a pass, or a dry run is asked for.
+        self.auto = auto_mod.AutoCleanup(
+            self._auto_repository(),
+            state_dir=store_path.parent,
+            wait=auto_mod.WaitHours(resolve_store_path().with_name(auto_mod.WAIT_FILE_NAME)),
+            start_thread=self._start_background,
+        )
+
         self._groups = TaskGroups(store_path.with_name(TASK_GROUPS_FILE_NAME))
         self._group_runner = GroupRunner(
             self._groups, self._managed, self._repo_root, self._base, context.log, self._sync_group_prs
@@ -293,6 +306,7 @@ class WorktreePlugin:
             f"{base}/restore-branch",
             f"{base}/forget-archived",
             f"{base}/trust-hook",
+            f"{base}/auto-cleanup",
         ]
 
     def busy_reasons(self) -> list[str]:
@@ -336,7 +350,9 @@ class WorktreePlugin:
             return self._handle_adopt_plan(query)
         if subpath == "/ship-state":
             return self._ship.state()
-        return 404, {"error": "unknown route — GET /state, /branches, /changes, /adopt-plan or /ship-state"}
+        if subpath == "/auto-cleanup":
+            return 200, {**self._auto_view(), "preview": self.auto.preview()}
+        return 404, {"error": "unknown route — GET /state, /branches, /changes, /adopt-plan, /ship-state or /auto-cleanup"}
 
     # -- POST ---------------------------------------------------------------
     def handle_post(self, subpath: str, query: dict[str, list[str]], body: dict | None) -> tuple:
@@ -379,12 +395,14 @@ class WorktreePlugin:
             return self._ship.handle_cancel()
         if subpath == "/trust-hook":
             return self._handle_trust_hook(payload)
+        if subpath == "/auto-cleanup":
+            return self._handle_auto_cleanup(payload)
         return 404, {
             "error": "unknown route — POST /create, /pr, /remove, /cleanup, /fetch, "
             "/delete-branch, /prune-worktrees, /brief, /adopt, "
             "/catch-up, /scuttle-remote, /remove-landed-worktree, "
             "/restore-branch, /forget-archived, "
-            "/ship, /ship-sync, /ship-cancel or /trust-hook"
+            "/ship, /ship-sync, /ship-cancel, /trust-hook or /auto-cleanup"
         }
 
     def _handle_trust_hook(self, body: dict) -> tuple:
@@ -1336,9 +1354,9 @@ class WorktreePlugin:
             return 500, {"error": "could not start the cleanup job"}
         return 202, {"ok": True, "branch": branch}
 
-    def _cleanup_worker(self, branch: str, session: str | None) -> None:
+    def _cleanup_worker(self, branch: str, session: str | None, auto: auto_mod.Removal | None = None) -> str | None:
         try:
-            refusal = self._clean_up(branch, session)
+            refusal = self._clean_up(branch, session, auto)
         except Exception as exc:  # noqa: BLE001 — a worker crash must not wedge the branch
             refusal = f"{type(exc).__name__}: {exc}"
         if refusal is None:
@@ -1347,8 +1365,9 @@ class WorktreePlugin:
             self._cleanups.fail(branch, refusal)
             self._context.log(f"  worktree: cleanup of '{branch}' stopped — {refusal}")
         self._invalidate()
+        return refusal
 
-    def _clean_up(self, branch: str, session: str | None) -> str | None:
+    def _clean_up(self, branch: str, session: str | None, auto: auto_mod.Removal | None = None) -> str | None:
         """The cleanup: None once the tree is gone, else why nothing was removed.
 
         Every question is asked FRESH and before anything is destroyed
@@ -1368,6 +1387,12 @@ class WorktreePlugin:
         were the press's to end either way, and the refusal names what is
         left. A branch the delete then refuses is NOT a failed cleanup: the
         tree is gone, so the rack row is too, and the harbor can finish it.
+
+        `auto` is the automatic cleanup's (`auto_cleanup.py`), and it only ADDS
+        refusals, with one exception it makes itself: a landed branch with no
+        work of its own may go, held to that module's longer wait. After every
+        question above, `auto.judge` asks all of its own again, and the tip is
+        pinned before the first kill.
         """
         with self._pr_jobs_lock:
             if branch in self._pr_jobs:
@@ -1379,7 +1404,7 @@ class WorktreePlugin:
             return "its branch is gone — nothing to clean up"
         if row.get("landed") is not True:
             return f"not landed in {self._base} — nothing to clean up"
-        if not landing_mod.work_landed(row.get("landing")):
+        if auto is None and not landing_mod.work_landed(row.get("landing")):
             return "nothing of this branch's own has landed — no merged PR shipped it"
         record = self._managed_record(branch)
         if record is None:
@@ -1396,6 +1421,28 @@ class WorktreePlugin:
             if dirty:
                 return "uncommitted work in the worktree — nothing removed"
         sessions = [session_name_for(branch)] + ([session] if session else [])
+        if auto is None:
+            return self._remove_tree(branch, record, sessions)
+        refusal = auto.judge(row, record)
+        if refusal is not None:
+            return refusal
+        held_before = archive_mod.newest_tip(self._archive_pins(branch))
+        auto.archived, pin_failure = self._pin_archive(branch, row.get("oid"))
+        if pin_failure is not None:
+            return pin_failure[1]["error"]
+        refusal = self._remove_tree(branch, record, [*sessions, *auto.sessions], auto)
+        if (refusal is not None or auto.branch_kept is not None) and auto.archived and held_before != row.get("oid"):
+            # The branch still holds its tip, so the pin undoes nothing and would read as a deletion.
+            create_mod.run_bounded(
+                archive_mod.build_unpin_command(self._repo_root, auto.archived, row["oid"]),
+                branches_mod.GIT_LOCAL_TIMEOUT_SECONDS,
+            )
+            auto.archived = None
+        return refusal
+
+    def _remove_tree(self, branch: str, record: dict, sessions: list[str], auto: auto_mod.Removal | None = None) -> str | None:
+        """`_clean_up`'s second half: every question is answered, and now things go."""
+        path = record["path"]
         create_mod.kill_sessions(sessions)
         if not record.get("prunable"):
             left = landing_mod.await_vacated(path)
@@ -1407,13 +1454,85 @@ class WorktreePlugin:
         if error is not None:
             return error
         self._tree_removed(branch)
+        if auto is not None:
+            auto.removed = True
         status, body = self._delete_branch(branch, force=False)
         if status != 200:
+            if auto is not None:
+                auto.branch_kept = body.get("error") or "refused"
             self._context.log(f"  worktree: cleanup kept branch '{branch}' — {body.get('error')}")
         self._context.log(
-            f"  worktree: cleaned up '{branch}' — worktree and session(s) {', '.join(dict.fromkeys(sessions))} removed"
+            f"  worktree: {'automatically ' if auto is not None else ''}cleaned up '{branch}' — worktree and session(s) {', '.join(dict.fromkeys(sessions))} removed"
         )
         return None
+
+    # -- the automatic cleanup (auto_cleanup.py) -----------------------------
+    def _auto_repository(self) -> auto_mod.Repository:
+        """What `auto_cleanup.py` reads of this repository. Every read is made when it is asked, never kept."""
+
+        def rows() -> tuple[list[dict], str | None]:
+            if not create_mod.tool_found("git"):
+                return [], "git not found"
+            found, _caps, error = branches_mod.sweep_refs(self._repo_root, self._base)
+            return ([], scrub_home(error)) if error is not None else (self._judge(found), None)
+
+        def publishing() -> set[str]:
+            with self._pr_jobs_lock:
+                return set(self._pr_jobs)
+
+        def uses(trees: list[dict]) -> dict[str, dict] | None:
+            ask = getattr(self._context, "tree_use", None)
+            return ask(self._repo.key, trees) if callable(ask) else None
+
+        def refresh() -> None:
+            self._maybe_refresh_prs(branches_mod.fetch_head_mtime(str(self._main_checkout() or self._repo_root)))
+
+        return auto_mod.Repository(
+            key=self._repo.key,
+            label=self._repo.label,
+            base=self._base,
+            root=self._root,
+            rebuildable=self._repo.hooks.rebuildable,
+            rows=rows,
+            records=lambda: list_worktrees(self._repo_root),
+            creating=lambda: {b for b, job in self._creates.snapshot().items() if job.get("status") == "creating"},
+            publishing=publishing,
+            groups=lambda: dict(auto_mod.unfinished(self._groups.views())),
+            uses=uses,
+            remove=self._auto_remove,
+            refresh=refresh,
+            log=self._context.log,
+        )
+
+    def _auto_remove(self, branch: str, removal: auto_mod.Removal) -> str | None:
+        """`POST /cleanup`'s claim and worker, on the pass's own thread: the row, `busy_reasons` and a second press
+        all see it, and it can never run beside a press on the same branch."""
+        if not self._cleanups.claim(branch):
+            return "already cleaning up this worktree"
+        self._invalidate()
+        return self._cleanup_worker(branch, None, removal)
+
+    def _auto_view(self) -> dict:
+        loop = self.auto_loop
+        return {
+            # Off on a host with no switch (the context's `feature_on`), and with no loop nothing ever runs.
+            "on": loop is not None and loop.on(),
+            "next_pass_at": loop.next_pass_at if loop is not None else None,
+            **self.auto.view(),
+        }
+
+    def _handle_auto_cleanup(self, body: dict) -> tuple:
+        """`POST /auto-cleanup`: `{action: "preview"}` starts a dry run (202; `GET` has its answer), `{wait_hours: n}`
+        sets the wait. Neither turns anything on: the switch is the bridge's."""
+        if body.get("action") == "preview":
+            started = self.auto.start_preview()
+            return 202, {"ok": True, "started": started}
+        if "wait_hours" in body:
+            if not auto_mod.valid_wait(body["wait_hours"]):
+                return 400, {"error": f"`wait_hours` is a whole number from 1 to {auto_mod.WAIT_HOURS_MAX}"}
+            self.auto.wait.set(body["wait_hours"])
+            return 200, {"ok": True, **self._auto_view()}
+        return 400, {"error": 'send {"action": "preview"} or {"wait_hours": <hours>}'}
 
     # -- changes: what a forced remove would destroy ------------------------
     def _handle_changes(self, query: dict[str, list[str]]) -> tuple:
@@ -1888,6 +2007,7 @@ class WorktreePlugin:
 
         probe = [r["path"] for r in records if r.get("path") and not r.get("prunable")]
         dirty = self._dirty.sweep_if_due(probe)
+        read_at = {path: None if age is None else round(time.time() - age) for path, age in self._dirty.ages(probe).items()}
         now = self._clock()
         if self._occupants_at is None or now - self._occupants_at >= DIRTY_TTL_SECONDS:
             self._occupants = landing_mod.sweep_occupants(probe)
@@ -1905,6 +2025,8 @@ class WorktreePlugin:
                 "managed": is_managed_path(abs_path, self._root),
                 "is_main": is_primary_checkout(abs_path, main_path),
                 "dirty": dirty.get(abs_path),
+                # Additive: when git last said so, epoch seconds. A tree no sweep has reached has none.
+                "dirty_read_at": read_at.get(abs_path),
                 "occupied_by": self._occupants.get(abs_path),
                 "prunable": bool(record.get("prunable")),
                 "prunable_reason": record.get("prunable_reason"),
@@ -2060,6 +2182,7 @@ class WorktreePlugin:
                 "remote_error": None,
                 "worktrees": [],
                 "archived": [],
+                "auto_cleanup": self._auto_view(),
             }
         body = {key: value for key, value in doc.items() if key != "fetch_at"}
         body.update(
@@ -2074,6 +2197,7 @@ class WorktreePlugin:
                 "brief": brief,
                 "branches": self._merge_jobs(doc["branches"]),
                 "repo_key": self._repo.key,
+                "auto_cleanup": self._auto_view(),
                 "capabilities": {**doc.get("capabilities", {}), "gh": gh_found()},
             }
         )
@@ -2726,8 +2850,9 @@ class WorktreePlugin:
 
     # -- harbor: the archive (archive.py) -------------------------------------
     def _archived(self) -> list[dict]:
-        """Every pinned tip, for the harbor's ARCHIVED fold."""
-        return archive_mod.list_archived(self._repo_root)
+        """Every pinned tip, for the harbor's ARCHIVED fold. `auto` marks the automatic cleanup's own."""
+        auto = self.auto.pinned()
+        return [{**row, **({"auto": True} if row["oid"] in auto else {})} for row in archive_mod.list_archived(self._repo_root)]
 
     def _archive_pins(self, branch: str) -> list[dict]:
         return archive_mod.pins_for(self._repo_root, branch)

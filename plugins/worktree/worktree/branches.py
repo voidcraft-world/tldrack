@@ -1085,15 +1085,19 @@ def stash_count(repo_root: Path | str, *, runner: Runner | None = None) -> int:
 def dirty_sweep(
     paths: list[str], budget_seconds: float, *, clock: Callable[[], float] = time.monotonic, runner: Runner | None = None
 ) -> dict[str, bool | None]:
-    """`{path: dirty}` from `git status --porcelain` per worktree, under ONE
-    budget for the whole sweep.
+    """`{path: dirty}` from `git status --porcelain` per worktree, in the order
+    given, under ONE budget for the whole sweep.
 
     25 worktrees cost ~0.7 s on a warm disk and unboundedly more on a cold
     one; this runs on the harbor's background thread, but a sweep that takes
-    a minute still holds the single-flight slot for a minute. Paths the budget
-    did not reach are None — "not probed", which the client renders as
-    unknown, never as clean. Each probe's own timeout is the budget's
-    remainder, so one wedged worktree cannot spend the others' share.
+    a minute still holds the single-flight slot for a minute. A path the budget
+    did not reach is ABSENT from the answer — "not probed", which the caller
+    keeps apart from None, "git could not say" (`dirty.py` owns what follows
+    from each; neither is ever clean). Each probe's own timeout is the budget's
+    remainder, so one wedged worktree cannot spend the others' share. A probe
+    that ran out of a remainder SHORTER than the budget was not asked properly:
+    it is absent too, and the next sweep, which starts with it, gives it the
+    whole budget.
     """
     run = runner or create_mod.run_bounded
     started = clock()
@@ -1101,9 +1105,12 @@ def dirty_sweep(
     for path in paths:
         remaining = budget_seconds - (clock() - started)
         if remaining <= 0:
-            result[path] = None
-            continue
-        code, out, _err = run(["git", "-C", str(path), "status", "--porcelain"], max(1, math.ceil(remaining)))
+            break
+        # Without the flag a status that the timeout kills can leave `index.lock` in the tree, and every later commit there fails.
+        command = ["git", "--no-optional-locks", "-C", str(path), "status", "--porcelain"]
+        code, out, _err = run(command, max(1, math.ceil(remaining)))
+        if code < 0 and result and clock() - started >= budget_seconds:
+            break
         result[path] = bool(out.strip()) if code == 0 else None
     return result
 

@@ -40,7 +40,8 @@
  *
  * CLEANUP and DELETE ABSORBED take two presses: `plan`, then the verb. The verb with no published
  * plan of its own kind is refused. Nothing here runs on a timer, on open, on close or on a poll:
- * a poll READS.
+ * a poll READS. The one cleanup nobody presses is the plugin's own and off by default:
+ * `plugins/worktree/worktree/auto_cleanup.py`.
  *
  * The plugin still refuses anything unproven at the route (`/delete-branch` re-sweeps fresh), so
  * these checks are the second lock, not the only one.

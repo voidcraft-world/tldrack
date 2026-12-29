@@ -22,10 +22,18 @@ import {
     plan_absorbed,
     plan_cleanup,
 } from '../src/engine/terminal/harbor-logic.ts';
+import { kept_name, landed_word, type AutoCleanup, type AutoKept } from '../src/engine/terminal/auto-cleanup.ts';
 import { legend_rows, LEGEND_FOOTNOTE } from '../src/engine/terminal/harbor-legend.ts';
 import { create_harbor_service } from '../src/engine/terminal/harbor-service.ts';
 import { parse_session_rows, type PortSnapshotRow } from '../src/engine/terminal/terminal-status-logic.ts';
-import { fetch_worktree_repos, repo_base_url, REPO_KEY, type BaseUrl, type WorktreeRepo } from '../src/agent-rack/worktree-client.ts';
+import {
+    auto_cleanup_preview,
+    fetch_worktree_repos,
+    repo_base_url,
+    REPO_KEY,
+    type BaseUrl,
+    type WorktreeRepo,
+} from '../src/agent-rack/worktree-client.ts';
 import type { CleanupPlan, HarborView } from '../src/engine/terminal/harbor-types.ts';
 
 const USAGE = `usage: tldrack repo [--repo <key>] [--json] <command>
@@ -36,6 +44,8 @@ const USAGE = `usage: tldrack repo [--repo <key>] [--json] <command>
   plan                what CLEANUP would take and what it leaves, and why
   cleanup --yes       run CLEANUP (without --yes: print the plan, exit 1)
   absorbed [--yes]    DELETE ABSORBED: forced deletes on evidence, every tip pinned first
+  auto [--dry-run]    the automatic cleanup: on or off, today's removals, what the last pass kept and why;
+                      with --dry-run, what the next passes would take and keep. It changes nothing
   restore <branch>    an archived tip back as a branch of the same name
 
   --repo <key>        one repository of several: a key or label the worktree plugin lists
@@ -43,7 +53,7 @@ const USAGE = `usage: tldrack repo [--repo <key>] [--json] <command>
 
 The bridge is TLDRACK_STATUS_URL (default http://127.0.0.1:7682).`;
 
-const COMMANDS = ['status', 'key', 'fetch', 'plan', 'cleanup', 'absorbed', 'restore'] as const;
+const COMMANDS = ['status', 'key', 'fetch', 'plan', 'cleanup', 'absorbed', 'auto', 'restore'] as const;
 type Command = typeof COMMANDS[number];
 
 const DEFAULT_STATUS_URL = 'http://127.0.0.1:7682';
@@ -52,6 +62,8 @@ const POLL_MS = 1500;
 /** A cold plugin cache answers `warming` for a few seconds; that is a wait, not an error. */
 const WARMING_WAIT_MS = 30_000;
 const SNAPSHOT_TIMEOUT_MS = 4000;
+/** A repository of a few hundred worktrees is read one at a time, at low priority. */
+const DRY_RUN_WAIT_MS = 30 * 60_000;
 const WORKTREE_PREFIX = '/plugin/worktree/';
 
 interface Args {
@@ -61,6 +73,7 @@ interface Args {
     repo: string | null;
     json: boolean;
     yes: boolean;
+    dry_run: boolean;
     help: boolean;
 }
 
@@ -70,12 +83,13 @@ function fail(message: string, code = 1): never {
 }
 
 function parse_args(argv: readonly string[]): Args {
-    const args: Args = { command: 'status', target: null, repo: null, json: false, yes: false, help: false };
+    const args: Args = { command: 'status', target: null, repo: null, json: false, yes: false, dry_run: false, help: false };
     const positional: string[] = [];
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
         if (arg === '--json') args.json = true;
         else if (arg === '--yes') args.yes = true;
+        else if (arg === '--dry-run') args.dry_run = true;
         else if (arg === '--help' || arg === '-h' || arg === 'help') args.help = true;
         else if (arg === '--repo' || arg.startsWith('--repo=')) {
             const value = arg === '--repo' ? argv[++i] : arg.slice('--repo='.length);
@@ -89,6 +103,8 @@ function parse_args(argv: readonly string[]): Args {
         if (!(COMMANDS as readonly string[]).includes(command)) fail(`unknown command ${command}\n\n${USAGE}`, 2);
         args.command = command as Command;
     }
+    // Any other verb would run for real under a flag that promises it will not.
+    if (args.dry_run && args.command !== 'auto') fail(`${args.command} has no --dry-run: only auto has one`, 2);
     if (args.command === 'restore') {
         if (rest.length !== 1) fail('restore takes one branch: tldrack repo restore <branch>', 2);
         args.target = rest[0];
@@ -272,6 +288,54 @@ async function run_restore(view: HarborView, branch: string): Promise<void> {
     if (!args.json) console.log(`restored ${branch} at ${tip.sha} ${tip.subject}`);
 }
 
+function print_kept(rows: readonly AutoKept[]): void {
+    const width = Math.min(60, Math.max(0, ...rows.map((row) => kept_name(row).length)));
+    for (const row of [...rows].sort((a, b) => a.code.localeCompare(b.code))) console.log(`  ${kept_name(row).padEnd(width)}  ${row.reason}`);
+}
+
+/** Every tree, judged now by the rules a pass uses. The plugin does the reading; this only asks and waits. */
+async function run_dry_run(view: HarborView): Promise<void> {
+    const auto = view.auto_cleanup;
+    if (!auto) fail('this bridge has no automatic cleanup: restart it on a newer tldrack', 2);
+    const base = harbor_url(repo_key);
+    let preview = await auto_cleanup_preview(base, fetch_impl, true);
+    const deadline = Date.now() + DRY_RUN_WAIT_MS;
+    while (preview === null || preview.status === 'running') {
+        if (Date.now() > deadline) fail('the dry run is still reading worktrees: ask again');
+        if (preview !== null && preview.total > 0 && process.stderr.isTTY) process.stderr.write(`\r  ${preview.done}/${preview.total}`);
+        await sleep(POLL_MS);
+        preview = await auto_cleanup_preview(base, fetch_impl, false);
+    }
+    if (process.stderr.isTTY) process.stderr.write('\r');
+    if (preview.status === 'error') fail(preview.error);
+    if (args.json) {
+        console.log(JSON.stringify({ repo: repo_key, on: auto.on, wait_hours: auto.wait_hours, take: preview.take, keep: preview.keep }, null, 2));
+        return;
+    }
+    console.log(`DRY RUN: nothing was changed. The switch is ${auto.on ? 'ON' : 'OFF'}; wait ${auto.wait_hours} h, `
+        + `${auto.no_work_wait_hours} h for a branch with no commit of its own.`);
+    console.log(`\nWOULD TAKE ${preview.take.length}, at most ${auto.per_pass} a pass, oldest first`);
+    for (const [index, row] of preview.take.entries()) {
+        if (index % auto.per_pass === 0) console.log(`  pass ${index / auto.per_pass + 1}`);
+        console.log(`    ${row.branch}  ${landed_word(row)}`);
+    }
+    console.log(`\nWOULD KEEP ${preview.keep.length}`);
+    print_kept(preview.keep);
+}
+
+function print_auto(auto: AutoCleanup): void {
+    const pass = auto.last_pass;
+    const stamp = (at: number): string => new Date(at * 1000).toLocaleString();
+    console.log(`automatic cleanup is ${auto.on ? 'ON' : 'OFF (Settings → FEATURES)'}; wait ${auto.wait_hours} h; ${auto.today} removed today`);
+    if (auto.next_pass_at !== null) console.log(`next pass ${stamp(auto.next_pass_at)}`);
+    if (auto.removed.length) console.log('\nREMOVED (tldrack repo restore <branch>)');
+    for (const row of auto.removed) console.log(`  ${row.branch.padEnd(44)} ${stamp(row.at)}  ${landed_word(row)}`);
+    if (pass === null) return;
+    console.log(`\nLAST PASS ${stamp(pass.at)}: removed ${pass.removed}, kept ${pass.kept.length}, ${pass.waiting} for a later pass`);
+    if (pass.stopped) console.log(`  stopped: ${pass.stopped}`);
+    print_kept(pass.kept);
+}
+
 async function main(): Promise<void> {
     if (args.command === 'fetch') {
         await run_fetch();
@@ -327,6 +391,16 @@ async function main(): Promise<void> {
             print_plan('DELETE ABSORBED (forced, every tip pinned under refs/tldrack/archived/)', plan);
             if (!args.yes || plan.steps.length === 0) return;
             await walk(plan);
+            return;
+        }
+        case 'auto': {
+            if (args.dry_run) {
+                await run_dry_run(view);
+                return;
+            }
+            if (!view.auto_cleanup) fail('this bridge has no automatic cleanup: restart it on a newer tldrack', 2);
+            if (args.json) console.log(JSON.stringify(view.auto_cleanup, null, 2));
+            else print_auto(view.auto_cleanup);
             return;
         }
         case 'restore':

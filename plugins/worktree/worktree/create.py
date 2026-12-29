@@ -64,9 +64,11 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from worktree import hook_trust
@@ -452,6 +454,24 @@ def is_duplicate_session_error(stderr: object) -> bool:
 # ── bounded process helpers ────────────────────────────────────────────────
 
 
+#: How far down the automatic cleanup steps, so a person's build never waits for it.
+LOW_PRIORITY = ("nice", "-n", "10")
+#: Every other timeout here is what a person at the page will wait. Nobody waits for a pass, and a stepped-down `lsof` on
+#: a busy machine takes many times its usual second: cut at that limit, it would keep every tree as "could not tell".
+LOW_PRIORITY_PATIENCE = 10
+_priority = threading.local()
+
+
+@contextmanager
+def low_priority() -> Iterator[None]:
+    """Every `run_bounded` of THIS thread runs niced until the block ends (`auto_cleanup.py`)."""
+    _priority.low = True
+    try:
+        yield
+    finally:
+        _priority.low = False
+
+
 def run_bounded(
     command: list[str],
     timeout: int,
@@ -475,15 +495,21 @@ def run_bounded(
     the prompt is never an argv operand). All three are keyword-only so the
     test fence that impersonates this function keeps matching.
 
+    Bytes that are not UTF-8 (a legacy file inside a diff, a name on Linux) come back as lone surrogates, never as a
+    raise, and the same text handed on as `input` is the same bytes again: a patch hashes as git wrote it.
+
     Every subprocess a plugin module runs goes through here BY MODULE ATTRIBUTE
     (`create_mod.run_bounded`), never a `from … import`: the plugin test suite
     fences `worktree.create.run_bounded`, and an imported name would slip past it.
     """
+    low = getattr(_priority, "low", False)
+    timeout = timeout * LOW_PRIORITY_PATIENCE if low else timeout
     try:
         result = subprocess.run(
-            command,
+            [*LOW_PRIORITY, *command] if low else command,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
             timeout=timeout,
             check=False,
             env=env,

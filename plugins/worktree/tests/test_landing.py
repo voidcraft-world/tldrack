@@ -1,6 +1,6 @@
 """The content proofs (`worktree/landing.py`): its parsers, the proof ladder,
 containment, the ledger, the outside-remove table, and the tier end to end
-against a scripted runner — never a fork.
+against a scripted runner. One test forks a real git, because bytes that are not text are its subject.
 
 The shapes are invented to cover the three proofs: one post-merge commit that
 landed as `… (#12)` through another branch, `agent-*` branches each
@@ -9,6 +9,7 @@ whose commits match a base commit's patch-id.
 """
 
 import json
+import subprocess
 
 import pytest
 
@@ -546,6 +547,92 @@ class TestContentTier:
         by = {r["branch"]: r for r in table}
         assert by["squashed"]["landed"] is True
         assert by["live"]["content"] == "measured" and by["live"]["ledger"]["missing"] == 1
+
+    @pytest.mark.parametrize("others", [True, False], ids=["with others", "alone"])
+    def test_an_orphan_furthest_behind_sets_no_range(self, tmp_path, others):
+        """A branch with no common history is behind by the whole base, so it is the one that used to pick the range."""
+
+        def table():
+            kept = [r for r in rows() if others or r["branch"] in ("main", "live")]
+            next(r for r in kept if r["branch"] == "live")["behind"] = 4000
+            return kept
+
+        script = tier_script()
+        script.answers.insert(0, (("git", "-C", REPO, "merge-base", BASE_TIP, LIVE_TIP), (1, "", "")))
+        tier, started = self.tier(tmp_path, script)
+        tier.judge(table(), base=BASE, prs=PRS)
+        started.pop()()
+        judged = table()
+        tier.judge(judged, base=BASE, prs=PRS)
+        by = {r["branch"]: r for r in judged}
+        assert by["live"]["content"] == "measured" and by["live"]["landed"] is False
+        assert not others or by["squashed"]["landed"] is True
+        assert started == []
+
+    def test_a_branch_its_pr_proves_still_sets_the_range_for_the_next(self, tmp_path):
+        far, fresh = oid("01d"), oid("f4e5")
+
+        def table(*extra):
+            found = [r for r in rows() if r["branch"] != "live"]
+            next(r for r in found if r["branch"] == "shipped")["behind"] = 4000
+            return [*found, *extra]
+
+        script = tier_script()
+        log = dict(script.answers)[("git", "-C", REPO, "log")]
+
+        def wider(command, given):
+            if command[-4:] == [BASE_TIP, "--not", far, "--"]:
+                return log([*command[:-2], MB, "--"], given)
+            return (0, "", "") if command[-4] == fresh else log(command, given)
+
+        script.answers.insert(0, (("git", "-C", REPO, "merge-base", BASE_TIP, SHIPPED_TIP), (0, far + "\n", "")))
+        script.answers.insert(0, (("git", "-C", REPO, "log", "--no-merges"), wider))
+        script.answers = [(key, wider if value is log else value) for key, value in script.answers]
+        tier, started = self.tier(tmp_path, script)
+        tier.judge(table(), base=BASE, prs=PRS)
+        started.pop()()
+        new = {**next(r for r in rows() if r["branch"] == "live"), "branch": "fresh", "oid": fresh}
+        tier.judge(table(new), base=BASE, prs=PRS)
+        started.pop()()
+        tier.judge(table(new), base=BASE, prs=PRS)
+        assert new["content"] == "measured"
+
+    def test_a_diff_that_is_not_utf8_is_hashed_like_any_other(self, tmp_path):
+        """One such commit used to stop the pass, and with it every proof in the repository."""
+        repo = tmp_path / "repo"
+
+        def git(*args):
+            return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+        def commit(name, data, message):
+            (repo / name).write_bytes(data)
+            git("add", name)
+            git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", message)
+
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+        commit("a.txt", b"one\n", "start")
+        git("checkout", "-q", "-b", "latin")
+        commit("b.txt", b"caf\xe9\n", "latin text")
+        git("checkout", "-q", "main")
+        commit("a.txt", b"two\n", "moved on")
+        commit("b.txt", b"caf\xe9\n", "squashed (#7)")
+
+        def table():
+            return [
+                {"branch": "main", "is_base": True, "oid": git("rev-parse", "main"), "ahead": 0, "behind": 0, "landed": False},
+                {"branch": "latin", "is_base": False, "oid": git("rev-parse", "latin"), "ahead": 1, "behind": 2, "landed": False},
+            ]
+
+        started = []
+        tier = L.ContentTier(repo, L.PatchIdStore(tmp_path / "pids.json"), start_thread=started.append)
+        tier.judge(table(), base="main", prs={})
+        started.pop()()
+        judged = table()
+        tier.judge(judged, base="main", prs={})
+        assert tier.last_error is None
+        assert (judged[1]["content"], judged[1]["landed"]) == ("measured", True)
+        wanted = subprocess.run(f"git -C {repo} show latin | git patch-id --stable", shell=True, check=True, capture_output=True)
+        assert tier._store.commits()[judged[1]["oid"]] == wanted.stdout.decode().split()[0]
 
 
 class TestIntroducedBy:

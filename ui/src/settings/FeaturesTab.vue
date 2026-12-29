@@ -201,6 +201,7 @@
                         :describedby="`st-feature-${group_index}-${index}-text`"
                         @set="(on) => void write({ [feature.key]: on })"
                     />
+                    <template v-if="feature.key === AUTO_CLEANUP_KEY" #under><AutoCleanupWait /></template>
                 </SettingRow>
             </ul>
         </section>
@@ -268,12 +269,14 @@ import {
     type RackPrefs,
 } from '../config/rack-prefs.ts';
 import { without_code_marks } from '../update/update-status.ts';
+import AutoCleanupWait from './AutoCleanupWait.vue';
 import OptionalParts from './OptionalParts.vue';
 import RestartCommand from './RestartCommand.vue';
 import SettingChoice from './SettingChoice.vue';
 import SettingRow from './SettingRow.vue';
 import SettingSwitch from './SettingSwitch.vue';
 import StatusNotes from './StatusNotes.vue';
+import { AUTO_CLEANUP_KEY } from './auto-cleanup-client.ts';
 import { cost_readout, feature_lines, group_tally, preset_plan, preset_tip, type DetailLine, type PresetId } from './feature-rows.ts';
 import {
     PLUGINS_ABOUT,

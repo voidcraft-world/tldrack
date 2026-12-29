@@ -101,9 +101,11 @@ before editing. Coordinate overlaps, rebase on `main`, run affected tests and op
   never opens the file itself. The rack draws the plan the opened row follows as the PLAN card, in the
   canvas pane only, and lists every plan on the PLANS page. A LEAD run ticks its plan through its
   verified closes, never a worker's hand. Owner: `bridge/tldrack/plan_doc.py`.
-- **Cleanup is pressed, never scheduled.** No timer, sweep, open, close or poll removes a worktree, a
-  branch or a record: one goes only when the operator presses that verb's button or types the command,
-  and CLEANUP and DELETE ABSORBED take two presses. A poll reads. Owner: `ui/src/agent-rack/repo-owner.ts`.
+- **Cleanup is pressed, never scheduled, with one exception the operator switches on.** No sweep, open, close or poll
+  removes a worktree, a branch or a record: one goes only when the operator presses that verb's button or types the
+  command, and CLEANUP and DELETE ABSORBED take two presses. A poll reads. Owner: `ui/src/agent-rack/repo-owner.ts`.
+  The exception, `auto_cleanup` (off by default), takes finished, idle worktrees. `tldrack repo auto --dry-run`
+  shows which. Owner: `plugins/worktree/worktree/auto_cleanup.py`.
 - **A path written into a prompt is a path in a shell**: the agent reading it runs the command around
   it. Hold it to the allow-list in `bridge/tldrack/plan_ask.py` (`path_for_prompt`) and single-quote it.
 - **A bug outside your task is one command** while the operator has Shared memory switched on (off by default):
