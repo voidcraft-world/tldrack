@@ -14,7 +14,8 @@
  * nameplate's name only; chrome (room outlines, labels, the selection outline) is the
  * one mint.
  *
- * ROBOT MOTION, all of it in HELD STEPS, never eased (`OFFICE_MOTION`). The lamp of an
+ * Floating face expressions and props are owned by floating-bot.ts.
+ * CLASSIC DESK MOTION in held steps (`OFFICE_MOTION`). The lamp of an
  * agent blocked at its prompt pulses (the alarm). Every agent that wants you, that
  * one and a lead with decisions waiting alike, hops behind its chair
  * with one hand up, waving: a standing robot is easy to miss across a full floor,
@@ -48,8 +49,8 @@ import {
     type Object3D,
     type Raycaster,
 } from 'three';
-import { BotParts, floating_bot } from './floating-bot.ts';
-import { activity_gesture, type Gesture } from './floating-agents.ts';
+import { BotParts, floating_bot, island_floor } from './floating-bot.ts';
+import { activity_gesture, FACE_HEIGHT, TILE_RADIUS, type Gesture } from './floating-agents.ts';
 import { SERVICE_SESSION_EMOJI } from './service-sessions.ts';
 import { OfficeLinks } from './office-links.ts';
 import { SHADE, type OfficeVision } from './office-vision.ts';
@@ -320,6 +321,9 @@ class OfficeRig {
         if (bots && kind === 'agent') {
             this.bot = floating_bot(bots, solid, this.lamp_material);
             this.robot.add(this.bot.root);
+            const halo = new Mesh(bots.geometry.halo, this.lamp_material);
+            halo.position.y = 0.032;
+            this.deck.add(halo);
             this.robot.name = 'robot';
             this.deck.add(this.robot);
         } else if (kind === 'service') {
@@ -402,8 +406,8 @@ class OfficeRig {
         this.hitbox = new Mesh(kind === 'service' ? parts.server_hitbox : parts.hitbox, shared.hitbox);
         this.hitbox.position.set(0, kind === 'service' ? g.server_height / 2 : 0.95, centre_z);
         if (this.bot) {
-            this.hitbox.position.set(0, 1, 0);
-            this.hitbox.scale.z = 0.59;
+            this.hitbox.position.set(0, FACE_HEIGHT, 0);
+            this.hitbox.scale.set(1.44, 0.94, 0.86);
         }
         this.hitbox.userData.session = session;
         this.deck.add(this.hitbox);
@@ -422,7 +426,7 @@ class OfficeRig {
     }
 
     place(desk: OfficeDesk): void {
-        this.root.position.set(desk.x, desk.y ?? 0, desk.z);
+        this.root.position.set(desk.x, 0, desk.z);
         this.root.rotation.y = desk.facing === 1 ? 0 : Math.PI;
     }
 
@@ -437,7 +441,7 @@ class OfficeRig {
 
     update(desk: OfficeDesk): void {
         const agent = desk.agent;
-        if (agent.island && desk.y === undefined) {
+        if (agent.island && !desk.platform) {
             if (!this.island) {
                 this.island = new OfficeIsland(this.phase);
                 this.deck.add(this.island.group);
@@ -543,6 +547,7 @@ class OfficeRig {
     }
 
     link_anchor(): Vector3 {
+        if (this.bot) return this.root.position.clone().add(new Vector3(0, 0.06, 0.9));
         const point = new Vector3(0, this.robot_y + 1.35 * ROBOT_SCALE + (this.island ? OFFICE_ISLAND_LIFT : 0), this.robot.position.z);
         return point.applyQuaternion(this.root.quaternion).add(this.root.position);
     }
@@ -565,7 +570,7 @@ class OfficeRig {
         this.label_lines = lines.length;
         sprite.position.set(
             0,
-            (this.kind === 'service' ? 2.1 : 2.35) + height / 2,
+            (this.kind === 'service' ? 2.1 : this.bot ? 2.57 : 2.35) + height / 2,
             this.kind === 'service' || this.bot ? 0 : -OFFICE_GEOMETRY.seat_offset_z
         );
         this.label_origin.copy(sprite.position);
@@ -620,7 +625,7 @@ class OfficeRig {
             return;
         }
         if (this.bot) {
-            add(this.deck, 0.86, 1.06, 0.65, 0);
+            add(this.hitbox, OFFICE_GEOMETRY.desk_width / 2, 0.95, DESK_FOOTPRINT.depth / 2);
             return;
         }
         add(this.deck, ROBOT_WIDTH / 2, this.hitbox.position.y, ROBOT_DEPTH / 2, this.robot.position.z);
@@ -1010,7 +1015,8 @@ export class AgentOfficeScene {
         this.ground = new Mesh(new PlaneGeometry(1, 1), floor_sheet(PALETTE.ground, FLOOR_STACK.ground));
         this.ground.name = 'ground';
         this.ground.rotation.x = -Math.PI / 2;
-        if (!floating) this.group.add(this.ground, this.rooms_group);
+        if (!floating) this.group.add(this.ground);
+        this.group.add(this.rooms_group);
         this.group.add(this.board.group, this.bench.group);
     }
 
@@ -1028,13 +1034,13 @@ export class AgentOfficeScene {
 
     /** Apply a layout. Floors rebuild only when a room or desk MOVED; desks update in place. */
     update(layout: OfficeLayout): void {
-        if (!this.bots && layout.geometry_key !== this.geometry_key) {
+        if (layout.geometry_key !== this.geometry_key) {
             this.geometry_key = layout.geometry_key;
             for (const room of this.rooms) {
                 this.rooms_group.remove(room.group);
                 room.dispose();
             }
-            this.rooms = layout.rooms.map((room) => build_room(room, this.shared.chrome));
+            this.rooms = layout.rooms.map((room) => (this.bots ? island_floor(room, this.bots) : build_room(room, this.shared.chrome)));
             for (const room of this.rooms) this.rooms_group.add(room.group);
             const margin = 6;
             this.ground.scale.set(Math.max(layout.width, 1) + margin * 2, Math.max(layout.depth, 1) + margin * 2, 1);
@@ -1104,12 +1110,12 @@ export class AgentOfficeScene {
         if (!layout.rooms.length) return [];
         if (this.bots) {
             const corners = layout.rooms.flatMap((room) =>
-                room.desks.flatMap(({ x, y = 0, z }) =>
-                    [-1, 1].flatMap((side) =>
-                        [-1, 1].flatMap((vertical) =>
-                            [-1, 1].map((depth) => ({ x: x + side * 1.98, y: y + 1.3 + vertical * 2.06, z: z + depth * 0.93 }))
-                        )
-                    )
+                room.desks.flatMap(({ x, z }) =>
+                    [-1, 1].flatMap((side) => [
+                        { x: x + (side * TILE_RADIUS * Math.sqrt(3)) / 2, y: -0.4, z: z + TILE_RADIUS },
+                        { x: x + (side * TILE_RADIUS * Math.sqrt(3)) / 2, y: -0.4, z: z - TILE_RADIUS },
+                        { x: x + side * 1.8, y: 3.5, z: z - 0.25 },
+                    ])
                 )
             );
             return [...corners, ...this.board.top_corners(), ...this.bench.top_corners()];

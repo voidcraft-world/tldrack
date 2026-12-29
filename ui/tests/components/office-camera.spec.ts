@@ -73,8 +73,8 @@ function setup_camera(floating = true) {
     return (now: number) => frame(now);
 }
 
-function mount_office(embedded = false) {
-    const frame = setup_camera(false);
+function mount_office(embedded = false, floating = false) {
+    const frame = setup_camera(floating);
     const rack = { sessions: [{ session: 'alpha', state: 'busy' as const, live: true }], focused: null, reachable: true, frozen: false };
     const page = mount(AgentOfficeView, { attachTo: document.body, props: { rack, embedded } });
     const canvas = page.get('canvas').element;
@@ -544,6 +544,9 @@ test('floating is the default in a fresh browser, with live activity, scene and 
     expect(drawn.getObjectByName('gesture-read')).toBeTruthy();
     expect(drawn.getObjectByName('desk-screen')).toBeUndefined();
     await page.get('[aria-label="Scene settings"]').trigger('click');
+    expect(page.get<HTMLSelectElement>('[aria-label="Scene background"]').element.value).toBe('lattice');
+    expect(drawn.getObjectByName('agent-tile')).toBeTruthy();
+    expect(drawn.getObjectByName('face')).toBeTruthy();
     await page.get('[aria-label="Agent motion"]').setValue('still');
     await page.get('[aria-label="Background angle"]').setValue('65');
     await page.get('[aria-label="Scene background"]').setValue('meadow');
@@ -555,5 +558,23 @@ test('floating is the default in a fresh browser, with live activity, scene and 
     await page.get('[aria-label="Scene background"]').setValue('rings');
     tick();
     expect(drawn.getObjectByName('floating-bot')).toBeTruthy();
+    page.unmount();
+});
+
+test('right-clicking a hovering face opens its session menu and Escape returns to the canvas', async () => {
+    const { page, canvas, right, tick } = mount_office(false, true);
+    tick();
+    const centre = drawn.getObjectByName('face')!.getWorldPosition(new Vector3()).project(view);
+    for (const type of ['pointerdown', 'pointerup']) right(type, (centre.x + 1) * 400, (1 - centre.y) * 300);
+    await page.vm.$nextTick();
+    await page.vm.$nextTick();
+    const menu = page.get('[role="menu"]');
+    expect(menu.attributes('aria-label')).toBe('Actions for alpha');
+    await menu.trigger('keydown', { key: 'End' });
+    expect(document.activeElement).toBe(menu.findAll('button:not(:disabled)').at(-1)?.element);
+    await menu.trigger('keydown', { key: 'Escape' });
+    expect(page.find('[role="menu"]').exists()).toBe(false);
+    expect(document.activeElement).toBe(canvas);
+    expect(page.emitted('select')).toBeUndefined();
     page.unmount();
 });

@@ -82,7 +82,7 @@ const seated = computed(() => {
         data.focused
     );
 });
-const background = ref<ReturnType<typeof read_scene>>('rings');
+const background = ref(read_scene(null));
 try {
     background.value = read_scene(localStorage.getItem(SCENE_KEY));
 } catch {
@@ -1074,7 +1074,7 @@ function loop(now: number = performance.now()): void {
     step_flight(now);
     if (!closeup.value?.screen && controls && camera) {
         controls.update();
-        if ((!floating.value || mode.value === 'repo') && camera.position.y < OFFICE_CAMERA.floor_clearance) {
+        if (camera.position.y < OFFICE_CAMERA.floor_clearance) {
             controls.target.y += OFFICE_CAMERA.floor_clearance - camera.position.y;
             camera.position.y = OFFICE_CAMERA.floor_clearance;
         }
@@ -1267,7 +1267,7 @@ function state_color(agent: OfficeAgent): string {
             <div v-if="settings" class="fui-panel office__options" @keydown.esc="settings = false">
                 <label
                     >Scene<select v-model="background" class="office__lens" aria-label="Scene background">
-                        <optgroup label="Floating agents">
+                        <optgroup label="Agent islands">
                             <option v-for="(label, key) in SCENES" :key="key" :value="key">{{ label }}</option>
                         </optgroup>
                         <option value="desks">Classic desks</option>

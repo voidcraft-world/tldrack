@@ -574,18 +574,20 @@ test('the overview keeps selection legible while quiet mode suppresses waiting b
     });
 });
 
-const { floating_layout, activity_gesture } = await import('../../src/engine/terminal/floating-agents.ts');
+const { floating_layout, activity_gesture, TILE_RADIUS, FACE_HEIGHT } = await import('../../src/engine/terminal/floating-agents.ts');
 const { fit_view, focus_point, focus_view, OFFICE_CAMERA } = await import('../../src/agent-office/office-camera.ts');
 const { SCENES, read_scene, create_scenery } = await import('../../src/agent-office/agent-scenery.ts');
 
-test('floating agents span a volume, hold their slots and can each be picked from FIT', () => {
+test('faces share a level floor, hold their slots and can each be picked from an angled FIT', () => {
     const team = Array.from({ length: 16 }, (_, i) => ({ ...rows[0], session: 'a' + i }));
     const layout = floating_layout(build_office(team));
     const changed = floating_layout(build_office(team.map((row, i) => ({ ...row, state: rows[i % 2].state })).reverse(), 'a7'));
     const desks = layout.rooms.flatMap(room => room.desks);
-    const centre = (i: number) => new Vector3().copy(focus_point(desks[i]));
-    const normal = centre(1).sub(centre(0)).cross(centre(2).sub(centre(0)));
-    assert.ok(Math.abs(normal.dot(centre(3).sub(centre(0)))) > 1);
+    assert.ok(desks.every(d=>focus_point(d).y===FACE_HEIGHT));
+    assert.ok(new Set(desks.map(d=>d.z)).size>2);
+    for(const desk of desks)for(const other of desks)if(other!==desk){
+        assert.ok(Math.hypot(desk.x-other.x,desk.z-other.z)>=TILE_RADIUS*Math.sqrt(3)-1e-6);
+    }
     assert.equal(changed.geometry_key, layout.geometry_key);
     for (const desk of changed.rooms.flatMap(room => room.desks)) {
         assert.deepEqual(focus_point(desk), focus_point(desks.find(d => d.agent.session === desk.agent.session)!));
@@ -593,6 +595,9 @@ test('floating agents span a volume, hold their slots and can each be picked fro
     with_scene(scene => {
         scene.update(layout);
         scene.update_resources(layout);
+        assert.ok(scene.label_anchor('a0',new Vector3())!.y>FACE_HEIGHT);
+        scene.set_vision({shades:new Map(),links:[{parent:'a0',child:'a1',returning:false}],readings:new Map()});
+        assert.ok(scene.group.getObjectByName('office-dependencies'));
         assert.equal(objects(scene, o => o.name === 'floating-bot').length, team.length);
         for (const name of ['ground', 'furniture', 'desk-screen', 'selection-floor']) assert.equal(scene.group.getObjectByName(name), undefined);
         const points = scene.frame_points(layout);
@@ -613,7 +618,7 @@ test('floating agents span a volume, hold their slots and can each be picked fro
                 ray.setFromCamera(new Vector2(ndc.x, ndc.y), camera);
                 assert.equal(scene.pick(ray), desk.agent.session);
                 const focus = focus_view(fit, point, aspect, 6, true);
-                assert.equal(focus.position.y, point.y);
+                assert.ok(focus.position.y > point.y);
                 assert.equal(focus.target.z, desk.z);
             }
         }
@@ -636,6 +641,10 @@ test('tool changes exchange props in place and both motion overrides hold even a
             [['exec_command','shell_command'], 'shell'],
         ] as const) for (const tool of tools) assert.equal(activity_gesture({ ...agent, tool }), name);
         const bot = scene.group.getObjectByName('floating-bot')!;
+        const face = bot.getObjectByName('face')!;
+        const eye = face.getObjectByName('eye')!;
+        const mouth = face.getObjectByName('mouth')!;
+        const gaze = eye.position.x;
         const read = bot.getObjectByName('gesture-read')!;
         assert.equal(read.children.length, 4);
         const page = read.children[0];
@@ -644,15 +653,18 @@ test('tool changes exchange props in place and both motion overrides hold even a
         scene.tick(0);
         scene.tick(100);
         assert.notEqual(page.position.z, start.z);
+        assert.notEqual(eye.position.x,gaze);
         assert.notEqual(bot.position.y, before.y);
         assert.notEqual(bot.position.z, before.z);
         const hold = page.position.clone();
+        const look = eye.position.clone();
         scene.tick(200, false, true, true);
         assert.deepEqual(page.position, hold);
         FUI_MOTION_FLAGS.force_reduced_motion = true;
         try {
             scene.tick(300, false, false, true);
             assert.deepEqual(page.position, hold);
+            assert.deepEqual(eye.position,look);
         } finally { FUI_MOTION_FLAGS.force_reduced_motion = false; }
         load('Edit');
         scene.tick(400);
@@ -671,9 +683,11 @@ test('tool changes exchange props in place and both motion overrides hold even a
         load(null, 'thinking');
         assert.ok(bot.getObjectByName('gesture-think'));
         load('Read', 'codebase', 'attention');
-        assert.ok(bot.getObjectByName('gesture-wave'));
+        assert.ok(bot.getObjectByName('gesture-alert'));
+        assert.ok(mouth.scale.y<0 && eye.scale.y>1);
         load('Read', 'codebase', 'free');
         assert.ok(bot.getObjectByName('gesture-rest'));
+        assert.ok(mouth.scale.y>0 && eye.scale.y<0.2);
         assert.equal(scene.group.getObjectByName('floating-bot'), bot);
         scene.update(floating_layout(build_office([{ ...rows[0], inferred_job: true }])));
         assert.equal(scene.group.getObjectByName('floating-bot'), undefined);
@@ -682,7 +696,7 @@ test('tool changes exchange props in place and both motion overrides hold even a
 });
 
 test('each scenery follows the camera on its own lens and releases its geometry', () => {
-    for (const value of ['toString','unknown',null]) assert.equal(read_scene(value), 'rings');
+    for (const value of ['toString','unknown',null]) assert.equal(read_scene(value), 'lattice');
     assert.equal(read_scene('desks'), 'desks');
     const camera = new PerspectiveCamera(40, 1.6);
     for (const key of Object.keys(SCENES)) {
@@ -707,4 +721,33 @@ test('each scenery follows the camera on its own lens and releases its geometry'
         scenery.dispose();
         assert.equal(released,geometries.size);
     }
+});
+
+test('islands grow one tile per occupant and dispose the old floor when a project empties', () => {
+    with_scene(scene => {
+        const agents = Array.from({length:7},(_,i)=>({...rows[0],session:'a'+i, repo:i<5?'one':'two'}));
+        const count = (name:string)=>objects(scene,o=>o.name===name).length;
+        for (let n=1;n<=agents.length;n++){
+            const layout=floating_layout(build_office(agents.slice(0,n)));
+            scene.update(layout);
+            assert.equal(count('agent-tile'),n);
+            assert.equal(count('face'),n);
+            assert.equal(count('agent-island'),n<=5?1:2);
+            assert.equal(count('island-name'),count('agent-island'));
+            const tiles=objects(scene,o=>o.name==='agent-tile');
+            for(const room of layout.rooms) for(const d of room.desks){
+                assert.ok(tiles.some(o=>o.position.equals(new Vector3(d.x,0,d.z))));
+            }
+        }
+        const plaque=objects(scene,o=>o.name==='island-name')[1];
+        let disposed=false;
+        plaque.material.map!.addEventListener('dispose',()=>{disposed=true;});
+        scene.update(floating_layout(build_office(agents,'a2')));
+        assert.equal(disposed,false);
+        scene.update(floating_layout(build_office(agents.slice(0,5))));
+        assert.equal(disposed,true);
+        assert.equal(count('agent-tile'),5);
+        scene.update(floating_layout(build_office([])));
+        assert.equal(count('agent-island'),0);
+    },true);
 });

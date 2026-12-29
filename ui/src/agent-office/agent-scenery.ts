@@ -22,8 +22,8 @@ import {
 } from 'three';
 
 export const SCENES = {
-    rings: 'Rings',
     lattice: 'Lattice Dusk',
+    rings: 'Rings',
     forest: 'Cloud Forest',
     tide: 'Low Tide',
     meadow: 'Meadow',
@@ -38,7 +38,7 @@ export const SCENES = {
 export type Scenery = keyof typeof SCENES;
 export const SCENE_KEY = 'tldrack:agent-scene-v1';
 export function read_scene(value: string | null): Scenery | 'desks' {
-    return value === 'desks' || (value !== null && Object.hasOwn(SCENES, value)) ? (value as Scenery | 'desks') : 'rings';
+    return value === 'desks' || (value !== null && Object.hasOwn(SCENES, value)) ? (value as Scenery | 'desks') : 'lattice';
 }
 const skies: Record<Scenery, number[]> = {
     rings: [0x020412, 0x101b36, 0x080e22],
@@ -177,7 +177,8 @@ export interface AgentScenery {
 export function create_scenery(key: Scenery): AgentScenery {
     const world = new Scene(),
         lens = new PerspectiveCamera(60, 1, 0.1, 120);
-    const up = new Vector3(0, 1, 0);
+    const up = new Vector3(0, 1, 0),
+        forward = new Vector3();
     world.background = new Color(0x0b1526);
     build_sky(world, key);
     if (key === 'rings' || key === 'night') space(world, key === 'rings');
@@ -197,6 +198,8 @@ export function create_scenery(key: Scenery): AgentScenery {
             lens.aspect = camera.aspect;
             lens.updateProjectionMatrix();
             lens.quaternion.copy(camera.quaternion);
+            // Keep the dusk horizon visible when FIT looks down over the islands.
+            lens.rotateX(-Math.asin(camera.getWorldDirection(forward).y) * 0.72);
             lens.rotateOnWorldAxis(up, angle);
             lens.position.copy(camera.position).multiplyScalar(0.085).clampLength(0, 3);
             renderer.render(world, lens);

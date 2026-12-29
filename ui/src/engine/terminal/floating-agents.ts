@@ -1,10 +1,10 @@
-import type { OfficeAgent, OfficeLayout } from './agent-office-logic.ts';
+import { pack_rooms, type OfficeAgent, type OfficeLayout, type OfficeRoom } from './agent-office-logic.ts';
 
-export type Gesture = 'read' | 'write' | 'shell' | 'tests' | 'think' | 'wave' | 'rest';
+export type Gesture = 'read' | 'write' | 'shell' | 'tests' | 'think' | 'alert' | 'rest';
 
 /** The bridge supplies the category. Never interpret a command, a path or the label as a tool. */
 export function activity_gesture(agent: OfficeAgent): Gesture {
-    if (agent.pose === 'waiting') return 'wave';
+    if (agent.pose === 'waiting') return 'alert';
     if (agent.pose === 'idle') return 'rest';
     if (agent.screen === 'TEST') return 'tests';
     switch (agent.tool) {
@@ -29,35 +29,53 @@ export function activity_gesture(agent: OfficeAgent): Gesture {
     }
 }
 
-/** A sunflower spiral seen head-on, folded through depth on a separate period.
- * The centre has the first slot. Spacing grows with sqrt(index), so adding
- * another ring leaves room for the same arm span. Order by identity within
- * a team so a tool change, focus or a request for attention never moves it.
- * y is the bottom of the model, like a desk's floor in the seated layout. */
+export const TILE_RADIUS = 2.2;
+export const FACE_HEIGHT = 1.17;
+
+/** Point-up hexagons share edges. Centre the last row on the nearest valid half-step
+ * so a partly filled island ends at its last occupant. Status changes keep every slot. */
+function island(draft: OfficeRoom) {
+    const desks = draft.desks
+        .slice()
+        .sort((a, b) => Number(b.agent.lead) - Number(a.agent.lead) || a.agent.session.localeCompare(b.agent.session));
+    const columns = Math.ceil(Math.sqrt(desks.length));
+    const pitch = TILE_RADIUS * Math.sqrt(3);
+    const cells = desks.map(({ agent }, i) => {
+        const row = Math.floor(i / columns);
+        const count = Math.min(columns, desks.length - row * columns);
+        const offset = Math.floor((columns - count) / 2) + (row % 2) / 2;
+        return { agent, x: pitch * ((i % columns) + offset), z: 1.5 * TILE_RADIUS * row };
+    });
+    const across = Math.max(...cells.map((c) => c.x));
+    const deep = cells[cells.length - 1].z;
+    return { draft, cells, width: across + pitch, depth: deep + 2 * TILE_RADIUS };
+}
+
 export function floating_layout(layout: OfficeLayout): OfficeLayout {
-    const desks = layout.rooms.flatMap((room) =>
-        room.desks.slice().sort((a, b) => Number(b.agent.lead) - Number(a.agent.lead) || a.agent.session.localeCompare(b.agent.session))
-    );
-    const positions = new Map(
-        desks.map(({ agent }, i) => {
-            const r = 2.66 * Math.sqrt(i),
-                theta = i * Math.PI * (3 - Math.sqrt(5));
-            return [
-                agent.session,
-                { x: r * Math.cos(theta), y: r * Math.sin(theta) * 0.88, z: i === 0 ? 0 : Math.sin(i * 1.47) * Math.min(1.95, r * 0.52) },
-            ];
-        })
-    );
-    const points = [...positions.values()];
-    const span = (axis: 'x' | 'y' | 'z') => Math.max(0, ...points.map((p) => Math.abs(p[axis]))) * 2 + 4;
+    const { placed, total_width: width, total_depth: depth } = pack_rooms(layout.rooms.map(island));
+    const rooms: OfficeRoom[] = placed.map(({ draft, cells, left, top, width: w, depth: d }) => {
+        const x = left - width / 2,
+            z = top - depth / 2;
+        return {
+            ...draft,
+            x: x + w / 2,
+            z: z + d / 2,
+            width: w,
+            depth: d,
+            desks: cells.map((cell) => ({
+                ...cell,
+                x: x + (TILE_RADIUS * Math.sqrt(3)) / 2 + cell.x,
+                z: z + TILE_RADIUS + cell.z,
+                platform: true,
+                facing: 1,
+            })),
+        };
+    });
     return {
         ...layout,
-        width: span('x'),
-        depth: Math.max(span('y'), span('z')),
-        geometry_key: JSON.stringify(desks.map((d) => d.agent.session)),
-        rooms: layout.rooms.map((room) => ({
-            ...room,
-            desks: room.desks.map((d) => ({ ...d, ...positions.get(d.agent.session), facing: 1 })),
-        })),
+        rooms,
+        width,
+        depth,
+        geometry_key: JSON.stringify(rooms.map((room) => [room.key, room.label, room.desks.map((d) => d.agent.session)])),
     };
 }

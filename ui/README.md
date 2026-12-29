@@ -75,9 +75,10 @@ Older or stock ttyd pages still get the rack-driven effects.
 ## The office
 
 The Canvas strip and `office.html` share one renderer. FIT floats over the scene.
-Agents float at different heights and depths. They keep their places as their work changes.
+Each project or team has a flat island against Lattice Dusk. One hexagonal tile appears under each
+agent, with gaps between islands. Faces hover just above the tiles and keep their places as work changes.
 Reading sends pages around the agent, writing fills and releases a page, and shell commands
-bring up two streams of bytes. A raised hand takes priority when the operator is needed.
+bring up two streams of bytes. Wide amber eyes and a worried mouth take priority when the operator is needed.
 
 Open **Scene** to turn the background, choose a landscape or sky, or bring back **Classic desks**.
 The browser remembers the scene. **Quiet** slows work away from the selected, hovered or waiting
