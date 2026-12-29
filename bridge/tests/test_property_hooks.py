@@ -21,7 +21,8 @@ import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from test_property_transcripts import HOSTILE_LINES, JSON, TEXT, keyed, often, words
-from test_standalone import RUNNER, free_port, request
+from ports import free_port
+from test_standalone import RUNNER, request
 
 from tldrack import antigravity_hooks, attention, main, pane_typist, session_names
 

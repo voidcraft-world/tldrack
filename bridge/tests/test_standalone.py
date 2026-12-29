@@ -4,7 +4,6 @@ and no hosted site is allowed until the operator names one."""
 import http.client
 import json
 import os
-import socket
 import subprocess
 import sys
 import threading
@@ -12,6 +11,7 @@ import time
 from http.server import ThreadingHTTPServer
 
 import pytest
+from ports import free_port
 
 import tldrack.main as main
 from tldrack.icons import SessionIconStore
@@ -38,12 +38,6 @@ info = capture_identity("status-only", port, status_port, None, ttyd_owned=False
 main.serve_status(port, status_port, "main", start_dir, info, control, load_settings())
 control.event.wait()
 """
-
-
-def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
 
 
 def request(port, method, path, headers=None, body=None):

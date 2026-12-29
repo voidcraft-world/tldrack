@@ -9,13 +9,13 @@ from __future__ import annotations
 import copy
 import json
 import os
-import socket
 import subprocess
 import sys
 from pathlib import Path
 
 import click
 import pytest
+from ports import free_port
 from click.testing import CliRunner
 
 from tldrack import plan_cli, plan_doc, plan_file, plan_page
@@ -330,12 +330,6 @@ def test_the_guide_names_every_key_and_verb(rack):
 # ── the lock ────────────────────────────────────────────────────────────────
 
 
-def closed_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
 def test_twenty_four_writers_at_once_lose_no_tick(tmp_path):
     plan = copy.deepcopy(VECTORS["base"])
     plan["steps"] = [
@@ -344,7 +338,7 @@ def test_twenty_four_writers_at_once_lose_no_tick(tmp_path):
     path = tmp_path / "plan.html"
     path.write_text(plan_page.new_page(plan), encoding="utf-8")
     env = {key: value for key, value in os.environ.items() if key not in ("TMUX", "TMUX_PANE", plan_cli.PLAN_ENV)}
-    env["TLDRACK_STATUS_PORT"] = str(closed_port())
+    env["TLDRACK_STATUS_PORT"] = str(free_port())
     entry = "from tldrack.plan_cli import plan; plan()"
     writers = [
         subprocess.Popen(
