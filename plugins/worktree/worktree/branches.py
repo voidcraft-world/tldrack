@@ -1085,25 +1085,31 @@ def stash_count(repo_root: Path | str, *, runner: Runner | None = None) -> int:
 def dirty_sweep(
     paths: list[str], budget_seconds: float, *, clock: Callable[[], float] = time.monotonic, runner: Runner | None = None
 ) -> dict[str, bool | None]:
-    """`{path: dirty}` from `git status --porcelain` per worktree, under ONE
+    """`{path: dirty}` from `git status --porcelain` per worktree, in order, under ONE
     budget for the whole sweep.
 
-    25 worktrees cost ~0.7 s on a warm disk and unboundedly more on a cold
-    one; this runs on the harbor's background thread, but a sweep that takes
-    a minute still holds the single-flight slot for a minute. Paths the budget
-    did not reach are None — "not probed", which the client renders as
-    unknown, never as clean. Each probe's own timeout is the budget's
-    remainder, so one wedged worktree cannot spend the others' share.
+    This runs on a background thread, but a sweep that takes a minute still holds the
+    single-flight slot for a minute. A path the budget did not reach is LEFT OUT: the tier
+    keeps what it knew of it and asks it sooner (dirty.py). None is a probe that failed —
+    unknown, never clean. Each probe's own timeout is the budget's remainder, so one wedged
+    worktree cannot spend the others' share, and a probe the end of the budget cut off
+    counts as not reached.
+
+    `--no-optional-locks`: git's own advice for a background `status`. Without it each probe
+    may take the tree's index lock, and an agent committing there at that moment fails.
     """
     run = runner or create_mod.run_bounded
     started = clock()
     result: dict[str, bool | None] = {}
-    for path in paths:
+    for index, path in enumerate(paths):
         remaining = budget_seconds - (clock() - started)
         if remaining <= 0:
-            result[path] = None
-            continue
-        code, out, _err = run(["git", "-C", str(path), "status", "--porcelain"], max(1, math.ceil(remaining)))
+            break
+        code, out, _err = run(
+            ["git", "--no-optional-locks", "-C", str(path), "status", "--porcelain"], max(1, math.ceil(remaining))
+        )
+        if code != 0 and index and clock() - started >= budget_seconds:
+            break
         result[path] = bool(out.strip()) if code == 0 else None
     return result
 

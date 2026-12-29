@@ -61,11 +61,11 @@ BRANCHES_TTL_SECONDS = 4.0
 #: expensive part of a sweep (100–400 ms a tree, so seconds for a few dozen
 #: trees). One tier serves the harbor AND `/state` (`dirty.py` owns why),
 #: on its own, longer TTL: four rack beats of forks per twenty seconds instead
-#: of per four.
+#: of per four. The least it rests; a sweep that worked longer rests longer.
 DIRTY_TTL_SECONDS = 20.0
 
 #: And its own budget per sweep, so a cold disk cannot hold the single-flight
-#: slot for a minute. `branches.dirty_sweep` leaves what it did not reach None.
+#: slot for a minute. `branches.dirty_sweep` leaves out what it did not reach.
 #: Sized for the whole rack: the sweep never runs on a request thread.
 DIRTY_SWEEP_BUDGET_SECONDS = 15.0
 

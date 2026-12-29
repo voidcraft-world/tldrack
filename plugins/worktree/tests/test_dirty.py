@@ -10,7 +10,7 @@ import tempfile
 
 import pytest
 
-from worktree.dirty import DirtyTier
+from worktree.dirty import REST_PER_WORK, DirtyTier, git_used_at
 
 
 class FakeClock:
@@ -44,7 +44,10 @@ class Sweeps:
             self.queued.pop(0)()
 
 
-def make_tier(sweeps: Sweeps, clock: FakeClock, on_swept=None) -> DirtyTier:
+WALL = 1_000_000_000.0
+
+
+def make_tier(sweeps: Sweeps, clock: FakeClock, on_swept=None, used=None) -> DirtyTier:
     return DirtyTier(
         sweep=lambda: sweeps.sweep,
         ttl_seconds=20.0,
@@ -52,6 +55,8 @@ def make_tier(sweeps: Sweeps, clock: FakeClock, on_swept=None) -> DirtyTier:
         start_thread=sweeps.start,
         clock=clock,
         on_swept=on_swept,
+        used_at=lambda path: (used or {}).get(path, 0.0),
+        wall=lambda: WALL,
     )
 
 
@@ -91,7 +96,7 @@ class TestRead:
         sweeps.run()
         assert tier.read(["/a", "/b"])["/b"] is None
         sweeps.run()
-        assert sweeps.calls[-1] == ["/a", "/b"]
+        assert sweeps.calls[-1] == ["/b"]
 
     def test_what_the_budget_did_not_reach_stays_unknown_never_clean(self):
         sweeps, clock = Sweeps(answer=lambda path: None if path == "/far" else False), FakeClock()
@@ -135,6 +140,105 @@ class TestRead:
         )
         assert tier.read(["/a"]) == {"/a": None}
         assert tier._running is False
+
+
+class ShortSweeps(Sweeps):
+    """A sweep whose budget reaches `reach` paths, each taking `cost` seconds."""
+
+    def __init__(self, clock: FakeClock, reach: int, cost: float = 5.0) -> None:
+        super().__init__()
+        self.clock, self.reach, self.cost = clock, reach, cost
+
+    def sweep(self, paths, budget):
+        reached = paths[: self.reach]
+        self.clock.advance(self.cost * len(reached))
+        return super().sweep(reached, budget)
+
+
+class TestABudgetThatCannotReachThemAll:
+    def test_every_tree_is_answered_in_turn(self):
+        clock = FakeClock()
+        sweeps, paths = ShortSweeps(clock, reach=3), [f"/{n}" for n in range(10)]
+        tier = make_tier(sweeps, clock)
+        for _ in range(4):
+            tier.read(paths)
+            sweeps.run()
+            clock.advance(15.0 * REST_PER_WORK)
+        assert None not in tier.read(paths).values()
+
+    def test_the_tree_git_was_used_in_last_goes_first(self):
+        clock = FakeClock()
+        sweeps = ShortSweeps(clock, reach=1)
+        tier = make_tier(sweeps, clock, used={"/old": WALL - 900_000, "/busy": WALL - 30, "/idle": WALL - 90_000})
+        tier.read(["/old", "/idle", "/busy"])
+        sweeps.run()
+        assert sweeps.calls == [["/busy"]]
+
+    def test_a_tree_in_use_does_not_starve_the_others(self):
+        clock, used = FakeClock(), {"/busy": WALL}
+        sweeps = ShortSweeps(clock, reach=1)
+        tier = make_tier(sweeps, clock, used=used)
+        for beat in range(6):
+            used["/busy"] = WALL + beat  # somebody commits in it before every sweep
+            tier.read(["/busy", "/a", "/b"])
+            sweeps.run()
+            clock.advance(5.0 * REST_PER_WORK)
+        assert {call[0] for call in sweeps.calls} == {"/busy", "/a", "/b"}
+
+    def test_a_commit_makes_an_answered_tree_overdue(self):
+        paths = ["/a", "/b", "/c", "/d"]
+        clock, used = FakeClock(), dict.fromkeys(paths, WALL - 5_000)
+        sweeps = ShortSweeps(clock, reach=4)
+        tier = make_tier(sweeps, clock, used=used)
+        tier.read(paths)
+        sweeps.run()
+        sweeps.reach = 2
+        used["/d"] = WALL - 1
+        clock.advance(20.0 * REST_PER_WORK)
+        tier.read(paths)
+        sweeps.run()
+        assert "/d" in sweeps.calls[-1]
+
+    def test_what_a_sweep_did_not_reach_keeps_its_last_answer(self):
+        clock = FakeClock()
+        sweeps = ShortSweeps(clock, reach=2)
+        tier = make_tier(sweeps, clock)
+        tier.read(["/a", "/b-dirty"])
+        sweeps.run()
+        sweeps.reach = 0
+        clock.advance(10.0 * REST_PER_WORK)
+        tier.read(["/a", "/b-dirty"])
+        sweeps.run()
+        assert tier.read(["/a", "/b-dirty"]) == {"/a": False, "/b-dirty": True}
+
+    def test_it_rests_in_proportion_to_its_work(self):
+        clock = FakeClock()
+        sweeps = ShortSweeps(clock, reach=3)
+        tier = make_tier(sweeps, clock)
+        tier.read(["/a", "/b", "/c"])
+        sweeps.run()
+        clock.advance(15.0 * REST_PER_WORK - 1.0)
+        tier.read(["/a", "/b", "/c"])
+        assert sweeps.queued == []
+        clock.advance(1.0)
+        tier.read(["/a", "/b", "/c"])
+        assert len(sweeps.queued) == 1
+
+
+class TestGitUsedAt:
+    def test_reads_a_worktrees_own_git_directory(self, tmp_path):
+        own, tree = tmp_path / "repo/.git/worktrees/x", tmp_path / "x"
+        own.mkdir(parents=True)
+        tree.mkdir()
+        (tree / ".git").write_text(f"gitdir: {own}\n")
+        (own / "HEAD").write_text("ref: refs/heads/x\n")
+        (own / "index").write_text("")
+        os.utime(own / "HEAD", (100, 100))
+        os.utime(own / "index", (200, 200))
+        assert git_used_at(str(tree)) == 200
+
+    def test_a_tree_that_is_gone_reads_as_never_used(self, tmp_path):
+        assert git_used_at(str(tmp_path / "gone")) == 0.0
 
 
 class TestSweepIfDue:

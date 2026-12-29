@@ -10,10 +10,19 @@ to a finding reads the one and writes the other in the same way (findings.py `pr
 WHERE. `rack.sqlite` in the `rack` store (paths.py), because these rows are the operator's decisions
 and the operator's plans: kept data, never state. `TLDRACK_RACK_DB` points tests at a scratch file.
 
-HOW. A fresh connection per operation (rack_metrics.py's shape: WAL, short timeout, nothing held
-across requests), the schema versioned by `PRAGMA user_version` (ledger/store.py's ladder), the file
-0600 inside a 0700 directory. Writes go through `write()`, which takes a process lock and
-`BEGIN IMMEDIATE`, so a read-modify-write never interleaves with another thread's.
+HOW. One connection per operation, never shared while it is in use, and kept for the next operation
+(§ KEPT CONNECTIONS). WAL, a short timeout, the schema versioned by `PRAGMA user_version`
+(ledger/store.py's ladder), the file 0600 inside a 0700 directory. Writes go through `write()`, which
+takes a process lock and `BEGIN IMMEDIATE`, so a read-modify-write never interleaves with another thread's.
+
+KEPT CONNECTIONS. A new connection's first statement reads the whole schema, about 1 ms of CPU against
+0.004 ms on a kept one (measured 2026-12-28). One `GET /lead/state` runs over a hundred operations, so
+opening was two thirds of its cost. An operation still sees what it saw when each opened its own:
+- nothing half done is handed on. An open transaction is rolled back, and a cursor left half read is
+  closed, so no operation starts inside an earlier one's snapshot (`_Kept.settle`);
+- a file that was replaced is opened again (`_file_id`);
+- the main file is whole after every write (`wal_autocheckpoint`), so a copy of it alone misses nothing.
+  Closing the last connection used to do that.
 """
 
 from __future__ import annotations
@@ -22,6 +31,7 @@ import os
 import sqlite3
 import threading
 import time
+import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -1272,6 +1282,9 @@ def resolve_rack_db_path() -> Path:
 #: Seconds a connection waits on another one's lock before it is refused.
 BUSY_TIMEOUT = 5.0
 
+#: Connections kept between operations. More operations than this at once open their own and close them.
+KEPT_MAX = 8
+
 
 def _wal(conn: sqlite3.Connection) -> None:
     """Switch the file to WAL, waiting out another opener the way the busy timeout would.
@@ -1337,23 +1350,64 @@ def where(*wanted: tuple[str, Any]) -> tuple[str, tuple[Any, ...]]:
     return text, tuple(value for _, value in held)
 
 
+class _Kept(sqlite3.Connection):
+    """A connection the next operation can have (module note, § KEPT CONNECTIONS)."""
+
+    def __init__(self, *args: Any, **options: Any) -> None:
+        super().__init__(*args, **options)
+        self._cursors: weakref.WeakSet[sqlite3.Cursor] = weakref.WeakSet()
+
+    def cursor(self, *args: Any, **options: Any) -> sqlite3.Cursor:
+        cursor = super().cursor(*args, **options)
+        self._cursors.add(cursor)
+        return cursor
+
+    def execute(self, *args: Any) -> sqlite3.Cursor:
+        """sqlite3's own makes its cursor without calling `cursor()`, so `settle` would never see it."""
+        return self.cursor().execute(*args)
+
+    def settle(self) -> None:
+        """End what the operation left open, as closing the connection would."""
+        for cursor in list(self._cursors):
+            cursor.close()
+        self._cursors.clear()
+        if self.in_transaction:
+            self.rollback()
+
+
+#: The file a connection was opened on: its device and inode.
+_FileId = tuple[int, int]
+
+
+def _close_all(kept: list[tuple[_FileId, sqlite3.Connection]]) -> None:
+    while kept:
+        kept.pop()[1].close()
+
+
 class RackDb:
-    """The file, opened per operation. `read()` for a query, `write()` for a transaction."""
+    """The file. `read()` for a query, `write()` for a transaction; each has a connection to itself."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
         self._lock = threading.RLock()
         self._ready = False
+        self._kept: list[tuple[_FileId, sqlite3.Connection]] = []
+        self._kept_lock = threading.Lock()
+        weakref.finalize(self, _close_all, self._kept)
 
     def _open(self) -> sqlite3.Connection:
         if not self._ready:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600)
-            os.close(fd)
-        conn = sqlite3.connect(self.path, timeout=BUSY_TIMEOUT, isolation_level=None)
+            try:
+                # Only a file that is not there yet: closing a descriptor of one SQLite has open drops its locks.
+                os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600))
+            except FileExistsError:
+                pass
+        conn = sqlite3.connect(self.path, timeout=BUSY_TIMEOUT, isolation_level=None, factory=_Kept, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         _wal(conn)
         conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA wal_autocheckpoint = 1")
         if not self._ready:
             with self._lock:
                 migrate(conn)
@@ -1364,19 +1418,52 @@ class RackDb:
                 self._ready = True
         return conn
 
+    def _file_id(self) -> _FileId | None:
+        try:
+            found = os.stat(self.path)
+        except OSError:
+            return None
+        return found.st_dev, found.st_ino
+
     @contextmanager
-    def read(self) -> Iterator[sqlite3.Connection]:
-        conn = self._open()
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        """A connection nobody else has, kept again only when the operation ended well."""
+        current = self._file_id()
+        conn: sqlite3.Connection | None = None
+        while conn is None:
+            with self._kept_lock:
+                held = self._kept.pop() if self._kept else None
+            if held is None:
+                conn = self._open()
+                current = self._file_id()
+            elif held[0] == current:
+                conn = held[1]
+            else:
+                held[1].close()
+        keep = False
         try:
             yield conn
+            if isinstance(conn, _Kept):
+                conn.settle()
+                keep = current is not None
         finally:
-            conn.close()
+            if keep and current is not None:
+                with self._kept_lock:
+                    keep = len(self._kept) < KEPT_MAX
+                    if keep:
+                        self._kept.append((current, conn))
+            if not keep:
+                conn.close()
+
+    @contextmanager
+    def read(self) -> Iterator[sqlite3.Connection]:
+        with self._connection() as conn:
+            yield conn
 
     @contextmanager
     def write(self) -> Iterator[sqlite3.Connection]:
         """One transaction: committed when the block returns, rolled back when it raises."""
-        with self._lock:
-            conn = self._open()
+        with self._lock, self._connection() as conn:
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 yield conn
@@ -1384,5 +1471,3 @@ class RackDb:
             except BaseException:
                 conn.execute("ROLLBACK")
                 raise
-            finally:
-                conn.close()

@@ -1617,7 +1617,7 @@ def test_codex_review_pushes_the_emoji_and_undo_to_the_live_rack(bridge, codex, 
     client = broker.register()
 
     def pushed():
-        frame = client.chunks.get_nowait()
+        frame = client.chunks.get(timeout=10)
         assert frame.startswith(b"event: snapshot\n")
         return json.loads(frame.split(b"data: ", 1)[1])["sessions"][0]
 
