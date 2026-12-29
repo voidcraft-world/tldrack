@@ -358,6 +358,12 @@ def _is_a_path(text: str) -> bool:
 # ── What a suite opened ──────────────────────────────────────────────────────────────────────────
 
 
+def regular_files(tree: Tree) -> dict[str, Path]:
+    """Each tracked file that has bytes of its own. A link has none: opening it opens what it points at."""
+    paths = {name: tree.root / name for name in sorted(tree.files)}
+    return {name: path for name, path in paths.items() if path.is_file() and not path.is_symlink()}
+
+
 def mark(tree: Tree) -> None:
     """Set every tracked file's access time back, so one that is opened shows it (`relatime`, every Linux default,
     writes the time of the first read after that). Git is told first not to read a file again because of it: setting a
@@ -365,11 +371,10 @@ def mark(tree: Tree) -> None:
     the index is one git reads to be sure of, and a suite that runs `git status` would open it."""
     subprocess.run(["git", "config", "core.trustctime", "false"], cwd=tree.root, check=True)
     subprocess.run(["git", "update-index", "-q", "--refresh", "--force-write-index"], cwd=tree.root, check=False)
-    for name in tree.files:
-        path = tree.root / name
-        if path.is_file() and not path.is_symlink():
-            os.utime(path, ns=(UNREAD_NS, path.stat().st_mtime_ns))
-    probe = tree.root / min(tree.files)
+    files = regular_files(tree)
+    for path in files.values():
+        os.utime(path, ns=(UNREAD_NS, path.stat().st_mtime_ns))
+    probe = files[min(files)]
     probe.read_bytes()
     if probe.stat().st_atime_ns == UNREAD_NS:
         raise RuntimeError("this filesystem keeps no access times, so what a suite opens cannot be seen here")
@@ -378,12 +383,9 @@ def mark(tree: Tree) -> None:
 
 def opened(tree: Tree) -> list[str]:
     """The tracked files that were opened since `mark`."""
-    found = []
-    for name in sorted(tree.files):
-        path = tree.root / name
-        if path.is_file() and not path.is_symlink() and path.stat().st_atime_ns != UNREAD_NS:
-            found.append(name)
-    if len(found) == len(tree.files):
+    files = regular_files(tree)
+    found = [name for name, path in files.items() if path.stat().st_atime_ns != UNREAD_NS]
+    if len(found) == len(files):
         raise RuntimeError("every tracked file reads as opened: was `--mark` run before the suite?")
     return found
 

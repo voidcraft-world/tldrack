@@ -98,6 +98,7 @@ def checkout(tmp_path: Path) -> Tree:
     reads(tmp_path, x__py='open("shared/keys.json")')
     for name in FILES.keys() | {"app/x.py"}:
         os.utime(tmp_path / name, (1_700_000_000, 1_700_000_000))  # older than git's index, as after any install step
+    (tmp_path / ".first").symlink_to("docs")  # the first name of the tree, and a directory behind it
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
     tree = Tree(tmp_path)
