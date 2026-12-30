@@ -80,6 +80,7 @@ import { create_lead_poller, handle_lead_action, type LeadActionDeps } from './l
 import { followed_by_live, followed_key, handle_plan_action } from './plan-client.ts';
 import { create_plans_poller } from './plan-poller.ts';
 import { mounted_plugin_fetch } from './plugin-poller.ts';
+import { create_repeat_gate } from './repeat-gate.ts';
 import { is_service_session } from '../engine/terminal/service-sessions.ts';
 import type { RemoteConfig } from './rack-remote.ts';
 import type { RackPayload, RackTransport } from './rack-transport.ts';
@@ -408,7 +409,12 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         });
     }
 
-    function emit(): void {
+    const repeats = create_repeat_gate(() => TERMINAL_STATUS_FLAGS.poll_interval_ms);
+
+    /** Draw what is so now. `pushed`: the bridge pushed a snapshot and nobody asked for it, so one that repeats the last payload is
+     *  left out (`repeat-gate.ts`). Everything else is always drawn, at once: an action, a notice, a feed that changed, and
+     *  each poll, which is what the ages on a quiet rack move with and what an action asks for when it is done. */
+    function emit(pushed = false): void {
         if (disposed) return;
         if (focused !== restored) restored = null;
         if (focused && focused !== last_focus) {
@@ -423,6 +429,8 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         }
         plans.look();
         const payload = build_payload();
+        if (pushed && repeats.is_repeat(payload)) return;
+        repeats.delivered(payload);
         for (const listener of listeners) listener(payload);
     }
 
@@ -455,7 +463,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
             if (pending_new === null) pending_profile = null;
             return augmented.sessions;
         },
-        on_snapshot: (snapshot) => {
+        on_snapshot: (snapshot, pushed) => {
             if (disposed) return;
             closed_list.observe_count(snapshot.closed, snapshot.restorable);
             chat_search.observe_sessions(live_sessions(snapshot.sessions));
@@ -498,7 +506,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
             renames.observe(live);
             // An answer that lands on the pane already on screen is being read as it arrives.
             if (watching()) mark_answer_read(focused);
-            emit();
+            emit(pushed);
         },
         on_changed: (domain) => void hinted[domain]?.refresh(),
         on_command: (command) =>
@@ -825,6 +833,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         },
         subscribe: (on_payload) => {
             listeners.add(on_payload);
+            repeats.forget(); // it is given what is so now, which may not be what the others were last given
             // Replay immediately so a late subscriber is not blank until the
             // next poll. Gated on having data: an empty replay would
             // move the window off `about:blank` before there is a session to
@@ -874,8 +883,8 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
     devices_history.start();
     void import('./rack-section-clients.ts').then((module) => {
         if (disposed) return;
-        review_counts = module.create_review_counts_owner({ base_url: url, on_change: emit });
-        reviews = module.create_review_owner({ base_url: url, on_change: emit });
+        review_counts = module.create_review_counts_owner({ base_url: url, on_change: () => emit() });
+        reviews = module.create_review_owner({ base_url: url, on_change: () => emit() });
     });
     missions.start();
     lead.start();
