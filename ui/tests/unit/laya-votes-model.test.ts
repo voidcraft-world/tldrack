@@ -84,10 +84,10 @@ describe('the order', () => {
     const turn = (id: string, group: VotesRow['group'], open?: boolean) => row(true, true, false, open, { decision_id: id, group });
     const parts = (rows: VotesRow[]) => in_sections(rows, sections_at(rows)).map((part) => [part.head, part.rows.map((r) => r.decision_id).join('')]);
 
-    test('what local models called done and Opus did not stands first, then the rest, then what is graded', () => {
+    test('what Laya called done and Opus did not stands first, then the rest, then what is graded', () => {
         const rows = [turn('g', 'missed', true), turn('a', 'differ'), turn('b', 'missed'), turn('c', 'agreed'), turn('d', 'missed'), turn('e', 'differ')];
         assert.deepEqual(parts(rows), [
-            ['LOCAL MODELS SAID ✅, OPUS DID NOT', 'bd'],
+            ['LAYA SAID ✅, OPUS DID NOT', 'bd'],
             ['MORE TURNS TO GRADE', 'ace'],
             ['GRADED', 'g'],
         ]);
@@ -95,7 +95,7 @@ describe('the order', () => {
 
     test('a list of one kind has no heading, but for the missed ones', () => {
         assert.deepEqual(parts([turn('a', 'differ'), turn('b', 'agreed')]), [[null, 'ab']]);
-        assert.deepEqual(parts([turn('a', 'missed')]), [['LOCAL MODELS SAID ✅, OPUS DID NOT', 'a']]);
+        assert.deepEqual(parts([turn('a', 'missed')]), [['LAYA SAID ✅, OPUS DID NOT', 'a']]);
         assert.deepEqual(parts([]), []);
     });
 
