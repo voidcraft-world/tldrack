@@ -39,10 +39,15 @@ tree afresh, so an old answer can only offer a removal, never make one.
 
 - While a tree has no answer the next pass starts at once: the first round over a
   large repository takes as long as its reads take, not that plus the rests.
+- A pass that starts before the rest is over reads the trees that asked for it and no
+  other (`_wanted`): a new one, or one somebody now needs (the next section). The rest
+  goes on, so the look at the others comes when it would have.
 - Once every tree has one, a pass is followed by a rest of `ttl`, or of
   `REST_FACTOR` times what the pass took, whichever is longer. A small repository
   refreshes every `ttl` as before; a large one spends a tenth of the time on it,
-  not half. "What the pass took" is what it would have taken with the quiet trees
+  not half. So a faster machine looks more often: 250 trees in use at 2 s a look are
+  read about every 25 s, at 5 s a look about every 50 s. That is no fault: only a look
+  finds an edit. "What the pass took" is what it would have taken with the quiet trees
   in it: a tree in use is read as often as if none was put off, and the reads of
   the quiet ones are saved, not spent on the others.
 
@@ -195,7 +200,7 @@ class DirtyTier:
         if start:
             reached = self._pass(paths)
             with self._lock:
-                more = reached and self._unread(paths)
+                more = reached and bool(self._wanted(paths))
                 self._running = more
             if more:
                 self._start(paths)
@@ -237,17 +242,20 @@ class DirtyTier:
     def _looked(self) -> bool:
         return self._looked_at is not None and self._clock() - self._looked_at < LOOKED_SECONDS
 
-    def _unread(self, paths: list[str]) -> bool:
-        """Is there a path to ask at once: one with no answer, or one put off that somebody now needs?"""
-        if any(path not in self._answers for path in paths):
-            return True
+    def _wanted(self, paths: list[str]) -> list[str]:
+        """The paths to ask at once: those with no answer, and those put off that somebody now needs."""
         waiting = [path for path in paths if path in self._put_off]
-        if not waiting:
-            return False
-        if self._looked() and any(self._overlong(path) for path in waiting):
-            return True
-        seen = self._seen_live(waiting)
-        return seen is not None and any(self._lived_in(path, seen) for path in waiting)
+        seen = (self._seen_live(waiting) if waiting else None) or {}
+        looked = self._looked()
+        return [
+            path
+            for path in paths
+            if path not in self._answers
+            or (path in self._put_off and ((looked and self._overlong(path)) or self._lived_in(path, seen)))
+        ]
+
+    def _rested(self) -> bool:
+        return self._rest_until is None or self._clock() >= self._rest_until
 
     def _lived_in(self, path: str, seen: dict[str, float]) -> bool:
         """May a session have changed `path` after its last answer was read?"""
@@ -293,8 +301,7 @@ class DirtyTier:
     def _claim_if_due(self, paths: list[str]) -> bool:
         if self._running:
             return False
-        rested = self._rest_until is None or self._clock() >= self._rest_until
-        if not (self._unread(paths) or (rested and self._due(paths))):
+        if not (self._due(paths) if self._rested() else self._wanted(paths)):
             return False
         self._running = True
         return True
@@ -314,7 +321,7 @@ class DirtyTier:
         while more:
             reached = self._pass(paths)
             with self._lock:
-                more = reached and self._unread(paths)
+                more = reached and bool(self._wanted(paths))
                 self._running = more
             if self._on_swept:
                 self._on_swept()
@@ -323,7 +330,8 @@ class DirtyTier:
         """One sweep under one budget. True when it reached at least one path."""
         started, began = self._clock(), self._wall()
         with self._lock:
-            listed_due = self._due(paths)
+            rested = self._rested()
+            listed_due = self._due(paths) if rested else self._wanted(paths)
         used = {path: self._used_at(path) for path in listed_due}
         with self._lock:
             quiet = self._quiet(listed_due, used)
@@ -357,5 +365,8 @@ class DirtyTier:
             self._put_off = (self._put_off & self._answers.keys()) - set(read)
             took = now - started
             with_quiet = min(self._budget, took * len(listed_due) / len(read)) if quiet and read else took
-            self._rest_until = now + max(self._ttl, REST_FACTOR * max(took, with_quiet))
+            if rested or self._rest_until is None:
+                self._rest_until = now + max(self._ttl, REST_FACTOR * max(took, with_quiet))
+            else:
+                self._rest_until = max(self._rest_until, now + REST_FACTOR * took)
         return bool(read)
