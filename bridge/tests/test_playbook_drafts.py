@@ -375,7 +375,6 @@ def test_check_takes_a_loop_and_names_each_bad_one(bridge, tide, tmp_path):
     body["steps"] += [last, agent("send", tide, "check")]
     taken = says(bridge, "check", in_file(tmp_path, body))
     assert taken.exit_code == 0 and "no problems" in taken.stdout
-    assert "note: step check repeats" in taken.stdout  # it can be kept, and RUN refuses it for now
     draft = bridge.read(f"draft={proposed(bridge, body)}")[1]["draft"]
     assert draft["body"]["steps"][2]["again"] == {"from": "sort", "rounds": 4}
     last["again"] = {"from": "send", "rounds": 4}

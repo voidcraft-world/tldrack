@@ -7,7 +7,8 @@ wire refuses one that tries. tmux that cannot be read is said as that, never as 
 
 WHAT A VERB DOES is the store's (`store.py` `verb`), and so is the proof that the session is up. This file adds what the store
 does not know: the switch, the question of `ask` (kept in memory: `questions.py`), and that somebody has to hear of it. A verb
-that was taken tells the open pages to read again, and a step that was settled wakes the engine for the steps after it.
+that was taken tells the open pages to read again, and a step that was settled wakes the engine for what comes next: the steps
+after it, or the next round of its loop.
 Neither carries a text.
 
 A DRAFT STARTS NOTHING. Any session of the rack may send one, named by its pane as everywhere, and all that comes of it is a

@@ -292,10 +292,14 @@ workflow `full` on a commit, because a green `ci` run there says only that the l
   poll over. When every journey with a rack page open is slower and the others are not, it is the page: on 2026-12-29
   the 3D view, drawn on a runner's CPU, had taken `session-switch.e2e.ts` from 30 seconds to 80 and two shares past 240, with
   every test passing. A journey's pages now open without it unless the journey asks: owned by `ui/tests/e2e/harness.ts` — see the
-  note there. Only then add a share to the `shard` list of `journeys.yml`. Raising the number is neither. The hash deals
+  note there. A journey can also end long before its process does: on 2026-12-30 a test in `session-switch.e2e.ts` gave up on a
+  socket held for a minute, and the timer kept the process 52 seconds after the last test. Compare the last test's time in the
+  log with the journey's. Next, a new journey can be named into a short share, since the hash is of its path:
+  `playbooks-rounds.e2e.ts` is in share 1 for that. Only then add a share to the `shard` list of `journeys.yml`. Raising the number is neither. The hash deals
   every journey out again for each count, so add up the seconds of the new shares first: on 2026-12-27 three held 248 at
   most, four would have held 247, five 240, and six 152. On 2026-12-29 six are still the best count: they hold about 165 at
-  most, where five would hold 249, seven 230 and eight 198. Keep a share at 160 or so: the same tests can take half as long again.
+  most, where five would hold 249, seven 230 and eight 198. On 2026-12-30 they hold about 193 at most, in share 3.
+  Keep a share at 160 or so: the same tests can take half as long again.
 - **Property tests may add 5 seconds** to a suite the edit hook runs, at the fixed seed. A property that
   needs more examples to mean something runs them in the weekly random run.
 

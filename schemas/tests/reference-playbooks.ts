@@ -18,6 +18,7 @@ import {
   type PlaybookAction,
   type PlaybookAgentStep,
   type PlaybookBody,
+  type PlaybookBriefLoop,
   type PlaybookBriefReply,
   type PlaybookCaveat,
   type PlaybookDraft,
@@ -28,6 +29,7 @@ import {
   type PlaybookRefusal,
   type PlaybookRow,
   type PlaybookRun,
+  type PlaybookRunLoop,
   type PlaybookRunRow,
   type PlaybookRunStep,
   type PlaybookSession,
@@ -69,7 +71,9 @@ export type Starts = string | null;
 
 /** A run as it is stored: what is read from live sessions, and what it teaches, is added to each reply. */
 type StoredStep = Omit<PlaybookRunStep, 'needs' | 'line' | 'session'> & { lineage: string | null };
-type StoredRun = Omit<PlaybookRun, 'steps' | 'learned' | 'taught'> & { steps: StoredStep[] };
+/** `earlier`: what each step came to in the rounds of its loop that are over, the oldest first, with the session that did it. */
+type StoredRun = Omit<PlaybookRun, 'steps' | 'learned' | 'taught' | 'loops'> & { steps: StoredStep[]; loops: PlaybookRunLoop[]; earlier: Earlier[] };
+type Earlier = StoredStep & { round: number };
 interface Held {
   record: Omit<Playbook, 'open_run'>;
   versions: Array<{ entry: PlaybookVersion; body: PlaybookBody }>;
@@ -149,7 +153,7 @@ export class ReferencePlaybooks {
 
   /** What the snapshot says on the row of a session. */
   row(lineage: string): Answer {
-    const found = this.holder(lineage);
+    const found = this.holder(lineage) ?? this.passed(lineage);
     if (found === null) return answer({ playbook: null });
     const { run, step } = found;
     const { title } = run.body.steps.find(({ id }) => id === step.step)!;
@@ -211,7 +215,7 @@ export class ReferencePlaybooks {
   private remove(id: string): Answer {
     const runs = [...this.runs.values()].filter(({ playbook }) => playbook === id);
     const at_work = (lineage: string | null) => (this.live.get(lineage ?? '')?.doing ?? 'idle') !== 'idle' || this.questions.has(lineage ?? '');
-    if (runs.some(({ steps }) => steps.some(({ lineage }) => at_work(lineage)))) return refuse('session_alive');
+    if (runs.some(({ steps, earlier }) => [...steps, ...earlier].some(({ lineage }) => at_work(lineage)))) return refuse('session_alive');
     for (const run of runs) this.runs.delete(run.id);
     for (const draft of this.drafts.values()) if (draft.playbook === id) this.drafts.delete(draft.id);
     this.held.delete(id);
@@ -235,12 +239,11 @@ export class ReferencePlaybooks {
     if (notes.some(({ step }) => !body.steps.some((one) => one.id === step))) return refuse('unknown_step');
     const unready = playbook_unready(body);
     if (body.steps.length === 0 || unready.length > 0) return refuse('not_runnable', { steps: unready });
-    if (repeats(body).length > 0) return refuse('not_runnable', { steps: repeats(body) });
     const unsaved = this.unsaved(body);
     if (unsaved.length > 0) return refuse('unknown_directory', { steps: unsaved });
     const seq = this.runs.size + 1;
     const steps = body.steps.map((step): StoredStep => ({ ...new_step(step.id), note: note_of(step.id) }));
-    const run: StoredRun = { id: numbered('RUN', seq), seq, playbook: id, playbook_rev: rev, state: 'open', note, started_at: at, ended_at: null, rev: 1, body, steps };
+    const run: StoredRun = { id: numbered('RUN', seq), seq, playbook: id, playbook_rev: rev, state: 'open', note, started_at: at, ended_at: null, rev: 1, body, steps, loops: loops_of(body), earlier: [] };
     if (request_id) run.request_id = request_id;
     // A step with nothing before it starts as `ready`: that is where it begins, not a change it makes.
     for (const step of steps) if (playbook_freed(body.steps, states_of(run)).includes(step.step)) step.state = 'ready';
@@ -277,11 +280,12 @@ export class ReferencePlaybooks {
       return ok({ run: this.whole(run) });
     }
     if (run.state === 'open') return refuse('bad_state');
-    const there = run.steps.filter(({ lineage }) => lineage !== null && this.live.has(lineage));
-    const closed = there.filter(({ lineage }) => this.live.get(lineage!)!.doing === 'idle');
-    for (const { lineage } of closed) this.live.delete(lineage!);
-    const names = (steps: StoredStep[]) => steps.map(({ step }) => step);
-    return ok({ closed: names(closed), left: names(there.filter((step) => !closed.includes(step))) });
+    const there = [...run.earlier, ...run.steps].filter(({ lineage }) => lineage !== null && this.live.has(lineage));
+    const idle = there.filter(({ lineage }) => this.live.get(lineage!)!.doing === 'idle');
+    for (const { lineage } of idle) this.live.delete(lineage!);
+    const has = (some: StoredStep[], name: string) => some.some(({ step }) => step === name);
+    const left = run.steps.map(({ step }) => step).filter((name) => has(there.filter((one) => !idle.includes(one)), name));
+    return ok({ closed: run.steps.map(({ step }) => step).filter((name) => has(idle, name) && !left.includes(name)), left });
   }
 
   private keep(run: StoredRun, { if_rev, items }: Extract<PlaybookAction, { action: 'keep' }>, at: number): Answer {
@@ -330,9 +334,9 @@ export class ReferencePlaybooks {
     if (joined === null || !same(joined.waits, waits)) return refuse('bad_state');
     const fresh = { ...body, steps: joined.body.steps.filter((step) => joined.added.includes(step.id)) };
     if (playbook_unready(fresh).length > 0) return refuse('not_runnable', { steps: playbook_unready(fresh) });
-    if (repeats(fresh).length > 0) return refuse('not_runnable', { steps: repeats(fresh) });
     if (this.unsaved(fresh).length > 0) return refuse('unknown_directory', { steps: this.unsaved(fresh) });
     run.body = joined.body;
+    run.loops = loops_of(run.body).map((loop) => run.loops.find(({ step }) => step === loop.step) ?? loop);
     run.steps.push(...joined.added.map(new_step));
     run.added = [...(run.added ?? []), ...joined.added.map((step) => ({ step, saved_as: null }))];
     // Also one that joined alone before: the draft had it, so the playbook has it now.
@@ -356,12 +360,12 @@ export class ReferencePlaybooks {
 
   verb(verb: PlaybookVerb, session: Session | undefined, at: number): Answer {
     const target = session === undefined ? null : this.holder(session.lineage);
-    if (target === null) return refuse('no_step');
+    if (target === null) return this.too_late(verb, session);
     const { run, step } = target;
     if (run.state === 'open' && step.state === 'starting') this.move(step, 'up');
     if (verb.verb === 'brief') return this.brief(target);
     const open = () => step.sub_steps.filter(({ state }) => state !== 'done');
-    if (verb.verb === 'done' && step.state === 'done') return ok({ result: step.result, open: open(), replayed: true });
+    if (verb.verb === 'done' && step.state === 'done') return ok({ result: step.result, open: open(), replayed: true, ...loop_now(target) });
     if (run.state !== 'open') return refuse('run_over');
     if (step.state !== 'running') return refuse('bad_state');
     switch (verb.verb) {
@@ -389,11 +393,24 @@ export class ReferencePlaybooks {
       case 'ask':
         this.questions.set(step.lineage!, verb.text);
         return ok();
-      default:
-        if (verb.again && agent_step(run.body, step.step)!.again === undefined) return refuse('bad_state');
-        this.settle(target, 'finish', 'agent', verb.text, at);
-        return ok({ result: step.result, open: open(), replayed: false });
+      default: {
+        const loop = playbook_loops(run.body.steps).find((one) => one.step === step.step);
+        const unsettled = run.steps.filter((one) => one !== step && loop?.steps.includes(one.step) && !is_settled(one)).map((one) => one.step);
+        if (verb.again && loop === undefined) return refuse('bad_state');
+        if (verb.again && unsettled.length > 0) return refuse('bad_state', { steps: unsettled });
+        const left = open(); // a next round takes them from the step
+        this.settle(target, 'finish', 'agent', verb.text, at, verb.again);
+        return ok({ result: verb.text, open: left, replayed: false, ...loop_now(target) });
+      }
     }
+  }
+
+  /** A session that holds no step. The `done` of an earlier round, sent again, has the answer it had, and nothing else is taken. */
+  private too_late(verb: PlaybookVerb, session: Session | undefined): Answer {
+    const target = session === undefined ? null : this.passed(session.lineage);
+    if (target === null || verb.verb !== 'done' || target.step.state !== 'done') return refuse('no_step');
+    const { result, sub_steps } = target.step;
+    return ok({ result, open: sub_steps.filter(({ state }) => state !== 'done'), replayed: true, ...loop_now(target) });
   }
 
   propose({ id, if_rev, body, replaces }: PlaybookPropose, session: Session | undefined, at: number): Answer {
@@ -418,11 +435,26 @@ export class ReferencePlaybooks {
   private brief({ run, step }: Target): Answer {
     const { title, kind: _kind, id, after, position: _position, directory: _directory, again: _again, ...work } = agent_step(run.body, step.step)!;
     const before = after.map((name) => {
-      const { state, result } = run.steps.find((one) => one.step === name)!;
-      return { title: run.body.steps.find((one) => one.id === name)!.title, state: state as 'done' | 'skipped', result };
+      const loop = run.loops.find((one) => one.step === name);
+      return { ...came_to(run, run.steps.find((one) => one.step === name)!), ...(loop?.ended === 'spent' && { spent: loop.rounds }) };
     });
-    const { attempt, note, sub_steps, caveats: met } = step;
-    return ok({ playbook: run.body.title, step: id, title, ...work, run_note: run.note, note, before, attempt, sub_steps, met } satisfies Omit<PlaybookBriefReply, 'ok'>);
+    const { note, sub_steps, caveats: met } = step;
+    const own = run.earlier.filter((one) => one.step === step.step);
+    const attempt = step.attempt - (own.at(-1)?.attempt ?? 0);
+    const inside = playbook_loops(run.body.steps).find(({ steps }) => steps.includes(step.step));
+    const brief = { playbook: run.body.title, step: id, title, ...work, run_note: run.note, note, before, attempt, sub_steps, met } satisfies Omit<PlaybookBriefReply, 'ok'>;
+    if (inside === undefined) return ok(brief);
+    const { round, rounds } = run.loops.find((one) => one.step === inside.step)!;
+    const earlier = run.earlier.filter((one) => inside.steps.includes(one.step));
+    const loop: PlaybookBriefLoop = {
+      round,
+      rounds,
+      last: inside.step === step.step,
+      before: earlier.filter((one) => one.round === round - 1).map((one) => came_to(run, one)),
+      tried: own.filter((one) => one.round < round - 1 && one.result !== null).map((one) => ({ round: one.round, result: one.result! })),
+      met: once(earlier.flatMap(({ caveats }) => caveats)).filter(({ text }) => !work.caveats.includes(text)),
+    };
+    return ok({ ...brief, loop });
   }
 
   // ── Reads ──
@@ -512,10 +544,13 @@ export class ReferencePlaybooks {
     step.rev += 1;
   }
 
-  /** End a step, free what waited for it, and end the run when nothing is left. */
-  private settle({ run, step }: Target, event: 'finish' | 'done' | 'skip', by: 'agent' | 'operator', result: string | null, at: number): void {
+  /** End a step, free what waited for it, and end the run when nothing is left. `again`: another round of the loop it ends. */
+  private settle({ run, step }: Target, event: 'finish' | 'done' | 'skip', by: 'agent' | 'operator', result: string | null, at: number, again = false): void {
     this.move(step, event);
     Object.assign(step, { by, result, ended_at: at });
+    const loop = run.loops.find((one) => one.step === step.step);
+    if (loop && again && loop.round < loop.rounds) this.next_round(run, loop);
+    else if (loop) loop.ended = again ? 'spent' : event === 'skip' ? 'stopped' : 'green';
     for (const id of playbook_freed(run.body.steps, states_of(run))) this.move(run.steps.find((one) => one.step === id)!, 'free');
     if (!run.steps.every(is_settled)) return;
     this.end(run, PLAYBOOK_RUN_CHANGES.settle.open, at);
@@ -523,23 +558,39 @@ export class ReferencePlaybooks {
     if (target.record.body.learn === 'auto') this.write(target, with_lines(target.record.body, this.learned(run).filter(({ again }) => again)).body, { by: 'run', run: run.id }, at);
   }
 
+  /** Keep what each step of the loop came to, and have it wait again as one that never ran, but for its rev and its attempts. */
+  private next_round(run: StoredRun, loop: PlaybookRunLoop): void {
+    const { steps: inside } = playbook_loops(run.body.steps).find((one) => one.step === loop.step)!;
+    const steps = run.steps.filter(({ step }) => inside.includes(step));
+    run.earlier.push(...steps.map((step) => ({ ...structuredClone(step), round: loop.round })));
+    const kept = steps.map(({ step, state, result, started_at, ended_at, sub_steps, caveats }) => ({ step, state: state as 'done' | 'skipped', result, started_at, ended_at: ended_at!, sub_steps, caveats }));
+    loop.past.push({ round: loop.round, steps: kept });
+    loop.round += 1;
+    for (const step of steps) {
+      this.move(step, 'again');
+      const { state: _state, rev: _rev, attempt: _attempt, note: _note, ...nothing } = new_step(step.step);
+      Object.assign(step, nothing);
+    }
+  }
+
   private end(run: StoredRun, state: 'done' | 'stopped', at: number): void {
     Object.assign(run, { state, rev: run.rev + 1, ended_at: at });
+    for (const loop of run.loops) loop.ended ??= 'stopped';
   }
 
   private learned(run: StoredRun): PlaybookLearned[] {
     const { record } = this.held.get(run.playbook)!;
     if (run.state === 'open' || record.archived) return [];
     const before = this.newest_runs().find((one) => one.playbook === run.playbook && one.state === 'done' && one.seq < run.seq);
-    return run.steps.flatMap(({ step, caveats, sub_steps }) => {
+    return run.steps.flatMap(({ step }) => {
       const now = agent_step(record.body, step);
       if (now === null || alone(run, step)) return [];
       const given = agent_step(run.body, step)!;
       const told = before && agent_step(before.body, step)?.usual;
-      const earlier = before?.steps.find((one) => one.step === step)?.sub_steps.filter(({ text }) => !alone(before, step) && !told?.includes(text)) ?? [];
+      const earlier = before ? parts(before, step).filter((text) => !alone(before, step) && !told?.includes(text)) : [];
       return [
-        ...caveats.filter(({ text }) => ![...now.caveats, ...given.caveats].includes(text)).map(({ text, again }) => ({ step, kind: 'caveat' as const, text, again })),
-        ...sub_steps.filter(({ text }) => ![...now.usual, ...given.usual].includes(text)).map(({ text }) => ({ step, kind: 'usual' as const, text, again: earlier.some((one) => one.text === text) })),
+        ...met(run, step).filter(({ text }) => ![...now.caveats, ...given.caveats].includes(text)).map(({ text, again }) => ({ step, kind: 'caveat' as const, text, again })),
+        ...parts(run, step).filter((text) => ![...now.usual, ...given.usual].includes(text)).map((text) => ({ step, kind: 'usual' as const, text, again: earlier.includes(text) })),
       ];
     });
   }
@@ -551,6 +602,12 @@ export class ReferencePlaybooks {
   /** The step that holds a lineage. A step started again holds its newest one only. */
   private holder(lineage: string): Target | null {
     for (const run of this.runs.values()) for (const step of run.steps) if (step.lineage === lineage) return { run, step };
+    return null;
+  }
+
+  /** What a step came to in the earlier round that this lineage worked on it. */
+  private passed(lineage: string): Target | null {
+    for (const run of this.runs.values()) for (const step of run.earlier) if (step.lineage === lineage) return { run, step };
     return null;
   }
 
@@ -591,16 +648,17 @@ export class ReferencePlaybooks {
   private whole(run: StoredRun): PlaybookRun {
     const steps = run.steps.map(({ lineage, ...step }) => ({ ...step, ...this.needs(run, { lineage, ...step }), session: lineage === null ? null : { lineage, name: this.live.get(lineage)?.name ?? null } }));
     const taught = this.held.get(run.playbook)!.versions.map(({ entry }) => entry).filter((version) => version.run === run.id).reverse();
-    return structuredClone({ ...run, steps, learned: this.learned(run), taught });
+    const { loops, earlier: _earlier, ...bare } = run;
+    return structuredClone({ ...bare, steps, learned: this.learned(run), taught, ...(loops.length > 0 && { loops }) });
   }
 
   private run_row(run: StoredRun): PlaybookRunRow {
-    const { rev: _rev, body, steps, added: _added, ...row } = run;
+    const { rev: _rev, body, steps, added: _added, loops: _loops, earlier: _earlier, ...row } = run;
     return {
       ...row,
       title: body.title,
       steps: steps.map((step, at) => ({ step: step.step, title: body.steps[at]!.title, state: step.state, needs: this.needs(run, step).needs })),
-      caveats: steps.flatMap(({ step, caveats }) => caveats.map((caveat) => ({ step, ...caveat }))),
+      caveats: steps.flatMap(({ step }) => met(run, step).map((caveat) => ({ step, ...caveat }))),
     };
   }
 }
@@ -610,8 +668,20 @@ const alone = (run: StoredRun, step: string) => !!run.added?.some((one) => one.s
 
 const new_step = (step: string): StoredStep => ({ step, state: 'waiting', rev: 1, attempt: 0, note: null, lineage: null, result: null, by: null, started_at: null, ended_at: null, sub_steps: [], caveats: [] });
 
-/** The last step of each loop: no run repeats a step yet, so a run takes none. */
-const repeats = (body: PlaybookBody) => playbook_loops(body.steps).map(({ step }) => step);
+/** The loops of a body, as a run of it begins. */
+const loops_of = (body: PlaybookBody): PlaybookRunLoop[] => playbook_loops(body.steps).map(({ step, rounds }) => ({ step, round: 1, rounds, ended: null, past: [] }));
+/** How the loop that a step ends stands, for the answer to its `done`. */
+function loop_now({ run, step }: Target): { loop?: Pick<PlaybookRunLoop, 'round' | 'rounds' | 'ended'> } {
+  const loop = run.loops.find((one) => one.step === step.step);
+  return loop ? { loop: { round: loop.round, rounds: loop.rounds, ended: loop.ended } } : {};
+}
+const came_to = (run: StoredRun, { step, state, result }: StoredStep) => ({ title: run.body.steps.find(({ id }) => id === step)!.title, state: state as 'done' | 'skipped', result });
+
+/** Each caveat once, and for the next run too once one of them said so. */
+const once = (caveats: PlaybookCaveat[]): PlaybookCaveat[] => [...new Set(caveats.map(({ text }) => text))].map((text) => ({ text, again: caveats.some((one) => one.text === text && one.again) }));
+const in_each_round = (run: StoredRun, step: string) => [...run.earlier, ...run.steps].filter((one) => one.step === step);
+const met = (run: StoredRun, step: string) => once(in_each_round(run, step).flatMap(({ caveats }) => caveats));
+const parts = (run: StoredRun, step: string) => [...new Set(in_each_round(run, step).flatMap(({ sub_steps }) => sub_steps.map(({ text }) => text)))];
 
 const states_of = (run: StoredRun) => new Map(run.steps.map(({ step, state }) => [step, state]));
 

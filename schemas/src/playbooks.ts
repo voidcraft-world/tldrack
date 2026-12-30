@@ -541,7 +541,9 @@ const same_work = (one: PlaybookStep, other: PlaybookStep): boolean => {
  * when neither that one nor the run has it. Nothing else of the draft reaches the run, but for one thing: a step of the run that
  * still waits also waits for the new ones that the draft puts before it. One that has begun does not. An id the run has already
  * gets a number, and a card gets a place that is free. Null: no step is new, one follows a step this run does not have, the run
- * would have too many, they would wait for each other, or the run would have a loop that breaks a rule (`loop_problems`).
+ * would have too many, they would wait for each other, or the run would have a loop that breaks a rule (`loop_problems`). Nor
+ * does a step of a loop that has begun wait for a new one: each of its rounds is of the same steps. `loops`, of the run as
+ * the bridge has it, says which round each is in.
  *
  * WHICH STEP OF THE RUN ONE OF THE DRAFT IS. An id is not enough, because the run can have got one of its own that the playbook
  * gave to another step since (`added`). A step of the playbook is the one the run started with, or the one that was saved under
@@ -549,7 +551,7 @@ const same_work = (one: PlaybookStep, other: PlaybookStep): boolean => {
  * builds on the first.
  */
 export function playbook_joined(
-  { body: run, added = [] }: { body: PlaybookBody; added?: readonly PlaybookAdded[] },
+  { body: run, added = [], loops = [] }: { body: PlaybookBody; added?: readonly PlaybookAdded[] | undefined; loops?: ReadonlyArray<{ step: string; round: number }> | undefined },
   states: ReadonlyMap<string, PlaybookStepState>,
   base: PlaybookBody,
   draft: PlaybookBody,
@@ -588,6 +590,9 @@ export function playbook_joined(
       );
   }
   const waits = run.steps.flatMap(({ id }) => (states.get(id) === 'waiting' && before.get(id)?.length ? [id] : []));
+  const round_of = new Map(loops.map(({ step, round }) => [step, round]));
+  const begun = (loop: PlaybookLoop) => (round_of.get(loop.step) ?? 1) > 1 || loop.steps.some((id) => !['waiting', 'ready'].includes(states.get(id)!));
+  if (playbook_loops(run.steps).some((loop) => loop.steps.some((id) => waits.includes(id)) && begun(loop))) return null;
   const steps = run.steps.map((step) =>
     waits.includes(step.id) ? { ...step, after: [...step.after, ...(before.get(step.id) ?? [])] } : step,
   );
@@ -699,7 +704,8 @@ const learned_fields = { step: step_id_schema, kind: z.enum(PLAYBOOK_LEARNED_KIN
  * against the playbook as it is now, and never stored: a text its step has already, or a step that is gone, is not offered.
  * Nor is a text the step had when it was run: it is no news, and the operator may have taken it out since. `again`: the agent
  * said so of a caveat, or the `done` run before this one offered the same sub-step as news of its own. Those are what
- * `learn: auto` adds, and only when the run is `done`. Nothing learned ever changes anything but `caveats` and `usual`.
+ * `learn: auto` adds, and only when the run is `done`. What a loop recorded in several rounds is one line, and `again` once it
+ * was in any. Nothing learned ever changes anything but `caveats` and `usual`.
  */
 export const playbook_learned_schema = z.object({ ...learned_fields, again: z.boolean() });
 export type PlaybookLearned = z.infer<typeof playbook_learned_schema>;
@@ -714,7 +720,7 @@ export type PlaybookAdded = z.infer<typeof playbook_added_schema>;
 export const PLAYBOOK_LOOP_ENDS = ['green', 'spent', 'stopped'] as const;
 export type PlaybookLoopEnd = (typeof PLAYBOOK_LOOP_ENDS)[number];
 
-/** What one step came to in a round that is over. It was settled: the last step of a loop comes after every other one. */
+/** What one step came to in a round that is over. It was settled: no other round begins before each step of the loop is. */
 export const playbook_round_step_schema = z
   .object({
     step: step_id_schema,
@@ -835,7 +841,7 @@ export const playbook_run_schema = z
   });
 export type PlaybookRun = z.infer<typeof playbook_run_schema>;
 
-/** One playbook run in a list: how each step stands or ended, and the caveats it met, in a loop those of every round. */
+/** One playbook run in a list: how each step stands or ended, and the caveats it met, in a loop those of every round, each once. */
 export const playbook_run_row_schema = z
   .object({
     ...run_fields,
@@ -970,7 +976,8 @@ export const playbook_start_reply_schema = z.object({
   missing: z.array(z.object({ step: step_id_schema, skill: z.string().regex(PLAYBOOK_SKILL_RE) })).max(PLAYBOOK_STEPS_MAX * PLAYBOOK_SKILLS_MAX),
 });
 export type PlaybookStartReply = z.infer<typeof playbook_start_reply_schema>;
-/** 200 for `close_sessions`: the steps whose session was closed, and those whose session is not idle. A session that is gone is in neither. */
+/** 200 for `close_sessions`: the steps whose session was closed, and those whose session is not idle. A session that is gone is in
+ *  neither. A step of a loop had one in each round: it is in `left` while any of them is, and in `closed` once they all are. */
 export const playbook_closed_reply_schema = z.object({ ok: z.literal(true), closed: z.array(step_id_schema).max(PLAYBOOK_STEPS_MAX), left: z.array(step_id_schema).max(PLAYBOOK_STEPS_MAX) });
 export type PlaybookClosedReply = z.infer<typeof playbook_closed_reply_schema>;
 /** 200 for `discard` and `delete`. */
@@ -993,7 +1000,9 @@ export const playbook_note_caveat_schema = z.strictObject({ verb: z.literal('cav
 export const playbook_ask_schema = z.strictObject({ verb: z.literal('ask'), text: agent_line_schema });
 /**
  * Settle the step. `text` goes to the steps after it. A step that is done answers with the result it has. `again`, from the last
- * step of a loop alone: another round is needed, and `text` says why. From any other step it is `bad_state`.
+ * step of a loop alone: another round is needed, and `text` says why. In the last round it ends the loop as `spent`. From any
+ * other step it is `bad_state`, and so it is while a step of the loop is not settled: one was skipped before what it follows.
+ * A session of an earlier round holds no step (`no_step`), but its `done`, sent again, still gets the result it had.
  */
 export const playbook_finish_schema = z.strictObject({ verb: z.literal('done'), text: agent_line_schema, artifact: directory_schema.optional(), again: z.boolean().optional() });
 
@@ -1001,6 +1010,21 @@ export const PLAYBOOK_VERBS = ['brief', 'sub', 'caveat', 'ask', 'done'] as const
 export const playbook_verb_schema = z.discriminatedUnion('verb', [playbook_brief_schema, playbook_sub_schema, playbook_note_caveat_schema, playbook_ask_schema, playbook_finish_schema]);
 export type PlaybookVerb = z.infer<typeof playbook_verb_schema>;
 
+const came_to = { title: title_schema, state: z.enum(PLAYBOOK_SETTLED), result: agent_line_schema.nullable() };
+/** What the brief of a step in a loop says of its rounds. In the first one the three lists are empty. */
+export const playbook_brief_loop_schema = z.object({
+  round: playbook_run_loop_schema.shape.round,
+  rounds: playbook_run_loop_schema.shape.rounds,
+  /** It is the step that ends the loop, or asks for another round. */
+  last: z.boolean(),
+  /** What each step of the round before this one came to, in the order of the body. */
+  before: z.array(z.object(came_to)).max(PLAYBOOK_STEPS_MAX),
+  /** What this step finished with in the rounds before that one, the first of them first. */
+  tried: z.array(z.object({ round: playbook_round_schema.shape.round, result: agent_line_schema })).max(PLAYBOOK_ROUNDS_MAX - 2),
+  /** The caveats of every step in every round before this one, each once, without those that the step lists already. */
+  met: z.array(playbook_caveat_schema).max(PLAYBOOK_STEPS_MAX * PLAYBOOK_CAVEATS_MAX * (PLAYBOOK_ROUNDS_MAX - 1)),
+});
+export type PlaybookBriefLoop = z.infer<typeof playbook_brief_loop_schema>;
 /**
  * 200 for `brief`: what the brief says. Its words, its order and the rules under it are the bridge's
  * (`bridge/tldrack/playbooks/brief.py`), which prints each text here so that it cannot pass for one of them.
@@ -1021,12 +1045,15 @@ export const playbook_brief_reply_schema = z.object({
   /** The operator's, for this run and for this step. */
   run_note: note_schema.nullable(),
   note: note_schema.nullable(),
-  /** The steps it follows, and what each finished with. */
-  before: z.array(z.object({ title: title_schema, state: z.enum(PLAYBOOK_SETTLED), result: agent_line_schema.nullable() })).max(PLAYBOOK_STEPS_MAX),
-  /** Over 1: this is a retry, and the two lists below are what the sessions before this one recorded, with its own. */
+  /** The steps it follows, and what each finished with. `spent`: it ends a loop that was not green after so many rounds. */
+  before: z.array(z.object({ ...came_to, spent: playbook_again_schema.shape.rounds.optional() })).max(PLAYBOOK_STEPS_MAX),
+  /** Over 1: this is a retry, and the two lists below are what the sessions before this one recorded, with its own. In a loop
+   *  all three are of this round. */
   attempt: seq_schema,
   sub_steps: sub_steps_schema,
   met: caveats_schema,
+  /** Left out for a step of no loop. */
+  loop: playbook_brief_loop_schema.optional(),
 });
 export type PlaybookBriefReply = z.infer<typeof playbook_brief_reply_schema>;
 /** 200 for `sub`: the sub-step, with the number that moves it. */
@@ -1037,8 +1064,15 @@ export const playbook_caveat_reply_schema = z.object({ ok: z.literal(true), cave
 export type PlaybookCaveatReply = z.infer<typeof playbook_caveat_reply_schema>;
 /** 200 for `ask`. */
 export const playbook_ask_reply_schema = z.object({ ok: z.literal(true) });
-/** 200 for `done`: the result the step has (null: the operator settled it without one), and the sub-steps that were left open. */
-export const playbook_finish_reply_schema = z.object({ ok: z.literal(true), result: agent_line_schema.nullable(), open: z.array(playbook_sub_step_schema).max(PLAYBOOK_SUB_STEPS_MAX), replayed: z.boolean() });
+/** 200 for `done`: the result the step has (null: the operator settled it without one), and the sub-steps that were left open.
+ *  `loop`, from the last step of one alone: how it stands now, so after `again` in the round that begins. */
+export const playbook_finish_reply_schema = z.object({
+  ok: z.literal(true),
+  result: agent_line_schema.nullable(),
+  open: z.array(playbook_sub_step_schema).max(PLAYBOOK_SUB_STEPS_MAX),
+  replayed: z.boolean(),
+  loop: playbook_run_loop_schema.pick({ round: true, rounds: true, ended: true }).optional(),
+});
 export type PlaybookFinishReply = z.infer<typeof playbook_finish_reply_schema>;
 
 // ── A draft: POST /playbook/draft ─────────────────────────────────────────────────────────────────────────────
@@ -1179,7 +1213,7 @@ export type PlaybookSkillsReply = z.infer<typeof playbook_skills_reply_schema>;
  *
  * - `invalid`: it does not parse, or an accept of a new playbook names a rev.
  * - `not_operator`: an action without the decision secret. `no_session`: a draft from no rack session. `no_step`: a verb
- *   from a session that holds no step, also one whose step was started again.
+ *   from a session that holds no step, also one whose step was started again or went on to a next round.
  * - `stale_rev`: what the action is about has moved past `if_rev`. `run_open`: this playbook has an open run, blocking
  *   a start, archive or delete. Both carry the thing as it stands.
  * - `unknown_…`: no such thing. `unknown_directory` is one that is not a saved launch directory, `unknown_revision` also
@@ -1187,8 +1221,7 @@ export type PlaybookSkillsReply = z.infer<typeof playbook_skills_reply_schema>;
  * - `bad_state`: the action does not apply to the state it is in (PLAYBOOK_STEP_CHANGES, an archived playbook, a run that
  *   is still open). `run_over`: the playbook run has ended.
  * - `session_alive`: a retry while the old session is there, or a delete while a session of the playbook is at work.
- * - `not_runnable`: no steps, or an agent step that says nothing. For now also a RUN of a playbook with a loop, or a JOIN of a
- *   step with one: this bridge repeats no step yet, and names the last step of each loop. `not_offered`: a KEEP of a line the run does not offer.
+ * - `not_runnable`: no steps, or an agent step that says nothing. `not_offered`: a KEEP of a line the run does not offer.
  * - `cannot_start`: no session was started for DESCRIBE IT, such as when no account can. A step is `held` instead.
  * - `off`: the switch PLAYBOOKS_FEATURE. `full`: a cap would be passed.
  *

@@ -1,5 +1,5 @@
 {
-  "about": "Every request, reply, refusal and state change of playbooks. Owner: schemas/src/playbooks.ts. `scenarios`: each starts from an empty store and is replayed in order; every status and reply must match (a refusal’s wording is the bridge’s own). A step is one request, or one thing the bridge does itself: act (POST /playbooks/action), verb (POST /playbook/step), propose (POST /playbook/draft), read (GET /playbooks?), skills (GET /playbooks/skills?), claim (the engine asks for a step to start, with the lineage made for it and the directories other work holds), start (that session is there: `up`, or never came: `lost`), live (every live session from now on, no reply), hears (what a session asks, no reply), hold (why a ready step does not start, no reply) and row (what the snapshot says of a session). `as` is who asks: the operator with the decision secret, a key of `sessions`, or a stranger. `at` is the clock. `off`: the switch is off for this step alone. `starts`: the session DESCRIBE IT gets, null when no account can start one. `times`: the verb is sent so often, with # in its text as the count from 1, and the reply is the last one’s. Ids are given from P-00000001, RUN-00000001 and DRAFT-00000001 onward. {\"$\": name} stands for a body of `bodies`: as it is `written` in a request, `whole` in a reply. `accepted` and `refused` change one place, `at`, of a request in `requests`: to `value`, to a text `repeat`ed, to a list `fill`ed with so many copies with # as the count from 1, or `absent`. `refused_at` is the place the refusal names. `reads` are queries every parser refuses. `others` are replies no scenario can lead to. `waves`, `loops`, `layouts`, `joins` and `folds` are five rules worked out. `looping` are runs of a playbook with a loop, which no scenario leads to while a bridge refuses to run one. Playbooks, directories and text are invented.",
+  "about": "Every request, reply, refusal and state change of playbooks. Owner: schemas/src/playbooks.ts. `scenarios`: each starts from an empty store and is replayed in order; every status and reply must match (a refusal’s wording is the bridge’s own). A step is one request, or one thing the bridge does itself: act (POST /playbooks/action), verb (POST /playbook/step), propose (POST /playbook/draft), read (GET /playbooks?), skills (GET /playbooks/skills?), claim (the engine asks for a step to start, with the lineage made for it and the directories other work holds), start (that session is there: `up`, or never came: `lost`), live (every live session from now on, no reply), hears (what a session asks, no reply), hold (why a ready step does not start, no reply) and row (what the snapshot says of a session). `as` is who asks: the operator with the decision secret, a key of `sessions`, or a stranger. `at` is the clock. `off`: the switch is off for this step alone. `starts`: the session DESCRIBE IT gets, null when no account can start one. `times`: the verb is sent so often, with # in its text as the count from 1, and the reply is the last one’s. Ids are given from P-00000001, RUN-00000001 and DRAFT-00000001 onward. {\"$\": name} stands for a body of `bodies`: as it is `written` in a request, `whole` in a reply. `accepted` and `refused` change one place, `at`, of a request in `requests`: to `value`, to a text `repeat`ed, to a list `fill`ed with so many copies with # as the count from 1, or `absent`. `refused_at` is the place the refusal names. `reads` are queries every parser refuses. `others` are replies no scenario can lead to. `waves`, `loops`, `layouts`, `joins` and `folds` are five rules worked out. `rounds` of a join is the round that each loop of the run is in. `looping` are runs of a playbook with a loop, each at one moment. Playbooks, directories and text are invented.",
   "world": {
     "directories": [{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}],
     "skills": {
@@ -108,6 +108,10 @@
     "looped_more": {
       "written": {"format":"tldrack-playbook/1","title":"Bake until it is right","steps":[{"id":"mix","kind":"agent","title":"Mix the dough","directory":"/srv/projects/recipe-box","instruction":"Mix it."},{"id":"fix","kind":"agent","title":"Fix what is wrong","directory":"/srv/projects/recipe-box","instruction":"Fix what the last tasting named. The first time, bake it.","after":["mix"]},{"id":"look","kind":"you","title":"Look at the crust","after":["fix"]},{"id":"taste","kind":"agent","title":"Taste it","directory":"/srv/projects/recipe-box","instruction":"Taste it, and say what is wrong.","after":["look"]},{"id":"note","kind":"agent","title":"Write down the recipe","directory":"/srv/projects/garden-map","instruction":"Write it down.","after":["taste"]},{"id":"weigh","kind":"agent","title":"Weigh it","directory":"/srv/projects/recipe-box","instruction":"Weigh it.","after":["note"],"again":{"from":"weigh","rounds":2}}]},
       "whole": {"format":"tldrack-playbook/1","title":"Bake until it is right","summary":"","learn":"ask","steps":[{"kind":"agent","id":"mix","title":"Mix the dough","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Mix it.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"fix","title":"Fix what is wrong","after":["mix"],"position":{"x":320,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Fix what the last tasting named. The first time, bake it.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"you","id":"look","title":"Look at the crust","after":["fix"],"position":{"x":640,"y":0}},{"kind":"agent","id":"taste","title":"Taste it","after":["look"],"position":{"x":960,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Taste it, and say what is wrong.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"note","title":"Write down the recipe","after":["taste"],"position":{"x":1280,"y":0},"directory":"/srv/projects/garden-map","instruction":"Write it down.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"weigh","title":"Weigh it","after":["note"],"position":{"x":1600,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Weigh it.","skills":[],"ask_first":false,"caveats":[],"usual":[],"again":{"from":"weigh","rounds":2}}]}
+    },
+    "weighed": {
+      "written": {"format":"tldrack-playbook/1","title":"Weigh until it is right","learn":"auto","steps":[{"id":"weigh","kind":"agent","title":"Weigh it","directory":"/srv/projects/recipe-box","instruction":"Weigh it, and take some off.","again":{"from":"weigh","rounds":2}},{"id":"shelve","kind":"agent","title":"Put it on the shelf","directory":"/srv/projects/garden-map","instruction":"Shelve it.","after":["weigh"]}]},
+      "whole": {"format":"tldrack-playbook/1","title":"Weigh until it is right","summary":"","learn":"auto","steps":[{"kind":"agent","id":"weigh","title":"Weigh it","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Weigh it, and take some off.","skills":[],"ask_first":false,"caveats":[],"usual":[],"again":{"from":"weigh","rounds":2}},{"kind":"agent","id":"shelve","title":"Put it on the shelf","after":["weigh"],"position":{"x":320,"y":0},"directory":"/srv/projects/garden-map","instruction":"Shelve it.","skills":[],"ask_first":false,"caveats":[],"usual":[]}]}
     }
   },
   "scenarios": [
@@ -2813,7 +2817,565 @@
       ]
     },
     {
-      "name": "A loop is kept, and does not run yet",
+      "name": "A loop runs again until it is green",
+      "steps": [
+        {
+          "note": "A playbook with a loop",
+          "at": 1770000010,
+          "as": "operator",
+          "act": {"action":"save","if_rev":0,"body":{"$":"looped"}},
+          "status": 200,
+          "reply": {"ok":true,"playbook":{"id":"P-00000001","rev":1,"updated_at":1770000010,"archived":false,"open_run":null,"body":{"$":"looped"}}}
+        },
+        {
+          "note": "It runs, and is before its first round",
+          "at": 1770000020,
+          "as": "operator",
+          "act": {"action":"run","id":"P-00000001","if_rev":1},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"looped"},"steps":[{"step":"mix","state":"ready","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"fix","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"look","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"taste","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"note","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[],"loops":[{"step":"taste","round":1,"rounds":4,"ended":null,"past":[]}]},"replayed":false,"missing":[]}
+        },
+        {
+          "note": "The step before the loop",
+          "at": 1770000030,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000001"},
+          "status": 200,
+          "reply": {"step":"mix"}
+        },
+        {
+          "note": "It is done, and the loop can begin",
+          "at": 1770000040,
+          "as": "agent-1",
+          "verb": {"verb":"done","text":"Mixed."},
+          "status": 200,
+          "reply": {"ok":true,"result":"Mixed.","open":[],"replayed":false}
+        },
+        {
+          "note": "The first step of the loop",
+          "at": 1770000050,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000002"},
+          "status": 200,
+          "reply": {"step":"fix"}
+        },
+        {
+          "note": "Its brief says which round it is",
+          "at": 1770000060,
+          "as": "agent-2",
+          "verb": {"verb":"brief"},
+          "status": 200,
+          "reply": {"ok":true,"playbook":"Bake until it is right","step":"fix","title":"Fix what is wrong","instruction":"Fix what the last tasting named. The first time, bake it.","skills":[],"ask_first":false,"caveats":[],"usual":[],"run_note":null,"note":null,"before":[{"title":"Mix the dough","state":"done","result":"Mixed."}],"attempt":1,"sub_steps":[],"met":[],"loop":{"round":1,"rounds":4,"last":false,"before":[],"tried":[],"met":[]}}
+        },
+        {
+          "note": "A part of it",
+          "at": 1770000070,
+          "as": "agent-2",
+          "verb": {"verb":"sub","text":"Heat the oven"},
+          "status": 200,
+          "reply": {"ok":true,"sub_step":{"n":1,"text":"Heat the oven","state":"todo"}}
+        },
+        {
+          "note": "A trap for the next run too",
+          "at": 1770000080,
+          "as": "agent-2",
+          "verb": {"verb":"caveat","text":"The oven runs hot","again":true},
+          "status": 200,
+          "reply": {"ok":true,"caveat":{"text":"The oven runs hot","again":true}}
+        },
+        {
+          "note": "It is done",
+          "at": 1770000090,
+          "as": "agent-2",
+          "verb": {"verb":"done","text":"Baked it."},
+          "status": 200,
+          "reply": {"ok":true,"result":"Baked it.","open":[{"n":1,"text":"Heat the oven","state":"todo"}],"replayed":false}
+        },
+        {
+          "note": "The operator looks",
+          "at": 1770000100,
+          "as": "operator",
+          "act": {"action":"done","run":"RUN-00000001","step":"look","if_rev":2},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"looped"},"steps":[{"step":"mix","state":"done","rev":4,"attempt":1,"note":null,"result":"Mixed.","by":"agent","started_at":1770000030,"ended_at":1770000040,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":null}},{"step":"fix","state":"done","rev":5,"attempt":1,"note":null,"result":"Baked it.","by":"agent","started_at":1770000050,"ended_at":1770000090,"sub_steps":[{"n":1,"text":"Heat the oven","state":"todo"}],"caveats":[{"text":"The oven runs hot","again":true}],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000002","name":null}},{"step":"look","state":"done","rev":3,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000100,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"taste","state":"ready","rev":2,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"note","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[],"loops":[{"step":"taste","round":1,"rounds":4,"ended":null,"past":[]}]}}
+        },
+        {
+          "note": "The step that ends the loop",
+          "at": 1770000110,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000003"},
+          "status": 200,
+          "reply": {"step":"taste"}
+        },
+        {
+          "note": "It reads that it does",
+          "at": 1770000120,
+          "as": "agent-3",
+          "verb": {"verb":"brief"},
+          "status": 200,
+          "reply": {"ok":true,"playbook":"Bake until it is right","step":"taste","title":"Taste it","instruction":"Taste it, and say what is wrong.","skills":[],"ask_first":false,"caveats":[],"usual":[],"run_note":null,"note":null,"before":[{"title":"Look at the crust","state":"done","result":null}],"attempt":1,"sub_steps":[],"met":[],"loop":{"round":1,"rounds":4,"last":true,"before":[],"tried":[],"met":[]}}
+        },
+        {
+          "note": "It names a part",
+          "at": 1770000130,
+          "as": "agent-3",
+          "verb": {"verb":"sub","text":"Cut a slice"},
+          "status": 200,
+          "reply": {"ok":true,"sub_step":{"n":1,"text":"Cut a slice","state":"todo"}}
+        },
+        {
+          "note": "It asks for another round, with a part left open",
+          "at": 1770000140,
+          "as": "agent-3",
+          "verb": {"verb":"done","text":"Not green: the crust is burnt.","again":true},
+          "status": 200,
+          "reply": {"ok":true,"result":"Not green: the crust is burnt.","open":[{"n":1,"text":"Cut a slice","state":"todo"}],"replayed":false,"loop":{"round":2,"rounds":4,"ended":null}}
+        },
+        {
+          "note": "The same again, after an answer that was lost",
+          "at": 1770000150,
+          "as": "agent-3",
+          "verb": {"verb":"done","text":"Not green: the crust is burnt.","again":true},
+          "status": 200,
+          "reply": {"ok":true,"result":"Not green: the crust is burnt.","open":[{"n":1,"text":"Cut a slice","state":"todo"}],"replayed":true,"loop":{"round":2,"rounds":4,"ended":null}}
+        },
+        {
+          "note": "The done of a step inside the round, sent again",
+          "at": 1770000160,
+          "as": "agent-2",
+          "verb": {"verb":"done","text":"Baked it."},
+          "status": 200,
+          "reply": {"ok":true,"result":"Baked it.","open":[{"n":1,"text":"Heat the oven","state":"todo"}],"replayed":true}
+        },
+        {
+          "note": "A late part, from a session of the first round",
+          "at": 1770000170,
+          "as": "agent-2",
+          "verb": {"verb":"sub","text":"Cool it"},
+          "status": 403,
+          "reply": {"ok":false,"code":"no_step","error":"this round is over"}
+        },
+        {
+          "note": "A late brief",
+          "at": 1770000180,
+          "as": "agent-3",
+          "verb": {"verb":"brief"},
+          "status": 403,
+          "reply": {"ok":false,"code":"no_step","error":"this round is over"}
+        },
+        {
+          "note": "The operator presses what they saw in the first round",
+          "at": 1770000190,
+          "as": "operator",
+          "act": {"action":"skip","run":"RUN-00000001","step":"look","if_rev":3},
+          "status": 409,
+          "reply": {"ok":false,"code":"stale_rev","run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"looped"},"steps":[{"step":"mix","state":"done","rev":4,"attempt":1,"note":null,"result":"Mixed.","by":"agent","started_at":1770000030,"ended_at":1770000040,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":null}},{"step":"fix","state":"ready","rev":7,"attempt":1,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"look","state":"waiting","rev":4,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"taste","state":"waiting","rev":6,"attempt":1,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"note","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[],"loops":[{"step":"taste","round":2,"rounds":4,"ended":null,"past":[{"round":1,"steps":[{"step":"fix","state":"done","result":"Baked it.","started_at":1770000050,"ended_at":1770000090,"sub_steps":[{"n":1,"text":"Heat the oven","state":"todo"}],"caveats":[{"text":"The oven runs hot","again":true}]},{"step":"look","state":"done","result":null,"started_at":null,"ended_at":1770000100,"sub_steps":[],"caveats":[]},{"step":"taste","state":"done","result":"Not green: the crust is burnt.","started_at":1770000110,"ended_at":1770000140,"sub_steps":[{"n":1,"text":"Cut a slice","state":"todo"}],"caveats":[]}]}]}]},"error":"the step has changed"}
+        },
+        {
+          "note": "The run in its second round",
+          "at": 1770000200,
+          "read": "run=RUN-00000001",
+          "status": 200,
+          "reply": {"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"looped"},"steps":[{"step":"mix","state":"done","rev":4,"attempt":1,"note":null,"result":"Mixed.","by":"agent","started_at":1770000030,"ended_at":1770000040,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":null}},{"step":"fix","state":"ready","rev":7,"attempt":1,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"look","state":"waiting","rev":4,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"taste","state":"waiting","rev":6,"attempt":1,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"note","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[],"loops":[{"step":"taste","round":2,"rounds":4,"ended":null,"past":[{"round":1,"steps":[{"step":"fix","state":"done","result":"Baked it.","started_at":1770000050,"ended_at":1770000090,"sub_steps":[{"n":1,"text":"Heat the oven","state":"todo"}],"caveats":[{"text":"The oven runs hot","again":true}]},{"step":"look","state":"done","result":null,"started_at":null,"ended_at":1770000100,"sub_steps":[],"caveats":[]},{"step":"taste","state":"done","result":"Not green: the crust is burnt.","started_at":1770000110,"ended_at":1770000140,"sub_steps":[{"n":1,"text":"Cut a slice","state":"todo"}],"caveats":[]}]}]}]}}
+        },
+        {
+          "note": "The row of a session of the first round",
+          "at": 1770000210,
+          "row": "a0a0a0a0-0000-4000-8000-000000000002",
+          "status": 200,
+          "reply": {"playbook":{"run":"RUN-00000001","playbook":"P-00000001","step":"fix","title":"Bake until it is right","step_title":"Fix what is wrong"}}
+        },
+        {
+          "note": "No step while that session still works in the directory",
+          "at": 1770000220,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000004","busy":["/srv/projects/recipe-box"]},
+          "status": 200,
+          "reply": {"step":null}
+        },
+        {
+          "note": "The first step again, with a session of its own",
+          "at": 1770000230,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000004"},
+          "status": 200,
+          "reply": {"step":"fix"}
+        },
+        {
+          "note": "It reads what the first round came to",
+          "at": 1770000240,
+          "as": "agent-4",
+          "verb": {"verb":"brief"},
+          "status": 200,
+          "reply": {"ok":true,"playbook":"Bake until it is right","step":"fix","title":"Fix what is wrong","instruction":"Fix what the last tasting named. The first time, bake it.","skills":[],"ask_first":false,"caveats":[],"usual":[],"run_note":null,"note":null,"before":[{"title":"Mix the dough","state":"done","result":"Mixed."}],"attempt":1,"sub_steps":[],"met":[],"loop":{"round":2,"rounds":4,"last":false,"before":[{"title":"Fix what is wrong","state":"done","result":"Baked it."},{"title":"Look at the crust","state":"done","result":null},{"title":"Taste it","state":"done","result":"Not green: the crust is burnt."}],"tried":[],"met":[{"text":"The oven runs hot","again":true}]}}
+        },
+        {
+          "note": "The same trap, which this one says nothing more of",
+          "at": 1770000250,
+          "as": "agent-4",
+          "verb": {"verb":"caveat","text":"The oven runs hot"},
+          "status": 200,
+          "reply": {"ok":true,"caveat":{"text":"The oven runs hot","again":false}}
+        },
+        {
+          "note": "It is done again",
+          "at": 1770000260,
+          "as": "agent-4",
+          "verb": {"verb":"done","text":"Lowered the heat."},
+          "status": 200,
+          "reply": {"ok":true,"result":"Lowered the heat.","open":[],"replayed":false}
+        },
+        {
+          "note": "The operator skips the look this time",
+          "at": 1770000270,
+          "as": "operator",
+          "act": {"action":"skip","run":"RUN-00000001","step":"look","if_rev":5},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"looped"},"steps":[{"step":"mix","state":"done","rev":4,"attempt":1,"note":null,"result":"Mixed.","by":"agent","started_at":1770000030,"ended_at":1770000040,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":null}},{"step":"fix","state":"done","rev":10,"attempt":2,"note":null,"result":"Lowered the heat.","by":"agent","started_at":1770000230,"ended_at":1770000260,"sub_steps":[],"caveats":[{"text":"The oven runs hot","again":false}],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000004","name":null}},{"step":"look","state":"skipped","rev":6,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000270,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"taste","state":"ready","rev":7,"attempt":1,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"note","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[],"loops":[{"step":"taste","round":2,"rounds":4,"ended":null,"past":[{"round":1,"steps":[{"step":"fix","state":"done","result":"Baked it.","started_at":1770000050,"ended_at":1770000090,"sub_steps":[{"n":1,"text":"Heat the oven","state":"todo"}],"caveats":[{"text":"The oven runs hot","again":true}]},{"step":"look","state":"done","result":null,"started_at":null,"ended_at":1770000100,"sub_steps":[],"caveats":[]},{"step":"taste","state":"done","result":"Not green: the crust is burnt.","started_at":1770000110,"ended_at":1770000140,"sub_steps":[{"n":1,"text":"Cut a slice","state":"todo"}],"caveats":[]}]}]}]}}
+        },
+        {
+          "note": "The step that ends the loop, again",
+          "at": 1770000280,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000005"},
+          "status": 200,
+          "reply": {"step":"taste"}
+        },
+        {
+          "note": "It is green, and what follows can start",
+          "at": 1770000290,
+          "as": "agent-5",
+          "verb": {"verb":"done","text":"It is right."},
+          "status": 200,
+          "reply": {"ok":true,"result":"It is right.","open":[],"replayed":false,"loop":{"round":2,"rounds":4,"ended":"green"}}
+        },
+        {
+          "note": "The step after the loop",
+          "at": 1770000300,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000006"},
+          "status": 200,
+          "reply": {"step":"note"}
+        },
+        {
+          "note": "It reads the last line alone",
+          "at": 1770000310,
+          "as": "agent-6",
+          "verb": {"verb":"brief"},
+          "status": 200,
+          "reply": {"ok":true,"playbook":"Bake until it is right","step":"note","title":"Write down the recipe","instruction":"Write it down.","skills":[],"ask_first":false,"caveats":[],"usual":[],"run_note":null,"note":null,"before":[{"title":"Taste it","state":"done","result":"It is right."}],"attempt":1,"sub_steps":[],"met":[]}
+        },
+        {
+          "note": "It is done, and the run offers the trap once",
+          "at": 1770000320,
+          "as": "agent-6",
+          "verb": {"verb":"done","text":"Written down."},
+          "status": 200,
+          "reply": {"ok":true,"result":"Written down.","open":[],"replayed":false}
+        },
+        {
+          "note": "The run that is over",
+          "at": 1770000330,
+          "read": "run=RUN-00000001",
+          "status": 200,
+          "reply": {"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"done","note":null,"started_at":1770000020,"ended_at":1770000320,"rev":2,"body":{"$":"looped"},"steps":[{"step":"mix","state":"done","rev":4,"attempt":1,"note":null,"result":"Mixed.","by":"agent","started_at":1770000030,"ended_at":1770000040,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":null}},{"step":"fix","state":"done","rev":10,"attempt":2,"note":null,"result":"Lowered the heat.","by":"agent","started_at":1770000230,"ended_at":1770000260,"sub_steps":[],"caveats":[{"text":"The oven runs hot","again":false}],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000004","name":null}},{"step":"look","state":"skipped","rev":6,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000270,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"taste","state":"done","rev":10,"attempt":2,"note":null,"result":"It is right.","by":"agent","started_at":1770000280,"ended_at":1770000290,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000005","name":null}},{"step":"note","state":"done","rev":5,"attempt":1,"note":null,"result":"Written down.","by":"agent","started_at":1770000300,"ended_at":1770000320,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000006","name":null}}],"learned":[{"step":"fix","kind":"caveat","text":"The oven runs hot","again":true},{"step":"fix","kind":"usual","text":"Heat the oven","again":false},{"step":"taste","kind":"usual","text":"Cut a slice","again":false}],"taught":[],"loops":[{"step":"taste","round":2,"rounds":4,"ended":"green","past":[{"round":1,"steps":[{"step":"fix","state":"done","result":"Baked it.","started_at":1770000050,"ended_at":1770000090,"sub_steps":[{"n":1,"text":"Heat the oven","state":"todo"}],"caveats":[{"text":"The oven runs hot","again":true}]},{"step":"look","state":"done","result":null,"started_at":null,"ended_at":1770000100,"sub_steps":[],"caveats":[]},{"step":"taste","state":"done","result":"Not green: the crust is burnt.","started_at":1770000110,"ended_at":1770000140,"sub_steps":[{"n":1,"text":"Cut a slice","state":"todo"}],"caveats":[]}]}]}]}}
+        },
+        {
+          "note": "Its row lists the trap once",
+          "at": 1770000340,
+          "read": "runs=P-00000001",
+          "status": 200,
+          "reply": {"runs":[{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"done","note":null,"started_at":1770000020,"ended_at":1770000320,"title":"Bake until it is right","steps":[{"step":"mix","title":"Mix the dough","state":"done","needs":null},{"step":"fix","title":"Fix what is wrong","state":"done","needs":null},{"step":"look","title":"Look at the crust","state":"skipped","needs":null},{"step":"taste","title":"Taste it","state":"done","needs":null},{"step":"note","title":"Write down the recipe","state":"done","needs":null}],"caveats":[{"step":"fix","text":"The oven runs hot","again":true}]}],"next_before":null}
+        }
+      ]
+    },
+    {
+      "name": "A loop that is never green ends after its last round",
+      "steps": [
+        {
+          "note": "A playbook that learns by itself",
+          "at": 1770000010,
+          "as": "operator",
+          "act": {"action":"save","if_rev":0,"body":{"$":"weighed"}},
+          "status": 200,
+          "reply": {"ok":true,"playbook":{"id":"P-00000001","rev":1,"updated_at":1770000010,"archived":false,"open_run":null,"body":{"$":"weighed"}}}
+        },
+        {
+          "note": "It runs",
+          "at": 1770000020,
+          "as": "operator",
+          "act": {"action":"run","id":"P-00000001","if_rev":1},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"weighed"},"steps":[{"step":"weigh","state":"ready","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"shelve","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[],"loops":[{"step":"weigh","round":1,"rounds":2,"ended":null,"past":[]}]},"replayed":false,"missing":[]}
+        },
+        {
+          "note": "The first round",
+          "at": 1770000030,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000001"},
+          "status": 200,
+          "reply": {"step":"weigh"}
+        },
+        {
+          "note": "A trap for the next run too",
+          "at": 1770000040,
+          "as": "agent-1",
+          "verb": {"verb":"caveat","text":"The scale drifts","again":true},
+          "status": 200,
+          "reply": {"ok":true,"caveat":{"text":"The scale drifts","again":true}}
+        },
+        {
+          "note": "It is too heavy",
+          "at": 1770000050,
+          "as": "agent-1",
+          "verb": {"verb":"done","text":"Too heavy.","again":true},
+          "status": 200,
+          "reply": {"ok":true,"result":"Too heavy.","open":[],"replayed":false,"loop":{"round":2,"rounds":2,"ended":null}}
+        },
+        {
+          "note": "The second round",
+          "at": 1770000060,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000002"},
+          "status": 200,
+          "reply": {"step":"weigh"}
+        },
+        {
+          "note": "Its session is there",
+          "at": 1770000070,
+          "start": {"lineage":"a0a0a0a0-0000-4000-8000-000000000002","event":"up"},
+          "status": 200,
+          "reply": {"run":"RUN-00000001","step":"weigh","state":"running"}
+        },
+        {
+          "note": "Its session is gone",
+          "at": 1770000080,
+          "live": []
+        },
+        {
+          "note": "The operator has it tried again",
+          "at": 1770000090,
+          "as": "operator",
+          "act": {"action":"retry","run":"RUN-00000001","step":"weigh","if_rev":8},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"weighed"},"steps":[{"step":"weigh","state":"ready","rev":9,"attempt":2,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"shelve","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[],"loops":[{"step":"weigh","round":2,"rounds":2,"ended":null,"past":[{"round":1,"steps":[{"step":"weigh","state":"done","result":"Too heavy.","started_at":1770000030,"ended_at":1770000050,"sub_steps":[],"caveats":[{"text":"The scale drifts","again":true}]}]}]}]}}
+        },
+        {
+          "note": "A new session, in the same round",
+          "at": 1770000100,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000003"},
+          "status": 200,
+          "reply": {"step":"weigh"}
+        },
+        {
+          "note": "Its brief says that it was started before",
+          "at": 1770000110,
+          "as": "agent-3",
+          "verb": {"verb":"brief"},
+          "status": 200,
+          "reply": {"ok":true,"playbook":"Weigh until it is right","step":"weigh","title":"Weigh it","instruction":"Weigh it, and take some off.","skills":[],"ask_first":false,"caveats":[],"usual":[],"run_note":null,"note":null,"before":[],"attempt":2,"sub_steps":[],"met":[],"loop":{"round":2,"rounds":2,"last":true,"before":[{"title":"Weigh it","state":"done","result":"Too heavy."}],"tried":[],"met":[{"text":"The scale drifts","again":true}]}}
+        },
+        {
+          "note": "The same trap again",
+          "at": 1770000120,
+          "as": "agent-3",
+          "verb": {"verb":"caveat","text":"The scale drifts","again":true},
+          "status": 200,
+          "reply": {"ok":true,"caveat":{"text":"The scale drifts","again":true}}
+        },
+        {
+          "note": "It asks for a round there is not: the loop ends, and what follows can start",
+          "at": 1770000130,
+          "as": "agent-3",
+          "verb": {"verb":"done","text":"Still too heavy.","again":true},
+          "status": 200,
+          "reply": {"ok":true,"result":"Still too heavy.","open":[],"replayed":false,"loop":{"round":2,"rounds":2,"ended":"spent"}}
+        },
+        {
+          "note": "The same again, after an answer that was lost",
+          "at": 1770000140,
+          "as": "agent-3",
+          "verb": {"verb":"done","text":"Still too heavy.","again":true},
+          "status": 200,
+          "reply": {"ok":true,"result":"Still too heavy.","open":[],"replayed":true,"loop":{"round":2,"rounds":2,"ended":"spent"}}
+        },
+        {
+          "note": "The step after the loop",
+          "at": 1770000150,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000004"},
+          "status": 200,
+          "reply": {"step":"shelve"}
+        },
+        {
+          "note": "It reads that the loop was not green",
+          "at": 1770000160,
+          "as": "agent-4",
+          "verb": {"verb":"brief"},
+          "status": 200,
+          "reply": {"ok":true,"playbook":"Weigh until it is right","step":"shelve","title":"Put it on the shelf","instruction":"Shelve it.","skills":[],"ask_first":false,"caveats":[],"usual":[],"run_note":null,"note":null,"before":[{"title":"Weigh it","state":"done","result":"Still too heavy.","spent":2}],"attempt":1,"sub_steps":[],"met":[]}
+        },
+        {
+          "note": "It is done",
+          "at": 1770000170,
+          "as": "agent-4",
+          "verb": {"verb":"done","text":"Shelved."},
+          "status": 200,
+          "reply": {"ok":true,"result":"Shelved.","open":[],"replayed":false}
+        },
+        {
+          "note": "The run ended as done, and taught the trap once",
+          "at": 1770000180,
+          "read": "run=RUN-00000001",
+          "status": 200,
+          "reply": {"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"done","note":null,"started_at":1770000020,"ended_at":1770000170,"rev":2,"body":{"$":"weighed"},"steps":[{"step":"weigh","state":"done","rev":12,"attempt":3,"note":null,"result":"Still too heavy.","by":"agent","started_at":1770000100,"ended_at":1770000130,"sub_steps":[],"caveats":[{"text":"The scale drifts","again":true}],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000003","name":null}},{"step":"shelve","state":"done","rev":5,"attempt":1,"note":null,"result":"Shelved.","by":"agent","started_at":1770000150,"ended_at":1770000170,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000004","name":null}}],"learned":[],"taught":[{"rev":2,"at":1770000170,"by":"run","run":"RUN-00000001","back_to":null,"previous":1,"changes":{"fields":[],"steps":[{"step":"weigh","title":"Weigh it","change":"changed","fields":["caveats"]}]}}],"loops":[{"step":"weigh","round":2,"rounds":2,"ended":"spent","past":[{"round":1,"steps":[{"step":"weigh","state":"done","result":"Too heavy.","started_at":1770000030,"ended_at":1770000050,"sub_steps":[],"caveats":[{"text":"The scale drifts","again":true}]}]}]}]}}
+        }
+      ]
+    },
+    {
+      "name": "The operator ends a loop",
+      "steps": [
+        {
+          "note": "A playbook with a loop",
+          "at": 1770000010,
+          "as": "operator",
+          "act": {"action":"save","if_rev":0,"body":{"$":"weighed"}},
+          "status": 200,
+          "reply": {"ok":true,"playbook":{"id":"P-00000001","rev":1,"updated_at":1770000010,"archived":false,"open_run":null,"body":{"$":"weighed"}}}
+        },
+        {
+          "note": "It runs",
+          "at": 1770000020,
+          "as": "operator",
+          "act": {"action":"run","id":"P-00000001","if_rev":1},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"weighed"},"steps":[{"step":"weigh","state":"ready","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"shelve","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[],"loops":[{"step":"weigh","round":1,"rounds":2,"ended":null,"past":[]}]},"replayed":false,"missing":[]}
+        },
+        {
+          "note": "The first round",
+          "at": 1770000030,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000001"},
+          "status": 200,
+          "reply": {"step":"weigh"}
+        },
+        {
+          "note": "It asks for another",
+          "at": 1770000040,
+          "as": "agent-1",
+          "verb": {"verb":"done","text":"Too heavy.","again":true},
+          "status": 200,
+          "reply": {"ok":true,"result":"Too heavy.","open":[],"replayed":false,"loop":{"round":2,"rounds":2,"ended":null}}
+        },
+        {
+          "note": "The second round",
+          "at": 1770000050,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000002"},
+          "status": 200,
+          "reply": {"step":"weigh"}
+        },
+        {
+          "note": "Its session is there",
+          "at": 1770000060,
+          "start": {"lineage":"a0a0a0a0-0000-4000-8000-000000000002","event":"up"},
+          "status": 200,
+          "reply": {"run":"RUN-00000001","step":"weigh","state":"running"}
+        },
+        {
+          "note": "Both sessions are there",
+          "at": 1770000070,
+          "live": [{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":"vc-1","doing":"idle"},{"lineage":"a0a0a0a0-0000-4000-8000-000000000002","name":"vc-2","doing":"working"}]
+        },
+        {
+          "note": "The operator says that it is done: no further round",
+          "at": 1770000080,
+          "as": "operator",
+          "act": {"action":"done","run":"RUN-00000001","step":"weigh","if_rev":8,"text":"Good enough."},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"weighed"},"steps":[{"step":"weigh","state":"done","rev":9,"attempt":2,"note":null,"result":"Good enough.","by":"operator","started_at":1770000050,"ended_at":1770000080,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000002","name":"vc-2"}},{"step":"shelve","state":"ready","rev":2,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[],"loops":[{"step":"weigh","round":2,"rounds":2,"ended":"green","past":[{"round":1,"steps":[{"step":"weigh","state":"done","result":"Too heavy.","started_at":1770000030,"ended_at":1770000040,"sub_steps":[],"caveats":[]}]}]}]}}
+        },
+        {
+          "note": "And stops the run",
+          "at": 1770000090,
+          "as": "operator",
+          "act": {"action":"stop","run":"RUN-00000001","if_rev":1},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"stopped","note":null,"started_at":1770000020,"ended_at":1770000090,"rev":2,"body":{"$":"weighed"},"steps":[{"step":"weigh","state":"done","rev":9,"attempt":2,"note":null,"result":"Good enough.","by":"operator","started_at":1770000050,"ended_at":1770000080,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000002","name":"vc-2"}},{"step":"shelve","state":"ready","rev":2,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[],"loops":[{"step":"weigh","round":2,"rounds":2,"ended":"green","past":[{"round":1,"steps":[{"step":"weigh","state":"done","result":"Too heavy.","started_at":1770000030,"ended_at":1770000040,"sub_steps":[],"caveats":[]}]}]}]}}
+        },
+        {
+          "note": "The sessions of both rounds: one is still at work",
+          "at": 1770000100,
+          "as": "operator",
+          "act": {"action":"close_sessions","run":"RUN-00000001","if_rev":2},
+          "status": 200,
+          "reply": {"ok":true,"closed":[],"left":["weigh"]}
+        },
+        {
+          "note": "Another run",
+          "at": 1770000110,
+          "as": "operator",
+          "act": {"action":"run","id":"P-00000001","if_rev":1},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000002","seq":2,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000110,"ended_at":null,"rev":1,"body":{"$":"weighed"},"steps":[{"step":"weigh","state":"ready","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"shelve","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[],"loops":[{"step":"weigh","round":1,"rounds":2,"ended":null,"past":[]}]},"replayed":false,"missing":[]}
+        },
+        {
+          "note": "Its first round",
+          "at": 1770000120,
+          "claim": {"run":"RUN-00000002","lineage":"a0a0a0a0-0000-4000-8000-000000000003"},
+          "status": 200,
+          "reply": {"step":"weigh"}
+        },
+        {
+          "note": "Another round of it",
+          "at": 1770000130,
+          "as": "agent-3",
+          "verb": {"verb":"done","text":"Too light.","again":true},
+          "status": 200,
+          "reply": {"ok":true,"result":"Too light.","open":[],"replayed":false,"loop":{"round":2,"rounds":2,"ended":null}}
+        },
+        {
+          "note": "The session of its first round still works",
+          "at": 1770000140,
+          "live": [{"lineage":"a0a0a0a0-0000-4000-8000-000000000003","name":"vc-3","doing":"working"}]
+        },
+        {
+          "note": "A stop in the second round",
+          "at": 1770000150,
+          "as": "operator",
+          "act": {"action":"stop","run":"RUN-00000002","if_rev":1},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000002","seq":2,"playbook":"P-00000001","playbook_rev":1,"state":"stopped","note":null,"started_at":1770000110,"ended_at":1770000150,"rev":2,"body":{"$":"weighed"},"steps":[{"step":"weigh","state":"ready","rev":6,"attempt":1,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"shelve","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[],"loops":[{"step":"weigh","round":2,"rounds":2,"ended":"stopped","past":[{"round":1,"steps":[{"step":"weigh","state":"done","result":"Too light.","started_at":1770000120,"ended_at":1770000130,"sub_steps":[],"caveats":[]}]}]}]}}
+        },
+        {
+          "note": "The playbook stays while a session of an earlier round works",
+          "at": 1770000160,
+          "as": "operator",
+          "act": {"action":"delete","id":"P-00000001","if_rev":1},
+          "status": 422,
+          "reply": {"ok":false,"code":"session_alive","error":"a session is still at work"}
+        },
+        {
+          "note": "It stops",
+          "at": 1770000170,
+          "live": [{"lineage":"a0a0a0a0-0000-4000-8000-000000000003","name":"vc-3","doing":"idle"}]
+        },
+        {
+          "note": "Its session is closed",
+          "at": 1770000180,
+          "as": "operator",
+          "act": {"action":"close_sessions","run":"RUN-00000002","if_rev":2},
+          "status": 200,
+          "reply": {"ok":true,"closed":["weigh"],"left":[]}
+        },
+        {
+          "note": "A third run",
+          "at": 1770000190,
+          "as": "operator",
+          "act": {"action":"run","id":"P-00000001","if_rev":1},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000003","seq":3,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000190,"ended_at":null,"rev":1,"body":{"$":"weighed"},"steps":[{"step":"weigh","state":"ready","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"shelve","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[],"loops":[{"step":"weigh","round":1,"rounds":2,"ended":null,"past":[]}]},"replayed":false,"missing":[]}
+        },
+        {
+          "note": "Its loop is skipped, and what follows can start",
+          "at": 1770000200,
+          "as": "operator",
+          "act": {"action":"skip","run":"RUN-00000003","step":"weigh","if_rev":1},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000003","seq":3,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000190,"ended_at":null,"rev":1,"body":{"$":"weighed"},"steps":[{"step":"weigh","state":"skipped","rev":2,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000200,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"shelve","state":"ready","rev":2,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[],"loops":[{"step":"weigh","round":1,"rounds":2,"ended":"stopped","past":[]}]}}
+        }
+      ]
+    },
+    {
+      "name": "A loop joins an open run, and one that has begun takes no step",
       "steps": [
         {
           "note": "A playbook with no loop",
@@ -2863,43 +3425,81 @@
           "reply": {"ok":true,"draft":"DRAFT-00000001"}
         },
         {
-          "note": "It cannot join a run yet",
+          "note": "It joins the run",
           "at": 1770000070,
           "as": "operator",
           "act": {"action":"join","draft":"DRAFT-00000001","run":"RUN-00000001","if_rev":1,"waits":[],"save":false},
-          "status": 422,
-          "reply": {"ok":false,"code":"not_runnable","steps":["weigh"],"error":"a step repeats, and no run can yet"}
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"looped_more"},"steps":[{"step":"mix","state":"done","rev":4,"attempt":1,"note":null,"result":"Mixed.","by":"agent","started_at":1770000030,"ended_at":1770000050,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":null}},{"step":"fix","state":"ready","rev":2,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"look","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"taste","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"note","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"weigh","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"added":[{"step":"weigh","saved_as":null}],"learned":[],"taught":[],"loops":[{"step":"weigh","round":1,"rounds":2,"ended":null,"past":[]}]}}
         },
         {
-          "note": "The run is stopped",
+          "note": "The operator skips fix",
           "at": 1770000080,
           "as": "operator",
-          "act": {"action":"stop","run":"RUN-00000001","if_rev":1},
+          "act": {"action":"skip","run":"RUN-00000001","step":"fix","if_rev":2},
           "status": 200,
-          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"stopped","note":null,"started_at":1770000020,"ended_at":1770000080,"rev":2,"body":{"$":"looped_not"},"steps":[{"step":"mix","state":"done","rev":4,"attempt":1,"note":null,"result":"Mixed.","by":"agent","started_at":1770000030,"ended_at":1770000050,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":null}},{"step":"fix","state":"ready","rev":2,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"look","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"taste","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"note","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[]}}
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"looped_more"},"steps":[{"step":"mix","state":"done","rev":4,"attempt":1,"note":null,"result":"Mixed.","by":"agent","started_at":1770000030,"ended_at":1770000050,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":null}},{"step":"fix","state":"skipped","rev":3,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000080,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"look","state":"ready","rev":2,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":"you","line":null,"session":null},{"step":"taste","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"note","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"weigh","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"added":[{"step":"weigh","saved_as":null}],"learned":[],"taught":[],"loops":[{"step":"weigh","round":1,"rounds":2,"ended":null,"past":[]}]}}
         },
         {
-          "note": "The loop is saved",
+          "note": "The operator skips look",
           "at": 1770000090,
           "as": "operator",
-          "act": {"action":"save","id":"P-00000001","if_rev":1,"body":{"$":"looped"}},
+          "act": {"action":"skip","run":"RUN-00000001","step":"look","if_rev":2},
           "status": 200,
-          "reply": {"ok":true,"playbook":{"id":"P-00000001","rev":2,"updated_at":1770000090,"archived":false,"open_run":null,"body":{"$":"looped"}}}
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"looped_more"},"steps":[{"step":"mix","state":"done","rev":4,"attempt":1,"note":null,"result":"Mixed.","by":"agent","started_at":1770000030,"ended_at":1770000050,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":null}},{"step":"fix","state":"skipped","rev":3,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000080,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"look","state":"skipped","rev":3,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000090,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"taste","state":"ready","rev":2,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"note","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"weigh","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"added":[{"step":"weigh","saved_as":null}],"learned":[],"taught":[],"loops":[{"step":"weigh","round":1,"rounds":2,"ended":null,"past":[]}]}}
         },
         {
-          "note": "What changed is that a step repeats",
+          "note": "The operator skips taste",
           "at": 1770000100,
-          "read": "id=P-00000001",
+          "as": "operator",
+          "act": {"action":"skip","run":"RUN-00000001","step":"taste","if_rev":2},
           "status": 200,
-          "reply": {"playbook":{"id":"P-00000001","rev":2,"updated_at":1770000090,"archived":false,"open_run":null,"body":{"$":"looped"}},"versions":[{"rev":2,"at":1770000090,"by":"operator","run":null,"back_to":null,"previous":1,"changes":{"fields":[],"steps":[{"step":"taste","title":"Taste it","change":"changed","fields":["again"]}]}},{"rev":1,"at":1770000010,"by":"operator","run":null,"back_to":null,"previous":null,"changes":{"fields":[],"steps":[{"step":"mix","title":"Mix the dough","change":"added","fields":[]},{"step":"fix","title":"Fix what is wrong","change":"added","fields":[]},{"step":"look","title":"Look at the crust","change":"added","fields":[]},{"step":"taste","title":"Taste it","change":"added","fields":[]},{"step":"note","title":"Write down the recipe","change":"added","fields":[]}]}}],"next_before":null}
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"looped_more"},"steps":[{"step":"mix","state":"done","rev":4,"attempt":1,"note":null,"result":"Mixed.","by":"agent","started_at":1770000030,"ended_at":1770000050,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":null}},{"step":"fix","state":"skipped","rev":3,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000080,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"look","state":"skipped","rev":3,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000090,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"taste","state":"skipped","rev":3,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000100,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"note","state":"ready","rev":2,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"weigh","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"added":[{"step":"weigh","saved_as":null}],"learned":[],"taught":[],"loops":[{"step":"weigh","round":1,"rounds":2,"ended":null,"past":[]}]}}
         },
         {
-          "note": "It does not run yet, and the step that repeats is named",
+          "note": "The operator skips note",
           "at": 1770000110,
           "as": "operator",
-          "act": {"action":"run","id":"P-00000001","if_rev":2},
-          "status": 422,
-          "reply": {"ok":false,"code":"not_runnable","steps":["taste"],"error":"a step repeats, and no run can yet"}
+          "act": {"action":"skip","run":"RUN-00000001","step":"note","if_rev":2},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"looped_more"},"steps":[{"step":"mix","state":"done","rev":4,"attempt":1,"note":null,"result":"Mixed.","by":"agent","started_at":1770000030,"ended_at":1770000050,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":null}},{"step":"fix","state":"skipped","rev":3,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000080,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"look","state":"skipped","rev":3,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000090,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"taste","state":"skipped","rev":3,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000100,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"note","state":"skipped","rev":3,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000110,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"weigh","state":"ready","rev":2,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"added":[{"step":"weigh","saved_as":null}],"learned":[],"taught":[],"loops":[{"step":"weigh","round":1,"rounds":2,"ended":null,"past":[]}]}}
+        },
+        {
+          "note": "Its first round",
+          "at": 1770000120,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000002"},
+          "status": 200,
+          "reply": {"step":"weigh"}
+        },
+        {
+          "note": "It asks for another",
+          "at": 1770000130,
+          "as": "agent-2",
+          "verb": {"verb":"done","text":"Too heavy.","again":true},
+          "status": 200,
+          "reply": {"ok":true,"result":"Too heavy.","open":[],"replayed":false,"loop":{"round":2,"rounds":2,"ended":null}}
+        },
+        {
+          "note": "The second round",
+          "at": 1770000140,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000003"},
+          "status": 200,
+          "reply": {"step":"weigh"}
+        },
+        {
+          "note": "It is green, and the run is over",
+          "at": 1770000150,
+          "as": "agent-3",
+          "verb": {"verb":"done","text":"It is right."},
+          "status": 200,
+          "reply": {"ok":true,"result":"It is right.","open":[],"replayed":false,"loop":{"round":2,"rounds":2,"ended":"green"}}
+        },
+        {
+          "note": "The run, with the loop that joined it",
+          "at": 1770000160,
+          "read": "run=RUN-00000001",
+          "status": 200,
+          "reply": {"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"done","note":null,"started_at":1770000020,"ended_at":1770000150,"rev":2,"body":{"$":"looped_more"},"steps":[{"step":"mix","state":"done","rev":4,"attempt":1,"note":null,"result":"Mixed.","by":"agent","started_at":1770000030,"ended_at":1770000050,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":null}},{"step":"fix","state":"skipped","rev":3,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000080,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"look","state":"skipped","rev":3,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000090,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"taste","state":"skipped","rev":3,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000100,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"note","state":"skipped","rev":3,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000110,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"weigh","state":"done","rev":10,"attempt":2,"note":null,"result":"It is right.","by":"agent","started_at":1770000140,"ended_at":1770000150,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000003","name":null}}],"added":[{"step":"weigh","saved_as":null}],"learned":[],"taught":[],"loops":[{"step":"weigh","round":2,"rounds":2,"ended":"green","past":[{"round":1,"steps":[{"step":"weigh","state":"done","result":"Too heavy.","started_at":1770000120,"ended_at":1770000130,"sub_steps":[],"caveats":[]}]}]}]}}
         }
       ]
     }
@@ -3290,7 +3890,12 @@
     {"why":"a loop that joins, under the names it has here","run":{"A":{"after":[]},"X":{"after":["A"]}},"states":{"A":"done","X":"waiting"},"base":{"A":{"after":[]}},"draft":{"A":{"after":[]},"X":{"after":["A"]},"Y":{"after":["X"],"again":{"from":"X","rounds":3}}},"joined":{"after":{"A":[],"X":["A"],"X-2":["A"],"Y":["X-2"]},"again":{"Y":{"from":"X-2","rounds":3}},"places":[[0,140],[0,280]],"added":["X-2","Y"],"waits":[],"ids":{"A":"A","X":"X-2","Y":"Y"}}},
     {"why":"a loop from a step the run does not have","run":{"A":{"after":[]}},"states":{"A":"running"},"base":{"A":{"after":[]},"B":{"after":[]}},"draft":{"A":{"after":[]},"B":{"after":[]},"X":{"after":["A"],"again":{"from":"B","rounds":3}}},"joined":null},
     {"why":"after a step inside a loop of the run","run":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"states":{"A":"running","B":"waiting"},"base":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"draft":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}},"X":{"after":["A"]}},"joined":null},
-    {"why":"after the last step of a loop of the run","run":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"states":{"A":"running","B":"waiting"},"base":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"draft":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}},"X":{"after":["B"]}},"joined":{"after":{"A":[],"B":["A"],"X":["B"]},"again":{"B":{"from":"A","rounds":3}},"places":[[0,140]],"added":["X"],"waits":[],"ids":{"A":"A","B":"B","X":"X"}}}
+    {"why":"after the last step of a loop of the run","run":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"states":{"A":"running","B":"waiting"},"base":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"draft":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}},"X":{"after":["B"]}},"joined":{"after":{"A":[],"B":["A"],"X":["B"]},"again":{"B":{"from":"A","rounds":3}},"places":[[0,140]],"added":["X"],"waits":[],"ids":{"A":"A","B":"B","X":"X"}}},
+    {"why":"inside a loop of the run that has not begun","run":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"states":{"A":"ready","B":"waiting"},"base":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"draft":{"A":{"after":[]},"X":{"after":["A"]},"B":{"after":["A","X"],"again":{"from":"A","rounds":3}}},"joined":{"after":{"A":[],"B":["A","X"],"X":["A"]},"again":{"B":{"from":"A","rounds":3}},"places":[[0,140]],"added":["X"],"waits":["B"],"ids":{"A":"A","X":"X","B":"B"}},"rounds":{"B":1}},
+    {"why":"inside a loop that has begun","run":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"states":{"A":"done","B":"waiting"},"base":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"draft":{"A":{"after":[]},"X":{"after":["A"]},"B":{"after":["A","X"],"again":{"from":"A","rounds":3}}},"joined":null,"rounds":{"B":1}},
+    {"why":"inside a loop that waits for its second round","run":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"states":{"A":"ready","B":"waiting"},"base":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"draft":{"A":{"after":[]},"X":{"after":["A"]},"B":{"after":["A","X"],"again":{"from":"A","rounds":3}}},"joined":null,"rounds":{"B":2}},
+    {"why":"before a step of a loop that has begun","run":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"states":{"A":"running","B":"waiting"},"base":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"draft":{"A":{"after":[]},"B":{"after":["A","X"],"again":{"from":"A","rounds":3}},"X":{"after":[]}},"joined":null,"rounds":{"B":1}},
+    {"why":"beside a loop that has begun","run":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"states":{"A":"running","B":"waiting"},"base":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"draft":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}},"X":{"after":[]}},"joined":{"after":{"A":[],"B":["A"],"X":[]},"again":{"B":{"from":"A","rounds":3}},"places":[[0,140]],"added":["X"],"waits":[],"ids":{"A":"A","B":"B","X":"X"}},"rounds":{"B":2}}
   ],
   "folds": [
     {"why":"a save a moment ago","by":"operator","run":null,"back_to":null,"pinned":false,"after":0,"folds":true},

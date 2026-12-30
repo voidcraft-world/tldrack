@@ -1246,6 +1246,80 @@ WHEN OLD.pr IS NOT NULL AND NEW.proof IS NOT OLD.proof
 BEGIN SELECT RAISE(ABORT, 'what an agent said of its fix job never changes'); END;
 """
 
+#: A playbook run repeats the steps of a loop (playbooks/store.py, A NEXT ROUND IS ONE TRANSACTION). `playbook_rounds` keeps what
+#: a step came to in a round that is over, with its sub-steps and caveats as JSON, under the `rev` the step had as it ended. Only
+#: with that row there does a settled step go back to `waiting`, and only a line that it holds leaves the step's own. So no
+#: statement starts another round that forgets the one before. `spent`: the last round there could be asked for another.
+_SCHEMA_V38 = """
+ALTER TABLE playbook_run_steps ADD COLUMN spent INTEGER
+    CHECK (spent IS NULL OR (spent = 1 AND state = 'done' AND settled_by = 'agent'));
+CREATE TABLE playbook_rounds (
+    run INTEGER NOT NULL,
+    ord INTEGER NOT NULL,
+    round INTEGER NOT NULL CHECK (round > 0),
+    rev INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('done', 'skipped')),
+    attempt INTEGER NOT NULL,
+    lineage TEXT,
+    started_at INTEGER,
+    ended_at INTEGER NOT NULL,
+    result TEXT,
+    delivery TEXT,
+    bytes INTEGER NOT NULL CHECK (bytes >= 0),
+    sub_steps TEXT NOT NULL,
+    caveats TEXT NOT NULL,
+    PRIMARY KEY (run, ord, round),
+    FOREIGN KEY (run, ord) REFERENCES playbook_run_steps(run, ord)
+);
+CREATE INDEX playbook_rounds_lineage ON playbook_rounds(lineage) WHERE lineage IS NOT NULL;
+CREATE INDEX playbook_rounds_bytes ON playbook_rounds(bytes);
+CREATE TRIGGER playbook_rounds_never_edited BEFORE UPDATE ON playbook_rounds
+BEGIN SELECT RAISE(ABORT, 'a round that is over never changes'); END;
+CREATE TRIGGER playbook_rounds_go_with_their_step BEFORE DELETE ON playbook_rounds
+WHEN EXISTS (SELECT 1 FROM playbook_run_steps WHERE run = OLD.run AND ord = OLD.ord)
+BEGIN SELECT RAISE(ABORT, 'a round goes only with its step'); END;
+CREATE TRIGGER playbook_rounds_kept_as_they_ended BEFORE INSERT ON playbook_rounds
+WHEN NEW.round <> 1 + (SELECT COUNT(*) FROM playbook_rounds WHERE run = NEW.run AND ord = NEW.ord) OR NOT EXISTS (
+    SELECT 1 FROM playbook_run_steps s JOIN playbook_runs r ON r.seq = s.run
+    WHERE s.run = NEW.run AND s.ord = NEW.ord AND r.state = 'open' AND s.rev = NEW.rev AND s.state = NEW.state
+    AND s.attempt = NEW.attempt AND s.lineage IS NEW.lineage AND s.started_at IS NEW.started_at
+    AND s.ended_at = NEW.ended_at AND s.result IS NEW.result AND s.delivery IS NEW.delivery
+)
+BEGIN SELECT RAISE(ABORT, 'a round is kept as its step ended'); END;
+DROP TRIGGER playbook_run_steps_settle_once;
+CREATE TRIGGER playbook_run_steps_settle_once BEFORE UPDATE ON playbook_run_steps
+WHEN OLD.state IN ('done', 'skipped') AND (NEW.state <> 'waiting' OR NOT EXISTS (
+    SELECT 1 FROM playbook_rounds WHERE run = OLD.run AND ord = OLD.ord AND rev = OLD.rev
+))
+BEGIN SELECT RAISE(ABORT, 'a settled step never changes, but for a next round'); END;
+DROP TRIGGER playbook_run_steps_move;
+CREATE TRIGGER playbook_run_steps_move BEFORE UPDATE ON playbook_run_steps
+WHEN NEW.state <> OLD.state AND OLD.state || ' ' || NEW.state NOT IN (
+    'waiting ready', 'waiting skipped',
+    'ready starting', 'ready done', 'ready skipped',
+    'starting running', 'starting ready',
+    'running done', 'running skipped', 'running ready',
+    'done waiting', 'skipped waiting'
+)
+BEGIN SELECT RAISE(ABORT, 'a step does not move so'); END;
+DROP TRIGGER playbook_sub_steps_go_with_their_step;
+CREATE TRIGGER playbook_sub_steps_go_with_their_step BEFORE DELETE ON playbook_sub_steps
+WHEN EXISTS (SELECT 1 FROM playbook_run_steps WHERE run = OLD.run AND ord = OLD.ord) AND NOT EXISTS (
+    SELECT 1 FROM playbook_run_steps s JOIN playbook_rounds r ON r.run = s.run AND r.ord = s.ord AND r.rev = s.rev
+    JOIN json_each(r.sub_steps) line WHERE s.run = OLD.run AND s.ord = OLD.ord
+    AND json_extract(line.value, '$.text') = OLD.text AND json_extract(line.value, '$.state') = OLD.state
+)
+BEGIN SELECT RAISE(ABORT, 'a sub-step goes only with its step, or once its round is kept'); END;
+DROP TRIGGER playbook_caveats_go_with_their_step;
+CREATE TRIGGER playbook_caveats_go_with_their_step BEFORE DELETE ON playbook_caveats
+WHEN EXISTS (SELECT 1 FROM playbook_run_steps WHERE run = OLD.run AND ord = OLD.ord) AND NOT EXISTS (
+    SELECT 1 FROM playbook_run_steps s JOIN playbook_rounds r ON r.run = s.run AND r.ord = s.ord AND r.rev = s.rev
+    JOIN json_each(r.caveats) line WHERE s.run = OLD.run AND s.ord = OLD.ord
+    AND json_extract(line.value, '$.text') = OLD.text AND json_extract(line.value, '$.again') = OLD.again
+)
+BEGIN SELECT RAISE(ABORT, 'a caveat goes only with its step, or once its round is kept'); END;
+"""
+
 MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V1,
     _SCHEMA_V2,
@@ -1284,6 +1358,7 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V35,
     _SCHEMA_V36,
     _SCHEMA_V37,
+    _SCHEMA_V38,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

@@ -175,7 +175,7 @@ def test_another_round_from_a_step_that_ends_no_loop_is_refused_before_its_file_
     monkeypatch.setattr(steps.rack.handler, "plugins", {"agent-canvas": Canvas()})
     for more in ({}, {"artifact": "/srv/out.html"}):
         status, reply = steps.post({"verb": "done", "text": "not yet", "again": True, **more})
-        assert (status, reply["code"]) == (422, "bad_state") and "without `again`" in reply["error"]
+        assert (status, reply["code"]) == (422, "bad_state") and "without `--again`" in reply["error"]
     assert states(steps.store, run) == {"report": "running"}
 
 
