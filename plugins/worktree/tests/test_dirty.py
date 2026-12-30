@@ -591,6 +591,107 @@ class TestAQuietTreeWaits:
         assert yard.tier.sweep_if_due(yard.paths) == {"/a": True, "/b": False}
 
 
+class TestOneTreeAsksForItself:
+    """A new tree, or a session in one that was left out, had every tree read again long before the look was due."""
+
+    def rested_yard(self) -> Yard:
+        """100 trees in use, all read 60 s ago (20 s a look), so each could be read again and the next look is 120 s away."""
+        yard = Yard(*(f"/{n}" for n in range(100)))
+        yard.used = dict.fromkeys(yard.paths, yard.wall())
+        yard.poll()
+        yard.clock.advance(60.0)
+        yard.poll()
+        assert yard.reads == yard.paths
+        yard.reads.clear()
+        return yard
+
+    def add_tree(self, yard: Yard, path: str) -> None:
+        yard.paths.append(path)
+        yard.dirty[path], yard.used[path] = True, yard.wall()
+
+    def test_a_new_tree_has_no_other_read(self):
+        yard = self.rested_yard()
+        self.add_tree(yard, "/new")
+        assert yard.poll()["/new"] is None
+        assert yard.reads == ["/new"]
+        assert yard.poll()["/new"] is True
+
+    def test_and_the_next_look_at_all_is_no_later_for_it(self):
+        yard = self.rested_yard()
+        self.add_tree(yard, "/new")
+        yard.poll()
+        yard.clock.advance(REST_FACTOR * 20.0 - 60.0)
+        yard.poll()
+        assert sorted(yard.reads) == sorted([*yard.paths, "/new"])  # the new one twice, every other once
+
+    def test_and_no_sooner(self):
+        yard = Yard(*(f"/{n}" for n in range(100)))
+        yard.poll()
+        self.add_tree(yard, "/new")  # just after the look, while every other answer is too young to be read again
+        yard.poll()
+        yard.reads.clear()
+        yard.pass_time(REST_FACTOR * 20.0 - 8.0)  # it began this long a rest, and one tree's read is no reason for a short one
+        assert yard.reads == []
+
+    def test_a_session_in_a_tree_left_out_has_no_other_read(self):
+        yard = Yard("/a", *(f"/{n}" for n in range(100)))
+        yard.sessions = set(yard.paths[1:])
+        yard.settle()
+        yard.dirty["/a"] = True
+        while not yard.reads:  # to the end of the next look
+            yard.pass_time(4)
+        yard.pass_time(60)
+        yard.reads.clear()
+        yard.sessions.add("/a")
+        yard.poll()
+        assert yard.reads == ["/a"] and yard.poll()["/a"] is True
+
+    @pytest.mark.parametrize("what", ["a tree is made", "a session opens in a tree left out"])
+    def test_what_comes_during_a_look_is_asked_when_it_lands(self, what):
+        yard = Yard("/a", *(f"/{n}" for n in range(100)))
+        yard.sessions = set(yard.paths[1:])
+        yard.settle()
+        during = "/new" if what == "a tree is made" else "/a"
+        look = yard.sweep
+
+        def interrupted(paths, budget):
+            answer = look(paths, budget)
+            if during == "/new":
+                self.add_tree(yard, during)
+            else:
+                yard.sessions.add(during)
+                yard.dirty[during] = True
+            yard.sweep = look
+            return answer
+
+        yard.sweep = interrupted
+        while not yard.reads:
+            yard.pass_time(4)
+        yard.pass_time(4)
+        assert yard.reads.count(during) == 1 and len(yard.reads) == 101
+        assert yard.poll()[during] is True
+
+    def test_a_commit_during_a_look_has_its_tree_read_first_in_the_next(self):
+        yard = self.rested_yard()
+        look = yard.sweep
+
+        def interrupted(paths, budget):
+            answer = look(paths, budget)
+            yard.used["/42"] = yard.wall()
+            yard.dirty["/42"] = True
+            yard.sweep = look
+            return answer
+
+        yard.sweep = interrupted
+        yard.clock.advance(REST_FACTOR * 20.0)
+        yard.poll()
+        assert yard.poll()["/42"] is False
+        yard.reads.clear()
+        yard.clock.advance(REST_FACTOR * 20.0)
+        yard.poll()
+        assert "/42" in yard.reads[:2] and yard.poll()["/42"] is True
+
+
 class TestAgainstGit:
     """The tier over real trees and the real sweep: whoever needs a quiet tree hears what `git status` says now."""
 

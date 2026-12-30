@@ -90,8 +90,12 @@ Wrong results, new: 0 stale, 0 misdirected, 0 wrong-pane, 0 lost press.
 - **More frames and reads** are the price of the news: a change is pushed or hinted and read at once, not at the next poll. The rack still gets 46 %
   less data.
 - **`any other` command** is `gh`: the new product asks every ten seconds whether an open pull request changed (#589). Here a stand-in answered.
-- **Git commands:** every run holds one look at all 250 trees. In rounds 1 and 2 the new product looked three times and twice in its minute. Why was
-  not looked into. The saving of #588 cannot show here, because it leaves out trees that nothing touched for 30 minutes, and these are minutes old.
+- **Git commands:** a look at all 250 trees starts 251 git commands, and a minute held one, two or three looks. That is the design: after a look
+  the bridge rests for nine times what it took, and for 20 s at least. At 2 s a look they come every 25 s, at 5 s every 50 s. In a recording
+  on a sealed rack all 10 repeats began because the rest was over, none because of the 37 merges in it. The runs above kept counts and no times, so
+  for them this is inferred. The older product has the same rule. #612 starts git without a fork, which makes a look a fifth shorter,
+  so more of them fit. They are needed: only a look finds an edited file. On a daily rack they leave out the trees that nothing touched for 30 minutes
+  (#588), and here all are minutes old.
 - **Memory** is the resident size after minutes, not days, and without a chat search. #613 is about that search and is not measured here.
 - **A "finished" mark can be wrong for a moment** (#597): the page confirms a turn's end after half a second, so an agent that starts again just after
   that was shown as finished in between. No agent here did that, so 0 were seen in 120 turns a side. That is no measure of how often it happens.
