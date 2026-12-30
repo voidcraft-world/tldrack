@@ -1063,6 +1063,35 @@ test('reaugment puts a pending row into the last answer and takes it back, with 
     assert.equal(snapshots.length, 1);
 });
 
+test('refresh asks at once when no pass is on its way, and once more after one that is, however many asked', async () => {
+    const h = harness();
+    const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+    const waiting: (() => void)[] = [];
+    let names = ['alpha'];
+    h.set_routes({ '/snapshot': () => {
+        const body = { sessions: names.map((session) => status({ session })) }; // what is so when it is asked
+        return { body: new Promise((resolve) => waiting.push(() => resolve(body))) };
+    } });
+    const asked = (): number => h.calls.filter((path) => path === '/snapshot').length;
+    h.ingestor.refresh();
+    names = ['alpha', 'beta'];
+    void h.ingestor.tick(); // a plain tick is met by the pass that is out
+    for (let turn = 0; turn < 3; turn += 1) h.ingestor.refresh();
+    assert.equal(asked(), 1, 'one at a time');
+    waiting.shift()!();
+    await settle();
+    assert.deepEqual([asked(), h.last().sessions.length], [2, 1]);
+    waiting.shift()!();
+    await settle();
+    assert.deepEqual([asked(), h.last().sessions.length], [2, 2], 'and nothing is owed after that');
+    h.ingestor.refresh();
+    h.ingestor.refresh();
+    h.ingestor.stop();
+    waiting.shift()!();
+    await settle();
+    assert.equal(asked(), 3, 'a stopped page owes nothing');
+});
+
 // ── a turn's end is asked about again before the next poll (`TURN_END_CONFIRM_MS`) ─────
 
 const alpha_is = (state: SessionStatus['state'], more: Partial<SessionStatus> = {}): SessionStatus[] => [status({ session: 'alpha', state, ...more })];
@@ -1204,6 +1233,67 @@ test('nothing but a turn\'s end is asked about early', async () => {
     const tracker = { ...new_tracker(), committed: 'busy' as const, downgrade_candidate: 'free' as const, downgrade_polls: 1 };
     assert.equal(turn_end_unconfirmed(tracker, 'free'), true);
     assert.equal(turn_end_unconfirmed(tracker, 'unknown'), false);
+});
+
+test('a pass that refresh asked for never confirms a finish: not after a push, not after the pass before it', async () => {
+    for (const first of ['push', 'pass'] as const) {
+        const p = await working_page();
+        const before = p.polls();
+        if (first === 'push') p.hook('free');
+        else {
+            p.set_routes(snapshot_route(alpha_is('free')));
+            void p.ingestor.tick(); // the first word on the finish
+        }
+        p.ingestor.refresh(); // behind that pass, or right after the push
+        await p.settle();
+        assert.equal(p.polls(), before + (first === 'push' ? 1 : 2));
+        assert.equal(p.display(), 'busy', first);
+        assert.equal(p.planned(), 1, 'the read that confirms it still stands');
+        await p.wait(TURN_END_CONFIRM_MS - 1);
+        p.ingestor.refresh();
+        await p.settle();
+        assert.equal(p.display(), 'busy', 'at its own time, which no refresh puts off or brings forward');
+        await p.wait(1);
+        assert.equal(p.display(), 'done', first);
+        assert.equal(p.planned(), 0);
+    }
+});
+
+test('such a pass still brings news: a finish it is the first to see, and an agent that works again', async () => {
+    const p = await working_page();
+    p.set_routes(snapshot_route(alpha_is('free')));
+    p.ingestor.refresh();
+    await p.settle();
+    assert.deepEqual([p.display(), p.planned()], ['busy', 1]);
+    p.set_routes(snapshot_route(alpha_is('busy')));
+    p.ingestor.refresh();
+    await p.settle();
+    assert.equal(p.planned(), 0);
+    await p.wait(TURN_END_CONFIRM_MS);
+    await p.timed_tick();
+    assert.equal(p.display(), 'busy');
+});
+
+test('nor is it the second word on a notice, or a step of the grace of a missing session', async () => {
+    const p = await working_page();
+    p.hook('attention');
+    for (let turn = 0; turn < 3; turn += 1) {
+        p.ingestor.refresh();
+        await p.settle();
+    }
+    assert.deepEqual(p.notices.at(-1)!.attention, []);
+    await p.timed_tick();
+    assert.equal(p.notices.at(-1)!.attention.length, 1);
+    p.set_routes(snapshot_route([]));
+    await p.timed_tick();
+    for (let turn = 0; turn < 3; turn += 1) {
+        p.ingestor.refresh();
+        await p.settle();
+    }
+    assert.equal(p.ingestor.trackers().has('alpha'), true);
+    await p.timed_tick();
+    await p.timed_tick();
+    assert.equal(p.ingestor.trackers().has('alpha'), false);
 });
 
 test('an owner that did not ask for it gets no read: its finish waits for the poll', async () => {

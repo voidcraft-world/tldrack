@@ -165,6 +165,14 @@ export const STREAM_REOPEN_MS = 60_000;
 /** `EventSource.CLOSED`, by its value: bare `node --test` has no `EventSource`. */
 const STREAM_CLOSED = 2;
 
+/** How one `/snapshot` came to be read. */
+interface Observation {
+    /** The stream brought it unasked. */
+    pushed: boolean;
+    /** `refresh` asked for it, so it may be only a moment after the last one: `repeats_observation`. */
+    early: boolean;
+}
+
 /** What `should_poll` weighs. */
 export interface PollRest {
     /** Nobody can see the page (`RackIngestorDeps.is_hidden`). */
@@ -220,6 +228,17 @@ export function tracker_settled(tracker: SessionTracker, debounce_polls: number)
 export function turn_end_unconfirmed(tracker: SessionTracker, reported: SessionStatus['state'] | undefined): boolean {
     const candidate = tracker.downgrade_candidate;
     return candidate !== null && candidate === reported && (candidate === 'free' || candidate === 'background');
+}
+
+/**
+ * Does `state` only say again what the last observation of `tracker` said?
+ *
+ * A debounce takes two observations for two moments. A pass that `RackIngestor.refresh` asked for can follow the one before
+ * it by a few ms, so it brings news and is never the second word on anything: not on a turn's end, whose half second
+ * (`TURN_END_CONFIRM_MS`) it would cut to nothing, nor on a notice or on a session gone missing.
+ */
+export function repeats_observation(tracker: SessionTracker, state: SessionTracker['committed']): boolean {
+    return state === (tracker.downgrade_candidate ?? tracker.committed);
 }
 
 /** A command pushed FROM the bridge TO this app (bridge: POST /focus). */
@@ -355,6 +374,9 @@ export interface RackIngestor {
     is_polling: () => boolean;
     /** One pass, out of band. `start()` calls it so the first data is immediate. */
     tick: () => Promise<void>;
+    /** Something the bridge knows of changed: a pass that begins from here on. One already on its way may have left the
+     *  bridge before the change, so one more follows it, however many asked. It confirms nothing: `repeats_observation`. */
+    refresh: () => void;
     /**
      * Put `augment_sessions`' rows as they are NOW into the last answer, with no request: the `+ NEW` row at the press, and
      * its removal when the launch failed. No tracker takes a step and `on_snapshot` is not called, because the bridge said
@@ -445,6 +467,8 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
     /** The read that a turn's end is owed, while one is (`TURN_END_CONFIRM_MS`). */
     let confirm_timer: ReturnType<typeof setTimeout> | null = null;
     let tick_in_flight = false;
+    /** `refresh` was called since the pass on its way began. */
+    let tick_owed = false;
     let stopped = false;
     /** When the last pass began, by `now`. */
     let last_poll_ms = -Infinity;
@@ -513,7 +537,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
             legacy = false;
             const extras = parse_snapshot_extras(body);
             pushes += 1;
-            process(sessions, true, extras, true);
+            process(sessions, true, extras, { pushed: true, early: false });
             changes.counts(extras.changes, true);
         } catch {
             // malformed frame — the next poll corrects
@@ -595,7 +619,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
      * operator types with it, and a finished row works again. Such an answer is dropped whole. The push already said that
      * the bridge is there. It may still have been the older one, so the next timed tick asks again and never rests.
      */
-    async function poll(): Promise<void> {
+    async function poll(early: boolean): Promise<void> {
         const pushes_when_asked = pushes;
         let overtaken = false;
         const flags = deps.flags();
@@ -658,7 +682,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
             // Its `changes` go with it: asked before a restart, they would name the bridge's last life as a new one.
             last_poll_ms = -Infinity;
         } else {
-            process(sessions ?? [], reachable, extras, false);
+            process(sessions ?? [], reachable, extras, { pushed: false, early });
             // Only what `/snapshot` itself answered counts: a poll that failed says nothing about changes.
             if (reachable && !legacy) changes.counts(extras.changes, false);
         }
@@ -673,7 +697,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
      * `hide_dead_sessions` is applied HERE rather than at the fetch, so
      * `raw_sessions` keeps the unfiltered list that `known_sessions()` needs.
      */
-    function process(incoming: SessionStatus[], reachable: boolean, extras: SnapshotExtras, pushed: boolean): void {
+    function process(incoming: SessionStatus[], reachable: boolean, extras: SnapshotExtras, { pushed, early }: Observation): void {
         const { bridge, usage, profiles, launch_pick, closed, restorable, next_step_mode, plugins } = extras;
         const flags = deps.flags();
         bridge_sessions = incoming;
@@ -693,6 +717,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
         // together must produce one summary, not N racing banners.
         const wants_you: { session: string; message: string | null }[] = [];
         let turn_end_seen = false;
+        let turn_end_open = false;
 
         for (const [session, listed] of by_name) {
             const status = seeded_background(listed, flags.fake_background);
@@ -704,13 +729,19 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
                       })
                     : 'unknown';
             const previous = trackers.get(session) ?? new_tracker();
-            const { tracker } = advance_tracker(previous, effective, {
-                debounce_polls: flags.debounce_polls,
-                watching: deps.is_watching(session),
-                quiet: status?.quiet === true,
-            });
+            const repeats = early && repeats_observation(previous, effective);
+            const tracker = repeats
+                ? previous
+                : advance_tracker(previous, effective, {
+                      debounce_polls: flags.debounce_polls,
+                      watching: deps.is_watching(session),
+                      quiet: status?.quiet === true,
+                  }).tracker;
             trackers.set(session, tracker);
-            if (turn_end_unconfirmed(tracker, status?.state)) turn_end_seen = true;
+            if (turn_end_unconfirmed(tracker, status?.state)) {
+                if (repeats) turn_end_open = true;
+                else turn_end_seen = true;
+            }
 
             // The notifier wants the CURRENT outstanding set (so it can retract
             // once everything resolves), but membership must still respect the
@@ -775,7 +806,8 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
                     absences.delete(session);
                     continue;
                 }
-                const missed = (absences.get(session) ?? 0) + 1;
+                const before = absences.get(session) ?? 0;
+                const missed = early && before > 0 ? before : before + 1;
                 if (missed < TRACKER_ABSENCE_GRACE) {
                     absences.set(session, missed);
                     continue;
@@ -789,9 +821,10 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
         if (!suppress) deps.on_notice?.({ attention: wants_you });
 
         first_tick_done = true;
-        // Every observation settles what the last one left open, so what is open now was first seen just now.
-        cancel_confirm();
-        if (turn_end_seen) confirm_soon();
+        // Every observation settles what the last one left open, so what is open now was first seen just now. Only an early
+        // one can leave it open, and then the read that is planned for it stands.
+        if (turn_end_seen || !turn_end_open) cancel_confirm();
+        if ((turn_end_seen || turn_end_open) && confirm_timer === null) confirm_soon();
         rows.sort((a, b) => a.session.localeCompare(b.session));
         last_snapshot = { reachable, sessions: rows, bridge, usage_limits: usage };
         // Absent, never `[]`, on a bridge without `/spawn` — see PortSnapshot.
@@ -824,12 +857,21 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
     async function tick(): Promise<void> {
         if (stopped || tick_in_flight) return; // slow bridge — skip, don't stack
         tick_in_flight = true;
-        last_poll_ms = now();
         try {
-            await poll();
+            do {
+                const early = tick_owed;
+                tick_owed = false;
+                last_poll_ms = now();
+                await poll(early);
+            } while (tick_owed && !stopped);
         } finally {
             tick_in_flight = false;
         }
+    }
+
+    function refresh(): void {
+        tick_owed = true;
+        void tick();
     }
 
     function cancel_confirm(): void {
@@ -839,7 +881,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
 
     /**
      * Read once more, `TURN_END_CONFIRM_MS` from now. At most one such read is planned, and any observation before it takes
-     * its place. A read that is on its way when the time comes may have been asked before the turn ended, and is dropped
+     * its place, but for one that `refresh` asked for (`repeats_observation`). A read that is on its way when the time comes may have been asked before the turn ended, and is dropped
      * then (`poll`), so this waits again rather than count on it. Nobody waits for a paint of a hidden page: its timer's
      * tick does this, as it always did.
      */
@@ -908,6 +950,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
         },
         is_polling: () => timer !== null,
         tick,
+        refresh,
         reaugment,
         last_snapshot: () => last_snapshot,
         known_sessions: () => raw_sessions.map((s) => s.session),

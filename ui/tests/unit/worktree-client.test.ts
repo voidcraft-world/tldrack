@@ -401,6 +401,20 @@ test('island focus says while a launch is still waiting, which is what keeps its
     assert.equal(focus.armed(), false, 'given up on');
 });
 
+test('island focus is ready once the create made the session, and a press knows of a pick made since', () => {
+    const focus = create_island_focus();
+    assert.equal(focus.ready(state_of(row('wt-b'))), false, 'nothing waits');
+    const unpicked = focus.press();
+    assert.equal(unpicked(), true);
+    focus.arm('wt-b', 0);
+    for (const step of ['worktree', 'bootstrap', 'session']) assert.equal(focus.ready(state_of(creating(step))), false, step);
+    assert.equal(focus.ready(state_of(creating('prompt'))), true);
+    assert.equal(focus.ready(state_of(row('wt-b'))), true);
+    assert.equal(focus.ready(state_of({ ...row('wt-b'), create_status: 'error', create_error: 'boom' })), false);
+    focus.cancel();
+    assert.deepEqual([unpicked(), focus.press()(), focus.ready(state_of(row('wt-b')))], [false, true, false]);
+});
+
 test('the poller speeds up while a create is live and slows back down after', async () => {
     const intervals: number[] = [];
     let worktrees: WorktreeRow[] = [];

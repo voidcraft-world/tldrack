@@ -174,6 +174,8 @@ class WorktreePlugin:
         self._cache_lock = threading.Lock()
         # (taken, git rows, non-main trees, dirty probe list, every local ref).
         self._cache: tuple[float, list[dict], list[dict], list[str], list[dict]] | None = None
+        # Counts the `_invalidate` calls: a listing that began before one is not kept after it.
+        self._cache_drops = 0
         # `/state`'s landing overlay, keyed on (cache fill, PR index fetch) — `_state_landing`.
         self._landing_memo: tuple[tuple, dict[str, dict]] | None = None
         # Counts the times merged heads arrived (`_fetch_missing_heads`): the same refs and index then prove more.
@@ -699,6 +701,7 @@ class WorktreePlugin:
         now = time.monotonic()
         with self._cache_lock:
             cached = self._cache if self._cache and now - self._cache[0] < STATE_TTL_SECONDS else None
+            drops = self._cache_drops
         if cached is None:
             records = list_worktrees(self._repo_root)
             # ADDITIVE: every non-main worktree on the machine, `~`-collapsed and
@@ -715,7 +718,10 @@ class WorktreePlugin:
             refs = self._state_refs(bool(trees) or self._groups.awaiting_delivery())
             cached = (now, self._git_rows(managed, refs), trees, probe, refs)
             with self._cache_lock:
-                self._cache = cached
+                # Dropped meanwhile: git may have been read before the change, and kept, that would hide a new tree from
+                # the read its hint starts, for the whole TTL.
+                if drops == self._cache_drops:
+                    self._cache = cached
         return cached
 
     def _state_refs(self, wanted: bool) -> list[dict]:
@@ -848,6 +854,7 @@ class WorktreePlugin:
         """
         with self._cache_lock:
             self._cache = None
+            self._cache_drops += 1
         self._harbor.invalidate()
 
     # -- create -------------------------------------------------------------
@@ -1164,6 +1171,9 @@ class WorktreePlugin:
         is cached for STATE_TTL_SECONDS, so without it each step label would lag
         up to 4 s behind the work and the ladder would look stuck.
 
+        The pages are told (`_say_changed`) when the session is there, when the job is done and when it failed: each
+        is what a page that waits for this session acts on. The steps before are a readout, and its poll is enough.
+
         Steps are dropped into the store BEFORE the work they name, so the label
         says what is happening now rather than what just finished.
 
@@ -1221,6 +1231,7 @@ class WorktreePlugin:
                 # instead of two racing ones.
                 self._creates.advance(branch, "prompt")
                 self._invalidate()
+                self._say_changed()  # the session takes the operator now, however long the typing waits
                 problem = create_mod.send_prompt(session, prompt)
                 if problem == create_mod.PROMPT_UNSUBMITTED:
                     # It is in the input box: pasting it again would double it.
@@ -1234,6 +1245,7 @@ class WorktreePlugin:
         # the answer and this would only be a second copy able to disagree.
         self._creates.finish(branch)
         self._invalidate()
+        self._say_changed()
         note = f" ({bootstrap_error})" if bootstrap_error else ""
         self._context.log(
             f"  worktree: {'respawned' if respawn else 'created'} '{branch}' at {path} in tmux session '{session}'{note}"
@@ -1242,6 +1254,7 @@ class WorktreePlugin:
     def _create_failed(self, branch: str, error: str) -> None:
         self._creates.fail(branch, error)
         self._invalidate()
+        self._say_changed()
         self._context.log(f"  worktree: create '{branch}' failed — {error}")
 
     # -- pr -----------------------------------------------------------------

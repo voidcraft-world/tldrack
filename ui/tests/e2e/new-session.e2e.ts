@@ -170,4 +170,16 @@ describe('a launch timed from the press to the first key', () => {
         assert.deepEqual(moved(plain, held), ['aim', 'key', 'reply', 'shown'], JSON.stringify([plain.parts, held.parts]));
         for (const { keys } of [plain, held]) assert.deepEqual([keys.wrong_pane, keys.lost], [0, 0]);
     });
+
+    test('a new worktree gets the pane by the word of the bridge, in a page whose one-second poll never comes', async () => {
+        writeFileSync(join(current_rack().root, 'hold'), String(HELD / 1000)); // so the page is on that poll before the session is there
+        await page.addInitScript(() => {
+            const start = window.setInterval.bind(window);
+            window.setInterval = ((run: () => void, ms: number) => start(ms === 1_000 ? () => {} : run, ms)) as typeof window.setInterval;
+        });
+        await page.reload();
+        const { parts, keys } = await launch('tree');
+        assert.ok(parts.aim! < HELD + 1_000, `${Math.round(parts.aim!)} ms until the page turned, of which the bootstrap is ${HELD}`);
+        assert.deepEqual([keys.wrong_pane, keys.lost], [0, 0]);
+    });
 });

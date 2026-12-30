@@ -1705,42 +1705,61 @@ export const ISLAND_FOCUS_TIMEOUT_MS = 180_000;
  * it early is `tmux new -A` racing the plugin's own `new-session` for the name.
  * So the launch ARMS this, and each poll asks
  * `take`: the session is there once the create has passed its `session` step
- * (`prompt`, or finished) AND the snapshot lists it live — not before, because
- * the optimistic creating row is live too (`rack-ingest.ts`).
+ * (`prompt`, or finished) AND the bridge itself lists it live. `live` is the bridge's rows
+ * alone: the optimistic creating row is live too (`rack-ingest.ts`), and a pane that lands on it is
+ * thrown off again by a snapshot that was asked for before the session was there.
  *
  * A failed create, the timeout, or the operator picking any other row (`cancel`)
- * drops it: a late focus must never yank the pane off what they chose.
+ * drops it: a late focus must never yank the pane off what they chose. `/create` takes a while to
+ * answer, so a pick made before the arm counts too: `press` is how its owner knows.
  */
 export interface IslandFocus {
+    /** Call it at the press. The answer says whether the operator has picked nothing (`cancel`) since. */
+    press(): () => boolean;
     arm(session: string, now: number): void;
     cancel(): void;
     /** Is a launch still waiting to land? Its owner keeps the worktree poll running while so. */
     armed(): boolean;
+    /** Does a launch wait only for the bridge to list its session? The create is past the step that makes it. */
+    ready(state: WorktreeState | null): boolean;
     /** The session to focus now, once; else null. */
     take(state: WorktreeState | null, live: readonly string[], now: number): string | null;
 }
 
 export function create_island_focus(): IslandFocus {
     let pending: { session: string; until: number } | null = null;
+    let picks = 0;
+    const row_of = (state: WorktreeState | null, session: string): WorktreeRow | undefined =>
+        (state?.worktrees ?? []).find((row) => row.session === session);
+    const is_built = (row: WorktreeRow | undefined): boolean =>
+        row?.create_status !== 'error' && (row?.create_status !== 'creating' || row.create_step === 'prompt');
     return {
+        press() {
+            const at = picks;
+            return () => picks === at;
+        },
         arm(session, now) {
             pending = { session, until: now + ISLAND_FOCUS_TIMEOUT_MS };
         },
         cancel() {
             pending = null;
+            picks += 1;
         },
         armed() {
             return pending !== null;
         },
+        ready(state) {
+            return pending !== null && is_built(row_of(state, pending.session));
+        },
         take(state, live, now) {
             if (!pending) return null;
             const { session } = pending;
-            const row = (state?.worktrees ?? []).find((r) => r.session === session);
+            const row = row_of(state, session);
             if (row?.create_status === 'error' || now > pending.until) {
                 pending = null;
                 return null;
             }
-            if (row?.create_status === 'creating' && row.create_step !== 'prompt') return null;
+            if (!is_built(row)) return null;
             if (!live.includes(session)) return null;
             pending = null;
             return session;
