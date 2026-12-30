@@ -50,5 +50,19 @@ export const MESSAGE_TERMINAL_KEY = 'tldrack-terminal-key';
  */
 export const MESSAGE_TERMINAL_FIND = 'tldrack-terminal-find';
 
+/**
+ * terminal → page: `{ type, session }`, each time the terminal's socket opened and it took the keyboard. It is also how
+ * a page says that it can be switched to another session without being loaded again (`multi-terminal-layout.ts`
+ * `terminal_src`): one that never sends it is loaded again.
+ */
+export const MESSAGE_TERMINAL_ATTACHED = 'tldrack-terminal-attached';
+
+/**
+ * page → terminal: `{ type, arg, typed }`. Show the session `arg` names, in the words of `?arg=`, on the page that is
+ * there. Sent only to a page that said it is attached. `typed`: the operator pressed this session's row, so what is typed
+ * before it answers was typed for it. How the page does it: owned by `bridge/tldrack/index_patch.py` — see the note there.
+ */
+export const MESSAGE_TERMINAL_SWITCH = 'tldrack-terminal-switch';
+
 /** The closed set of keys the bar may send. A token `index_patch.py` does not list is ignored. */
 export type TerminalSoftKey = 'escape' | 'tab' | 'ctrl_c' | 'up' | 'down';

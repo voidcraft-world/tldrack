@@ -23,6 +23,8 @@ Contract with the page that frames ttyd (keep the string literals in sync):
   'tldrack-terminal-font-step' ↔ ui/src/events/messages.ts MESSAGE_TERMINAL_FONT_STEP
   'tldrack-terminal-key'       ↔ ui/src/events/messages.ts MESSAGE_TERMINAL_KEY
   'tldrack-terminal-find'      ↔ ui/src/events/messages.ts MESSAGE_TERMINAL_FIND
+  'tldrack-terminal-attached'  ↔ ui/src/events/messages.ts MESSAGE_TERMINAL_ATTACHED
+  'tldrack-terminal-switch'    ↔ ui/src/events/messages.ts MESSAGE_TERMINAL_SWITCH
 The config and key messages are also taken under their legacy names (LEGACY_MESSAGE_PREFIX: owned by
 ui/src/events/messages.ts — see the note there), so a host one release behind keeps its font control and key bar.
 The config message carries `font_size` (device px), applied live to xterm, and
@@ -41,6 +43,15 @@ with both would be command execution.
 A find ('tldrack-terminal-find') carries a FOR YOU task's text and its session. The same rule
 holds: the text is compared with the screen and never typed, and the keys a find types to page
 back are two fixed scroll keys of this file's own (FIND_KEYS, where the find's note is).
+
+A SESSION SWITCH KEEPS THIS PAGE. Loading it again was most of what a switch took: 800 KB parsed, a
+token, a renderer. So the page says 'tldrack-terminal-attached' each time its socket opens, and a rack
+that heard it posts 'tldrack-terminal-switch' with the next session's `?arg=`. The page then ends its
+socket, and ttyd's own client opens the next one for that session: one page and one socket, as before.
+How: the note at `install_switch`. The rack also writes the session in the FRAGMENT of the frame's address
+(`#arg=…`, ui/src/engine/terminal/multi-terminal-layout.ts `terminal_src`), so that a page that is loaded
+again asks for the right one. The message is what switches, because it is there about 12 ms sooner. A page
+that never says it is attached (a stock ttyd, an older bridge) is loaded again on each switch.
 
 Who can post: only the frame that holds this page, and only from an origin this
 bridge answers (`trusted_parents`, filled in per bridge by `configured_script`:
@@ -275,6 +286,10 @@ INJECTED_SCRIPT = (
             send_soft_key(data.key);
             return;
         }
+        if (type === 'tldrack-terminal-switch') {
+            if (typeof data.arg === 'string' && data.arg) switch_session(data.arg, data.typed === true);
+            return;
+        }
         if (type !== 'tldrack-terminal-config' && type !== 'voidcraft-terminal-config') return;
         if (data.fx !== undefined) {
             var fx = data.fx;
@@ -418,16 +433,24 @@ INJECTED_SCRIPT = (
         return term;
     }
 
-    /* Puts `text` in the draft of the terminal the press started on, without Enter. A slow answer
+    /* What each part of this page does to forget the session it showed. */
+    var switch_hooks = [];
+    function on_switch(hook) { switch_hooks.push(hook); }
+
+    /* Counts the sessions this page has shown. A switch keeps the page AND its terminal, so the visit
+       a press was made in is what tells a late answer from one that is still wanted. */
+    var visit = 0;
+
+    /* Puts `text` in the draft of the session the press was made in, without Enter. A slow answer
        (an upload, a plugin, a file picker) may land after the pane changed: that types nothing. */
-    function paste_into(term, text, again) {
-        if (term !== window.term || term.options.disableStdin) {
+    function paste_into(term, asked_in, text, again) {
+        if (term !== window.term || asked_in !== visit || term.options.disableStdin) {
             throw new Error('Terminal changed; ' + again);
         }
         term.paste(text);
     }
 
-    function upload_image(file, term) {
+    function upload_image(file, term, asked_in) {
         return new Promise(function (resolve, reject) {
             if (!file.size || file.size > 8 * 1024 * 1024) {
                 reject(new Error('Image is empty or exceeds 8 MB'));
@@ -436,6 +459,7 @@ INJECTED_SCRIPT = (
             var reader = new FileReader();
             reader.onerror = function () { reject(new Error('Could not read image')); };
             reader.onload = function () {
+                if (asked_in !== visit) { reject(new Error('Terminal changed; paste the image again')); return; }
                 fetch(attachment_url('/images'), {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -447,7 +471,7 @@ INJECTED_SCRIPT = (
                     return response.json().then(function (result) {
                         if (!response.ok) throw new Error(result.error || 'Image upload failed');
                         if (typeof result.paste !== 'string') throw new Error('Bridge returned no image path');
-                        paste_into(term, result.paste, 'paste the image again');
+                        paste_into(term, asked_in, result.paste, 'paste the image again');
                         resolve();
                     });
                 }).catch(reject);
@@ -460,6 +484,7 @@ INJECTED_SCRIPT = (
         var term = writable_term();
         if (!term) return;
         if (image_busy) { image_result('Wait for the current image upload'); return; }
+        var asked_in = visit;
         image_busy = true;
         image_button.disabled = true;
         var uploaded = 0;
@@ -467,7 +492,7 @@ INJECTED_SCRIPT = (
         files.forEach(function (file) {
             chain = chain.then(function () {
                 image_result('Uploading image ' + (uploaded + 1) + '/' + files.length + '…');
-                return upload_image(file, term).then(function () { uploaded++; });
+                return upload_image(file, term, asked_in).then(function () { uploaded++; });
             });
         });
         chain.then(function () {
@@ -478,10 +503,19 @@ INJECTED_SCRIPT = (
         }).then(function () { image_busy = false; image_button.disabled = false; });
     }
 
-    /* The tmux session this page shows, from ttyd's ?arg= (`attach:` is the
-       attach-only grammar, owned by main.py ttyd_session_script). */
+    /* What this page asks ttyd for: what the rack switched it to last, else what its address names, where
+       the fragment is the later word (module docstring). */
+    var switched_to = null;
+    function address_arg() {
+        var url = new URL(window.location.href);
+        return new URLSearchParams(url.hash.slice(1)).get('arg') || url.searchParams.get('arg') || '';
+    }
+    function pane_arg() { return switched_to === null ? address_arg() : switched_to; }
+
+    /* The tmux session this page shows (`attach:` is the attach-only grammar, owned by
+       main.py ttyd_session_script). */
     function arg_session() {
-        var arg = new URL(window.location.href).searchParams.get('arg') || '';
+        var arg = pane_arg();
         if (arg.indexOf('attach:') === 0) arg = arg.slice(7);
         return /^[A-Za-z0-9_-]{1,64}$/.test(arg) ? arg : null;
     }
@@ -492,6 +526,7 @@ INJECTED_SCRIPT = (
         if (!term) return;
         var session = arg_session();
         if (!session) { image_result('No session named in this pane'); return; }
+        var asked_in = visit;
         button.disabled = true;
         fetch(attachment_url('/plugin/agent-canvas/draw') + '?session=' + encodeURIComponent(session), {
             signal: AbortSignal.timeout(10000)
@@ -499,7 +534,7 @@ INJECTED_SCRIPT = (
             return response.json().then(function (result) {
                 if (!response.ok) throw new Error(result.error || 'Canvas plugin not answering');
                 if (typeof result.paste !== 'string') throw new Error('Bridge returned no canvas request');
-                paste_into(term, result.paste, 'press DRAW again');
+                paste_into(term, asked_in, result.paste, 'press DRAW again');
                 image_result('Canvas request added to prompt');
                 term.focus();
             });
@@ -591,6 +626,7 @@ INJECTED_SCRIPT = (
             dismiss();
             opener.focus();
         }
+        on_switch(dismiss);
         opener.addEventListener('click', function () {
             if (!panel.hidden) { dismiss(); return; }
             panel.hidden = false;
@@ -643,6 +679,7 @@ INJECTED_SCRIPT = (
     var PLUGIN_PRESS_MS = 125000;  // a press may open a dialog that waits on the operator
     function press_plugin_button(button, entry) {
         var term = window.term;
+        var asked_in = visit;
         button.disabled = true;
         image_result(entry.label + '…');
         fetch(attachment_url(entry.route), {
@@ -664,7 +701,7 @@ INJECTED_SCRIPT = (
                 if (!term || typeof term.paste !== 'function' || term.options.disableStdin) {
                     throw new Error('Terminal is not writable');
                 }
-                paste_into(term, result.paste, 'press ' + entry.label + ' again');
+                paste_into(term, asked_in, result.paste, 'press ' + entry.label + ' again');
                 image_result(notice || 'Added to prompt');
                 term.focus();
             });
@@ -697,6 +734,7 @@ INJECTED_SCRIPT = (
     function toggle_skills(button) {
         var session = arg_session();
         if (!session) { image_result('No session named in this pane'); return; }
+        var asked_in = visit;
         button.disabled = true;
         fetch(attachment_url('/plugin/agent-canvas/view'), {
             method: 'POST',
@@ -706,6 +744,7 @@ INJECTED_SCRIPT = (
         }).then(function (response) {
             return response.json().then(function (result) {
                 if (!response.ok) throw new Error(result.error || 'Canvas plugin not answering');
+                if (asked_in !== visit) return;
                 button.setAttribute('aria-pressed', String(result.view === 'skills'));
                 image_result(result.view === 'skills' ? 'Skills on the canvas' : 'Canvas back');
             });
@@ -850,6 +889,7 @@ INJECTED_SCRIPT = (
             }).catch(function () {});
         }
         window.addEventListener('focus', load_switch);
+        on_switch(function () { last_read++; });  // an answer about the last session's directory is dropped
         load_switch();
     }
 
@@ -950,12 +990,14 @@ INJECTED_SCRIPT = (
 
     function load_merge() {
         var session = arg_session();
+        var asked_in = visit;
         if (!session || !merge_box) return;
         fetch(attachment_url('/lead/state') + '?session=' + encodeURIComponent(session), {
             signal: AbortSignal.timeout(10000)
         }).then(function (response) {
-            if (!response.ok) { draw_merge(null); return; }
-            return response.json().then(draw_merge);
+            return response.ok ? response.json() : null;
+        }).then(function (view) {
+            if (asked_in === visit) draw_merge(view);
         }).catch(function () { /* bridge down: the controls wait for the next focus */ });
     }
 
@@ -966,6 +1008,7 @@ INJECTED_SCRIPT = (
     function post_operator(path, body, unsaved, done) {
         var session = arg_session();
         if (!session || lead_busy) return;
+        var asked_in = visit;
         lead_busy = true;
         body.lead = session;
         fetch(attachment_url('/decision-secret'), { signal: AbortSignal.timeout(10000) })
@@ -982,7 +1025,7 @@ INJECTED_SCRIPT = (
             }).then(function (response) {
                 return response.json().then(function (result) {
                     if (!response.ok) throw new Error(result.error || unsaved);
-                    image_result(done(result));
+                    if (asked_in === visit) image_result(done(result));
                 });
             }).catch(function (error) { image_result(error.message); })
             .finally(function () { lead_busy = false; });
@@ -1056,6 +1099,8 @@ INJECTED_SCRIPT = (
         rekey_button.addEventListener('click', press_rekey);
         strip.appendChild(rekey_button);
         window.addEventListener('focus', load_merge);
+        // Hidden until the new session's own answer: another lead's setting must never be the one that is pressed.
+        on_switch(function () { draw_merge(null); load_merge(); });
     }
 
     function install_image_paste() {
@@ -1089,9 +1134,10 @@ INJECTED_SCRIPT = (
         var draw_button = pane_action('draw',
             'Ask this agent to draw what it just did on its canvas. Pastes the request into your prompt: add a focus, then Enter',
             'Ask the agent to draw on its canvas', request_drawing);
-        pane_action('skills',
+        var skills_button = pane_action('skills',
             "Show every skill an agent here can call on this pane's canvas: project, global, synced, plugin, built-in. Press again for the canvas",
             'Show the skills on the canvas', toggle_skills);
+        on_switch(function () { skills_button.removeAttribute('aria-pressed'); });
         playbooks_button = optional_control('button', 'playbooks', 'Playbooks');
         playbooks_button.textContent = 'PLAYBOOKS';
         playbooks_button.title = 'The procedures you repeat. Pick one to open it on its board: it runs only when you press RUN there';
@@ -1200,6 +1246,157 @@ INJECTED_SCRIPT = (
         paint();
         tools.appendChild(button);
     }
+    /* ── A session switch in place ────────────────────────────────────────
+       What it is for: the module docstring. ttyd's client can already open a second socket on the same
+       terminal: it does when a socket drops. So a switch tells it that this one did, and the socket it
+       then opens is for the session this page was switched to last. The token it asks for first is the one
+       it already has: the same ttyd is still there, or the socket could not open either.
+
+       ONE SESSION AT A TIME. The socket that is left takes no key from the moment of the switch, and
+       ttyd's listeners on it are gone before the next one exists. What it printed is wiped twice: at
+       once, and again behind whatever of it xterm had not drawn yet.
+
+       KEYS TYPED BEFORE THE SESSION ANSWERS are kept, and sent once it prints: before that, the pane
+       belongs to the shell that starts it. The ones typed while there is no socket are kept only when the
+       rack says `typed`, which it does when the operator pressed this session's row. So keys meant for a
+       session that ended still go nowhere. They wait in the one switch, or in the one
+       socket opened for it, and the next switch drops both: there is no path to another session. A
+       session that takes longer than KEYS_WAIT_MS gets none of them, because typing that old would be
+       sent blind.
+
+       NO SOCKET TO LEAVE (ttyd asks for Enter after a session ended, or is between two tries): the page
+       is loaded again, and its address says for which session. The rack's own change of the address comes
+       later, and a browser may drop the load for it, so the load is asked for again then. */
+    var KEYS_WAIT_MS = 3000;
+    var DATA = 48;     // '0', ttyd's first byte of keys going up and of output coming down
+    var Socket = window.WebSocket;
+    var live = null;   // the socket in use: { socket, from, keys, answered }
+    var next = null;   // a switch that has no socket yet: { keys, at, stop }
+    var quiet = null;  // the switch that ttyd's overlay says nothing about
+
+    function first_byte(data) {
+        if (data instanceof ArrayBuffer) return new Uint8Array(data)[0];
+        return ArrayBuffer.isView(data) ? data[0] : -1;
+    }
+
+    /* 'Connection Closed' and 'Reconnected' are news about a dropped socket, not about a switch. */
+    function quiet_overlay(term) {
+        var overlay = find_addon(term, function (inst) { return typeof inst.showOverlay === 'function'; });
+        if (!overlay) return;
+        if (overlay.overlayNode) overlay.overlayNode.remove();
+        if (Object.prototype.hasOwnProperty.call(overlay, 'showOverlay')) return;
+        var show = overlay.showOverlay;
+        overlay.showOverlay = function () { if (!quiet) show.apply(overlay, arguments); };
+    }
+
+    /* `onKey`, not `onData`: xterm's own answers to what the last session asked it are data too. */
+    function begin_switch(term, keep) {
+        var keys = [];
+        var typed = keep ? term.onKey(function (event) { keys.push(event.key); }) : null;
+        return { keys: keys, at: Date.now(), stop: function () { if (typed) typed.dispose(); } };
+    }
+
+    function open_socket(url, protocols) {
+        var address = new URL(url, window.location.href);
+        if (pane_arg()) address.searchParams.set('arg', pane_arg());
+        var socket = protocols === undefined ? new Socket(address.href) : new Socket(address.href, protocols);
+        var from = next;
+        var mine = { socket: socket, from: from, keys: [], answered: false };
+        next = null;
+        live = mine;
+        var send = socket.send;
+        var until = (from ? from.at : Date.now()) + KEYS_WAIT_MS;
+        function answer() {
+            if (mine.answered || mine !== live) return;
+            var keys = Date.now() < until ? mine.keys : [];
+            mine.answered = true;
+            mine.keys = [];
+            keys.forEach(function (key) { send.call(socket, key); });
+        }
+        socket.send = function (data) {
+            if (mine !== live) return;
+            if (!mine.answered && first_byte(data) === DATA) mine.keys.push(data);
+            else send.call(socket, data);
+        };
+        socket.addEventListener('open', function () {
+            if (mine !== live) return;
+            if (from) {
+                var fit = window.term && find_fit_addon(window.term);
+                if (fit) fit.fit();  // ttyd heard no resize while it had no socket
+                var encoder = new TextEncoder();
+                from.stop();
+                mine.keys = from.keys.map(function (key) { return encoder.encode('0' + key); });
+            }
+            // A command that prints nothing still gets what is typed after this.
+            setTimeout(answer, Math.max(0, until - Date.now()));
+            setTimeout(function () {  // after ttyd's own handler, which gives the terminal the keyboard
+                if (mine !== live) return;
+                quiet = null;
+                if (window.parent !== window) {
+                    window.parent.postMessage({ type: 'tldrack-terminal-attached', session: arg_session() }, '*');
+                }
+            }, 0);
+        });
+        socket.addEventListener('message', function (event) {
+            if (first_byte(event.data) === DATA) answer();
+        });
+        socket.addEventListener('close', function () {
+            if (mine !== live) return;
+            live = null;
+            quiet = null;
+            if (from) from.stop();
+        });
+        return socket;
+    }
+
+    function load_again() {
+        window.location.hash = 'arg=' + encodeURIComponent(pane_arg());
+        window.location.reload();
+    }
+
+    function switch_session(arg, typed) {
+        if (arg === pane_arg()) return;
+        switched_to = arg;
+        var term = window.term;
+        var left = live;
+        var waiting = next;
+        visit++;
+        switch_hooks.forEach(function (hook) { hook(); });
+        live = null;
+        if (waiting) waiting.stop();
+        if (!term || (!left && !waiting)) { load_again(); return; }
+        next = quiet = begin_switch(term, typed);
+        quiet_overlay(term);
+        term.reset();
+        term.write('\x1bc');
+        if (typed) term.focus();
+        if (!left) return;  // two switches in a row: the socket ttyd is about to open is for this one
+        if (left.from) left.from.stop();
+        left.socket.dispatchEvent(new CloseEvent('close', { code: 4000 }));
+        left.socket.close();
+    }
+
+    function install_switch() {
+        var token_path = window.location.pathname.replace(/\/+$/, '') + '/token';  // as ttyd's client spells it
+        window.WebSocket = new Proxy(Socket, {
+            construct: function (_socket, args) { return open_socket(args[0], args[1]); }
+        });
+        var ask = window.fetch;
+        var token = null;
+        window.fetch = function (input, options) {
+            if (typeof input !== 'string' || new URL(input, window.location.href).pathname !== token_path) return ask.call(window, input, options);
+            if (next && token !== null) return Promise.resolve(new Response(token));
+            return ask.call(window, input, options).then(function (response) {
+                if (response.ok) response.clone().text().then(function (text) { token = text; }, function () {});
+                return response;
+            });
+        };
+        window.addEventListener('hashchange', function () {
+            if (!live && !next && switched_to !== null && address_arg() === switched_to) window.location.reload();
+        });
+        on_switch(function () { clear_find(); image_result(''); show_scroll_jump('top'); });
+    }
+
     /* ── Find on screen: where a FOR YOU task was asked ───────────────────
        The rack's FOR YOU card posts 'tldrack-terminal-find' with a task's text. This page looks
        for that text on the terminal's screen, pages back through the conversation with the
@@ -1431,6 +1628,7 @@ INJECTED_SCRIPT = (
     install_image_paste();
     load_web_font();
     install_merge_toggle();
+    install_switch();
 
     /* Shift+Enter → newline for Claude Code: send backslash+CR (its universal
        line continuation). window.term is set when ttyd's client opens the

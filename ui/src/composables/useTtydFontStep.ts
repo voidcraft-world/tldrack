@@ -6,8 +6,8 @@
  *    the frame; the bridge's patched page resizes xterm in place, socket intact.
  *    `'*'` because the iframe can be cross-origin (ttyd's port against the
  *    page's origin), where an origin-scoped post would never arrive.
- * 2. **Re-push on every document load** (`on_frame_load`). Selecting a session
- *    renavigates the frame and the fresh page knows nothing about the size the
+ * 2. **Re-push on every document load** (`on_frame_load`). A fresh page
+ *    (`multi-terminal-layout.ts` `terminal_src`: when a session gets one) knows nothing about the size the
  *    operator picked.
  * 3. **⌘/Ctrl + = / − / 0 inside the terminal.** The patched page CONSUMES those
  *    keys (preventDefault + stopImmediatePropagation, so the browser never

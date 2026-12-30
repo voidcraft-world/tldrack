@@ -55,7 +55,7 @@ import { useRackWindowGeometry } from './useRackWindowGeometry.ts';
 import { useCompanionLifecycle } from '../companion/useCompanionLifecycle.ts';
 import { useWindowBus } from '../composables/useWindowBus.ts';
 import { COMPANION_BUS, type SatelliteMode } from '../companion/companion-bus.ts';
-import { MESSAGE_TERMINAL_KEY, type TerminalSoftKey } from '../events/messages.ts';
+import { MESSAGE_TERMINAL_ATTACHED, MESSAGE_TERMINAL_KEY, MESSAGE_TERMINAL_SWITCH, message_is, type TerminalSoftKey } from '../events/messages.ts';
 import { useTtydFontStep } from '../composables/useTtydFontStep.ts';
 import { useDevicePixelRail } from '../composables/useDevicePixelRail.ts';
 import { ask_for_review, press_review } from './findings-window.ts';
@@ -78,7 +78,7 @@ import {
 } from './agent-canvas.ts';
 import { bridge_origin, set_bridge_origin } from '../config/bridge-origin.ts';
 import { MULTI_TERMINAL_FLAGS } from '../config/multi-terminal-flags.ts';
-import { TTYD_FRAME_SANDBOX, ttyd_url } from '../engine/terminal/multi-terminal-layout.ts';
+import { TTYD_FRAME_SANDBOX, is_in_place, terminal_arg_of, terminal_src, ttyd_url } from '../engine/terminal/multi-terminal-layout.ts';
 import { is_service_row } from '../engine/terminal/service-sessions.ts';
 import { held_pane_arg, reviewable_lineage } from '../engine/terminal/rack-view.ts';
 import type { ReviewsCommand } from './review-client.ts';
@@ -177,10 +177,24 @@ const pane_settle = create_pane_settle({
     grace_ms: () => MULTI_TERMINAL_FLAGS.pane_settle_grace_ms,
     cap_ms: () => MULTI_TERMINAL_FLAGS.pane_settle_cap_ms,
 });
-const rack_transport = with_payload_overlay(transport, () => {
+const rack_transport = with_payload_overlay(note_press(transport), () => {
     const loading = pane_settle.loading();
     return loading === null ? {} : { pane_loading: loading };
 });
+
+/** The row the operator pressed last. Every press comes through this window's own transport; a session that the feed or
+ *  the bridge turns to does not (`MESSAGE_TERMINAL_SWITCH` owns what the difference is for). */
+let pressed: { session: string; at: number } | null = null;
+const PRESS_MS = 1000;
+function note_press(base: RackTransport): RackTransport {
+    return {
+        ...base,
+        send: (action, session, value) => {
+            if (action === 'select' && session && session !== payload.value?.focused) pressed = { session, at: Date.now() };
+            base.send(action, session, value);
+        },
+    };
+}
 
 // Both of these are about being a satellite of a MAIN WINDOW ON THIS MACHINE,
 // and neither applies on the HTTP feed:
@@ -341,28 +355,50 @@ const pane_target = computed<string | null>((previous) => {
     return held_pane_arg(data.focused, previous, data.worktrees, new Set(data.attach_only ?? []));
 });
 
-const ttyd_src = computed<string>(() => {
+/** The page in the frame said that it can take another session without being loaded again. */
+let can_switch = false;
+
+const ttyd_src = computed<string>((previous) => {
     const data = payload.value;
     if (!data) return 'about:blank'; // see ONE-LIVE-TERMINAL RULE above
     // On the HTTP feed the origin replaces `http://localhost:<port>` wholesale. It has been
     // through `rack-remote.ts` already, and `ttyd_url` itself validates nothing.
-    return ttyd_url(
+    const wanted = ttyd_url(
         data.ttyd_port ?? 7681,
         pane_target.value,
         nav_render.value,
         POPOUT_DPI_SCALE,
         remote ? resolved_ttyd_origin(remote, data.ttyd_port) : undefined
     );
+    // Which of the two ways to another session: owned by multi-terminal-layout.ts — see the note there.
+    return terminal_src(previous, wanted, can_switch);
 });
 
-// Every new `src` is a fresh ttyd page that grabs focus once it connects.
+// Every new `src` ends in a terminal that grabs focus once it connects, in a fresh page or in the one that is there.
 // Pre-flush, so the lock lands in the same render as the navigation.
-watch(ttyd_src, (src) => {
-    pane_settle.navigated(src === 'about:blank' ? null : (payload.value?.focused ?? null));
+watch(ttyd_src, (src, before) => {
+    const focused = src === 'about:blank' ? null : (payload.value?.focused ?? null);
+    if (is_in_place(before, src)) {
+        const typed = pressed !== null && pressed.session === focused && Date.now() - pressed.at < PRESS_MS;
+        // `'*'`: the frame can be cross-origin (useTtydFontStep.ts owns why).
+        term_frame.value?.contentWindow?.postMessage({ type: MESSAGE_TERMINAL_SWITCH, arg: terminal_arg_of(src), typed }, '*');
+    } else can_switch = false;
+    pressed = null;
+    pane_settle.navigated(focused);
 });
 
 function on_term_load(): void {
     font_step.on_frame_load();
+    pane_settle.loaded();
+    terminal_find.deliver();
+}
+
+/** A switch in place has no `load`: this is its end. Only the session the frame is on now counts, so what a page that is
+ *  leaving still says is not taken for the next one's. */
+function on_term_attached(event: MessageEvent): void {
+    if (event.source !== term_frame.value?.contentWindow || !message_is(event.data, MESSAGE_TERMINAL_ATTACHED)) return;
+    if (event.data.session !== terminal_arg_of(ttyd_src.value)?.replace(/^attach:/, '')) return;
+    can_switch = true;
     pane_settle.loaded();
     terminal_find.deliver();
 }
@@ -377,8 +413,8 @@ function on_find(session: string, text: string): void {
     terminal_find.ask(session, text);
 }
 
-// A session switch renavigates the frame anyway, so re-seed the URL with the
-// CURRENT size first. Without this the new pane would paint at whatever size
+// A session switch may load the frame again, so re-seed the URL with the CURRENT size first
+// (a size that changed since is itself a reason to load it). Without this the new pane would paint at whatever size
 // was last baked into the URL and then visibly jump when the config push lands
 // (the patched page applies ours up to one 250ms poll after ttyd's own).
 // `flush: 'pre'` (the default) is what makes this land before `ttyd_src` is read.
@@ -700,6 +736,8 @@ function sync_render(event: StorageEvent): void {
 }
 onMounted(() => window.addEventListener('storage', sync_render));
 onBeforeUnmount(() => window.removeEventListener('storage', sync_render));
+onMounted(() => window.addEventListener('message', on_term_attached));
+onBeforeUnmount(() => window.removeEventListener('message', on_term_attached));
 
 function on_canvas_resize(wanted_px: number | null): void {
     const key: keyof CanvasSizes = canvas_layout.value === 'column' ? 'column_px' : 'under_px';

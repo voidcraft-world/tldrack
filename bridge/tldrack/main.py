@@ -7820,7 +7820,7 @@ def main(
         # Suppress ttyd's own beforeunload handler. Its onWindowUnload calls
         # preventDefault() and sets returnValue, which Chrome renders as the
         # generic "Leave site? Changes you made may not be saved." — and the
-        # agent rack navigates its terminal frame on EVERY session switch
+        # agent rack may load its terminal frame again on a session switch
         # (?arg=<name> is how a session is picked), so the dialog fired on the
         # single most common action in the rack. The frontend also appends
         # ?disableLeaveAlert=true (multi-terminal-layout.ts) so an

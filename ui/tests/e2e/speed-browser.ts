@@ -34,6 +34,7 @@ import { gzipSync } from 'node:zlib';
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Frame, type Page } from 'playwright';
 
 import { PLANS_PAGE, PLAYBOOKS_PAGE } from '../../src/config/pages.ts';
+import { terminal_arg_of } from '../../src/engine/terminal/multi-terminal-layout.ts';
 import { RACK_PREFS_KEY } from '../../src/config/rack-prefs.ts';
 import { PAINTED_MARK, PARTS, PRESS_MARK, read_trace, source_locator, type Locate, type Part, type TraceReading } from './speed-trace.ts';
 
@@ -621,7 +622,7 @@ class Layout {
     private async terminal(page: Page, session?: string): Promise<Frame> {
         return until(`the terminal of ${session ?? 'any session'}`, async () => {
             const frame = await (await page.locator('iframe.rack-window__term').elementHandle({ timeout: 1_000 }))?.contentFrame();
-            const arg = frame ? new URL(frame.url(), 'http://none').searchParams.get('arg')?.replace(/^attach:/, '') : undefined;
+            const arg = frame ? terminal_arg_of(frame.url())?.replace(/^attach:/, '') : undefined;
             return arg && (session === undefined || arg === session) ? frame : null;
         });
     }

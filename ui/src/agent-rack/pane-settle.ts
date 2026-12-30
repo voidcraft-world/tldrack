@@ -3,8 +3,9 @@
  * name box until it is not.
  *
  * Why the lock exists: every navigation of the pane (`+ NEW`, a row select, a
- * spawn finishing) loads a fresh ttyd page, and xterm calls `term.focus()` when
- * its socket connects — a beat after the iframe's `load`. A rename the operator
+ * spawn finishing) loads a fresh ttyd page, or switches the one that is there, and xterm calls
+ * `term.focus()` when its socket connects — a beat after the iframe's `load`. A switched page has no
+ * `load`: it says itself when it is attached, and the owner takes that for one. A rename the operator
  * opened in that window loses focus to the terminal, the input blurs, and
  * `cancel_rename` throws the half-typed name away. Locking the box until the
  * pane has settled is the only fix the rack can make: the steal happens inside
@@ -37,7 +38,7 @@ export interface PaneSettleOptions {
 export interface PaneSettle {
     /** The pane's `src` was just pointed at `session` (null: blanked). */
     navigated: (session: string | null) => void;
-    /** The pane's iframe fired `load`. */
+    /** The pane's iframe fired `load`, or its page said that it is attached. */
     loaded: () => void;
     /** The session still loading, or null once settled. */
     loading: () => string | null;

@@ -16,7 +16,7 @@ import { set_office_enabled } from '../../src/composables/useRackPrefs.ts';
 import AgentRackWindow from '../../src/agent-rack/AgentRackWindow.vue';
 import { device_rows, parse_devices } from '../../src/engine/terminal/device-readout.ts';
 import { to_rack_session } from '../../src/engine/terminal/rack-view.ts';
-import { MESSAGE_TERMINAL_FIND } from '../../src/events/messages.ts';
+import { MESSAGE_TERMINAL_ATTACHED, MESSAGE_TERMINAL_FIND, MESSAGE_TERMINAL_SWITCH } from '../../src/events/messages.ts';
 import vectors from '../../../schemas/tests/fixtures/plan-vectors.json';
 import type { RackPayload, RackTransport } from '../../src/agent-rack/rack-transport.ts';
 
@@ -468,6 +468,40 @@ test('the window keeps a single live frame, follows focus and persists split cho
     await update({ focused: 'beta' });
     expect(arg()).toBe('beta');
     expect(view.findAll('iframe.rack-window__term')).toHaveLength(1);
+    // A terminal that said it is attached is switched by its fragment. What it says of a session it left is not heard.
+    const src = () => frame.attributes('src') ?? '';
+    const post = vi.fn();
+    const terminal = { postMessage: post };
+    Object.defineProperty(frame.element, 'contentWindow', { configurable: true, value: terminal });
+    const attached = async (session: string) => {
+        const said = new MessageEvent('message', { data: { type: MESSAGE_TERMINAL_ATTACHED, session } });
+        Object.defineProperty(said, 'source', { value: terminal });
+        window.dispatchEvent(said);
+        await flushPromises();
+    };
+    await attached('alpha');
+    await update({ focused: 'alpha' });
+    expect(src()).not.toContain('#');
+    await attached('alpha');
+    expect(src()).not.toContain('#');
+    const loaded = src();
+    const switches = () => post.mock.calls.map(([data]) => data).filter((data) => data.type === MESSAGE_TERMINAL_SWITCH);
+    await update({ focused: 'beta' });
+    expect(src()).toBe(`${loaded}#arg=beta`);
+    await view.findAll('button.row__name').find((button) => button.text() === 'alpha')!.trigger('click');
+    await update({ focused: 'alpha' });
+    expect(src()).toBe(`${loaded}#arg=alpha`);
+    // Only the one that was pressed may take what is typed before it answers.
+    expect(switches()).toEqual([
+        { type: MESSAGE_TERMINAL_SWITCH, arg: 'beta', typed: false },
+        { type: MESSAGE_TERMINAL_SWITCH, arg: 'alpha', typed: true },
+    ]);
+    // No bridge, no terminal: the page that comes after it has not said anything yet.
+    await update({ focused: null });
+    expect(src()).toBe('about:blank');
+    await update({ focused: 'beta' });
+    expect(src()).not.toContain('#');
+    expect(switches()).toHaveLength(2);
     const grip = view.get('.rack-window__grip');
     await grip.trigger('keydown.right');
     expect(Number(localStorage.getItem(SPLIT_STORAGE_KEY))).toBeGreaterThan(0);

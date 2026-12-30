@@ -25,7 +25,7 @@ function element() {
     elements.push(node); return node;
 }
 const opened = [];
-global.window = {open(url, name){ opened.push({url, name}); return config.blocked ? null : {focus(){}}; }, innerHeight:800, location:{href:config.url || 'http://localhost:7681/?arg=codex'},
+global.window = {open(url, name){ opened.push({url, name}); return config.blocked ? null : {focus(){}}; }, innerHeight:800, WebSocket, location:{href:config.url || 'http://localhost:7681/?arg=codex', pathname:'/', reload(){}},
     term:{options:{disableStdin:!!config.readonly},paste(text){pasted.push(text);},
         input(text){typed.push(text);},focus(){},
         attachCustomKeyEventHandler(){}},
@@ -69,6 +69,10 @@ global.fetch = async (url, options) => {
     uploads.push({url, body:options === undefined || options.body === undefined ? null : JSON.parse(options.body),
         ...(secret ? {secret} : {})});
     if (config.changed) window.term = {};
+    if (config.moved) {  // the rack turned to another session, and the page and its terminal stayed
+        window.parent = {};
+        for (const fn of listeners.message) fn({source:window.parent, origin:'http://localhost:7682', data:{type:'tldrack-terminal-switch', arg:'other'}});
+    }
     return {ok:!config.fail, json:async()=>config.fail ? {error:'Disk full'}
         : config.reply ? config.reply
         : {paste:config.draw ? 'Draw it ' : '/tmp/image.png '}};
@@ -319,6 +323,7 @@ def test_draw_asks_the_canvas_plugin_for_this_sessions_request_and_pastes_it_wit
         ({"readonly": True}, "Terminal is not writable"),
         ({"fail": True}, "Disk full"),
         ({"changed": True}, "Terminal changed; press DRAW again"),
+        ({"moved": True, "trusted_parents": ["http://localhost:7682"]}, "Terminal changed; press DRAW again"),
     ],
 )
 def test_draw_never_types_without_a_session_a_plugin_answer_or_the_same_terminal(config, message):
@@ -619,6 +624,10 @@ def test_a_plugin_button_posts_this_panes_session_to_its_route_and_pastes_withou
         ({"reply": {"paste": "\x1b[A"}}, "+ SAMPLE answered with a control character"),
         ({"reply": {"paste": "x "}, "readonly": True}, "Terminal is not writable"),
         ({"reply": {"paste": "x "}, "changed": True}, "Terminal changed; press + SAMPLE again"),
+        (
+            {"reply": {"paste": "x "}, "moved": True, "trusted_parents": ["http://localhost:7682"]},
+            "Terminal changed; press + SAMPLE again",
+        ),
         ({"fail": True}, "Disk full"),
     ],
 )

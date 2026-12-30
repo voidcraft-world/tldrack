@@ -4,6 +4,9 @@
  * Select the first: the same, the other way round. Through both switches `watch` saw no dialog:
  * the browser never asked "Leave site?".
  *
+ * TWO WAYS TO A SESSION (`multi-terminal-layout.ts` `terminal_src`). Here ttyd's page is switched where it stands; a page
+ * that never said it can be, as an older bridge's never does, is loaded again. The timed half runs both.
+ *
  * WHY THE MARKERS ARE TYPED. Chrome raises "Leave site?" only for a page the user has pressed or
  * typed into. Printed any other way, the markers would leave ttyd's page untouched, and the
  * no-dialog check would pass with the leave alert on. Typed, every switch navigates away from a
@@ -170,6 +173,60 @@ describe('a session switch', () => {
         await switch_to(FIRST);
     });
 
+    test('a switch and back keep the one page, its one socket and its size', async () => {
+        const documents: string[] = [];
+        const sockets: { isClosed(): boolean }[] = [];
+        const on_request = (request: { isNavigationRequest(): boolean; url(): string }): void => { if (request.isNavigationRequest()) documents.push(request.url()); };
+        const on_socket = (socket: { isClosed(): boolean }): void => void sockets.push(socket);
+        await switch_to(SECOND);
+        page.on('request', on_request).on('websocket', on_socket);
+        const size = page.viewportSize()!;
+        try {
+            for (const session of [FIRST, SECOND, FIRST]) await switch_to(session);
+            assert.deepEqual(documents, []);
+            assert.equal(sockets.length, 3);
+            await eventually('one socket is open', async () => sockets.filter((socket) => !socket.isClosed()).length === 1);
+            // The window changes while there is no socket to say it on: the next one opens at the new size.
+            await select_row(page, SECOND);
+            await page.setViewportSize({ width: size.width - 200, height: size.height - 100 });
+            const frame = await terminal_ready(page, SECOND);
+            await type_in_terminal(page, frame, 'echo "is $(tput cols) wide"');
+            const wide = await frame.evaluate(() => (window as unknown as { term: { cols: number } }).term.cols);
+            await terminal_holds(frame, `is ${wide} wide`);
+        } finally {
+            page.off('request', on_request).off('websocket', on_socket);
+            await page.setViewportSize(size);
+        }
+    });
+
+    test('a copy after a switch reaches the clipboard', async () => {
+        await switch_to(FIRST);
+        const frame = await terminal_ready(page, FIRST);
+        const copied = await frame.evaluate(async () => {
+            let text = '';
+            Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (what: string) => { text = what; } } });
+            const { term } = window as unknown as { term: { write(what: string, done: () => void): void } };
+            await new Promise<void>((done) => term.write(`\x1b]52;c;${btoa('copied here')}\x07`, done));
+            delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+            return text;
+        });
+        assert.equal(copied, 'copied here');
+    });
+
+    test('a rename asked for while the terminal loads keeps its box', async () => {
+        await switch_to(FIRST);
+        await session_row(page, SECOND).locator('.row__name').dblclick({ timeout: UI_TIMEOUT_MS });
+        const box = session_row(page, SECOND).locator('input');
+        await box.waitFor({ timeout: UI_TIMEOUT_MS });
+        await page.keyboard.type('half-a-name');
+        // Longer than the terminal takes to grab the keyboard, on a switch or a load.
+        await new Promise((done) => setTimeout(done, 1_500));
+        assert.equal(await box.inputValue(), 'half-a-name');
+        assert.ok(await box.evaluate((input) => input === document.activeElement));
+        await page.keyboard.press('Escape');
+        await box.waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
+    });
+
     test('a fresh tab resumes the last session and a reload keeps its own selection', async () => {
         await switch_to(SECOND);
         const other = await open_rack();
@@ -212,6 +269,14 @@ describe('a session switch', () => {
         let stand_ins: StandIns;
         let heard: Awaited<ReturnType<typeof record_terminals>>;
 
+        /** With `loads`, the page never hears that a terminal can be switched: each press loads ttyd's page again. */
+        const turn = async (loads: boolean): Promise<void> => {
+            await timed.evaluate((on) => sessionStorage.setItem('loads', on ? 'yes' : ''), loads);
+            await timed.reload();
+            await select_row(timed, HERE);
+            await terminal_ready(timed, HERE);
+        };
+
         const press = (row: string, session = row, limit_ms = 10_000): Promise<Opened> =>
             open_terminal({ page: timed, heard, stand_ins, path: 'switch_return', button: session_row(timed, row).locator('.mark [role="img"]').first(), session, letters, limit_ms });
         const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
@@ -230,9 +295,13 @@ describe('a session switch', () => {
                 await wait(held.frame);
                 await route.continue();
             });
-            await timed.reload();
-            await select_row(timed, HERE);
-            await terminal_ready(timed, HERE);
+            await timed.addInitScript(() => {
+                if (window !== window.top) return;
+                window.addEventListener('message', (event) => {
+                    if (event.data?.type === 'tldrack-terminal-attached' && sessionStorage.getItem('loads')) event.stopImmediatePropagation();
+                }, true);
+            });
+            await turn(false);
         });
         after(async () => {
             await timed.close();
@@ -250,8 +319,39 @@ describe('a session switch', () => {
             await terminal_holds(frame, 'read ponmlk');
         });
 
+        test('keys typed before the session answers are read by it, in order, and by no other', async () => {
+            held.socket = 1_200;
+            const opened = await press(HERE).finally(() => { held.socket = 0; });
+            assert.deepEqual({ lost: opened.keys.lost, wrong_pane: opened.keys.wrong_pane }, { lost: 0, wrong_pane: 0 });
+            // Only the ones before the press reached the terminal are gone, of about sixty.
+            assert.ok(opened.keys.early < 15 && opened.keys.sent > 40, JSON.stringify(opened.keys));
+        });
+
+        test('presses faster than a terminal opens end at the last one, and no key of the first gets there', async () => {
+            await Promise.all([HERE, THERE].map((session) => stand_ins.clear(session)));
+            const read = (session: string): string => stand_ins.log(stand_ins.pane(session)).flatMap(({ kind, letters: came }) => (kind === 'cleared' ? ['|'] : kind === 'read' ? [came!] : [])).join('').split('|').at(-1)!;
+            await terminal_ready(timed, HERE);
+            held.socket = 600;
+            try {
+                await select_row(timed, THERE);
+                await eventually('the terminal has the keyboard', () => timed.evaluate(() => document.activeElement?.matches('.rack-window__term') === true));
+                await timed.keyboard.type('aaaa');
+                await select_row(timed, HERE);
+                await eventually('the terminal has the keyboard again', () => timed.evaluate(() => document.activeElement?.matches('.rack-window__term') === true));
+                await timed.keyboard.type('bbbb');
+            } finally {
+                held.socket = 0;
+            }
+            const frame = await terminal_ready(timed, HERE);
+            await terminal_holds(frame, `stand-in ${stand_ins.pane(HERE)} `);
+            await eventually('the keys of the last press were read', async () => read(HERE).length >= 4);
+            assert.deepEqual([read(HERE), read(THERE)], ['bbbb', '']);
+        });
+
         test('what holds ttyd back is in the part it belongs to, and in no other', async () => {
             const HELD = 1_200;
+            await turn(true);
+            await press(THERE);
             const plain = await press(HERE);
             held.frame = HELD;
             const document_held = await press(THERE).finally(() => { held.frame = 0; });
@@ -261,6 +361,7 @@ describe('a session switch', () => {
             assert.deepEqual(more(document_held), ['frame', 'key', 'reply', 'shown'], JSON.stringify([plain.parts, document_held.parts]));
             assert.deepEqual(more(socket_held).filter((part) => part !== 'accept' && part !== 'focus'), ['content', 'key', 'reply', 'shown'], JSON.stringify([plain.parts, socket_held.parts]));
             for (const { keys } of [plain, document_held, socket_held]) assert.equal(keys.wrong_pane, 0, 'the terminal that was left read a key');
+            await turn(false);
         });
 
         test('a loaded frame whose process never came is no answer', async () => {
@@ -288,6 +389,9 @@ describe('a session switch', () => {
         page = await open_rack();
         await terminal_ready(page, FIRST);
         assert.ok(!(await row_names(page)).includes(SECOND));
+        // Nor did any address that named it, on the way there, start a new shell under its name.
+        const { sessions } = (await (await page.context().request.get(`${current_rack().url}snapshot`)).json()) as { sessions: { session: string; live?: boolean }[] };
+        assert.ok(!sessions.some(({ session, live }) => session === SECOND && live !== false));
     });
 
     test('no dialog: the browser never asked "Leave site?"', async () => {
