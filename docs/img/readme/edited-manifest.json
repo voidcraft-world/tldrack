@@ -14,5 +14,14 @@
       "rack-live.webp": "ac17fb94e9d33f870b1318db3b2df317f4eea7b5bdf06fbb46d4fedbe8205c51",
       "rack-live-annotated-edited.webp": "24206a870ac668b74f455fa1279874ba8eccf8470deadae7c23ecc51550a2dd3"
     }
+  },
+  "gallery": {
+    "method": "Lossless WebP from supplied screenshots. The rack and playbook omit one word from a title. Plans abbreviates two home directories with ~. Only those labels changed. Laya is unchanged.",
+    "images": {
+      "rack-edited.webp": "3edca99c39af4b88251abd6fdf3a53990c5642f24235437323d00d8d957e12ad",
+      "playbook-edited.webp": "64d15e8e96271b6b9df5a5a4b9720d267d6c69efb51f31582ad43eea3b67152f",
+      "plans-edited.webp": "682d16bba7fab9b4fc5893ebc6026d9fd2caf14b1cccd8853014da00e32dc4e0",
+      "laya.webp": "257708e3371acaa4cbabe6c3ba52842220b36ae1d9fa8f40318b39a7a8a3c989"
+    }
   }
 }

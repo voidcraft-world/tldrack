@@ -1,21 +1,24 @@
-<h1><a href="docs/images/tldrack-lockup.webp"><img src="docs/images/tldrack-lockup.webp" width="200" alt="TLDRack"></a></h1>
+# TLDRack
 
-**Run more agents. Read fewer answers.** Coordinator agents execute plan files and queue questions
-while a local model flags what actually needs your attention.
+**Run more agents. Read fewer answers.** TLDRack puts your Claude Code and Codex sessions in one
+browser tab. Watch a coordinator work through a plan with its workers, run a playbook across
+projects, or open a single terminal. Laya, an optional local model, flags replies that need a look.
 
-<p align="center">
-  <a href="docs/images/tldrack-infographic-v6.webp"><img src="docs/images/tldrack-infographic-v6.webp" width="832" alt="TLDRack: a coordinator and its workers run alongside independent Claude Code sessions. A local model reviews finished turns and flags what needs you. The overview also shows the rack's services and devices, and illustrates the experimental script runner."></a>
-</p>
+[Quickstart](#quickstart) · [How it works](#how-it-works) · [Reading the rack](#reading-the-rack) · [Playbooks](#playbooks) · [Local review](#local-review)
 
 <table>
-  <tr><th>TLDRack</th><th>TLDRack · annotated</th></tr>
+  <tr><th colspan="2">The rack</th></tr>
   <tr>
-    <td align="center"><a href="docs/img/readme/rack-live.webp"><img src="docs/img/readme/rack-live.webp" width="410" alt="A live TLDRack session with the selected coordinator and its workers on the left, the agent terminal in the center, and the 3D office and run progress on the right."></a></td>
-    <td align="center"><a href="docs/img/readme/rack-live-annotated-edited.webp"><img src="docs/img/readme/rack-live-annotated-edited.webp" width="410" alt="Nine numbered callouts identify the launch controls, coordinator and workers, services, devices, terminal, 3D office, session details, the run progress and canvas area, and the adjacent shelf for generated files such as HTML reports."></a></td>
+    <td colspan="2" align="center"><a href="docs/img/readme/rack-edited.webp"><img src="docs/img/readme/rack-edited.webp" width="850" alt="A live three-column rack. The left column groups workers under their coordinator, the center shows its terminal, and the right shows the 3D office and a plan with 26 of 27 steps complete."></a></td>
   </tr>
-  <tr><th>THE LOOP</th><th>ROC · Laya, Opus and Fable · 2026-11-26</th></tr>
+  <tr><th>Playbooks</th><th>Plans</th></tr>
   <tr>
-    <td align="center"><a href="docs/architecture.svg"><img src="docs/architecture.svg" width="410" alt="A local or subscription model suggests session names, which you grade as correct or incorrect. Agent hooks report finished turns to the bridge, and your turn grades tune the local review model."></a></td>
+    <td align="center" width="50%"><a href="docs/img/readme/playbook-edited.webp"><img src="docs/img/readme/playbook-edited.webp" width="410" alt="A playbook with 13 connected steps. An agent prepares a before-and-after report for the next step, a human review. The sidebar shows how long each step took."></a></td>
+    <td align="center" width="50%"><a href="docs/img/readme/plans-edited.webp"><img src="docs/img/readme/plans-edited.webp" width="410" alt="Plans grouped by project, with progress bars and two expanded plans showing individual steps and linked pull requests."></a></td>
+  </tr>
+  <tr><th>Laya review</th><th>ROC · 183 turns</th></tr>
+  <tr>
+    <td align="center"><a href="docs/img/readme/laya.webp"><img src="docs/img/readme/laya.webp" width="410" alt="The desktop review deck shows the prompt, the agent’s closing reply and Laya’s score. Grade the turn as Done, Read, Running or Needs you, or skip it."></a></td>
     <td align="center"><a href="docs/img/roc-four-models.light.png"><picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/img/roc-four-models.dark.png">
       <img src="docs/img/roc-four-models.light.png" width="410" alt="ROC curves on 183 held-out turns. AUC was 0.658 for Laya base, 0.822 for fine-tuned Laya, 0.893 for Claude Opus 5.5 and 0.895 for Claude Fable 5.2.">
@@ -23,21 +26,24 @@ while a local model flags what actually needs your attention.
   </tr>
 </table>
 
-The live screenshot includes configured host controls. The script runner shown in the infographic is experimental and off by default.
-[Image workflow](.claude/skills/readme-images/SKILL.md) · [ROC methods and caveats](docs/VERIFIER.md).
+Click an image to open it at full size. These sessions use optional features and configured devices.
+The screenshots shorten one playbook title and two local paths.
 
-<details>
-<summary><b>Laya review · desktop and Android</b></summary>
+[ROC methods and caveats](docs/VERIFIER.md) · [Image workflow](.claude/skills/readme-images/SKILL.md)
 
-<table>
-  <tr><th>Desktop</th><th>Android</th></tr>
-  <tr>
-    <td align="center"><a href="docs/img/laya-review-desktop.webp"><img src="docs/img/thumbs/laya-review-desktop.webp" width="410" alt="Laya review on the desktop: a session's prompt, closing message, local-model score and tap-only grade buttons."></a></td>
-    <td align="center"><a href="docs/img/laya-review-android.webp"><img src="docs/img/thumbs/laya-review-android.webp" width="124" alt="Laya review on Android: grade counts, a finished turn with its score, and tap-only grade buttons."></a></td>
-  </tr>
-</table>
+## How it works
 
-</details>
+Each agent runs in a tmux session. Hooks tell the local bridge when an agent starts work, asks a
+question or finishes a turn. The rack shows who needs an answer and lets you jump into that terminal.
+
+<p align="center">
+  <a href="docs/architecture.svg"><img src="docs/architecture.svg" width="900" alt="Agent hooks feed the local bridge. Laya scores finished turns. You can correct session names, grade replies to fine-tune Laya locally and keep lessons for future runs."></a>
+</p>
+
+You can correct session names and grade finished turns. A third, optional feedback loop helps
+improve the project and the agent harness. **FINDINGS** collects problems agents spot as they work,
+and **REVIEWS** gives you a second opinion on a change. If workers keep missing the same check,
+you can [keep a lesson](bridge/README.md#lead-lessons) for future runs or turn it into a test or hook.
 
 ## Quickstart
 
@@ -235,12 +241,8 @@ session. One that you have open, starred, paused or wrote to again stays. So doe
 holds a line you did not send, or has an open pull request from its worktree. To keep them all, turn off
 **Close finished playbook steps** under **Settings → Features**.
 
-[![A running playbook. The client tests are running, the server agent has a question, and integration tests and a manual review are waiting.](docs/images/playbooks.webp)](docs/images/playbooks.webp)
-
-*The real board with invented projects and run data. The integration test waits for both updates.*
-
-To add a step like the integration test, drag a saved directory onto the board while editing. Under
-**Runs after**, select both updates. The new agent gets their one-line results in its brief.
+To test the client and server together, drag a saved directory onto the board while editing. Under
+**Runs after**, select both update steps. The new agent gets their one-line results in its brief.
 
 For a custom procedure, choose **DESCRIBE IT**, describe the work, pick a directory and confirm **START A SESSION**.
 **Being written** keeps that session on the page, says when it waits for your answers and opens it.
@@ -268,25 +270,13 @@ Choosing one opens its board with the matching directory marked **Your pane**. I
 Laya reviews finished turns locally. Your grades tune it on your machine; 40 labels, with at least
 10 of each kind, are enough for a first fine-tune. `tldrack laya status` shows your progress.
 
-The [November 26 comparison](bench/results/2026-11-26.json) above scores Laya, Claude Opus 5.5
-and Claude Fable 5.2 on the same 183 held-out turns. The [December 6 ROC](docs/evals/figures/roc.light.png)
+The [November 26, 2026 comparison](bench/results/2026-11-26.json) in the chart above scores Laya,
+Claude Opus 5.5 and Claude Fable 5.2 on the same 183 held-out turns. The [December 6 ROC](docs/evals/figures/roc.light.png)
 covers 207 turns and focuses on Laya variants. Most labels came from models. The turns stay private.
 The reproducible public suite contains 200 invented cases.
 
 Your notes tune it too: a short markdown file where you say what you care about, which the teacher reads
 when it labels (`lab/README.md` § Operator notes).
-
-<details>
-<summary><b>What your labels buy</b>: the base model against each fine-tune, metric by metric</summary>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/evals/figures/labels-buy.dark.png">
-    <img src="docs/evals/figures/labels-buy.light.png" width="832" alt="What your labels buy: AUC, cost and Brier score of the base model and of each fine-tune on the same held-out rows, each with its 95% interval">
-  </picture>
-</p>
-
-</details>
 
 [Results and caveats](docs/VERIFIER.md) · [Reproduce](docs/REPRODUCE.md) ·
 [Model card](docs/MODEL_CARD.md) · [All evals](docs/evals/)
