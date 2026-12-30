@@ -78,6 +78,7 @@ REGISTRY: dict[str, tuple[str, str]] = {
     "terminals": ("speed_terminal", "a press to the first right content and the first accepted key, on each launch path"),
     "browser": ("speed_browser", "opening, typing and scrolling in Chrome"),
     "freshness": ("speed_freshness", "a change at its source to the row that shows it"),
+    "audit": ("speed_audit", "paired isolations of Git launches, retained chat and the page return burst"),
     "bridge": ("speed_bridge", "the bridge's own time: its routes, its processes and its memory"),
 }
 #: The modes: they measure nothing of their own.
