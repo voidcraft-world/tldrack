@@ -2,7 +2,7 @@
  *  Every turn is invented. */
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { VotesRow } from '@tldrack/schemas/laya-review.ts';
+import type { VotesRow, VotesScore } from '@tldrack/schemas/laya-review.ts';
 import fixture from '../../../schemas/tests/fixtures/votes.json';
 import VotesSwitch from '../../src/agent-rack/VotesSwitch.vue';
 import type { VoterStatuses, VotesView } from '../../src/agent-rack/votes-client.ts';
@@ -10,7 +10,6 @@ import { relock_local_access, unlock_local_access } from '../../src/engine/termi
 import LayaReviewDeck from '../../src/laya-review/LayaReviewDeck.vue';
 import LayaVotesList from '../../src/laya-review/LayaVotesList.vue';
 import { NO_THREADS } from '../../src/laya-review/turn-context.ts';
-import type { Score } from '../../src/laya-review/votes-model.ts';
 
 beforeEach(() => {
     HTMLElement.prototype.scrollIntoView = vi.fn();
@@ -128,7 +127,7 @@ function bridge(voters = voters_of('waiting_for_batch', 'waiting_for_batch'), ro
             if (answers.includes(undefined) || typeof row.operator?.open !== 'boolean') return false;
             return (new Set(answers).size === 1) === agree && (said(row)[who] !== row.operator.open) === want;
         }).length;
-    const score = (): Score => ({
+    const score = (): VotesScore => ({
         kev: {
             turns: 9,
             differ: { turns: 1, laya_right: right([0, 1], 0), kev_right: right([0, 1], 1) },

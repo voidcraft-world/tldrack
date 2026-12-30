@@ -120,11 +120,6 @@ interface Tally {
     agreed: { turns: number; right: number; wrong: number };
 }
 
-/** The score as it is read here. `opus`: Laya and Opus alone; a bridge from before that line sends none. */
-export type Score = Pick<VotesScore, 'kev' | 'all'> & {
-    opus?: { turns: number; differ: { turns: number; laya_right: number; opus_right: number }; agreed: VotesScore['kev']['agreed'] };
-};
-
 function score_line(who: readonly Who[], { turns, differ, agreed }: Tally): (ScoreLine & { graded: number })[] {
     const right = who.map((name) => ({ name: NAMES[name], n: differ[`${name}_right`] ?? 0 }));
     const graded = right.reduce((sum, { n }) => sum + n, 0); // of two models that differ, exactly one is right
@@ -142,19 +137,19 @@ function score_line(who: readonly Who[], { turns, differ, agreed }: Tally): (Sco
 
 /** Each line that has a graded disagreement, the one for the top of the page first: all three (`Right: Laya 1 · Kev 3 · Opus
  *  3`), and without it the voter with the most graded. */
-export function score_lines({ kev, opus, all }: Score): ScoreLine[] {
-    const pair = ({ turns, differ, agreed }: NonNullable<Score['opus']> | Score['kev']): Tally => ({
+export function score_lines({ kev, opus, all }: VotesScore): ScoreLine[] {
+    const pair = ({ turns, differ, agreed }: VotesScore['kev'] | VotesScore['opus']): Tally => ({
         turns,
         differ,
         agreed: { turns: agreed.turns, right: agreed.both_right, wrong: agreed.both_wrong },
     });
-    const pairs = [...score_line(['laya', 'kev'], pair(kev)), ...(opus ? score_line(['laya', 'opus'], pair(opus)) : [])];
+    const pairs = [...score_line(['laya', 'kev'], pair(kev)), ...score_line(['laya', 'opus'], pair(opus))];
     const agreed = { turns: all.agreed.turns, right: all.agreed.all_right, wrong: all.agreed.all_wrong };
     return [...score_line(['laya', 'kev', 'opus'], { ...all, agreed }), ...pairs.sort((a, b) => b.graded - a.graded)];
 }
 
 /** What stands in the score's place while it has no line. */
-export function no_score_text(score: Score | null): string {
+export function no_score_text(score: VotesScore | null): string {
     return score === null ? 'The score cannot be read now' : 'No score yet: it counts the disagreements you grade';
 }
 
@@ -170,12 +165,12 @@ function off_hint(voters: Voters): string {
 }
 
 /** Why the list has no turn, and what fills it. */
-export function votes_empty(score: Score | null, voters: Voters): { head: string; why: string } {
+export function votes_empty(score: VotesScore | null, voters: Voters): { head: string; why: string } {
     if (score === null)
         return { head: 'THE VOTES CANNOT BE READ', why: 'The bridge could not read the saved votes. Nothing was lost by asking.' };
     const off = off_hint(voters);
     // The score outlives the list: a turn whose text has aged out leaves the list and keeps its grade in the score.
-    const lines = [score.kev, score.all, ...(score.opus ? [score.opus] : [])];
+    const lines = [score.kev, score.opus, score.all];
     if (lines.some((line) => line.differ.turns > 0))
         return { head: 'NOTHING LEFT TO SHOW', why: `The text of every turn where the models differed has aged out.${off}` };
     if (lines.some((line) => line.turns > 0))

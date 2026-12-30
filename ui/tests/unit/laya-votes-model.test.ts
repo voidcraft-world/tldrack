@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { votesListSchema, type VotesRow } from '@tldrack/schemas/laya-review.ts';
+import { votesListSchema, type VotesRow, type VotesScore } from '@tldrack/schemas/laya-review.ts';
 
 import {
     all_answers,
@@ -14,7 +14,6 @@ import {
     sections_at,
     vote_result,
     votes_empty,
-    type Score,
     type Voters,
 } from '../../src/laya-review/votes-model.ts';
 import { laya_review_href, view_from_search } from '../../src/laya-review/open.ts';
@@ -111,18 +110,17 @@ describe('the score', () => {
         differ: { turns: differ, laya_right },
         agreed: { turns: agreed, both_right, both_wrong },
     });
-    /** `opus` left out: a bridge from before that line. */
-    const score = (kev: Pair, opus?: Pair, all = [0, 0, 0, 0, 0]): Score => {
+    const score = (kev: Pair, opus: Pair, all = [0, 0, 0, 0, 0]): VotesScore => {
         const [turns = 0, differ = 0, laya_right = 0, kev_right = 0, opus_right = 0] = all;
         const two = pair(kev);
-        const other = opus && pair(opus);
+        const other = pair(opus);
         return {
             kev: { ...two, differ: { ...two.differ, kev_right: kev[3] } },
-            ...(other && opus ? { opus: { ...other, differ: { ...other.differ, opus_right: opus[3] } } } : {}),
+            opus: { ...other, differ: { ...other.differ, opus_right: opus[3] } },
             all: { turns, differ: { turns: differ, laya_right, kev_right, opus_right }, agreed: { turns: 0, all_right: 0, all_wrong: 0 } },
         };
     };
-    const texts = (of: Score) => score_lines(of).map(({ text }) => text);
+    const texts = (of: VotesScore) => score_lines(of).map(({ text }) => text);
 
     test('leads with all three once one of theirs is graded, and says the rest in sentences', () => {
         const [top] = score_lines(LIST.score!);
@@ -138,18 +136,17 @@ describe('the score', () => {
     test('has a line with one voter alone, Opus as well as Kev', () => {
         assert.deepEqual(texts(score(NONE, [9, 4, 1, 2, 3, 1, 0])), ['Right: Laya 1 · Opus 2']);
         assert.deepEqual(texts(score([9, 4, 0, 1, 3, 1, 0], NONE)), ['Right: Laya 0 · Kev 1']);
-        assert.deepEqual(texts(score([9, 4, 0, 1, 3, 1, 0])), ['Right: Laya 0 · Kev 1'], 'from a bridge that sends no line for Opus');
     });
 
     test('has none before a disagreement is graded', () => {
         assert.deepEqual(texts(score([14, 4, 0, 0, 5, 0, 0], NONE)), []);
         assert.deepEqual(texts(score([14, 4, 0, 0, 5, 1, 0], NONE)), [], 'an agreed one alone says nothing of who was right');
-        assert.equal(no_score_text(score(NONE)), 'No score yet: it counts the disagreements you grade');
+        assert.equal(no_score_text(score(NONE, NONE)), 'No score yet: it counts the disagreements you grade');
         assert.match(no_score_text(null), /cannot be read/);
     });
 
     test('an empty list says why, and how to turn a voter on only while none is', () => {
-        const nothing = score(NONE);
+        const nothing = score(NONE, NONE);
         assert.equal(votes_empty(nothing, null).head, 'NOTHING TO SHOW YET');
         assert.match(votes_empty(nothing, voters('off', 'off')).why, /Kev and Opus are off: turn one on with the Votes button/);
         assert.match(votes_empty(nothing, voters('unavailable', 'off')).why, / Opus is off: turn it on with the Votes button/);
