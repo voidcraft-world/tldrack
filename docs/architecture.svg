@@ -1,104 +1,176 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 832 454" width="832" height="454" role="img" aria-labelledby="t d">
-  <title id="t">The tldrack loop</title>
-  <desc id="d">A local or subscription model proposes session names. You mark each name correct or incorrect. Agent sessions report through hooks to the bridge. A local model reviews each finished turn. A turn marked done stays quiet. A turn that needs you reaches you. Your grades fine-tune the review model on your machine.</desc>
-  <style>
-    .bg { fill: #fbfaf7; stroke: #d9d6cc; }
-    .box { fill: #ffffff; stroke: #1c1c1a; stroke-width: 1.5; }
-    .quiet { fill: #eef6ee; stroke: #2e8540; stroke-width: 1.5; }
-    .you { fill: #fff4dc; stroke: #c77d00; stroke-width: 2; }
-    .name { font: 700 17px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #1c1c1a; }
-    .sub { font: 400 14px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #3d3c38; }
-    .edge { font: 700 13px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #1c1c1a; }
-    .lead { font: 700 20px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #1c1c1a; }
-    .line { font: 400 16px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #3d3c38; }
-    .wire { fill: none; stroke: #1c1c1a; stroke-width: 1.75; }
-    .wire-you { fill: none; stroke: #c77d00; stroke-width: 2.25; }
-    .wire-quiet { fill: none; stroke: #2e8540; stroke-width: 1.75; }
-    .head { fill: #1c1c1a; }
-    .head-you { fill: #c77d00; }
-    .head-quiet { fill: #2e8540; }
-    @media (prefers-color-scheme: dark) {
-      .bg { fill: #1c1c1a; stroke: #3a3936; }
-      .box { fill: #262624; stroke: #e9e7df; }
-      .quiet { fill: #1f2e22; stroke: #5cc271; }
-      .you { fill: #3a2c0c; stroke: #f5a623; }
-      .name, .edge, .lead { fill: #f4f2ea; }
-      .sub, .line { fill: #cfccc2; }
-      .wire { stroke: #e9e7df; }
-      .wire-you { stroke: #f5a623; }
-      .wire-quiet { stroke: #5cc271; }
-      .head { fill: #e9e7df; }
-      .head-you { fill: #f5a623; }
-      .head-quiet { fill: #5cc271; }
-    }
-  </style>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 524" width="960" height="524" role="img" aria-labelledby="title desc">
+  <title id="title">TLDRack and its three self-improving loops</title>
+  <desc id="desc">Agent hooks connect tmux sessions to the local bridge. You can grade the suggested session name and Laya’s classification of a finished turn. Your turn grades feed local training. An agent can review findings and lessons to propose improvements to the harness and project.</desc>
   <defs>
-    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="head" d="M0 0 10 5 0 10z"/></marker>
-    <marker id="ay" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="head-you" d="M0 0 10 5 0 10z"/></marker>
-    <marker id="aq" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="head-quiet" d="M0 0 10 5 0 10z"/></marker>
+    <pattern id="grid" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="9" cy="9" r="0.9" fill="#30415a"/>
+    </pattern>
+    <linearGradient id="steel" x2="0" y2="1">
+      <stop stop-color="#2b4059"/>
+      <stop offset="1" stop-color="#152339"/>
+    </linearGradient>
+    <linearGradient id="silicon" x2="1" y2="1">
+      <stop stop-color="#544684"/>
+      <stop offset="1" stop-color="#211d40"/>
+    </linearGradient>
+    <g id="slot">
+      <rect width="194" height="33" rx="5" fill="url(#steel)" stroke="#557491"/>
+      <circle cx="14" cy="16.5" r="4" fill="#81f5ca"/>
+      <path d="M170 12v9m6-9v9m6-9v9" stroke="#7b9bb4" stroke-width="2"/>
+    </g>
+    <path id="pins" d="M-36 -50v-9m12 9v-9m12 9v-9m12 9v-9m12 9v-9m12 9v-9m12 9v-9" stroke="#c7b4ff" stroke-width="4"/>
+    <path id="arrow" d="M0 0l-10 -6v12z"/>
+    <g id="loop">
+      <path d="M10 -7a12 12 0 1 1-10 -5h3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M7 -12l-7 -4v8z" fill="currentColor"/>
+    </g>
+    <g id="robot">
+      <title>🤖 Model</title>
+      <path stroke="#a9c8e2" stroke-width="2" d="M0-8v-5"/>
+      <circle cy="-13" r="2.5" fill="#ff757c"/>
+      <rect x="-14" y="-3" width="28" height="10" rx="3" fill="#ff757c"/>
+      <rect x="-11" y="-9" width="22" height="21" rx="5" fill="#b9d7ef"/>
+      <rect x="-9" y="-6" width="18" height="10" rx="4" fill="#213451"/>
+      <circle cx="-4" cy="-1" r="2.3" fill="#84f7ff"/>
+      <circle cx="4" cy="-1" r="2.3" fill="#84f7ff"/>
+      <path d="M-4 8h8" stroke="#385274" stroke-width="3" stroke-linecap="round" stroke-dasharray=".5 3.5"/>
+    </g>
+    <g id="person">
+      <title>🙋 Operator</title>
+      <path d="M-10 13v-3a10 7 0 0 1 20 0v3z" fill="#b299fa"/>
+      <path d="M7 7q7-2 7-12" fill="none" stroke="#b299fa" stroke-width="5" stroke-linecap="round"/>
+      <path d="M14-5v-7m0 6-3-3" fill="none" stroke="#ffd080" stroke-width="3.5" stroke-linecap="round"/>
+      <circle cy="-4" r="8" fill="#ffcf74"/>
+      <path d="M-8-3a8.2 8.2 0 1 1 16 0Q6-5 5-8Q1-5-8-5z" fill="#a85f35"/>
+      <path d="M-3-3h.1M3-3h.1M-2 0q2 2 4 0" fill="none" stroke="#493324" stroke-width="1.6" stroke-linecap="round"/>
+    </g>
+    <g id="grade">
+      <rect width="179" height="48" rx="24" fill="#0d1624" stroke="currentColor" stroke-width="1.5"/>
+      <use href="#person" x="21" y="24"/>
+      <text class="step" x="42" y="30" style="fill:currentColor">optionally grades</text>
+    </g>
   </defs>
+  <style>
+    text {font: 500 16px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #e4edf6}
+    .label {font: 700 15px "SFMono-Regular", Consolas, monospace; letter-spacing: 1px; fill: #b4c8dc}
+    .strong {font-weight: 700; font-size: 18px; fill: #fff}
+    .small {font-size: 15px; fill: #c1d0e0}
+    .feedback {fill: none; stroke-width: 3.5; stroke-linecap: round}
+    .step {font-size: 15px; font-weight: 600}
+    .number {font: 700 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; text-anchor: middle}
+    .blue {fill: #87d6ff}
+    .mint {fill: #83f3cb}
+    .gold {fill: #ffd080}
+    .violet {fill: #d1bcff}
+    .wire {fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round}
+  </style>
 
-  <rect class="bg" x="0.5" y="0.5" width="831" height="453" rx="12"/>
+  <rect width="960" height="524" rx="16" fill="#0d1624"/>
+  <text class="strong mint" x="480" y="37" text-anchor="middle" style="font-size:26px">3 self-improving loops</text>
+  <rect x="16" y="66" width="928" height="346" rx="16" fill="url(#grid)" stroke="#589c91" stroke-width="2"/>
+  <rect x="38" y="51" width="223" height="30" fill="#0d1624"/>
+  <path class="wire" stroke="#83f3cb" d="M57 58h-6v16h6m9-16h6v16h-6"/>
+  <text class="label mint" x="85" y="71">TLDRACK HARNESS</text>
 
-  <!-- Row 1: agents, bridge, local review model -->
-  <rect class="box" x="24" y="92" width="148" height="72" rx="8"/>
-  <text class="name" x="98" y="123" text-anchor="middle">Your agents</text>
-  <text class="sub" x="98" y="146" text-anchor="middle">rack sessions</text>
+  <g transform="translate(30 76)">
+    <g text-anchor="middle">
+      <text class="label blue" x="135" y="32">TMUX SESSIONS</text>
+      <text class="label blue" x="383" y="32">LOCAL BRIDGE</text>
+      <text class="label violet" x="600" y="32">LOCAL MODEL</text>
+      <text class="label" x="800" y="32">RACK STATUS</text>
+    </g>
 
-  <path class="wire" d="M172 128H246" marker-end="url(#a)"/>
-  <text class="edge" x="209" y="118" text-anchor="middle">hooks</text>
+    <!-- Sessions and hook events -->
+    <path d="M24 62l13-12h193l12 12v122l-12 12H24z" fill="url(#steel)" stroke="#6c91b0"/>
+    <rect x="24" y="62" width="206" height="134" rx="7" fill="#0a1321" stroke="#83cdf3"/>
+    <use href="#slot" x="30" y="68"/>
+    <use href="#slot" x="30" y="106"/>
+    <use href="#slot" x="30" y="144"/>
+    <text x="58" y="90">Coordinator</text>
+    <path class="wire" d="M58 100v22h12" stroke="#87d6ff"/>
+    <text x="78" y="128">Workers</text>
+    <text x="58" y="166">Solo agents</text>
+    <path stroke="#60849c" stroke-width="4" d="M37 186h23m6 0h6m124 0h20"/>
+    <path class="wire" stroke="#87d6ff" d="M242 90h12q8 0 8 8v50q0 8-8 8h-12m0-33h74"/>
+    <use href="#arrow" x="322" y="123" class="blue"/>
+    <text class="small blue" x="289" y="110" text-anchor="middle">hooks</text>
 
-  <rect class="box" x="248" y="92" width="148" height="72" rx="8"/>
-  <text class="name" x="322" y="123" text-anchor="middle">The bridge</text>
-  <text class="sub" x="322" y="146" text-anchor="middle">one local page</text>
+    <!-- The bridge serves the browser and hands off finished turns. -->
+    <rect x="324" y="75" width="118" height="96" rx="9" fill="url(#steel)" stroke="#87d6ff" stroke-width="2"/>
+    <path d="M324 97h118m-79 0v74" stroke="#7196b4" stroke-width="1.5"/>
+    <path d="M336 86h16" stroke="#87d6ff" stroke-width="5" stroke-dasharray="1 7" stroke-linecap="round"/>
+    <path class="wire" d="M335 113h17m-17 14h12m-12 14h17m-17 14h11" stroke="#87d6ff"/>
+    <path class="wire" d="M380 121l11 11-11 11m19 0h16" stroke="#83f3cb" style="stroke-width:4"/>
+    <text x="383" y="202" text-anchor="middle">One browser tab</text>
+    <path class="wire" stroke="#b8acff" d="M443 123h89"/>
+    <use href="#arrow" x="539" y="123" class="violet"/>
+    <text class="small violet" x="490" y="110" text-anchor="middle">turn end</text>
 
-  <path class="wire" d="M396 128H470" marker-end="url(#a)"/>
-  <text class="edge" x="433" y="118" text-anchor="middle">turn end</text>
+    <g transform="translate(600 123)">
+      <use href="#pins"/><use href="#pins" transform="rotate(90)"/>
+      <use href="#pins" transform="rotate(180)"/><use href="#pins" transform="rotate(270)"/>
+      <rect x="-50" y="-50" width="100" height="100" rx="9" fill="#1e1b3b" stroke="#c7b4ff" stroke-width="2"/>
+      <rect x="-39" y="-39" width="78" height="78" rx="5" fill="url(#silicon)" stroke="#ad96ec"/>
+      <circle cx="-30" cy="-30" r="3" class="violet"/>
+      <text class="strong" y="8" text-anchor="middle" style="font-size:24px">Laya</text>
+    </g>
+    <path class="wire" stroke="#83f3cb" d="M659 123h14q10 0 10-10V88q0-10 10-10h24"/>
+    <path class="wire" stroke="#ffd080" d="M683 123v35q0 10 10 10h24"/>
+    <circle cx="683" cy="123" r="4" fill="#e4edf6"/>
+    <use href="#arrow" x="723" y="78" class="mint"/>
+    <use href="#arrow" x="723" y="168" class="gold"/>
+    <rect x="725" y="54" width="151" height="48" rx="8" fill="#113530" stroke="#83f3cb"/>
+    <path class="wire" d="M741 78l6 6 12-13" stroke="#83f3cb"/>
+    <text class="strong mint" x="769" y="84">Done</text>
+    <rect x="725" y="144" width="151" height="48" rx="8" fill="#372b1c" stroke="#ffd080"/>
+    <path class="wire" d="M748 158v11m0 7v1" stroke="#ffd080" style="stroke-width:4"/>
+    <text class="strong gold" x="764" y="174">Needs you</text>
+  </g>
 
-  <rect class="box" x="472" y="92" width="148" height="72" rx="8"/>
-  <text class="name" x="546" y="123" text-anchor="middle">Local model</text>
-  <text class="sub" x="546" y="146" text-anchor="middle">reads it for you</text>
+  <!-- Session naming -->
+  <path class="feedback" stroke="#87d6ff" d="M101 272v10m0 37v11M172 364h16M288 340c0-45-62-18-62-58"/>
+  <circle cx="101" cy="272" r="4" class="blue"/>
+  <use href="#loop" x="101" y="301" color="#87d6ff"/>
+  <text class="number blue" x="101" y="306">1</text>
+  <use href="#arrow" class="blue" transform="translate(101 339) rotate(90) scale(1.15)"/>
+  <use href="#arrow" class="blue" transform="translate(197 364) scale(1.15)"/>
+  <use href="#arrow" class="blue" transform="translate(226 273) rotate(-90) scale(1.15)"/>
+  <rect x="34" y="340" width="138" height="48" rx="10" fill="#132c43" stroke="#659ec4"/>
+  <use href="#robot" x="56" y="364"/>
+  <text class="step" x="76" y="370">gives name</text>
+  <use href="#grade" x="198" y="340" color="#87d6ff"/>
 
-  <!-- The verdict forks -->
-  <path class="wire-quiet" d="M620 110C648 110 646 56 674 56" marker-end="url(#aq)"/>
-  <rect class="quiet" x="676" y="20" width="132" height="72" rx="8"/>
-  <text class="name" x="742" y="51" text-anchor="middle">✅ Done</text>
-  <text class="sub" x="742" y="74" text-anchor="middle">nothing to read</text>
+  <!-- Turn classification and local training -->
+  <path class="feedback" stroke="#c7b4ff" d="M594 258c0 20-96-4-96 24m0 37v11M594 364h16M799 364h15M875 340c0-69-209-22-209-72"/>
+  <circle cx="594" cy="258" r="4" class="violet"/>
+  <use href="#loop" x="498" y="301" color="#d1bcff"/>
+  <text class="number violet" x="498" y="306">2</text>
+  <use href="#arrow" class="violet" transform="translate(498 339) rotate(90) scale(1.15)"/>
+  <use href="#arrow" class="violet" transform="translate(619 364) scale(1.15)"/>
+  <use href="#arrow" class="violet" transform="translate(823 364) scale(1.15)"/>
+  <use href="#arrow" class="violet" transform="translate(666 259) rotate(-90) scale(1.15)"/>
+  <rect x="401" y="340" width="193" height="48" rx="10" fill="#292242" stroke="#a88ade"/>
+  <use href="#robot" x="423" y="364"/>
+  <text class="step" x="443" y="370">gives classification</text>
+  <use href="#grade" x="620" y="340" color="#d1bcff"/>
+  <rect x="824" y="340" width="102" height="48" rx="10" fill="#292242" stroke="#a88ade"/>
+  <use href="#robot" x="847" y="364"/>
+  <text class="step" x="870" y="370">trains</text>
 
-  <path class="wire-you" d="M620 146C648 146 646 180 674 180" marker-end="url(#ay)"/>
-  <rect class="you" x="676" y="144" width="132" height="72" rx="8"/>
-  <text class="name" x="742" y="175" text-anchor="middle">⚠️ You</text>
-  <text class="sub" x="742" y="198" text-anchor="middle">only when needed</text>
-
-  <!-- Row 2: the label goes back into the model -->
-  <path class="wire" d="M742 216V294" marker-end="url(#a)"/>
-
-  <rect class="box" x="676" y="296" width="132" height="72" rx="8"/>
-  <text class="name" x="742" y="327" text-anchor="middle">Your label</text>
-  <text class="sub" x="742" y="350" text-anchor="middle">one tap</text>
-
-  <path class="wire" d="M676 332H622" marker-end="url(#a)"/>
-
-  <rect class="box" x="472" y="296" width="148" height="72" rx="8"/>
-  <text class="name" x="546" y="327" text-anchor="middle">Fine-tune</text>
-  <text class="sub" x="546" y="350" text-anchor="middle">on your machine</text>
-
-  <path class="wire" d="M546 296V166" marker-end="url(#a)"/>
-  <text class="edge" x="534" y="236" text-anchor="end">your next fine-tune</text>
-
-  <!-- Session naming and operator feedback -->
-  <path class="wire" d="M136 164V200Q136 210 146 210H278Q288 210 288 220V256" marker-end="url(#a)"/>
-  <rect class="box" x="216" y="258" width="144" height="82" rx="8"/>
-  <text class="name" x="288" y="283" text-anchor="middle">Auto-Name</text>
-  <text class="sub" x="288" y="305" text-anchor="middle"><tspan x="288">local or</tspan><tspan x="288" dy="18">subscription model</tspan></text>
-
-  <path class="wire" d="M216 299H187" marker-end="url(#a)"/>
-  <rect class="box" x="24" y="258" width="161" height="82" rx="8"/>
-  <text class="name" x="104" y="290" text-anchor="middle">Grade the name</text>
-  <text class="sub" x="104" y="315" text-anchor="middle">correct or incorrect</text>
-  <path class="wire" d="M69 258V166" marker-end="url(#a)"/>
-
-  <!-- What the loop means -->
-  <text class="lead" x="24" y="399">Agents work. You answer the ⚠️.</text>
-  <text class="line" x="24" y="428">Your turn grades tune the review model on your machine.</text>
+  <!-- Findings and lessons feed improvements back to the whole harness. -->
+  <path class="feedback" stroke="#83f3cb" d="M59 412v12m0 36q0 17 24 17h778q40 0 40-40v-15"/>
+  <circle cx="59" cy="412" r="4" class="mint"/>
+  <use href="#loop" x="59" y="442" color="#83f3cb"/>
+  <text class="number mint" x="59" y="447">3</text>
+  <use href="#arrow" class="mint" transform="translate(111 477) scale(1.2)"/>
+  <use href="#arrow" class="mint" transform="translate(385 477) scale(1.2)"/>
+  <use href="#arrow" class="mint" transform="translate(574 477) scale(1.2)"/>
+  <use href="#arrow" class="mint" transform="translate(901 413) rotate(-90) scale(1.2)"/>
+  <rect x="118" y="453" width="206" height="48" rx="10" fill="#133333" stroke="#67c6b0"/>
+  <text class="strong" x="221" y="483" text-anchor="middle">findings &amp; lessons</text>
+  <rect x="391" y="453" width="128" height="48" rx="10" fill="#133333" stroke="#67c6b0"/>
+  <use href="#robot" x="419" y="477"/>
+  <text class="strong mint" x="444" y="483">review</text>
+  <rect x="580" y="453" width="280" height="48" rx="10" fill="#133333" stroke="#67c6b0"/>
+  <text class="strong" x="720" y="483" text-anchor="middle">harness &amp; project upgrades</text>
 </svg>
