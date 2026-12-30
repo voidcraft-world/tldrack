@@ -317,7 +317,8 @@ describe('a session switch', () => {
 
         const press = (row: string, session = row, limit_ms = 10_000): Promise<Opened> =>
             open_terminal({ page: timed, heard, stand_ins, path: 'switch_return', button: session_row(timed, row).locator('.mark [role="img"]').first(), session, letters, limit_ms });
-        const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+        /** Does not keep the process: a test gives up on a socket that is held for a minute, and the journey must not sit that minute out. */
+        const wait = (ms: number): Promise<void> => new Promise((done) => { setTimeout(done, ms).unref(); });
 
         before(async () => {
             for (const session of [HERE, THERE]) await spawn_shell(session);
