@@ -1,4 +1,4 @@
-"""The REVIEW deck's eight routes and the agent rack's one (`rack`), as schemas/src/laya-review.ts states them.
+"""The REVIEW deck's nine routes and the agent rack's one (`rack`), as schemas/src/laya-review.ts states them.
 
 Stdlib only: owned by plugins/laya/README.md — see "Pure modules".
 
@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from laya_bridge import files, lab_files, ledger, review_data, review_log, rows, signals
+from laya_bridge import files, kev_votes, lab_files, ledger, review_data, review_log, rows, signals, study as blind_study
 from laya_bridge.envelope import Refusal, Response, error_response, ok_body, params_unavailable, refusal_response
 from laya_bridge.review_surfaces import REVIEW_SURFACES
 
@@ -32,6 +32,10 @@ MAX_SUBJECTS = 9
 RECENT_OFFSET = re.compile(r"[0-9]{1,6}")
 RECENT_OFFSET_MAX = 100_000
 
+#: `limit` on /review/kev. TS twins: schemas/src/laya-review.ts KEV_DIFFERENCES_DEFAULT, KEV_DIFFERENCES_MAX.
+KEV_DEFAULT_LIMIT = 100
+KEV_MAX_LIMIT = 200
+
 #: A `reviewResultSchema` refusal still carries its three result fields, each null.
 NO_RESULT: dict[str, None] = {"answer": None, "card": None, "stats": None}
 #: A `reviewRetestResultSchema` refusal, likewise.
@@ -39,6 +43,8 @@ NO_RETEST: dict[str, None] = {"retest": None, "stats": None}
 #: A `reviewStudyResultSchema` and a `reviewSignoffResultSchema` refusal, likewise.
 NO_STUDY: dict[str, None] = {"study": None, "stats": None}
 NO_SIGNOFF: dict[str, None] = {"signoff": None, "stats": None}
+#: A `kevStatusResultSchema` refusal, likewise.
+NO_KEV: dict[str, None] = {"status": None, "ungraded": None}
 
 #: What an UNDO of a row that is no label says it took back.
 UNDONE = {"retest": "retest undone", "study": "study grade undone", "signoff": "sign-off undone"}
@@ -282,6 +288,44 @@ def recent(
         held=[] if after is not None or offset else review_data.held_rows(snap, limit, todo, subject=subject, since=since),
         stats=review_data.stats(snap, base, loaded=loaded, now=now),
         sources=review_data.sources(snap),
+        generated_at=rows.utc_stamp(now),
+    )
+
+
+def kev_ungraded(base: Path | None, *, loaded: Mapping[str, str] | None = None) -> int | None:
+    """`kevStatusResultSchema.ungraded`: the differing turns in the list with no answer, None when the pairs do not read."""
+    if base is None or not params_ready(base):
+        return 0
+    if lab_files.read_kev_live(base) == ([], files.MISSING):  # the common case, asked by every open page: no deck is built
+        return 0
+    side = review_data.kev_side(review_data.snapshot(base, blind_study.RACK_SURFACE, loaded=loaded), base)
+    return side.ungraded if side.readable else None
+
+
+def kev(
+    base: Path | None, query: Mapping[str, Any] | None, *, loaded: Mapping[str, str] | None = None, now: datetime | None = None
+) -> Response:
+    """GET /review/kev: the turns where Kev's ✅ and Laya's differ, a sample of those where both agree, and the running
+    score (`kev_votes.py`). Each is answered like a RECENT row, through `answer` and `undo`. It reads files and asks no
+    model."""
+    try:
+        raw_limit = _query_value(_check_query(query, ("limit",)), "limit")
+        if raw_limit is not None and (not RECENT_LIMIT.fullmatch(raw_limit) or not 1 <= int(raw_limit) <= KEV_MAX_LIMIT):
+            raise bad_request("bad_query", f"limit must be a whole number from 1 to {KEV_MAX_LIMIT}")
+        limit = KEV_DEFAULT_LIMIT if raw_limit is None else int(raw_limit)
+    except Refusal as refusal:
+        return refusal_response(refusal)
+    if not params_ready(base):
+        return unavailable()
+    assert base is not None
+    snap = review_data.snapshot(base, blind_study.RACK_SURFACE, loaded=loaded)
+    side = review_data.kev_side(snap, base)
+    return 200, ok_body(
+        f"{side.ungraded} to grade",
+        rows=[review_data.kev_row(snap, pair) for pair in side.listed[:limit]],
+        total=len(side.listed),
+        score=kev_votes.score(side.found, snap.fold.labels) if side.readable else None,
+        sources={**review_data.sources(snap), "kev_live": side.code},
         generated_at=rows.utc_stamp(now),
     )
 

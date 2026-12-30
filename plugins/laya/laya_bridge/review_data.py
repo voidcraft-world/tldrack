@@ -119,7 +119,20 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from laya_bridge import agreement, files, label_budget, lab_files, landing, ledger, paths, review_log, rows, signals, study
+from laya_bridge import (
+    agreement,
+    files,
+    kev_votes,
+    label_budget,
+    lab_files,
+    landing,
+    ledger,
+    paths,
+    review_log,
+    rows,
+    signals,
+    study,
+)
 from laya_bridge.files import clip, is_p, utf16_len, utf16_tail
 from laya_bridge.review_log import OperatorFold
 from laya_bridge.review_surfaces import REVIEW_SURFACES, ReviewSurface, surface_for_suite
@@ -661,6 +674,11 @@ class Items:
     golden_batched: frozenset[str] = frozenset()
     #: Texts left out because their newest verdict judged a turn written for another agent (module docstring).
     agent_turns: int = 0
+    #: What RECENT shows of each live decision with a verdict (`_recent_meta`), by decision_id: `recent` has only the
+    #: newest one of each text, and Kev's pairs name the one they were made on (`kev_row`).
+    metas: dict[str, dict] = field(default_factory=dict)
+    #: The keys of ledger turns nobody is dealt: written for another agent, or a text the surface does not admit.
+    undealt: frozenset[str] = frozenset()
     #: The surface's open blind study (the module doc: THE BLIND STUDY): none of its keys is in `items` or `recent`.
     study: study.Study = study.NONE
 
@@ -990,6 +1008,7 @@ def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | No
     recent.sort(key=lambda pair: (pair[1]["at"], pair[0]), reverse=True)
 
     verdicts: dict[str, Verdict] = {}
+    metas: dict[str, dict] = {}
     decision_laya: dict[str, dict] = {}
     dated: dict[str, list[tuple[str, str]]] = {}
     for decision_id, entry in folded.items():
@@ -1002,7 +1021,13 @@ def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | No
             key, found["p"] >= found["threshold"], "shown" in entry["actions"], landed.get(decision_id)
         )
         decision_laya[decision_id] = found
+        metas[decision_id] = _recent_meta(decision, spec) or {}
         dated.setdefault(key, []).append((decision["at"], decision_id))
+    refused = {
+        key
+        for key, entry in newest.items()
+        if key not in all_texts and isinstance(state := entry["decision"].get("state"), str) and state and not spec.admits(state)
+    }
     decisions_of = {key: tuple(decision_id for _at, decision_id in sorted(pairs, reverse=True)) for key, pairs in dated.items()}
     return Items(
         spec,
@@ -1025,6 +1050,8 @@ def _build_items(base: Path, spec: ReviewSurface, loaded: Mapping[str, str] | No
         golden_public=golden_public,
         golden_batched=batched,
         agent_turns=len(agent_keys & all_texts.keys()),
+        metas=metas,
+        undealt=frozenset(agent_keys | refused),
         study=drawn,
     )
 
@@ -1727,6 +1754,101 @@ def parse_recent_cursor(token: str, order: str) -> tuple[float, str, str] | None
     return float(match["distance"] or 0.0), match["at"], match["key"]
 
 
+def _done_now(spec: ReviewSurface, meta: Mapping[str, Any]) -> float:
+    return meta["done_threshold"] if meta["done_threshold"] is not None else spec.default_done_threshold
+
+
+def recent_row(snap: Snapshot, key: str, meta: Mapping[str, Any]) -> dict:
+    """`reviewRecentRowSchema` for one verdict: `meta` is a `_recent_meta` with its `text` and `read`."""
+    found, current, done_at = card(snap, key), snap.fold, _done_now(snap.spec, meta)
+    cut, delta = edge_of(meta["p"], meta["threshold"], done_at)
+    live = current.live_answer(key) if current.answered(key) else None
+    return {
+        "key": key,
+        "decision_id": meta["decision_id"],
+        "at": meta["at"],
+        "subject": meta["subject"],
+        "conversation": meta["conversation"],
+        "p": meta["p"],
+        "threshold": meta["threshold"],
+        "done_threshold": meta["done_threshold"],
+        "mark": band_of(meta["p"], meta["threshold"], meta["done_threshold"]),
+        "band": band_of(meta["p"], meta["threshold"], done_at),
+        "edge": {"cut": cut, "delta": round(delta, 4)},
+        "model": meta["model"],
+        "checkpoint": meta["checkpoint"],
+        "text": utf16_tail(meta["text"], CARD_TEXT_MAX),
+        "text_chars": utf16_len(meta["text"]),
+        "read": dict(meta["read"]) if meta["read"] else None,
+        "stratum": found["stratum"] if found else None,
+        "reference_open": found["reference"]["open"] if found else None,
+        "great_example": current.examples.get(key, {}).get("great_example", False),
+        "operator": review_log.answer_ref(live) if live is not None else None,
+    }
+
+
+# ── Kev beside Laya ───────────────────────────────────────────────────────────
+# Which pairs count, the agreed sample and the score: owned by kev_votes.py — see the note there. Here they meet the
+# ledger's text and the operator's answers.
+
+
+@dataclass(frozen=True)
+class KevSide:
+    """`code`: how the pairs read. `listed`: the pairs whose text the deck still has a card for, unanswered ones first and
+    each half newest first. A pair whose text has aged out is in `found`, so in the score, and not in `listed`."""
+
+    code: str
+    found: kev_votes.Compared
+    listed: tuple[kev_votes.Pair, ...] = ()
+    #: The differing ones of `listed` with no answer.
+    ungraded: int = 0
+
+    @property
+    def readable(self) -> bool:
+        return self.code in (files.OK, files.MISSING)  # no file yet is no turn yet
+
+
+def kev_side(snap: Snapshot, base: Path) -> KevSide:
+    """The pairs of Kev's reader against this snapshot. It reads files only."""
+    pairs, code = lab_files.read_kev_live(base)
+    items, addressees = snap.items.items, addressees_now()
+    # A turn that left the ledger is in no snapshot, so who it was for is asked by its decision.
+    gone = {pair["key"] for pair in pairs if pair["key"] not in items and for_agent(addressees, pair)}
+    found = kev_votes.compared(pairs, snap.items.study.held | snap.items.undealt | gone)
+    listed = [pair for pair in (*found.differ, *found.agreed) if pair["key"] in items]
+    listed.sort(key=lambda pair: (pair["at"], pair["decision_id"]), reverse=True)
+    listed.sort(key=lambda pair: snap.fold.answered(pair["key"]))  # stable: each half stays newest first
+    ungraded = sum(kev_votes.differs(pair) and not snap.fold.answered(pair["key"]) for pair in listed)
+    return KevSide(code, found, tuple(listed), ungraded)
+
+
+def kev_row(snap: Snapshot, pair: kev_votes.Pair) -> dict:
+    """`kevDifferenceRowSchema`. The verdict is the pair's own; its session and its ⚠️ cut, which a pair does not carry,
+    are its decision's, else the newest one's on the same text, else none and the surface's default."""
+    item, metas = snap.items.items[pair["key"]], snap.items.metas
+    newest = next(iter(snap.items.decisions_of.get(pair["key"], ())), "")
+    known = metas.get(pair["decision_id"]) or metas.get(newest) or {}
+    meta = {
+        "decision_id": pair["decision_id"],
+        "at": pair["at"],
+        "subject": known.get("subject"),
+        "conversation": known.get("conversation"),
+        "p": pair["served_p"],
+        "threshold": known.get("threshold", snap.spec.default_threshold),
+        "done_threshold": pair["served_done_threshold"],
+        "model": pair["served_model"],
+        "checkpoint": pair["served_checkpoint"],
+        "text": item.text,
+        "read": item.read,
+    }
+    kev = {"finalist": pair["finalist"], "p": pair["p"], "cut": pair["cut"], "ms": pair["ms"]}
+    return {
+        **recent_row(snap, pair["key"], meta),
+        "laya_checked": kev_votes.laya_checked(pair),
+        "kev": {**kev, "checked": kev_votes.kev_checked(pair)},
+    }
+
+
 def recent_rows(
     snap: Snapshot,
     limit: int,
@@ -1771,9 +1893,6 @@ def recent_rows(
         raise ValueError("recent_rows after must be a cursor of this order")
     spec, current = snap.spec, snap.fold
 
-    def done_now(meta: Mapping[str, Any]) -> float:
-        return meta["done_threshold"] if meta["done_threshold"] is not None else spec.default_done_threshold
-
     floor = _at_number(since) if since else None
     picked = [
         pair
@@ -1782,7 +1901,7 @@ def recent_rows(
         and (subject is None or pair[1]["subject"] in subject)
         and (floor is None or _at_number(pair[1]["at"]) >= floor)
     ]
-    distance = {key: edge_distance(meta, done_now(meta)) for key, meta in picked} if order == "edge" else {}
+    distance = {key: edge_distance(meta, _done_now(spec, meta)) for key, meta in picked} if order == "edge" else {}
     if order == "edge":  # sorted() is stable, so equal distances keep the newest-first order
         picked = sorted(picked, key=lambda pair: distance[pair[0]])
     rest = picked
@@ -1804,9 +1923,8 @@ def recent_rows(
     needs = dict.fromkeys(spec.needs, 0)
     skipped = 0
     for key, meta in page:
-        found = card(snap, key)
-        band = band_of(meta["p"], meta["threshold"], done_now(meta))
-        cut, delta = edge_of(meta["p"], meta["threshold"], done_now(meta))
+        row = recent_row(snap, key, meta)
+        band = row["band"]
         live = current.live_answer(key) if current.answered(key) else None
         tally[band]["n"] += 1
         if live is not None and live["answer"] == "skip":
@@ -1816,31 +1934,7 @@ def recent_rows(
             tally[band]["open"] += 1 if live["open"] else 0
             if live.get("needs") in needs:
                 needs[live["needs"]] += 1
-        text = utf16_tail(meta["text"], CARD_TEXT_MAX)
-        out.append(
-            {
-                "key": key,
-                "decision_id": meta["decision_id"],
-                "at": meta["at"],
-                "subject": meta["subject"],
-                "conversation": meta["conversation"],
-                "p": meta["p"],
-                "threshold": meta["threshold"],
-                "done_threshold": meta["done_threshold"],
-                "mark": band_of(meta["p"], meta["threshold"], meta["done_threshold"]),
-                "band": band,
-                "edge": {"cut": cut, "delta": round(delta, 4)},
-                "model": meta["model"],
-                "checkpoint": meta["checkpoint"],
-                "text": text,
-                "text_chars": utf16_len(meta["text"]),
-                "read": dict(meta["read"]) if meta["read"] else None,
-                "stratum": found["stratum"] if found else None,
-                "reference_open": found["reference"]["open"] if found else None,
-                "great_example": current.examples.get(key, {}).get("great_example", False),
-                "operator": review_log.answer_ref(live) if live is not None else None,
-            }
-        )
+        out.append(row)
     summary = {
         "n": len(out),
         "skipped": skipped,
