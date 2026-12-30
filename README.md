@@ -3,7 +3,7 @@
 <p align="center">TLDRack brings Claude Code and Codex into one browser tab. Laya flags replies that need you.</p>
 
 <p align="center">
-  <a href="docs/architecture.svg"><img src="docs/architecture.svg" width="900" alt="How TLDRack works. Hooks connect tmux sessions to the local bridge. Laya scores finished turns. Name corrections feed back into session labels, turn grades fine-tune Laya locally, and lessons from findings and reviews guide future runs across the harness."></a>
+  <a href="docs/architecture.svg"><img src="docs/architecture.svg" width="900" alt="How TLDRack works. Hooks connect tmux sessions to the local bridge. Laya scores finished turns. Your feedback drives three self-improving loops. You correct session names, grade turns to fine-tune Laya locally, and keep lessons from findings and reviews to guide future runs across the harness."></a>
 </p>
 
 Give a coordinator a plan, run a playbook across projects, or jump into any agent’s terminal.
@@ -15,7 +15,7 @@ for future workers or turn it into a project test or a hook in the harness.
 <table>
   <tr><th colspan="2">The rack</th></tr>
   <tr>
-    <td colspan="2" align="center"><a href="docs/img/readme/rack-edited.webp"><img src="docs/img/readme/rack-edited.webp" width="850" alt="A live three-column rack. The left column groups workers under their coordinator, the center shows its terminal, and the right shows the 3D office and a plan with 26 of 27 steps complete."></a></td>
+    <td colspan="2" align="center"><a href="docs/img/readme/rack-edited.webp"><img src="docs/img/readme/rack-edited.webp" width="850" alt="The rack shows sessions grouped by project on the left, the selected agent’s terminal in the center, and the 3D office, activity breakdown and plan progress on the right."></a></td>
   </tr>
   <tr><th>Playbooks</th><th>Plans</th></tr>
   <tr>
