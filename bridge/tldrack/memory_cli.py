@@ -38,8 +38,9 @@ nothing can take it back (`rack_db.py`, the findings' triggers). The cue says so
 when it writes the report, and because a client that reviews the command judges it by what it can see. A command that the
 client denied never ran, so nothing here can say `unsaved`: the cue and the help say it instead. Neither is a permission.
 
-`fixed` CLAIMS A FIX, and moves no state: the operator decides. Its retry id is the digest of the finding and the pull
-request, so running it again is safe and there is no id to keep.
+`fixed` CLAIMS A FIX, and moves no state: the operator decides. With `--proof` it also asks to resolve the problem, which the
+bridge does only once GitHub shows that the fix landed. The claim is stored either way, and a problem that stays as it is exits 1
+with the reason. Its retry id is the digest of the finding and the fix, so running it again is safe and there is no id to keep.
 
 UNSAVED IS SAID. Only a receipt is a save. Everything else but a known problem exits 1 with a line that starts with `unsaved` or, when the
 answer was lost, `not confirmed`, then the one thing that is safe to do next (`FINDING_NEXT`).
@@ -75,7 +76,7 @@ from tldrack.findings import (
     FindingSubmission,
     submission_request,
 )
-from tldrack.mission_cli import BridgeRefused, MissingRoute, call
+from tldrack.mission_cli import BRIDGE_TIMEOUT_SECONDS, BridgeRefused, MissingRoute, call
 from tldrack.shared_memory import MEMORY_LIST_DEFAULT, MEMORY_LIST_MAX, MEMORY_REV_MAX, MEMORY_ROUTE, MEMORY_SCOPES
 
 #: The exit of a write refused for a stale rev: reread, then decide. Every other refusal exits 1.
@@ -117,7 +118,23 @@ FINDING_NEXT: Mapping[str, str] = MappingProxyType(
     }
 )
 #: What differs for a fix claim. The other refusals say the same of both.
-CLAIM_HANDOFF = "Say in your reply that the fix is not recorded, and name the pull request."
+CLAIM_HANDOFF = "Say in your reply that the fix is not recorded, and name it."
+#: The bridge asks GitHub before it resolves, and gives up in less (fixes/landed.py READ_SECONDS).
+RESOLVE_SECONDS = 40.0
+#: What to say of each of FINDING_RESOLUTIONS but `resolved`.
+NOT_RESOLVED: Mapping[str, str] = MappingProxyType(
+    {
+        "not_landed": "that fix is not on the default branch yet. Once it is, run the same command again",
+        "unproven": "GitHub did not say whether that fix is on the default branch. Run the same command again in a minute",
+        "not_served": "that fix is on GitHub in no repository that this rack serves. The operator decides",
+        "came_back": "it was reported again after it was resolved. The operator decides",
+        "decided": "the operator has dismissed it, or reopened it after it was resolved. They decide",
+        "other_fix": "another fix was named after this one. The operator decides",
+        "new_report": "it was reported again after you named this fix. The operator decides",
+        "changed": "the problem changed while GitHub was asked. Run the same command again",
+        "full": "nothing has room for one more decision. The operator decides",
+    }
+)
 CLAIM_NEXT: Mapping[str, str] = MappingProxyType(
     {
         "off": f"only the operator switches it on; after that, `RETRY` is safe. {CLAIM_HANDOFF}",
@@ -393,6 +410,7 @@ class Sending:
     #: The next step after each refusal, and what to tell the operator when there is none.
     next_steps: Mapping[str, str]
     handoff: str
+    timeout: float = BRIDGE_TIMEOUT_SECONDS
 
 
 def send(sending: Sending) -> dict[str, Any]:
@@ -400,7 +418,7 @@ def send(sending: Sending) -> dict[str, Any]:
     again = f"Run `{sending.retry}` once more{sending.with_it}: it is never stored twice. If that is no save either: {sending.handoff}"
     unconfirmed = f"It may be stored or not. {again}"
     try:
-        receipt = call(sending.route, sending.body, missing=MISSING_FINDINGS_ROUTE)
+        receipt = call(sending.route, sending.body, missing=MISSING_FINDINGS_ROUTE, timeout=sending.timeout)
     except BridgeRefused as err:
         if err.code is not None and err.code in sending.next_steps:
             next_step = sending.next_steps[err.code].replace("RETRY", sending.retry).replace("SAVED_ID", str(err.body.get("id")))
@@ -551,28 +569,53 @@ def finding_command(retry_id: str | None, is_new: bool) -> None:
 
 @memory.command(name="fixed")
 @click.argument("finding_id", metavar="ID")
-@click.option("--pr", "pull_request", required=True, help="The https link of the pull request that fixes it.")
-def fixed_command(finding_id: str, pull_request: str) -> None:
-    """Say that a pull request of yours fixes the finding ID. Prints the id.
+@click.option("--pr", "pull_request", metavar="URL", help="The https link of the pull request that fixes it.")
+@click.option("--commit", metavar="URL", help="Instead of --pr: the https link of the commit that fixed it with no pull request.")
+@click.option(
+    "--proof",
+    metavar="TEXT",
+    help="It has landed, and this is what you saw that shows it is fixed: resolve it. With `-` it is read from stdin.",
+)
+def fixed_command(finding_id: str, pull_request: str | None, commit: str | None, proof: str | None) -> None:
+    """Say that a pull request or a commit fixes the finding ID. Prints the id.
 
-    The finding stays as it is until the operator has looked. Running the same command again is safe.
+    The finding stays as it is until the operator has looked. With --proof the rack resolves it now, if GitHub shows that the fix
+    is on the default branch. Look at the code there first: the rack cannot tell whether it fixes this bug, and the operator
+    reads your proof. Running the same command again is safe.
     """
-    said = json.dumps([finding_id, pull_request])
+    if (pull_request is None) == (commit is None):
+        raise click.UsageError("name one: --pr or --commit")
+    ref = pull_request or commit or ""
+    said = json.dumps([finding_id, ref])
+    shown = sys.stdin.read().strip() if proof == "-" else proof
     try:
         claim = FindingFixClaim(
-            f"x-{hashlib.sha256(said.encode('utf-8', 'surrogatepass')).hexdigest()[:32]}", finding_id, pull_request
+            f"x-{hashlib.sha256(said.encode('utf-8', 'surrogatepass')).hexdigest()[:32]}", finding_id, ref, shown
         )
     except FindingRefused as refusal:
         unsaved(refusal.message, CLAIM_NEXT["invalid"], refusal.reply())
+    resolves = claim.proof is not None
     receipt = send(
         Sending(
             FINDINGS_FIX_ROUTE,
-            {"submission_id": claim.submission_id, "id": claim.id, "ref": claim.ref},
-            retry=f"tldrack memory fixed {claim.id} --pr '{claim.ref}'",
-            with_it="",
+            {
+                "submission_id": claim.submission_id,
+                "id": claim.id,
+                "ref": claim.ref,
+                **({"proof": claim.proof} if resolves else {}),
+            },
+            retry=f"tldrack memory fixed {claim.id} {'--pr' if commit is None else '--commit'} '{claim.ref}'{' --proof -' if resolves else ''}",
+            with_it=" with the same proof" if resolves else "",
             next_steps=CLAIM_NEXT,
             handoff=CLAIM_HANDOFF,
+            timeout=RESOLVE_SECONDS if resolves else BRIDGE_TIMEOUT_SECONDS,
         )
     )
     click.echo(receipt["id"])
-    click.echo("claimed already, by an earlier run" if receipt.get("replayed") else "claimed: the operator decides", err=True)
+    if not resolves:
+        click.echo("claimed already, by an earlier run" if receipt.get("replayed") else "claimed: the operator decides", err=True)
+    elif receipt.get("resolution") == "resolved":
+        click.echo("resolved", err=True)
+    else:
+        why = NOT_RESOLVED.get(str(receipt.get("resolution")), "the bridge did not say why. The operator decides")
+        raise click.ClickException(f"claimed, and not resolved: {why}.")

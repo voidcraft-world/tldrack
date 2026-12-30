@@ -801,6 +801,10 @@ class LeadService:
         root = _absolute(row["path"]) if row is not None else None
         return str(root) if root is not None else None
 
+    def repository_keys(self) -> list[str]:
+        """The key of every repository the worktree plugin serves."""
+        return [r["key"] for r in self._repos() or []]
+
     def _repo_root(self, run: Mapping) -> str:
         """The main checkout of the run's repository: where its workers branch from. A run with no repo
         (started before V4, or on a plugin without `/repos`) reads as the plugin's first repository."""

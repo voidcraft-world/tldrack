@@ -10,6 +10,7 @@ import json
 import re
 import urllib.error
 import urllib.request
+from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
@@ -21,6 +22,7 @@ from tldrack.findings import (
     FINDING_EVIDENCE_MAX_BYTES,
     FINDING_ID_RE,
     FINDING_REFUSALS,
+    FINDING_RESOLUTIONS,
     FINDING_SUBMISSION_ID_RE,
     FINDING_SUBMISSION_MAX_BYTES,
     FindingDecision,
@@ -36,6 +38,7 @@ from tldrack.memory_cli import (
     FINDING_EXAMPLE,
     FINDING_NEXT,
     HANDOFF,
+    NOT_RESOLVED,
     OBSERVATIONS_PREFIX,
     memory,
 )
@@ -605,6 +608,31 @@ def test_a_fix_is_claimed_once_however_often_it_is_run_and_decides_nothing(rack)
     assert run(rack, "rs-dev-b", "fixed", first, "--pr", FIX[:-1] + "8").exit_code == 0 and found(rack) == 3
     told = assert_known(submit(rack, report=ALIKE, session="rs-dev-d"), first)
     assert "a session says this fixes it" in told
+
+
+def test_a_fix_with_a_proof_resolves_once_it_has_landed(rack, monkeypatch):
+    first = submit(rack).stdout.strip()
+    says = {"served": True, "state": "open"}
+    landed = SimpleNamespace(serves=lambda _link: says["served"], state=lambda _link: says["state"])
+    monkeypatch.setattr(rack.handler.findings, "landed", landed)
+    proof = ("fixed", first, "--commit", FIX, "--proof", "The label is there")
+    early = run(rack, "rs-dev-b", *proof)
+    assert early.exit_code == 1 and early.stdout.strip() == first and "not on the default branch yet" in early.stderr
+    assert finding_of(rack, first)["state"] == "open"
+    says["state"] = "landed"
+    done = run(rack, "rs-dev-b", *proof)
+    assert done.exit_code == 0 and done.stderr.strip() == "resolved"
+    stands = finding_of(rack, first)
+    assert (stands["state"], stands["decided_by"], stands["fix"]["ref"]) == ("resolved", "agent", FIX)
+
+
+def test_every_reason_not_to_resolve_has_its_words():
+    assert set(NOT_RESOLVED) == set(FINDING_RESOLUTIONS) - {"resolved"}
+
+
+@pytest.mark.parametrize("args", [(), ("--pr", FIX, "--commit", FIX), ("--proof", "p")])
+def test_a_fix_is_named_once(rack, args):
+    assert run(rack, "rs-dev-a", "fixed", "f-0123456789ab", *args).exit_code == 2
 
 
 @pytest.mark.parametrize(

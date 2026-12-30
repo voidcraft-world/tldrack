@@ -95,7 +95,7 @@ class Asker:
             return origin
 
         roots = {KEY: "/fixture/recipe-box"} if roots is None else roots
-        self.fixes = LandedFixes(gh or self.hub, roots.get, git=git, clock=self.clock)
+        self.fixes = LandedFixes(gh or self.hub, roots.get, keys=lambda: roots, git=git, clock=self.clock)
 
     def read(self, *fixes: str | dict) -> list[tuple[str, str | None]]:
         body = {"fixes": [{"ref": fix} if isinstance(fix, str) else fix for fix in fixes]}
@@ -110,6 +110,15 @@ def asker() -> Asker:
 
 
 # ── what an answer means ────────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_a_fix_is_served_when_a_repository_of_this_bridge_holds_it_and_github_is_not_asked(asker):
+    serves, link = asker.fixes.serves, f"https://github.com/{REPO}"
+    assert serves(f"{link}/pull/7") and serves(f"{link.replace(REPO, REPO.upper())}/commit/{'a' * 40}")
+    assert not any(map(serves, (f"{link}-2/pull/7", "https://example.com/pull/7", f"{link}/issues/7", "a" * 40)))
+    assert not Asker(roots={}).fixes.serves(f"{link}/pull/7")
+    assert not Asker(origin=(1, "")).fixes.serves(f"{link}/pull/7")
+    assert asker.hub.calls == []
 
 
 def test_a_page_of_fixes_gets_four_honest_answers(asker):

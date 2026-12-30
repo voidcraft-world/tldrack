@@ -48,6 +48,8 @@ export interface Problem {
     last: number;
     /** When it was last resolved or dismissed; null when it never was, or an older bridge does not say. */
     settled: number | null;
+    /** A session resolved it, with the proof of a fix that had landed. */
+    by_agent: boolean;
     /** The sessions it was seen in, each once, by lineage. */
     places: readonly FindingRecord['source'][];
 }
@@ -77,6 +79,7 @@ function problem_of(id: string, findings: Problem['findings']): Problem {
         first: Math.min(...findings.map(({ created_at }) => created_at)),
         last: Math.max(...findings.map(({ created_at, seen_at = created_at }) => seen_at)),
         settled: times.length ? Math.max(...times) : null,
+        by_agent: findings.some(({ state, decided_by }) => state === 'resolved' && decided_by === 'agent'),
         places: [...new Map(findings.map(({ source }) => [source.lineage, source])).values()],
     };
 }

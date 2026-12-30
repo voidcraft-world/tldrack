@@ -125,6 +125,25 @@ def rack(build) -> Findings:
     return build()
 
 
+class OnGitHub:
+    """What GitHub says of every fix, and which this rack serves. `asked` is what it was asked."""
+
+    def __init__(self, state: str, served: bool) -> None:
+        self.says, self.served, self.asked = state, served, []
+
+    def serves(self, _link: str) -> bool:
+        return self.served
+
+    def state(self, link: str) -> str:
+        self.asked.append(link)
+        return self.says
+
+
+def on_github(findings: Findings, state: str = "landed", *, served: bool = True) -> OnGitHub:
+    findings.rack.handler.findings.landed = said = OnGitHub(state, served)
+    return said
+
+
 def start_turn(findings: Findings, tmp_path: Path, turn: str, *, conversation: str = CONVERSATION, hook: str = CONVERSATION):
     """rs-dev-a's agent is in the turn its transcript entry `turn` opened, as its hooks say."""
     path = tmp_path / ".claude-a" / f"{conversation}.jsonl"
@@ -175,6 +194,7 @@ def test_the_exchange_replays_over_http(build, tmp_path, steps, as_said):
         elif "submit" in step:
             got = findings.submit(step["submit"], who)
         elif "fix" in step:
+            on_github(findings, {None: "landed", "not_landed": "open"}[step.get("unproven")])
             got = findings.fix(step["fix"], session, headers={} if session else OPERATOR)
         elif "act" in step:
             got = findings.act(step["act"], {} if session else None, pane=PANE_OF[session] if session else None)
@@ -245,6 +265,33 @@ def test_a_fix_claim_is_stamped_with_the_session_of_its_pane_and_decides_nothing
     assert (entry["source"]["lineage"], entry["run"]) == (LINEAGE_B, {"id": "R1221-0a0a", "step": "S2"})
     assert (detail["finding"]["state"], detail["finding"]["decided_at"]) == ("open", None)
     assert rack.counts()[1]["problems"] == {"open": 0, "fix_waits": 1, "came_back": 0}
+
+
+@pytest.mark.parametrize(
+    "state, served, resolution, stands",
+    [
+        ("landed", True, "resolved", "resolved"),
+        ("open", True, "not_landed", "open"),
+        ("closed", True, "not_landed", "open"),
+        ("unknown", True, "unproven", "open"),
+        ("landed", False, "not_served", "open"),
+    ],
+)
+def test_a_claim_with_a_proof_resolves_only_what_github_shows_has_landed_here(rack, state, served, resolution, stands):
+    finding = rack.made()
+    github = on_github(rack, state, served=served)
+    said = rack.fix({**claim(finding), "proof": "The label is there"}, "rs-dev-b")
+    assert said == (200, {"ok": True, "id": finding, "rev": 2, "replayed": False, "resolution": resolution})
+    assert rack.read(f"id={finding}")[1]["finding"]["state"] == stands
+    assert github.asked == (["https://example.com/pull/7"] if served else [])
+
+
+def test_github_is_asked_of_no_claim_that_is_refused_or_has_no_proof(rack):
+    finding, github = rack.made(), on_github(rack)
+    rack.fix(claim(finding))
+    assert rack.fix({**claim("f-000000000000"), "proof": "p"})[1]["code"] == "unknown_finding"
+    assert rack.fix({**claim(finding), "proof": "p"}, None)[1]["code"] == "no_writer"
+    assert github.asked == [] and rack.read(f"id={finding}")[1]["finding"]["state"] == "open"
 
 
 def test_the_turn_is_the_one_the_agent_is_in(build, tmp_path):

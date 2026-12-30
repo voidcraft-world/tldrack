@@ -32,7 +32,12 @@ receipt and another body under that id is a conflict. A note is promoted once pe
 one landed.
 
 FULL IS A REFUSAL, NEVER AN EVICTION, on every cap. Nothing here removes a row, so the last FINDING_STORE_DECISION_BYTES
-of the store are kept for links, ungroups and decisions: a store that agents filled still takes what the operator decides.
+of the store are kept for the operator's links, ungroups and decisions: a store that agents filled still takes what the operator decides.
+
+A SESSION RESOLVES ONLY WHAT HAS LANDED (`claim_landed`). A claim with a proof asks for it, and the route asks GitHub first. It
+is resolved in the transaction of the claim, whole, with the session as the actor and its proof as the reason. What the operator
+decided stands: a problem that came back, was dismissed, or was reopened after a resolve is left to them. That the fix is of
+this problem is the session's word, so the page marks it, and a REOPEN takes it back for good.
 
 WHO IS THE CALLER'S TO PROVE. `FindingProducer` is what the bridge resolved (the pane's lineage, the audit), never a
 field of a request: a submission that names an author, a source or a state is refused. `promote`, `link`, `ungroup`,
@@ -109,6 +114,19 @@ FINDING_STATES = ("open", "deferred", "resolved", "dismissed")
 FINDING_DECISIONS = ("defer", "resolve", "dismiss", "reopen")
 FINDING_STANDINGS = ("came_back", "fix_waits", "open", "deferred", "resolved", "dismissed")
 FINDING_STRENGTHS = ("strong", "weak")
+#: What came of a claim that asks to resolve: `resolved`, or why it is only claimed.
+FINDING_RESOLUTIONS = (
+    "resolved",
+    "not_landed",
+    "unproven",
+    "not_served",
+    "came_back",
+    "decided",
+    "other_fix",
+    "new_report",
+    "changed",
+    "full",
+)
 #: What each decision applies to, and the state it leaves.
 FINDING_TRANSITIONS: Mapping[str, tuple[tuple[str, ...], str]] = MappingProxyType(
     {
@@ -385,11 +403,13 @@ _CLAIM = "claim:"
 
 @dataclass(frozen=True)
 class FindingFixClaim:
-    """A session's word that the pull request at `ref` fixes a finding."""
+    """A session's word that the pull request or the commit at `ref` fixes a finding. With a `proof` it also says that it has
+    landed, and asks to resolve the problem. The proof is no part of the digest: a claim that was made first can ask later."""
 
     submission_id: str
     id: str
     ref: str
+    proof: str | None = None
 
     def __post_init__(self) -> None:
         if not _matches(FINDING_SUBMISSION_ID_RE, self.submission_id):
@@ -397,6 +417,8 @@ class FindingFixClaim:
         _id("id", self.id)
         if not is_link(self.ref):
             raise _invalid("a claimed fix is the https link of a pull request")
+        if self.proof is not None:
+            _text("proof", self.proof, FINDING_NOTE_MAX_BYTES)
 
     def digest(self) -> str:
         said = compact_json({"submission_id": self.submission_id, "id": self.id, "ref": self.ref})
@@ -546,6 +568,7 @@ class FindingFacts:
     created_at: float
     fix: Mapping[str, Any] | None = None
     decided_at: float | None = None
+    decided_by: str | None = None
     seen_at: float
 
 
@@ -566,7 +589,8 @@ class FindingRecord(FindingFacts):
         head = {"id": self.id, "seq": self.seq, "rev": self.rev, "state": self.state}
         tail = {"repeats": self.repeats, "created_at": self.created_at, "updated_at": self.updated_at}
         problem = {"same_as": self.same_as, "fix": self.fix, "decided_at": self.decided_at, "seen_at": self.seen_at}
-        return {**head, **self.made, **tail, **problem}
+        by_agent = {"decided_by": "agent"} if self.decided_by == "agent" else {}
+        return {**head, **self.made, **tail, **problem, **by_agent}
 
 
 @dataclass(frozen=True)
@@ -754,11 +778,12 @@ class _Trail:
 
     fix: dict[str, Any] | None = None
     decided_at: float | None = None
+    decided_by: str | None = None
     repeated_at: float | None = None
 
     def facts(self, created_at: float) -> dict[str, Any]:
         seen_at = created_at if self.repeated_at is None else self.repeated_at
-        return {"fix": self.fix, "decided_at": self.decided_at, "seen_at": seen_at}
+        return {"fix": self.fix, "decided_at": self.decided_at, "decided_by": self.decided_by, "seen_at": seen_at}
 
 
 _NO_TRAIL = _Trail()
@@ -769,16 +794,17 @@ def _trails(conn: sqlite3.Connection, seqs: Collection[int] | None = None) -> di
     among = f" AND finding IN ({', '.join('?' * len(seqs))})" if seqs is not None else ""
     trails: dict[int, _Trail] = {}
     claimed = f"substr(digest, 1, {len(_CLAIM)}) = '{_CLAIM}'"
-    for finding, at, kind, ref in conn.execute(
+    for finding, at, kind, ref, actor in conn.execute(
         "SELECT finding, at,"
         f" CASE WHEN producer_kind IS NULL THEN json_extract(entry, '$.kind') WHEN {claimed} THEN 'claimed' ELSE 'repeated' END,"
-        f" CASE WHEN producer_kind IS NULL THEN json_extract(entry, '$.link.ref') WHEN {claimed} THEN json_extract(entry, '$.ref') END"
+        f" CASE WHEN producer_kind IS NULL THEN json_extract(entry, '$.link.ref') WHEN {claimed} THEN json_extract(entry, '$.ref') END,"
+        " CASE WHEN producer_kind IS NULL THEN json_extract(entry, '$.actor.kind') END"
         f" FROM finding_entries WHERE rev > 1{among} ORDER BY finding, rev",
         tuple(seqs or ()),
     ):
         trail = trails.setdefault(finding, _Trail())
         if kind == "decided":
-            trail.decided_at = at
+            trail.decided_at, trail.decided_by = at, actor
         elif kind == "repeated":
             trail.repeated_at = at
         elif ref is not None:
@@ -872,7 +898,8 @@ class FindingSighting(NamedTuple):
 
 class FindingMove(NamedTuple):
     """What was done about a problem: a change named as its fix (`ref`, by a session or by the operator), or a `decision` with
-    its `reason`: the operator's, or the rack's (`by`) on the strength of their START (`resolve_in`)."""
+    its `reason`: the operator's, the rack's (`by`) on the strength of their START, or a session's, of a fix that had landed
+    (`resolve_in`)."""
 
     at: float
     by: str
@@ -900,6 +927,16 @@ class FindingProblems:
         """None: there is no such finding."""
         found = _find(self._conn, finding_id)
         return found.rev if found is not None else None
+
+    def revs(self, finding_id: str) -> dict[str, int]:
+        """The rev of every finding of a known finding's problem: whether it is still the one that was read."""
+        return {each: _known(self._conn, each).rev for each in self.ids(finding_id)}
+
+    def was_reopened(self, finding_id: str) -> bool:
+        """Whether the operator reopened the problem of a known finding after somebody had resolved it. Which fix it was is not
+        asked: one change has many links (a pull request, its commit, a short hash)."""
+        decisions = [move.decision for move in self.moves(finding_id) if move.decision is not None]
+        return "resolve" in decisions and "reopen" in decisions[decisions.index("resolve") :]
 
     def standing(self, finding_id: str) -> str:
         """Where the problem of a known finding stands."""
@@ -951,7 +988,7 @@ class FindingProblems:
             if entry["kind"] == "decided":
                 press = (row["at"], entry["decision"], entry["reason"], entry.get("group"))
                 if entry.get("group") is None or press not in together:
-                    by = "rack" if "by_itself" in entry else by
+                    by = "rack" if "by_itself" in entry else str(entry["actor"]["kind"])
                     moves.append(FindingMove(row["at"], by, None, entry["decision"], entry["reason"]))
                 together.add(press)
             elif (ref := entry.get("ref") or entry.get("link", {}).get("ref")) is not None:
@@ -978,6 +1015,18 @@ class FindingProblems:
         except FindingRefused:
             return False
         return True
+
+
+def _unresolved(problems: FindingProblems, claim: FindingFixClaim) -> str | None:
+    """Why a claim that is stored cannot resolve its problem, `resolved` when that is done already, or None when it can."""
+    standing, fix = problems.standing(claim.id), problems.fix(claim.id)
+    if standing in ("resolved", "came_back"):
+        return standing
+    if standing != "fix_waits" or problems.was_reopened(claim.id):
+        return "decided"
+    if fix is None or fix["ref"] != claim.ref:
+        return "other_fix"
+    return "new_report" if problems.seen(claim.id)[-1] > fix["at"] else None
 
 
 def _new_id() -> str:
@@ -1025,6 +1074,32 @@ class FindingStore:
         """Store a session's claim that a pull request fixes a finding. It moves no state. Sent again, the first receipt."""
         with self.db.write() as conn:
             return self.claim_in(conn, claim, producer)
+
+    def problem_revs(self, finding_id: str) -> dict[str, int]:
+        """What `claim_landed` compares with: read it before GitHub is asked."""
+        with self.db.read() as conn:
+            _known(conn, finding_id)
+            return FindingProblems(conn).revs(finding_id)
+
+    def claim_landed(
+        self, claim: FindingFixClaim, producer: FindingProducer, read: Mapping[str, int], unproven: str | None
+    ) -> tuple[FindingReceipt, str]:
+        """Store the claim, and resolve its whole problem with the proof as the reason. Beside the receipt, one of
+        FINDING_RESOLUTIONS. `read` is the problem before GitHub was asked, and `unproven` why it did not say that the fix landed."""
+        if claim.proof is None:
+            raise ValueError("a claim with no proof is claim's")
+        with self.db.write() as conn:
+            _known(conn, claim.id)
+            changed = FindingProblems(conn).revs(claim.id) != read
+            receipt = self.claim_in(conn, claim, producer)
+            problems = FindingProblems(conn)
+            why = _unresolved(problems, claim) or unproven or ("changed" if changed else None)
+            if why is None:
+                try:
+                    self.resolve_in(conn, problems.head(claim.id), claim.proof, {"actor": producer.observer.wire()})
+                except FindingRefused:  # its history, or the store, has no room for a decision: nothing of it was written
+                    why = "full"
+            return receipt, why or "resolved"
 
     def claim_in(self, conn: sqlite3.Connection, claim: FindingFixClaim, producer: FindingProducer) -> FindingReceipt:
         """`claim`, inside the caller's transaction: a fix job's pull request and its claim are stored together
@@ -1128,13 +1203,13 @@ class FindingStore:
             self._append(conn, *changes)
             return _problem(conn, groups, head)
 
-    def resolve_in(self, conn: sqlite3.Connection, head: str, reason: str, by_itself: Mapping[str, Any]) -> None:
+    def resolve_in(self, conn: sqlite3.Connection, head: str, reason: str, who: Mapping[str, Any]) -> None:
         """Resolve the whole problem of this head inside the caller's transaction, which has asked whether it is still the
-        one that was fixed: a fix job that finishes by itself (fixes/finishes.py). `by_itself` is that job and when the
-        operator asked for it, and stays in the history, so that it never reads as a press that nobody made."""
+        one that was fixed. `who` stays in the history, so that it never reads as a press that nobody made: `by_itself`, a fix
+        job and when the operator asked for it (fixes/finishes.py), or the session as the `actor` (`claim_landed`)."""
         decision = FindingDecision("resolve", head, 1, reason, ())
         problem = [_known(conn, finding) for finding in _groups(conn).tree(head)]
-        more = {"group": head, "by_itself": dict(by_itself)}
+        more = {"group": head, **who}
         changes = [change for found in problem if (change := _decided(found, decision, more)) is not None]
         if not changes:
             raise FindingRefused("bad_transition", "that decision does not apply to any finding of the problem")
@@ -1292,7 +1367,9 @@ class FindingStore:
             raise _full(f"a finding's history holds {FINDING_HISTORY_MAX} entries, the most it may")
         at = float(self.clock())
         entries = [(change, compact_json(change.entry)) for change in changes]
-        self._room(conn, changes[0].entry["kind"], sum(utf8_bytes(text) for _, text in entries))
+        first = changes[0].entry
+        kind = "claimed" if first["actor"]["kind"] == "agent" else first["kind"]  # a session's resolve has a claim's room
+        self._room(conn, kind, sum(utf8_bytes(text) for _, text in entries))
         for change, text in entries:
             found = change.found
             self._enter(conn, found.seq, found.rev + 1, at, text, utf8_bytes(text), change.retry)
@@ -1352,7 +1429,7 @@ def submission_request(body: object) -> FindingSubmission:
 
 def claim_request(body: object) -> FindingFixClaim:
     """`POST /findings/fix` from its parsed JSON body."""
-    return FindingFixClaim(**_fields("a fix claim", body, ("submission_id", "id", "ref")))
+    return FindingFixClaim(**_fields("a fix claim", body, ("submission_id", "id", "ref"), ("proof",)))
 
 
 def match_request(body: object) -> FindingMatchRequest:

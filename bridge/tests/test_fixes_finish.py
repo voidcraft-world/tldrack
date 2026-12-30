@@ -279,7 +279,7 @@ def test_a_problem_that_is_resolved_is_not_resolved_again(world):
     world.looks()
     subject = world.job(job)["subject"]
     with pytest.raises(FindingRefused, match="does not apply") as refused, RackDb(world.path).write() as conn:
-        FindingStore(RackDb(world.path)).resolve_in(conn, subject, PULL, {"job": job, "asked_at": 1})
+        FindingStore(RackDb(world.path)).resolve_in(conn, subject, PULL, {"by_itself": {"job": job, "asked_at": 1}})
     assert refused.value.code == "bad_transition" and len(world.decided(job)) == 1
 
 

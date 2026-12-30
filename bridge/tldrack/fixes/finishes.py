@@ -256,7 +256,9 @@ class FixFinishes:
                 by_itself = {"job": job["id"], "asked_at": (job["finish"] or {})["asked_at"]}
                 try:
                     findings = FindingStore(self.store.db, clock=self.store.clock)
-                    findings.resolve_in(conn, FindingProblems(conn).head(job["subject"]), job["pr"] or "", by_itself)
+                    findings.resolve_in(
+                        conn, FindingProblems(conn).head(job["subject"]), job["pr"] or "", {"by_itself": by_itself}
+                    )
                 except FindingRefused:  # its history, or the store, has no room for a decision: nothing was written
                     why = "full"
             note_finish(conn, job["seq"], "resolved" if why is None else "left", why, at, waits=why, over_at=int(at))

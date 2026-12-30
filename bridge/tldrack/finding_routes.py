@@ -1,7 +1,8 @@
 """What `/findings` answers: the store (findings.py) with what only this bridge can say about a request.
 
 THREE DOORS. A submission, or a fix claim, comes from a session's pane and is stamped with that session: the caller hands over the author
-it resolved, and a request that says who or where is refused by its parser. An action is the operator's: the caller
+it resolved, and a request that says who or where is refused by its parser. A claim with a proof resolves its problem too, once GitHub
+shows that the fix is on the default branch of a repository this rack serves. An action is the operator's: the caller
 checks the decision secret first (decision_secret.py) and no pane is asked for. A read is the operator's page, or a pane,
 as a read of the rack's notes is; so is a match, which asks what is known before a report is filed. The guards that need the request itself (Host, Origin, the switch, the pane, the
 secret) are `main.py` § Findings.
@@ -68,8 +69,23 @@ class FindingRoutes:
         return self.store.capture(submission_request(body), self._producer(author)).wire()
 
     def claim(self, author: MemoryAuthor, body: object) -> dict[str, Any]:
-        """`POST /findings/fix`: a receipt, stamped as a submission is. It moves no state."""
-        return self.store.claim(claim_request(body), self._producer(author)).wire()
+        """`POST /findings/fix`: a receipt, stamped as a submission is. Without a proof it moves no state. With one it says what
+        came of the problem, and the claim is stored either way."""
+        claim, producer = claim_request(body), self._producer(author)
+        if claim.proof is None:
+            return self.store.claim(claim, producer).wire()
+        read = self.store.problem_revs(claim.id)
+        receipt, resolution = self.store.claim_landed(claim, producer, read, self._unproven(claim.ref))
+        return {**receipt.wire(), "resolution": resolution}
+
+    def _unproven(self, ref: str) -> str | None:
+        """Why GitHub does not show that this fix has landed here, or None when it does."""
+        if not self.landed.serves(ref):
+            return "not_served"
+        state = self.landed.state(ref)
+        if state == "landed":
+            return None
+        return "unproven" if state == "unknown" else "not_landed"
 
     def match(self, author: MemoryAuthor | None, body: object) -> dict[str, Any]:
         """`POST /findings/match`: the known problems that a description looks like. It stores nothing. `author` is the session

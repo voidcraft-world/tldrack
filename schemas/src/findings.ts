@@ -35,7 +35,11 @@
  *   the rev that was read. One that has moved, joined or left since makes it stale (`stale_group`), and the 409 carries
  *   the problem as it stands. In one transaction the decision then enters every finding whose state it applies to; one
  *   that is settled already keeps its own decision, and gets no entry. When it applies to none it is `bad_transition`.
- * - **A fix claim** is a session's word that a pull request fixes a finding. It adds an entry and changes no state. The one
+ * - **A fix claim** is a session's word that a pull request fixes a finding. It adds an entry and changes no state. With a
+ *   `proof` it also says that the fix has landed. Once GitHub shows it on the default branch of a repository the bridge serves,
+ *   the whole problem is resolved, with the session as the actor and the proof as the reason. FINDING_RESOLUTIONS says what
+ *   came of it; the claim is stored either way. A problem that came back, was dismissed, or was reopened after a resolve
+ *   is left to the operator. The one
  *   that a fix job makes has the job's id as its `submission_id`. A job, and whether a fix has landed: owned by fixes.ts —
  *   see the note there.
  * - **Came back** is derived, never stored, and changes no state: `finding_problem` owns it.
@@ -99,8 +103,8 @@ export const FINDING_STORE_MAX = 10_000;
 /** What the store holds in all: the compact JSON bytes of its findings and their history. */
 export const FINDING_STORE_MAX_BYTES = 64 * 1024 * 1024;
 /**
- * The end of FINDING_STORE_MAX_BYTES that only links, ungroups and decisions may use. A submission, a repeat, a
- * fix claim or a promotion that would pass the rest is refused, so what agents store can never use up the room the
+ * The end of FINDING_STORE_MAX_BYTES that only the operator's links, ungroups and decisions may use. A submission,
+ * a repeat, a fix claim, a session's resolve or a promotion that would pass the rest is refused, so what agents store can never use up the room the
  * operator needs to decide.
  */
 export const FINDING_STORE_DECISION_BYTES = 4 * 1024 * 1024;
@@ -226,15 +230,29 @@ export type FindingSubmissionReply = z.infer<typeof finding_submission_reply_sch
 
 /**
  * "This pull request fixes that finding", from a session's pane. `id` may name a head or a member: a fix counts for the
- * whole problem. 200 is `finding_submission_reply_schema`, a receipt for the entry the claim made.
+ * whole problem. 200 is `finding_fix_claim_reply_schema`, a receipt for the entry the claim made.
  */
 export const finding_fix_claim_schema = z.strictObject({
   submission_id: finding_submission_id_schema,
   id: finding_id_schema,
   /** The pull request, or the page of a commit that landed with none. A bare hash is no claim: the operator could not open it. */
   ref: finding_link_schema,
+  /** What the session saw that shows it is fixed: resolve the problem, if the fix has landed. No part of what the retry id stands for. */
+  proof: finding_reason_schema.optional(),
 });
 export type FindingFixClaim = z.infer<typeof finding_fix_claim_schema>;
+
+/**
+ * What came of a claim with a proof. `not_landed`: not on the default branch. `unproven`: GitHub did not say. `not_served`: in
+ * no repository of this bridge. `came_back`, `decided`, `other_fix`, `new_report`: the operator's to judge. `changed`: the
+ * problem moved while GitHub was asked. `full`: no room for a decision.
+ */
+export const FINDING_RESOLUTIONS = ['resolved', 'not_landed', 'unproven', 'not_served', 'came_back', 'decided', 'other_fix', 'new_report', 'changed', 'full'] as const;
+export type FindingResolution = (typeof FINDING_RESOLUTIONS)[number];
+
+/** `resolution` answers a claim with a proof, and only that. */
+export const finding_fix_claim_reply_schema = finding_submission_reply_schema.extend({ resolution: z.enum(FINDING_RESOLUTIONS).optional() });
+export type FindingFixClaimReply = z.infer<typeof finding_fix_claim_reply_schema>;
 
 // ── An action: POST /findings/action ──────────────────────────────────────────────────────────────────────────
 
@@ -374,6 +392,8 @@ export const finding_record_schema = z
     fix: finding_fix_schema.nullable().optional(),
     /** When its newest decision was, or null before the first. */
     decided_at: at_schema.nullable().optional(),
+    /** Its newest decision was a session's, of a fix that had landed. Absent for the operator's, and for a job's that they started. */
+    decided_by: z.literal('agent').optional(),
     /** When it was last reported: its newest repeat, or when it was made. */
     seen_at: at_schema.optional(),
   })
@@ -475,7 +495,8 @@ export const finding_entry_schema = z
     z.object({
       kind: z.literal('decided'),
       ...entry_fields,
-      actor: operator_schema,
+      /** A session only resolves, with the proof of a fix that had landed as its reason. */
+      actor: z.discriminatedUnion('kind', [operator_schema, agent_schema]),
       decision: z.enum(FINDING_DECISIONS),
       from: finding_state_schema,
       to: finding_state_schema,
@@ -492,6 +513,9 @@ export const finding_entry_schema = z
     }
     const misplaced = entry.kind === 'repeated' || entry.kind === 'claimed' ? place_issue(entry.actor, entry) : null;
     if (misplaced !== null) ctx.addIssue({ code: 'custom', path: ['actor'], message: misplaced });
+    if (entry.kind === 'decided' && entry.actor.kind === 'agent' && (entry.decision !== 'resolve' || entry.by_itself !== undefined)) {
+      ctx.addIssue({ code: 'custom', path: ['actor'], message: 'a session only resolves, and in its own name' });
+    }
     if (entry.kind === 'decided' && finding_next_state(entry.from, entry.decision) !== entry.to) {
       ctx.addIssue({ code: 'custom', path: ['to'], message: `${entry.decision} does not take ${entry.from} to ${entry.to}` });
     }
