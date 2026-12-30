@@ -105,9 +105,9 @@ export class ReferenceFindings {
   private left(problem: [Held, ...Held[]], ref: string): FindingResolution | undefined {
     const { standing, fix } = this.stands(problem);
     if (standing === 'resolved' || standing === 'came_back') return standing;
-    const history = problem.flatMap((held) => held.history).sort((a, b) => a.at - b.at);
-    const named = history.findIndex((entry) => entry.kind === 'claimed' && entry.ref === ref);
-    if (standing !== 'fix_waits' || history.slice(named).some((entry) => entry.kind === 'decided' && entry.decision === 'reopen')) return 'decided';
+    const history = problem.flatMap((held) => held.history);
+    const reopened = history.some((entry) => entry.kind === 'decided' && entry.decision === 'reopen' && entry.from === 'resolved');
+    if (standing !== 'fix_waits' || reopened) return 'decided';
     if (fix?.ref !== ref) return 'other_fix';
     return problem.some(({ record }) => record.seen_at! > fix.at) ? 'new_report' : undefined;
   }

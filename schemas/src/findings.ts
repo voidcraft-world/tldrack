@@ -38,7 +38,7 @@
  * - **A fix claim** is a session's word that a pull request fixes a finding. It adds an entry and changes no state. With a
  *   `proof` it also says that the fix has landed. Once GitHub shows it on the default branch of a repository the bridge serves,
  *   the whole problem is resolved, with the session as the actor and the proof as the reason. FINDING_RESOLUTIONS says what
- *   came of it; the claim is stored either way. A problem that came back, was dismissed, or was reopened after this same fix
+ *   came of it; the claim is stored either way. A problem that came back, was dismissed, or was reopened after a resolve
  *   is left to the operator. The one
  *   that a fix job makes has the job's id as its `submission_id`. A job, and whether a fix has landed: owned by fixes.ts —
  *   see the note there.
@@ -103,8 +103,8 @@ export const FINDING_STORE_MAX = 10_000;
 /** What the store holds in all: the compact JSON bytes of its findings and their history. */
 export const FINDING_STORE_MAX_BYTES = 64 * 1024 * 1024;
 /**
- * The end of FINDING_STORE_MAX_BYTES that only links, ungroups and decisions may use. A submission, a repeat, a
- * fix claim or a promotion that would pass the rest is refused, so what agents store can never use up the room the
+ * The end of FINDING_STORE_MAX_BYTES that only the operator's links, ungroups and decisions may use. A submission,
+ * a repeat, a fix claim, a session's resolve or a promotion that would pass the rest is refused, so what agents store can never use up the room the
  * operator needs to decide.
  */
 export const FINDING_STORE_DECISION_BYTES = 4 * 1024 * 1024;

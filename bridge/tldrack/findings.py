@@ -32,11 +32,11 @@ receipt and another body under that id is a conflict. A note is promoted once pe
 one landed.
 
 FULL IS A REFUSAL, NEVER AN EVICTION, on every cap. Nothing here removes a row, so the last FINDING_STORE_DECISION_BYTES
-of the store are kept for links, ungroups and decisions: a store that agents filled still takes what the operator decides.
+of the store are kept for the operator's links, ungroups and decisions: a store that agents filled still takes what the operator decides.
 
 A SESSION RESOLVES ONLY WHAT HAS LANDED (`claim_landed`). A claim with a proof asks for it, and the route asks GitHub first. It
 is resolved in the transaction of the claim, whole, with the session as the actor and its proof as the reason. What the operator
-decided stands: a problem that came back, was dismissed, or was reopened after this same fix is left to them. That the fix is of
+decided stands: a problem that came back, was dismissed, or was reopened after a resolve is left to them. That the fix is of
 this problem is the session's word, so the page marks it, and a REOPEN takes it back for good.
 
 WHO IS THE CALLER'S TO PROVE. `FindingProducer` is what the bridge resolved (the pane's lineage, the audit), never a
@@ -932,14 +932,11 @@ class FindingProblems:
         """The rev of every finding of a known finding's problem: whether it is still the one that was read."""
         return {each: _known(self._conn, each).rev for each in self.ids(finding_id)}
 
-    def was_reopened_after(self, finding_id: str, ref: str) -> bool:
-        """Whether the operator reopened the problem of a known finding once `ref` had been named as its fix."""
-        named = False
-        for move in self.moves(finding_id):
-            named = named or move.ref == ref
-            if named and move.decision == "reopen":
-                return True
-        return False
+    def was_reopened(self, finding_id: str) -> bool:
+        """Whether the operator reopened the problem of a known finding after somebody had resolved it. Which fix it was is not
+        asked: one change has many links (a pull request, its commit, a short hash)."""
+        decisions = [move.decision for move in self.moves(finding_id) if move.decision is not None]
+        return "resolve" in decisions and "reopen" in decisions[decisions.index("resolve") :]
 
     def standing(self, finding_id: str) -> str:
         """Where the problem of a known finding stands."""
@@ -1025,7 +1022,7 @@ def _unresolved(problems: FindingProblems, claim: FindingFixClaim) -> str | None
     standing, fix = problems.standing(claim.id), problems.fix(claim.id)
     if standing in ("resolved", "came_back"):
         return standing
-    if standing != "fix_waits" or problems.was_reopened_after(claim.id, claim.ref):
+    if standing != "fix_waits" or problems.was_reopened(claim.id):
         return "decided"
     if fix is None or fix["ref"] != claim.ref:
         return "other_fix"
@@ -1370,7 +1367,9 @@ class FindingStore:
             raise _full(f"a finding's history holds {FINDING_HISTORY_MAX} entries, the most it may")
         at = float(self.clock())
         entries = [(change, compact_json(change.entry)) for change in changes]
-        self._room(conn, changes[0].entry["kind"], sum(utf8_bytes(text) for _, text in entries))
+        first = changes[0].entry
+        kind = "claimed" if first["actor"]["kind"] == "agent" else first["kind"]  # a session's resolve has a claim's room
+        self._room(conn, kind, sum(utf8_bytes(text) for _, text in entries))
         for change, text in entries:
             found = change.found
             self._enter(conn, found.seq, found.rev + 1, at, text, utf8_bytes(text), change.retry)

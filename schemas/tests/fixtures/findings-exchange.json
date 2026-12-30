@@ -815,7 +815,7 @@
         "reply": {"ok":true,"finding":{"id":"f-000000000007","seq":7,"rev":4,"state":"open","submission_id":"sub-wall-01","description":"Wall clock runs sixty minutes ahead","impact":"Every shift is read an hour late","evidence":[{"text":"The wall says 10:00 at 09:00"}],"next_check":"Compare it with a phone","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":0,"created_at":1797934130,"updated_at":1797934180,"same_as":null,"fix":{"ref":"https://example.com/pull/41","at":1797934140,"by":"agent"},"decided_at":1797934180,"seen_at":1797934130}}
       },
       {
-        "note": "Reopened, the same fix resolves nothing, whoever names it",
+        "note": "Reopened, a session resolves nothing, whoever names the fix",
         "as": "rs-dev-b",
         "at": 1797934190,
         "fix": {"submission_id":"fix-wall-02","id":"f-000000000007","ref":"https://example.com/pull/41","proof":"It is on main"},
@@ -823,17 +823,25 @@
         "reply": {"ok":true,"id":"f-000000000007","rev":5,"replayed":false,"resolution":"decided"}
       },
       {
-        "note": "Another fix does",
+        "note": "Nor does another one: the problem is the operator's now",
         "as": "rs-dev-b",
         "at": 1797934200,
         "fix": {"submission_id":"fix-wall-03","id":"f-000000000007","ref":"https://example.com/pull/42","proof":"Summer time is added once"},
         "status": 200,
-        "reply": {"ok":true,"id":"f-000000000007","rev":6,"replayed":false,"resolution":"resolved"}
+        "reply": {"ok":true,"id":"f-000000000007","rev":6,"replayed":false,"resolution":"decided"}
+      },
+      {
+        "note": "The operator resolves the third bug",
+        "as": "operator",
+        "at": 1797934210,
+        "act": {"action":"resolve","id":"f-000000000007","if_rev":6,"reason":"Read the wall"},
+        "status": 200,
+        "reply": {"ok":true,"finding":{"id":"f-000000000007","seq":7,"rev":7,"state":"resolved","submission_id":"sub-wall-01","description":"Wall clock runs sixty minutes ahead","impact":"Every shift is read an hour late","evidence":[{"text":"The wall says 10:00 at 09:00"}],"next_check":"Compare it with a phone","note":null,"author":{"kind":"agent","lineage":"a0a0a0a0-0000-4000-8000-00000000000a","name":"rs-dev-a"},"source":{"lineage":"a0a0a0a0-0000-4000-8000-00000000000a","label":"rs-dev-a"},"run":null,"turn":"turn-a-4","revision":null,"repeats":0,"created_at":1797934130,"updated_at":1797934210,"same_as":null,"fix":{"ref":"https://example.com/pull/42","at":1797934200,"by":"agent"},"decided_at":1797934210,"seen_at":1797934130}}
       },
       {
         "note": "A meets the third bug again",
         "as": "rs-dev-a",
-        "at": 1797934210,
+        "at": 1797934220,
         "submit": {"submission_id":"sub-wall-02","description":"Wall clock is still ahead","impact":"Every shift is read an hour late","evidence":[{"text":"The wall says 10:00 at 09:00"}],"next_check":"Compare it with a phone","repeats":"f-000000000007"},
         "status": 200,
         "reply": {"ok":true,"id":"f-000000000007","rev":8,"replayed":false}
@@ -841,7 +849,7 @@
       {
         "note": "The third bug came back, and no session resolves it",
         "as": "rs-dev-b",
-        "at": 1797934220,
+        "at": 1797934230,
         "fix": {"submission_id":"fix-wall-04","id":"f-000000000007","ref":"https://example.com/pull/43","proof":"Read on main"},
         "status": 200,
         "reply": {"ok":true,"id":"f-000000000007","rev":9,"replayed":false,"resolution":"came_back"}

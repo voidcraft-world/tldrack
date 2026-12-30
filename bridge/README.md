@@ -158,7 +158,7 @@ the page. Its tabs are FINDINGS, LESSONS, REVIEWS, MEMORY, TRIAL and SCRIPT RUNS
    You can also tell a session to resolve it. With `--proof "<what shows it>"` (and `--commit <url>` for a fix with no pull
    request) the rack resolves it at once, if GitHub shows the fix on the default branch of a repository it serves. GitHub cannot
    tell whether the fix is of this bug, so SOLVED says **resolved by an agent**, and its history has the proof. **REOPEN** takes
-   it back, and no session can resolve it with that same fix again.
+   it back, and no session can resolve it this way again.
 4. **SOLVED** keeps each resolved problem with its fix. A repeat after that shows it as **Came back**. It still counts as
    resolved until you press **REOPEN**.
 

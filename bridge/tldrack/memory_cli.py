@@ -128,7 +128,7 @@ NOT_RESOLVED: Mapping[str, str] = MappingProxyType(
         "unproven": "GitHub did not say whether that fix is on the default branch. Run the same command again in a minute",
         "not_served": "that fix is on GitHub in no repository that this rack serves. The operator decides",
         "came_back": "it was reported again after it was resolved. The operator decides",
-        "decided": "the operator has dismissed it, or reopened it after this fix. They decide",
+        "decided": "the operator has dismissed it, or reopened it after it was resolved. They decide",
         "other_fix": "another fix was named after this one. The operator decides",
         "new_report": "it was reported again after you named this fix. The operator decides",
         "changed": "the problem changed while GitHub was asked. Run the same command again",

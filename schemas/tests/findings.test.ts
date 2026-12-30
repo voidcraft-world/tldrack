@@ -183,8 +183,8 @@ describe('the exchange: problems, fix claims, whole decisions, what comes back a
     const came_of = (note: string) => (problem_step(note).reply as unknown as findings.FindingFixClaimReply).resolution;
     assert.equal(came_of('A says that a fix has landed, and it has not'), 'not_landed');
     assert.equal(came_of('Landed, the same claim resolves'), 'resolved');
-    assert.equal(came_of('Reopened, the same fix resolves nothing'), 'decided');
-    assert.equal(came_of('Another fix does'), 'resolved');
+    assert.equal(came_of('Reopened, a session resolves nothing'), 'decided');
+    assert.equal(came_of('Nor does another one'), 'decided');
     assert.equal(came_of('The third bug came back, and no session resolves it'), 'came_back');
     const { finding, history } = problem_step('Its history names the session').reply as unknown as findings.FindingDetailReply;
     const [newest] = history;

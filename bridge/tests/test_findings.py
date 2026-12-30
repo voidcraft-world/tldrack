@@ -882,6 +882,34 @@ def test_a_session_overrules_nothing_that_the_operator_or_a_later_report_said(st
     assert store.detail(FindingDetailRead(other)).finding.state == "open"
 
 
+@pytest.mark.parametrize("ref", [PULL, f"{PULL}/files", f"{PULL}?w=1", "https://example.com/commit/" + "a" * 40])
+def test_what_the_operator_reopened_no_session_resolves_whatever_link_it_names(store, ref):
+    made = store.capture(report(), A).id
+    assert landed(store, made) == "resolved"
+    store.transition(FindingDecision("reopen", made, 3, "Still broken"))
+    assert landed(store, made, "fix-label-02", ref) == "decided" and landed(store, made, "fix-label-03", ref, by=A) == "decided"
+    assert store.detail(FindingDetailRead(made)).finding.state == "open"
+
+
+def test_a_deferred_problem_that_was_taken_up_again_can_still_be_resolved(store):
+    made = store.capture(report(), A).id
+    for rev, decision in enumerate(("defer", "reopen"), 1):
+        store.transition(FindingDecision(decision, made, rev, "Later"))
+    reopened_at = store.clock()
+    store.clock = lambda: reopened_at + 1
+    assert landed(store, made) == "resolved"
+
+
+def test_a_sessions_resolve_uses_none_of_the_room_kept_for_the_operator(path, store, monkeypatch):
+    made = store.capture(report(), A).id
+    store.claim(FindingFixClaim("fix-label-01", made, PULL), B)
+    with RackDb(path).read() as conn:
+        held = conn.execute("SELECT SUM(bytes) FROM finding_entries").fetchone()[0]
+    monkeypatch.setattr(findings, "FINDING_STORE_MAX_BYTES", held + findings.FINDING_STORE_DECISION_BYTES)
+    assert landed(store, made) == "full"
+    assert store.transition(FindingDecision("resolve", made, 2, "Read it")).state == "resolved"
+
+
 def test_with_no_room_for_the_decision_the_claim_is_kept(store, monkeypatch):
     made = store.capture(report(), A).id
     monkeypatch.setattr(findings, "FINDING_HISTORY_MAX", 2)
