@@ -107,8 +107,11 @@ Wrong results, new: 0 stale, 0 misdirected, 0 wrong-pane, 0 lost press.
 - **Against the original control:** the bridge's own CPU on a busy rack was 112 and 108 ms/s in the two blocks of one product taken earlier that day,
   and moved by up to 20 from run to run. The old side here reads 114 and moves by up to 24. The other waits have no original control of five runs.
 - **Faults:** one `--case freshness` run on the final product made 148 changes, 18 of them around a restart, a lost or dropped hint and a page in
-  the background. 0 were stale, missing or on the wrong row, and the planted stale result was caught. **The run itself counts as failed:** it asks
-  that changes fall evenly between two timed reads, and four of the five sources now arrive by a push or a hint. That check needs a new rule.
+  the background. 0 were stale, missing or on the wrong row, and the planted stale result was caught. **That run, of 2026-12-29, counts as failed:**
+  it asked that changes fall evenly between two timed reads, and four of the five sources now arrive by a push or a hint. The rule was replaced
+  the day after: a change is judged by the way it came in, and a source that no longer comes by its push or hint fails. One run under the new rule,
+  on the product of 0.14.0, was whole: 148 changes, 0 stale, missing or on the wrong row, all three planted wrong results caught. With the hints kept from the
+  pages, the same run failed for each of the four hinted sources.
 - **Traces:** one `--case browser` run on the final product was whole, with 18 readable traces. With PLAYBOOKS behind it, the rack's main thread was busy
   for 131 ms/s while nobody touched it. That run also read a PLANS refresh at 1.5 s, which was not looked into.
 
