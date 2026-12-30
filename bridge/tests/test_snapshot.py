@@ -11,6 +11,7 @@ from tldrack.snapshot import (
     RepoResolver,
     capture_lines,
     merge_snapshot,
+    pane_clients,
     repo_name_from_common_dir,
     parse_pane_sessions,
     parse_tmux_clients,
@@ -255,6 +256,27 @@ def test_merge_empty_inputs():
     assert merge_snapshot({}, []) == []
 
 
+@pytest.mark.parametrize(
+    ("raw", "attached", "ttys"),
+    [
+        ("/dev/ttys001", "1", ["/dev/ttys001"]),
+        ("/dev/pts/4,client-812,/dev/pts/9", "3", ["/dev/pts/4", "/dev/pts/9"]),  # a client with no terminal has no tty
+        ("", "0", []),
+    ],
+)
+def test_parse_reads_who_is_attached(raw, attached, ttys):
+    line = TMUX_FIELD_SEP.join((raw, "", "", " ", "", "", "1700000000", "", _pane("vc-1", attached, "1", "1", "x\x1fy")))
+    panes = parse_tmux_panes(line)
+    assert panes["vc-1"]["client_ttys"] == ttys and panes["vc-1"]["title"] == "x\x1fy"
+    assert pane_clients(panes) == ({"vc-1": ttys} if ttys else {})
+
+
+def test_a_listing_that_leaves_out_who_is_attached_says_so():
+    line = TMUX_FIELD_SEP.join(("", "", "", " ", "", "", "1700000000", "", _pane("vc-1", "1", "1", "1", "x")))
+    panes = parse_tmux_panes(line)
+    assert "client_ttys" not in panes["vc-1"] and pane_clients(panes) is None
+
+
 def test_parse_clients_groups_ttys_by_session():
     output = "\n".join([_client("work", "/dev/ttys013"), _client("other", "/dev/ttys002")])
     assert parse_tmux_clients(output) == {
@@ -410,7 +432,7 @@ def test_parse_reads_the_full_live_format_with_the_permission_mode_leading():
     assert parsed["launch_permission_mode"] == "auto"
     assert parsed["created_at"] == 1700000000
     assert parsed["title"] == "⠹ a title"
-    assert TMUX_PANE_FORMAT.count(TMUX_FIELD_SEP) == 13
+    assert TMUX_PANE_FORMAT.count(TMUX_FIELD_SEP) == 14
     assert (TMUX_FIELD_SEP + "#{@vc_permission_mode}" + TMUX_FIELD_SEP) in TMUX_PANE_FORMAT
     unset = TMUX_FIELD_SEP.join(("", "", "1700000000", "", _pane("vc-1", "0", "1", "1", "x")))
     assert "launch_permission_mode" not in parse_tmux_panes(unset)["vc-1"]
@@ -851,7 +873,7 @@ def test_explicit_job_follows_the_active_pane_even_while_watched(attached):
     def pane(command, active):
         return TMUX_FIELD_SEP.join((command, "", " ", "", "", "1700000000", "", _pane("batch", attached, "1", active, "log")))
 
-    assert TMUX_PANE_FORMAT.startswith("#{?pane_start_command,")
+    assert TMUX_PANE_FORMAT.split(TMUX_FIELD_SEP)[1].startswith("#{?pane_start_command,")
     panes = parse_tmux_panes(pane("", "0") + "\n" + pane("python3.14", "1"))
     row = merge_snapshot(panes, [])[0]
     assert row["inferred_job"] is True and "job_command" not in row
