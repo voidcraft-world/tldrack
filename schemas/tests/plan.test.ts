@@ -34,7 +34,6 @@ interface Case {
 }
 interface Vectors {
   base: unknown;
-  mirror_max: number;
   /** The bridge's own answers, as `bridge/tests/test_plans.py` holds it to them. */
   answers: { list: { plans: object[] }; list_unchanged: object; detail: { plan: object }; detail_unchanged: object; detail_missing: object };
   valid: Case[];
@@ -102,10 +101,8 @@ describe('the plan contract', () => {
     for (const completed_at of [null, 1764300001.5]) {
       assert.equal(plans_state_schema.parse({ plans: [{ ...body.plans[0], completed_at }] }).plans[0]!.completed_at, completed_at);
     }
-    // Every plan a full mirror holds, and no more.
-    const mirror = (count: number) => ({ plans: Array.from({ length: count }, () => body.plans[0]) });
-    assert.equal(plans_state_schema.safeParse(mirror(vectors.mirror_max)).success, true);
-    assert.equal(plans_state_schema.safeParse(mirror(vectors.mirror_max + 1)).success, false);
+    // However many plans there are: 200 was once the most.
+    assert.equal(plans_state_schema.parse({ plans: Array.from({ length: 201 }, () => body.plans[0]) }).plans.length, 201);
   });
 });
 
@@ -115,6 +112,8 @@ describe('the smaller answers of GET /plans', () => {
 
   it('reads the list, one plan, and a plan that is not there, and loses no key of them', () => {
     assert.deepEqual(plan_list_schema.parse(list), list);
+    const many = { ...list, plans: Array.from({ length: 201 }, () => list.plans[0]) };
+    assert.deepEqual(plan_list_schema.parse(many), many);
     assert.deepEqual(plan_detail_schema.parse(whole), whole);
     assert.deepEqual(plan_detail_schema.parse(detail_missing), detail_missing);
   });

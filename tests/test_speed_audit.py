@@ -127,27 +127,31 @@ def test_mirror_child_rejects_paths_from_input(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("lose", ["", "last_write", "other_row"])
-def test_mirror_compares_the_reloaded_index_and_separates_load_from_updates(monkeypatch, tmp_path, lose):
+def test_mirror_compares_the_reloaded_store_and_separates_load_from_updates(monkeypatch, tmp_path, lose):
     import json
+
+    def key(path):
+        return Path(path).name
 
     class Mirror:
         def __init__(self, root):
-            self.index = root / "index.json"
-            self.rows = json.loads(self.index.read_text())["plans"]
+            self.root = root
+            self.rows = {row["path"]: row for file in root.iterdir() for row in [json.loads(file.read_text())]}
 
         def put(self, path, plan):
             if lose == "last_write" and plan["title"] == "Updated 2":
                 return
             self.rows[path]["plan"] = plan
             if lose == "other_row":
-                self.rows = {path: self.rows[path]}
-            self.index.write_text(json.dumps({"plans": self.rows}))
+                for file in list(self.root.iterdir()):
+                    file.unlink()
+            (self.root / f"{key(path)}.json").write_text(json.dumps(self.rows[path]))
 
         def answer(self, *, version):
             assert version == "1"
             return {"plans": [{"path": path, "title": row["plan"]["title"]} for path, row in self.rows.items()]}
 
-    module = SimpleNamespace(MAX_PLANS=200, PlanStore=Mirror, plan_key=str)
+    module = SimpleNamespace(PlanStore=Mirror, plan_key=key, stored_plan=json.dumps)
     monkeypatch.setitem(sys.modules, "tldrack.plans", module)
     readings = iter([10, 12, 17])
     monkeypatch.setattr(audit, "rss", lambda: next(readings) * audit.MIB)
@@ -156,7 +160,8 @@ def test_mirror_compares_the_reloaded_index_and_separates_load_from_updates(monk
             audit.mirror_cost(tmp_path / "store", 2)
     else:
         result = audit.mirror_cost(tmp_path / "store", 2)
+        changed = tmp_path / "store" / "plan-0.html.json"
+        assert result["mirror_size"] == [changed.stat().st_size / audit.MIB], "the plan that changed, and not the one beside it"
         assert result["mirror_loaded"] == [2]
         assert result["mirror_rss"] == [7]
         assert len(result["mirror_cpu"]) == len(result["mirror_wall"]) == 3
-        assert result["mirror_size"][0] > 0
