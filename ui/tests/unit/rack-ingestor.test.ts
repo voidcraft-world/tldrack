@@ -608,6 +608,7 @@ function page(sessions: SessionStatus[], reports_hidden = true, more: Partial<Ra
         routes: snapshot_route(sessions),
         flags: { sse_enabled: true },
         deps: {
+            confirm_turn_ends: true,
             event_source: () => stream as unknown as EventSource,
             set_interval: ((fn: () => void) => {
                 env.timer = fn;
@@ -638,7 +639,7 @@ function page(sessions: SessionStatus[], reports_hidden = true, more: Partial<Ra
         /** `ms` pass between two timer ticks: whatever was planned for then runs, with the poll it starts. */
         wait: async (ms: number) => {
             env.now += ms;
-            for (const [id, { fn, at }] of [...timeouts]) {
+            for (const [id, { fn, at }] of timeouts) {
                 if (at > env.now) continue;
                 timeouts.delete(id);
                 fn();
@@ -1203,6 +1204,17 @@ test('nothing but a turn\'s end is asked about early', async () => {
     const tracker = { ...new_tracker(), committed: 'busy' as const, downgrade_candidate: 'free' as const, downgrade_polls: 1 };
     assert.equal(turn_end_unconfirmed(tracker, 'free'), true);
     assert.equal(turn_end_unconfirmed(tracker, 'unknown'), false);
+});
+
+test('an owner that did not ask for it gets no read: its finish waits for the poll', async () => {
+    const p = page(alpha_is('busy'), true, { confirm_turn_ends: undefined });
+    p.ingestor.start_polling();
+    await p.settle();
+    p.set_routes(snapshot_route(alpha_is('free')));
+    p.push(alpha_is('free'));
+    assert.equal(p.planned(), 0);
+    await p.timed_tick();
+    assert.equal(p.last().sessions[0]!.display, 'done');
 });
 
 test('no read is planned behind a hidden page, without the poll, or once the page is closed', async () => {

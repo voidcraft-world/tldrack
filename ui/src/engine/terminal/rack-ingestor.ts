@@ -277,6 +277,12 @@ export interface RackIngestorDeps {
      */
     is_hidden?: () => boolean;
     /**
+     * Does this owner show `display`, so that a finish should reach it soon (`TURN_END_CONFIRM_MS`)? Omit it and a finish waits
+     * for the timer's poll. An owner that shows only the bridge's own `state` has the finish from the first push, and
+     * one more read would bring it nothing.
+     */
+    confirm_turn_ends?: boolean;
+    /**
      * Sessions to keep advancing even when the snapshot omits them: the
      * caller's per-session subscribers. They advance toward `unknown` and do
      * not freeze at their last state. Also the probe list for the legacy
@@ -838,7 +844,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
      * tick does this, as it always did.
      */
     function confirm_soon(): void {
-        if (timer === null || legacy || deps.is_hidden?.()) return;
+        if (!deps.confirm_turn_ends || timer === null || legacy || deps.is_hidden?.()) return;
         confirm_timer = start_timeout(() => {
             confirm_timer = null;
             if (tick_in_flight) confirm_soon();

@@ -138,7 +138,7 @@ async function pass(seconds: number): Promise<void> {
 
 beforeEach(() => {
     FakeStream.all = [];
-    mock.timers.enable({ apis: ['setInterval', 'Date'], now: 1_788_700_000_000 });
+    mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: 1_788_700_000_000 });
 });
 afterEach(() => {
     running?.stop();
@@ -341,6 +341,18 @@ describe('a page where nothing happens', () => {
         bridge.sessions = [{ session: 'one', state: 'busy', live: true, age_seconds: 2 }];
         for (let n = 0; n < 20; n += 1) await frame('snapshot', snapshot());
         assert.equal(paints(), 0);
+    });
+
+    test('reads nothing more when an agent finishes: it draws the state that was pushed', async () => {
+        const { start, took, frame, snapshot, bridge, feed } = setup();
+        bridge.sessions = [{ session: 'one', state: 'busy', live: true }];
+        await start();
+        took();
+        bridge.sessions = [{ session: 'one', state: 'free', live: true }];
+        await frame('snapshot', snapshot());
+        assert.equal(feed.view().sessions?.[0]?.state, 'free');
+        await pass(1);
+        assert.equal(took()['/snapshot'], 0);
     });
 
     test('keeps its pace on a bridge that counts no plans, or does not answer with its counts', async () => {
