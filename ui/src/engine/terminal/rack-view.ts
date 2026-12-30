@@ -603,6 +603,11 @@ export interface RackPayload {
      */
     reviews?: import('../../agent-rack/review-client.ts').ReviewsView;
     /**
+     * Kev beside Laya: what its switch draws in the header. Present only where it can run; absent grows no button. The host
+     * owns it (`agent-rack/kev-client.ts`; the `'kev'` action). It holds a state and a count, and no vote of any row.
+     */
+    kev?: import('../../agent-rack/kev-client.ts').KevView;
+    /**
      * `true` while the operator has the script runner on for this rack (the bridge's `script_runner` switch): the
      * LAUNCH fork then offers RUNNER on a Claude or Codex chip. Absent while off, or on a bridge that does not know it.
      * The host owns it (`agent-rack/review-counts.ts`, its `runner_on()`).
@@ -885,6 +890,7 @@ export interface RackViewInput extends Pick<
     | 'repo'
     | 'review_counts'
     | 'reviews'
+    | 'kev'
     | 'for_you_rev'
     | 'playbooks_heard'
     | 'diagnostics'
@@ -1198,6 +1204,7 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
     if (input.repo !== undefined) payload.repo = input.repo;
     if (input.review_counts !== undefined) payload.review_counts = input.review_counts;
     if (input.reviews !== undefined) payload.reviews = input.reviews;
+    if (input.kev !== undefined) payload.kev = input.kev;
     if (input.script_runner === true) payload.script_runner = true;
     if (input.for_you_rev) payload.for_you_rev = input.for_you_rev;
     if (input.playbooks_heard) payload.playbooks_heard = input.playbooks_heard;

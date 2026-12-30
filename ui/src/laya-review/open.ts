@@ -16,8 +16,9 @@ export const LAYA_REVIEW_TARGET = 'tldrack-review';
 // Wide enough for the deck's two columns (`LayaReviewDeck.vue` `.lr`, 1280px).
 export const LAYA_REVIEW_FEATURES = 'popup,width=1320,height=940';
 
-/** The page's two views: the sampled DECK, one card at a time, and the RECENT list of live verdicts. */
-export type LayaReviewView = 'deck' | 'recent';
+/** The page's views: the sampled DECK, one card at a time, the RECENT list of live verdicts, and KEV ≠ LAYA, the turns where
+ *  the two models differ (drawn only where Kev can run). */
+export type LayaReviewView = 'deck' | 'recent' | 'kev';
 
 /**
  * One rack session the RECENT list is narrowed to, and its NAME card drawn for: the rack's per-session LABEL button
@@ -51,8 +52,8 @@ export function laya_review_href(surface?: string, view: LayaReviewView = 'deck'
     if (surface) query.set('surface', surface);
     if (view !== 'deck') {
         query.set('view', view);
-        if (place.order === 'edge') query.set('order', place.order);
-        if (place.session && SESSION_NAME.test(place.session.name)) {
+        if (view === 'recent' && place.order === 'edge') query.set('order', place.order);
+        if (view === 'recent' && place.session && SESSION_NAME.test(place.session.name)) {
             query.set('session', place.session.name);
             if (place.session.since !== null && SINCE.test(String(place.session.since))) query.set('since', String(place.session.since));
         }
@@ -62,9 +63,10 @@ export function laya_review_href(surface?: string, view: LayaReviewView = 'deck'
     return search ? `${LAYA_REVIEW_PATH}?${search}` : LAYA_REVIEW_PATH;
 }
 
-/** `?view=` off the page's own URL; anything but `recent` is the deck. */
+/** `?view=` off the page's own URL; anything but `recent` and `kev` is the deck. */
 export function view_from_search(search: string): LayaReviewView {
-    return new URLSearchParams(search).get('view') === 'recent' ? 'recent' : 'deck';
+    const view = new URLSearchParams(search).get('view');
+    return view === 'recent' || view === 'kev' ? view : 'deck';
 }
 
 /** `?session=` (+ `since`) off the page's own URL, or null: the whole list. Only the RECENT view reads it. */

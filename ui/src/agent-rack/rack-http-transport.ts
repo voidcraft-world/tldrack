@@ -67,6 +67,7 @@ import type { CloudRefusal } from '../engine/terminal/cloud-readout.ts';
 import type { DevicesState } from '../engine/terminal/device-readout.ts';
 import type { ReviewOwner } from './review-client.ts';
 import type { ReviewCountsOwner } from './review-counts.ts';
+import type { KevOwner } from './kev-client.ts';
 import { has_unread_answer, open_work_answer, read_answer } from './open-work-client.ts';
 import { parse_star_value, set_star } from './star-client.ts';
 import { parse_pause_value, set_pause } from './pause-client.ts';
@@ -284,6 +285,8 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
     let review_counts: ReviewCountsOwner | null = null;
     /** The reviews that the rows draw, the same way: owned by `review-client.ts` — see the note there. */
     let reviews: ReviewOwner | null = null;
+    /** Kev's switch in the header, the same way: owned by `kev-client.ts` — see the note there. */
+    let kev: KevOwner | null = null;
     const missions = create_missions_poller({
         base_url: url,
         on_change: () => emit(),
@@ -410,6 +413,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
             repo: ingestor.last_snapshot()?.plugins?.includes('worktree') === false ? undefined : repo_owner.slot(),
             review_counts: review_counts?.view(),
             reviews: reviews?.view(),
+            kev: kev?.view(),
             script_runner: review_counts?.runner_on(),
             for_you_rev: ingestor.last_snapshot()?.for_you_rev,
             playbooks_heard,
@@ -492,6 +496,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
                 void devices.tick();
                 void devices_vitals.tick();
                 void devices_history.tick();
+                kev?.refresh();
             }
             // Owned by `worktree_timer_wanted` — see the note there.
             const next_live_key = live.join('\n');
@@ -748,6 +753,10 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
                 reviews?.act(value);
                 return;
             }
+            if (action === 'kev') {
+                kev?.act(value);
+                return;
+            }
             // Session-less actions with their own owner (↺ CLOSED, the search box).
             if (session_less_owners.some((owner) => owner.handle_action(action, value))) return;
             if (action === 'connect') {
@@ -873,6 +882,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
             devices_history.stop();
             review_counts?.dispose();
             reviews?.dispose();
+            kev?.dispose();
             missions.stop();
             lead.stop();
             plans.stop();
@@ -902,6 +912,12 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         if (disposed) return;
         review_counts = module.create_review_counts_owner({ base_url: url, on_change: () => emit() });
         reviews = module.create_review_owner({ base_url: url, on_change: () => emit() });
+        kev = module.create_kev_owner({
+            base_url: url,
+            fetch_impl: plugin_fetch,
+            on_change: () => emit(),
+            on_failure: (message) => launch_notice.show(message),
+        });
     });
     missions.start();
     lead.start();

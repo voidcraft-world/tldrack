@@ -253,7 +253,11 @@ export function open_rows_of(rows: readonly ReviewRecentRow[], key: string): num
 }
 
 /** Every row of the answered text takes the new answer: a text judged twice is one key. */
-export function with_answer(rows: readonly ReviewRecentRow[], key: string, operator: ReviewRecentRow['operator']): ReviewRecentRow[] {
+export function with_answer<Row extends Pick<ReviewRecentRow, 'key' | 'operator'>>(
+    rows: readonly Row[],
+    key: string,
+    operator: Row['operator']
+): Row[] {
     return rows.map((row) => (row.key === key ? { ...row, operator } : row));
 }
 

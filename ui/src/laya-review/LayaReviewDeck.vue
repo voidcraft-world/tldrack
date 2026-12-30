@@ -44,7 +44,7 @@
             </a>
             <nav class="lr-views" aria-label="View">
                 <button
-                    v-for="v in VIEWS"
+                    v-for="v in views"
                     :key="v.view"
                     type="button"
                     class="board-btn"
@@ -53,7 +53,8 @@
                     :title="v.title"
                     @click="set_view(v.view)"
                 >
-                    <span class="fui-corner tl"></span><span class="fui-corner br"></span>{{ v.label }}
+                    <span class="fui-corner tl"></span><span class="fui-corner br"></span>{{ v.label
+                    }}<span v-if="v.view === 'kev' && kev?.ungraded != null" class="fui-count lr-count">{{ kev.ungraded }}</span>
                 </button>
             </nav>
             <LayaUndoButton
@@ -63,7 +64,7 @@
                 :title="undo_title"
                 @undo="undo"
             />
-            <template v-if="view === 'recent' || three_way">
+            <template v-if="view !== 'deck' || three_way">
                 <p v-if="prefs.explain" class="lr-question">
                     Is this turn done, done with an answer for you to read, still working, or waiting on you?
                 </p>
@@ -81,6 +82,14 @@
             @surface="(s) => (surface = s)"
             @order="set_order"
             @session="set_session"
+        />
+        <LayaKevList
+            v-else-if="view === 'kev'"
+            :status="kev?.status ?? null"
+            :refresh="kev_refresh"
+            :explain="prefs.explain"
+            :embedded="embedded"
+            @graded="load_kev"
         />
 
         <template v-else>
@@ -403,7 +412,7 @@
                     <strong>This review</strong> checks one yes/no question at a time. Laya can also choose between options and assign
                     scores; this page does not review those.
                 </p>
-                <p v-if="view === 'recent' || three_way">
+                <p v-if="view !== 'deck' || three_way">
                     <strong>DONE</strong>: the turn finished its task and you can close it without reading it. <strong>📖 READ</strong>: the
                     agent is done, but its answer is for you to read (a question it answered, a finding). <strong>RUNNING</strong>: work
                     remains, but the agent is waiting on its own agents or jobs. <strong>NEEDS YOU</strong>: it needs your answer, decision,
@@ -423,6 +432,14 @@
                 <p v-if="view === 'recent'">
                     <strong>Keys:</strong> D done · B read · R running · N needs you · S skip · U undo · J/K move · Enter open · E edge.
                 </p>
+                <template v-if="view === 'kev'">
+                    <p>
+                        <strong>KEV ≠ LAYA</strong> lists the turns where a second model, Kev, and Laya differ on the ✅, with a few where
+                        they agree mixed in. Kev draws no mark on the rack. Both answers are in sight while you grade, so the score is a
+                        guide and no proof.
+                    </p>
+                    <p><strong>Keys:</strong> D done · B read · R running · N needs you · S skip · U undo · J/K move · Enter fold.</p>
+                </template>
                 <template v-if="view === 'deck'">
                     <p><strong>The kinds of card</strong> (DEAL deals one kind; ALL mixes them):</p>
                     <dl>
@@ -464,16 +481,18 @@
  * One card at a time: agree with the reference label, flip it, or skip (DONE · RUNNING · NEEDS YOU on a three-way
  * surface); U takes the last answer back. DEAL's BLIND STUDY is a lane of its own (`LayaStudyLane.vue`). A blind retest card leads the hand when one is due, and never takes the screen
  * from a card being read (`review-deck-model.ts` `screen_after`). Its RECENT view (`LayaRecentList.vue`,
- * `?view=recent`) is the other door: the newest live verdicts, graded DONE / OPEN in place. The rules (keys, merge, readouts) are
+ * `?view=recent`) is the other door: the newest live verdicts, graded DONE / OPEN in place. KEV ≠ LAYA (`LayaKevList.vue`,
+ * `?view=kev`) is drawn only where Kev can run. The rules (keys, merge, readouts) are
  * `review-deck-model.ts`; the wire is `decide/laya-review-client.ts`. The deck talks only to the operator's own
  * bridge: the texts it shows never leave their machine.
  *
  * Every answer awaits its POST with the buttons held: loopback answers in milliseconds, and a label the operator
  * believes was recorded must have been.
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { HistoryThreads, HistoryTurn } from '@tldrack/schemas/agent-history.ts';
 import type {
+    KevStatusResult,
     ReviewAnswer,
     ReviewAnswerRequest,
     ReviewCard,
@@ -485,7 +504,14 @@ import type {
 
 import PanelDownState from './PanelDownState.vue';
 import FuiDisclosure from './FuiDisclosure.vue';
-import { fail_text, load_review_queue, post_review_answer, post_review_retest, post_review_undo } from '../decide/laya-review-client.ts';
+import {
+    fail_text,
+    load_kev_status,
+    load_review_queue,
+    post_review_answer,
+    post_review_retest,
+    post_review_undo,
+} from '../decide/laya-review-client.ts';
 import { local_access_state, unlock_local_access } from '../engine/terminal/local-network-gate.ts';
 import LayaReadText from './LayaReadText.vue';
 import LayaDownState from './LayaDownState.vue';
@@ -569,12 +595,20 @@ import {
     type UndoEntry,
 } from './review-deck-model.ts';
 
+// Its own chunk: most machines have no Kev, and never load it.
+const LayaKevList = defineAsyncComponent(() => import('./LayaKevList.vue'));
+
 // Key hints always draw on this page: it keeps no preference that turns them off.
 
 const VIEWS: readonly { view: LayaReviewView; label: string; title: string }[] = [
     { view: 'deck', label: 'DECK', title: 'Sampled cards, one at a time — what κ and recall are measured on' },
     { view: 'recent', label: 'RECENT', title: 'The newest live verdicts from the agent rack — grade what the rack drew' },
 ];
+const KEV_VIEW = {
+    view: 'kev',
+    label: 'KEV ≠ LAYA',
+    title: 'The turns where a second model, Kev, and Laya differ — grade them to see who is right',
+} as const;
 
 /**
  * `embedded`: mounted inside a host application's page, not as its own page. The address bar is the host's, so it
@@ -607,6 +641,12 @@ const order = ref<ReviewRecentOrder>(props.embedded ? 'newest' : order_from_sear
 /** The one rack session the RECENT list is narrowed to (the rack's LABEL button), kept in the address bar like `order`. */
 const session = ref<ReviewSession | null>(props.embedded ? null : session_from_search(window.location.search));
 const undo_stack = ref<UndoEntry[]>([]);
+/** What Kev is doing and how many differing turns wait, or null: unread, or not on this machine (`load_kev`). */
+const kev = ref<KevStatusResult | null>(null);
+/** Moved to have the KEV ≠ LAYA list read again in place. */
+const kev_refresh = ref(0);
+/** Its button is there where Kev can run, and while the page stands on it (its own list says why it cannot load). */
+const views = computed(() => (kev.value || view.value === 'kev' ? [...VIEWS, KEV_VIEW] : VIEWS));
 const text_el = ref<HTMLElement | null>(null);
 
 /** Item ids answered on this page: a refill fetched before an answer landed must not deal that card again. */
@@ -764,6 +804,20 @@ function set_view(next: LayaReviewView): void {
     keep_address(surface.value, next);
 }
 
+/** Whether KEV ≠ LAYA has a place here. Where Kev cannot run (`unavailable`, or a plugin with no such route) nothing of it is
+ *  drawn, and a bookmark of it opens the deck. A bridge that did not answer says nothing about that, so the last word stands. */
+async function load_kev(): Promise<void> {
+    const got = await load_kev_status();
+    if (got.ok && got.data.ok && got.data.status && got.data.status.state !== 'unavailable') {
+        kev.value = got.data;
+        return;
+    }
+    const absent = got.ok ? got.data.status?.state === 'unavailable' : got.status === 404;
+    if (!absent) return;
+    kev.value = null;
+    if (view.value === 'kev') set_view('deck');
+}
+
 function set_order(next: ReviewRecentOrder): void {
     if (next === order.value) return;
     order.value = next;
@@ -786,6 +840,11 @@ function on_go(event: MessageEvent): void {
     view.value = view_from_search(search);
     order.value = order_from_search(search);
     session.value = session_from_search(search);
+    if (view.value === 'kev') {
+        // The rack's count was pressed: there may be turns this page has not listed.
+        kev_refresh.value += 1;
+        void load_kev();
+    }
     // An address that names a deal is asking for it (`?stratum=study`); one that names none keeps the deck's.
     const dealt = deal_from_search(search);
     if (view.value === 'deck' && dealt !== null) set_deal(dealt);
@@ -1040,6 +1099,7 @@ function switch_surface(next: string): void {
 function reload(): void {
     status_line.value = null;
     void load(surface.value);
+    void load_kev();
 }
 
 // The host's refresh (embedded only): a down or never-loaded deck loads again; a live one merges the fresh
@@ -1047,6 +1107,8 @@ function reload(): void {
 watch(
     () => props.refresh_token,
     () => {
+        void load_kev();
+        kev_refresh.value += 1;
         if (loading.value || in_flight.value) return;
         if (down.value || !stats.value) reload();
         else void refill(true);
@@ -1108,6 +1170,7 @@ onMounted(() => {
     if (!props.embedded) window.addEventListener('message', on_go);
     window.addEventListener('keydown', on_key);
     void load(surface.value);
+    void load_kev();
 });
 
 onBeforeUnmount(() => {
