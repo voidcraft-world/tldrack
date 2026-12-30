@@ -147,6 +147,18 @@ test('a quiet rack is drawn at each poll as before, so its ages move at the pace
     assert.ok(at.every((when, index) => index === 0 || when - at[index - 1]! === POLL_MS), JSON.stringify(at));
 });
 
+test('a poll is drawn however short a time after a draw, for an action asks for one when it is done', async () => {
+    tools['vc-1'] = 'Bash';
+    push();
+    assert.equal(seen.length, 1);
+    mock.timers.tick(100);
+    transport.refresh();
+    await flush();
+    assert.equal(seen.length, 2);
+    push();
+    assert.equal(seen.length, 2);
+});
+
 test('while every poll is overtaken by a push, a repeat is drawn once per poll interval', () => {
     for (let elapsed = 0; elapsed < 4; elapsed += 1) {
         mock.timers.setTime(Date.now() + POLL_MS / 2);
