@@ -222,6 +222,42 @@ def test_a_thread_that_will_not_start_does_not_wedge_the_pushes():
     assert len(started) == 2
 
 
+def test_states_that_alternate_behind_a_blocked_build_end_on_the_last_one():
+    """The page confirms a finish against what is pushed and what it polls, so the last frame is the last state. One build at a time,
+    and a poll that builds meanwhile (`GET /snapshot`) waits for none of them."""
+    broker = EventBroker()
+    client = broker.register()
+    began, release, ended = threading.Event(), threading.Event(), threading.Event()
+    store = {"state": "busy"}
+    building, most, builds = 0, 0, 0
+
+    def build() -> dict:
+        nonlocal building, most, builds
+        building, builds = building + 1, builds + 1
+        most = max(most, building)
+        frame = dict(store)
+        began.set()
+        assert release.wait(10)
+        building -= 1
+        return frame
+
+    def start(run) -> None:
+        threading.Thread(target=lambda: (run(), ended.set()), daemon=True).start()
+
+    push = SnapshotPush(broker, build, start=start, sleep=lambda _: None)
+    push.push()
+    assert began.wait(10)
+    for state in ("free", "busy", "attention", "busy", "free", "attention") * 5:
+        store["state"] = state
+        push.push()  # returns while the build is held: a hook never waits
+    assert dict(store) == {"state": "attention"}  # what a poll reads now
+    assert client.chunks.empty()
+    release.set()
+    assert ended.wait(10)
+    assert drain(client) == [("snapshot", {"state": "busy"}), ("snapshot", {"state": "attention"})]
+    assert (most, builds) == (1, 2)
+
+
 # ── ChangeHints ─────────────────────────────────────────────────────────
 
 

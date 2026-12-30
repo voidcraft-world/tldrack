@@ -146,6 +146,20 @@ const TRACKER_ABSENCE_GRACE = 3;
 /** The longest a resting poll goes without one pass. Why it is not "never": `should_poll`. */
 export const HIDDEN_HEARTBEAT_MS = 30_000;
 
+/**
+ * How long after it first reads that a turn is over the page asks again, instead of waiting for its timer.
+ *
+ * A finish commits on its second observation (`advance_tracker`). The `Stop` hook's push is the first, 20 ms after the hook. The
+ * second came with whatever was next: on a quiet rack the timer's poll, 1.2 s later in the middle and 3 s at the worst.
+ *
+ * THE SECOND OBSERVATION STAYS, AND STAYS A READ OF ITS OWN. A turn that ends may begin again at once: a prompt the operator
+ * queued is submitted by itself. On a busy rack that is one finish in forty, most of them busy again within a third of a
+ * second, and later restarts come at an even, low rate. So this waits out that burst and no longer: shorter would paint a
+ * finish that was none, longer only delays the real ones. Only a turn's end is asked about. A session gone missing or a state
+ * guessed from the pane's title flickers at the pace of tmux, and keeps the timer's.
+ */
+export const TURN_END_CONFIRM_MS = 500;
+
 /** How long a stream the browser gave up on stays closed before the poll opens another (`reopen_stream`). */
 export const STREAM_REOPEN_MS = 60_000;
 /** `EventSource.CLOSED`, by its value: bare `node --test` has no `EventSource`. */
@@ -199,6 +213,13 @@ export function should_poll(rest: PollRest): boolean {
 /** Has this tracker seen its state as often as the debounce asks, with no downgrade pending? */
 export function tracker_settled(tracker: SessionTracker, debounce_polls: number): boolean {
     return tracker.downgrade_candidate === null && tracker.committed_polls >= debounce_polls;
+}
+
+/** Did this observation say, for the first time, that a turn is over? Then one more is owed soon (`TURN_END_CONFIRM_MS`).
+ *  `reported` is the bridge's own word: a state the page worked out from a title or an age is not one. */
+export function turn_end_unconfirmed(tracker: SessionTracker, reported: SessionStatus['state'] | undefined): boolean {
+    const candidate = tracker.downgrade_candidate;
+    return candidate !== null && candidate === reported && (candidate === 'free' || candidate === 'background');
 }
 
 /** A command pushed FROM the bridge TO this app (bridge: POST /focus). */
@@ -256,6 +277,12 @@ export interface RackIngestorDeps {
      */
     is_hidden?: () => boolean;
     /**
+     * Does this owner show `display`, so that a finish should reach it soon (`TURN_END_CONFIRM_MS`)? Omit it and a finish waits
+     * for the timer's poll. An owner that shows only the bridge's own `state` has the finish from the first push, and
+     * one more read would bring it nothing.
+     */
+    confirm_turn_ends?: boolean;
+    /**
      * Sessions to keep advancing even when the snapshot omits them: the
      * caller's per-session subscribers. They advance toward `unknown` and do
      * not freeze at their last state. Also the probe list for the legacy
@@ -300,6 +327,8 @@ export interface RackIngestorDeps {
     event_source?: (url: string) => EventSource | null;
     set_interval?: (fn: () => void, ms: number) => ReturnType<typeof setInterval>;
     clear_interval?: (handle: ReturnType<typeof setInterval>) => void;
+    set_timeout?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+    clear_timeout?: (handle: ReturnType<typeof setTimeout>) => void;
     /** The clock `should_poll` measures a rest against. */
     now?: () => number;
 }
@@ -391,6 +420,8 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
     const start_timer = deps.set_interval ?? ((fn, ms) => setInterval(fn, ms));
     const stop_timer = deps.clear_interval ?? ((handle) => clearInterval(handle));
     const open_event_source = deps.event_source ?? ((url: string) => local_event_source(url));
+    const start_timeout = deps.set_timeout ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
+    const stop_timeout = deps.clear_timeout ?? ((handle: ReturnType<typeof setTimeout>) => clearTimeout(handle));
     const now = deps.now ?? (() => Date.now());
 
     const trackers = new Map<string, SessionTracker>();
@@ -411,6 +442,8 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
     let sse: EventSource | null = null;
     let sse_connected = false;
     let timer: ReturnType<typeof setInterval> | null = null;
+    /** The read that a turn's end is owed, while one is (`TURN_END_CONFIRM_MS`). */
+    let confirm_timer: ReturnType<typeof setTimeout> | null = null;
     let tick_in_flight = false;
     let stopped = false;
     /** When the last pass began, by `now`. */
@@ -425,8 +458,9 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
     //
     // Snapshot frames are ingested the instant a hook fires instead of on the
     // next poll, but the poll keeps its full cadence regardless: the tracker's
-    // downgrade debounce counts POLL OBSERVATIONS, and older bridges have no
-    // /events at all. The one exception, a hidden page's rest: `should_poll`.
+    // downgrade debounce counts OBSERVATIONS, and older bridges have no
+    // /events at all. The one exception, a hidden page's rest: `should_poll`. A turn's
+    // end asks for its second observation early: `TURN_END_CONFIRM_MS`.
 
     function open_sse(): void {
         if (sse || !deps.flags().sse_enabled) return;
@@ -658,6 +692,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
         // Collected across the loop and delivered ONCE below: N agents blocking
         // together must produce one summary, not N racing banners.
         const wants_you: { session: string; message: string | null }[] = [];
+        let turn_end_seen = false;
 
         for (const [session, listed] of by_name) {
             const status = seeded_background(listed, flags.fake_background);
@@ -675,6 +710,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
                 quiet: status?.quiet === true,
             });
             trackers.set(session, tracker);
+            if (turn_end_unconfirmed(tracker, status?.state)) turn_end_seen = true;
 
             // The notifier wants the CURRENT outstanding set (so it can retract
             // once everything resolves), but membership must still respect the
@@ -753,6 +789,9 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
         if (!suppress) deps.on_notice?.({ attention: wants_you });
 
         first_tick_done = true;
+        // Every observation settles what the last one left open, so what is open now was first seen just now.
+        cancel_confirm();
+        if (turn_end_seen) confirm_soon();
         rows.sort((a, b) => a.session.localeCompare(b.session));
         last_snapshot = { reachable, sessions: rows, bridge, usage_limits: usage };
         // Absent, never `[]`, on a bridge without `/spawn` — see PortSnapshot.
@@ -791,6 +830,26 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
         } finally {
             tick_in_flight = false;
         }
+    }
+
+    function cancel_confirm(): void {
+        if (confirm_timer !== null) stop_timeout(confirm_timer);
+        confirm_timer = null;
+    }
+
+    /**
+     * Read once more, `TURN_END_CONFIRM_MS` from now. At most one such read is planned, and any observation before it takes
+     * its place. A read that is on its way when the time comes may have been asked before the turn ended, and is dropped
+     * then (`poll`), so this waits again rather than count on it. Nobody waits for a paint of a hidden page: its timer's
+     * tick does this, as it always did.
+     */
+    function confirm_soon(): void {
+        if (!deps.confirm_turn_ends || timer === null || legacy || deps.is_hidden?.()) return;
+        confirm_timer = start_timeout(() => {
+            confirm_timer = null;
+            if (tick_in_flight) confirm_soon();
+            else void tick();
+        }, TURN_END_CONFIRM_MS);
     }
 
     /** `PollRest.settled`. A session in its absence grace is waiting on an observation too. */
@@ -834,9 +893,11 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
             if (timer === null) return;
             stop_timer(timer);
             timer = null;
+            cancel_confirm();
         },
         stop: () => {
             stopped = true;
+            cancel_confirm();
             if (timer !== null) {
                 stop_timer(timer);
                 timer = null;
