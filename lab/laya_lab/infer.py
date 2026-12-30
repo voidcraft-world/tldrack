@@ -18,8 +18,8 @@ while the live rack is being answered or answered slowly (`latency.LivePressure`
 holds the lock and never pauses, and `kev-train` pauses between two layers, for a verdict in flight alone
 (`kev_train.Turns`).
 
-KEV BESIDE LAYA (`kev_live.py`) is a model in memory that is no lab job: it lives for days, so it never holds the gpu slot,
-and gives its memory back when a job wants it. Two locks make that safe whichever comes first. A job takes the slot, then
+KEV BESIDE LAYA (`kev_live.py`) is a model in memory that is no lab job: nobody waits for its answers, so it never holds the
+gpu slot, and gives its memory back in the middle of a batch when a job wants it. Two locks make that safe whichever comes first. A job takes the slot, then
 waits for `KEV_LOCK_NAME`, which the reader holds for as long as Kev is in memory (`_wait_for_kev`): so by the time a job
 reads the free memory, Kev's is free. The reader takes that lock, then looks at `gpu.lock` (`gpu_is_taken`), and again all
 the while. A job under a configured lease holds no guard, so it marks `gpu.lock` as shared for as long as it has the slot

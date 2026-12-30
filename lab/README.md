@@ -37,7 +37,7 @@ uv run laya-lab study final score --sha256 <digest>   # the finalists' one final
 uv run laya-lab study final judge --sha256 <digest>   # then read the blind grades and print the test, once
 uv run laya-lab teacher-kappa               # gpt-oss:20b as a local teacher: κ vs Sonnet and the operator
 uv run laya-lab kev                         # Kev-0.8B from its pinned checkout: start, one invented case, stop
-uv run laya-lab kev live                    # what the rack's plugin starts: the frozen Kev answers each turn as it finishes
+uv run laya-lab kev live                    # what the rack's plugin starts: the frozen Kev answers finished turns in batches
 uv run laya-lab kev-train --size 0.8b --arm same-rows --dry-run   # Kev fine-tuned on this Mac: count its rows first
 uv run laya-lab bench --dry-run             # the plan: which voters can answer here, on which sets, how many rows
 uv run laya-lab bench                       # every available voter on the public golden set (and the private
@@ -543,18 +543,41 @@ start or answer · 3 refused · 75 the gpu slot is held. Owned by `laya_lab/kev_
 
 ### Kev beside Laya (`kev live`)
 
-`laya-lab kev live` is a quiet second reader. It follows the decision ledger from the moment it starts, asks the decision
-study's frozen `kev-0.8b-tuned` about each agent turn that finishes, and writes both answers to
-`<data>/laya/shadow/kev-live.jsonl`. Laya's marks, cuts and answers stay as they are. The plugin starts it and holds its
-stdin; by hand it runs until Ctrl+C. It downloads nothing: with no such finalist, checkpoint or environment it exits 3.
+`laya-lab kev live` is a quiet second reader. It asks the decision study's frozen `kev-0.8b-tuned` about the agent turns that
+finished since Kev was switched on, and writes both answers to `<data>/laya/shadow/kev-live.jsonl`. Laya's marks, cuts and
+answers stay as they are. The plugin starts it and holds its stdin; by hand it runs until Ctrl+C, and answers nothing while
+the switch is off. It downloads nothing: with no such finalist, checkpoint or environment it exits 3.
 
-It holds no gpu slot. When a lab job takes the slot, Kev is stopped and the job waits until its memory is free, about a
-second; the turns that end meanwhile are skipped for good. Kev is also stopped after 15 minutes with no turn, and the next
-turn starts it again in about 10 seconds. What it is doing now is in `shadow/kev-live-status.json`. Exit 0 it was ended · 1 it
-could not go on · 3 refused. Owned by `laya_lab/kev_live.py` — see the note there.
+**It works in batches.** The turns wait in the decision ledger, so a restart, a lab job or a sleep loses none. A batch starts
+when 50 turns wait or the oldest has waited 2 hours, and the Mac has room. Kev loads, answers them all, oldest first, and
+leaves memory at once. A turn whose text leaves the ledger before that is counted as dropped.
 
-Checked 2026-12-30 with real Kev on an invented ledger, on an M3 Pro with 36 GB: 2.4 GB in memory and about 70 ms a turn
-once warm.
+**Room** is all of these. The readings behind the limits are in the module's note.
+
+| What | Limit | Lapses |
+|---|---|---|
+| Free memory (free pages, file cache, purgeable) | 8 GB: Kev's 4.6 GB peak, and 3.4 GB to spare | never |
+| Memory pressure | normal | never |
+| Load per core, last minute | 1.5 | after the oldest turn has waited 6 hours |
+| Free disk | 8 GB | never |
+| The GPU | no lab job holds it, and no live verdict is being answered or slow | never |
+
+It holds no gpu slot. Between two turns it gives way to a live verdict. When a lab job takes the slot, Kev is stopped and the
+job waits until its memory is free, about a second; the batch goes on after the job. A Kev that fails is tried again after 10
+minutes, 30 minutes and 2 hours, and the next failure ends the reader. How many turns wait, and what for, is in
+`shadow/kev-live-status.json`. Exit 0 it was ended · 1 it could not go on · 3 refused, or Kev keeps failing. Owned by
+`laya_lab/kev_live.py` — see the note there.
+
+Measured 2026-12-30 with real Kev on invented turns, on an M3 Pro with 36 GB:
+
+| Kev | Memory | Time a turn |
+|---|---|---|
+| just loaded | 2.1 GB | |
+| at the longest text the rack sends | 3.4 GB | 135 ms |
+| at its highest | 4.6 GB | |
+
+A batch of 49 invented turns, up to that length, on the same Mac while it was busy (load 21): 41 seconds to load, 9 to answer,
+7 seconds of processor time in all, 3.5 GB at most, and no Kev process right after. On a quiet Mac it loads in about 10.
 
 ### Fine-tuning Kev here (`kev-train`)
 
@@ -604,7 +627,7 @@ fine-tune has no rows: `train` takes its turn but does not pause, and `kev-train
 only for a verdict in flight and for at most 15 seconds each. Owned by `laya_lab/infer.py` (the lock) and
 `laya_lab/latency.py` § Live pressure (what is read).
 
-Kev beside Laya is no lab job and never holds the slot: it leaves when a job takes it (above).
+Kev beside Laya is no lab job and never holds the slot: it leaves when a job takes it, and finishes its batch after (above).
 
 There is no night window and no other queue. On a machine that runs other heavy jobs,
 `TLDRACK_LEASE_MODULE=/abs/path/lease.py` names the operator's own lease, which replaces the guard, and every
