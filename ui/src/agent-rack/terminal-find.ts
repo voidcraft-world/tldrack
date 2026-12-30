@@ -6,8 +6,8 @@
  * the mark (`bridge/tldrack/index_patch.py` owns how, and why the text is never typed).
  *
  * WHY A FIND IS KEPT, NOT JUST POSTED. A press on a task of another session first selects that
- * session, which renavigates the frame: a post made now lands in the page that is leaving. So the
- * find is kept for `PENDING_MS` and posted again on every `load` of the frame (`deliver`).
+ * session: a post made now can land in the page that is leaving. So the find is kept for `PENDING_MS` and
+ * posted again on every `load` of the frame, and when its page says that it is attached (`deliver`).
  *
  * WHY THE SESSION RIDES ALONG. Between the press and that `load` the frame still shows the previous
  * session, and its page would start paging through the wrong conversation. The injected script
@@ -29,7 +29,7 @@ export interface TerminalFindOptions {
 export interface TerminalFind {
     /** Mark `text` in `session`'s terminal: now if the frame shows it, else at its next load. */
     ask: (session: string, text: string) => void;
-    /** The frame fired `load`. */
+    /** The frame fired `load`, or its page said that it is attached. */
     deliver: () => void;
 }
 

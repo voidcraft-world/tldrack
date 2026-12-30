@@ -74,6 +74,7 @@ import { lesson_answer_schema, lesson_problem_packet_schema, type LessonDetailRe
 
 import { REVIEW_COUNTS_POLL_MS } from '../../src/agent-rack/review-counts.ts';
 import { RACK_PREFS_KEY } from '../../src/config/rack-prefs.ts';
+import { terminal_arg_of } from '../../src/engine/terminal/multi-terminal-layout.ts';
 
 const UI_DIR = fileURLToPath(new URL('../../', import.meta.url));
 const REPO_DIR = resolve(UI_DIR, '..');
@@ -1065,7 +1066,7 @@ const TERMINAL_FRAME = 'iframe.rack-window__term';
 export async function terminal_arg(page: Page): Promise<string | null> {
     const src = await page.locator(TERMINAL_FRAME).getAttribute('src', { timeout: UI_TIMEOUT_MS });
     if (!src || src === 'about:blank') return null;
-    return new URL(src).searchParams.get('arg');
+    return terminal_arg_of(src);
 }
 
 /** The session a `?arg=` names, with an attach-only prefix taken off: `session-name.ts` owns the form. */
@@ -1126,7 +1127,7 @@ export async function terminal_ready(page: Page, session: string): Promise<Frame
                 return null;
             }
             const frame = await (await page.locator(TERMINAL_FRAME).elementHandle())?.contentFrame();
-            if (!frame || new URL(frame.url(), 'http://x').searchParams.get('arg') !== arg) {
+            if (!frame || terminal_arg_of(frame.url()) !== arg) {
                 seen = `the frame has not navigated to ?arg=${arg} (it is at ${frame?.url()})`;
                 return null;
             }

@@ -7,6 +7,9 @@ import {
     cohort_rollup,
     group_into_cohorts,
     next_session_name,
+    is_in_place,
+    terminal_arg_of,
+    terminal_src,
     ttyd_url,
     cohort_label_for,
     normalize_cohort_label,
@@ -463,6 +466,51 @@ test('overflow is still decided globally — grouping cannot push a blocked agen
     const shown = rows.filter((r) => r.kind === 'session').map((r) => r.session);
     assert.deepEqual(shown, ['needy']);
     assert.equal(rows.find((r) => r.kind === 'overflow')?.text, '+2 MORE');
+});
+
+// ── terminal_src ────────────────────────────────────────────────────────────
+// The short way to a session is taken only where the page can take it, and every other change loads the page.
+
+const AT_A = ttyd_url(7681, 'attach:a', DEFAULT_RENDER_OPTIONS);
+const AT_B = ttyd_url(7681, 'attach:b', DEFAULT_RENDER_OPTIONS);
+
+test('terminal_src switches a page that can by its fragment alone', () => {
+    const switched = terminal_src(AT_A, AT_B, true);
+    assert.equal(switched, `${AT_A}#arg=attach%3Ab`);
+    assert.ok(is_in_place(AT_A, switched));
+    assert.equal(terminal_arg_of(switched), 'attach:b');
+    // And back: with no fragment it would be another load of the page it was first.
+    const back = terminal_src(switched, AT_A, true);
+    assert.equal(back, `${AT_A}#arg=attach%3Aa`);
+    assert.ok(is_in_place(switched, back));
+    assert.equal(terminal_arg_of(back), 'attach:a');
+});
+
+test('terminal_src leaves the address of the session that is shown as it is', () => {
+    const switched = terminal_src(AT_A, AT_B, true);
+    for (const can_switch of [true, false]) {
+        assert.equal(terminal_src(AT_A, AT_A, can_switch), AT_A);
+        assert.equal(terminal_src(switched, AT_B, can_switch), switched);
+    }
+});
+
+test('terminal_src loads the page when it cannot switch, or when more than the session changes', () => {
+    const wanted = [
+        ttyd_url(7681, 'attach:b', { ...DEFAULT_RENDER_OPTIONS, font_size: DEFAULT_RENDER_OPTIONS.font_size + 2 }),
+        ttyd_url(9999, 'attach:b', DEFAULT_RENDER_OPTIONS),
+        ttyd_url(7681, 'voidcraft', DEFAULT_RENDER_OPTIONS),
+        ttyd_url(7681, null),
+    ];
+    for (const src of wanted) assert.equal(terminal_src(AT_A, src, true), src);
+    assert.equal(terminal_src(AT_A, AT_B, false), AT_B);
+    for (const none of [undefined, 'about:blank']) assert.equal(terminal_src(none, AT_B, true), AT_B);
+    assert.ok(!is_in_place(AT_A, AT_B));
+});
+
+test('terminal_arg_of names the session of either address, and none of a blank one', () => {
+    assert.equal(terminal_arg_of(AT_A), 'attach:a');
+    assert.equal(terminal_arg_of('about:blank'), null);
+    assert.equal(terminal_arg_of(''), null);
 });
 
 // ── ttyd_url ────────────────────────────────────────────────────────────────
