@@ -426,6 +426,9 @@ describe('the Python twins', () => {
       StepSession: run.steps.element.shape.session.unwrap(),
       Delivery: playbooks.playbook_run_step_schema.shape.delivery.unwrap(),
       RunStep: playbooks.playbook_run_step_schema,
+      RoundStep: playbooks.playbook_round_step_schema,
+      Round: playbooks.playbook_round_schema,
+      RunLoop: playbooks.playbook_run_loop_schema,
       Learned: playbooks.playbook_learned_schema,
       Run: playbooks.playbook_run_schema,
       RunRowStep: row.steps.element,
@@ -471,5 +474,9 @@ describe('the Python twins', () => {
     };
     for (const [name, { shape }] of Object.entries(shapes)) assert.deepEqual(fields(wire, name), Object.keys(shape), name);
     assert.deepEqual(Object.keys(playbooks.playbook_finish_schema.shape), fields(wire, 'FinishVerb'));
+    // `from` is a word of Python, so this shape is written as a call.
+    const again = /^Again = TypedDict\("Again", \{([^}]*)\}\)$/m.exec(wire);
+    assert.ok(again, 'Again is not a TypedDict call any more: update this pin');
+    assert.deepEqual([...again[1]!.matchAll(/"(\w+)": /g)].map((m) => m[1]), Object.keys(playbooks.playbook_again_schema.shape));
   });
 });

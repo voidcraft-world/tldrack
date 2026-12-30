@@ -165,6 +165,20 @@ def test_only_declared_files_and_valid_canvas_receipts_can_finish(steps, monkeyp
     assert states(steps.store, run) == {"report": "running", "other": "running"}
 
 
+def test_another_round_from_a_step_that_ends_no_loop_is_refused_before_its_file_is_read(steps, monkeypatch):
+    run = steps.run(in_directory(steps, "report", artifact="Comparison"))
+
+    class Canvas:
+        def deliver_artifact(self, name, path, headers):
+            raise AssertionError("a refused verb delivers nothing")
+
+    monkeypatch.setattr(steps.rack.handler, "plugins", {"agent-canvas": Canvas()})
+    for more in ({}, {"artifact": "/srv/out.html"}):
+        status, reply = steps.post({"verb": "done", "text": "not yet", "again": True, **more})
+        assert (status, reply["code"]) == (422, "bad_state") and "without `again`" in reply["error"]
+    assert states(steps.store, run) == {"report": "running"}
+
+
 def test_operator_can_skip_a_missing_artifact_but_cannot_mark_it_done(steps):
     run = steps.run(in_directory(steps, "report", artifact="Comparison"), in_directory(steps, "look", "report"))
     rev = steps.store.run(run)["steps"][0]["rev"]

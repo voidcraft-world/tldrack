@@ -37,6 +37,8 @@ PLAYBOOK_COLUMN = 320
 PLAYBOOK_ROW = 160
 PLAYBOOK_SUB_STEPS_MAX = 40
 PLAYBOOK_CAVEATS_MAX = 20
+PLAYBOOK_ROUNDS_MIN = 2
+PLAYBOOK_ROUNDS_MAX = 10
 PLAYBOOK_SESSIONS_MAX = 3
 PLAYBOOK_MAX_BYTES = 256 * 1024
 PLAYBOOK_POST_MAX_BYTES = 1024 * 1024
@@ -83,6 +85,7 @@ PLAYBOOK_CHANGED_STEP_FIELDS = (
     "caveats",
     "usual",
     "artifact",
+    "again",
 )
 PLAYBOOK_STEP_CHANGE_KINDS = ("added", "removed", "changed")
 PLAYBOOK_AUTHORS = ("operator", "run", "draft")
@@ -103,6 +106,7 @@ PLAYBOOK_STEP_CHANGES: Mapping[str, Mapping[str, str]] = MappingProxyType(
         "done": {"ready": "done", "running": "done"},
         "skip": {"waiting": "skipped", "ready": "skipped", "running": "skipped"},
         "retry": {"running": "ready"},
+        "again": {"done": "waiting", "skipped": "waiting"},
     }
 )
 PLAYBOOK_NEEDS: Mapping[str, str] = MappingProxyType(
@@ -111,6 +115,7 @@ PLAYBOOK_NEEDS: Mapping[str, str] = MappingProxyType(
 PLAYBOOK_NEEDS_OPERATOR = ("asks", "stopped", "gone", "you")
 PLAYBOOK_SUB_STEP_STATES = ("todo", "doing", "done")
 PLAYBOOK_SUB_STEP_MOVES = ("doing", "done")
+PLAYBOOK_LOOP_ENDS = ("green", "spent", "stopped")
 PLAYBOOK_LEARNED_KINDS = ("caveat", "usual")
 PLAYBOOK_SKILL_SOURCES = ("directory", "account")
 
@@ -155,6 +160,12 @@ class Position(TypedDict):
     y: int
 
 
+#: What a step that ends a loop says of it. Written so because `from` is a word of Python.
+Again = TypedDict("Again", {"from": str, "rounds": int})
+#: A loop of a body: `step` is its last step, `steps` every one of it.
+Loop = TypedDict("Loop", {"step": str, "from": str, "rounds": int, "steps": list[str]})
+
+
 class YouStep(TypedDict):
     kind: str
     id: str
@@ -176,6 +187,7 @@ class AgentStep(TypedDict):
     caveats: list[str]
     usual: list[str]
     artifact: NotRequired[str]
+    again: NotRequired[Again]
 
 
 class Body(TypedDict):
@@ -260,6 +272,34 @@ class RunStep(TypedDict):
     caveats: list[Caveat]
 
 
+class RoundStep(TypedDict):
+    """What one step came to in a round of its loop that is over."""
+
+    step: str
+    delivery: NotRequired[Delivery]
+    state: str
+    result: str | None
+    started_at: int | None
+    ended_at: int
+    sub_steps: list[SubStep]
+    caveats: list[Caveat]
+
+
+class Round(TypedDict):
+    round: int
+    steps: list[RoundStep]
+
+
+class RunLoop(TypedDict):
+    """One loop of a run, by its last step. How its steps stand in this round is in the run's own `steps`."""
+
+    step: str
+    round: int
+    rounds: int
+    ended: str | None
+    past: list[Round]
+
+
 class Learned(TypedDict):
     step: str
     kind: str
@@ -275,7 +315,7 @@ class Added(TypedDict):
 
 
 class Run(TypedDict, total=False):
-    """A playbook run, whole. `added` and `request_id` can be missing."""
+    """A playbook run, whole. `added`, `loops` and `request_id` can be missing."""
 
     id: str
     seq: int
@@ -292,6 +332,7 @@ class Run(TypedDict, total=False):
     learned: list[Learned]
     taught: list[Version]
     added: list[Added]
+    loops: list[RunLoop]
 
 
 class RunRowStep(TypedDict):
@@ -557,6 +598,7 @@ class FinishVerb(TypedDict):
     verb: str
     text: str
     artifact: NotRequired[str]
+    again: NotRequired[bool]
 
 
 class Propose(TypedDict, total=False):
@@ -780,6 +822,7 @@ _AGENT_CHECKS: Mapping[str, Check] = {
     "caveats": _lines,
     "usual": _lines,
     "artifact": _title,
+    "again": _record(Again, {"from": _step_id, "rounds": _whole(PLAYBOOK_ROUNDS_MIN, PLAYBOOK_ROUNDS_MAX)}),
 }
 _written_step = _by(
     "kind",
@@ -787,7 +830,7 @@ _written_step = _by(
         "agent": _record(
             AgentStep,
             _AGENT_CHECKS,
-            optional=("after", "position", "instruction", "skills", "ask_first", "caveats", "usual", "artifact"),
+            optional=("after", "position", "instruction", "skills", "ask_first", "caveats", "usual", "artifact", "again"),
         ),
         "you": _record(YouStep, _STEP_CHECKS, optional=("after", "position")),
     },
@@ -812,6 +855,8 @@ def _ordered(at: str, value: object, found: Found) -> None:
         return
     if waves(steps) is None:
         found.append(PlaybookInvalid(f"{at}.steps", "have a loop in `after`"))
+    elif wrong := loop_problems(steps):
+        found.extend(PlaybookInvalid(f"{at}.steps.{place}", rule) for place, rule in wrong)
     elif utf8_bytes(compact_json(_whole_body(cast("dict[str, Any]", value)))) > PLAYBOOK_MAX_BYTES:
         found.append(PlaybookInvalid(at, f"is at most {PLAYBOOK_MAX_BYTES} bytes of compact JSON"))
 
@@ -841,6 +886,8 @@ def _whole_body(written: Mapping[str, Any]) -> Body:
             shape = AgentStep
             defaults = {"after": [], "instruction": "", "skills": [], "ask_first": False, "caveats": [], "usual": []}
         whole = {**defaults, **step, "position": {"x": step["position"]["x"], "y": step["position"]["y"]}}
+        if "again" in step:
+            whole["again"] = {name: step["again"][name] for name in Again.__annotations__}
         steps.append({name: whole[name] for name in shape.__annotations__ if name in whole})
     body = Body(
         format=written["format"],
@@ -976,8 +1023,13 @@ _VERB_CHECKS: Mapping[str, Check] = {
     "ask": _line_verb,
     "done": _record(
         FinishVerb,
-        {"verb": _said, "text": _agent_line, "artifact": _text(PLAYBOOK_DIRECTORY_MAX, shape=PLAYBOOK_DIRECTORY_RE)},
-        optional=("artifact",),
+        {
+            "verb": _said,
+            "text": _agent_line,
+            "artifact": _text(PLAYBOOK_DIRECTORY_MAX, shape=PLAYBOOK_DIRECTORY_RE),
+            "again": _flag,
+        },
+        optional=("artifact", "again"),
     ),
 }
 _action = _by("action", _ACTION_CHECKS)
@@ -1076,6 +1128,58 @@ def waves(steps: Sequence[Mapping[str, Any]]) -> dict[str, int] | None:
     return found
 
 
+def _up_to(name: str, after: Mapping[str, Sequence[str]]) -> set[str]:
+    """A step and all that comes before it."""
+    found, left = {name}, [name]
+    while left:
+        more = [one for one in after.get(left.pop(), ()) if one not in found]
+        found.update(more)
+        left.extend(more)
+    return found
+
+
+def loops(steps: Sequence[Mapping[str, Any]]) -> list[Loop]:
+    """The loops of a body, by their last steps: owned by `playbooks.ts` `playbook_loops`, see the note there. A loop has no
+    `steps` when its `from` does not come before its last step."""
+    after = {step["id"]: step.get("after", []) for step in steps}
+    found = []
+    for step in steps:
+        if "again" not in step:
+            continue
+        start, reached = step["again"]["from"], _up_to(step["id"], after)
+        inside = [name for name in after if name in reached and start in _up_to(name, after)]
+        found.append(Loop(**{"step": step["id"], "from": start, "rounds": step["again"]["rounds"], "steps": inside}))
+    return found
+
+
+def loop_problems(steps: Sequence[Mapping[str, Any]]) -> list[tuple[str, str]]:
+    """What is wrong with the loops of a body whose `after` holds, each as its place under `steps` and the rule: owned by
+    `playbooks.ts` `loop_problems`, see the note there."""
+    found: list[tuple[str, str]] = []
+    place = {step["id"]: at for at, step in enumerate(steps)}
+    loop_of: dict[str, Loop] = {}
+    shared: set[str] = set()
+    for loop in loops(steps):
+        at = place[loop["step"]]
+        if not loop["steps"]:
+            known = loop["from"] in place
+            rule = "names this step or one that comes before it" if known else "names a step of this playbook"
+            found.append((f"{at}.again.from", rule))
+            continue
+        others = {loop_of[name]["step"] for name in loop["steps"] if name in loop_of}
+        if others:
+            found.append((f"{at}.again", "shares a step with another loop"))
+            shared |= {loop["step"], *others}
+        loop_of.update(dict.fromkeys(loop["steps"], loop))
+    for at, step in enumerate(steps):
+        for index, name in enumerate(step.get("after", [])):
+            inside = loop_of.get(name)
+            if inside is None or inside["step"] in {name, *shared} or step["id"] in inside["steps"]:
+                continue
+            found.append((f"{at}.after.{index}", "names a step inside a loop: a step outside it follows the last one"))
+    return found
+
+
 def laid_out(steps: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Every step with a position: owned by `playbooks.ts` `playbook_laid_out`, see the note there. `after` has no loop."""
     column = waves(steps) or {}
@@ -1151,6 +1255,10 @@ class Joined(NamedTuple):
     ids: dict[str, str]
 
 
+def _loops_from(step: Mapping[str, Any]) -> list[str]:
+    return [step["again"]["from"]] if "again" in step else []
+
+
 def _same_work(one: Mapping[str, Any], other: Mapping[str, Any]) -> bool:
     return all(one.get(name) == other.get(name) for name in ("kind", "title", "directory", "instruction", "artifact"))
 
@@ -1193,7 +1301,7 @@ def joined(run: Body, added: Sequence[Added], states: Mapping[str, str], base: B
     ids.update(called)
     if not fresh or len(there) + len(fresh) > PLAYBOOK_STEPS_MAX:
         return None
-    if any(name not in ids for step in fresh for name in step["after"]):
+    if any(name not in ids for step in fresh for name in (*step["after"], *_loops_from(step))):
         return None
     before: dict[str, list[str]] = {}
     for step in draft["steps"]:
@@ -1208,9 +1316,10 @@ def joined(run: Body, added: Sequence[Added], states: Mapping[str, str], base: B
             "id": ids[step["id"]],
             "after": [ids[name] for name in step["after"]],
             "position": clear_place(step["position"], places),
+            **({"again": {**step["again"], "from": ids[step["again"]["from"]]}} if "again" in step else {}),
         }
         for step in fresh
     ]
-    if waves(steps) is None:
+    if waves(steps) is None or loop_problems(steps):
         return None
     return Joined(cast(Body, {**run, "steps": steps}), [called[step["id"]] for step in fresh], waits, ids)

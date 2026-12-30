@@ -30,6 +30,7 @@ describe('what a draft changes', () => {
             caveats: (step) => (step.caveats = ['Slow']),
             usual: (step) => (step.usual = ['List']),
             artifact: (step) => (step.artifact = 'Report'),
+            again: (step) => (step.again = { from: step.id, rounds: 4 }),
         };
         for (const field of PLAYBOOK_CHANGED_STEP_FIELDS) {
             const view = draft_view(UPDATE, edited((body) => others[field](fern(body), body)));
@@ -66,11 +67,16 @@ describe('what a draft changes', () => {
             ['No longer waits for Update the server.', (body) => (body.steps[2]!.after = ['fern'])],
             ['An agent does this now. It was your step.', (body) => (body.steps[2] = { ...fern(body), id: 'review', title: 'Review both changes', after: ['fern', 'moss'] })],
             ['Your own step is removed.', (body) => body.steps.pop()],
+            ['It can repeat, up to 4 rounds.', (body) => (fern(body).again = { from: 'fern', rounds: 4 })],
         ];
         for (const [said, change] of cases) assert.deepEqual(all_loud(edited(change)), [said]);
         // The other way round none of these is news.
         const on = edited((body) => (body.learn = 'auto'));
         assert.deepEqual(all_loud(UPDATE, on), []);
+        const looped = edited((body) => (fern(body).again = { from: 'fern', rounds: 4 }));
+        assert.deepEqual(all_loud(UPDATE, looped), []);
+        assert.deepEqual(all_loud(edited((body) => (fern(body).again!.rounds = 2), looped), looped), []);
+        assert.deepEqual(all_loud(edited((body) => (fern(body).again!.rounds = 6), looped), looped), ['It can repeat, up to 6 rounds.']);
         assert.deepEqual(all_loud(edited((body) => ((body.steps[1] as PlaybookAgentStep).ask_first = true))), []);
     });
 
