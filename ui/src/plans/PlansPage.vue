@@ -26,8 +26,8 @@
  *   as it takes: Enter is a new line there, and ⌘ or Ctrl with Enter sends. How a long one reaches
  *   the agent whole: owned by `bridge/tldrack/plan_ask.py` — see the note there.
  *
- * Nothing is kept in the page: four reads are polled (`/plans` as a light list, `/lead/state`, `/snapshot`, and the
- * runner's switch in `/features`), and `review-client.ts` reads whether reviews are on, so a reload shows the same; the saved directories are read when a
+ * Nothing is kept in the page. `plans-feed.ts` reads the plans, the runs, the sessions and the runner's switch, each on its own, and
+ * owns what may be offered before all of them are here. `review-client.ts` reads whether reviews are on, so a reload shows the same; the saved directories are read when a
  * form opens. Only the last session and
  * directory picked are remembered, in this browser. What is a tile and who is on it: `plans-model.ts`.
  */
@@ -36,9 +36,7 @@ import { PLAN_ASK_ABOUT_MAX } from '@tldrack/schemas/plan.ts';
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 
 import PlanCard from '../agent-rack/PlanCard.vue';
-import { read_feature_switch } from '../agent-rack/feature-switch.ts';
-import { SCRIPT_RUNNER_FEATURE } from '../agent-rack/launch-fork.ts';
-import { fetch_lead_state, post_lead_launch, type LeadState } from '../agent-rack/lead-client.ts';
+import { post_lead_launch } from '../agent-rack/lead-client.ts';
 import type { ReviewOwner } from '../agent-rack/review-client.ts';
 import {
     plan_complete_refusal,
@@ -51,9 +49,7 @@ import { fetch_plugin_state } from '../agent-rack/plugin-poller.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { RACK_PAGE } from '../config/pages.ts';
-import { parse_profiles } from '../engine/terminal/terminal-status-logic.ts';
-import { snapshot_sessions } from '../utils/snapshot-sessions.ts';
-import { create_plan_library, type PlanLibraryState } from './plan-library.ts';
+import { create_plans_feed, type PlansView } from './plans-feed.ts';
 import {
     NEW_SESSION,
     NO_REVIEWS,
@@ -74,17 +70,14 @@ import {
     row_done,
     run_as_options,
     type AskedReviews,
-    type PlanSessionRow,
     type PlanTile,
     type ReviewPicks,
     type RunAs,
-    type RunAsProfile,
 } from './plans-model.ts';
 
 /** Its own chunk: owned by `agent-rack/review-basics.ts` — see the note there. */
 const LaunchReviews = defineAsyncComponent(() => import('./LaunchReviews.vue'));
 
-const POLL_MS = 4000;
 /** The rack's arm window (CLOSE?, PR?): long enough to read the label change, short enough to forget. */
 const ARM_MS = 4000;
 const LAST_SESSION_KEY = 'tldrack:plans-ask-session';
@@ -109,46 +102,27 @@ function remember(key: string, value: string): void {
 const base_url = (path: string): string => `${bridge_origin()}${path}`;
 const page = (name: string): string => new URL(name, window.location.href).href;
 
+const feed = create_plans_feed({ base_url, page: document, on_change: () => (view.value = feed.view()) });
 /** Replaced whole, never changed in place: nothing in it needs watching. */
-const plans = shallowRef<PlanLibraryState | null>(null);
-const library = create_plan_library({ base_url, on_change: () => (plans.value = library.state()) });
-const lead = ref<LeadState | null>(null);
-const sessions = ref<PlanSessionRow[]>([]);
-const profiles = ref<RunAsProfile[]>([]);
-/** The operator has the script runner on for this rack. A read that did not answer keeps the last one. */
-const runner_on = ref(false);
+const view = shallowRef<PlansView>(feed.view());
+const plans = computed(() => view.value.plans);
+const lead = computed(() => view.value.lead);
+const sessions = computed(() => view.value.sessions ?? []);
+/** All that START COORDINATOR stands on was read: that no run is on this plan, what it can run as, and whether COORDINATOR+RUNNER
+ *  is beside it. Until then neither can be pressed, and nobody is said to be on the plan (`plans-feed.ts` § NOT READ IS NOT "NONE"). */
+const settled = (key: string): boolean => {
+    const { run_known, sessions, profiles, runner_on } = view.value;
+    return run_known(key) && !!sessions && !!profiles && runner_on !== undefined;
+};
 /** Reviews are on, as the rack's REVIEW button knows it: the same reader says so (`review-client.ts`), on its own pace.
  *  While they are off nothing of a run's reviews can be chosen. */
 const reviews_on = ref(false);
-/** False once a poll came back empty-handed: an older bridge, or none. */
-const reachable = ref(true);
-const now = ref(Date.now() / 1000);
 const arm = useArmedAction(ARM_MS);
 
 /** One line under the header: what the last press did, or why it did not. */
 const notice = ref<{ text: string; bad: boolean; copy: string | null } | null>(null);
 const copied = ref(false);
 
-async function poll(): Promise<void> {
-    const [answered, next_lead, next_snapshot, next_runner] = await Promise.all([
-        library.read(),
-        fetch_lead_state(base_url),
-        fetch_plugin_state(base_url, '/snapshot', (body) => ({
-            sessions: snapshot_sessions(body),
-            profiles: parse_profiles((body as { profiles?: unknown } | null)?.profiles),
-        })),
-        read_feature_switch(base_url, SCRIPT_RUNNER_FEATURE),
-    ]);
-    reachable.value = answered;
-    plans.value = library.state();
-    lead.value = next_lead;
-    if (next_snapshot?.sessions) sessions.value = next_snapshot.sessions;
-    if (next_snapshot?.profiles) profiles.value = next_snapshot.profiles;
-    if (next_runner !== null) runner_on.value = next_runner;
-    now.value = Date.now() / 1000;
-}
-
-let timer: number | null = null;
 let reviews: ReviewOwner | null = null;
 let left = false;
 onMounted(() => {
@@ -157,15 +131,12 @@ onMounted(() => {
         if (left) return;
         reviews = create_review_owner({ base_url, on_change: () => (reviews_on.value = reviews?.view() !== undefined) });
     });
-    void poll();
-    timer = window.setInterval(() => {
-        if (!document.hidden) void poll();
-    }, POLL_MS);
+    feed.start();
 });
 onBeforeUnmount(() => {
     left = true;
     reviews?.dispose();
-    if (timer !== null) window.clearInterval(timer);
+    feed.stop();
 });
 
 /** The plans whose steps are open. */
@@ -177,7 +148,7 @@ function toggle_steps(tile: PlanTile): void {
 
 const all_tiles = computed(() => {
     const opened = new Map([...(plans.value?.bodies ?? [])].filter(([key]) => steps_open.value.has(key)));
-    return plan_tiles(plans.value?.rows, lead.value, sessions.value, now.value, opened);
+    return plan_tiles(plans.value?.rows, lead.value, sessions.value, view.value.now, opened, settled);
 });
 const all_directories = computed(() => plan_directories(all_tiles.value));
 const total = computed(() => all_tiles.value.running.length + all_tiles.value.finished.length);
@@ -208,7 +179,7 @@ const run_as = ref<{
      *  beside chosen reviews. */
     confirming: { id: string; said: string } | null;
 } | null>(null);
-const run_as_choices = computed(() => run_as_options(lead.value, sessions.value, profiles.value));
+const run_as_choices = computed(() => run_as_options(lead.value, sessions.value, view.value.profiles));
 /** The plan the open row's reviews are chosen from. */
 const reviews_key = computed(() => (reviews_on.value ? (run_as.value?.key ?? null) : null));
 const review_body = computed(() => (reviews_key.value === null ? undefined : plans.value?.bodies.get(reviews_key.value)));
@@ -219,8 +190,8 @@ const asked = computed(() => (run_as.value ? asked_reviews(run_as.value.picks, r
 watch(
     () => new Set([...steps_open.value, ...(reviews_key.value === null ? [] : [reviews_key.value])]),
     (keys) => {
-        library.open(keys);
-        plans.value = library.state();
+        feed.open(keys);
+        view.value = feed.view();
     }
 );
 /** What a confirmation stands for: the reviews as they would be sent, the reading of the plan they were said from, and the
@@ -241,7 +212,7 @@ watch(reviews_on, (on) => {
 function pick_reviews(picks: ReviewPicks): void {
     if (run_as.value) run_as.value = { ...run_as.value, picks, confirming: null };
 }
-const lead_runner = computed(() => offers_lead_runner(lead.value, runner_on.value));
+const lead_runner = computed(() => offers_lead_runner(lead.value, view.value.runner_on === true));
 
 // ── NEW PLAN / IMPORT PLAN ──────────────────────────────────────────────────
 
@@ -341,7 +312,7 @@ async function send_ask(): Promise<void> {
         form.value = null;
         about.value = '';
         doc_path.value = '';
-        void poll();
+        feed.refresh();
     } else {
         notice.value = { text: result.error, bad: true, copy: result.text };
     }
@@ -374,7 +345,7 @@ function choose_run_as(tile: PlanTile, runner_trial = false): void {
 
 /** The second press: start what the first one named, on the model this one names. With reviews chosen it only asks. */
 function press_run_as(tile: PlanTile, choice: RunAs): void {
-    if (run_as.value?.key !== tile.plan.key) return;
+    if (run_as.value?.key !== tile.plan.key || !settled(tile.plan.key)) return;
     // Reviews are ticked and the plan they were ticked on is not here: never start without them.
     if (!asked.value && picked_targets(run_as.value.picks) > 0) return;
     if (!asked.value) void lead_plan(tile, choice, null);
@@ -402,7 +373,7 @@ async function lead_plan(tile: PlanTile, choice: RunAs, reviews: AskedReviews | 
               copy: null,
           }
         : { text: `Coordinator not started: ${result.error}`, bad: true, copy: null };
-    void poll();
+    feed.refresh();
 }
 
 /** What a RUN AS button does when it is pressed. */
@@ -423,7 +394,7 @@ async function complete_plan(tile: PlanTile, request: PlanCompleteRequest): Prom
     notice.value = result.ok
         ? { text: done, bad: false, copy: null }
         : { text: plan_complete_refusal(request, result.error), bad: true, copy: null };
-    void poll();
+    feed.refresh();
 }
 
 function forget_plan(tile: PlanTile): void {
@@ -437,7 +408,7 @@ function forget_plan(tile: PlanTile): void {
                       copy: null,
                   }
                 : { text: `Not forgotten: ${result.error ?? 'the bridge refused'}`, bad: true, copy: null };
-            void poll();
+            feed.refresh();
         });
     });
 }
@@ -593,9 +564,10 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
             </template>
         </p>
 
-        <p v-if="!reachable" class="fui-callout fui-callout--warn" role="alert">
+        <p v-if="!view.reachable" class="fui-callout fui-callout--warn" role="alert">
             The bridge did not answer with its plans. If it is running, it predates this page: restart it.
         </p>
+        <p v-else-if="!plans" class="plans__empty" role="status">Reading the plans…</p>
         <p v-else-if="total === 0" class="plans__empty">
             No plans yet. <b>NEW PLAN</b> starts a session to write one. <b>IMPORT PLAN</b> converts a plan document you already have. A
             plan appears here the first time any <code>tldrack plan</code> verb touches it.
@@ -630,9 +602,13 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
                             class="plans__btn"
                             :class="{ 'plans__btn--open': choosing(tile, false) }"
                             :aria-expanded="tile.run ? undefined : choosing(tile, false)"
-                            :disabled="!!tile.run"
+                            :disabled="!!tile.run || !settled(tile.plan.key)"
                             :title="
-                                tile.run ? `COORDINATOR run ${tile.run.id} is already on this plan` : 'Start a coordinator with this plan'
+                                tile.run
+                                    ? `COORDINATOR run ${tile.run.id} is already on this plan`
+                                    : settled(tile.plan.key)
+                                      ? 'Start a coordinator with this plan'
+                                      : 'Reading whether a coordinator is already on this plan'
                             "
                             @click="choose_run_as(tile)"
                         >
@@ -640,7 +616,7 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
                         </button>
                         <!-- Only while the runner is on and no run is on the plan yet: `plans-model.ts` `offers_lead_runner`. -->
                         <button
-                            v-if="lead_runner && !tile.run"
+                            v-if="lead_runner && !tile.run && settled(tile.plan.key)"
                             type="button"
                             class="plans__btn"
                             :class="{ 'plans__btn--open': choosing(tile, true) }"

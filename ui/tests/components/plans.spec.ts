@@ -7,10 +7,10 @@ import PlanCard from '../../src/agent-rack/PlanCard.vue';
 import { plan_card } from '../../src/agent-rack/plan-client.ts';
 import { REVIEWS_REST_POLL_MS } from '../../src/agent-rack/review-client.ts';
 import PlansPage from '../../src/plans/PlansPage.vue';
-import { local_fetch } from '../../src/engine/terminal/local-network-gate.ts';
+import { local_event_source, local_fetch } from '../../src/engine/terminal/local-network-gate.ts';
 import { plans_bridge, type Mirrored } from '../plans-bridge.ts';
 
-vi.mock('../../src/engine/terminal/local-network-gate.ts', () => ({ local_fetch: vi.fn() }));
+vi.mock('../../src/engine/terminal/local-network-gate.ts', () => ({ local_fetch: vi.fn(), local_event_source: vi.fn(() => null) }));
 
 afterEach(() => {
     vi.resetAllMocks();
@@ -45,6 +45,7 @@ async function plans(success = true, mirrored: Mirrored[] = [], old = false) {
                 bridge_path: '/first',
             });
         if (path === '/lead/state') return Response.json(LEAD_STATE);
+        if (path === '/snapshot') return Response.json({ sessions: [], profiles: [] });
         if (path === '/decision-secret') return Response.json({ secret: 's'.repeat(32) });
         if (path === '/lead/launch') {
             requests.push(JSON.parse(String(init?.body)));
@@ -271,6 +272,94 @@ test('a full mirror is drawn whole, and search finds the plan pushed longest ago
     expect(page.findAll('article')).toHaveLength(1);
 });
 
+// ── what is offered before everything is read ───────────────────────────────
+
+/** The page on a bridge that holds back what a test names, and has COORDINATOR run R7 on the plan when `run` says so. */
+async function arriving(held: readonly string[], run = false) {
+    const waiting = new Map(held.map((path) => [path, [] as (() => void)[]]));
+    const stream = { listeners: new Map<string, (event: { data: string }) => void>(), closed: 0 };
+    vi.mocked(local_event_source).mockImplementation(
+        () =>
+            ({
+                addEventListener: (name: string, heard: (event: { data: string }) => void) => stream.listeners.set(name, heard),
+                close: () => (stream.closed += 1),
+            }) as unknown as EventSource
+    );
+    const mirror: Mirrored[] = [{ ...NEW_PLAN, followers: [LINEAGE] }];
+    const served = plans_bridge(() => mirror);
+    const lead = { ...LEAD_STATE, runs: run ? [{ ...RUN, plan_key: NEW_PLAN.key, plan_path: NEW_PLAN.path }] : [] };
+    const row = { session: 'lead-1', state: 'busy', live: true, lineage: { id: LINEAGE } };
+    vi.mocked(local_fetch).mockImplementation(async (input) => {
+        const path = new URL(String(input), window.location.href).pathname;
+        if (waiting.has(path)) await new Promise<void>((go) => waiting.get(path)!.push(go));
+        if (path === '/plans') return served.respond(input);
+        if (path === '/lead/state') return Response.json(lead);
+        if (path === '/snapshot') return Response.json({ sessions: [row], profiles: [] });
+        if (path === '/features') return Response.json({ features: [{ key: 'script_runner', on: true }] });
+        return Response.json({}, { status: 404 });
+    });
+    const page = mount(PlansPage);
+    await flushPromises();
+    return {
+        page,
+        mirror,
+        stream,
+        arrive: async (path: string) => {
+            const answers = waiting.get(path)!;
+            waiting.delete(path);
+            for (const go of answers) go();
+            await flushPromises();
+        },
+        /** The tile's launch buttons, a disabled one in brackets, and who is said to be on it. */
+        launch: () => {
+            const buttons = page.findAll('.plans__acts button').filter((button) => button.text().includes('COORDINATOR'));
+            const drawn = buttons.map((button) => (button.attributes('disabled') === undefined ? button.text() : `[${button.text()}]`));
+            return [...drawn, ...(/on it: .*/.exec(page.get('.plans__meta').text()) ?? [])];
+        },
+    };
+}
+const LINEAGE = '11111111-1111-4111-8111-111111111111';
+const LATE = ['/lead/state', '/snapshot', '/features'];
+
+test('the list is drawn as soon as it is here, and no plan is offered a coordinator before all it stands on was read', async () => {
+    for (const last of LATE) {
+        for (const run of [false, true]) {
+            const { page, arrive, launch } = await arriving(LATE, run);
+            expect(page.findAll('article')).toHaveLength(1);
+            expect(launch()).toEqual(['[START COORDINATOR]']);
+            await page.get('.plans__acts button').trigger('click');
+            expect(page.find('.plans__run-as').exists()).toBe(false);
+            // MARK COMPLETE and FORGET stand on the plan alone.
+            expect(page.get('.plan__mark-btn').attributes('disabled')).toBeUndefined();
+            for (const path of LATE.filter((one) => one !== last)) await arrive(path);
+            expect(launch()).toEqual([run && last !== '/lead/state' ? '[COORDINATOR R7]' : '[START COORDINATOR]']);
+            await arrive(last);
+            expect(launch()).toEqual([...(run ? ['[COORDINATOR R7]'] : ['START COORDINATOR', 'COORDINATOR+RUNNER']), 'on it: lead-1']);
+            page.unmount();
+        }
+    }
+});
+
+test('before the first answer the page says that it reads, not that there is no plan', async () => {
+    const { page, arrive, mirror } = await arriving(['/plans']);
+    mirror.length = 0;
+    expect(page.text()).toContain('Reading the plans');
+    expect(page.text()).not.toContain('No plans yet');
+    await arrive('/plans');
+    expect(page.text()).toContain('No plans yet');
+});
+
+test('a hint moves the tile with no timer, and the page that is left holds no stream', async () => {
+    const { page, mirror, stream } = await arriving([]);
+    mirror[0] = { ...mirror[0], plan: { ...vectors.base, title: 'Pushed again' } };
+    stream.listeners.get('changed')!({ data: JSON.stringify({ domain: 'plans', epoch: '0123456789abcdef', rev: 1 }) });
+    await flushPromises();
+    expect(page.get('.plan__title').text()).toContain('Pushed again');
+    expect(stream.closed).toBe(0);
+    page.unmount();
+    expect(stream.closed).toBe(1);
+});
+
 // ── a run's reviews ─────────────────────────────────────────────────────────
 
 const REVIEWED_PLAN = lead_reviews.plan;
@@ -311,6 +400,7 @@ async function reviewing(start: { on?: boolean; runs?: unknown[]; confirms?: boo
         const path = new URL(String(input), window.location.href).pathname;
         if (path === '/plans') return served.respond(input);
         if (path === '/lead/state') return Response.json({ runs: bridge.runs, models: bridge.models });
+        if (path === '/snapshot') return Response.json({ sessions: [], profiles: [] });
         if (path === '/features')
             return Response.json({
                 features: [{ key: 'script_runner', on: true }],

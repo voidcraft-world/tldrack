@@ -312,7 +312,7 @@ export interface RackIngestorDeps {
     on_activity?: (entries: TransitionEntry[]) => void;
     on_command?: (command: BridgeCommand) => void;
     /** What this domain answers may have changed: read it again (`change-hints.ts`). A hint, so it carries no content, and
-     *  the caller's own poll of that domain stays. */
+     *  the caller's own poll of that domain stays. How slow it may be: `vouches`. */
     on_changed?: (domain: ChangeDomain) => void;
     /** The whole outstanding set, once per tick. Omit to raise nothing — which
      *  is what every surface that is not the elected notifier should do. */
@@ -376,6 +376,13 @@ export interface RackIngestor {
     /** Live tracker view, for a caller deriving its own rollups. */
     trackers: () => ReadonlyMap<string, SessionTracker>;
     is_sse_connected: () => boolean;
+    /**
+     * Will `on_changed` name every change of this domain, one whose hint was lost included? Then the caller's own poll of it may
+     * rest (`agent-rack/plugin-poller.ts` § A TIMER THAT RESTS). True while the bridge counts the domain and this loop reads the
+     * counts: a lost hint is found by the next `/snapshot`, a poll interval later, with the stream up or down. So it is false
+     * from the first poll that failed.
+     */
+    vouches: (domain: ChangeDomain) => boolean;
 }
 
 /** Additive `bridge` key of /snapshot — older bridges don't send it, and a
@@ -907,6 +914,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
         },
         trackers: () => trackers,
         is_sse_connected: () => sse_connected,
+        vouches: (domain) => timer !== null && !legacy && last_snapshot?.reachable === true && changes.vouches(domain),
     };
 
     function find_row(session: string): SessionStatus | null {

@@ -17,6 +17,7 @@ from click.testing import CliRunner
 
 from tldrack import main as main_module
 from tldrack import mission_cli, plan_cli, plan_doc, plan_page
+from tldrack import plans as plans_module
 from tldrack.icons import SessionIconStore
 from tldrack.main import ShutdownControl, StatusStore, build_status_handler
 from tldrack.models import SessionModelStore
@@ -385,6 +386,81 @@ def test_an_answer_read_while_plans_are_pushed_is_never_older_than_its_revision(
     assert not failed and listed(store)["plans"][0]["title"] == "T59"
 
 
+# ── who is told ─────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def told(two):
+    """The mirror, its two keys, and what each telling could already read: the revision of the list."""
+    store, a, b = two
+    heard: list[str] = []
+    store.watch(lambda: heard.append(listed(store)["revision"]))
+    return store, a, b, heard
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        push,
+        lambda store, a, b: store.set_completed(a, True),
+        lambda store, a, b: store.forget(a),
+        lambda store, a, b: store.put("/b/p.html", base(), None, L1),
+    ],
+    ids=["a push", "marked complete", "forgotten", "a push that takes a follower"],
+)
+def test_a_write_tells_once_after_its_revision_moved(told, change):
+    """Told inside the lock, the listener's own read would never return."""
+    store, a, b, heard = told
+    before = listed(store)["revision"]
+    change(store, a, b)
+    assert heard == [listed(store)["revision"]] and heard != [before]
+    store.look_for_pages()
+    assert len(heard) == 1, "the store's own page files are no news"
+
+
+def test_what_changed_nothing_tells_nobody(told):
+    store, a, _b, heard = told
+    store.set_completed(a, False)
+    store.set_completed("0" * 16, True)
+    store.forget("0" * 16)
+    store.look_for_pages()
+    with pytest.raises(PlanError):
+        store.put("relative.html", base())
+    assert heard == []
+
+
+def test_a_write_that_the_disk_refused_is_told_when_the_answer_moved(told, monkeypatch):
+    """What is in memory is what a page is answered, on the disk or not."""
+    store, a, _b, heard = told
+
+    def full(*_args) -> None:
+        raise OSError("no space left")
+
+    monkeypatch.setattr(plans_module, "atomic_write", full)
+    with pytest.raises(OSError, match="no space"):
+        store.set_completed(a, True)
+    assert heard == [listed(store)["revision"]] and store.get(a)["completed_at"] is not None
+
+
+def test_a_page_file_that_comes_or_goes_by_another_hand_is_told_once(told):
+    store, a, b, heard = told
+    store._page_file(b).unlink(missing_ok=True)
+    store.look_for_pages()
+    for move in (lambda: store._page_file(b).write_text("<p>new</p>"), lambda: store._page_file(b).unlink()):
+        heard.clear()
+        move()
+        (store._root / "notes.html").write_text("no plan's page")
+        store.look_for_pages()
+        store.look_for_pages()
+        assert heard == [listed(store)["revision"]]
+    with store._lock:  # a write is on its way: it is not waited for
+        store._page_file(a).unlink()
+        store.look_for_pages()
+    assert len(heard) == 1
+    store.look_for_pages()
+    assert len(heard) == 2
+
+
 # ── the routes ──────────────────────────────────────────────────────────────
 
 
@@ -438,6 +514,47 @@ def test_a_push_lands_and_get_plans_serves_it(bridge):
     (row,) = json.loads(raw)["plans"]
     assert response.status == 200 and response.getheader("Cache-Control") == "no-store"
     assert row["followers"] == [L1] and row["has_page"] is True and row["view"]["status"]["1.2"] == "doing"
+
+
+def test_every_verb_moves_the_count_that_snapshot_and_the_stream_tell(bridge):
+    """The hint is on the stream by the time the verb has answered, and a read that begins then has the change."""
+    port, store = bridge
+    revs = lambda: json.loads(call(port, "GET", "/snapshot")[1])["changes"]["revs"]  # noqa: E731
+    assert revs() == {"plans": 0}, "advertised before the first change"
+    stream = HTTPConnection("127.0.0.1", port, timeout=5)
+    stream.request("GET", "/events")
+    frames = stream.getresponse()
+
+    def hints() -> list[tuple[str, int]]:
+        """The next two `changed` frames: any other is another matter's."""
+        found: list[tuple[str, int]] = []
+        while len(found) < 2:
+            if frames.readline() == b"event: changed\n":
+                hint = json.loads(frames.readline().removeprefix(b"data: "))
+                found.append((hint["domain"], hint["rev"]))
+        return found
+
+    key = plan_key("/a/p.html")
+    verbs = [
+        ("/plan", {"path": "/a/p.html", "plan": base(), "page": "<p>hi</p>"}, 200),
+        ("/plan/complete", {"key": key, "completed": True}, 200),
+        ("/plan/forget", {"key": key}, 200),
+    ]
+    known = None
+    for rev, (path, body, status) in enumerate(verbs, start=1):
+        assert call(port, "POST", path, body)[0].status == status
+        assert hints() == [("plans", rev), ("lead", rev)], "a run's plan is in `/lead/state`"
+        answer = json.loads(call(port, "GET", f"/plans?list=1&known={known}")[1])
+        assert "unchanged" not in answer
+        known = answer["revision"]
+        assert revs() == {"plans": rev}
+    for path, body in (("/plan/forget", {"key": key}), ("/plan/complete", {"key": key, "completed": True}), ("/plan", {})):
+        assert call(port, "POST", path, body)[0].status in (400, 404)
+    assert revs() == {"plans": 3}, "a refusal is no change"
+    call(port, *("POST", "/plan", verbs[0][1]))
+    store._page_file(key).unlink()
+    assert revs() == {"plans": 5}, "and a page file that went is one"
+    stream.close()
 
 
 def test_plain_get_plans_is_what_it_was_with_a_revision_beside_it(bridge):

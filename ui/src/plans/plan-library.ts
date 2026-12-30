@@ -9,15 +9,26 @@
  * WHICH BODY IS CURRENT. One that was asked for because of the row as it is now, or that says the row's own revision. A row that
  * moved asks again, and until that lands the body is `reading`: it may still be drawn, and nothing may be confirmed on it. An
  * answer for a row that has moved since, or for a plan nobody has open, is thrown away. One that did not come (`failed`) is asked
- * for again at the next `read`.
+ * for again at the next read of the list.
  *
- * THE LIST NEVER WAITS FOR A BODY. `on_change` is called as soon as the list is here and a body has to be read for it, so a
- * confirmation on the older steps is taken back then, and again when the bodies have come or failed.
+ * THE LIST NEVER WAITS FOR A BODY. `on_change` is called as soon as the list is here, so a confirmation on the older steps is
+ * taken back then, and again when the bodies have come or failed. The next list does not wait for them either.
+ *
+ * ONE LIST AT A TIME, and how its timer rests: owned by `agent-rack/plugin-poller.ts` — see the note there. It rests only while the
+ * last list came and every opened plan is current. Who calls what, and when: `plans-feed.ts`.
  *
  * Free of the DOM: it runs under bare `node --test`.
  */
 import type { PlansState, SyncedPlan } from '@tldrack/schemas/plan.ts';
-import { create_body_reader, fetch_plan_list, is_of_row, type PlanDetailRead, type PlanListRow } from '../agent-rack/plan-reads.ts';
+import {
+    create_body_reader,
+    fetch_plan_list,
+    is_of_row,
+    type PlanDetailRead,
+    type PlanListRead,
+    type PlanListRow,
+} from '../agent-rack/plan-reads.ts';
+import { create_read_lane, type ReadLane } from '../agent-rack/plugin-poller.ts';
 import type { BaseUrl, FetchImpl } from '../agent-rack/worktree-client.ts';
 
 export interface PlanBody {
@@ -34,9 +45,10 @@ export interface PlanLibraryState {
     bodies: ReadonlyMap<string, PlanBody>;
 }
 
-export interface PlanLibrary {
-    /** Read the list, then every opened plan that moved. False: the bridge did not answer, and what is held stays. */
-    read: () => Promise<boolean>;
+/** `poll`, `refresh` and `demand` read the list, and then every opened plan that moved. They resolve once the list is shown. */
+export interface PlanLibrary extends ReadLane {
+    /** Did the bridge answer the last time? When it did not, what is held stays. */
+    reachable: () => boolean;
     /** The plans that are open now. A new one is asked for at once. */
     open: (keys: ReadonlySet<string>) => void;
     /** Null before the first answer. */
@@ -55,10 +67,16 @@ export function create_plan_library({
     base_url,
     on_change,
     fetch_impl,
+    wanted = () => true,
+    told_of_changes = () => false,
 }: {
     base_url: BaseUrl;
     on_change: () => void;
     fetch_impl?: FetchImpl;
+    /** While false, `poll` and `refresh` send nothing. */
+    wanted?: () => boolean;
+    /** Will `refresh` be called for every change of the plans? */
+    told_of_changes?: () => boolean;
 }): PlanLibrary {
     let list: { revision: string | null; rows: PlanListRow[] } | null = null;
     /** Every plan, from a bridge that knows no smaller answer. */
@@ -66,8 +84,7 @@ export function create_plan_library({
     let opened: ReadonlySet<string> = new Set();
     const held = new Map<string, Held>();
     const body_reader = create_body_reader(base_url, fetch_impl);
-    let asked = 0;
-    let landed = 0;
+    let reachable = true;
 
     const row_of = (key: string): PlanListRow | undefined => list?.rows.find((row) => row.key === key);
     const is_current = (row: PlanListRow, body: Held | undefined): boolean => !!body?.plan && !body.failed && is_of_row(row, body);
@@ -90,30 +107,42 @@ export function create_plan_library({
         if (full) return;
         const rows = [...keys].flatMap((key) => row_of(key) ?? []).filter((row) => !is_current(row, held.get(row.key)));
         if (rows.length === 0) return;
-        on_change();
         await Promise.all(rows.map(read_body));
         on_change();
     }
 
+    function take_list(answer: PlanListRead | null): void {
+        const answered = answer !== null;
+        const news = answered !== reachable || (answered && answer.kind !== 'unchanged');
+        reachable = answered;
+        if (answered && answer.kind !== 'unchanged') {
+            // The bridge was upgraded: what is open stays, as an older reading, until its own is here.
+            if (answer.kind === 'list' && full)
+                for (const plan of full.plans)
+                    if (opened.has(plan.key)) held.set(plan.key, { row: null, revision: null, plan, failed: false });
+            full = answer.kind === 'full' ? answer.state : null;
+            list = { revision: answer.kind === 'list' ? answer.revision : null, rows: answer.plans };
+        }
+        if (news) on_change();
+        if (answered) void read_bodies(opened);
+    }
+
+    const lane = create_read_lane<PlanListRead | null>({
+        read: () => fetch_plan_list(base_url, list?.revision, fetch_impl),
+        show: take_list,
+        wanted,
+        rests: () =>
+            reachable &&
+            told_of_changes() &&
+            [...opened].every((key) => {
+                const row = row_of(key);
+                return !row || !!full || is_current(row, held.get(key));
+            }),
+    });
+
     return {
-        read: async () => {
-            const turn = (asked += 1);
-            const answer = await fetch_plan_list(base_url, list?.revision, fetch_impl);
-            if (answer === null) return false;
-            // Of two reads at once the one asked later wins, whichever lands last.
-            if (turn < landed) return true;
-            landed = turn;
-            if (answer.kind !== 'unchanged') {
-                // The bridge was upgraded: what is open stays, as an older reading, until its own is here.
-                if (answer.kind === 'list' && full)
-                    for (const plan of full.plans)
-                        if (opened.has(plan.key)) held.set(plan.key, { row: null, revision: null, plan, failed: false });
-                full = answer.kind === 'full' ? answer.state : null;
-                list = { revision: answer.kind === 'list' ? answer.revision : null, rows: answer.plans };
-            }
-            await read_bodies(opened);
-            return true;
-        },
+        ...lane,
+        reachable: () => reachable,
         open: (keys) => {
             const fresh = [...keys].filter((key) => !opened.has(key));
             opened = new Set(keys);

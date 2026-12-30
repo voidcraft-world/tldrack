@@ -290,6 +290,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         base_url: url,
         on_change: () => emit(),
         wanted: () => !disposed && !document.hidden,
+        told_of_changes: () => ingestor.vouches('plans'),
         opened: (held) => {
             const row = ingestor.last_snapshot()?.sessions.find(({ session }) => session === focused);
             return row ? followed_key(held, lead.state(), row) : null;
