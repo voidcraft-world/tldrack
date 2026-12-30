@@ -3,12 +3,15 @@
  * loop off and brings it back with Undo. It is there after a reload, its arrow lies under the cards, and RUN says how many
  * rounds it approves before the second press. A step inside the loop cannot be deleted, and the board says which rule that is.
  *
- * A RUN THAT REPEATS IS MADE UP: the runs are the contract's own (`looping` in `playbooks-exchange.json`), and the browser gets
- * them in place of the bridge's answer to a read of one run. So what is held here is what the page draws of each. Everything
- * else is the sealed rack's. No agent starts.
+ * Then it runs. The second round begins once the last step asks for it, with new sessions that read what the first came to, and
+ * the loop turns green. A second run asks for a round in each one it has, and ends not green. The arrow, the card and the
+ * panel follow both without a reload. The agents are doubles: owned by `playbooks.e2e.ts` — see the note there.
  *
- * Planted break: when `loop_curve` in `board-model.ts` measures from the top of a card, this fails where the arrow has to be
- * under every card.
+ * EVERY STATE OF A LOOP, also the ones those runs do not reach, is drawn from the contract's own runs (`looping` in
+ * `playbooks-exchange.json`): the browser gets them in place of the bridge's answer to a read of one run.
+ *
+ * Planted breaks: when `loop_curve` in `board-model.ts` measures from the top of a card, this fails where the arrow has to be
+ * under every card. When `_next_round` in `store.py` leaves the lineage of a step, it fails where the last step asks for round 2.
  */
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
@@ -17,26 +20,45 @@ import type { PlaybookListReply, PlaybookRun } from '@tldrack/schemas/playbooks.
 import { PLAYBOOKS_PAGE } from '../../src/config/pages.ts';
 import { LOOP_RUNS } from '../playbooks-bridge.ts';
 import {
-    type BoardHands, UI_TIMEOUT_MS, board_hands, bridge_json, build_playbook, open_page, open_rack, save_directories, set_feature, start_rack, stop_rack, watch,
+    type BoardHands, UI_TIMEOUT_MS, board_hands, bridge_json, build_playbook, open_page, open_rack, save_directories, set_feature, start_rack, step_says, step_session_in, stop_rack, watch, worker_brief,
 } from './harness.ts';
 
 const MIX = 'Mix it';
 const BAKE = 'Bake it';
 const TASTE = 'Taste it';
+const NOTE = 'Write down the recipe';
 
-describe('a playbook that repeats two steps', { timeout: 180_000 }, () => {
+describe('a playbook that repeats two steps', { timeout: 330_000 }, () => {
     let board: Page;
-    let { step, press } = {} as BoardHands;
+    let kitchen: string;
+    let { step, press, is_done, run_is } = {} as BoardHands;
+    /** Every session of a step so far. */
+    const sessions: string[] = [];
+    /** The next session in the kitchen, which holds `title`, says that its step is done. Its brief. */
+    const ends = async (title: string, ...said: string[]): Promise<string> => {
+        const session = await step_session_in(kitchen, sessions);
+        sessions.push(session);
+        const brief = await worker_brief(session);
+        assert.ok(brief.said.includes(`> ${title}\n`), `${session} is for “${title}”: ${brief.said}`);
+        await step_says(session, 'done', ...said);
+        return brief.said;
+    };
+    /** The arrow and the card of the loop's last step both say this of it. */
+    const loop_is = async (text: string): Promise<void> => {
+        await mark(text).waitFor({ timeout: UI_TIMEOUT_MS });
+        await step(TASTE).locator('.loop-mark', { hasText: text }).waitFor({ timeout: UI_TIMEOUT_MS });
+    };
     const saved = () => board.locator('.saved', { hasText: 'Saved' }).waitFor({ timeout: UI_TIMEOUT_MS });
     const mark = (text: string) => board.locator('.vue-flow__edge-labels .loop-mark', { hasText: text });
 
     before(async () => {
-        await start_rack();
-        const [kitchen] = (await save_directories('kitchen')) as [string];
+        await start_rack({ reviewer: 'double', lesson_draw: 0 });
+        [kitchen] = (await save_directories('kitchen')) as [string];
         await set_feature('playbooks', true);
+        await set_feature('playbook_close', false); // a name of a session that closed could be another one's
         await open_rack();
         board = await open_page(PLAYBOOKS_PAGE);
-        ({ step, press } = board_hands(board));
+        ({ step, press, is_done, run_is } = board_hands(board));
         await build_playbook(board, 'Bake until it is right', [
             { directory: kitchen, title: MIX, instruction: 'Mix it.' },
             { directory: kitchen, title: BAKE, instruction: 'Fix what the last tasting named.', after: [MIX] },
@@ -88,6 +110,49 @@ describe('a playbook that repeats two steps', { timeout: 180_000 }, () => {
         const sheet = board.getByRole('form', { name: 'Start a run' });
         await sheet.getByText('Starting this run approves all 3.').waitFor({ timeout: UI_TIMEOUT_MS });
         await sheet.getByRole('button', { name: 'Cancel' }).click();
+    });
+
+    test('its last step asks for a second round, which starts new sessions and turns the loop green', async () => {
+        await press('RUN');
+        await press('START THE RUN');
+        await ends(MIX, 'Mixed.');
+        await ends(BAKE, 'Baked for an hour.');
+        await loop_is('ROUND 1 / 3');
+        assert.match(await ends(TASTE, 'The crust is burnt.', '--again'), /This step ends a loop, now in round 1 of 3\./);
+        await loop_is('ROUND 2 / 3');
+        const brief = await ends(BAKE, 'Baked for half an hour.');
+        for (const said of ['This is round 2 of 3.', '(done): Baked for an hour.', '(done): The crust is burnt.']) assert.ok(brief.includes(said), `${said} is not in: ${brief}`);
+        await ends(TASTE, 'It is right.');
+        await loop_is('GREEN · ROUND 2 / 3');
+        await run_is('done');
+        await step(TASTE).click();
+        const rounds = board.locator('.round');
+        assert.deepEqual(await rounds.locator('strong').allTextContents(), ['Round 2', 'Round 1']);
+        assert.deepEqual(await rounds.locator('.result').allTextContents(), ['It is right.', 'The crust is burnt.']);
+        assert.equal(new Set(sessions).size, 5);
+    });
+
+    test('a loop that used all its rounds ends as not green, and the step after it is told', async () => {
+        await press('Back to editing');
+        await press(kitchen);
+        const details = board.getByLabel('Step details');
+        await details.getByLabel('Title').fill(NOTE);
+        await details.getByLabel('Instruction').fill('Write it down.');
+        await details.getByRole('checkbox', { name: TASTE }).check();
+        await step(TASTE).click();
+        await board.getByRole('group', { name: 'Loop' }).getByLabel('Rounds, at most').selectOption('2');
+        await saved();
+        await press('RUN');
+        await press('START THE RUN');
+        await ends(MIX, 'Mixed.');
+        for (const round of [1, 2]) {
+            await ends(BAKE, `Bake ${round}.`);
+            await ends(TASTE, `Burnt ${round}.`, '--again');
+        }
+        await loop_is('2 rounds, not green');
+        assert.match(await ends(NOTE, 'Written down.'), /NOT GREEN after all its 2 rounds/);
+        await is_done(NOTE);
+        await run_is('done');
     });
 
     test('each run of the contract shows its round on the board, and its past rounds in the panel', async () => {
