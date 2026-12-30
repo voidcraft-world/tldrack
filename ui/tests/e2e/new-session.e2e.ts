@@ -6,6 +6,10 @@
  * The planted break: the spawn request sent to a path that does not exist (`'/spawn'` in
  * `src/agent-rack/spawn-client.ts` `spawn_session`) fails this at "a row appears".
  *
+ * Then the session is closed and + NEW pressed again, with the answer to `/spawn` held over a poll. The new session has the old
+ * one's name, so the frame's address would be the same: a page that turned to it early stays on a failed attach. The planted
+ * break: `listed.includes(session)` taken out of `src/agent-rack/rack-http-transport.ts` `on_snapshot`.
+ *
  * `+ NEW` is the rack's create flow; on the sealed rack it starts at the directory button, since the
  * rack has one launch profile (`page-loads.e2e.ts` owns why the button reads that way).
  */
@@ -44,6 +48,16 @@ describe('+ NEW makes a session', () => {
     let session: string;
     let frame: Frame;
 
+    async function press_new(): Promise<void> {
+        const chip = page.locator('.rack__chip', { hasText: 'SHELL' });
+        // The chips stay out after a launch, and the directory button would put them away.
+        if (!(await chip.isVisible())) await page.getByRole('button', { name: /^New session in / }).click({ timeout: UI_TIMEOUT_MS });
+        await chip.click({ timeout: UI_TIMEOUT_MS });
+        // The SHELL chip forks into WHERE (the sealed rack mounts the worktree plugin): HERE is the
+        // launch directory itself, the one place a plain shell goes.
+        await page.getByRole('button', { name: 'HERE', exact: true }).click({ timeout: UI_TIMEOUT_MS });
+    }
+
     before(async () => {
         await start_rack({ scene: true }); // the page as a new operator gets it, once a session is in it
         page = await open_rack();
@@ -54,13 +68,7 @@ describe('+ NEW makes a session', () => {
         await stop_rack();
     });
 
-    test('the three presses of + NEW', async () => {
-        await page.getByRole('button', { name: /^New session in / }).click({ timeout: UI_TIMEOUT_MS });
-        await page.locator('.rack__chip', { hasText: 'SHELL' }).click({ timeout: UI_TIMEOUT_MS });
-        // The SHELL chip forks into WHERE (the sealed rack mounts the worktree plugin): HERE is the
-        // launch directory itself, the one place a plain shell goes.
-        await page.getByRole('button', { name: 'HERE', exact: true }).click({ timeout: UI_TIMEOUT_MS });
-    });
+    test('the three presses of + NEW', () => press_new());
 
     test('a row appears', async () => {
         const names = await eventually('a session row in the rack', async () => {
@@ -100,6 +108,21 @@ describe('+ NEW makes a session', () => {
         frame = await terminal_ready(page, session);
         const line = await terminal_shows(frame, 'a shell prompt', (shown) => PROMPT_RE.test(shown));
         assert.ok(line.trim().length > 0);
+    });
+
+    test('the next session is given the name of one that just ended, and the terminal is on the next one', async () => {
+        await close_session(session);
+        await eventually('the rack with no session', async () => (await row_names(page)).length === 0);
+        // The bridge is asked for its sessions while the launch is on its way: the page must not take its own row for one of them.
+        await page.route('**/spawn', async (route) => {
+            await page.waitForResponse((answer) => new URL(answer.url()).pathname === '/snapshot');
+            await page.waitForTimeout(1_000);
+            await route.continue();
+        });
+        await press_new();
+        frame = await terminal_ready(page, session);
+        assert.deepEqual(await row_names(page), [session]);
+        await terminal_shows(frame, 'a shell prompt', (shown) => PROMPT_RE.test(shown));
     });
 
     test('watch saw no console error, no failed request and no dialog', async () => {

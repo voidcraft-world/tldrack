@@ -498,8 +498,11 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
             land_island_focus();
             // A session a CLEAN is about to kill is no candidate — `cleaning_sessions` owns why.
             const leaving = cleaning_sessions(snapshot.sessions, worktrees.state()?.worktrees);
-            // An offline poll can still contain optimistic rows. Wait for the bridge to answer.
-            const eligible = snapshot.reachable ? live.filter((session) => !leaving.has(session)) : [];
+            // An offline poll can still contain optimistic rows. Wait for the bridge to answer. And never move to such a row:
+            // the pane would fail to attach, and stay so, because the session that then starts has the address it is on.
+            const eligible = snapshot.reachable
+                ? live.filter((session) => (listed.includes(session) || session === focused) && !leaving.has(session))
+                : [];
             if (focused === null && eligible.length) {
                 const name = [addressed, last_focus ?? saved_focus()].find((saved) => saved && eligible.includes(saved));
                 if (name) {

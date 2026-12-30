@@ -97,3 +97,26 @@ test('a launch that failed takes its row back, and the bridge is asked what is t
     assert.equal(payload.focused, 'vc-0');
     assert.deepEqual(sent, ['/spawn vc-1', '/snapshot']);
 });
+
+test('the terminal moves to a session that is starting only once it is there, though no other is left', async () => {
+    const tick = async () => {
+        transport.refresh();
+        await flush();
+    };
+    live.clear();
+    await tick();
+    assert.equal(payload.focused, null);
+    // The second launch is given the name of the first, which ended: the page still remembers that name as its last one.
+    for (const turn of ['first', 'second']) {
+        transport.send('new', undefined, 'claude-a');
+        await flush();
+        await tick();
+        assert.deepEqual([rows(), payload.focused], [['vc-1'], null], `${turn}: only this page's own row is there`);
+        answer(201);
+        await flush();
+        assert.equal(payload.focused, 'vc-1');
+        live.clear();
+        await tick();
+        assert.deepEqual([rows(), payload.focused], [[], null]);
+    }
+});
