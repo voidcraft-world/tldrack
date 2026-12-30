@@ -284,7 +284,8 @@ export interface RackIngestorDeps {
      * reaches `known_sessions()` and cannot be handed out twice.
      */
     augment_sessions?: (sessions: SessionStatus[]) => SessionStatus[];
-    on_snapshot: (snapshot: PortSnapshot) => void;
+    /** `pushed`: the stream brought it unasked. False for each poll. */
+    on_snapshot: (snapshot: PortSnapshot, pushed: boolean) => void;
     /** Per-session state, for surfaces that subscribe to one terminal. */
     on_session?: (session: string, display: TerminalDisplayState, status: SessionStatus | null) => void;
     on_activity?: (entries: TransitionEntry[]) => void;
@@ -463,7 +464,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
             legacy = false;
             const extras = parse_snapshot_extras(body);
             pushes += 1;
-            process(sessions, true, extras);
+            process(sessions, true, extras, true);
             changes.counts(extras.changes, true);
         } catch {
             // malformed frame — the next poll corrects
@@ -608,7 +609,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
             // Its `changes` go with it: asked before a restart, they would name the bridge's last life as a new one.
             last_poll_ms = -Infinity;
         } else {
-            process(sessions ?? [], reachable, extras);
+            process(sessions ?? [], reachable, extras, false);
             // Only what `/snapshot` itself answered counts: a poll that failed says nothing about changes.
             if (reachable && !legacy) changes.counts(extras.changes, false);
         }
@@ -623,7 +624,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
      * `hide_dead_sessions` is applied HERE rather than at the fetch, so
      * `raw_sessions` keeps the unfiltered list that `known_sessions()` needs.
      */
-    function process(incoming: SessionStatus[], reachable: boolean, extras: SnapshotExtras): void {
+    function process(incoming: SessionStatus[], reachable: boolean, extras: SnapshotExtras, pushed: boolean): void {
         const { bridge, usage, profiles, launch_pick, closed, restorable, next_step_mode, plugins } = extras;
         const flags = deps.flags();
         raw_sessions = deps.augment_sessions ? deps.augment_sessions(incoming) : incoming;
@@ -750,7 +751,7 @@ export function create_rack_ingestor(deps: RackIngestorDeps): RackIngestor {
             const ended = extras.diagnostics === 'live' ? [] : raw_sessions.filter((row) => row.live === false).map((row) => row.session);
             last_snapshot.diagnostics = { mode: extras.diagnostics, ended };
         }
-        deps.on_snapshot(last_snapshot);
+        deps.on_snapshot(last_snapshot, pushed);
     }
 
     async function tick(): Promise<void> {

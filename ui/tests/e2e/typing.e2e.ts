@@ -7,7 +7,7 @@
  * `bridge/tldrack/ensure.py` `bridge_argv`, which `up` runs: ttyd without `-W` drops every key)
  * fails this at "the pane holds the nonce".
  *
- * Then the same while another session's hooks come in a burst that changes nothing: the rack leaves most of those out (`rack-http-transport.ts`
+ * Then the same while another session's hooks come in a burst that changes nothing: the rack leaves most of those out (`repeat-gate.ts`
  * `is_repeat`), and the typed line, a press in the middle and the last state still land. The planted break: `is_repeat` that is never true
  * fails this at "the pushes that were drawn".
  *
