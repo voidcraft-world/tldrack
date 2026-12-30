@@ -3,9 +3,8 @@
         <!-- The ONE live region, never behind a v-if or a Teleport, so a change inside it is announced. -->
         <p class="lr-sr" role="status" aria-live="polite">{{ status_line?.text ?? '' }}</p>
         <div class="lr-stats">
-            <template v-if="scored.length">
-                <span v-for="line in scored" :key="line.text" class="lr-fig kl-score" :title="line.title">{{ line.text }}</span>
-            </template>
+            <!-- One line, to keep the top short: EXPLAIN has the others. -->
+            <span v-if="scored[0]" class="lr-fig kl-score" :title="scored[0].title">{{ scored[0].text }}</span>
             <span v-else-if="loaded" class="kl-none">{{ no_score_text(score) }}</span>
             <span class="lr-grow"></span>
             <button type="button" class="board-btn" :disabled="loading || in_flight" title="Ask for the newest turns" @click="void load()">
@@ -23,7 +22,7 @@
                 Each turn shows whether each model gave it a ✅. Your grade says who was right: DONE and READ make a ✅ right, RUNNING and
                 NEEDS YOU make “not ✅” right, SKIP counts for nobody. A few turns where all agree are mixed in, because all can be wrong.
             </li>
-            <li v-for="line in scored" :key="line.text">{{ line.title }}</li>
+            <li v-for="line in scored" :key="line.text">{{ line.text }}. {{ line.title }}</li>
         </ul>
 
         <LayaDownState v-if="down" :down="down" @retry="load" />

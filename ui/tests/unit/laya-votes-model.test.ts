@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { votesListSchema, type VotesRow, type VotesScore } from '@tldrack/schemas/laya-review.ts';
+import { votesListSchema, type VotesRow } from '@tldrack/schemas/laya-review.ts';
 
 import {
     all_answers,
@@ -14,6 +14,7 @@ import {
     sections_at,
     vote_result,
     votes_empty,
+    type Score,
     type Voters,
 } from '../../src/laya-review/votes-model.ts';
 import { laya_review_href, view_from_search } from '../../src/laya-review/open.ts';
@@ -103,44 +104,59 @@ describe('the order', () => {
 });
 
 describe('the score', () => {
-    const score = (kev: number[], all: number[]): VotesScore => ({
-        kev: {
-            turns: kev[0]!,
-            differ: { turns: kev[1]!, laya_right: kev[2]!, kev_right: kev[3]! },
-            agreed: { turns: kev[4]!, both_right: kev[5]!, both_wrong: kev[6]! },
-        },
-        all: {
-            turns: all[0]!,
-            differ: { turns: all[1]!, laya_right: all[2]!, kev_right: all[3]!, opus_right: all[4]! },
-            agreed: { turns: all[5]!, all_right: all[6]!, all_wrong: all[7]! },
-        },
+    type Pair = [turns: number, differ: number, laya: number, other: number, agreed: number, right: number, wrong: number];
+    const NONE: Pair = [0, 0, 0, 0, 0, 0, 0];
+    const pair = ([turns, differ, laya_right, , agreed, both_right, both_wrong]: Pair) => ({
+        turns,
+        differ: { turns: differ, laya_right },
+        agreed: { turns: agreed, both_right, both_wrong },
     });
-    const none = [0, 0, 0, 0, 0, 0, 0, 0];
+    /** `opus` left out: a bridge from before that line. */
+    const score = (kev: Pair, opus?: Pair, all = [0, 0, 0, 0, 0]): Score => {
+        const [turns = 0, differ = 0, laya_right = 0, kev_right = 0, opus_right = 0] = all;
+        const two = pair(kev);
+        const other = opus && pair(opus);
+        return {
+            kev: { ...two, differ: { ...two.differ, kev_right: kev[3] } },
+            ...(other && opus ? { opus: { ...other, differ: { ...other.differ, opus_right: opus[3] } } } : {}),
+            all: { turns, differ: { turns: differ, laya_right, kev_right, opus_right }, agreed: { turns: 0, all_right: 0, all_wrong: 0 } },
+        };
+    };
+    const texts = (of: Score) => score_lines(of).map(({ text }) => text);
 
-    test('is one short line for two and one for three, with the rest in its sentences', () => {
-        const lines = score_lines(LIST.score!);
-        assert.deepEqual(lines.map(({ text }) => text), ['Right: Laya 1 · Kev 2', 'Right: Laya 1 · Kev 3 · Opus 3']);
-        assert.match(lines[0]!.title, /^Laya and Kev both answered 14 turns and differ on 4\..* 5 sampled .* 1 right and 2 wrong\..*no proof/);
-        assert.match(lines[1]!.title, /^Laya, Kev and Opus all answered 10 turns and differ on 6\./);
+    test('leads with all three once one of theirs is graded, and says the rest in sentences', () => {
+        const [top] = score_lines(LIST.score!);
+        assert.equal(top?.text, 'Right: Laya 1 · Kev 3 · Opus 3');
+        assert.match(top?.title ?? '', /^Laya, Kev, Opus: 10 turns .* differ on 6\..* 2 sampled .* 1 right and 1 wrong\..*no proof/);
+        assert.deepEqual(texts(score([9, 4, 1, 2, 0, 0, 0], [9, 5, 2, 3, 0, 0, 0], [7, 3, 1, 1, 1])), [
+            'Right: Laya 1 · Kev 1 · Opus 1',
+            'Right: Laya 2 · Opus 3',
+            'Right: Laya 1 · Kev 2',
+        ]);
     });
 
-    test('has a line only once a turn where its models differ is graded', () => {
-        assert.deepEqual(score_lines(score([14, 4, 0, 0, 5, 0, 0], none)), []);
-        assert.deepEqual(score_lines(score([14, 4, 0, 1, 5, 0, 0], none)).map(({ text }) => text), ['Right: Laya 0 · Kev 1']);
-        assert.deepEqual(score_lines(score([14, 4, 0, 0, 5, 1, 0], none)), [], 'an agreed one alone says nothing of who was right');
-        assert.equal(no_score_text(score(none, none)), 'No score yet: it counts graded disagreements that Kev answered');
+    test('has a line with one voter alone, Opus as well as Kev', () => {
+        assert.deepEqual(texts(score(NONE, [9, 4, 1, 2, 3, 1, 0])), ['Right: Laya 1 · Opus 2']);
+        assert.deepEqual(texts(score([9, 4, 0, 1, 3, 1, 0], NONE)), ['Right: Laya 0 · Kev 1']);
+        assert.deepEqual(texts(score([9, 4, 0, 1, 3, 1, 0])), ['Right: Laya 0 · Kev 1'], 'from a bridge that sends no line for Opus');
+    });
+
+    test('has none before a disagreement is graded', () => {
+        assert.deepEqual(texts(score([14, 4, 0, 0, 5, 0, 0], NONE)), []);
+        assert.deepEqual(texts(score([14, 4, 0, 0, 5, 1, 0], NONE)), [], 'an agreed one alone says nothing of who was right');
+        assert.equal(no_score_text(score(NONE)), 'No score yet: it counts the disagreements you grade');
         assert.match(no_score_text(null), /cannot be read/);
     });
 
     test('an empty list says why, and how to turn a voter on only while none is', () => {
-        const nothing = score(none, none);
+        const nothing = score(NONE);
         assert.equal(votes_empty(nothing, null).head, 'NOTHING TO SHOW YET');
         assert.match(votes_empty(nothing, voters('off', 'off')).why, /Kev and Opus are off: turn one on with the Votes button/);
         assert.match(votes_empty(nothing, voters('unavailable', 'off')).why, / Opus is off: turn it on with the Votes button/);
         for (const now of [null, BOTH_ON, voters('off', 'voting'), voters('unavailable', 'voting')])
             assert.doesNotMatch(votes_empty(nothing, now).why, /Votes button/);
-        assert.match(votes_empty(score([9, 0, 0, 0, 0, 0, 0], none), null).why, /all 9 turns/);
-        assert.match(votes_empty(score([9, 2, 1, 1, 1, 1, 0], none), null).why, /aged out/);
+        assert.match(votes_empty(score(NONE, [9, 0, 0, 0, 0, 0, 0]), null).why, /same answer on every turn/);
+        assert.match(votes_empty(score(NONE, [9, 2, 1, 1, 1, 1, 0]), null).why, /aged out/);
         assert.equal(votes_empty(null, null).head, 'THE VOTES CANNOT BE READ');
     });
 });

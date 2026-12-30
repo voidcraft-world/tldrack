@@ -113,55 +113,49 @@ export interface ScoreLine {
     title: string;
 }
 
+/** One line's counts, whichever models it is of: `laya_right`, `kev_right` and so on are read by name. */
 interface Tally {
-    who: string;
     turns: number;
-    differ: number;
-    right: readonly (readonly [Who, number])[];
+    differ: { turns: number } & Partial<Record<`${Who}_right`, number>>;
     agreed: { turns: number; right: number; wrong: number };
 }
 
-function score_line({ who, turns, differ, right, agreed }: Tally): ScoreLine[] {
-    if (right.every(([, n]) => n === 0)) return []; // where they differ, one of them is right
+/** The score as it is read here. `opus`: Laya and Opus alone; a bridge from before that line sends none. */
+export type Score = Pick<VotesScore, 'kev' | 'all'> & {
+    opus?: { turns: number; differ: { turns: number; laya_right: number; opus_right: number }; agreed: VotesScore['kev']['agreed'] };
+};
+
+function score_line(who: readonly Who[], { turns, differ, agreed }: Tally): (ScoreLine & { graded: number })[] {
+    const right = who.map((name) => ({ name: NAMES[name], n: differ[`${name}_right`] ?? 0 }));
+    const graded = right.reduce((sum, { n }) => sum + n, 0); // of two models that differ, exactly one is right
+    if (!graded) return [];
+    const names = right.map(({ name }) => name).join(', ');
     const sample = `Of ${agreed.turns} sampled where they agree, your grades say ${agreed.right} right and ${agreed.wrong} wrong.`;
     return [
         {
-            text: `Right: ${right.map(([name, n]) => `${NAMES[name]} ${n}`).join(' · ')}`,
-            title: `${who} answered ${turns} turns and differ on ${differ}. The figures count the differing turns you graded. ${sample} Every answer is in sight while you grade, so this is a guide and no proof.`,
+            graded,
+            text: `Right: ${right.map(({ name, n }) => `${name} ${n}`).join(' · ')}`,
+            title: `${names}: ${turns} turns that each of them answered, and they differ on ${differ.turns}. The figures count the differing turns you graded. ${sample} Every answer is in sight while you grade, so this is a guide and no proof.`,
         },
     ];
 }
 
-/** `Right: Laya 7 · Kev 12`, then the same for all three. A line is there once a turn where its models differ is graded. */
-export function score_lines({ kev, all }: VotesScore): ScoreLine[] {
-    return [
-        ...score_line({
-            who: 'Laya and Kev both',
-            turns: kev.turns,
-            differ: kev.differ.turns,
-            right: [
-                ['laya', kev.differ.laya_right],
-                ['kev', kev.differ.kev_right],
-            ],
-            agreed: { turns: kev.agreed.turns, right: kev.agreed.both_right, wrong: kev.agreed.both_wrong },
-        }),
-        ...score_line({
-            who: 'Laya, Kev and Opus all',
-            turns: all.turns,
-            differ: all.differ.turns,
-            right: [
-                ['laya', all.differ.laya_right],
-                ['kev', all.differ.kev_right],
-                ['opus', all.differ.opus_right],
-            ],
-            agreed: { turns: all.agreed.turns, right: all.agreed.all_right, wrong: all.agreed.all_wrong },
-        }),
-    ];
+/** Each line that has a graded disagreement, the one for the top of the page first: all three (`Right: Laya 1 · Kev 3 · Opus
+ *  3`), and without it the voter with the most graded. */
+export function score_lines({ kev, opus, all }: Score): ScoreLine[] {
+    const pair = ({ turns, differ, agreed }: NonNullable<Score['opus']> | Score['kev']): Tally => ({
+        turns,
+        differ,
+        agreed: { turns: agreed.turns, right: agreed.both_right, wrong: agreed.both_wrong },
+    });
+    const pairs = [...score_line(['laya', 'kev'], pair(kev)), ...(opus ? score_line(['laya', 'opus'], pair(opus)) : [])];
+    const agreed = { turns: all.agreed.turns, right: all.agreed.all_right, wrong: all.agreed.all_wrong };
+    return [...score_line(['laya', 'kev', 'opus'], { ...all, agreed }), ...pairs.sort((a, b) => b.graded - a.graded)];
 }
 
-/** What stands in the score's place while it has no line. Both lines need Kev's answer, so with Opus alone there is none. */
-export function no_score_text(score: VotesScore | null): string {
-    return score === null ? 'The score cannot be read now' : 'No score yet: it counts graded disagreements that Kev answered';
+/** What stands in the score's place while it has no line. */
+export function no_score_text(score: Score | null): string {
+    return score === null ? 'The score cannot be read now' : 'No score yet: it counts the disagreements you grade';
 }
 
 // ── an empty list ────────────────────────────────────────────────────────────
@@ -176,18 +170,16 @@ function off_hint(voters: Voters): string {
 }
 
 /** Why the list has no turn, and what fills it. */
-export function votes_empty(score: VotesScore | null, voters: Voters): { head: string; why: string } {
+export function votes_empty(score: Score | null, voters: Voters): { head: string; why: string } {
     if (score === null)
         return { head: 'THE VOTES CANNOT BE READ', why: 'The bridge could not read the saved votes. Nothing was lost by asking.' };
     const off = off_hint(voters);
     // The score outlives the list: a turn whose text has aged out leaves the list and keeps its grade in the score.
-    if (score.kev.differ.turns + score.all.differ.turns > 0)
+    const lines = [score.kev, score.all, ...(score.opus ? [score.opus] : [])];
+    if (lines.some((line) => line.differ.turns > 0))
         return { head: 'NOTHING LEFT TO SHOW', why: `The text of every turn where the models differed has aged out.${off}` };
-    const { turns } = score.kev;
-    if (turns > 0) {
-        const compared = turns === 1 ? 'the one turn' : `all ${turns} turns`;
-        return { head: 'NO DISAGREEMENT YET', why: `The models gave the same answer on ${compared} compared so far.${off}` };
-    }
+    if (lines.some((line) => line.turns > 0))
+        return { head: 'NO DISAGREEMENT YET', why: `The models gave the same answer on every turn compared so far.${off}` };
     const why = 'Kev and Opus answer finished agent turns in batches while they are on, and a turn where the models differ is listed here.';
     return { head: 'NOTHING TO SHOW YET', why: `${why}${off}` };
 }

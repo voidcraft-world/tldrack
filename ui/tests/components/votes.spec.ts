@@ -2,7 +2,7 @@
  *  Every turn is invented. */
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { VotesRow, VotesScore } from '@tldrack/schemas/laya-review.ts';
+import type { VotesRow } from '@tldrack/schemas/laya-review.ts';
 import fixture from '../../../schemas/tests/fixtures/votes.json';
 import VotesSwitch from '../../src/agent-rack/VotesSwitch.vue';
 import type { VoterStatuses, VotesView } from '../../src/agent-rack/votes-client.ts';
@@ -10,6 +10,7 @@ import { relock_local_access, unlock_local_access } from '../../src/engine/termi
 import LayaReviewDeck from '../../src/laya-review/LayaReviewDeck.vue';
 import LayaVotesList from '../../src/laya-review/LayaVotesList.vue';
 import { NO_THREADS } from '../../src/laya-review/turn-context.ts';
+import type { Score } from '../../src/laya-review/votes-model.ts';
 
 beforeEach(() => {
     HTMLElement.prototype.scrollIntoView = vi.fn();
@@ -127,11 +128,16 @@ function bridge(voters = voters_of('waiting_for_batch', 'waiting_for_batch'), ro
             if (answers.includes(undefined) || typeof row.operator?.open !== 'boolean') return false;
             return (new Set(answers).size === 1) === agree && (said(row)[who] !== row.operator.open) === want;
         }).length;
-    const score = (): VotesScore => ({
+    const score = (): Score => ({
         kev: {
             turns: 9,
             differ: { turns: 1, laya_right: right([0, 1], 0), kev_right: right([0, 1], 1) },
             agreed: { turns: 2, both_right: right([0, 1], 0, true), both_wrong: right([0, 1], 0, true, false) },
+        },
+        opus: {
+            turns: 7,
+            differ: { turns: 1, laya_right: right([0, 2], 0), opus_right: right([0, 2], 2) },
+            agreed: { turns: 1, both_right: right([0, 2], 0, true), both_wrong: right([0, 2], 0, true, false) },
         },
         all: {
             turns: 7,
@@ -219,7 +225,9 @@ test('the page’s keys grade, the score follows, and undo takes the last one ba
     expect(view.text()).not.toContain('all wrong');
     await key('KeyS');
     await key('KeyB');
-    expect(view.text()).toContain('Right: Laya 0 · Kev 1');
+    expect(view.get('.kl-score').text(), 'one line at the top').toBe('Right: Laya 0 · Kev 0 · Opus 1');
+    await view.setProps({ explain: true });
+    expect(view.get('.lr-explain').text(), 'the others behind EXPLAIN').toContain('Right: Laya 0 · Kev 1.');
     expect(view.text()).toContain('Every turn here is graded');
     const [one, two] = TURNS.map(({ key: k }) => k);
     const answer = { surface: 'agent_open_work', answer: 'flip', reference_open: false, via: 'votes' };
