@@ -16,8 +16,8 @@
  */
 import type { SessionLineage } from '@tldrack/schemas/session-lineage.ts';
 import type { NextStep } from '@tldrack/schemas/next-step.ts';
-import type { PlansState } from '@tldrack/schemas/plan.ts';
 import type { LeadState, SessionLead, SessionWorker } from '@tldrack/schemas/lead.ts';
+import type { PlanSummary } from '@tldrack/schemas/plan.ts';
 import type { PlaybookGroup, PlaybookSession } from '@tldrack/schemas/playbook-session.ts';
 import { lead_wait_mark } from './session-status-emoji.ts';
 import { session_families, flatten_family, visible_families } from './session-families.ts';
@@ -342,7 +342,8 @@ export interface RackRow {
 }
 
 export interface RackInput {
-    plans?: PlansState;
+    /** Only who follows which plan is read here. */
+    plans?: { plans: readonly Pick<PlanSummary, 'key' | 'followers'>[] };
     lead?: LeadState;
     sessions: RackSession[];
     /** Session shown in the live terminal, if any. */

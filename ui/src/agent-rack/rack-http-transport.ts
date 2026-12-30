@@ -76,7 +76,8 @@ import { create_chat_search } from './chat-search.ts';
 import { create_repo_owner } from './repo-owner.ts';
 import { follow_focus, take_addressed_session } from './rack-focus.ts';
 import { create_lead_poller, handle_lead_action, type LeadActionDeps } from './lead-client.ts';
-import { create_plans_poller, handle_plan_action } from './plan-client.ts';
+import { followed_by_live, followed_key, handle_plan_action } from './plan-client.ts';
+import { create_plans_poller } from './plan-poller.ts';
 import { mounted_plugin_fetch } from './plugin-poller.ts';
 import { is_service_session } from '../engine/terminal/service-sessions.ts';
 import type { RemoteConfig } from './rack-remote.ts';
@@ -283,11 +284,20 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         on_change: () => emit(),
         wanted: () => !document.hidden,
     });
-    /** Every plan the bridge mirrors (`plan-client.ts`). */
+    /** The plans the bridge mirrors, and whole those that the live rows follow (`plan-poller.ts`). */
     const plans = create_plans_poller({
         base_url: url,
         on_change: () => emit(),
-        wanted: () => !document.hidden,
+        wanted: () => !disposed && !document.hidden,
+        opened: (held) => {
+            const row = ingestor.last_snapshot()?.sessions.find(({ session }) => session === focused);
+            return row ? followed_key(held, lead.state(), row) : null;
+        },
+        followed: (held) => {
+            const snapshot = ingestor.last_snapshot();
+            // Without the bridge's word on the rows nobody is known to have stopped following.
+            return snapshot?.reachable ? followed_by_live(held, lead.state(), snapshot.sessions) : null;
+        },
     });
     /** Who reads each domain of the bridge's `changed` hints (`change-hints.ts`). */
     const hinted: Partial<Record<ChangeDomain, { refresh: () => Promise<void> }>> = { lead, plans, worktree: worktrees };
@@ -401,6 +411,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
                 }
             }
         }
+        plans.look();
         const payload = build_payload();
         for (const listener of listeners) listener(payload);
     }
@@ -724,7 +735,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
             // LAUNCH › LEAD and the DECISIONS card's verbs, session-less — `lead-client.ts`.
             if (handle_lead_action(action, value, lead_deps)) return;
             // The PLAN card's MARK COMPLETE and REOPEN, session-less: `plan-client.ts`.
-            if (handle_plan_action(action, value, { base_url: url, launch_notice, tick_plans: () => void plans.tick() })) return;
+            if (handle_plan_action(action, value, { base_url: url, launch_notice, refresh_plans: () => void plans.refresh() })) return;
             if (action === 'worktree') {
                 void make_worktree(value);
                 return;
