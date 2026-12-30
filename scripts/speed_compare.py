@@ -32,6 +32,9 @@ THE VERDICT of a row is about the p50 of each run, paired by round:
 - `unchanged`: neither, and both the saving and the noise are under a tenth of the old number, or for a wait under a frame (`FRAME_MS`);
 - `inconclusive`: neither. The noise is too large to say.
 
+`Change` is the median of the rounds' own changes, and `%` the median of their own percentages, so neither is the difference of the two pooled
+p50 beside it.
+
 `p95 up` is added when the p95 rose by more than the noise and a tenth, so that a longer tail is never behind a better middle.
 
 WHAT THE OLD PRODUCT GETS WRONG IS A RESULT. A press that opened another terminal, keys that another session read and a row that turned
@@ -448,6 +451,7 @@ class Reading:
     rounds: int
     samples: int
     verdict: str
+    share: str = ""
 
 
 def noise_of(*sides: Sequence[float]) -> float:
@@ -465,9 +469,11 @@ def verdict_of(savings: Sequence[float], noise: float, before: float, unit: str)
     return "unchanged" if abs(saving) <= small and noise <= small else "inconclusive"
 
 
-def share(saving: float, before: float) -> str:
-    """The change against the old number, or that there is none to hold it to. Pure."""
-    return f"{0 - 100 * saving / before:+.0f} %" if before else "n/a"
+def share(pairs: Sequence[tuple[float, float]]) -> str:
+    """The change in percent: the median over the rounds, each against its own old number. `n/a`: a round has nothing to hold it to. Pure."""
+    if not all(before for before, _after in pairs):
+        return "n/a"
+    return f"{100 * statistics.median((after - before) / before for before, after in pairs) + 0.0:+.0f} %"
 
 
 def read_row(row: Row, old: Block, new: Block) -> Reading | None:
@@ -485,7 +491,8 @@ def read_row(row: Row, old: Block, new: Block) -> Reading | None:
         ends = ((percentile(values, 50), percentile(values, 95)) if values else None for values in pooled)
         return Reading(row, unit, *ends, None, None, 0, len(both), min(map(len, pooled)), "too few landed")
     medians = [[percentile(samples, 50) for samples in side] for side in zip(*both)]
-    savings = [a - b for a, b in zip(*medians)]
+    pairs = list(zip(*medians))
+    savings = [a - b for a, b in pairs]
     before, after = ((percentile(values, 50), percentile(values, 95)) for values in pooled)
     noise = noise_of(*medians)
     verdict = verdict_of(savings, noise, before[0], unit)
@@ -493,7 +500,9 @@ def read_row(row: Row, old: Block, new: Block) -> Reading | None:
         verdict += ", p95 up"
     improved = sum(saving > 0 for saving in savings)
     fewest = min(map(len, pooled))
-    return Reading(row, unit, before, after, statistics.median(savings), noise, improved, len(savings), fewest, verdict)
+    return Reading(
+        row, unit, before, after, statistics.median(savings), noise, improved, len(savings), fewest, verdict, share(pairs)
+    )
 
 
 def number(value: float) -> str:
@@ -509,7 +518,7 @@ def row_line(reading: Reading) -> str:
     what = f"{reading.row.what}, {reading.unit}"
     if reading.saving is None or reading.noise is None or reading.before is None:
         return f"| {what} | {before} | {after} | | | | | {reading.verdict} | {prs} |"
-    change = f"{number(-reading.saving) if reading.saving else '0'} | {share(reading.saving, reading.before[0])}"
+    change = f"{number(-reading.saving) if reading.saving else '0'} | {reading.share}"
     cells = (what, before, after, change, number(reading.noise))
     return f"| {' | '.join(cells)} | {reading.improved} of {reading.rounds} | {reading.verdict} | {prs} |"
 

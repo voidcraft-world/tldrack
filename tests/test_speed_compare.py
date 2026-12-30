@@ -176,8 +176,14 @@ def test_a_verdict_needs_the_noise_beaten_and_four_of_five(savings, noise, befor
 
 
 def test_a_change_from_nothing_has_no_percentage():
-    assert speed_compare.share(-3, 0) == "n/a"
-    assert speed_compare.share(50, 100) == "-50 %" and speed_compare.share(-10, 100) == "+10 %"
+    assert speed_compare.share([(0, 3)]) == "n/a" and speed_compare.share([(100, 50), (0, 0), (100, 50)]) == "n/a"
+    assert speed_compare.share([(100, 50)]) == "-50 %" and speed_compare.share([(100, 110)]) == "+10 %"
+    assert speed_compare.share([(100, 100)]) == "+0 %"
+
+
+def test_a_percentage_is_of_each_rounds_own_old_number():
+    """The median saving over the median of all old samples is another number, and with rounds this far apart it said -99 % for -90 %."""
+    assert speed_compare.share([(100, 10), (400, 40), (1000, 100)]) == "-90 %"
 
 
 def test_a_better_middle_never_hides_a_longer_tail():
@@ -202,7 +208,7 @@ def test_a_row_says_what_the_raw_samples_say():
     assert reading.after[0] == statistics.median(pooled[NEW])
     assert reading.saving == statistics.median([40, 46, 35, 40, -6]) and reading.improved == 4 and reading.noise == 44
     assert cells(speed_compare.row_line(reading)) == [
-        "A plan changes, ms", "101 / 105*", "62.0 / 106*", "-40.0", "-40 %", "44.0", "4 of 5", "inconclusive", "#582, #596",
+        "A plan changes, ms", "101 / 105*", "62.0 / 106*", "-40.0", "-39 %", "44.0", "4 of 5", "inconclusive", "#582, #596",
     ]  # fmt: skip
 
 
