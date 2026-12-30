@@ -34,7 +34,7 @@ never queries the database. The row key is `plan: {done, total, current, title}`
 apply (`main.py`, beside `lead_service.row_fields`).
 
 Cleanup is pressed, never scheduled: nothing here ages out on a timer. The table is capped
-(`MAX_CHECKLISTS`), and a sync past the cap drops the least recently changed list, as the plan mirror does.
+(`MAX_CHECKLISTS`), and a sync past the cap drops the least recently changed list.
 """
 
 from __future__ import annotations

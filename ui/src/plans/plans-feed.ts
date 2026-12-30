@@ -96,7 +96,9 @@ export function create_plans_feed(deps: PlansFeedDeps): PlansFeed {
     let asked: Set<string> | null = null;
     /** The plans of the first list, the same way. The page asked for it and for the runs in one go. */
     let first: Set<string> | null = null;
-    let rows: readonly PlanListRow[] | undefined;
+    let rows: ReadonlyMap<string, PlanListRow> | undefined;
+    /** The list that `rows` is of. */
+    let taken: readonly PlanListRow[] | undefined;
 
     function changed(): void {
         if (!stopped) deps.on_change();
@@ -105,14 +107,15 @@ export function create_plans_feed(deps: PlansFeedDeps): PlansFeed {
     function run_known(key: string): boolean {
         if (lead === undefined || !(covered ?? first)?.has(key)) return false;
         // A run at this plan's path that is on no plan: the answer is from while the plan was gone.
-        const path = rows?.find((row) => row.key === key)?.path;
+        const path = rows?.get(key)?.path;
         return !lead?.runs.some((run) => run.state === 'open' && !run.plan_key && run.plan_path === path);
     }
 
     /** The list moved. What is not in it now was not covered, also once it is back. */
     function take_rows(listed: readonly PlanListRow[]): void {
-        rows = listed;
-        const keys = new Set(listed.map(({ key }) => key));
+        taken = listed;
+        rows = new Map(listed.map((row) => [row.key, row]));
+        const keys = new Set(rows.keys());
         first ??= keys;
         for (const plans of [covered, asked, first]) {
             if (plans) for (const key of plans) if (!keys.has(key)) plans.delete(key);
@@ -122,12 +125,15 @@ export function create_plans_feed(deps: PlansFeedDeps): PlansFeed {
 
     const runs = create_read_lane({
         read: async () => {
-            const listed = (asked = rows ? new Set(rows.map(({ key }) => key)) : null);
+            const listed = (asked = rows ? new Set(rows.keys()) : null);
             return { listed, said: await fetch_or_absent((asking) => fetch_lead_state(base_url, asking), do_fetch) };
         },
         show: ({ listed, said }) => {
             if (said === undefined) return;
-            const news = lead === undefined || lead_signature(said) !== lead_signature(lead) || !!rows?.some(({ key }) => !run_known(key));
+            const news =
+                lead === undefined ||
+                lead_signature(said) !== lead_signature(lead) ||
+                [...(rows?.keys() ?? [])].some((key) => !run_known(key));
             lead = said;
             covered = listed;
             if (news) changed();
@@ -142,7 +148,7 @@ export function create_plans_feed(deps: PlansFeedDeps): PlansFeed {
         told_of_changes: () => rack.vouches('plans'),
         on_change: () => {
             const listed = library.state()?.rows;
-            if (listed && listed !== rows) take_rows(listed);
+            if (listed && listed !== taken) take_rows(listed);
             changed();
         },
     });

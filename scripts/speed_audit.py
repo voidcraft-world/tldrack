@@ -33,7 +33,7 @@ MEASURES = {
     "mirror_rss": ("resident growth after loading and updating the mirror", "MiB"),
     "mirror_cpu": ("CPU to change one plan", "ms"),
     "mirror_wall": ("time to change one plan", "ms"),
-    "mirror_size": ("index rewritten by one change", "MiB"),
+    "mirror_size": ("written to disk by one change", "MiB"),
     "snapshot": ("return to parsed snapshot", "ms"),
     "all_reads": ("return to all four reads complete", "ms"),
     "queue": ("snapshot before requestStart, including connect", "ms"),
@@ -53,29 +53,36 @@ def rss() -> int:
 
 
 def mirror_cost(root: Path, count: int) -> dict[str, list[float]]:
-    """Only the number of untouched plans varies. Load a synthetic index, then update one row using the real store."""
-    from tldrack.plans import MAX_PLANS, PlanStore, plan_key
+    """Only the number of untouched plans varies. Load a synthetic store, one file for each plan, then update one plan using the
+    real store. The files are there before the measuring starts: the move from an older bridge's one index is not in a number."""
+    from tldrack.plans import PlanStore, plan_key, stored_plan
 
-    if not 1 <= count <= MAX_PLANS:
-        raise CaseError("plan count outside the mirror capacity")
+    if count < 1:
+        raise CaseError("the mirror needs a plan to update")
     plan = speed_fixture.make_plan(1, speed_fixture.Spec(), "")
     paths = [str(root / f"plan-{n}.html") for n in range(count)]
-    rows = {plan_key(path): {"path": path, "plan": plan, "synced_at": n} for n, path in enumerate(paths)}
-    index = root / "index.json"
     root.mkdir()
     # Serialize before measuring. A reload must create distinct Python objects even for identical text.
-    with index.open("w", encoding="utf-8") as file:
-        json.dump({"version": 1, "plans": rows}, file)
+    for n, path in enumerate(paths):
+        row = {"path": path, "directory": str(root), "synced_at": n, "followers": [], "completed_at": None, "plan": plan}
+        (root / f"{plan_key(path)}.json").write_text(stored_plan(row), encoding="utf-8")
+
+    def on_disk() -> dict[str, tuple[int, int, int]]:
+        looks = {file.name: file.stat() for file in root.iterdir()}
+        return {name: (look.st_ino, look.st_mtime_ns, look.st_size) for name, look in looks.items()}
+
     before = rss()
     store = PlanStore(root)
     loaded = rss() - before
     wall, cpu = [], []
     for n in range(3):
         title = f"Updated {n}"
+        held = on_disk()
         start, began = time.monotonic(), time.process_time()
         store.put(paths[0], {**plan, "title": title})
         cpu.append(1000 * (time.process_time() - began))
         wall.append(1000 * (time.monotonic() - start))
+        written = sum(look[2] for name, look in on_disk().items() if held.get(name) != look)
     growth = rss() - before
     restored = PlanStore(root).answer(version="1")
     if len(restored["plans"]) != count or speed_bridge.title_in(restored, paths[0]) != title:
@@ -85,7 +92,7 @@ def mirror_cost(root: Path, count: int) -> dict[str, list[float]]:
         "mirror_rss": [growth / MIB],
         "mirror_cpu": cpu,
         "mirror_wall": wall,
-        "mirror_size": [index.stat().st_size / MIB],
+        "mirror_size": [written / MIB],
     }
 
 
