@@ -7,6 +7,10 @@
  * `bridge/tldrack/ensure.py` `bridge_argv`, which `up` runs: ttyd without `-W` drops every key)
  * fails this at "the pane holds the nonce".
  *
+ * Then the same while another session's hooks come in a burst that changes nothing: the rack leaves most of those out (`rack-http-transport.ts`
+ * `is_repeat`), and the typed line, a press in the middle and the last state still land. The planted break: `is_repeat` that is never true
+ * fails this at "the pushes that were drawn".
+ *
  * Then how the browser speed case times a key (`speed-browser.ts`): one key of six meets a task of a known length, and the trace
  * gives that task to that key's own wait. A key that arrives while the thread is held waits from its arrival. The planted break:
  * `performance.now()` for `event.timeStamp` where the case's `press` times a key fails this at "the wait before the handler".
@@ -17,8 +21,10 @@ import { after, before, describe, test } from 'node:test';
 import type { Frame, Page } from 'playwright';
 import {
     UI_TIMEOUT_MS,
+    bridge_json,
     capture_pane,
     eventually,
+    arg_session,
     open_rack,
     row_names,
     select_row,
@@ -27,6 +33,8 @@ import {
     start_rack,
     stop_rack,
     occurrences,
+    session_dir,
+    terminal_arg,
     terminal_holds,
     terminal_ready,
     type_in_terminal,
@@ -35,6 +43,9 @@ import {
 import { check_scene, open_context, record_trace, type_to_echo } from './speed-browser.ts';
 
 const SESSION = 'journey-typing';
+/** The session whose hooks come while the other one is typed in. */
+const BUSY = 'journey-busy';
+const HOOKS = 40;
 /** Fresh per run, so a line from any earlier run can never pass for this one. */
 const NONCE = `journey-${randomBytes(6).toString('hex')}`;
 
@@ -111,6 +122,62 @@ describe('typing reaches the pane', () => {
         assert.ok(frame, 'no terminal: the row step failed');
         const rows = await terminal_holds(frame, NONCE, 2);
         assert.equal(occurrences(rows, `echo ${NONCE}`), 1, `the typed line is not in the terminal: ${JSON.stringify(rows)}`);
+    });
+
+    test('a burst of hooks that change nothing is mostly not drawn, and typing, a press and the last state land', async () => {
+        await spawn_shell(BUSY);
+        await eventually(`the row of ${BUSY}`, async () => (await row_names(page)).includes(BUSY));
+        const cwd = await session_dir(BUSY);
+        const hook = (event: string): Promise<unknown> =>
+            bridge_json(`/hook?${new URLSearchParams({ session: BUSY, event })}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ session_id: BUSY, cwd, tool_name: 'Read', tool_input: { file_path: `${cwd}/notes.txt` } }),
+            });
+        const mark = session_row(page, BUSY).locator('.mark [role="img"]').first();
+        const idle = await mark.getAttribute('aria-label');
+        await hook('PreToolUse');
+        await eventually('the row reads as at work', async () => (await mark.getAttribute('aria-label')) !== idle);
+        const busy = await mark.getAttribute('aria-label');
+
+        // The page titles itself once for each payload it draws. The pushes are counted on a stream of the test's own.
+        await page.evaluate(() => {
+            const counted = window as unknown as { __burst: { drawn: number; pushed: number; stream: EventSource } };
+            const title = Object.getOwnPropertyDescriptor(Document.prototype, 'title')!;
+            counted.__burst = { drawn: 0, pushed: 0, stream: new EventSource('/events') };
+            counted.__burst.stream.addEventListener('snapshot', () => (counted.__burst.pushed += 1));
+            Object.defineProperty(document, 'title', {
+                configurable: true,
+                get: () => title.get!.call(document) as string,
+                set: (text: string) => { counted.__burst.drawn += 1; title.set!.call(document, text); },
+            });
+        });
+        const burst = async (): Promise<void> => {
+            for (let sent = 0; sent < HOOKS; sent += 1) {
+                await hook('PreToolUse');
+                await new Promise((done) => setTimeout(done, 60));
+            }
+        };
+        const nonce = `${NONCE}-burst`;
+        await Promise.all([burst(), type_in_terminal(page, frame, `echo ${nonce}`)]);
+        const { drawn, pushed } = await page.evaluate(() => {
+            const { __burst } = window as unknown as { __burst: { drawn: number; pushed: number; stream: EventSource } };
+            __burst.stream.close();
+            return { drawn: __burst.drawn, pushed: __burst.pushed };
+        });
+        await terminal_holds(frame, nonce, 2);
+        assert.ok(pushed >= 10, `only ${pushed} pushes: the burst was none`);
+        assert.ok(drawn <= pushed / 2, `the pushes that were drawn: ${drawn} of ${pushed}`);
+        assert.equal(await mark.getAttribute('aria-label'), busy);
+
+        // A press in the middle of one lands on the row that was pressed.
+        await Promise.all([burst(), select_row(page, BUSY)]);
+        await session_row(page, BUSY).and(page.locator('.row--focused')).waitFor({ timeout: UI_TIMEOUT_MS });
+        assert.equal(arg_session(await terminal_arg(page)), BUSY);
+        await hook('Stop');
+        await eventually('the row reads as finished', async () => (await mark.getAttribute('aria-label')) !== busy);
+        await select_row(page, SESSION);
+        frame = await terminal_ready(page, SESSION);
     });
 
     test('a long task under one key is in that key\'s wait, from its press to its painted character, and in no other', async () => {
