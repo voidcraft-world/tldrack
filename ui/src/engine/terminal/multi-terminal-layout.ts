@@ -441,6 +441,46 @@ export function ttyd_url(
     return `${base}/?arg=${encodeURIComponent(session)}&${LEAVE_ALERT_OFF}${options}`;
 }
 
+/** The `?arg=` a terminal address stands for: the one its page was switched to, else the one it was loaded with. */
+export function terminal_arg_of(src: string): string | null {
+    if (!URL.canParse(src)) return null;
+    const url = new URL(src);
+    return new URLSearchParams(url.hash.slice(1)).get('arg') ?? url.searchParams.get('arg');
+}
+
+/** What an address has besides its session. Two that are equal here can be one page. */
+function page_of(src: string): string {
+    const url = new URL(src);
+    url.searchParams.delete('arg');
+    url.hash = '';
+    return url.href;
+}
+
+/**
+ * The frame's next `src`, from the one it has and the `wanted` one (`ttyd_url`).
+ *
+ * A new `src` that differs from the old one in its FRAGMENT alone does not load the frame again. The page that is there
+ * is told of the session (`MESSAGE_TERMINAL_SWITCH`) and moves its one socket to it, which is what makes a switch short.
+ * The fragment is what a page that is loaded again after that reads. So:
+ *
+ *   - the session it already shows: the address stays as it is, whichever way it was written;
+ *   - another session, everything else equal, and a page that `can_switch`: `#arg=<session>`, the same words as `?arg=`;
+ *   - anything else (another font, theme or machine, a page that never said it can switch, no session): `wanted`.
+ */
+export function terminal_src(current: string | undefined, wanted: string, can_switch: boolean): string {
+    if (!current || !URL.canParse(current) || !URL.canParse(wanted)) return wanted;
+    const arg = terminal_arg_of(wanted);
+    if (arg === null || terminal_arg_of(current) === null || page_of(current) !== page_of(wanted)) return wanted;
+    if (terminal_arg_of(current) === arg) return current;
+    if (!can_switch) return wanted;
+    return `${current.split('#', 1)[0]}#arg=${encodeURIComponent(arg)}`;
+}
+
+/** Whether going from `before` to `src` keeps the page in the frame. */
+export function is_in_place(before: string, src: string): boolean {
+    return src.includes('#') && src.split('#', 1)[0] === before.split('#', 1)[0];
+}
+
 // ── cohorts ────────────────────────────────────────────────────────────────
 //
 // "Which agents are working in the same space" is answered by `cwd` and nothing

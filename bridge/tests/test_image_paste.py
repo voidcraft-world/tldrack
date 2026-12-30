@@ -25,7 +25,7 @@ function element() {
     elements.push(node); return node;
 }
 const opened = [];
-global.window = {open(url, name){ opened.push({url, name}); return config.blocked ? null : {focus(){}}; }, innerHeight:800, location:{href:config.url || 'http://localhost:7681/?arg=codex'},
+global.window = {open(url, name){ opened.push({url, name}); return config.blocked ? null : {focus(){}}; }, innerHeight:800, WebSocket, location:{href:config.url || 'http://localhost:7681/?arg=codex', pathname:'/', reload(){}},
     term:{options:{disableStdin:!!config.readonly},paste(text){pasted.push(text);},
         input(text){typed.push(text);},focus(){},
         attachCustomKeyEventHandler(){}},
@@ -69,6 +69,7 @@ global.fetch = async (url, options) => {
     uploads.push({url, body:options === undefined || options.body === undefined ? null : JSON.parse(options.body),
         ...(secret ? {secret} : {})});
     if (config.changed) window.term = {};
+    if (config.moved) turn_away();
     return {ok:!config.fail, json:async()=>config.fail ? {error:'Disk full'}
         : config.reply ? config.reply
         : {paste:config.draw ? 'Draw it ' : '/tmp/image.png '}};
@@ -83,7 +84,15 @@ const file = {type:'image/png', size:config.oversize ? 9000000 : 10};
 const item = {kind:'file',type:'image/png',getAsFile:()=>file};
 const event = {isTrusted:!config.synthetic,clipboardData:{items:config.text ? [] : [item, ...(config.multiple ? [item] : [])]},
     preventDefault(){claimed=true;},stopImmediatePropagation(){stopped=true;}};
-if (config.draw) elements.find(e=>e.textContent === 'DRAW').listeners.click();
+const turn_away = () => {  // the rack turns to another session, and the page and its terminal stay
+    window.parent = {};
+    for (const fn of listeners.message) fn({source:window.parent, origin:'http://localhost:7682', data:{type:'tldrack-terminal-switch', arg:'other'}});
+};
+if (config.pick_file) {
+    const picker = elements.find(e=>e.type === 'file');
+    picker.click = () => { if (config.pick_file === 'moved') turn_away(); picker.files = [file]; picker.listeners.change(); };
+    elements.find(e=>e.textContent === 'IMAGE').listeners.click();
+} else if (config.draw) elements.find(e=>e.textContent === 'DRAW').listeners.click();
 else if (config.skills) elements.find(e=>e.textContent === 'SKILLS').listeners.click();
 else if (config.panel) {
     // The panel reads as it opens; `pick` is what is pressed in it, `then_switch` what the operator does in Settings.
@@ -181,6 +190,14 @@ def run_paste(trusted_parents=(), **config):
         ["node", "-e", HARNESS + script + PROBE, json.dumps(config)], capture_output=True, text=True, check=True, timeout=10
     )
     return json.loads(result.stdout)
+
+
+def test_a_file_picked_for_one_session_is_never_uploaded_for_the_next():
+    trusted = ["http://localhost:7682"]
+    here, moved = (run_paste(pick_file=when, trusted_parents=trusted) for when in ("here", "moved"))
+    assert [len([one for one in ran["uploads"] if one["body"] is not None]) for ran in (here, moved)] == [1, 0]
+    assert here["pasted"] and moved["pasted"] == []
+    assert "Terminal changed; attach the image again" in moved["notices"]
 
 
 def test_image_paste_transports_bytes_and_inserts_path_without_enter():
@@ -319,6 +336,7 @@ def test_draw_asks_the_canvas_plugin_for_this_sessions_request_and_pastes_it_wit
         ({"readonly": True}, "Terminal is not writable"),
         ({"fail": True}, "Disk full"),
         ({"changed": True}, "Terminal changed; press DRAW again"),
+        ({"moved": True, "trusted_parents": ["http://localhost:7682"]}, "Terminal changed; press DRAW again"),
     ],
 )
 def test_draw_never_types_without_a_session_a_plugin_answer_or_the_same_terminal(config, message):
@@ -619,6 +637,10 @@ def test_a_plugin_button_posts_this_panes_session_to_its_route_and_pastes_withou
         ({"reply": {"paste": "\x1b[A"}}, "+ SAMPLE answered with a control character"),
         ({"reply": {"paste": "x "}, "readonly": True}, "Terminal is not writable"),
         ({"reply": {"paste": "x "}, "changed": True}, "Terminal changed; press + SAMPLE again"),
+        (
+            {"reply": {"paste": "x "}, "moved": True, "trusted_parents": ["http://localhost:7682"]},
+            "Terminal changed; press + SAMPLE again",
+        ),
         ({"fail": True}, "Disk full"),
     ],
 )

@@ -17,6 +17,9 @@
  * local echo, a loaded frame or an optimistic row proves nothing here: a time counts once the target's own log has the letters
  * and the target's own screen, by pane and token, is in the terminal. A letter in any other log is a wrong-pane key.
  *
+ * TWO WAYS TO A SESSION, timed alike: ttyd's page is loaded for it, or the page that is there is switched to it
+ * (`multi-terminal-layout.ts` `terminal_src`). A switched page is `loaded` when it hears of the session.
+ *
  * WHAT IS PAINTED is timed at the animation frame after the one that first holds it, as in `speed-browser.ts`.
  *
  * ONE CLOCK. The page, the terminal's frame, this process and the stand-ins each keep their own. All are put on `time.time_ns`'s,
@@ -29,7 +32,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium, type Browser, type BrowserContext, type Frame, type Locator, type Page } from 'playwright';
 
 import { RACK_PREFS_KEY } from '../../src/config/rack-prefs.ts';
-import { check_scene, type Scene } from './speed-browser.ts';
+import { arg_of, check_scene, type Scene } from './speed-browser.ts';
 
 const STAND_IN = fileURLToPath(new URL('./speed_keys.py', import.meta.url));
 
@@ -125,8 +128,8 @@ export function is_answer(shown: string, read: string): boolean {
 
 // -- in the page -----------------------------------------------------------------------------------
 
-/** What a document says, as it happens, `at` on its own clock. A terminal says when its document `began`, which tells it from the one
- *  that was in the same frame before. */
+/** What a document says, as it happens, `at` on its own clock. A terminal says when its document, or its visit to this session, `began`,
+ *  which tells it from the one that was in the same frame before. */
 type Said =
     | { kind: 'pressed'; at: number }
     | { kind: 'aimed'; at: number; src: string }
@@ -162,11 +165,22 @@ function recorder(): void {
         return;
     }
     if (!new URLSearchParams(location.search).has('arg')) return;
-    const tell = (said: object): void => say({ ...said, at: epoch(performance.now()), began: performance.timeOrigin });
+    let began = performance.timeOrigin;
+    const tell = (said: object): void => say({ ...said, at: epoch(performance.now()), began });
     document.addEventListener('DOMContentLoaded', () => tell({ kind: 'loaded' }));
     let focused = false;
     let shown = false;
-    const look = (): void => {
+    let visit = 0;
+    // Before the page's own listener, so what the terminal shows of the last session is wiped before the next look.
+    window.addEventListener('message', ({ data }) => {
+        if (data?.type !== 'tldrack-terminal-switch') return;
+        [began, focused, shown] = [epoch(performance.now()), false, false];
+        tell({ kind: 'loaded' });
+        const mine = (visit += 1);
+        requestAnimationFrame(() => look(mine));
+    });
+    const look = (mine: number): void => {
+        if (mine !== visit) return;
         if (!focused && document.hasFocus() && document.activeElement?.classList.contains('xterm-helper-textarea')) {
             focused = true;
             tell({ kind: 'focused' });
@@ -176,13 +190,13 @@ function recorder(): void {
         const named = /^stand-in (\d+) ([0-9a-f]{16})$/.exec(row(0));
         if (named && !shown) {
             shown = true;
-            requestAnimationFrame(() => tell({ kind: 'shown', pane: named[1], token: named[2] }));
+            requestAnimationFrame(() => { if (mine === visit) tell({ kind: 'shown', pane: named[1], token: named[2] }); });
         }
         const letters = named && /^read ([a-p]+)$/.exec(row(1))?.[1];
-        if (letters) requestAnimationFrame(() => tell({ kind: 'replied', letters })); // the last thing to see
-        else requestAnimationFrame(look);
+        if (letters) requestAnimationFrame(() => { if (mine === visit) tell({ kind: 'replied', letters }); }); // the last thing to see
+        else requestAnimationFrame(() => look(mine));
     };
-    requestAnimationFrame(look);
+    requestAnimationFrame(() => look(0));
 }
 
 /** What `page` and its frames said, oldest first, from now on. Call it before the first navigation. */
@@ -362,8 +376,6 @@ function last_file_of(folder: string): number {
     const files = readdirSync(folder, { recursive: true, withFileTypes: true }).filter((one) => one.isFile());
     return Math.max(...files.map((one) => statSync(join(one.parentPath, one.name)).birthtimeMs));
 }
-
-const arg_of = (src: string): string | null => new URL(src, 'http://none').searchParams.get('arg')?.replace(/^attach:/, '') ?? null;
 
 export interface Press {
     page: Page;
