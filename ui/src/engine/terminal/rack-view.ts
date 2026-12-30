@@ -46,7 +46,7 @@ import {
 } from './terminal-status-logic.ts';
 import type { RackRow, RackSession, SessionIsland } from './multi-terminal-layout.ts';
 import { attach_only_arg } from './session-name.ts';
-import { longest_containing_root, path_contains, same_dir } from './path-containment.ts';
+import { longest_containing_root, root_index, same_dir } from './path-containment.ts';
 import type { AccessNotice } from './local-network-gate.ts';
 import type { RenameFollower } from './rename-tracker.ts';
 import {
@@ -650,7 +650,7 @@ export interface RestorableView {
 }
 
 /** A shell can run any command. Without a launch profile, look for an agent state or a known model. */
-export function can_label(row: RackRow, profiles: readonly ProfileInfo[]): boolean {
+export function can_label(row: RackRow, profiles: readonly Pick<ProfileInfo, 'id' | 'kind'>[]): boolean {
     if (row.kind !== 'session' || !row.session || row.dim || row.exited || is_service_row(row)) return false;
     const profile = profiles.find((p) => p.id === row.profile);
     if (profile) return profile.kind !== 'shell';
@@ -933,10 +933,10 @@ export function attach_only_sessions(
 ): Set<string> {
     const out = new Set<string>();
     if (worktree_paths.length === 0) return out;
+    const tree_at = root_index(worktree_paths);
     for (const row of rows) {
         const location = work_location(row);
-        if (!location) continue;
-        if (worktree_paths.some((root) => path_contains(root, location))) out.add(row.session);
+        if (location && tree_at(location) >= 0) out.add(row.session);
     }
     return out;
 }
@@ -948,29 +948,37 @@ export function attach_only_sessions(
  * matches its path and branch grants the presses that take nothing from another agent's work: opening the
  * branch's PR, and CLEAN once the plugin reports that its work has landed.
  */
-export function worktree_for_session(
-    session: { session: string; cwd?: string | null; work_tree?: WorkTree | null },
-    worktrees: readonly WorktreeRow[] | undefined
-): WorktreeRow | undefined {
-    if (!worktrees || worktrees.length === 0) return undefined;
-    const by_name = worktrees.find((row) => row.session === session.session);
-    if (by_name) return by_name;
-    const cwd = session.cwd;
-    if (cwd) {
-        const root = longest_containing_root(
-            cwd,
-            worktrees.map((row) => row.path)
-        );
-        if (root !== null) return worktrees.find((row) => row.path === root);
+export function worktree_for_session(session: WorktreeSession, worktrees: readonly WorktreeRow[] | undefined): WorktreeRow | undefined {
+    return worktree_lookup(worktrees)(session);
+}
+
+type WorktreeSession = { session: string; cwd?: string | null; work_tree?: WorkTree | null };
+
+/** `worktree_for_session` for a whole rack: the worktrees are read once, here, and each session then costs a few look-ups.
+ *  Where a list holds a name or a path twice, its first row answers. */
+export function worktree_lookup(worktrees: readonly WorktreeRow[] | undefined): (session: WorktreeSession) => WorktreeRow | undefined {
+    if (!worktrees || worktrees.length === 0) return () => undefined;
+    const by_name = new Map<string, WorktreeRow>();
+    const by_branch = new Map<string, WorktreeRow[]>();
+    const paths: string[] = [];
+    for (const row of worktrees) {
+        if (!by_name.has(row.session)) by_name.set(row.session, row);
+        const same_branch = by_branch.get(row.branch);
+        if (same_branch) same_branch.push(row);
+        else by_branch.set(row.branch, [row]);
+        paths.push(row.path);
     }
-    const tree = session.work_tree;
-    if (!tree?.branch) return undefined;
-    return worktrees.find(
-        (row) =>
-            row.branch === tree.branch &&
-            same_dir(row.path, tree.path) &&
-            (worktree_button_kind(row) === 'cleanup' || row.pr_status === 'open')
-    );
+    const tree_at = root_index(paths);
+    return ({ session, cwd, work_tree }) => {
+        const named = by_name.get(session);
+        if (named) return named;
+        const stands_in = cwd ? worktrees[tree_at(cwd)] : undefined;
+        if (stands_in) return stands_in;
+        if (!work_tree?.branch) return undefined;
+        return by_branch
+            .get(work_tree.branch)
+            ?.find((row) => same_dir(row.path, work_tree.path) && (worktree_button_kind(row) === 'cleanup' || row.pr_status === 'open'));
+    };
 }
 
 /**
@@ -994,8 +1002,9 @@ export function cleaning_sessions(
     const running = (worktrees ?? []).filter((row) => row.cleanup_status === 'running');
     if (running.length === 0) return out;
     for (const row of running) out.add(row.session);
+    const worktree_of = worktree_lookup(worktrees);
     for (const session of sessions) {
-        if (worktree_for_session(session, worktrees)?.cleanup_status === 'running') out.add(session.session);
+        if (worktree_of(session)?.cleanup_status === 'running') out.add(session.session);
     }
     return out;
 }
@@ -1014,26 +1023,26 @@ export function cleaning_sessions(
  * island too. The bridge reports where CLAUDE is (`snapshot.apply_hook_cwds`),
  * so the move shows on the next hook. Longest root wins, for nested trees.
  */
-export function island_for_session(
-    session: { cwd?: string | null; work_tree?: WorkTree | null },
-    islands: readonly WorktreeIsland[] | undefined
-): WorktreeIsland | undefined {
-    // Where it WORKS (`work_location`): an agent that ran `git worktree add` from main and edits by absolute
-    // path never moves its cwd, and stood on main on the rack until 2026-11-26 (bridge/tldrack/work_trees.py).
-    const where = work_location(session);
-    if (!where) return undefined;
-    const root =
-        islands && islands.length > 0
-            ? longest_containing_root(
-                  where,
-                  islands.map((island) => island.path)
-              )
-            : null;
-    const listed = root === null ? undefined : islands?.find((island) => island.path === root);
-    if (listed) return listed;
-    // A tree no plugin lists (its repository is not served): the island still draws, from git's own files.
-    const tree = session.work_tree;
-    return tree ? { path: tree.path, branch: tree.branch, unlisted: true } : undefined;
+export function island_for_session(session: IslandSession, islands: readonly WorktreeIsland[] | undefined): WorktreeIsland | undefined {
+    return island_lookup(islands)(session);
+}
+
+type IslandSession = { cwd?: string | null; work_tree?: WorkTree | null };
+
+/** `island_for_session` for a whole rack: the trees are read once, here. */
+export function island_lookup(islands: readonly WorktreeIsland[] | undefined): (session: IslandSession) => WorktreeIsland | undefined {
+    const tree_at = root_index((islands ?? []).map((island) => island.path));
+    return (session) => {
+        // Where it WORKS (`work_location`): an agent that ran `git worktree add` from main and edits by absolute
+        // path never moves its cwd, and stood on main on the rack until 2026-11-26 (bridge/tldrack/work_trees.py).
+        const where = work_location(session);
+        if (!where) return undefined;
+        const listed = islands?.[tree_at(where)];
+        if (listed) return listed;
+        // A tree no plugin lists (its repository is not served): the island still draws, from git's own files.
+        const tree = session.work_tree;
+        return tree ? { path: tree.path, branch: tree.branch, unlisted: true } : undefined;
+    };
 }
 
 /** Lower-case, every non-alphanumeric run one `-`, dash-fenced — a segment
@@ -1116,14 +1125,19 @@ export function session_island(island: WorktreeIsland, shown_name: string, repo?
  * another.
  */
 export function with_island(session: RackSession, islands: readonly WorktreeIsland[] | undefined): RackSession {
-    const island = island_for_session(session, islands);
+    return with_island_of(session, island_lookup(islands));
+}
+
+function with_island_of(session: RackSession, island_of: ReturnType<typeof island_lookup>): RackSession {
+    const island = island_of(session);
     if (!island) return session;
     return { ...session, island: session_island(island, session.auto_name || session.session, session.repo, !!session.worker) };
 }
 
 /** Assemble the full payload. Pure: same input, same output, no clock. */
 export function build_rack_payload(input: RackViewInput): RackPayload {
-    const sessions = input.rows.map((row) => with_island(to_rack_session(row, input.profiles, input.services), input.islands));
+    const island_of = island_lookup(input.islands);
+    const sessions = input.rows.map((row) => with_island_of(to_rack_session(row, input.profiles, input.services), island_of));
     const payload: RackPayload = {
         launch_cwd: true,
         sessions,

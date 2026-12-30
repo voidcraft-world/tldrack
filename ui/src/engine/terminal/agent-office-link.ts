@@ -46,7 +46,7 @@ import type { RackSession } from './multi-terminal-layout.ts';
 import { is_service_row } from './service-sessions.ts';
 import type { PortSnapshot, ProfileInfo, TerminalDisplayState } from './terminal-status-logic.ts';
 import { waiting_decisions, type LeadState } from '../../agent-rack/lead-client.ts';
-import { worktree_button_view, worktree_for_session, type WorktreeButtonRow, type WorktreeRow } from './rack-view.ts';
+import { worktree_button_view, worktree_lookup, type WorktreeButtonRow, type WorktreeRow } from './rack-view.ts';
 import { parse_repo_payload, REPO_LIMITS, type RepoSlot } from './repo-payload.ts';
 
 export const OFFICE_CHANNEL = 'tldrack:agent-office';
@@ -193,8 +193,8 @@ function office_worktree(row: WorktreeRow): WorktreeButtonRow {
 
 /** The worktree whose button a session's rack row draws, or undefined. The join is the
  *  rack's own (`rack-view.ts::worktree_for_session`); a row still being created has no button. */
-function button_row(session: RackSession, worktrees: readonly WorktreeRow[] | undefined): WorktreeRow | undefined {
-    const row = worktree_for_session(session, worktrees);
+function button_row(session: RackSession, worktree_of: ReturnType<typeof worktree_lookup>): WorktreeRow | undefined {
+    const row = worktree_of(session);
     return row && row.create_status !== 'creating' ? row : undefined;
 }
 
@@ -360,8 +360,9 @@ function has_inspector(source: OfficeSource): boolean {
 /** What a rack relays for its payload. */
 export function office_rack(payload: OfficeSource): OfficeRack {
     const worktrees: Record<string, WorktreeButtonRow> = {};
+    const worktree_of = worktree_lookup(payload.worktrees);
     for (const session of payload.sessions) {
-        const row = session.live ? button_row(session, payload.worktrees) : undefined;
+        const row = session.live ? button_row(session, worktree_of) : undefined;
         if (row) set_worktree(worktrees, session.session, office_worktree(row));
     }
     const board = parse_office_board({
@@ -396,7 +397,7 @@ export function office_action_allowed(source: OfficeSource | null | undefined, a
     if (!row?.live) return false;
     if (action === 'inspect') return has_inspector(source) && !is_service_row(row);
     if (action === 'kill') return true;
-    const worktree = button_row(row, source.worktrees);
+    const worktree = button_row(row, worktree_lookup(source.worktrees));
     if (!worktree) return false;
     const view = worktree_button_view(worktree, null);
     return view.kind === action && view.press === 'arm';

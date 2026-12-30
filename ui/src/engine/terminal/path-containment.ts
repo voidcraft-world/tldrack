@@ -12,9 +12,9 @@
  * `/Users/u/a/b/c` and `/home/u/a/b`, and never `/Users/u/a/bc` — the sibling
  * prefix is the false positive `attach_only_sessions` exists to avoid.
  *
- * Two callers, one rule: `rack-view.ts::attach_only_sessions` (the `attach:`
- * invariant for every non-main worktree) and `rack-view.ts::island_for_session`
- * (which worktree an agent stands in). Absolute containers use the plain
+ * One rule for every join: `rack-view.ts::attach_only_sessions` (the `attach:`
+ * invariant for every non-main worktree), `rack-view.ts::island_lookup`
+ * (which worktree an agent stands in) and `rack-view.ts::worktree_lookup`. Absolute containers use the plain
  * segment-boundary prefix test; `~` on its own is the home directory itself
  * and contains nothing here — an agent "inside your home" is not on any island.
  *
@@ -90,21 +90,49 @@ export function same_dir(a: string, b: string): boolean {
 }
 
 /**
+ * Which of `roots` holds a candidate most closely, asked many times: the answer is the root's INDEX, or -1.
+ *
+ * The rule is `path_contains` and the longest root wins; of equal ones the first. A rack asks it for each session against
+ * every worktree, so the roots are read once, here, and a question costs a few look-ups of the candidate's own pieces,
+ * however many roots there are. `path-containment.test.ts` holds the two to the same answers.
+ */
+export function root_index(roots: readonly string[]): (candidate: string) => number {
+    const first = new Map<string, number>();
+    roots.forEach((root, index) => {
+        const key = normalize_dir(root);
+        if (key !== '' && key !== HOME && !first.has(key)) first.set(key, index);
+    });
+    return (candidate) => {
+        const target = normalize_dir(candidate);
+        let best = -1;
+        let best_length = -1;
+        const look = (key: string): void => {
+            const index = first.get(key);
+            if (index === undefined || key.length < best_length || (key.length === best_length && index > best)) return;
+            [best, best_length] = [index, key.length];
+        };
+        if (target === '' || first.size === 0) return best;
+        if (target.startsWith(SEP)) look(SEP);
+        const collapsed = is_collapsed(target);
+        const starts: number[] = [];
+        for (let end = 0; end <= target.length; end += 1) {
+            if (end < target.length && target.charCodeAt(end) !== 47 /* '/' */) continue;
+            // One dialect on both sides: a prefix that ends on a segment boundary.
+            if (end > 0) look(target.slice(0, end));
+            // A `~`-collapsed root in an absolute candidate: any run of whole segments.
+            if (!collapsed) for (const start of starts) look(HOME + target.slice(start, end));
+            starts.push(end);
+        }
+        return best;
+    };
+}
+
+/**
  * The most specific root holding `candidate`, or null. Nested worktrees make
  * this necessary: a session in `~/wt/a/sub` is on `~/wt/a/sub`, not `~/wt/a`.
  * Ties (the same root listed twice) keep the first — the result is the CALLER's
  * string, so it can be mapped straight back to its row.
  */
 export function longest_containing_root(candidate: string, roots: readonly string[]): string | null {
-    let best: string | null = null;
-    let best_length = -1;
-    for (const root of roots) {
-        if (!path_contains(root, candidate)) continue;
-        const length = normalize_dir(root).length;
-        if (length > best_length) {
-            best = root;
-            best_length = length;
-        }
-    }
-    return best;
+    return roots[root_index(roots)(candidate)] ?? null;
 }
