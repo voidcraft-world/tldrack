@@ -484,6 +484,9 @@ def user_ended(event: str, payload: dict) -> bool:
 #: A lead's limits (whether it may merge, how many workers it may run: lead/runs.py), its key (lead/keys.py), and the
 #: start of one: a new lead takes the operator's standing merge setting, so whoever starts it merges as they do.
 OPERATOR_LEAD_VERBS = frozenset({"/lead/launch", "/lead/models", "/lead/merge-mode", "/lead/rekey", "/lead/ceiling"})
+#: The plugin routes a page sends the decision secret to. From a page on another origin the operator allowed (settings.py
+#: `allowed_origins`), the browser never sends such a press unless its route is here.
+PLUGIN_SECRET_ROUTES = frozenset({"/plugin/laya/votes"})
 FOCUS_TARGETS = frozenset({"world", "rack"})
 FOCUS_TARGET_DEFAULT = "world"
 
@@ -3814,6 +3817,7 @@ def build_status_handler(
             path = urlsplit(self.path).path
             operators = path.startswith("/inbox/") or path in (
                 *OPERATOR_LEAD_VERBS,
+                *PLUGIN_SECRET_ROUTES,
                 "/features",
                 "/update",
                 FINDINGS_ACTION_ROUTE,
