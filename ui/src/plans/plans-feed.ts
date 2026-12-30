@@ -179,6 +179,7 @@ export function create_plans_feed(deps: PlansFeedDeps): PlansFeed {
         is_watching: () => false,
         tracked_sessions: () => [],
         allow_legacy_fallback: false,
+        // No `confirm_turn_ends`: `session_row` takes the bridge's own `state`, never `display`.
         on_snapshot: take_snapshot,
         on_changed: (domain) => void hinted[domain]?.refresh(),
         fetch_impl: do_fetch as typeof fetch,

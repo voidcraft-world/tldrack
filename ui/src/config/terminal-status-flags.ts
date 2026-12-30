@@ -24,7 +24,8 @@ export const TERMINAL_STATUS_FLAGS = {
     poll_interval_ms: 3000,
     /** Consecutive polls a state must survive before it commits on a DOWNGRADE
      *  (busy→free etc.) or fires a notification: herdr's flicker guard.
-     *  Upgrades (→busy, →attention) always apply instantly. */
+     *  Upgrades (→busy, →attention) always apply instantly. A turn's end is asked about again
+     *  before the next poll: `engine/terminal/rack-ingestor.ts` `TURN_END_CONFIRM_MS`. */
     debounce_polls: 2,
     /** A hook-reported 'busy' older than this is treated as unknown (laptop lid
      *  closed, claude killed — staleness is the client's job per the bridge docs). */

@@ -453,6 +453,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         is_watching: (session) => watching() && session === focused,
         // The hidden-page rest: owned by rack-ingestor.ts — see the note on `should_poll`.
         is_hidden: () => document.hidden,
+        confirm_turn_ends: true,
         tracked_sessions: () => [],
         allow_legacy_fallback: false,
         // The `+ NEW` row, the building worktree rows and the `pending_new`
