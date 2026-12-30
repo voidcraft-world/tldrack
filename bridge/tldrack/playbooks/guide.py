@@ -97,13 +97,9 @@ AN AGENT STEP
     caveats      optional: known traps, at most {PLAYBOOK_LINES_MAX} lines of {PLAYBOOK_LINE_MAX} characters
     usual        optional: the usual sub-steps, as many
     artifact     optional output title (as above). Completion requires a file via playbook done --artifact FILE
-    again        optional: {{ "from": step id, "rounds": {PLAYBOOK_ROUNDS_MIN} to {PLAYBOOK_ROUNDS_MAX} }}: see A LOOP
-
-A LOOP
-    To repeat until a check is green, put the check in its own step, the fix in another, and `again` on the check, `from` the
-    fix. When the check asks for another round, every step from the fix to it runs again, `rounds` times at most with the
-    first. `from` is the step itself or one before it. Loops share no step, and a step outside one follows only its last
-    step. A question for the operator stays inside the fix step, through `ask`
+    again        optional, to repeat until a check is green: {{ "from": step id, "rounds": {PLAYBOOK_ROUNDS_MIN} to {PLAYBOOK_ROUNDS_MAX} }}. Make the check
+                 and the fix two steps, and put this on the check, `from` the fix. When the check's agent asks for another
+                 round, the steps from the fix to the check run again. The fix step puts questions through `ask`
 
 Any other field is refused. A session cannot accept or run a draft. Tell the operator that it waits, and stop.
 """

@@ -599,6 +599,6 @@ def test_the_guide_names_every_field_and_command_and_its_example_holds():
         assert f"\n    {name} " in GUIDE, name
     for command in ("check FILE", "propose FILE", "show ID", "show ID --run", "propose FILE --replaces DRAFT-ID"):
         assert f"tldrack playbook {command}" in GUIDE
-    assert "\nA LOOP" in GUIDE and str(wire.PLAYBOOK_ROUNDS_MAX) in GUIDE
+    assert f"{wire.PLAYBOOK_ROUNDS_MIN} to {wire.PLAYBOOK_ROUNDS_MAX} }}" in GUIDE
     assert EXAMPLE in GUIDE and wire.body_problems(json.loads(EXAMPLE)) == []
     assert all(line == line.rstrip() and len(line) <= 128 for line in GUIDE.splitlines())
