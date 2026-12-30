@@ -527,3 +527,27 @@ test('a refused mark says why, and a bridge that keeps no mark draws no button',
     const older = await plans(true, [NEW_PLAN]);
     expect(older.page.find('.plan__mark-btn').exists()).toBe(false);
 });
+
+test('a plan whose body is on its way has its head and its page, and the page stays open when the chart comes', async () => {
+    HTMLDialogElement.prototype.showModal = vi.fn();
+    const { plan, view, ...row } = { ...NEW_PLAN, has_page: true, completed_at: null };
+    const listed = { ...row, revision: 'r-1', title: plan.title, progress: view.progress };
+    const card = (failed: boolean) => plan_card({ run: null, own_step: null, plan: null, unread: { row: listed, failed } })!;
+    const shown = mount(PlanCard, { props: { card: card(false), origin: 'http://localhost' }, attachTo: document.body });
+    expect(shown.get('.plan__title').text()).toContain(plan.title);
+    expect(shown.get('.plan__count').text()).toBe(`${view.progress.done} / ${view.progress.owed}`);
+    expect(shown.get('[role=status]').text()).toBe('Loading the steps…');
+    expect(shown.find('.plan__chart').exists()).toBe(false);
+    expect(shown.text()).not.toContain('Not a tldrack plan');
+    await shown.get('.plan__mark-btn').trigger('click');
+    expect(shown.emitted('complete')).toEqual([[{ key: row.key, completed: true }]]);
+    await shown.get('.plan__title').trigger('click');
+    const page = shown.get('iframe').element;
+    await shown.setProps({ card: card(true) });
+    expect(shown.get('[role=status]').text()).toContain('Trying again');
+    await shown.setProps({ card: plan_card({ run: null, own_step: null, plan: { ...row, plan, view } as never })! });
+    expect(shown.find('[role=status]').exists()).toBe(false);
+    expect(shown.find('.plan__chart').exists()).toBe(true);
+    expect(shown.get('iframe').element).toBe(page);
+    shown.unmount();
+});

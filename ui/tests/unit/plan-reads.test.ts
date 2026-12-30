@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 
-import { create_plans_poller } from '../../src/agent-rack/plan-client.ts';
 import {
     create_plans_reader,
     fetch_plan_detail,
@@ -183,23 +182,5 @@ describe('every plan, whole', () => {
         assert.equal(title_of(await quick), 'two');
         await settle(1, { revision: 'r-one', unchanged: true });
         assert.equal(title_of(await slow), 'two');
-    });
-
-    test('the rack repaints for a change, for a bridge that went away and for one that came back, and for nothing else', async () => {
-        const { now, fetch_impl } = titled();
-        let painted = 0;
-        const poller = create_plans_poller({ base_url, fetch_impl, on_change: () => (painted += 1), wanted: () => true });
-        const paints = async (): Promise<number> => {
-            const before = painted;
-            await poller.tick();
-            return painted - before;
-        };
-        assert.deepEqual([await paints(), await paints()], [1, 0]);
-        now.title = 'two';
-        assert.deepEqual([await paints(), title_of(poller.state())], [1, 'two']);
-        now.down = true;
-        assert.deepEqual([await paints(), await paints(), poller.state()], [1, 0, null]);
-        now.down = false;
-        assert.deepEqual([await paints(), title_of(poller.state())], [1, 'two']);
     });
 });

@@ -3,20 +3,23 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import {
+    followed_by_live,
+    followed_key,
     followed_plan,
     handle_plan_action,
     parse_plan_complete,
     plan_card,
     plan_page_url,
-    plans_signature,
     pr_label,
     step_tooltip,
     type PlanCardModel,
     type PlansState,
     type RunCardModel,
     type SyncedPlan,
+    type UnreadCardModel,
 } from '../../src/agent-rack/plan-client.ts';
-import { parse_plans_state } from '../../src/agent-rack/plan-reads.ts';
+import { parse_plan_list, parse_plans_state } from '../../src/agent-rack/plan-reads.ts';
+import type { PlansInPart } from '../../src/agent-rack/plan-poller.ts';
 import { LEAD_DECISIONS_SLOT_ID, NEXT_STEP_SLOT_ID, PLAN_SLOT_ID } from '../../src/agent-rack/agent-canvas.ts';
 import { parse_session_row } from '../../src/engine/terminal/terminal-status-logic.ts';
 import { build_rack_rows, type RackSession } from '../../src/engine/terminal/multi-terminal-layout.ts';
@@ -81,13 +84,6 @@ describe('GET /plans', () => {
         );
     });
 
-    test('the signature moves when a step does', () => {
-        const moved = synced();
-        moved.view.status['2.1'] = 'doing';
-        assert.notEqual(plans_signature(PLANS), plans_signature({ plans: [moved] }));
-        assert.equal(plans_signature(null), '');
-    });
-
     test('the page url stays on the bridge, reloads on a new push and can open at a step', () => {
         const url = new URL(plan_page_url('http://127.0.0.1:7791/', synced()));
         assert.equal(url.origin, 'http://127.0.0.1:7791');
@@ -127,6 +123,60 @@ describe('which plan a row follows', () => {
 
     test('a row whose run the page has not heard of yet follows nothing', () => {
         assert.equal(followed_plan(PLANS, { runs: [] }, { lead: { run: 'R7', open_decisions: 0 } }), null);
+    });
+
+    // What the rack holds of a new bridge's plans (`plan-poller.ts`): rows, and one plan whole.
+    const OTHER = 'fedcba9876543210';
+    const listed = parse_plan_list({ plans: [synced({ followers: [LINEAGE], completed_at: null }), synced({ key: OTHER })] });
+    const in_part = (opened: SyncedPlan | null, opened_failed = false): PlansInPart => ({
+        plans: listed?.kind === 'full' ? listed.plans : [], opened, opened_failed,
+    });
+    const rows = {
+        lead: { lead: { run: 'R7', open_decisions: 0 } },
+        worker: { worker: { run: 'R7', step: 'S3' } },
+        follower: { lineage: { id: LINEAGE } },
+    };
+
+    test('of plans in part: the opened one whole, the same card as from every plan whole', () => {
+        const whole = synced({ followers: [LINEAGE], completed_at: null });
+        for (const row of Object.values(rows)) {
+            assert.equal(followed_key(in_part(null), lead, row), KEY);
+            const card = plan_card(followed_plan(in_part(whole), lead, row));
+            assert.equal(card?.kind, 'plan');
+            assert.deepEqual(card, plan_card(followed_plan({ plans: [whole] }, lead, row)));
+        }
+        const at_work = { runs: [run([run_step('S3', '2.1 · Move parsing', 'working', { plan_step: '2.1' })])] };
+        const [first] = (plan_card(followed_plan(in_part(whole), at_work, rows.worker)) as PlanCardModel).now;
+        assert.deepEqual([first?.id, first?.run?.own], ['2.1', true]);
+    });
+
+    test('its body not here yet: the same head and no step, never the body of another plan and never a run with no plan', () => {
+        const whole = plan_card(followed_plan({ plans: [synced({ completed_at: null })] }, lead, rows.lead)) as PlanCardModel;
+        for (const [plans, failed] of [[in_part(null), false], [in_part(synced({ key: OTHER })), false], [in_part(null, true), true]] as const) {
+            for (const row of Object.values(rows)) assert.equal(followed_plan(plans, lead, row)?.plan, null);
+            const { plan, ...head } = plan_card(followed_plan(plans, lead, rows.lead)) as UnreadCardModel;
+            const { title, done, owed, run: of_run, reviewed, completed_at, offers_completed } = whole;
+            assert.deepEqual(head, { kind: 'unread', failed, title, done, owed, run: of_run, reviewed, completed_at, offers_completed });
+            assert.deepEqual(Object.keys(plan).sort(), ['has_page', 'key', 'path', 'synced_at']);
+        }
+    });
+
+    test('what the live rows follow: each plan once, by the row that reported last, and none of a row that ended', () => {
+        const row = (more: object, age_seconds: number | null, live = true) => ({ ...more, age_seconds, live });
+        const other = { lineage: { id: 'other' } };
+        const plans = { ...in_part(null), plans: in_part(null).plans.map((plan) => (plan.key === OTHER ? { ...plan, followers: ['other'] } : plan)) };
+        assert.deepEqual(followed_by_live(plans, lead, [row(rows.lead, 90), row(other, 30), row(rows.worker, 5), row({}, 1)]), [KEY, OTHER]);
+        assert.deepEqual(followed_by_live(plans, lead, [row(rows.lead, null), row(other, 30)]), [OTHER, KEY]);
+        assert.deepEqual(followed_by_live(plans, lead, [row(rows.lead, 1, false), row(other, 30)]), [OTHER]);
+    });
+
+    test('a run that ended leaves its lead on the plan it last pushed, and a forgotten plan leaves a run on its own steps', () => {
+        const former = { ...rows.lead, ...rows.follower };
+        assert.equal(followed_key(in_part(null), { runs: [] }, former), KEY);
+        const forgotten: PlansInPart = { plans: [], opened: null, opened_failed: false };
+        assert.equal(followed_key(forgotten, lead, rows.lead), null);
+        assert.equal(plan_card(followed_plan(forgotten, lead, rows.lead))?.kind, 'run');
+        assert.equal(plan_card(followed_plan(forgotten, lead, rows.follower)), null);
     });
 });
 
@@ -246,7 +296,7 @@ describe('MARK COMPLETE and REOPEN', () => {
         const deps = {
             base_url: (path: string) => `http://rack.test${path}`,
             launch_notice: { show: (message: string) => events.push(message) },
-            tick_plans: () => events.push('tick'),
+            refresh_plans: () => events.push('tick'),
             fetch_impl: (async (url: unknown, init?: RequestInit) => {
                 events.push(`${String(url)} ${String(init?.body)}`);
                 return answers.shift()!;
