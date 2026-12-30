@@ -130,7 +130,10 @@ export function create_plans_feed(deps: PlansFeedDeps): PlansFeed {
         },
         show: ({ listed, said }) => {
             if (said === undefined) return;
-            const news = lead === undefined || lead_signature(said) !== lead_signature(lead) || [...(rows?.keys() ?? [])].some((key) => !run_known(key));
+            const news =
+                lead === undefined ||
+                lead_signature(said) !== lead_signature(lead) ||
+                [...(rows?.keys() ?? [])].some((key) => !run_known(key));
             lead = said;
             covered = listed;
             if (news) changed();
