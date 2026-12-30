@@ -1576,10 +1576,6 @@ def read_kev_live(base: Path) -> tuple[list[dict], str]:
     return read_votes(base, "kev")
 
 
-def kev_live_follower(base: Path) -> files.Follower:
-    return votes_follower(base, "kev")
-
-
 def vote_order(row: Mapping[str, Any]) -> tuple[str, str]:
     """Where a row stands in time; of two at one place the later line of the file is the newer."""
     return row["at"], row["decision_id"]
