@@ -114,7 +114,9 @@ export function create_plans_feed(deps: PlansFeedDeps): PlansFeed {
         rows = listed;
         const keys = new Set(listed.map(({ key }) => key));
         first ??= keys;
-        for (const plans of [covered, asked, first]) for (const key of plans ?? []) if (!keys.has(key)) plans!.delete(key);
+        for (const plans of [covered, asked, first]) {
+            if (plans) for (const key of plans) if (!keys.has(key)) plans.delete(key);
+        }
         if (lead !== undefined && listed.some(({ key }) => !run_known(key))) void runs.refresh();
     }
 
