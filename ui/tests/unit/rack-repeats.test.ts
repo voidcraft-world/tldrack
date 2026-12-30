@@ -9,6 +9,7 @@ import { create_http_transport } from '../../src/agent-rack/rack-http-transport.
 import { with_payload_overlay, type RackPayload } from '../../src/agent-rack/rack-transport.ts';
 import { create_repeat_gate, same_data } from '../../src/agent-rack/repeat-gate.ts';
 import { TERMINAL_STATUS_FLAGS } from '../../src/config/terminal-status-flags.ts';
+import { TURN_END_CONFIRM_MS } from '../../src/engine/terminal/rack-ingestor.ts';
 import { steady_usage_age, usage_age_label } from '../../src/engine/terminal/usage-age.ts';
 import { build_rack_payload, type RackViewInput } from '../../src/engine/terminal/rack-view.ts';
 
@@ -103,6 +104,20 @@ test('a change that is taken back is two draws, and the last one is what is so',
     tools['vc-1'] = 'Read';
     push();
     assert.deepEqual(seen.map((payload) => tool_of(payload, 'vc-1')), ['Bash', 'Read']);
+});
+
+test('a finish is drawn half a second after its push, not at the next poll', async () => {
+    const finished = () => ({ ...snapshot(), sessions: snapshot().sessions.map((row) => ({ ...row, state: 'free' })) });
+    globalThis.fetch = async (input) =>
+        String(input).endsWith('/snapshot') ? Response.json(finished()) : new Response('{}', { status: 404 });
+    const states = () => seen.at(-1)?.sessions.map(({ state }) => state);
+    FakeStream.last.frame('snapshot', finished());
+    mock.timers.tick(TURN_END_CONFIRM_MS - 1);
+    await flush();
+    assert.ok(seen.every((payload) => payload.sessions.every(({ state }) => state === 'busy')));
+    mock.timers.tick(1);
+    await flush();
+    assert.deepEqual(states(), ['free', 'done'], 'the first one is on screen, so it is read already');
 });
 
 test('a session that ended leaves at once', () => {

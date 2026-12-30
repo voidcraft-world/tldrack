@@ -280,6 +280,7 @@ import { AUTO_CLEANUP_KEY } from './auto-cleanup-client.ts';
 import { cost_readout, feature_lines, group_tally, preset_plan, preset_tip, type DetailLine, type PresetId } from './feature-rows.ts';
 import {
     PLUGINS_ABOUT,
+    PLUGINS_GROUP,
     RESTART_COMMAND,
     changes_needed,
     default_changes,
@@ -287,7 +288,6 @@ import {
     lite_changes,
     waits_for_restart,
 } from './features-client.ts';
-import { PLUGINS_GROUP } from './plugin-rows.ts';
 import type { StatusNote } from './status-notes.ts';
 import { switch_notes } from './switch-notes.ts';
 import { use_feature_switches } from './use-feature-switches.ts';

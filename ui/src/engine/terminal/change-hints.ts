@@ -5,8 +5,9 @@
  * What a hint promises, and why a lost one is always found: owned by `bridge/tldrack/events.py` `ChangeHints` — see the
  * note there. This decides only WHEN to read. The read itself, one at a time: `agent-rack/plugin-poller.ts` `refresh`.
  *
- * NOTHING HERE MAY SLOW A POLL. A bridge that predates hints sends neither, and then this names a domain only when
- * the stream comes back, so such a page is a page that polls as it always did.
+ * WHAT MAY SLOW A POLL is `vouches` alone: the last `/snapshot` counted this domain, so the bridge tells of its every change,
+ * and one that was not heard is in the next count. A bridge that predates hints counts none, and then this names a domain only
+ * when the stream comes back, so such a page is a page that polls as it always did.
  *
  * Pure: no timer, no fetch, no DOM.
  */
@@ -34,6 +35,8 @@ export interface ChangeTracker {
      * arrival means the stream is back. Never call it for a poll that failed: silence says nothing about changes.
      */
     counts: (counts: ChangeCounts | null, from_stream: boolean) => void;
+    /** Did the last `counts` hold this domain? */
+    vouches: (domain: ChangeDomain) => boolean;
 }
 
 /** `on_dirty` is called once for each domain to read again, however many of its changes that covers. */
@@ -42,6 +45,7 @@ export function create_change_tracker(on_dirty: (domain: ChangeDomain) => void):
     /** The highest rev known of each domain, in `epoch`. */
     const known = new Map<ChangeDomain, number>();
     let lost = false;
+    let counted: ChangeCounts['revs'] = {};
 
     /** Is this news? A repeated hint, or one that a later one overtook, is not. The first count that a page hears is, unless
      *  it is 0: the page's own first read may have begun before that change, and one read too many is the safe mistake. */
@@ -57,6 +61,7 @@ export function create_change_tracker(on_dirty: (domain: ChangeDomain) => void):
         const restarted = epoch !== null;
         epoch = next;
         known.clear();
+        counted = {};
         return restarted;
     }
 
@@ -76,6 +81,7 @@ export function create_change_tracker(on_dirty: (domain: ChangeDomain) => void):
             const restarted = enter(counts?.epoch ?? null);
             const back = from_stream && lost;
             if (from_stream) lost = false;
+            counted = counts?.revs ?? {};
             for (const domain of CHANGE_DOMAINS) {
                 const rev = counts?.revs[domain] ?? null;
                 // Only a count with an earlier one of the same life proves that a gap in the stream missed nothing.
@@ -84,5 +90,6 @@ export function create_change_tracker(on_dirty: (domain: ChangeDomain) => void):
                 if (restarted || moved || (back && !vouched)) on_dirty(domain);
             }
         },
+        vouches: (domain) => counted[domain] !== undefined,
     };
 }

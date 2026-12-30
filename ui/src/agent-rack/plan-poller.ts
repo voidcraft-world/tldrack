@@ -46,6 +46,9 @@ export interface PlansPollerDeps extends PollerIoDeps {
     opened: (plans: RackPlans) => string | null;
     /** The keys of the plans that live rows follow, the most recently active first. Null when that is not known now. */
     followed: (plans: RackPlans) => readonly string[] | null;
+    /** Will `refresh` be called for every change of the plans? Then the timer's poll rests while what is held is whole
+     *  (`plugin-poller.ts` § A TIMER THAT RESTS). Default: no. */
+    told_of_changes?: () => boolean;
     /** Run this when the page has nothing better to do. Default: the browser's own idea of that, where it has one. */
     when_idle?: (run: () => void) => void;
     poll_interval_ms?: number;
@@ -226,6 +229,7 @@ export function create_plans_poller(deps: PlansPollerDeps): PlansPoller {
             read_ahead();
         },
         wanted: deps.wanted,
+        rests: () => reachable && !(opened_key !== null && failed.has(opened_key)) && (deps.told_of_changes?.() ?? false),
     });
     let timer: ReturnType<typeof setInterval> | null = null;
 

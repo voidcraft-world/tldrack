@@ -100,14 +100,15 @@ export function session_label(row: PlanSessionRow): string {
 /**
  * Every mirrored plan as a tile, the newest push first, split into what is still running and what is
  * finished. `now` is epoch seconds. `opened`: the plans whose steps are open (`plan-library.ts`). One that did not load is
- * drawn by its row, and says so.
+ * drawn by its row, and says so. `settled`: is it known who is on this plan? While it is not, the tile names nobody.
  */
 export function plan_tiles(
     rows: readonly PlanListRow[] | null | undefined,
     lead: LeadState | null | undefined,
     sessions: readonly PlanSessionRow[],
     now: number,
-    opened?: ReadonlyMap<string, PlanBody>
+    opened?: ReadonlyMap<string, PlanBody>,
+    settled: (key: string) => boolean = () => true
 ): { running: PlanTile[]; finished: PlanTile[] } {
     const by_lineage = new Map(sessions.flatMap((row) => (row.lineage?.id ? [[row.lineage.id, row] as const] : [])));
     const live = new Set(sessions.map((row) => row.session));
@@ -138,7 +139,7 @@ export function plan_tiles(
                 ...place_of(plan.path),
                 directory: directory_of(plan),
                 pushed: ago(now - plan.synced_at),
-                on_it,
+                on_it: settled(plan.key) ? on_it : [],
                 run,
                 moving: (['doing', 'ready'] as const)
                     .flatMap((state) => (plan.progress[state] ? `${plan.progress[state]} ${state}` : []))

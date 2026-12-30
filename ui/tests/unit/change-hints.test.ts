@@ -187,3 +187,20 @@ describe('a bridge of another version', () => {
         }
     });
 });
+
+test('a domain is vouched for by the last counts alone', () => {
+    const t = tracker();
+    const vouched = () => CHANGE_DOMAINS.filter((domain) => t.changes.vouches(domain));
+    t.hint('lead', 3);
+    assert.deepEqual(vouched(), [], 'a hint promises nothing about the next one');
+    t.poll({ plans: 0 });
+    assert.deepEqual(vouched(), ['plans'], 'also before its first change');
+    t.changes.stream_lost();
+    assert.deepEqual(vouched(), ['plans'], 'the polls still count');
+    t.hint('plans', 1, TWO);
+    assert.deepEqual(vouched(), [], 'another life has not counted yet');
+    t.frame({ plans: 1, lead: 0 }, TWO);
+    assert.deepEqual(vouched(), ['plans', 'lead']);
+    t.changes.counts(null, false);
+    assert.deepEqual(vouched(), []);
+});

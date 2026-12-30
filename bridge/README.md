@@ -397,6 +397,7 @@ curl http://127.0.0.1:7682/snapshot
 `/snapshot` is every session in one answer: the status store joined with a live read of tmux. It is
 additive-only: keys are added, never changed. `GET /events` streams the same body over SSE, and beside it
 a `changed` event names an answer worth reading again, without its content (`tldrack/events.py` `ChangeHints`).
+`/plans` is one, so a page that hears it asks for the list once a minute while nothing changes.
 
 ## Where files go
 

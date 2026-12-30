@@ -34,6 +34,7 @@ import {
     type WorktreeRow,
 } from '../engine/terminal/rack-view.ts';
 import { create_rename_tracker } from '../engine/terminal/rename-tracker.ts';
+import { is_live } from '../engine/terminal/terminal-status-logic.ts';
 import { MULTI_TERMINAL_FLAGS } from '../config/multi-terminal-flags.ts';
 import { TERMINAL_STATUS_FLAGS } from '../config/terminal-status-flags.ts';
 import { augment_rack_sessions } from './rack-ingest.ts';
@@ -204,6 +205,8 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         poll_interval_ms: MULTI_TERMINAL_FLAGS.worktree_poll_ms,
         on_change: () => {
             land_island_focus();
+            // Built, and the bridge's last answer is from before that: ask, or the pane waits for the next poll.
+            if (island_focus.ready(worktrees.state())) void ingestor.tick();
             emit();
         },
         wanted: worktree_timer_wanted,
@@ -211,11 +214,18 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
 
     /** A 🏝 launch waiting for its session — `worktree-client.ts::create_island_focus`. */
     const island_focus = create_island_focus();
+    /** The live rows the bridge itself listed last, without the optimistic ones: `create_island_focus` owns why. */
+    let listed: string[] = [];
 
     function land_island_focus(): void {
-        const live = live_sessions(ingestor.last_snapshot()?.sessions ?? []);
-        const session = island_focus.take(worktrees.state(), live, Date.now());
+        const session = island_focus.take(worktrees.state(), listed, Date.now());
         if (session !== null) focused = session;
+    }
+
+    /** A `worktree` hint. A waiting launch lands on two answers, `/state` and `/snapshot`, so both are asked at once. */
+    async function refresh_worktrees(): Promise<void> {
+        if (island_focus.armed()) ingestor.refresh();
+        await worktrees.refresh();
     }
 
     /** dev-services state for the `svc-*` readout; idle while no such row. */
@@ -290,6 +300,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         base_url: url,
         on_change: () => emit(),
         wanted: () => !disposed && !document.hidden,
+        told_of_changes: () => ingestor.vouches('plans'),
         opened: (held) => {
             const row = ingestor.last_snapshot()?.sessions.find(({ session }) => session === focused);
             return row ? followed_key(held, lead.state(), row) : null;
@@ -301,7 +312,11 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         },
     });
     /** Who reads each domain of the bridge's `changed` hints (`change-hints.ts`). */
-    const hinted: Partial<Record<ChangeDomain, { refresh: () => Promise<void> }>> = { lead, plans, worktree: worktrees };
+    const hinted: Partial<Record<ChangeDomain, { refresh: () => Promise<void> }>> = {
+        lead,
+        plans,
+        worktree: { refresh: refresh_worktrees },
+    };
     /** The search box's chat half: asked here, debounced, carried back on the payload (`chat-search.ts`). */
     const chat_search = create_chat_search({ base_url: url, on_change: () => emit() });
     /** The ↺ list: closes and reboot restores. Read only when opened or when a snapshot count moves (`closed-client.ts`). */
@@ -442,11 +457,13 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         is_watching: (session) => watching() && session === focused,
         // The hidden-page rest: owned by rack-ingestor.ts — see the note on `should_poll`.
         is_hidden: () => document.hidden,
+        confirm_turn_ends: true,
         tracked_sessions: () => [],
         allow_legacy_fallback: false,
         // The `+ NEW` row, the building worktree rows and the `pending_new`
         // hand-back: owned by `rack-ingest.ts` — see the note there.
         augment_sessions: (sessions) => {
+            listed = sessions.filter(is_live).map((row) => row.session);
             const augmented = augment_rack_sessions(sessions, pending_new, worktrees.state(), pending_profile);
             pending_new = augmented.pending_new;
             if (pending_new === null) pending_profile = null;
@@ -635,6 +652,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
     async function make_worktree(value: string | undefined): Promise<void> {
         const request = parse_create_request(value);
         if (!request) return;
+        const unpicked = island_focus.press();
         const result = await create_worktree(url, request, plugin_fetch);
         const notice = create_notice(result);
         if (notice) launch_notice.show(notice);
@@ -647,13 +665,16 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         // 202 means a worker is still building this branch, so there is no session to attach to
         // yet: arm the hand-off that focuses it the poll its session appears
         // (`create_island_focus`). 200 is the idempotent "it was already there" and focuses now.
-        if (result.ok && result.session && result.status !== 202) {
-            island_focus.cancel();
-            focused = result.session;
-        } else if (result.ok && result.session) {
-            island_focus.arm(result.session, Date.now());
+        // Neither moves an operator who picked another row while the plugin was answering.
+        if (result.ok && result.session && unpicked()) {
+            if (result.status === 202) island_focus.arm(result.session, Date.now());
+            else {
+                island_focus.cancel();
+                focused = result.session;
+            }
         }
-        await ingestor.tick();
+        // The session may be up already, its hint gone by before the arm: never settle for a poll from before it.
+        ingestor.refresh();
     }
 
     /** LAUNCH › LEAD and the decision verbs — the sequence is `lead-client.ts::handle_lead_action`'s. */

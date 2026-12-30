@@ -148,3 +148,25 @@ test('without one hint each route is polled at the pace it had', async () => {
     }
     assert.equal(most, 1);
 });
+
+test('while the bridge counts the plans they are asked for once a minute, and a lost hint costs one poll of the rack', async () => {
+    bridge.changes = { epoch: ONE, revs: { plans: 0 } };
+    FakeStream.last.frame('snapshot', snapshot());
+    await flush();
+    took();
+    const pass = async (seconds: number) => {
+        for (let second = 0; second < seconds; second += 1) {
+            mock.timers.tick(1000);
+            await flush();
+        }
+        const reads = took();
+        return [reads.filter((path) => path === '/plans').length, reads.filter((path) => path === '/lead/state').length];
+    };
+    const [plans, lead] = await pass(120);
+    assert.equal(lead, 30, 'a domain that is not counted keeps its pace');
+    assert.equal(plans, 2);
+    bridge.changes = { epoch: ONE, revs: { plans: 1 } };
+    assert.equal((await pass(3))[0], 1, 'the next `/snapshot` finds it');
+    bridge.changes = { epoch: ONE, revs: {} };
+    assert.ok((await pass(40))[0]! >= 9, 'and a bridge that stops counting is polled again');
+});
