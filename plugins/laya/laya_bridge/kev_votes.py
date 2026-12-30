@@ -4,7 +4,7 @@ starts a process or serves a route.
 Stdlib only: owned by plugins/laya/README.md — see "Pure modules".
 
 WHAT IT IS. While the operator has it switched on, the decision study's frozen Kev (`FINALIST`) also answers each agent
-turn that finishes, and the two answers are kept side by side. What is compared, the switch, what counts, the agreed sample
+turn that finishes, some time later and many at once, and the two answers are kept side by side. What is compared, the switch, what counts, the agreed sample
 and the score: owned by votes.py — see the note there. Kev was tested at its one ✅ cut and at no ⚠️ cut, so none is shown for
 it.
 
@@ -12,10 +12,10 @@ THE READER is `laya-lab kev live` (`READER_ARGS`), started by the plugin and by 
 - it leads a process group of its own, and the plugin holds its stdin. When stdin closes it stops Kev and ends with 0, so a
   bridge that dies takes it along;
 - `EXIT_REFUSED` means that starting it again would change nothing (the finalist, its checkpoint or its identity is not
-  what was frozen): the plugin says why and leaves it. Any other end it was not asked for is a crash;
-- a held gpu slot and a short memory are no ends: it stays and says `paused` or `short_of_memory`;
-- it appends one `lab_files.kev_live_row` per turn that ended since it started, and replaces
-  `lab_files.kev_live_status` whenever its state changes.
+  what was frozen, or Kev failed again and again): the plugin says why and leaves it. Any other end it was not asked for is a crash;
+- a held gpu slot and a short memory are no ends: it stays, says `waiting_for_mac` and what for, and the turns wait;
+- it appends one `lab_files.kev_live_row` per turn that ended since the switch went on, in batches, and replaces
+  `lab_files.voter_status` whenever something of it changes. When a batch starts: owned by laya-lab `kev_live.py`.
 
 TWO THINGS READ ITS ROWS. The list of all three models (`votes.py`), and `/kev` with `/review/kev`, which stay for a page from
 before it: the same rules with Kev as the only voter (`review_data.votes_side`).
