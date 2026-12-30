@@ -85,6 +85,7 @@ from tldrack.stars import SessionStarStore, resolve_stars_path
 from tldrack.pauses import SessionPauseStore, resolve_pauses_path, stirs
 from tldrack import quiet_turns
 from tldrack.status_server import StatusServer
+from tldrack.subscription_calls import SubscriptionCalls
 from tldrack.tree_use import Known, TreeUse, lead_lanes, newest_transcripts
 from tldrack.work_trees import SessionWorkTreeStore, TreeResolver, resolve_work_trees_path, row_field, worked_since
 from tldrack.work_trees import evidence as work_tree_evidence
@@ -6989,6 +6990,7 @@ def start_status_server(
     tree_use: TreeUse | None = None,
     decision_secret: DecisionSecret | None = None,
     plugin_changes: ChangeRelay | None = None,
+    subscription_calls: SubscriptionCalls | None = None,
 ) -> None:
     """Bind loopback-only and serve from a daemon thread (dies with ttyd).
 
@@ -7002,6 +7004,8 @@ def start_status_server(
     # The session ledger's timer (ledger/scheduler.py) — production only, like the arbiter.
     agent_plans = agent_plans if agent_plans is not None else PlanLedger()
     usage_limits = UsageLimitsStore(resolve_usage_path())
+    if subscription_calls is not None:
+        subscription_calls.bind(usage_limits.highest)
     rack_stats = RackStats(resolve_stats_path(), enabled=lambda: switches.on(RACK_STATS))
     rack_stats_mod.configure(rack_stats)
     load_sampler = LoadSampler(rack_stats.add_load, enabled=rack_stats.enabled)
@@ -7161,6 +7165,7 @@ def load_rack_plugins(
     tree_use: TreeUse | None = None,
     decision_secret: DecisionSecret | None = None,
     changed: ChangeRelay | None = None,
+    subscription_calls: SubscriptionCalls | None = None,
 ) -> tuple[dict[str, object], list[Path]]:
     """The core's built-ins (local-llm), then the configured plugin dirs (or the
     checkout's defaults: plugin_sources.py), and echo what mounted. This bridge hands local-llm one agent runtime the bare
@@ -7190,6 +7195,7 @@ def load_rack_plugins(
         tree_use=tree_use,
         operator_refusal=operator_refusal,
         changed=changed if changed is not None else ChangeRelay(),
+        subscription_calls=subscription_calls,
     )
     agent_runtimes = [ClaudeCliRuntime(profiles, plans=agent_plans)] if profiles is not None else []
     source = plugin_sources.resolve_plugin_source(os.environ, plugins_config_path())
@@ -7234,6 +7240,8 @@ def serve_status(
     # One secret reaches the plugins and the handler that hands it to the page (decision_secret.py).
     decision_secret = DecisionSecret()
     plugin_changes = ChangeRelay()
+    # A plugin's background questions to Claude; bound to the sessions' usage readings below (subscription_calls.py).
+    subscription_calls = SubscriptionCalls(profiles, agent_plans)
     plugins, plugin_dirs = load_rack_plugins(
         port,
         status_port,
@@ -7246,6 +7254,7 @@ def serve_status(
         tree_use,
         decision_secret,
         plugin_changes,
+        subscription_calls,
     )
     # The checkout's self-update (update.py). Built before the code watch, which asks it whether
     # an update is mid-run (its `busy_reasons`), and bound to that watch once it exists.
@@ -7292,6 +7301,7 @@ def serve_status(
             tree_use=tree_use,
             decision_secret=decision_secret,
             plugin_changes=plugin_changes,
+            subscription_calls=subscription_calls,
         )
     except BaseException:
         if freshness is not None:

@@ -337,7 +337,7 @@ def test_a_grade_of_this_list_says_so_in_the_log():
 
 #: Who may name the two files: their owner, the rules, and what draws the list. A trainer, an export, a golden set or a cut
 #: sweep is none of these, so a module that joins them says here why it reads votes.
-READERS = {"paths", "lab_files", "votes", "kev_votes", "kev_live", "vote_count", "review_data", "review"}
+READERS = {"paths", "lab_files", "votes", "kev_votes", "kev_live", "vote_count", "review_data", "review", "opus_votes"}
 OPENS: Callable[[str], object] = re.compile(
     r"\b(read_votes|votes_follower|read_kev_live|kev_live_path|opus_votes_path|KEV_LIVE_STEM|OPUS_VOTES_STEM)\b"
     r"|kev-live\.jsonl|opus-votes\.jsonl"

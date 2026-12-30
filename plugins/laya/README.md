@@ -91,11 +91,9 @@ would reach. Kev's cut is the one it was tested at.
 | route | guard | what |
 |---|---|---|
 | `GET /votes` | policy | `{voters: {kev, opus}, ungraded}`: both statuses (below), and how many differing turns in the list have no answer, `null` when a votes file does not read. Always the number `GET /review/votes` lists; counted without building the deck, a few milliseconds also right after a turn or a vote (`laya_bridge/vote_count.py`). It starts nothing and makes no call |
-| `POST /votes` | policy + JSON | `{voter: "kev" or "opus", on: true or false}` → the body of `GET /votes`. One press, one switch: the other voter's is never touched (`laya_bridge/voters.py`). Refusals as `POST /kev` has them |
+| `POST /votes` | policy + JSON | `{voter: "kev" or "opus", on: true or false}` → the body of `GET /votes`. One press, one switch: the other voter's is never touched (`laya_bridge/voters.py`). Refusals as `POST /kev` has them. Opus on also needs the operator's own press, `403 not_operator` without it: the page sends the decision secret (`bridge/tldrack/decision_secret.py`) |
 | `GET /review/votes` | policy | `{rows, total, score, sources}`, up to `limit` (1–200, default 100), in the order below. A votes file that does not read is named in `sources` (`kev_live`, `opus_votes`): the score is `null` then, and the other voter's turns are still listed |
 | `GET /kev`, `POST /kev`, `GET /review/kev` | the same | the same list, count and switch with Kev as the only other voter, for a page from before the three above (next table) |
-
-**Opus is not asked by this version yet**: its status is `unavailable`, and its switch only goes off.
 
 The routes for an older page:
 
@@ -106,8 +104,8 @@ The routes for an older page:
 | `GET /review/kev` | `{rows, total, score, sources}`, up to `limit` (1–200, default 100): unanswered turns first, newest first, with a sample of the turns where both agree, then the answered ones. A row is a `/review/recent` row with `laya_checked` and `kev` |
 
 **A voter's status**: `state`, `why` (one plain sentence or null), `since` (when it was switched on), `waiting` (finished turns
-it has not answered), `dropped` (turns it gave up because their text aged out) and `last_vote_at`. Kev adds `memory_bytes`;
-Opus adds `calls_today` and `votes_today`, of this machine's local day.
+it has not answered), `dropped` (turns it gave up: their text aged out, or Opus was asked about them twice in vain) and
+`last_vote_at`. Kev adds `memory_bytes`; Opus adds `calls_today` and `votes_today`, of this machine's local day.
 
 | `state` | who | what |
 |---|---|---|
@@ -165,6 +163,25 @@ at each start. A setting left on starts it again with the bridge, and the bridge
 started again after 5, 30 and 120 seconds, and then not any more: `failed` says why until it is switched on again. How it
 is started, ended and restarted: owned by `laya_bridge/kev_live.py` — see the note there.
 
+**Opus's voter** (`laya_bridge/opus_votes.py`) is one thread of this plugin, there only while its switch is on. It saves
+finished turns up and asks about 25 at once, or fewer when the oldest has waited 2 hours: one call at a time, at most 60 a
+day, counted across restarts. A turn that waited 7 days is dropped.
+
+- **What leaves this Mac**: the closing message of each turn as Laya read it, Codex turns included, and Laya's question. It
+  goes to Anthropic only. The rack's own pass for credentials goes over it first, and where a long message was cut, a long
+  word at the cut is left out, since it can be half of one. Never the request, a note, a grade, an id,
+  a path or a session name, and never a turn that a blind study holds.
+- **What pays**: a Claude login that bills the subscription, and nothing else. It waits while the account is at 70% of its 5
+  hours or 80% of its week, so your own work comes first. When nobody has read the plan in the last hour, it makes one call
+  an hour. At a limit it waits for the reset.
+- **The call** has no tool, no project file, no hook and no session on the rack. Off ends one that is running and keeps
+  nothing of its answer.
+- **When it goes wrong** it tries again after 5 minutes, 30 minutes and 2 hours. Then it is `failed` until you press the
+  switch. An answer from another model, or a call that was not on the subscription, is `failed` at once.
+
+The plugin asks through the bridge (`context.subscription_calls`): owned by `bridge/tldrack/subscription_calls.py` — see the
+note there. On a bridge without it, Opus is `unavailable`.
+
 ## Lab jobs
 
 Each lab verb (`challenger-sweep`, `sweep`, `sweep-reset`, `score`, `promote`, `golden`, `compare`, `retrain`) runs one fixed
@@ -197,7 +214,7 @@ folder.
 ## Pure modules
 
 `rows`, `agreement`, `files`, `paths`, `wire`, `ledger`, `landing`, `envelope`, `review_surfaces`,
-`review_log`, `turns`, `study`, `signals`, `label_budget`, `review_data`, `review`, `lab_files`, `lab_settings`, `votes`, `voters`, `kev_votes`, `kev_live`, `vote_count`, `lab_jobs`, `ops`, `challenger`, `card_files`,
+`review_log`, `turns`, `study`, `signals`, `label_budget`, `review_data`, `review`, `lab_files`, `lab_settings`, `votes`, `voters`, `claude_votes`, `live_turns`, `opus_votes`, `kev_votes`, `kev_live`, `vote_count`, `lab_jobs`, `ops`, `challenger`, `card_files`,
 `install`, `env_names`, `model_env` and `training` import ONLY the stdlib and each other:
 laya-lab imports them from its own venv, which has no bridge SDK. So the shared rules — the state
 key, κ, the operator-log fold, the label rules, the operator-label budget, every laya-lab file format — have one owner here,

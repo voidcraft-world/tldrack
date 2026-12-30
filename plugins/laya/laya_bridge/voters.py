@@ -4,19 +4,23 @@ Stdlib only: owned by plugins/laya/README.md — see "Pure modules".
 
 ONE OWNER A VOTER (`Voter`), and the plugin holds one of each by name. It mounts and closes them all, hands `POST /votes` to
 the one that is named and to no other, and asks each for its status. So neither switch can reach the other voter, and one
-that breaks costs the other nothing. Kev's owner is `kev_live.KevLive`. What a voter is, its switch and its status: owned by
-votes.py — see the note there.
+that breaks costs the other nothing. The owners are `kev_live.KevLive` and `opus_votes.OpusVotes`. What a voter is, its switch
+and its status: owned by votes.py — see the note there.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
-from laya_bridge import files, lab_files, votes
+from laya_bridge import files, votes
 from laya_bridge.envelope import Refusal
 from laya_bridge.paths import LAB_SETTINGS_FILENAME
+
+
+#: The voters that only the operator's own press switches on: Opus spends their plan, and what it is asked leaves this Mac.
+#: Off is anybody's.
+OPERATORS = frozenset(("opus",))
 
 
 class Voter(Protocol):
@@ -58,33 +62,3 @@ def write_switch(base: Path | None, voter: str, on: bool) -> None:
         ) from None
     except OSError:
         raise Refusal(503, "settings_unwritable", f"{LAB_SETTINGS_FILENAME} could not be written: nothing was changed") from None
-
-
-class NotHere:
-    """The owner of a voter this plugin cannot run: it says why, starts nothing, and can only be switched off."""
-
-    def __init__(self, voter: str, why: str, params_dir: Callable[[], Path | None]) -> None:
-        self._voter, self._why, self._params_dir = voter, why, params_dir
-
-    def mount(self) -> None:
-        return
-
-    def close(self) -> None:
-        return
-
-    def press(self, on: bool) -> None:
-        if on:
-            raise Refusal(409, "unavailable", self._why)
-        write_switch(self._params_dir(), self._voter, on)
-
-    def voter_status(self, last_vote_at: str | None) -> dict[str, Any]:
-        base = self._params_dir()
-        there = base is not None and files.is_real_dir(base)
-        return votes.status(
-            self._voter,
-            "unavailable",
-            self._why,
-            switch=votes.switch_of(base, self._voter) if there and base is not None else votes.Switch(),
-            said=lab_files.read_voter_status(base, self._voter) if there and base is not None else None,
-            last_vote_at=last_vote_at,
-        )

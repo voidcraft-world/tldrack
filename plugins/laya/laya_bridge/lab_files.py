@@ -1626,6 +1626,29 @@ def _said_ok(found: Mapping[str, Any]) -> bool:
     )
 
 
+#: What Opus's voter must still know after a restart, in its status file as `kept`: `since`, the switch-on it belongs to;
+#: `dropped_before`, the moment up to which turns were dropped for their age; `last_call_at` and `resting` (account → until),
+#: epoch seconds; `unanswered` (key → how often it was asked in vain). What each is for: owned by opus_votes.py.
+OPUS_KEPT = frozenset(("since", "dropped_before", "last_call_at", "resting", "unanswered"))
+OPUS_UNANSWERED_MAX = 1_000
+
+
+def _opus_kept_ok(kept: object) -> bool:
+    if not isinstance(kept, dict) or set(kept) != OPUS_KEPT:
+        return False
+    resting, unanswered = kept["resting"], kept["unanswered"]
+    return (
+        is_iso(kept["since"])
+        and is_iso(kept["dropped_before"])
+        and (kept["last_call_at"] is None or is_number(kept["last_call_at"]))
+        and isinstance(resting, dict)
+        and all(is_number(until) for until in resting.values())
+        and isinstance(unanswered, dict)
+        and len(unanswered) <= OPUS_UNANSWERED_MAX
+        and all(_matches(key, KEY) and is_count(times) for key, times in unanswered.items())
+    )
+
+
 def _voter_status_ok(voter: str, found: Mapping[str, Any]) -> bool:
     if (
         found.get("v") != VOTER_STATUS_VERSION
@@ -1642,6 +1665,7 @@ def _voter_status_ok(voter: str, found: Mapping[str, Any]) -> bool:
         and _matches(found.get("day"), DAY)
         and is_count(found.get("calls_today"))
         and is_count(found.get("votes_today"))
+        and ("kept" not in found or _opus_kept_ok(found["kept"]))
     )
 
 
@@ -1660,12 +1684,12 @@ def voter_status(
     """`shadow/kev-live-status.json` or `shadow/opus-votes-status.json`, replaced whole at every change. ValueError for one
     its reader would not take.
 
-    `waiting`: the finished turns it has not answered. `dropped`: those it gave up since the switch went on, because their
-    text had aged out. `last_vote_at`: when it last answered one. `pid`: the voter's own process. What it is doing now is
+    `waiting`: the finished turns it has not answered. `dropped`: those it gave up since the switch went on: their text had
+    aged out, or they were asked in vain. `last_vote_at`: when it last answered one. `pid`: the voter's own process. What it is doing now is
     believed only while that is the process the plugin runs, so one that died, or an earlier bridge's, says nothing. `why`
     is cut to KEV_WHY_MAX.
     `own`, Kev: `memory_bytes`, what it holds now, None while not known. Opus: `calls_today` and `votes_today`, and the
-    `day` they are of in this machine's local time; those outlive the process."""
+    `day` they are of in this machine's local time, and `kept` (OPUS_KEPT); those outlive the process."""
     said = {
         "v": VOTER_STATUS_VERSION,
         "state": state,
