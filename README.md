@@ -3,7 +3,7 @@
 <p align="center">TLDRack brings Claude Code and Codex into one browser tab. Laya flags replies that need you.</p>
 
 <p align="center">
-  <a href="docs/architecture.svg"><img src="docs/architecture.svg" width="900" alt="Three self-improving loops. A model suggests a session name you can grade. Laya classifies replies and trains locally on your optional grades. An agent reviews findings and lessons to propose harness and project upgrades."></a>
+  <a href="docs/architecture.svg"><img src="docs/architecture.svg" width="900" alt="Three self-improving loops. A model suggests a session name you can grade. Laya classifies replies and trains locally on your optional grades. Agents collect findings and lessons. After your review, agents can improve the harness and project."></a>
 </p>
 
 Give a coordinator a plan, run a playbook across projects, or jump into any agent’s terminal.
