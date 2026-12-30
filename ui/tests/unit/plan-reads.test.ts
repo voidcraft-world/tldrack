@@ -7,14 +7,13 @@ import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 
 import {
-    create_plans_reader,
     fetch_plan_detail,
     fetch_plan_list,
     parse_plan_detail,
     parse_plan_list,
     parse_plans_state,
 } from '../../src/agent-rack/plan-reads.ts';
-import type { PlansState, SyncedPlan } from '@tldrack/schemas/plan.ts';
+import type { SyncedPlan } from '@tldrack/schemas/plan.ts';
 
 const { base, answers } = JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/plan-vectors.json', import.meta.url), 'utf8'));
 const PLAN: SyncedPlan = { ...answers.detail.plan, plan: base };
@@ -123,64 +122,5 @@ describe('one plan', () => {
         assert.equal(await fetch_plan_detail(base_url, KEY, null, fetch_impl), null);
         assert.equal(await fetch_plan_list(base_url, null, fetch_impl), null);
         assert.equal(await fetch_plan_detail(base_url, KEY, null, () => Promise.reject(new Error('down'))), null);
-    });
-});
-
-/** A bridge with one plan whose title a test sets: each title is a revision. */
-function titled() {
-    const now = { title: 'one', down: false, old: false };
-    const served = bridge((path) => {
-        if (now.down) return new Response(null, { status: 503 });
-        const revision = `r-${now.title}`;
-        if (!now.old && path === `/plans?known=${revision}`) return { revision, unchanged: true };
-        return { plans: [{ ...PLAN, plan: { ...base, title: now.title } }], ...(now.old ? {} : { revision }) };
-    });
-    return { now, ...served };
-}
-const title_of = (state: PlansState | null): string | undefined => state?.plans[0]?.plan.title;
-
-describe('every plan, whole', () => {
-    test('while nothing moves the same object comes back, and a change is read on the next ask', async () => {
-        const { now, asked, fetch_impl } = titled();
-        const read = create_plans_reader(base_url);
-        const first = await read(fetch_impl);
-        assert.equal(await read(fetch_impl), first);
-        now.title = 'two';
-        assert.equal(title_of(await read(fetch_impl)), 'two');
-        assert.deepEqual(asked, ['/plans', '/plans?known=r-one', '/plans?known=r-one']);
-    });
-
-    test('a bridge that was away gives the same plans back, and an older one is asked plainly each time', async () => {
-        const { now, asked, fetch_impl } = titled();
-        const read = create_plans_reader(base_url);
-        const first = await read(fetch_impl);
-        now.down = true;
-        assert.equal(await read(fetch_impl), null);
-        now.down = false;
-        assert.equal(await read(fetch_impl), first);
-        now.old = true;
-        assert.equal(title_of(await read(fetch_impl)), 'one');
-        assert.equal(title_of(await read(fetch_impl)), 'one');
-        assert.deepEqual(asked.slice(-2), ['/plans?known=r-one', '/plans']);
-    });
-
-    test('an answer that is overtaken by a newer one does not bring the old plans back', async () => {
-        const waiting: ((body: unknown) => void)[] = [];
-        const { fetch_impl } = bridge(() => new Promise((resolve) => waiting.push(resolve)));
-        const body = (title: string) => ({ revision: `r-${title}`, plans: [{ ...PLAN, plan: { ...base, title } }] });
-        const settle = async (at: number, answer: unknown) => {
-            while (waiting.length <= at) await new Promise((resolve) => setImmediate(resolve));
-            waiting[at]!(answer);
-        };
-        const read = create_plans_reader(base_url);
-        const first = read(fetch_impl);
-        await settle(0, body('one'));
-        await first;
-        const slow = read(fetch_impl);
-        const quick = read(fetch_impl);
-        await settle(2, body('two'));
-        assert.equal(title_of(await quick), 'two');
-        await settle(1, { revision: 'r-one', unchanged: true });
-        assert.equal(title_of(await slow), 'two');
     });
 });

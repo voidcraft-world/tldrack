@@ -1,5 +1,5 @@
 /**
- * How a page asks the bridge for its plans: all of them whole, the light list, or one plan by its key.
+ * How a page asks the bridge for its plans: the light list, or one plan by its key.
  *
  * What each answer holds, what a `revision` is and why the page sends it back instead of the browser: owned by
  * `bridge/tldrack/plans.py` (§ the smaller answers) — see the note there. The wire: `schemas/src/plan.ts`.
@@ -18,7 +18,6 @@ import {
     PLANS_MAX,
     plan_detail_schema,
     plan_list_schema,
-    plan_revision_schema,
     plan_summary_schema,
     plans_unchanged_schema,
     synced_plan_schema,
@@ -48,12 +47,6 @@ export function parse_plans_state(body: unknown): PlansState | null {
     return read && { plans: read };
 }
 
-/** The body's revision, or null: an older bridge gives none. */
-function revision_of(body: unknown): string | null {
-    const parsed = plan_revision_schema.safeParse(fields(body).revision);
-    return parsed.success ? parsed.data : null;
-}
-
 /** Is this the short answer to `known`? One about another revision is no answer to it. */
 function says_unchanged(body: unknown, known: string | null | undefined): known is string {
     const parsed = plans_unchanged_schema.safeParse(body);
@@ -63,41 +56,6 @@ function says_unchanged(body: unknown, known: string | null | undefined): known 
 function plans_path(asked: Record<string, string | null | undefined>): string {
     const query = new URLSearchParams(Object.entries(asked).filter((pair): pair is [string, string] => typeof pair[1] === 'string'));
     return query.size > 0 ? `/plans?${query.toString()}` : '/plans';
-}
-
-// ── every plan, whole ───────────────────────────────────────────────────────
-
-/** One page's reads of every plan, whole. Each gives the last plans it was sent, or null when the bridge did not answer. */
-export type PlansReader = (fetch_impl?: FetchImpl) => Promise<PlansState | null>;
-
-/**
- * Reads that send megabytes only when a plan moved. While nothing did, the SAME object comes back, so a caller can tell by
- * identity that there is nothing to draw. Of two reads in flight at once, the one asked later wins, whichever lands last.
- */
-export function create_plans_reader(base_url: BaseUrl): PlansReader {
-    let held: { revision: string | null; state: PlansState } | null = null;
-    let asked = 0;
-    let landed = 0;
-    return async (fetch_impl) => {
-        const before = held;
-        const turn = (asked += 1);
-        const known = before?.revision;
-        const read = await fetch_plugin_state(
-            base_url,
-            plans_path({ known }),
-            (body) => {
-                if (before && says_unchanged(body, known)) return before;
-                const state = parse_plans_state(body);
-                return state && { revision: revision_of(body), state };
-            },
-            fetch_impl
-        );
-        if (read === null) return null;
-        if (turn < landed) return (held ?? read).state;
-        landed = turn;
-        held = read;
-        return read.state;
-    };
 }
 
 // ── the light list ──────────────────────────────────────────────────────────
@@ -171,6 +129,34 @@ export function fetch_plan_detail(
     fetch_impl?: FetchImpl
 ): Promise<PlanDetailRead | null> {
     return fetch_plugin_state(base_url, plans_path({ key, known }), (body) => parse_plan_detail(body, key, known), fetch_impl);
+}
+
+/** Is a held body what `row` names: read because of it, or of its very revision? `body.row` is the revision of the row it was read
+ *  for, and its own may be newer: the list then catches up with it. */
+export function is_of_row(row: PlanListRow, body: { row: string | null; revision: string | null }): boolean {
+    return body.row === row.revision || body.revision === row.revision;
+}
+
+/** `take` gets the answer, once, and says itself whether the answer is still wanted. */
+export type PlanBodyReader = (
+    row: PlanListRow,
+    known: string | null | undefined,
+    take: (answer: PlanDetailRead | null) => void
+) => Promise<void>;
+
+/** One page's reads of single plans. A body on its way for the same revision of its row is not asked for twice. */
+export function create_body_reader(base_url: BaseUrl, fetch_impl?: FetchImpl): PlanBodyReader {
+    const reads = new Map<string, Promise<void>>();
+    return (row, known, take) => {
+        const id = `${row.key} ${row.revision}`;
+        const on_its_way = reads.get(id);
+        if (on_its_way) return on_its_way;
+        const read = fetch_plan_detail(base_url, row.key, known, fetch_impl)
+            .then(take)
+            .finally(() => reads.delete(id));
+        reads.set(id, read);
+        return read;
+    };
 }
 
 /** Every plan in part, and the opened one whole. The others that the rack holds whole (`plan-poller.ts`) are not in it: no row

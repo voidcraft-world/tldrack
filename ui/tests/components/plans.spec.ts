@@ -8,6 +8,7 @@ import { plan_card } from '../../src/agent-rack/plan-client.ts';
 import { REVIEWS_REST_POLL_MS } from '../../src/agent-rack/review-client.ts';
 import PlansPage from '../../src/plans/PlansPage.vue';
 import { local_fetch } from '../../src/engine/terminal/local-network-gate.ts';
+import { plans_bridge, type Mirrored } from '../plans-bridge.ts';
 
 vi.mock('../../src/engine/terminal/local-network-gate.ts', () => ({ local_fetch: vi.fn() }));
 
@@ -18,17 +19,20 @@ afterEach(() => {
 
 const LEAD_STATE = { runs: [], models: { model: 'fable', worker_model: 'opus', families: ['haiku', 'sonnet', 'opus', 'fable'] } };
 
-async function plans(success = true, mirrored: unknown[] = []) {
+/** `old`: a bridge from before the light list, which sends every plan whole. */
+async function plans(success = true, mirrored: Mirrored[] = [], old = false) {
     const requests: unknown[] = [];
+    const served = plans_bridge(() => mirrored);
+    served.now.old = old;
     vi.mocked(local_fetch).mockImplementation(async (input, init) => {
         const path = new URL(String(input), window.location.href).pathname;
-        if (path === '/plans') return Response.json({ plans: mirrored });
+        if (path === '/plans') return served.respond(input);
         if (path === '/plan/complete') {
             const request = JSON.parse(String(init?.body)) as { key: string; completed: boolean };
             requests.push(request);
             if (!success) return Response.json({ ok: false, error: 'no such plan on this bridge' }, { status: 404 });
-            const at = mirrored.findIndex((plan) => (plan as { key: string }).key === request.key);
-            mirrored[at] = { ...(mirrored[at] as object), completed_at: request.completed ? 1_764_300_000 : null };
+            const at = mirrored.findIndex((plan) => plan.key === request.key);
+            mirrored[at] = { ...mirrored[at], completed_at: request.completed ? 1_764_300_000 : null };
             return Response.json({ ok: true });
         }
         if (path === '/launch-directories')
@@ -58,7 +62,12 @@ async function plans(success = true, mirrored: unknown[] = []) {
     });
     const page = mount(PlansPage);
     await flushPromises();
-    return { page, requests };
+    /** STEPS, on the tile of the plan in `file`. */
+    const press_steps = async (file: string) => {
+        await page.findAll('article').find((tile) => tile.get('.plans__meta b').text() === file)!.get('.plan__steps-btn').trigger('click');
+        await flushPromises();
+    };
+    return { page, requests, served, press_steps };
 }
 
 test('a long paste stays intact and cannot launch an agent until it fits and is confirmed', async () => {
@@ -212,6 +221,42 @@ test('search reveals completed plans, distinguishes no matches and closes an ope
     expect(page.findAll('article')).toHaveLength(2);
 });
 
+test('a tile has its count and what is moving, and its steps only once STEPS is pressed', async () => {
+    const moving = { done: 1, doing: 1, ready: 2, waiting: 0, dropped: 0, owed: 4 };
+    const other = { ...NEW_PLAN, key: 'c'.repeat(16), path: '/current/other.html' };
+    for (const old of [false, true]) {
+        const { page, served, press_steps } = await plans(true, [{ ...NEW_PLAN, view: { ...NEW_PLAN.view, progress: moving } }, { ...other }], old);
+        const tile = () => page.findAll('article')[0]!;
+        expect(tile().get('.plan__count').text()).toBe('1 / 4');
+        expect(tile().get('[role=progressbar]').attributes('aria-valuenow')).toBe('1');
+        expect(tile().get('.plans__meta').text()).toContain('1 doing · 2 ready');
+        // The plan's own page needs no step, so it opens from a closed tile.
+        expect(tile().get('.plan__out').attributes('href')).toContain(`/plan/page?plan=${NEW_PLAN.key}`);
+        expect(page.find('.plan__chip').exists() || page.text().includes('Loading the steps')).toBe(false);
+        expect(tile().get('.plan__steps-btn').attributes('aria-expanded')).toBe('false');
+        await press_steps('new.html');
+        expect(page.findAll('.plan__chip').map((chip) => chip.text().slice(1))).toEqual(vectors.base.steps.map(({ id }) => id));
+        expect(tile().get('.plan__steps-btn').attributes('aria-expanded')).toBe('true');
+        expect(served.asked()).toEqual(old ? ['list'] : ['list', NEW_PLAN.key]);
+        await press_steps('new.html');
+        expect(page.find('.plan__chip').exists()).toBe(false);
+        page.unmount();
+    }
+});
+
+test('steps that do not load are said on that tile alone, and the list and its buttons go on', async () => {
+    const { page, served, press_steps } = await plans(true, [NEW_PLAN, { ...NEW_PLAN, key: 'c'.repeat(16), path: '/current/other.html' }]);
+    served.now.forgot.add(NEW_PLAN.key);
+    await press_steps('new.html');
+    expect(page.findAll('.plan__foot').map((line) => line.text())).toEqual(['The steps did not load. Trying again.']);
+    await press_steps('other.html');
+    expect(page.findAll('.plan__chip')).toHaveLength(vectors.base.steps.length);
+    await page.findAll('.plan__mark-btn').find((button) => button.text() === 'MARK COMPLETE')!.trigger('click');
+    await flushPromises();
+    expect(page.get('details').text()).toContain('DONE · 1');
+    expect(page.findAll('article')).toHaveLength(2);
+});
+
 test('a full mirror is drawn whole, and search finds the plan pushed longest ago', async () => {
     const mirrored = Array.from({ length: vectors.mirror_max }, (_, at) => ({
         ...NEW_PLAN,
@@ -219,8 +264,9 @@ test('a full mirror is drawn whole, and search finds the plan pushed longest ago
         path: `/work/${at}/plan.html`,
         synced_at: 1000 - at,
     }));
-    const { page } = await plans(true, mirrored);
+    const { page, served } = await plans(true, mirrored);
     expect(page.findAll('article')).toHaveLength(vectors.mirror_max);
+    expect(served.asked()).toEqual(['list']);
     await page.get('input[type=search]').setValue(`/work/${vectors.mirror_max - 1}/`);
     expect(page.findAll('article')).toHaveLength(1);
 });
@@ -249,19 +295,21 @@ const RUN = {
 };
 
 /** The page on a bridge whose switches, plan, runs and answer to a launch a test can move between two polls. */
-async function reviewing(start: { on?: boolean; runs?: unknown[]; confirms?: boolean } = {}) {
+async function reviewing(start: { on?: boolean; runs?: unknown[]; confirms?: boolean; old?: boolean } = {}) {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const bridge = {
         on: start.on ?? true,
         runs: start.runs ?? [],
         confirms: start.confirms ?? true,
-        plan: structuredClone(REVIEWED_PLAN) as Record<string, any>,
+        plan: structuredClone(REVIEWED_PLAN) as Mirrored,
         models: LEAD_STATE.models,
         launches: [] as { body: Record<string, any>; secret: string | null }[],
     };
+    const served = plans_bridge(() => [bridge.plan]);
+    served.now.old = start.old ?? false;
     vi.mocked(local_fetch).mockImplementation(async (input, init) => {
         const path = new URL(String(input), window.location.href).pathname;
-        if (path === '/plans') return Response.json({ plans: [bridge.plan] });
+        if (path === '/plans') return served.respond(input);
         if (path === '/lead/state') return Response.json({ runs: bridge.runs, models: bridge.models });
         if (path === '/features')
             return Response.json({
@@ -293,7 +341,7 @@ async function reviewing(start: { on?: boolean; runs?: unknown[]; confirms?: boo
     const tick = (name: string, on = true) => page.get(`.launch-reviews input[${name === 'final' ? 'name' : 'value'}="${name}"]`).setValue(on);
     const as = (label: string) => page.findAll('.plans__btn--choice').find((one) => one.get('b').text() === label)!;
     const confirm = () => page.find('.plans__confirm');
-    return { page, bridge, poll, press_open, tick, as, confirm };
+    return { page, bridge, served, poll, press_open, tick, as, confirm };
 }
 afterEach(() => vi.useRealTimers());
 
@@ -321,6 +369,75 @@ test('nothing is ticked at first, and a launch with nothing ticked starts at onc
             { body: { profile: 'auto', plan: REVIEWED_PLAN.key, ...(runner ? { runner_trial: true } : {}) }, secret: 's'.repeat(32) },
         ]);
     }
+});
+
+test('a plan pushed while its reviews are chosen holds the launch until its steps are read again, then asks anew', async () => {
+    const { page, bridge, served, poll, press_open, tick, as, confirm } = await reviewing();
+    served.hold();
+    await press_open();
+    // Nothing can be ticked before the steps are here, and a launch with none does not wait for them.
+    expect(page.get('.launch-reviews').text()).toContain('Loading the steps');
+    expect(page.get('.launch-reviews input[name=final]').attributes('disabled')).toBeDefined();
+    expect(as('Opus').attributes('disabled')).toBeUndefined();
+    served.release();
+    await settle();
+    await tick('1.2');
+    await as('Opus').trigger('click');
+    expect(confirm().exists()).toBe(true);
+
+    served.hold();
+    bridge.plan.synced_at += 1;
+    bridge.plan.plan.steps[1].title = 'Another aim';
+    await poll();
+    // The question is about a plan that is not there any more, and what the new one says is not here yet: no press starts anything.
+    const held_back = (why: string) => {
+        expect(confirm().exists()).toBe(false);
+        expect(page.get('.plans__refusal').text()).toContain(why);
+        expect(as('Opus').attributes('disabled')).toBeDefined();
+        expect((page.get('.launch-reviews input[value="1.2"]').element as HTMLInputElement).checked).toBe(true);
+    };
+    held_back('being read again');
+    served.now.bodies_down = true;
+    bridge.plan.synced_at += 1;
+    await poll();
+    held_back('did not load');
+    served.now.bodies_down = false;
+    served.release();
+    await poll();
+    expect(page.get('.plans__scope').text()).toContain('Another aim');
+    expect(page.get('.plans__scope').text()).toContain('pick RUN AS again');
+    expect(confirm().exists()).toBe(false);
+    await as('Opus').trigger('click');
+    await confirm().trigger('click');
+    await flushPromises();
+    expect(bridge.launches.map(({ body }) => body.reviews.plan_version)).toEqual([bridge.plan.synced_at]);
+});
+
+test('on an older bridge the reviews are chosen and bound the same way, and nothing more is asked for', async () => {
+    const { page, bridge, served, poll, press_open, tick, as, confirm } = await reviewing({ old: true });
+    await press_open();
+    await tick('1.2');
+    await as('Opus').trigger('click');
+    bridge.plan.synced_at += 1;
+    await poll();
+    expect(confirm().exists()).toBe(false);
+    expect(page.get('.plans__scope').text()).toContain('pick RUN AS again');
+    await as('Opus').trigger('click');
+    await confirm().trigger('click');
+    await flushPromises();
+    expect(bridge.launches[0]!.body.reviews.plan_version).toBe(bridge.plan.synced_at);
+    expect(new Set(served.asked())).toEqual(new Set(['list']));
+
+    // The bridge is upgraded under a choice, and the plan does not load from the new one: no press starts a run without the reviews.
+    await press_open();
+    await tick('final');
+    served.now.old = false;
+    served.now.bodies_down = true;
+    await poll();
+    await as('Opus').trigger('click');
+    await flushPromises();
+    expect(page.get('.plans__refusal').text()).toContain('did not load');
+    expect(bridge.launches).toHaveLength(1);
 });
 
 test('either launch says exactly what may run and the most it can use before it can be confirmed, then sends that', async () => {
@@ -524,7 +641,7 @@ test('a refused mark says why, and a bridge that keeps no mark draws no button',
     await page.get('.plan__mark-btn').trigger('click');
     await flushPromises();
     expect(page.get('[role=alert]').text()).toContain('Plan not marked complete: no such plan on this bridge');
-    const older = await plans(true, [NEW_PLAN]);
+    const older = await plans(true, [NEW_PLAN], true);
     expect(older.page.find('.plan__mark-btn').exists()).toBe(false);
 });
 

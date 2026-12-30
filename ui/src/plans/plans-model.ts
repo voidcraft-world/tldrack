@@ -2,7 +2,7 @@
  * The PLANS page's own reading of what the bridge serves: which plans are still running, where each
  * lives, who is on it, and which sessions a request can be put to.
  *
- * It joins three polls (`/plans`, `/lead/state`, `/snapshot`) and decides nothing about a plan
+ * It joins three polls (the plans' light list, `/lead/state`, `/snapshot`) and decides nothing about a plan
  * itself: a step's wave and status, and the card each plan draws, come from `agent-rack/plan-client.ts`
  * and through it from the bridge. What a plan is: owned by `bridge/tldrack/plan_doc.py` — see the note
  * there.
@@ -31,9 +31,11 @@ import {
     steps_done,
     type PlanAskRequest,
     type PlanCardModel,
-    type PlansState,
     type SyncedPlan,
+    type UnreadCardModel,
 } from '../agent-rack/plan-client.ts';
+import type { PlanListRow } from '../agent-rack/plan-reads.ts';
+import type { PlanBody } from './plan-library.ts';
 
 /** What the page needs of a live session row. */
 export interface PlanSessionRow {
@@ -48,8 +50,9 @@ export interface PlanSessionRow {
 }
 
 export interface PlanTile {
-    plan: SyncedPlan;
-    card: PlanCardModel;
+    /** Its row in the list. It has no step: only `card`, once its steps are open and here, does. */
+    plan: PlanListRow;
+    card: PlanCardModel | UnreadCardModel;
     /** Every step the plan owes is done, or the operator marked it complete. */
     finished: boolean;
     /** The file's name, and the two folders above it: enough to tell two plans apart at a glance. */
@@ -63,9 +66,12 @@ export interface PlanTile {
     on_it: string[];
     /** The open COORDINATOR run following it, when there is one: START COORDINATOR then reads as running. */
     run: LeadRun | null;
-    /** The steps a new run's reviews can be chosen from. */
-    reviewable: ReviewableStep[];
+    /** What is moving in it, in words: `2 doing · 3 ready`. Empty when nothing is. */
+    moving: string;
 }
+
+/** Every step a plan owes is done, by its row. */
+export const row_done = ({ progress }: Pick<PlanListRow, 'progress'>): boolean => steps_done({ view: { progress } });
 
 /** `/work/app/docs/plans/load.html` → `load.html` in `docs/plans`. */
 export function place_of(path: string): { file: string; folder: string } {
@@ -74,7 +80,7 @@ export function place_of(path: string): { file: string; folder: string } {
 }
 
 /** The directory a plan belongs to, as the bridge says it; the file's own folder on a bridge that does not say. */
-export function directory_of(plan: Pick<SyncedPlan, 'path' | 'directory'>): string {
+export function directory_of(plan: Pick<PlanListRow, 'path' | 'directory'>): string {
     return plan.directory ?? (plan.path.slice(0, plan.path.lastIndexOf('/')) || '/');
 }
 
@@ -93,20 +99,31 @@ export function session_label(row: PlanSessionRow): string {
 
 /**
  * Every mirrored plan as a tile, the newest push first, split into what is still running and what is
- * finished. `now` is epoch seconds.
+ * finished. `now` is epoch seconds. `opened`: the plans whose steps are open (`plan-library.ts`). One that did not load is
+ * drawn by its row, and says so.
  */
 export function plan_tiles(
-    plans: PlansState | null | undefined,
+    rows: readonly PlanListRow[] | null | undefined,
     lead: LeadState | null | undefined,
     sessions: readonly PlanSessionRow[],
-    now: number
+    now: number,
+    opened?: ReadonlyMap<string, PlanBody>
 ): { running: PlanTile[]; finished: PlanTile[] } {
     const by_lineage = new Map(sessions.flatMap((row) => (row.lineage?.id ? [[row.lineage.id, row] as const] : [])));
     const live = new Set(sessions.map((row) => row.session));
-    const tiles = (plans?.plans ?? []).flatMap((plan): PlanTile[] => {
+    const tiles = (rows ?? []).flatMap((plan): PlanTile[] => {
         const run = lead?.runs.find((candidate) => candidate.state === 'open' && candidate.plan_key === plan.key) ?? null;
-        const card = plan_card({ run, own_step: null, plan, reviewed: ended_reviews(lead, plan.key) });
-        if (!card || card.kind !== 'plan') return [];
+        const body = opened?.get(plan.key);
+        const failed = body?.state === 'failed';
+        const whole = failed ? null : (body?.plan ?? null);
+        const card = plan_card({
+            run,
+            own_step: null,
+            plan: whole,
+            unread: { row: plan, failed },
+            reviewed: ended_reviews(lead, plan.key),
+        });
+        if (!card || card.kind === 'run') return [];
         const led = run ? [run.lead_session, ...run.steps.filter((step) => step.worker_live).map((step) => step.worker_session)] : [];
         const following = plan.followers.flatMap((id) => {
             const follower = by_lineage.get(id);
@@ -117,13 +134,15 @@ export function plan_tiles(
             {
                 plan,
                 card,
-                finished: card.completed_at !== null || steps_done(plan),
+                finished: (plan.completed_at ?? null) !== null || row_done(plan),
                 ...place_of(plan.path),
                 directory: directory_of(plan),
                 pushed: ago(now - plan.synced_at),
                 on_it,
                 run,
-                reviewable: reviewable_steps(plan),
+                moving: (['doing', 'ready'] as const)
+                    .flatMap((state) => (plan.progress[state] ? `${plan.progress[state]} ${state}` : []))
+                    .join(' · '),
             },
         ];
     });
@@ -179,9 +198,7 @@ export function plan_directories({ running, finished }: { running: PlanTile[]; f
 export function matching_plans(tiles: PlanTile[], query: string): PlanTile[] {
     const term = query.trim().toLowerCase();
     if (!term) return tiles;
-    return tiles.filter(({ card, plan, directory }) =>
-        [card.title, plan.path, directory].some((text) => text.toLowerCase().includes(term))
-    );
+    return tiles.filter(({ plan, directory }) => [plan.title, plan.path, directory].some((text) => text.toLowerCase().includes(term)));
 }
 
 /** The directories holding a match, each with only its matches. The order and the labels stay the whole list's. */
@@ -362,6 +379,31 @@ export function review_scope(choice: LeadReviewChoice, { plan }: Pick<SyncedPlan
             'A review only advises: it never blocks, permits or undoes a merge or a close.',
         ],
     };
+}
+
+/** The reviews a launch asks for, bound to one reading of the plan. */
+export interface AskedReviews {
+    choice: LeadReviewChoice;
+    scope: ReviewScope;
+    /** Why it cannot be confirmed now, or null. */
+    refusal: string | null;
+    /** The plan's revision that all of this was read from. A confirmation holds for no other. */
+    revision: string | null;
+}
+
+/**
+ * What the ticks ask for, against the plan as it was last read; null for manual only. While the list says that the plan moved, the
+ * steps here are the old ones: they stay on the page, and nothing can be confirmed until the new ones are read.
+ */
+export function asked_reviews(picks: ReviewPicks, body: PlanBody | undefined): AskedReviews | null {
+    const choice = body?.plan ? review_choice(picks, body.plan) : null;
+    if (!body?.plan || !choice) return null;
+    const waits = {
+        current: null,
+        reading: 'Not ready: the plan has changed, and its steps are being read again.',
+        failed: 'Not ready: the plan’s steps did not load. Trying again.',
+    }[body.state];
+    return { choice, scope: review_scope(choice, body.plan), refusal: waits ?? review_refusal(choice, body.plan), revision: body.revision };
 }
 
 /** `none, manual only`, or what is ticked: the picker's head. */

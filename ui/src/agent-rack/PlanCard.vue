@@ -44,8 +44,11 @@ const props = defineProps<{
     reviews_on?: boolean;
     /** Nothing can service a press. */
     frozen?: boolean;
+    /** Where a page keeps the steps closed until they are asked for (PLANS): which it is, and the card draws the button. Absent
+     *  draws none. */
+    steps?: 'open' | 'closed';
 }>();
-const emit = defineEmits<{ complete: [request: PlanCompleteRequest] }>();
+const emit = defineEmits<{ complete: [request: PlanCompleteRequest]; steps: [] }>();
 
 const dialog = ref<HTMLDialogElement | null>(null);
 /** The step the page is open at; `''` is the top of the page, null is closed. */
@@ -151,32 +154,47 @@ function now_words(step: CardStep): string {
             </template>
         </header>
 
-        <!-- One segment per step: where the plan stands, at a glance. -->
-        <div
-            v-if="card.kind === 'plan'"
-            class="plan__bar"
-            role="progressbar"
-            aria-valuemin="0"
-            :aria-valuemax="card.owed"
-            :aria-valuenow="card.done"
-            :aria-label="`${card.done} of ${card.owed} steps done`"
-        >
-            <span
-                v-for="step in card.steps"
-                :key="step.id"
-                :class="['plan__seg', `plan__seg--${step.status}`]"
-                :title="step_tooltip(step)"
-            />
-        </div>
-        <div
-            v-else
-            class="fui-meter"
-            role="progressbar"
-            aria-valuemin="0"
-            :aria-valuemax="card.kind === 'run' ? card.run.total : card.owed"
-            :aria-valuenow="card.kind === 'run' ? card.run.closed : card.done"
-        >
-            <span class="fui-meter__fill" :style="{ width: `${percent}%` }" />
+        <div class="plan__progress">
+            <!-- One segment per step: where the plan stands, at a glance. -->
+            <div
+                v-if="card.kind === 'plan'"
+                class="plan__bar"
+                role="progressbar"
+                aria-valuemin="0"
+                :aria-valuemax="card.owed"
+                :aria-valuenow="card.done"
+                :aria-label="`${card.done} of ${card.owed} steps done`"
+            >
+                <span
+                    v-for="step in card.steps"
+                    :key="step.id"
+                    :class="['plan__seg', `plan__seg--${step.status}`]"
+                    :title="step_tooltip(step)"
+                />
+            </div>
+            <div
+                v-else
+                class="fui-meter"
+                role="progressbar"
+                aria-valuemin="0"
+                :aria-valuemax="card.kind === 'run' ? card.run.total : card.owed"
+                :aria-valuenow="card.kind === 'run' ? card.run.closed : card.done"
+                :aria-label="
+                    card.kind === 'run' ? `${card.run.closed} of ${card.run.total} steps closed` : `${card.done} of ${card.owed} steps done`
+                "
+            >
+                <span class="fui-meter__fill" :style="{ width: `${percent}%` }" />
+            </div>
+            <button
+                v-if="steps"
+                type="button"
+                class="plan__steps-btn"
+                :aria-expanded="steps === 'open'"
+                title="The plan’s phases and steps, and who is on each"
+                @click.stop="emit('steps')"
+            >
+                STEPS <span aria-hidden="true">{{ steps === 'open' ? '▴' : '▾' }}</span>
+            </button>
         </div>
 
         <template v-if="card.kind === 'plan'">
@@ -232,16 +250,17 @@ function now_words(step: CardStep): string {
                 </li>
                 <li v-if="card.more > 0" class="plan__more">and {{ card.more }} more</li>
             </ul>
+        </template>
+        <p v-else-if="card.kind === 'unread' && steps !== 'closed'" class="plan__foot" role="status">
+            {{ card.failed ? 'The steps did not load. Trying again.' : 'Loading the steps…' }}
+        </p>
+
+        <template v-if="card.kind !== 'run'">
             <p v-if="marked_words" class="plan__foot">✓ {{ marked_words }}</p>
             <p v-if="card.run" class="plan__foot" :title="card.run.title || card.run.id">
                 this run · {{ card.run.id }} · {{ card.run.closed }} / {{ card.run.total }} steps closed
             </p>
         </template>
-
-        <p v-else-if="card.kind === 'unread'" class="plan__foot" role="status">
-            {{ card.failed ? 'The steps did not load. Trying again.' : 'Loading the steps…' }}
-        </p>
-
         <template v-else>
             <ul class="plan__now">
                 <li v-for="step in card.steps" :key="step.step_id" :class="['plan__row', { 'plan__row--own': step.own }]">
@@ -345,7 +364,8 @@ function now_words(step: CardStep): string {
     text-decoration: none;
     padding: 0 2px;
 }
-.plan__mark-btn {
+.plan__mark-btn,
+.plan__steps-btn {
     flex: none;
     min-height: 22px;
     padding: 0 8px;
@@ -361,7 +381,8 @@ function now_words(step: CardStep): string {
         monospace;
     letter-spacing: 0.06em;
 }
-.plan__mark-btn:hover:not(:disabled) {
+.plan__mark-btn:hover:not(:disabled),
+.plan__steps-btn:hover {
     border-color: rgba(244, 247, 255, 0.5);
 }
 .plan__mark-btn:disabled {
@@ -369,6 +390,16 @@ function now_words(step: CardStep): string {
     cursor: default;
 }
 
+.plan__progress {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.plan__bar,
+.plan__progress .fui-meter {
+    flex: 1 1 auto;
+    min-width: 0;
+}
 .plan__bar {
     display: flex;
     gap: 1px;
@@ -596,7 +627,8 @@ function now_words(step: CardStep): string {
     }
     .plan__title,
     .plan__out,
-    .plan__mark-btn {
+    .plan__mark-btn,
+    .plan__steps-btn {
         min-height: 44px;
     }
 }

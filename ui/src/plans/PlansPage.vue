@@ -3,15 +3,17 @@
  * PLANS: every plan the rack knows, in one place, with the four things an operator does to one.
  *
  * - **Look**: plans are grouped by the directory they belong to (`plans-model.ts` `plan_directories`). Each is drawn
- *   by the same card the rack's canvas pane uses (`PlanCard.vue`), so its count, chart and who-holds-what read the
- *   same here. The title opens the plan's own page.
+ *   by the card the rack's canvas pane uses (`PlanCard.vue`): its title, count and mark, and the chart with who holds what
+ *   once STEPS is pressed. The title opens the plan's own page. The list never waits for a plan's steps, and why they
+ *   are read only then: owned by `plan-library.ts` — see the note there.
  * - **Coordinator**: START COORDINATOR starts a coordinator that already has the plan, so it does not ask for one. It
  *   starts an agent on an account, so it takes two presses: the first opens RUN AS, the second picks the model
  *   and starts it (`plans-model.ts` `run_as_options`). While the operator has the script runner
  *   on, COORDINATOR+RUNNER beside it starts that same coordinator in the runner's trial (when it is drawn: owned by
  *   `agent-rack/launch-fork.ts` — see the note there). While they have adversarial review on, RUN AS also offers reviews
  *   for that one run, none chosen (`LaunchReviews.vue`). With any chosen the second press starts nothing: it asks for a
- *   third, under exactly what may run and the most it can use, and any change to that takes the question back.
+ *   third, under exactly what may run and the most it can use, and any change to that takes the question back. That is said
+ *   from one reading of the plan's steps, and nothing can be confirmed while the list says there is a newer one.
  * - **Finish**: the card's MARK COMPLETE moves a plan to DONE whatever its steps say, and REOPEN brings it
  *   back. One press each: it is undone the same way, and nothing starts or stops.
  * - **Make**: NEW PLAN and IMPORT PLAN hand a request the bridge writes (`bridge/tldrack/plan_ask.py`
@@ -24,15 +26,14 @@
  *   as it takes: Enter is a new line there, and ⌘ or Ctrl with Enter sends. How a long one reaches
  *   the agent whole: owned by `bridge/tldrack/plan_ask.py` — see the note there.
  *
- * Nothing is kept in the page: four reads are polled (`/plans`, `/lead/state`, `/snapshot`, and the
+ * Nothing is kept in the page: four reads are polled (`/plans` as a light list, `/lead/state`, `/snapshot`, and the
  * runner's switch in `/features`), and `review-client.ts` reads whether reviews are on, so a reload shows the same; the saved directories are read when a
  * form opens. Only the last session and
  * directory picked are remembered, in this browser. What is a tile and who is on it: `plans-model.ts`.
  */
 import { launch_directories_schema, type LaunchDirectories } from '@tldrack/schemas/launch-directories.ts';
-import type { LeadReviewChoice } from '@tldrack/schemas/lead.ts';
 import { PLAN_ASK_ABOUT_MAX } from '@tldrack/schemas/plan.ts';
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 
 import PlanCard from '../agent-rack/PlanCard.vue';
 import { read_feature_switch } from '../agent-rack/feature-switch.ts';
@@ -44,35 +45,35 @@ import {
     post_plan_ask,
     post_plan_complete,
     post_plan_forget,
-    steps_done,
     type PlanCompleteRequest,
-    type PlansState,
 } from '../agent-rack/plan-client.ts';
-import { create_plans_reader } from '../agent-rack/plan-reads.ts';
 import { fetch_plugin_state } from '../agent-rack/plugin-poller.ts';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
 import { RACK_PAGE } from '../config/pages.ts';
 import { parse_profiles } from '../engine/terminal/terminal-status-logic.ts';
 import { snapshot_sessions } from '../utils/snapshot-sessions.ts';
+import { create_plan_library, type PlanLibraryState } from './plan-library.ts';
 import {
     NEW_SESSION,
     NO_REVIEWS,
     about_room,
     ask_request,
     ask_targets,
+    asked_reviews,
     directory_label,
     initial_directory,
     initial_target,
     lead_plan_request,
     matching_directories,
     offers_lead_runner,
+    picked_targets,
     plan_directories,
     plan_tiles,
-    review_choice,
-    review_refusal,
-    review_scope,
+    reviewable_steps,
+    row_done,
     run_as_options,
+    type AskedReviews,
     type PlanSessionRow,
     type PlanTile,
     type ReviewPicks,
@@ -108,8 +109,9 @@ function remember(key: string, value: string): void {
 const base_url = (path: string): string => `${bridge_origin()}${path}`;
 const page = (name: string): string => new URL(name, window.location.href).href;
 
-const plans = ref<PlansState | null>(null);
-const read_plans = create_plans_reader(base_url);
+/** Replaced whole, never changed in place: nothing in it needs watching. */
+const plans = shallowRef<PlanLibraryState | null>(null);
+const library = create_plan_library({ base_url, on_change: () => (plans.value = library.state()) });
 const lead = ref<LeadState | null>(null);
 const sessions = ref<PlanSessionRow[]>([]);
 const profiles = ref<RunAsProfile[]>([]);
@@ -128,8 +130,8 @@ const notice = ref<{ text: string; bad: boolean; copy: string | null } | null>(n
 const copied = ref(false);
 
 async function poll(): Promise<void> {
-    const [next_plans, next_lead, next_snapshot, next_runner] = await Promise.all([
-        read_plans(),
+    const [answered, next_lead, next_snapshot, next_runner] = await Promise.all([
+        library.read(),
         fetch_lead_state(base_url),
         fetch_plugin_state(base_url, '/snapshot', (body) => ({
             sessions: snapshot_sessions(body),
@@ -137,8 +139,8 @@ async function poll(): Promise<void> {
         })),
         read_feature_switch(base_url, SCRIPT_RUNNER_FEATURE),
     ]);
-    reachable.value = next_plans !== null;
-    if (next_plans) plans.value = next_plans;
+    reachable.value = answered;
+    plans.value = library.state();
     lead.value = next_lead;
     if (next_snapshot?.sessions) sessions.value = next_snapshot.sessions;
     if (next_snapshot?.profiles) profiles.value = next_snapshot.profiles;
@@ -166,7 +168,17 @@ onBeforeUnmount(() => {
     if (timer !== null) window.clearInterval(timer);
 });
 
-const all_tiles = computed(() => plan_tiles(plans.value, lead.value, sessions.value, now.value));
+/** The plans whose steps are open. */
+const steps_open = ref(new Set<string>());
+const steps_of = (tile: PlanTile): 'open' | 'closed' => (steps_open.value.has(tile.plan.key) ? 'open' : 'closed');
+function toggle_steps(tile: PlanTile): void {
+    if (!steps_open.value.delete(tile.plan.key)) steps_open.value.add(tile.plan.key);
+}
+
+const all_tiles = computed(() => {
+    const opened = new Map([...(plans.value?.bodies ?? [])].filter(([key]) => steps_open.value.has(key)));
+    return plan_tiles(plans.value?.rows, lead.value, sessions.value, now.value, opened);
+});
 const all_directories = computed(() => plan_directories(all_tiles.value));
 const total = computed(() => all_tiles.value.running.length + all_tiles.value.finished.length);
 const query = ref('');
@@ -197,20 +209,29 @@ const run_as = ref<{
     confirming: { id: string; said: string } | null;
 } | null>(null);
 const run_as_choices = computed(() => run_as_options(lead.value, sessions.value, profiles.value));
-/** The reviews the open row asks for, as its plan is now, in words and as they would be sent; null for manual only. */
-const asked_reviews = computed(() => {
-    const open = run_as.value;
-    const plan = open && reviews_on.value ? all_tiles.value.running.find((tile) => tile.plan.key === open.key)?.plan : undefined;
-    const choice = open && plan ? review_choice(open.picks, plan) : null;
-    return plan && choice ? { choice, scope: review_scope(choice, plan), refusal: review_refusal(choice, plan) } : null;
-});
-/** What a confirmation stands for: the reviews as they would be sent, and the account and models they start with. */
-const said_of = (choice: RunAs): string => JSON.stringify([asked_reviews.value?.choice, choice]);
+/** The plan the open row's reviews are chosen from. */
+const reviews_key = computed(() => (reviews_on.value ? (run_as.value?.key ?? null) : null));
+const review_body = computed(() => (reviews_key.value === null ? undefined : plans.value?.bodies.get(reviews_key.value)));
+const review_steps = computed(() => (review_body.value?.plan ? reviewable_steps(review_body.value.plan) : null));
+/** The reviews the open row asks for, in words and as they would be sent; null for manual only. */
+const asked = computed(() => (run_as.value ? asked_reviews(run_as.value.picks, review_body.value) : null));
+/** Every plan with something open that needs its steps, and no other: each is read whole, and kept only this long. */
+watch(
+    () => new Set([...steps_open.value, ...(reviews_key.value === null ? [] : [reviews_key.value])]),
+    (keys) => {
+        library.open(keys);
+        plans.value = library.state();
+    }
+);
+/** What a confirmation stands for: the reviews as they would be sent, the reading of the plan they were said from, and the
+ *  account and models they start with. */
+const said_of = (choice: RunAs): string => JSON.stringify([asked.value?.choice, asked.value?.revision, choice]);
 /** The choice being confirmed, while it still means what it meant when it was picked. A poll can move it under the button:
  *  the plan was pushed again, a step was finished, or the account or model named is another one now. */
 const confirming = computed(() => {
-    const asked = run_as.value?.confirming;
-    return (asked && run_as_choices.value.find((choice) => choice.id === asked.id && said_of(choice) === asked.said)) || null;
+    const picked = run_as.value?.confirming;
+    if (!picked || !asked.value || asked.value.refusal) return null;
+    return run_as_choices.value.find((choice) => choice.id === picked.id && said_of(choice) === picked.said) ?? null;
 });
 const moved = computed(() => !!run_as.value?.confirming && !confirming.value);
 /** Switched off, what was ticked is forgotten: switching it on again starts from none. */
@@ -354,22 +375,24 @@ function choose_run_as(tile: PlanTile, runner_trial = false): void {
 /** The second press: start what the first one named, on the model this one names. With reviews chosen it only asks. */
 function press_run_as(tile: PlanTile, choice: RunAs): void {
     if (run_as.value?.key !== tile.plan.key) return;
-    if (!asked_reviews.value) void lead_plan(tile, choice, null);
+    // Reviews are ticked and the plan they were ticked on is not here: never start without them.
+    if (!asked.value && picked_targets(run_as.value.picks) > 0) return;
+    if (!asked.value) void lead_plan(tile, choice, null);
     else run_as.value.confirming = confirming.value?.id === choice.id ? null : { id: choice.id, said: said_of(choice) };
 }
 
 /** The third press, under what it allows. */
 function press_confirmed(tile: PlanTile): void {
-    if (confirming.value && asked_reviews.value) void lead_plan(tile, confirming.value, asked_reviews.value.choice);
+    if (confirming.value && asked.value) void lead_plan(tile, confirming.value, asked.value);
 }
 
-async function lead_plan(tile: PlanTile, choice: RunAs, reviews: LeadReviewChoice | null): Promise<void> {
+async function lead_plan(tile: PlanTile, choice: RunAs, reviews: AskedReviews | null): Promise<void> {
     const runner_trial = !!run_as.value?.runner_trial;
     run_as.value = null;
-    const result = await post_lead_launch(base_url, lead_plan_request(tile.plan.key, runner_trial, choice, reviews));
+    const result = await post_lead_launch(base_url, lead_plan_request(tile.plan.key, runner_trial, choice, reviews?.choice));
     const as = choice.pair || choice.profile ? ` as ${choice.label}` : '';
     const trial = runner_trial ? ' in the script runner trial' : '';
-    const allowed = reviews ? ` ${review_scope(reviews, tile.plan).most}` : '';
+    const allowed = reviews ? ` ${reviews.scope.most}` : '';
     notice.value = result.ok
         ? {
               text: `Coordinator started${as}${trial}: ${result.session}. It is on the rack now, and it already has this plan.${
@@ -384,7 +407,7 @@ async function lead_plan(tile: PlanTile, choice: RunAs, reviews: LeadReviewChoic
 
 /** What a RUN AS button does when it is pressed. */
 function run_as_title(choice: RunAs): string {
-    const when = asked_reviews.value ? 'Asks you to confirm the reviews, then starts' : 'Starts now';
+    const when = asked.value ? 'Asks you to confirm the reviews, then starts' : 'Starts now';
     if (choice.pair) return `${when} on a Claude account: the coordinator on ${choice.label}, ${choice.workers}`;
     if (choice.profile) return `${when} on ${choice.label}, a Codex account, on its own model: ${choice.workers}`;
     return `${when} on the freest Claude or Codex account, on your default models`;
@@ -396,7 +419,7 @@ async function complete_plan(tile: PlanTile, request: PlanCompleteRequest): Prom
     const result = await post_plan_complete(base_url, request);
     const done = request.completed
         ? `Marked ${tile.file} complete. It is under DONE, where REOPEN brings it back.`
-        : `Reopened ${tile.file}.${steps_done(tile.plan) ? ' Every step is done, so it stays under DONE.' : ''}`;
+        : `Reopened ${tile.file}.${row_done(tile.plan) ? ' Every step is done, so it stays under DONE.' : ''}`;
     notice.value = result.ok
         ? { text: done, bad: false, copy: null }
         : { text: plan_complete_refusal(request, result.error), bad: true, copy: null };
@@ -591,11 +614,14 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
                         :card="tile.card"
                         :origin="bridge_origin()"
                         :reviews_on="reviews_on"
+                        :steps="steps_of(tile)"
+                        @steps="toggle_steps(tile)"
                         @complete="complete_plan(tile, $event)"
                     />
                     <div class="plans__meta" :title="tile.plan.path">
                         <b>{{ tile.file }}</b><span>{{ tile.folder }}</span
                         ><span>pushed {{ tile.pushed }}</span>
+                        <span v-if="tile.moving">{{ tile.moving }}</span>
                         <span v-if="tile.on_it.length > 0">on it: {{ tile.on_it.join(', ') }}</span>
                     </div>
                     <div class="plans__acts" @keydown.esc="run_as = null">
@@ -641,14 +667,20 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
                             {{ armed('forget', tile) ? 'FORGET?' : 'FORGET' }}
                         </button>
                         <div v-if="!tile.run && run_as?.key === tile.plan.key" class="plans__run-as" role="group" aria-label="Run as">
-                            <LaunchReviews v-if="reviews_on" :steps="tile.reviewable" :picks="run_as.picks" @pick="pick_reviews" />
-                            <div v-if="asked_reviews" class="plans__scope" role="group" aria-label="The reviews this run may use">
-                                <b>{{ asked_reviews.scope.most }}</b>
+                            <LaunchReviews
+                                v-if="reviews_on"
+                                :steps="review_steps"
+                                :failed="review_body?.state === 'failed'"
+                                :picks="run_as.picks"
+                                @pick="pick_reviews"
+                            />
+                            <div v-if="asked" class="plans__scope" role="group" aria-label="The reviews this run may use">
+                                <b>{{ asked.scope.most }}</b>
                                 <ul>
-                                    <li v-for="line in asked_reviews.scope.targets" :key="line">{{ line }}</li>
+                                    <li v-for="line in asked.scope.targets" :key="line">{{ line }}</li>
                                 </ul>
-                                <p v-for="line in asked_reviews.scope.terms" :key="line">{{ line }}</p>
-                                <p v-if="asked_reviews.refusal" class="plans__refusal" role="status">{{ asked_reviews.refusal }}</p>
+                                <p v-for="line in asked.scope.terms" :key="line">{{ line }}</p>
+                                <p v-if="asked.refusal" class="plans__refusal" role="status">{{ asked.refusal }}</p>
                                 <p v-else-if="moved" class="plans__refusal" role="status">
                                     The plan or the account changed after you picked. Read this again, then pick RUN AS again.
                                 </p>
@@ -660,22 +692,22 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
                                 type="button"
                                 class="plans__btn plans__btn--choice"
                                 :class="{ 'plans__btn--open': confirming?.id === choice.id }"
-                                :aria-pressed="asked_reviews ? confirming?.id === choice.id : undefined"
-                                :disabled="!!asked_reviews?.refusal"
+                                :aria-pressed="asked ? confirming?.id === choice.id : undefined"
+                                :disabled="!!asked?.refusal"
                                 :title="run_as_title(choice)"
                                 @click="press_run_as(tile, choice)"
                             >
                                 <b>{{ choice.label }}</b><small>{{ choice.workers }}</small>
                             </button>
                             <button
-                                v-if="confirming && asked_reviews"
+                                v-if="confirming && asked"
                                 type="button"
                                 class="plans__btn plans__btn--armed plans__confirm"
                                 title="Starts the coordinator now, and lets it use the reviews above"
                                 @click="press_confirmed(tile)"
                             >
-                                START ON {{ confirming.label }} WITH AT MOST {{ asked_reviews.choice.calls_max }}
-                                {{ asked_reviews.choice.calls_max === 1 ? 'REVIEW' : 'REVIEWS' }}?
+                                START ON {{ confirming.label }} WITH AT MOST {{ asked.choice.calls_max }}
+                                {{ asked.choice.calls_max === 1 ? 'REVIEW' : 'REVIEWS' }}?
                             </button>
                         </div>
                     </div>
@@ -695,6 +727,8 @@ const armed = (kind: 'forget', tile: PlanTile): boolean => arm.armed.value === `
                             :card="tile.card"
                             :origin="bridge_origin()"
                             :reviews_on="reviews_on"
+                            :steps="steps_of(tile)"
+                            @steps="toggle_steps(tile)"
                             @complete="complete_plan(tile, $event)"
                         />
                         <div class="plans__meta" :title="tile.plan.path">
