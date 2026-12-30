@@ -133,10 +133,13 @@ export function parse_features(body: unknown): FeaturesView | null {
 /** Why a plugin's switch waits: said once here, for the PLUGINS tab's head and its door on FEATURES. */
 export const PLUGINS_ABOUT = 'A plugin is mounted when the bridge starts, so a switch waits for the next start.';
 
+/** The group the bridge files a plugin's switch under. */
+export const PLUGINS_GROUP = 'plugins';
+
 /** The groups the bridge names today, in page order. A group it adds later is drawn after them, under its own name. */
 const KNOWN_GROUPS: ReadonlyArray<{ id: string; title: string; about: string }> = [
     { id: 'bridge', title: 'The bridge', about: 'Loops the bridge runs by itself. A change lands on the loop’s next tick.' },
-    { id: 'plugins', title: 'Plugins', about: PLUGINS_ABOUT },
+    { id: PLUGINS_GROUP, title: 'Plugins', about: PLUGINS_ABOUT },
 ];
 
 export interface FeatureGroup {

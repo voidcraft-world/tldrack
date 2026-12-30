@@ -40,7 +40,7 @@ export const SETTINGS_TABS = [
         id: 'features',
         label: 'Features',
         group: 'System',
-        title: 'Presets, Lite, 3D office quality, shader effects, motion, phone pushes, metrics, next step, shared memory and script runner',
+        title: 'Presets, Lite, 3D office quality, shader effects, motion, phone pushes, rack metrics, next step suggester, shared memory and script runner',
     },
     {
         id: 'plugins',
@@ -56,11 +56,14 @@ export const SETTINGS_TABS = [
     },
 ] as const;
 
-export function matching_tabs(query: string) {
+export type SwitchTitles = Partial<Record<SettingsTabId, string[]>>;
+
+export function matching_tabs(query: string, switches: SwitchTitles = {}) {
     const words = query.toLowerCase().trim().split(/\s+/);
-    return SETTINGS_TABS.filter(({ label, group, title }) =>
-        words.every((word) => [label, group, title].join(' ').toLowerCase().includes(word))
-    );
+    return SETTINGS_TABS.filter(({ id, label, group, title }) => {
+        const text = [label, group, title, ...(switches[id] ?? [])].join(' ').toLowerCase();
+        return words.every((word) => text.includes(word));
+    });
 }
 
 export const LAST_TAB = 'tldrack:settings-section';

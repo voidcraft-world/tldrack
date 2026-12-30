@@ -20,7 +20,7 @@ const update = {
     incoming: [{ sha: 'abcdef0', subject: 'Fix launch menu' }],
 };
 
-async function open_settings(tab: string, handlers: Record<string, () => Response> = {}) {
+async function open_settings(tab: string, handlers: Record<string, () => Response | Promise<Response>> = {}) {
     const writes: [string, unknown][] = [];
     vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
         const path = new URL(url).pathname;
@@ -46,6 +46,8 @@ test('keyboard search, tab focus and mobile navigation follow the same selected 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: '/' }));
     expect(document.activeElement).toBe(search.element);
     await search.setValue('no-such-control');
+    expect(page.get('[role=status]').text()).toContain('Searching');
+    await flushPromises();
     expect(page.get('[role=status]').text()).toContain('No matches');
     await search.trigger('keydown', { key: 'Escape' });
     expect(search.element.value).toBe('');
@@ -61,6 +63,45 @@ test('keyboard search, tab focus and mobile navigation follow the same selected 
     await page.get('select[aria-label="Settings section"]').setValue('help');
     expect(panel.text()).toContain('Keyboard shortcuts');
     expect(writes).toEqual([]);
+});
+
+const capture = {
+    group: 'bridge', key: 'capture', title: 'Incident capture',
+    does: '', cost: '', without: '', applies: 'now', pending: false, on: false, lite: false,
+};
+
+test('search finds switch titles before their sections have opened', async () => {
+    const features = [capture, { ...capture, group: 'plugins', key: 'plugin:calendar', title: 'Calendar' }];
+    const read = vi.fn(() => Response.json({ features }));
+    const { page, writes } = await open_settings('help', { 'GET /features': read });
+    const search = page.get('input[type=search]');
+    const matches = () => page.findAll('[role=tab]').map((tab) => tab.text());
+    await search.setValue('calendar');
+    await flushPromises();
+    expect(matches()).toEqual(['Plugins']);
+    await search.setValue('  CAPTURE  incident ');
+    expect(matches()).toEqual(['Features']);
+    expect(read).toHaveBeenCalledTimes(1);
+    await search.trigger('keydown', { key: 'Enter' });
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(location.hash).toBe('#features');
+    expect(page.find('[role=switch][aria-label="Incident capture"]').exists()).toBe(true);
+    expect(writes).toEqual([]);
+});
+
+test.each([false, true])('Enter waits for switch titles unless cancelled (Escape pressed = %s)', async (cancel) => {
+    let reply!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { reply = resolve; });
+    const { page } = await open_settings('help', { 'GET /features': () => pending });
+    const search = page.get('input[type=search]');
+    await search.setValue('incident');
+    await search.trigger('keydown', { key: 'Enter' });
+    if (cancel) await search.trigger('keydown', { key: 'Escape' });
+    expect(location.hash).toBe('#help');
+    reply(Response.json({ features: [capture] }));
+    await flushPromises();
+    expect(location.hash).toBe(cancel ? '#help' : '#features');
 });
 
 test('doctor expands passing checks, confirms a hook repair, and re-reads the verdict', async () => {
