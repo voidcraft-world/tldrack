@@ -82,6 +82,7 @@ def test_every_block_is_there_for_both_kinds_of_turn(whole):
     for one in whole["blocks"]:
         kinds.setdefault(one["block"], []).append(one.get("dataset", {}).get("kind"))
     assert kinds.pop("gap") == [None] and set(kinds) == set(export.BLOCKS) - {"gap"}
+    assert kinds["ensembles"].pop() == export.GRADED, "the final test, which is on drawn turns alone"
     assert all(found == [export.INVENTED, export.GRADED] for found in kinds.values())
 
 

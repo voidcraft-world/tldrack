@@ -210,6 +210,11 @@ export const studyEnsembleSchema = scored_checked(
     /** Null for served Laya itself, and where it was not ranked. `p_holm` is adjusted over every system of the block. */
     vs_served: z.strictObject({ misses: difference.nullable(), checked: difference.nullable(), p_holm: p01 }).nullable(),
     ...scored_fields,
+    /** The one-sided 95% upper bound of `misses`, per 100: what `proven` holds to the limit. The blind final test alone has
+     *  this and the next. */
+    miss_upper: z.number().finite().min(0).max(100).optional(),
+    /** Its AUC with the open turns of one grade only, against every finished turn. Null when a side has no turn. */
+    auc_by_grade: z.strictObject({ needs_you: studyAucSchema.nullable(), running: studyAucSchema.nullable() }).optional(),
   }),
 );
 export type StudyEnsemble = z.infer<typeof studyEnsembleSchema>;

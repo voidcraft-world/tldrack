@@ -342,6 +342,7 @@ uv run laya-lab study report --run study1 --private      # --cut for another ⚠
 uv run laya-lab study report --run study1 --no-ranking              # the tables alone, in seconds
 uv run laya-lab study report --run study1 --private --without-near  # ranks without the rows near a voter's training
 uv run laya-lab study export --run study1                           # the public sets' figures → bench/studies/<date>.json
+uv run laya-lab study export --run final-main-<digest> --private    # the judged final test, in aggregate (12 digits of it)
 uv run laya-lab study perf --run study1 --config finalists.json     # speed, memory and energy of its leading systems here
 
 uv run laya-lab study collect --run bank1 --study questions --voter kev-4b --private   # the question bank, in three modes
@@ -408,7 +409,8 @@ uv run laya-lab study report --run bank1 --private --no-ranking     # a line per
 - **The public file.** `study export` writes a run's figures as `bench/studies/<date>.json`: aggregates in blocks (models,
   ensembles, questions, routing, gap, learning curve, resources), each with its own protocol, turns and interval method.
   `--blocks` picks some, `--run` again adds another run, and `--private` adds the operator's turns in aggregate, which only
-  they may decide to commit. No row, id or text gets in, and the merged set has no block, because its labels are not all the
+  they may decide to commit. The blind final test is in a file only when `--run` names its folder and `--private` is given:
+  one block with the figures its first judging kept. Nothing is judged again. No row, id or text gets in, and the merged set has no block, because its labels are not all the
   operator's. Where each figure comes from and what is refused: owned by `laya_lab/decision_export.py` — see the note there.
 
 - **Speed, memory and cost.** `study perf` times the leading systems of a run on this Mac, on invented texts as long as real

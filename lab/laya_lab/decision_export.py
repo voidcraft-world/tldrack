@@ -17,8 +17,18 @@ WHERE EACH BLOCK COMES FROM, for every set of turns and question set of a run:
 - `resources`: the request times of the run, and what `perf.json` in its folder measured (`read_perf`).
 What a block cannot say is left out and named on the terminal, never guessed.
 
+THE BLIND FINAL TEST (`study_final.py`) is exported by the name of its folder and with `--private`, or not at all:
+
+    laya-lab study export --run final-main-<first 12 of the digest> --private
+
+It is one `ensembles` block (`final_block`), a row per frozen finalist, out of the figures the first judging kept in
+`judged.json`. Nothing is asked, scored or judged here, so an export is no judging and adds no run to that record. The
+judging kept no latency, no AUC over all open turns and no Brier score, so those are null. Its AUCs are by the grade of the
+open turns (`auc_by_grade`), and only this block has them and `miss_upper`. `requests` is every voter a finalist reads, a
+cascade's later ones included: the test asked each about every turn.
+
 WHOSE TURNS (`KINDS_OF`). A set is `invented` or `operator_graded`. One that is neither, such as the set Sonnet labelled
-in part, has no block. A private set the table does not know has none either.
+in part, has no block. A set nobody named as either has none.
 
 WHAT NEVER LEAVES. `refuse` reads the finished file: a key it does not know, a string that is not an id (a protocol's
 description aside), or a block without its protocol or row counts stops the export. Then `bench.write_results` asks for
@@ -43,17 +53,21 @@ from datetime import date
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from laya_lab import bench, decision_report, decision_stats, decisions, infer, kev_server, question_bank
+from laya_lab import bench, decision_report, decision_shadow, decision_stats, decisions, infer, kev_server, question_bank
 from laya_lab import open_work_data as source
+from laya_lab import decision_voters, study_final
 from laya_bridge import files, paths, rows
+from laya_bridge import study as blind_study
 from tldrack import open_work
 
 VERSION = 1
 STUDIES_DIR = ("bench", "studies")
 BLOCKS = ("models", "ensembles", "questions", "routing", "gap", "learning_curve", "resources")
 INVENTED, GRADED = "invented", "operator_graded"
-#: WHOSE TURNS of the module note, for the private sets. Every public set is invented.
-KINDS_OF = {"heldout": GRADED}
+#: WHOSE TURNS of the module note. Every public set is invented.
+KINDS_OF = {**dict.fromkeys(decision_voters.PUBLIC_SETS, INVENTED), "heldout": GRADED, study_final.DATASET: GRADED}
+#: The folder of a final test, as `study_final.open_trial` names it. No run of `study collect` may have a dash.
+FINAL_RUN = re.compile(rf"final-({blind_study.DRAW_ID.pattern})-([0-9a-f]{{12}})")
 PERF_FILE = "perf.json"
 PERF_CAP = 1024 * 1024
 HOSTED = "hosted"
@@ -142,7 +156,7 @@ def latency_entry(hardware: str, ms: Mapping[str, float | None] | None) -> dict[
 
 
 def kind_of_set(name: str) -> str | None:
-    return KINDS_OF.get(name) if name in decisions.PRIVATE_SETS else INVENTED
+    return KINDS_OF.get(name)
 
 
 def dataset_entry(name: str, data: Sequence[bench.Row]) -> dict[str, Any]:
@@ -162,7 +176,7 @@ def dataset_entry(name: str, data: Sequence[bench.Row]) -> dict[str, Any]:
     }
 
 
-def interval_entry(**more: str) -> dict[str, Any]:
+def interval_entry(**more: Any) -> dict[str, Any]:
     return {
         "level": decision_stats.LEVEL,
         "counts": "clopper_pearson",
@@ -592,6 +606,117 @@ def blocks_of(study: Study, wanted: Sequence[str] = BLOCKS) -> tuple[list[Block]
     return blocks, list(dict.fromkeys(left))
 
 
+# ── the blind final test ──────────────────────────────────────────────────────
+
+
+def final_head(trial: study_final.Trial, counts: Mapping[str, int]) -> Block:
+    name, version = study_final.DATASET, trial.frozen.question_version
+    opened, done = (sum(counts[grade] for grade in half) for half in (study_final.OPEN_GRADES, study_final.FINISHED_GRADES))
+    interval = interval_entry(resamples=study_final.RESAMPLES, seed=study_final.SEED)
+    return {
+        "block": "ensembles",
+        "protocol": {
+            # The digest is of the file that names the draw, the finalists, their cuts and the test.
+            "id": f"study.{name}.q{version}.{decisions.digest([trial.digest, interval])[:12]}",
+            "study": f"final-{trial.frozen.id}",
+            "question_version": version,
+            "question_set": "asked",
+            "asked": list(dict.fromkeys(question for voter in trial.frozen.voters for question in voter.asked)),
+            "cut": OWN,
+            "deals": 1,
+            "miss_limit": round(100 * trial.limit),
+            "description": f"Whether a finished agent turn still has open work, on {opened + done} {WHOSE[GRADED]} turns of the "
+            f"{counts['drawn']} drawn for the blind final test ({name}): each finalist at the cut it was frozen with.",
+        },
+        "dataset": {
+            "name": name,
+            "kind": kind_of_set(name),
+            "turns": opened + done,
+            "open": opened,
+            "done": done,
+            "needs_you": counts["you"],
+            "conversations": counts["conversations"],
+            "provisional": None,
+        },
+        "interval": interval,
+    }
+
+
+def final_entry(trial: study_final.Trial, finalist: decision_shadow.Finalist, figures: Mapping[str, Any]) -> Block | None:
+    """One finalist as the judging left it. None without an open turn."""
+    verdict, compared = figures["systems"][finalist.name], figures["comparisons"].get(finalist.name)
+    needs_inside, unsplit = verdict["needs_inside"], verdict["unsplit_misses"]
+    measured = verdict["needs_misses"]["n"] > 0 and needs_inside is not None and not unsplit
+    standing = standing_of(verdict["misses"], needs_inside is False, measured, verdict["proven"])
+    if standing is None:
+        return None
+    by_grade = figures["auc"][finalist.name]
+    return {
+        "name": finalist.name,
+        "voters": [voter.name for voter in trial.frozen.voters if voter.name in finalist.voters],
+        "deals": {"inside": int(verdict["inside_limit"]), "of": 1},
+        "requests": len(finalist.voters),
+        "latency": None,
+        "withheld": 0.0,
+        "vs_served": compared
+        and {
+            "misses": points(compared["misses"]),
+            "checked": points(compared["checked"]),
+            "p_holm": round(compared["checked"]["p_holm"], 6),
+        },
+        **scored_entry(verdict, standing, unsplit, None, dict.fromkeys(("pr_auc", "brier", "ece"))),
+        "miss_upper": verdict["miss_upper"],
+        "auc_by_grade": {"needs_you": by_grade["you"], "running": by_grade["running"]},
+    }
+
+
+def final_block(trial: study_final.Trial, figures: Mapping[str, Any]) -> Block | None:
+    """THE BLIND FINAL TEST of the module note, in the finalists' own order: the baseline first."""
+    if trial.limit != decision_stats.MISS_LIMIT:
+        raise ValueError("the final test was frozen with another miss limit than a study file states")
+    systems = [entry for one in trial.frozen.finalists if (entry := final_entry(trial, one, figures)) is not None]
+    if not systems:
+        return None
+    ranked = {"left_out": 0, "without_near": False, "winner": figures["winner"]}
+    return final_head(trial, figures["counts"]) | ranked | {"systems": systems}
+
+
+def load_final(chosen: str, digest: str) -> tuple[study_final.Trial, Mapping[str, Any]]:
+    """The final test whose folder has `digest`, the first 12 of its frozen file's, and the figures its first judging kept."""
+    base = paths.laya_dir()
+    frozen = files.read_capped(decision_shadow.finalists_path(base, chosen), decision_shadow.FILE_CAP)
+    whole = blind_study.digest_of(frozen) if frozen is not None else ""
+    if not whole.startswith(digest):
+        raise ValueError(f"no finalists {chosen!r} with the digest {digest} in this store")
+    trial = study_final.open_trial(base, whole, chosen)
+    raw = files.read_capped(trial.folder / study_final.JUDGED_FILE, study_final.JUDGED_CAP)
+    if raw is None:
+        raise ValueError("the final test is not judged yet: `laya-lab study final judge` does that, once")
+    kept = files.loads(raw)
+    figures = kept.get("figures") if isinstance(kept, dict) and kept.get("digest") == trial.digest else None
+    named = [finalist.name for finalist in trial.frozen.finalists]
+    if not isinstance(figures, dict) or not isinstance(figures.get("systems"), dict) or [*figures["systems"]] != named:
+        raise ValueError(f"{study_final.JUDGED_FILE} is not the judging of these finalists")
+    return trial, figures
+
+
+def final_blocks(
+    chosen: str, digest: str, *, private: bool, wanted: Sequence[str]
+) -> tuple[list[Block], list[str], Mapping[str, Sequence[bench.Row]]]:
+    """The final test's block, what was left out and why, and the drawn turns, for the check that none of them leaves."""
+    if not private:
+        return [], [f"{study_final.DATASET}: the operator's turns, and --private was not given"], {}
+    if "ensembles" not in wanted:
+        return [], [f"{study_final.DATASET}: the final test has an ensembles block and no other"], {}
+    trial, figures = load_final(chosen, digest)
+    try:
+        block = final_block(trial, figures)
+    except (KeyError, TypeError, AttributeError):
+        raise ValueError(f"{study_final.JUDGED_FILE} does not hold the figures of a judging") from None
+    left = [] if block else [f"{study_final.DATASET}: no open turn is graded"]
+    return [block] if block else [], left, {study_final.DATASET: trial.rows}
+
+
 # ── the file ──────────────────────────────────────────────────────────────────
 
 #: Every key a file may carry. The schema owns the shape: a test holds the two together through the fixture.
@@ -608,6 +733,7 @@ _KEYS = """
     first later passed_on first_alone everyone
     invented operator_graded auc_drop
     from arm training_rows
+    miss_upper auc_by_grade running
 """
 KEYS = frozenset(_KEYS.split())
 #: What a string may be: an id, a date, a commit or a system's name. Never a sentence.
@@ -701,10 +827,15 @@ def export(
     blocks: list[Block] = []
     asked: dict[str, Sequence[bench.Row]] = {}
     for run in runs:
-        study = load(run, private=private, wanted=wanted, near=near)
-        made, left = blocks_of(study, wanted)
+        sets: Mapping[str, Sequence[bench.Row]]
+        if final := FINAL_RUN.fullmatch(run):
+            made, left, sets = final_blocks(final[1], final[2], private=private, wanted=wanted)
+        else:
+            loaded = load(run, private=private, wanted=wanted, near=near)
+            made, left = blocks_of(loaded, wanted)
+            sets = loaded.sets
         blocks += made
-        asked |= {f"{run}/{name}": data for name, data in study.sets.items()}
+        asked |= {f"{run}/{name}": data for name, data in sets.items()}
         for line in left:
             print(f"  left out, {run}: {line}")
     if not blocks:
