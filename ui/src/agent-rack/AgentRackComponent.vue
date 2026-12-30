@@ -20,7 +20,7 @@
  * Row content comes from the shared pure module (`build_rack_rows`), so the
  * ordering, overflow and dead-session rules are one set, under unit tests.
  */
-import { defineAsyncComponent, computed, nextTick, useId, onMounted, onUnmounted, ref, watch } from 'vue';
+import { defineAsyncComponent, computed, nextTick, useId, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { useArmedAction } from '../composables/useArmedAction.ts';
 import {
     AGENT_ROLE_LABELS,
@@ -81,7 +81,7 @@ import {
     reviewable_lineage,
     worktree_button_kind,
     worktree_button_view,
-    worktree_for_session,
+    worktree_lookup,
 } from '../engine/terminal/rack-view.ts';
 import type { CreateStepView, WorktreeButtonKind, WorktreeButtonView, WorktreeRow } from '../engine/terminal/rack-view.ts';
 import type { DeviceRow } from '../engine/terminal/device-readout.ts';
@@ -111,7 +111,8 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ 'update:render_options': [TerminalRenderOptions]; inspect: [session: string]; terminal: [] }>();
 
-const payload = ref<RackPayload | null>(null);
+// Shallow: a payload is replaced whole and never written to, and a deep ref puts a proxy in front of every field of it.
+const payload = shallowRef<RackPayload | null>(null);
 import {
     mdiCheck,
     mdiClose,
@@ -160,6 +161,8 @@ import IslandGlyph from './IslandGlyph.vue';
 import DeviceEntry from './DeviceEntry.vue';
 import DevicesHead from './DevicesHead.vue';
 import SectionBand from './SectionBand.vue';
+import RackRowScope from './RackRowScope.vue';
+import { held, held_by_key, hold_rows } from './held.ts';
 import { use_rack_layout } from './use-rack-layout.ts';
 const QuickTerminal = defineAsyncComponent(() => import('./QuickTerminal.vue'));
 const LaunchDirectorySettings = defineAsyncComponent(() => import('./LaunchDirectorySettings.vue'));
@@ -314,7 +317,7 @@ const session_search = ref('');
 /** The bridge's answer for what the box says now: sessions whose CHAT met the terms their titles
  *  did not. The host asks (`chat-search.ts`); while a newer question is out the last answer stands,
  *  so chat rows narrow as you type rather than blink. */
-const chat_matches = computed<Readonly<Record<string, RackSearchHit>>>(() => {
+const chat_matches = held<Readonly<Record<string, RackSearchHit>>>(() => {
     const view = payload.value?.chat_search;
     return view && view.query === chat_query(session_search.value) ? view.matches : {};
 });
@@ -424,6 +427,15 @@ function on_storage(event: StorageEvent): void {
  *  is not servicing the rack. Only the bus feed ever sets it; a framed rack and
  *  the HTTP feed leave `attached` undefined or true. */
 const frozen = computed<boolean>(() => payload.value?.attached === false);
+
+// The parts of a payload that a ROW reads, each on its own: owned by `RackRowScope.vue` — see the note there.
+const reachable = computed<boolean>(() => payload.value?.reachable === true);
+const spawning = computed(() => payload.value?.spawning);
+const pane_loading = computed(() => payload.value?.pane_loading);
+const task_groups = held(() => payload.value?.task_groups);
+const lead_state = held(() => payload.value?.lead);
+const reviews_on = computed<boolean>(() => !!payload.value?.reviews);
+const review_outcome = held(() => payload.value?.reviews?.outcome);
 
 /**
  * Every session's row. No `+N MORE` budget here: this list scrolls (`.rack__list`), so a cap
@@ -555,7 +567,8 @@ watch(
 
 /** Status mark precedence: owned by session-status-emoji.ts — see the note there. */
 function dot_glyph(row: RackRow): string {
-    return use_state_emoji ? session_status_emoji(row, now_s.value) : '';
+    // Only a cut-off mark reads the clock, so only its row is drawn again as time passes.
+    return use_state_emoji ? session_status_emoji(row, cut_off(row) ? now_s.value : 0) : '';
 }
 
 /** What Laya's verdict draws on this row — the rule is `open_work_mark_kind`'s. */
@@ -746,7 +759,7 @@ function next_step_press(row: RackRow): CardPress | null {
     return card_press(row.next_step, {
         frozen: frozen.value,
         kill_armed: armed_kill.value === session,
-        worktree: worktree_buttons.value.get(session),
+        worktree: button_of(session),
         worktree_armed: !!session && worktree_armed(session),
     });
 }
@@ -1153,7 +1166,9 @@ function lead_title(chip: LaunchChip): string {
 }
 
 /** id → label, for the row chips. */
-const profile_labels = computed<Map<string, string>>(() => new Map(profiles.value.map((p) => [p.id, p.label])));
+const profile_labels = held<Map<string, string>>(() => new Map(profiles.value.map((p) => [p.id, p.label])));
+/** What a row reads of the accounts, without their usage, which moves on its own. */
+const row_profiles = held(() => profiles.value.map(({ id, kind, model_label }) => ({ id, kind, model_label })));
 
 /** The PROFILE column: drawn wherever there is a choice of account (the same
  *  test as the LAUNCH label), on every session row, default included. The rule
@@ -1170,7 +1185,7 @@ const show_who_column = computed<boolean>(() => show_profile_column.value || row
  *  label beside the model it is named for says one thing twice). */
 function row_model(row: RackRow): string | null {
     if (!row.model || row.model === UNKNOWN_MODEL_LABEL) return null;
-    const own = profiles.value.find((p) => p.id === row.profile)?.model_label;
+    const own = row_profiles.value.find((p) => p.id === row.profile)?.model_label;
     return row.model === own ? null : row.model;
 }
 
@@ -1199,7 +1214,7 @@ const KILL_ARM_MS = 4000;
 const complete_delete = useArmedAction(KILL_ARM_MS);
 const complete_delete_armed = complete_delete.armed;
 // Use the band's family classification before search, folds, and the row budget.
-const complete_sessions = computed(() => {
+const complete_sessions = held(() => {
     return rows.value.flatMap((row) => (is_session(row) && row.complete && row.session ? [row.session] : [])).sort();
 });
 const complete_delete_key = computed(() => JSON.stringify(complete_sessions.value));
@@ -1297,15 +1312,13 @@ const worktrees_available = computed<boolean>(() => payload.value?.worktrees !==
 const device_rows = computed<DeviceRow[] | null>(() => payload.value?.devices ?? null);
 // Absent `missions` grows no section. Computed like `device_rows`: the section sits outside the
 // template's payload branch, so it renders before a first payload exists.
-const missions = computed(() => payload.value?.missions ?? null);
+const missions = held(() => payload.value?.missions ?? null);
 const mission_focused = computed(() => payload.value?.focused ?? null);
 // Who can join a mission, under the names their rows wear.
 const mission_sessions = computed(() =>
     (payload.value?.sessions ?? []).filter((row) => row.live).map((row) => ({ session: row.session, label: row.auto_name || row.session }))
 );
-function mission_title(session: string | undefined): string | null {
-    return mission_row_title(payload.value?.missions, session);
-}
+const mission_title = held_by_key((session: string | undefined) => mission_row_title(missions.value ?? undefined, session));
 // ── ADVERSARIAL REVIEW ────────────────────────────────────────────────────────
 //
 // What REVIEW does, and where a report opens: owned by `findings-window.ts` — see the note there. Which sessions have it:
@@ -1314,7 +1327,7 @@ function on_review(command: ReviewsCommand): void {
     press_review(command, send);
 }
 /** The rows REVIEW is drawn on: a turn still running has nothing finished to review. */
-const review_rows = computed<Set<string>>(
+const review_rows = held<Set<string>>(
     () =>
         new Set(
             (payload.value?.sessions ?? [])
@@ -1322,8 +1335,9 @@ const review_rows = computed<Set<string>>(
                 .map((row) => row.session)
         )
 );
+const can_review = held_by_key((session: string) => review_rows.value.has(session));
 /** Each row's newest review, while it is about the work the row still shows. The rest are on the findings page. */
-const row_reviews = computed(() => {
+const row_reviews = held(() => {
     const reviews = payload.value?.reviews;
     return new Map(
         (payload.value?.sessions ?? []).flatMap((row) => {
@@ -1332,6 +1346,7 @@ const row_reviews = computed(() => {
         })
     );
 });
+const review_of = held_by_key((session: string) => row_reviews.value.get(session));
 function send_mission(request: MissionRequest): void {
     send('mission', undefined, JSON.stringify(request));
 }
@@ -1340,7 +1355,7 @@ function send_mission(request: MissionRequest): void {
 //
 // The opened lead row's run, while a decision of it waits on the operator: the DECISIONS card,
 // teleported like the next-step card. No open decision, no card — never an empty box.
-const lead_card = computed<{ run: LeadRun; decisions: Decision[] } | null>(() => {
+const lead_card = held<{ run: LeadRun; decisions: Decision[] } | null>(() => {
     const data = payload.value;
     if (!data?.lead || !data.focused) return null;
     const run = led_run(data.lead, data.sessions.find((row) => row.session === data.focused)?.lead);
@@ -1348,29 +1363,30 @@ const lead_card = computed<{ run: LeadRun; decisions: Decision[] } | null>(() =>
     return run && decisions.length > 0 ? { run, decisions } : null;
 });
 function step_warning_of(row: RackRow) {
-    return row.dim ? null : step_warning(payload.value?.lead, row.lead);
+    return row.dim || !row.lead ? null : step_warning(lead_state.value, row.lead);
 }
 
 // ── COORDINATOR STALLED ────────────────────────────────────────────────────────
 //
 // A wake overdue past the bridge's threshold: owned by bridge/tldrack/lead/stall.py — see the note there. A live
 // lead's row carries it; a run whose lead is gone is drawn on that lead's ended row and its ↺ rows.
-const leadless_stalled = computed(() => leadless_stalls(payload.value?.lead));
+const leadless_stalled = held(() => leadless_stalls(lead_state.value));
 // Ended rows only: a live row without the lead role is someone else wearing the name.
-const ended_sessions = computed(() => new Set((payload.value?.sessions ?? []).filter((s) => !s.live).map((s) => s.session)));
+const ended_sessions = held(() => new Set((payload.value?.sessions ?? []).filter((s) => !s.live).map((s) => s.session)));
+const has_ended = held_by_key((session: string) => ended_sessions.value.has(session));
 function stall_of(row: RackRow): LeadStalled | null {
     if (row.lead) return row.lead.stalled ?? null;
-    if (!row.session || !ended_sessions.value.has(row.session)) return null;
+    if (!row.session || !has_ended(row.session)) return null;
     return leadless_stalled.value.get(row.session) ?? null;
 }
 // ── HELD ────────────────────────────────────────────────────────────────
 //
 // The operator's hold on a run, with its age and what waits behind it: owned by bridge/tldrack/lead/runs.py § A HELD
 // RUN — see the note there. Drawn on the same rows as COORDINATOR STALLED, so a forgotten hold never reads as a calm run.
-const leadless_held = computed(() => leadless_holds(payload.value?.lead));
+const leadless_held = held(() => leadless_holds(lead_state.value));
 function hold_of(row: RackRow): LeadHold | null {
     if (row.lead) return row.lead.hold ?? null;
-    if (!row.session || !ended_sessions.value.has(row.session)) return null;
+    if (!row.session || !has_ended(row.session)) return null;
     return leadless_held.value.get(row.session) ?? null;
 }
 // The tooltip says how long, and HELD's tag its age: `now_s` moves on every payload, and on this timer while any
@@ -1400,7 +1416,7 @@ watch(
 //
 // What the opened row follows: its run's plan for a lead or a worker, else the plan the session last
 // pushed. Drawn without being asked for, and gone for a row that follows nothing: never an empty box.
-const plan_view = computed<PlanCardView | null>(() => {
+const plan_view = held<PlanCardView | null>(() => {
     const data = payload.value;
     const row = data?.focused ? data.sessions.find((session) => session.session === data.focused) : undefined;
     return row ? plan_card(followed_plan(data?.plans, data?.lead, row)) : null;
@@ -1500,16 +1516,17 @@ function press_restore_all(): void {
     restore_all.press(`restore:${restorable_ok.value}`, () => send('restore'));
 }
 
-const worktree_by_session = computed<Map<string, WorktreeRow>>(() => {
+const worktree_by_session = held<Map<string, WorktreeRow>>(() => {
     const map = new Map<string, WorktreeRow>();
     const worktrees = payload.value?.worktrees ?? [];
     // Every managed row under its own derived name first — a row mid-create has
     // no tmux session yet and must still be findable by the ladder below.
     for (const row of worktrees) map.set(row.session, row);
     // Session-to-worktree matching: owned by rack-view.ts.
+    const worktree_of = worktree_lookup(worktrees);
     for (const session of payload.value?.sessions ?? []) {
         if (map.has(session.session)) continue;
-        const row = worktree_for_session(session, worktrees);
+        const row = worktree_of(session);
         if (row) map.set(session.session, row);
     }
     return map;
@@ -1526,7 +1543,7 @@ const worktree_by_session = computed<Map<string, WorktreeRow>>(() => {
  * ONE cause, ONE indicator: this drives the rack row and nothing else, so a
  * create never puts two progress marks on screen at once.
  */
-const create_view_by_session = computed<Map<string, CreateStepView>>(() => {
+const create_view_by_session = held<Map<string, CreateStepView>>(() => {
     const map = new Map<string, CreateStepView>();
     for (const row of payload.value?.worktrees ?? []) {
         const view = create_step_view(row);
@@ -1538,12 +1555,10 @@ const create_view_by_session = computed<Map<string, CreateStepView>>(() => {
 /** A MAP LOOKUP, not a rebuild. The template reads this several times per row,
  *  and `create_step_view` allocates, so calling it per binding per render is
  *  cost for nothing. */
-function create_view(session: string | null | undefined): CreateStepView | undefined {
-    return session ? create_view_by_session.value.get(session) : undefined;
-}
+const create_view = held_by_key((session: string | null | undefined) => (session ? create_view_by_session.value.get(session) : undefined));
 
 /** A create that FAILED — the plugin expires these, so it is not permanent. */
-const create_error_by_session = computed<Map<string, string>>(() => {
+const create_error_by_session = held<Map<string, string>>(() => {
     const map = new Map<string, string>();
     for (const row of payload.value?.worktrees ?? []) {
         if (row.create_status === 'error') map.set(row.session, row.create_error ?? 'create failed');
@@ -1551,9 +1566,9 @@ const create_error_by_session = computed<Map<string, string>>(() => {
     return map;
 });
 
-function create_failure(session: string | null | undefined): string | undefined {
-    return session ? create_error_by_session.value.get(session) : undefined;
-}
+const create_failure = held_by_key((session: string | null | undefined) =>
+    session ? create_error_by_session.value.get(session) : undefined
+);
 
 /** The branches the plugin manages in the repository 🏝 would start in — what `auto_branch` must not hand out
  *  twice. Every repository's when 🏝 names none (a row from an older plugin carries no key either). */
@@ -1584,7 +1599,7 @@ function disarm_worktree(): void {
 
 /** Each worktree row's button, built once per change rather than per binding —
  *  the same reason `create_view` is a map lookup. */
-const worktree_buttons = computed<Map<string, WorktreeButtonView>>(() => {
+const worktree_buttons = held<Map<string, WorktreeButtonView>>(() => {
     const map = new Map<string, WorktreeButtonView>();
     const armed = armed_worktree.value;
     for (const [session, row] of worktree_by_session.value) {
@@ -1593,14 +1608,16 @@ const worktree_buttons = computed<Map<string, WorktreeButtonView>>(() => {
     return map;
 });
 
+const button_of = held_by_key((session: string) => worktree_buttons.value.get(session));
+
 /** Is this row's worktree button armed AS the kind it shows now? */
 function worktree_armed(session: string): boolean {
     const armed = armed_worktree.value;
     return (
         armed?.session === session &&
         armed.path === worktree_by_session.value.get(session)?.path &&
-        armed.kind === worktree_buttons.value.get(session)?.kind &&
-        worktree_buttons.value.get(session)?.press === 'arm'
+        armed.kind === button_of(session)?.kind &&
+        button_of(session)?.press === 'arm'
     );
 }
 
@@ -1722,8 +1739,7 @@ function can_rename(row: RackRow): boolean {
 /** The name box is locked while `/spawn` is still building the session or the
  *  live pane is still loading it — `agent-rack/pane-settle.ts` owns why. */
 function name_locked(row: RackRow): boolean {
-    const data = payload.value;
-    return !!row.session && (row.session === data?.spawning || row.session === data?.pane_loading);
+    return !!row.session && (row.session === spawning.value || row.session === pane_loading.value);
 }
 
 /** The name is a rename door only on the row the terminal shows; on every other row it is part
@@ -1754,7 +1770,7 @@ function playbook_mark_title({ title }: PlaybookSession): string {
 }
 
 function name_title(row: RackRow): string {
-    if (row.session === payload.value?.spawning) return 'Starting — rename once the terminal is up';
+    if (row.session === spawning.value) return 'Starting — rename once the terminal is up';
     const named = row.auto_name ? `${row.playbook ? 'Named by its playbook step' : 'Auto-named by topic'} · ${row.session} · ` : '';
     if (!name_renames(row)) return `${named}Click to show '${row.session}' in the terminal · click again, or right-click, to rename`;
     return name_locked(row) ? `${named}Click to rename once the terminal is up` : `${named}Click to rename '${row.session}'`;
@@ -1840,6 +1856,11 @@ function shows_pause(row: RackRow): boolean {
     return pause_known(row) && (row.paused || can_rename(row));
 }
 
+/** A date becomes a weekday as it comes near (`until_label`), so the tooltip reads `now_s`. */
+function pause_title(row: RackRow): string {
+    return row.paused_until === undefined ? paused_title(undefined) : paused_title(row.paused_until, now_s.value * 1000);
+}
+
 function resume_session(row: RackRow): void {
     if (row.session) send('pause', row.session, pause_value(null));
 }
@@ -1867,11 +1888,12 @@ function save_fold_choices(next: Map<string, boolean>): void {
     }
 }
 /** FIND, ★ and a PR stage open every family (rule 4), so nothing reads as folded while one narrows the list. */
-const folded = computed<Set<string>>(() =>
-    filter_active.value ? new Set() : folded_families(rows.value, payload.value?.task_groups, fold_choices.value)
+const folded = held<Set<string>>(() =>
+    filter_active.value ? new Set() : folded_families(rows.value, task_groups.value, fold_choices.value)
 );
+const folds = held_by_key((node_id: string) => folded.value.has(node_id));
 function is_folded(row: RackRow): boolean {
-    return !!row.node_id && folded.value.has(row.node_id);
+    return !!row.node_id && folds(row.node_id);
 }
 function fold_word(row: RackRow): string {
     return `${is_folded(row) ? 'Open' : 'Fold'} ${row.playbook_group || row.plan_handoff ? 'sessions' : 'workers'}`;
@@ -1880,20 +1902,24 @@ function toggle_family(row: RackRow): void {
     if (row.node_id) save_fold_choices(choose_fold(fold_choices.value, row.node_id, !is_folded(row)));
 }
 function asks_now(row: RackRow): boolean {
-    return row_asks(row, payload.value?.task_groups);
+    return row_asks(row, task_groups.value);
 }
+/** `asks_now` for a drawn row, by its key: a worker's every note moves the groups, and an answer only now and then. */
+const asking = computed(() => new Set(rows.value.filter(asks_now).map(rack_row_key)));
+const draws_asking = held_by_key((key: string) => asking.value.has(key));
 /** What a fold must not hide: owned by `family-fold.ts` (rule 1) — see the note there. */
-const asks_through_fold = computed(() => fold_asks(rows.value, payload.value?.task_groups));
-const fold_readouts = computed<Map<string, FamilyFoldReadout>>(
+const asks_through_fold = held(() => fold_asks(rows.value, task_groups.value));
+const fold_readouts = held<Map<string, FamilyFoldReadout>>(
     () =>
         new Map(
             rows.value.flatMap((row) =>
                 row.kind === 'session' && !row.playbook_group && row.node_id && folded.value.has(row.node_id)
-                    ? [[row.node_id, family_readout(row, rows.value, payload.value?.task_groups, asks_through_fold.value)] as const]
+                    ? [[row.node_id, family_readout(row, rows.value, task_groups.value, asks_through_fold.value)] as const]
                     : []
             )
         )
 );
+const fold_of = held_by_key((node_id: string) => fold_readouts.value.get(node_id));
 // Forget a family's choice once it has been gone a while, read against every session (not the row budget) and
 // only from a bridge that answered: an unreachable one lists nothing, which is not every family closing.
 const fold_absent = new Map<string, number>();
@@ -1904,7 +1930,7 @@ watch(rows, (list) => {
 });
 
 /** What the list renders: the live rows, in the held order while renaming. */
-const shown_rows = computed<RackRow[]>(() => {
+const shown_rows = computed<RackRow[]>((before) => {
     const grouped = attention_rows(
         rows.value,
         asks_now,
@@ -1926,7 +1952,7 @@ const shown_rows = computed<RackRow[]>(() => {
         : filter_active.value
           ? base
           : fold_rows(base, folded.value, asks_through_fold.value);
-    return held_order.value ? hold_row_order(held_order.value, visible) : visible;
+    return hold_rows(before, held_order.value ? hold_row_order(held_order.value, visible) : visible);
 });
 const list_el = ref<HTMLElement | null>(null);
 const jump = ref('');
@@ -1964,8 +1990,8 @@ watch(list_el, (list, _, cleanup) => {
 });
 watch(() => shown_rows.value.findIndex(selected_row), measure_current, { flush: 'post' });
 const pr_panel_prefix = useId();
-const row_groups = computed(() => {
-    const groups = payload.value?.task_groups;
+const row_groups = held(() => {
+    const groups = task_groups.value;
     const parents = new Map<string, { groups: ReturnType<typeof groups_for_parent>; blocked: number }>();
     if (groups?.length) {
         for (const row of shown_rows.value) {
@@ -1976,10 +2002,11 @@ const row_groups = computed(() => {
     }
     return parents;
 });
+const groups_of = held_by_key((node_id: string) => row_groups.value.get(node_id));
 /** The PRs panel's key, or null when the row has none to list: a parent's workers' PRs, or several of the
  *  session's own. One PR is the usual case and the PR button's job, so it adds nothing to the row. */
 function pr_panel_key(row: RackRow): string | null {
-    if (row.node_id && row_groups.value.has(row.node_id)) return row.node_id;
+    if (row.node_id && groups_of(row.node_id)) return row.node_id;
     return row.pr_links ? (row.node_id ?? row.session ?? null) : null;
 }
 // A suggested next step that reached the screen is reported `shown`, once per hash (§ suggested next step).
@@ -2799,10 +2826,6 @@ onUnmounted(() => {
                 @select="send('select', $event)"
             />
 
-            <!-- THE LEDGER GRID. The list is the grid and every session row a
-             subgrid, so the trailing CTX and PROFILE columns are shared by every
-             row: a value there sits at one x however much the row carries before
-             it. Action placement: owned by `AgentRackComponent.vue` — see the `.row__actions` note there. -->
             <ul
                 v-else
                 ref="list_el"
@@ -2810,745 +2833,772 @@ onUnmounted(() => {
                 :class="['rack__list', { 'rack__list--emoji': use_state_emoji, 'rack__list--profiles': show_who_column }]"
                 :style="{ '--rack-profile-chars': profile_column_chars }"
             >
+                <!-- THE LEDGER GRID. The list is the grid and every session row a
+                 subgrid, so the trailing CTX and PROFILE columns are shared by every
+                 row: a value there sits at one x however much the row carries before
+                 it. Action placement: owned by `AgentRackComponent.vue` — see the `.row__actions` note there.
+                 In here and not before the list: a comment ahead of a `v-else` makes a dev build patch all of it unoptimized. -->
                 <!-- Keyed by identity, held in order while renaming: owned by
                  `multi-terminal-layout.ts` `hold_row_order`. -->
-                <li
-                    v-for="row in shown_rows"
-                    :key="rack_row_key(row)"
-                    :class="[
-                        'row',
-                        `row--${row.kind}`,
-                        {
-                            'row--directory': is_directory_heading(row),
-                            'row--service': shows_service_mark(row),
-                            'row--focused': selected_row(row),
-                            'row--playbook': !!row.playbook_group,
-                            'row--idle': row.state === 'free' && !asks_now(row),
-                            'row--asking': asks_now(row),
-                            'row--dim': row.dim && !row.playbook_group,
-                            'row--frozen': frozen,
-                            'row--child': (row.depth ?? 0) > 0,
-                            'row--family': (row.child_count ?? 0) > 0,
-                        },
-                    ]"
-                    :aria-current="selected_row(row) ? 'true' : undefined"
-                    :style="family_depth_style(row)"
-                    @click="press_row(row)"
-                    @contextmenu="
-                        row.kind === 'session' && !row.dim && row.session ? ($event.preventDefault(), start_rename(row.session)) : null
-                    "
-                >
-                    <template v-if="row.kind === 'session'">
-                        <span class="mark">
-                            <span
-                                v-if="!row.playbook_group"
-                                :class="dot_class(row)"
-                                :style="dot_style(row)"
-                                :title="mark_title(row)"
-                                :aria-label="mark_title(row)"
-                                role="img"
-                                >{{ dot_glyph(row) }}</span
-                            >
-                            <!-- Laya's verdict: the turn ended, planned work did not.
-                             `.stop`, or the click also selects the row. -->
-                            <button
-                                v-if="row.session && shows_open_work(row)"
-                                type="button"
-                                class="mark__open-work"
-                                :title="open_work_badge_title(row.open_work?.p, row.open_work?.graded, row.open_work?.labelled)"
-                                :aria-label="open_work_badge_title(row.open_work?.p, row.open_work?.graded, row.open_work?.labelled)"
-                                :aria-expanded="open_work_menu === row.session"
-                                :disabled="frozen"
-                                @click.stop="toggle_open_work_menu(row)"
-                            >
-                                {{ OPEN_WORK_BADGE }}
-                            </button>
-                            <!-- Its children still work: ⏳ in place of ⚠️ (attention.py § 1). -->
-                            <span
-                                v-else-if="row.session && shows_open_work_waiting(row)"
-                                class="mark__open-work"
-                                role="img"
-                                :title="open_work_children_title(row.open_work?.children ?? 0)"
-                                :aria-label="open_work_children_title(row.open_work?.children ?? 0)"
-                                >{{ OPEN_WORK_WAITING_BADGE }}</span
-                            >
-                            <span
-                                v-if="row.stuck && shows_stuck(row)"
-                                class="mark__stuck"
-                                role="img"
-                                :title="stuck_title(row.stuck)"
-                                :aria-label="stuck_title(row.stuck)"
-                                >{{ STUCK_BADGE }}</span
-                            >
-                            <span v-if="row.session && open_work_menu === row.session" class="mark__answers" @click.stop>
-                                <button
-                                    type="button"
-                                    class="fui-btn rack__icon mark__answer"
-                                    title="Seen, not now — its repeats stay quiet until you next prompt this session"
-                                    aria-label="Seen, not now"
-                                    @click.stop="answer_open_work(row, 'snooze_open_work')"
-                                >
-                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPause" /></svg>
-                                </button>
-                                <button
-                                    type="button"
-                                    class="fui-btn rack__icon mark__answer"
-                                    :title="
-                                        row.open_work?.held
-                                            ? 'Not open — clears the ⚠️; no grade is recorded, this turn is held for the blind study'
-                                            : row.open_work?.graded
-                                              ? 'Not open — clears the ⚠️; the grade this turn already has stands (change it on RECENT)'
-                                              : 'Not open — Laya was wrong; clears the ⚠️ and grades it DONE'
-                                    "
-                                    :aria-label="row.open_work?.held ? 'Not open, clear the mark' : 'Not open, Laya was wrong'"
-                                    @click.stop="answer_open_work(row, 'dismiss_open_work')"
-                                >
-                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiClose" /></svg>
-                                </button>
-                                <!-- Held for the blind study (`open_work_held`): said, and nothing to press. -->
+                <RackRowScope v-for="entry in shown_rows" :key="rack_row_key(entry)" v-slot="{ row }" :row="entry">
+                    <li
+                        :class="[
+                            'row',
+                            `row--${row.kind}`,
+                            {
+                                'row--directory': is_directory_heading(row),
+                                'row--service': shows_service_mark(row),
+                                'row--focused': selected_row(row),
+                                'row--playbook': !!row.playbook_group,
+                                'row--idle': row.state === 'free' && !draws_asking(rack_row_key(row)),
+                                'row--asking': draws_asking(rack_row_key(row)),
+                                'row--dim': row.dim && !row.playbook_group,
+                                'row--frozen': frozen,
+                                'row--child': (row.depth ?? 0) > 0,
+                                'row--family': (row.child_count ?? 0) > 0,
+                            },
+                        ]"
+                        :aria-current="selected_row(row) ? 'true' : undefined"
+                        :style="family_depth_style(row)"
+                        @click="press_row(row)"
+                        @contextmenu="
+                            row.kind === 'session' && !row.dim && row.session ? ($event.preventDefault(), start_rename(row.session)) : null
+                        "
+                    >
+                        <template v-if="row.kind === 'session'">
+                            <span class="mark">
                                 <span
-                                    v-if="row.open_work?.held"
-                                    class="mark__held"
-                                    role="note"
-                                    title="Held for the blind study: it takes no grade here"
-                                    aria-label="Held for the blind study: it takes no grade here"
-                                    >HELD</span
+                                    v-if="!row.playbook_group"
+                                    :class="dot_class(row)"
+                                    :style="dot_style(row)"
+                                    :title="mark_title(row)"
+                                    :aria-label="mark_title(row)"
+                                    role="img"
+                                    >{{ dot_glyph(row) }}</span
                                 >
+                                <!-- Laya's verdict: the turn ended, planned work did not.
+                                 `.stop`, or the click also selects the row. -->
                                 <button
-                                    v-else-if="!row.open_work?.graded"
+                                    v-if="row.session && shows_open_work(row)"
                                     type="button"
-                                    class="fui-btn rack__icon mark__answer"
-                                    title="Still open — Laya was right; keeps the ⚠️ and grades it OPEN"
-                                    aria-label="Still open, Laya was right"
-                                    @click.stop="answer_open_work(row, 'confirm_open_work')"
+                                    class="mark__open-work"
+                                    :title="open_work_badge_title(row.open_work?.p, row.open_work?.graded, row.open_work?.labelled)"
+                                    :aria-label="open_work_badge_title(row.open_work?.p, row.open_work?.graded, row.open_work?.labelled)"
+                                    :aria-expanded="open_work_menu === row.session"
+                                    :disabled="frozen"
+                                    @click.stop="toggle_open_work_menu(row)"
                                 >
-                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCheck" /></svg>
+                                    {{ OPEN_WORK_BADGE }}
                                 </button>
-                            </span>
-                        </span>
-
-                        <span class="row__main" :data-agent-role="row.playbook_group ? 'playbook' : row.agent_role">
-                            <!-- Family depth indents the row's LEADING part, never the row: a
-                             padded row would shift its trailing columns too. The mark steps
-                             right `--rack-depth-mark-step` a level, by `translate` — the mark
-                             track is `auto` and shared through the subgrid, so a margin on one
-                             child's mark would widen it for every row and move the lead's mark
-                             with it. This spacer clears that step plus `--rack-depth-name-step`,
-                             so a name keeps its family indent past its own mark. -->
-                            <span v-if="row.depth" class="row__indent" aria-hidden="true">↳</span>
-                            <!-- While the chevron has focus, ← folds and → opens as in a tree. -->
-                            <button
-                                v-if="row.node_id && row.child_count"
-                                type="button"
-                                :class="['fui-btn', 'rack__icon', 'row__family-toggle', { 'row__family-toggle--folded': is_folded(row) }]"
-                                :aria-expanded="!is_folded(row)"
-                                :title="`${fold_word(row)} (${is_folded(row) ? '→' : '←'})`"
-                                :aria-label="`${fold_word(row)}: ${row.auto_name || row.session}`"
-                                aria-keyshortcuts="ArrowLeft ArrowRight"
-                                @click.stop="toggle_family(row)"
-                                @keydown.left.stop.prevent="!is_folded(row) && toggle_family(row)"
-                                @keydown.right.stop.prevent="is_folded(row) && toggle_family(row)"
-                            >
-                                <svg viewBox="0 0 24 24" aria-hidden="true">
-                                    <path
-                                        v-if="row.playbook_group"
-                                        :d="is_folded(row) ? 'M9 5l7 7-7 7-1.5-1.5L13 12 7.5 6.5Z' : 'M5 9l7 7 7-7-1.5-1.5L12 13 6.5 7.5Z'"
-                                    />
-                                    <path v-else :d="is_folded(row) ? mdiUnfoldMoreHorizontal : mdiUnfoldLessHorizontal" /></svg
-                                ><kbd v-if="!row.playbook_group" class="fui-key" aria-hidden="true">{{ is_folded(row) ? '→' : '←' }}</kbd>
-                            </button>
-                            <span
-                                v-if="row.child_count && row.attention_count && !row.playbook_group && !is_folded(row)"
-                                class="fui-tag"
-                                :title="'Sessions in this family waiting for you'"
-                                >{{ row.attention_count }} need you</span
-                            >
-                            <!-- The head of a playbook's sessions: owned by `session-families.ts` — see the note there. -->
-                            <button
-                                v-if="row.playbook_group"
-                                type="button"
-                                class="row__role-mark row__role-mark--door"
-                                :aria-label="group_mark_title(row.playbook_group)"
-                                :title="group_mark_title(row.playbook_group)"
-                                @click.stop="press_row(row)"
-                            >
-                                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="role_icons.playbook" /></svg>
-                            </button>
-                            <!-- `.stop`: the press goes to the board, and the row stays as it is. -->
-                            <button
-                                v-if="row.playbook"
-                                type="button"
-                                class="row__role-mark row__role-mark--door"
-                                :aria-label="playbook_mark_title(row.playbook)"
-                                :title="playbook_mark_title(row.playbook)"
-                                @click.stop="show_board(row.playbook)"
-                            >
-                                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="role_icons.playbook" /></svg>
-                            </button>
-                            <span
-                                v-if="row.agent_role && !(row.playbook && row.agent_role === 'playbook')"
-                                class="row__role-mark"
-                                role="img"
-                                :aria-label="AGENT_ROLE_LABELS[row.agent_role]"
-                                :title="AGENT_ROLE_LABELS[row.agent_role]"
-                            >
-                                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="role_icons[row.agent_role]" /></svg>
-                            </span>
-                            <span
-                                v-if="suggest_close(row) && armed_kill !== row.session && editing !== row.session"
-                                class="fui-tag row__handoff"
-                                title="The coordinator is running this plan. You can close the planner with ✕ and leave the run going."
-                                >Close?</span
-                            >
-                            <span
-                                v-if="step_warning_of(row)"
-                                class="fui-tag row__step-limit"
-                                role="status"
-                                :title="step_warning_of(row)!.title"
-                                :aria-label="step_warning_of(row)!.title"
-                                >STEP LIMIT · {{ step_warning_of(row)!.count }}</span
-                            >
-                            <!-- A wake overdue past the bridge's threshold, until the lead has heard every event: owned by
-                             bridge/tldrack/lead/stall.py — see the note there. -->
-                            <span
-                                v-if="stall_of(row)"
-                                class="fui-tag fui-tag--warn"
-                                role="status"
-                                :title="stalled_title(stall_of(row)!, now_s)"
-                                :aria-label="stalled_title(stall_of(row)!, now_s)"
-                                >COORDINATOR STALLED</span
-                            >
-                            <!-- The operator's hold, its age and what waits behind it: owned by bridge/tldrack/lead/runs.py
-                             § A HELD RUN — see the note there. Amber while a person is waited on. -->
-                            <span
-                                v-if="hold_of(row)"
-                                :class="['fui-tag', { 'fui-tag--warn': hold_blocks(hold_of(row)!) }]"
-                                role="status"
-                                :title="held_title(hold_of(row)!, now_s)"
-                                :aria-label="held_title(hold_of(row)!, now_s)"
-                                >{{ held_label(hold_of(row)!, now_s) }}</span
-                            >
-                            <span v-if="row.missing_parent && !row.playbook_group" class="fui-tag">parent closed</span>
-
-                            <!-- Inline rename. `.stop` on click and keydown is load-bearing:
-                             without it, typing or clicking in the field bubbles to the
-                             row's @click and re-points the live terminal mid-edit.
-                             A FUNCTION ref, not `ref="…"` — a string ref inside v-for
-                             collects into an array, so `.select()` would be undefined. -->
-                            <input
-                                v-if="editing === row.session"
-                                :ref="
-                                    (el) => {
-                                        rename_input = el as HTMLInputElement | null;
-                                    }
-                                "
-                                v-model="draft"
-                                class="row__rename"
-                                :class="{ 'row__rename--bad': rename_error }"
-                                spellcheck="false"
-                                autocomplete="off"
-                                :aria-label="`Rename session ${row.session}`"
-                                @click.stop
-                                @keydown.stop="on_rename_key"
-                                @focus="on_rename_focus"
-                                @blur="on_rename_blur"
-                                @input="rename_error = null"
-                            />
-                            <!-- The name switches, then renames: owned by `on_name_click` — see the
-                             note there. `.stop` keeps the press from also reaching the row. Only a
-                             session `/spawn` is still building disables it; a loading pane must
-                             still take the press it queues. -->
-                            <template v-else>
-                                <span v-if="row.focused && !board" class="row__mark" aria-hidden="true">▶</span>
-                                <!-- The name, then its worktree and PR status: on one line when both fit,
-                                 the status under the name when they do not. -->
-                                <span class="row__title">
+                                <!-- Its children still work: ⏳ in place of ⚠️ (attention.py § 1). -->
+                                <span
+                                    v-else-if="row.session && shows_open_work_waiting(row)"
+                                    class="mark__open-work"
+                                    role="img"
+                                    :title="open_work_children_title(row.open_work?.children ?? 0)"
+                                    :aria-label="open_work_children_title(row.open_work?.children ?? 0)"
+                                    >{{ OPEN_WORK_WAITING_BADGE }}</span
+                                >
+                                <span
+                                    v-if="row.stuck && shows_stuck(row)"
+                                    class="mark__stuck"
+                                    role="img"
+                                    :title="stuck_title(row.stuck)"
+                                    :aria-label="stuck_title(row.stuck)"
+                                    >{{ STUCK_BADGE }}</span
+                                >
+                                <span v-if="row.session && open_work_menu === row.session" class="mark__answers" @click.stop>
                                     <button
-                                        v-if="can_rename(row)"
                                         type="button"
-                                        class="row__name"
-                                        :class="{ 'row__name--door': name_renames(row), 'row__name--locked': name_locked(row) }"
-                                        :disabled="frozen || row.session === payload?.spawning"
-                                        :title="name_title(row)"
-                                        :aria-label="
-                                            name_locked(row)
-                                                ? name_title(row)
-                                                : name_renames(row)
-                                                  ? `Rename session ${row.session}`
-                                                  : `Show session ${row.session} in the terminal`
-                                        "
-                                        @click.stop="on_name_click(row, $event)"
+                                        class="fui-btn rack__icon mark__answer"
+                                        title="Seen, not now — its repeats stay quiet until you next prompt this session"
+                                        aria-label="Seen, not now"
+                                        @click.stop="answer_open_work(row, 'snooze_open_work')"
                                     >
-                                        {{ row.auto_name || row.session }}
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPause" /></svg>
                                     </button>
-                                    <span v-else class="row__name row__name--static">{{ row.auto_name || row.session }}</span>
-                                    <IslandMark v-if="row.island" :island="row.island" fit />
-                                </span>
-                                <span
-                                    v-if="row.node_id && !fold_readouts.has(row.node_id) && row_groups.get(row.node_id)?.blocked"
-                                    class="fui-tag fui-tag--warn"
-                                    >{{ row_groups.get(row.node_id)!.blocked }} blocked</span
-                                >
-                                <span v-if="row.starred" class="row__star-mark" role="img" aria-label="Starred session">
-                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiStar" /></svg>
-                                </span>
-                                <span
-                                    v-if="row.paused"
-                                    class="row__pause-mark"
-                                    role="img"
-                                    :title="paused_title(row.paused_until)"
-                                    :aria-label="paused_title(row.paused_until)"
-                                >
-                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPauseCircle" /></svg>
-                                </span>
-                                <span
-                                    v-if="mission_title(row.session)"
-                                    class="row__mission"
-                                    :title="mission_title(row.session) ?? undefined"
-                                    :aria-label="mission_title(row.session) ?? undefined"
-                                    >◆</span
-                                >
-                                <span
-                                    v-if="row.playbook_group && session_stats === 'on'"
-                                    class="row__progress"
-                                    :title="row.child_count === 1 ? '1 session' : row.child_count + ' sessions'"
-                                    >{{ row.child_count }}</span
-                                >
-                                <span
-                                    v-if="row.playbook_group && row.attention_count"
-                                    class="fui-tag fui-tag--warn"
-                                    :title="row.attention_count + (row.attention_count === 1 ? ' needs you' : ' need you')"
-                                    >! {{ row.attention_count }}</span
-                                >
-                                <!-- The count, beside the mission it may serve; its open item is the title.
-                                 Chosen by `terminal-status-logic.ts::parse_row_progress`. -->
-                                <span
-                                    v-if="role_segment(row, 'progress')"
-                                    class="row__progress"
-                                    role="img"
-                                    :title="role_segment(row, 'progress')!.title"
-                                    :aria-label="role_segment(row, 'progress')!.title"
-                                    >{{ role_segment(row, 'progress')!.text }}</span
-                                >
-                                <span v-if="detail_segments(row).length" class="row__text">
-                                    <!-- The unusual model, inline ONLY while the rack is
-                                     too narrow for the MODEL readout (`.row__model`). -->
-                                    <span v-if="role_segment(row, 'model')" class="row__model-inline"
-                                        >{{ role_segment(row, 'model')!.text
-                                        }}<template v-if="detail_segments(row).length">{{ ' · ' }}</template></span
+                                    <button
+                                        type="button"
+                                        class="fui-btn rack__icon mark__answer"
+                                        :title="
+                                            row.open_work?.held
+                                                ? 'Not open — clears the ⚠️; no grade is recorded, this turn is held for the blind study'
+                                                : row.open_work?.graded
+                                                  ? 'Not open — clears the ⚠️; the grade this turn already has stands (change it on RECENT)'
+                                                  : 'Not open — Laya was wrong; clears the ⚠️ and grades it DONE'
+                                        "
+                                        :aria-label="row.open_work?.held ? 'Not open, clear the mark' : 'Not open, Laya was wrong'"
+                                        @click.stop="answer_open_work(row, 'dismiss_open_work')"
                                     >
-                                    <template v-for="(segment, s) in detail_segments(row)" :key="s">
-                                        <span v-if="s > 0">{{ ' · ' }}</span>
-                                        <span
-                                            v-if="segment.tone"
-                                            :class="['row__ctx', `row__ctx--${segment.tone}`]"
-                                            :title="segment.title"
-                                            >{{ segment.text }}</span
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiClose" /></svg>
+                                    </button>
+                                    <!-- Held for the blind study (`open_work_held`): said, and nothing to press. -->
+                                    <span
+                                        v-if="row.open_work?.held"
+                                        class="mark__held"
+                                        role="note"
+                                        title="Held for the blind study: it takes no grade here"
+                                        aria-label="Held for the blind study: it takes no grade here"
+                                        >HELD</span
+                                    >
+                                    <button
+                                        v-else-if="!row.open_work?.graded"
+                                        type="button"
+                                        class="fui-btn rack__icon mark__answer"
+                                        title="Still open — Laya was right; keeps the ⚠️ and grades it OPEN"
+                                        aria-label="Still open, Laya was right"
+                                        @click.stop="answer_open_work(row, 'confirm_open_work')"
+                                    >
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiCheck" /></svg>
+                                    </button>
+                                </span>
+                            </span>
+
+                            <span class="row__main" :data-agent-role="row.playbook_group ? 'playbook' : row.agent_role">
+                                <!-- Family depth indents the row's LEADING part, never the row: a
+                                 padded row would shift its trailing columns too. The mark steps
+                                 right `--rack-depth-mark-step` a level, by `translate` — the mark
+                                 track is `auto` and shared through the subgrid, so a margin on one
+                                 child's mark would widen it for every row and move the lead's mark
+                                 with it. This spacer clears that step plus `--rack-depth-name-step`,
+                                 so a name keeps its family indent past its own mark. -->
+                                <span v-if="row.depth" class="row__indent" aria-hidden="true">↳</span>
+                                <!-- While the chevron has focus, ← folds and → opens as in a tree. -->
+                                <button
+                                    v-if="row.node_id && row.child_count"
+                                    type="button"
+                                    :class="[
+                                        'fui-btn',
+                                        'rack__icon',
+                                        'row__family-toggle',
+                                        { 'row__family-toggle--folded': is_folded(row) },
+                                    ]"
+                                    :aria-expanded="!is_folded(row)"
+                                    :title="`${fold_word(row)} (${is_folded(row) ? '→' : '←'})`"
+                                    :aria-label="`${fold_word(row)}: ${row.auto_name || row.session}`"
+                                    aria-keyshortcuts="ArrowLeft ArrowRight"
+                                    @click.stop="toggle_family(row)"
+                                    @keydown.left.stop.prevent="!is_folded(row) && toggle_family(row)"
+                                    @keydown.right.stop.prevent="is_folded(row) && toggle_family(row)"
+                                >
+                                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                                        <path
+                                            v-if="row.playbook_group"
+                                            :d="
+                                                is_folded(row)
+                                                    ? 'M9 5l7 7-7 7-1.5-1.5L13 12 7.5 6.5Z'
+                                                    : 'M5 9l7 7 7-7-1.5-1.5L12 13 6.5 7.5Z'
+                                            "
+                                        />
+                                        <path v-else :d="is_folded(row) ? mdiUnfoldMoreHorizontal : mdiUnfoldLessHorizontal" /></svg
+                                    ><kbd v-if="!row.playbook_group" class="fui-key" aria-hidden="true">{{
+                                        is_folded(row) ? '→' : '←'
+                                    }}</kbd>
+                                </button>
+                                <span
+                                    v-if="row.child_count && row.attention_count && !row.playbook_group && !is_folded(row)"
+                                    class="fui-tag"
+                                    :title="'Sessions in this family waiting for you'"
+                                    >{{ row.attention_count }} need you</span
+                                >
+                                <!-- The head of a playbook's sessions: owned by `session-families.ts` — see the note there. -->
+                                <button
+                                    v-if="row.playbook_group"
+                                    type="button"
+                                    class="row__role-mark row__role-mark--door"
+                                    :aria-label="group_mark_title(row.playbook_group)"
+                                    :title="group_mark_title(row.playbook_group)"
+                                    @click.stop="press_row(row)"
+                                >
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="role_icons.playbook" /></svg>
+                                </button>
+                                <!-- `.stop`: the press goes to the board, and the row stays as it is. -->
+                                <button
+                                    v-if="row.playbook"
+                                    type="button"
+                                    class="row__role-mark row__role-mark--door"
+                                    :aria-label="playbook_mark_title(row.playbook)"
+                                    :title="playbook_mark_title(row.playbook)"
+                                    @click.stop="show_board(row.playbook)"
+                                >
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="role_icons.playbook" /></svg>
+                                </button>
+                                <span
+                                    v-if="row.agent_role && !(row.playbook && row.agent_role === 'playbook')"
+                                    class="row__role-mark"
+                                    role="img"
+                                    :aria-label="AGENT_ROLE_LABELS[row.agent_role]"
+                                    :title="AGENT_ROLE_LABELS[row.agent_role]"
+                                >
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="role_icons[row.agent_role]" /></svg>
+                                </span>
+                                <span
+                                    v-if="suggest_close(row) && armed_kill !== row.session && editing !== row.session"
+                                    class="fui-tag row__handoff"
+                                    title="The coordinator is running this plan. You can close the planner with ✕ and leave the run going."
+                                    >Close?</span
+                                >
+                                <span
+                                    v-if="step_warning_of(row)"
+                                    class="fui-tag row__step-limit"
+                                    role="status"
+                                    :title="step_warning_of(row)!.title"
+                                    :aria-label="step_warning_of(row)!.title"
+                                    >STEP LIMIT · {{ step_warning_of(row)!.count }}</span
+                                >
+                                <!-- A wake overdue past the bridge's threshold, until the lead has heard every event: owned by
+                                 bridge/tldrack/lead/stall.py — see the note there. -->
+                                <span
+                                    v-if="stall_of(row)"
+                                    class="fui-tag fui-tag--warn"
+                                    role="status"
+                                    :title="stalled_title(stall_of(row)!, now_s)"
+                                    :aria-label="stalled_title(stall_of(row)!, now_s)"
+                                    >COORDINATOR STALLED</span
+                                >
+                                <!-- The operator's hold, its age and what waits behind it: owned by bridge/tldrack/lead/runs.py
+                                 § A HELD RUN — see the note there. Amber while a person is waited on. -->
+                                <span
+                                    v-if="hold_of(row)"
+                                    :class="['fui-tag', { 'fui-tag--warn': hold_blocks(hold_of(row)!) }]"
+                                    role="status"
+                                    :title="held_title(hold_of(row)!, now_s)"
+                                    :aria-label="held_title(hold_of(row)!, now_s)"
+                                    >{{ held_label(hold_of(row)!, now_s) }}</span
+                                >
+                                <span v-if="row.missing_parent && !row.playbook_group" class="fui-tag">parent closed</span>
+
+                                <!-- Inline rename. `.stop` on click and keydown is load-bearing:
+                                 without it, typing or clicking in the field bubbles to the
+                                 row's @click and re-points the live terminal mid-edit.
+                                 A FUNCTION ref, not `ref="…"` — a string ref inside v-for
+                                 collects into an array, so `.select()` would be undefined. -->
+                                <input
+                                    v-if="editing === row.session"
+                                    :ref="
+                                        (el) => {
+                                            rename_input = el as HTMLInputElement | null;
+                                        }
+                                    "
+                                    v-model="draft"
+                                    class="row__rename"
+                                    :class="{ 'row__rename--bad': rename_error }"
+                                    spellcheck="false"
+                                    autocomplete="off"
+                                    :aria-label="`Rename session ${row.session}`"
+                                    @click.stop
+                                    @keydown.stop="on_rename_key"
+                                    @focus="on_rename_focus"
+                                    @blur="on_rename_blur"
+                                    @input="rename_error = null"
+                                />
+                                <!-- The name switches, then renames: owned by `on_name_click` — see the
+                                 note there. `.stop` keeps the press from also reaching the row. Only a
+                                 session `/spawn` is still building disables it; a loading pane must
+                                 still take the press it queues. -->
+                                <template v-else>
+                                    <span v-if="row.focused && !board" class="row__mark" aria-hidden="true">▶</span>
+                                    <!-- The name, then its worktree and PR status: on one line when both fit,
+                                     the status under the name when they do not. -->
+                                    <span class="row__title">
+                                        <button
+                                            v-if="can_rename(row)"
+                                            type="button"
+                                            class="row__name"
+                                            :class="{ 'row__name--door': name_renames(row), 'row__name--locked': name_locked(row) }"
+                                            :disabled="frozen || row.session === spawning"
+                                            :title="name_title(row)"
+                                            :aria-label="
+                                                name_locked(row)
+                                                    ? name_title(row)
+                                                    : name_renames(row)
+                                                      ? `Rename session ${row.session}`
+                                                      : `Show session ${row.session} in the terminal`
+                                            "
+                                            @click.stop="on_name_click(row, $event)"
                                         >
-                                        <span v-else-if="segment.title" :title="segment.title">{{ segment.text }}</span>
-                                        <template v-else>{{ segment.text }}</template>
+                                            {{ row.auto_name || row.session }}
+                                        </button>
+                                        <span v-else class="row__name row__name--static">{{ row.auto_name || row.session }}</span>
+                                        <IslandMark v-if="row.island" :island="row.island" fit />
+                                    </span>
+                                    <span
+                                        v-if="row.node_id && !fold_of(row.node_id) && groups_of(row.node_id)?.blocked"
+                                        class="fui-tag fui-tag--warn"
+                                        >{{ groups_of(row.node_id)!.blocked }} blocked</span
+                                    >
+                                    <span v-if="row.starred" class="row__star-mark" role="img" aria-label="Starred session">
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiStar" /></svg>
+                                    </span>
+                                    <span
+                                        v-if="row.paused"
+                                        class="row__pause-mark"
+                                        role="img"
+                                        :title="pause_title(row)"
+                                        :aria-label="pause_title(row)"
+                                    >
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPauseCircle" /></svg>
+                                    </span>
+                                    <span
+                                        v-if="mission_title(row.session)"
+                                        class="row__mission"
+                                        :title="mission_title(row.session) ?? undefined"
+                                        :aria-label="mission_title(row.session) ?? undefined"
+                                        >◆</span
+                                    >
+                                    <span
+                                        v-if="row.playbook_group && session_stats === 'on'"
+                                        class="row__progress"
+                                        :title="row.child_count === 1 ? '1 session' : row.child_count + ' sessions'"
+                                        >{{ row.child_count }}</span
+                                    >
+                                    <span
+                                        v-if="row.playbook_group && row.attention_count"
+                                        class="fui-tag fui-tag--warn"
+                                        :title="row.attention_count + (row.attention_count === 1 ? ' needs you' : ' need you')"
+                                        >! {{ row.attention_count }}</span
+                                    >
+                                    <!-- The count, beside the mission it may serve; its open item is the title.
+                                     Chosen by `terminal-status-logic.ts::parse_row_progress`. -->
+                                    <span
+                                        v-if="role_segment(row, 'progress')"
+                                        class="row__progress"
+                                        role="img"
+                                        :title="role_segment(row, 'progress')!.title"
+                                        :aria-label="role_segment(row, 'progress')!.title"
+                                        >{{ role_segment(row, 'progress')!.text }}</span
+                                    >
+                                    <span v-if="detail_segments(row).length" class="row__text">
+                                        <!-- The unusual model, inline ONLY while the rack is
+                                         too narrow for the MODEL readout (`.row__model`). -->
+                                        <span v-if="role_segment(row, 'model')" class="row__model-inline"
+                                            >{{ role_segment(row, 'model')!.text
+                                            }}<template v-if="detail_segments(row).length">{{ ' · ' }}</template></span
+                                        >
+                                        <template v-for="(segment, s) in detail_segments(row)" :key="s">
+                                            <span v-if="s > 0">{{ ' · ' }}</span>
+                                            <span
+                                                v-if="segment.tone"
+                                                :class="['row__ctx', `row__ctx--${segment.tone}`]"
+                                                :title="segment.title"
+                                                >{{ segment.text }}</span
+                                            >
+                                            <span v-else-if="segment.title" :title="segment.title">{{ segment.text }}</span>
+                                            <template v-else>{{ segment.text }}</template>
+                                        </template>
+                                    </span>
+                                </template>
+
+                                <span v-if="(row.actions.length || pr_panel_key(row)) && editing !== row.session" class="row__actions">
+                                    <button
+                                        v-if="shows_star(row)"
+                                        type="button"
+                                        :class="['row__star', 'rack__icon', { 'row__star--on': row.starred }]"
+                                        :disabled="frozen"
+                                        :aria-pressed="row.starred === true"
+                                        :title="star_title(row.starred === true)"
+                                        :aria-label="star_title(row.starred === true)"
+                                        @click.stop="toggle_star(row)"
+                                    >
+                                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                                            <path :d="row.starred ? mdiStar : mdiStarOutline" />
+                                        </svg>
+                                    </button>
+                                    <!-- ⏸: a paused row resumes in one press; any other opens how long. -->
+                                    <button
+                                        v-if="shows_pause(row) && row.paused"
+                                        type="button"
+                                        class="row__star row__pause row__pause--on rack__icon"
+                                        :disabled="frozen"
+                                        aria-pressed="true"
+                                        :title="pause_button_title(true)"
+                                        :aria-label="pause_button_title(true)"
+                                        @click.stop="resume_session(row)"
+                                    >
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPauseCircle" /></svg>
+                                    </button>
+                                    <template v-else-if="shows_pause(row)">
+                                        <button
+                                            type="button"
+                                            class="row__star row__pause rack__icon"
+                                            :disabled="frozen"
+                                            aria-pressed="false"
+                                            :popovertarget="pause_panel_prefix + row.session"
+                                            :title="pause_button_title(false)"
+                                            :aria-label="pause_button_title(false)"
+                                            @click.stop
+                                        >
+                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPauseCircleOutline" /></svg>
+                                        </button>
+                                        <div
+                                            :id="pause_panel_prefix + row.session"
+                                            popover="auto"
+                                            role="menu"
+                                            :aria-label="`Pause ${row.auto_name || row.session}`"
+                                            class="pause-menu"
+                                            @click.stop
+                                            @contextmenu.stop
+                                        >
+                                            <strong>PAUSE</strong>
+                                            <button
+                                                v-for="choice in PAUSE_CHOICES"
+                                                :key="choice.key"
+                                                type="button"
+                                                role="menuitem"
+                                                class="pause-menu__choice"
+                                                :disabled="frozen"
+                                                @click.stop="pause_session(row, choice.key, $event)"
+                                            >
+                                                {{ choice.label }}
+                                            </button>
+                                        </div>
+                                    </template>
+                                    <!-- PR / CLEAN. Deliberately NOT a `RackActionId`: that union
+                                     is the per-row action set, where `kill` must stay last
+                                     (pinned by a test). Only this surface needs it.
+                                     Label, title and press: `rack-view.ts::worktree_button_view`. -->
+                                    <button
+                                        v-if="row.session && button_of(row.session) && !create_view(row.session)"
+                                        :class="[
+                                            'row__btn',
+                                            'row__btn--pr',
+                                            {
+                                                'row__btn--armed': worktree_armed(row.session),
+                                                'row__btn--pr-open': button_of(row.session)!.tone === 'open',
+                                                'row__btn--danger': button_of(row.session)!.tone === 'error',
+                                            },
+                                        ]"
+                                        :disabled="frozen || button_of(row.session)!.press === 'none'"
+                                        :title="button_of(row.session)!.title"
+                                        @click.stop="on_worktree_click(row.session)"
+                                    >
+                                        {{ button_of(row.session)!.label }}
+                                    </button>
+                                    <template v-if="pr_panel_key(row)">
+                                        <button
+                                            type="button"
+                                            class="row__btn"
+                                            :popovertarget="pr_panel_prefix + pr_panel_key(row)"
+                                            aria-label="All pull requests"
+                                            title="All pull requests"
+                                            @click.stop
+                                        >
+                                            PRs
+                                        </button>
+                                        <div
+                                            :id="pr_panel_prefix + pr_panel_key(row)"
+                                            popover="auto"
+                                            role="region"
+                                            aria-label="All pull requests"
+                                            class="worker-prs"
+                                            @click.stop
+                                            @contextmenu.stop
+                                        >
+                                            <template v-if="row.pr_links">
+                                                <strong>This session</strong>
+                                                <ul class="worker-prs__own">
+                                                    <li v-for="link in row.pr_links" :key="link.url">
+                                                        <a :href="link.url" :title="link.url" target="_blank" rel="noopener noreferrer"
+                                                            >{{ pr_link_label(link, row.pr_links) }} ↗</a
+                                                        >
+                                                    </li>
+                                                </ul>
+                                            </template>
+                                            <template v-if="row.node_id && groups_of(row.node_id)">
+                                                <strong>Worker pull requests</strong>
+                                                <TaskGroupBar
+                                                    v-for="group in groups_of(row.node_id)!.groups"
+                                                    :key="group.id"
+                                                    :group="group"
+                                                    :disabled="frozen"
+                                                    expanded
+                                                    @control="(id, action) => send('group_control', id, action)"
+                                                />
+                                            </template>
+                                        </div>
+                                    </template>
+                                    <template v-for="action in visible_actions(row)" :key="action">
+                                        <!-- REVIEW: no `RackActionId`, for the PR button's reason above. It starts nothing. -->
+                                        <button
+                                            v-if="row.session && can_review(row.session)"
+                                            type="button"
+                                            class="row__btn row__btn--review"
+                                            :disabled="frozen"
+                                            title="Adversarial review: a second model tries to prove this session’s pull request, branch or last turn wrong. Shows what it reads, the model and the usage first"
+                                            :aria-label="`Adversarial review of ${row.auto_name || row.session}`"
+                                            @click.stop="ask_for_review(reviewable_lineage(payload, row.session))"
+                                        >
+                                            REVIEW
+                                        </button>
+                                        <!-- LABEL, beside the ✕: grade this session's marks and its name on the REVIEW page.
+                                         Not a `RackActionId` for the PR button's reason above. -->
+                                        <button
+                                            v-if="can_label(row, row_profiles)"
+                                            type="button"
+                                            class="row__btn row__btn--label rack__icon"
+                                            :title="label_title(row)"
+                                            :aria-label="label_title(row)"
+                                            @click.stop="open_label(row)"
+                                        >
+                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiThumbsUpDown" /></svg>
+                                        </button>
+                                        <button
+                                            :class="['row__btn', 'row__btn--danger', { 'row__btn--armed': armed_kill === row.session }]"
+                                            :disabled="frozen"
+                                            :title="action_title(row)"
+                                            @click.stop="on_kill_click(row)"
+                                        >
+                                            {{ armed_kill === row.session ? 'CLOSE?' : '✕' }}
+                                        </button>
                                     </template>
                                 </span>
+                            </span>
+
+                            <!-- CTX: context left, the number only — the column says what
+                             it is, the title says it in words. Amber ≤25, red ≤10. -->
+                            <span
+                                v-if="!shows_service_mark(row) && role_segment(row, 'context')"
+                                :class="['row__ctx-col', `row__ctx--${role_segment(row, 'context')!.tone}`]"
+                                :title="`${role_segment(row, 'context')!.text.replace(' left', '')} of the context window left`"
+                                >{{ role_segment(row, 'context')!.text.replace(' left', '') }}</span
+                            >
+                            <span v-else-if="!row.playbook_group && !shows_service_mark(row)" class="row__ctx-col" />
+
+                            <!-- PROFILE: every row, so the column reads top to bottom;
+                             `—` is "no account on record", never a blank. -->
+                            <span v-if="show_who_column && !row.playbook_group && !shows_service_mark(row)" class="row__who">
+                                <!-- MODEL: every live row, when the rack is wide enough
+                                 (the container query on `.row__model`). -->
+                                <span v-if="row_model(row)" class="row__model" :title="`Running ${row_model(row)}`">{{
+                                    row_model(row)
+                                }}</span>
+                                <span
+                                    v-if="show_profile_column"
+                                    :class="['row__profile', { 'row__profile--none': !row_profile_label(row) }]"
+                                    :title="
+                                        row_profile_label(row)
+                                            ? `Launched as ${row_profile_label(row)}`
+                                            : 'Launched outside the rack — account unknown'
+                                    "
+                                    >{{ row_profile_label(row) ?? '—' }}</span
+                                >
+                            </span>
+
+                            <!-- One slot under the name for whatever the
+                             row has to say at length — the rename error, the attention
+                             message, the cut-off reason, or create progress. A long
+                             string squeezed into the row strip would ellipsize the
+                             name exactly when you most want to read it. -->
+                            <span v-if="editing === row.session && rename_error" class="row__line2 row__rename-error">{{
+                                rename_error
+                            }}</span>
+                            <!-- A search found this row by what was SAID in it: the line that matched, its
+                             terms marked. Ahead of the rest while the box has text, because it is the
+                             one thing that says why this row is here. Text nodes and marks only. -->
+                            <span v-else-if="chat_hit(row)" class="row__line2 row__said" :title="chat_hit_title(chat_hit(row)!)">
+                                <template
+                                    v-for="(part, i) in highlight_terms(
+                                        focus_snippet(chat_hit(row)!.snippet, session_search),
+                                        session_search
+                                    )"
+                                    :key="i"
+                                    ><mark v-if="part.match">{{ part.text }}</mark
+                                    ><template v-else>{{ part.text }}</template></template
+                                >
+                            </span>
+                            <template v-else-if="create_view(row.session)">
+                                <!-- Create progress. A determinate `.fui-meter`, because the
+                                 step count is known — a ratio against a limit is what that
+                                 primitive is for, and it replaces the progress SENTENCE
+                                 rather than sitting beside one.
+                                 The marching fill is a LOOP, and that is the one
+                                 exception to "nothing idles": a frozen spinner
+                                 communicates nothing (WCAG 2.2.2). It stops dead when the
+                                 step lands. Do NOT delete it as ambient motion. Owner:
+                                 styles/fui-panel.css — see the note there. -->
+                                <span class="row__line2 row__creating fui-techtext">
+                                    creating · {{ create_view(row.session)!.label }}
+                                </span>
+                                <span
+                                    class="row__line2 fui-meter fui-meter--march row__creating-meter"
+                                    role="progressbar"
+                                    :aria-label="`Creating worktree: step ${create_view(row.session)!.step_index} of ${create_view(row.session)!.step_total}`"
+                                    :aria-valuenow="create_view(row.session)!.step_index"
+                                    :aria-valuemin="1"
+                                    :aria-valuemax="create_view(row.session)!.step_total"
+                                >
+                                    <i
+                                        class="fui-meter__fill"
+                                        :style="{
+                                            width: `${(create_view(row.session)!.step_index / create_view(row.session)!.step_total) * 100}%`,
+                                        }"
+                                    />
+                                </span>
                             </template>
-
-                            <span v-if="(row.actions.length || pr_panel_key(row)) && editing !== row.session" class="row__actions">
-                                <button
-                                    v-if="shows_star(row)"
-                                    type="button"
-                                    :class="['row__star', 'rack__icon', { 'row__star--on': row.starred }]"
-                                    :disabled="frozen"
-                                    :aria-pressed="row.starred === true"
-                                    :title="star_title(row.starred === true)"
-                                    :aria-label="star_title(row.starred === true)"
-                                    @click.stop="toggle_star(row)"
-                                >
-                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="row.starred ? mdiStar : mdiStarOutline" /></svg>
-                                </button>
-                                <!-- ⏸: a paused row resumes in one press; any other opens how long. -->
-                                <button
-                                    v-if="shows_pause(row) && row.paused"
-                                    type="button"
-                                    class="row__star row__pause row__pause--on rack__icon"
-                                    :disabled="frozen"
-                                    aria-pressed="true"
-                                    :title="pause_button_title(true)"
-                                    :aria-label="pause_button_title(true)"
-                                    @click.stop="resume_session(row)"
-                                >
-                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPauseCircle" /></svg>
-                                </button>
-                                <template v-else-if="shows_pause(row)">
-                                    <button
-                                        type="button"
-                                        class="row__star row__pause rack__icon"
-                                        :disabled="frozen"
-                                        aria-pressed="false"
-                                        :popovertarget="pause_panel_prefix + row.session"
-                                        :title="pause_button_title(false)"
-                                        :aria-label="pause_button_title(false)"
-                                        @click.stop
-                                    >
-                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiPauseCircleOutline" /></svg>
-                                    </button>
-                                    <div
-                                        :id="pause_panel_prefix + row.session"
-                                        popover="auto"
-                                        role="menu"
-                                        :aria-label="`Pause ${row.auto_name || row.session}`"
-                                        class="pause-menu"
-                                        @click.stop
-                                        @contextmenu.stop
-                                    >
-                                        <strong>PAUSE</strong>
-                                        <button
-                                            v-for="choice in PAUSE_CHOICES"
-                                            :key="choice.key"
-                                            type="button"
-                                            role="menuitem"
-                                            class="pause-menu__choice"
-                                            :disabled="frozen"
-                                            @click.stop="pause_session(row, choice.key, $event)"
-                                        >
-                                            {{ choice.label }}
-                                        </button>
-                                    </div>
-                                </template>
-                                <!-- PR / CLEAN. Deliberately NOT a `RackActionId`: that union
-                                 is the per-row action set, where `kill` must stay last
-                                 (pinned by a test). Only this surface needs it.
-                                 Label, title and press: `rack-view.ts::worktree_button_view`. -->
-                                <button
-                                    v-if="row.session && worktree_buttons.get(row.session) && !create_view(row.session)"
-                                    :class="[
-                                        'row__btn',
-                                        'row__btn--pr',
-                                        {
-                                            'row__btn--armed': worktree_armed(row.session),
-                                            'row__btn--pr-open': worktree_buttons.get(row.session)!.tone === 'open',
-                                            'row__btn--danger': worktree_buttons.get(row.session)!.tone === 'error',
-                                        },
-                                    ]"
-                                    :disabled="frozen || worktree_buttons.get(row.session)!.press === 'none'"
-                                    :title="worktree_buttons.get(row.session)!.title"
-                                    @click.stop="on_worktree_click(row.session)"
-                                >
-                                    {{ worktree_buttons.get(row.session)!.label }}
-                                </button>
-                                <template v-if="pr_panel_key(row)">
-                                    <button
-                                        type="button"
-                                        class="row__btn"
-                                        :popovertarget="pr_panel_prefix + pr_panel_key(row)"
-                                        aria-label="All pull requests"
-                                        title="All pull requests"
-                                        @click.stop
-                                    >
-                                        PRs
-                                    </button>
-                                    <div
-                                        :id="pr_panel_prefix + pr_panel_key(row)"
-                                        popover="auto"
-                                        role="region"
-                                        aria-label="All pull requests"
-                                        class="worker-prs"
-                                        @click.stop
-                                        @contextmenu.stop
-                                    >
-                                        <template v-if="row.pr_links">
-                                            <strong>This session</strong>
-                                            <ul class="worker-prs__own">
-                                                <li v-for="link in row.pr_links" :key="link.url">
-                                                    <a :href="link.url" :title="link.url" target="_blank" rel="noopener noreferrer"
-                                                        >{{ pr_link_label(link, row.pr_links) }} ↗</a
-                                                    >
-                                                </li>
-                                            </ul>
-                                        </template>
-                                        <template v-if="row.node_id && row_groups.has(row.node_id)">
-                                            <strong>Worker pull requests</strong>
-                                            <TaskGroupBar
-                                                v-for="group in row_groups.get(row.node_id)!.groups"
-                                                :key="group.id"
-                                                :group="group"
-                                                :disabled="frozen"
-                                                expanded
-                                                @control="(id, action) => send('group_control', id, action)"
-                                            />
-                                        </template>
-                                    </div>
-                                </template>
-                                <template v-for="action in visible_actions(row)" :key="action">
-                                    <!-- REVIEW: no `RackActionId`, for the PR button's reason above. It starts nothing. -->
-                                    <button
-                                        v-if="row.session && review_rows.has(row.session)"
-                                        type="button"
-                                        class="row__btn row__btn--review"
-                                        :disabled="frozen"
-                                        title="Adversarial review: a second model tries to prove this session’s pull request, branch or last turn wrong. Shows what it reads, the model and the usage first"
-                                        :aria-label="`Adversarial review of ${row.auto_name || row.session}`"
-                                        @click.stop="ask_for_review(reviewable_lineage(payload, row.session))"
-                                    >
-                                        REVIEW
-                                    </button>
-                                    <!-- LABEL, beside the ✕: grade this session's marks and its name on the REVIEW page.
-                                     Not a `RackActionId` for the PR button's reason above. -->
-                                    <button
-                                        v-if="can_label(row, profiles)"
-                                        type="button"
-                                        class="row__btn row__btn--label rack__icon"
-                                        :title="label_title(row)"
-                                        :aria-label="label_title(row)"
-                                        @click.stop="open_label(row)"
-                                    >
-                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiThumbsUpDown" /></svg>
-                                    </button>
-                                    <button
-                                        :class="['row__btn', 'row__btn--danger', { 'row__btn--armed': armed_kill === row.session }]"
-                                        :disabled="frozen"
-                                        :title="action_title(row)"
-                                        @click.stop="on_kill_click(row)"
-                                    >
-                                        {{ armed_kill === row.session ? 'CLOSE?' : '✕' }}
-                                    </button>
-                                </template>
+                            <!-- A create that failed. Terminal, but not permanent: the
+                             plugin expires these, and pressing 🏝 on the same branch
+                             clears it at once. -->
+                            <span v-else-if="create_failure(row.session)" class="row__line2 row__create-error">
+                                {{ create_failure(row.session) }}
                             </span>
-                        </span>
-
-                        <!-- CTX: context left, the number only — the column says what
-                         it is, the title says it in words. Amber ≤25, red ≤10. -->
-                        <span
-                            v-if="!shows_service_mark(row) && role_segment(row, 'context')"
-                            :class="['row__ctx-col', `row__ctx--${role_segment(row, 'context')!.tone}`]"
-                            :title="`${role_segment(row, 'context')!.text.replace(' left', '')} of the context window left`"
-                            >{{ role_segment(row, 'context')!.text.replace(' left', '') }}</span
-                        >
-                        <span v-else-if="!row.playbook_group && !shows_service_mark(row)" class="row__ctx-col" />
-
-                        <!-- PROFILE: every row, so the column reads top to bottom;
-                         `—` is "no account on record", never a blank. -->
-                        <span v-if="show_who_column && !row.playbook_group && !shows_service_mark(row)" class="row__who">
-                            <!-- MODEL: every live row, when the rack is wide enough
-                             (the container query on `.row__model`). -->
-                            <span v-if="row_model(row)" class="row__model" :title="`Running ${row_model(row)}`">{{ row_model(row) }}</span>
                             <span
-                                v-if="show_profile_column"
-                                :class="['row__profile', { 'row__profile--none': !row_profile_label(row) }]"
-                                :title="
-                                    row_profile_label(row)
-                                        ? `Launched as ${row_profile_label(row)}`
-                                        : 'Launched outside the rack — account unknown'
-                                "
-                                >{{ row_profile_label(row) ?? '—' }}</span
+                                v-else-if="role_segment(row, 'message')"
+                                class="row__line2 row__ask"
+                                :title="role_segment(row, 'message')!.text"
                             >
-                        </span>
-
-                        <!-- One slot under the name for whatever the
-                         row has to say at length — the rename error, the attention
-                         message, the cut-off reason, or create progress. A long
-                         string squeezed into the row strip would ellipsize the
-                         name exactly when you most want to read it. -->
-                        <span v-if="editing === row.session && rename_error" class="row__line2 row__rename-error">{{ rename_error }}</span>
-                        <!-- A search found this row by what was SAID in it: the line that matched, its
-                         terms marked. Ahead of the rest while the box has text, because it is the
-                         one thing that says why this row is here. Text nodes and marks only. -->
-                        <span v-else-if="chat_hit(row)" class="row__line2 row__said" :title="chat_hit_title(chat_hit(row)!)">
-                            <template
-                                v-for="(part, i) in highlight_terms(focus_snippet(chat_hit(row)!.snippet, session_search), session_search)"
-                                :key="i"
-                                ><mark v-if="part.match">{{ part.text }}</mark
-                                ><template v-else>{{ part.text }}</template></template
-                            >
-                        </span>
-                        <template v-else-if="create_view(row.session)">
-                            <!-- Create progress. A determinate `.fui-meter`, because the
-                             step count is known — a ratio against a limit is what that
-                             primitive is for, and it replaces the progress SENTENCE
-                             rather than sitting beside one.
-                             The marching fill is a LOOP, and that is the one
-                             exception to "nothing idles": a frozen spinner
-                             communicates nothing (WCAG 2.2.2). It stops dead when the
-                             step lands. Do NOT delete it as ambient motion. Owner:
-                             styles/fui-panel.css — see the note there. -->
-                            <span class="row__line2 row__creating fui-techtext"> creating · {{ create_view(row.session)!.label }} </span>
+                                {{ role_segment(row, 'message')!.text }}
+                            </span>
+                            <span v-else-if="cut_off(row)" class="row__line2 row__cut">{{ dot_title(row) }}</span>
+                            <!-- The suggested next step's chip: a SUGGESTION, never an act. A click opens
+                             the row (it bubbles to the row's select), which shows the card. -->
                             <span
-                                class="row__line2 fui-meter fui-meter--march row__creating-meter"
-                                role="progressbar"
-                                :aria-label="`Creating worktree: step ${create_view(row.session)!.step_index} of ${create_view(row.session)!.step_total}`"
-                                :aria-valuenow="create_view(row.session)!.step_index"
-                                :aria-valuemin="1"
-                                :aria-valuemax="create_view(row.session)!.step_total"
+                                v-else-if="next_chip(row)"
+                                class="row__line2 row__next"
+                                :title="`Suggested next step: ${row.next_step!.label} — ${row.next_step!.reason}. Open the row to act on it`"
+                                >{{ next_chip(row) }}</span
                             >
-                                <i
-                                    class="fui-meter__fill"
-                                    :style="{
-                                        width: `${(create_view(row.session)!.step_index / create_view(row.session)!.step_total) * 100}%`,
-                                    }"
+                            <!-- Its newest review, whatever the slot above says: progress and CANCEL, then the report. -->
+                            <ReviewLine
+                                v-if="row.session && review_of(row.session)"
+                                class="row__line2"
+                                :review="review_of(row.session)!"
+                                :outcome="review_outcome"
+                                :disabled="frozen"
+                                @act="on_review"
+                            />
+                            <!-- An opened COORDINATOR's open decisions: the canvas pane's slot when one is
+                             mounted (`lead_decisions_target`), else right under the row. Ahead of
+                             the next-step card: a decision is the operator's to make. -->
+                            <Teleport
+                                v-if="!board && row.focused && lead_card"
+                                defer
+                                :to="lead_decisions_target || 'body'"
+                                :disabled="!lead_decisions_target"
+                            >
+                                <LeadDecisionsCard
+                                    :class="{ row__card: !lead_decisions_target }"
+                                    :run="lead_card.run"
+                                    :decisions="lead_card.decisions"
+                                    :frozen="frozen"
+                                    @decide="send_decision"
+                                    @pop_out="open_decisions_window"
                                 />
-                            </span>
+                            </Teleport>
+                            <!-- The plan the opened row follows, in the canvas pane's slot (`plan_target`), after
+                             the decisions, which are the operator's to make. ONLY there: unlike the two
+                             cards beside it, it never falls back under the row. A decision or a next
+                             step is a thing to act on and has to be reachable everywhere; a plan is a
+                             readout, and the session list is not where the operator wants it. -->
+                            <Teleport v-if="row.focused && plan_view && plan_target" defer :to="plan_target">
+                                <PlanCard
+                                    :card="plan_view"
+                                    :origin="bridge_origin()"
+                                    :reviews_on="reviews_on"
+                                    :frozen="frozen"
+                                    @complete="complete_plan"
+                                />
+                            </Teleport>
+                            <Teleport v-else-if="row.focused && plan_pick && plan_target" defer :to="plan_target">
+                                <PlanPick />
+                            </Teleport>
+                            <!-- The OPENED row's card: in the canvas pane when one is
+                             mounted (`next_step_target`), else right under the row. A `none`
+                             shows its reason here only. -->
+                            <Teleport
+                                v-if="!board && row.focused && row.next_step"
+                                defer
+                                :to="next_step_target || 'body'"
+                                :disabled="!next_step_target"
+                            >
+                                <NextStepCard
+                                    :class="{ row__card: !next_step_target }"
+                                    :step="row.next_step"
+                                    :press="next_step_press(row)"
+                                    @do="do_next_step(row)"
+                                    @dismiss="dismiss_next_step(row)"
+                                />
+                            </Teleport>
                         </template>
-                        <!-- A create that failed. Terminal, but not permanent: the
-                         plugin expires these, and pressing 🏝 on the same branch
-                         clears it at once. -->
-                        <span v-else-if="create_failure(row.session)" class="row__line2 row__create-error">
-                            {{ create_failure(row.session) }}
-                        </span>
-                        <span
-                            v-else-if="role_segment(row, 'message')"
-                            class="row__line2 row__ask"
-                            :title="role_segment(row, 'message')!.text"
-                        >
-                            {{ role_segment(row, 'message')!.text }}
-                        </span>
-                        <span v-else-if="cut_off(row)" class="row__line2 row__cut">{{ dot_title(row) }}</span>
-                        <!-- The suggested next step's chip: a SUGGESTION, never an act. A click opens
-                         the row (it bubbles to the row's select), which shows the card. -->
-                        <span
-                            v-else-if="next_chip(row)"
-                            class="row__line2 row__next"
-                            :title="`Suggested next step: ${row.next_step!.label} — ${row.next_step!.reason}. Open the row to act on it`"
-                            >{{ next_chip(row) }}</span
-                        >
-                        <!-- Its newest review, whatever the slot above says: progress and CANCEL, then the report. -->
-                        <ReviewLine
-                            v-if="row.session && row_reviews.has(row.session)"
-                            class="row__line2"
-                            :review="row_reviews.get(row.session)!"
-                            :outcome="payload?.reviews?.outcome"
-                            :disabled="frozen"
-                            @act="on_review"
-                        />
-                        <!-- An opened COORDINATOR's open decisions: the canvas pane's slot when one is
-                         mounted (`lead_decisions_target`), else right under the row. Ahead of
-                         the next-step card: a decision is the operator's to make. -->
-                        <Teleport
-                            v-if="!board && row.focused && lead_card"
-                            defer
-                            :to="lead_decisions_target || 'body'"
-                            :disabled="!lead_decisions_target"
-                        >
-                            <LeadDecisionsCard
-                                :class="{ row__card: !lead_decisions_target }"
-                                :run="lead_card.run"
-                                :decisions="lead_card.decisions"
-                                :frozen="frozen"
-                                @decide="send_decision"
-                                @pop_out="open_decisions_window"
-                            />
-                        </Teleport>
-                        <!-- The plan the opened row follows, in the canvas pane's slot (`plan_target`), after
-                         the decisions, which are the operator's to make. ONLY there: unlike the two
-                         cards beside it, it never falls back under the row. A decision or a next
-                         step is a thing to act on and has to be reachable everywhere; a plan is a
-                         readout, and the session list is not where the operator wants it. -->
-                        <Teleport v-if="row.focused && plan_view && plan_target" defer :to="plan_target">
-                            <PlanCard
-                                :card="plan_view"
-                                :origin="bridge_origin()"
-                                :reviews_on="!!payload?.reviews"
-                                :frozen="frozen"
-                                @complete="complete_plan"
-                            />
-                        </Teleport>
-                        <Teleport v-else-if="row.focused && plan_pick && plan_target" defer :to="plan_target">
-                            <PlanPick />
-                        </Teleport>
-                        <!-- The OPENED row's card: in the canvas pane when one is
-                         mounted (`next_step_target`), else right under the row. A `none`
-                         shows its reason here only. -->
-                        <Teleport
-                            v-if="!board && row.focused && row.next_step"
-                            defer
-                            :to="next_step_target || 'body'"
-                            :disabled="!next_step_target"
-                        >
-                            <NextStepCard
-                                :class="{ row__card: !next_step_target }"
-                                :step="row.next_step"
-                                :press="next_step_press(row)"
-                                @do="do_next_step(row)"
-                                @dismiss="dismiss_next_step(row)"
-                            />
-                        </Teleport>
-                    </template>
-                    <!-- The COMPLETE band's head folds it. Folded, it still counts what
-                     it holds, so a finished session is never silently gone. Its
-                     CLOSE ALL sits here, on the band it empties, never in the rack's
-                     head: a control appears with its subject. -->
-                    <div v-else-if="row.kind === 'cohort' && row.complete" class="row__complete-head">
+                        <!-- The COMPLETE band's head folds it. Folded, it still counts what
+                         it holds, so a finished session is never silently gone. Its
+                         CLOSE ALL sits here, on the band it empties, never in the rack's
+                         head: a control appears with its subject. -->
+                        <div v-else-if="row.kind === 'cohort' && row.complete" class="row__complete-head">
+                            <button
+                                type="button"
+                                class="row__fold"
+                                :aria-expanded="complete_open"
+                                :title="
+                                    complete_open
+                                        ? 'Fold the finished sessions: Laya judged them done and none has a worktree'
+                                        : 'Show the finished sessions: Laya judged them done and none has a worktree'
+                                "
+                                @click.stop="toggle_complete"
+                            >
+                                <span>{{ band_label(row) }}</span>
+                                <span aria-hidden="true">{{ complete_open ? '▾' : '▸' }}</span>
+                            </button>
+                            <button
+                                type="button"
+                                :class="['fui-btn', 'row__btn', 'row__btn--danger', { 'row__btn--armed': complete_delete_armed }]"
+                                :disabled="frozen || !reachable || !complete_sessions.length"
+                                :title="`Close all ${complete_sessions.length} finished sessions, including rows hidden by search or +N MORE — press twice. Reopen from CLOSED.`"
+                                :aria-label="`Close all ${complete_sessions.length} finished sessions${complete_delete_armed ? ' — confirm' : ''}`"
+                                @click.stop="delete_all_complete"
+                            >
+                                {{ complete_delete_armed ? `CLOSE ${complete_sessions.length}?` : 'CLOSE ALL' }}
+                            </button>
+                        </div>
                         <button
+                            v-else-if="is_directory_heading(row)"
+                            type="button"
+                            class="row__directory-toggle"
+                            :aria-expanded="directory_expanded(row)"
+                            :disabled="filter_active"
+                            :title="`${directory_expanded(row) ? 'Collapse' : 'Expand'} ${row.text}`"
+                            @click.stop="toggle_directory(row)"
+                        >
+                            <span class="row__directory-arrow" aria-hidden="true">{{ directory_expanded(row) ? '▾' : '▸' }}</span>
+                            <span class="row__directory-name">{{ row.text }}</span><span
+                                v-if="session_stats === 'on'"
+                                class="row__directory-count"
+                                >{{ row.cohort_count }}</span
+                            >
+                        </button>
+                        <!-- The PAUSED band's head folds it; folded, it still counts what it holds. -->
+                        <button
+                            v-else-if="row.kind === 'cohort' && row.cohort === PAUSED_COHORT_LABEL"
                             type="button"
                             class="row__fold"
-                            :aria-expanded="complete_open"
+                            :aria-expanded="paused_expanded"
+                            :disabled="filter_active"
                             :title="
-                                complete_open
-                                    ? 'Fold the finished sessions: Laya judged them done and none has a worktree'
-                                    : 'Show the finished sessions: Laya judged them done and none has a worktree'
+                                paused_expanded
+                                    ? 'Fold the paused sessions: set aside until you come back to them'
+                                    : 'Show the paused sessions: set aside until you come back to them'
                             "
-                            @click.stop="toggle_complete"
+                            @click.stop="paused_open = !paused_open"
                         >
-                            <span>{{ band_label(row) }}</span>
-                            <span aria-hidden="true">{{ complete_open ? '▾' : '▸' }}</span>
+                            <span>{{ row.text }}</span><span aria-hidden="true">{{ paused_expanded ? '▾' : '▸' }}</span>
                         </button>
                         <button
+                            v-else-if="row.kind === 'cohort' && row.cohort === 'Services'"
                             type="button"
-                            :class="['fui-btn', 'row__btn', 'row__btn--danger', { 'row__btn--armed': complete_delete_armed }]"
-                            :disabled="frozen || !payload?.reachable || !complete_sessions.length"
-                            :title="`Close all ${complete_sessions.length} finished sessions, including rows hidden by search or +N MORE — press twice. Reopen from CLOSED.`"
-                            :aria-label="`Close all ${complete_sessions.length} finished sessions${complete_delete_armed ? ' — confirm' : ''}`"
-                            @click.stop="delete_all_complete"
+                            class="row__fold"
+                            :aria-expanded="services_expanded"
+                            :disabled="filter_active"
+                            @click.stop="services_open = !services_open"
                         >
-                            {{ complete_delete_armed ? `CLOSE ${complete_sessions.length}?` : 'CLOSE ALL' }}
+                            <span>{{ band_label(row) }}</span><span aria-hidden="true">{{ services_expanded ? '▾' : '▸' }}</span>
                         </button>
-                    </div>
-                    <button
-                        v-else-if="is_directory_heading(row)"
-                        type="button"
-                        class="row__directory-toggle"
-                        :aria-expanded="directory_expanded(row)"
-                        :disabled="filter_active"
-                        :title="`${directory_expanded(row) ? 'Collapse' : 'Expand'} ${row.text}`"
-                        @click.stop="toggle_directory(row)"
-                    >
-                        <span class="row__directory-arrow" aria-hidden="true">{{ directory_expanded(row) ? '▾' : '▸' }}</span>
-                        <span class="row__directory-name">{{ row.text }}</span><span
-                            v-if="session_stats === 'on'"
-                            class="row__directory-count"
-                            >{{ row.cohort_count }}</span
-                        >
-                    </button>
-                    <!-- The PAUSED band's head folds it; folded, it still counts what it holds. -->
-                    <button
-                        v-else-if="row.kind === 'cohort' && row.cohort === PAUSED_COHORT_LABEL"
-                        type="button"
-                        class="row__fold"
-                        :aria-expanded="paused_expanded"
-                        :disabled="filter_active"
-                        :title="
-                            paused_expanded
-                                ? 'Fold the paused sessions: set aside until you come back to them'
-                                : 'Show the paused sessions: set aside until you come back to them'
-                        "
-                        @click.stop="paused_open = !paused_open"
-                    >
-                        <span>{{ row.text }}</span><span aria-hidden="true">{{ paused_expanded ? '▾' : '▸' }}</span>
-                    </button>
-                    <button
-                        v-else-if="row.kind === 'cohort' && row.cohort === 'Services'"
-                        type="button"
-                        class="row__fold"
-                        :aria-expanded="services_expanded"
-                        :disabled="filter_active"
-                        @click.stop="services_open = !services_open"
-                    >
-                        <span>{{ band_label(row) }}</span><span aria-hidden="true">{{ services_expanded ? '▾' : '▸' }}</span>
-                    </button>
-                    <span v-else class="row__text">{{ row.kind === 'cohort' ? band_label(row) : row.text }}</span>
-                    <FamilyFoldLine
-                        v-if="row.kind === 'session' && row.node_id && fold_readouts.has(row.node_id)"
-                        class="row__line2"
-                        :readout="fold_readouts.get(row.node_id)!"
-                    />
-                </li>
+                        <span v-else class="row__text">{{ row.kind === 'cohort' ? band_label(row) : row.text }}</span>
+                        <FamilyFoldLine
+                            v-if="row.kind === 'session' && row.node_id && fold_of(row.node_id)"
+                            class="row__line2"
+                            :readout="fold_of(row.node_id)!"
+                        />
+                    </li>
+                </RackRowScope>
             </ul>
 
             <button v-if="jump" type="button" class="rack__jump" @click="reveal_current">

@@ -11,6 +11,10 @@
  * `is_repeat`), and the typed line, a press in the middle and the last state still land. The planted break: `is_repeat` that is never true
  * fails this at "the pushes that were drawn".
  *
+ * Then a name typed into its row while the other row changes for real: a row is drawn by itself (`RackRowScope.vue`), so the box, its
+ * caret and its text stay. The planted break: `:key="entry"` on the rows, which builds a row again for each change of it, fails this at
+ * "the other row never changed".
+ *
  * Then how the browser speed case times a key (`speed-browser.ts`): one key of six meets a task of a known length, and the trace
  * gives that task to that key's own wait. A key that arrives while the thread is held waits from its arrival. The planted break:
  * `performance.now()` for `event.timeStamp` where the case's `press` times a key fails this at "the wait before the handler".
@@ -52,6 +56,17 @@ const NONCE = `journey-${randomBytes(6).toString('hex')}`;
 /** How long the known task holds the terminal's thread, and the pause between two keys: far past the task, so no other key meets it. */
 const STALL_MS = 150;
 const KEY_MS = 600;
+
+/** What the busy session's agent reports. */
+async function hooks_of_busy(): Promise<(event: string) => Promise<unknown>> {
+    const cwd = await session_dir(BUSY);
+    return (event) =>
+        bridge_json(`/hook?${new URLSearchParams({ session: BUSY, event })}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ session_id: BUSY, cwd, tool_name: 'Read', tool_input: { file_path: `${cwd}/notes.txt` } }),
+        });
+}
 
 describe('typing reaches the pane', () => {
     let page: Page;
@@ -127,13 +142,7 @@ describe('typing reaches the pane', () => {
     test('a burst of hooks that change nothing is mostly not drawn, and typing, a press and the last state land', async () => {
         await spawn_shell(BUSY);
         await eventually(`the row of ${BUSY}`, async () => (await row_names(page)).includes(BUSY));
-        const cwd = await session_dir(BUSY);
-        const hook = (event: string): Promise<unknown> =>
-            bridge_json(`/hook?${new URLSearchParams({ session: BUSY, event })}`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ session_id: BUSY, cwd, tool_name: 'Read', tool_input: { file_path: `${cwd}/notes.txt` } }),
-            });
+        const hook = await hooks_of_busy();
         const mark = session_row(page, BUSY).locator('.mark [role="img"]').first();
         const idle = await mark.getAttribute('aria-label');
         await hook('PreToolUse');
@@ -178,6 +187,35 @@ describe('typing reaches the pane', () => {
         await eventually('the row reads as finished', async () => (await mark.getAttribute('aria-label')) !== busy);
         await select_row(page, SESSION);
         frame = await terminal_ready(page, SESSION);
+    });
+
+    test('a name typed while another row changes keeps its box, its caret and every letter, and the other row is right', async () => {
+        const hook = await hooks_of_busy();
+        const mark = session_row(page, BUSY).locator('.mark [role="img"]').first();
+        const box = page.locator('.rack__list input.row__rename'); // it stands in place of the name that `session_row` looks for
+        const own_row = await session_row(page, SESSION).elementHandle();
+        await session_row(page, SESSION).locator('.row__name').click();
+        await box.waitFor({ timeout: UI_TIMEOUT_MS });
+        const opened = await box.elementHandle();
+        await mark.evaluate((node) => {
+            const seen = window as unknown as { __marks: number };
+            seen.__marks = 0;
+            new MutationObserver(() => (seen.__marks += 1)).observe(node, { attributes: true, attributeFilter: ['aria-label'] });
+        });
+        const changes = async (): Promise<void> => {
+            for (const event of ['PreToolUse', 'Stop', 'UserPromptSubmit', 'Stop', 'PreToolUse']) {
+                await hook(event);
+                await new Promise((done) => setTimeout(done, 250));
+            }
+        };
+        await Promise.all([changes(), box.pressSequentially('half-typed-name', { delay: 80 })]);
+        assert.equal(await box.inputValue(), 'half-typed-name');
+        assert.ok(await opened!.evaluate((node) => node.isConnected && document.activeElement === node), 'the box is another one, or lost the focus');
+        assert.ok(await own_row!.evaluate((node) => node.isConnected), 'the row was built again');
+        assert.ok((await page.evaluate(() => (window as unknown as { __marks: number }).__marks)) > 0, 'the other row never changed');
+        await page.keyboard.press('Escape');
+        await box.waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
+        await eventually('the other row reads as at work', async () => (await mark.getAttribute('aria-label'))?.startsWith('working') === true);
     });
 
     test('a long task under one key is in that key\'s wait, from its press to its painted character, and in no other', async () => {
