@@ -97,7 +97,7 @@ const runs = sessions.filter((row) => row.lead).map((row) => ({
     })),
 }));
 const responses = {
-    '/snapshot': { sessions, profiles: [{ id: 'claude', kind: 'claude', label: 'CLAUDE', default: true, hooks_ok: true }, { id: 'codex', kind: 'codex', label: 'CODEX', hooks_ok: true }], plugins: ['worktree', 'agent-canvas', 'laya', 'devices'], launch_pick: { id: 'claude', label: 'CLAUDE', reason: 'Available' } },
+    '/snapshot': { sessions, profiles: [{ id: 'claude', kind: 'claude', label: 'CLAUDE', default: true, hooks_ok: true }, { id: 'codex', kind: 'codex', label: 'CODEX', hooks_ok: true }], plugins: { worktree: {}, 'agent-canvas': {}, laya: {}, devices: {} }, launch_pick: { id: 'claude', label: 'CLAUDE', reason: 'Available' } },
     '/plugin/worktree/state': { root: '/worktrees/demo', base: 'main', worktrees, worktree_paths: worktrees.map((row) => row.path), worktree_trees: worktrees.map((row) => ({ path: row.path, branch: row.branch, landing: row.landing, pr: { number: Number(row.pr_url.split('/').at(-1)), state: row.pr_status, url: row.pr_url } })), pr_known: true },
     '/lead/state': { runs },
     '/launch-directories': { directories: [{ label: 'DEMO', path: '/code/demo' }], default_path: '/code/demo', bridge_path: '/code/demo' },
@@ -165,8 +165,8 @@ try {
     await wrapper.goto(origin + '/__capture');
     const page = wrapper.frames().find((frame) => frame.name() === 'rack');
     if (!page) throw new Error('Capture frame did not load');
-    await page.getByText(scene.sessions.find((row) => row.session === scene.focus).auto_name, { exact: true }).first().waitFor();
-    await page.getByText(scene.sessions.find((row) => row.session === scene.focus).auto_name, { exact: true }).first().click();
+    const focused = scene.sessions.find((row) => row.session === scene.focus);
+    await page.locator('.rack__list .row__name').and(page.getByText(focused.auto_name, { exact: true })).click();
     await page.locator('.rack__project').click();
     await page.locator('.rack__chip').filter({ hasText: 'CLAUDE' }).last().click();
     await page.locator('.row--family').hover();

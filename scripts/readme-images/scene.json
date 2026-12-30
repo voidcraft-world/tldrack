@@ -258,7 +258,7 @@
       "text": "Keep servers and long-running jobs beside your agent sessions."
     },
     {
-      "selector": ".rack__devices",
+      "selector": ".section-band__body:has(.rack__devices-list)",
       "title": "Devices",
       "text": "Monitor CPU, memory and GPU use across local and remote compute."
     }
