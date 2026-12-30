@@ -482,8 +482,8 @@ flowchart TD
     runs["rack.sqlite<br/>run steps, plan_step"]
     cli --> lock --> file
     cli -->|"POST /plan after every write"| mirror
-    mirror -->|"GET /plans poll: whole when a plan moved, else a few bytes"| card
-    mirror -->|"GET /plans poll, the same"| plans
+    mirror -->|"GET /plans?list=1 poll: a light row per plan<br/>?key=: whole, each plan a live row follows, 8 at most"| card
+    mirror -->|"GET /plans poll: whole when a plan moved, else a few bytes"| plans
     plans -->|"POST /plan/ask: a kind and one field"| draft
     plans -->|"POST /plan/ask new_session: armed, two presses"| fresh
     plans -->|"POST /lead/launch: a plan's key, a model pair?, runner_trial?, reviews?<br/>with the decision secret"| lead

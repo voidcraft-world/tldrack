@@ -60,6 +60,13 @@ export interface Timed {
     painted: number;
 }
 
+/** One answer of `/plans` that a page read: when it was parsed, and what ran in the same turn after it (`Refresh.script`). */
+export interface PlansAnswer {
+    parsed: number;
+    script: number;
+    bytes: number;
+}
+
 /** One refresh of the PLANS page: when its first request left, when the last body was parsed, and the frame after the update. */
 export interface Refresh {
     began: number;
@@ -87,6 +94,7 @@ interface Recorder {
     frames: (on: boolean) => number[];
     blocked: (since: number) => { ms: number; count: number };
     refreshes: () => Refresh[];
+    plans_answers: (since: number) => PlansAnswer[];
     now: () => number;
 }
 
@@ -116,7 +124,8 @@ function recorder({ rows, plans, press_mark, painted_mark }: Expected & { press_
     const text_of = (selector: string): string => document.querySelector(selector)?.textContent ?? '';
     const looks: Record<string, (arg: string) => boolean> = {
         row_focused: (arg) => text_of('.rack__list li.row--focused .row__name').trim() === arg,
-        plan_card: (arg) => text_of('.canvas .plan.rack-card').includes(arg),
+        // With its chart: the card's head may be there before the plan's steps are.
+        plan_card: (arg) => text_of('.canvas .plan.rack-card').includes(arg) && document.querySelector('.canvas .plan.rack-card .plan__chart') !== null,
         lead_card: (arg) => text_of('.canvas .lead.rack-card').includes(arg),
     };
 
@@ -218,13 +227,14 @@ function recorder({ rows, plans, press_mark, painted_mark }: Expected & { press_
 
     // The PLANS page's refresh. It awaits every body and draws in the same turn of the event loop. So the second frame after the
     // last body is the one after the update, and a message sent at a body arrives once the script that followed it is over.
-    const updates: { path: string; parsed: number; script: number; painted: number }[] = [];
-    if (path === '/plans.html') {
+    // The rack reads `/plans` too, on its own clock: there only the message is used.
+    const updates: { path: string; url: string; parsed: number; script: number; painted: number }[] = [];
+    if (path === '/plans.html' || path === '/') {
         const json = Response.prototype.json;
         Response.prototype.json = function (this: Response) {
             const body = json.call(this);
             void body.then(() => {
-                const update = { path: new URL(this.url).pathname, parsed: performance.now(), script: NaN, painted: NaN };
+                const update = { path: new URL(this.url).pathname, url: this.url, parsed: performance.now(), script: NaN, painted: NaN };
                 updates.push(update);
                 const { port1, port2 } = new MessageChannel();
                 port1.onmessage = () => { update.script = performance.now() - update.parsed; port1.close(); };
@@ -313,6 +323,14 @@ function recorder({ rows, plans, press_mark, painted_mark }: Expected & { press_
                     script: drawn.reduce((total, { script }) => total + script, 0),
                     requests: mine,
                 }];
+            });
+        },
+        plans_answers(since) {
+            const read = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
+            return updates.filter((update) => update.path === '/plans' && epoch(update.parsed) >= since).map(({ url, parsed, script }) => {
+                // The last request of that name to end before its body was parsed.
+                const from = read.filter(({ name, responseEnd }) => name === url && responseEnd <= parsed + 1).at(-1);
+                return { parsed: epoch(parsed), script, bytes: from?.encodedBodySize ?? NaN };
             });
         },
         now: () => epoch(performance.now()),
@@ -487,6 +505,8 @@ interface Config {
     decision_title: string;
     /** The plan on the PLANS page that has a page of its own. */
     page_title: string;
+    /** The LEAD's plan and one that no row follows, as they are pushed to the bridge: `rack_plan` moves each in turn. */
+    moved: Record<'opened' | 'closed', { path: string; plan: { title: string } }>;
     /** The session with a short prompt that is typed in, and the one with a long history that is scrolled. */
     typist: string;
     scrolled: string;
@@ -503,6 +523,7 @@ interface Counts {
     keys: number;
     plans: number;
     turns: number;
+    moves: number;
     watch_ms: number;
 }
 
@@ -523,6 +544,8 @@ const KEY_MS = 85;
 const TURN_MS = 45;
 /** A page is left alone this long after a load, so what it fetches late counts among its bytes and not in the next wait. */
 const SETTLE_MS = 2_000;
+/** Longer than the rack's own poll of `/plans` (`plan-poller.ts`), and shorter than two. */
+const RACK_POLL_MS = 5_000;
 
 const span = ({ pressed, painted }: Timed): number => {
     if (!(painted > pressed)) throw new Error('its content was there before the press');
@@ -696,6 +719,32 @@ class Layout {
             await pause(150);
         }
         this.sample('cards_blocked', (await this.rack.evaluate((from) => window.__speed!.blocked(from), since)).ms);
+    }
+
+    /** What a plan that moves costs the rack while the LEAD's row is open: that row's own plan, then one that no row follows. Each is
+     *  pushed as `tldrack plan` pushes it, and every answer of `/plans` in the window after it is counted: the window is longer than
+     *  the rack's poll, so it holds the one that brings the change. */
+    private async rack_plan(): Promise<void> {
+        await this.open_row(this.config.lead, this.id('open'), []);
+        for (let round = 0; round < this.counts.moves; round += 1) {
+            for (const [script, kb, { path, plan }] of [
+                ['rack_plan_opened_script', 'rack_plan_opened_kb', this.config.moved.opened],
+                ['rack_plan_closed_script', 'rack_plan_closed_kb', this.config.moved.closed],
+            ] as const) {
+                await this.journey([script], async () => {
+                    const since = await this.rack.evaluate(() => window.__speed!.now());
+                    // The LEAD's title keeps its words, which the PLAN card is looked for by.
+                    const body = JSON.stringify({ path, plan: { ...plan, title: `${plan.title} ·${this.id('moved')}` } });
+                    const pushed = await fetch(new URL('/plan', this.config.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+                    if (!pushed.ok) throw new Error(`the plan was not taken: ${pushed.status}`);
+                    await pause(RACK_POLL_MS);
+                    const answers = await this.rack.evaluate((from) => window.__speed!.plans_answers(from), since);
+                    if (!answers.length) throw new Error('the rack did not read its plans');
+                    this.sample(script, answers.reduce((total, answer) => total + answer.script, 0));
+                    this.sample(kb, answers.reduce((total, { bytes }) => total + bytes, 0) / 1024);
+                });
+            }
+        }
     }
 
     // -- PLANS
@@ -892,6 +941,8 @@ class Layout {
             const parts: [string, () => Promise<void>][] = [
                 ['load', () => this.loads()],
                 ['cards', () => this.cards()],
+                // No trace of it: it waits for polls, and its number is told by the page.
+                ...(this.trace ? [] : [['rack_plan', () => this.rack_plan()] as [string, () => Promise<void>]]),
                 ['plans', () => this.plans()],
                 ['typing', () => this.typing()],
                 ['scroll', () => this.scrolling()],

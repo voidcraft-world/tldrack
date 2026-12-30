@@ -17,6 +17,8 @@ THE JOURNEYS, from the operator's own input to the frame after what they asked f
 - `cards_*`: a press on a row, to its focus and to its own terminal's content;
 - `plans_*`: the LEAD's PLAN card; the PLANS button to the whole list; one plan's page; and what one refresh of that list
   costs: its duration, its script time, its answers and their size, as they were sent;
+- `rack_plan_*`: a plan is pushed while the LEAD's row is open: that row's own, and one that no row follows. What the rack
+  runs for it on the main thread once the answers are parsed, and their size, over one poll;
 - `lead_card`: the LEAD's DECISIONS card, from the same press as the PLAN card;
 - `typing_echo`: a key to its character in the terminal, at a typist's pace;
 - `scroll_*`: the gaps between frames while the wheel turns the list, and a turn in the terminal to what it shows then;
@@ -82,6 +84,10 @@ MEASURES: dict[str, tuple[str, str]] = {
     "cards_terminal": ("a press on a row to its own terminal's content", "ms"),
     "cards_blocked": ("main-thread time past 50 ms a task, over all the presses", "ms"),
     "plans_card": ("a press on the LEAD's row to its PLAN card", "ms"),
+    "rack_plan_opened_script": ("what the rack runs when the opened row's plan moved: validation and the update", "ms"),
+    "rack_plan_opened_kb": ("the answers it reads for that, as sent", "KB"),
+    "rack_plan_closed_script": ("the same when a plan moved that no row follows", "ms"),
+    "rack_plan_closed_kb": ("the answers it reads for that, as sent", "KB"),
     "plans_list": ("a press on PLANS to the whole list", "ms"),
     "plans_body": ("a press on a plan to its page", "ms"),
     "plans_update": ("one refresh of PLANS, from its first request to the frame after it", "ms"),
@@ -123,8 +129,8 @@ TRACED = (
     "tabs_gap",
 )
 
-COUNTS = {"cold": 3, "warm": 3, "presses": 20, "keys": 50, "plans": 3, "turns": 30, "watch_ms": 5_000}
-TRACED_COUNTS = {"cold": 1, "warm": 1, "presses": 4, "keys": 25, "plans": 1, "turns": 15, "watch_ms": 3_000}
+COUNTS = {"cold": 3, "warm": 3, "presses": 20, "keys": 50, "plans": 3, "turns": 30, "moves": 2, "watch_ms": 5_000}
+TRACED_COUNTS = {"cold": 1, "warm": 1, "presses": 4, "keys": 25, "plans": 1, "turns": 15, "moves": 0, "watch_ms": 3_000}
 
 #: Rows that are pressed in turn, then the one that is typed in and the one that is scrolled.
 PRESSED = tuple(f"{PREFIX}{n:02d}" for n in range(6))
@@ -213,6 +219,10 @@ def prepare_rack(busy: BusyRack) -> dict[str, Any]:
         "plan_title": plans[busy.plan_paths[0]]["title"],
         "page_title": plans[path]["title"],
         "decision_title": DECISION,
+        "moved": {
+            "opened": {"path": busy.plan_paths[0], "plan": plans[busy.plan_paths[0]]},
+            "closed": {"path": busy.plan_paths[1], "plan": plans[busy.plan_paths[1]]},
+        },
     }
 
 

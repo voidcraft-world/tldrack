@@ -1,6 +1,6 @@
 /**
- * The rack's side of a tldrack plan: the mirror it polls, which plan an opened row follows, and
- * the PLAN card's model.
+ * The rack's side of a tldrack plan: which plan an opened row follows, the PLAN card's model and the
+ * operator's verbs.
  *
  * What a plan is, its rules and why its file owns its state: owned by
  * `bridge/tldrack/plan_doc.py` — see the note there. The bridge half is `bridge/tldrack/plans.py`
@@ -10,7 +10,8 @@
  * on each plan), and which plan step a run step delivers arrives on the run step (`plan_step`). This
  * file only joins what the bridge said, so the card cannot disagree with the plan's own page.
  *
- * How the plans are read, whole or in part: owned by `plan-reads.ts` — see the note there.
+ * Which plans the rack holds, and which few of them whole: owned by `plan-poller.ts` — see the note there. How they
+ * are asked for: `plan-reads.ts`.
  *
  * A poll, not a snapshot key, like `lead-client.ts`: `GET /plans` on an older bridge answers 404,
  * which grows no card.
@@ -28,46 +29,17 @@ import {
 } from '@tldrack/schemas/plan.ts';
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 import { run_progress } from './lead-client.ts';
-import { create_plans_reader } from './plan-reads.ts';
-import { create_plugin_poller, type PluginPoller } from './plugin-poller.ts';
-import type { BaseUrl, FetchImpl, PollerIoDeps } from './worktree-client.ts';
+import { in_part, type PlanListRow, type RackPlans } from './plan-reads.ts';
+import type { BaseUrl, FetchImpl } from './worktree-client.ts';
 
 export type { PlanAskRequest, PlansState, PlanStepStatus, SyncedPlan };
 
-const PLANS_POLL_MS = 4000;
 /** The hues a plan's models cycle through, in the order the plan lists its models (the page's `--m0`…). */
 const PLAN_HUES = 8;
 /** How many steps the card's NOW list names before it says how many more. */
 const NOW_SHOWN = 8;
 
-// ── state ───────────────────────────────────────────────────────────────────
-
-export function plans_signature(state: PlansState | null): string {
-    return state ? JSON.stringify(state) : '';
-}
-
-export interface PlansPollerDeps extends PollerIoDeps {
-    base_url: BaseUrl;
-    on_change: () => void;
-    wanted: () => boolean;
-    poll_interval_ms?: number;
-}
-
-export type PlansPoller = PluginPoller<PlansState>;
-
-export function create_plans_poller(deps: PlansPollerDeps): PlansPoller {
-    // Plans that did not move come back as the same object, so their megabytes are not written out again to compare them.
-    let signed: { state: PlansState | null; signature: string } = { state: null, signature: '' };
-    return create_plugin_poller({
-        ...deps,
-        fetch: create_plans_reader(deps.base_url),
-        signature: (state) => {
-            if (state !== signed.state) signed = { state, signature: plans_signature(state) };
-            return signed.signature;
-        },
-        poll_interval_ms: deps.poll_interval_ms ?? PLANS_POLL_MS,
-    });
-}
+// ── the page of a plan ──────────────────────────────────────────────────────
 
 /**
  * The plan's own page on the bridge (`GET /plan/page`), which serves it confined. `synced_at` rides
@@ -193,8 +165,9 @@ export function plan_complete_refusal({ completed }: PlanCompleteRequest, error:
 export interface PlanActionDeps {
     base_url: BaseUrl;
     launch_notice: { show: (message: string) => void };
-    /** Re-read `/plans`, so a press shows at once rather than a poll later. */
-    tick_plans: () => void;
+    /** Re-read `/plans`, so a press shows at once rather than a poll later. A read that left before the press is not enough
+     *  (`plugin-poller.ts` `refresh`). */
+    refresh_plans: () => void;
     fetch_impl?: FetchImpl;
 }
 
@@ -205,7 +178,7 @@ export function handle_plan_action(action: string, value: unknown, deps: PlanAct
     if (request) {
         void post_plan_complete(deps.base_url, request, deps.fetch_impl).then((result) => {
             if (!result.ok) deps.launch_notice.show(plan_complete_refusal(request, result.error));
-            deps.tick_plans();
+            deps.refresh_plans();
         });
     }
     return true;
@@ -225,8 +198,10 @@ export interface FollowedPlan {
     run: LeadRun | null;
     /** The run step a worker row works. */
     own_step: string | null;
-    /** The tldrack plan, or null when the run's document is not one. */
+    /** The tldrack plan, or null when the run's document is not one, and while it is not here (`unread`). */
     plan: SyncedPlan | null;
+    /** The plan's row in the list, while its body is not here. It is a summary: it draws the card's head and no step. */
+    unread?: { row: PlanListRow; failed: boolean } | null;
     /** With no run on the plan, the ended one whose reviews to show (`ended_reviews`). */
     reviewed?: ReviewedRun | null;
 }
@@ -237,20 +212,49 @@ export function ended_reviews(lead: LeadState | null | undefined, plan_key: stri
     return lead?.ended_runs?.find((run) => run.plan_key === plan_key) ?? null;
 }
 
+/** The run an opened row leads or works in, or null. */
+function run_of_row(lead: LeadState | null | undefined, row: PlanRow): LeadRun | null {
+    const id = row.lead?.run ?? row.worker?.run ?? null;
+    return id ? (lead?.runs.find((candidate) => candidate.id === id) ?? null) : null;
+}
+
 /**
- * What an opened row follows: a LEAD and its workers follow their run's plan (`run.plan_key`); any
- * other session the plan it last pushed (its lineage id in `followers`). Null when neither.
+ * The key of the plan an opened row follows, when the bridge has it: a LEAD and its workers follow their run's plan
+ * (`run.plan_key`); any other session the plan it last pushed (its lineage id in `followers`).
  */
-export function followed_plan(plans: PlansState | null | undefined, lead: LeadState | null | undefined, row: PlanRow): FollowedPlan | null {
-    const run_id = row.lead?.run ?? row.worker?.run ?? null;
-    const run = run_id ? (lead?.runs.find((candidate) => candidate.id === run_id) ?? null) : null;
-    if (run) {
-        const plan = run.plan_key ? (plans?.plans.find((candidate) => candidate.key === run.plan_key) ?? null) : null;
-        return { run, own_step: row.worker?.step ?? null, plan };
-    }
+export function followed_key(plans: RackPlans | null | undefined, lead: LeadState | null | undefined, row: PlanRow): string | null {
+    const rows: readonly Pick<PlanListRow, 'key' | 'followers'>[] = plans?.plans ?? [];
+    const run = run_of_row(lead, row);
     const lineage = row.lineage?.id;
-    const plan = lineage ? (plans?.plans.find((candidate) => candidate.followers.includes(lineage)) ?? null) : null;
-    return plan ? { run: null, own_step: null, plan, reviewed: ended_reviews(lead, plan.key) } : null;
+    if (run) return rows.find(({ key }) => key === run.plan_key)?.key ?? null;
+    return lineage ? (rows.find(({ followers }) => followers.includes(lineage))?.key ?? null) : null;
+}
+
+/** The keys of the plans that the live rows follow, each once, by the row that reported last. */
+export function followed_by_live(
+    plans: RackPlans,
+    lead: LeadState | null | undefined,
+    rows: readonly (PlanRow & { live?: boolean; age_seconds: number | null })[]
+): string[] {
+    const live = rows.filter((row) => row.live !== false);
+    const age = (row: { age_seconds: number | null }): number => row.age_seconds ?? Number.MAX_VALUE;
+    live.sort((a, b) => age(a) - age(b));
+    return [...new Set(live.map((row) => followed_key(plans, lead, row)))].filter((key) => key !== null);
+}
+
+/** What an opened row follows. Null for a row in no run that follows no plan. */
+export function followed_plan(plans: RackPlans | null | undefined, lead: LeadState | null | undefined, row: PlanRow): FollowedPlan | null {
+    const run = run_of_row(lead, row);
+    const key = followed_key(plans, lead, row);
+    if (!run && key === null) return null;
+    const followed: FollowedPlan = { run, own_step: run ? (row.worker?.step ?? null) : null, plan: null };
+    if (!run && key !== null) followed.reviewed = ended_reviews(lead, key);
+    if (!plans || key === null) return followed;
+    if (!in_part(plans)) return { ...followed, plan: plans.plans.find((plan) => plan.key === key) ?? null };
+    // The body of another plan is never this one's: a payload may be older than the row that is opened now.
+    if (plans.opened?.key === key) return { ...followed, plan: plans.opened };
+    const listed = plans.plans.find((plan) => plan.key === key);
+    return { ...followed, unread: listed ? { row: listed, failed: plans.opened_failed } : null };
 }
 
 // ── the card ────────────────────────────────────────────────────────────────
@@ -319,8 +323,20 @@ export interface PlanCardModel {
 }
 
 /** Every step the plan owes is done. */
-export function steps_done({ view: { progress } }: Pick<SyncedPlan, 'view'>): boolean {
+export function steps_done({ view: { progress } }: { view: Pick<SyncedPlan['view'], 'progress'> }): boolean {
     return progress.owed > 0 && progress.done >= progress.owed;
+}
+
+/** The head of a plan's card, from the plan or from its row in the list: they say the same. */
+type PlanHead = Pick<PlanCardModel, 'title' | 'done' | 'owed' | 'run' | 'reviewed' | 'completed_at' | 'offers_completed'>;
+
+/** The opened row's plan while its body is on its way: the head, and no step. Never a `PlanCardModel` with an empty chart, which
+ *  would say that the plan has none. */
+export interface UnreadCardModel extends PlanHead {
+    kind: 'unread';
+    plan: Pick<SyncedPlan, 'key' | 'path' | 'synced_at' | 'has_page'>;
+    /** The last read gave no body. The rack asks again on its own. */
+    failed: boolean;
 }
 
 /** A LEAD whose document is not a tldrack plan: the run's own steps, and how to get the chart. */
@@ -331,7 +347,7 @@ export interface RunCardModel {
     reviewed: ReviewedRun;
 }
 
-export type PlanCard = PlanCardModel | RunCardModel;
+export type PlanCard = PlanCardModel | UnreadCardModel | RunCardModel;
 
 function card_run_step(step: LeadStep, own_step: string | null): CardRunStep {
     return {
@@ -354,13 +370,34 @@ function newest_review(run: ReviewedRun | null, step: string): string | null {
     return newest.state === 'finished' && newest.counts.defects > 0 ? 'found defects' : newest.state;
 }
 
+function plan_head(
+    { title, progress, completed_at }: Pick<PlanListRow, 'title' | 'progress' | 'completed_at'>,
+    { run, reviewed }: FollowedPlan
+): PlanHead {
+    const of_run = run && run_progress(run);
+    const marked = (completed_at ?? null) !== null;
+    return {
+        title,
+        done: progress.done,
+        owed: progress.owed,
+        run: run && of_run ? { id: run.id, title: run.title, closed: of_run.closed, total: of_run.total } : null,
+        reviewed: reviewed ?? run,
+        completed_at: completed_at ?? null,
+        offers_completed: marked ? false : completed_at === undefined || steps_done({ view: { progress } }) ? null : true,
+    };
+}
+
 /** The opened row's card, or null for a row that follows nothing. */
 export function plan_card(followed: FollowedPlan | null): PlanCard | null {
     if (!followed) return null;
-    const { run, own_step, plan } = followed;
-    const progress = run ? run_progress(run) : null;
+    const { run, own_step, plan, unread } = followed;
+    if (!plan && unread) {
+        const { key, path, synced_at, has_page } = unread.row;
+        return { kind: 'unread', plan: { key, path, synced_at, has_page }, failed: unread.failed, ...plan_head(unread.row, followed) };
+    }
     if (!plan) {
-        if (!run || !progress) return null;
+        if (!run) return null;
+        const progress = run_progress(run);
         return {
             kind: 'run',
             run: { id: run.id, title: run.title, closed: progress.closed, total: progress.total, plan_path: run.plan_path },
@@ -368,7 +405,7 @@ export function plan_card(followed: FollowedPlan | null): PlanCard | null {
             reviewed: run,
         };
     }
-    const reviewed = followed.reviewed ?? run;
+    const head = plan_head({ title: plan.plan.title, progress: plan.view.progress, completed_at: plan.completed_at }, followed);
     const hue_of = new Map(plan.plan.models.map((model, index) => [model.id, index % PLAN_HUES]));
     const label_of = new Map(plan.plan.models.map((model) => [model.id, model.label || model.id]));
     // The run step that delivers each plan step; a finished one loses to one still in flight.
@@ -391,7 +428,7 @@ export function plan_card(followed: FollowedPlan | null): PlanCard | null {
             gate: step.gate === 'operator',
             note,
             run: delivered ? card_run_step(delivered, own_step) : null,
-            review: newest_review(reviewed, step.id),
+            review: newest_review(head.reviewed, step.id),
         };
     });
     const waves = Math.max(1, ...steps.map((step) => step.wave));
@@ -411,25 +448,18 @@ export function plan_card(followed: FollowedPlan | null): PlanCard | null {
         (step) =>
             step.status === 'doing' || (step.run && step.run.state !== 'closed' && step.run.state !== 'abandoned' && step.status !== 'done')
     );
-    const completed_at = plan.completed_at ?? null;
     // Nothing is left to start on a plan the operator called complete; work still moving on it is shown.
-    const ready = completed_at !== null ? [] : steps.filter((step) => step.status === 'ready' && !moving.includes(step));
+    const ready = head.completed_at !== null ? [] : steps.filter((step) => step.status === 'ready' && !moving.includes(step));
     const ordered = [...moving.filter((step) => step.run?.own), ...moving.filter((step) => !step.run?.own), ...ready];
     return {
         kind: 'plan',
         plan,
-        title: plan.plan.title,
-        done: plan.view.progress.done,
-        owed: plan.view.progress.owed,
+        ...head,
         steps,
         waves,
         phases,
         now: ordered.slice(0, NOW_SHOWN),
         more: Math.max(0, ordered.length - NOW_SHOWN),
-        run: run && progress ? { id: run.id, title: run.title, closed: progress.closed, total: progress.total } : null,
-        reviewed,
-        completed_at,
-        offers_completed: completed_at !== null ? false : plan.completed_at === undefined || steps_done(plan) ? null : true,
     };
 }
 
