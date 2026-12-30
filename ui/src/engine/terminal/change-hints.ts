@@ -103,7 +103,11 @@ export function create_change_tracker(on_dirty: (domain: ChangeDomain) => void):
  * Each time the stream opens is told too. The bridge takes a client on before it answers, so what changed since the page's last
  * read, or while a broken stream was away, is either in the read that follows or hinted after it.
  */
-export function watch_domain(stream: Pick<EventSource, 'addEventListener' | 'close'>, domain: ChangeDomain, on_changed: () => void): () => void {
+export function watch_domain(
+    stream: Pick<EventSource, 'addEventListener' | 'close'>,
+    domain: ChangeDomain,
+    on_changed: () => void
+): () => void {
     const changes = create_change_tracker((dirty) => {
         if (dirty === domain) on_changed();
     });
