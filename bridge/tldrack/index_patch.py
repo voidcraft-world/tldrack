@@ -480,11 +480,12 @@ INJECTED_SCRIPT = (
         });
     }
 
-    function attach_images(files) {
+    /* `asked_in`: the visit the operator chose the files in. */
+    function attach_images(files, asked_in) {
         var term = writable_term();
         if (!term) return;
+        if (asked_in !== visit) { image_result('Terminal changed; attach the image again'); return; }
         if (image_busy) { image_result('Wait for the current image upload'); return; }
-        var asked_in = visit;
         image_busy = true;
         image_button.disabled = true;
         var uploaded = 0;
@@ -503,14 +504,16 @@ INJECTED_SCRIPT = (
         }).then(function () { image_busy = false; image_button.disabled = false; });
     }
 
-    /* What this page asks ttyd for: what the rack switched it to last, else what its address names, where
-       the fragment is the later word (module docstring). */
-    var switched_to = null;
+    /* What this page asks ttyd for: what its address named when it was loaded, where the fragment is the
+       later word (module docstring), and from then on only what the rack's message says. The address is
+       not read again for it: the rack changes it beside the message, and a page that took the new address
+       for the session it shows would call the switch done and stay, keys and all, on the old one. */
+    var shown_arg = address_arg();
     function address_arg() {
         var url = new URL(window.location.href);
         return new URLSearchParams(url.hash.slice(1)).get('arg') || url.searchParams.get('arg') || '';
     }
-    function pane_arg() { return switched_to === null ? address_arg() : switched_to; }
+    function pane_arg() { return shown_arg; }
 
     /* The tmux session this page shows (`attach:` is the attach-only grammar, owned by
        main.py ttyd_session_script). */
@@ -1130,7 +1133,7 @@ INJECTED_SCRIPT = (
             return button;
         }
         image_button = pane_action('image', 'Attach image — or paste or drop an image here (up to 8 MB)',
-            'Attach image', function () { picker.click(); });
+            'Attach image', function () { picked_in = visit; picker.click(); });
         var draw_button = pane_action('draw',
             'Ask this agent to draw what it just did on its canvas. Pastes the request into your prompt: add a focus, then Enter',
             'Ask the agent to draw on its canvas', request_drawing);
@@ -1147,6 +1150,7 @@ INJECTED_SCRIPT = (
         var checks_button = action('checks',
             'Start an agent that runs every deploy check (verify --env dev --all: lint, typecheck, unit tests, duplication, ratchets), then fixes what fails. Pairs with deploy --quick. It never commits or deploys',
             'Run every deploy check, then fix what fails', function (button) { start_skill(button, 'ci-sweep'); });
+        var picked_in = 0;  // the file dialog stays open over a switch
         var picker = document.createElement('input');
         picker.type = 'file';
         picker.accept = 'image/png,image/jpeg,image/gif,image/webp';
@@ -1154,7 +1158,7 @@ INJECTED_SCRIPT = (
         picker.hidden = true;
         picker.addEventListener('change', function () {
             var files = Array.prototype.slice.call(picker.files || []);
-            if (files.length) attach_images(files);
+            if (files.length) attach_images(files, picked_in);
             picker.value = '';
         });
         controls.appendChild(picker);
@@ -1172,7 +1176,7 @@ INJECTED_SCRIPT = (
             if (!files.length) return;
             event.preventDefault();
             event.stopImmediatePropagation();
-            attach_images(files);
+            attach_images(files, visit);
         }, true);
         /* A dropped file. The browser's own answer to a file dropped on this page is to OPEN it in
            place of the terminal, so every file drop is claimed here, picture or not; dragged text
@@ -1194,7 +1198,7 @@ INJECTED_SCRIPT = (
             var files = Array.prototype.filter.call(event.dataTransfer.files || [], function (file) {
                 return file.type.indexOf('image/') === 0;
             });
-            if (files.length) attach_images(files);
+            if (files.length) attach_images(files, visit);
             else image_result('Drop a PNG, JPEG, GIF or WebP image');
         }, true);
     }
@@ -1349,14 +1353,16 @@ INJECTED_SCRIPT = (
         return socket;
     }
 
+    var loading = false;
     function load_again() {
+        loading = true;
         window.location.hash = 'arg=' + encodeURIComponent(pane_arg());
         window.location.reload();
     }
 
     function switch_session(arg, typed) {
         if (arg === pane_arg()) return;
-        switched_to = arg;
+        shown_arg = arg;
         var term = window.term;
         var left = live;
         var waiting = next;
@@ -1392,7 +1398,7 @@ INJECTED_SCRIPT = (
             });
         };
         window.addEventListener('hashchange', function () {
-            if (!live && !next && switched_to !== null && address_arg() === switched_to) window.location.reload();
+            if (!live && !next && loading && address_arg() === shown_arg) window.location.reload();
         });
         on_switch(function () { clear_find(); image_result(''); show_scroll_jump('top'); });
     }

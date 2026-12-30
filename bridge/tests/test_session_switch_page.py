@@ -80,10 +80,14 @@ const keys = (index) => sockets[index].sent.filter((data) => data[0] === '0').ma
 UP = "client.connect(); open(sockets[0]); says(sockets[0], 'a$ ');"
 
 
-def page(steps: str, answer: str, end: str = ""):
+def page(steps: str, answer: str, end: str = "", before: str = ""):
     script = configured_script(7682, ("http://localhost:7682",)).rsplit("<script>", 1)[1].replace("</script>", "")
     ran = subprocess.run(
-        ["node", "-e", f"{PAGE}\n{script}\n{steps}\nprocess.stdout.write(JSON.stringify({answer}));process.exit(0);{end}"],
+        [
+            "node",
+            "-e",
+            f"{PAGE}\n{before}\n{script}\n{steps}\nprocess.stdout.write(JSON.stringify({answer}));process.exit(0);{end}",
+        ],
         capture_output=True,
         text=True,
         timeout=20,
@@ -161,8 +165,23 @@ def test_with_no_socket_to_leave_the_page_is_loaded_again():
 
 
 def test_a_page_loaded_again_asks_for_the_session_in_its_fragment():
-    steps = "window.location.hash = 'arg=attach%3Ab';" + UP
-    assert page(steps, "[args(), posts[0].session]") == [["attach:b"], "b"]
+    address = "window.location.hash = 'arg=attach%3Ab';"
+    assert page(UP, "[args(), posts[0].session]", before=address) == [["attach:b"], "b"]
+
+
+def test_an_address_that_changes_before_the_message_does_not_pass_for_the_switch():
+    # The rack changes the address and posts the message, and the first of the two can land first.
+    address = UP + "window.location.hash = 'arg=attach%3Ab'; for (const fn of listeners.hashchange) fn();"
+    # Until the message: still `a`, in name too, so a key goes where the screen says.
+    assert page(address + "press('x');", "[args(), keys(0), reloads]") == [["attach:a"], "x", 0]
+    switched = address + "turn_to('b'); press('y'); token(); open(sockets[1]); says(sockets[1], 'b$ ');"
+    assert page(switched, "[args(), sockets[0].closed, keys(0), keys(1), posts.at(-1).session]") == [
+        ["attach:a", "attach:b"],
+        True,
+        "",
+        "y",
+        "b",
+    ]
 
 
 def test_the_rack_changing_the_address_afterwards_is_no_second_switch():
