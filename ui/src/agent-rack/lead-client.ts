@@ -6,7 +6,8 @@
  *
  * A poll, not a snapshot key, like missions: `GET /lead/state` on an older bridge answers 404, which
  * grows nothing: no COORDINATOR on the fork and no card. A snapshot row only says WHICH run its
- * session leads (`lead`), so the card can find it.
+ * session leads (`lead`), so the card can find it. A `lead` hint makes a page ask before its next poll: which changes
+ * send one, and why the poll stays, is owned by `bridge/tldrack/lead/shown.py` — see the note there.
  *
  * Free of the DOM, like `missions-client.ts`: every rack payload owner loads it, a host surface
  * that lists a run's decisions borrows its verbs, and it runs under bare `node --test`.
@@ -576,7 +577,7 @@ export interface LeadActionDeps {
     launch_notice: Pick<LaunchNotice, 'show' | 'clear'>;
     /** Tick the owner's rack ingestor, so the new row (and with it the hand-off) lands now. */
     tick_rack: () => void;
-    /** Re-read `/lead/state`, so a press shows at once rather than a poll later. */
+    /** Read `/lead/state` again after the press, also when a read begun before it is still on its way. */
     tick_lead: () => void;
     fetch_impl?: FetchImpl;
     now?: () => number;
