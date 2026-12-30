@@ -13,6 +13,9 @@ was given is no news either: when the operator took it out meanwhile, or undid t
 followed its brief must not put it back. The same goes for "twice in a row": a sub-step counts for the run before only when
 that run was not told to do it.
 
+A LOOP SAYS A THING ONCE. What the rounds of a step recorded is one list (`met`, `_parts`): the same caveat in three rounds is one
+offer, and it is for the next run too once one of them said so.
+
 A STEP THAT JOINED THE RUN OFFERS SOMETHING ONLY WHEN THE PLAYBOOK HAS IT, under the id it has in the run. The playbook may have given
 that id to another step, which auto would then write into.
 
@@ -27,13 +30,41 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from tldrack.findings import compact_json, utf8_bytes
-from tldrack.playbooks.wire import PLAYBOOK_LINES_MAX, PLAYBOOK_MAX_BYTES, Body, KeptItem, Learned, Playbook
+from tldrack.playbooks.wire import (
+    PLAYBOOK_LINES_MAX,
+    PLAYBOOK_MAX_BYTES,
+    Body,
+    Caveat,
+    KeptItem,
+    Learned,
+    Playbook,
+    RoundStep,
+)
 
 if TYPE_CHECKING:
-    from tldrack.playbooks.store import StoredRun
+    from tldrack.playbooks.store import StoredRun, StoredStep
 
 #: Where a learned line goes. Nothing else of a step is ever written here.
 FIELD_OF: Mapping[str, str] = MappingProxyType({"caveat": "caveats", "usual": "usual"})
+
+
+def _rounds(run: StoredRun, step: str) -> list[RoundStep | StoredStep]:
+    """What a step recorded in each round, the first one first. A step in no loop has one."""
+    past = [one for loop in run.get("loops", []) for before in loop["past"] for one in before["steps"] if one["step"] == step]
+    return [*past, *(one for one in run["steps"] if one["step"] == step)]
+
+
+def met(run: StoredRun, step: str) -> list[Caveat]:
+    """The caveats of a step in every round, each once."""
+    found: dict[str, bool] = {}
+    for caveat in (caveat for one in _rounds(run, step) for caveat in one["caveats"]):
+        found[caveat["text"]] = found.get(caveat["text"], False) or caveat["again"]
+    return [Caveat(text=text, again=again) for text, again in found.items()]
+
+
+def _parts(run: StoredRun, step: str) -> list[str]:
+    """The sub-steps of a step in every round, each once."""
+    return list(dict.fromkeys(part["text"] for one in _rounds(run, step) for part in one["sub_steps"]))
 
 
 def _agent_steps(body: Body) -> dict[str, dict[str, Any]]:
@@ -47,8 +78,8 @@ def _news(run: StoredRun) -> list[Learned]:
         Learned(step=step["step"], kind=kind, text=text, again=again)
         for step in run["steps"]
         for kind, text, again in (
-            *(("caveat", one["text"], one["again"]) for one in step["caveats"]),
-            *(("usual", one["text"], False) for one in step["sub_steps"]),
+            *(("caveat", one["text"], one["again"]) for one in met(run, step["step"])),
+            *(("usual", text, False) for text in _parts(run, step["step"])),
         )
     ]
     alone = {one["step"] for one in run.get("added", []) if one["saved_as"] != one["step"]}

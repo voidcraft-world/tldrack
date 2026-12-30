@@ -434,10 +434,41 @@ class DraftRow(TypedDict):
     title: str
 
 
+class CameTo(TypedDict):
+    title: str
+    state: str
+    result: str | None
+
+
 class Before(TypedDict):
     title: str
     state: str
     result: str | None
+    spent: NotRequired[int]
+
+
+class Tried(TypedDict):
+    round: int
+    result: str
+
+
+class BriefLoop(TypedDict):
+    """What the brief of a step in a loop says of its rounds."""
+
+    round: int
+    rounds: int
+    last: bool
+    before: list[CameTo]
+    tried: list[Tried]
+    met: list[Caveat]
+
+
+class LoopNow(TypedDict):
+    """How a loop stands, for the agent that ended a round of it."""
+
+    round: int
+    rounds: int
+    ended: str | None
 
 
 class Brief(TypedDict):
@@ -459,6 +490,7 @@ class Brief(TypedDict):
     attempt: int
     sub_steps: list[SubStep]
     met: list[Caveat]
+    loop: NotRequired[BriefLoop]
 
 
 # What a request says, with its defaults filled in. A field that may be left out is said under the checks.
@@ -1286,8 +1318,15 @@ def _run_ids(there: Mapping[str, Mapping[str, Any]], added: Iterable[Added], kno
     return ids
 
 
-def joined(run: Body, added: Sequence[Added], states: Mapping[str, str], base: Body, draft: Body) -> Joined | None:
-    """The new steps of a draft added to an open run: owned by `playbooks.ts` `playbook_joined`, see the note there."""
+def _begun(loop: Loop, states: Mapping[str, str], rounds: Mapping[str, int]) -> bool:
+    return rounds.get(loop["step"], 1) > 1 or any(states[name] not in ("waiting", "ready") for name in loop["steps"])
+
+
+def joined(
+    run: Body, added: Sequence[Added], states: Mapping[str, str], base: Body, draft: Body, rounds: Mapping[str, int]
+) -> Joined | None:
+    """The new steps of a draft added to an open run: owned by `playbooks.ts` `playbook_joined`, see the note there. `rounds`:
+    the round that each loop of the run is in, by its last step."""
     known, there = {step["id"] for step in base["steps"]}, {step["id"]: step for step in run["steps"]}
     ids = _run_ids(there, added, known, draft)
     fresh = [step for step in draft["steps"] if step["id"] not in known and step["id"] not in ids]
@@ -1308,6 +1347,8 @@ def joined(run: Body, added: Sequence[Added], states: Mapping[str, str], base: B
         if step["id"] in ids and step["id"] not in called:
             before.setdefault(ids[step["id"]], [called[name] for name in step["after"] if name in called])
     waits = [name for name in there if states[name] == "waiting" and before.get(name)]
+    if any(_begun(loop, states, rounds) for loop in loops(run["steps"]) if not set(waits).isdisjoint(loop["steps"])):
+        return None
     steps = [{**step, "after": [*step["after"], *before[step["id"]]]} if step["id"] in waits else step for step in run["steps"]]
     places = [step["position"] for step in run["steps"]]
     steps += [

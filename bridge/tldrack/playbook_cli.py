@@ -35,7 +35,7 @@ from tldrack.mission_cli import BridgeRefused, BridgeUnreachable, call
 from tldrack.playbooks.brief import brief_text, sub_step_line
 from tldrack.playbooks.guide import GUIDE
 from tldrack.playbooks.step_routes import OFF
-from tldrack.playbooks.store import unrepeatable, unsaved_steps, usable_directories
+from tldrack.playbooks.store import unsaved_steps, usable_directories
 from tldrack.playbooks.wire import (
     PLAYBOOK_DRAFT_RE,
     PLAYBOOK_DRAFT_ROUTE,
@@ -45,6 +45,7 @@ from tldrack.playbooks.wire import (
     PLAYBOOK_STEP_ROUTE,
     PLAYBOOKS_ROUTE,
     Brief,
+    LoopNow,
     Playbook,
     PlaybookRow,
     Propose,
@@ -134,12 +135,17 @@ def ask_command(text: str) -> None:
 @playbook.command(name="done", context_settings={"ignore_unknown_options": True})  # a line may begin with a dash
 @click.argument("text")
 @click.option("--artifact", type=click.Path(path_type=Path), help="Deliver the planned file from this session’s workspace.")
-def done_command(text: str, artifact: Path | None) -> None:
+@click.option("--again", is_flag=True, help="From the step that ends a loop: it is not good yet, so run the loop once more.")
+def done_command(text: str, artifact: Path | None, again: bool) -> None:
     """Say that this step is done, with TEXT: one line on what came of it. The steps after it read that line.
-    With `-`, TEXT is read from stdin."""
+    With `-`, TEXT is read from stdin.
+
+    A step that ends a loop ends it with this. With --again its steps run once more, and TEXT says why. In the last round no
+    other one follows, and the steps after it read that the loop was not green."""
     line = one_line(text)
+    more = {**({"artifact": str(artifact.absolute())} if artifact else {}), **({"again": True} if again else {})}
     try:
-        answer = step_verb("done", text=line, **({"artifact": str(artifact.absolute())} if artifact else {}))
+        answer = step_verb("done", text=line, **more)
     except BridgeRefused as err:
         if err.status != 500:  # refused before anything was written
             raise
@@ -149,8 +155,19 @@ def done_command(text: str, artifact: Path | None) -> None:
     result = answer.get("result")
     said = f": {result}" if result is not None else ""
     click.echo(f"done already, and this line was not stored{said}" if answer.get("replayed") else f"done{said}")
+    if "loop" in answer:
+        click.echo(_loop_line(cast(LoopNow, answer["loop"])))
     for sub_step in answer.get("open") or []:
         click.echo(f"left open: {sub_step['n']}. {sub_step['text']}")
+
+
+def _loop_line(loop: LoopNow) -> str:
+    """How the loop that this step ends stands now."""
+    if loop["ended"] is None:
+        return f"the loop is in round {loop['round']} of {loop['rounds']}, with new sessions: this one is finished"
+    if loop["ended"] == "spent":
+        return f"the loop ended after all its {loop['rounds']} rounds, not green"
+    return f"the loop ended in round {loop['round']} of {loop['rounds']}, {loop['ended']}"
 
 
 # ── A draft, from any session ─────────────────────────────────────────────────────────────────────────────────────
@@ -236,8 +253,6 @@ def check_command(file: BinaryIO) -> None:
     body = _checked(file)["body"]
     for step in unready(body):
         click.echo(f"note: step {step} has no instruction and no skill, so the playbook cannot run until it has one")
-    for step in unrepeatable(body):
-        click.echo(f"note: step {step} repeats (`again`), and this bridge can keep a loop but not run one yet")
     if not body["steps"]:
         click.echo("note: there is no step, so the playbook cannot run until it has one")
     click.echo("no problems. `tldrack playbook propose` sends it as a draft")
@@ -263,7 +278,17 @@ def _run_view(run: Run) -> dict[str, Any]:
         }
         for step, stands in zip(run["body"]["steps"], cast("list[dict[str, Any]]", run["steps"]), strict=True)
     ]
-    return {"run": run["id"], "of_rev": run["playbook_rev"], "note": run["note"], "added": sorted(added), "steps": steps}
+    rounds = [
+        {name: loop[name] for name in ("step", "round", "rounds", "ended")} for loop in cast("list[dict]", run.get("loops", []))
+    ]
+    return {
+        "run": run["id"],
+        "of_rev": run["playbook_rev"],
+        "note": run["note"],
+        "added": sorted(added),
+        "steps": steps,
+        **({"loops": rounds} if rounds else {}),
+    }
 
 
 @playbook.command(name="show")

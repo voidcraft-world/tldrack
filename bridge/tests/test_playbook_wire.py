@@ -295,7 +295,8 @@ def test_the_new_steps_of_a_draft_join_an_open_run(case):
 
     run = body(case["run"])
     before = copy.deepcopy(run)
-    got = wire.joined(run, case.get("added", []), case["states"], body(case["base"]), body(case["draft"]))
+    base, draft = body(case["base"]), body(case["draft"])
+    got = wire.joined(run, case.get("added", []), case["states"], base, draft, case.get("rounds", {}))
     said = got and {
         "after": {step["id"]: step["after"] for step in got.body["steps"]},
         "places": [[step["position"]["x"], step["position"]["y"]] for step in got.body["steps"][-len(got.added) :]],
