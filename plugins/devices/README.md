@@ -7,11 +7,14 @@ stays two rows tall. A device whose disk is running out grows a third row, `DISK
 only then: with a quarter or more of the disk left, nothing about it is drawn. A laptop's battery and its CPU's
 temperature work the same way: a `BATT` row appears while the battery is low or draining (on its charger
 too: the charger that cannot keep up with the load), and a `TEMP` row while the CPU runs hot. A closed
-section says the worst of these in its head. Every check also leaves a point of a day's history, which the
-agent office draws as each machine's graphs of CPU, memory, swap, battery, disk and temperature.
+section says the worst of these in its head. The head draws one icon per device: a laptop for a machine
+with a battery, a desktop for one without, a cloud for a rented one, and a dashed box until a check has read it.
+Green is up, grey is connecting, amber with a dot needs a look, red and struck through is down. Every check
+also leaves a point of a day's history, which the agent office draws as each machine's graphs of CPU, memory,
+swap, battery, disk and temperature.
 This machine also says what KIND of work holds its CPU: tests, agents' browsers, builds, file watching and more.
-Optionally, which tmux session holds the memory here, who holds your resource lease, and what each host is
-running.
+Optionally, which tmux session holds the memory here, who holds your resource lease, what each host is
+running, and the machines you rent, with what they cost.
 
 **Off by default.** On, it opens one long-lived ssh stream to each compute host while the section is
 on screen, so nothing happens until you turn it on (§ Settings).
@@ -33,6 +36,7 @@ change. While `enabled` is not `true`, no other key is read.
 | `lease` | string | none | Absolute path (or `~/…`) to a Python file whose `status()` returns your resource lease's readout. Adds `lease` to this machine's row |
 | `jobs` | list of strings | none | A command that prints what a host runs, one JSON line per sample. Adds `jobs` to each host's row |
 | `test_gate` | list of strings | none | A command that prints what your test gate did, as one JSON line. Adds `test_gate` to this machine's row, while the TEST GATE switch is on |
+| `cloud` | object of three lists | none | The commands that list, start and stop the machines you rent. Adds `cloud` to `/state` and `/vitals`, and a row per machine that is up, while the CLOUD MACHINES switch is on |
 | `daemons` | list of strings | none | Command-line substrings of long-lived services that are never counted as orphans |
 | `causes` | object of lists | none | Command-line substrings, by cause, that decide what kind of work a process is before the plugin's own rules do |
 
@@ -134,6 +138,60 @@ is on screen it runs at most every 30 s, with 20 s to answer. The last line it p
 A count you leave out is not drawn, and any other field is dropped. A command that fails puts its last stderr
 line in `test_gate.error`.
 
+### `cloud`
+
+A machine you rent by the hour, started and stopped by a tool of your own. This plugin knows no provider and holds no
+credential. It takes two yeses: these commands, and **Cloud machines** on the Settings page, which is off until you
+switch it on and applies at once. Without both, no command runs and no route has a new key.
+
+```json
+{"plugins": {"devices": {"enabled": true, "cloud": {
+  "list": ["~/.local/bin/my-cloud", "list", "--json"],
+  "start": ["~/.local/bin/my-cloud", "start"],
+  "stop": ["~/.local/bin/my-cloud", "stop"]
+}}}}
+```
+
+All three or none: one that does not validate drops the setting, because a machine that can be started here must be one
+that can be seen and stopped here. Each is run directly, never through a shell, and its first word is resolved as
+`jobs`' is.
+
+**`list`** prints one JSON object, whole or on its last line, and has 60 s to answer. The shape is owned by
+`schemas/src/cloud-host.ts` `CloudListSchema`:
+
+```jsonc
+// values invented
+{"machines": [
+  {"name": "rented-0", "provider": "example", "state": "live", "type": "large", "region": "north", "ssh": "rented-0",
+   "started_at": "2026-01-02T03:04:05Z", "ends_at": "2026-01-02T05:04:05Z", "reclaim_at": null,
+   "usd_per_h": 0.5, "usd_spent": 0.25}],
+ "usd_limit": 10, "usd_total": 1.5, "can_start": false, "why_not": "one is running"}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | required, and shaped like an ssh alias: letters, digits, `.`, `_` and `-`. An object with a machine that has none is refused whole, so that no machine is left out in silence |
+| `state` | `off`, `launching`, `live`, `reclaiming` (the provider takes it back at `reclaim_at`), `stopping` or `failed`. Any other word reads as `failed` |
+| `ssh` | the alias in your ssh configuration that reaches it, or `null` |
+| `started_at`, `ends_at`, `reclaim_at` | ISO 8601 with a zone. A time without one reads as `null` |
+| `usd_per_h`, `usd_spent` | its price, and what it has cost since `started_at` |
+| `usd_limit`, `usd_total` | the most you let it all spend, and what is spent |
+| `can_start`, `why_not` | whether `start` would be allowed now, and why not. Only a JSON `true` allows it |
+
+A field you leave out is `null`, and any other field is dropped. It is read at most every 15 s while DEVICES is open, and
+once a minute while DEVICES is closed, a rack page is open and a machine is not `off`.
+
+A machine that is `live` or `reclaiming` and has an `ssh` alias is sampled like any other host, `jobs` included, and its
+row says `"cloud": true`. It is **never written to `hosts.json`**: other tools pick a host from that file to run work on.
+If the file already has its name, that host keeps the row.
+
+**`start` and `stop`** run on `POST /plugin/devices/cloud/start` and `/stop`, exactly as written here: a request that
+carries an argument is refused. They spend your money, so they are yours alone: a request must carry the decision secret
+the bridge hands its own page (`bridge/tldrack/decision_secret.py`), and an agent's shell is refused. One runs at a time, for 30 minutes at the most, and holds a restart of the bridge while
+it does. **The rack sets no limit on what a start may cost.** The limit is your command's to keep: it should refuse, exit
+non-zero and say why on stderr, whatever `can_start` said a moment ago. Its last stderr line is shown to any client the
+bridge admits, as are the fields above, so keep an account id or an address out of them.
+
 ### `daemons`
 
 This machine's row ranks memory by tmux session and counts **orphans**: agent CLIs and MCP servers that
@@ -209,7 +267,24 @@ This machine comes first, then each host in `hosts.json` order.
 | `cpu_causes` | this machine only; `null` until two samples 10 s apart, and once the last is older than 45 s. `causes` has every cause (§ `causes`), largest first: `cores` busy, a mean over the last `window_s` seconds (60 at most), and the tmux `sessions` it belongs to, largest first, `more` counting those left out. `busy` is the machine's own count over the same window, `unseen` the part of it that no process accounts for, already inside `other`; both `null` where the machine has no such count. Names, numbers and session names only: never a command line, a path or a URL |
 | `lease` | this machine only, and only with the `lease` setting; `null` until the first read |
 | `test_gate` | this machine only, and only with the `test_gate` setting and its switch on; `null` until the first read, `{error}` when the command fails |
+| `cloud` | `true` on a rented machine's row and absent on every other (§ `cloud`) |
 | `jobs` | each host, only with the `jobs` setting; `null` until the first sample: `{window_s, rows, error, age_s}` |
+
+With the `cloud` setting and its switch on, `/state` and `/vitals` also carry `cloud` beside `devices`: what `list`
+printed, plus three keys (`schemas/src/cloud-host.ts` `CloudStatusSchema`).
+
+```jsonc
+// values invented
+{"cloud": {"machines": […], "usd_limit": 10, "usd_total": 1.5, "can_start": false, "why_not": "one is running",
+           "age_s": 4.2, "error": null, "action": {"verb": "start", "state": "done", "age_s": 95.0, "error": null}}}
+```
+
+`age_s` is `null` until `list` has answered once. When a read fails, `error` says why, the machines stay as last read,
+and `can_start` is `false`. `action` is the newest press since the bridge started, `null` before one: `running`, `done`
+or `failed`, its age counted from its start while it runs and from its end after.
+
+`POST …/cloud/start` and `…/cloud/stop` answer 202 once the command runs, 409 while either one does, 400 to an argument,
+403 without the operator's decision secret in `X-VC-Decision-Secret` and an allowed Origin, and 404 without both yeses.
 
 `GET http://127.0.0.1:<status-port>/plugin/devices/disk` is every device's `disk` and nothing else, in the
 same order:
@@ -259,7 +334,7 @@ bridge's clock, epoch seconds. The points are kept in the bridge's state directo
 (`devices-history.json`), so a restart keeps the day.
 
 The page makes every string, and decides when a disk, a battery or a temperature is worth drawing
-(`ui/src/engine/terminal/device-readout.ts`). Any method but GET is 405.
+(`ui/src/engine/terminal/device-readout.ts`). Any other method is 405.
 
 ## What it costs
 
@@ -285,7 +360,8 @@ with 813 processes and a load average of 39, forks included:
 | of it, what `cpu_causes` adds: two `ps` columns, the ended-children counters (in-process) and the sums | 13 ms | 0.13% |
 
 The `jobs` command, when set, is a second stream per
-host, started and stopped with the first.
+host, started and stopped with the first. A rented machine costs what a host does while it is up, plus one run of
+`list` at the cadence of § `cloud`.
 
 The slow readings (disk, battery, temperature, and the coarse CPU and memory a history point needs) are the
 ones that outlive a closed section, on a clock of their own:

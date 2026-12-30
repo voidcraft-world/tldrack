@@ -22,7 +22,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { text_texture } from './office-text.ts';
 import { fnv1a } from '../../utils/fnv1a.ts';
 import { OFFICE_GEOMETRY, type OfficeLayout, type OfficeRoom } from './agent-office-logic.ts';
-import { FACE_HEIGHT, TILE_RADIUS, SIGN_SPACE, type Gesture } from './floating-agents.ts';
+import { FACE_HEIGHT, TILE_RADIUS, SIGN_SPACE, drifts, type Gesture } from './floating-agents.ts';
 
 const ivory = 0xe3edef,
     steel = 0xa1b5d0,
@@ -457,7 +457,7 @@ export function floating_bot(parts: BotParts, solid: MeshBasicMaterial, lamp: Me
             shade.position.y = (parked ? low_bank : high_bank) + 0.006;
             head.scale.setScalar(parked ? 0.67 : 1);
         }
-        const hover = !parked && next !== 'alert';
+        const hover = drifts(next);
         const lift = hover ? 0.06 * Math.sin(t * 1.44) : 0;
         root.position.set(0, parked ? 0.79 : FACE_HEIGHT + lift + hop, hover ? 0.062 * Math.sin(t * 0.85) : 0);
         shade.position.x = parked ? 0.04 : 0.1 + lift;

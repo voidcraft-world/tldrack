@@ -14,6 +14,7 @@ import { SPLIT_STORAGE_KEY, TERM_MIN_PX } from '../../src/agent-rack/rack-window
 import { REMOTE_STORAGE_KEY } from '../../src/agent-rack/rack-remote.ts';
 import { set_office_enabled } from '../../src/composables/useRackPrefs.ts';
 import AgentRackWindow from '../../src/agent-rack/AgentRackWindow.vue';
+import { device_rows, parse_devices } from '../../src/engine/terminal/device-readout.ts';
 import { to_rack_session } from '../../src/engine/terminal/rack-view.ts';
 import { MESSAGE_TERMINAL_FIND } from '../../src/events/messages.ts';
 import vectors from '../../../schemas/tests/fixtures/plan-vectors.json';
@@ -120,6 +121,35 @@ test('one panel of counts stands where the sections were, over DEVICES, and ther
     expect(open.mock.lastCall![0]).toMatch(/\/findings\.html#findings$/);
     expect(transport.send).not.toHaveBeenCalled();
     view.unmount();
+});
+
+test('three folded devices show no process; one press opens that device alone, and a reload keeps it open', async () => {
+    const job = { key: 'train', label: 'TRAIN', state: 'running', procs: 1, cores: 5, rss: 1, age_s: 1, groups: [] };
+    const devices = device_rows(parse_devices({ sample_s: 2, devices: ['box-1', 'box-2', 'box-3'].map((name) => ({
+        name, state: 'up', cores: 8, cpu_busy: 1, mem_used: 1, mem_total: 2, age_s: 1, jobs: { window_s: 10, rows: [job] },
+    })) })!);
+    // What the two switches this replaced left behind opens nothing.
+    for (const key of ['tldrack:rack-jobs-open', 'tldrack:rack-memory-open']) localStorage.setItem(key, '1');
+    const first = list().view;
+    await update({ devices, devices_open: true });
+    const open = (view: typeof first) => view.findAll('.device').map((row) => row.findAll('.job').length);
+    expect(open(first)).toEqual([0, 0, 0]);
+    await first.findAll('.device__name')[1].trigger('click');
+    expect(open(first)).toEqual([0, 1, 0]);
+    first.unmount();
+
+    const second = list().view;
+    await update({ devices: [...devices].reverse().slice(0, 2), devices_open: true });
+    expect(open(second), 'by name, not by place').toEqual([0, 1]);
+    await second.findAll('.device__name')[1].trigger('click');
+    expect(open(second)).toEqual([0, 0]);
+    // The same choice made in another rack document on this origin.
+    const key = 'tldrack:rack-device-folds';
+    localStorage.setItem(key, JSON.stringify([['box-3', false]]));
+    window.dispatchEvent(new StorageEvent('storage', { key }));
+    await nextTick();
+    expect(open(second)).toEqual([1, 0]);
+    second.unmount();
 });
 
 test('dedicated launches have searchable role marks alongside status, with the crown taking priority', async () => {

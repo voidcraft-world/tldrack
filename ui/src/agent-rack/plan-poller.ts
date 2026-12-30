@@ -27,8 +27,8 @@
  */
 import type { PlansState, SyncedPlan } from '@tldrack/schemas/plan.ts';
 import { fetch_plan_detail, fetch_plan_list, type PlanDetailRead, type PlanListRow } from './plan-reads.ts';
-import { create_plugin_poller, poller_io, type PluginPoller } from './plugin-poller.ts';
-import type { BaseUrl, FetchImpl, PollerIoDeps } from './worktree-client.ts';
+import { create_read_lane, poller_io, type PluginPoller, type PollerIoDeps } from './plugin-poller.ts';
+import type { BaseUrl } from './worktree-client.ts';
 
 const PLANS_POLL_MS = 4000;
 /** Bodies held at most, the opened one among them. */
@@ -85,7 +85,7 @@ interface Held {
 }
 
 export function create_plans_poller(deps: PlansPollerDeps): PlansPoller {
-    const { do_fetch } = poller_io(deps);
+    const { do_fetch, start_timer, stop_timer } = poller_io(deps);
     const when_idle = deps.when_idle ?? browser_idle;
     /** The last list, kept while the bridge does not answer: it may say that nothing moved since. */
     let list: { revision: string; rows: Map<string, PlanListRow> } | null = null;
@@ -194,12 +194,12 @@ export function create_plans_poller(deps: PlansPollerDeps): PlansPoller {
     }
 
     /** Ask for the body of `row`, unless it is on its way. Resolves once it was taken or thrown away. */
-    function read_body(row: PlanListRow, fetch_impl: FetchImpl): Promise<void> {
+    function read_body(row: PlanListRow): Promise<void> {
         const id = `${row.key} ${row.revision}`;
         const on_its_way = reads.get(id);
         if (on_its_way) return on_its_way;
         const before = held.get(row.key);
-        const read = fetch_plan_detail(deps.base_url, row.key, before?.revision, fetch_impl)
+        const read = fetch_plan_detail(deps.base_url, row.key, before?.revision, do_fetch)
             .then((answer) => {
                 if (is_wanted(row.key) && unread(row.key)?.revision === row.revision) take(row, before, answer);
             })
@@ -216,7 +216,7 @@ export function create_plans_poller(deps: PlansPollerDeps): PlansPoller {
         reading_ahead = true;
         when_idle(() => {
             const row = next(); // what was wanted when this was asked for may be read, or no longer followed
-            void Promise.resolve(row && read_body(row, do_fetch)).then(() => {
+            void Promise.resolve(row && read_body(row)).then(() => {
                 reading_ahead = false;
                 if (row) show();
                 read_ahead();
@@ -224,8 +224,8 @@ export function create_plans_poller(deps: PlansPollerDeps): PlansPoller {
         });
     }
 
-    async function read_list(fetch_impl: FetchImpl): Promise<void> {
-        const read = await fetch_plan_list(deps.base_url, list?.revision, fetch_impl);
+    async function read_list(): Promise<void> {
+        const read = await fetch_plan_list(deps.base_url, list?.revision, do_fetch);
         reachable = read !== null;
         if (read?.kind === 'list') {
             [list, full] = [{ revision: read.revision, rows: new Map(read.plans.map((row) => [row.key, row])) }, null];
@@ -238,31 +238,42 @@ export function create_plans_poller(deps: PlansPollerDeps): PlansPoller {
         }
     }
 
-    // It keeps the time and one poll at a time. What is drawn is told by `show`, because a body also lands between two polls.
-    const poller = create_plugin_poller<null>({
-        ...deps,
-        fetch: async (fetch_impl) => {
-            await read_list(fetch_impl);
+    // One read at a time: owned by `plugin-poller.ts` `create_read_lane` — see the note there. A read here is the list and,
+    // when the opened plan moved, its body. A body read between two polls is not on it: it is of a revision, not of now.
+    const lane = create_read_lane<void>({
+        read: async () => {
+            await read_list();
             turn_to_opened();
             turn_to_followed();
             const row = unread(opened_key);
-            if (row) await read_body(row, fetch_impl);
+            if (row) await read_body(row);
+        },
+        show: () => {
             show();
             read_ahead();
-            return null;
         },
-        signature: () => '',
-        poll_interval_ms: deps.poll_interval_ms ?? PLANS_POLL_MS,
+        wanted: deps.wanted,
     });
+    let timer: ReturnType<typeof setInterval> | null = null;
 
     return {
-        ...poller,
         state,
+        tick: lane.poll,
+        refresh: lane.refresh,
+        start: () => {
+            if (timer !== null) return;
+            void lane.poll();
+            timer = start_timer(() => void lane.poll(), deps.poll_interval_ms ?? PLANS_POLL_MS);
+        },
+        stop: () => {
+            if (timer !== null) stop_timer(timer);
+            timer = null;
+        },
         look: () => {
             turn_to_opened();
             shown = visible();
             const row = unread(opened_key);
-            if (row && !has_failed(row) && deps.wanted()) void read_body(row, do_fetch).then(show);
+            if (row && !has_failed(row) && deps.wanted()) void read_body(row).then(show);
             // While there is a place for each, a row that starts or stops following is taken at once.
             if (ahead.length < HELD_MAX - 1) turn_to_followed();
             read_ahead();

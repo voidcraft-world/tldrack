@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import queue
+import secrets
 import threading
 import time
 from collections.abc import Callable
@@ -68,9 +69,10 @@ class EventBroker:
         with self._lock:
             return len(self._clients)
 
-    def broadcast(self, event: str, data: dict) -> None:
+    def broadcast(self, event: str, data: dict, *, evict: bool = True) -> None:
         """Format once, enqueue everywhere. On a full queue drop the oldest
-        chunk first — snapshot events are full-state, so newest wins."""
+        chunk first — snapshot events are full-state, so newest wins. `evict=False`
+        drops this one instead: for an event its client can recover (`ChangeHints`)."""
         chunk = format_sse_event(event, data)
         with self._lock:
             clients = list(self._clients)
@@ -78,6 +80,8 @@ class EventBroker:
             try:
                 handle.chunks.put_nowait(chunk)
             except queue.Full:
+                if not evict:
+                    continue
                 try:
                     handle.chunks.get_nowait()
                 except queue.Empty:
@@ -86,6 +90,89 @@ class EventBroker:
                     handle.chunks.put_nowait(chunk)
                 except queue.Full:
                     pass  # racing producers — the client is drowning anyway
+
+
+#: What a `changed` hint can be about: one word for each answer a page re-reads. Twin of `schemas/src/rack-events.ts`
+#: `CHANGE_DOMAINS`, pinned by `schemas/tests/twins.test.ts`.
+CHANGE_DOMAINS = ("plans", "lead", "worktree", "playbooks")
+
+
+class ChangeHints:
+    """The `changed` event: "what `domain` answers is not what it was, read it again".
+
+        event: changed
+        data: {"domain": "plans", "epoch": "5f0c…", "rev": 12}
+
+    A HINT CARRIES NO CONTENT, only which answer to re-read. The read goes through its own guarded route, so nothing private
+    is on the stream, and a hint is never proof that anything happened.
+
+    IT MAY BE LOST, AND THE LOSS IS FOUND. A stalled client's queue is full, a laptop sleeps, a proxy drops the line. So each
+    domain counts its changes in `rev`, and `/snapshot` carries the counts (`changes`): a client that reads a higher one
+    than it knew missed a hint, and reads the domain then. That is the stream's first frame after a reconnect, every pushed
+    frame, and every poll. Being recoverable, a hint gives way on a full queue: it never pushes out a `command`, which is not.
+
+    `epoch` IS ONE LIFE OF THE BRIDGE. The counts start at 0 in each, so a rev says nothing without it, and another epoch
+    means "you may have missed anything". It is random, not `/update`'s `boot_id`: that is a pid and a second, and a restart
+    in place keeps the pid. Two epochs are only ever compared for being the same, since a clock can be set back.
+
+    THE ORDER THAT MAKES IT TRUE: commit, then `changed`. A read that begins after rev N was heard sees every change up to
+    N, also when two threads' hints cross on the way: the lower one's change was committed before the higher was counted.
+
+    A REV IS NOT A ROUTE'S OWN REVISION, and the two are never compared. A route may let a page say which answer it holds
+    (`?known=`): that is about content, and says whether what came is new. A rev says only WHEN to read. So a page answers a
+    hint with a read that carries the revision of its last ANSWER, never the hint's rev, and "unchanged" is a whole answer
+    to it. This asks one thing of the route: its revision has moved before `changed` is called. One that is worked out from
+    what is stored has. A stamp kept beside it must be set first, or that read is told "unchanged" of the very change.
+
+    ADVERTISED MEANS COMPLETE. `advertise(domain)` is called once every way that domain's answer can change calls `changed`,
+    and only then is its count in `/snapshot`. A page may rest a poll on an advertised domain and on no other: with one
+    silent writer left, a count that did not move would be a lie. A hint of a domain not advertised yet is still sent, and
+    still worth a read."""
+
+    def __init__(self, broker: EventBroker, *, epoch: str | None = None) -> None:
+        self._broker = broker
+        self._lock = threading.Lock()
+        self._revs = dict.fromkeys(CHANGE_DOMAINS, 0)
+        self._advertised: set[str] = set()
+        self.epoch = epoch or secrets.token_hex(8)
+
+    def advertise(self, domain: str) -> None:
+        self._known(domain)
+        with self._lock:
+            self._advertised.add(domain)
+
+    def changed(self, domain: str) -> None:
+        """Call it AFTER the commit, and only when something changed. Never waits for a client."""
+        self._known(domain)
+        with self._lock:
+            self._revs[domain] += 1
+            rev = self._revs[domain]
+        self._broker.broadcast("changed", {"domain": domain, "epoch": self.epoch, "rev": rev}, evict=False)
+
+    def as_wire(self) -> dict:
+        """`/snapshot`'s `changes`."""
+        with self._lock:
+            return {"epoch": self.epoch, "revs": {name: rev for name, rev in self._revs.items() if name in self._advertised}}
+
+    @staticmethod
+    def _known(domain: str) -> None:
+        if domain not in CHANGE_DOMAINS:
+            raise ValueError(f"no such change domain: {domain}")
+
+
+class ChangeRelay:
+    """`ChangeHints.changed` for the plugins, which are built before the handler that owns the hints (`plugin_context.py`
+    `changed`). Unbound it drops the hint: no page is connected yet, and each one's first read sees the change."""
+
+    def __init__(self) -> None:
+        self._changed: Callable[[str], None] | None = None
+
+    def bind(self, changed: Callable[[str], None]) -> None:
+        self._changed = changed
+
+    def __call__(self, domain: str) -> None:
+        if self._changed is not None:
+            self._changed(domain)
 
 
 #: After a build the pusher rests this many times as long as the build took, so pushing holds a quarter of a core at most

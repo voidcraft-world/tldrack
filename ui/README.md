@@ -85,6 +85,10 @@ Use **Scene** to switch among **Low Tide**, **White Tiles** and **Classic desks*
 **Quiet** slows work outside the selected or hovered sessions. **Lively** speeds up the activity
 animations. **Still**, rack quiet mode and reduced motion hold the poses. The wall monitor is optional.
 
+The view draws only when a frame would show something new. A drag, a flight or a hover change has the display's full rate,
+hovering figures and running water about 30 frames a second, and a view where nothing moves draws nothing.
+What wakes it: owned by `src/agent-office/office-frames.ts`.
+
 The wheel or a pinch travels toward the cursor, slows near a surface and crosses it if you keep going. A left drag
 turns round what it took hold of. W flies toward the cursor and steers near the edges; a released key coasts.
 F focuses an agent. Right-click an agent for actions or a screen or island for focus. The arrows beside FIT, and the mouse's side buttons, go back and
@@ -112,14 +116,14 @@ and all sections combined. They include only sessions represented in the office;
 sample coverage. Missing CPU is an em dash, never zero. Closing DEVICES freezes these readings as stale.
 The number definitions and sampling cost belong to `../plugins/devices/devices_plugin/sessions.py`.
 
-Label placement runs only after camera, viewport, or layout changes, at most ten times a second, with
+Label placement runs only after camera, viewport, or layout changes, at most 25 times a second, with
 bounded local candidate searches and no minimum pixel size. Floor textures change only when the formatted numbers change. Neither
 view starts an extra process sampler or network poller.
 
 REPO, beside FIT, switches the office to the repository: one island per local branch, the base
 branch at the front and four bands behind it (NEED YOU, IN USE, ABSORBED, CLEAN), with FETCH,
 CLEANUP, DELETE ABSORBED and PRUNE at the bottom. It polls the worktree plugin only while it is
-open. What it shows and what each press does: `../plugins/worktree/README.md` § The REPO view. The
+open. Rack quiet mode holds its water still. What it shows and what each press does: `../plugins/worktree/README.md` § The REPO view. The
 layout is owned by `src/engine/terminal/repo-scene-logic.ts`, the buttons by
 `src/agent-office/repo-verbs.ts`, and what a press does by `src/agent-rack/repo-owner.ts`.
 

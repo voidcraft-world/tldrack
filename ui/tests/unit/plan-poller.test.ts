@@ -7,7 +7,6 @@ import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 
 import { HELD_MAX, in_part, create_plans_poller, type RackPlans } from '../../src/agent-rack/plan-poller.ts';
-import { create_plugin_poller } from '../../src/agent-rack/plugin-poller.ts';
 import type { SyncedPlan } from '@tldrack/schemas/plan.ts';
 
 const { base, answers } = JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/plan-vectors.json', import.meta.url), 'utf8'));
@@ -21,7 +20,16 @@ async function settle(): Promise<void> {
 /** A bridge that mirrors `keys`, and a rack on it that opens one of them. Its live rows follow `now.live`. */
 function rack(keys: readonly string[] = [A, B]) {
     const mirror = new Map(keys.map((key) => [key, { title: `${key[0]}1`, followers: [] as string[], rev: 1 }]));
-    const now = { opened: null as string | null, live: [] as string[] | null, idle: true, hidden: false, down: false, old: false, bodies_down: false, life: 1 };
+    const now = {
+        opened: null as string | null,
+        live: [] as string[] | null,
+        idle: true,
+        hidden: false,
+        down: false,
+        old: false,
+        bodies_down: false,
+        life: 1,
+    };
     const asked: string[] = [];
     /** While this is a list, an answer for one plan waits in it, made as it was when it was asked for. */
     let waiting: (() => void)[] | null = null;
@@ -39,7 +47,10 @@ function rack(keys: readonly string[] = [A, B]) {
             const told = { format: answers.detail.format, key, revision: revision(key) };
             return known === told.revision ? { ...told, unchanged: true } : { ...told, plan: whole(key) };
         }
-        const told = { format: answers.list.format, revision: `${now.life};${[...mirror].map(([each, { rev }]) => each[0]! + rev).join('')}` };
+        const told = {
+            format: answers.list.format,
+            revision: `${now.life};${[...mirror].map(([each, { rev }]) => each[0]! + rev).join('')}`,
+        };
         if (known === told.revision) return { ...told, unchanged: true };
         const row = answers.list.plans[0];
         return { ...told, plans: keys.map((each) => ({ ...row, key: each, revision: revision(each), ...mirror.get(each)! })) };
@@ -117,7 +128,14 @@ describe('plans that no live row follows', () => {
         assert.deepEqual(asked(), ['list']);
         assert.equal(await paints(() => open(A)), 1, 'the body that lands is drawn');
         assert.equal(card(), 'a1');
-        assert.equal(await paints(async () => { await poller.tick(); open(A); await poller.tick(); }), 0);
+        assert.equal(
+            await paints(async () => {
+                await poller.tick();
+                open(A);
+                await poller.tick();
+            }),
+            0
+        );
         push(B, { title: 'b2' });
         assert.equal(await paints(() => poller.tick()), 0, 'a plan nobody opened moved: no repaint');
         assert.deepEqual(asked(), ['a', 'list', 'list', 'list']);
@@ -241,7 +259,10 @@ describe('read ahead for the live rows', () => {
         await poller.tick();
         await settle();
         const reads = asked();
-        assert.deepEqual(reads.filter((each) => each === unfollowed[0]), [unfollowed[0]]);
+        assert.deepEqual(
+            reads.filter((each) => each === unfollowed[0]),
+            [unfollowed[0]]
+        );
         open(MANY[0]!);
         assert.equal(card(), '01');
     });
@@ -457,27 +478,22 @@ describe('a bridge that is away, old, or new again', () => {
     });
 });
 
-test('a refresh while a read is on its way asks once more behind it, however often it is called', async () => {
-    const waiting: ((value: number) => void)[] = [];
-    let paints = 0;
-    const poller = create_plugin_poller<number>({
-        fetch: () => new Promise((resolve) => waiting.push(resolve)),
-        signature: String,
-        on_change: () => (paints += 1),
-        wanted: () => true,
-        poll_interval_ms: 1000,
+test('a refresh while a poll is on its way asks once more behind it, and the answer it superseded is no repaint', async () => {
+    const { poller, open, card, asked, paints, push, hold, release } = rack();
+    await poller.tick();
+    await paints(() => open(A));
+    asked();
+    push(A, { title: 'a2' });
+    hold();
+    const count = paints(async () => {
+        const first = poller.tick();
+        await settle();
+        push(A, { title: 'a3' });
+        const pressed = [poller.refresh(), poller.refresh(), poller.tick()];
+        await release();
+        await Promise.all([first, ...pressed]);
     });
-    const first = poller.tick();
-    const pressed = [poller.refresh(), poller.refresh(), poller.tick()];
-    assert.equal(waiting.length, 1);
-    waiting[0]!(1);
-    await settle();
-    assert.deepEqual([waiting.length, poller.state()], [2, 1]);
-    waiting[1]!(2);
-    await Promise.all([first, ...pressed]);
-    assert.deepEqual([waiting.length, poller.state(), paints], [2, 2, 2]);
-    const again = poller.refresh();
-    waiting[2]!(2);
-    await again;
-    assert.deepEqual([waiting.length, paints], [3, 2]);
+    assert.equal(await count, 1);
+    assert.equal(card(), 'a3');
+    assert.deepEqual(asked(), ['list', 'a?', 'list', 'a?']);
 });

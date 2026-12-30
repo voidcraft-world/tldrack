@@ -990,3 +990,50 @@ test('islands grow one tile per occupant and dispose the old floor when a projec
         assert.equal(count('agent-island'),0);
     },true);
 });
+
+test('tick says how soon the picture differs: idle and quiet figures stand, and each motion names its own pace', () => {
+    const row = (state: 'busy' | 'attention' | 'free', more = {}) => ({ ...rows[0], state, activity: { tool: 'Read', zone: 'codebase', detail: null }, ...more });
+    for (const floating of [false, true]) with_scene((scene) => {
+        const show = (session: ReturnType<typeof row>, focused: string | null = null) => {
+            const layout = build_office([session], focused);
+            scene.update(floating ? floating_layout(layout) : layout);
+            return scene;
+        };
+        const still = { settling: false, next_ms: Infinity };
+        // A selected figure that is parked has nothing to act out, also where every figure is lively.
+        for (const focused of [null, 'agent-a']) assert.deepEqual(show(row('free'), focused).tick(1000, false, false, true), still);
+        assert.deepEqual(show(row('busy')).tick(1000), floating ? { settling: false, next_ms: 0 } : { settling: false, next_ms: OFFICE_MOTION.typing_step_ms - (1000 % OFFICE_MOTION.typing_step_ms) });
+        assert.equal(show(row('attention')).tick(1000).next_ms, 0);
+        for (const state of ['busy', 'attention'] as const) assert.deepEqual(show(row(state)).tick(2000, false, true, true), still, `quiet ${state}`);
+        FUI_MOTION_FLAGS.force_reduced_motion = true;
+        try { assert.deepEqual(show(row('attention')).tick(3000), still); } finally { FUI_MOTION_FLAGS.force_reduced_motion = false; }
+        const island = { path: '/worktrees/app/export', label: 'feat/export', title: 'Export' };
+        if (!floating) assert.equal(show(row('free', { island })).tick(90 * 7 + 30).next_ms, OFFICE_MOTION.float_step_ms - 30);
+    }, floating);
+});
+
+test('a nameplate sent somewhere settles, then rests, and starts with one frame of easing after a rest', () => {
+    with_scene((scene) => {
+        scene.update(build_office([{ ...rows[0], state: 'free' }], null));
+        const label = objects(scene, (object) => object.isSprite)[0];
+        const camera = new PerspectiveCamera(42, 1, 0.1, 2000);
+        const look = (distance: number) => {
+            camera.position.copy(label.getWorldPosition(new Vector3()));
+            camera.position.z += distance;
+            scene.update_labels(camera, 640, 640);
+        };
+        const settle = (from: number): number => {
+            let at = from;
+            while (scene.tick(at).settling) { at += 16; assert.ok(at < from + 5000, 'a nameplate never settles'); }
+            return at;
+        };
+        look(20);
+        settle(0);
+        const before = label.scale.y;
+        look(4);
+        scene.tick(60_000);
+        const first = before - label.scale.y;
+        settle(60_016);
+        assert.ok(first > 0 && first < (before - label.scale.y) / 4, 'it jumped over the time it rested');
+    });
+});

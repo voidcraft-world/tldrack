@@ -31,6 +31,7 @@ import { OfficeFlight } from './office-flight.ts';
 import { camera_history, type ViewDirection } from './office-history.ts';
 import { office_pinch } from './office-pinch.ts';
 import { office_pointer_gesture } from './office-pointer.ts';
+import { OfficeFrames, watched } from './office-frames.ts';
 import { office_frame_due, office_pixel_ratio } from './office-render-quality.ts';
 import {
     OFFICE_CAMERA,
@@ -48,7 +49,8 @@ import {
     type CameraView,
     type Point3,
 } from './office-camera.ts';
-import { should_animate } from '../config/fui-motion-flags.ts';
+import { on_motion_change, should_animate } from '../config/fui-motion-flags.ts';
+import { STILL, type SceneMotion } from '../engine/terminal/scene-motion.ts';
 import { useRackPrefs } from '../composables/useRackPrefs.ts';
 import { RepoScene } from '../engine/terminal/repo-scene.ts';
 import { build_repo_layout, type RepoLayout } from '../engine/terminal/repo-scene-logic.ts';
@@ -105,7 +107,7 @@ function change_scenery() {
         if (layout.value && office) resize_stage(layout.value);
         scene?.add(scenery.group);
     }
-    stage_dirty = true;
+    frames.wake('stage');
 }
 watch(background, () => {
     try {
@@ -124,7 +126,7 @@ watch(floating, () => {
     stop_flight();
     scene.remove(office.group);
     office.dispose();
-    office = new AgentOfficeScene(true, floating.value);
+    office = office_scene();
     office.group.visible = mode.value === 'office';
     scene.add(office.group);
     wall.value = floating.value;
@@ -180,7 +182,16 @@ let renderer: WebGLRenderer | null = null;
 let camera: PerspectiveCamera | null = null;
 let controls: OrbitControls | null = null;
 let office: AgentOfficeScene | null = null;
-let frame = 0;
+/** What draws, and when: owned by office-frames.ts — see the note there. */
+const frames = new OfficeFrames({ step, draw, due: (now, last) => office_frame_due(quality.value, now, last) });
+/** The office, waking the view when it is told something new. Who is hovered and which links show move no desk and no name. */
+function office_scene(): AgentOfficeScene {
+    return watched(
+        new AgentOfficeScene(true, floating.value),
+        ['tick', 'pick', 'pick_screen', 'frame_points', 'stage_size', 'label_anchor', 'update_labels', 'dispose'],
+        (call) => (call === 'set_hovered' || call === 'set_vision' ? frames.wake() : frames.wake('stage', 'labels'))
+    );
+}
 let resize: ResizeObserver | null = null;
 let density: MediaQueryList | null = null;
 let stop_density_watch: (() => void) | null = null;
@@ -189,20 +200,21 @@ let visible = false;
 let scene: Scene | null = null;
 /** Re-measure the drawing buffer; set once the renderer exists. */
 let resize_buffer: (() => void) | null = null;
-let last_draw_ms = -Infinity;
 /** Once the operator orbits, or sends the camera to an agent by pressing its row, a growing
  *  rack no longer re-frames the camera under them. */
 let user_moved = false;
 let framed_size = '';
 const raycaster = new Raycaster();
 const pointer = new Vector2();
-let labels_dirty = true;
 let last_labels_ms = 0;
-function update_labels(now: number): void {
-    if (!labels_dirty || now - last_labels_ms < 40 || !camera || !office || !host.value) return;
+/** Place the nameplates again when that is due. True while they wait for it, and on the frame that did it: they set off on the next. */
+function update_labels(now: number): boolean {
+    if (!frames.pending('labels') || !camera || !office || !host.value) return false;
+    if (now - last_labels_ms < 40) return true;
     last_labels_ms = now;
-    labels_dirty = false;
+    frames.take('labels');
     office.update_labels(camera, host.value.clientWidth, host.value.clientHeight);
+    return true;
 }
 /** Can the rack take a click right now? */
 const usable = computed(() => rack.value?.reachable === true && !rack.value.frozen && !stale.value);
@@ -217,7 +229,6 @@ const gesture = office_pointer_gesture(props.embedded === true);
 const pinch = office_pinch();
 let drag: { id: number; pan: SurfacePan | null; active: boolean; x: number; y: number } | null = null;
 let preview: SurfacePan | null = null;
-let preview_dirty = false;
 let alt_held = false;
 
 // ── the REPO view ───────────────────────────────────────────────────────
@@ -256,7 +267,9 @@ function set_mode(next: OfficeMode): void {
         close_pending = false;
         send_repo({ verb: 'open' });
         if (!repo && scene) {
-            repo = new RepoScene();
+            repo = watched(new RepoScene(), ['tick', 'pick', 'frame_points', 'dispose'], (call) =>
+                call === 'update' ? frames.wake('stage') : frames.wake()
+            );
             scene.add(repo.group);
             update_repo();
         }
@@ -267,8 +280,7 @@ function set_mode(next: OfficeMode): void {
     }
     if (office) office.group.visible = next === 'office';
     if (repo) repo.group.visible = next === 'repo';
-    labels_dirty = true;
-    stage_dirty = true;
+    frames.wake('stage', 'labels');
     // The other stage is another place: a camera sent to an agent is let go, and FIT frames what is shown.
     move = null;
     sent_to = null;
@@ -309,7 +321,6 @@ function update_repo(): void {
     const next = repo_layout.value;
     repo.update(next ?? EMPTY_REPO, island_states.value);
     repo.update_merges(mode.value === 'repo' && prefs.value.effects && usable.value ? repo_view.value : null, quality.value === 'light');
-    stage_dirty = true;
     // Re-frame only when the footprint changed and the operator has not taken the camera.
     const size = next ? `${next.width.toFixed(1)}x${next.depth.toFixed(1)}` : '';
     if (mode.value === 'repo' && !user_moved && size !== repo_framed_size) {
@@ -442,7 +453,6 @@ let pressed_here: { session: string; at: number } | null = null;
 const PRESS_ECHO_MS = 5000;
 /** Everything on stage as one box, for the clip planes: measured when the stage changes, never per frame. */
 const stage = new Box3();
-let stage_dirty = true;
 /** A nameplate faces the camera and is nudged on screen, and the box holds only where it is
  *  anchored: the box is this much wider all round. */
 const STAGE_PAD = 3;
@@ -526,7 +536,7 @@ function visit(direction: ViewDirection): void {
     take_camera();
     sent_to = null;
     clear_hover();
-    move = { from, to, at: performance.now(), held: 0 };
+    glide(from, to);
 }
 /** The mouse's side buttons are BACK and FORWARD over the view, while there is a stop to go to. */
 let side_button: number | null = null;
@@ -555,7 +565,7 @@ function leave_focus(): void {
     if (saved.stop) history.step('back', here());
     refresh_views();
     place_camera(saved.view);
-    labels_dirty = true;
+    frames.wake('labels');
 }
 
 /** Draw only the live face, so a bot, an outline or a nearer lid cannot cover the reading.
@@ -604,7 +614,7 @@ function focus_under_pointer(pressed = false): void {
     if (to) place_camera(to);
     if (screen) frame_screen(screen);
     if (closeup.value) closeup.value = { ...closeup.value, stop: depart(view, here()) };
-    preview_dirty = true;
+    frames.step('pointer');
 }
 
 function on_key_down(event: KeyboardEvent): void {
@@ -634,6 +644,7 @@ function on_key_down(event: KeyboardEvent): void {
                 clear_hover();
             }
             keys.add(code);
+            frames.step();
         }
     } else return;
     event.preventDefault();
@@ -642,7 +653,7 @@ function on_key_down(event: KeyboardEvent): void {
 function on_key_up(event: KeyboardEvent): void {
     keys.delete(event.code);
     if (event.key === 'Alt') alt_held = false;
-    if (!keys.size) preview_dirty = true;
+    if (!keys.size) frames.step('pointer');
 }
 
 /** Drain the orbit's remaining inertia without moving the point under the pointer. */
@@ -751,10 +762,15 @@ function send_camera(session: string, follow = false): boolean {
     const to = focus_view(from, focus_point(desk), camera.aspect, floating.value ? 6 : undefined, floating.value);
     // A glide cut short is no stop: the one it left still is.
     if (!follow && !move) depart(from, to);
-    move = { from, to, at: performance.now(), held: 0 };
+    glide(from, to);
     sent_to = { session, point: to.target };
     user_moved = true;
     return true;
+}
+
+function glide(from: CameraView, to: CameraView): void {
+    move = { from, to, at: performance.now(), held: 0 };
+    frames.step();
 }
 
 /** Stand the camera where a move in flight holds it at `now`. */
@@ -810,8 +826,9 @@ watch(
 /** Hold the clip planes to the stage as the camera stands now. */
 function update_clip(): void {
     if (!camera) return;
-    if (stage_dirty) {
-        stage_dirty = false;
+    if (frames.take('stage')) {
+        // Another thing can stand under a still pointer now.
+        frames.step('pointer');
         const group = mode.value === 'repo' ? repo?.group : office?.group;
         stage.makeEmpty();
         if (group) stage.setFromObject(group);
@@ -866,10 +883,10 @@ function show_pan(pan: SurfacePan | null): void {
     el.style.setProperty('--pan-y', 50 - 50 * pointer.y + '%');
 }
 
-/** Coalesce hover picks to a drawn frame. Zoom or flight can change the face under a still mouse. */
+/** Coalesce hover picks to a frame, drawn or not. Zoom or flight can change the face under a still mouse. */
 function update_preview(): void {
-    if (!preview_dirty || !camera || gesture.pressed()) return;
-    preview_dirty = false;
+    if (!frames.pending('pointer') || !camera || gesture.pressed()) return;
+    frames.take('pointer');
     if (!inside || menu.value || keys.size || flight.moving) return show_pan(null);
     camera.updateMatrixWorld();
     raycaster.setFromCamera(pointer, camera);
@@ -880,7 +897,9 @@ function on_pointer_move(event: PointerEvent): void {
     inside = event.pointerType !== 'touch';
     const rect = inside && ray_at(event);
     alt_held = event.altKey;
-    preview_dirty = true;
+    frames.step('pointer');
+    // A drag too short to be a `change` yet has started the orbit's inertia all the same.
+    if (gesture.pressed()) coasting = COAST_STEPS;
     const spread = pinch.move(event, window.innerWidth, window.innerHeight);
     if (spread) travel_by(spread.notches, { clientX: spread.x, clientY: spread.y });
     let scroll = gesture.move(event);
@@ -902,7 +921,7 @@ function on_pointer_move(event: PointerEvent): void {
             if (delta) {
                 camera.position.add(delta);
                 controls.target.add(delta);
-                labels_dirty = true;
+                frames.wake('labels');
             }
             show_pan(drag.pan);
         } else {
@@ -976,7 +995,7 @@ function on_pointer_up(event: PointerEvent): void {
     pinch.up(event.pointerId);
     if (inside || tap) ray_at(event);
     if (inside) tip.value = { x: event.clientX, y: event.clientY };
-    preview_dirty = true;
+    frames.step('pointer');
     show_pan(null);
     if (!tap || !office) return;
     if (closeup.value?.screen) return tap === 'menu' ? leave_focus() : undefined;
@@ -1026,7 +1045,6 @@ function clear_hover(): void {
 function update_office(next: OfficeLayout | null): void {
     if (!office || !next) return;
     office.update(next);
-    labels_dirty = true;
     update_resources();
     update_board();
     follow_camera();
@@ -1051,7 +1069,6 @@ watch(vision, (value) => office?.set_vision(value), { flush: 'post' });
 function update_resources(): void {
     if (!office || !layout.value) return;
     const resources = rack.value?.resources;
-    stage_dirty = true;
     office.update_resources(
         layout.value,
         resources ? { ...resources, stale: resources.stale || stale.value || !rack.value?.reachable || !!rack.value?.frozen } : undefined
@@ -1074,7 +1091,6 @@ function resize_stage(next: OfficeLayout): void {
  *  machines are the rack's, greyed once the rack stops answering (`office-board.ts` `board_lines`). */
 function update_board(): void {
     if (!office || !layout.value) return;
-    stage_dirty = true;
     const aged = stale.value || !rack.value?.reachable || !!rack.value?.frozen;
     office.update_board(
         layout.value,
@@ -1086,13 +1102,18 @@ function update_board(): void {
 }
 watch(() => [rack.value?.board, stale.value, rack.value?.reachable, rack.value?.frozen], update_board);
 
-function loop(now: number = performance.now()): void {
-    frame = requestAnimationFrame(loop);
-    // The camera advances on EVERY animation frame, whatever is drawn: OrbitControls' damping
-    // decays per `update`, so stepping it only on drawn frames would make a `light` orbit coast
-    // twice as long as a `sharp` one. The update is arithmetic; the frame is what costs.
+/** How many more steps the orbit's inertia is given after the last one that moved the camera: OrbitControls calls a step
+ *  under a thousandth of a unit none, and there are several before the rest of a coast is too little to see. */
+const COAST_STEPS = 60;
+let coasting = 0;
+
+/** Everything before the drawing. The camera advances on EVERY animation frame, whatever is drawn: OrbitControls' damping
+ *  decays per `update`, so stepping it only on drawn frames would make a `light` orbit coast twice as long as a `sharp` one.
+ *  The update is arithmetic; the drawing is what costs. */
+function step(now: number): number {
     step_move(now);
     step_flight(now);
+    if (coasting > 0) coasting--;
     if (!closeup.value?.screen && controls && camera) {
         controls.update();
         if (camera.position.y < OFFICE_CAMERA.floor_clearance) {
@@ -1100,33 +1121,48 @@ function loop(now: number = performance.now()): void {
             camera.position.y = OFFICE_CAMERA.floor_clearance;
         }
     }
-    if (!office_frame_due(quality.value, now, last_draw_ms)) return;
-    last_draw_ms = now;
-    if (show_lens.value && lens.value === 'activity' && Date.now() - sample_time.value >= 1000) sample_time.value = Date.now();
+    update_preview();
+    if (move || keys.size || flight.moving || coasting > 0) return 0;
+    return sample_activity();
+}
 
-    if (mode.value === 'repo') repo?.tick(now);
+/** Activity cools with the clock, not with the rack. Answers how long until its next reading. */
+const SAMPLE_MS = 1000;
+function sample_activity(): number {
+    if (!show_lens.value || lens.value !== 'activity') return Infinity;
+    if (Date.now() - sample_time.value >= SAMPLE_MS) sample_time.value = Date.now();
+    return SAMPLE_MS - (Date.now() - sample_time.value);
+}
+
+/** Whatever this reads wakes the view when it changes: owned by office-frames.ts — see the note there. */
+function draw(now: number): SceneMotion {
+    if (!renderer || !camera || !scene) return STILL;
+    const quiet = props.quiet || (floating.value && motion.value === 'still');
+    let moves: SceneMotion | undefined;
+    if (mode.value === 'repo') moves = repo?.tick(now, quiet);
     else {
-        office?.tick(now, props.compact, props.quiet || (floating.value && motion.value === 'still'), motion.value === 'lively');
+        moves = office?.tick(now, props.compact, quiet, motion.value === 'lively');
         const screen = closeup.value?.screen;
         if (screen) frame_screen(screen);
     }
-    if (stage_dirty) preview_dirty = true;
     update_clip();
-    update_preview();
-    if (mode.value === 'office' && !closeup.value?.screen) update_labels(now);
-    if (!renderer || !camera || !scene) return;
+    const screen = closeup.value?.screen;
+    const placing = mode.value === 'office' && !screen && update_labels(now);
     if (scenery) scenery.group.visible = mode.value === 'office';
-    renderer.render(closeup.value?.screen ?? scene, camera);
+    renderer.render(screen ?? scene, camera);
+    // A screen alone hides everything that moves, and the camera keeps pace with the desk it stands on.
+    if (screen) return STILL;
+    return { settling: placing || moves?.settling === true, next_ms: moves?.next_ms ?? Infinity };
 }
+const stop_motion_watch = on_motion_change(() => frames.wake());
 // A new quality is a new buffer size, and it lands on the next frame with no remount.
 watch(quality, () => resize_buffer?.());
 
 function update_running(): void {
     if (visible && !document.hidden) {
-        if (!frame) loop();
+        frames.start(performance.now());
     } else {
-        cancelAnimationFrame(frame);
-        frame = 0;
+        frames.stop();
         stop_flight();
         if (document.hidden || drag) on_pointer_cancel();
         else on_pointer_leave();
@@ -1149,7 +1185,7 @@ onMounted(() => {
     camera = new PerspectiveCamera(OFFICE_CAMERA.fov_deg, 1, OFFICE_CAMERA.near_min, OFFICE_CAMERA.far_max);
     scene = new Scene();
     change_scenery();
-    office = new AgentOfficeScene(true, floating.value);
+    office = office_scene();
     scene.add(office.group);
     controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -1163,8 +1199,8 @@ onMounted(() => {
     controls.minDistance = 0.4;
     controls.maxDistance = OFFICE_WHEEL.pivot_max;
     controls.addEventListener('change', () => {
-        preview_dirty = true;
-        labels_dirty = true;
+        coasting = COAST_STEPS;
+        frames.wake('labels', 'pointer');
     });
     controls.addEventListener('start', take_camera);
 
@@ -1179,8 +1215,7 @@ onMounted(() => {
         );
         renderer.domElement.style.width = '100%';
         renderer.domElement.style.height = '100%';
-        labels_dirty = true;
-        preview_dirty = true;
+        frames.wake('labels', 'pointer');
         camera.aspect = width / height;
         camera.updateProjectionMatrix();
         if (!user_moved) fit();
@@ -1220,6 +1255,8 @@ onMounted(() => {
         },
         { signal }
     );
+    // The context comes back empty, and three.js draws nothing by itself.
+    canvas.addEventListener('webglcontextrestored', () => frames.wake(), { signal });
     window.addEventListener('blur', () => on_pointer_cancel(), { signal });
     canvas.addEventListener('mousedown', on_mouse_down, { signal });
     document.addEventListener('mouseup', on_mouse_up, { signal });
@@ -1245,7 +1282,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
     // Only a view this office opened: closing on every unmount would shut another office's.
     if (mode.value === 'repo' || close_pending) send_repo({ verb: 'close' });
-    cancelAnimationFrame(frame);
+    frames.stop();
+    stop_motion_watch();
     resize_buffer = null;
     resize?.disconnect();
     stop_density_watch?.();

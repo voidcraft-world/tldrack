@@ -22,6 +22,7 @@ import { next_session_name } from '../engine/terminal/multi-terminal-layout.ts';
 import { create_rack_metric_delivery } from './metrics-delivery.ts';
 import { create_next_step_delivery } from './next-step-client.ts';
 import { create_rack_ingestor } from '../engine/terminal/rack-ingestor.ts';
+import type { ChangeDomain } from '@tldrack/schemas/rack-events.ts';
 import {
     adopt_focus,
     attach_only_sessions,
@@ -272,6 +273,8 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
             return snapshot?.reachable ? followed_by_live(held, lead.state(), snapshot.sessions) : null;
         },
     });
+    /** Who reads each domain of the bridge's `changed` hints (`change-hints.ts`). */
+    const hinted: Partial<Record<ChangeDomain, { refresh: () => Promise<void> }>> = { lead, plans, worktree: worktrees };
     /** The search box's chat half: asked here, debounced, carried back on the payload (`chat-search.ts`). */
     const chat_search = create_chat_search({ base_url: url, on_change: () => emit() });
     /** The ↺ list: closes and reboot restores. Read only when opened or when a snapshot count moves (`closed-client.ts`). */
@@ -460,6 +463,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
             if (watching()) mark_answer_read(focused);
             emit();
         },
+        on_changed: (domain) => void hinted[domain]?.refresh(),
         on_command: (command) =>
             void follow_focus(command, {
                 bridge: config.bridge_origin,
@@ -809,7 +813,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
     const stop_return = watch_page_return((how) => {
         if (how !== 'visible' || disposed) return;
         void ingestor.tick();
-        void worktrees.tick();
+        for (const reader of Object.values(hinted)) void reader.refresh();
     });
 
     // Kick off. The first poll is immediate so the window paints real rows

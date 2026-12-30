@@ -16,6 +16,8 @@ builds nothing, and it starts only on code and settings that pass its checks (up
 So must an action on a finding (`/findings/action`): the agent that reported one never settles it. And one on a review
 (`/reviews/action`): it can spend the operator's plan, and no session starts a review of itself.
 And one on a playbook (`/playbooks/action`): RUN starts agents that may merge and push.
+And a plugin's route that spends the operator's money: it asks through its context (`operator_refusal`, plugin_context.py),
+as DEVICES does before it starts or stops a rented machine.
 
 THIS IS FRICTION, NOT A WALL. An agent shell runs as the same user as the bridge and can forge both
 headers. The wall is the hard floor: an
@@ -34,6 +36,8 @@ from voidcraft_world_bridge.guards import LOOPBACK_HOSTS, host_header_hostname
 
 SECRET_HEADER = "X-VC-Decision-Secret"
 SECRET_BYTES = 32
+#: The refusal of a plugin's operator route on a bridge that handed its plugins no secret: closed, never open.
+NO_OPERATOR_PROOF = "this bridge cannot tell the operator's page from any other client"
 
 
 class DecisionSecret:

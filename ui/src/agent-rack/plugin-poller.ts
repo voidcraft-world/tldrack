@@ -7,6 +7,12 @@
  * nobody can see move. `signature` is the visible surface: two answers with one signature are one
  * answer.
  *
+ * ONE READ AT A TIME, AND AT MOST ONE MORE. A timer's `tick` during a read is skipped: that read is as good. A `refresh` is
+ * different. Something changed, so the read already on its way may have left the bridge before it, and one more follows
+ * however many asked. The answer it superseded is dropped, so it cannot draw the old state over what an action just drew.
+ * Never two in a row, though: while changes keep coming, every second answer is shown, each newer than the last.
+ * `create_read_lane` is that rule alone, for a poller with a timer of its own (`worktree-client.ts`).
+ *
  * It also owns whether the page may ask a plugin at all (`mounted_plugin_fetch`).
  *
  * Free of the DOM, like `worktree-client.ts`: every rack payload owner loads it, and it runs
@@ -98,6 +104,70 @@ export async function fetch_plugin_state<T>(
     }
 }
 
+export interface ReadLaneDeps<T> {
+    read: () => Promise<T>;
+    show: (answer: T) => void;
+    /** While false, `poll` and `refresh` send nothing. */
+    wanted: () => boolean;
+}
+
+export interface ReadLane {
+    /** The timer's read: skipped during another. */
+    poll: () => Promise<void>;
+    /** Something changed: a read that begins from here on, if one is `wanted`. Resolves once it is shown. */
+    refresh: () => Promise<void>;
+    /** `refresh`, wanted or not: for an owner that reads after an action of its own. */
+    demand: () => Promise<void>;
+}
+
+/** One read at a time, and at most one more: the file's header owns the rule. */
+export function create_read_lane<T>(deps: ReadLaneDeps<T>): ReadLane {
+    let in_flight = false;
+    /** The read that is on its way, for a `refresh` to wait for. */
+    let reading: Promise<void> = Promise.resolve();
+    /** Something changed since the last read began. */
+    let dirty = false;
+    let demanded = false;
+    const owes_another = (): boolean => demanded || (dirty && deps.wanted());
+
+    async function run(): Promise<void> {
+        try {
+            let dropped = false;
+            do {
+                dirty = false;
+                demanded = false;
+                const answer = await deps.read();
+                dropped = owes_another() && !dropped;
+                if (!dropped) deps.show(answer);
+            } while (owes_another());
+        } finally {
+            in_flight = false; // in the same step as the last look at `owes_another`, so no refresh falls between the two
+        }
+    }
+
+    function begin(): Promise<void> {
+        in_flight = true;
+        reading = run();
+        return reading;
+    }
+
+    async function poll(): Promise<void> {
+        if (!in_flight && deps.wanted()) await begin();
+    }
+
+    return {
+        poll,
+        refresh: async () => {
+            dirty = true;
+            await (in_flight ? reading : poll());
+        },
+        demand: async () => {
+            demanded = true;
+            await (in_flight ? reading : begin());
+        },
+    };
+}
+
 export interface PluginPollerDeps<T> extends PollerIoDeps {
     fetch: (do_fetch: FetchImpl) => Promise<T | null>;
     /** What the rack can SEE of an answer; equal signatures do not notify. */
@@ -112,8 +182,8 @@ export interface PluginPoller<T> {
     /** The last answer, or null (no plugin / not asked yet). */
     state: () => T | null;
     tick: () => Promise<void>;
-    /** Read what is true NOW, for a caller that knows something moved. While a read is on its way `tick` does nothing, and that
-     *  read may have left before the change: this one asks once more behind it. Still one read at a time. */
+    /** Something changed: read what is so NOW, after the read that is on its way if there is one (the file's header). While
+     *  not `wanted` it sends nothing, and the owner's first tick after that reads it. Resolves once that read is shown. */
     refresh: () => Promise<void>;
     start: () => void;
     stop: () => void;
@@ -125,39 +195,22 @@ export function create_plugin_poller<T>(deps: PluginPollerDeps<T>): PluginPoller
     let state: T | null = null;
     let signature = '';
     let timer: ReturnType<typeof setInterval> | null = null;
-    let in_flight: Promise<void> | null = null;
-    let again = false;
 
-    async function read(): Promise<void> {
-        do {
-            again = false;
-            const next = await deps.fetch(do_fetch);
-            const next_signature = deps.signature(next);
-            if (next_signature === signature) continue;
-            signature = next_signature;
-            state = next;
-            deps.on_change();
-        } while (again && deps.wanted());
+    function show(next: T | null): void {
+        const next_signature = deps.signature(next);
+        if (next_signature === signature) return;
+        signature = next_signature;
+        state = next;
+        deps.on_change();
     }
 
-    async function tick(): Promise<void> {
-        if (in_flight || !deps.wanted()) return;
-        in_flight = read();
-        try {
-            await in_flight;
-        } finally {
-            in_flight = null;
-        }
-    }
+    const lane = create_read_lane<T | null>({ read: () => deps.fetch(do_fetch), show, wanted: deps.wanted });
+    const tick = lane.poll;
 
     return {
         state: () => state,
         tick,
-        refresh: () => {
-            if (!in_flight) return tick();
-            again = true;
-            return in_flight;
-        },
+        refresh: lane.refresh,
         start: () => {
             if (timer !== null) return;
             void tick();

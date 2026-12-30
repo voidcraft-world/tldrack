@@ -2,6 +2,11 @@ import { pack_rooms, type OfficeAgent, type OfficeLayout, type OfficeRoom } from
 
 export type Gesture = 'read' | 'write' | 'shell' | 'tests' | 'think' | 'alert' | 'background' | 'rest';
 
+/** Does a face with this gesture hover and act? A parked one stands on its island, and an alert one only hops. */
+export function drifts(gesture: Gesture): boolean {
+    return gesture !== 'rest' && gesture !== 'alert';
+}
+
 /** The bridge supplies the category. Never interpret a command, a path or the label as a tool. */
 export function activity_gesture(agent: OfficeAgent): Gesture {
     if (agent.pose === 'waiting') return 'alert';

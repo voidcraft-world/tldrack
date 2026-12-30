@@ -3,7 +3,7 @@
 The seam and its rules: owned by plugins/README.md — see the note there. What each key means is
 this plugin's README § Settings, and only there; this module validates them. A key that fails
 validation is logged and left at its default, and every default is the one that does less: off,
-no lease readout, no jobs stream, no test gate, no extra daemons or causes.
+no lease readout, no jobs stream, no test gate, no cloud machines, no extra daemons or causes.
 
 While the plugin is off, nothing past `enabled` is read: an off plugin resolves no command and
 touches no file.
@@ -36,6 +36,15 @@ Log = Callable[[str], None]
 
 
 @dataclass(frozen=True)
+class CloudCommands:
+    """The operator's cloud tool (`cloud_view.py`), each command's first word resolved to an absolute path."""
+
+    list_argv: tuple[str, ...]
+    start_argv: tuple[str, ...]
+    stop_argv: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class DevicesSettings:
     enabled: bool = False
     #: A Python file whose `status()` returns the resource lease (README § Settings, `lease`).
@@ -44,6 +53,8 @@ class DevicesSettings:
     jobs: tuple[str, ...] | None = None
     #: The test gate's readout command, its first word resolved to an absolute path (`gate_view.py`).
     test_gate: tuple[str, ...] | None = None
+    #: What lists, starts and stops the operator's rented machines (`cloud_view.py`).
+    cloud: CloudCommands | None = None
     #: Command-line substrings of processes launchd adopts on purpose (`sessions.py`).
     daemons: tuple[str, ...] = ()
     #: Command-line substrings per cause, tried before the plugin's own (`causes.py`).
@@ -75,6 +86,7 @@ def parse_settings(raw: Mapping, log: Log) -> DevicesSettings:
         lease=_lease(raw.get("lease"), log) if "lease" in raw else None,
         jobs=_jobs(raw.get("jobs"), log) if "jobs" in raw else None,
         test_gate=_test_gate(raw.get("test_gate"), log) if "test_gate" in raw else None,
+        cloud=_cloud(raw.get("cloud"), log) if "cloud" in raw else None,
         daemons=_daemons(raw.get("daemons"), log) if "daemons" in raw else (),
         causes=_causes(raw.get("causes"), log) if "causes" in raw else {},
     )
@@ -128,6 +140,24 @@ def _test_gate(value: object, log: Log) -> tuple[str, ...] | None:
         _reject(log, "test_gate", f"must be a list of 1–{MAX_JOBS_ARGS} non-empty strings; no test gate readout")
         return None
     return _command(words, "test_gate", "No test gate readout", log)
+
+
+def _cloud(value: object, log: Log) -> CloudCommands | None:
+    """All three commands or none: a machine that can be started here must be one that can be seen and stopped here."""
+    if not isinstance(value, Mapping):
+        _reject(log, "cloud", "must be an object of three commands: list, start and stop; no cloud machines")
+        return None
+    commands = []
+    for key in ("list", "start", "stop"):
+        words = _strings(value.get(key), MAX_JOBS_ARGS)
+        if words is None:
+            _reject(log, f"cloud.{key}", f"must be a list of 1–{MAX_JOBS_ARGS} non-empty strings; no cloud machines")
+            return None
+        command = _command(words, f"cloud.{key}", "No cloud machines", log)
+        if command is None:
+            return None
+        commands.append(command)
+    return CloudCommands(*commands)
 
 
 def _command(words: tuple[str, ...], key: str, without: str, log: Log) -> tuple[str, ...] | None:

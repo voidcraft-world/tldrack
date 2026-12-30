@@ -686,6 +686,24 @@ def test_a_merge_that_timed_out_after_github_merged_is_recorded_once(flaky, to_m
     assert len(f.fake.gh.merges()) == 1
 
 
+@pytest.mark.parametrize("fault", [False, True], ids=["heard", "the plugin fails"])
+def test_a_merge_tells_the_worktree_plugin_once_github_took_it(green, monkeypatch, fault):
+    service, fake, lead, run_id, _worker, _branch = green
+    told: list = []
+
+    def merged(url, repo):
+        told.append((url, repo, service.runs.step(run_id, "S1")["merged"]["pr"]))
+        if fault:
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(fake.worktree, "pull_request_merged", merged, raising=False)
+    assert refusal(service, lead)["code"] == "manual" and told == [], "nothing merged"
+    flip(service, lead, "auto")
+    assert ok(service.handle("merge", {"step": "S1"}, lead))["pr"] == 7
+    step = service.runs.step(run_id, "S1")
+    assert told == [(step["merged"]["url"], service.runs.run(run_id).get("repo"), 7)], "once, after it is recorded"
+
+
 def test_a_merge_that_landed_at_another_head_is_refused(flaky):
     f = flaky
     f.gh.script[("pr", "merge")] = [(1, BAD_GATEWAY)]

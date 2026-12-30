@@ -107,9 +107,12 @@ class MergeWords:
         self._words: dict[int, str | None] = {}
         self._taken = 0.0
 
-    def replace(self, words: dict[int, str | None]) -> None:
+    def replace(self, words: dict[int, str | None]) -> bool:
+        """True when a PR that is still open waits for something else than it did, as `get` would have said it."""
+        before = {number: self.get(number) for number in words}
         with self._lock:
             self._words, self._taken = dict(words), self._clock()
+        return before != words
 
     def get(self, number: object) -> str | None:
         with self._lock:

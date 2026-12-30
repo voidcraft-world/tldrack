@@ -50,7 +50,8 @@ import {
     type Raycaster,
 } from 'three';
 import { BotParts, floating_bot, island_floor } from './floating-bot.ts';
-import { activity_gesture, FACE_HEIGHT, type Gesture } from './floating-agents.ts';
+import { activity_gesture, drifts, FACE_HEIGHT, type Gesture } from './floating-agents.ts';
+import { STILL, next_step, type SceneMotion } from './scene-motion.ts';
 import { SERVICE_SESSION_EMOJI } from './service-sessions.ts';
 import { OfficeLinks } from './office-links.ts';
 import { SHADE, type OfficeVision } from './office-vision.ts';
@@ -683,15 +684,24 @@ class OfficeRig {
         return this.nameplate?.visible && this.nameplate.material.opacity >= 0.5 ? this.nameplate : null;
     }
 
-    tick(now_ms: number, delta_ms: number, adaptive: boolean, quiet: boolean, lively: boolean): void {
-        if (
-            this.placement &&
-            this.nameplate &&
-            (this.nameplate.position.distanceToSquared(this.label_goal) > 1e-8 || Math.abs(this.label_scale - this.placement.scale) > 0.001)
-        ) {
-            this.advance_label(should_animate() ? 1 - Math.exp(-delta_ms / 125) : 1);
-        }
+    /** Is the nameplate still on its way to where it was placed? One behind the camera waits there until it is seen again. */
+    private label_moves(): boolean {
+        if (!this.placement || !this.nameplate?.visible) return false;
+        const away = this.nameplate.position.distanceToSquared(this.label_goal);
+        return away > 1e-8 || Math.abs(this.label_scale - this.placement.scale) > 0.001;
+    }
+
+    /** What moves here says so in the answer: owned by scene-motion.ts — see the note there. */
+    tick(now_ms: number, delta_ms: number, adaptive: boolean, quiet: boolean, lively: boolean): SceneMotion {
+        if (this.label_moves()) this.advance_label(should_animate() ? 1 - Math.exp(-delta_ms / 125) : 1);
         this.label_alpha += (this.label_target_alpha - this.label_alpha) * (1 - Math.exp(-delta_ms / 150));
+        // An easing never arrives by itself. Under one step of an 8-bit pixel it has.
+        if (Math.abs(this.label_target_alpha - this.label_alpha) < 1 / 512) this.label_alpha = this.label_target_alpha;
+        const settling = this.label_moves() || this.label_alpha !== this.label_target_alpha;
+        let next_ms = Infinity;
+        const moves = (in_ms = 0): void => {
+            next_ms = Math.min(next_ms, in_ms);
+        };
         const prominent = this.hovered || this.focused || (this.waiting && !quiet);
         this.outline.material.color.setScalar(
             (adaptive || this.bot) && this.idle && !prominent && this.outline.heat.value === SHADE.normal ? 0.46 : 1
@@ -702,29 +712,34 @@ class OfficeRig {
         const animate = !quiet && should_animate();
         this.beacon.visible = !this.bot && this.waiting && !quiet;
         if (this.beacon.visible) this.beacon.scale.setScalar(animate ? 1.15 + 0.18 * Math.sin(now_ms / 360) : 1);
+        if (this.beacon.visible && animate) moves();
         if (this.pulse_ms) {
             const phase = (now_ms % this.pulse_ms) / this.pulse_ms;
             const lift = !animate ? 1 : 0.35 + 0.65 * (0.5 + 0.5 * Math.cos(phase * Math.PI * 2));
             this.lamp_material.color.setHex(this.state_hex).multiplyScalar(lift);
+            if (animate) moves();
         }
         // Both layouts jump on the lamp's beat. Land immediately when motion is disabled.
         const moving = this.waiting && animate && OFFICE_MOTION.hop;
         const hop = moving
             ? office_hop(now_ms, this.pulse_ms ?? undefined, this.bot ? OFFICE_MOTION.face_hop_height : OFFICE_MOTION.hop_height)
             : 0;
+        if (moving) moves(next_step(now_ms, OFFICE_MOTION.hop_step_ms));
         if (this.bot) {
             if (this.waiting) this.bot.update(this.gesture, this.bot_time, hop);
             else if (animate && (lively || prominent || this.typing)) {
                 this.bot_time += delta_ms * (lively || prominent ? 0.00082 : 0.00048);
                 this.bot.update(this.gesture, this.bot_time);
+                if (drifts(this.gesture)) moves();
             }
-            return;
+            return { settling, next_ms };
         }
         if (!quiet && this.typing && OFFICE_MOTION.typing) {
             // Two held positions, alternating arms: a keystroke, not a wave.
             const step = Math.floor(now_ms / OFFICE_MOTION.typing_step_ms) % 2;
             this.arms[0].rotation.x = step === 0 ? -1.05 : -0.8;
             this.arms[1].rotation.x = step === 0 ? -0.8 : -1.05;
+            moves(next_step(now_ms, OFFICE_MOTION.typing_step_ms));
         }
         if (this.waiting && this.raised) {
             this.robot.position.y = this.robot_y + hop;
@@ -736,7 +751,9 @@ class OfficeRig {
             this.deck.position.y = float.lift;
             this.deck.rotation.set(float.pitch, 0, float.roll);
             this.island.tick(beat % (WATER_WRAP_S * 1000));
+            moves(next_step(now_ms, OFFICE_MOTION.float_step_ms));
         }
+        return { settling, next_ms };
     }
 
     dispose(): void {
@@ -1037,6 +1054,7 @@ export class AgentOfficeScene {
     private readonly bench = new OfficeDeviceBench(shaded_box, { body: PALETTE.monitor, bench: PALETTE.desk });
     private links: OfficeLinks | null = null;
     private last_tick_ms: number | null = null;
+    private motion: SceneMotion = STILL;
     private readonly floating_names: boolean;
 
     private readonly bots: BotParts | null;
@@ -1332,12 +1350,23 @@ export class AgentOfficeScene {
         next?.set_hovered(true, next.session === this.focused);
     }
 
-    /** Advance the pulse and the typing. Call once a frame. */
-    tick(now_ms: number, adaptive = false, quiet = false, lively = false): void {
-        const delta_ms = this.last_tick_ms === null ? 16 : Math.min(100, Math.max(0, now_ms - this.last_tick_ms));
+    /** Advance the pulse and the typing. Call once a drawn frame. */
+    tick(now_ms: number, adaptive = false, quiet = false, lively = false): SceneMotion {
+        // Time that passed while nothing moved is nobody's: a nameplate that sets off after a rest starts with one frame's worth.
+        const rested = !this.motion.settling && this.motion.next_ms > 0;
+        const delta_ms = rested || this.last_tick_ms === null ? 16 : Math.min(100, Math.max(0, now_ms - this.last_tick_ms));
         this.last_tick_ms = now_ms;
-        this.links?.tick(!quiet && should_animate() ? now_ms : 0);
-        for (const rig of this.rigs.values()) rig.tick(now_ms, delta_ms, adaptive, quiet, lively);
+        const animate = !quiet && should_animate();
+        this.links?.tick(animate ? now_ms : 0);
+        let settling = false;
+        let next_ms = this.links && animate ? 0 : Infinity;
+        for (const rig of this.rigs.values()) {
+            const motion = rig.tick(now_ms, delta_ms, adaptive, quiet, lively);
+            settling ||= motion.settling;
+            next_ms = Math.min(next_ms, motion.next_ms);
+        }
+        this.motion = { settling, next_ms };
+        return this.motion;
     }
 
     dispose(): void {

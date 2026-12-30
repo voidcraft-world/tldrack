@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from devices_plugin.settings import DevicesSettings, parse_settings, read_settings
+from devices_plugin.settings import CloudCommands, DevicesSettings, parse_settings, read_settings
 
 
 @pytest.fixture()
@@ -169,3 +169,29 @@ def test_a_cause_that_does_not_validate_is_dropped_alone(log):
     ]
     assert parse({"enabled": True, "causes": ["x"]}, log).causes == {}
     assert "must be an object of lists" in log[-1]
+
+
+def test_the_cloud_commands_are_made_absolute(tmp_path, log):
+    tool = str(executable(tmp_path, "cloud"))
+    cloud = parse({"enabled": True, "cloud": {"list": [tool, "list"], "start": [tool, "start"], "stop": [tool]}}, log).cloud
+    assert cloud == CloudCommands((tool, "list"), (tool, "start"), (tool,)) and log == []
+
+
+@pytest.mark.parametrize(
+    "change, why",
+    [
+        ({"stop": None}, "cloud.stop must be a list"),
+        ({"start": "cloud start"}, "cloud.start must be a list"),
+        ({"list": ["./cloud"]}, "cloud.list runs './cloud', which is not an executable"),
+    ],
+)
+def test_one_bad_cloud_command_costs_all_three(tmp_path, change, why, log):
+    tool = [str(executable(tmp_path, "cloud"))]
+    raw = {"enabled": True, "cloud": {"list": tool, "start": tool, "stop": tool, **change}}
+    assert parse(raw, log) == DevicesSettings(enabled=True)
+    assert len(log) == 1 and why in log[0]
+
+
+def test_a_cloud_that_is_not_an_object_is_dropped(log):
+    assert parse({"enabled": True, "cloud": ["cloud"]}, log).cloud is None
+    assert "must be an object of three commands" in log[0]

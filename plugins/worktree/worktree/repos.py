@@ -205,6 +205,12 @@ class RepoRouter:
         unit, _refusal = self._pick({"repo": [path]}, None)
         return unit.pull_request_view(Path(path)) if unit is not None else None
 
+    def pull_request_merged(self, url: str, repo: str | None = None) -> None:
+        """`WorktreePlugin.pull_request_merged` of the repository with this key (None: the first)."""
+        unit, _refusal = self._pick({"repo": [repo]} if repo else {}, None)
+        if unit is not None:
+            unit.pull_request_merged(url)
+
     def create_session(self, body: dict, lineage: dict) -> tuple:
         """`WorktreePlugin.create_session` of the repository that `body` names by its key."""
         unit, refusal = self._pick({}, body)

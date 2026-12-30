@@ -496,6 +496,16 @@ class TestRouter:
         router = RepoRouter(Context(plain), build_unit=StubUnit)
         assert router.handle_get("/state", {})[0] == 200
 
+    def test_a_merge_reaches_the_repository_it_was_made_in_and_no_other(self, tmp_path):
+        router, _context = self.router(tmp_path, {"repos": [str(tmp_path / "one"), str(tmp_path / "two")]})
+        told: list = []
+        for spec, unit in router._units:
+            unit.pull_request_merged = lambda url, label=spec.label: told.append((label, url))
+        router.pull_request_merged("https://github.com/o/two/pull/7", repo_key(self.two))
+        router.pull_request_merged("https://github.com/o/one/pull/7")
+        router.pull_request_merged("https://github.com/o/gone/pull/7", "gone-00000000")
+        assert told == [("two", "https://github.com/o/two/pull/7"), ("one", "https://github.com/o/one/pull/7")]
+
     def test_a_host_without_the_settings_seam_is_the_start_directory(self, tmp_path):
         class Bare:
             start_dir = str(git_repo(tmp_path / "solo"))
