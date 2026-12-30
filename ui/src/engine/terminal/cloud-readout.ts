@@ -140,7 +140,9 @@ function most_it_can_cost(cloud: CloudStatus): number | null {
 function start_button(cloud: CloudStatus): CloudButton {
     const most = most_it_can_cost(cloud);
     const cost = most === null ? 'no limit is set, so what it can cost is not known' : `it can cost up to ${usd(most)}`;
-    const refused = cloud.can_start ? null : (cloud.why_not ?? (cloud.age_s === null ? 'not read yet' : 'your list command allows no start'));
+    const refused = cloud.can_start
+        ? null
+        : (cloud.why_not ?? (cloud.age_s === null ? 'not read yet' : 'your list command allows no start'));
     return {
         verb: 'start',
         label: 'START',

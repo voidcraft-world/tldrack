@@ -64,20 +64,23 @@ function press(): void {
 }
 .cloud-line {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 2px 8px;
+    gap: 8px;
     min-height: 24px;
     font-size: 11.5px;
 }
 .cloud-line__label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: 12.5px;
     letter-spacing: 0.04em;
 }
-/* It wraps rather than ends in an ellipsis: its tail is the money. */
+/* It wraps rather than ends in an ellipsis: its tail is the money. The text gives way and the button never moves, so the
+   second press lands where the first did however long the armed words are. */
 .cloud-line__text {
     flex: 1 1 0;
-    min-width: 12ch;
+    min-width: 0;
     opacity: 0.85;
 }
 .cloud-line--off .cloud-line__label,
@@ -91,7 +94,6 @@ function press(): void {
 }
 .cloud-line__btn {
     flex: 0 0 auto;
-    margin-left: auto;
     min-height: 22px;
     padding: 0 8px;
     border: 1px solid currentColor;
