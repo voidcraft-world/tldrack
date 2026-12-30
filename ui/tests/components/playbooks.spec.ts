@@ -611,9 +611,8 @@ test('inline boards follow the requested run, inspect locally and only offer liv
     expect(page.emitted('select')).toEqual([['renamed']]);
     expect(bridge.log.some(({ path }) => path === '/focus')).toBe(false);
     for (const step of ['fern', 'moss', 'review']) bridge.move(run, step, { state: 'done' });
-    await page.setProps({ sessions: sessions.slice() });
-    await next_read();
-    expect(page.get('.cleanup').text()).toBe('Close 2 sessions');
+    await page.setProps({ heard: 1 });
+    await vi.waitFor(() => expect(page.get('.cleanup').text()).toBe('Close 2 sessions'), { timeout: 2_000 });
     const timing = page.get('[aria-label="Run timing"]');
     expect(timing.findAll('.interval')).toHaveLength(2);
     await timing.findAll('button')[1].trigger('click');
@@ -751,7 +750,8 @@ test('a step whose session is not on the rack any more says so, and the stream c
     await page.get('.step').trigger('click');
     answer_focus({ bridge: bridge_origin(), session: 'vc-fern', shown: true });
     await vi.waitFor(() => expect(page.get('.ground [role=status]').text()).toBe('vc-fern is open on the rack.'), { timeout: 600 });
-    expect(stream.addEventListener).toHaveBeenCalledWith('snapshot', expect.any(Function));
+    // The rack's frames come for every session's hooks, so none of them may start a read here.
+    expect(stream.addEventListener.mock.calls.map(([name]) => name).sort()).toEqual(['changed', 'open']);
     page.unmount();
     expect(stream.close).toHaveBeenCalled();
 });

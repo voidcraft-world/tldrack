@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { CHANGE_DOMAINS, type ChangeDomain } from '@tldrack/schemas/rack-events.ts';
-import { create_change_tracker, parse_change_counts } from '../../src/engine/terminal/change-hints.ts';
+import { create_change_tracker, parse_change_counts, watch_domain } from '../../src/engine/terminal/change-hints.ts';
 
 /** Two lives of an invented bridge. */
 const ONE = '0123456789abcdef';
@@ -203,4 +203,40 @@ test('a domain is vouched for by the last counts alone', () => {
     assert.deepEqual(vouched(), ['plans', 'lead']);
     t.changes.counts(null, false);
     assert.deepEqual(vouched(), []);
+});
+
+describe('a page that watches one domain', () => {
+    function stream() {
+        const on = new Map<string, (event: { data: string }) => void>();
+        const seen = { told: 0, closed: 0 };
+        const fake = { addEventListener: (name: string, does: never) => void on.set(name, does), close: () => void (seen.closed += 1) };
+        const close = watch_domain(fake as unknown as EventSource, 'playbooks', () => void (seen.told += 1));
+        const frame = (name: string, data: unknown = {}) => on.get(name)?.({ data: typeof data === 'string' ? data : JSON.stringify(data) });
+        const took = () => [seen.told, (seen.told = 0)][0];
+        return { frame, took, close, seen };
+    }
+
+    test('is told of each change of it, and of no frame of the rack', () => {
+        const s = stream();
+        s.frame('changed', { domain: 'playbooks', epoch: ONE, rev: 1 });
+        assert.equal(s.took(), 1);
+        for (let i = 0; i < 50; i += 1) s.frame('snapshot', { sessions: [] });
+        s.frame('changed', { domain: 'plans', epoch: ONE, rev: 1 });
+        s.frame('changed', { domain: 'playbooks', epoch: ONE, rev: 1 });
+        s.frame('changed', 'not json');
+        assert.equal(s.took(), 0);
+    });
+
+    test('is told when the stream opens and comes back, and hears a bridge that restarted', () => {
+        const s = stream();
+        s.frame('open');
+        assert.equal(s.took(), 1);
+        s.frame('changed', { domain: 'playbooks', epoch: ONE, rev: 7 });
+        s.took();
+        s.frame('open');
+        s.frame('changed', { domain: 'playbooks', epoch: TWO, rev: 1 });
+        assert.ok(s.took()! >= 2, 'a lower count of another life is news');
+        s.close();
+        assert.equal(s.seen.closed, 1);
+    });
 });

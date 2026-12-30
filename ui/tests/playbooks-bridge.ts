@@ -75,6 +75,8 @@ export function playbooks_bridge() {
         refuse: null as Answer | null,
         /** Holds every answer to an action back until it resolves. */
         hold: null as Promise<void> | null,
+        /** Keeps the answer to each read of a run, which is what the bridge had when it was asked. */
+        hold_run: null as Promise<void> | null,
         on: true as boolean | null,
         delivered: 0,
         /** The session DESCRIBE IT gets. Null: no account can start one. */
@@ -357,7 +359,11 @@ export function playbooks_bridge() {
             return { status: 200, body: { ok: true, killed: true } };
         }
         if (url.pathname === '/focus') return { status: 200, body: { ok: true, delivered: state.delivered } };
-        if (url.pathname === '/playbooks') return read(query);
+        if (url.pathname === '/playbooks') {
+            const given = structuredClone(read(query));
+            if (query.run && state.hold_run) await state.hold_run;
+            return given;
+        }
         if (url.pathname === '/playbooks/skills') {
             const { directory } = query;
             return directories.includes(directory!)

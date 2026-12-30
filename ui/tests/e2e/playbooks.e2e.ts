@@ -1,6 +1,6 @@
 /**
  * Journey: the operator builds a playbook on the board, two directories side by side and a third step after both, presses RUN
- * with a note, and watches the steps move without a reload. One agent asks: its question is on the board, and a press opens its
+ * with a note, and watches the steps move without a reload. What other sessions report starts no read. One agent asks: its question is on the board, and a press opens its
  * session on the rack page that is open. There its row has the step's title and a mark, which leads back to the run, and its
  * terminal lists the playbook, which opens in the editor with the pane's directory marked. The bridge restarts while one
  * step is done, one is at work and one waits, and each step still starts once. The third gets both result lines. In a second run a session from before the restart holds its directory until it is closed. The switch goes off under
@@ -23,10 +23,11 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import type { Page } from 'playwright';
+import type { Page, Request } from 'playwright';
 import { PLAYBOOKS_PAGE } from '../../src/config/pages.ts';
+import { POLL_MS } from '../../src/playbooks/playbooks-client.ts';
 import {
-    type BoardHands, NOBODY_THERE, UI_TIMEOUT_MS, arg_session, board_hands, briefed_sessions, build_playbook, close_session, come_back, eventually, open_page, open_rack,
+    type BoardHands, NOBODY_THERE, UI_TIMEOUT_MS, arg_session, board_hands, bridge_json, briefed_sessions, build_playbook, close_session, come_back, eventually, open_page, open_rack,
     restart_bridge, review_double, run_in_pane, save_directories, select_row, session_lineage, set_feature, spawn_shell, stale_secret, start_rack,
     step_says, step_session_in, step_sessions, stop_rack, terminal_arg, terminal_ready, watch, worker_brief,
 } from './harness.ts';
@@ -101,6 +102,20 @@ describe('a playbook of two directories and a step after both', { timeout: 330_0
         }
         // The turn that read the brief is over, and that settles nothing.
         await Promise.all([shows(FERN, 'did not say that it is done'), shows(MOSS, 'did not say that it is done')]);
+    });
+
+    test('what other sessions report starts no read on the board', async () => {
+        let reads = 0;
+        const count = (request: Request): void => void (reads += Number(new URL(request.url()).pathname === '/playbooks' && request.method() === 'GET' && !request.url().includes('?')));
+        board.on('request', count);
+        const began = Date.now();
+        for (let n = 0; Date.now() - began < 6_000; n++) {
+            await bridge_json(`/hook?event=${n % 2 ? 'Stop' : 'UserPromptSubmit'}&session=bystander`, { method: 'POST', body: '{}' });
+            await new Promise((go) => setTimeout(go, 200));
+        }
+        board.off('request', count);
+        const polls = Math.ceil((Date.now() - began) / POLL_MS) + 1;
+        assert.ok(reads <= polls, `${reads} reads of the list, where its own poll makes ${polls} at most`);
     });
 
     test('a question is on the board, and a press opens the session that asks', async () => {

@@ -9,7 +9,9 @@
  * and one that was not heard is in the next count. A bridge that predates hints counts none, and then this names a domain only
  * when the stream comes back, so such a page is a page that polls as it always did.
  *
- * Pure: no timer, no fetch, no DOM.
+ * A page that needs one domain and nothing else of the stream takes `watch_domain`, and polls no `/snapshot` for it.
+ *
+ * No timer, no fetch, no DOM: the stream is the caller's.
  */
 import {
     CHANGE_DOMAINS,
@@ -92,4 +94,30 @@ export function create_change_tracker(on_dirty: (domain: ChangeDomain) => void):
         },
         vouches: (domain) => counted[domain] !== undefined,
     };
+}
+
+/**
+ * Tell of each change of one domain that this stream hints at, until the returned function closes it. For a page that draws no
+ * row: the frames of the rack, which come for every hook, are never parsed here.
+ *
+ * Each time the stream opens is told too. The bridge takes a client on before it answers, so what changed since the page's last
+ * read, or while a broken stream was away, is either in the read that follows or hinted after it.
+ */
+export function watch_domain(
+    stream: Pick<EventSource, 'addEventListener' | 'close'>,
+    domain: ChangeDomain,
+    on_changed: () => void
+): () => void {
+    const changes = create_change_tracker((dirty) => {
+        if (dirty === domain) on_changed();
+    });
+    stream.addEventListener('open', on_changed);
+    stream.addEventListener('changed', (event) => {
+        try {
+            changes.hint(JSON.parse((event as MessageEvent<string>).data));
+        } catch {
+            // malformed: the page's own poll finds what it was about
+        }
+    });
+    return () => stream.close();
 }

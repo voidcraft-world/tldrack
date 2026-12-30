@@ -311,6 +311,8 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
             return snapshot?.reachable ? followed_by_live(held, lead.state(), snapshot.sessions) : null;
         },
     });
+    /** Nothing here reads the playbooks. The board does while one is open, so the hint is handed on (`RackPayload.playbooks_heard`). */
+    let playbooks_heard = 0;
     /** Who reads each domain of the bridge's `changed` hints (`change-hints.ts`). */
     const hinted: Partial<Record<ChangeDomain, { refresh: () => Promise<void> }>> = {
         lead,
@@ -410,6 +412,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
             reviews: reviews?.view(),
             script_runner: review_counts?.runner_on(),
             for_you_rev: ingestor.last_snapshot()?.for_you_rev,
+            playbooks_heard,
             diagnostics: ingestor.last_snapshot()?.diagnostics,
         });
     }
@@ -517,7 +520,12 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
             if (watching()) mark_answer_read(focused);
             emit(pushed);
         },
-        on_changed: (domain) => void hinted[domain]?.refresh(),
+        on_changed: (domain) => {
+            void hinted[domain]?.refresh();
+            if (domain !== 'playbooks') return;
+            playbooks_heard += 1;
+            emit();
+        },
         on_command: (command) =>
             void follow_focus(command, {
                 bridge: config.bridge_origin,

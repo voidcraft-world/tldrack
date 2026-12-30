@@ -320,6 +320,7 @@ describe('each input that a payload is built from', () => {
         review_counts: { from: { lines: [] }, to: { lines: [{ id: 'runs' }] } },
         reviews: { from: { recent: [] }, to: { recent: [{ id: 'r' }] } },
         for_you_rev: { from: 'a', to: 'b' },
+        playbooks_heard: { from: 1, to: 2 },
         diagnostics: { to: { mode: 'live', ended: [] } },
         islands: { from: [], to: [{ path: '/invented/tree', branch: 'fix' }] },
         services: { from: [], to: [{ session: 'svc-web', name: 'web', state: 'up' }], beside: { rows: [{ ...row, session: 'svc-web' }] } },

@@ -609,6 +609,9 @@ export interface RackPayload {
      */
     script_runner?: true;
     for_you_rev?: string;
+    /** How often this page heard that `GET /playbooks` answers something else, for the board on it (`playbooks/PlaybookBoard.vue`).
+     *  Absent before the first. */
+    playbooks_heard?: number;
     diagnostics?: PortSnapshot['diagnostics'];
 }
 
@@ -883,6 +886,7 @@ export interface RackViewInput extends Pick<
     | 'review_counts'
     | 'reviews'
     | 'for_you_rev'
+    | 'playbooks_heard'
     | 'diagnostics'
 > {
     /** Already dead-filtered by the ingestor — see divergence 4. */
@@ -1196,6 +1200,7 @@ export function build_rack_payload(input: RackViewInput): RackPayload {
     if (input.reviews !== undefined) payload.reviews = input.reviews;
     if (input.script_runner === true) payload.script_runner = true;
     if (input.for_you_rev) payload.for_you_rev = input.for_you_rev;
+    if (input.playbooks_heard) payload.playbooks_heard = input.playbooks_heard;
     if (input.diagnostics) payload.diagnostics = input.diagnostics;
     return payload;
 }

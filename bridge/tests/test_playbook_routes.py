@@ -32,7 +32,7 @@ from tldrack.playbooks.store import PlaybookStore
 from tldrack.profiles import ProfileRegistry
 from tldrack.session_names import SessionNameStore
 
-from test_memory_routes import EVIL, PANE_OF, build_rack, live_rows
+from test_memory_routes import EVIL, LINEAGES, PANE_OF, build_rack, live_rows
 from test_playbook_engine import Tmux
 from test_profiles import CLAUDE_HELP
 from test_playbook_store import Replay, agent, body_of, you
@@ -65,6 +65,10 @@ class Bridge:
         self.told: list[bool] = []
         tell = self.engine.rack.changed
         self.engine.rack = replace(self.engine.rack, changed=lambda: (self.told.append(True), tell())[1])
+        #: What the store held at each `playbooks` hint.
+        self.hinted: list[list[tuple]] = []
+        hint = self.engine.rack.board
+        self.engine.rack = replace(self.engine.rack, board=lambda: (self.hinted.append(self.rows()), hint())[1])
         self.switch(True)
 
     @property
@@ -699,6 +703,77 @@ def test_run_and_stop_wake_the_engine_and_tell_an_open_page_without_the_runs_tex
     assert bridge.act(action="stop", run=run["id"], if_rev=1)[0] == 200
     assert MARK not in next_snapshot() and (len(woken), len(bridge.told)) == (2, 2)
     conn.close()
+
+
+def test_every_change_of_what_the_board_reads_is_hinted_once_it_is_stored(bridge, monkeypatch):
+    monkeypatch.setattr(type(bridge.engine), "_tell_of_sessions", lambda _engine, _rows: None)  # the next test's
+    tide = bridge.directory("tide")
+    bridge.saves(tide)
+
+    def hints(does):
+        """What `does` answers. Whatever it stored is in the store at the last hint, and nothing is hinted before a write."""
+        before = bridge.rows()
+        bridge.hinted.clear()
+        said = does()
+        assert bridge.rows() != before and bridge.hinted and bridge.hinted[-1] == bridge.rows()
+        assert before not in bridge.hinted
+        return said
+
+    def acts(**action):
+        status, reply = hints(lambda: bridge.act(**action))
+        assert status == 200, reply
+        return reply
+
+    def drafts(*steps: dict) -> str:
+        said = {"if_rev": bridge.read(f"id={playbook}")[1]["playbook"]["rev"], "id": playbook, "body": body_of(*steps)}
+        pane = {"X-VC-Pane": PANE_OF["rs-dev-a"]}
+        status, reply = hints(lambda: bridge.ask("POST", wire.PLAYBOOK_DRAFT_ROUTE, said, headers=pane))
+        assert status == 200, reply
+        return reply["draft"]
+
+    first = body_of(agent("t", tide), you("a"), you("b"))
+    playbook = acts(action="save", if_rev=0, body=first)["playbook"]["id"]
+    run = acts(action="run", id=playbook, if_rev=1)["run"]["id"]
+    hints(bridge.engine.advance)  # the engine starts what can start
+    acts(action="save", id=playbook, if_rev=1, body={**first, "title": "Other"})
+    acts(action="undo", id=playbook, if_rev=2, to=1)
+    acts(action="discard", draft=drafts(you("a")))
+    acts(action="accept", draft=drafts(agent("t", tide), you("a"), you("b"), you("c")), if_rev=3)
+    for action, step in (("done", "a"), ("skip", "b")):
+        acts(action=action, run=run, step=step, if_rev=bridge.step(run, step)["rev"])
+    acts(action="stop", run=run, if_rev=bridge.read(f"run={run}")[1]["run"]["rev"])
+    acts(action="archive", id=playbook, if_rev=4)
+    bridge.tmux.panes.clear()  # its session is gone, so it may be deleted
+    acts(action="delete", id=playbook, if_rev=4)
+
+    bridge.hinted.clear()
+    assert bridge.act(action="stop", run=run, if_rev=1)[0] >= 400 and bridge.read()[0] == 200
+    assert bridge.hinted == []  # a refusal and a read change nothing
+
+
+def test_only_the_sessions_that_the_board_shows_are_hinted(bridge):
+    tide = bridge.directory("tide")
+    bridge.saves(tide)
+    run = bridge.run(bridge.saved(agent("t", tide)))["id"]
+    bridge.engine.advance()
+    name = bridge.step(run, "t")["session"]["name"]
+
+    def hinted(change) -> bool:
+        """Was the board told of `change` by the time that a frame of the rack holds it?"""
+        bridge.hinted.clear()
+        change()
+        assert bridge.rack.call("GET", "/snapshot")[0].status == 200
+        return bool(bridge.hinted)
+
+    assert hinted(lambda: bridge.reports(name, "busy"))
+    for state in ("busy", "attention", "free") * 3:
+        assert not hinted(lambda state=state: bridge.reports("rs-dev-a", state)), "another session's hook is no news to the board"
+    assert hinted(lambda: bridge.reports(name, "attention")) and bridge.step(run, "t")["needs"] == "asks"
+    # A new name, a chat about a playbook that came, and a session that is gone.
+    panes = bridge.tmux.panes
+    assert hinted(lambda: panes.update(renamed=panes.pop(name)))
+    assert hinted(lambda: panes.update(chat={"id": LINEAGES["rs-dev-a"], "purpose": "describe"}))
+    assert hinted(lambda: panes.pop("renamed")) and not hinted(lambda: None)
 
 
 # ── What is refused, and what fails ───────────────────────────────────────────────────────────────────────────────

@@ -33,6 +33,7 @@ import '@vue-flow/core/dist/style.css';
 import { PLAYBOOK_TITLE_MAX, type PlaybookPosition, type PlaybookStep as Step } from '@tldrack/schemas/playbooks';
 import { focus_text, show_on_rack } from '../agent-rack/rack-focus-ask.ts';
 import { bridge_origin } from '../config/bridge-origin.ts';
+import { watch_domain } from '../engine/terminal/change-hints.ts';
 import { local_event_source } from '../engine/terminal/local-network-gate.ts';
 import DescribePlaybook from './DescribePlaybook.vue';
 import DraftBar from './DraftBar.vue';
@@ -83,7 +84,8 @@ import { create_playbooks_desk, desk_problem } from './playbooks-client.ts';
 import type { RackSession } from '../engine/terminal/multi-terminal-layout.ts';
 import { directory_holding, take_address, type RackBoard } from './run-address.ts';
 
-const props = defineProps<{ target?: RackBoard; sessions?: RackSession[] }>();
+/** `heard`: the rack's count of the `playbooks` hints (`RackPayload.playbooks_heard`), undefined while it hears nothing. */
+const props = defineProps<{ target?: RackBoard; sessions?: RackSession[]; heard?: number }>();
 const emit = defineEmits<{ select: [name: string] }>();
 const base_url = (path: string): string => `${bridge_origin()}${path}`;
 const desk = create_playbooks_desk({
@@ -94,15 +96,15 @@ const desk = create_playbooks_desk({
     enabled: () => true,
     on_failure: () => {},
     events: (on_event) => {
-        // The rack already owns the snapshot stream. The desk coalesces its notifications.
+        // The rack already owns the stream, and counts its hints. What it heard before this is told once, as an opened stream is.
         if (props.target)
             return watch(
-                () => props.sessions,
-                () => on_event()
+                () => props.heard,
+                () => on_event(),
+                { immediate: true }
             );
         const stream = local_event_source(base_url('/events'));
-        stream?.addEventListener('snapshot', on_event);
-        return stream && (() => stream.close());
+        return stream && watch_domain(stream, 'playbooks', on_event);
     },
 });
 const view = shallowRef(desk.view());

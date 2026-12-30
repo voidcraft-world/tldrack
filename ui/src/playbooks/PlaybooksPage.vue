@@ -17,7 +17,7 @@ import { bridge_origin } from '../config/bridge-origin.ts';
 import { RACK_PAGE, SETTINGS_PAGE } from '../config/pages.ts';
 import { tab_hash } from '../settings/settings-tabs.ts';
 
-defineProps<{ target?: RackBoard; sessions?: RackSession[] }>();
+defineProps<{ target?: RackBoard; sessions?: RackSession[]; heard?: number }>();
 const emit = defineEmits<{ close: []; select: [name: string] }>();
 
 const page = (name: string): string => new URL(name, window.location.href).href;
@@ -49,6 +49,7 @@ const PlaybookBoard = defineAsyncComponent(() => import('./PlaybookBoard.vue'));
                 :key="target?.run ?? target?.playbook"
                 :target="target"
                 :sessions="sessions"
+                :heard="heard"
                 @select="emit('select', $event)"
             />
             <p v-else-if="on === false" class="playbooks__line" role="status">
