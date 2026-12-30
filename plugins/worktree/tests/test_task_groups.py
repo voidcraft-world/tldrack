@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from worktree.task_groups import (
+    TaskGroupConflict,
     TaskGroups,
     batch_due,
     delivered,
@@ -271,6 +272,74 @@ def test_real_git_pin_dirty_and_snapshot_guards(store, repo):
     worker["publication_branch"] = clean
     with pytest.raises(ValueError, match="still contains"):
         runner.preflight(group, worker, [{"branch": clean, "path": str(path)}], "main")
+
+
+def led_group(store, start, *branches):
+    body = {"label": "Run", "start_sha": start, "base": "main", "membership": "open", "release": "each"}
+    group = store.create(new_group(body, PARENT))
+    for branch in branches:
+        store.join(group["id"], {"branch": branch, "start_sha": start})
+    return store.get(group["id"])
+
+
+def test_a_moved_base_is_where_the_next_pull_request_opens(store, repo, monkeypatch):
+    path, base, head = repo
+    git(path, "update-ref", "refs/remotes/origin/feature", base)
+    group = led_group(store, base, "batch/lane-0")
+    store.report(
+        group["id"],
+        {"branch": "batch/lane-0", "stage": "ready", "validated": True, "head": head, "title": "T", "body": "B"},
+    )
+    store.worker_result(group["id"], "batch/lane-0", pr_status="error", error="no changes against origin")
+    moved = store.control(group["id"], "base", "feature")
+    assert moved["base"] == "feature"
+    worker = moved["workers"][0]
+    assert publishable(moved, worker), "a failure judged against the old base is tried again"
+    opened = []
+
+    def run(command, cwd, timeout, env=None):
+        if command[0] == "gh":
+            opened.append(command)
+            return 0, "[]" if command[2] == "list" else "https://github.com/o/r/pull/1", ""
+        if command[1] in ("push", "fetch"):
+            return 0, "", ""
+        done = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
+        return done.returncode, done.stdout.strip(), done.stderr
+
+    monkeypatch.setattr(runner.pr, "_run", run)
+    managed = [{"branch": "batch/lane-0", "path": str(path)}]
+    runner.GroupRunner(store, lambda: managed, path, "main", print).tick()
+    created = next(c for c in opened if c[2] == "create")
+    assert created[created.index("--base") + 1] == "feature"
+    assert store.get(group["id"])["workers"][0]["pr_url"].endswith("/pull/1")
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"pr_url": "https://github.com/o/r/pull/1", "pr_state": "open"},
+        {"pr_url": "https://github.com/o/r/pull/1", "pr_state": "merged"},
+        {"pr_url": "https://github.com/o/r/pull/1"},
+        {"pr_status": "opening"},
+        {"landing": {"how": "ancestor", "pr": None, "branch": "lead/a", "oid": SHA}},
+    ],
+)
+def test_a_pull_request_or_landed_work_fixes_the_base(store, fields):
+    group = led_group(store, SHA, "lead/a", "lead/b")
+    store.worker_result(group["id"], "lead/a", **fields)
+    with pytest.raises(TaskGroupConflict, match="lead/a"):
+        store.control(group["id"], "base", "feature")
+    assert store.get(group["id"])["base"] == "main"
+    assert store.control(group["id"], "base", "main")["base"] == "main", "the base it has is no move"
+
+
+def test_a_closed_pull_request_holds_nothing_and_a_bad_name_moves_nothing(store):
+    group = led_group(store, SHA, "lead/a")
+    store.worker_result(group["id"], "lead/a", pr_url="https://github.com/o/r/pull/1", pr_state="closed")
+    for bad in ("HEAD", "-x", " feature", None):
+        with pytest.raises(ValueError):
+            store.control(group["id"], "base", bad)
+    assert store.control(group["id"], "base", "feature")["base"] == "feature"
 
 
 def test_restarted_publication_queries_exact_pr_without_another_push(store, repo, monkeypatch):

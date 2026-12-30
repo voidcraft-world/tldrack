@@ -58,9 +58,11 @@ may run somewhere else (a background host, a terminal) where nothing can be type
 
 1. Ask the operator for the plan if they have not given one. A doc path is best; prose is fine —
    write it to a file outside the repo first (`$TMPDIR/plan.md`) and pass that.
-2. `tldrack lead start --plan <file> --title "<short title>" [--parallel <n>] [--repo <key or path>]`.
-   With no `--parallel` the run's worker cap is the operator's ceiling (MAX WORKERS on your pane); a value above
-   it is clamped. Give a lower one when the plan's widest wave is narrower.
+2. `tldrack lead start --plan <file> --title "<short title>" [--base <branch>] [--parallel <n>] [--repo <key or path>]`.
+   A tldrack plan's `run` gives the base and the worker cap; a flag overrules it. A plan that says them only in
+   prose ("one branch", "two at most") needs the flags. Else: `main`, and the operator's ceiling (MAX WORKERS on your
+   pane), which clamps any cap. Check both in the answer against the plan.
+   Wrong base? `tldrack lead base <branch>` moves it until the run's first PR, live workers kept: never restart for it.
    The run leads the repository you work in (else the worktree plugin's first); `--repo` names another the plugin serves, and `lead status` prints which.
    A **tldrack plan** (an `.html` file with a `tldrack-plan` block, `tldrack plan guide`) is checked and shown on the
    rack as the run starts. See "A tldrack plan" below.

@@ -52,7 +52,8 @@ ASK FIRST
       theirs      what only they know: a name, a string, an account, a document, and what was
                   already tried and turned down
       order       what lands first if the run is cut short, and any date that matters
-      run         how many steps may run side by side, on which models, and who merges
+      run         the branch the work lands on, how many steps may run side by side, on which models,
+                  and who merges
 
     How to ask:
       - Number the questions. Give each two to four answers, YOUR PICK FIRST with its reason,
@@ -78,6 +79,9 @@ THE BLOCK
     format          "tldrack-plan/1"
     title           what the plan delivers, in one line
     summary         two or three sentences: the pain, what is true today, what changes
+    run             { "base": "main", "parallel": 2 }, what a LEAD run starts with: the branch on origin
+                    its steps branch from and its pull requests open against, and the most workers at
+                    once, 1 to 8. Left out: main, the operator's limit. Words in rules set neither
     models          the only models a step may name, in legend order:
                     [{ "id": "opus", "label": "Opus", "use": "follows a written contract" }]
     rules           Markdown, printed in every step's brief: branch, tests, what stops a step

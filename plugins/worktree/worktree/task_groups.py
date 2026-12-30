@@ -197,6 +197,32 @@ def open_worker_limit(release: str) -> int:
     return EACH_MAX_WORKERS if release == "each" else OPEN_MAX_WORKERS
 
 
+def checked_base(base: object) -> str:
+    error = validate_existing_branch(base)
+    if error or not isinstance(base, str) or base != base.strip() or base == "HEAD":
+        raise ValueError(error or "base must be a branch name")
+    return base
+
+
+def rebase_group(group: dict, base: object) -> None:
+    """Move what the group's pull requests open against, while it has none. A closed, unmerged PR holds nothing. A
+    publication that failed was judged against the old base, so it is tried again. Why the first PR fixes the base:
+    owned by bridge/tldrack/lead/base.py — see the note there."""
+    target = checked_base(base)
+    if group.get("base") == target:
+        return
+    for worker in group["workers"]:
+        if worker["pr_status"] == "opening":
+            raise TaskGroupConflict(f"{worker['branch']} is being published right now")
+        if delivered(worker) or (worker.get("pr_url") and worker.get("pr_state") != "closed"):
+            what = worker.get("pr_url") or "work that landed"
+            raise TaskGroupConflict(f"{worker['branch']} already has {what} on {group.get('base') or 'the old base'}")
+    group["base"] = target
+    for worker in group["workers"]:
+        if worker.get("error") and not worker.get("pr_url"):
+            worker.update(error=None, pr_status="pending")
+
+
 def new_group(body: dict, parent: dict) -> dict:
     membership = body.get("membership", "fixed")
     if membership not in MEMBERSHIPS:
@@ -220,10 +246,7 @@ def new_group(body: dict, parent: dict) -> dict:
     if not isinstance(auto, bool):
         raise ValueError("auto_pr must be boolean")
     if "base" in body:
-        base = body["base"]
-        error = validate_existing_branch(base)
-        if error or base != base.strip() or base == "HEAD":
-            raise ValueError(error or "base must be a branch name")
+        checked_base(body["base"])
     workers: list[dict] = []
     for lane in lanes:
         workers.append(new_member(lane, workers))
@@ -539,9 +562,11 @@ class TaskGroups:
 
         return self.change(group_id, update)
 
-    def control(self, group_id: str, action: str) -> dict:
+    def control(self, group_id: str, action: str, base: object = None) -> dict:
         def update(group):
-            if action == "seal":
+            if action == "base":
+                rebase_group(group, base)
+            elif action == "seal":
                 group["sealed"] = True
             elif action in ("pause", "resume"):
                 group["auto_pr"] = action == "resume"

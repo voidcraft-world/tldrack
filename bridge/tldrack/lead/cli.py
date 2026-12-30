@@ -23,6 +23,7 @@ import click
 
 from tldrack import plan_doc, plan_file, plan_page
 from tldrack.lead import plan_link
+from tldrack.lead.base import DEFAULT_BASE
 from tldrack.lead.keys import BIND_VERB, KEY_HEADER, NO_KEY, TOKEN_RE, KeyWriteError
 from tldrack.lead.keys import conversation_ok, key_dir, key_file, own_conversation, own_key, read_key, slot_file, write_key
 from tldrack.lead.keys import LEAD_VERBS as KEYED_VERBS
@@ -360,14 +361,19 @@ def status(as_json: bool) -> None:
     "--parallel",
     type=click.IntRange(1, MAX_PARALLEL),
     default=None,
-    help="The run's live-worker cap. Default: the operator's ceiling (MAX WORKERS on your pane); above it is clamped.",
+    help="The run's live-worker cap. Default: the plan's run.parallel, else the operator's ceiling (MAX WORKERS on "
+    "your pane); above the ceiling is clamped.",
 )
 @click.option(
     "--repo",
     help="The repository the run leads: a key from the worktree plugin's /repos, or a path in it. "
     "Default: the one your session works in, else the plugin's first.",
 )
-@click.option("--base", default="main", show_default=True, help="Branch on origin for worker worktrees and PRs.")
+@click.option(
+    "--base",
+    default=None,
+    help=f"Branch on origin for worker worktrees and PRs. Default: the plan's run.base, else {DEFAULT_BASE}.",
+)
 @click.option("--no-import", "no_import", is_flag=True, help="Do not convert a Markdown step plan into a tldrack plan first.")
 @click.option("--whole-plan", "whole_plan", is_flag=True, help="The operator said the whole plan (also the default).")
 @click.option(
@@ -381,14 +387,15 @@ def start(
     title: str,
     parallel: int | None,
     repo: str | None,
-    base: str,
+    base: str | None,
     no_import: bool,
     whole_plan: bool,
     through_wave: int | None,
 ) -> None:
     """Start a run from a plan. The bridge keeps a frozen copy and its hash. A tldrack plan is checked and
     pushed to the rack first, and the run updates it (lead/plan_link.py). A Markdown plan with
-    `### [ ] 1.1 · Title` steps is converted to one beside itself first, unless --no-import. The run keeps the
+    `### [ ] 1.1 · Title` steps is converted to one beside itself first, unless --no-import. A tldrack plan's `run`
+    gives the base and the cap; a flag wins over it. The run keeps the
     operator's boundary, --whole-plan or --through-wave N, and refuses a step past it (lead/runs.py § THE
     OPERATOR'S BOUNDARY)."""
     if whole_plan and through_wave is not None:
@@ -397,9 +404,10 @@ def start(
     path: str | None
     if standard is not None:
         path, text = standard
+        base, parallel = planned(plan_doc.run_settings(json.loads(text)), base, parallel)
     else:
         path, text = (None if plan == "-" else str(Path(plan).expanduser().resolve())), read_text(plan)
-    body: dict = {"plan_text": text, "plan_path": path, "title": title, "base": base}
+    body: dict = {"plan_text": text, "plan_path": path, "title": title, "base": base or DEFAULT_BASE}
     if parallel is not None:  # unset: the bridge takes the operator's ceiling (runs.py § THE WORKER CEILING)
         body["parallel"] = parallel
     if through_wave is not None:
@@ -409,6 +417,15 @@ def start(
     if repo is not None:
         body["repo"] = repo_arg(repo)
     show(post("start", body))
+
+
+def planned(says: dict, base: str | None, parallel: int | None) -> tuple[str | None, int | None]:
+    """The run's base and cap: a flag, else what the plan says. A flag that overrules the plan is said, so a lead that
+    typed it out of habit hears it while `lead base` and `lead cap` still fix it."""
+    for flag, given, wanted in (("--base", base, says.get("base")), ("--parallel", parallel, says.get("parallel"))):
+        if given is not None and wanted is not None and given != wanted:
+            click.echo(f"plan: it says {flag[2:]} {wanted}; your {flag} {given} wins for this run")
+    return (base if base is not None else says.get("base")), (parallel if parallel is not None else says.get("parallel"))
 
 
 def repo_arg(value: str) -> str:
@@ -426,6 +443,14 @@ def cap(parallel: int) -> None:
     result = post("cap", {"parallel": parallel})
     ceiling = f", ceiling {result['ceiling']}" if "ceiling" in result else ""
     click.echo(f"{result['run']}: worker cap {result['parallel']} ({result['worker_live']} live{ceiling})")
+
+
+@lead.command("base")
+@click.argument("branch")
+def move_base(branch: str) -> None:
+    """Move the run to another base BRANCH on origin, until its first pull request. New workers branch from it. A live
+    worker goes on in its own branch, and its pull request opens against the new base."""
+    show(post("base", {"base": branch}))
 
 
 @lead.group()

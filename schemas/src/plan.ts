@@ -34,6 +34,9 @@ export const PLAN_MODEL_ID = /^[a-z][a-z0-9-]{0,31}$/;
 /** A plan's key on the bridge: a hash of its absolute path. */
 export const PLAN_KEY = /^[0-9a-f]{16}$/;
 
+/** A plan's `run.base`: a branch name's safe shape. */
+export const PLAN_BASE_BRANCH = /^[A-Za-z0-9_][A-Za-z0-9._/+#@-]{0,199}$/;
+
 const plan_id = z.string().regex(PLAN_ID);
 
 export const plan_model_schema = z.object({
@@ -88,6 +91,13 @@ export const plan_schema = z.object({
     format: z.literal(PLAN_FORMAT),
     title: z.string().min(1).max(160),
     summary: z.string().max(1200).optional(),
+    /** What a LEAD run of this plan starts with: owned by `bridge/tldrack/lead/base.py` — see the note there. */
+    run: z.object({
+        /** The branch on origin its steps branch from and its pull requests open against. */
+        base: z.string().regex(PLAN_BASE_BRANCH).optional(),
+        /** The most workers live at once, under the operator's ceiling. */
+        parallel: z.number().int().min(1).max(8).optional(),
+    }).optional(),
     /** The only models a step may name, in the order the chart's legend lists them. */
     models: z.array(plan_model_schema).min(1).max(12),
     /** Printed in every step's brief. */

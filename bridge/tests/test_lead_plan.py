@@ -619,6 +619,32 @@ def test_start_on_a_tldrack_plan_checks_it_pushes_it_and_sends_its_data(plan_pat
     assert start["plan_path"] == str(plan_path) and json.loads(start["plan_text"])["format"] == plan_doc.FORMAT
 
 
+def with_run(plan_path, **run) -> None:
+    plan = {**on_disk(plan_path), "run": run}
+    plan_path.write_text(plan_doc.write_island(plan_path.read_text(encoding="utf-8"), plan), encoding="utf-8")
+
+
+def test_a_run_starts_on_the_base_and_the_cap_its_plan_says(plan_path, rack):
+    with_run(plan_path, base="feat/new-inbox", parallel=2)
+    assert lead("start", "--plan", plan_path, "--title", "T").exit_code == 0
+    (sent,) = rack.sent("/lead/start")
+    assert (sent["base"], sent["parallel"]) == ("feat/new-inbox", 2)
+
+
+def test_a_flag_wins_over_the_plan_and_says_so(plan_path, rack):
+    with_run(plan_path, base="feat/new-inbox", parallel=2)
+    said = lead("start", "--plan", plan_path, "--title", "T", "--base", "main", "--parallel", "2").output
+    (sent,) = rack.sent("/lead/start")
+    assert (sent["base"], sent["parallel"]) == ("main", 2)
+    assert "it says base feat/new-inbox; your --base main wins" in said and "--parallel" not in said
+
+
+def test_a_plan_that_says_neither_starts_as_before(plan_path, rack):
+    assert lead("start", "--plan", plan_path, "--title", "T").exit_code == 0
+    (sent,) = rack.sent("/lead/start")
+    assert sent["base"] == "main" and "parallel" not in sent
+
+
 def test_start_refuses_a_tldrack_plan_the_checker_refuses(plan_path, rack):
     plan = on_disk(plan_path)
     plan["steps"][2]["after"] = ["9.9"]

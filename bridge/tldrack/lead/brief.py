@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from tldrack.inbox import flat
+from tldrack.lead.base import DEFAULT_BASE
 from tldrack.lead.runs import BASE_STEP_LIMIT, DEFAULT_PARALLEL, HELD_TAIL, hold_words
 from tldrack.lead.stall import STALLED
 from tldrack.lead.watcher import brief_typed
@@ -132,6 +133,21 @@ def hold_line(hold: Mapping[str, Any]) -> str:
     """The sentence every prompt of a held run's lead carries, and an adoption's and a RESUME's first line: a lead
     that lost its conversation reads the hold before it reads NEXT (lead/runs.py § A HELD RUN)."""
     return f"HELD: this run is {hold_words(hold)}. {HELD_TAIL}"
+
+
+def start_line(run: Mapping[str, Any]) -> str:
+    """The base and the cap a run started with, whoever said them, so a wrong one is seen while it is cheap to fix."""
+    count, asked = run["parallel_max"], run.get("clamped_from")
+    clamped = f" (asked for {asked}; the operator's ceiling is {count})" if asked else ""
+    return f"Base {run['base']}, {count} worker{'' if count == 1 else 's'} at most{clamped}."
+
+
+def base_line(run_id: str, old: str, base: str, tip: str, kept: Iterable[str]) -> str:
+    """What `lead base` did, and what it means for the workers that are already running."""
+    steps = ", ".join(kept)
+    moved = f"base {old} → {base}" if old != base else f"base {base}, as it was"
+    said = f"{run_id}: {moved} (origin at {tip[:10]}). New workers branch from it and every pull request opens against it."
+    return said + (f" Already cut and kept as they are: {steps}. Nothing to redo there." if steps else "")
 
 
 def ceiling_line(ceiling: int) -> str:
@@ -314,6 +330,8 @@ def _event_phrase(event: Mapping[str, Any]) -> str:
     if kind == "cap":
         by = " (the operator lowered your ceiling)" if d.get("by") == "ceiling" else ""
         return f"worker cap {d.get('from')} → {d.get('to')}{by}"
+    if kind == "base":
+        return f"base {d.get('from')} → {d.get('to')}"
     if kind == "scope":
         return f"the operator set this run's scope: {scope_words(d.get('scope'))}"
     if kind == "scope_kept":
@@ -658,6 +676,7 @@ def brief_text(
     lines = [
         f"LEAD run {run['id']} · {run['title']} · your step {step['step_id']} ({step['kind']}): {step['title']}",
         f"Plan: {run.get('plan_path')}",
+        *([f"Base: origin/{run['base']}, not {DEFAULT_BASE}"] if run.get("base", DEFAULT_BASE) != DEFAULT_BASE else []),
         "",
         step["brief"],
         "",

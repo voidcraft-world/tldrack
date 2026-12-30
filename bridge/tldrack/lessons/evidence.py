@@ -83,7 +83,9 @@ RESOLUTION_MAX = 1000
 #: Events whose whole content is another item: the question, the tell or the decision they name.
 _TOLD_ELSEWHERE = frozenset({"asked", "told", "tell_done", "answered", "dismissed", "held", "withdrawn"})
 #: Events about how the run was kept going, not about what a step did.
-_HOUSEKEEPING = frozenset({"cap", "merge_mode", "scope", "scope_asked", "scope_kept", "scope_unclear", "resumed", "route_wait"})
+_HOUSEKEEPING = frozenset(
+    {"cap", "base", "merge_mode", "scope", "scope_asked", "scope_kept", "scope_unclear", "resumed", "route_wait"}
+)
 _KIND_OF_EVENT = {"ci": "ci", "pr": "pr", "merged": "pr"}
 _FAILURES = frozenset({"failed", "blocked", "stopped", "gone", "never_started", "abandoned"})
 

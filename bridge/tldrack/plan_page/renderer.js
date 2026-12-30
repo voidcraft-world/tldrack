@@ -205,6 +205,12 @@
         });
         const heading = add(el('div', 'plan__title'), el('h1', '', plan.title), plan.summary ? inline_into(el('p', 'plan__summary'), plan.summary) : null);
         add(root, add(el('header', 'plan__head'), heading, theme));
+        const run = plan.run || {};
+        const runs_with = [
+            run.base ? `Lands on ${run.base}` : '',
+            run.parallel ? `${run.parallel} ${run.parallel === 1 ? 'worker' : 'workers'} at most` : '',
+        ].filter(Boolean).join(' · ');
+        if (runs_with) add(root, el('p', 'note', runs_with));
         const stat = (value, label) => add(el('div', 'stat'), el('b', '', value), el('span', '', label));
         add(root, add(
             el('div', 'plan__stats'),

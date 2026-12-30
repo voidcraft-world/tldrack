@@ -137,6 +137,7 @@ LEAD_VERBS = frozenset(
         "end",
         "adopt",
         "cap",
+        "base",
         "scope",
         "hold",
         "resume",
