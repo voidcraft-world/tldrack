@@ -16,14 +16,15 @@ where the corresponding blocks exist. Each figure opens on operator-graded turns
 available. Use **Comparison** on the page to switch sets or protocols. For missed work,
 ranked systems come first, then individual models and routes.
 
-While `bench/studies/fixture.json` is the only study, the public build receives no
-study file. The published HTML contains no study section or study data, and its
-manifest lists only benchmark figures. A dated file marked as a fixture gets the
-same treatment.
+The [blind study](../../bench/studies/2026-12-29.json) supplies two figures.
+**Missed work** shows seven systems at their frozen thresholds on one operator’s
+blind grades. **Invented against real** compares Kev-4B on the same question
+across two sets. [Methods and results](../../lab/README.md#what-the-decision-studies-found)
+explain why the two Kev-4B entries answer different questions.
 
-The rack and the separate preview label every study panel as invented. Open
-`output/evals-fixture/index.html` at the repository root to inspect that preview.
-Its figures and manifest stay beside it in the ignored preview directory.
+When the newest study is a fixture, the public build omits the study section
+and its figures. Only then does the export also write a separate preview to
+`output/evals-fixture/index.html`, with each study panel marked as invented.
 
 In a README, a figure follows the reader's theme:
 

@@ -63,7 +63,9 @@ function share(s: StudyShare): Cell {
     return s.value === null ? ['—'] : [`${fmt_fixed(s.value, 2)}% · ${s.count}/${s.n}`, interval(s, 2)];
 }
 
-function scores(s: StudyScored): Cell[] {
+type Score = Pick<StudyScored, 'misses' | 'checked' | 'standing'> & Partial<Pick<StudyScored, 'needs_misses' | 'ungraded'>>;
+
+function scores(s: Score): Cell[] {
     return [
         share(s.misses),
         share(s.checked),
@@ -71,9 +73,11 @@ function scores(s: StudyScored): Cell[] {
             standings[s.standing].label,
             s.ungraded
                 ? `${s.ungraded} ungraded`
-                : s.needs_misses.n
+                : s.needs_misses?.n
                   ? `Needs you · ${s.needs_misses.count}/${s.needs_misses.n}`
-                  : 'Needs you unknown',
+                  : s.needs_misses
+                    ? 'Needs you unknown'
+                    : undefined,
         ],
     ];
 }
@@ -109,7 +113,7 @@ export interface Plot {
 const color_at = (i: number) => series_color(i < 8 ? i + 1 : null);
 const score_heads = ['Missed', 'Checked', 'Limit'];
 
-function score_tip(s: StudyScored) {
+function score_tip(s: Score) {
     return [`Missed ${share(s.misses)[0]}`, `Checked ${share(s.checked)[0]}`, standings[s.standing].label];
 }
 
@@ -118,7 +122,7 @@ export function paint_order(marks: Mark[]) {
     return marks.map((m, i) => ({ m, i })).sort((a, b) => Number(a.m.inside ?? false) - Number(b.m.inside ?? false));
 }
 
-function scatter(systems: (StudyScored & { name: string })[]) {
+function scatter(systems: (Score & { name: string })[]) {
     const marks: Mark[] = [];
     const rows = systems.map((s) => {
         const color = standings[s.standing].color;

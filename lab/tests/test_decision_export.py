@@ -1,4 +1,4 @@
-"""`laya-lab study export`: every run, number and text here is invented (`study_fixture.py`)."""
+"""`laya-lab study export`: invented runs (`study_fixture.py`) and the published aggregate file."""
 
 import copy
 import importlib.util
@@ -74,7 +74,8 @@ def test_the_committed_fixture_is_what_the_exporter_writes(whole):
     committed = json.loads(study_fixture.FIXTURE.read_text(encoding="utf-8"))
     same(json.loads(json.dumps(whole)), committed)
     # The strict schema reads that file (schemas/tests/study-results.test.ts), so its keys are the schema's.
-    assert keys_of(committed) == export.KEYS
+    published = json.loads((study_fixture.FIXTURE.parent / "2026-12-29.json").read_text(encoding="utf-8"))
+    assert keys_of(committed) | keys_of(published) == export.KEYS
 
 
 def test_every_block_is_there_for_both_kinds_of_turn(whole):
@@ -389,3 +390,25 @@ def test_the_layout_changes_no_value(whole):
         paths.REPO_ROOT in study_fixture.FIXTURE.parents
         and whole["blocks"][0]["protocol"]["question_version"] == open_work.QUESTION_VERSION
     )
+
+
+def test_published_study_keeps_only_approved_aggregates():
+    published = json.loads((study_fixture.FIXTURE.parent / "2026-12-29.json").read_text(encoding="utf-8"))
+    export.refuse(published)
+    final, gap = published["blocks"]
+    assert [final["block"], gap["block"]] == ["ensembles", "gap"]
+    allowed = {"kind", "name", "misses", "checked", "standing"}
+    extras = {"laya-live": {"running", "auc"}, "kev-0.8b-tuned": {"misses_without_near"}}
+    assert len(final["systems"]) == 7
+    for row in final["systems"]:
+        assert set(row) == allowed | extras.get(row["name"], set())
+        assert export.blind_checks(row | {"vs_served": None}) == {key: row[key] for key in allowed}
+        for metric in ("misses", "checked"):
+            share = row[metric]
+            assert share == ds.share(share["count"], share["n"])
+    public = gap["datasets"]["invented"]
+    assert gap == export.blind_gap(final, public, "kev-4b", (0.966, 0.939, 0.987), (0.694, 0.612, 0.770))
+    with pytest.raises(ValueError, match="AUC interval"):
+        export.blind_gap(final, public, "kev-4b", (0.5, 0.6, 0.7), (0.5, 0.4, 0.6))
+    with pytest.raises(ValueError, match="invented"):
+        export.blind_gap(final, final["dataset"], "kev-4b", (), ())

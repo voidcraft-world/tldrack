@@ -681,6 +681,52 @@ def final_block(trial: study_final.Trial, figures: Mapping[str, Any]) -> Block |
     return final_head(trial, figures["counts"]) | ranked | {"systems": systems}
 
 
+def blind_checks(system: Block) -> Block:
+    """The final chart needs no per-grade scores, comparisons, timings or voter details."""
+    return {
+        "kind": "checks",
+        "name": system["name"],
+        "standing": system["standing"],
+        "misses": share_entry(system["misses"]),
+        "checked": share_entry(system["checked"]),
+    }
+
+
+def blind_gap(final: Block, invented: Block, voter: str, public_auc: Sequence[float], blind_auc: Sequence[float]) -> Block:
+    """Compare the served question on two sets from aggregate AUCs alone. The frozen finalists may have
+    answered other questions too, so their operating points do not describe this comparison."""
+    graded, protocol = final["dataset"], final["protocol"]
+    if invented["kind"] != INVENTED or graded["kind"] != GRADED or "q" not in protocol["asked"]:
+        raise ValueError("a blind gap needs invented and operator-graded turns and the served question")
+    version = protocol["question_version"]
+    digest = decisions.digest([protocol["id"], invented, voter, "q"])[:12]
+
+    def side(dataset: Block, estimate: Sequence[float]) -> Block:
+        value, lo, hi = estimate
+        if not 0 <= lo <= value <= hi <= 1:
+            raise ValueError("invalid AUC interval")
+        return {"turns": dataset["turns"], "auc": {"value": value, "lo": lo, "hi": hi}}
+
+    return {
+        "block": "gap",
+        "protocol": {
+            "id": f"study.gap.q{version}.{digest}",
+            "study": protocol["study"],
+            "question_version": version,
+            "question_set": "alone",
+            "asked": ["q"],
+            "cut": OWN,
+            "deals": 1,
+            "miss_limit": protocol["miss_limit"],
+            "description": "The same open-work question on the public invented suite and one operator's blind grades. "
+            "AUC measures ranking across cuts.",
+        },
+        "datasets": {INVENTED: invented, GRADED: graded},
+        "interval": final["interval"],
+        "systems": [{"kind": "auc", "name": voter, INVENTED: side(invented, public_auc), GRADED: side(graded, blind_auc)}],
+    }
+
+
 def load_final(chosen: str, digest: str) -> tuple[study_final.Trial, Mapping[str, Any]]:
     """The final test whose folder has `digest`, the first 12 of its frozen file's, and the figures its first judging kept."""
     base = paths.laya_dir()
@@ -733,7 +779,7 @@ _KEYS = """
     first later passed_on first_alone everyone
     invented operator_graded auc_drop
     from arm training_rows
-    miss_upper auc_by_grade running
+    miss_upper auc_by_grade running misses_without_near
 """
 KEYS = frozenset(_KEYS.split())
 #: What a string may be: an id, a date, a commit or a system's name. Never a sentence.

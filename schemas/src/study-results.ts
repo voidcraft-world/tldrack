@@ -196,8 +196,31 @@ export type StudyModel = z.infer<typeof studyModelSchema>;
 const difference = estimate(-100, 100);
 
 /** A ranked system. One voter's single answer is here too: it is what a combination has to beat. */
-export const studyEnsembleSchema = scored_checked(
+// The publication contains just the approved endpoints. Keep full exports strict as well.
+const subset = z.strictObject({ count, n: count }).refine((s) => s.count <= s.n, { message: 'misses exceed subset' });
+const checks = z.strictObject({
+  kind: z.literal('checks'),
+  name: system_name,
+  misses: studyShareSchema,
+  checked: studyShareSchema,
+  standing: z.enum(['over', 'inside']),
+  running: subset.optional(),
+  misses_without_near: subset.optional(),
+  auc: studyAucSchema.optional(),
+}).superRefine((s, ctx) => {
+  for (const part of [s.running, s.misses_without_near]) {
+    if (part && (part.count > s.misses.count || part.n - part.count > s.misses.n - s.misses.count)) {
+      ctx.addIssue({ code: 'custom', message: 'subset inconsistent with open turns' });
+    }
+  }
+  if (!s.misses.n || (s.standing === 'inside' && 100 * s.misses.count > STUDY_MISS_LIMIT * s.misses.n)) {
+    ctx.addIssue({ code: 'custom', path: ['standing'], message: 'invalid measured standing' });
+  }
+});
+
+const ranked = scored_checked(
   z.strictObject({
+    kind: z.undefined().optional(),
     name: system_name,
     voters: z.array(name).min(1).max(16),
     /** In how many of its deals it was inside the limit. */
@@ -217,6 +240,7 @@ export const studyEnsembleSchema = scored_checked(
     auc_by_grade: z.strictObject({ needs_you: studyAucSchema.nullable(), running: studyAucSchema.nullable() }).optional(),
   }),
 );
+export const studyEnsembleSchema = z.discriminatedUnion('kind', [ranked, checks]);
 export type StudyEnsemble = z.infer<typeof studyEnsembleSchema>;
 
 const moved = z.strictObject({ mean: p01, most: p01 }).refine((m) => m.mean <= m.most, { message: 'mean ≤ most' }).nullable();
@@ -279,13 +303,17 @@ export type StudyRoute = z.infer<typeof studyRouteSchema>;
 /** One side of a gap. */
 const gap_side = z.strictObject({ turns: z.number().int().positive(), auc: studyAucSchema, misses: studyShareSchema, checked: studyShareSchema });
 
-export const studyGapSchema = z.strictObject({
+const auc_side = gap_side.pick({ turns: true, auc: true });
+const auc_only = z.strictObject({ kind: z.literal('auc'), name, invented: auc_side, operator_graded: auc_side });
+const gap_with_rates = z.strictObject({
+  kind: z.undefined().optional(),
   name,
   invented: gap_side,
   operator_graded: gap_side,
   /** Invented minus operator-graded: how much worse it ranks real turns. */
   auc_drop: estimate(-1, 1),
 });
+export const studyGapSchema = z.discriminatedUnion('kind', [gap_with_rates, auc_only]);
 export type StudyGap = z.infer<typeof studyGapSchema>;
 
 /** One point of a learning curve. The released checkpoint is the one at 0 rows. */
@@ -353,7 +381,7 @@ export const studyGapBlockSchema = z.strictObject({
     operator_graded: studyDatasetSchema.refine((d) => d.kind === 'operator_graded', { message: 'the graded side is operator-graded' }),
   }),
   /** `drops`: from the two sides' own intervals, which share no turn (MOVER, Zou and Donner 2008). */
-  interval: z.strictObject({ ...interval_fields, drops: z.literal('mover') }),
+  interval: z.strictObject({ ...interval_fields, drops: z.literal('mover').optional() }),
   systems: z.array(studyGapSchema).min(1).max(64),
 });
 
@@ -401,7 +429,17 @@ export const studyResultsSchema = z
       if (block.block === 'ensembles' && block.winner !== null && !names.has(block.winner)) {
         ctx.addIssue({ code: 'custom', path: ['blocks', i, 'winner'], message: 'the winner is a system of the block' });
       }
-      if (block.block === 'gap') return;
+      if (block.block === 'gap') {
+        block.systems.forEach((row, j) => {
+          if ((row.kind === 'auc') !== (block.interval.drops === undefined)) {
+            ctx.addIssue({ code: 'custom', path: ['blocks', i, 'interval', 'drops'], message: 'only a reported drop needs its method' });
+          }
+          if (row.kind === 'auc' && (row.invented.turns !== block.datasets.invented.turns || row.operator_graded.turns !== block.datasets.operator_graded.turns)) {
+            ctx.addIssue({ code: 'custom', path: ['blocks', i, 'systems', j], message: 'AUC must cover the stated turns' });
+          }
+        });
+        return;
+      }
       const { open, done } = block.dataset;
       block.systems.forEach((row, j) => {
         const scored = 'question' in row ? row.alone : 'misses' in row ? row : null;

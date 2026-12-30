@@ -23,3 +23,9 @@
 - The held-out sets are small. Read every number with its row count and its interval.
 - A message past the model's window is judged from its head and tail, not in full.
 - The public golden suite is small and invented (`VERIFIER.md` says how it was made). The question's wording was chosen on the first 34 cases of the public suite, so their numbers flatter the base model.
+
+## Blind decision study
+
+A ✅ can hide a decision even when the agent has stopped. In one operator’s blind sample, all eight of live Laya’s misses needed the operator. AUC was 0.74 on 189 turns (95% conversation bootstrap interval 0.66 to 0.82). The [November comparison](../bench/results/2026-11-26.json) measured 0.822 on 183 turns with mostly model-made labels.
+
+[Study results](../bench/studies/2026-12-29.json) · [Models and methods](../lab/README.md#what-the-decision-studies-found)

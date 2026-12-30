@@ -394,3 +394,15 @@ def test_a_configured_card_repository_is_written_into_the_preview(lab, monkeypat
     assert out["repository"] == "someone/their-fork"
     assert card_files.read(lab.base) is None, "the default reader refuses a card for another repository"
     assert card_files.read(lab.base, "someone/their-fork") == out
+
+
+def test_study_notes_are_separate_from_the_bench(lab, monkeypatch, public_golden, bench_results):
+    texts = preview(lab, monkeypatch)["files"]
+    for name in card.WRITTEN:
+        before, note = texts[name].split("## Blind decision study")
+        assert "bench/studies/" not in before
+        assert "bench/studies/2026-12-29.json" in note
+        assert card.with_study(name, before) == texts[name]
+    assert "8 of 66" in texts[card.VERIFIER]
+    assert "0.74 on 189" in texts[card.MODEL_CARD]
+    assert "npm run export:evals" in texts[card.REPRODUCE]

@@ -37,3 +37,9 @@ TLDRACK_DATA_DIR=$(mktemp -d) uv run --project lab laya-lab bench agent-open-wor
 The operator and live measurements above come from private local grades and cannot be reproduced from the public suite. No private message and no private suite is in this repository. Every voter, challengers included: `bench/results/`. What the model is and is not for: `MODEL_CARD.md`.
 
 [^earlier]: An earlier protocol, from before this bench, put the fine-tune served at the time at AUC 0.879: question v1, on the 84-row evaluation split of its own training record, measured 2026-10-29. It asked another question of other rows, so it does not compare with the table above. The table is the number to quote.
+
+## Blind decision study
+
+One operator graded a random sample blind. At the live cut, Laya missed 8 of 66 open turns (12 per 100, exact 95% interval 5 to 22) and checked 37 of 123 finished turns (30%, 22 to 39). All eight misses needed the operator. Only tuned Kev-0.8B was inside the measured limit, and no system proved it could stay inside. This separate test leaves the bench headline unchanged.
+
+[Study results](../bench/studies/2026-12-29.json) · [Models and methods](../lab/README.md#what-the-decision-studies-found)
