@@ -113,13 +113,22 @@
   <text class="number blue" x="91" y="295">1</text>
   <text class="strong blue" x="113" y="296">Session names</text>
 
-  <path class="wire" stroke="#c7b4ff" d="M666 218v17q0 12 12 12h36q18 0 18 18v7q0 18-18 18H546q-18 0-18-18v-7q0-18 18-18h36q12 0 12-12v-8"/>
+  <path class="wire" stroke="#c7b4ff" d="M666 218v17q0 12 12 12h52q18 0 18 18v7q0 18-18 18H530q-18 0-18-18v-7q0-18 18-18h52q12 0 12-12v-8"/>
   <circle cx="666" cy="218" r="4" class="violet"/>
   <use href="#arrow" transform="translate(594 218) rotate(-90)" class="violet"/>
-  <rect x="546" y="267" width="168" height="46" rx="23" fill="#292242" stroke="#a88ade"/>
-  <use href="#loop" x="571" y="290" color="#d1bcff"/>
-  <text class="number violet" x="571" y="295">2</text>
-  <text class="strong violet" x="593" y="296">Turn grades</text>
+  <rect x="530" y="267" width="200" height="46" rx="23" fill="#292242" stroke="#a88ade"/>
+  <use href="#loop" x="555" y="290" color="#d1bcff"/>
+  <text class="number violet" x="555" y="295">2</text>
+  <text class="strong violet" x="577" y="296">Turn grades</text>
+  <g transform="translate(703 290)">
+    <title>You grade the agent’s reply</title>
+    <path d="M-10 13v-3a10 7 0 0 1 20 0v3z" fill="#b299fa"/>
+    <path d="M7 7q7-2 7-12" fill="none" stroke="#b299fa" stroke-width="5" stroke-linecap="round"/>
+    <path d="M14-5v-7m0 6-3-3" fill="none" stroke="#ffd080" stroke-width="3.5" stroke-linecap="round"/>
+    <circle cy="-4" r="8" fill="#ffcf74"/>
+    <path d="M-8-3a8.2 8.2 0 1 1 16 0Q6-5 5-8Q1-5-8-5z" fill="#a85f35"/>
+    <path d="M-3-3h.1M3-3h.1M-2 0q2 2 4 0" fill="none" stroke="#493324" stroke-width="1.6" stroke-linecap="round"/>
+  </g>
 
   <!-- The outer loop leaves and returns to the harness boundary. -->
   <path class="wire" stroke="#83f3cb" d="M865 339v30q0 26-26 26H105q-26 0-26-26v-21"/>
