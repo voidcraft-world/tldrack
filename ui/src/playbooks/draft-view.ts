@@ -65,7 +65,8 @@ function value(step: PlaybookStep, field: StepField, titles: ReadonlyMap<string,
     if (field === 'position') return `${step.position.x}, ${step.position.y}`;
     if (step.kind === 'you') return null;
     if (field === 'artifact') return step.artifact ?? null;
-    if (field === 'again') return step.again ? `From ${titles.get(step.again.from) ?? step.again.from}, up to ${step.again.rounds} rounds` : null;
+    if (field === 'again')
+        return step.again ? `From ${titles.get(step.again.from) ?? step.again.from}, up to ${step.again.rounds} rounds` : null;
     if (field === 'ask_first') return step.ask_first ? 'On' : 'Off';
     if (field === 'skills') return listed(step.skills.map((skill) => `/${skill}`));
     return field === 'caveats' || field === 'usual' ? listed(step[field]) : step[field];
@@ -85,8 +86,10 @@ function step_loud(field: StepField, old: PlaybookStep, step: PlaybookStep, befo
     if (field === 'instruction') return 'The instruction is changed.';
     if (field === 'artifact') return step.artifact ? 'Completion requires this file.' : 'The file is no longer required.';
     if (field === 'again') {
-        const more = step.again && (step.again.from !== old.again?.from || step.again.rounds > old.again.rounds);
-        return more ? `It can repeat, up to ${step.again!.rounds} rounds.` : null;
+        const { again } = step;
+        if (!again) return null;
+        const more = again.from !== old.again?.from || again.rounds > old.again.rounds;
+        return more ? `It can repeat, up to ${again.rounds} rounds.` : null;
     }
     if (field === 'directory') return 'It works in another directory.';
     return field === 'skills' ? 'The skills are changed.' : null;
