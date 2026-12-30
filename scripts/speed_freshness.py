@@ -33,23 +33,46 @@ double's own stamps need nothing. A page's `performance.now()` is tied to it by 
 `CLOCK_TRIPS` the shortest is kept, and the page's reading is taken to be from its middle, so it is wrong by half of it at
 most. It is done again at the end, and the drift is added. More than `CLOCK_ERROR_MAX_MS` in all is a failure of the probe.
 
-THE PHASE. A change made just after a poll waits a whole interval, and one made just before it none. Each source is changed at
-a pace that is no fraction of its poll's, and where each change fell between the two polls around it is measured, not
-assumed: a trial whose changes of a source leave out a part of the interval is a failure of the probe (`QUARTERS`).
+THE PHASE. A time is only worth something if the change was not made at a lucky moment, and what a lucky moment is depends on
+how the change came in. So each timed change is one of two, by what the page itself recorded (`was_told`):
 
-WHAT ELSE IS GOING ON MATTERS TO `agent`. The page believes that a turn is over once it was told so twice, by a frame of the
-stream or by a poll. While the other sources change, the next frame is never far. On a quiet rack it is the next poll. So the
-turns that end alone are a metric of their own, `agent_quiet_total`.
+- TOLD: a frame of the stream brought it, or a read that began right after a hint of its domain (`HINT_READ_NS`), and that hint
+  came after the change. A read that was on its way, or due, before the hint is no work of the hint's;
+- POLLED: any other read brought it.
+
+A polled change made just after a poll waits a whole interval, and one made just before it none. So polled changes must fall in
+every quarter (`QUARTERS`) of the time between the two reads around them, reads that a hint began left out. A told change waits
+for no read, and falls at the same place between two of them each time, which says nothing. What could make it lucky is a beat of
+something else: a tick of the bridge, the rest between two pushed frames, another source whose change has just made the page
+read. So told changes must fall in every quarter of each beat that the product has (`BEATS_S`), and of the time between two
+changes of each other source. A way in is judged when more than a quarter of the source's changes used it, and fewer than
+`LEAST` of them are too few to tell. All of this is measured, not assumed, and falling short of it is a failure of the probe.
+
+A WAY IN THAT IS NOT USED ANY MORE FAILS ITS SOURCE. Were the hints to stop, the page would find everything by its polls, spread
+well and seconds late. So a bridge that counts its changes in `/snapshot` (`changes`) is one that tells, and there at least
+`TOLD_LEAST` of the changes of EVERY source must be told: `agent` by a frame, `plan`, `decision`, `playbook` and `pr` by a hint. The
+rest is what a page's own read brings first now and then. Falling short of that is the product's failure and not the probe's. A
+bridge without those counts is an older one: its polled changes are judged as polled, and nothing more is asked of it.
+
+`pr` IS TIMED BY AN INTERVAL ALL THE SAME: the bridge finds a merge by looking. So its changes must fall in every quarter between
+two answers of GitHub, however the page then heard of it, and the hint that must bring it is one after that answer.
+
+WHAT ELSE IS GOING ON MATTERS TO `agent`. The page believes that a turn is over once it was told so twice. While the other sources
+change, the next frame is never far. On a quiet rack the page asks for itself half a second later, and an older one waited for its
+next poll. So the turns that end alone are a metric of their own, `agent_quiet_total`.
 
 ONE ANSWER IS ONE OBSERVATION. Two changes that came in one body were drawn by one frame: that is one `render`. Two that the
 bridge also learned at one moment, as it does all the merges of a minute, have one `delivery` too. Each change has its own
 discovery and its own total.
 
-A PULL REQUEST HAS TWO WAYS IN, and both are taken (`worktree/plugin.py` `_maybe_refresh_prs`): the open list, asked once a
-minute while a row's own pull request is open and looked at for news between (`worktree/open_look.py`), and the whole list, read again when a fetch made it old. `gh`'s answers say
-which one found each merge. The first is what `pr_*` times. The second is `pr_index_total`: a few samples, and no tail.
+A PULL REQUEST HAS TWO WAYS IN, and both are taken (`worktree/plugin.py` `_maybe_refresh_prs`): the open list, while a row's own
+pull request is open, and the whole list, read again when a fetch made it old. The open list is asked for once a minute, and
+looked at for news about every ten seconds between (`worktree/open_look.py`). A look that finds the same list leaves no line in the
+double's log, but while there are merges each look finds a new one. An older bridge only asks once a minute. `gh`'s answers say
+which list found each merge. The first is what `pr_*` times. The second is `pr_index_total`: a few samples, and no tail.
 
-A trial takes minutes for that reason: a minute is the product's own interval, and the merges are spread over all of it.
+A trial takes minutes for that reason: the merges are spread over a whole minute, which is one interval of an older bridge and
+six looks of this one, and the whole list is read again only once it is a minute old.
 
 THE FAULTS, after the timed changes, each with changes of its own: pages that are hidden while things change and then come
 back, a burst while a read is pending, an old answer that arrives after a newer one was painted, an event that never comes,
@@ -121,19 +144,32 @@ ONE_READER = ("/plans", "/lead/state", "/plugin/worktree/state")
 
 #: Timed changes of each source in a trial: enough for a p95, and some over.
 CHANGES = P95_SAMPLES_MIN + 4
-#: Seconds between two changes of one source. None is a fraction of the 3 and 4 seconds that the page polls at, and no two are
-#: alike: the board reads when it hears of anything, so one beat for all would put each step just after the same turn's end.
-PACE_S = {"agent": 2.9, "plan": 2.7, "decision": 3.1, "playbook": 2.3}
-#: Of the four quarters between two reads, those that a source's changes must fall in. The board's reads follow events, so the
-#: time between two of them is no one length.
+#: Seconds between two changes of one source. None keeps step with a beat of `BEATS_S`, and no two are alike: one beat for all
+#: would put each change just after the same other one. The merges take a minute together, `PR_WATCH_S`.
+PACE_S = {"agent": 2.9, "pr": 2.6, "plan": 2.7, "decision": 3.1, "playbook": 2.3}
+#: Of the four quarters between two reads, those that a source's polled changes must fall in. An older board reads when it hears
+#: of anything, so the time between two of its reads is no one length.
 QUARTERS = {"agent": 4, "pr": 4, "plan": 4, "decision": 4, "playbook": 3}
+#: The beats of the product, in seconds: the page's polls (3, 4 and 5) and the bridge's ticks and looks (1, 2, 5 and 10).
+BEATS_S = (1, 2, 3, 4, 5, 10)
+#: Changes that say where a source's fall: with fewer, a quarter is left out by luck.
+LEAST = 12
+#: The part of a source's changes that must be told where the bridge tells (module docstring § A WAY IN THAT IS NOT USED).
+TOLD_LEAST = 0.75
+#: The domain of the hint that tells of each source. A frame tells of `agent`.
+DOMAINS = {"pr": "worktree", "plan": "plans", "decision": "lead", "playbook": "playbooks"}
+#: A read that began within this time after a hint is that hint's: the page may have to end another read of the route first. A read
+#: that was due anyway falls in it one time in sixteen at a poll of 4 seconds, which is far from `TOLD_LEAST`.
+HINT_READ_NS = 250_000_000
 #: Two reads closer than this are one: the board asks for its list and its run together.
 ONE_READ_NS = 250_000_000
-#: `plugins/worktree/worktree/plugin.py` `PR_OPEN_WATCH_SECONDS`: the merges are spread over it.
+#: `plugins/worktree/worktree/harbor.py` `PR_OPEN_WATCH_SECONDS`: the longest that a merge waits for the open list, also when
+#: GitHub had the looks between stand back.
 PR_WATCH_S = 60.0
 #: Merges that only the whole list finds (module docstring § A PULL REQUEST HAS TWO WAYS IN).
 INDEX_MERGES = 4
-#: How long a painted change is watched for something older to be drawn over it: longer than the slowest of those polls.
+#: How long a painted change is watched for something older to be drawn over it: longer than the slowest poll of a page, 5
+#: seconds. The plans' own rests for a minute where the bridge tells of them, and what is read meanwhile a change began.
 STABLE_S = 5.5
 #: A change that is not on the page by then never came.
 NEVER_S = 15.0
@@ -169,6 +205,8 @@ class Change:
     scenario: str
     made: int | None = None
     observed: int | None = None
+    #: When the read that brought it began. None: a frame did.
+    asked: int | None = None
     sent: int | None = None
     way: str | None = None
     paints: list[tuple[int, bool]] = field(default_factory=list)
@@ -235,6 +273,64 @@ def phase_of(at: int, polls: Sequence[int]) -> float | None:
 def quarters(phases: Iterable[float | None]) -> set[int]:
     """The quarters of the interval that these phases fell in (module docstring § THE PHASE)."""
     return {int(phase * 4) for phase in phases if phase is not None}
+
+
+def was_told(change: Change, hints: Iterable[int], slack_ns: int = int(CLOCK_ERROR_MAX_MS * MS)) -> bool:
+    """Did a frame bring this change, or a read that a hint began? `hints`: when its page heard one of its domain. The change
+    and the hint are on two clocks, the hint and the read on one (module docstring § THE PHASE)."""
+    if change.way == "stream":
+        return True
+    since = change.observed if change.source == "pr" else change.made
+    if change.asked is None or since is None:
+        return False
+    return any(since - slack_ns <= hint <= change.asked < hint + HINT_READ_NS for hint in hints)
+
+
+def misfits(
+    source: str,
+    changes: Sequence[Change],
+    reads: Sequence[int],
+    hints: Sequence[int],
+    others: Mapping[str, Sequence[int]],
+    tells: bool,
+) -> tuple[str, list[str]]:
+    """What the product did wrong with the way in of these changes of `source`, or "", and why their times say nothing (module
+    docstring § THE PHASE). `reads`: when its route was read, for `pr` when GitHub was. `others`: when each other source was
+    changed. `tells`: the bridge counts its changes. One that never came is `judge`'s to tell."""
+    came = [change for change in changes if change.made is not None and change.sent is not None]
+    if len(came) < LEAST:
+        return "", [f"{len(came)} of its changes came, which are too few to tell where they fall"]
+    told: list[Change] = []
+    polled: list[Change] = []
+    for change in came:
+        (told if was_told(change, hints) else polled).append(change)
+    if tells and len(told) < TOLD_LEAST * len(came):
+        by = f"a hint of {DOMAINS[source]!r}" if source in DOMAINS else "a frame of the stream"
+        return f"{len(told)} of {len(came)} changes were brought by {by}, and the page found the rest by itself", []
+    if source == "pr":
+        return "", _uneven(came, reads, QUARTERS[source], "two answers of GitHub")
+    found = []
+    if len(polled) * 4 > len(came):
+        own = [read for read in reads if not any(0 <= read - hint < HINT_READ_NS for hint in hints)]
+        found += _uneven(polled, own, QUARTERS[source], "two reads")
+    if len(told) * 4 > len(came):
+        for beat in BEATS_S:
+            ns = beat * 1_000_000_000
+            fell = quarters((change.made or 0) % ns / ns for change in told)
+            if len(told) >= LEAST and len(fell) < 4:
+                found.append(f"its told changes fell in {len(fell)} of the 4 quarters of a beat of {beat} s")
+        for other, times in others.items():
+            found += _uneven(told, times, 4, f"two changes of {other}")
+    return "", found
+
+
+def _uneven(changes: Iterable[Change], marks: Sequence[int], least: int, between: str) -> list[str]:
+    """What is wrong with where these fell between the two `marks` around each."""
+    phases = [phase for change in changes if (phase := phase_of(change.made or 0, marks)) is not None]
+    if len(phases) < LEAST:
+        return [f"{len(phases)} of its changes fell between {between}, which are too few to tell"]
+    fell = quarters(phases)
+    return [f"its changes fell in {len(fell)} of the 4 quarters between {between}"] if len(fell) < least else []
 
 
 # -- the clock -----------------------------------------------------------------
@@ -365,6 +461,7 @@ class Observer:
         self.events: list[dict[str, Any]] = []
         self.polls: dict[tuple[str, str], list[int]] = {}
         self.hints: list[dict[str, Any]] = []
+        self.hinted: dict[tuple[str, str], list[int]] = {}
         self.overlapping = 0
         self.problems: list[str] = []
         self.version = ""
@@ -391,8 +488,11 @@ class Observer:
         self._ready.set()  # it is over: whoever waits finds out why
 
     def _file(self, said: dict[str, Any]) -> None:
-        if said["kind"] == "hint":  # it is counted and not timed, so it needs no clock
-            self.hints.append(said)
+        if said["kind"] == "hint":
+            self.hints.append(said)  # each is counted, and timed once the page's clock is tied
+            if (said["page"], said["doc"]) in self.clocks:
+                at = self.clocks[said["page"], said["doc"]].at(said["at"])
+                self.hinted.setdefault((said["page"], said["domain"]), []).append(at)
             return
         if said["kind"] == "poll" and said["path"] in ONE_READER and said["during"]:
             self.overlapping += 1
@@ -414,6 +514,7 @@ class Observer:
             change.elsewhere = at
         elif said["kind"] == "sent":
             change.sent, change.way = at, said["way"]
+            change.asked = clock.at(said["began"]) if "began" in said else None
             if "synced_at" in said:  # the bridge's wall clock, which on this machine is ours
                 change.observed = round(said["synced_at"] * 1e9) - (time.time_ns() - time.monotonic_ns())
 
@@ -769,9 +870,9 @@ def paced(count: int, every: float, make: Callable[[int], Change]) -> list[Chang
     return made
 
 
-def time_changes(field_: Field, count: int = CHANGES, merges_s: float = PR_WATCH_S) -> None:
-    """`count` changes of every source at once, the merges spread over one whole interval of the watch on them. The open
-    pages made the bridge ask for the first time a moment ago (`Field.prepare` reads no worktree state), so it starts here."""
+def time_changes(field_: Field, count: int = CHANGES, merges_s: float | None = None) -> None:
+    """`count` changes of every source at once, the merges at their own pace or spread over `merges_s`. The open pages made the
+    bridge ask for the first time a moment ago (`Field.prepare` reads no worktree state), so its minute starts here."""
     until(
         "the bridge asked GitHub for the open pull requests",
         lambda: any(answer.asked == "open" for answer in field_.github.answers()),
@@ -796,7 +897,7 @@ def time_changes(field_: Field, count: int = CHANGES, merges_s: float = PR_WATCH
 
     makers: list[tuple[float, Callable[[int], Change]]] = [
         (PACE_S["agent"], lambda _n: field_.finish("foreground")),
-        (merges_s / count, lambda _n: field_.merge("foreground")),
+        (merges_s / count if merges_s else PACE_S["pr"], lambda _n: field_.merge("foreground")),
         (PACE_S["plan"], lambda n: field_.edit_step(n, "foreground")),
         (PACE_S["decision"], escalate),
         (PACE_S["playbook"], lambda _n: field_.step_done("foreground")),
@@ -853,8 +954,8 @@ def burst(field_: Field) -> None:
 
 
 def late_answer(field_: Field) -> None:
-    """The answer of before arrives after a newer one was painted. Then once more on a route with no stream, where the news can
-    only wait for the next read."""
+    """The answer of before arrives after a newer one was painted. Then once more on a route that no frame carries, where the news
+    waits for the read after it."""
     worker = field_.busy.agents[f"{PREFIX}lead-s2"]
     for _attempt in range(2):  # on a machine that is busy the paint can take longer than an answer may be held
         with held(field_, "/snapshot"):
@@ -960,7 +1061,9 @@ def planted(field_: Field) -> list[tuple[str, Change]]:
 def told(change: Change, verdict: str, why: str) -> dict[str, Any]:
     """A change as the private file keeps it: its times in ms from when it was made."""
     zero = change.made or change.watched_until or 0
-    times = {name: getattr(change, name) for name in ("observed", "sent", "painted", "settled", "elsewhere", "watched_until")}
+    times = {
+        name: getattr(change, name) for name in ("observed", "asked", "sent", "painted", "settled", "elsewhere", "watched_until")
+    }
     return {
         **{name: getattr(change, name) for name in ("token", "source", "key", "marker", "scenario", "way", "made")},
         **{name: None if at is None else round((at - zero) / MS, 3) for name, at in times.items()},
@@ -1028,18 +1131,23 @@ def report(trial: Trial, field_: Field, plants: Sequence[tuple[str, Change]]) ->
     trial.private_file("changes.jsonl").write_text(text, encoding="utf-8")
 
 
-def check_phases(trial: Trial, field_: Field) -> None:
-    """Each source was changed in every quarter of the interval it is read at (module docstring § THE PHASE)."""
-    watch = [answer.at for answer in field_.github.answers() if answer.asked == "open"]
-    for source in SOURCES:
-        polls = watch if source == "pr" else field_.observer.polls.get(SHOWN_BY[source], [])
-        made = [change.made for change in field_.changes if change.source == source and change.scenario == "foreground"]
-        found = quarters(phase_of(at, polls) for at in made if at is not None)
-        if len(found) < QUARTERS[source]:
+def check_phases(trial: Trial, field_: Field, tells: bool) -> None:
+    """No source was timed at lucky moments, and each came by the way that the product has for it (module docstring § THE PHASE).
+    After `report`, which knows when each merge was found."""
+    asked = [answer.at for answer in field_.github.answers() if answer.asked == "open"]
+    timed = {source: [c for c in field_.changes if c.source == source and c.scenario == "foreground"] for source in SOURCES}
+    made = {source: sorted(c.made for c in changes if c.made is not None) for source, changes in timed.items()}
+    for source, changes in timed.items():
+        page, route = SHOWN_BY[source]
+        reads = asked if source == "pr" else field_.observer.polls.get((page, route), [])
+        hints = field_.observer.hinted.get((page, DOMAINS.get(source, "")), [])
+        others = {other: times for other, times in made.items() if other != source}
+        unused, uneven = misfits(source, changes, reads, hints, others, tells)
+        if unused:
+            trial.miss(f"{source}_total", unused)
+        for why in uneven:
             trial.count("probe_failures")
-            trial.miss(
-                f"{source}_total", f"the probe failed: its changes fell in {len(found)} of the 4 quarters between two reads"
-            )
+            trial.miss(f"{source}_total", f"the probe failed: {why}")
 
 
 def run_freshness(trial: Trial) -> None:
@@ -1051,6 +1159,7 @@ def run_freshness(trial: Trial) -> None:
         field_ = Field(trial, observer)
         field_.prepare()
         observer.open(field_.board)
+        tells = "changes" in field_.client.need("/snapshot")
         began, spent = time.monotonic(), sum(observer.tell(page, "spent") for page in ("rack", "board"))
         time_changes(field_)
         used = sum(observer.tell(page, "spent") for page in ("rack", "board")) - spent
@@ -1073,7 +1182,7 @@ def run_freshness(trial: Trial) -> None:
         for counter in (*COUNTERS, *MUST_BE_ZERO):
             trial.count(counter, 0)  # only now: a trial that ended before this never said that nothing went wrong
         report(trial, field_, plants)
-        check_phases(trial, field_)
+        check_phases(trial, field_, tells)
         for problem in observer.problems:
             trial.count("probe_failures")
             trial.miss("recorder", f"the probe failed: {problem}")
