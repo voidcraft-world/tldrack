@@ -3,7 +3,7 @@
 <p align="center">TLDRack brings Claude Code and Codex into one browser tab. Laya flags replies that need you.</p>
 
 <p align="center">
-  <a href="docs/architecture.svg"><img src="docs/architecture.svg" width="900" alt="How TLDRack works. Hooks connect tmux sessions to the local bridge. Laya scores finished turns. Your feedback drives three self-improving loops. You correct session names, grade turns to fine-tune Laya locally, and keep lessons from findings and reviews to guide future runs across the harness."></a>
+  <a href="docs/architecture.svg"><img src="docs/architecture.svg" width="900" alt="How TLDRack works. Hooks connect tmux sessions to the local bridge. Laya scores finished turns. Your feedback drives three self-improving loops. The rack shows the session name you correct. Laya trains locally on your grades and uses the fine-tuned model to score future turns. Lessons you keep from findings and reviews guide future workers."></a>
 </p>
 
 Give a coordinator a plan, run a playbook across projects, or jump into any agent’s terminal.
