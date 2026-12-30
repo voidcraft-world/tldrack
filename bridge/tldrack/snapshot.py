@@ -46,7 +46,7 @@ from tldrack.profiles import (
     clean_runner_trial,
 )
 from tldrack.session_lineage import LINEAGE_OPTION, parse_lineage
-from tldrack.tmux_reader import read_tmux
+from tldrack.short_commands import read_tmux, run_short
 
 # Moved here from main.py so this module has no import back into main (main
 # imports snapshot). main.py re-imports the name to keep its own usages working.
@@ -311,13 +311,7 @@ class RepoResolver:
 
     def _read(self, cwd: str) -> str | None:
         try:
-            completed = subprocess.run(
-                ["git", "-C", cwd, "rev-parse", "--git-common-dir"],
-                capture_output=True,
-                text=True,
-                timeout=GIT_TIMEOUT_S,
-                check=False,
-            )
+            completed = run_short(["git", "-C", cwd, "rev-parse", "--git-common-dir"], timeout=GIT_TIMEOUT_S)
         except (OSError, subprocess.SubprocessError):
             return None  # no git binary, or the call blew up — not a repo, move on
         if completed.returncode != 0:
