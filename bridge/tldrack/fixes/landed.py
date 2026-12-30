@@ -4,7 +4,8 @@ LANDED MEANS ON THE DEFAULT BRANCH, for a pull request and for a commit alike, s
 an ancestor of `HEAD`, which on GitHub is the default branch? A pull request that merged into another branch is `open` until
 its merge commit is there. The words are `schemas/src/fixes.ts`'s.
 
-NOTHING IS ASKED UNLESS A PAGE ASKS, or the finisher checks a problem or lesson PR (`finish.py`). There is no timer here. What was answered is kept in memory: `landed` for good, anything
+NOTHING IS ASKED UNLESS A PAGE ASKS, the finisher checks a problem or lesson PR (`finish.py`), or a session asks to resolve
+what it says has landed (`finding_routes.py`). There is no timer here. What was answered is kept in memory: `landed` for good, anything
 else for `PAUSE_SECONDS`, after which the next read asks again. A restart forgets it, which costs one more read.
 
 A READ IS BOUNDED THREE WAYS: `ASKED_MAX` links, `CALLS_AT_ONCE` calls, and `READ_SECONDS` in all, past which no call can run
@@ -126,12 +127,15 @@ class LandedFixes:
         gh: GitHub,
         root_of: Callable[[str], str | None],
         *,
+        keys: Callable[[], Iterable[str]] = tuple,
         git: Runner = run_git,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """`root_of` is the main checkout of a repository the bridge serves, by its key (lead/service.py `repository_root`)."""
+        """`root_of` is the main checkout of a repository the bridge serves, by its key (lead/service.py `repository_root`), and `keys`
+        names them all."""
         self._gh = gh
         self._root_of = root_of
+        self._keys = keys
         self._git = git
         self._clock = clock
         self._asking = threading.Lock()
@@ -159,6 +163,12 @@ class LandedFixes:
         """`owner/name` of a served repository, or None when it is not on GitHub or nobody can say."""
         found = self._slug(repository)
         return found if isinstance(found, str) else None
+
+    def serves(self, link: str) -> bool:
+        """Whether a pull request or a commit is in a repository that this bridge serves. GitHub is not asked."""
+        change = fix_change(link)
+        named = change.repository if isinstance(change, Change) else None
+        return named is not None and any((self.slug(key) or "").lower() == named.lower() for key in self._keys())
 
     def state(self, link: str) -> str:
         """What became of one pull request or commit, in the wire's words (`finish.py`)."""

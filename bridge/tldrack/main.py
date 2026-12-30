@@ -3113,7 +3113,11 @@ def build_status_handler(
         return opening.get("uuid") if conversation is not None and opening.get("sessionId") == conversation else None
 
     # Asked by a page, and by a fix job that merged by itself.
-    landed_fixes = LandedFixes(run_gh, lambda key: lead_service.repository_root(key) if lead_service is not None else None)
+    landed_fixes = LandedFixes(
+        run_gh,
+        lambda key: lead_service.repository_root(key) if lead_service is not None else None,
+        keys=lambda: lead_service.repository_keys() if lead_service is not None else (),
+    )
 
     # Findings (findings.py) are in it too, behind the same switch.
     finding_routes = (

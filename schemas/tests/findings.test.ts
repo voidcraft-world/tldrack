@@ -13,6 +13,8 @@ interface Step {
   submit?: unknown;
   act?: unknown;
   fix?: unknown;
+  /** Why GitHub does not show that the fix of this claim has landed. Absent when it does, and when it is not asked. */
+  unproven?: findings.FindingResolution;
   memory?: { op: string };
   read?: string;
   count?: string;
@@ -49,15 +51,16 @@ function reply_schema({ status, submit, fix, act, memory, count, read }: Step) {
   if (status === 409) return findings.finding_conflict_reply_schema;
   if (status !== 200) return findings.finding_error_reply_schema;
   if (memory !== undefined) return memory.op === 'set' ? memory_set_reply_schema : memory_rm_reply_schema;
-  if (submit !== undefined || fix !== undefined) return findings.finding_submission_reply_schema;
+  if (fix !== undefined) return findings.finding_fix_claim_reply_schema;
+  if (submit !== undefined) return findings.finding_submission_reply_schema;
   if (act !== undefined) return findings.finding_action_reply_schema;
   if (count !== undefined) return findings.finding_counts_reply_schema;
   return new URLSearchParams(read).has('id') ? findings.finding_detail_reply_schema : findings.finding_page_reply_schema;
 }
 
-function run(store: ReferenceFindings, { as, at, submit, fix, act, memory, count, read }: Step): Answer {
+function run(store: ReferenceFindings, { as, at, submit, fix, unproven, act, memory, count, read }: Step): Answer {
   const producer = exchange.producers[as ?? '']!;
-  if (fix !== undefined) return store.claim(findings.finding_fix_claim_schema.parse(fix), producer, at);
+  if (fix !== undefined) return store.claim(findings.finding_fix_claim_schema.parse(fix), producer, at, unproven);
   if (submit !== undefined) return store.submit(finding_submission_schema.parse(submit), producer, at);
   if (act !== undefined) return store.act(finding_action_schema.parse(act), at, producer);
   if (memory !== undefined) return store.memory(memory_write_request_schema.parse(memory), producer, at);
@@ -174,6 +177,20 @@ describe('the exchange: problems, fix claims, whole decisions, what comes back a
     assert.equal(problem_step('The same claim id with another pull request').reply.id, 'f-000000000002');
     assert.deepEqual(counted('Two problems wait with a fix'), { open: 0, fix_waits: 2, came_back: 0 });
     assert.deepEqual(counted('Reopened, it is open again'), { open: 1, fix_waits: 1, came_back: 0 });
+  });
+
+  it('resolves what a session proves only once it has landed, in its name, and never against the operator', () => {
+    const came_of = (note: string) => (problem_step(note).reply as unknown as findings.FindingFixClaimReply).resolution;
+    assert.equal(came_of('A says that a fix has landed, and it has not'), 'not_landed');
+    assert.equal(came_of('Landed, the same claim resolves'), 'resolved');
+    assert.equal(came_of('Reopened, the same fix resolves nothing'), 'decided');
+    assert.equal(came_of('Another fix does'), 'resolved');
+    assert.equal(came_of('The third bug came back, and no session resolves it'), 'came_back');
+    const { finding, history } = problem_step('Its history names the session').reply as unknown as findings.FindingDetailReply;
+    const [newest] = history;
+    assert.ok(newest?.kind === 'decided' && newest.actor.kind === 'agent' && newest.reason === 'The clock reads the zone of the page');
+    assert.equal(finding?.decided_by, 'agent');
+    assert.equal(finding_of('The operator reopens it').decided_by, undefined);
   });
 
   it('says that a resolved problem came back, by a repeat and by a new report, until it is decided again', () => {

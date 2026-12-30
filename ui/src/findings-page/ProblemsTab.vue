@@ -8,7 +8,8 @@
  * (`GroupingFile.vue`). What looks alike is only offered.
  *
  * NOTHING IS RESOLVED BY ITSELF EITHER, also when its fix has landed: RESOLVE ALL FIXED takes two presses (`ResolveFixed.vue`). But a
- * START can say that its jobs merge and resolve by themselves, and then SOLVED says so of each.
+ * START can say that its jobs merge and resolve by themselves, and a session can resolve what it shows has landed. SOLVED says so of
+ * each.
  *
  * NOTHING IS FIXED BY ITSELF. FIX shows what it would start, and START starts it (`FixDesk.vue`). Where the fix of each problem
  * stands is the desk's to say. With a bridge that has no fix jobs the rows say where the problem stands, and have no FIX.
@@ -171,6 +172,7 @@ const rows = computed(() =>
         more_places: Math.max(0, problem.places.length - 2),
         days: days(problem),
         settled: problem.settled === null ? null : day(problem.settled),
+        by_agent: problem.by_agent,
         groupable: problem.knows_groups && !problem.headless,
     }))
 );
@@ -483,7 +485,7 @@ async function show_session(session: string, label: string): Promise<void> {
                                         <template v-if="view.id === 'solved'">
                                             · resolved {{ row.settled ?? 'on an unknown day' }} ·
                                             {{ row.fix ? `by ${row.fix}` : 'no fix recorded'
-                                            }}{{ row.progress?.by_itself ? ' · by itself' : '' }}
+                                            }}{{ row.by_agent ? ' · resolved by an agent' : row.progress?.by_itself ? ' · by itself' : '' }}
                                         </template>
                                         <template v-else-if="row.fix">
                                             · fix {{ row.fix }}{{ row.landed ? ` · ${row.landed}` : ''

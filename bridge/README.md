@@ -155,6 +155,10 @@ the page. Its tabs are FINDINGS, LESSONS, REVIEWS, MEMORY, TRIAL and SCRIPT RUNS
    unless you do it, and **UNGROUP** takes a report out again.
 3. **A session claims a fix** with `tldrack memory fixed <id> --pr <url>`. The problem then says **Ready for you**, and is not
    resolved until you press **RESOLVE**, which gives that pull request as the reason when you write none.
+   You can also tell a session to resolve it. With `--proof "<what shows it>"` (and `--commit <url>` for a fix with no pull
+   request) the rack resolves it at once, if GitHub shows the fix on the default branch of a repository it serves. GitHub cannot
+   tell whether the fix is of this bug, so SOLVED says **resolved by an agent**, and its history has the proof. **REOPEN** takes
+   it back, and no session can resolve it with that same fix again.
 4. **SOLVED** keeps each resolved problem with its fix. A repeat after that shows it as **Came back**. It still counts as
    resolved until you press **REOPEN**.
 

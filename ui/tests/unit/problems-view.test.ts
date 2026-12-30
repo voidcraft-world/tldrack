@@ -68,7 +68,7 @@ describe('grouping', () => {
         assert.equal(problems_in([finding(2, same), finding(1, same)]).length, 2);
         const { same_as: _, fix: _fix, decided_at: _at, seen_at: _seen, ...old } = finding(1);
         const [problem] = problems_in([old]);
-        assert.deepEqual([problem!.knows_groups, problem!.settled], [false, null]);
+        assert.deepEqual([problem!.knows_groups, problem!.settled, problem!.by_agent], [false, null, false]);
         const made = decide_problem(problem!, 'dismiss', 'Not a bug');
         assert.deepEqual(made, { ok: true, action: { action: 'dismiss', id: old.id, if_rev: 1, reason: 'Not a bug' } });
     });
@@ -102,6 +102,11 @@ describe('order and counts', () => {
     const solved_later = finding(7, { state: 'resolved', decided_at: 6000 });
     const dismissed = finding(8, { state: 'dismissed', decided_at: 4000 });
     const problems = problems_in(newest_first(came_back, fix_waits, once, often, deferred, solved, solved_later, dismissed));
+
+    test('what a session resolved says so, until it is open again', () => {
+        const by_agent = (more: Partial<FindingRecord>) => problems_in([finding(9, { decided_at: 4000, ...more })])[0]!.by_agent;
+        assert.deepEqual([by_agent({ state: 'resolved', decided_by: 'agent' }), by_agent({ state: 'resolved' }), by_agent({})], [true, false, false]);
+    });
 
     test('what came back is first, then a fix that waits, then the open by number of reports', () => {
         assert.deepEqual(in_view(problems, view('waiting')).map(({ id }) => id), [came_back, fix_waits, often, once].map(({ id }) => id));

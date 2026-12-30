@@ -227,10 +227,9 @@ class _Subjects:
         return self.lessons if wire.fix_is_lesson(subject) else self.problems
 
 
-def problem_revs(conn: sqlite3.Connection, subject: str) -> dict[str, int | None]:
+def problem_revs(conn: sqlite3.Connection, subject: str) -> dict[str, int]:
     """Every finding of a problem and its rev: whether anything of the problem moved since."""
-    problems = FindingProblems(conn)
-    return {one: problems.rev(one) for one in problems.ids(subject)}
+    return FindingProblems(conn).revs(subject)
 
 
 def _new_id() -> str:

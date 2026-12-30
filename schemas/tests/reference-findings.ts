@@ -20,6 +20,7 @@ import {
   type FindingReadRequest,
   type FindingRecord,
   type FindingRefusal,
+  type FindingResolution,
   type FindingSubmission,
   finding_next_state,
   finding_note_description,
@@ -43,6 +44,8 @@ interface Held {
 }
 /** An entry before the store gives it a rev and a time. */
 type NewEntry = FindingEntry extends infer E ? (E extends FindingEntry ? Omit<E, 'rev' | 'at'> : never) : never;
+
+type Decided = Extract<FindingEntry, { kind: 'decided' }>;
 
 const ok = (reply: Record<string, unknown>): Answer => ({ status: 200, reply });
 const refuse = (code: FindingRefusal, more: Record<string, unknown> = {}): Answer => ({ status: FINDING_REFUSALS[code], reply: { ok: false, code, ...more } });
@@ -82,14 +85,31 @@ export class ReferenceFindings {
   }
 
   /** No producer: no pane, or one the bridge cannot tie to a session. */
-  claim(body: FindingFixClaim, producer: Producer | undefined, at: number): Answer {
+  claim(body: FindingFixClaim, producer: Producer | undefined, at: number, unproven?: FindingResolution): Answer {
     if (producer?.observer.kind !== 'agent') return refuse('no_writer');
     const { observer: actor, place } = producer;
-    const { id, submission_id, ref } = body;
-    return this.once(body, producer, () => {
+    const { proof, ...said } = body;
+    const { id, submission_id, ref } = said;
+    const answer = this.once(said, producer, () => {
       const target = this.held.get(id);
       return target && this.append(target, { kind: 'claimed', actor, submission_id, ...place, ref }, at, { fix: { ref, at, by: 'agent' } });
     });
+    if (answer.status !== 200 || proof === undefined) return answer;
+    const problem = this.problems().find((held) => held.includes(this.held.get(id)!))!;
+    const resolution = this.left(problem, ref) ?? unproven ?? 'resolved';
+    if (resolution === 'resolved') for (const held of problem) this.decide(held, { action: 'resolve', id: problem[0].record.id, if_rev: 1, reason: proof }, at, { group: problem[0].record.id, actor });
+    return ok({ ...answer.reply, resolution });
+  }
+
+  /** Why a claim that is stored cannot resolve its problem, or that it is resolved already. */
+  private left(problem: [Held, ...Held[]], ref: string): FindingResolution | undefined {
+    const { standing, fix } = this.stands(problem);
+    if (standing === 'resolved' || standing === 'came_back') return standing;
+    const history = problem.flatMap((held) => held.history).sort((a, b) => a.at - b.at);
+    const named = history.findIndex((entry) => entry.kind === 'claimed' && entry.ref === ref);
+    if (standing !== 'fix_waits' || history.slice(named).some((entry) => entry.kind === 'decided' && entry.decision === 'reopen')) return 'decided';
+    if (fix?.ref !== ref) return 'other_fix';
+    return problem.some(({ record }) => record.seen_at! > fix.at) ? 'new_report' : undefined;
   }
 
   /** `by` is a session that sends an action: it has no decision secret, whatever it asks for. */
@@ -195,15 +215,17 @@ export class ReferenceFindings {
 
   /** Resolve a whole problem for a job that finished by itself. */
   resolve(head: string, reason: string, by_itself: { job: string; asked_at: number }, at: number): void {
-    for (const held of this.problems().find(([first]) => first!.record.id === head)!) this.decide(held, { action: 'resolve', id: head, if_rev: 1, reason }, at, head, by_itself);
+    for (const held of this.problems().find(([first]) => first!.record.id === head)!) this.decide(held, { action: 'resolve', id: head, if_rev: 1, reason }, at, { group: head, by_itself });
   }
 
-  private decide(target: Held, { action, reason }: FindingDecisionAction, at: number, group?: string, by_itself?: { job: string; asked_at: number }): FindingRecord | null {
+  private decide(target: Held, { action, reason }: FindingDecisionAction, at: number, more: Partial<Pick<Decided, 'actor' | 'group' | 'by_itself'>> = {}): FindingRecord | null {
     const from = target.record.state;
     const to = finding_next_state(from, action);
     if (to === null) return null;
-    const entry = { kind: 'decided', actor: { kind: 'operator' }, decision: action, from, to, reason, ...(group && { group }), ...(by_itself && { by_itself }) } as const;
-    return this.append(target, entry, at, { state: to, decided_at: at });
+    const entry = { kind: 'decided', actor: { kind: 'operator' }, decision: action, from, to, reason, ...more } as const;
+    const { decided_by: _before, ...record } = target.record;
+    target.record = record;
+    return this.append(target, entry, at, { state: to, decided_at: at, ...(more.actor?.kind === 'agent' && { decided_by: 'agent' }) });
   }
 
   private decide_problem(action: FindingDecisionAction, target: Held, at: number): Answer {
@@ -212,7 +234,7 @@ export class ReferenceFindings {
     const read = new Map((action.members ?? []).map((member) => [member.id, member.if_rev]));
     const seen = head === target && head.record.rev === action.if_rev && members.length === read.size && members.every(({ record }) => read.get(record.id) === record.rev);
     if (!seen) return refuse('stale_group', { current: problem.map((held) => this.wire(held)) });
-    const decided = problem.map((held) => this.decide(held, action, at, action.id));
+    const decided = problem.map((held) => this.decide(held, action, at, { group: action.id }));
     if (decided.every((record) => record === null)) return refuse('bad_transition');
     return ok({ ok: true, finding: this.wire(head), members: members.map((held) => this.wire(held)) });
   }
