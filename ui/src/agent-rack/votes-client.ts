@@ -19,6 +19,9 @@
  * once the bridge has said so. A read that left before a press is dropped. No answer means nobody knows whether it landed: it is
  * said, and the bridge is asked. Two presses that overlapped are followed by a read, as their answers may come in either order.
  *
+ * ON CARRIES THE DECISION SECRET, which shows that the press came from the operator's page: owned by `decision-secret.ts` — see
+ * the note there. OFF goes without it: the bridge asks for none, and a secret that cannot be had must never keep a voter on.
+ *
  * Off the first paint: owned by `shared-memory-client.ts` — see the note there. Free of the DOM, like `devices-client.ts`:
  * it runs under bare `node --test`.
  */
@@ -32,6 +35,7 @@ import {
 } from '@tldrack/schemas/laya-review.ts';
 
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
+import { decision_secret_cache, decision_secret_headers, with_decision_secret } from './decision-secret.ts';
 import { watch_page_return } from './page-return.ts';
 import type { BaseUrl, FetchImpl } from './worktree-client.ts';
 
@@ -91,22 +95,44 @@ function parse_press(value: unknown): VotesSwitchRequest | null {
     }
 }
 
-/** What one request came back with. `absent`: this bridge has no such route. */
-type Reply = { kind: 'said'; voters: VoterStatuses; ungraded: number | null } | { kind: 'absent' } | { kind: 'failed'; message: string };
+/** What one request came back with. `absent`: this bridge has no such route. `refused`: a 403, so nothing was done. */
+type Reply =
+    | { kind: 'said'; voters: VoterStatuses; ungraded: number | null }
+    | { kind: 'absent' }
+    | { kind: 'failed'; message: string; refused?: boolean };
 
 /** One request, read at the boundary. Never throws. */
 async function ask(do_fetch: FetchImpl, url: string, init: RequestInit): Promise<Reply> {
     try {
         const response = await do_fetch(url, init);
         if (response.status === 404) return { kind: 'absent' };
+        const refused = response.status === 403;
         const parsed = votesStatusResultSchema.safeParse(await response.json().catch(() => null));
-        if (!parsed.success) return { kind: 'failed', message: `the bridge answered ${response.status} with nothing readable` };
+        if (!parsed.success) return { kind: 'failed', message: `the bridge answered ${response.status} with nothing readable`, refused };
         const { ok, message, voters, ungraded } = parsed.data;
         if (response.ok && ok && voters) return { kind: 'said', voters, ungraded };
-        return { kind: 'failed', message };
+        return { kind: 'failed', message, refused };
     } catch {
         return { kind: 'failed', message: 'the bridge did not answer, so the press may not have landed' };
     }
+}
+
+/** One press, sent once; ON is sent again only after a 403, with a new secret (file header). */
+async function send_press(do_fetch: FetchImpl, base_url: BaseUrl, voter: Voter, on: boolean): Promise<Reply> {
+    const send = (headers: Record<string, string>): Promise<Reply> =>
+        ask(do_fetch, base_url(VOTES_ROUTE), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...headers },
+            body: votes_press(voter, on),
+            signal: AbortSignal.timeout(PRESS_TIMEOUT_MS),
+        });
+    if (!on) return send({});
+    const sent = await with_decision_secret(
+        decision_secret_cache(base_url, do_fetch),
+        (secret) => send(decision_secret_headers(secret)),
+        (reply) => reply.kind === 'failed' && reply.refused === true
+    );
+    return sent.ok ? sent.result : { kind: 'failed', message: `the press was not sent: ${sent.error}` };
 }
 
 export function create_votes_owner(deps: VotesOwnerDeps): VotesOwner {
@@ -167,12 +193,7 @@ export function create_votes_owner(deps: VotesOwnerDeps): VotesOwner {
         overlapped ||= is_pressing();
         pressing = { ...pressing, [voter]: on };
         show();
-        const reply = await ask(do_fetch, deps.base_url(VOTES_ROUTE), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: votes_press(voter, on),
-            signal: AbortSignal.timeout(PRESS_TIMEOUT_MS),
-        });
+        const reply = await send_press(do_fetch, deps.base_url, voter, on);
         if (disposed) return;
         pressing = { ...pressing, [voter]: null };
         if (reply.kind === 'said') take(reply);

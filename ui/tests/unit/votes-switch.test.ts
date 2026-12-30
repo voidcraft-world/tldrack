@@ -166,6 +166,8 @@ describe('the panel', () => {
 interface Asked {
     method: string;
     body: unknown;
+    /** The decision secret it carried. */
+    secret: string | null;
     answer: (body: unknown, code?: number) => Promise<void>;
     drop: () => Promise<void>;
 }
@@ -180,7 +182,12 @@ afterEach(() => {
     Object.assign(globalThis, saved);
 });
 
-function rack() {
+const secret_no = (nth: number): string => String(nth).repeat(64);
+let racks = 0;
+/** Each on a bridge of its own: the secret is kept per bridge. */
+function rack({ secret = (nth: number) => Response.json({ secret: secret_no(nth) }) } = {}) {
+    const bridge = `http://votes-rack-${++racks}.test:7682`;
+    let secrets = 0;
     let come_back = (): void => {};
     const page = { hidden: false, addEventListener: (_: string, fn: () => void) => (come_back = fn), removeEventListener: () => {} };
     Object.assign(globalThis, { document: page, window: { addEventListener: () => {}, removeEventListener: () => {} } });
@@ -188,13 +195,16 @@ function rack() {
     const failures: string[] = [];
     let changes = 0;
     owner = create_votes_owner({
-        base_url: (path) => `http://votes-rack.test:7682${path}`,
+        base_url: (path) => `${bridge}${path}`,
         on_change: () => (changes += 1),
         on_failure: (message) => failures.push(message),
         fetch_impl: (input, init) =>
             new Promise((resolve, reject) => {
-                assert.equal(new URL(String(input)).pathname, VOTES_ROUTE);
+                const { pathname } = new URL(String(input));
+                if (pathname === '/decision-secret') return resolve(secret(++secrets));
+                assert.equal(pathname, VOTES_ROUTE);
                 asked.push({
+                    secret: new Headers(init?.headers).get('X-VC-Decision-Secret'),
                     method: init?.method ?? 'GET',
                     body: init?.body ? JSON.parse(String(init.body)) : null,
                     answer: async (body, code = 200) => {
@@ -209,7 +219,7 @@ function rack() {
             }),
     });
     const states = () => [owner?.view()?.voters.kev.state, owner?.view()?.voters.opus.state];
-    return { owner, page, asked, failures, states, changes: () => changes, come_back: () => come_back() };
+    return { owner, page, asked, failures, states, secrets: () => secrets, changes: () => changes, come_back: () => come_back() };
 }
 
 describe('when the bridge is asked', () => {
@@ -275,6 +285,8 @@ describe('when the bridge is asked', () => {
     });
 });
 
+const NOT_OPERATOR = { v: 1, ok: false, message: 'Only the operator can switch this on', code: 'not_operator', voters: null, ungraded: null };
+
 describe('a press', () => {
     test('is sent once, for one voter, as the state asked for, and settled by its answer', async () => {
         const r = rack();
@@ -283,6 +295,7 @@ describe('a press', () => {
         assert.equal(r.asked.length, 1);
         r.owner.act(votes_press('kev', false));
         r.owner.act(votes_press('kev', true));
+        await settle();
         assert.deepEqual(r.owner.view()?.pressing, { kev: false, opus: null });
         assert.deepEqual(r.asked.slice(1).map(({ method, body }) => [method, body]), [['POST', { voter: 'kev', on: false }]]);
         mock.timers.tick(VOTES_POLL_MS);
@@ -300,6 +313,7 @@ describe('a press', () => {
         await r.asked[0]!.answer(said({ state: 'voting' }));
         r.owner.act(votes_press('kev', false));
         r.owner.act(votes_press('opus', true));
+        await settle();
         assert.deepEqual(r.asked.slice(1).map(({ body }) => body), [{ voter: 'kev', on: false }, { voter: 'opus', on: true }]);
         await r.asked[2]!.answer(said({ state: 'voting' }, { state: 'waiting_for_batch' }));
         assert.deepEqual(r.owner.view()?.pressing, { kev: false, opus: null });
@@ -314,6 +328,7 @@ describe('a press', () => {
         const r = rack();
         await r.asked[0]!.answer(said({ state: 'unavailable' }));
         r.owner.act(votes_press('kev', true));
+        await settle();
         assert.equal(r.asked.length, 1);
     });
 
@@ -322,6 +337,7 @@ describe('a press', () => {
         await r.asked[0]!.answer(said());
         r.owner.refresh();
         r.owner.act(votes_press('opus', true));
+        await settle();
         await r.asked[1]!.answer(said());
         assert.equal(r.owner.view()?.pressing.opus, true);
         await r.asked[2]!.answer(said({}, { state: 'waiting_for_batch' }));
@@ -332,6 +348,7 @@ describe('a press', () => {
         const r = rack();
         await r.asked[0]!.answer(said());
         r.owner.act(votes_press('opus', true));
+        await settle();
         const refusal = { v: 1, ok: false, message: 'lab-settings.json does not read', code: 'settings_unreadable', voters: null, ungraded: null };
         await r.asked[1]!.answer(refusal, 409);
         assert.deepEqual(r.failures, ['Opus: lab-settings.json does not read']);
@@ -339,10 +356,58 @@ describe('a press', () => {
         assert.deepEqual(r.states(), ['off', 'off']);
         await r.asked[2]!.answer(said());
         r.owner.act(votes_press('kev', true));
+        await settle();
         await r.asked[3]!.drop();
         assert.match(r.failures[1] ?? '', /^Kev: .*may not have landed/);
         await r.asked[4]!.answer(said({ state: 'waiting_for_batch' }));
         assert.deepEqual(r.states(), ['waiting_for_batch', 'off']);
+    });
+
+    test('ON carries the decision secret, and OFF never waits for it', async () => {
+        const r = rack();
+        await r.asked[0]!.answer(said());
+        for (const [voter, on, secret] of [['opus', true, secret_no(1)], ['kev', true, secret_no(1)], ['opus', false, null], ['kev', false, null]] as const) {
+            r.owner.act(votes_press(voter, on));
+            await settle();
+            const press = r.asked.at(-1)!;
+            assert.deepEqual([press.body, press.secret], [{ voter, on }, secret]);
+            await press.answer(said());
+        }
+        assert.equal(r.secrets(), 1, 'one read of the secret serves every press');
+    });
+
+    test('a restarted bridge has a new secret: it is read again and the press sent once more', async () => {
+        const r = rack();
+        await r.asked[0]!.answer(said());
+        r.owner.act(votes_press('opus', true));
+        await settle();
+        await r.asked[1]!.answer(NOT_OPERATOR, 403);
+        assert.deepEqual(r.asked.slice(1).map(({ secret }) => secret), [secret_no(1), secret_no(2)]);
+        await r.asked[2]!.answer(said({}, { state: 'waiting_for_batch' }));
+        assert.deepEqual([r.states(), r.failures, r.asked.length], [['off', 'waiting_for_batch'], [], 3]);
+    });
+
+    test('a press the bridge will not take from here is said, and is not sent a third time', async () => {
+        const r = rack();
+        await r.asked[0]!.answer(said());
+        r.owner.act(votes_press('opus', true));
+        await settle();
+        await r.asked[1]!.answer(NOT_OPERATOR, 403);
+        await r.asked[2]!.answer(NOT_OPERATOR, 403);
+        assert.deepEqual(r.failures, [`Opus: ${NOT_OPERATOR.message}`]);
+        assert.deepEqual(r.asked.slice(1).map(({ method }) => method), ['POST', 'POST', 'GET']);
+        assert.deepEqual([r.states(), r.owner.view()?.pressing], [['off', 'off'], NOT_PRESSED]);
+    });
+
+    test('without the secret ON is not sent and says so, and OFF still is', async () => {
+        const r = rack({ secret: () => Response.json({}, { status: 403 }) });
+        await r.asked[0]!.answer(said({}, { state: 'waiting_for_batch' }));
+        r.owner.act(votes_press('kev', true));
+        await settle();
+        assert.match(r.failures[0] ?? '', /^Kev: the press was not sent: /);
+        assert.equal(r.asked.at(-1)?.method, 'GET', 'only the read that follows a failed press');
+        r.owner.act(votes_press('opus', false));
+        assert.deepEqual(r.asked.at(-1)?.body, { voter: 'opus', on: false });
     });
 });
 
@@ -367,6 +432,7 @@ test('the rack carries it on its payload, posts the press, and never asks a brid
         globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
             const { pathname } = new URL(String(input));
             if (pathname === '/snapshot') return Response.json({ sessions: [], plugins: Object.fromEntries(plugins.map((name) => [name, {}])) });
+            if (pathname === '/decision-secret') return Response.json({ secret: secret_no(1) });
             if (pathname !== VOTES_ROUTE) return Response.json({}, { status: 404 });
             votes.push(`${init?.method ?? 'GET'} ${init?.body ?? ''}`.trim());
             return Response.json(said({}, { state: init?.body ? 'waiting_for_batch' : 'off' }, 2));
