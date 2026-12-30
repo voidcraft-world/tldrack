@@ -247,8 +247,8 @@ describe('a rented machine', () => {
         assert.equal(armed({}), 'START: UP TO $3.90?');
         assert.equal(armed({ usd_total: 1.101 }), 'START: UP TO $3.90?');
         assert.equal(armed({ usd_total: 0 }), 'START: UP TO $5?');
-        assert.equal(armed({ usd_total: null }), 'START: UP TO $5?');
-        assert.equal(armed({ usd_limit: null }), 'START: NO LIMIT?');
+        assert.equal(armed({ usd_total: null }), 'START: LIMIT NOT KNOWN?');
+        assert.equal(armed({ usd_limit: null }), 'START: LIMIT NOT KNOWN?');
         assert.equal(line(LIVE).button!.armed, 'STOP?');
     });
 
@@ -277,6 +277,21 @@ describe('a rented machine', () => {
         assert.equal(line(LIVE, failed('start')).note, null);
         assert.equal(line(OFF, failed('stop')).note, null);
         assert.equal(line(OFF, pressed('start', 'done')).note, null);
+    });
+
+    test('after a start that failed, whatever is left up can be stopped', () => {
+        for (const state of ['launching', 'live', 'failed']) {
+            const { button } = line({ ...LIVE, state }, { ...pressed('start', 'failed', { error: 'no capacity' }), can_start: false });
+            assert.deepEqual([button?.verb, button?.blocked], ['stop', null], state);
+        }
+    });
+
+    test('a refused press is said on its row, over an older failure, until the machine moves on', () => {
+        const refused = { verb: 'start' as const, text: 'START refused: stop is still running' };
+        const note = (machine: object, over: object = {}) =>
+            device_rows({ ...body(list([machine], over)), cloud_refused: refused }, undefined, NOW)[1].cloud?.note;
+        assert.deepEqual(note(OFF, pressed('start', 'failed', { error: 'no capacity' })), { text: refused.text, warn: true });
+        assert.equal(note(LIVE), null);
     });
 
     test('a failed read keeps the machine, and says how old it is and why', () => {
@@ -381,15 +396,15 @@ describe('START and STOP', () => {
 
     test('the action takes a verb and nothing else, and reads the section again', async () => {
         const { sent, fetch_impl, base_url } = bridge('act', Response.json({ ok: false, error: 'no' }, { status: 409 }));
-        const shown: string[] = [];
+        const shown: unknown[] = [];
         const refreshed = new Promise<void>((resolve) => {
-            const deps = { base_url, fetch_impl, launch_notice: { show: (text: string) => shown.push(text) }, refresh_devices: resolve };
+            const deps = { base_url, fetch_impl, show_refusal: (refusal: unknown) => shown.push(refusal), refresh_devices: resolve };
             assert.equal(handle_cloud_action('devices', 'start', deps), false);
             for (const value of [undefined, 'restart', '{"verb":"start"}']) assert.equal(handle_cloud_action('cloud', value, deps), true);
             assert.equal(sent.length, 0);
             assert.equal(handle_cloud_action('cloud', 'stop', deps), true);
         });
         await refreshed;
-        assert.deepEqual([sent.map((one) => one.path), shown], [['/plugin/devices/cloud/stop'], ['STOP refused: no']]);
+        assert.deepEqual([sent.map((one) => one.path), shown], [['/plugin/devices/cloud/stop'], [null, { verb: 'stop', text: 'STOP refused: no' }]]);
     });
 });

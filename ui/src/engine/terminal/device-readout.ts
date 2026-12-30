@@ -53,7 +53,7 @@
  * note there.
  */
 import type { CloudState, CloudStatus } from '@tldrack/schemas/cloud-host.ts';
-import { cloud_entries, parse_cloud_status, type CloudEntry, type CloudLine } from './cloud-readout.ts';
+import { cloud_entries, parse_cloud_status, type CloudEntry, type CloudLine, type CloudRefusal } from './cloud-readout.ts';
 import { host_label } from './local-host.ts';
 import type { DevicesHistory } from './device-history.ts';
 import { LIVE_QUIET_S, LeaseStatusSchema, type LeaseSlot, type LeaseStatus } from '@tldrack/schemas/resource-lease.ts';
@@ -199,6 +199,8 @@ export interface DevicesState {
     devices: DeviceSample[];
     /** The rented machines; absent while the operator has none configured or switched on. */
     cloud?: CloudStatus;
+    /** Laid over the read by the payload owner: the press the bridge last refused. */
+    cloud_refused?: CloudRefusal;
 }
 
 /** One device's slow readings: its disk, its battery and its temperature. */
@@ -1312,13 +1314,14 @@ type DevicePlace<T> = { key: string; device: T; entry: CloudEntry | null } | { k
 function device_places<T extends { name: string; cloud?: true }>(
     devices: readonly T[],
     cloud: CloudStatus | undefined,
-    now: number
+    now: number,
+    refused?: CloudRefusal
 ): DevicePlace<T>[] {
     if (!cloud) return devices.map((device) => ({ key: device.name, device, entry: null }));
     const rented = devices.filter((device) => device.cloud);
     const places: DevicePlace<T>[] = devices.filter((device) => !device.cloud).map((device) => ({ key: device.name, device, entry: null }));
     const keys = new Set(places.map((place) => place.key));
-    for (const entry of cloud_entries(cloud, now)) {
+    for (const entry of cloud_entries(cloud, now, refused)) {
         const { name } = entry.machine;
         // Two may share a name, and a device of the operator's own may have it: `CloudListSchema`.
         let key = name;
@@ -1456,7 +1459,7 @@ function cloud_row(key: string, { machine, line }: CloudEntry): DeviceRow {
 /** One row per device, in the plugin's order (this machine first), then the rented machines. `labels` turns a session
  *  name into what its rack row calls it; `now` is what a rented machine's times are counted from. */
 export function device_rows(state: DevicesState, labels?: ReadonlyMap<string, string>, now: number = Date.now()): DeviceRow[] {
-    return device_places(state.devices, state.cloud, now).map(({ key, device, entry }) => {
+    return device_places(state.devices, state.cloud, now, state.cloud_refused).map(({ key, device, entry }) => {
         if (device === null) return cloud_row(key, entry);
         const label = host_label(device.name);
         const cached = device.state === 'down' || device.vitals_failed === true;

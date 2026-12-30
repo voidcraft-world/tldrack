@@ -56,10 +56,14 @@ import {
     create_devices_history_poller,
     create_devices_poller,
     create_devices_vitals_poller,
+    CLOUD_REFUSAL_MS,
     handle_cloud_action,
     read_devices_open,
     write_devices_open,
+    type CloudActionDeps,
 } from './devices-client.ts';
+import type { CloudRefusal } from '../engine/terminal/cloud-readout.ts';
+import type { DevicesState } from '../engine/terminal/device-readout.ts';
 import type { ReviewOwner } from './review-client.ts';
 import type { ReviewCountsOwner } from './review-counts.ts';
 import { has_unread_answer, open_work_answer, read_answer } from './open-work-client.ts';
@@ -228,6 +232,27 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
         on_change: () => emit(),
         wanted: () => devices_open && !document.hidden,
     });
+    /** The press the bridge last refused, on its row for a while: `devices-client.ts`. */
+    let cloud_refused: CloudRefusal | null = null;
+    let cloud_refused_timer: ReturnType<typeof setTimeout> | undefined;
+    function show_refusal(refusal: CloudRefusal | null): void {
+        clearTimeout(cloud_refused_timer);
+        if (disposed) return;
+        cloud_refused = refusal;
+        if (refusal) cloud_refused_timer = setTimeout(() => show_refusal(null), CLOUD_REFUSAL_MS);
+        emit();
+    }
+    function devices_drawn(): DevicesState | undefined {
+        const state = devices.state();
+        if (!state) return undefined;
+        return cloud_refused ? { ...state, cloud_refused } : state;
+    }
+    const cloud_deps: CloudActionDeps = {
+        base_url: url,
+        show_refusal,
+        refresh_devices: () => void devices.refresh(),
+        fetch_impl: plugin_fetch,
+    };
     /** The slow readings alone, while the section is closed: owned by `devices-client.ts` — see the note there. */
     const devices_vitals = create_devices_vitals_poller({
         base_url: url,
@@ -344,7 +369,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
             launch_notice: launch_notice.text() ?? undefined,
             pending_profiled: pending_profile ? pending_new : null,
             spawning,
-            devices: devices.state() ?? undefined,
+            devices: devices_drawn(),
             devices_open,
             devices_mounted: ingestor.last_snapshot()?.plugins?.includes('devices'),
             devices_vitals: devices_vitals.state() ?? undefined,
@@ -664,8 +689,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
                 return;
             }
             // START and STOP of a rented machine, session-less: `devices-client.ts`.
-            const refresh_devices = (): void => void devices.refresh();
-            if (handle_cloud_action(action, value, { base_url: url, launch_notice, refresh_devices, fetch_impl: plugin_fetch })) return;
+            if (handle_cloud_action(action, value, cloud_deps)) return;
             if (action === 'reviews') {
                 reviews?.act(value);
                 return;
@@ -790,6 +814,7 @@ export function create_http_transport(config: RemoteConfig, pane?: { visible: ()
             dev_services.stop();
             devices.stop();
             devices_vitals.stop();
+            clearTimeout(cloud_refused_timer);
             devices_history.stop();
             review_counts?.dispose();
             reviews?.dispose();

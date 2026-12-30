@@ -29,6 +29,7 @@ import {
     type DevicesState,
     type VitalsState,
 } from '../engine/terminal/device-readout.ts';
+import type { CloudRefusal } from '../engine/terminal/cloud-readout.ts';
 import { history_signature, parse_devices_history, type DevicesHistory } from '../engine/terminal/device-history.ts';
 import { decision_secret_cache, with_decision_secret } from './decision-secret.ts';
 import { post_with_secret } from './lead-client.ts';
@@ -109,6 +110,9 @@ export function create_devices_history_poller(deps: DevicesPollerDeps): DevicesH
 
 // ── START and STOP of a rented machine ──────────────────────────────────────
 
+/** How long a refused press stays on its row: time to read it, and gone before it is about another day. */
+export const CLOUD_REFUSAL_MS = 120_000;
+
 /** Press `verb` once. Null once its command runs, else what to tell the operator. */
 export async function press_cloud(
     base_url: BaseUrl,
@@ -132,7 +136,8 @@ export async function press_cloud(
 /** What a rack payload owner hands `handle_cloud_action`. */
 export interface CloudActionDeps {
     base_url: BaseUrl;
-    launch_notice: { show: (message: string) => void };
+    /** Draw this on the pressed row (`DevicesState.cloud_refused`); null clears what an earlier press left there. */
+    show_refusal: (refusal: CloudRefusal | null) => void;
     /** Re-read the section, so a press shows at once. */
     refresh_devices: () => void;
     fetch_impl?: FetchImpl;
@@ -143,8 +148,9 @@ export function handle_cloud_action(action: string, value: unknown, deps: CloudA
     if (action !== 'cloud') return false;
     const verb = CLOUD_VERBS.find((known) => known === value);
     if (verb) {
-        void press_cloud(deps.base_url, verb, deps.fetch_impl).then((refusal) => {
-            if (refusal) deps.launch_notice.show(refusal);
+        deps.show_refusal(null);
+        void press_cloud(deps.base_url, verb, deps.fetch_impl).then((text) => {
+            if (text) deps.show_refusal({ verb, text });
             deps.refresh_devices();
         });
     }

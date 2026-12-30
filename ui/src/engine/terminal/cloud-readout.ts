@@ -13,7 +13,7 @@
  * The operator's commands take no argument, so they are not a machine's: the first machine that is off carries START
  * and the first that is not carries STOP. A press that runs already shows on that machine, before `list` says so.
  * Each button takes two presses (`agent-rack/DeviceCloudLine.vue`), and an armed START names the most it can cost: what
- * is left of the limit. Holding a start to that is the operator's command's to do.
+ * is left of the limit, or that the limit is not known. Holding a start to that is the operator's command's to do.
  *
  * Pure: the clock is an argument.
  */
@@ -37,12 +37,18 @@ export interface CloudLine {
     text: string;
     warn: boolean;
     title: string;
-    /** Under the line: why the last press failed, or why START is off. */
+    /** Under the line: why the last press was refused or failed, or why START is off. */
     note: { text: string; warn: boolean } | null;
     /** Null on a machine whose button another one carries (module header). */
     button: CloudButton | null;
     /** The icon's words: no time in them, because a closed section is read once a minute. */
     words: string;
+}
+
+/** A press the bridge did not take, for the row it was made on. Kept by the payload owner (`devices-client.ts`), never on the wire. */
+export interface CloudRefusal {
+    verb: CloudVerb;
+    text: string;
 }
 
 export interface CloudEntry {
@@ -130,23 +136,23 @@ function spend_text(cloud: CloudStatus): string {
     return cloud.usd_limit === null ? `${usd(cloud.usd_total)} spent` : `${usd(cloud.usd_total)} of ${usd(cloud.usd_limit)}`;
 }
 
-/** The most a start can cost: what is left of the limit, rounded up to a cent. Null without a limit. */
+/** The most a start can cost: what is left of the limit, rounded up to a cent. Null while the limit or the spend is not known. */
 function most_it_can_cost(cloud: CloudStatus): number | null {
-    if (cloud.usd_limit === null) return null;
+    if (cloud.usd_limit === null || cloud.usd_total === null) return null;
     // The sliver taken off is for binary fractions: 5 − 1.1 is 3.90, not 3.91.
-    return Math.ceil((cloud.usd_limit - (cloud.usd_total ?? 0)) * 100 - 1e-6) / 100;
+    return Math.ceil((cloud.usd_limit - cloud.usd_total) * 100 - 1e-6) / 100;
 }
 
 function start_button(cloud: CloudStatus): CloudButton {
     const most = most_it_can_cost(cloud);
-    const cost = most === null ? 'no limit is set, so what it can cost is not known' : `it can cost up to ${usd(most)}`;
+    const cost = most === null ? 'the limit on what it can cost is not known' : `it can cost up to ${usd(most)}`;
     const refused = cloud.can_start
         ? null
         : (cloud.why_not ?? (cloud.age_s === null ? 'not read yet' : 'your list command allows no start'));
     return {
         verb: 'start',
         label: 'START',
-        armed: most === null ? 'START: NO LIMIT?' : `START: UP TO ${usd(most)}?`,
+        armed: most === null ? 'START: LIMIT NOT KNOWN?' : `START: UP TO ${usd(most)}?`,
         title: `Start a rented machine: ${cost}. Press twice`,
         blocked: refused ?? (at_limit(cloud) ? `the limit of ${usd(cloud.usd_limit)} is spent` : null),
     };
@@ -162,8 +168,10 @@ function cloud_button(state: CloudState, cloud: CloudStatus, carries: boolean): 
     return { ...button, blocked: running ?? button.blocked };
 }
 
-function cloud_note(state: CloudState, cloud: CloudStatus, button: CloudButton | null): CloudLine['note'] {
+function cloud_note(state: CloudState, cloud: CloudStatus, button: CloudButton | null, refused?: CloudRefusal): CloudLine['note'] {
     if (button === null) return null;
+    // Once the button is the other verb's, the machine moved on and the refusal is old news.
+    if (refused?.verb === button.verb) return { text: refused.text, warn: true };
     const { action } = cloud;
     // A failed press is news while the machine is still where the press found it.
     const stuck = action?.verb === 'start' ? state === 'off' || state === 'failed' : state !== 'off';
@@ -174,10 +182,16 @@ function cloud_note(state: CloudState, cloud: CloudStatus, button: CloudButton |
     return button.verb === 'start' && button.blocked ? { text: button.blocked, warn: false } : null;
 }
 
-function cloud_line(machine: CloudMachine, cloud: CloudStatus, now: number, first: { off: boolean; up: boolean }): CloudLine {
+function cloud_line(
+    machine: CloudMachine,
+    cloud: CloudStatus,
+    now: number,
+    first: { off: boolean; up: boolean },
+    refused?: CloudRefusal
+): CloudLine {
     const state = drawn_state(machine, cloud, first.off);
     const button = cloud_button(state, cloud, first.off || first.up);
-    const note = cloud_note(state, cloud, button);
+    const note = cloud_note(state, cloud, button, refused);
     const unread = cloud.age_s === null;
     const price = state === 'off' ? [] : [`${usd(machine.usd_per_h)}/h`];
     const old = cloud.error === null || cloud.age_s === null ? [] : [`read ${minutes_text(cloud.age_s)} ago`];
@@ -209,10 +223,13 @@ function cloud_line(machine: CloudMachine, cloud: CloudStatus, now: number, firs
 }
 
 /** Every rented machine with its line, in `list`'s order; a stand-in that is off where it names none. */
-export function cloud_entries(cloud: CloudStatus | undefined, now: number): CloudEntry[] {
+export function cloud_entries(cloud: CloudStatus | undefined, now: number, refused?: CloudRefusal): CloudEntry[] {
     if (!cloud) return [];
     const machines = cloud.machines.length ? cloud.machines : [NO_MACHINE];
     const first_off = machines.findIndex((machine) => machine.state === 'off');
     const first_up = machines.findIndex((machine) => machine.state !== 'off');
-    return machines.map((machine, i) => ({ machine, line: cloud_line(machine, cloud, now, { off: i === first_off, up: i === first_up }) }));
+    return machines.map((machine, i) => ({
+        machine,
+        line: cloud_line(machine, cloud, now, { off: i === first_off, up: i === first_up }, refused),
+    }));
 }
