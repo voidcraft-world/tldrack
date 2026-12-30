@@ -34,7 +34,6 @@ import { gzipSync } from 'node:zlib';
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Frame, type Page } from 'playwright';
 
 import { PLANS_PAGE, PLAYBOOKS_PAGE } from '../../src/config/pages.ts';
-import { terminal_arg_of } from '../../src/engine/terminal/multi-terminal-layout.ts';
 import { RACK_PREFS_KEY } from '../../src/config/rack-prefs.ts';
 import { PAINTED_MARK, PARTS, PRESS_MARK, read_trace, source_locator, type Locate, type Part, type TraceReading } from './speed-trace.ts';
 
@@ -87,7 +86,7 @@ interface Recorder {
     timed: (id: string) => Promise<Timed>;
     mark: (id: string, pressed: number, painted: number) => void;
     loaded: () => number | null;
-    terminal: () => number | null;
+    terminal: (of?: string) => number | null;
     type: (ids: string[], text: string) => void;
     typed: () => (Timed | null)[];
     wheel: (ids: string[]) => void;
@@ -164,14 +163,26 @@ function recorder({ rows, plans, press_mark, painted_mark }: Expected & { press_
         '/playbooks.html': () => document.querySelector('.vue-flow__node') !== null,
         '/plan/page': () => (document.body?.innerText.length ?? 0) > 200,
     };
-    const session = new URLSearchParams(location.search).get('arg')?.replace(/^attach:/, '');
+    let session = (new URLSearchParams(location.hash.slice(1)).get('arg') ?? new URLSearchParams(location.search).get('arg'))?.replace(/^attach:/, '');
     const rows_of = (term: Terminal): string => {
         const { active } = term.buffer;
         return Array.from({ length: active.length }, (_, row) => active.getLine(row)?.translateToString(true) ?? '').join('\n');
     };
+    /** `pane-<session>` is what the case made that session's shell print, so another session's screen never passes for it. */
+    const watch_terminal = (mine: string): void => {
+        once(
+            () => { const term = terminal(); return session !== mine || (!!term?.buffer && rows_of(term).includes(`pane-${mine}`)); },
+            (at) => { if (session === mine) shown ??= at; },
+        );
+    };
     if (session) {
-        // `pane-<session>` is what the case made that session's shell print, so another session's screen never passes for it.
-        once(() => { const term = terminal(); return !!term?.buffer && rows_of(term).includes(`pane-${session}`); }, (at) => (shown = at));
+        watch_terminal(session);
+        // The page may stay for the next session (`multi-terminal-layout.ts` `terminal_src`): what it showed before is no answer.
+        window.addEventListener('message', ({ data }) => {
+            if (data?.type !== 'tldrack-terminal-switch') return;
+            [session, shown] = [String(data.arg).replace(/^attach:/, ''), null];
+            watch_terminal(session);
+        });
     } else if (whole[path]) once(whole[path], (at) => (loaded = at));
 
     let stop_echo: (() => void) | null = null;
@@ -234,6 +245,7 @@ function recorder({ rows, plans, press_mark, painted_mark }: Expected & { press_
         const json = Response.prototype.json;
         Response.prototype.json = function (this: Response) {
             const body = json.call(this);
+            if (!this.url) return body; // made by the page itself: a switched terminal's token (`index_patch.py` `install_switch`)
             void body.then(() => {
                 const update = { path: new URL(this.url).pathname, url: this.url, parsed: performance.now(), script: NaN, painted: NaN };
                 updates.push(update);
@@ -267,7 +279,7 @@ function recorder({ rows, plans, press_mark, painted_mark }: Expected & { press_
             if (to) mark(painted_mark + id, to - performance.timeOrigin);
         },
         loaded: () => (loaded === null ? null : epoch(loaded)),
-        terminal: () => (shown === null ? null : epoch(shown)),
+        terminal: (of = session) => (shown === null || of !== session ? null : epoch(shown)),
         type(ids, text) {
             stop_echo?.();
             keys = { ids, text, at: [], painted: [] };
@@ -450,6 +462,14 @@ export async function record_opened(page: Page, path: string, expected: Expected
 
 const VIEWPORT = { width: 1600, height: 1000 };
 /** The rack's 3D view: on, as an operator has it until they switch it off, or off. */
+/** The session a terminal's address names. Written here and not taken from the rack, so that the harness is the same file on both
+ *  sides of a comparison: the fragment is the later word (`multi-terminal-layout.ts` `terminal_arg_of`), and older code has none. */
+export function arg_of(src: string): string | null {
+    if (!URL.canParse(src)) return null;
+    const { hash, searchParams } = new URL(src);
+    return (new URLSearchParams(hash.slice(1)).get('arg') ?? searchParams.get('arg'))?.replace(/^attach:/, '') ?? null;
+}
+
 export type Scene = '3d' | 'flat';
 
 /** A fresh context for the rack at `url`, with its 3D view on or off and the recorder in every page. */
@@ -645,7 +665,7 @@ class Layout {
     private async terminal(page: Page, session?: string): Promise<Frame> {
         return until(`the terminal of ${session ?? 'any session'}`, async () => {
             const frame = await (await page.locator('iframe.rack-window__term').elementHandle({ timeout: 1_000 }))?.contentFrame();
-            const arg = frame ? terminal_arg_of(frame.url())?.replace(/^attach:/, '') : undefined;
+            const arg = frame ? arg_of(frame.url()) : undefined;
             return arg && (session === undefined || arg === session) ? frame : null;
         });
     }
@@ -691,7 +711,7 @@ class Layout {
         await row.scrollIntoViewIfNeeded({ timeout: WAIT_MS });
         const timed = await press_to_paint(this.rack, [[id, 'row_focused', session], ...waits], () => row.click({ timeout: WAIT_MS }));
         const frame = await this.terminal(this.rack, session);
-        const painted = await until(`the terminal shows ${session}`, () => frame.evaluate(() => window.__speed?.terminal()));
+        const painted = await until(`the terminal shows ${session}`, () => frame.evaluate((of) => window.__speed?.terminal(of), session));
         return [...timed, { pressed: timed[0]!.pressed, painted }];
     }
 

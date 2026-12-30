@@ -32,8 +32,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium, type Browser, type BrowserContext, type Frame, type Locator, type Page } from 'playwright';
 
 import { RACK_PREFS_KEY } from '../../src/config/rack-prefs.ts';
-import { terminal_arg_of } from '../../src/engine/terminal/multi-terminal-layout.ts';
-import { check_scene, type Scene } from './speed-browser.ts';
+import { arg_of, check_scene, type Scene } from './speed-browser.ts';
 
 const STAND_IN = fileURLToPath(new URL('./speed_keys.py', import.meta.url));
 
@@ -377,8 +376,6 @@ function last_file_of(folder: string): number {
     const files = readdirSync(folder, { recursive: true, withFileTypes: true }).filter((one) => one.isFile());
     return Math.max(...files.map((one) => statSync(join(one.parentPath, one.name)).birthtimeMs));
 }
-
-const arg_of = (src: string): string | null => terminal_arg_of(src)?.replace(/^attach:/, '') ?? null;
 
 export interface Press {
     page: Page;

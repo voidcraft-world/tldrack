@@ -41,6 +41,7 @@ import {
     type_in_terminal,
     watch,
 } from './harness.ts';
+import { record_pages } from './speed-browser.ts';
 import { Missed, StandIns, letter_source, open_terminal, record_terminals, type Opened } from './speed-terminal.ts';
 
 const FIRST = 'journey-first';
@@ -197,6 +198,27 @@ describe('a session switch', () => {
         } finally {
             page.off('request', on_request).off('websocket', on_socket);
             await page.setViewportSize(size);
+        }
+    });
+
+    test('a speed run times each session on the page that stays, not the one before it', async () => {
+        for (const session of [FIRST, SECOND]) await type_in_terminal(page, await select_and_wait(session), `echo pane-${session}`);
+        const context = await page.context().browser()!.newContext();
+        try {
+            await record_pages(context, { rows: 2, plans: 0 });
+            const timed = await context.newPage();
+            await timed.goto(current_rack().url);
+            let before = 0;
+            for (const session of [FIRST, SECOND, FIRST]) {
+                await select_row(timed, session);
+                const frame = await terminal_ready(timed, session);
+                const shown = async (of: string) => (await frame.evaluate((one) => window.__speed!.terminal(one), of)) ?? 0;
+                await eventually(`${session} is timed`, async () => (await shown(session)) > before);
+                before = await shown(session);
+                assert.equal(await shown(session === FIRST ? SECOND : FIRST), 0);
+            }
+        } finally {
+            await context.close();
         }
     });
 

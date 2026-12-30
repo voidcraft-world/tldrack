@@ -159,6 +159,19 @@ def test_the_cursor_and_the_colours_of_the_last_session_go_with_it():
     ]
 
 
+def test_a_scroll_event_right_after_the_wipe_does_not_reach_xterm():
+    # xterm would divide by the height of a row, which is 0 until the frame after a reset.
+    element = "const heard = []; term.element = {addEventListener(type, fn, capture){ heard.push({type, fn, capture}); }};"
+    scroll = "const scroll = (height) => { let stopped = false; term._core = {viewport:{_currentRowHeight:height}};"
+    scroll += "for (const {fn} of heard) fn({stopImmediatePropagation(){ stopped = true; }}); return stopped; };"
+    steps = element + scroll + UP + "turn_to('b'); token(); turn_to('c');"
+    assert page(steps, "[heard.map(({type, capture}) => [type, capture]), scroll(0), scroll(17)]") == [
+        [["scroll", True]],
+        True,
+        False,
+    ]
+
+
 def test_a_switch_that_fails_half_way_gives_its_keys_to_nobody():
     # The socket for `b` never opens. ttyd then waits for Enter, and the one it opens is `b`'s again.
     failed = UP + "turn_to('b'); press('rm x'); token(); press('y'); drop(sockets[1], 1006); press('z');"

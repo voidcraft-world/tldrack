@@ -1300,6 +1300,19 @@ INJECTED_SCRIPT = (
         overlay.showOverlay = function () { if (!quiet) show.apply(overlay, arguments); };
     }
 
+    /* xterm's reset sets the height of its rows to 0 until the next frame. A scroll event that lands before
+       that divides by it, and the buffer is then at row NaN, where nothing can be drawn. The event only tells
+       of the scroll position that the reset took away, and the next frame sets the new one. */
+    var guarded = null;
+    function guard_scroll(term) {
+        if (guarded === term || !term.element) return;
+        guarded = term;
+        term.element.addEventListener('scroll', function (event) {
+            var viewport = term._core && term._core.viewport;
+            if (viewport && viewport._currentRowHeight === 0) event.stopImmediatePropagation();
+        }, true);
+    }
+
     /* `onKey`, not `onData`: xterm's own answers to what the last session asked it are data too. */
     function begin_switch(term, keep) {
         var keys = [];
@@ -1382,6 +1395,7 @@ INJECTED_SCRIPT = (
         if (!term || (!left && !waiting)) { load_again(); return; }
         next = quiet = begin_switch(term, typed);
         quiet_overlay(term);
+        guard_scroll(term);
         term.reset();
         term.write(WIPE, function () {  // behind all of the last session, before any of the next
             if (!cursor) return;
