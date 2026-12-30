@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 
 import {
   STUDY_BLOCKS,
+  STUDY_MISS_LIMIT,
   study_blocks,
   studyResultsSchema,
   type StudyResults,
@@ -56,6 +57,35 @@ describe('the study fixture', () => {
       assert.equal(curve.systems[0]!.training_rows, 0);
       assert.ok(new Set(curve.systems.map((point) => point.training_rows)).size > 2);
     }
+  });
+});
+
+describe('the blind final test', () => {
+  const final_at = (file: StudyResults) => file.blocks.findIndex((block) => 'dataset' in block && block.dataset.name === 'drawn');
+
+  it('has the bound and an AUC per grade for every finalist, and no other ranked system has either', () => {
+    const boards = study_blocks(fixture, 'ensembles');
+    const [final, ...others] = [...boards].reverse();
+    assert.equal(final!.dataset.kind, 'operator_graded');
+    for (const system of final!.systems) {
+      assert.ok(system.miss_upper! >= system.misses.value!, system.name);
+      assert.ok(system.auc_by_grade!.needs_you && system.auc_by_grade!.running && system.auc === null);
+      assert.equal(system.standing === 'proven', system.miss_upper! <= STUDY_MISS_LIMIT, system.name);
+    }
+    assert.ok(others.length > 0 && others.every((block) => block.systems.every((s) => !('miss_upper' in s) && !('auc_by_grade' in s))));
+  });
+
+  it('refuses a bound that is no rate, and a grade it does not know', () => {
+    const file = copy();
+    const at = final_at(file);
+    const system = file.blocks[at]!.systems[0] as Loose;
+    system.miss_upper = 101;
+    refused(file, `blocks.${at}.systems.0.miss_upper`);
+    delete system.miss_upper;
+    system.auc_by_grade = { needs_you: null, running: null, done: null };
+    refused(file, `blocks.${at}.systems.0.auc_by_grade`);
+    system.auc_by_grade = { needs_you: null, running: null };
+    assert.ok(studyResultsSchema.safeParse(file).success);
   });
 });
 

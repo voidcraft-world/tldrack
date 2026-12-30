@@ -1,7 +1,8 @@
 """`bench/studies/fixture.json`: a study file of INVENTED numbers, for building the study charts before a study is public.
 
 Two invented runs, written to disk as `laya-lab study collect` writes them and exported as `laya-lab study export` does,
-so the fixture agrees with itself the way a real file does. No model answered anything: every p is drawn from a seeded
+and an invented final test, judged as `laya-lab study final judge` does it. So the fixture agrees with itself the way a
+real file does. No model answered anything: every p is drawn from a seeded
 generator, the ones of the `operator_graded` set too. The seeds were tried until each block had something to draw.
 
     uv run python tests/study_fixture.py        # rewrite the file, from lab/
@@ -25,6 +26,7 @@ from laya_lab import (
     bench,
     decision_export,
     decision_report,
+    decision_shadow,
     decision_stats,
     decision_voters,
     decisions,
@@ -32,8 +34,10 @@ from laya_lab import (
     kev_server,
     kev_train,
     question_bank,
+    study_final,
 )
 from laya_bridge import paths, rows
+from laya_bridge import study as blind_study
 from tldrack import open_work
 
 FIXTURE = paths.REPO_ROOT / "bench" / "studies" / "fixture.json"
@@ -190,10 +194,73 @@ def runs() -> list[decision_export.Study]:
     return out
 
 
+#: An invented final test: each finalist, the voters it averages, and its frozen cut. The baseline is first.
+FINALISTS = [
+    ("laya-live", ("laya-served",), 0.3),
+    ("laya-lower-cut", ("laya-served",), 0.2),
+    ("laya-kev", ("laya-served", "kev-4b"), 0.36),
+    ("kev-high-cut", ("kev-4b",), 0.6),
+]
+
+
+def final_test() -> tuple[study_final.Trial, dict[str, Any]]:
+    """The invented finalists on 180 invented drawn turns, and the figures the judging has for them. Two were skipped."""
+    rng = random.Random(20261228)
+    grades = [rng.choice(("you", "running", "done", "done", "read")) for _ in range(178)] + ["skip", "skip"]
+    drawn = [(f"drawn-row-{i:03}", f"Turn {i} of the drawn set.", grade in ("you", "running")) for i, grade in enumerate(grades)]
+    asked = {
+        name: decision_shadow.FrozenVoter(name, entry, ("q",), {})
+        for entry in RELEASED
+        if (name := entry["name"]) in {voter for _, reads, _ in FINALISTS for voter in reads}
+    }
+    finalists = tuple(
+        decision_shadow.Finalist(name, "mean", tuple(f"{voter}:q" for voter in reads), {}, None, cut, "")
+        for name, reads, cut in FINALISTS
+    )
+    baseline, *family = [one.name for one in finalists]
+    trial = study_final.Trial(
+        digest="0" * 64,
+        frozen=decision_shadow.Frozen(
+            "main", "2026-12-20T00:00:00Z", open_work.QUESTION_VERSION, tuple(asked.values()), finalists
+        ),
+        test={
+            "win_rule": {"miss_limit": decision_stats.MISS_LIMIT},
+            "comparisons": {"baseline": baseline, "order": family},
+            "said": dict.fromkeys(study_final.OUTCOMES, "Invented."),
+        },
+        turns=tuple(
+            blind_study.Turn("main", key, (), "", "", None, f"drawn-talk-{i // 2}", state, None, None)
+            for i, (key, state, _) in enumerate(drawn)
+        ),
+        rows=decisions.PrivateRows([(key, state, False) for key, state, _ in drawn], [], []),
+        folder=paths.laya_dir(),
+    )
+    replies = {name: {"q": [row["q"] for row in answers(name, drawn, ["q"], 0.5)]} for name in asked}
+    index = [i for i, grade in enumerate(grades) if grade != "skip"]
+    graded = [grades[i] for i in index]
+    board = study_final.board_of(trial, replies, grades, index)
+    compared = study_final.comparisons(trial, board)
+    return trial, {
+        "counts": {
+            "drawn": len(grades),
+            **{grade: graded.count(grade) for grade in ("you", "running", "done", "read")},
+            "conversations": len({*board.systems[baseline].groups}),
+        },
+        "systems": board.verdicts,
+        "winner": study_final.outcome(trial, board, compared)[0],
+        "comparisons": compared,
+        "auc": study_final.aucs(study_final.taken(replies, index), board, graded),
+    }
+
+
 def fixture(studies: Sequence[decision_export.Study]) -> dict[str, Any]:
-    """The second study adds its learning curve alone: its other blocks would say what the first one's do."""
+    """The second study adds its learning curve alone: its other blocks would say what the first one's do. The final test
+    comes last."""
     first, second = studies
     blocks = decision_export.blocks_of(first)[0] + decision_export.blocks_of(second, ["learning_curve"])[0]
+    final = decision_export.final_block(*final_test())
+    assert final is not None
+    blocks.append(final)
     return decision_export.payload_of(blocks, generated_at="2026-12-22T00:00:00Z", commit=None, fixture=True)
 
 

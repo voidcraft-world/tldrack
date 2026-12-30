@@ -372,7 +372,11 @@ def add_study(commands: Any) -> None:
     )
     export = verbs.add_parser("export", help="write bench/studies/<date>.json: a run's figures in aggregate, no row and no text")
     export.add_argument(
-        "--run", required=True, action="append", help="a run to export; give it again for another in the same file"
+        "--run",
+        required=True,
+        action="append",
+        help="a run to export, or the folder of a judged final test, final-<id>-<digest>, which needs --private; give it "
+        "again for another in the same file",
     )
     export.add_argument(
         "--private", action="store_true", help="also the operator's sets, in aggregate; they decide what is committed"
