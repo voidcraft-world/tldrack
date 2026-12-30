@@ -105,7 +105,7 @@ ttyd -p <port> -i 127.0.0.1 -O -t fontSize=<n> -t theme=<dark JSON> \
     sh -c '<ttyd_session_script>' ttyd-session
 ```
 
-- **`-t disableLeaveAlert=true` must stay.** ttyd's page registers a `beforeunload` that Chrome shows as a "Leave site?" dialog, and the rack loads its terminal frame again when a switch cannot keep the page. The page also sends the option on the URL (`ui/src/engine/terminal/multi-terminal-layout.ts`).
+- **`-t disableLeaveAlert=true` must stay**, here and on the page's URL (`ui/src/engine/terminal/multi-terminal-layout.ts`): owned by the root `CLAUDE.md` — see the note there.
 - **Multi-session by default**: ttyd's `-a` appends the URL's `?arg=` values to the command argv, so `$1` in the `sh -c` wrapper picks the tmux session and `--session` is only the fallback. `--pinned` drops `-a` and serves the one session; `--cmd` overrides the whole command. The default session name is validated to `[A-Za-z0-9_-]+` because it lands inside the shell snippet.
 - **A bare ttyd URL is a constructor, not a view.** `tmux new -A` creates what it cannot find, so anything that saves or replays `?arg=<name>` brings back a session the operator killed, faster than a kill can land.
 
@@ -158,7 +158,7 @@ Without the plugin a button shows the reason beside it and types nothing. The `p
 
 A stdlib `ThreadingHTTPServer` on a daemon thread, loopback only, that subclasses the core's handler. Its routes are the `GET_ROUTES` and `POST_ROUTES` tables of `StatusHandler` in `main.py`; a new route goes in those tables and inherits the Host and Origin guards. Access logs are silenced; only state transitions are echoed.
 
-**On the wire**: every route path, the `/snapshot` shape, the seven `tldrack-terminal-*` message names, and ports 7681 and 7682. `/snapshot` is additive only: keys are added, never changed or made required. The [snapshot contract](../schemas/tests/fixtures/snapshot-keys.json) pins the keys and routes, including compatibility aliases.
+**On the wire**: every route path, the `/snapshot` shape, the `tldrack-terminal-*` message names, and ports 7681 and 7682. `/snapshot` is additive only: keys are added, never changed or made required. The [snapshot contract](../schemas/tests/fixtures/snapshot-keys.json) pins the keys and routes, including compatibility aliases.
 
 ### Hooks and session state
 
@@ -438,5 +438,5 @@ The plugin host, the Host and Origin guards, CORS and `/snapshot`'s `bridge` + `
 - The rack page appends the **full render query** to the ttyd URL: `fontSize`, `fontFamily`, `fontWeight`, `rendererType` and a JSON `theme`, built by `render_query()` in `ui/src/engine/terminal/terminal-render-options.ts`. The `-t` flags here are the defaults for a **plain browser visit** only: ttyd merges query options last, so the URL always wins and none of this needs a bridge restart.
 - ttyd coerces a query option by the default's type: numbers go through `parseInt`, so a fractional `lineHeight` cannot use this path, and an object option (`theme`) is **merged**, so a partial theme keeps the bridge's value for every key it omits.
 - The parent posts `{type:'tldrack-terminal-config', font_size}` (device px) into the frame on every load and font change; the patched page resizes xterm in place with the socket intact. ⌘/Ctrl + = / − / 0 inside the terminal post `{type:'tldrack-terminal-font-step', step}` to the parent, which clamps, persists and pushes the new size back (`ui/src/composables/useTtydFontStep.ts`). The remote rack's key bar posts `{type:'tldrack-terminal-key', key: <token>}`, and a FOR YOU task `{type:'tldrack-terminal-find', session, text}`. A raw ttyd ignores all four.
-- **A session switch keeps the page.** The page posts `{type:'tldrack-terminal-attached', session}` each time its socket opens. A rack that heard it posts `{type:'tldrack-terminal-switch', arg, typed}`, and the page moves its one socket to that session. The fragment of the frame's address (`#arg=…`) names it too, for a page that is loaded again. A page that never posts it is loaded again on each switch. Owned by `tldrack/index_patch.py` (`install_switch`) and `ui/src/engine/terminal/multi-terminal-layout.ts` (`terminal_src`) — see the notes there.
+- **A session switch keeps the page**: owned by `tldrack/index_patch.py` (`install_switch`) — see the note there.
 - `DARK_THEME` in `main.py` is **not** the source of truth for terminal colours: `TERMINAL_THEME` in `terminal-render-options.ts` is, and it reaches ttyd on the URL. Keep the four keys here tracking its background, foreground, cursor and selection, and do not copy its ANSI colours.

@@ -281,13 +281,13 @@ INJECTED_SCRIPT = (
             if (typeof data.text === 'string' && data.session === arg_session()) start_find(data.text);
             return;
         }
+        if (type === 'tldrack-terminal-switch') {
+            if (typeof data.arg === 'string' && data.arg) switch_session(data.arg, data.typed === true);
+            return;
+        }
         /* 'voidcraft-…': the legacy names, read for one release (step 6.8); nothing here posts them. */
         if (type === 'tldrack-terminal-key' || type === 'voidcraft-terminal-key') {
             send_soft_key(data.key);
-            return;
-        }
-        if (type === 'tldrack-terminal-switch') {
-            if (typeof data.arg === 'string' && data.arg) switch_session(data.arg, data.typed === true);
             return;
         }
         if (type !== 'tldrack-terminal-config' && type !== 'voidcraft-terminal-config') return;

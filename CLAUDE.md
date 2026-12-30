@@ -88,7 +88,7 @@ before editing. Coordinate overlaps, rebase on `main`, run affected tests and op
   live pane uses it, because `+ NEW` needs it. `?arg=attach:<name>` attaches only, and is what anything
   that saves or replays a URL must use, or it resurrects sessions the operator killed. A failed attach
   blocks on `read` instead of exiting, because an exit sends ttyd's client into a reconnect storm.
-- **`-t disableLeaveAlert=true` stays on ttyd.** The rack loads its terminal frame again on some session
+- **`-t disableLeaveAlert=true` stays on ttyd.** The rack reloads its terminal frame on some session
   switches, and without it the browser asks "Leave site?" each time.
 - **`/snapshot` is additive-only.** Preserve existing keys and route paths. Record additions in
   `schemas/tests/fixtures/snapshot-keys.json` for `bridge/tests/test_snapshot_contract.py` and

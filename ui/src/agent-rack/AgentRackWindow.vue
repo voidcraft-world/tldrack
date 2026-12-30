@@ -55,7 +55,13 @@ import { useRackWindowGeometry } from './useRackWindowGeometry.ts';
 import { useCompanionLifecycle } from '../companion/useCompanionLifecycle.ts';
 import { useWindowBus } from '../composables/useWindowBus.ts';
 import { COMPANION_BUS, type SatelliteMode } from '../companion/companion-bus.ts';
-import { MESSAGE_TERMINAL_ATTACHED, MESSAGE_TERMINAL_KEY, MESSAGE_TERMINAL_SWITCH, message_is, type TerminalSoftKey } from '../events/messages.ts';
+import {
+    MESSAGE_TERMINAL_ATTACHED,
+    MESSAGE_TERMINAL_KEY,
+    MESSAGE_TERMINAL_SWITCH,
+    message_is,
+    type TerminalSoftKey,
+} from '../events/messages.ts';
 import { useTtydFontStep } from '../composables/useTtydFontStep.ts';
 import { useDevicePixelRail } from '../composables/useDevicePixelRail.ts';
 import { ask_for_review, press_review } from './findings-window.ts';
