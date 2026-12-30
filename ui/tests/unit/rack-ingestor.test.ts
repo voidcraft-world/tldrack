@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
     HIDDEN_HEARTBEAT_MS,
     STREAM_REOPEN_MS,
+    TURN_END_CONFIRM_MS,
     create_rack_ingestor,
     should_poll,
     tracker_settled,
+    turn_end_unconfirmed,
     type RackIngestorDeps,
     type RackNoticeSets,
     type IngestorFlags,
@@ -70,6 +72,8 @@ function harness(options: {
         }) as unknown as typeof fetch,
         set_interval: (() => 0) as never,
         clear_interval: () => {},
+        set_timeout: (() => 0) as never, // a case that wants one runs it on its own clock (`page`)
+        clear_timeout: () => {},
         event_source: () => null, // no SSE in tests unless a case wants it
         ...options.deps,
     });
@@ -598,6 +602,8 @@ function page(sessions: SessionStatus[], reports_hidden = true, more: Partial<Ra
         close() {},
     };
     const env = { hidden: false, now: 0, timer: (() => {}) as () => void };
+    const timeouts = new Map<number, { fn: () => void; at: number }>();
+    let timeout_ids = 0;
     const h = harness({
         routes: snapshot_route(sessions),
         flags: { sse_enabled: true },
@@ -607,6 +613,11 @@ function page(sessions: SessionStatus[], reports_hidden = true, more: Partial<Ra
                 env.timer = fn;
                 return 0;
             }) as never,
+            set_timeout: ((fn: () => void, ms: number) => {
+                timeouts.set((timeout_ids += 1), { fn, at: env.now + ms });
+                return timeout_ids;
+            }) as never,
+            clear_timeout: ((id: number) => void timeouts.delete(id)) as never,
             ...(reports_hidden ? { is_hidden: () => env.hidden } : {}),
             now: () => env.now,
             ...more,
@@ -624,6 +635,17 @@ function page(sessions: SessionStatus[], reports_hidden = true, more: Partial<Ra
             env.timer();
             await settle();
         },
+        /** `ms` pass between two timer ticks: whatever was planned for then runs, with the poll it starts. */
+        wait: async (ms: number) => {
+            env.now += ms;
+            for (const [id, { fn, at }] of [...timeouts]) {
+                if (at > env.now) continue;
+                timeouts.delete(id);
+                fn();
+            }
+            await settle();
+        },
+        planned: () => timeouts.size,
         push: (next: SessionStatus[]) => stream.listeners.get('snapshot')?.({ data: JSON.stringify({ sessions: next }) }),
         /** Any frame of the stream, by its event's name. A name nobody listens for reaches nobody, as in a browser. */
         frame: (event: string, data: string) => stream.listeners.get(event)?.({ data }),
@@ -1038,4 +1060,168 @@ test('reaugment puts a pending row into the last answer and takes it back, with 
     assert.deepEqual(ingestor.trackers(), before);
     assert.equal(calls.length, answered);
     assert.equal(snapshots.length, 1);
+});
+
+// ── a turn's end is asked about again before the next poll (`TURN_END_CONFIRM_MS`) ─────
+
+const alpha_is = (state: SessionStatus['state'], more: Partial<SessionStatus> = {}): SessionStatus[] => [status({ session: 'alpha', state, ...more })];
+
+/** A page whose `alpha` works, and whose bridge can be told what it answers and pushes from now on. */
+async function working_page() {
+    const p = await settled_page(alpha_is('busy'));
+    return {
+        ...p,
+        display: () => p.last().sessions[0]!.display,
+        /** A hook: the bridge holds `state` and pushes it. */
+        hook: (state: SessionStatus['state']) => {
+            p.set_routes(snapshot_route(alpha_is(state)));
+            p.push(alpha_is(state));
+        },
+    };
+}
+
+test('a finish is confirmed by a read of its own, half a second after the push and not at the next poll', async () => {
+    const p = await working_page();
+    const before = p.polls();
+    p.hook('free');
+    assert.equal(p.display(), 'busy', 'one observation still commits nothing');
+    await p.wait(TURN_END_CONFIRM_MS - 1);
+    assert.equal(p.polls(), before);
+    assert.equal(p.display(), 'busy');
+    await p.wait(1);
+    assert.equal(p.display(), 'done');
+    assert.equal(p.polls(), before + 1, 'one read');
+    assert.equal(p.planned(), 0, 'and no other is planned');
+});
+
+test('a queued prompt that begins at once never shows a finish, and no read is left over', async () => {
+    const p = await working_page();
+    const before = p.polls();
+    const shown = p.snapshots.length;
+    p.hook('free');
+    await p.wait(200);
+    p.hook('busy');
+    assert.equal(p.planned(), 0);
+    await p.wait(TURN_END_CONFIRM_MS * 4);
+    assert.equal(p.polls(), before);
+    assert.deepEqual([...new Set(p.snapshots.slice(shown).map((one) => one.sessions[0]!.display))], ['busy']);
+});
+
+test('the read asks the bridge: an agent that works again by then stays working, though its push was lost', async () => {
+    const p = await working_page();
+    p.hook('free');
+    p.set_routes(snapshot_route(alpha_is('busy')));
+    await p.wait(TURN_END_CONFIRM_MS);
+    assert.equal(p.display(), 'busy');
+    assert.equal(p.planned(), 0);
+});
+
+test('a push that confirms the finish first takes the place of the read', async () => {
+    const p = await working_page();
+    const before = p.polls();
+    p.hook('free');
+    await p.wait(100);
+    p.hook('free');
+    assert.equal(p.display(), 'done');
+    await p.wait(TURN_END_CONFIRM_MS);
+    assert.equal(p.polls(), before);
+});
+
+test('each finish gets its whole wait: a second agent that ends meanwhile is not confirmed on the first one\'s time', async () => {
+    const both = (alpha: SessionStatus['state'], beta: SessionStatus['state']) => [status({ session: 'alpha', state: alpha }), status({ session: 'beta', state: beta })];
+    const p = await settled_page(both('busy', 'busy'));
+    const displays = () => p.last().sessions.map((row) => row.display);
+    p.push(both('free', 'busy'));
+    await p.wait(TURN_END_CONFIRM_MS - 100);
+    p.push(both('free', 'free'));
+    assert.deepEqual(displays(), ['done', 'busy'], 'the push is the second word on alpha and the first on beta');
+    p.set_routes(snapshot_route(both('free', 'free')));
+    await p.wait(100);
+    assert.deepEqual(displays(), ['done', 'busy']);
+    await p.wait(TURN_END_CONFIRM_MS - 100);
+    assert.deepEqual(displays(), ['done', 'done']);
+});
+
+test('a poll asked before the finish is dropped, and the read is asked after it', async () => {
+    const p = await page_with_a_late_answer(() => ({ sessions: alpha_is('busy') }));
+    p.push(alpha_is('free'));
+    const before = p.polls();
+    await p.wait(TURN_END_CONFIRM_MS);
+    assert.equal(p.polls(), before, 'one read at a time');
+    assert.equal(p.planned(), 1, 'so it waits again');
+    p.set_routes(snapshot_route(alpha_is('free')));
+    await p.release();
+    assert.equal(p.last().sessions[0]!.display, 'busy', 'the older answer settles nothing');
+    await p.wait(TURN_END_CONFIRM_MS);
+    assert.equal(p.last().sessions[0]!.display, 'done');
+});
+
+test('busy, free and attention in quick turns end on the last one, with one notice and no finish shown between', async () => {
+    for (const last of ['attention', 'free', 'busy'] as const) {
+        const p = await working_page();
+        const shown = p.snapshots.length;
+        for (const state of ['free', 'busy', 'attention', 'busy', 'free', 'attention', 'free', last] as const) {
+            p.hook(state);
+            await p.wait(60);
+        }
+        const between = p.snapshots.slice(shown, -1).map((one) => one.sessions[0]!.display);
+        assert.equal(between.includes('done') || between.includes('free'), false, `a finish was shown on the way to ${last}: ${between.join(' ')}`);
+        await p.wait(TURN_END_CONFIRM_MS);
+        await p.timed_tick();
+        await p.timed_tick();
+        assert.equal(p.display(), last === 'free' ? 'done' : last);
+        assert.deepEqual(p.notices.at(-1)?.attention.map((one) => one.session), last === 'attention' ? ['alpha'] : []);
+        assert.equal(p.planned(), 0);
+    }
+});
+
+test('a wait that began while the stream was gone is there after the reconnect, and the finish before it is not', async () => {
+    const p = await working_page();
+    p.hook('free');
+    p.drop();
+    p.set_routes(snapshot_route(alpha_is('attention', { message: 'help' })));
+    await p.wait(TURN_END_CONFIRM_MS);
+    assert.equal(p.display(), 'attention');
+    p.open();
+    p.push(alpha_is('attention', { message: 'help' }));
+    assert.equal(p.display(), 'attention');
+    assert.deepEqual(p.notices.at(-1)?.attention, [{ session: 'alpha', message: 'help' }]);
+});
+
+test('nothing but a turn\'s end is asked about early', async () => {
+    const p = await working_page();
+    // The agent works on after a question, a session blinks out of `tmux ls`, a bridge has nothing on it.
+    p.push(alpha_is('attention'));
+    p.push(alpha_is('busy'));
+    assert.equal(p.planned(), 0, 'attention to busy');
+    p.push([]);
+    assert.equal(p.planned(), 0, 'a session that is missing');
+    p.push(alpha_is('unknown', { title: '✳ idle' }));
+    assert.equal(p.planned(), 0, 'a finish guessed from the title');
+    p.push(alpha_is('background'));
+    assert.equal(p.planned(), 1, 'the turn is over and its jobs run');
+    const tracker = { ...new_tracker(), committed: 'busy' as const, downgrade_candidate: 'free' as const, downgrade_polls: 1 };
+    assert.equal(turn_end_unconfirmed(tracker, 'free'), true);
+    assert.equal(turn_end_unconfirmed(tracker, 'unknown'), false);
+});
+
+test('no read is planned behind a hidden page, without the poll, or once the page is closed', async () => {
+    const hidden = await working_page();
+    hidden.env.hidden = true;
+    hidden.hook('free');
+    assert.equal(hidden.planned(), 0, 'the timer\'s next tick does it');
+
+    const stream_only = page(alpha_is('busy'));
+    stream_only.ingestor.start_stream();
+    stream_only.push(alpha_is('busy'));
+    stream_only.push(alpha_is('free'));
+    assert.equal(stream_only.planned(), 0);
+
+    for (const end of ['stop', 'stop_polling'] as const) {
+        const p = await working_page();
+        p.hook('free');
+        assert.equal(p.planned(), 1);
+        p.ingestor[end]();
+        assert.equal(p.planned(), 0, end);
+    }
 });
