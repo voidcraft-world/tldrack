@@ -222,6 +222,21 @@ describe('a session switch', () => {
         }
     });
 
+    test('a scroll event right after the wipe leaves the terminal a row to draw from', async () => {
+        await switch_to(SECOND);
+        const frame = await terminal_ready(page, SECOND);
+        // Heard after the page's own listener: xterm is reset, and the height of its rows is 0 until the next frame.
+        await frame.evaluate(() => window.addEventListener('message', ({ data }) => {
+            if (data?.type !== 'tldrack-terminal-switch') return;
+            const viewport = document.querySelector('.xterm-viewport')!;
+            for (let once = 0; once < 2; once += 1) viewport.dispatchEvent(new Event('scroll')); // xterm may skip one, never two
+            const { term } = window as unknown as { term: { buffer: { active: { viewportY: number } } } };
+            (window as unknown as { row: string }).row = String(term.buffer.active.viewportY);
+        }, { once: true }));
+        await switch_to(FIRST);
+        assert.equal(await frame.evaluate(() => (window as unknown as { row: string }).row), '0');
+    });
+
     test('a copy after a switch reaches the clipboard', async () => {
         await switch_to(FIRST);
         const frame = await terminal_ready(page, FIRST);
