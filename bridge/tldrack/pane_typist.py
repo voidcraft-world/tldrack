@@ -145,6 +145,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 
 from tldrack.rack_db import RackDb
+from tldrack.short_commands import read_tmux
 
 #: A LEAD's lines, those to its worker, and the first line of a fix job's session (fixes/engine.py).
 RACK_TAGS = ("<rack-wake", "<lead-message", "<rack-fix")
@@ -438,13 +439,7 @@ def capture_pane(session: str) -> str | None:
     """The pane's visible rows WITH their escape sequences (`-e`): the draft reader needs the styles
     (§ A SUGGESTION IS NOT A DRAFT), and every other reader strips them (`plain`)."""
     try:
-        done = subprocess.run(
-            ["tmux", "capture-pane", "-p", "-e", "-t", f"={session}:"],
-            capture_output=True,
-            text=True,
-            timeout=TMUX_TIMEOUT,
-            check=False,
-        )
+        done = read_tmux("capture-pane", "-p", "-e", "-t", f"={session}:", timeout=TMUX_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout if done.returncode == 0 else None

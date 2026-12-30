@@ -58,6 +58,7 @@ from tldrack.agent_index import (
     read_process_table,
 )
 from tldrack.profiles import AGENT_SESSION_ID_RE, claude_configured
+from tldrack.short_commands import read_tmux
 from tldrack.snapshot import PANE_ID_RE
 
 #: Claude's public status word → the bridge's state vocabulary. Anything else
@@ -141,13 +142,7 @@ def pane_for_pid(pid: int, parent_of: Mapping[int, int], pane_pids: Mapping[int,
 
 def read_pane_pids() -> dict[int, str]:
     try:
-        result = subprocess.run(
-            ["tmux", "list-panes", "-a", "-F", "#{pane_id} #{pane_pid}"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=CLI_TIMEOUT_SECONDS,
-        )
+        result = read_tmux("list-panes", "-a", "-F", "#{pane_id} #{pane_pid}", timeout=CLI_TIMEOUT_SECONDS)
     except (OSError, subprocess.SubprocessError):
         return {}
     return parse_pane_pids(result.stdout) if result.returncode == 0 else {}

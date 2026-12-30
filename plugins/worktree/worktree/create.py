@@ -74,6 +74,7 @@ from pathlib import Path
 from worktree import hook_trust
 from worktree.listing import list_worktrees, worktree_by_branch
 from worktree.names import display_path
+from worktree.short_commands import is_short_read, without_a_fork
 
 #: `tmux new-session -d` returns as soon as the server has forked the pane, so
 #: this is a wedged-tmux backstop, not a budget for the command inside it.
@@ -498,12 +499,16 @@ def run_bounded(
     Bytes that are not UTF-8 (a legacy file inside a diff, a name on Linux) come back as lone surrogates, never as a
     raise, and the same text handed on as `input` is the same bytes again: a patch hashes as git wrote it.
 
+    A read that is soon over is started without copying the bridge: owned by `short_commands.py`, see the note there.
+
     Every subprocess a plugin module runs goes through here BY MODULE ATTRIBUTE
     (`create_mod.run_bounded`), never a `from … import`: the plugin test suite
     fences `worktree.create.run_bounded`, and an imported name would slip past it.
     """
     low = getattr(_priority, "low", False)
     timeout = timeout * LOW_PRIORITY_PATIENCE if low else timeout
+    # A stepped-down read may take minutes, so it is not a short one.
+    short = not low and cwd is None and is_short_read(command)
     try:
         result = subprocess.run(
             [*LOW_PRIORITY, *command] if low else command,
@@ -515,6 +520,7 @@ def run_bounded(
             env=env,
             cwd=str(cwd) if cwd is not None else None,
             input=input,
+            **(without_a_fork(command, env) if short else {}),
         )
     except subprocess.TimeoutExpired:
         return -1, "", f"`{command[0]}` timed out after {timeout}s"

@@ -7,6 +7,7 @@ otherwise hang the thread forever.
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import threading
 from pathlib import Path
@@ -24,9 +25,20 @@ _SEP = "\x1f"  # unit separator — a session name cannot contain it
 def run_bounded(command: list[str], timeout: int = PROBE_TIMEOUT_SECONDS) -> tuple[int, str, str]:
     """Bounded `subprocess.run` → `(returncode, stdout, stderr)`; `-1` on a
     timeout or OSError. Copied from plugins/worktree/worktree/create.py
-    `run_bounded` — see the note there. Tests fence THIS module attribute."""
+    `run_bounded` — see the note there. Tests fence THIS module attribute.
+
+    `executable` and `close_fds` start it without copying the bridge: owned by
+    bridge/tldrack/short_commands.py, see the note there. No call here may start a tmux server."""
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False)
+        result = subprocess.run(
+            command,
+            executable=shutil.which(command[0]) or command[0],
+            close_fds=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
     except subprocess.TimeoutExpired:
         return -1, "", f"timed out after {timeout}s"
     except OSError as exc:

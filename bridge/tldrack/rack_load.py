@@ -30,6 +30,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from tldrack.rack_stats import PartLoad
+from tldrack.short_commands import run_short
 
 PARTS = ("bridge", "terminal", "laya", "helpers")
 SAMPLE_SECONDS = 60
@@ -138,7 +139,7 @@ def _cpu_of(who: int) -> float:
 
 def list_processes() -> list[Process] | None:
     try:
-        done = subprocess.run(PS_ARGV, capture_output=True, text=True, errors="replace", timeout=PS_TIMEOUT_SECONDS, check=False)
+        done = run_short(PS_ARGV, timeout=PS_TIMEOUT_SECONDS, errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return None
     return parse_ps(done.stdout) if done.returncode == 0 else None
