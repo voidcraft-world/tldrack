@@ -79,6 +79,14 @@ SUBSCRIPTION_AUTH_METHOD = "claude.ai"
 #: Foundry are an AWS/GCP/Azure bill, whatever the login says.
 FIRST_PARTY = "firstParty"
 
+#: What a call that is watched to its end runs with beside its login: no thinking, no telemetry or update check, and at most two
+#: tries of the client's own, so a plan at its limit is not asked again and again.
+CLIENT_ENV = {
+    "MAX_THINKING_TOKENS": "0",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "CLAUDE_CODE_MAX_RETRIES": "2",
+}
+
 #: What `build_argv` drops from a schema before the CLI sees it (module note).
 SCHEMA_META_KEYS = ("$schema",)
 

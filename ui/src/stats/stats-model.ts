@@ -21,6 +21,7 @@ export const FEATURE_LABELS: Record<(typeof STATS_FEATURES)[number], string> = {
     briefs: 'Branch briefs',
     ranking: 'Coordinator ranking',
     agents: 'local-llm agents',
+    votes: 'Opus votes',
 };
 export const PART_LABELS: Record<(typeof STATS_PARTS)[number], string> = {
     bridge: 'Bridge',

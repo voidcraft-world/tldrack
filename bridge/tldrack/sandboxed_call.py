@@ -68,11 +68,6 @@ CALL_STDERR_MAX_BYTES = 64 * 1024
 
 _VERSION_SECONDS = 10
 _VERSION_OUTPUT_MAX = 4 * 1024
-_CLIENT_ENV = {
-    "MAX_THINKING_TOKENS": "0",
-    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-    "CLAUDE_CODE_MAX_RETRIES": "2",
-}
 _LIMIT_SUBTYPES = ("error_max_turns", "error_max_budget_usd")
 _NO_ANSWER_SUBTYPES = ("error_max_structured_output_retries",)
 _WINDOWS = ("five_hour", "seven_day")
@@ -270,7 +265,7 @@ def run_call(
             client,
             [*args, "--session-id", session_id],
             stdin=packet,
-            env={**_CLIENT_ENV, "CLAUDE_CODE_OAUTH_TOKEN": login.token},
+            env={**headless.CLIENT_ENV, "CLAUDE_CODE_OAUTH_TOKEN": login.token},
             seconds=limits.seconds,
             stdout_max=limits.stdout_bytes,
             stderr_max=limits.stderr_bytes,
@@ -302,6 +297,15 @@ def _read_run(ended: Ended, validate: Callable[[object], T], setup: CallSetup, l
     return CallRun(None, sent=True, usage=events.usage, answer=answer, tools_held=events.tools_held)
 
 
+def tools_held(init: Mapping[str, Any]) -> bool | None:
+    """Whether a session that began with this `init` event offered its model nothing to act with. None when there is none."""
+    if not init:
+        return None
+    tools = init.get("tools")
+    named = isinstance(tools, list) and all(isinstance(tool, str) and tool in ANSWER_TOOLS for tool in tools)
+    return named and not init.get("mcp_servers")
+
+
 def _stop_reason(stopped: str | None) -> str | None:
     return "client_error" if stopped == "not_started" else stopped
 
@@ -324,11 +328,7 @@ class _Events:
     @property
     def tools_held(self) -> bool | None:
         """Whether the client offered the model no tool beyond ANSWER_TOOLS and no server. None when it never said."""
-        if not self.init:
-            return None
-        tools = self.init.get("tools")
-        named = isinstance(tools, list) and all(isinstance(tool, str) and tool in ANSWER_TOOLS for tool in tools)
-        return named and not self.init.get("mcp_servers")
+        return tools_held(self.init)
 
     def refusal(self, code: int | None) -> str | None:
         """Why there is no answer to check, or None. Whose bill it was comes first, then what the client was."""

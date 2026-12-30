@@ -1,5 +1,8 @@
 """Whether a Claude plan has room for a review. For a review, not knowing means no.
 
+A CALLER THAT CAN WAIT brings its own `stops`, lower than PLAN_STOP_UTILIZATION, and leaves the rest of the plan to the
+operator's work (`subscription_calls.py`). The readings, their age and what is needed are the same for everyone.
+
 WHY IT IS STRICTER THAN `claude_cli.plan_block`. That one lets a call through when nothing was read yet, and its ledger is
 empty after every start of a bridge. With extra usage on in the operator's Claude account, a call past the plan's limit is
 billed per token, and its own answer says so only afterwards. So a review needs a reading first, of every window the plan has.
@@ -45,6 +48,8 @@ class PlanRoom:
 
     reason: str | None
     said: str
+    #: The windows at their stop, and the part used of each; empty when something else decided.
+    full: tuple[tuple[str, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -63,17 +68,26 @@ def nothing_said(_account: str) -> bool | None:
     return None
 
 
+#: How full each window may be before a review waits.
+REVIEW_STOPS = dict.fromkeys(USAGE_WINDOWS, PLAN_STOP_UTILIZATION)
+
+
 def plan_room(
-    account: str, plans: PlanLedger, usage: Usage, now: float, five_hour_limit: FiveHourLimit = nothing_said
+    account: str,
+    plans: PlanLedger,
+    usage: Usage,
+    now: float,
+    five_hour_limit: FiveHourLimit = nothing_said,
+    stops: Mapping[str, float] = REVIEW_STOPS,
 ) -> PlanRoom:
+    readings = [reading for reading in (_of_ledger(account, plans, now), _of_usage(usage(account))) if reading is not None]
+    for reading in readings:
+        full = tuple(name for name, used in reading.used.items() if used >= stops[name])
+        if full:
+            return PlanRoom("plan_window", reading.said(full), tuple((name, reading.used[name]) for name in full))
     blocked = plan_block(plans.get(account), now)
     if blocked is not None:
         return PlanRoom("plan_window", f"{blocked}, from the last call on it")
-    readings = [reading for reading in (_of_ledger(account, plans, now), _of_usage(usage(account))) if reading is not None]
-    for reading in readings:
-        full = tuple(name for name, used in reading.used.items() if used >= PLAN_STOP_UTILIZATION)
-        if full:
-            return PlanRoom("plan_window", reading.said(full))
     fresh = [reading for reading in readings if 0 <= reading.age <= PLAN_READING_MAX_AGE_SECONDS]
     needed: tuple[str, ...] = USAGE_WINDOWS
     if not any("five_hour" in reading.used for reading in readings) and five_hour_limit(account) is False:

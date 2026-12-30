@@ -2,7 +2,7 @@
  * The STATS page's skin: the board (`styles/native-view-board.css`) plus its charts, tiles and tables. One stylesheet
  * for the page and `StatsChart.vue`.
  *
- * The six series colours are one set, checked in this order for lightness, chroma, contrast and colour-blind
+ * The seven series colours are one set, checked in this order for lightness, chroma, contrast and colour-blind
  * separation against the panel (#0b0b11). Change one and check the set again. Text never wears them.
  */
 .stats {
@@ -12,6 +12,7 @@
     --st-4: #d55181;
     --st-5: #9085e9;
     --st-6: #008300;
+    --st-7: #e66767;
     --st-surface: #0b0b11;
     --st-grid: #1f2630;
     --st-axis: #3a4552;

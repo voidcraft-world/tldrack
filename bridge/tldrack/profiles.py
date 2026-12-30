@@ -1639,6 +1639,13 @@ class ProfileRegistry:
             self._auth_cache[profile.id] = (now, info)
         return dict(info)
 
+    def billing_seen(self, profile_id: str) -> str | None:
+        """`billing` as `auth_info` last found it, however long ago, without asking the CLI. None: not asked yet, or it did
+        not answer."""
+        with self._lock:
+            cached = self._auth_cache.get(profile_id)
+        return cached[1]["billing"] if cached is not None and cached[1]["signed_in"] is not None else None
+
     # -- hooks ----------------------------------------------------------------
     def hooks_ok(self, profile: Profile, status_port: int, events: Mapping[str, Iterable[str]]) -> bool | None:
         """Whether this profile's hooks relay to this bridge — None for a shell."""

@@ -105,10 +105,17 @@ def fakes(tree) -> dict[str, FakeVoter]:
     return {voter: FakeVoter(voter, tree.base) for voter in votes.VOTERS}
 
 
+class Host:
+    """A bridge's context. `press`: why a request is not the operator's own, None when it is."""
+
+    def __init__(self, press=None) -> None:
+        self.operator_refusal = lambda headers: press
+
+
 @pytest.fixture
 def both(tree, fake_runtime, fakes) -> LayaPlugin:
     tree.path("data/x")
-    return LayaPlugin(context=None, runtime=fake_runtime, params_dir=lambda: tree.base, kev=fakes["kev"], opus=fakes["opus"])
+    return LayaPlugin(context=Host(), runtime=fake_runtime, params_dir=lambda: tree.base, kev=fakes["kev"], opus=fakes["opus"])
 
 
 # ── the list, the count and the score ──
@@ -276,6 +283,17 @@ def test_a_press_names_one_voter_and_one_yes_or_no(tree, both, fakes, body):
     assert fakes["kev"].presses == fakes["opus"].presses == [] and not paths.lab_settings_path(tree.base).exists()
 
 
+@pytest.mark.parametrize("context", [None, Host("it carries no secret")])
+def test_only_the_operators_own_press_switches_opus_on(tree, fake_runtime, fakes, context):
+    made = LayaPlugin(context=context, runtime=fake_runtime, params_dir=lambda: tree.base, kev=fakes["kev"], opus=fakes["opus"])
+    refused = post(made, "/votes", {"voter": "opus", "on": True})
+    assert_refusal(refused, 403, "not_operator")
+    assert refused[1]["voters"] is None and not votes.switch_of(tree.base, "opus").on and fakes["opus"].presses == []
+    for body in ({"voter": "opus", "on": False}, {"voter": "kev", "on": True}, {"voter": "kev", "on": False}):
+        assert post(made, "/votes", body)[0] == 200
+    made.close()
+
+
 def test_a_refused_press_says_why(both, fakes):
     fakes["opus"].refusal = Refusal(503, "still_running", "A call has not ended")
     refused = post(both, "/votes", {"voter": "opus", "on": False})
@@ -304,9 +322,10 @@ def test_a_voter_that_breaks_costs_neither_the_mount_nor_the_other_one(tree, fak
     assert fakes["opus"].calls == ["mount", "close"]
 
 
-def test_an_opus_that_cannot_run_here_is_unavailable_and_can_only_be_switched_off(tree, plugin):  # noqa: F811
+def test_an_opus_that_cannot_run_here_is_unavailable_and_can_only_be_switched_off(tree, plugin, monkeypatch):  # noqa: F811
     opus_status = get(plugin, "/votes")[1]["voters"]["opus"]
     assert opus_status["state"] == "unavailable" and opus_status["why"] and opus_status["calls_today"] == 0
+    monkeypatch.setattr(plugin, "_context", Host())
     assert_refusal(post(plugin, "/votes", {"voter": "opus", "on": True}), 409, "unavailable")
     assert not paths.lab_settings_path(tree.base).exists()
     switched(tree, "kev", "opus")

@@ -19,7 +19,7 @@ export const STATS_ROUTE = '/stats';
 export const STATS_DAYS_MAX = 90;
 
 /** Who made a model call, in the order the page stacks them: a feature keeps its colour whatever else is drawn. */
-export const STATS_FEATURES = ['names', 'reviews', 'lessons', 'briefs', 'ranking', 'agents'] as const;
+export const STATS_FEATURES = ['names', 'reviews', 'lessons', 'briefs', 'ranking', 'agents', 'votes'] as const;
 /** The rack's own processes. */
 export const STATS_PARTS = ['bridge', 'terminal', 'laya', 'helpers'] as const;
 

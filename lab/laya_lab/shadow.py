@@ -26,9 +26,8 @@ a read that succeeded:
 - The file keeps the newest rows that fit in SHADOW_WRITE_BYTES, a quarter under the reader's cap
   (`lab_files.SHADOW_CAP_BYTES`), so it never grows into a file its own reader refuses. Rewritten whole, atomically.
 
-A decision is left out, and counted, when it cannot be re-asked exactly: its text was cut by the ledger's 8,000
-character cap, it carries no text, the question changed since (its hash or `question_version`), the served answer
-abstained, or it recorded no cut. Keys and numbers only: no text leaves the ledger.
+A decision is left out, and counted, when it cannot be re-asked exactly: owned by `laya_bridge/live_turns.py` — see the note
+there. Keys and numbers only: no text leaves the ledger.
 
 Exit codes: 0 scored (or nothing to score) · 1 an error (models.json or the shadow file unreadable: nothing written).
 """
@@ -37,7 +36,6 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -47,85 +45,18 @@ from laya_lab import infer
 from laya_lab.data import atomic_write_text
 from laya_lab.golden import SUITES, Suite
 from laya_lab.registry import CHALLENGER, alias_target, registry_versions, served_done_threshold, served_threshold
-from laya_bridge import files, lab_files, ledger, paths, rows
-from laya_bridge.files import is_p
+from laya_bridge import files, lab_files, live_turns, paths, rows
+from laya_bridge.live_turns import SKIPS, LiveState
 
 #: A challenger older than this is shadow-scored on its last LOOKBACK_DAYS only (the ledger's read window is ~32 MB).
 LOOKBACK_DAYS = 14
 #: What the file may hold (the module note owns why): about 18,000 rows at ~650 bytes each.
 SHADOW_WRITE_BYTES = lab_files.SHADOW_CAP_BYTES * 3 // 4
-SKIPS = ("truncated", "no_text", "question_changed", "abstained", "no_cut")
 
 
-@dataclass(frozen=True)
-class LiveState:
-    """One ledger decision as it was served: the exact state, its p, and the cuts the rack drew it at."""
-
-    decision_id: str
-    key: str
-    at: str
-    state: str
-    question_version: int
-    served_model: str
-    served_checkpoint: str | None
-    served_p: float
-    served_threshold: float
-    served_done_threshold: float | None
-
-
-def _answer(decision: dict[str, Any], qh: str) -> dict[str, Any] | None:
-    for answer in decision.get("decisions") or []:
-        if isinstance(answer, dict) and answer.get("q") == "q":
-            return answer if answer.get("qh") == qh else None
-    return None
-
-
-def live_states(base: Path, suite: Suite, since: str | None) -> tuple[list[LiveState], Counter]:
-    """The ledger's decisions on `suite.surface` since `since`, re-askable exactly, oldest first; and what was left out
-    (by SKIPS reason). The newest row of a decision wins."""
-    qh = ledger.question_hash(suite.question)
-    skipped: Counter = Counter()
-    out: list[LiveState] = []
-    for entry in ledger.fold(ledger.iter_rows(base, suite.surface, since=since)).values():
-        decision = entry["decision"]
-        if decision is None or decision.get("surface") != suite.surface:
-            continue
-        state = decision.get("state")
-        if decision.get("state_truncated"):
-            skipped["truncated"] += 1
-            continue
-        if not isinstance(state, str) or not state.strip():
-            skipped["no_text"] += 1
-            continue
-        version = decision.get("question_version")
-        answer = _answer(decision, qh)
-        if answer is None or (version is not None and version != suite.question_version):
-            skipped["question_changed"] += 1
-            continue
-        if answer.get("abstain") or not is_p(answer.get("p")):
-            skipped["abstained"] += 1
-            continue
-        threshold, done = decision.get("threshold"), decision.get("done_threshold")
-        if not is_p(threshold):
-            skipped["no_cut"] += 1
-            continue
-        relative = decision.get("checkpoint_path")
-        out.append(
-            LiveState(
-                decision_id=decision["decision_id"],
-                key=rows.state_key(state),
-                at=decision["at"],
-                state=state,
-                question_version=suite.question_version,
-                served_model=decision["model"],
-                served_checkpoint=Path(relative).name if isinstance(relative, str) and relative else None,
-                served_p=float(answer["p"]),
-                served_threshold=float(threshold),
-                served_done_threshold=float(done) if is_p(done) else None,
-            )
-        )
-    out.sort(key=lambda live: (live.at, live.decision_id))
-    return out, skipped
+def live_states(base: Path, suite: Suite, since: str | None) -> tuple[list[LiveState], Counter[str]]:
+    """`live_turns.live_states` for a suite: what is left out and why is owned there."""
+    return live_turns.live_states(base, suite.surface, suite.question, suite.question_version, since)
 
 
 def challengers(base: Path, surface: str) -> dict[str, Path]:

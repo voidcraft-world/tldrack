@@ -8,11 +8,13 @@ from pathlib import Path
 import pytest
 
 import tldrack.main as main
+from tldrack.claude_cli import PlanLedger
 from tldrack.decision_secret import NO_OPERATOR_PROOF, DecisionSecret
 from tldrack.events import ChangeRelay
 from tldrack.features import TEST_GATE, FeatureSwitches
 from tldrack.plugin_context import RackPluginContext, unclaimed_settings
 from tldrack.settings import Settings, load_settings, parse_settings
+from tldrack.subscription_calls import SubscriptionCalls
 
 PLUGIN = """
 PLUGIN_NAME = "probe"
@@ -152,3 +154,33 @@ def test_the_plugins_check_the_secret_the_page_is_handed(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         main.serve_status(7681, 7682, "test", str(tmp_path), {}, main.ShutdownControl("status-only"))
     assert seen["plugins"] is seen["page"]
+
+
+def test_a_plugin_gets_the_bridges_door_to_claude_and_none_from_a_bridge_without_it(tmp_path, monkeypatch):
+    assert RackPluginContext(status_port=7682, log=lambda _m: None).subscription_calls is None
+    plugin_dir = tmp_path / "probe"
+    plugin_dir.mkdir()
+    (plugin_dir / "bridge_plugin.py").write_text(
+        PLUGIN.replace('SEEN["origins"]', 'SEEN["calls"] = context.subscription_calls\n    SEEN["origins"]')
+    )
+    monkeypatch.setenv(main.PLUGINS_ENV, str(plugin_dir))
+    door = SubscriptionCalls(None, PlanLedger())
+    registry, _dirs = main.load_rack_plugins(7681, 7682, "test", str(tmp_path), None, settings(tmp_path), subscription_calls=door)
+    assert sys.modules[type(registry["probe"]).__module__].SEEN["calls"] is door
+
+
+def test_the_status_server_binds_the_door_to_the_sessions_usage_readings(tmp_path, monkeypatch):
+    bound = []
+    door = SubscriptionCalls(None, PlanLedger())
+    monkeypatch.setattr(door, "bind", bound.append)
+
+    class Stop(Exception):
+        pass
+
+    def stop(*_args, **_kw):
+        raise Stop
+
+    monkeypatch.setattr(main, "build_status_handler", stop)
+    with pytest.raises(Stop):
+        main.start_status_server(0, "test", {}, None, subscription_calls=door)
+    assert [read("nobody") for read in bound] == [None]

@@ -68,7 +68,7 @@ from collections.abc import Callable, Iterable
 from voidcraft_world_bridge.local_llm.agents import AgentRefused
 
 from tldrack.checkouts import checkout_root, linked_tree
-from tldrack.claude_cli import PlanLedger, Run, run_agent
+from tldrack.claude_cli import PlanLedger, Run, run_agent, subscription_profiles
 from tldrack.session_names import ANSI_RE
 
 #: An alias, never a pinned id: owned by claude_cli.py (`MODEL_ALIASES`) — see the note there.
@@ -276,21 +276,6 @@ def parse_topic_answer(text: object) -> tuple[list[str], bool, str | None]:
     raw = answer.get("candidates")
     candidates = [c for c in raw if isinstance(c, str)][:3] if isinstance(raw, list) else []
     return candidates, answer.get("vague") is True, None
-
-
-def subscription_profiles(profiles: object) -> list[str | None]:
-    """Every Claude account on a subscription login, freest first, or the default
-    one when the registry ranks none. Empty: no account may be asked."""
-    try:
-        ranked = profiles.launch_order(kinds=("claude",)) if hasattr(profiles, "launch_order") else []
-    except Exception:  # noqa: BLE001 — the picker reads a live snapshot; the default still serves
-        ranked = []
-    found: dict[str | None, None] = {}
-    for candidate in (*ranked, None):
-        info = profiles.auth_info(candidate) if hasattr(profiles, "auth_info") else None
-        if isinstance(info, dict) and info.get("billing") == "subscription":
-            found[info.get("profile") or candidate] = None
-    return list(found)
 
 
 def ask_topic(

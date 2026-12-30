@@ -95,7 +95,7 @@ def since_key(voter: str) -> str:
     return f"{SETTINGS[voter]}_since"
 
 
-def _moment(value: object) -> datetime | None:
+def moment(value: object) -> datetime | None:
     """A UTC stamp of ours, None for anything else."""
     if not isinstance(value, str) or not value.endswith("Z"):
         return None
@@ -110,7 +110,7 @@ def _switch(held: Mapping[str, Any], voter: str) -> Switch:
     chosen, since = held.get(SETTINGS[voter]), held.get(since_key(voter))
     if chosen is not None and not isinstance(chosen, bool):
         return Switch(why=f"{SETTINGS[voter]} in {LAB_SETTINGS_FILENAME} is neither true nor false")
-    return Switch(on=True, since=since if _moment(since) is not None else None) if chosen else Switch()
+    return Switch(on=True, since=since if moment(since) is not None else None) if chosen else Switch()
 
 
 def switch_of(base: Path, voter: str) -> Switch:
@@ -152,7 +152,7 @@ def started(base: Path, voter: str, now: datetime | None = None) -> Switch:
 
 def asks(switch: Switch, at: str) -> bool:
     """Whether a voter answers a turn that finished `at`. No for a time that does not read."""
-    since, ended = _moment(switch.since), _moment(at)
+    since, ended = moment(switch.since), moment(at)
     return switch.on and since is not None and ended is not None and ended >= since
 
 

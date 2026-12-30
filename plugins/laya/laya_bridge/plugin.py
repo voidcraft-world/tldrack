@@ -45,6 +45,7 @@ from typing import Any
 from laya_bridge import card_files, files, guard, lab_jobs, review, review_data, study, vote_count, voters
 from laya_bridge.landing import LandingError, LandingLog, clean_landing
 from laya_bridge.kev_live import KevLive
+from laya_bridge.opus_votes import OpusVotes
 from laya_bridge.envelope import Refusal, error_response, ok_body, refusal_response
 from laya_bridge.ledger import Ledger, LedgerTagError, clean_react, clean_tag, daily
 from laya_bridge.ops import ops_state
@@ -263,6 +264,7 @@ class LayaPlugin:
         kev: KevLive | None = None,
         opus: voters.Voter | None = None,
     ) -> None:
+        self._context = context
         log = getattr(context, "log", None)
         self._log: Callable[[str], None] = log if callable(log) else (lambda _m: None)
         self._policy = guard.policy_for(
@@ -292,7 +294,7 @@ class LayaPlugin:
         #: Who runs each voter of `votes.VOTERS`, in that order.
         self._voters: dict[str, voters.Voter] = {
             "kev": self._kev,
-            "opus": opus or voters.NotHere("opus", "This version of the rack does not ask Opus yet", self._params_dir),
+            "opus": opus or OpusVotes(self._params_dir, getattr(context, "subscription_calls", None), self._log),
         }
         self._mount_voters()
 
@@ -398,7 +400,7 @@ class LayaPlugin:
             if method == "GET" and subpath in POLICY_GETS:
                 return self._policy_get(subpath, query or {})
             if posts:
-                return self._policy_post(subpath, body)
+                return self._policy_post(subpath, body, headers)
             return not_found()
         if subpath == RACK_GRADE:
             return 403, {"error": "forbidden", "detail": "only the agent rack, in process, records a rack grade"}
@@ -583,7 +585,7 @@ class LayaPlugin:
             return review.recent(base, query, loaded=loaded)
         return review.item(base, query, loaded=loaded)
 
-    def _policy_post(self, subpath: str, body: Any) -> tuple:
+    def _policy_post(self, subpath: str, body: Any, headers: Mapping[str, str] | None) -> tuple:
         if subpath in LIFECYCLE_POSTS:
             return self._lifecycle(subpath)
         if subpath == "/restart":
@@ -597,6 +599,8 @@ class LayaPlugin:
         if subpath == "/votes":
             try:
                 voter, on = voters.clean_switch(body)
+                if on and voter in voters.OPERATORS:
+                    self._require_operator(headers)
                 self._voters[voter].press(on)
             except Refusal as refusal:
                 return refusal_response(refusal, **review.NO_VOTES)
@@ -626,6 +630,13 @@ class LayaPlugin:
         status = self._kev.status()
         ungraded = vote_count.count(self._params_dir(), ("kev",)).ungraded
         return 200, ok_body(f"Kev: {status['state'].replace('_', ' ')}", status=status, ungraded=ungraded)
+
+    def _require_operator(self, headers: Mapping[str, str] | None) -> None:
+        """`Refusal` 403 `not_operator` for a request that is not a press on the operator's own page. A bridge that cannot tell
+        is refused too. How it tells: owned by `bridge/tldrack/decision_secret.py` — see the note there."""
+        refusal = getattr(self._context, "operator_refusal", None)
+        if not callable(refusal) or refusal(headers or {}) is not None:
+            raise Refusal(403, "not_operator", "Only the operator can switch this on, on the rack's own page")
 
     def _votes_reply(self) -> tuple:
         """`votesStatusResultSchema`, for the read and the switch, under the same promise as `_kev_reply`."""

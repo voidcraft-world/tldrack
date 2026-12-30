@@ -4,8 +4,8 @@ The rack's sessions are the operator's work, and `session_costs.py` counts those
 side: what the rack adds on top, so "is it worth running?" has a number. `GET /stats` serves both.
 
 ── A model call ────────────────────────────────────────────────────────────
-One row per headless call the BRIDGE makes, from the few places that make one: `claude_cli.run_agent` (names
-and the local-llm agents), `sandboxed_call.run_call` (reviews) and, through `ProfileRegistry.note_call`, the
+One row per headless call the BRIDGE makes, from the few places that make one: `claude_cli.run_agent` (names,
+the local-llm agents and Opus's votes beside Laya), `sandboxed_call.run_call` (reviews) and, through `ProfileRegistry.note_call`, the
 plugins that run `headless_call` themselves (branch briefs, the coordinator's ranking). The caller names its
 `feature`, a closed set here. A row holds counts, a profile id and a model id, and never any text. A call that ended
 without a result is a row too, `ok` 0 and its usage unknown: it may have been charged. `list_usd` is the
@@ -47,7 +47,7 @@ DAY = 24 * HOUR
 #: A longer range than this is served by the day: an hour is under a pixel wide there.
 HOURLY_DAYS = 7
 #: Who asked. A call that names none is `agents`: a program of the operator's, through local-llm.
-FEATURES = ("names", "reviews", "lessons", "briefs", "ranking", "agents")
+FEATURES = ("names", "reviews", "lessons", "briefs", "ranking", "agents", "votes")
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 _SCHEMA = """
