@@ -9,7 +9,12 @@
  *
  * Then how the browser speed case reads a late answer (`speed-browser.ts`): a LEAD's card whose state is held back, and a refresh
  * of PLANS that waits for the same route, beside one that is slow to read its own plans. The planted break: `requests` in
- * `speed-trace.ts` taken only from those that began after the press fails this at "the late answer is in the card's wait".
+ * `speed-trace.ts` taken only from those that began after the press fails this at "the late answer is in the card's wait". These
+ * are recorded with the journey's own rack page closed: owned by `trace_of` below — see the note there.
+ *
+ * Last, the 3D view, which waits for the terminal (`src/agent-rack/terminal-first.ts`). The planted break: `terminal_first.no_terminal()`
+ * in `AgentRackWindow.vue` called for a payload with no session that is not `reachable` starts it before the terminal, and fails
+ * "the 3D view comes after the terminal" at "cold".
  *
  * `+ NEW` here is the rack's create button. The sealed rack has one launch profile, so the button
  * reads `+ <start directory>` and opens a LAUNCH row of profile chips; the literal `+ NEW` chip is
@@ -18,11 +23,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, describe, test } from 'node:test';
-import type { Page } from 'playwright';
+import type { Browser, Page } from 'playwright';
+import { CAP_MS } from '../../src/agent-rack/terminal-first.ts';
+import { RACK_PREFS_KEY } from '../../src/config/rack-prefs.ts';
 import { FINDINGS_PAGE, PLANS_PAGE, PLAYBOOKS_PAGE, SETTINGS_PAGE } from '../../src/config/pages.ts';
+import { MESSAGE_TERMINAL_ATTACHED } from '../../src/events/messages.ts';
 import {
-    UI_TIMEOUT_MS, come_back, launched_lead, open_page, open_rack, push_plan, select_row, session_row, set_feature, snapshot, spawn_shell, stall_reads, start_rack, stop_rack,
-    watch, type Rack,
+    UI_TIMEOUT_MS, come_back, launched_lead, open_blank, open_page, open_rack, push_plan, select_row, session_row, set_feature, snapshot, spawn_shell, stall_reads, start_rack,
+    stop_rack, terminal_ready, watch, type Rack,
 } from './harness.ts';
 import { check_scene, next_refreshes, open_context, press_to_paint, record_trace } from './speed-browser.ts';
 
@@ -38,6 +46,7 @@ const PLAN = (JSON.parse(readFileSync(new URL('../../../schemas/tests/fixtures/p
 describe('the page loads', () => {
     let rack: Rack;
     let page: Page;
+    let browser: Browser;
 
     before(async () => {
         rack = await start_rack({ scene: true }); // the page as a new operator gets it
@@ -143,6 +152,25 @@ describe('the page loads', () => {
         for (const key of ['shared_memory', 'lead_lessons', 'adversarial_review', 'script_runner']) await set_feature(key, false);
     });
 
+    test('watch saw no console error, no failed request and no dialog', async () => {
+        await page.waitForTimeout(QUIET_MS);
+        assert.deepEqual(watch(page).problems(), []);
+    });
+
+    /** A trace is of the whole browser, and `speed-trace.ts` counts every page in it: this journey's own rack, which draws the 3D
+     *  view, was close to a second of "busy" in a wait that was not its own. So it is put away first, and `trace_of` holds that. */
+    test('the rack page is put away before anything is recorded', async () => {
+        browser = page.context().browser()!;
+        await page.close();
+    });
+
+    /** `record_trace`, of `recorded` alone. */
+    const trace_of = (recorded: Page, work: () => Promise<void>): ReturnType<typeof record_trace> => {
+        const open = browser.contexts().flatMap((context) => context.pages());
+        assert.deepEqual(open.map((one) => one.url()), [recorded.url()], 'another page would be counted in the trace');
+        return record_trace(browser, work);
+    };
+
     test('a late LEAD answer is in the wait of the press on the LEAD\'s row, and in no earlier one', async () => {
         await spawn_shell('plain');
         const lead = await launched_lead('lead');
@@ -150,7 +178,6 @@ describe('the page loads', () => {
         await lead.lead('escalate', { title: DECISION, detail: 'Both are written today.', blocking: false, assume: 'the first', options: ['The first', 'The second'] });
         // The 3D view is off here, unlike in the rest of this journey: which press an answer belongs to is no matter of how fast a
         // runner draws the scene.
-        const browser = page.context().browser()!;
         const context = await open_context(browser, rack.url, 'flat', { rows: 2, plans: 1 });
         const recorded = await context.newPage();
         watch(recorded);
@@ -158,7 +185,7 @@ describe('the page loads', () => {
         await recorded.goto(rack.url);
         await session_row(recorded, 'lead').waitFor({ timeout: UI_TIMEOUT_MS });
         await check_scene(recorded, 'flat');
-        const { journeys, unpaired } = await record_trace(browser, async () => {
+        const { journeys, unpaired } = await trace_of(recorded, async () => {
             await press_to_paint(recorded, [['plain', 'row_focused', 'plain']], () => select_row(recorded, 'plain'));
             // The page asks on its own beat: the press comes while an answer is already on its way.
             await recorded.waitForRequest((asked) => new URL(asked.url()).pathname === '/lead/state');
@@ -182,14 +209,13 @@ describe('the page loads', () => {
 
     test('a refresh of PLANS that waits for the LEAD\'s state is told from one that is slow to read its plans', async () => {
         await push_plan('/work/app/docs/plans/ledger.html', PLAN);
-        const browser = page.context().browser()!;
         const context = await open_context(browser, rack.url, 'flat', { rows: 2, plans: 1 });
         const plans = await context.newPage();
         watch(plans);
         await plans.goto(`${rack.url}${PLANS_PAGE}`);
         await plans.locator('.plans__tile').waitFor({ timeout: UI_TIMEOUT_MS });
         const trace_one = async () => {
-            const { journeys } = await record_trace(browser, async () => { await next_refreshes(plans, 'refresh', 1); });
+            const { journeys } = await trace_of(plans, async () => { await next_refreshes(plans, 'refresh', 1); });
             assert.deepEqual(journeys.map(({ id }) => id), ['refresh-1']);
             return journeys[0]!;
         };
@@ -221,8 +247,112 @@ describe('the page loads', () => {
         await context.close();
     });
 
-    test('watch saw no console error, no failed request and no dialog', async () => {
-        await page.waitForTimeout(QUIET_MS);
-        assert.deepEqual(watch(page).problems(), []);
+    const SCENE_SECTION = '.canvas-section[aria-label="3D office"]';
+    const SCENE = `${SCENE_SECTION} .office__stage canvas`;
+    const SCENE_CHUNK = /\/assets\/AgentOfficeView-[^/]+\.js$/;
+    /** When this document's terminal first said that it is attached, and when it asked for the 3D view's code. */
+    interface Order {
+        attached: number | null;
+        asked: number | null;
+        sections: number;
+    }
+    /** A rack page with the 3D view on that writes down what a load does, for each document it opens. */
+    async function noted_page(): Promise<Page> {
+        const noted = await open_blank();
+        // The scene at its lightest: a runner draws it on its CPU (docs/TESTING.md), and when it comes is all that is asked here.
+        await noted.addInitScript(([message, key, prefs]) => {
+            if (window.top !== window || location.protocol === 'about:') return; // a blank page has no storage
+            localStorage.setItem(key!, prefs!);
+            const heard = window as unknown as { __attached?: number };
+            window.addEventListener('message', ({ data }) => {
+                if (data?.type === message) heard.__attached ??= performance.now();
+            });
+        }, [MESSAGE_TERMINAL_ATTACHED, RACK_PREFS_KEY, JSON.stringify({ office: true, office_quality: 'light' })]);
+        return noted;
+    }
+    const order_of = (noted: Page): Promise<Order> =>
+        noted.evaluate(
+            ([chunk, section]) => ({
+                attached: (window as unknown as { __attached?: number }).__attached ?? null,
+                asked: performance.getEntriesByType('resource').find(({ name }) => new RegExp(chunk!).test(new URL(name).pathname))?.startTime ?? null,
+                sections: document.querySelectorAll(section!).length,
+            }),
+            [SCENE_CHUNK.source, SCENE_SECTION],
+        );
+
+    test('the 3D view comes after the terminal, once and in its own place: cold, reloaded and by a link', async () => {
+        const noted = await noted_page();
+        for (const [how, go] of [
+            ['cold', () => noted.goto(rack.url)],
+            ['reloaded', () => noted.reload()],
+            ['a link to a session', async () => { await noted.goto('about:blank'); await noted.goto(`${rack.url}#session=plain`); }],
+        ] as const) {
+            // Held, so that the place is measured before the view is in it.
+            let release = (): void => undefined;
+            const held = new Promise<void>((go_on) => (release = go_on));
+            await noted.route((url) => SCENE_CHUNK.test(url.pathname), async (route) => { await held; await route.continue(); });
+            const asked = noted.waitForRequest((request) => SCENE_CHUNK.test(new URL(request.url()).pathname), { timeout: UI_TIMEOUT_MS });
+            await go();
+            await asked;
+            const before = await noted.locator(SCENE_SECTION).boundingBox();
+            release();
+            await noted.locator(SCENE).waitFor({ state: 'visible', timeout: UI_TIMEOUT_MS });
+            const order = await order_of(noted);
+            assert.ok(order.attached !== null && order.asked !== null && order.asked > order.attached, `${how}: ${JSON.stringify(order)}`);
+            assert.deepEqual([order.sections, await noted.locator('.office__stage canvas').count()], [1, 1], how);
+            assert.deepEqual(await noted.locator(SCENE_SECTION).boundingBox(), before, `${how}: the place moved`);
+            await noted.unroute((url) => SCENE_CHUNK.test(url.pathname));
+        }
+        await terminal_ready(noted, 'plain');
+        assert.deepEqual(watch(noted).problems(), []);
+        await noted.close();
+    });
+
+    test('a press on Office or on 3D view does not wait for the terminal', async () => {
+        for (const press of [
+            async (noted: Page) => noted.getByRole('button', { name: 'Office', exact: true }).first().click(),
+            async (noted: Page) => {
+                const toggle = noted.getByRole('group', { name: 'View controls' }).getByRole('button', { name: '3D view' });
+                await toggle.click();
+                await toggle.click();
+            },
+        ]) {
+            const noted = await noted_page();
+            // The longest wait for a terminal is far longer here, so a slow machine does not end it before the press.
+            await noted.addInitScript((cap) => {
+                const set = window.setTimeout.bind(window) as (run: TimerHandler, ms?: number, ...args: unknown[]) => number;
+                window.setTimeout = ((run: TimerHandler, ms?: number, ...args: unknown[]) => set(run, ms === cap ? 600_000 : ms, ...args)) as typeof window.setTimeout;
+            }, CAP_MS);
+            const release = await stall_reads(noted, '/token'); // ttyd's client asks for it before it opens its socket
+            await noted.goto(rack.url);
+            await session_row(noted, 'plain').waitFor({ timeout: UI_TIMEOUT_MS });
+            assert.equal((await order_of(noted)).asked, null, 'it was asked for before the terminal');
+            const asked = noted.waitForRequest((request) => SCENE_CHUNK.test(new URL(request.url()).pathname), { timeout: UI_TIMEOUT_MS });
+            await press(noted);
+            await asked;
+            assert.equal((await order_of(noted)).attached, null);
+            await release();
+            await noted.close();
+        }
+    });
+
+    test('a 3D view that does not load says so, leaves the rack in use, and loads on the next ask', async () => {
+        const noted = await noted_page();
+        const is_chunk = (url: URL): boolean => SCENE_CHUNK.test(url.pathname);
+        const refused: number[] = [];
+        await noted.route(is_chunk, async (route) => { refused.push(performance.now()); await route.abort(); });
+        await noted.goto(rack.url);
+        await noted.locator(SCENE_SECTION).getByText('3D VIEW DID NOT LOAD').waitFor({ timeout: UI_TIMEOUT_MS });
+        // One try can be two requests, the build's preload and the import: a second try is a later one.
+        assert.ok(refused.at(-1)! - refused[0]! > 900, `it was not tried again by itself: ${refused}`);
+        for (const name of ['lead', 'plain']) await select_row(noted, name);
+        await terminal_ready(noted, 'plain');
+        await noted.unroute(is_chunk);
+        const toggle = noted.getByRole('group', { name: 'View controls' }).getByRole('button', { name: '3D view' });
+        await toggle.click();
+        await noted.locator(SCENE_SECTION).waitFor({ state: 'detached', timeout: UI_TIMEOUT_MS });
+        await toggle.click();
+        await noted.locator(SCENE).waitFor({ state: 'visible', timeout: UI_TIMEOUT_MS });
+        await noted.close();
     });
 });

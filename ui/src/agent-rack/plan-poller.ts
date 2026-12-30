@@ -29,6 +29,7 @@ import type { PlansState, SyncedPlan } from '@tldrack/schemas/plan.ts';
 import { create_body_reader, fetch_plan_list, is_of_row, type PlanDetailRead, type PlanListRow, type RackPlans } from './plan-reads.ts';
 import { create_read_lane, poller_io, type PluginPoller, type PollerIoDeps } from './plugin-poller.ts';
 import type { BaseUrl } from './worktree-client.ts';
+import { when_idle as browser_idle } from '../utils/when-idle.ts';
 
 /** They live in `plan-reads.ts`: the PLANS page draws a plan too, and must not load this poller for them. */
 export { in_part, type PlansInPart, type RackPlans } from './plan-reads.ts';
@@ -36,8 +37,6 @@ export { in_part, type PlansInPart, type RackPlans } from './plan-reads.ts';
 const PLANS_POLL_MS = 4000;
 /** Bodies held at most, the opened one among them. */
 export const HELD_MAX = 8;
-/** A page that is never idle still reads ahead, this long after it wanted to. */
-const IDLE_WITHIN_MS = 1000;
 
 export interface PlansPollerDeps extends PollerIoDeps {
     base_url: BaseUrl;
@@ -57,11 +56,6 @@ export interface PlansPoller extends PluginPoller<RackPlans> {
      *  `opened` reads may have moved, then draw `state()`: what is there now is taken as drawn, and only the body that lands
      *  calls `on_change`. */
     look: () => void;
-}
-
-function browser_idle(run: () => void): void {
-    if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: IDLE_WITHIN_MS });
-    else setTimeout(run, 0);
 }
 
 /** A body, and the row that it answers. Its own revision may be newer than that row's: the list then catches up with it. */
