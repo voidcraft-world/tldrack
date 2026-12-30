@@ -6,10 +6,10 @@
   - live tmux state (`tmux list-panes -a`): which sessions exist, whether one is
     attached, the active pane's working directory, and the active pane's title
     (Claude Code writes progress there);
-  - attached clients (`tmux list-clients`): the tty of each terminal window showing
-    a session, so a caller can FOCUS an existing window instead of opening a new
-    one. Panes and clients are distinct objects — a detached session has panes but
-    no clients — which is why this is a second query rather than more `-F` fields;
+  - attached clients: the tty of each terminal window showing a session, so a caller
+    can FOCUS an existing window instead of opening a new one. They ride in the pane
+    listing (`TMUX_CLIENTS_FIELD`), read in the same instant. `tmux list-clients` is
+    asked only when that listing cannot say (`pane_clients`);
   - the in-memory StatusStore: per-session Claude state (`busy | attention | free`)
     with age, exactly as `GET /status` returns it.
 
@@ -46,6 +46,7 @@ from tldrack.profiles import (
     clean_runner_trial,
 )
 from tldrack.session_lineage import LINEAGE_OPTION, parse_lineage
+from tldrack.tmux_reader import read_tmux
 
 # Moved here from main.py so this module has no import back into main (main
 # imports snapshot). main.py re-imports the name to keep its own usages working.
@@ -66,8 +67,12 @@ TMUX_MODELS_FIELD = "#{" + MODEL_OPTION + "} #{" + SUBAGENT_MODEL_OPTION + "}"
 TMUX_JOB_FIELD = "#{?pane_start_command,#{?pane_dead,exited,#{pane_current_command}},}"
 # Unstamped agent CLIs can precede their first hook. Claude can report its version as its executable.
 INTERACTIVE_COMMAND = re.compile(r"-?(?:sh|bash|zsh|fish|dash|ksh|tcsh|csh|nu|pwsh|claude|codex|agy|gemini|[0-9]+(?:[.][0-9]+)+)")
+#: The names of the clients attached to the session, joined by commas. A client on a terminal is named by its tty, any other
+#: `client-<pid>`. A tmux from before this field answers "" for it, also where somebody is attached: `parse_client_names`.
+TMUX_CLIENTS_FIELD = "#{session_attached_list}"
 TMUX_PANE_FORMAT = TMUX_FIELD_SEP.join(
     (
+        TMUX_CLIENTS_FIELD,
         TMUX_JOB_FIELD,
         # The script runner trial's opt-in (`rack_script/trial.py`): the lineage id it was granted
         # to, "" when none. Leading, like the rest.
@@ -136,6 +141,13 @@ def parse_launch_models(raw: str) -> tuple[str | None, str | None]:
     return clean_launch_model(model), clean_launch_model(subagent)
 
 
+def parse_client_names(raw: str, attached: bool) -> list[str] | None:
+    """`TMUX_CLIENTS_FIELD` → the ttys of the session's clients, as `parse_tmux_clients` gives them; None when tmux did not say."""
+    if attached and not raw:
+        return None
+    return list(dict.fromkeys(name for name in raw.split(",") if name.startswith("/")))
+
+
 def parse_tmux_panes(output: str) -> dict[str, dict]:
     """Parse `tmux list-panes -a -F TMUX_PANE_FORMAT` stdout into per-session info.
 
@@ -150,12 +162,13 @@ def parse_tmux_panes(output: str) -> dict[str, dict]:
     `cwd` is the active pane's working directory, which is how a session maps to a
     project/worktree — nothing else in the payload identifies one. A dead pane
     adds `exited: True` and `exit_code` (int or None); a running one carries
-    neither key.
+    neither key. `client_ttys` is there when the listing said who is attached.
     """
     result: dict[str, dict] = {}
     active_locked: set[str] = set()  # sessions whose active pane we already captured
     for line in output.splitlines():
-        fields = line.split(TMUX_FIELD_SEP, 13)
+        fields = line.split(TMUX_FIELD_SEP, 14)
+        client_names = fields.pop(0) if len(fields) == 15 else None
         command = fields.pop(0) if len(fields) == 14 else ""
         runner_trial = None
         if len(fields) == 13:
@@ -196,6 +209,9 @@ def parse_tmux_panes(output: str) -> dict[str, dict]:
             # Re-validated: any process on the machine can `tmux set-option`.
             "profile": pane_profile if PROFILE_ID_RE.fullmatch(pane_profile) else None,
         }
+        client_ttys = parse_client_names(client_names, attached) if client_names is not None else None
+        if client_ttys is not None:
+            result[session_name]["client_ttys"] = client_ttys
         if command and not INTERACTIVE_COMMAND.fullmatch(os.path.basename(command)):
             result[session_name]["job_command"] = True
         if lineage is not None:
@@ -399,13 +415,7 @@ def parse_pane_sessions(output: str) -> dict[str, str]:
 def list_tmux_pane_sessions() -> dict[str, str]:
     """Every live pane's current session, or `{}` when tmux cannot answer."""
     try:
-        result = subprocess.run(
-            ["tmux", "list-panes", "-a", "-F", TMUX_PANE_SESSION_FORMAT],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=PANE_SESSIONS_TIMEOUT_SECONDS,
-        )
+        result = read_tmux("list-panes", "-a", "-F", TMUX_PANE_SESSION_FORMAT, timeout=PANE_SESSIONS_TIMEOUT_SECONDS)
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return {}
     if result.returncode != 0:
@@ -452,12 +462,7 @@ class PaneSessionCache:
 def list_tmux_sessions() -> dict[str, dict]:
     """Enumerate live tmux sessions, or `{}` if there's no server / no tmux."""
     try:
-        result = subprocess.run(
-            ["tmux", "list-panes", "-a", "-F", TMUX_PANE_FORMAT],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        result = read_tmux("list-panes", "-a", "-F", TMUX_PANE_FORMAT)
     except FileNotFoundError:
         return {}  # tmux not installed (status-only mode can reach here)
     if result.returncode != 0:
@@ -474,13 +479,7 @@ def read_tmux_sessions() -> dict[str, dict] | None:
     """`list_tmux_sessions` for a caller that acts on a session's ABSENCE: None when tmux could not be read, so that a
     failure is never taken for "that session is gone". No server is an answer: `{}`."""
     try:
-        result = subprocess.run(
-            ["tmux", "list-panes", "-a", "-F", TMUX_PANE_FORMAT],
-            capture_output=True,
-            text=True,
-            timeout=TMUX_READ_TIMEOUT_SECONDS,
-            check=False,
-        )
+        result = read_tmux("list-panes", "-a", "-F", TMUX_PANE_FORMAT, timeout=TMUX_READ_TIMEOUT_SECONDS)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode != 0:
@@ -488,20 +487,22 @@ def read_tmux_sessions() -> dict[str, dict] | None:
     return parse_tmux_panes(result.stdout)
 
 
+def pane_clients(panes: dict[str, dict]) -> dict[str, list[str]] | None:
+    """session → ttys as the listing of `panes` read them, or None when it left out who is attached somewhere: then
+    `list_tmux_clients` is the answer. Pure."""
+    if any(pane["attached"] and "client_ttys" not in pane for pane in panes.values()):
+        return None
+    return {session: pane["client_ttys"] for session, pane in panes.items() if pane.get("client_ttys")}
+
+
 def list_tmux_clients() -> dict[str, list[str]]:
     """Enumerate attached tmux clients as session → ttys, or `{}` if none/no server.
 
-    Separate from `list_tmux_sessions` because panes and clients are different
-    objects: `list-panes` cannot report a client tty, and a detached session has
-    panes but no clients. An empty result is the common case, not an error.
+    A command of its own, for a tmux whose pane listing cannot name them
+    (`pane_clients`). An empty result is the common case, not an error.
     """
     try:
-        result = subprocess.run(
-            ["tmux", "list-clients", "-F", TMUX_CLIENT_FORMAT],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        result = read_tmux("list-clients", "-F", TMUX_CLIENT_FORMAT)
     except FileNotFoundError:
         return {}  # tmux not installed (status-only mode can reach here)
     if result.returncode != 0:
@@ -548,7 +549,7 @@ def merge_snapshot(
     Every row carries all twenty-one keys. Store fields (state/age_seconds/message/
     activity/tasks/model/usage/state_source, and Laya's verdict, `VERDICT_ROW_KEYS`)
     come from StatusStore; title/attached/cwd come from tmux,
-    client_ttys from `list_tmux_clients`. A session in only one source gets defaults
+    client_ttys from `pane_clients`. A session in only one source gets defaults
     for the other: tmux-only → state `"unknown"`, age None, message None, activity
     None, tasks None, model None, usage None; store-only → title None, attached False, cwd None.
 
