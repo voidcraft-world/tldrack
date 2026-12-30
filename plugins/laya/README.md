@@ -81,7 +81,7 @@ the notes there.
 The contract of a silent second vote: while the operator has it switched on, the decision study's frozen
 `kev-0.8b-tuned` also answers each agent turn that finishes, and the turns where its ✅ differs from Laya's are listed to
 grade. Off by default. Laya keeps every mark, cut, label and answer. The shapes, files and rules below are in place;
-**no route here is mounted and no process runs yet**. What it compares, what counts, the sample and the score: owned by
+**no route here is mounted yet, and nothing starts the reader**. What it compares, what counts, the sample and the score: owned by
 `laya_bridge/kev_votes.py` — see the note there. Wire shapes: `schemas/src/laya-review.ts` § Kev beside Laya.
 
 | route | guard | what |
