@@ -26,31 +26,18 @@
  * Free of the DOM: it runs under bare `node --test`.
  */
 import type { PlansState, SyncedPlan } from '@tldrack/schemas/plan.ts';
-import { fetch_plan_detail, fetch_plan_list, type PlanDetailRead, type PlanListRow } from './plan-reads.ts';
+import { fetch_plan_detail, fetch_plan_list, type PlanDetailRead, type PlanListRow, type RackPlans } from './plan-reads.ts';
 import { create_read_lane, poller_io, type PluginPoller, type PollerIoDeps } from './plugin-poller.ts';
 import type { BaseUrl } from './worktree-client.ts';
+
+/** They live in `plan-reads.ts`: the PLANS page draws a plan too, and must not load this poller for them. */
+export { in_part, type PlansInPart, type RackPlans } from './plan-reads.ts';
 
 const PLANS_POLL_MS = 4000;
 /** Bodies held at most, the opened one among them. */
 export const HELD_MAX = 8;
 /** A page that is never idle still reads ahead, this long after it wanted to. */
 const IDLE_WITHIN_MS = 1000;
-
-/** Every plan in part, and the opened one whole. The others that are held whole are not in it: no row draws them. A plan's row is a summary: it has no step, and is never passed on as a plan. */
-export interface PlansInPart {
-    plans: PlanListRow[];
-    /** Null while no plan is opened, and until the opened one's body is here. */
-    opened: SyncedPlan | null;
-    /** The last read of the opened plan's body gave none. The next poll asks again. */
-    opened_failed: boolean;
-}
-
-/** The plans in a rack payload. `opened` tells the two apart. */
-export type RackPlans = PlansState | PlansInPart;
-
-export function in_part(plans: RackPlans): plans is PlansInPart {
-    return 'opened' in plans;
-}
 
 export interface PlansPollerDeps extends PollerIoDeps {
     base_url: BaseUrl;

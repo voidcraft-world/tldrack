@@ -172,3 +172,20 @@ export function fetch_plan_detail(
 ): Promise<PlanDetailRead | null> {
     return fetch_plugin_state(base_url, plans_path({ key, known }), (body) => parse_plan_detail(body, key, known), fetch_impl);
 }
+
+/** Every plan in part, and the opened one whole. The others that the rack holds whole (`plan-poller.ts`) are not in it: no row
+ *  draws them. A plan's row is a summary: it has no step, and is never passed on as a plan. */
+export interface PlansInPart {
+    plans: PlanListRow[];
+    /** Null while no plan is opened, and until the opened one's body is here. */
+    opened: SyncedPlan | null;
+    /** The last read of the opened plan's body gave none. The next poll asks again. */
+    opened_failed: boolean;
+}
+
+/** The plans in a rack payload. `opened` tells the two apart. */
+export type RackPlans = PlansState | PlansInPart;
+
+export function in_part(plans: RackPlans): plans is PlansInPart {
+    return 'opened' in plans;
+}

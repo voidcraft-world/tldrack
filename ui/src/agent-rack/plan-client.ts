@@ -29,8 +29,7 @@ import {
 } from '@tldrack/schemas/plan.ts';
 import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 import { run_progress } from './lead-client.ts';
-import { in_part, type RackPlans } from './plan-poller.ts';
-import type { PlanListRow } from './plan-reads.ts';
+import { in_part, type PlanListRow, type RackPlans } from './plan-reads.ts';
 import type { BaseUrl, FetchImpl } from './worktree-client.ts';
 
 export type { PlanAskRequest, PlansState, PlanStepStatus, SyncedPlan };
