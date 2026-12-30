@@ -8,6 +8,11 @@
  * sample cards, and both are states the operator has to see.
  */
 import {
+    KEV_DIFFERENCES_MAX,
+    kevDifferencesSchema,
+    kevStatusResultSchema,
+    type KevDifferences,
+    type KevStatusResult,
     layaLabRequestSchema,
     layaVerifierResultSchema,
     layaVerifierPublishSchema,
@@ -284,6 +289,17 @@ export function load_review_recent(
         if (view.session.since !== null) query.set('since', String(view.session.since));
     }
     return get_route('review/recent', `?${query}`, reviewRecentSchema);
+}
+
+/** Kev beside Laya: what it is doing, and how many differing turns wait for a grade. It starts nothing. */
+export function load_kev_status(): Promise<LayaCall<KevStatusResult>> {
+    return get_route('kev', '', kevStatusResultSchema);
+}
+
+/** The turns where Kev and Laya differ, the agreed sample among them, and the running score. */
+export function load_kev_differences(limit: number): Promise<LayaCall<KevDifferences>> {
+    const n = Math.max(1, Math.min(KEV_DIFFERENCES_MAX, Math.trunc(limit)));
+    return get_route('review/kev', `?limit=${n}`, kevDifferencesSchema);
 }
 
 export function load_review_item(surface: string, key: string): Promise<LayaCall<ReviewItemResult>> {

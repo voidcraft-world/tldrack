@@ -2,7 +2,7 @@
     <section ref="root_el" class="rl" :class="{ 'rl--embedded': embedded }" aria-label="Recent decisions">
         <!-- The ONE live region: a grade, a move to another conversation, a failure. Never behind a v-if or a Teleport, so
              a change inside it is announced (a region mounted with its text already in it is not). -->
-        <p class="rl-sr" role="status" aria-live="polite">{{ announce }}</p>
+        <p class="lr-sr" role="status" aria-live="polite">{{ announce }}</p>
         <div class="lr-stats rl-strip">
             <span class="lr-fig">{{ tally.reviewed }} / {{ tally.n }} reviewed</span>
             <details class="rl-filters">
@@ -323,24 +323,12 @@
                                                 title="Take back this list’s last answer"
                                                 @undo="undo"
                                             />
-                                            <button
-                                                v-for="v in RECENT_VERDICTS"
-                                                :key="v.verdict"
-                                                type="button"
-                                                class="board-btn lr-grade"
-                                                :class="{ 'is-on': operator_verdict(row) === v.verdict }"
-                                                :data-verdict="v.verdict"
-                                                :aria-pressed="operator_verdict(row) === v.verdict"
-                                                :disabled="in_flight || row.reference_open === null"
-                                                :title="row.reference_open === null ? 'No current card holds this text' : v.title"
-                                                @click.stop="answer(row, v.verdict)"
-                                            >
-                                                <span class="fui-corner tl"></span><span class="fui-corner br"></span>
-                                                <span class="lr-grade__label"
-                                                    >{{ v.label }}<kbd class="fui-key">{{ v.key }}</kbd></span
-                                                >
-                                                <span v-if="explain" class="lr-grade__cap">{{ v.caption }}</span>
-                                            </button>
+                                            <LayaGradeButtons
+                                                :row="row"
+                                                :disabled="in_flight"
+                                                :explain="explain"
+                                                @grade="(verdict) => void answer(row, verdict)"
+                                            />
                                             <!-- What it says, seen; `announce` above is what assistive tech hears. -->
                                             <div
                                                 class="lr-status"
@@ -393,7 +381,7 @@ import VerifierCard from './VerifierCard.vue';
  * Message text renders through `AgentMessage.vue` (sanitized markdown: owned by `agent-markdown.ts` — see the note
  * there), never as `v-html` here.
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch, type Ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import type { HistoryThreads, HistoryTurn } from '@tldrack/schemas/agent-history.ts';
 import {
     type ReviewHeldRow,
@@ -405,10 +393,11 @@ import {
 import type { TopicLabelsView } from '@tldrack/schemas/topic-labels.ts';
 
 import PanelDownState from './PanelDownState.vue';
-import { fail_text, load_review_recent, post_review_answer, post_review_undo } from '../decide/laya-review-client.ts';
+import { fail_text, load_review_recent } from '../decide/laya-review-client.ts';
 import { local_access_state } from '../engine/terminal/local-network-gate.ts';
 import AgentMessage from './AgentMessage.vue';
 import LayaExampleButton from './LayaExampleButton.vue';
+import LayaGradeButtons from './LayaGradeButtons.vue';
 import LayaConversation from './LayaConversation.vue';
 import LayaDownState from './LayaDownState.vue';
 import LayaNameCard from './LayaNameCard.vue';
@@ -418,12 +407,11 @@ import LayaUndoButton from './LayaUndoButton.vue';
 import type { ReviewSession } from './open.ts';
 import { STUDY_HELD, deck_down } from './review-deck-model.ts';
 import { load_topic_labels } from './topic-labels-client.ts';
-import { use_laya_view } from './view-state.ts';
+import { use_row_grades } from './row-grading.ts';
+import { NARROW_PX, use_laya_view, use_narrow, use_size_into } from './view-state.ts';
 import {
     BAND_WORDS,
-    RECENT_VERDICTS,
     age_text,
-    answer_request,
     band_readouts,
     chip_text,
     drawn_note,
@@ -440,7 +428,6 @@ import {
     ts_age_text,
     verdict_chip,
     visible_rows,
-    with_answer,
     type RecentVerdict,
 } from './recent-model.ts';
 import {
@@ -500,8 +487,6 @@ const emit = defineEmits<{
 
 /** The preview's lines: the end of the closing message. */
 const PREVIEW_LINES = 6;
-/** Narrower than this, the grades leave the turn for the page's bottom bar (the deck's phone breakpoint). */
-const NARROW_PX = 560;
 /** One press walks at most this many older pages looking for a turn to grade, never the whole pool; NEXT TO GRADE
  *  looks further. */
 const AUTO_PAGES = 3;
@@ -517,7 +502,6 @@ const count_el = ref<HTMLElement | null>(null);
 const conv_el = ref<HTMLElement | null>(null);
 const bar_el = ref<HTMLElement | null>(null);
 const opened_id = ref<string | null>(null);
-const undo_stack = ref<{ answer_id: string; key: string }[]>([]);
 const now = ref(Date.now());
 /** How many verdicts this page was cut from; null from a bridge that predates EDGE. */
 const pool = ref<number | null>(null);
@@ -544,7 +528,7 @@ const announce = ref('');
 const name_view = ref<TopicLabelsView | null>(null);
 const name_error = ref<string | null>(null);
 const aliases = computed(() => name_view.value?.aliases ?? []);
-const is_narrow = ref(false);
+const is_narrow = use_narrow(root_el);
 const pinned_bar = computed(() => is_narrow.value && !props.embedded);
 
 const shown = computed(() => visible_rows(rows.value, band.value, unanswered_only.value));
@@ -685,6 +669,15 @@ const wakes = computed(() => {
  *  conversation's title twice. */
 const session_title = computed(() => review_title(props.session?.name, name_view.value?.shown, null));
 const surface_name = computed(() => props.surface ?? 'agent_open_work');
+/** The grade and its undo: owned by `row-grading.ts` — see the note there. */
+const grades = use_row_grades({
+    rows,
+    surface: () => surface_name.value,
+    in_flight,
+    status_line,
+    host: () => (pinned_bar.value ? bar_el.value : conv_el.value),
+});
+const { undo_stack } = grades;
 
 function score_title(row: ReviewRecentRow): string {
     const near = edge_note(row);
@@ -950,64 +943,18 @@ function toggle(row: ReviewRecentRow): void {
     opened_id.value = opened_id.value === row.decision_id ? null : row.decision_id;
 }
 
-/** One verdict on one row. A changed mind undoes the live answer first: the log keeps both, as the deck's UNDO does.
- *  Then the cursor moves on (`move_after_answer`), and a grade pressed from the keyboard keeps its focus. */
-async function answer(row: ReviewRecentRow, verdict: RecentVerdict): Promise<void> {
-    if (in_flight.value || operator_verdict(row) === verdict) return;
-    // The group is drawn on the cursor turn, so moving the cursor re-creates it: focus would fall to <body>.
-    const refocus = (document.activeElement as HTMLElement | null)?.closest('.lr-grades') ? verdict : null;
-    in_flight.value = true;
-    status_line.value = null;
-    try {
-        if (row.operator) {
-            const undone = await post_review_undo({ surface: surface_name.value, answer_id: row.operator.answer_id });
-            if (!undone.ok && undone.code !== 'already_undone' && undone.code !== 'unknown_answer') {
-                status_line.value = { ok: false, text: fail_text(undone) };
-                return;
-            }
-            undo_stack.value = undo_stack.value.filter((item) => item.answer_id !== row.operator?.answer_id);
-            rows.value = with_answer(rows.value, row.key, null);
+/** One verdict on one row, then the cursor moves on (`move_after_answer`). Who the conversation was is taken before the
+ *  answer moves anything (TO GRADE takes the turn out). */
+function answer(row: ReviewRecentRow, verdict: RecentVerdict): Promise<void> {
+    return grades.grade(
+        row,
+        verdict,
+        (): GradedAt => ({ ids: conv.value?.rows.map((r) => r.decision_id) ?? [], key: conv.value?.key ?? null, row, at: conv_at.value }),
+        (graded, operator) => {
+            const chip = verdict_chip({ band: row.band, operator });
+            return move_after_answer(graded, chip ? `Graded ${chip_text(chip)}` : 'Graded');
         }
-        let reference = row.reference_open;
-        for (let attempt = 0; attempt < 2; attempt++) {
-            const request = answer_request(row, surface_name.value, verdict, reference);
-            if (!request) return;
-            const got = await post_review_answer(request);
-            if (got.ok && got.data.answer) {
-                const ref = got.data.answer;
-                // Who the conversation was, taken before the answer moves anything (TO GRADE takes the turn out).
-                const was = conv.value;
-                const graded: GradedAt = { ids: was?.rows.map((r) => r.decision_id) ?? [], key: was?.key ?? null, row, at: conv_at.value };
-                rows.value = with_answer(rows.value, row.key, ref);
-                undo_stack.value = [...undo_stack.value, { answer_id: ref.answer_id, key: row.key }];
-                const chip = verdict_chip({ band: row.band, operator: ref });
-                await move_after_answer(graded, chip ? `Graded ${chip_text(chip)}` : 'Graded');
-                return;
-            }
-            if (!got.ok && got.code === 'reference_changed' && got.body?.card) {
-                // The verdict is the operator's own words; only its agree/flip encoding moves with the reference.
-                reference = got.body.card.reference.open;
-                continue;
-            }
-            // Answered elsewhere (the deck, another tab, the phone): shown as it is. The next page needs no correction
-            // for it: it starts at a place, not a count (`next_cursor`).
-            if (!got.ok && got.code === 'already_answered' && got.body?.answer) {
-                rows.value = with_answer(rows.value, row.key, got.body.answer);
-            }
-            status_line.value = { ok: false, text: got.ok ? got.data.message : fail_text(got) };
-            return;
-        }
-    } finally {
-        in_flight.value = false;
-        if (refocus) void restore_focus(refocus);
-    }
-}
-
-/** The same grade button on the group's new place, once it has mounted (the Teleport is `defer`). */
-async function restore_focus(verdict: RecentVerdict): Promise<void> {
-    await nextTick();
-    const host = pinned_bar.value ? bar_el.value : conv_el.value;
-    host?.querySelector<HTMLButtonElement>(`.lr-grades [data-verdict="${verdict}"]`)?.focus({ preventScroll: true });
+    );
 }
 
 /** Where the cursor goes after an answer (`thread-model.ts` `after_grade` owns the rule and its words): the
@@ -1035,24 +982,11 @@ async function move_after_answer(graded: GradedAt, text: string): Promise<void> 
         };
 }
 
-async function undo(): Promise<void> {
-    const top = undo_stack.value.at(-1);
-    if (!top || in_flight.value) return;
-    in_flight.value = true;
-    try {
-        const got = await post_review_undo({ surface: surface_name.value, answer_id: top.answer_id });
-        if (got.ok || got.code === 'already_undone' || got.code === 'unknown_answer') {
-            undo_stack.value = undo_stack.value.slice(0, -1);
-            rows.value = with_answer(rows.value, top.key, null);
-            const back = rows.value.find((r) => r.key === top.key && band_of_row.value.has(r.decision_id));
-            if (back) cursor_id.value = back.decision_id;
-            status_line.value = { ok: true, text: 'Answer taken back' };
-        } else {
-            status_line.value = { ok: false, text: fail_text(got) };
-        }
-    } finally {
-        in_flight.value = false;
-    }
+function undo(): Promise<void> {
+    return grades.undo((key) => {
+        const back = rows.value.find((r) => r.key === key && band_of_row.value.has(r.decision_id));
+        if (back) cursor_id.value = back.decision_id;
+    });
 }
 
 /** The last element pressed: a click into a code block that takes no focus leaves the keys on <body>, and this says the
@@ -1153,35 +1087,16 @@ watch(
     }
 );
 
-/** `el`'s rendered height into `--<name>` on the root, for what sticks or scrolls beside it: the pager bar's (the grade
- *  column, a turn scrolled to) and the pinned grade bar's (a turn scrolled to; 0 while it is hidden). */
-function size_into(el_ref: Ref<HTMLElement | null>, name: string): void {
-    let observer: ResizeObserver | null = null;
-    watch(el_ref, (el) => {
-        observer?.disconnect();
-        if (!el || typeof ResizeObserver === 'undefined') return;
-        observer = new ResizeObserver(([entry]) =>
-            root_el.value?.style.setProperty(name, `${Math.ceil(entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height)}px`)
-        );
-        observer.observe(el);
-    });
-    onBeforeUnmount(() => observer?.disconnect());
-}
-size_into(nav_el, '--lr-sticky-top');
-size_into(bar_el, '--lr-gradebar-h');
+use_size_into(root_el, nav_el, '--lr-sticky-top');
+use_size_into(root_el, bar_el, '--lr-gradebar-h');
 
 let clock: number | undefined;
-let sizer: ResizeObserver | null = null;
 
 onMounted(() => {
     window.addEventListener('keydown', on_key);
     window.addEventListener('pointerdown', on_press, true);
     // The ages read "4m"; a minute tick keeps them honest without refetching rows under the cursor.
     clock = window.setInterval(() => (now.value = Date.now()), 60_000);
-    if (root_el.value && typeof ResizeObserver !== 'undefined') {
-        sizer = new ResizeObserver(([entry]) => (is_narrow.value = entry.contentRect.width < NARROW_PX));
-        sizer.observe(root_el.value);
-    }
     void load();
 });
 
@@ -1189,7 +1104,6 @@ onBeforeUnmount(() => {
     window.removeEventListener('keydown', on_key);
     window.removeEventListener('pointerdown', on_press, true);
     window.clearInterval(clock);
-    sizer?.disconnect();
     stop_fresh();
 });
 </script>
@@ -1201,20 +1115,6 @@ onBeforeUnmount(() => {
     flex-direction: column;
     gap: 12px;
 }
-/* The live region: heard, not seen. */
-/* jscpd:ignore-start: the standard visually-hidden recipe, verbatim. */
-.rl-sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-    border: 0;
-}
-/* jscpd:ignore-end */
 .rl-filters {
     max-width: 100%;
 }
