@@ -37,9 +37,10 @@ which holds one agreed turn for every `DIFFER_PER_AGREED` differing ones. What i
 not ask who agreed, so for any comparison the turns it holds on which THAT comparison agrees are a uniform sample of all of
 them, also where the third model says otherwise. As turns arrive, one near its edge can leave it, and takes its grade along.
 
-THE ORDER (`listed`). Ungraded turns first: those where every local model that answered said ✅ and Opus did not (`missed`),
-since they may be work nobody saw; then the other differing ones, the agreed sample mixed in. Graded turns last. Each of the
-three newest first.
+THE ORDER (`listed`). Ungraded turns first: those where Laya said ✅ and Opus did not (`missed`), since the rack showed that ✅
+and it may be work nobody saw; then the other differing ones, the agreed sample mixed in. Graded turns last. Each of the three
+newest first. Kev has no say in `missed`, whether it said ✅, said "not ✅", is waiting or was not asked: the operator saw
+Laya's ✅ all the same, and a late vote of Kev's moves no turn out of it.
 
 THE SCORE (`score`) reads operator labels only, in three lines: Laya and Kev, Laya and Opus, and all three. A line
 counts only the turns that every voter in it answered, so with one voter on, its own line still counts. DONE and READ make a ✅ right, RUNNING and NEEDS YOU make "not ✅" right, and a SKIP counts for
@@ -196,10 +197,9 @@ class Turn:
     @property
     def group(self) -> str:
         """One of GROUPS."""
-        if not self.differs:
-            return "agreed"
-        local = all(said for who, said in self.said.items() if who != "opus")
-        return "missed" if local and self.said.get("opus") is False else "differ"
+        if self.said["laya"] and self.said.get("opus") is False:  # Kev is not asked: THE ORDER of the module note
+            return "missed"
+        return "differ" if self.differs else "agreed"
 
 
 @dataclass(frozen=True)

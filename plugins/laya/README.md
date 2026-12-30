@@ -120,8 +120,8 @@ it has not answered), `dropped` (turns it gave up: their text aged out, or Opus 
 **A row of the list** is a `/review/recent` row with `laya_checked`, `kev` and `opus` (each `null` or its p, cut, ✅ and
 time), `waiting` and `group`. A voter that is `null` and named in `waiting` has not answered yet; `null` and not named, it was
 not asked, because it was off when the turn finished or is off now. Neither counts as agreeing. `group` is also the order of the ungraded
-turns: `missed` first (Laya, and Kev if it answered, said ✅ and Opus did not), then `differ` and `agreed` (the sample of turns
-where all that answered agree) together. Graded turns come last. Each part is newest first.
+turns: `missed` first (Laya said ✅ and Opus did not, whatever Kev said or has not said yet), then `differ` and `agreed` (the
+sample of turns where all that answered agree) together. Graded turns come last. Each part is newest first.
 
 **The score** has three lines, `kev` (Laya and Kev), `opus` (Laya and Opus) and `all` (all three). Each counts only turns that
 every voter in it answered, so with one voter on, its own line still counts.

@@ -750,8 +750,8 @@ export const votesScoreSchema = z.object({
   }),
 });
 
-/** Why a turn is listed, which is also the order of the ungraded ones: `missed` first (every local model that answered said
- *  ✅ and Opus did not), then `differ` with `agreed`, the sample of turns where all that answered agree, mixed in. */
+/** Why a turn is listed, which is also the order of the ungraded ones: `missed` first (Laya said ✅ and Opus did not,
+ *  whatever Kev said or has not said yet), then `differ` with `agreed`, the sample of turns where all that answered agree, mixed in. */
 export const VOTE_GROUPS = ['missed', 'differ', 'agreed'] as const;
 /** One listed turn: a RECENT row, answered like one with `via: 'votes'`, and each model's answer on it. A voter that is null
  *  and in `waiting` has not answered yet; null and not in `waiting`, it was not asked: it was off when the turn finished, or

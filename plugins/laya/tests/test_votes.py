@@ -282,6 +282,26 @@ def test_a_late_opus_vote_turns_an_agreed_turn_into_a_missed_one(found):
     assert votes.ungraded(after.turns, answered) == SET["ungraded"] + 1
 
 
+def test_no_vote_of_kevs_moves_a_turn_into_or_out_of_the_missed_ones():
+    missed, laya_open = f"{2:016x}", f"{5:016x}"  # Laya ✅ and Opus not; Laya not ✅ and Opus ✅
+    alone = {turn.key: turn for turn in votes.compared({"opus": SET["opus"]}, SET["left_out"]).turns}
+    on, off = SWITCHES | {"kev": votes.Switch(on=True, since="2026-12-30T17:00:00.000000Z")}, SWITCHES | {"kev": votes.Switch()}
+    assert votes.waiting(alone[missed], on) == ["kev"] and votes.waiting(alone[missed], off) == []
+    for switches in (on, off):
+        assert votes.answers(alone[missed], switches)["group"] == "missed"
+        assert votes.answers(alone[laya_open], switches)["group"] == "differ"
+    for p, kev_said in ((0.08, True), (0.71, False)):
+        late = [
+            {**SET["kev"][0], "p": p, **{name: alone[key].served[name] for name in ("key", "decision_id", "at", "served_p")}}
+            for key in (missed, laya_open)
+        ]
+        after = votes.compared({"kev": late, "opus": SET["opus"]}, SET["left_out"])
+        turns = {turn.key: turn for turn in after.turns}
+        assert [turns[key].said["kev"] for key in (missed, laya_open)] == [kev_said] * 2
+        assert (turns[missed].group, turns[laya_open].group) == ("missed", "differ")
+        assert keys(votes.listed(after, lambda _key: False))[:7] == [f"{key:016x}" for key in (9, 8, 7, 6, 2, 1, 20)]
+
+
 def test_with_kev_alone_no_turn_is_a_missed_one_and_only_its_own_line_counts():
     alone = votes.compared({"kev": SET["kev"]}, SET["left_out"])
     assert not any(turn.group == "missed" for turn in alone.turns), "that takes an Opus that did not say it"
@@ -292,7 +312,7 @@ def test_with_kev_alone_no_turn_is_a_missed_one_and_only_its_own_line_counts():
 def test_with_opus_alone_the_list_works_and_only_its_own_line_counts():
     alone = votes.compared({"opus": SET["opus"]}, SET["left_out"])
     shown = votes.listed(alone, lambda _key: False)
-    # Laya is the only local model that answered, and hers of minute 20 differs. 13, 11 and 10 are the sample.
+    # Laya's answer of minute 20 is no ✅, so 20 differs and is not `missed`. 13, 11 and 10 are the sample.
     assert [int(key, 16) for key in keys(shown)] == [9, 8, 7, 6, 2, 1, 20, 13, 11, 10, 5, 4]
     score = votes.score(alone, LABELS)
     assert score["opus"] == {

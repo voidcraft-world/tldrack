@@ -97,7 +97,7 @@ export interface VotesSection<Row> {
 }
 
 const HEADS: Readonly<Record<VotesSection<unknown>['id'], { head: string; note: string | null }>> = {
-    missed: { head: `LOCAL MODELS SAID ${YES}, OPUS DID NOT`, note: 'This may be work that nobody saw. Grade these first.' },
+    missed: { head: `LAYA SAID ${YES}, OPUS DID NOT`, note: 'This may be work that nobody saw. Grade these first.' },
     other: { head: 'MORE TURNS TO GRADE', note: null },
     graded: { head: 'GRADED', note: null },
 };

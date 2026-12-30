@@ -435,8 +435,10 @@
                 <template v-if="view === 'votes'">
                     <p>
                         <strong>MODELS DISAGREE</strong> lists the turns where Laya and the extra voters, Kev and Opus, differ on the ✅,
-                        with a few where they agree mixed in. An extra vote draws no mark on the rack and trains nothing: only your grades
-                        are labels. Every answer is in sight while you grade, so the score is a guide and no proof.
+                        with a few where they agree mixed in. First come those where Laya said ✅ and Opus did not, whatever Kev said:
+                        the rack showed you that ✅, so it may be work that nobody saw. An extra vote draws no mark on the rack and
+                        trains nothing: only your grades are labels. Every answer is in sight while you grade, so the score is a guide
+                        and no proof.
                     </p>
                     <p>
                         <strong>Keys:</strong> D done · B read · R running · N needs you · S skip · U undo · J/K move · Enter open or close

@@ -200,10 +200,10 @@ async function list(voters = voters_of('waiting_for_batch', 'waiting_for_batch')
     return { view, calls, bridge_state, key, lines, on, writes };
 }
 
-test('each turn shows all three answers, what Opus alone doubted stands first, and an agreed one is not named before its grade', async () => {
+test('each turn shows all three answers, what Laya called done and Opus did not stands first, and an agreed one is not named before its grade', async () => {
     const { view, lines, on, key } = await list();
     expect(view.text()).toContain('No score yet');
-    expect(view.findAll('.kl-head').map((head) => head.text())).toEqual(['LOCAL MODELS SAID ✅, OPUS DID NOT', 'MORE TURNS TO GRADE']);
+    expect(view.findAll('.kl-head').map((head) => head.text())).toEqual(['LAYA SAID ✅, OPUS DID NOT', 'MORE TURNS TO GRADE']);
     expect(view.findAll('.kl-part').map((part) => part.findAll('.kl-turn').length)).toEqual([1, 2]);
     expect(on()).toBe(0);
     expect(lines()[0]).toMatch(/Laya\s*✅.*Kev\s*✅.*Opus\s*not ✅/s);
