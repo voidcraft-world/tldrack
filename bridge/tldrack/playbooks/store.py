@@ -126,6 +126,7 @@ from tldrack.playbooks.wire import (
     folds,
     freed,
     joined,
+    loops,
     next_state,
     unready,
 )
@@ -529,6 +530,24 @@ def unsaved_steps(body: Body, usable: Collection[str]) -> list[str]:
     return [step["id"] for step in body["steps"] if step["kind"] == "agent" and step["directory"] not in usable]
 
 
+def unrepeatable(body: Body) -> list[str]:
+    """The last step of each loop. The wire has loops and no run repeats a step yet, so a run takes none of them: it would
+    pass once over what the operator wants repeated."""
+    return [loop["step"] for loop in loops(body["steps"])]
+
+
+def _runs_once(body: Body) -> None:
+    if repeats := unrepeatable(body):
+        said = "a step repeats (`again`), and this bridge cannot run a loop yet: take `again` out to run it once"
+        raise PlaybookRefused("not_runnable", said, {"steps": repeats})
+
+
+def _may_repeat(work: Mapping[str, Any], said: Verb) -> None:
+    """Only the last step of a loop asks for another round."""
+    if said.get("again") and "again" not in work:
+        raise PlaybookRefused("bad_state", "this step ends no loop, so there is no other round: finish it without `again`")
+
+
 def _new_id(prefix: str) -> str:
     return f"{prefix}-{secrets.token_hex(4)}"
 
@@ -723,6 +742,7 @@ class PlaybookStore:
             named = Body(**{**body, "steps": fresh})
             if empty := unready(named):
                 raise PlaybookRefused("not_runnable", "each new step says what to do", {"steps": empty})
+            _runs_once(named)
             if unsaved := unsaved_steps(named, usable):
                 raise PlaybookRefused("unknown_directory", "a step's directory is not a saved one", {"steps": unsaved})
             text = compact_json(made.body)
@@ -787,6 +807,7 @@ class PlaybookStore:
             empty = unready(body)
             if empty or not steps:
                 raise PlaybookRefused("not_runnable", "each step says what to do, and there is at least one", {"steps": empty})
+            _runs_once(body)
             unsaved = unsaved_steps(body, usable)
             if unsaved:
                 raise PlaybookRefused("unknown_directory", "a step's directory is not a saved one", {"steps": unsaved})
@@ -899,7 +920,7 @@ class PlaybookStore:
 
     # ── A step's agent ──
 
-    def _deliver(self, lineage: str | None, path: str, deliver: Callable[[str], Delivery] | None) -> Delivery | None:
+    def _deliver(self, lineage: str | None, said: FinishVerb, deliver: Callable[[str], Delivery] | None) -> Delivery | None:
         # Check ownership before reading any file. Never hold SQLite's writer while copying it.
         # verb rechecks the claim and state under the lock, including a concurrent skip or replay.
         with self.db.read() as conn:
@@ -907,17 +928,18 @@ class PlaybookStore:
             held = _held(conn, lineage)
             if not held or held.run["state"] != "open" or held.step["state"] not in ("starting", "running"):
                 return None
-            if not _step_of(json.loads(held.run["body"]), held.step["step"]).get("artifact"):
+            work = _step_of(json.loads(held.run["body"]), held.step["step"])
+            _may_repeat(work, said)
+            if not work.get("artifact"):
                 raise PlaybookRefused("bad_state", "this step has no planned artifact")
         if deliver is None:
             raise PlaybookRefused("bad_state", "Agent Canvas is required to deliver an artifact")
-        return deliver(path)
+        return deliver(said["artifact"])
 
     def verb(self, lineage: str | None, said: Verb, deliver: Callable[[str], Delivery] | None = None) -> dict[str, Any]:
         """What the session of this lineage says of the step it holds, and the reply without its `ok`. A verb proves that the
         session is there. Of `ask` this only says that it may: the question is the caller's to keep."""
-        path = cast(FinishVerb, said).get("artifact") if said["verb"] == "done" else None
-        delivery = self._deliver(lineage, path, deliver) if path else None
+        delivery = self._deliver(lineage, cast(FinishVerb, said), deliver) if said.get("artifact") else None
         with self.db.write() as conn:
             self._arrive(conn, lineage, "up")
             held = _held(conn, lineage)
@@ -938,6 +960,7 @@ class PlaybookStore:
                 return {"caveat": self._caveat(conn, step, cast(CaveatVerb, said))}
             if said["verb"] == "done":
                 text = cast(LineVerb, said)["text"]
+                _may_repeat(_step_of(json.loads(run["body"]), step["step"]), said)
                 self._settle(conn, held, "finish", "agent", text, delivery)
                 return {"result": text, "open": self._left_open(conn, step), "replayed": False}
             return {}

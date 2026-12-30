@@ -39,6 +39,7 @@ import {
   playbook_folds,
   playbook_freed,
   playbook_joined,
+  playbook_loops,
   playbook_next_state,
   playbook_unready,
 } from '../src/playbooks.ts';
@@ -234,6 +235,7 @@ export class ReferencePlaybooks {
     if (notes.some(({ step }) => !body.steps.some((one) => one.id === step))) return refuse('unknown_step');
     const unready = playbook_unready(body);
     if (body.steps.length === 0 || unready.length > 0) return refuse('not_runnable', { steps: unready });
+    if (repeats(body).length > 0) return refuse('not_runnable', { steps: repeats(body) });
     const unsaved = this.unsaved(body);
     if (unsaved.length > 0) return refuse('unknown_directory', { steps: unsaved });
     const seq = this.runs.size + 1;
@@ -328,6 +330,7 @@ export class ReferencePlaybooks {
     if (joined === null || !same(joined.waits, waits)) return refuse('bad_state');
     const fresh = { ...body, steps: joined.body.steps.filter((step) => joined.added.includes(step.id)) };
     if (playbook_unready(fresh).length > 0) return refuse('not_runnable', { steps: playbook_unready(fresh) });
+    if (repeats(fresh).length > 0) return refuse('not_runnable', { steps: repeats(fresh) });
     if (this.unsaved(fresh).length > 0) return refuse('unknown_directory', { steps: this.unsaved(fresh) });
     run.body = joined.body;
     run.steps.push(...joined.added.map(new_step));
@@ -387,6 +390,7 @@ export class ReferencePlaybooks {
         this.questions.set(step.lineage!, verb.text);
         return ok();
       default:
+        if (verb.again && agent_step(run.body, step.step)!.again === undefined) return refuse('bad_state');
         this.settle(target, 'finish', 'agent', verb.text, at);
         return ok({ result: step.result, open: open(), replayed: false });
     }
@@ -412,7 +416,7 @@ export class ReferencePlaybooks {
   }
 
   private brief({ run, step }: Target): Answer {
-    const { title, kind: _kind, id, after, position: _position, directory: _directory, ...work } = agent_step(run.body, step.step)!;
+    const { title, kind: _kind, id, after, position: _position, directory: _directory, again: _again, ...work } = agent_step(run.body, step.step)!;
     const before = after.map((name) => {
       const { state, result } = run.steps.find((one) => one.step === name)!;
       return { title: run.body.steps.find((one) => one.id === name)!.title, state: state as 'done' | 'skipped', result };
@@ -605,6 +609,9 @@ export class ReferencePlaybooks {
 const alone = (run: StoredRun, step: string) => !!run.added?.some((one) => one.step === step && one.saved_as !== step);
 
 const new_step = (step: string): StoredStep => ({ step, state: 'waiting', rev: 1, attempt: 0, note: null, lineage: null, result: null, by: null, started_at: null, ended_at: null, sub_steps: [], caveats: [] });
+
+/** The last step of each loop: no run repeats a step yet, so a run takes none. */
+const repeats = (body: PlaybookBody) => playbook_loops(body.steps).map(({ step }) => step);
 
 const states_of = (run: StoredRun) => new Map(run.steps.map(({ step, state }) => [step, state]));
 

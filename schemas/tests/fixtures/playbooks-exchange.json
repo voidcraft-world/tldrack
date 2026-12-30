@@ -1,5 +1,5 @@
 {
-  "about": "Every request, reply, refusal and state change of playbooks. Owner: schemas/src/playbooks.ts. `scenarios`: each starts from an empty store and is replayed in order; every status and reply must match (a refusal’s wording is the bridge’s own). A step is one request, or one thing the bridge does itself: act (POST /playbooks/action), verb (POST /playbook/step), propose (POST /playbook/draft), read (GET /playbooks?), skills (GET /playbooks/skills?), claim (the engine asks for a step to start, with the lineage made for it and the directories other work holds), start (that session is there: `up`, or never came: `lost`), live (every live session from now on, no reply), hears (what a session asks, no reply), hold (why a ready step does not start, no reply) and row (what the snapshot says of a session). `as` is who asks: the operator with the decision secret, a key of `sessions`, or a stranger. `at` is the clock. `off`: the switch is off for this step alone. `starts`: the session DESCRIBE IT gets, null when no account can start one. `times`: the verb is sent so often, with # in its text as the count from 1, and the reply is the last one’s. Ids are given from P-00000001, RUN-00000001 and DRAFT-00000001 onward. {\"$\": name} stands for a body of `bodies`: as it is `written` in a request, `whole` in a reply. `accepted` and `refused` change one place, `at`, of a request in `requests`: to `value`, to a text `repeat`ed, to a list `fill`ed with so many copies with # as the count from 1, or `absent`. `refused_at` is the place the refusal names. `reads` are queries every parser refuses. `others` are replies no scenario can lead to. `waves`, `layouts`, `joins` and `folds` are four rules worked out. Playbooks, directories and text are invented.",
+  "about": "Every request, reply, refusal and state change of playbooks. Owner: schemas/src/playbooks.ts. `scenarios`: each starts from an empty store and is replayed in order; every status and reply must match (a refusal’s wording is the bridge’s own). A step is one request, or one thing the bridge does itself: act (POST /playbooks/action), verb (POST /playbook/step), propose (POST /playbook/draft), read (GET /playbooks?), skills (GET /playbooks/skills?), claim (the engine asks for a step to start, with the lineage made for it and the directories other work holds), start (that session is there: `up`, or never came: `lost`), live (every live session from now on, no reply), hears (what a session asks, no reply), hold (why a ready step does not start, no reply) and row (what the snapshot says of a session). `as` is who asks: the operator with the decision secret, a key of `sessions`, or a stranger. `at` is the clock. `off`: the switch is off for this step alone. `starts`: the session DESCRIBE IT gets, null when no account can start one. `times`: the verb is sent so often, with # in its text as the count from 1, and the reply is the last one’s. Ids are given from P-00000001, RUN-00000001 and DRAFT-00000001 onward. {\"$\": name} stands for a body of `bodies`: as it is `written` in a request, `whole` in a reply. `accepted` and `refused` change one place, `at`, of a request in `requests`: to `value`, to a text `repeat`ed, to a list `fill`ed with so many copies with # as the count from 1, or `absent`. `refused_at` is the place the refusal names. `reads` are queries every parser refuses. `others` are replies no scenario can lead to. `waves`, `loops`, `layouts`, `joins` and `folds` are five rules worked out. `looping` are runs of a playbook with a loop, which no scenario leads to while a bridge refuses to run one. Playbooks, directories and text are invented.",
   "world": {
     "directories": [{"label":"Recipe box","path":"/srv/projects/recipe-box"},{"label":"Tide table","path":"/srv/projects/tide-table"},{"label":"Garden map","path":"/srv/projects/garden-map"},{"label":"Star chart","path":"/srv/projects/star-chart"}],
     "skills": {
@@ -96,6 +96,18 @@
     "joining_silent": {
       "written": {"format":"tldrack-playbook/1","title":"Tidy two projects","steps":[{"id":"S1","kind":"agent","title":"Tidy the recipe box","directory":"/srv/projects/recipe-box","instruction":"Sort the notes by name."},{"id":"S2","kind":"agent","title":"Tidy the tide table","directory":"/srv/projects/tide-table","instruction":"Sort the notes by date.","after":["S1"]},{"id":"S4","kind":"agent","title":"Air the map","directory":"/srv/projects/garden-map","after":["S1"]}]},
       "whole": {"format":"tldrack-playbook/1","title":"Tidy two projects","summary":"","learn":"ask","steps":[{"kind":"agent","id":"S1","title":"Tidy the recipe box","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort the notes by name.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"S2","title":"Tidy the tide table","after":["S1"],"position":{"x":320,"y":0},"directory":"/srv/projects/tide-table","instruction":"Sort the notes by date.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"S4","title":"Air the map","after":["S1"],"position":{"x":320,"y":160},"directory":"/srv/projects/garden-map","instruction":"","skills":[],"ask_first":false,"caveats":[],"usual":[]}]}
+    },
+    "looped": {
+      "written": {"format":"tldrack-playbook/1","title":"Bake until it is right","steps":[{"id":"mix","kind":"agent","title":"Mix the dough","directory":"/srv/projects/recipe-box","instruction":"Mix it."},{"id":"fix","kind":"agent","title":"Fix what is wrong","directory":"/srv/projects/recipe-box","instruction":"Fix what the last tasting named. The first time, bake it.","after":["mix"]},{"id":"look","kind":"you","title":"Look at the crust","after":["fix"]},{"id":"taste","kind":"agent","title":"Taste it","directory":"/srv/projects/recipe-box","instruction":"Taste it, and say what is wrong.","after":["look"],"again":{"from":"fix","rounds":4}},{"id":"note","kind":"agent","title":"Write down the recipe","directory":"/srv/projects/garden-map","instruction":"Write it down.","after":["taste"]}]},
+      "whole": {"format":"tldrack-playbook/1","title":"Bake until it is right","summary":"","learn":"ask","steps":[{"kind":"agent","id":"mix","title":"Mix the dough","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Mix it.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"fix","title":"Fix what is wrong","after":["mix"],"position":{"x":320,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Fix what the last tasting named. The first time, bake it.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"you","id":"look","title":"Look at the crust","after":["fix"],"position":{"x":640,"y":0}},{"kind":"agent","id":"taste","title":"Taste it","after":["look"],"position":{"x":960,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Taste it, and say what is wrong.","skills":[],"ask_first":false,"caveats":[],"usual":[],"again":{"from":"fix","rounds":4}},{"kind":"agent","id":"note","title":"Write down the recipe","after":["taste"],"position":{"x":1280,"y":0},"directory":"/srv/projects/garden-map","instruction":"Write it down.","skills":[],"ask_first":false,"caveats":[],"usual":[]}]}
+    },
+    "looped_not": {
+      "written": {"format":"tldrack-playbook/1","title":"Bake until it is right","steps":[{"id":"mix","kind":"agent","title":"Mix the dough","directory":"/srv/projects/recipe-box","instruction":"Mix it."},{"id":"fix","kind":"agent","title":"Fix what is wrong","directory":"/srv/projects/recipe-box","instruction":"Fix what the last tasting named. The first time, bake it.","after":["mix"]},{"id":"look","kind":"you","title":"Look at the crust","after":["fix"]},{"id":"taste","kind":"agent","title":"Taste it","directory":"/srv/projects/recipe-box","instruction":"Taste it, and say what is wrong.","after":["look"]},{"id":"note","kind":"agent","title":"Write down the recipe","directory":"/srv/projects/garden-map","instruction":"Write it down.","after":["taste"]}]},
+      "whole": {"format":"tldrack-playbook/1","title":"Bake until it is right","summary":"","learn":"ask","steps":[{"kind":"agent","id":"mix","title":"Mix the dough","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Mix it.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"fix","title":"Fix what is wrong","after":["mix"],"position":{"x":320,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Fix what the last tasting named. The first time, bake it.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"you","id":"look","title":"Look at the crust","after":["fix"],"position":{"x":640,"y":0}},{"kind":"agent","id":"taste","title":"Taste it","after":["look"],"position":{"x":960,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Taste it, and say what is wrong.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"note","title":"Write down the recipe","after":["taste"],"position":{"x":1280,"y":0},"directory":"/srv/projects/garden-map","instruction":"Write it down.","skills":[],"ask_first":false,"caveats":[],"usual":[]}]}
+    },
+    "looped_more": {
+      "written": {"format":"tldrack-playbook/1","title":"Bake until it is right","steps":[{"id":"mix","kind":"agent","title":"Mix the dough","directory":"/srv/projects/recipe-box","instruction":"Mix it."},{"id":"fix","kind":"agent","title":"Fix what is wrong","directory":"/srv/projects/recipe-box","instruction":"Fix what the last tasting named. The first time, bake it.","after":["mix"]},{"id":"look","kind":"you","title":"Look at the crust","after":["fix"]},{"id":"taste","kind":"agent","title":"Taste it","directory":"/srv/projects/recipe-box","instruction":"Taste it, and say what is wrong.","after":["look"]},{"id":"note","kind":"agent","title":"Write down the recipe","directory":"/srv/projects/garden-map","instruction":"Write it down.","after":["taste"]},{"id":"weigh","kind":"agent","title":"Weigh it","directory":"/srv/projects/recipe-box","instruction":"Weigh it.","after":["note"],"again":{"from":"weigh","rounds":2}}]},
+      "whole": {"format":"tldrack-playbook/1","title":"Bake until it is right","summary":"","learn":"ask","steps":[{"kind":"agent","id":"mix","title":"Mix the dough","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Mix it.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"fix","title":"Fix what is wrong","after":["mix"],"position":{"x":320,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Fix what the last tasting named. The first time, bake it.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"you","id":"look","title":"Look at the crust","after":["fix"],"position":{"x":640,"y":0}},{"kind":"agent","id":"taste","title":"Taste it","after":["look"],"position":{"x":960,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Taste it, and say what is wrong.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"note","title":"Write down the recipe","after":["taste"],"position":{"x":1280,"y":0},"directory":"/srv/projects/garden-map","instruction":"Write it down.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"weigh","title":"Weigh it","after":["note"],"position":{"x":1600,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Weigh it.","skills":[],"ask_first":false,"caveats":[],"usual":[],"again":{"from":"weigh","rounds":2}}]}
     }
   },
   "scenarios": [
@@ -2799,6 +2811,97 @@
           "reply": {"ok":true,"result":"Watered.","open":[{"n":1,"text":"Bed 1","state":"todo"},{"n":2,"text":"Bed 2","state":"todo"},{"n":3,"text":"Bed 3","state":"todo"},{"n":4,"text":"Bed 4","state":"todo"},{"n":5,"text":"Bed 5","state":"todo"},{"n":6,"text":"Bed 6","state":"todo"},{"n":7,"text":"Bed 7","state":"todo"},{"n":8,"text":"Bed 8","state":"todo"},{"n":9,"text":"Bed 9","state":"todo"},{"n":10,"text":"Bed 10","state":"todo"},{"n":11,"text":"Bed 11","state":"todo"},{"n":12,"text":"Bed 12","state":"todo"},{"n":13,"text":"Bed 13","state":"todo"},{"n":14,"text":"Bed 14","state":"todo"},{"n":15,"text":"Bed 15","state":"todo"},{"n":16,"text":"Bed 16","state":"todo"},{"n":17,"text":"Bed 17","state":"todo"},{"n":18,"text":"Bed 18","state":"todo"},{"n":19,"text":"Bed 19","state":"todo"},{"n":20,"text":"Bed 20","state":"todo"},{"n":21,"text":"Bed 21","state":"todo"},{"n":22,"text":"Bed 22","state":"todo"},{"n":23,"text":"Bed 23","state":"todo"},{"n":24,"text":"Bed 24","state":"todo"},{"n":25,"text":"Bed 25","state":"todo"},{"n":26,"text":"Bed 26","state":"todo"},{"n":27,"text":"Bed 27","state":"todo"},{"n":28,"text":"Bed 28","state":"todo"},{"n":29,"text":"Bed 29","state":"todo"},{"n":30,"text":"Bed 30","state":"todo"},{"n":31,"text":"Bed 31","state":"todo"},{"n":32,"text":"Bed 32","state":"todo"},{"n":33,"text":"Bed 33","state":"todo"},{"n":34,"text":"Bed 34","state":"todo"},{"n":35,"text":"Bed 35","state":"todo"},{"n":36,"text":"Bed 36","state":"todo"},{"n":37,"text":"Bed 37","state":"todo"},{"n":38,"text":"Bed 38","state":"todo"},{"n":39,"text":"Bed 39","state":"todo"},{"n":40,"text":"Bed 40","state":"todo"}],"replayed":false}
         }
       ]
+    },
+    {
+      "name": "A loop is kept, and does not run yet",
+      "steps": [
+        {
+          "note": "A playbook with no loop",
+          "at": 1770000010,
+          "as": "operator",
+          "act": {"action":"save","if_rev":0,"body":{"$":"looped_not"}},
+          "status": 200,
+          "reply": {"ok":true,"playbook":{"id":"P-00000001","rev":1,"updated_at":1770000010,"archived":false,"open_run":null,"body":{"$":"looped_not"}}}
+        },
+        {
+          "note": "It runs",
+          "at": 1770000020,
+          "as": "operator",
+          "act": {"action":"run","id":"P-00000001","if_rev":1},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"looped_not"},"steps":[{"step":"mix","state":"ready","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"fix","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"look","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"taste","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"note","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[]},"replayed":false,"missing":[]}
+        },
+        {
+          "note": "Its first step",
+          "at": 1770000030,
+          "claim": {"run":"RUN-00000001","lineage":"a0a0a0a0-0000-4000-8000-000000000001"},
+          "status": 200,
+          "reply": {"step":"mix"}
+        },
+        {
+          "note": "Another round, from a step that ends no loop",
+          "at": 1770000040,
+          "as": "agent-1",
+          "verb": {"verb":"done","text":"Too dry.","again":true},
+          "status": 422,
+          "reply": {"ok":false,"code":"bad_state","error":"this step ends no loop"}
+        },
+        {
+          "note": "The step still runs, and ends as it always did",
+          "at": 1770000050,
+          "as": "agent-1",
+          "verb": {"verb":"done","text":"Mixed.","again":false},
+          "status": 200,
+          "reply": {"ok":true,"result":"Mixed.","open":[],"replayed":false}
+        },
+        {
+          "note": "A draft with one more step, which repeats itself",
+          "at": 1770000060,
+          "as": "other",
+          "propose": {"id":"P-00000001","if_rev":1,"body":{"$":"looped_more"}},
+          "status": 200,
+          "reply": {"ok":true,"draft":"DRAFT-00000001"}
+        },
+        {
+          "note": "It cannot join a run yet",
+          "at": 1770000070,
+          "as": "operator",
+          "act": {"action":"join","draft":"DRAFT-00000001","run":"RUN-00000001","if_rev":1,"waits":[],"save":false},
+          "status": 422,
+          "reply": {"ok":false,"code":"not_runnable","steps":["weigh"],"error":"a step repeats, and no run can yet"}
+        },
+        {
+          "note": "The run is stopped",
+          "at": 1770000080,
+          "as": "operator",
+          "act": {"action":"stop","run":"RUN-00000001","if_rev":1},
+          "status": 200,
+          "reply": {"ok":true,"run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"stopped","note":null,"started_at":1770000020,"ended_at":1770000080,"rev":2,"body":{"$":"looped_not"},"steps":[{"step":"mix","state":"done","rev":4,"attempt":1,"note":null,"result":"Mixed.","by":"agent","started_at":1770000030,"ended_at":1770000050,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":null}},{"step":"fix","state":"ready","rev":2,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"look","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"taste","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"note","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[]}}
+        },
+        {
+          "note": "The loop is saved",
+          "at": 1770000090,
+          "as": "operator",
+          "act": {"action":"save","id":"P-00000001","if_rev":1,"body":{"$":"looped"}},
+          "status": 200,
+          "reply": {"ok":true,"playbook":{"id":"P-00000001","rev":2,"updated_at":1770000090,"archived":false,"open_run":null,"body":{"$":"looped"}}}
+        },
+        {
+          "note": "What changed is that a step repeats",
+          "at": 1770000100,
+          "read": "id=P-00000001",
+          "status": 200,
+          "reply": {"playbook":{"id":"P-00000001","rev":2,"updated_at":1770000090,"archived":false,"open_run":null,"body":{"$":"looped"}},"versions":[{"rev":2,"at":1770000090,"by":"operator","run":null,"back_to":null,"previous":1,"changes":{"fields":[],"steps":[{"step":"taste","title":"Taste it","change":"changed","fields":["again"]}]}},{"rev":1,"at":1770000010,"by":"operator","run":null,"back_to":null,"previous":null,"changes":{"fields":[],"steps":[{"step":"mix","title":"Mix the dough","change":"added","fields":[]},{"step":"fix","title":"Fix what is wrong","change":"added","fields":[]},{"step":"look","title":"Look at the crust","change":"added","fields":[]},{"step":"taste","title":"Taste it","change":"added","fields":[]},{"step":"note","title":"Write down the recipe","change":"added","fields":[]}]}}],"next_before":null}
+        },
+        {
+          "note": "It does not run yet, and the step that repeats is named",
+          "at": 1770000110,
+          "as": "operator",
+          "act": {"action":"run","id":"P-00000001","if_rev":2},
+          "status": 422,
+          "reply": {"ok":false,"code":"not_runnable","steps":["taste"],"error":"a step repeats, and no run can yet"}
+        }
+      ]
     }
   ],
   "requests": {
@@ -2823,7 +2926,8 @@
     "caveat": {"verb":"caveat","text":"Two have no name","again":true},
     "ask": {"verb":"ask","text":"May I drop one?"},
     "finish": {"verb":"done","text":"Sorted."},
-    "propose": {"id":"P-00000001","if_rev":1,"body":{"format":"tldrack-playbook/1","title":"Sort everything","summary":"","learn":"ask","steps":[{"id":"S1","kind":"agent","title":"Sort the recipes","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort them.","skills":["tidy-notes"],"ask_first":false,"caveats":["One has no name"],"usual":["Sort the soups"]},{"id":"S2","kind":"you","title":"Look at it","after":["S1"],"position":{"x":320,"y":0}}]}}
+    "propose": {"id":"P-00000001","if_rev":1,"body":{"format":"tldrack-playbook/1","title":"Sort everything","summary":"","learn":"ask","steps":[{"id":"S1","kind":"agent","title":"Sort the recipes","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Sort them.","skills":["tidy-notes"],"ask_first":false,"caveats":["One has no name"],"usual":["Sort the soups"]},{"id":"S2","kind":"you","title":"Look at it","after":["S1"],"position":{"x":320,"y":0}}]}},
+    "loop": {"action":"save","id":"P-00000001","if_rev":1,"body":{"format":"tldrack-playbook/1","title":"Bake until it is right","summary":"","learn":"ask","steps":[{"kind":"agent","id":"mix","title":"Mix the dough","after":[],"position":{"x":0,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Mix it.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"agent","id":"fix","title":"Fix what is wrong","after":["mix"],"position":{"x":320,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Fix what the last tasting named. The first time, bake it.","skills":[],"ask_first":false,"caveats":[],"usual":[]},{"kind":"you","id":"look","title":"Look at the crust","after":["fix"],"position":{"x":640,"y":0}},{"kind":"agent","id":"taste","title":"Taste it","after":["look"],"position":{"x":960,"y":0},"directory":"/srv/projects/recipe-box","instruction":"Taste it, and say what is wrong.","skills":[],"ask_first":false,"caveats":[],"usual":[],"again":{"from":"fix","rounds":4}},{"kind":"agent","id":"note","title":"Write down the recipe","after":["taste"],"position":{"x":1280,"y":0},"directory":"/srv/projects/garden-map","instruction":"Write it down.","skills":[],"ask_first":false,"caveats":[],"usual":[]}]}}
   },
   "accepted": [
     {"why":"A join that nothing waits for","of":"join","at":["waits"],"value":[]},
@@ -2866,7 +2970,15 @@
     {"why":"y at the end of the board","of":"save","at":["body","steps",0,"position","y"],"value":-100000},
     {"why":"An accept of the draft as it is","of":"accept","at":["body"],"absent":true},
     {"why":"A caveat that says nothing of the next run","of":"caveat","at":["again"],"absent":true},
-    {"why":"The last number a sub-step can have","of":"move","at":["n"],"value":40}
+    {"why":"The last number a sub-step can have","of":"move","at":["n"],"value":40},
+    {"why":"A loop of one step","of":"loop","at":["body","steps",3,"again","from"],"value":"taste"},
+    {"why":"A loop from the first step","of":"loop","at":["body","steps",3,"again","from"],"value":"mix"},
+    {"why":"The fewest rounds","of":"loop","at":["body","steps",3,"again","rounds"],"value":2},
+    {"why":"The most rounds","of":"loop","at":["body","steps",3,"again","rounds"],"value":10},
+    {"why":"Two loops side by side","of":"loop","at":["body","steps",0,"again"],"value":{"from":"mix","rounds":2}},
+    {"why":"A step after a step that is before the loop","of":"loop","at":["body","steps",4,"after"],"value":["taste","mix"]},
+    {"why":"A result that asks for another round","of":"finish","at":["again"],"value":true},
+    {"why":"A result that asks for none","of":"finish","at":["again"],"value":false}
   ],
   "refused": [
     {"why":"A title one character too long","of":"save","at":["body","title"],"repeat":["x",121],"refused_at":"action.body.title"},
@@ -3083,7 +3195,23 @@
     {"why":"delete at rev 0","of":"delete","at":["if_rev"],"value":0,"refused_at":"action.if_rev"},
     {"why":"delete of a run","of":"delete","at":["id"],"value":"RUN-00000001","refused_at":"action.id"},
     {"why":"An action there is not","of":"archive","at":["action"],"value":"erase","refused_at":"action.action"},
-    {"why":"No action","of":"archive","at":["action"],"absent":true,"refused_at":"action.action"}
+    {"why":"No action","of":"archive","at":["action"],"absent":true,"refused_at":"action.action"},
+    {"why":"A loop from a step that is not there","of":"loop","at":["body","steps",3,"again","from"],"value":"bake","refused_at":"action.body.steps.3.again.from"},
+    {"why":"A loop from a step that comes after it","of":"loop","at":["body","steps",3,"again","from"],"value":"note","refused_at":"action.body.steps.3.again.from"},
+    {"why":"A loop from a step beside it","of":"loop","at":["body","steps",3,"after"],"value":["mix"],"refused_at":"action.body.steps.3.again.from"},
+    {"why":"Two loops that share a step","of":"loop","at":["body","steps",1,"again"],"value":{"from":"fix","rounds":2},"refused_at":"action.body.steps.3.again"},
+    {"why":"A step outside a loop that follows a step inside it","of":"loop","at":["body","steps",4,"after"],"value":["taste","fix"],"refused_at":"action.body.steps.4.after.1"},
+    {"why":"A loop of one round","of":"loop","at":["body","steps",3,"again","rounds"],"value":1,"refused_at":"action.body.steps.3.again.rounds"},
+    {"why":"A loop of eleven rounds","of":"loop","at":["body","steps",3,"again","rounds"],"value":11,"refused_at":"action.body.steps.3.again.rounds"},
+    {"why":"Rounds with a fraction","of":"loop","at":["body","steps",3,"again","rounds"],"value":2.5,"refused_at":"action.body.steps.3.again.rounds"},
+    {"why":"A loop from a malformed id","of":"loop","at":["body","steps",3,"again","from"],"value":"1st step","refused_at":"action.body.steps.3.again.from"},
+    {"why":"A loop that waits between rounds","of":"loop","at":["body","steps",3,"again","every"],"value":60,"refused_at":"action.body.steps.3.again"},
+    {"why":"Null for a loop","of":"loop","at":["body","steps",3,"again"],"value":null,"refused_at":"action.body.steps.3.again"},
+    {"why":"A YOU step that ends a loop","of":"loop","at":["body","steps",2,"again"],"value":{"from":"fix","rounds":2},"refused_at":"action.body.steps.2"},
+    {"why":"A loop with no first step","of":"loop","at":["body","steps",3,"again","from"],"absent":true,"refused_at":"action.body.steps.3.again.from"},
+    {"why":"A loop of no said rounds","of":"loop","at":["body","steps",3,"again","rounds"],"absent":true,"refused_at":"action.body.steps.3.again.rounds"},
+    {"why":"Another round that is no switch","of":"finish","at":["again"],"value":"yes","refused_at":"verb.again"},
+    {"why":"An operator’s done that asks for another round","of":"done","at":["again"],"value":true,"refused_at":"action"}
   ],
   "reads": [
     {"why":"a parameter there is not","read":"state=open"},
@@ -3123,6 +3251,22 @@
     {"why":"a loop beside a step that is in none","after":{"A":[],"B":["A","C"],"C":["B"]},"waves":null},
     {"why":"a step that follows itself","after":{"A":["A"]},"waves":null}
   ],
+  "loops": [
+    {"why":"no loop","steps":{"A":{"after":[]},"B":{"after":["A"]}},"loops":[]},
+    {"why":"a step that repeats itself","steps":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"B","rounds":2}},"C":{"after":["B"]}},"loops":[{"step":"B","from":"B","rounds":2,"steps":["B"]}]},
+    {"why":"from the step before","steps":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"loops":[{"step":"B","from":"A","rounds":3,"steps":["A","B"]}]},
+    {"why":"each step between, in the order of the body, whichever way it goes","steps":{"E":{"after":["C","D"],"again":{"from":"A","rounds":3}},"D":{"after":["B"]},"C":{"after":["A"]},"B":{"after":["A"]},"A":{"after":[]}},"loops":[{"step":"E","from":"A","rounds":3,"steps":["E","D","C","B","A"]}]},
+    {"why":"not what the loop only follows, nor what is beside it","steps":{"A":{"after":[]},"B":{"after":[]},"C":{"after":["A"]},"D":{"after":["B","C"],"again":{"from":"A","rounds":3}},"F":{"after":["D"]},"G":{"after":["B"]}},"loops":[{"step":"D","from":"A","rounds":3,"steps":["A","C","D"]}]},
+    {"why":"two of them","steps":{"A":{"after":[],"again":{"from":"A","rounds":2}},"B":{"after":["A"]},"C":{"after":["B"],"again":{"from":"B","rounds":10}}},"loops":[{"step":"A","from":"A","rounds":2,"steps":["A"]},{"step":"C","from":"B","rounds":10,"steps":["B","C"]}]},
+    {"why":"from a step that does not come before it","steps":{"A":{"after":[]},"B":{"after":[],"again":{"from":"A","rounds":3}}},"loops":[{"step":"B","from":"A","rounds":3,"steps":[]}]},
+    {"why":"from a step that is not there","steps":{"A":{"after":[],"again":{"from":"Z","rounds":3}}},"loops":[{"step":"A","from":"Z","rounds":3,"steps":[]}]}
+  ],
+  "looping": [
+    {"why":"Before its first round has begun","run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"looped"},"steps":[{"step":"mix","state":"ready","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"fix","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"look","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"taste","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"note","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[],"loops":[{"step":"taste","rounds":4,"round":1,"ended":null,"past":[]}]}},
+    {"why":"In its second round","run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"looped"},"steps":[{"step":"mix","state":"done","rev":4,"attempt":1,"note":null,"result":"Mixed.","by":"agent","started_at":1770000030,"ended_at":1770000050,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":null}},{"step":"fix","state":"running","rev":9,"attempt":2,"note":null,"result":null,"by":null,"started_at":1770000210,"ended_at":null,"sub_steps":[{"n":1,"text":"Lower the heat","state":"doing"}],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000004","name":"vc-4"}},{"step":"look","state":"waiting","rev":4,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"taste","state":"waiting","rev":6,"attempt":1,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"note","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[],"loops":[{"step":"taste","rounds":4,"round":2,"ended":null,"past":[{"round":1,"steps":[{"step":"fix","state":"done","result":"Baked it.","started_at":1770000060,"ended_at":1770000120,"sub_steps":[{"n":1,"text":"Heat the oven","state":"done"},{"n":2,"text":"Bake it","state":"done"}],"caveats":[{"text":"The oven runs hot","again":true}]},{"step":"look","state":"done","result":null,"started_at":null,"ended_at":1770000130,"sub_steps":[],"caveats":[]},{"step":"taste","state":"done","result":"Not green: the crust is burnt.","started_at":1770000140,"ended_at":1770000200,"sub_steps":[],"caveats":[]}]}]}]}},
+    {"why":"Green in its third round: what follows may start","run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"open","note":null,"started_at":1770000020,"ended_at":null,"rev":1,"body":{"$":"looped"},"steps":[{"step":"mix","state":"done","rev":4,"attempt":1,"note":null,"result":"Mixed.","by":"agent","started_at":1770000030,"ended_at":1770000050,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":null}},{"step":"fix","state":"done","rev":15,"attempt":3,"note":null,"result":"Halved the salt.","by":"agent","started_at":1770000310,"ended_at":1770000340,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000005","name":null}},{"step":"look","state":"done","rev":9,"attempt":0,"note":null,"result":null,"by":"operator","started_at":null,"ended_at":1770000350,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"taste","state":"done","rev":15,"attempt":3,"note":null,"result":"It is right.","by":"agent","started_at":1770000360,"ended_at":1770000380,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000006","name":null}},{"step":"note","state":"ready","rev":2,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[],"loops":[{"step":"taste","rounds":4,"round":3,"ended":"green","past":[{"round":1,"steps":[{"step":"fix","state":"done","result":"Baked it.","started_at":1770000060,"ended_at":1770000120,"sub_steps":[{"n":1,"text":"Heat the oven","state":"done"},{"n":2,"text":"Bake it","state":"done"}],"caveats":[{"text":"The oven runs hot","again":true}]},{"step":"look","state":"done","result":null,"started_at":null,"ended_at":1770000130,"sub_steps":[],"caveats":[]},{"step":"taste","state":"done","result":"Not green: the crust is burnt.","started_at":1770000140,"ended_at":1770000200,"sub_steps":[],"caveats":[]}]},{"round":2,"steps":[{"step":"fix","state":"done","result":"Lowered the heat.","started_at":1770000210,"ended_at":1770000260,"sub_steps":[],"caveats":[]},{"step":"look","state":"skipped","result":null,"started_at":null,"ended_at":1770000270,"sub_steps":[],"caveats":[]},{"step":"taste","state":"done","result":"Not green: it is too salty.","started_at":1770000280,"ended_at":1770000300,"sub_steps":[],"caveats":[]}]}]}]}},
+    {"why":"Stopped in its second round","run":{"id":"RUN-00000001","seq":1,"playbook":"P-00000001","playbook_rev":1,"state":"stopped","note":null,"started_at":1770000020,"ended_at":1770000230,"rev":2,"body":{"$":"looped"},"steps":[{"step":"mix","state":"done","rev":4,"attempt":1,"note":null,"result":"Mixed.","by":"agent","started_at":1770000030,"ended_at":1770000050,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000001","name":null}},{"step":"fix","state":"running","rev":9,"attempt":2,"note":null,"result":null,"by":null,"started_at":1770000210,"ended_at":null,"sub_steps":[{"n":1,"text":"Lower the heat","state":"doing"}],"caveats":[],"needs":null,"line":null,"session":{"lineage":"a0a0a0a0-0000-4000-8000-000000000004","name":"vc-4"}},{"step":"look","state":"waiting","rev":4,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"taste","state":"waiting","rev":6,"attempt":1,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null},{"step":"note","state":"waiting","rev":1,"attempt":0,"note":null,"result":null,"by":null,"started_at":null,"ended_at":null,"sub_steps":[],"caveats":[],"needs":null,"line":null,"session":null}],"learned":[],"taught":[],"loops":[{"step":"taste","rounds":4,"round":2,"ended":"stopped","past":[{"round":1,"steps":[{"step":"fix","state":"done","result":"Baked it.","started_at":1770000060,"ended_at":1770000120,"sub_steps":[{"n":1,"text":"Heat the oven","state":"done"},{"n":2,"text":"Bake it","state":"done"}],"caveats":[{"text":"The oven runs hot","again":true}]},{"step":"look","state":"done","result":null,"started_at":null,"ended_at":1770000130,"sub_steps":[],"caveats":[]},{"step":"taste","state":"done","result":"Not green: the crust is burnt.","started_at":1770000140,"ended_at":1770000200,"sub_steps":[],"caveats":[]}]}]}]}}
+  ],
   "layouts": [
     {"why":"a column for each wave, a row for each step in it","steps":[{"id":"A","after":[]},{"id":"B","after":[]},{"id":"C","after":["A"]},{"id":"D","after":["C"]}],"places":[[0,0],[0,160],[320,0],[640,0]]},
     {"why":"never on top of a step that has a place","steps":[{"id":"N","after":[]},{"id":"M","after":["A"]},{"id":"A","after":[],"position":{"x":10,"y":20}},{"id":"B","after":[],"position":{"x":-300,"y":200}}],"places":[[0,480],[320,320],[10,20],[-300,200]]},
@@ -3142,7 +3286,11 @@
     {"why":"the name of one that joined alone, for other work","run":{"A":{"after":[]},"X":{"after":["A"],"title":"Weed"}},"added":[{"step":"X","saved_as":null}],"states":{"A":"running","X":"waiting"},"base":{"A":{"after":[]}},"draft":{"A":{"after":[]},"X":{"after":["A"],"title":"Rake"},"Y":{"after":["X"]}},"joined":{"after":{"A":[],"X":["A"],"X-2":["A"],"Y":["X-2"]},"places":[[0,140],[0,280]],"added":["X-2","Y"],"waits":[],"ids":{"A":"A","X":"X-2","Y":"Y"}}},
     {"why":"after a step of the playbook whose name one that joined alone has here","run":{"A":{"after":[]},"X":{"after":["A"],"title":"Weed"},"X-2":{"after":["A"],"title":"Rake"}},"added":[{"step":"X","saved_as":null},{"step":"X-2","saved_as":"X"}],"states":{"A":"done","X":"done","X-2":"running"},"base":{"A":{"after":[]},"X":{"after":["A"],"title":"Rake"}},"draft":{"A":{"after":[]},"X":{"after":["A"],"title":"Rake"},"Y":{"after":["X"]}},"joined":{"after":{"A":[],"X":["A"],"X-2":["A"],"Y":["X-2"]},"places":[[0,140]],"added":["Y"],"waits":[],"ids":{"A":"A","X":"X-2","Y":"Y"}}},
     {"why":"after a step of the playbook that is not here, though one that joined alone has its name","run":{"A":{"after":[]},"X":{"after":["A"],"title":"Weed"}},"added":[{"step":"X","saved_as":null}],"states":{"A":"done","X":"done"},"base":{"A":{"after":[]},"X":{"after":["A"],"title":"Rake"}},"draft":{"A":{"after":[]},"X":{"after":["A"],"title":"Rake"},"Y":{"after":["X"]}},"joined":null},
-    {"why":"a place that is taken, and the next one below it","run":{"A":{"after":[]},"B":{"after":["A"],"at":[320,0]}},"states":{"A":"done","B":"waiting"},"base":{"A":{"after":[]},"B":{"after":["A"],"at":[320,0]}},"draft":{"A":{"after":[]},"B":{"after":["A"],"at":[320,0]},"X":{"after":[],"at":[320,40]},"Y":{"after":[],"at":[640,0]},"Z":{"after":[],"at":[320,120]}},"joined":{"after":{"A":[],"B":["A"],"X":[],"Y":[],"Z":[]},"places":[[320,140],[640,0],[320,280]],"added":["X","Y","Z"],"waits":[],"ids":{"A":"A","B":"B","X":"X","Y":"Y","Z":"Z"}}}
+    {"why":"a place that is taken, and the next one below it","run":{"A":{"after":[]},"B":{"after":["A"],"at":[320,0]}},"states":{"A":"done","B":"waiting"},"base":{"A":{"after":[]},"B":{"after":["A"],"at":[320,0]}},"draft":{"A":{"after":[]},"B":{"after":["A"],"at":[320,0]},"X":{"after":[],"at":[320,40]},"Y":{"after":[],"at":[640,0]},"Z":{"after":[],"at":[320,120]}},"joined":{"after":{"A":[],"B":["A"],"X":[],"Y":[],"Z":[]},"places":[[320,140],[640,0],[320,280]],"added":["X","Y","Z"],"waits":[],"ids":{"A":"A","B":"B","X":"X","Y":"Y","Z":"Z"}}},
+    {"why":"a loop that joins, under the names it has here","run":{"A":{"after":[]},"X":{"after":["A"]}},"states":{"A":"done","X":"waiting"},"base":{"A":{"after":[]}},"draft":{"A":{"after":[]},"X":{"after":["A"]},"Y":{"after":["X"],"again":{"from":"X","rounds":3}}},"joined":{"after":{"A":[],"X":["A"],"X-2":["A"],"Y":["X-2"]},"again":{"Y":{"from":"X-2","rounds":3}},"places":[[0,140],[0,280]],"added":["X-2","Y"],"waits":[],"ids":{"A":"A","X":"X-2","Y":"Y"}}},
+    {"why":"a loop from a step the run does not have","run":{"A":{"after":[]}},"states":{"A":"running"},"base":{"A":{"after":[]},"B":{"after":[]}},"draft":{"A":{"after":[]},"B":{"after":[]},"X":{"after":["A"],"again":{"from":"B","rounds":3}}},"joined":null},
+    {"why":"after a step inside a loop of the run","run":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"states":{"A":"running","B":"waiting"},"base":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"draft":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}},"X":{"after":["A"]}},"joined":null},
+    {"why":"after the last step of a loop of the run","run":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"states":{"A":"running","B":"waiting"},"base":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}}},"draft":{"A":{"after":[]},"B":{"after":["A"],"again":{"from":"A","rounds":3}},"X":{"after":["B"]}},"joined":{"after":{"A":[],"B":["A"],"X":["B"]},"again":{"B":{"from":"A","rounds":3}},"places":[[0,140]],"added":["X"],"waits":[],"ids":{"A":"A","B":"B","X":"X"}}}
   ],
   "folds": [
     {"why":"a save a moment ago","by":"operator","run":null,"back_to":null,"pinned":false,"after":0,"folds":true},

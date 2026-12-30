@@ -12,6 +12,8 @@
  *   position is laid out (`playbook_laid_out`). Optional additions can stay absent on existing versions.
  * - **An order, not a schedule.** A step starts once every step in its `after` is settled. Which steps can go side by side
  *   (`playbook_waves`) is worked out from that and never stored.
+ * - **A loop repeats steps of one run** (`again`, `playbook_loops`): its last step says whether another round is needed. `after`
+ *   stays without a loop, so the order and the waves are those of one round. RUN approves the most rounds a loop may take.
  * - **A step's id is for good.** What a run learned finds its step again by id, so a page never gives a used id to a new step.
  * - **A playbook's `rev`** goes up by one with every version, and a body that is there already writes none. So a save or an
  *   undo sent twice is no conflict: the second one changes nothing and answers with the playbook, whatever its `if_rev`.
@@ -75,6 +77,9 @@ export const PLAYBOOK_ROW = 160;
 /** What an agent adds to its step in one run. */
 export const PLAYBOOK_SUB_STEPS_MAX = 40;
 export const PLAYBOOK_CAVEATS_MAX = 20;
+/** The rounds of a loop, the first pass among them. One round is no loop. */
+export const PLAYBOOK_ROUNDS_MIN = 2;
+export const PLAYBOOK_ROUNDS_MAX = 10;
 /** Sessions of one playbook run at work at once. */
 export const PLAYBOOK_SESSIONS_MAX = 3;
 /** One body as compact UTF-8 JSON, with every field. */
@@ -176,6 +181,13 @@ const after_schema = z.array(step_id_schema).max(PLAYBOOK_STEPS_MAX).refine(dist
 const skills_schema = z.array(z.string().regex(PLAYBOOK_SKILL_RE)).max(PLAYBOOK_SKILLS_MAX).refine(distinct, 'a skill is named once');
 const lines_schema = z.array(agent_line_schema).max(PLAYBOOK_LINES_MAX).refine(distinct, 'a line is there once');
 
+/**
+ * A step that ends a loop: `from` is the step a next round starts at, this one or one that comes before it, and `rounds` the
+ * most there can be, the first pass among them. Which steps repeat, and what may not be: `playbook_loops`, `loop_problems`.
+ */
+export const playbook_again_schema = z.strictObject({ from: step_id_schema, rounds: z.int().min(PLAYBOOK_ROUNDS_MIN).max(PLAYBOOK_ROUNDS_MAX) });
+export type PlaybookAgain = z.infer<typeof playbook_again_schema>;
+
 const step_fields = {
   id: step_id_schema,
   title: title_schema,
@@ -195,6 +207,8 @@ const agent_fields = {
   /** The parts this step usually has. */
   usual: lines_schema,
   artifact: title_schema.optional(),
+  /** Left out: the step ends no loop. */
+  again: playbook_again_schema.optional(),
 };
 export const playbook_you_step_schema = z.object({ kind: z.literal('you'), ...step_fields });
 export type PlaybookYouStep = z.infer<typeof playbook_you_step_schema>;
@@ -217,6 +231,68 @@ export function playbook_waves(steps: ReadonlyArray<Pick<PlaybookStep, 'id' | 'a
   return waves;
 }
 
+/** What the order and the loops of a body are worked out from. */
+type Ordered = Pick<PlaybookStep, 'id' | 'after'> & { again?: PlaybookAgain | undefined };
+
+/** A loop of a body. `step` is its last step, the one with `again`, and `steps` is every step of it, in the order of the body. */
+export interface PlaybookLoop extends PlaybookAgain {
+  step: string;
+  steps: string[];
+}
+
+/**
+ * The loops of a body, in the order of their last steps. A loop is `from`, its last step, and each step that lies between
+ * them: one that follows `from` and that the last step follows, directly or through others. The engine and the board both ask
+ * this, and work it out nowhere else. A loop has no `steps` when its `from` does not come before its last step.
+ */
+export function playbook_loops(steps: readonly Ordered[]): PlaybookLoop[] {
+  const after = new Map(steps.map((step) => [step.id, step.after]));
+  /** A step and all that comes before it. */
+  const up_to = (id: string): Set<string> => {
+    const found = new Set([id]);
+    for (const one of found) for (const name of after.get(one) ?? []) found.add(name);
+    return found;
+  };
+  return steps.flatMap(({ id, again }) => {
+    if (again === undefined) return [];
+    const reached = up_to(id);
+    return [{ step: id, ...again, steps: steps.map((step) => step.id).filter((name) => reached.has(name) && up_to(name).has(again.from)) }];
+  });
+}
+
+/**
+ * What is wrong with the loops of a body whose `after` holds, each with its place under `steps`. Two loops share no step. And
+ * a step outside a loop follows none of its steps but the last: it would run between two rounds. A loop that breaks the first
+ * rule is not asked about the second.
+ */
+function loop_problems(steps: readonly Ordered[]): Array<{ path: Array<string | number>; message: string }> {
+  const found: Array<{ path: Array<string | number>; message: string }> = [];
+  const place = new Map(steps.map(({ id }, at) => [id, at]));
+  const loop_of = new Map<string, PlaybookLoop>();
+  const shared = new Set<PlaybookLoop>();
+  for (const loop of playbook_loops(steps)) {
+    const at = place.get(loop.step)!;
+    if (loop.steps.length === 0) {
+      found.push({ path: [at, 'again', 'from'], message: place.has(loop.from) ? 'names this step or one that comes before it' : 'names a step of this playbook' });
+      continue;
+    }
+    const others = loop.steps.flatMap((name) => loop_of.get(name) ?? []);
+    if (others.length > 0) {
+      found.push({ path: [at, 'again'], message: 'shares a step with another loop' });
+      for (const one of [loop, ...others]) shared.add(one);
+    }
+    for (const name of loop.steps) loop_of.set(name, loop);
+  }
+  steps.forEach(({ id, after }, at) => {
+    after.forEach((name, n) => {
+      const loop = loop_of.get(name);
+      if (loop === undefined || shared.has(loop) || name === loop.step || loop.steps.includes(id)) return;
+      found.push({ path: [at, 'after', n], message: 'names a step inside a loop: a step outside it follows the last one' });
+    });
+  });
+  return found;
+}
+
 /** Where a step of a written body may have no position yet. */
 type Unplaced<Step> = Step extends PlaybookStep ? Omit<Step, 'position'> & { position?: PlaybookPosition | undefined } : never;
 
@@ -236,8 +312,8 @@ export function playbook_laid_out(steps: ReadonlyArray<Unplaced<PlaybookStep>>):
   });
 }
 
-/** The rules between steps: ids that are there once, `after` that names steps of this body, and no loop. */
-function check_order(steps: ReadonlyArray<Pick<PlaybookStep, 'id' | 'after'>>, ctx: z.RefinementCtx): void {
+/** The rules between steps: ids that are there once, `after` that names steps of this body and has no loop, and those of `again`. */
+function check_order(steps: readonly Ordered[], ctx: z.RefinementCtx): void {
   const issue = (path: Array<string | number>, message: string) => ctx.addIssue({ code: 'custom', path: ['steps', ...path], message });
   const ids = new Set(steps.map(({ id }) => id));
   if (ids.size !== steps.length) return issue([], 'an id is there twice');
@@ -249,7 +325,9 @@ function check_order(steps: ReadonlyArray<Pick<PlaybookStep, 'id' | 'after'>>, c
       issue([at, 'after', place], 'names a step of this playbook');
     });
   });
-  if (known && playbook_waves(steps) === null) issue([], 'have a loop in `after`');
+  if (!known) return;
+  if (playbook_waves(steps) === null) return issue([], 'have a loop in `after`');
+  for (const { path, message } of loop_problems(steps)) issue(path, message);
 }
 
 const body_fields = {
@@ -305,7 +383,7 @@ export function playbook_unready({ steps }: Pick<PlaybookBody, 'steps'>): string
 // ── What changed ──────────────────────────────────────────────────────────────────────────────────────────────
 
 export const PLAYBOOK_CHANGED_FIELDS = ['title', 'summary', 'learn', 'parallel'] as const;
-export const PLAYBOOK_CHANGED_STEP_FIELDS = ['kind', 'title', 'after', 'position', 'directory', 'instruction', 'skills', 'ask_first', 'caveats', 'usual', 'artifact'] as const;
+export const PLAYBOOK_CHANGED_STEP_FIELDS = ['kind', 'title', 'after', 'position', 'directory', 'instruction', 'skills', 'ask_first', 'caveats', 'usual', 'artifact', 'again'] as const;
 export const PLAYBOOK_STEP_CHANGE_KINDS = ['added', 'removed', 'changed'] as const;
 
 export const playbook_step_change_schema = z
@@ -400,14 +478,15 @@ export const PLAYBOOK_RUN_CHANGES = {
 
 export const PLAYBOOK_STEP_STATES = ['waiting', 'ready', 'starting', 'running', 'done', 'skipped'] as const;
 export type PlaybookStepState = (typeof PLAYBOOK_STEP_STATES)[number];
-/** A settled step never changes again, and what follows it may go on. */
+/** A settled step never changes, but for a next round of its loop (`again`), and what follows it may go on. */
 export const PLAYBOOK_SETTLED = ['done', 'skipped'] as const satisfies readonly PlaybookStepState[];
 
 /**
  * Every change a run's step can make, and only while its run is open. The bridge's own: `free` (what it follows is
  * settled), `claim` (an agent step takes a new session's lineage, and one step is claimed once), `up` (that session is
- * there), `lost` (it never came). `finish` is its agent's `done`. `done`, `skip` and `retry` are the operator's. While a
- * session is being started (`starting`) no press applies: a moment later it runs, or it is `ready` again.
+ * there), `lost` (it never came), `again` (another round of its loop: every step of it at once, its last one too). `finish` is
+ * its agent's `done`. `done`, `skip` and `retry` are the operator's. While a session is being started (`starting`) no press
+ * applies: a moment later it runs, or it is `ready` again.
  */
 export const PLAYBOOK_STEP_CHANGES: Readonly<Record<string, Readonly<Partial<Record<PlaybookStepState, PlaybookStepState>>>>> = {
   free: { waiting: 'ready' },
@@ -418,8 +497,9 @@ export const PLAYBOOK_STEP_CHANGES: Readonly<Record<string, Readonly<Partial<Rec
   done: { ready: 'done', running: 'done' },
   skip: { waiting: 'skipped', ready: 'skipped', running: 'skipped' },
   retry: { running: 'ready' },
+  again: { done: 'waiting', skipped: 'waiting' },
 };
-export type PlaybookStepEvent = 'free' | 'claim' | 'up' | 'lost' | 'finish' | 'done' | 'skip' | 'retry';
+export type PlaybookStepEvent = 'free' | 'claim' | 'up' | 'lost' | 'finish' | 'done' | 'skip' | 'retry' | 'again';
 
 /** The state `event` leaves a step in, or null when it does not apply to `state` (`bad_state`). */
 export function playbook_next_state(state: PlaybookStepState, event: PlaybookStepEvent): PlaybookStepState | null {
@@ -451,6 +531,7 @@ export interface PlaybookJoined {
   /** By its id in the draft, the id in the run of each step that is there now. */
   ids: Map<string, string>;
 }
+const again_of = (step: PlaybookStep) => (step.kind === 'agent' ? step.again : undefined);
 const same_work = (one: PlaybookStep, other: PlaybookStep): boolean => {
   const work = (step: PlaybookStep) => [step.kind, step.title, ...(step.kind === 'agent' ? [step.directory, step.instruction, step.artifact] : [])];
   return same(work(one), work(other));
@@ -460,7 +541,7 @@ const same_work = (one: PlaybookStep, other: PlaybookStep): boolean => {
  * when neither that one nor the run has it. Nothing else of the draft reaches the run, but for one thing: a step of the run that
  * still waits also waits for the new ones that the draft puts before it. One that has begun does not. An id the run has already
  * gets a number, and a card gets a place that is free. Null: no step is new, one follows a step this run does not have, the run
- * would have too many, or they would wait for each other.
+ * would have too many, they would wait for each other, or the run would have a loop that breaks a rule (`loop_problems`).
  *
  * WHICH STEP OF THE RUN ONE OF THE DRAFT IS. An id is not enough, because the run can have got one of its own that the playbook
  * gave to another step since (`added`). A step of the playbook is the one the run started with, or the one that was saved under
@@ -496,7 +577,7 @@ export function playbook_joined(
   }
   for (const [id, name] of called) ids.set(id, name);
   if (fresh.length === 0 || run.steps.length + fresh.length > PLAYBOOK_STEPS_MAX) return null;
-  if (fresh.some(({ after }) => after.some((id) => !ids.has(id)))) return null;
+  if (fresh.some((step) => step.after.some((id) => !ids.has(id)) || (again_of(step) && !ids.has(again_of(step)!.from)))) return null;
   const before = new Map<string, string[]>();
   for (const { id, after } of draft.steps) {
     const at = ids.get(id);
@@ -516,9 +597,10 @@ export function playbook_joined(
     id: ids.get(step.id)!,
     after: step.after.map((id) => ids.get(id)!),
     position: playbook_clear_place(step.position, places),
+    ...(again_of(step) && { again: { ...again_of(step)!, from: ids.get(again_of(step)!.from)! } }),
   }));
   const body = { ...run, steps: [...steps, ...more] };
-  return playbook_waves(body.steps) === null ? null : { body, added: more.map(({ id }) => id), waits, ids };
+  return playbook_waves(body.steps) === null || loop_problems(body.steps).length > 0 ? null : { body, added: more.map(({ id }) => id), waits, ids };
 }
 
 /**
@@ -567,9 +649,9 @@ export const playbook_run_step_schema = z
     step: step_id_schema,
     delivery: delivery_schema.optional(),
     state: z.enum(PLAYBOOK_STEP_STATES),
-    /** 1, then one more for each change of `state`. */
+    /** 1, then one more for each change of `state`. A next round goes on counting: a press on the round before is stale. */
     rev: rev_schema,
-    /** Sessions started for it. */
+    /** Sessions started for it, in every round. */
     attempt: z.int().min(0).max(MEMORY_REV_MAX),
     /** The operator's, for this run. */
     note: note_schema.nullable(),
@@ -585,7 +667,7 @@ export const playbook_run_step_schema = z
     /** When its newest attempt was claimed. */
     started_at: at_schema.nullable(),
     ended_at: at_schema.nullable(),
-    /** What its agents added, in every attempt. */
+    /** What its agents added, in every attempt. In a loop, of this round: the ones before it are in `loops`. */
     sub_steps: sub_steps_schema,
     caveats: caveats_schema,
   })
@@ -627,6 +709,49 @@ export type PlaybookLearned = z.infer<typeof playbook_learned_schema>;
 const playbook_added_schema = z.strictObject({ step: step_id_schema, saved_as: step_id_schema.nullable() });
 export type PlaybookAdded = z.infer<typeof playbook_added_schema>;
 
+/** How a loop ended. `green`: its last step was done and asked for no more. `spent`: the last round there could be asked for
+ *  another. `stopped`: the operator skipped its last step, or stopped the run before it was settled. */
+export const PLAYBOOK_LOOP_ENDS = ['green', 'spent', 'stopped'] as const;
+export type PlaybookLoopEnd = (typeof PLAYBOOK_LOOP_ENDS)[number];
+
+/** What one step came to in a round that is over. It was settled: the last step of a loop comes after every other one. */
+export const playbook_round_step_schema = z
+  .object({
+    step: step_id_schema,
+    delivery: delivery_schema.optional(),
+    state: z.enum(PLAYBOOK_SETTLED),
+    result: agent_line_schema.nullable(),
+    /** Null: no session worked on it. */
+    started_at: at_schema.nullable(),
+    ended_at: at_schema,
+    sub_steps: sub_steps_schema,
+    caveats: caveats_schema,
+  })
+  .refine(...rule(({ state, result }: { state: string; result: string | null }) => state === 'done' || result === null, 'result', 'only a done step has a result'));
+export type PlaybookRoundStep = z.infer<typeof playbook_round_step_schema>;
+/** A round that is over, with each step of its loop in the order of the body. The result of the last one says why another was needed. */
+export const playbook_round_schema = z.object({ round: z.int().min(1).max(PLAYBOOK_ROUNDS_MAX - 1), steps: z.array(playbook_round_step_schema).min(1).max(PLAYBOOK_STEPS_MAX) });
+export type PlaybookRound = z.infer<typeof playbook_round_schema>;
+
+/**
+ * One loop of a run. `step` is its last step, and which others it has is `playbook_loops` of the run's body. How its steps
+ * stand in this round is in the run's own `steps`.
+ *
+ * It fits: 40 steps in one loop of 10 rounds, each with all that its agent may add in characters of four bytes, take a fifth
+ * of what the store may hold. Every line counts there from the moment it is added, and a next round only moves it.
+ */
+export const playbook_run_loop_schema = z.object({
+  step: step_id_schema,
+  round: z.int().min(1).max(PLAYBOOK_ROUNDS_MAX),
+  /** The most there can be: the body's. */
+  rounds: playbook_again_schema.shape.rounds,
+  /** Null while it can still go on. */
+  ended: z.enum(PLAYBOOK_LOOP_ENDS).nullable(),
+  /** The rounds before this one, the first of them first. */
+  past: z.array(playbook_round_schema).max(PLAYBOOK_ROUNDS_MAX - 1),
+});
+export type PlaybookRunLoop = z.infer<typeof playbook_run_loop_schema>;
+
 const run_fields = {
   id: playbook_run_id_schema,
   /** Its place in the store, given once: a page is newest first by it. */
@@ -641,6 +766,31 @@ const run_fields = {
   ended_at: at_schema.nullable(),
 };
 const has_an_end = rule(({ state, ended_at }: { state: PlaybookRunState; ended_at: number | null }) => (state === 'open') === (ended_at === null), 'ended_at', 'a run has an end exactly when it is over');
+
+/** A step that was to deliver an artifact did, when its agent finished it, and no other one has any. */
+const delivers = (work: PlaybookStep, { state, delivery }: Pick<PlaybookRoundStep, 'delivery'> & { state: PlaybookStepState }) =>
+  !!delivery === (state === 'done' && work.kind === 'agent' && !!work.artifact);
+
+/** The loops of a run against its body and against how its steps stand. */
+function check_loops({ state, body, steps, loops = [] }: { state: PlaybookRunState; body: PlaybookBody; steps: PlaybookRunStep[]; loops?: PlaybookRunLoop[] | undefined }, ctx: z.RefinementCtx): void {
+  const of_body = playbook_loops(body.steps);
+  const issue = (path: Array<string | number>, message: string) => ctx.addIssue({ code: 'custom', path: ['loops', ...path], message });
+  if (!same(loops.map(({ step }) => step), of_body.map(({ step }) => step))) return issue([], 'are those of its body, in order');
+  loops.forEach(({ step, round, rounds, ended, past }, at) => {
+    const loop = of_body[at]!;
+    const last = steps.find((one) => one.step === step)!;
+    if (rounds !== loop.rounds || round > rounds) issue([at, 'round'], 'is at most the rounds of its body');
+    if (!same(past.map((one) => one.round), Array.from({ length: round - 1 }, (_, n) => n + 1))) issue([at, 'past'], 'are the rounds before this one, in order');
+    past.forEach((one, n) => {
+      if (!same(one.steps.map((stood) => stood.step), loop.steps)) return issue([at, 'past', n, 'steps'], 'are those of the loop, in order');
+      if (one.steps.find((stood) => stood.step === step)!.result === null) issue([at, 'past', n, 'steps'], 'say why another round was needed');
+      if (!one.steps.every((stood) => delivers(body.steps.find(({ id }) => id === stood.step)!, stood))) issue([at, 'past', n, 'steps'], 'have the artifacts they were to deliver');
+    });
+    const ends: ReadonlyArray<PlaybookLoopEnd | null> =
+      last.state === 'done' ? (round === rounds && last.by === 'agent' ? ['green', 'spent'] : ['green']) : last.state === 'skipped' || state !== 'open' ? ['stopped'] : [null];
+    if (!ends.includes(ended)) issue([at, 'ended'], 'says how its last step was settled, once it is');
+  });
+}
 
 /** One playbook run, whole. */
 export const playbook_run_schema = z
@@ -658,6 +808,8 @@ export const playbook_run_schema = z
     taught: z.array(playbook_version_schema),
     /** The steps the operator added with `join` while it was open. Left out when there is none. */
     added: z.array(playbook_added_schema).min(1).max(PLAYBOOK_STEPS_MAX).optional(),
+    /** One for each loop of `body`, in the order of `playbook_loops`. Left out when it has none. */
+    loops: z.array(playbook_run_loop_schema).min(1).max(PLAYBOOK_STEPS_MAX).optional(),
   })
   .refine(...has_an_end)
   .superRefine((run, ctx) => {
@@ -666,7 +818,7 @@ export const playbook_run_schema = z
     const states = new Map(run.steps.map(({ step, state }) => [step, state]));
     run.steps.forEach(({ state, needs, session, delivery, by }, at) => {
       const work = run.body.steps[at]!;
-      if (!!delivery !== (state === 'done' && work.kind === 'agent' && !!work.artifact) || (delivery && by !== 'agent'))
+      if (!delivers(work, { state, delivery }) || (delivery && by !== 'agent'))
         issue(['steps', at, 'delivery'], 'a declared artifact is delivered by its agent on completion');
       const { kind, after } = run.body.steps[at]!;
       if (state !== 'waiting' && state !== 'skipped' && !after.every((name) => is_settled(states.get(name)))) issue(['steps', at, 'state'], 'what it follows is settled first');
@@ -679,17 +831,18 @@ export const playbook_run_schema = z
     if (run.state === 'open' && run.learned.length + run.taught.length > 0) issue(['learned'], 'a run teaches once it is over');
     if (run.taught.some((version) => version.run !== run.id)) issue(['taught'], 'names this run');
     if (run.added && !same(run.added.map(({ step }) => step), run.steps.slice(-run.added.length).map(({ step }) => step))) issue(['added'], 'are its last steps, in order');
+    check_loops(run, ctx);
   });
 export type PlaybookRun = z.infer<typeof playbook_run_schema>;
 
-/** One playbook run in a list: how each step stands or ended, and the caveats it met. */
+/** One playbook run in a list: how each step stands or ended, and the caveats it met, in a loop those of every round. */
 export const playbook_run_row_schema = z
   .object({
     ...run_fields,
     /** The playbook's, as it was run. */
     title: title_schema,
     steps: z.array(z.object({ step: step_id_schema, title: title_schema, state: z.enum(PLAYBOOK_STEP_STATES), needs: needs_schema, artifact: title_schema.optional(), delivery: delivery_schema.optional() })).min(1).max(PLAYBOOK_STEPS_MAX),
-    caveats: z.array(z.object({ step: step_id_schema, ...playbook_caveat_schema.shape })).max(PLAYBOOK_STEPS_MAX * PLAYBOOK_CAVEATS_MAX),
+    caveats: z.array(z.object({ step: step_id_schema, ...playbook_caveat_schema.shape })).max(PLAYBOOK_STEPS_MAX * PLAYBOOK_CAVEATS_MAX * PLAYBOOK_ROUNDS_MAX),
   })
   .refine(...has_an_end);
 export type PlaybookRunRow = z.infer<typeof playbook_run_row_schema>;
@@ -838,8 +991,11 @@ export const playbook_sub_schema = z
 export const playbook_note_caveat_schema = z.strictObject({ verb: z.literal('caveat'), text: agent_line_schema, again: z.boolean().default(false) });
 /** Show a question on the step until the session works again after it. It is answered in the session, and kept nowhere. */
 export const playbook_ask_schema = z.strictObject({ verb: z.literal('ask'), text: agent_line_schema });
-/** Settle the step. `text` goes to the steps after it. A step that is done answers with the result it has. */
-export const playbook_finish_schema = z.strictObject({ verb: z.literal('done'), text: agent_line_schema, artifact: directory_schema.optional() });
+/**
+ * Settle the step. `text` goes to the steps after it. A step that is done answers with the result it has. `again`, from the last
+ * step of a loop alone: another round is needed, and `text` says why. From any other step it is `bad_state`.
+ */
+export const playbook_finish_schema = z.strictObject({ verb: z.literal('done'), text: agent_line_schema, artifact: directory_schema.optional(), again: z.boolean().optional() });
 
 export const PLAYBOOK_VERBS = ['brief', 'sub', 'caveat', 'ask', 'done'] as const;
 export const playbook_verb_schema = z.discriminatedUnion('verb', [playbook_brief_schema, playbook_sub_schema, playbook_note_caveat_schema, playbook_ask_schema, playbook_finish_schema]);
@@ -1031,7 +1187,8 @@ export type PlaybookSkillsReply = z.infer<typeof playbook_skills_reply_schema>;
  * - `bad_state`: the action does not apply to the state it is in (PLAYBOOK_STEP_CHANGES, an archived playbook, a run that
  *   is still open). `run_over`: the playbook run has ended.
  * - `session_alive`: a retry while the old session is there, or a delete while a session of the playbook is at work.
- * - `not_runnable`: no steps, or an agent step that says nothing. `not_offered`: a KEEP of a line the run does not offer.
+ * - `not_runnable`: no steps, or an agent step that says nothing. For now also a RUN of a playbook with a loop, or a JOIN of a
+ *   step with one: this bridge repeats no step yet, and names the last step of each loop. `not_offered`: a KEEP of a line the run does not offer.
  * - `cannot_start`: no session was started for DESCRIBE IT, such as when no account can. A step is `held` instead.
  * - `off`: the switch PLAYBOOKS_FEATURE. `full`: a cap would be passed.
  *

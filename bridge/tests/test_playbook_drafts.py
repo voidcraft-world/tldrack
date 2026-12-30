@@ -369,6 +369,24 @@ def test_a_step_that_says_nothing_yet_is_a_note_and_no_problem(bridge, tide, tmp
     assert "there is no step" in says(bridge, "check", in_file(tmp_path, TIDY)).stdout
 
 
+def test_check_takes_a_loop_and_names_each_bad_one(bridge, tide, tmp_path):
+    body = written(tide)
+    last = {**agent("check", tide, "look"), "again": {"from": "sort", "rounds": 4}}
+    body["steps"] += [last, agent("send", tide, "check")]
+    taken = says(bridge, "check", in_file(tmp_path, body))
+    assert taken.exit_code == 0 and "no problems" in taken.stdout
+    assert "note: step check repeats" in taken.stdout  # it can be kept, and RUN refuses it for now
+    draft = bridge.read(f"draft={proposed(bridge, body)}")[1]["draft"]
+    assert draft["body"]["steps"][2]["again"] == {"from": "sort", "rounds": 4}
+    last["again"] = {"from": "send", "rounds": 4}
+    body["steps"][0]["again"] = {"from": "attic", "rounds": 2}
+    refused = says(bridge, "check", in_file(tmp_path, body))
+    assert refused.exit_code == 1 and refused.stderr.splitlines()[:-1] == [
+        "file.steps.0.again.from names a step of this playbook",
+        "file.steps.2.again.from names this step or one that comes before it",
+    ]
+
+
 @pytest.mark.parametrize(
     ("raw", "said"),
     [
@@ -581,5 +599,6 @@ def test_the_guide_names_every_field_and_command_and_its_example_holds():
         assert f"\n    {name} " in GUIDE, name
     for command in ("check FILE", "propose FILE", "show ID", "show ID --run", "propose FILE --replaces DRAFT-ID"):
         assert f"tldrack playbook {command}" in GUIDE
+    assert "\nA LOOP" in GUIDE and str(wire.PLAYBOOK_ROUNDS_MAX) in GUIDE
     assert EXAMPLE in GUIDE and wire.body_problems(json.loads(EXAMPLE)) == []
     assert all(line == line.rstrip() and len(line) <= 128 for line in GUIDE.splitlines())

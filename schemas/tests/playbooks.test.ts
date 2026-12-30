@@ -45,8 +45,8 @@ interface Fold extends Pick<playbooks.PlaybookVersion, 'by' | 'run' | 'back_to'>
   after: number;
   folds: boolean;
 }
-/** A step of the operator's by its id: what it waits for, its title when that is not its id, and its place when that is not 0, 0. */
-type Cards = Record<string, { after: string[]; title?: string; at?: [number, number] }>;
+/** A step by its id: what it waits for, its title when that is not its id, its place when that is not 0, 0, and the loop it ends. */
+type Cards = Record<string, { after: string[]; title?: string; at?: [number, number]; again?: playbooks.PlaybookAgain }>;
 type Body = { written: playbooks.PlaybookWritten; whole: playbooks.PlaybookBody };
 const exchange = JSON.parse(readFileSync(new URL('./fixtures/playbooks-exchange.json', import.meta.url), 'utf8')) as {
   world: World;
@@ -61,7 +61,9 @@ const exchange = JSON.parse(readFileSync(new URL('./fixtures/playbooks-exchange.
   waves: Array<{ why: string; after: Record<string, string[]>; waves: Record<string, number> | null }>;
   layouts: Array<{ why: string; steps: Array<Pick<playbooks.PlaybookStep, 'id' | 'after'> & { position?: playbooks.PlaybookPosition }>; places: Array<[number, number]> }>;
   folds: Fold[];
-  joins: Array<{ why: string; run: Cards; added?: playbooks.PlaybookAdded[]; states: Record<string, playbooks.PlaybookStepState>; base: Cards; draft: Cards; joined: { after: Record<string, string[]>; places: number[][]; added: string[]; waits: string[]; ids: Record<string, string> } | null }>;
+  joins: Array<{ why: string; run: Cards; added?: playbooks.PlaybookAdded[]; states: Record<string, playbooks.PlaybookStepState>; base: Cards; draft: Cards; joined: { after: Record<string, string[]>; places: number[][]; added: string[]; waits: string[]; ids: Record<string, string>; again?: Record<string, playbooks.PlaybookAgain> } | null }>;
+  loops: Array<{ why: string; steps: Cards; loops: playbooks.PlaybookLoop[] }>;
+  looping: Array<{ why: string; run: unknown }>;
 };
 
 /** A value with the bodies it names put in. */
@@ -78,6 +80,8 @@ const scenarios = exchange.scenarios.map(({ name, steps }) => ({
   name,
   steps: steps.map((step): Step => ({ ...(filled(step, 'written') as Step), ...(step.reply && { reply: filled(step.reply, 'whole') as Record<string, unknown> }) })),
 }));
+/** Each run of a playbook with a loop, by its `why`. */
+const looping = new Map(exchange.looping.map(({ why, run }) => [why, filled(run, 'whole') as playbooks.PlaybookRun]));
 const steps = scenarios.flatMap((scenario) => scenario.steps);
 const answered = steps.filter((step) => step.reply !== undefined);
 
@@ -221,6 +225,8 @@ describe('the exchange of playbooks', () => {
     for (const [name, { written, whole }] of Object.entries(exchange.bodies)) {
       assert.deepEqual(playbooks.playbook_written_schema.parse(written), whole, name);
       assert.deepEqual(playbooks.playbook_body_schema.parse(whole), whole, name);
+      // Byte for byte: a body from before a field was added is stored as it always was.
+      assert.equal(JSON.stringify(playbooks.playbook_written_schema.parse(written)), JSON.stringify(whole), name);
       assert.equal(JSON.stringify(playbooks.playbook_written_schema.parse(whole)), JSON.stringify(playbooks.playbook_written_schema.parse(written)), `${name}, sent whole`);
     }
   });
@@ -296,12 +302,44 @@ describe('the order of the steps', () => {
   });
 
   it('takes the new steps of a draft into a run that is open', () => {
-    const body = (steps: Cards) => ({ steps: Object.entries(steps).map(([id, { after, title = id, at: [x, y] = [0, 0] }]) => ({ id, kind: 'you', title, after, position: { x, y } })) }) as playbooks.PlaybookBody;
+    const body = (steps: Cards) => ({ steps: Object.entries(steps).map(([id, { after, title = id, at: [x, y] = [0, 0], again }]) => ({ id, kind: again ? 'agent' : 'you', title, after, position: { x, y }, ...(again && { again }) })) }) as playbooks.PlaybookBody;
     for (const { why, run, added, states, base, draft, joined } of exchange.joins) {
       const got = playbooks.playbook_joined({ body: body(run), added }, new Map(Object.entries(states)), body(base), body(draft));
       const places = got?.body.steps.slice(-got.added.length).map(({ position: { x, y } }) => [x, y]);
-      assert.deepEqual(got && { after: Object.fromEntries(got.body.steps.map(({ id, after }) => [id, after])), places, added: got.added, waits: got.waits, ids: Object.fromEntries(got.ids) }, joined, why);
+      const again = got?.body.steps.flatMap((step) => (step.kind === 'agent' && step.again ? [[step.id, step.again] as const] : [])) ?? [];
+      assert.deepEqual(got && { ...(again.length > 0 && { again: Object.fromEntries(again) }), after: Object.fromEntries(got.body.steps.map(({ id, after }) => [id, after])), places, added: got.added, waits: got.waits, ids: Object.fromEntries(got.ids) }, joined, why);
     }
+  });
+
+  it('names the steps of each loop', () => {
+    for (const { why, steps: cards, loops } of exchange.loops) {
+      assert.deepEqual(playbooks.playbook_loops(Object.entries(cards).map(([id, { after, again }]) => ({ id, after, again }))), loops, why);
+    }
+  });
+
+  it('says what is wrong with each loop, each with its own words', () => {
+    const body = structuredClone(exchange.requests.loop!.body) as { steps: Array<Record<string, unknown>> };
+    const said = (change: (steps: Array<Record<string, unknown>>) => void) => {
+      const steps = structuredClone(body.steps);
+      change(steps);
+      return playbooks.playbook_written_schema.safeParse({ ...body, steps }).error?.issues.map(({ path, message }) => `${path.join('.')} ${message}`);
+    };
+    const again = (from: string) => ({ from, rounds: 3 });
+    assert.equal(said(() => {}), undefined);
+    assert.deepEqual(said((steps) => {
+      steps[0]!.again = again('bake');
+      steps[1]!.again = again('note');
+      (steps[4]!.after as string[]).push('fix');
+    }), [
+      'steps.0.again.from names a step of this playbook',
+      'steps.1.again.from names this step or one that comes before it',
+      'steps.4.after.1 names a step inside a loop: a step outside it follows the last one',
+    ]);
+    // Which steps are inside is not clear while two loops share one, so only that is said.
+    assert.deepEqual(said((steps) => {
+      steps[1]!.again = again('mix');
+      (steps[4]!.after as string[]).push('fix');
+    }), ['steps.3.again shares a step with another loop']);
   });
 
   it('lays out what has no place, and leaves the rest', () => {
@@ -325,8 +363,9 @@ describe('a step’s states', () => {
       'ready done done', 'running done done',
       'waiting skip skipped', 'ready skip skipped', 'running skip skipped',
       'running retry ready',
+      'done again waiting', 'skipped again waiting',
     ]);
-    for (const state of playbooks.PLAYBOOK_SETTLED) assert.ok(!allowed.some((change) => change.startsWith(state)), `${state} is final`);
+    for (const state of playbooks.PLAYBOOK_SETTLED) assert.deepEqual(allowed.filter((change) => change.startsWith(state)), [`${state} again waiting`], `${state} is final, but for a next round`);
   });
 
   it('allow no run that contradicts itself', () => {
@@ -360,6 +399,79 @@ describe('a step’s states', () => {
       ['sub-steps out of order', with_step(over, 0, { sub_steps: [...over!.steps[0]!.sub_steps].reverse() })],
     ];
     for (const [why, value] of bad) assert.equal(accepts(playbooks.playbook_run_schema, value), false, why);
+  });
+
+  it('are read of a run in any round of its loop', () => {
+    for (const [why, run] of looping) assert.deepEqual(playbooks.playbook_run_schema.parse(run), run, why);
+    assert.deepEqual(new Set([...looping.values()].flatMap(({ loops }) => loops!.map(({ ended }) => ended))), new Set([null, 'green', 'stopped']));
+  });
+
+  it('allow no loop that contradicts its run', () => {
+    const second = looping.get('In its second round')!;
+    const green = [...looping.values()].find(({ loops }) => loops![0]!.ended === 'green')!;
+    const [loop] = second.loops!;
+    const [round] = loop!.past;
+    const with_loop = (run: playbooks.PlaybookRun, change: object) => ({ ...run, loops: [{ ...run.loops![0]!, ...change }] });
+    const with_past = (at: number, change: object) => with_loop(second, { past: [{ round: 1, steps: round!.steps.map((step, n) => (n === at ? { ...step, ...change } : step)) }] });
+    const { loops: _loops, ...bare } = second;
+    const { run: plain } = reply_to<playbooks.PlaybookRunReply>('One step runs, one is held');
+    const bad: Array<[string, unknown]> = [
+      ['a loop that is not said', bare],
+      ['a loop its body does not have', { ...plain, loops: second.loops }],
+      ['no loop, said as a list', { ...plain, loops: [] }],
+      ['other rounds than its body’s', with_loop(second, { rounds: 5 })],
+      ['a round past the last', with_loop(second, { round: 5, past: [1, 2, 3, 4].map((n) => ({ ...round, round: n })) })],
+      ['a round that is missing', with_loop(second, { round: 3 })],
+      ['rounds out of order', with_loop(green, { past: [...green.loops![0]!.past].reverse() })],
+      ['a round without one of its steps', with_loop(second, { past: [{ round: 1, steps: round!.steps.slice(1) }] })],
+      ['a round that was not settled', with_past(0, { state: 'running' })],
+      ['a round that does not say why another was needed', with_past(2, { result: null })],
+      ['a skipped step with a result', with_past(1, { state: 'skipped', result: 'Seen.' })],
+      ['an artifact nobody asked for', with_past(0, { delivery: { key: '1-1', id: 'a'.repeat(24), revision: 'b'.repeat(64) } })],
+      ['green while its last step waits', with_loop(second, { ended: 'green' })],
+      ['spent with rounds left', with_loop(green, { ended: 'spent' })],
+      ['no end once its last step is done', with_loop(green, { ended: null })],
+      ['no end once the run is over', with_loop(looping.get('Stopped in its second round')!, { ended: null })],
+    ];
+    for (const [why, value] of bad) assert.equal(accepts(playbooks.playbook_run_schema, value), false, why);
+  });
+
+  it('end a loop as spent only in its last round, when its agent asked for another', () => {
+    const green = [...looping.values()].find(({ loops }) => loops![0]!.ended === 'green')!;
+    const [loop] = green.loops!;
+    const spent = { ...green, loops: [{ ...loop!, round: 4, ended: 'spent', past: [...loop!.past, { ...loop!.past[1]!, round: 3 }] }] };
+    assert.ok(accepts(playbooks.playbook_run_schema, spent));
+    const by_hand = { ...spent, steps: spent.steps.map((step) => (step.step === loop!.step ? { ...step, by: 'operator' } : step)) };
+    assert.equal(accepts(playbooks.playbook_run_schema, by_hand), false);
+  });
+
+  it('fit the store at the most steps and rounds, with all that each may record', () => {
+    const { PLAYBOOK_STEPS_MAX, PLAYBOOK_ROUNDS_MAX, PLAYBOOK_SUB_STEPS_MAX, PLAYBOOK_CAVEATS_MAX, PLAYBOOK_LINE_MAX, PLAYBOOK_STORE_MAX_BYTES } = playbooks;
+    const line = (n: number) => `${n} `.padEnd(PLAYBOOK_LINE_MAX, 'x');
+    const ids = Array.from({ length: PLAYBOOK_STEPS_MAX }, (_, n) => `S${n}`);
+    const work = ids.map((id, n) => ({
+      id, kind: 'agent', title: 'Knead', directory: '/srv/projects/recipe-box', instruction: 'Knead it.', after: ids.slice(Math.max(0, n - 1), n),
+      ...(n === PLAYBOOK_STEPS_MAX - 1 && { again: { from: 'S0', rounds: PLAYBOOK_ROUNDS_MAX } }),
+    }));
+    const body = playbooks.playbook_written_schema.parse({ format: playbooks.PLAYBOOK_FORMAT, title: 'Knead', steps: work });
+    const wrote = {
+      result: line(0),
+      started_at: 1,
+      ended_at: 2,
+      sub_steps: Array.from({ length: PLAYBOOK_SUB_STEPS_MAX }, (_, n) => ({ n: n + 1, text: line(n), state: 'done' })),
+      caveats: Array.from({ length: PLAYBOOK_CAVEATS_MAX }, (_, n) => ({ text: line(n), again: true })),
+    };
+    const past = Array.from({ length: PLAYBOOK_ROUNDS_MAX - 1 }, (_, n) => ({ round: n + 1, steps: ids.map((step) => ({ step, state: 'done', ...wrote })) }));
+    const session = { lineage: exchange.sessions['agent-1']!.lineage, name: null };
+    const run = {
+      ...looping.get('In its second round'), state: 'done', rev: 2, ended_at: 3, body,
+      steps: ids.map((step) => ({ step, state: 'done', rev: 50, attempt: 10, note: null, needs: null, line: null, session, by: 'agent', ...wrote })),
+      loops: [{ step: ids.at(-1), round: PLAYBOOK_ROUNDS_MAX, rounds: PLAYBOOK_ROUNDS_MAX, ended: 'spent', past }],
+    };
+    const largest = playbooks.playbook_run_schema.parse(run);
+    // A character is at most four bytes.
+    assert.ok(JSON.stringify(largest).length * 4 < PLAYBOOK_STORE_MAX_BYTES / 4);
+    assert.equal(accepts(playbooks.playbook_run_schema, { ...run, loops: [{ ...run.loops[0], past: [...past, { ...past[0], round: PLAYBOOK_ROUNDS_MAX }] }] }), false);
   });
 
   it('move no rev but their own', () => {

@@ -35,7 +35,7 @@ from tldrack.mission_cli import BridgeRefused, BridgeUnreachable, call
 from tldrack.playbooks.brief import brief_text, sub_step_line
 from tldrack.playbooks.guide import GUIDE
 from tldrack.playbooks.step_routes import OFF
-from tldrack.playbooks.store import unsaved_steps, usable_directories
+from tldrack.playbooks.store import unrepeatable, unsaved_steps, usable_directories
 from tldrack.playbooks.wire import (
     PLAYBOOK_DRAFT_RE,
     PLAYBOOK_DRAFT_ROUTE,
@@ -236,6 +236,8 @@ def check_command(file: BinaryIO) -> None:
     body = _checked(file)["body"]
     for step in unready(body):
         click.echo(f"note: step {step} has no instruction and no skill, so the playbook cannot run until it has one")
+    for step in unrepeatable(body):
+        click.echo(f"note: step {step} repeats (`again`), and this bridge can keep a loop but not run one yet")
     if not body["steps"]:
         click.echo("note: there is no step, so the playbook cannot run until it has one")
     click.echo("no problems. `tldrack playbook propose` sends it as a draft")
