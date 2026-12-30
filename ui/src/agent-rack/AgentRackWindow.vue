@@ -99,6 +99,7 @@ import {
 import { TTYD_FRAME_ALLOW } from '../engine/terminal/terminal-clipboard.ts';
 import { with_payload_overlay, type RackPayload, type RackTransport } from './rack-transport.ts';
 import { create_pane_settle } from './pane-settle.ts';
+import { create_terminal_first } from './terminal-first.ts';
 import { create_terminal_find } from './terminal-find.ts';
 
 // History reads on demand, independently of rack polling and notification ownership.
@@ -262,6 +263,13 @@ const focused_name = computed<string>(() => {
  *  transport always stamps `attached: true`: such a rack is never frozen, it is
  *  either reachable or stale. */
 const frozen = computed<boolean>(() => payload.value?.attached === false);
+/** The canvas's 3D view waits for the terminal: owned by agent-rack/terminal-first.ts — see the note there. */
+const scene_held = ref(true);
+const terminal_first = create_terminal_first({ on_due: () => (scene_held.value = false) });
+watch(payload, (data) => {
+    // A payload before the bridge's first answer has no session either, and says nothing of the terminal.
+    if (data?.reachable && !data.focused) terminal_first.no_terminal();
+});
 const TerminalFx = defineAsyncComponent(() => import('../engine/terminal/TerminalFx.vue'));
 const browser_prefs = useRackPrefs();
 const { options: fx_options } = use_terminal_fx();
@@ -405,6 +413,7 @@ function on_term_attached(event: MessageEvent): void {
     if (event.source !== term_frame.value?.contentWindow || !message_is(event.data, MESSAGE_TERMINAL_ATTACHED)) return;
     if (event.data.session !== terminal_arg_of(ttyd_src.value)?.replace(/^attach:/, '')) return;
     can_switch = true;
+    terminal_first.attached();
     pane_settle.loaded();
     terminal_find.deliver();
 }
@@ -938,6 +947,7 @@ function announce(): void {
 
 onBeforeUnmount(() => {
     pane_settle.dispose();
+    terminal_first.dispose();
     if (heartbeat) {
         clearInterval(heartbeat);
         heartbeat = null;
@@ -1107,6 +1117,7 @@ onBeforeUnmount(() => {
                     v-if="canvas_shown && canvas_layout === 'under'"
                     layout="under"
                     :grip="canvas_grip"
+                    :scene_held="scene_held"
                     :quiet="quiet"
                     @focus="toggle_focus"
                     :src="canvas_src"
@@ -1282,6 +1293,7 @@ onBeforeUnmount(() => {
                 :inert="history_open"
                 layout="column"
                 :grip="canvas_grip"
+                :scene_held="scene_held"
                 :quiet="quiet"
                 @focus="toggle_focus"
                 v-show="!focus_mode"

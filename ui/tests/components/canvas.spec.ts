@@ -1,5 +1,6 @@
 import { mount, flushPromises } from '@vue/test-utils';
 import { beforeEach, expect, test, vi } from 'vitest';
+import AgentCanvasPane from '../../src/agent-rack/AgentCanvasPane.vue';
 import AgentArtifactShelf from '../../src/agent-rack/AgentArtifactShelf.vue';
 import CanvasDetailsRow from '../../src/agent-rack/CanvasDetailsRow.vue';
 import { OPENED_ARTIFACTS_KEY } from '../../src/agent-rack/canvas-artifacts.ts';
@@ -75,4 +76,57 @@ test('a preview follows revisions in a sandbox and closes when the shelf changes
     expect(view.find('iframe').exists()).toBe(false);
     expect(preview.attributes('disabled')).toBeDefined();
     expect(view.find('a').exists()).toBe(false);
+});
+
+test('a held 3D view keeps its place empty until it is let go, asked for or expanded', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+    const props = {
+        src: null, rack: null, session: null, layout: 'column' as const, scene_held: true,
+        grip: { now: 400, min: 280, max: 800 }, bridge_origin: 'http://127.0.0.1:7682',
+    };
+    const held = () => mount(AgentCanvasPane, { props, global: { stubs: { AgentOfficeView: { template: '<i class="scene" />' } } } });
+    const shown = (pane: ReturnType<typeof held>) => [pane.find('[aria-label="3D office"]').exists(), pane.find('.scene').exists()];
+    const press = (pane: ReturnType<typeof held>) => pane.findAll('button').find((button) => button.text() === '3D view')!.trigger('click');
+
+    const let_go = held();
+    expect(shown(let_go)).toEqual([true, false]);
+    await let_go.setProps({ scene_held: false });
+    expect(shown(let_go)).toEqual([true, true]);
+    let_go.unmount();
+
+    const expanded = held();
+    await expanded.setProps({ expanded: true });
+    expect(shown(expanded)).toEqual([true, true]);
+    expanded.unmount();
+
+    const asked = held();
+    await press(asked);
+    expect(shown(asked)).toEqual([false, false]);
+    await press(asked);
+    expect(shown(asked)).toEqual([true, true]);
+    asked.unmount();
+    vi.unstubAllGlobals();
+});
+
+test('a 3D view whose code does not load is tried once more, then says so', async () => {
+    let tries = 0;
+    vi.doMock('../../src/agent-office/AgentOfficeView.vue', () => {
+        tries += 1;
+        throw new Error('gone');
+    });
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+    const pane = mount(AgentCanvasPane, {
+        props: { src: null, rack: null, session: null, layout: 'column', grip: { now: 400, min: 280, max: 800 }, bridge_origin: 'http://127.0.0.1:7682' },
+        global: { config: { errorHandler: () => undefined, warnHandler: () => undefined } },
+    });
+    const place = pane.get('[aria-label="3D office"]');
+    await vi.waitFor(() => expect(tries).toBe(1));
+    expect(place.text()).toBe('');
+    await vi.waitFor(() => expect(place.get('[role=status]').text()).toContain('3D VIEW DID NOT LOAD'), { timeout: 5000 });
+    expect(tries).toBe(2);
+    pane.unmount();
+    vi.doUnmock('../../src/agent-office/AgentOfficeView.vue');
+    vi.unstubAllGlobals();
 });

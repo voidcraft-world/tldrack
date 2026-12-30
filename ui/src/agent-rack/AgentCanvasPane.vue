@@ -12,7 +12,7 @@
  * The grip on the pane's LEADING edge (top when under the list, left when a
  * column) resizes it; the window owns the size, clamps it and persists it.
  */
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, h, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import ForYouCard from './ForYouCard.vue';
 import LeadMerges from './LeadMerges.vue';
 import type { LeadRun } from './lead-client.ts';
@@ -39,7 +39,13 @@ import {
 import type { GripValue } from './rack-window-geometry.ts';
 
 const AgentActivityMap = defineAsyncComponent(() => import('./AgentActivityMap.vue'));
-const AgentOfficeView = defineAsyncComponent(() => import('../agent-office/AgentOfficeView.vue'));
+/** Its chunk is asked for late (`scene_on`), so it can be gone or refused by then: one more try, then a line that says so. The
+ *  switch off and on again asks for it anew. */
+const AgentOfficeView = defineAsyncComponent({
+    loader: () => import('../agent-office/AgentOfficeView.vue'),
+    onError: (_error, retry, fail, attempts) => (attempts < 2 ? setTimeout(retry, 1000) : fail()),
+    errorComponent: () => h('p', { class: 'canvas__note', role: 'status' }, '3D VIEW DID NOT LOAD · switch it off and on to try again'),
+});
 /**
  * The office is this pane's one expensive section: its chunk carries three.js, and once mounted it
  * draws a WebGL frame on every animation frame for as long as it is on screen. `prefs.office` off
@@ -51,7 +57,13 @@ const AgentOfficeView = defineAsyncComponent(() => import('../agent-office/Agent
  */
 const prefs = useRackPrefs();
 const office_on = computed(() => prefs.value.office);
+/** The view itself, in its section. `scene_held` is the window's "not yet" while its terminal starts (`terminal-first.ts` owns
+ *  why); the section is there at its full height meanwhile, so nothing moves when the view comes. The operator's own press, on
+ *  3D view here or on Office in the tools (`expanded`), is never held. */
+const scene_asked = ref(false);
+const scene_on = computed(() => office_on.value && (!props.scene_held || scene_asked.value || props.expanded === true));
 function toggle_office(): void {
+    scene_asked.value = true;
     set_office_enabled(!office_on.value);
 }
 /** TRAINING: Laya's retrain and results, in its own window, beside this page on whatever origin served it
@@ -79,6 +91,8 @@ function open_review(): void {
 const props = defineProps<{
     quiet?: boolean;
     expanded?: boolean;
+    /** The 3D view waits: `scene_on` below. */
+    scene_held?: boolean;
     src: string | null;
     agent?: RackSession | null;
     lead_run?: LeadRun | null;
@@ -355,6 +369,7 @@ function nudge(delta: number): void {
                     @dragging="section_dragging"
                 >
                     <AgentOfficeView
+                        v-if="scene_on"
                         compact
                         :quiet="quiet"
                         @focus="emit('focus')"

@@ -45,7 +45,8 @@ export interface PaneSettle {
     dispose: () => void;
 }
 
-const DEFAULT_TIMERS: SettleTimers = {
+/** The page's own clock. `terminal-first.ts` runs on it too. */
+export const DEFAULT_TIMERS: SettleTimers = {
     set: (fn, ms) => setTimeout(fn, ms),
     clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
