@@ -7,7 +7,6 @@ import json
 import random
 import sys
 import time
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -126,14 +125,171 @@ def test_a_phase_is_between_two_polls_or_unknown() -> None:
     assert speed_freshness.quarters([0.1, 0.3, None, 0.31, 0.99]) == {0, 1, 3}
 
 
-@pytest.mark.parametrize(("source", "interval"), [("agent", 3.0), ("plan", 4.0), ("decision", 4.0), ("playbook", 4.0)])
-def test_the_pace_of_a_source_reaches_every_quarter_of_its_poll_from_any_start(source, interval) -> None:
+@pytest.mark.parametrize("source", SOURCES)
+@pytest.mark.parametrize("interval", speed_freshness.BEATS_S)
+def test_the_pace_of_a_source_reaches_every_quarter_of_each_beat_from_any_start(source, interval) -> None:
     rng, pace = random.Random(4), speed_freshness.PACE_S[source]
     for _ in range(50):
         start = rng.random() * interval
         phases = [((start + n * pace) % interval) / interval for n in range(speed_freshness.CHANGES)]
         assert speed_freshness.quarters(phases) == {0, 1, 2, 3}
     assert len(set(speed_freshness.PACE_S.values())) == len(speed_freshness.PACE_S)
+
+
+def test_the_merges_take_a_whole_minute_of_the_watch() -> None:
+    assert speed_freshness.CHANGES * speed_freshness.PACE_S["pr"] >= speed_freshness.PR_WATCH_S
+
+
+# -- whether a source was timed at lucky moments -----------------------------------
+
+
+POLL = 4 * SECOND
+READS = [START + n * POLL for n in range(30)]
+
+
+def series(source: str = "decision", pace: float | None = None, first: float = 0.7, count: int = 24) -> list[int]:
+    """When a source is changed at a steady pace, its own unless another is given."""
+    step = speed_freshness.PACE_S[source] if pace is None else pace
+    return [START + round((first + n * step) * SECOND) for n in range(count)]
+
+
+def others_of(source: str = "decision") -> dict[str, list[int]]:
+    return {other: series(other, first=0.4 + n / 10) for n, other in enumerate(SOURCES) if other != source}
+
+
+def polled(made: int, source: str = "decision") -> Change:
+    """The first timed read after it brought this change."""
+    asked = next(read for read in READS if read > made)
+    return change(source, made=made, observed=made + 5 * MS, asked=asked, sent=asked + 20 * MS, way="poll")
+
+
+def hinted(made: int, source: str = "decision") -> tuple[Change, int]:
+    """Its hint was heard 15 ms after it was made, and began the read that brought it."""
+    hint = made + 15 * MS
+    return change(source, made=made, observed=made + 10 * MS, asked=hint + MS, sent=hint + 20 * MS, way="poll"), hint
+
+
+def judged(
+    changes: list[Change], hints: list[int], *, tells: bool, source: str = "decision", others=None
+) -> tuple[str, list[str]]:
+    """What the rule says of these, on a page that also reads every four seconds."""
+    reads = sorted([*READS, *(one.asked for one in changes if one.asked is not None)])
+    return speed_freshness.misfits(source, changes, reads, hints, others_of(source) if others is None else others, tells)
+
+
+def test_polled_changes_that_fall_everywhere_between_two_reads_are_fit_on_a_bridge_that_never_tells() -> None:
+    assert judged([polled(made) for made in series()], [], tells=False) == ("", [])
+
+
+def test_polled_changes_that_all_fell_just_before_a_read_are_the_probes_failure() -> None:
+    unused, uneven = judged([polled(made) for made in series(pace=4.0, first=3.8)], [], tells=False)
+    assert unused == "" and uneven == ["its changes fell in 1 of the 4 quarters between two reads"]
+
+
+@pytest.mark.parametrize("tells", [False, True])
+def test_hinted_changes_are_fit_though_each_falls_just_before_its_own_read(tells) -> None:
+    changes, hints = map(list, zip(*map(hinted, series()), strict=True))
+    phases = [speed_freshness.phase_of(one.made, [read for one in changes for read in (one.asked,)]) for one in changes]
+    assert len(speed_freshness.quarters(phases)) == 1  # which the rule of before took for luck
+    assert judged(changes, hints, tells=tells) == ("", [])
+
+
+@pytest.mark.parametrize("tells", [False, True])
+def test_pushed_changes_are_fit_with_no_hint(tells) -> None:
+    assert judged([change(made=made, way="stream") for made in series("agent")], [], tells=tells, source="agent") == ("", [])
+
+
+@pytest.mark.parametrize("source", ["agent", "plan", "decision", "playbook", "pr"])
+def test_a_telling_that_stopped_fails_its_source_however_well_its_polls_are_spread(source) -> None:
+    """The page finds everything by itself, which is right on an older bridge and a silent loss on one that tells."""
+    changes = [polled(made, source) for made in series(source)]
+    assert judged(changes, [], tells=False, source=source) == ("", [])
+    unused, uneven = judged(changes, [], tells=True, source=source)
+    assert unused.startswith("0 of 24 changes were brought by a ") and uneven == []
+
+
+def test_a_hint_that_the_page_does_not_act_on_is_no_way_in() -> None:
+    made = series()
+    unused, _ = judged([polled(at) for at in made], [at + 15 * MS for at in made], tells=True)
+    assert "of 24 changes were brought by a hint of 'lead'" in unused
+
+
+def test_a_few_changes_that_the_pages_own_read_brought_first_are_no_loss_and_a_third_of_them_is() -> None:
+    def mixed(every: int) -> tuple[str, list[str]]:
+        made = series()
+        first = made[1::every]
+        pairs = [hinted(at) for at in made if at not in first]
+        return judged([*(polled(at) for at in first), *(one for one, _ in pairs)], [at for _, at in pairs], tells=True)
+
+    assert mixed(6) == ("", [])  # 4 of them
+    assert mixed(3)[0].startswith("16 of 24 changes")
+
+
+def test_a_mix_on_an_older_bridge_is_judged_by_each_way_in() -> None:
+    """The polled half has to be spread by itself: the told one says nothing of the poll."""
+    pairs = [hinted(made) for made in series()]
+    hints = [at for _, at in pairs]
+    told = [one for one, _ in pairs]
+    spread = [polled(made) for made in series(first=1.9, count=14)]
+    late = [polled(made) for made in series(pace=4.0, first=3.8, count=14)]
+    assert judged([*told, *spread], hints, tells=False) == ("", [])
+    assert judged([*told, *late], hints, tells=False) == ("", ["its changes fell in 1 of the 4 quarters between two reads"])
+    few = judged([*told, *spread[:10]], hints, tells=False)
+    assert few[0] == "" and few[1][0].endswith("of its changes fell between two reads, which are too few to tell")
+
+
+def test_too_few_changes_to_tell_are_a_failure_and_never_a_pass() -> None:
+    changes, hints = map(list, zip(*map(hinted, series(count=11)), strict=True))
+    assert judged(changes, hints, tells=True) == ("", ["11 of its changes came, which are too few to tell where they fall"])
+    assert judged([], [], tells=False)[1] and judged([change(sent=None)] * 24, [], tells=False)[1]
+
+
+def test_told_changes_in_step_with_a_beat_or_with_another_source_are_the_probes_failure() -> None:
+    changes, hints = map(list, zip(*map(hinted, series(pace=2.5)), strict=True))
+    assert "its told changes fell in 2 of the 4 quarters of a beat of 5 s" in judged(changes, hints, tells=True)[1]
+    changes, hints = map(list, zip(*map(hinted, series()), strict=True))
+    beside = {**others_of(), "agent": [at - 30 * MS for at in series(count=25)]}
+    assert judged(changes, hints, tells=True, others=beside) == (
+        "",
+        ["its changes fell in 1 of the 4 quarters between two changes of agent"],
+    )
+
+
+@pytest.mark.parametrize(
+    ("asked", "hint", "told"),
+    [
+        (30, 20, True),
+        (20, 30, False),  # it was on its way before the hint
+        (30, -20, False),  # the hint of an earlier change
+        (30, -3, True),  # closer than the two clocks can tell
+        (290, 20, False),  # too late to be the hint's
+        (None, 20, False),
+    ],
+)
+def test_a_read_is_a_hints_work_only_right_after_a_hint_that_came_after_the_change(asked, hint, told) -> None:
+    one = change(way="poll", asked=None if asked is None else START + asked * MS)
+    assert speed_freshness.was_told(one, [START + hint * MS]) is told
+
+
+def test_a_merge_is_told_by_a_hint_after_github_answered_and_its_time_is_still_an_intervals() -> None:
+    late = change("pr", way="poll", observed=START + SECOND, asked=START + SECOND + 30 * MS)
+    assert not speed_freshness.was_told(late, [START + 900 * MS])
+    assert speed_freshness.was_told(late, [START + SECOND + 20 * MS])
+
+    def merges(made: list[int]) -> tuple[str, list[str]]:
+        looks = [START + n * 10 * SECOND for n in range(14)]
+        found = [next(at for at in looks if at > one) for one in made]
+        changes = [
+            change("pr", way="poll", made=one, observed=at, asked=at + 9 * MS, sent=at + 20 * MS)
+            for one, at in zip(made, found, strict=True)
+        ]
+        return speed_freshness.misfits("pr", changes, looks, [at + 5 * MS for at in looks], {}, True)
+
+    assert merges(series("pr")) == ("", [])
+    assert merges(series(pace=10.0, first=9.0, count=12)) == (
+        "",
+        ["its changes fell in 1 of the 4 quarters between two answers of GitHub"],
+    )
 
 
 # -- GitHub's answers -------------------------------------------------------------
@@ -179,7 +335,7 @@ def test_an_answer_that_is_still_being_written_is_not_read(tmp_path) -> None:
 def observer(**more) -> speed_freshness.Observer:
     made = object.__new__(speed_freshness.Observer)  # no process: only how its lines are filed
     known = {"changes": {}, "clocks": {("rack", 1.0): Clock(START, 0)}, "events": [], "polls": {}, "problems": []}
-    known |= {"hints": [], "overlapping": 0}
+    known |= {"hints": [], "hinted": {}, "overlapping": 0}
     made.__dict__.update({**known, **more})
     return made
 
@@ -189,7 +345,7 @@ def test_a_pages_lines_are_filed_under_their_change_on_the_one_clock() -> None:
     seen = observer(changes={"fz-001": one})
     for said in (
         {"kind": "poll", "path": "/snapshot", "at": 1.0, "during": 1},
-        {"kind": "sent", "token": "fz-001", "at": 2.0, "way": "poll"},
+        {"kind": "sent", "token": "fz-001", "at": 2.0, "way": "poll", "began": 1.0},
         {"kind": "paint", "token": "fz-001", "at": 3.0, "ok": True},
         {"kind": "held", "path": "/snapshot", "at": 4.0},
         {"kind": "elsewhere", "token": "fz-001", "at": 5.0},
@@ -197,6 +353,7 @@ def test_a_pages_lines_are_filed_under_their_change_on_the_one_clock() -> None:
         seen._file({"page": "rack", "doc": 1.0, **said})
     assert seen.polls == {("rack", "/snapshot"): [START + MS]}
     assert (one.sent, one.way, one.paints, one.elsewhere) == (START + 2 * MS, "poll", [(START + 3 * MS, True)], START + 5 * MS)
+    assert one.asked == START + MS
     assert [event["kind"] for event in seen.events] == ["held"]
     assert seen.problems == []
     assert seen.overlapping == 0  # the rack's own poll is not one of `ONE_READER`
@@ -216,6 +373,9 @@ def test_a_hint_is_counted_and_one_that_told_nothing_new_is_too() -> None:
     ):
         seen._file({"page": page, "doc": 9.0, "kind": "hint", "at": 1.0, "domain": domain, "epoch": epoch, "rev": rev})
     assert (len(seen.hints), speed_freshness.repeated(seen.hints), seen.problems) == (7, 2, [])
+    assert seen.hinted == {}  # this page's clock is not tied yet
+    seen._file({"page": "rack", "doc": 1.0, "kind": "hint", "at": 2.0, "domain": "lead", "epoch": second, "rev": 1})
+    assert seen.hinted == {("rack", "lead"): [START + 2 * MS]}
 
 
 def test_two_reads_of_a_hinted_route_at_a_time_are_counted_also_before_the_clock_is_tied() -> None:
@@ -349,18 +509,36 @@ def test_a_change_that_nobody_stopped_watching_is_unaccounted(tmp_path) -> None:
     assert trial.counters["unaccounted"] == 1
 
 
-def test_changes_that_all_fell_beside_the_poll_are_the_probes_failure(tmp_path) -> None:
-    trial = Trial(CASE, 1, None, tmp_path)  # type: ignore[arg-type]
-    polls = {shown: [START + n * SECOND for n in range(9)] for shown in speed_freshness.SHOWN_BY.values()}
-    spread = [change(source, made=START + n * SECOND + n * SECOND // 4 + 1) for source in SOURCES for n in range(4)]
-    beside = [replace(one, made=START + 1) if one.source == "plan" else one for one in spread]
-    github = SimpleNamespace(answers=lambda: [Answer(at, "open", {}) for at in polls["rack", "/snapshot"]])
-    field = SimpleNamespace(github=github, observer=SimpleNamespace(polls=polls), changes=spread)
-    speed_freshness.check_phases(trial, field)  # type: ignore[arg-type]
-    assert not any(trial.misses.values())
-    field.changes = beside
-    speed_freshness.check_phases(trial, field)  # type: ignore[arg-type]
-    assert [name for name, whys in trial.misses.items() if whys] == ["plan_total"]
+def test_the_check_reads_each_source_where_it_is_recorded_and_says_whose_failure_it_is(tmp_path) -> None:
+    def checked(changes: list[Change], tells: bool) -> Trial:
+        trial = Trial(CASE, 1, None, tmp_path)  # type: ignore[arg-type]
+        github = SimpleNamespace(answers=lambda: [Answer(at, "open", {}) for at in READS])
+        seen = SimpleNamespace(polls=dict.fromkeys(speed_freshness.SHOWN_BY.values(), READS), hinted=heard)
+        field = SimpleNamespace(github=github, observer=seen, changes=changes)
+        speed_freshness.check_phases(trial, field, tells)  # type: ignore[arg-type]
+        return trial
+
+    def missed(trial: Trial) -> list[str]:
+        return [name for name, whys in trial.misses.items() if whys]
+
+    heard: dict[tuple[str, str], list[int]] = {}
+    spread = [polled(made, source) for source in SOURCES for made in series(source)]
+    assert missed(checked(spread, tells=False)) == []
+    lost = checked(spread, tells=True)
+    assert missed(lost) == [f"{source}_total" for source in SOURCES]
+    assert not lost.counters["probe_failures"]  # the product's
+
+    bunched = [one for one in spread if one.source != "plan"] + [polled(at, "plan") for at in series(pace=4.0, first=3.8)]
+    trial = checked(bunched, tells=False)
+    assert missed(trial) == ["plan_total"] and trial.counters["probe_failures"] == 1
+    assert trial.misses["plan_total"][0].startswith("the probe failed: ")
+
+    told = [hinted(made, source) for source in ("plan", "decision", "playbook") for made in series(source)]
+    for one, at in told:
+        heard.setdefault((speed_freshness.SHOWN_BY[one.source][0], speed_freshness.DOMAINS[one.source]), []).append(at)
+    pushed = [change(made=made, way="stream") for made in series("agent")]
+    trial = checked([*pushed, *(one for one, _ in told), *(one for one in spread if one.source == "pr")], tells=True)
+    assert missed(trial) == ["pr_total"]
 
 
 # -- the case ----------------------------------------------------------------------

@@ -8,7 +8,7 @@
  * It takes one JSON command a line on stdin and answers each with one line, `{id, ok, …}`. What a page sees it says at once,
  * also a line each: `{page, doc, kind, at, …}`, `at` in that document's own `performance.now()`.
  *
- *   sent       a body or a stream frame that holds a watched change reached the page's script
+ *   sent       a body or a stream frame that holds a watched change reached the page's script, `began` when its read did
  *   paint      a watched change began (`ok`) or stopped to be what its own row shows, told after the frame that drew it
  *   elsewhere  another row shows the change's marker
  *   poll       the page began a read of one of the routes that carry changes, `during` as many of its own that were not over yet
@@ -90,7 +90,7 @@ function record_page(): void {
         playbook: '/playbooks',
     };
 
-    function arrived(path: string, text: string, way: 'poll' | 'stream'): void {
+    function arrived(path: string, text: string, way: 'poll' | 'stream', began?: number): void {
         heard[way === 'stream' ? 'frame_chars' : 'read_chars'] += text.length;
         if (way === 'stream') heard.frames += 1;
         timed(() => {
@@ -107,7 +107,7 @@ function record_page(): void {
                 const found = holds(item, body);
                 if (!found) continue;
                 item.sent = true;
-                tell('sent', { token: item.token, at, way, ...found });
+                tell('sent', { token: item.token, at, way, began, ...found });
             }
         });
     }
@@ -123,18 +123,19 @@ function record_page(): void {
         const carries = POLLED.includes(path) && (path !== '/lead/state' || !url.search) && (init?.method ?? 'GET') === 'GET';
         if (!carries) return own_fetch(input, init);
         const during = reading.get(path) ?? 0;
-        tell('poll', { path, at: now(), during });
+        const began = now();
+        tell('poll', { path, at: began, during });
         heard.reads += 1;
         reading.set(path, during + 1);
         try {
-            return await read_through(path, input, init);
+            return await read_through(path, began, input, init);
         } finally {
             reading.set(path, reading.get(path)! - 1);
         }
     };
 
     /** The read of a route that carries changes: a fault holds or swaps its answer, and what it brings is told. */
-    async function read_through(path: string, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    async function read_through(path: string, began: number, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
         const answer = await own_fetch(input, init);
         if (!answer.ok) return answer;
         let text = await answer.text();
@@ -152,7 +153,7 @@ function record_page(): void {
             release = null;
             tell('released', { path, at: now() });
         }
-        arrived(path, text, 'poll');
+        arrived(path, text, 'poll', began);
         return new Response(text, { status: answer.status, statusText: answer.statusText, headers: answer.headers });
     }
 
@@ -173,7 +174,7 @@ function record_page(): void {
                     } else if (name === 'changed' && faults.drop) {
                         event.stopImmediatePropagation(); // it names no change, so while one is to be dropped each hint is
                     } else if (name === 'snapshot') arrived('/snapshot', data, 'stream');
-                    else if (name === 'changed') tell('hint', JSON.parse(data) as object);
+                    else if (name === 'changed') tell('hint', { at: now(), ...(JSON.parse(data) as object) });
                 });
             }
         }
