@@ -14,8 +14,13 @@
  * A third read, `GET /plugin/devices/history`, runs once a minute while the rack is on screen, open or closed:
  * the day of points the office draws as graphs (`device-history.ts`). It starts no check and no sampler.
  *
+ * One write: START and STOP of a rented machine (`handle_cloud_action`). The operator's money, so it carries the decision
+ * secret, and nothing here ever sends it twice.
+ *
  * Free of the DOM, like `dev-services-client.ts`: every rack payload owner loads it.
  */
+import { CLOUD_ROUTES, CLOUD_VERBS, type CloudVerb } from '@tldrack/schemas/cloud-host.ts';
+
 import {
     devices_signature,
     parse_devices,
@@ -24,8 +29,12 @@ import {
     type DevicesState,
     type VitalsState,
 } from '../engine/terminal/device-readout.ts';
+import type { CloudRefusal } from '../engine/terminal/cloud-readout.ts';
 import { history_signature, parse_devices_history, type DevicesHistory } from '../engine/terminal/device-history.ts';
+import { decision_secret_cache, with_decision_secret } from './decision-secret.ts';
+import { post_with_secret } from './lead-client.ts';
 import { create_plugin_poller, fetch_plugin_state, type PluginPoller } from './plugin-poller.ts';
+import { local_fetch } from '../engine/terminal/local-network-gate.ts';
 import type { BaseUrl, FetchImpl, PollerIoDeps } from './worktree-client.ts';
 
 /** A little over the plugin's 2 s sample, so most polls carry a fresh one. */
@@ -97,6 +106,55 @@ export function create_devices_history_poller(deps: DevicesPollerDeps): DevicesH
         signature: history_signature,
         poll_interval_ms: deps.poll_interval_ms ?? DEVICES_HISTORY_POLL_MS,
     });
+}
+
+// ── START and STOP of a rented machine ──────────────────────────────────────
+
+/** How long a refused press stays on its row: time to read it, and gone before it is about another day. */
+export const CLOUD_REFUSAL_MS = 120_000;
+
+/** Press `verb` once. Null once its command runs, else what to tell the operator. */
+export async function press_cloud(
+    base_url: BaseUrl,
+    verb: CloudVerb,
+    fetch_impl: FetchImpl = (...args) => local_fetch(...args)
+): Promise<string | null> {
+    const sent = await with_decision_secret(
+        decision_secret_cache(base_url, fetch_impl),
+        (secret) => post_with_secret(base_url(CLOUD_ROUTES[verb]), {}, secret, fetch_impl),
+        (result) => result.status === 403
+    );
+    const word = verb.toUpperCase();
+    if (!sent.ok) return `${word} was not sent: ${sent.error}`;
+    const { status, body } = sent.result;
+    if (status >= 200 && status < 300) return null;
+    if (status === 0) return `${word}: the bridge did not answer, so it may be running. DEVICES shows it once it is read again`;
+    const error = (body as { error?: unknown } | null)?.error;
+    return `${word} refused: ${typeof error === 'string' && error ? error.slice(0, 240) : `bridge responded ${status}`}`;
+}
+
+/** What a rack payload owner hands `handle_cloud_action`. */
+export interface CloudActionDeps {
+    base_url: BaseUrl;
+    /** Draw this on the pressed row (`DevicesState.cloud_refused`); null clears what an earlier press left there. */
+    show_refusal: (refusal: CloudRefusal | null) => void;
+    /** Re-read the section, so a press shows at once. */
+    refresh_devices: () => void;
+    fetch_impl?: FetchImpl;
+}
+
+/** `'cloud'`, for any rack payload owner: `value` is the verb. False for any other action, like `plan-client.ts::handle_plan_action`. */
+export function handle_cloud_action(action: string, value: unknown, deps: CloudActionDeps): boolean {
+    if (action !== 'cloud') return false;
+    const verb = CLOUD_VERBS.find((known) => known === value);
+    if (verb) {
+        deps.show_refusal(null);
+        void press_cloud(deps.base_url, verb, deps.fetch_impl).then((text) => {
+            if (text) deps.show_refusal({ verb, text });
+            deps.refresh_devices();
+        });
+    }
+    return true;
 }
 
 // ── open / closed, per device ───────────────────────────────────────────────

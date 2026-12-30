@@ -185,6 +185,13 @@ A machine that is `live` or `reclaiming` and has an `ssh` alias is sampled like 
 row says `"cloud": true`. It is **never written to `hosts.json`**: other tools pick a host from that file to run work on.
 If the file already has its name, that host keeps the row.
 
+**In DEVICES** every machine `list` names has a row and a cloud icon, off or not, with one line on it:
+`LIVE 42m · $0.61/h · $1.10 of $5`. `launching` counts up and `reclaiming` counts down to `reclaim_at`. A price or a sum
+that is `null` reads `$—`. START is on the first machine that is `off`, STOP on the first that is not, and each takes two
+presses: an armed START names the most it can cost, which is `usd_limit` less `usd_total`, or says that the limit is not
+known. START is disabled, with the reason under it, while `can_start` is false or the limit is spent. A press that is
+refused or fails says why there too. A `list` that names no machine gets one row to start from.
+
 **`start` and `stop`** run on `POST /plugin/devices/cloud/start` and `/stop`, exactly as written here: a request that
 carries an argument is refused. They spend your money, so they are yours alone: a request must carry the decision secret
 the bridge hands its own page (`bridge/tldrack/decision_secret.py`), and an agent's shell is refused. One runs at a time, for 30 minutes at the most, and holds a restart of the bridge while

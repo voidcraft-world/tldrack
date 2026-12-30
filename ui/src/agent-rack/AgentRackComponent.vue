@@ -3587,6 +3587,8 @@ onUnmounted(() => {
                         :device="device"
                         :open="device_open(device.key)"
                         :expanded_jobs="expanded_jobs"
+                        :disabled="frozen"
+                        @cloud="(verb) => send('cloud', undefined, verb)"
                         @toggle="toggle_device(device.key)"
                         @toggle_job="toggle_job"
                     />

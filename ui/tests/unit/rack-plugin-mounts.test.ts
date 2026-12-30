@@ -9,7 +9,7 @@ import { describe, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mounted_plugin_fetch, plugin_of_url } from '../../src/agent-rack/plugin-poller.ts';
 import { create_http_transport } from '../../src/agent-rack/rack-http-transport.ts';
-import { DEVICES_HISTORY_POLL_MS, DEVICES_VITALS_POLL_MS, DEVICES_POLL_MS } from '../../src/agent-rack/devices-client.ts';
+import { CLOUD_REFUSAL_MS, DEVICES_HISTORY_POLL_MS, DEVICES_VITALS_POLL_MS, DEVICES_POLL_MS } from '../../src/agent-rack/devices-client.ts';
 import type { RackTransport } from '../../src/agent-rack/rack-transport.ts';
 
 const NOW_MS = 1_788_700_000_000;
@@ -197,6 +197,32 @@ describe('the rack transport asks only a plugin the bridge mounts', () => {
             const while_open = log.slice(opened_at);
             assert.ok(while_open.filter((sent) => sent.path === DEVICES).length >= 120_000 / DEVICES_POLL_MS);
             assert.deepEqual(while_open.filter((sent) => sent.path === VITALS), []);
+        });
+    });
+
+    test('a START the bridge refuses says why on the machine\'s row, for two minutes', async () => {
+        await with_rack(['devices'], async (_log, transport) => {
+            const bridge = globalThis.fetch;
+            const machine = { name: 'cloud-0', provider: null, state: 'off', type: null, region: null, ssh: null, started_at: null, ends_at: null, reclaim_at: null, usd_per_h: null, usd_spent: null };
+            const cloud = { machines: [machine], usd_limit: 5, usd_total: 1, can_start: true, why_not: null, age_s: 1, error: null, action: null };
+            let presses = 0;
+            globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+                const { pathname } = new URL(String(input));
+                if (pathname === DEVICES) return Response.json({ devices: [], cloud });
+                if (pathname === '/decision-secret') return Response.json({ secret: 'a'.repeat(64) });
+                if (pathname !== '/plugin/devices/cloud/start') return bridge(input, init);
+                presses += 1;
+                return Response.json({ ok: false, error: 'stop is still running' }, { status: 409 });
+            }) as typeof fetch;
+            let note: unknown;
+            transport.subscribe((payload) => { note = payload.devices?.[0]?.cloud?.note; });
+            await run_for(DEVICES_POLL_MS + 1000);
+            assert.equal(note, null);
+            transport.send('cloud', undefined, 'start');
+            await flush();
+            assert.deepEqual([presses, note], [1, { text: 'START refused: stop is still running', warn: true }]);
+            await run_for(CLOUD_REFUSAL_MS + 1000);
+            assert.deepEqual([presses, note], [1, null]);
         });
     });
 

@@ -45,7 +45,15 @@
  * slow check (`vitals_icons`), minutes old at most, and the tooltip says "last check". A machine with a battery is
  * a laptop. One asleep since the bridge started has reported none, so the day of history answers for it. A machine
  * nothing has read is `unknown`, never a guessed desktop.
+ *
+ * ── A RENTED MACHINE HAS A ROW WHILE IT IS OFF ──────────────────────────────
+ * The body's `cloud` lists every rented machine, sampled or not, so `device_places` gives each one row and one icon in
+ * one place, under one key, whatever its state: they stand after the operator's own devices, and a machine that comes
+ * up gains meters where it stood. What its line, its button and its icon say: owned by `cloud-readout.ts` — see the
+ * note there.
  */
+import type { CloudState, CloudStatus } from '@tldrack/schemas/cloud-host.ts';
+import { cloud_entries, parse_cloud_status, type CloudEntry, type CloudLine, type CloudRefusal } from './cloud-readout.ts';
 import { host_label } from './local-host.ts';
 import type { DevicesHistory } from './device-history.ts';
 import { LIVE_QUIET_S, LeaseStatusSchema, type LeaseSlot, type LeaseStatus } from '@tldrack/schemas/resource-lease.ts';
@@ -189,6 +197,10 @@ interface SessionMemory {
 export interface DevicesState {
     sample_s: number;
     devices: DeviceSample[];
+    /** The rented machines; absent while the operator has none configured or switched on. */
+    cloud?: CloudStatus;
+    /** Laid over the read by the payload owner: the press the bridge last refused. */
+    cloud_refused?: CloudRefusal;
 }
 
 /** One device's slow readings: its disk, its battery and its temperature. */
@@ -206,6 +218,8 @@ interface DeviceVitals {
 /** `GET /plugin/devices/vitals`: every device's slow readings, read while the section is closed. */
 export interface VitalsState {
     devices: DeviceVitals[];
+    /** `DevicesState.cloud`. */
+    cloud?: CloudStatus;
 }
 
 /** A meter turns amber here: a box this busy or this full is the one to stop sending work to. */
@@ -427,7 +441,7 @@ function vitals_failed(row: Record<string, unknown>): boolean {
     return typeof disk?.error === 'string' && disk.error !== '';
 }
 
-/** `{ cloud: true }` for a rented machine's row, else nothing to spread. The body's own `cloud` object is not read here. */
+/** `{ cloud: true }` for a rented machine's row, else nothing to spread. The body's own `cloud`: `parse_cloud_status`. */
 function parse_cloud(row: Record<string, unknown>): { cloud?: true } {
     return row.cloud === true ? { cloud: true } : {};
 }
@@ -456,6 +470,7 @@ export function parse_vitals(body: unknown): VitalsState | null {
                 },
             ];
         }),
+        ...parse_cloud_status(doc.cloud),
     };
 }
 
@@ -532,6 +547,7 @@ export function parse_devices(body: unknown): DevicesState | null {
     return {
         sample_s: num_or_null(doc.sample_s) ?? 2,
         devices: doc.devices.map(parse_device).filter((row): row is DeviceSample => row !== null),
+        ...parse_cloud_status(doc.cloud),
     };
 }
 
@@ -581,7 +597,8 @@ export interface DeviceFlag {
 
 /** `unknown` until a check has read the machine (module header). */
 export type DeviceKind = 'laptop' | 'desktop' | 'cloud' | 'unknown';
-export type DeviceIconState = 'up' | 'connecting' | 'attention' | 'down';
+/** `off` is a rented machine nobody pays for now: there to start, and nothing is wrong with it. */
+export type DeviceIconState = 'up' | 'connecting' | 'attention' | 'down' | 'off';
 
 /** One device in the section's head (module header). */
 export interface DeviceIcon {
@@ -614,6 +631,10 @@ export interface DeviceRow {
     lease?: DeviceLine;
     /** What this machine's test gate did. Absent on a device that does not report it. */
     test_gate?: DeviceLine;
+    /** A rented machine's line and its START or STOP. Absent on every other device. */
+    cloud?: CloudLine;
+    /** A rented machine nothing samples (it is off, or on its way): the row is `cloud` alone, and it is no machine on the office's bench. */
+    unsampled?: true;
 }
 
 /** A folded device's name line, after the name (module header). */
@@ -1286,10 +1307,72 @@ function device_icon(device: DeviceVitals, laptops: ReadonlySet<string>, state: 
     };
 }
 
+/** One row, one icon: a device, a rented machine, or a rented machine that is sampled as a device. */
+type DevicePlace<T> = { key: string; device: T; entry: CloudEntry | null } | { key: string; device: null; entry: CloudEntry };
+
+/** Every device and every rented machine in its place (module header). */
+function device_places<T extends { name: string; cloud?: true }>(
+    devices: readonly T[],
+    cloud: CloudStatus | undefined,
+    now: number,
+    refused?: CloudRefusal
+): DevicePlace<T>[] {
+    if (!cloud) return devices.map((device) => ({ key: device.name, device, entry: null }));
+    const rented = devices.filter((device) => device.cloud);
+    const places: DevicePlace<T>[] = devices.filter((device) => !device.cloud).map((device) => ({ key: device.name, device, entry: null }));
+    const keys = new Set(places.map((place) => place.key));
+    for (const entry of cloud_entries(cloud, now, refused)) {
+        const { name } = entry.machine;
+        // Two may share a name, and a device of the operator's own may have it: `CloudListSchema`.
+        let key = name;
+        for (let n = 2; keys.has(key); n += 1) key = `${name} ${n}`;
+        keys.add(key);
+        const at = rented.findIndex((device) => device.name === name);
+        const device = at < 0 ? null : rented.splice(at, 1)[0];
+        places.push(device ? { key, device, entry } : { key, device: null, entry });
+    }
+    // Sampled, and no longer in the list: it ended between the two reads.
+    return [...places, ...rented.map((device) => ({ key: device.name, device, entry: null }))];
+}
+
+/** What a rented machine's state makes of its icon. `live` is as up as its samples say. */
+const CLOUD_ICON_STATES: Readonly<Record<Exclude<CloudState, 'live'>, DeviceIconState>> = {
+    off: 'off',
+    launching: 'connecting',
+    reclaiming: 'attention',
+    stopping: 'connecting',
+    failed: 'attention',
+};
+
+/** `sampled` is the icon its samples alone would draw; null for a machine nothing samples. */
+function cloud_icon(key: string, { machine, line }: CloudEntry, sampled: DeviceIcon | null): DeviceIcon {
+    const said = line.state === 'live' ? (sampled?.state ?? 'up') : CLOUD_ICON_STATES[line.state];
+    const name = `${host_label(machine.name)}${KIND_WORDS.cloud}: `;
+    const words = line.state === 'live' && sampled ? `, ${sampled.title.slice(name.length)}` : '';
+    return {
+        key,
+        kind: 'cloud',
+        state: line.warn && said === 'up' ? 'attention' : said,
+        title: `${name}${line.words}${words}`,
+    };
+}
+
+function place_icons<T extends { name: string; cloud?: true }>(
+    state: { devices: readonly T[]; cloud?: CloudStatus },
+    icon: (device: T) => DeviceIcon
+): DeviceIcon[] {
+    // No icon's words hold a time (`CloudLine.words`), so any clock does.
+    const drawn = state.devices.map((device) => ({ name: device.name, cloud: device.cloud, icon: icon(device) }));
+    return device_places(drawn, state.cloud, Date.now()).map(({ key, device, entry }) => {
+        if (device === null) return cloud_icon(key, entry, null);
+        return entry ? cloud_icon(key, entry, device.icon) : device.icon;
+    });
+}
+
 /** The open section's icons, one per row of `device_rows`, in its order. */
 export function device_icons(state: DevicesState, history?: DevicesHistory): DeviceIcon[] {
     const laptops = known_laptops(history);
-    return state.devices.map((device) => {
+    return place_icons(state, (device) => {
         const { tone, status } = device_tone(device, state.sample_s);
         return device_icon(device, laptops, TONE_STATES[tone], (status ?? (tone === 'wait' ? 'CONNECTING' : 'UP')).toLowerCase());
     });
@@ -1298,7 +1381,7 @@ export function device_icons(state: DevicesState, history?: DevicesHistory): Dev
 /** The closed section's icons: what each device's last slow check found. */
 export function vitals_icons(state: VitalsState, history?: DevicesHistory): DeviceIcon[] {
     const laptops = known_laptops(history);
-    return state.devices.map((device) => {
+    return place_icons(state, (device) => {
         if (device.vitals_failed) return device_icon(device, laptops, 'down', 'no answer at its last check');
         if (!device.disk && !device.power && !device.thermal) return device_icon(device, laptops, 'connecting', 'not checked yet');
         return device_icon(device, laptops, 'up', 'up at its last check');
@@ -1366,10 +1449,18 @@ function device_folded(device: DeviceSample, row: Omit<DeviceRow, 'folded'>): De
     };
 }
 
-/** One row per device, in the plugin's order (this machine first). `labels` turns a session
- *  name into what its rack row calls it. */
-export function device_rows(state: DevicesState, labels?: ReadonlyMap<string, string>): DeviceRow[] {
-    return state.devices.map((device) => {
+/** The row of a rented machine nothing samples. */
+function cloud_row(key: string, { machine, line }: CloudEntry): DeviceRow {
+    const label = host_label(machine.name);
+    const tone: DeviceTone = line.state === 'live' ? 'ok' : line.state === 'failed' ? 'bad' : 'wait';
+    return { key, label, tone, status: null, meters: [], title: `${label} · ${line.title}`, folded: null, cloud: line, unsampled: true };
+}
+
+/** One row per device, in the plugin's order (this machine first), then the rented machines. `labels` turns a session
+ *  name into what its rack row calls it; `now` is what a rented machine's times are counted from. */
+export function device_rows(state: DevicesState, labels?: ReadonlyMap<string, string>, now: number = Date.now()): DeviceRow[] {
+    return device_places(state.devices, state.cloud, now, state.cloud_refused).map(({ key, device, entry }) => {
+        if (device === null) return cloud_row(key, entry);
         const label = host_label(device.name);
         const cached = device.state === 'down' || device.vitals_failed === true;
         const meters = sampled_meters(device);
@@ -1382,13 +1473,14 @@ export function device_rows(state: DevicesState, labels?: ReadonlyMap<string, st
             if (temp) meters.push(temp);
         }
         const { tone, status } = device_tone(device, state.sample_s);
-        const title = sentence(label, device, meters, status, cached);
-        const row: Omit<DeviceRow, 'folded'> = { key: device.name, label, tone, status, meters, title };
+        const title = [sentence(label, device, meters, status, cached), ...(entry ? [entry.line.title] : [])].join(' · ');
+        const row: Omit<DeviceRow, 'folded'> = { key, label, tone, status, meters, title };
         if (device.session_memory && device.state !== 'down') row.memory = device_memory(device.session_memory, labels);
         if (device.cpu_causes && device.state !== 'down') row.causes = device_causes(device.cpu_causes, device.cores, labels);
         if (device.jobs && device.state !== 'down') row.jobs = device_jobs(device.name, device.jobs);
         if (device.lease && device.state !== 'down') row.lease = device_lease(device.lease);
         if (device.test_gate && device.state !== 'down') row.test_gate = device_test_gate(device.test_gate);
+        if (entry) row.cloud = entry.line;
         return { ...row, folded: device_folded(device, row) };
     });
 }

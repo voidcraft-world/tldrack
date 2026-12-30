@@ -152,6 +152,25 @@ test('three folded devices show no process; one press opens that device alone, a
     second.unmount();
 });
 
+test('the second press of START on a rented machine is one action with the verb, and a rack nothing answers sends none', async () => {
+    const machine = {
+        name: 'cloud-0', provider: null, state: 'off', type: null, region: null, ssh: null,
+        started_at: null, ends_at: null, reclaim_at: null, usd_per_h: null, usd_spent: null,
+    };
+    const cloud = { machines: [machine], usd_limit: 5, usd_total: 1, can_start: true, why_not: null, age_s: 1, error: null, action: null };
+    const devices = device_rows(parse_devices({ sample_s: 2, devices: [], cloud })!);
+    const { view } = list();
+    await update({ devices, devices_open: true });
+    const start = view.get('.cloud-line button');
+    await start.trigger('click');
+    expect(transport.send).not.toHaveBeenCalled();
+    await start.trigger('click');
+    expect(vi.mocked(transport.send).mock.calls).toEqual([['cloud', undefined, 'start']]);
+    await update({ devices, devices_open: true, attached: false });
+    expect(start.attributes('disabled')).toBeDefined();
+    view.unmount();
+});
+
 test('dedicated launches have searchable role marks alongside status, with the crown taking priority', async () => {
     const { view, names } = list();
     const session = (name: string, purpose: 'plan' | 'fix' | 'skill') => ({

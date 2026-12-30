@@ -4,8 +4,8 @@
  * `engine/terminal/device-readout.ts` — see ONE ICON PER DEVICE there.
  *
  * The hue is never the only sign: a machine that is up has a lit screen, one still connecting an empty one, one
- * that is down is struck through, and one that needs a look wears a dot. Static, no idle motion. The words are the
- * tooltip's here and the head's label's (`DevicesHead.vue`), so the drawing itself is hidden from a screen reader.
+ * that is down is struck through, one that needs a look wears a dot, and a rented one that is off is a faint outline.
+ * Static, no idle motion. The words are the tooltip's here and the head's label's (`DevicesHead.vue`), so the drawing itself is hidden from a screen reader.
  */
 import type { DeviceIcon } from '../engine/terminal/device-readout.ts';
 
@@ -58,6 +58,10 @@ defineProps<{ icon: DeviceIcon }>();
 }
 .device-glyph--connecting {
     color: var(--rack-muted);
+}
+.device-glyph--off {
+    color: var(--rack-muted);
+    opacity: 0.45;
 }
 .device-glyph--attention {
     color: var(--fui-warn, #f8c146);
